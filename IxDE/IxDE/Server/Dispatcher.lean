@@ -1,11 +1,14 @@
 import Std.Sync.Mutex
 import Std.Sync.Semaphore
 import IxDE.Elab
+import IxDE.Store.Core
 import IxDE.Server.Unix
 import IxDE.Server.Safety
 import IxDE.Server.Journal
 import IxDE.Server.Proto
 import IxDE.Server.Goals
+import IxDE.Server.Fronts
+import IxDE.Server.DevBuild
 
 /-!
 # `IxDE.Server.Dispatcher` — Concurrent In-Process & `0o600` Unix-Socket `ixde-server` Engine
@@ -35,6 +38,10 @@ open IxDE.Server.Safety
 open IxDE.Server.Journal
 open IxDE.Server.Proto
 open IxDE.Server.Goals
+open IxDE.Server.Fronts
+open IxDE.Server.DevBuild
+open IxDE.PreIxon
+open IxDE.Store
 
 /-! ## Section 1: Server State & Initialization -/
 
@@ -44,6 +51,8 @@ structure ServerInner where
   tokens          : TokenStore
   goals           : GoalStore := GoalStore.empty
   inbox           : InboxStore := InboxStore.empty
+  store           : IxStoreRepo := initRepo
+  fronts          : FrontStore := FrontStore.empty
   defaultEnv?     : Option FrozenImportBase := none
 
 structure ServerHandle where
@@ -52,6 +61,7 @@ structure ServerHandle where
   state           : Std.Mutex ServerInner
   warmCache       : WarmEnvCache
   proveSession    : WarmProveSession
+  toolchain       : DevToolchainConfig
   startupRecovery : Array RecoveryAction := #[]
 
 namespace ServerHandle
@@ -60,13 +70,23 @@ namespace ServerHandle
     Immediately runs `Journal.recoverPendingJournals` on startup so incomplete pre-mutation journals
     are cleanly discarded and complete crashed journals are rolled back before serving requests! -/
 def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none)
-    (adminToken? : Option String := none) : IO (Except String ServerHandle) := do
+    (adminToken? : Option String := none)
+    (ixccDevOverride? : Option System.FilePath := none)
+    (frontendOverride? : Option System.FilePath := none)
+    (ixBinOverride? : Option System.FilePath := none)
+    (ixosdOverride? : Option System.FilePath := none)
+    (ixosctlOverride? : Option System.FilePath := none)
+    (cacheDirOverride? : Option System.FilePath := none) : IO (Except String ServerHandle) := do
   let realRepo ← try IO.FS.realPath repoRoot catch e =>
     return .error s!"ixde-server: invalid repoRoot '{repoRoot}': {e}"
   let homeDir := homeDir?.getD (realRepo / ".ixde")
   if let some parent := homeDir.parent then
     IO.FS.createDirAll parent
   Unix.ensurePrivateDir homeDir.toString
+  Unix.ensurePrivateDir (homeDir / "store").toString
+  Unix.ensurePrivateDir (homeDir / "store" / "decls").toString
+  Unix.ensurePrivateDir (homeDir / "store" / "commits").toString
+  Unix.ensurePrivateDir (homeDir / "store" / "oplog").toString
   let recovery ← match ← recoverPendingJournals homeDir realRepo with
     | .ok acts => pure acts
     | .error e => return .error e
@@ -78,12 +98,16 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
     | none =>
       -- P0-1: Generate >=256-bit adminToken strictly from OS CSPRNG (`/dev/urandom`).
       generateCsprngToken
+  let toolchain ← discoverToolchain realRepo homeDir
+    ixccDevOverride? frontendOverride? ixBinOverride? ixosdOverride? ixosctlOverride? cacheDirOverride?
   let stMutex ← Std.Mutex.new {
     lanes := {}
     submittingLanes := {}
     tokens := { adminToken := adminTok }
     goals := GoalStore.empty
     inbox := InboxStore.empty
+    store := initRepo
+    fronts := FrontStore.empty
     defaultEnv? := none
   }
   let warmCache ← WarmEnvCache.new 64
@@ -94,6 +118,7 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
     state := stMutex
     warmCache
     proveSession
+    toolchain
     startupRecovery := recovery
   })
 
@@ -249,6 +274,19 @@ def collectAffectedModuleSources (srv : ServerHandle) (laneId targetRelPath : St
 
 /-! ## Section 3: Main RPC Request Dispatcher -/
 
+private def splitLaneTarget (target : String) : Option (String × String) :=
+  match target.splitOn ":" with
+  | [lid, rel] => if lid.isEmpty || rel.isEmpty then none else some (lid, rel)
+  | _ => none
+
+private def targetLaneForDevTarget (targetKind target : String) : Option String :=
+  if targetKind == "workspace" then
+    some target
+  else
+    match splitLaneTarget target with
+    | some (lid, _) => some lid
+    | none => none
+
 private def targetLaneOfOp : RpcOp → Option String
   | .status lid => some lid
   | .forkLane p _ => some p
@@ -271,13 +309,62 @@ private def targetLaneOfOp : RpcOp → Option String
   | .verify lid _ _ _ _ _ _ _ => some lid
   | .goalAccept _ lid => some lid
   | .submitLane lid => some lid
+  | .frontAgentRegister fid _ _ _ => some fid
+  | .frontAgentUpdate fid ag _ _ => some (agentLaneId fid ag)
+  | .frontMergeAgent fid _ => some fid
+  | .storePutDecl ws _ _ => some ws
+  | .storeUndo ws => some ws
+  | .storeResolveConflict ws _ => some ws
+  | .devCompile tk tgt _ _ _ => targetLaneForDevTarget tk tgt
+  | .devTest tk tgt _ _ _ _ _ => targetLaneForDevTarget tk tgt
   | _ => none
 
 private def isStatusOnlyOp : RpcOp → Bool
   | .status _ => true
   | .ping => true
   | .help _ _ => true
+  | .frontList => true
+  | .frontStatus _ => true
   | _ => false
+
+private def storeErrorMsg : StoreError → String
+  | .invalidArg m => m
+  | .notFound m => m
+  | .accessDenied m => m
+  | .alreadyExists m => m
+  | .unresolvedConflict nm => s!"unresolved conflict on '{nm}'"
+
+/-- Durably persist canonical `E9 1D` PreDecl, `E9 0A` Commit, and `E9 0B` OpEntry files
+    under `<homeDir>/store/` (ZERO JSON). -/
+private def persistStoreObjects (homeDir : System.FilePath)
+    (decl? : Option (Address × PreDecl) := none)
+    (commit? : Option Commit := none)
+    (opEntry? : Option OpEntry := none) : IO Unit := do
+  if let some (dh, d) := decl? then
+    let p := homeDir / "store" / "decls" / s!"{hexOfBytes dh.hash}.ixp"
+    if !(← p.pathExists) then
+      atomicWriteBytesDurable p (encodePreDeclEnvelope d)
+  if let some c := commit? then
+    match encodeCommitRecord c with
+    | .ok bytes =>
+      let p := homeDir / "store" / "commits" / s!"{hexOfBytes c.commitId.hash}.ixc"
+      if !(← p.pathExists) then
+        atomicWriteBytesDurable p bytes
+    | .error _ => pure ()
+  if let some op := opEntry? then
+    match encodeOpEntry op with
+    | .ok bytes =>
+      let p := homeDir / "store" / "oplog" / s!"op-{op.seq}.ixo"
+      if !(← p.pathExists) then
+        atomicWriteBytesDurable p bytes
+    | .error _ => pure ()
+
+private def parseSinglePreDecl (sExpr : String) : Except String PreDecl := do
+  let m ← parsePreModule sExpr
+  match m.decls with
+  | [d] => pure d
+  | [] => throw "PreIxon S-expr contained zero declarations"
+  | _ => throw "expected a single PreDecl S-expr"
 
 /-- Dispatch one typed `RpcRequest` against `srv` (thread-safe across concurrent callers).
     - `trustedInProcessOwner` MUST remain `false` for all decoded Unix-socket wire frames (`P0-1`);
@@ -940,6 +1027,484 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
         | .discardedIncomplete k jid => s!"discarded_incomplete:{k.dirName}/{jid}"
         | .rolledBackComplete k jid n => s!"rolled_back:{k.dirName}/{jid}:{n}"
       return RpcResponse.success reqId { summary := s!"recovered {acts.size} journal(s)", items }
+
+  | .frontCreate frontId owner goal parentFront? =>
+    let res ← srv.state.atomically do
+      let st ← get
+      if st.lanes.contains frontId then
+        return Except.error (.usageError, s!"lane '{frontId}' already exists")
+      match st.fronts.createFront actor frontId owner goal parentFront? with
+      | .error err => return Except.error err
+      | .ok (fronts', fr) =>
+        let parentCid : Address := match parentFront? with
+          | some pf => (findWorkspace st.store pf).getD rootCommit.commitId
+          | none => (findWorkspace st.store "default").getD rootCommit.commitId
+        match newCommitOp st.store frontId [parentCid] s!"front:{frontId}: {goal}" with
+        | .error se => return Except.error (.internalError, storeErrorMsg se)
+        | .ok (store', commit) =>
+          let parentLane? := parentFront?
+          let (pFiles, pBase, pDel) := match parentLane?.bind (fun pl => st.lanes[pl]?) with
+            | some plRec => (plRec.files, plRec.baseFiles, plRec.deleted)
+            | none => (({} : Std.HashMap String String), ({} : Std.HashMap String String), ({} : Std.HashSet String))
+          let lrec : LaneRecord := {
+            laneId := frontId
+            parentLane?
+            state := .active
+            files := pFiles
+            baseFiles := pBase
+            deleted := pDel
+          }
+          set { st with lanes := st.lanes.insert frontId lrec, store := store', fronts := fronts' }
+          return Except.ok (fr, commit, store'.oplog.head?)
+    match res with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (fr, commit, op?) =>
+      persistStoreObjects srv.homeDir none (some commit) op?
+      return RpcResponse.success reqId {
+        summary := s!"created front '{fr.frontId}' (owner={fr.owner}, ws={fr.workspaceName})"
+        fields := [
+          { key := "front", val := fr.frontId },
+          { key := "owner", val := fr.owner },
+          { key := "goal", val := fr.goal },
+          { key := "workspace", val := fr.workspaceName },
+          { key := "commit_id", val := hexOfBytes commit.commitId.hash },
+          { key := "change_id", val := hexOfBytes commit.changeId.hash }
+        ]
+        digest? := some commit.commitId
+      } (persisted := true)
+
+  | .frontList =>
+    srv.state.atomically do
+      let st ← get
+      let allFronts := st.fronts.listAll
+      let items := allFronts.map fun fr =>
+        let wsCid := (findWorkspace st.store fr.workspaceName).getD rootCommit.commitId
+        let declCnt := (treeOfCommitId st.store wsCid).length
+        let agList := ",".intercalate (fr.agents.map fun a => s!"{a.agentName}:{a.status.render}")
+        s!"{fr.frontId} [{fr.state.render}] owner={fr.owner} decls={declCnt} agents=[{agList}] goal={fr.goal}"
+      return RpcResponse.success reqId {
+        summary := s!"{allFronts.length} front(s)"
+        items
+      }
+
+  | .frontStatus frontId =>
+    srv.state.atomically do
+      let st ← get
+      let some fr := st.fronts.find? frontId
+        | return RpcResponse.failure reqId .laneNotFound s!"unknown front '{frontId}'"
+      let wsCid := (findWorkspace st.store fr.workspaceName).getD rootCommit.commitId
+      let entries := treeOfCommitId st.store wsCid
+      let confCnt := (treeConflicts entries).length
+      let chId := match findCommit st.store wsCid with
+        | some c => hexOfBytes c.changeId.hash
+        | none => ""
+      let agentItems := fr.agents.map fun a =>
+        s!"agent {a.agentName} ({a.participant}) ws={a.workspaceName} [{a.status.render}] activity={a.activity} build=[{a.lastBuildSummary}] test=[{a.lastTestSummary}]"
+      return RpcResponse.success reqId {
+        summary := s!"front '{fr.frontId}' [{fr.state.render}] decls={entries.length} conflicts={confCnt} agents={fr.agents.length}"
+        fields := [
+          { key := "front", val := fr.frontId },
+          { key := "owner", val := fr.owner },
+          { key := "goal", val := fr.goal },
+          { key := "state", val := fr.state.render },
+          { key := "workspace", val := fr.workspaceName },
+          { key := "decls", val := toString entries.length },
+          { key := "conflicts", val := toString confCnt },
+          { key := "commit_id", val := hexOfBytes wsCid.hash },
+          { key := "change_id", val := chId },
+          { key := "last_build", val := fr.lastBuildSummary },
+          { key := "last_test", val := fr.lastTestSummary }
+        ]
+        items := agentItems
+        digest? := some wsCid
+      }
+
+  | .frontAgentRegister frontId agentName participant task =>
+    let secretTok ← generateCsprngToken
+    let res ← srv.state.atomically do
+      let st ← get
+      match st.fronts.registerAgent actor st.lanes frontId agentName participant task with
+      | .error err => return Except.error err
+      | .ok (fronts', _fr', sess) =>
+        let childLane := sess.laneId
+        if st.lanes.contains childLane then
+          return Except.error (.usageError, s!"lane '{childLane}' already exists")
+        let some parentLane := st.lanes[frontId]?
+          | return Except.error (.laneNotFound, s!"parent lane '{frontId}' not found")
+        unless parentLane.state == .active do
+          return Except.error (.laneClosed, s!"LANE_CLOSED: parent lane '{frontId}' is '{parentLane.state.render}'")
+        let parentCid := (findWorkspace st.store frontId).getD rootCommit.commitId
+        match newCommitOp st.store childLane [parentCid] s!"agent:{frontId}/{agentName}: {task}" with
+        | .error se => return Except.error (.internalError, storeErrorMsg se)
+        | .ok (store', commit) =>
+          let childRec : LaneRecord := {
+            laneId := childLane
+            parentLane? := some frontId
+            state := .active
+            files := parentLane.files
+            baseFiles := parentLane.baseFiles
+            deleted := parentLane.deleted
+          }
+          let lanes' := st.lanes.insert childLane childRec
+          match st.tokens.mintTokenWithSecret secretTok childLane participant agentName with
+          | .error err => return Except.error err
+          | .ok (tokens', tok) =>
+            let fronts'' := fronts'.recordWorkspaceOutcome childLane none none none (some commit.commitId)
+            set { st with lanes := lanes', tokens := tokens', store := store', fronts := fronts'' }
+            return Except.ok (sess, tok, commit, store'.oplog.head?)
+    match res with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (sess, tok, commit, op?) =>
+      persistStoreObjects srv.homeDir none (some commit) op?
+      return RpcResponse.success reqId {
+        summary := s!"registered agent '{sess.agentName}' on front '{frontId}' (ws={sess.workspaceName})"
+        fields := [
+          { key := "front", val := frontId },
+          { key := "agent", val := sess.agentName },
+          { key := "participant", val := sess.participant },
+          { key := "lane", val := sess.laneId },
+          { key := "workspace", val := sess.workspaceName },
+          { key := "token", val := tok.token },
+          { key := "commit_id", val := hexOfBytes commit.commitId.hash },
+          { key := "change_id", val := hexOfBytes commit.changeId.hash }
+        ]
+        digest? := some commit.commitId
+      } (persisted := true)
+
+  | .frontAgentUpdate frontId agentName statusStr activity =>
+    let some status := AgentStatus.ofString? statusStr
+      | return RpcResponse.failure reqId .usageError
+          s!"unknown agent status '{statusStr}' (expected idle|working|compiling|testing|blocked|done|failed)"
+    srv.state.atomically do
+      let st ← get
+      match st.fronts.updateAgent actor st.lanes frontId agentName status activity with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (fronts', sess) =>
+        set { st with fronts := fronts' }
+        return RpcResponse.success reqId {
+          summary := s!"updated {frontId}/{agentName}: [{sess.status.render}] {sess.activity}"
+          fields := [
+            { key := "front", val := frontId },
+            { key := "agent", val := agentName },
+            { key := "status", val := sess.status.render },
+            { key := "activity", val := sess.activity }
+          ]
+        } (persisted := true)
+
+  | .frontMergeAgent frontId agentName =>
+    let res ← srv.state.atomically do
+      let st ← get
+      unless FrontStore.canManageFront actor st.lanes frontId do
+        return Except.error (.unauthorized, s!"actor '{actor.address}' cannot merge into front '{frontId}'")
+      let some fr := st.fronts.find? frontId
+        | return Except.error (.laneNotFound, s!"unknown front '{frontId}'")
+      let some sess := FrontStore.findAgent? fr agentName
+        | return Except.error (.usageError, s!"agent '{agentName}' not found on front '{frontId}'")
+      let some frontCid := findWorkspace st.store fr.workspaceName
+        | return Except.error (.laneNotFound, s!"front workspace '{fr.workspaceName}' missing")
+      let some agentCid := findWorkspace st.store sess.workspaceName
+        | return Except.error (.laneNotFound, s!"agent workspace '{sess.workspaceName}' missing")
+      -- 3-way semantic merge via JJ `newCommitOp` with both `[frontCid, agentCid]` as parents!
+      match newCommitOp st.store fr.workspaceName [frontCid, agentCid]
+          s!"merge {sess.workspaceName} into {fr.workspaceName}" with
+      | .error se => return Except.error (.internalError, storeErrorMsg se)
+      | .ok (store', mergeCommit) =>
+        let entries := treeOfCommitId store' mergeCommit.commitId
+        let confs := treeConflicts entries
+        let fronts' := st.fronts.recordWorkspaceOutcome fr.workspaceName none none none (some mergeCommit.commitId)
+        set { st with store := store', fronts := fronts' }
+        return Except.ok (mergeCommit, entries.length, confs, store'.oplog.head?)
+    match res with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (mergeCommit, declCnt, confs, op?) =>
+      persistStoreObjects srv.homeDir none (some mergeCommit) op?
+      let confNames := confs.map (·.name)
+      return RpcResponse.success reqId {
+        summary := if confs.isEmpty then
+          s!"cleanly merged '{agentName}' into front '{frontId}' ({declCnt} decls, 0 conflicts)"
+        else
+          s!"merged '{agentName}' into front '{frontId}' with {confs.length} semantic conflict(s)"
+        fields := [
+          { key := "front", val := frontId },
+          { key := "agent", val := agentName },
+          { key := "commit_id", val := hexOfBytes mergeCommit.commitId.hash },
+          { key := "change_id", val := hexOfBytes mergeCommit.changeId.hash },
+          { key := "decls", val := toString declCnt },
+          { key := "conflicts", val := toString confs.length }
+        ]
+        items := confNames
+        digest? := some mergeCommit.commitId
+      } (persisted := true)
+
+  | .storePutDecl workspace sExpr desc =>
+    let decl ← match parseSinglePreDecl sExpr with
+      | .error e => return RpcResponse.failure reqId .usageError s!"storePutDecl: {e}"
+      | .ok d => pure d
+    let res ← srv.state.atomically do
+      let st ← get
+      unless FrontStore.canWriteWorkspace actor st.lanes workspace do
+        return Except.error (.unauthorized, s!"actor '{actor.address}' cannot mutate workspace '{workspace}'")
+      match putDeclOp st.store workspace decl with
+      | .error se => return Except.error (.usageError, storeErrorMsg se)
+      | .ok (store1, commit1, declHash, changed) =>
+        let (store2, finalCommit) :=
+          if !desc.isEmpty && changed then
+            match describeOp store1 workspace desc with
+            | .ok pair => pair
+            | .error _ => (store1, commit1)
+          else (store1, commit1)
+        let fronts' := st.fronts.recordWorkspaceOutcome workspace none none none (some finalCommit.commitId)
+        set { st with store := store2, fronts := fronts' }
+        return Except.ok (decl, declHash, finalCommit, changed, store2.oplog.head?)
+    match res with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (d, dh, commit, changed, op?) =>
+      persistStoreObjects srv.homeDir (some (dh, d)) (some commit) op?
+      return RpcResponse.success reqId {
+        summary := s!"put '{preDeclName d}' in workspace '{workspace}' (changed={changed})"
+        fields := [
+          { key := "workspace", val := workspace },
+          { key := "declaration", val := preDeclName d },
+          { key := "changed", val := toString changed },
+          { key := "decl_hash", val := hexOfBytes dh.hash },
+          { key := "commit_id", val := hexOfBytes commit.commitId.hash },
+          { key := "change_id", val := hexOfBytes commit.changeId.hash }
+        ]
+        digest? := some dh
+      } (persisted := changed)
+
+  | .storeListDecls workspace =>
+    srv.state.atomically do
+      let st ← get
+      let some cid := findWorkspace st.store workspace
+        | return RpcResponse.failure reqId .laneNotFound s!"unknown store workspace '{workspace}'"
+      let entries := treeOfCommitId st.store cid
+      let items := entries.map fun e => match e.val with
+        | .resolved h => s!"resolved {e.name} #{(hexOfBytes h.hash).take 16}"
+        | .conflict _ sides => s!"CONFLICT {e.name} ({sides.length} sides)"
+      return RpcResponse.success reqId {
+        summary := s!"{entries.length} declaration(s) in workspace '{workspace}'"
+        fields := [
+          { key := "workspace", val := workspace },
+          { key := "commit_id", val := hexOfBytes cid.hash },
+          { key := "count", val := toString entries.length }
+        ]
+        items
+        digest? := some cid
+      }
+
+  | .storeDiff leftWs rightWs =>
+    srv.state.atomically do
+      let st ← get
+      let some lcid := findWorkspace st.store leftWs
+        | return RpcResponse.failure reqId .laneNotFound s!"unknown left workspace '{leftWs}'"
+      let some rcid := findWorkspace st.store rightWs
+        | return RpcResponse.failure reqId .laneNotFound s!"unknown right workspace '{rightWs}'"
+      let diffs := diffSemTrees (treeOfCommitId st.store lcid) (treeOfCommitId st.store rcid)
+      let items := diffs.map fun d =>
+        let tag := match d.kind with
+          | .added _ => "+"
+          | .removed _ => "-"
+          | .modified _ _ => "~"
+          | .conflicted _ => "!"
+        s!"{tag} {d.name}"
+      return RpcResponse.success reqId {
+        summary := s!"{diffs.length} semantic change(s) between '{leftWs}' and '{rightWs}'"
+        fields := [
+          { key := "left", val := leftWs },
+          { key := "right", val := rightWs },
+          { key := "changes", val := toString diffs.length }
+        ]
+        items
+      }
+
+  | .storeUndo workspace =>
+    let res ← srv.state.atomically do
+      let st ← get
+      unless FrontStore.canWriteWorkspace actor st.lanes workspace do
+        return Except.error (.unauthorized, s!"actor '{actor.address}' cannot undo workspace '{workspace}'")
+      let some curCid := findWorkspace st.store workspace
+        | return Except.error (.laneNotFound, s!"unknown store workspace '{workspace}'")
+      let some curCommit := findCommit st.store curCid
+        | return Except.error (.internalError, "working-copy commit missing")
+      -- Workspace-scoped undo: rewind strictly this workspace to its previous predecessor commit
+      -- (never clobbering sibling agents' concurrent workspaces!).
+      match curCommit.predecessors with
+      | prevCid :: _ =>
+        match editCommitOp st.store workspace prevCid with
+        | .error se => return Except.error (.usageError, storeErrorMsg se)
+        | .ok (store', restored) =>
+          let fronts' := st.fronts.recordWorkspaceOutcome workspace none none none (some restored.commitId)
+          set { st with store := store', fronts := fronts' }
+          return Except.ok (restored, store'.oplog.head?)
+      | [] =>
+        match curCommit.parents with
+        | parentCid :: _ =>
+          if parentCid == rootCommit.commitId then
+            return Except.error (.usageError, s!"workspace '{workspace}' has no previous revision to undo")
+          match editCommitOp st.store workspace parentCid with
+          | .error se => return Except.error (.usageError, storeErrorMsg se)
+          | .ok (store', restored) =>
+            let fronts' := st.fronts.recordWorkspaceOutcome workspace none none none (some restored.commitId)
+            set { st with store := store', fronts := fronts' }
+            return Except.ok (restored, store'.oplog.head?)
+        | [] =>
+          return Except.error (.usageError, s!"workspace '{workspace}' has no previous revision to undo")
+    match res with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (restored, op?) =>
+      persistStoreObjects srv.homeDir none (some restored) op?
+      return RpcResponse.success reqId {
+        summary := s!"undid workspace '{workspace}' to commit {(hexOfBytes restored.commitId.hash).take 16}"
+        fields := [
+          { key := "workspace", val := workspace },
+          { key := "commit_id", val := hexOfBytes restored.commitId.hash },
+          { key := "change_id", val := hexOfBytes restored.changeId.hash }
+        ]
+        digest? := some restored.commitId
+      } (persisted := true)
+
+  | .storeResolveConflict workspace sExpr =>
+    let decl ← match parseSinglePreDecl sExpr with
+      | .error e => return RpcResponse.failure reqId .usageError s!"storeResolveConflict: {e}"
+      | .ok d => pure d
+    let res ← srv.state.atomically do
+      let st ← get
+      unless FrontStore.canWriteWorkspace actor st.lanes workspace do
+        return Except.error (.unauthorized, s!"actor '{actor.address}' cannot resolve conflicts in '{workspace}'")
+      match resolveConflictOp st.store workspace decl with
+      | .error se => return Except.error (.usageError, storeErrorMsg se)
+      | .ok (store', commit, dh) =>
+        let fronts' := st.fronts.recordWorkspaceOutcome workspace none none none (some commit.commitId)
+        set { st with store := store', fronts := fronts' }
+        return Except.ok (decl, dh, commit, store'.oplog.head?)
+    match res with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (d, dh, commit, op?) =>
+      persistStoreObjects srv.homeDir (some (dh, d)) (some commit) op?
+      return RpcResponse.success reqId {
+        summary := s!"resolved conflict on '{preDeclName d}' in workspace '{workspace}'"
+        fields := [
+          { key := "workspace", val := workspace },
+          { key := "declaration", val := preDeclName d },
+          { key := "decl_hash", val := hexOfBytes dh.hash },
+          { key := "commit_id", val := hexOfBytes commit.commitId.hash }
+        ]
+        digest? := some dh
+      } (persisted := true)
+
+  | .devCompile targetKind target rootConst mode frontend =>
+    let effMode := if mode.isEmpty then "exe" else mode
+    let effFe := if frontend.isEmpty then "native" else frontend
+    let compileRes ←
+      if targetKind == "workspace" then
+        let repoSnap ← srv.state.atomically do pure (← get).store
+        compileWorkspace srv.toolchain srv.repoRoot repoSnap target rootConst effMode effFe
+      else if targetKind == "lane-file" then
+        match splitLaneTarget target with
+        | none => pure (.error "devCompile lane-file expects target '<laneId>:<relPath>'")
+        | some (lid, relPath) =>
+          match ← srv.readLaneFile lid relPath with
+          | .error (_, m) => pure (.error m)
+          | .ok src => compileLaneLeanSource srv.toolchain srv.repoRoot target src rootConst effMode effFe
+      else if targetKind == "ixe" then
+        match splitLaneTarget target with
+        | none => pure (.error "devCompile ixe expects target '<laneId>:<relPath>'")
+        | some (_lid, relPath) =>
+          match ← ensureConfinedPath srv.repoRoot relPath with
+          | .error se => pure (.error (toString se))
+          | .ok absP => compileConfinedIxe srv.toolchain absP target rootConst effMode
+      else
+        pure (.error s!"unknown targetKind '{targetKind}' (expected workspace|lane-file|ixe)")
+    match compileRes with
+    | .error e => return RpcResponse.failure reqId .elabFailed e
+    | .ok (res, wdir) =>
+      cleanupWorkDir wdir
+      let wsTrack := if targetKind == "workspace" then target else (splitLaneTarget target).map Prod.fst |>.getD target
+      srv.state.atomically do
+        let st ← get
+        let fronts' := st.fronts.recordWorkspaceOutcome wsTrack
+          (some res.stats.summary) (some res.artifactDigest) none none
+        set { st with fronts := fronts' }
+      return RpcResponse.success reqId {
+        summary := s!"compiled '{rootConst}' ({res.mode}/{res.frontend}): {res.stats.summary}"
+        fields := [
+          { key := "root", val := res.rootConst },
+          { key := "mode", val := res.mode },
+          { key := "frontend", val := res.frontend },
+          { key := "units", val := toString res.stats.units },
+          { key := "addr_hits", val := toString res.stats.addrHits },
+          { key := "template_hits", val := toString res.stats.templateHits },
+          { key := "misses", val := toString res.stats.misses },
+          { key := "total_ms", val := res.stats.totalMs },
+          { key := "bytes", val := toString res.artifactBytes },
+          { key := "cache_dir", val := srv.toolchain.cacheDir.toString }
+        ]
+        digest? := some res.artifactDigest
+      } (persisted := false)
+
+  | .devTest targetKind target rootConst mode frontend runArgs expected? =>
+    let effMode := if mode.isEmpty then "exe" else mode
+    let effFe := if frontend.isEmpty then "native" else frontend
+    let compileRes ←
+      if targetKind == "workspace" then
+        let repoSnap ← srv.state.atomically do pure (← get).store
+        compileWorkspace srv.toolchain srv.repoRoot repoSnap target rootConst effMode effFe
+      else if targetKind == "lane-file" then
+        match splitLaneTarget target with
+        | none => pure (.error "devTest lane-file expects target '<laneId>:<relPath>'")
+        | some (lid, relPath) =>
+          match ← srv.readLaneFile lid relPath with
+          | .error (_, m) => pure (.error m)
+          | .ok src => compileLaneLeanSource srv.toolchain srv.repoRoot target src rootConst effMode effFe
+      else if targetKind == "ixe" then
+        match splitLaneTarget target with
+        | none => pure (.error "devTest ixe expects target '<laneId>:<relPath>'")
+        | some (_lid, relPath) =>
+          match ← ensureConfinedPath srv.repoRoot relPath with
+          | .error se => pure (.error (toString se))
+          | .ok absP => compileConfinedIxe srv.toolchain absP target rootConst effMode
+      else
+        pure (.error s!"unknown targetKind '{targetKind}' (expected workspace|lane-file|ixe)")
+    match compileRes with
+    | .error e => return RpcResponse.failure reqId .elabFailed e
+    | .ok (comp, wdir) =>
+      let testRes ← try
+          runCompiledTest srv.toolchain comp target runArgs expected? wdir
+        finally
+          cleanupWorkDir wdir
+      match testRes with
+      | .error e => return RpcResponse.failure reqId .internalError e
+      | .ok tr =>
+        let wsTrack := if targetKind == "workspace" then target else (splitLaneTarget target).map Prod.fst |>.getD target
+        let testSummary := s!"{if tr.matched then "PASS" else "FAIL"} ({tr.sandboxMode}) out='{tr.stdout.take 80}'"
+        srv.state.atomically do
+          let st ← get
+          let fronts' := st.fronts.recordWorkspaceOutcome wsTrack
+            (some tr.compile.stats.summary) (some tr.compile.artifactDigest) (some testSummary) none
+          set { st with fronts := fronts' }
+        let fields : List RpcField := [
+          { key := "root", val := tr.compile.rootConst },
+          { key := "sandbox", val := tr.sandboxMode },
+          { key := "exit_code", val := toString tr.exitCode },
+          { key := "stdout", val := tr.stdout },
+          { key := "matched", val := toString tr.matched },
+          { key := "units", val := toString tr.compile.stats.units },
+          { key := "addr_hits", val := toString tr.compile.stats.addrHits },
+          { key := "template_hits", val := toString tr.compile.stats.templateHits },
+          { key := "misses", val := toString tr.compile.stats.misses },
+          { key := "total_ms", val := tr.compile.stats.totalMs }
+        ] ++ (match tr.slabsFree? with | some m => [{ key := "memstat", val := m }] | none => [])
+        if tr.matched then
+          return RpcResponse.success reqId {
+            summary := s!"PASS [{tr.sandboxMode}] {tr.compile.rootConst} => {tr.stdout} ({tr.compile.stats.summary})"
+            fields
+            digest? := some tr.compile.artifactDigest
+          }
+        else
+          return RpcResponse.failure reqId .policyFailed
+            s!"FAIL [{tr.sandboxMode}] {tr.compile.rootConst}: exit={tr.exitCode} stdout='{tr.stdout}' stderr='{tr.stderr}'"
+            { fields, digest? := some tr.compile.artifactDigest }
 
 /-- In-process binary `IxON v6` frame dispatcher (`ByteArray → IO ByteArray`).
     **P0-1 Security Invariant:** ALWAYS dispatches with `trustedInProcessOwner := false` so

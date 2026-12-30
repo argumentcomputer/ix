@@ -171,6 +171,21 @@ inductive RpcOp where
   | inboxAck (address? : Option String) (cursor : Nat)
   | submitLane (laneId : String)
   | recoverJournals
+  -- Phase 1 Multi-Agent Fronts, Shared PreIxon IxStore, & ixcc-dev / ixosd Build+Test Loop
+  | frontCreate (frontId owner goal : String) (parentFront? : Option String)
+  | frontList
+  | frontStatus (frontId : String)
+  | frontAgentRegister (frontId agentName participant task : String)
+  | frontAgentUpdate (frontId agentName status activity : String)
+  | frontMergeAgent (frontId agentName : String)
+  | storePutDecl (workspace sExpr desc : String)
+  | storeListDecls (workspace : String)
+  | storeDiff (leftWs rightWs : String)
+  | storeUndo (workspace : String)
+  | storeResolveConflict (workspace sExpr : String)
+  | devCompile (targetKind target rootConst mode frontend : String)
+  | devTest (targetKind target rootConst mode frontend : String)
+            (runArgs : List String) (expected? : Option String)
   deriving BEq, Repr, Inhabited
 
 /-- Canonical binary `IxON v6` RPC request envelope (`EA 13 00 06 01`). -/
@@ -288,6 +303,27 @@ private def encRpcOp : RpcOp → List UInt8
   | .inboxAck addr? cur => 33 :: (encOpt encString addr? ++ encNat cur)
   | .submitLane lid => 34 :: encString lid
   | .recoverJournals => [35]
+  | .frontCreate fid own goal par? =>
+    36 :: (encString fid ++ encString own ++ encString goal ++ encOpt encString par?)
+  | .frontList => [37]
+  | .frontStatus fid => 38 :: encString fid
+  | .frontAgentRegister fid ag part task =>
+    39 :: (encString fid ++ encString ag ++ encString part ++ encString task)
+  | .frontAgentUpdate fid ag st act =>
+    40 :: (encString fid ++ encString ag ++ encString st ++ encString act)
+  | .frontMergeAgent fid ag =>
+    41 :: (encString fid ++ encString ag)
+  | .storePutDecl ws sx desc =>
+    42 :: (encString ws ++ encString sx ++ encString desc)
+  | .storeListDecls ws => 43 :: encString ws
+  | .storeDiff lws rws => 44 :: (encString lws ++ encString rws)
+  | .storeUndo ws => 45 :: encString ws
+  | .storeResolveConflict ws sx => 46 :: (encString ws ++ encString sx)
+  | .devCompile tk tgt root mode fe =>
+    47 :: (encString tk ++ encString tgt ++ encString root ++ encString mode ++ encString fe)
+  | .devTest tk tgt root mode fe args exp? =>
+    48 :: (encString tk ++ encString tgt ++ encString root ++ encString mode ++ encString fe ++
+           encList encString args ++ encOpt encString exp?)
 
 private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
   | 0 :: r => some (.ping, r)
@@ -382,6 +418,39 @@ private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
     pure (.inboxAck addr? cur, r2)
   | 34 :: r => do let (lid, r1) ← decString r; pure (.submitLane lid, r1)
   | 35 :: r => some (.recoverJournals, r)
+  | 36 :: r => do
+    let (fid, r1) ← decString r; let (own, r2) ← decString r1
+    let (goal, r3) ← decString r2; let (par?, r4) ← decOpt decString r3
+    pure (.frontCreate fid own goal par?, r4)
+  | 37 :: r => some (.frontList, r)
+  | 38 :: r => do let (fid, r1) ← decString r; pure (.frontStatus fid, r1)
+  | 39 :: r => do
+    let (fid, r1) ← decString r; let (ag, r2) ← decString r1
+    let (part, r3) ← decString r2; let (task, r4) ← decString r3
+    pure (.frontAgentRegister fid ag part task, r4)
+  | 40 :: r => do
+    let (fid, r1) ← decString r; let (ag, r2) ← decString r1
+    let (st, r3) ← decString r2; let (act, r4) ← decString r3
+    pure (.frontAgentUpdate fid ag st act, r4)
+  | 41 :: r => do
+    let (fid, r1) ← decString r; let (ag, r2) ← decString r1
+    pure (.frontMergeAgent fid ag, r2)
+  | 42 :: r => do
+    let (ws, r1) ← decString r; let (sx, r2) ← decString r1; let (desc, r3) ← decString r2
+    pure (.storePutDecl ws sx desc, r3)
+  | 43 :: r => do let (ws, r1) ← decString r; pure (.storeListDecls ws, r1)
+  | 44 :: r => do let (lws, r1) ← decString r; let (rws, r2) ← decString r1; pure (.storeDiff lws rws, r2)
+  | 45 :: r => do let (ws, r1) ← decString r; pure (.storeUndo ws, r1)
+  | 46 :: r => do let (ws, r1) ← decString r; let (sx, r2) ← decString r1; pure (.storeResolveConflict ws sx, r2)
+  | 47 :: r => do
+    let (tk, r1) ← decString r; let (tgt, r2) ← decString r1; let (root, r3) ← decString r2
+    let (mode, r4) ← decString r3; let (fe, r5) ← decString r4
+    pure (.devCompile tk tgt root mode fe, r5)
+  | 48 :: r => do
+    let (tk, r1) ← decString r; let (tgt, r2) ← decString r1; let (root, r3) ← decString r2
+    let (mode, r4) ← decString r3; let (fe, r5) ← decString r4
+    let (args, r6) ← decList decString r5; let (exp?, r7) ← decOpt decString r6
+    pure (.devTest tk tgt root mode fe args exp?, r7)
   | _ => none
 
 private def encRpcField (f : RpcField) : List UInt8 :=
@@ -648,7 +717,19 @@ def commands : List CommandSpec := [
     args := "send|read|ack ..."
     summary := "Typed cursor & dedup commutative swarm inbox." },
   { name := "submit", group := "Integrate", workerAllowed := false, mutates := true
-    summary := "Publish lane changes through a pre-mutation journaled transaction." }
+    summary := "Publish lane changes through a pre-mutation journaled transaction." },
+  { name := "front", group := "Fronts & Shared Store", takesLane := false
+    args := "create|list|status|agent-register|agent-update|merge ..."
+    summary := "Manage team-visible Lines of Work (Fronts) and disjoint agent sessions." },
+  { name := "store", group := "Fronts & Shared Store", takesLane := false
+    args := "put|decls|diff|undo|resolve ..."
+    summary := "Populate and diff the shared 64B B2M16 PreIxon JJ semantic store." },
+  { name := "dev-compile", group := "Dev Build & Sandbox", takesLane := false
+    args := "<workspace|lane-file|ixe> <target> <root> [--mode exe|ixsip] [--frontend native|ix|ixe]"
+    summary := "Compile through the server-wide shared ixcc-dev content cache (L1 addr + L2 templateHash)." },
+  { name := "dev-test", group := "Dev Build & Sandbox", takesLane := false
+    args := "<workspace|lane-file|ixe> <target> <root> [--mode exe|ixsip] [--expect <val>] [args...]"
+    summary := "Compile via ixcc-dev and run in a confined seccomp --exe or 4-core ixosd-native SIP sandbox." }
 ]
 
 def find? (name : String) : Option CommandSpec :=

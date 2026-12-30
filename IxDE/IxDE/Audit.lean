@@ -41,6 +41,12 @@ namespace IxDE.Audit
 #guard_kernel_axioms IxDE.IxNS.Proof.codec_roundtrip_transition_policy [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Issues.verifyWitness_nonElab_rejects_unscoped_theorem [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Issues.closeIssue_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Fronts.canWriteWorkspace_rejects_sibling [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Fronts.canWriteWorkspace_rejects_other_front [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Fronts.canWriteWorkspace_rejects_parent_front [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Fronts.createFront_rejects_nonOwner [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Fronts.updateAgent_rejects_unauthorized [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.DevBuild.parseIxccDevStats_sample [propext, Classical.choice, Quot.sound]
 
 /- Unified compile-time Zero-JSON & Zero-Mathlib import fence across 100% of `IxDE/**`! -/
 open Lean Elab Command in
@@ -61,6 +67,8 @@ run_cmd do
     `IxDE.IxNS.Proof,
     `IxDE.Elab,
     `IxDE.Server,
+    `IxDE.Server.Fronts,
+    `IxDE.Server.DevBuild,
     `IxDE.Server.Cli,
     `IxDE.Wiki,
     `IxDE.Issues,

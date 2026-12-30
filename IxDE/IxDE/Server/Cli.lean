@@ -68,8 +68,15 @@ def runCli (args : List String) : IO UInt32 := do
     let sockPath := match parseFlag? "--socket" rest with
       | some s => System.FilePath.mk s
       | none => repoPath / ".ixde" / "server.sock"
+    let homeDir? := (parseFlag? "--home" rest).map System.FilePath.mk
+    let ixccDev? := (parseFlag? "--ixcc-dev" rest).map System.FilePath.mk
+    let frontend? := (parseFlag? "--frontend" rest).map System.FilePath.mk
+    let ixBin? := (parseFlag? "--ix-bin" rest).map System.FilePath.mk
+    let ixosd? := (parseFlag? "--ixosd" rest).map System.FilePath.mk
+    let ixosctl? := (parseFlag? "--ixosctl" rest).map System.FilePath.mk
+    let cacheDir? := (parseFlag? "--cache-dir" rest).map System.FilePath.mk
     let maxReq? := (parseFlag? "--max-requests" rest).bind String.toNat?
-    match ← ServerHandle.init repoPath none none with
+    match ← ServerHandle.init repoPath homeDir? none ixccDev? frontend? ixBin? ixosd? ixosctl? cacheDir? with
     | .error e =>
       IO.eprintln s!"ixde-server: startup failed: {e}"
       return 2
@@ -90,7 +97,7 @@ def runCli (args : List String) : IO UInt32 := do
         return 2
       -- Isolate stdout -> stderr via `dup2(2, 1)` so diagnostics NEVER corrupt framed channels!
       withIsolatedProtocolStdout fun _protoFd => do
-        IO.eprintln s!"ixde-server: listening on {sockPath} (mode 0600, token_file={tokenPath}, recovered={srv.startupRecovery.size})"
+        IO.eprintln s!"ixde-server: listening on {sockPath} (mode 0600, token_file={tokenPath}, cache={srv.toolchain.cacheDir}, recovered={srv.startupRecovery.size})"
         srv.serveUnixSocket sockPath maxReq?
       return 0
   | "ping" :: rest =>

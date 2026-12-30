@@ -52,6 +52,12 @@ set_option autoImplicit false
 /-- info: 'IxDE.Server.Goals.inbox_ack_monotone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxDE.Server.Goals.inbox_ack_monotone
 
+/-- info: 'IxDE.Server.Fronts.canWriteWorkspace_rejects_sibling' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.Fronts.canWriteWorkspace_rejects_sibling
+
+/-- info: 'IxDE.Server.DevBuild.parseIxccDevStats_sample' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.DevBuild.parseIxccDevStats_sample
+
 -- Compile-time Zero-JSON Import Fence across ALL `IxDE.Elab*` and `IxDE.Server*` modules!
 open Lean Elab Command in
 run_cmd do
@@ -93,6 +99,8 @@ open IxDE.Server.Safety
 open IxDE.Server.Journal
 open IxDE.Server.Proto
 open IxDE.Server.Goals
+open IxDE.Server.Fronts
+open IxDE.Server.DevBuild
 open IxDE.Server.Dispatcher
 
 private def check (label : String) (ok : Bool) : IO Unit := do
@@ -1076,8 +1084,173 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
   finally
     rmDirQuiet tmpRepo
 
+/-! ### Test 10: Phase 1 Multi-Agent Fronts, Shared PreIxon Store, Isolation, Conflict & Undo -/
+
+private def findFieldVal (resp : RpcResponse) (k : String) : Option String :=
+  (resp.payload.fields.find? (·.key == k)).map (·.val)
+
+private def testPhase1FrontsStoreAndIsolation : IO Unit := do
+  IO.println "10. Phase 1 Fronts, disjoint agent workspaces, PreIxon store, isolation, 3-way merge & undo..."
+  -- Wire roundtrip for Phase 1 EA 13 RPC ops
+  let sampleOps : List RpcOp := [
+    .frontCreate "arith" "alice" "optimize arithmetic" none,
+    .frontList,
+    .frontStatus "arith",
+    .frontAgentRegister "arith" "agent1" "alice" "add leaf",
+    .frontAgentUpdate "arith" "agent1" "compiling" "running ixcc-dev",
+    .frontMergeAgent "arith" "agent1",
+    .storePutDecl "arith--agent1" "(def leaf ((x : Nat)) : Nat x)" "add leaf",
+    .storeListDecls "arith--agent1",
+    .storeDiff "arith" "arith--agent1",
+    .storeUndo "arith--agent1",
+    .storeResolveConflict "arith" "(def shared ((x : Nat)) : Nat x)",
+    .devCompile "workspace" "arith--agent1" "top" "exe" "native",
+    .devTest "workspace" "arith--agent1" "top" "exe" "native" ["10"] (some "35")
+  ]
+  for op in sampleOps do
+    let req : RpcRequest := { requestId := 77, authToken? := none, op }
+    let dec ← expectOk "Phase1 RpcOp roundtrip" (RpcRequest.decode req.encode)
+    check s!"EA 13 roundtrip preserves Phase 1 op" (dec == req)
+
+  let tmpRepo ← mkTempDir "phase1-fronts"
+  try
+    let srv ← expectOk "ServerHandle.init" (← ServerHandle.init tmpRepo)
+    let adminTok ← srv.adminToken
+
+    -- Create two independent Fronts
+    let f1 ← srv.dispatch { requestId := 1, authToken? := some adminTok,
+                            op := .frontCreate "arith" "alice" "Arithmetic pipeline" none }
+    check "frontCreate 'arith' succeeds" (f1.ok && f1.persisted)
+    let f2 ← srv.dispatch { requestId := 2, authToken? := some adminTok,
+                            op := .frontCreate "utils" "bob" "Utility helpers" none }
+    check "frontCreate 'utils' succeeds" (f2.ok && f2.persisted)
+
+    -- Register disjoint agents: agent1 & agent2 on 'arith', agent3 on 'utils'
+    let r1 ← srv.dispatch { requestId := 3, authToken? := some adminTok,
+                            op := .frontAgentRegister "arith" "agent1" "alice" "write leaf" }
+    let r2 ← srv.dispatch { requestId := 4, authToken? := some adminTok,
+                            op := .frontAgentRegister "arith" "agent2" "alice" "write helper" }
+    let r3 ← srv.dispatch { requestId := 5, authToken? := some adminTok,
+                            op := .frontAgentRegister "utils" "agent3" "bob" "write util" }
+    check "registered 3 disjoint agent sessions" (r1.ok && r2.ok && r3.ok)
+    let some tok1 := findFieldVal r1 "token" | throw (IO.userError "missing agent1 token")
+    let some tok2 := findFieldVal r2 "token" | throw (IO.userError "missing agent2 token")
+    let some tok3 := findFieldVal r3 "token" | throw (IO.userError "missing agent3 token")
+
+    let leafDecl := "(def leaf ((x : Nat)) : Nat (form Core.binOp (tag +) x 10))"
+    let helperDecl := "(def helper ((x : Nat)) : Nat (form Core.binOp (tag *) x 3))"
+    let utilDecl := "(def util ((x : Nat)) : Nat (form Core.binOp (tag +) x 1))"
+
+    -- Negative controls: strict disjoint agent capability isolation!
+    let badSibling ← srv.dispatch { requestId := 6, authToken? := some tok1,
+                                    op := .storePutDecl "arith--agent2" leafDecl "rogue" }
+    check "isolation: agent1 REFUSED writing sibling workspace arith--agent2"
+      (!badSibling.ok && badSibling.error?.map (·.code) == some .unauthorized)
+
+    let badOtherFront ← srv.dispatch { requestId := 7, authToken? := some tok3,
+                                       op := .storePutDecl "arith--agent1" utilDecl "rogue" }
+    check "isolation: agent3 (utils) REFUSED writing arith--agent1"
+      (!badOtherFront.ok && badOtherFront.error?.map (·.code) == some .unauthorized)
+
+    let badParent ← srv.dispatch { requestId := 8, authToken? := some tok1,
+                                   op := .storePutDecl "arith" leafDecl "rogue parent" }
+    check "isolation: agent1 REFUSED writing parent front 'arith' directly"
+      (!badParent.ok && badParent.error?.map (·.code) == some .unauthorized)
+
+    let badMerge ← srv.dispatch { requestId := 9, authToken? := some tok1,
+                                  op := .frontMergeAgent "arith" "agent1" }
+    check "isolation: child agent1 REFUSED merging itself into parent front 'arith'"
+      (!badMerge.ok && badMerge.error?.map (·.code) == some .unauthorized)
+
+    let badFrontCreate ← srv.dispatch { requestId := 10, authToken? := some tok1,
+                                        op := .frontCreate "rogue" "alice" "no" none }
+    check "isolation: non-owner agent1 REFUSED creating top-level front"
+      (!badFrontCreate.ok && badFrontCreate.error?.map (·.code) == some .unauthorized)
+
+    -- Honest concurrent populates in disjoint workspaces + live agent progress updates
+    let p1 ← srv.dispatch { requestId := 11, authToken? := some tok1,
+                            op := .storePutDecl "arith--agent1" leafDecl "add leaf" }
+    let p2 ← srv.dispatch { requestId := 12, authToken? := some tok2,
+                            op := .storePutDecl "arith--agent2" helperDecl "add helper" }
+    let p3 ← srv.dispatch { requestId := 13, authToken? := some tok3,
+                            op := .storePutDecl "utils--agent3" utilDecl "add util" }
+    check "all 3 disjoint agents populated their workspaces" (p1.ok && p2.ok && p3.ok)
+
+    let u1 ← srv.dispatch { requestId := 14, authToken? := some tok1,
+                            op := .frontAgentUpdate "arith" "agent1" "done" "leaf implemented" }
+    check "agent1 updated its live status" u1.ok
+    let badUpd ← srv.dispatch { requestId := 15, authToken? := some tok3,
+                                op := .frontAgentUpdate "arith" "agent1" "failed" "spoof" }
+    check "isolation: agent3 REFUSED spoofing agent1 status"
+      (!badUpd.ok && badUpd.error?.map (·.code) == some .unauthorized)
+
+    -- Workspace-scoped undo: agent1 undoes without disturbing agent2!
+    let leafDeclV2 := "(def leaf ((x : Nat)) : Nat (form Core.binOp (tag +) x 99))"
+    let p1v2 ← srv.dispatch { requestId := 16, authToken? := some tok1,
+                              op := .storePutDecl "arith--agent1" leafDeclV2 "edit leaf" }
+    check "agent1 amended leaf to v2" p1v2.ok
+    let undo1 ← srv.dispatch { requestId := 17, authToken? := some tok1,
+                               op := .storeUndo "arith--agent1" }
+    check "workspace-scoped undo succeeded for agent1" undo1.ok
+    let d2 ← srv.dispatch { requestId := 18, authToken? := some tok2,
+                            op := .storeListDecls "arith--agent2" }
+    check "agent1 undo left agent2 workspace intact"
+      (d2.ok && d2.payload.items.any (·.contains "helper"))
+
+    -- Clean 3-way semantic merge of disjoint agents agent1 + agent2 into front 'arith'!
+    let m1 ← srv.dispatch { requestId := 19, authToken? := some adminTok,
+                            op := .frontMergeAgent "arith" "agent1" }
+    let m2 ← srv.dispatch { requestId := 20, authToken? := some adminTok,
+                            op := .frontMergeAgent "arith" "agent2" }
+    check "clean disjoint 3-way merges into 'arith' have 2 decls and 0 conflicts"
+      (m1.ok && m2.ok && findFieldVal m2 "decls" == some "2" && findFieldVal m2 "conflicts" == some "0")
+
+    -- Divergent edit conflict + resolution!
+    let conflictDeclA := "(def shared ((x : Nat)) : Nat (form Core.binOp (tag +) x 1))"
+    let conflictDeclB := "(def shared ((x : Nat)) : Nat (form Core.binOp (tag +) x 2))"
+    let _ ← srv.dispatch { requestId := 21, authToken? := some tok1,
+                           op := .storePutDecl "arith--agent1" conflictDeclA "side A" }
+    let _ ← srv.dispatch { requestId := 22, authToken? := some tok2,
+                           op := .storePutDecl "arith--agent2" conflictDeclB "side B" }
+    let mc1 ← srv.dispatch { requestId := 23, authToken? := some adminTok,
+                             op := .frontMergeAgent "arith" "agent1" }
+    let mc2 ← srv.dispatch { requestId := 24, authToken? := some adminTok,
+                             op := .frontMergeAgent "arith" "agent2" }
+    check "divergent edits produce first-class semantic conflict on 'shared'"
+      (mc1.ok && mc2.ok && findFieldVal mc2 "conflicts" == some "1" && mc2.payload.items == ["shared"])
+
+    let resolvedDecl := "(def shared ((x : Nat)) : Nat (form Core.binOp (tag +) x 3))"
+    let resC ← srv.dispatch { requestId := 25, authToken? := some adminTok,
+                              op := .storeResolveConflict "arith" resolvedDecl }
+    check "storeResolveConflict cleanly resolves conflict on 'shared'" resC.ok
+    let fsAfter ← srv.dispatch { requestId := 26, authToken? := some tok3,
+                                 op := .frontStatus "arith" }
+    check "teammate (agent3) can read frontStatus showing 0 conflicts & 3 decls"
+      (fsAfter.ok && findFieldVal fsAfter "conflicts" == some "0" && findFieldVal fsAfter "decls" == some "3")
+
+    -- Durable binary E9 1D / E9 0A / E9 0B persistence on disk!
+    let declFiles ← (srv.homeDir / "store" / "decls").readDir
+    let commitFiles ← (srv.homeDir / "store" / "commits").readDir
+    let opFiles ← (srv.homeDir / "store" / "oplog").readDir
+    check "durable binary store files persisted under homeDir/store/{decls,commits,oplog}"
+      (declFiles.size ≥ 4 && commitFiles.size ≥ 6 && opFiles.size ≥ 6)
+
+    -- Finish agent1 lane -> retired token fails closed with LANE_CLOSED on storePutDecl,
+    -- while frontList & frontStatus still succeed!
+    let fin1 ← srv.dispatch { requestId := 27, authToken? := some tok1,
+                              op := .finishLane "arith--agent1" }
+    check "agent1 finished its lane" fin1.ok
+    let retiredPut ← srv.dispatch { requestId := 28, authToken? := some tok1,
+                                    op := .storePutDecl "arith--agent1" leafDecl "after close" }
+    check "retired agent1 token rejected with LANE_CLOSED on storePutDecl"
+      (!retiredPut.ok && retiredPut.error?.map (·.code) == some .laneClosed)
+    let retiredList ← srv.dispatch { requestId := 29, authToken? := some tok1, op := .frontList }
+    check "retired agent1 token can still inspect read-only frontList" retiredList.ok
+  finally
+    rmDirQuiet tmpRepo
+
 def runAll : IO Unit := do
-  IO.println "=== IxDE 0.7 Gate G2 (`ixde-server` + Warm VerifyElabV2 + PreIxonBridge) Test Suite ==="
+  IO.println "=== IxDE 0.7 Gate G2 + Phase 1 (`ixde-server` + Fronts + Shared Store + Warm VerifyElabV2) Test Suite ==="
   testProtoAndIxonRendering
   testWarmEnvCacheAndOverlay
   testDualFrontendVerifyElabV2
@@ -1087,7 +1260,8 @@ def runAll : IO Unit := do
   testJournalCrashRecovery
   testPathAndSymlinkConfinement
   testUnixSocketAndFdHygiene
-  IO.println "=== ALL GATE G2 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
+  testPhase1FrontsStoreAndIsolation
+  IO.println "=== ALL GATE G2 + PHASE 1 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
 
 end IxDETests.ServerTest
 

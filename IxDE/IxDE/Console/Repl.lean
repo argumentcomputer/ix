@@ -62,6 +62,9 @@ inductive ConsoleFormat where
 
 inductive ConsoleSubsystem where
   | server
+  | front
+  | store
+  | dev
   | wiki
   | issues
   | agent
@@ -72,6 +75,9 @@ inductive ConsoleSubsystem where
 
 def ConsoleSubsystem.render : ConsoleSubsystem → String
   | .server => "server"
+  | .front  => "front"
+  | .store  => "store"
+  | .dev    => "dev"
   | .wiki   => "wiki"
   | .issues => "issues"
   | .agent  => "agent"
@@ -85,6 +91,30 @@ inductive ClosedCommandId where
   | serverStatus
   | serverLanes
   | serverHelp
+  | serverWarm
+  | frontCreate
+  | frontList
+  | frontStatus
+  | frontAgentRegister
+  | frontAgentUpdate
+  | frontMerge
+  | storePut
+  | storeDecls
+  | storeDiff
+  | storeUndo
+  | storeResolve
+  | devCompile
+  | devTest
+  | laneNew
+  | laneFork
+  | laneDelegate
+  | laneFinish
+  | laneRead
+  | laneWrite
+  | laneSubmit
+  | inboxSend
+  | inboxRead
+  | inboxAck
   | wikiList
   | wikiRead
   | wikiBacklinks
@@ -113,11 +143,35 @@ structure ConsoleCommandSpec where
 
 /-- The single closed registry of all legal `ixde` console commands. -/
 def consoleRegistry : List ConsoleCommandSpec := [
-  { id := .serverPing,    name := "server.ping",    subsystem := .server, summary := "Ping ixde-server over IxON v6 RPC." },
-  { id := .serverStatus,  name := "server.status",  subsystem := .server, summary := "Query lane status via ixde-server." },
-  { id := .serverLanes,   name := "server.lanes",   subsystem := .server, summary := "List all lanes via ixde-server." },
-  { id := .serverHelp,    name := "server.help",    subsystem := .server, summary := "Render ixde-server Help registry." },
-  { id := .wikiList,      name := "wiki.list",      subsystem := .wiki,   summary := "List materialized wiki pages." },
+  { id := .serverPing,         name := "server.ping",          subsystem := .server, summary := "Ping ixde-server over IxON v6 RPC." },
+  { id := .serverStatus,       name := "server.status",        subsystem := .server, summary := "Query lane status via ixde-server." },
+  { id := .serverLanes,        name := "server.lanes",         subsystem := .server, summary := "List all lanes via ixde-server." },
+  { id := .serverHelp,         name := "server.help",          subsystem := .server, summary := "Render ixde-server Help registry." },
+  { id := .serverWarm,         name := "server.warm",          subsystem := .server, summary := "Inspect server WarmEnvCache statistics." },
+  { id := .frontCreate,        name := "front.create",         subsystem := .front,  readOnly := false, summary := "Register a new Front (Line of Work) with paired lane & JJ workspace." },
+  { id := .frontList,          name := "front.list",           subsystem := .front,  summary := "List all team-visible Fronts, owners, and active agents." },
+  { id := .frontStatus,        name := "front.status",         subsystem := .front,  summary := "Inspect a Front's declarations, conflicts, agents, and build/test status." },
+  { id := .frontAgentRegister, name := "front.agent.register", subsystem := .front,  readOnly := false, summary := "Register a disjoint agent session on a Front and mint its scoped token." },
+  { id := .frontAgentUpdate,   name := "front.agent.update",   subsystem := .front,  readOnly := false, summary := "Report live status & activity for an agent session." },
+  { id := .frontMerge,         name := "front.merge",          subsystem := .front,  readOnly := false, summary := "3-way semantic merge of an agent's JJ workspace back into its Front." },
+  { id := .storePut,           name := "store.put",            subsystem := .store,  readOnly := false, summary := "Put an α-invariant PreDecl S-expr into a disjoint JJ workspace." },
+  { id := .storeDecls,         name := "store.decls",          subsystem := .store,  summary := "List declarations and conflicts in a JJ workspace." },
+  { id := .storeDiff,          name := "store.diff",           subsystem := .store,  summary := "Compute semantic declaration diff between two JJ workspaces." },
+  { id := .storeUndo,          name := "store.undo",           subsystem := .store,  readOnly := false, summary := "Rewind a JJ workspace to its previous revision without disturbing siblings." },
+  { id := .storeResolve,       name := "store.resolve",        subsystem := .store,  readOnly := false, summary := "Resolve a first-class semantic conflict in a JJ workspace." },
+  { id := .devCompile,         name := "dev.compile",          subsystem := .dev,    summary := "Compile workspace/lane-file/ixe via server-wide shared ixcc-dev cache." },
+  { id := .devTest,            name := "dev.test",             subsystem := .dev,    summary := "Compile via ixcc-dev and run in a confined seccomp --exe or ixosd-native SIP sandbox." },
+  { id := .laneNew,            name := "lane.new",             subsystem := .server, readOnly := false, summary := "Create a new isolated file lane." },
+  { id := .laneFork,           name := "lane.fork",            subsystem := .server, readOnly := false, summary := "Fork a child lane from a parent lane." },
+  { id := .laneDelegate,       name := "lane.delegate",        subsystem := .server, readOnly := false, summary := "Mint a scoped CSPRNG capability token for a lane subtree." },
+  { id := .laneFinish,         name := "lane.finish",          subsystem := .server, readOnly := false, summary := "Finish a lane and retire its delegated write tokens (LANE_CLOSED)." },
+  { id := .laneRead,           name := "lane.read",            subsystem := .server, summary := "Read a confined file from a lane overlay or repository." },
+  { id := .laneWrite,          name := "lane.write",           subsystem := .server, readOnly := false, summary := "Write a confined file into a lane overlay." },
+  { id := .laneSubmit,         name := "lane.submit",          subsystem := .server, readOnly := false, summary := "Submit lane changes through a journaled transaction." },
+  { id := .inboxSend,          name := "inbox.send",           subsystem := .server, readOnly := false, summary := "Send a typed message to a principal/agent inbox." },
+  { id := .inboxRead,          name := "inbox.read",           subsystem := .server, summary := "Read messages from a principal/agent inbox." },
+  { id := .inboxAck,           name := "inbox.ack",            subsystem := .server, readOnly := false, summary := "Advance inbox read cursor monotonically." },
+  { id := .wikiList,           name := "wiki.list",            subsystem := .wiki,   summary := "List materialized wiki pages." },
   { id := .wikiRead,      name := "wiki.read",      subsystem := .wiki,   summary := "Read a materialized wiki page." },
   { id := .wikiBacklinks, name := "wiki.backlinks", subsystem := .wiki,   summary := "Inspect deterministic wiki backlinks." },
   { id := .wikiPlans,     name := "wiki.plans",     subsystem := .wiki,   summary := "Generate ergonomic /plans.ixon (ZERO JSON)." },
@@ -256,6 +310,147 @@ structure ConsoleContext where
   skuSnapshot?   : Option SkuSnapshot := none
   ixsyObjects    : List (String × IxsyObject) := []
 
+/-- True iff `id` is a live `ixde-server` RPC command (requiring a `ServerHandle` or `--socket`). -/
+def ClosedCommandId.isServerRpc : ClosedCommandId → Bool
+  | .serverPing | .serverStatus | .serverLanes | .serverHelp | .serverWarm
+  | .frontCreate | .frontList | .frontStatus | .frontAgentRegister | .frontAgentUpdate | .frontMerge
+  | .storePut | .storeDecls | .storeDiff | .storeUndo | .storeResolve
+  | .devCompile | .devTest
+  | .laneNew | .laneFork | .laneDelegate | .laneFinish | .laneRead | .laneWrite | .laneSubmit
+  | .inboxSend | .inboxRead | .inboxAck => true
+  | _ => false
+
+private def parseOptFlag (flag : String) : List String → Option String
+  | [] => none
+  | k :: v :: rest => if k == flag then some v else parseOptFlag flag (v :: rest)
+  | [_] => none
+
+private def splitAfterDashDash : List String → List String × List String
+  | [] => ([], [])
+  | "--" :: rest => ([], rest)
+  | x :: rest =>
+    let (pre, post) := splitAfterDashDash rest
+    (x :: pre, post)
+
+/-- Single-source pure parser mapping closed-registry server commands + CLI arguments to `RpcOp`
+    (shared by both in-process `dispatchWithServer` and Unix-socket `IxDE.Console.Cli`). -/
+def parseServerConsoleOp (id : ClosedCommandId) (args : List String) : Except String RpcOp :=
+  match id with
+  | .serverPing => .ok .ping
+  | .serverLanes => .ok .listLanes
+  | .serverHelp => .ok (.help false args.head?)
+  | .serverWarm => .ok .warmEnvStats
+  | .serverStatus =>
+    match args with
+    | [laneId] => .ok (.status laneId)
+    | _ => .error "usage: server.status <lane-id>"
+  | .frontCreate =>
+    match args with
+    | fid :: owner :: goal :: rest =>
+      .ok (.frontCreate fid owner goal (parseOptFlag "--parent" rest))
+    | _ => .error "usage: front.create <front-id> <owner> <goal> [--parent <parent-front>]"
+  | .frontList => .ok .frontList
+  | .frontStatus =>
+    match args with
+    | [fid] => .ok (.frontStatus fid)
+    | _ => .error "usage: front.status <front-id>"
+  | .frontAgentRegister =>
+    match args with
+    | [fid, ag, part, task] => .ok (.frontAgentRegister fid ag part task)
+    | [fid, ag, part] => .ok (.frontAgentRegister fid ag part "")
+    | _ => .error "usage: front.agent.register <front-id> <agent> <participant> [<task>]"
+  | .frontAgentUpdate =>
+    match args with
+    | [fid, ag, st, act] => .ok (.frontAgentUpdate fid ag st act)
+    | _ => .error "usage: front.agent.update <front-id> <agent> <status> <activity>"
+  | .frontMerge =>
+    match args with
+    | [fid, ag] => .ok (.frontMergeAgent fid ag)
+    | _ => .error "usage: front.merge <front-id> <agent>"
+  | .storePut =>
+    match args with
+    | ws :: sx :: rest => .ok (.storePutDecl ws sx ((parseOptFlag "--desc" rest).getD ""))
+    | _ => .error "usage: store.put <workspace> <predecl-sexpr|@file> [--desc <desc>]"
+  | .storeDecls =>
+    match args with
+    | [ws] => .ok (.storeListDecls ws)
+    | _ => .error "usage: store.decls <workspace>"
+  | .storeDiff =>
+    match args with
+    | [lws, rws] => .ok (.storeDiff lws rws)
+    | _ => .error "usage: store.diff <left-ws> <right-ws>"
+  | .storeUndo =>
+    match args with
+    | [ws] => .ok (.storeUndo ws)
+    | _ => .error "usage: store.undo <workspace>"
+  | .storeResolve =>
+    match args with
+    | [ws, sx] => .ok (.storeResolveConflict ws sx)
+    | _ => .error "usage: store.resolve <workspace> <predecl-sexpr|@file>"
+  | .devCompile =>
+    match args with
+    | tk :: tgt :: root :: rest =>
+      let mode := (parseOptFlag "--mode" rest).getD "exe"
+      let fe := (parseOptFlag "--frontend" rest).getD "native"
+      .ok (.devCompile tk tgt root mode fe)
+    | _ => .error "usage: dev.compile <workspace|lane-file|ixe> <target> <root> [--mode exe|ixsip] [--frontend native|ix|ixe]"
+  | .devTest =>
+    let (pre, runArgs) := splitAfterDashDash args
+    match pre with
+    | tk :: tgt :: root :: rest =>
+      let mode := (parseOptFlag "--mode" rest).getD "exe"
+      let fe := (parseOptFlag "--frontend" rest).getD "native"
+      let exp? := parseOptFlag "--expect" rest
+      .ok (.devTest tk tgt root mode fe runArgs exp?)
+    | _ => .error "usage: dev.test <workspace|lane-file|ixe> <target> <root> [--mode exe|ixsip] [--frontend native|ix|ixe] [--expect <val>] [-- <args...>]"
+  | .laneNew =>
+    match args with
+    | [lid] => .ok (.newLane lid)
+    | _ => .error "usage: lane.new <lane-id>"
+  | .laneFork =>
+    match args with
+    | [p, c] => .ok (.forkLane p c)
+    | _ => .error "usage: lane.fork <parent-lane> <child-lane>"
+  | .laneDelegate =>
+    match args with
+    | [lid, p, a] => .ok (.delegate lid p a)
+    | _ => .error "usage: lane.delegate <lane-id> <participant> <agent>"
+  | .laneFinish =>
+    match args with
+    | [lid] => .ok (.finishLane lid)
+    | _ => .error "usage: lane.finish <lane-id>"
+  | .laneRead =>
+    match args with
+    | [lid, rel] => .ok (.readFile lid rel)
+    | _ => .error "usage: lane.read <lane-id> <relPath>"
+  | .laneWrite =>
+    match args with
+    | [lid, rel, txt] => .ok (.writeFile lid rel txt none)
+    | _ => .error "usage: lane.write <lane-id> <relPath> <contents|@file>"
+  | .laneSubmit =>
+    match args with
+    | [lid] => .ok (.submitLane lid)
+    | _ => .error "usage: lane.submit <lane-id>"
+  | .inboxSend =>
+    match args with
+    | recp :: kind :: body :: rest =>
+      .ok (.inboxSend recp kind body (parseOptFlag "--goal" rest)
+            (parseOptFlag "--lane" rest) (parseOptFlag "--dedup" rest))
+    | _ => .error "usage: inbox.send <recipient> <kind> <body> [--goal <g>] [--lane <l>] [--dedup <k>]"
+  | .inboxRead =>
+    let addr? := parseOptFlag "--address" args
+    let after? := (parseOptFlag "--after" args).bind String.toNat?
+    let lim := ((parseOptFlag "--limit" args).bind String.toNat?).getD 50
+    .ok (.inboxRead addr? after? lim)
+  | .inboxAck =>
+    match args with
+    | curStr :: rest =>
+      match curStr.toNat? with
+      | some cur => .ok (.inboxAck (parseOptFlag "--address" rest) cur)
+      | none => .error s!"inbox.ack: invalid cursor '{curStr}'"
+    | _ => .error "usage: inbox.ack <cursor> [--address <a>]"
+  | _ => .error "command is not a live ixde-server RPC command"
+
 /-- Pure closed-registry console command dispatcher (non-server commands).
     Rejects ANY unregistered command name fail-closed! -/
 def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String := []) :
@@ -265,10 +460,19 @@ def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String :
     (ctx, { command := cmdName, ok := false,
             summary := s!"UNKNOWN_COMMAND: '{cmdName}' is not in closed IxDE console registry" })
   | some spec =>
-    match spec.id with
-    | .serverPing | .serverStatus | .serverLanes | .serverHelp =>
+    if spec.id.isServerRpc then
       (ctx, { command := cmdName, ok := false,
-              summary := "server.* commands require dispatchWithServer (live ServerHandle)" })
+              summary := s!"'{cmdName}' requires dispatchWithServer or --socket (live ixde-server)" })
+    else
+    match spec.id with
+    | .serverPing | .serverStatus | .serverLanes | .serverHelp | .serverWarm
+    | .frontCreate | .frontList | .frontStatus | .frontAgentRegister | .frontAgentUpdate | .frontMerge
+    | .storePut | .storeDecls | .storeDiff | .storeUndo | .storeResolve
+    | .devCompile | .devTest
+    | .laneNew | .laneFork | .laneDelegate | .laneFinish | .laneRead | .laneWrite | .laneSubmit
+    | .inboxSend | .inboxRead | .inboxAck =>
+      (ctx, { command := cmdName, ok := false,
+              summary := s!"'{cmdName}' requires dispatchWithServer or --socket (live ixde-server)" })
     | .wikiList =>
       match ctx.wikiRepo.materializeAllPages with
       | .error e => (ctx, { command := cmdName, ok := false, summary := e })
@@ -462,7 +666,8 @@ def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String :
                   body := httpResp.body })
 
 /-- Full closed-registry dispatcher combining live `IxDE.Server.Dispatcher.ServerHandle`
-    (`server.*`) with `dispatchPure` for all Wiki/Issues/AgentM/Infra/Ixsy/Web commands! -/
+    (`server.*`, `front.*`, `store.*`, `dev.*`, `lane.*`, `inbox.*`) with `dispatchPure`
+    for all Wiki/Issues/AgentM/Infra/Ixsy/Web commands! -/
 def dispatchWithServer (srv : ServerHandle) (authToken? : Option String)
     (ctx : ConsoleContext) (cmdName : String) (args : List String := []) :
     IO (ConsoleContext × ConsoleResponse) := do
@@ -471,27 +676,24 @@ def dispatchWithServer (srv : ServerHandle) (authToken? : Option String)
     return (ctx, { command := cmdName, ok := false,
                    summary := s!"UNKNOWN_COMMAND: '{cmdName}' is not in closed IxDE console registry" })
   | some spec =>
-    let runRpc (op : RpcOp) : IO (ConsoleContext × ConsoleResponse) := do
-      let resp ← srv.dispatch { requestId := 1, authToken?, op }
-      let fs := resp.payload.fields.map fun f => { key := f.key, val := f.val }
-      return (ctx, {
-        command := cmdName
-        ok := resp.ok
-        summary := if resp.ok then resp.payload.summary
-                   else match resp.error? with | some e => e.message | none => "rpc error"
-        fields := fs
-        body := "\n".intercalate resp.payload.items
-        digest? := resp.payload.digest?
-      })
-    match spec.id with
-    | .serverPing   => runRpc .ping
-    | .serverLanes  => runRpc .listLanes
-    | .serverHelp   => runRpc (.help false args.head?)
-    | .serverStatus =>
-      match args with
-      | [laneId] => runRpc (.status laneId)
-      | _ => return (ctx, { command := cmdName, ok := false, summary := "usage: server.status <lane-id>" })
-    | _ => return dispatchPure ctx cmdName args
+    if spec.id.isServerRpc then
+      match parseServerConsoleOp spec.id args with
+      | .error usageMsg =>
+        return (ctx, { command := cmdName, ok := false, summary := usageMsg })
+      | .ok op =>
+        let resp ← srv.dispatch { requestId := 1, authToken?, op }
+        let fs := resp.payload.fields.map fun f => { key := f.key, val := f.val }
+        return (ctx, {
+          command := cmdName
+          ok := resp.ok
+          summary := if resp.ok then resp.payload.summary
+                     else match resp.error? with | some e => e.message | none => "rpc error"
+          fields := fs
+          body := "\n".intercalate resp.payload.items
+          digest? := resp.payload.digest?
+        })
+    else
+      return dispatchPure ctx cmdName args
 
 /-! ## 4. Machine-Checked Closed-Registry Theorem (Standard Axioms Only) -/
 

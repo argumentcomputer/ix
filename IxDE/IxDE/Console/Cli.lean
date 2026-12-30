@@ -100,15 +100,44 @@ private def loadAuthToken (opts : RunOpts) : IO (Option String) := do
         | none => return none
       catch _ => return none
 
+/-- Expand `@<file>` content argument for `store.put`, `store.resolve`, and `lane.write`
+    so multi-line PreIxon S-exprs or Lean sources pass cleanly on the CLI without shell escaping. -/
+private def resolveAtFileArg (arg : String) : IO (Except String String) := do
+  if arg.startsWith "@" && arg.length > 1 then
+    let path := (arg.drop 1).toString
+    try
+      let txt ← IO.FS.readFile (System.FilePath.mk path)
+      return .ok txt
+    catch e =>
+      return .error s!"failed to read '@{path}': {e}"
+  else
+    return .ok arg
+
+private def expandAtFileArgs (id : ClosedCommandId) (args : List String) : IO (Except String (List String)) := do
+  match id, args with
+  | .storePut, ws :: sx :: rest =>
+    match ← resolveAtFileArg sx with
+    | .error e => return .error e
+    | .ok txt => return .ok (ws :: txt :: rest)
+  | .storeResolve, [ws, sx] =>
+    match ← resolveAtFileArg sx with
+    | .error e => return .error e
+    | .ok txt => return .ok [ws, txt]
+  | .laneWrite, [lid, rel, txtArg] =>
+    match ← resolveAtFileArg txtArg with
+    | .error e => return .error e
+    | .ok txt => return .ok [lid, rel, txt]
+  | _, _ => return .ok args
+
 private def runServerSocketCmd (sockPath : String) (tok? : Option String)
-    (cmdName : String) (op : RpcOp) : IO ConsoleResponse := do
+    (cmdName : String) (op : RpcOp) : IO (ConsoleResponse × UInt32) := do
   let req : RpcRequest := { requestId := 1, authToken? := tok?, op }
   match ← ServerHandle.callUnixRpc (System.FilePath.mk sockPath) req with
   | .error e =>
-    return { command := cmdName, ok := false, summary := e }
+    return ({ command := cmdName, ok := false, summary := e }, 2)
   | .ok resp =>
     let fs := resp.payload.fields.map fun f => { key := f.key, val := f.val }
-    return {
+    return ({
       command := cmdName
       ok := resp.ok
       summary := if resp.ok then resp.payload.summary
@@ -116,7 +145,7 @@ private def runServerSocketCmd (sockPath : String) (tok? : Option String)
       fields := fs
       body := "\n".intercalate resp.payload.items
       digest? := resp.payload.digest?
-    }
+    }, resp.cliExitCode.toUInt32)
 
 /-- Main CLI dispatcher for `ixde-console`. -/
 def runCli (args : List String) : IO UInt32 := do
@@ -163,29 +192,25 @@ def runCli (args : List String) : IO UInt32 := do
           }
           emitConsoleResponse opts.fmt r 2
         | some spec =>
-          match spec.id, opts.socket? with
-          | .serverPing, some sock =>
-            let tok? ← loadAuthToken opts
-            let r ← runServerSocketCmd sock tok? cmdName .ping
-            emitConsoleResponse opts.fmt r
-          | .serverLanes, some sock =>
-            let tok? ← loadAuthToken opts
-            let r ← runServerSocketCmd sock tok? cmdName .listLanes
-            emitConsoleResponse opts.fmt r
-          | .serverHelp, some sock =>
-            let tok? ← loadAuthToken opts
-            let r ← runServerSocketCmd sock tok? cmdName (.help false cmdTail.head?)
-            emitConsoleResponse opts.fmt r
-          | .serverStatus, some sock =>
-            match cmdTail with
-            | [laneId] =>
-              let tok? ← loadAuthToken opts
-              let r ← runServerSocketCmd sock tok? cmdName (.status laneId)
-              emitConsoleResponse opts.fmt r
-            | _ =>
+          if spec.id.isServerRpc then
+            match opts.socket? with
+            | none =>
               emitConsoleResponse opts.fmt
-                { command := cmdName, ok := false, summary := "usage: server.status <lane-id>" } 2
-          | _, _ =>
+                { command := cmdName, ok := false,
+                  summary := s!"'{cmdName}' requires --socket <path> (running ixde-server)" } 2
+            | some sock =>
+              match ← expandAtFileArgs spec.id cmdTail with
+              | .error e =>
+                emitConsoleResponse opts.fmt { command := cmdName, ok := false, summary := e } 2
+              | .ok expanded =>
+                match parseServerConsoleOp spec.id expanded with
+                | .error usageMsg =>
+                  emitConsoleResponse opts.fmt { command := cmdName, ok := false, summary := usageMsg } 2
+                | .ok op =>
+                  let tok? ← loadAuthToken opts
+                  let (r, exitCode) ← runServerSocketCmd sock tok? cmdName op
+                  emitConsoleResponse opts.fmt r exitCode
+          else
             let (_, r) := dispatchPure {} cmdName cmdTail
             emitConsoleResponse opts.fmt r
   | other :: _ =>
