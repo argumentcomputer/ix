@@ -565,9 +565,9 @@ in Lean C while keeping kernel terms `IxCC`-compatible). -/
 @[inline] def hIsSmallMeta (m : UInt64) : Bool :=
   (m &&& (0x0F00000000000000 : UInt64)) == (0 : UInt64)
 
-/-- O(1) 1-instruction test: saturating tree size `>= 16` (engage `InternCache` hash-consing!). -/
+/-- O(1) 1-instruction test: saturating tree size `>= 128` (engage `InternCache` hash-consing!). -/
 @[inline] def hShouldInternMeta (m : UInt64) : Bool :=
-  (m &&& (0x0FC0000000000000 : UInt64)) != (0 : UInt64)
+  (m &&& (0x0E00000000000000 : UInt64)) != (0 : UInt64)
 
 /-- Merge metadata words of two children (`.app f a`).
 Fast path handles closed / one-side-closed / equal-bounds pairs in 3 bitwise ops
@@ -588,17 +588,21 @@ with zero `hMaxU64` calls, and merges all 4 boolean flags (`hasLet`, `hasLetProj
   let sz := hSat10 ((1 : UInt64) + hMetaSizeRaw m1 + hMetaSizeRaw m2)
   lo ||| flags ||| ((sz &&& (1023 : UInt64)) <<< (50 : UInt64))
 
-/-- Merge metadata words for a binder (`ty`, `body`, `bm.pw`). -/
+/-- Merge metadata words for a binder (`ty`, `body`, `bm.pw`).
+Fast path handles closed-type / closed-or-`bvar 0`-only body / param-free `pw` in 3 bitwise ops
+with zero `hMaxU64` / `hSatPred16` calls, and merges all 4 boolean flags (`hasLet`, `hasLetProj`,
+`hasBLP = true`, `hasLit`) in 2 bitwise ops. -/
 @[inline] def hMergeMetaBinder (mt mb : UInt64) (pwLP : UInt64) : UInt64 :=
-  hPackMeta
-    (hMaxU64 (hMetaBVarRaw mt) (hSatPred16 (hMetaBVarRaw mb)))
-    (hMaxU64 (hMetaFVarRaw mt) (hMetaFVarRaw mb))
-    (hMaxU64 (hMaxU64 (hMetaMaxLPRaw mt) (hMetaMaxLPRaw mb)) pwLP)
-    (hMetaHasLet mt || hMetaHasLet mb)
-    (hMetaHasLetProj mt || hMetaHasLetProj mb)
-    (hSat10 ((1 : UInt64) + hMetaSizeRaw mt + hMetaSizeRaw mb))
-    true
-    (hMetaHasLit mt || hMetaHasLit mb)
+  let lo :=
+    if ((mt &&& (0x0000FFFFFFFFFFFF : UInt64)) |||
+        (mb &&& (0x0000FFFFFFFFFFFE : UInt64)) ||| pwLP) == (0 : UInt64) then (0 : UInt64)
+    else
+      (hMaxU64 (hMetaBVarRaw mt) (hSatPred16 (hMetaBVarRaw mb))) |||
+      ((hMaxU64 (hMetaFVarRaw mt) (hMetaFVarRaw mb)) <<< (16 : UInt64)) |||
+      (((hMaxU64 (hMaxU64 (hMetaMaxLPRaw mt) (hMetaMaxLPRaw mb)) pwLP) &&& (0xFFFF : UInt64)) <<< (32 : UInt64))
+  let flags := ((mt ||| mb) &&& (0x2003000000000000 : UInt64)) ||| (0x1000000000000000 : UInt64)
+  let sz := hSat10 ((1 : UInt64) + hMetaSizeRaw mt + hMetaSizeRaw mb)
+  lo ||| flags ||| ((sz &&& (1023 : UInt64)) <<< (50 : UInt64))
 
 /-- Bounded `levelMaxParam` (returns `hMetaSat64` if depth exceeds 16; O(1) even on DAGs). -/
 def hLevelMaxParamGo : Nat → Level → UInt64
@@ -808,11 +812,158 @@ def maxLPSlow {md : Mode} : HExpr md → Nat
 @[inline] def hasLetProj {md : Mode} (e : HExpr md) : Bool := hMetaHasLetProj e.metaW
 @[inline] def hasBLP {md : Mode} (e : HExpr md) : Bool := hMetaHasBLP e.metaW
 @[inline] def hasLit {md : Mode} (e : HExpr md) : Bool := hMetaHasLit e.metaW
-@[inline] def hasFvar {md : Mode} (e : HExpr md) : Bool := !Nat.beq (fvarBound e) 0
+
+end HExpr
+
+/-! ## Fast `@[csimp]` metadata bound comparisons (zero `.toNat` / `Nat.ble` / `Nat.beq` in Lean C) -/
+
+private theorem hU64AndFFFF_lt (x : UInt64) : (x &&& (0xFFFF : UInt64)).toNat < 65536 := by
+  rw [UInt64.toNat_and]
+  have hle : x.toNat &&& (0xFFFF : UInt64).toNat ≤ (0xFFFF : UInt64).toNat := Nat.and_le_right
+  have h65535 : (0xFFFF : UInt64).toNat = 65535 := rfl
+  omega
+
+private theorem hBoundLe_eq_fast {r : UInt64} (hrLt : r.toNat < 65536) (slow d : Nat) :
+    Nat.ble (if r == hMetaSat64 then slow else r.toNat) d =
+      if r == (0 : UInt64) then true
+      else if r != hMetaSat64 then
+        if Nat.blt d 65535 then r <= UInt64.ofNat d else true
+      else Nat.ble slow d := by
+  by_cases h0 : (r == (0 : UInt64)) = true
+  · have hr0 : r = (0 : UInt64) := beq_iff_eq.mp h0
+    subst hr0
+    have hsat : ((0 : UInt64) == hMetaSat64) = false := by decide
+    simp [hsat]
+  · simp only [h0, Bool.false_eq_true, ↓reduceIte]
+    by_cases hsat : (r == hMetaSat64) = true
+    · have hne : (r != hMetaSat64) = false := by simp [bne, hsat]
+      simp [hsat, hne]
+    · have hne : (r != hMetaSat64) = true := by simp [bne, hsat]
+      have hrNe : r.toNat ≠ 65535 := by
+        intro hEq
+        exact hsat (beq_iff_eq.mpr (UInt64.toNat_inj.mp hEq))
+      simp only [hsat, Bool.false_eq_true, ↓reduceIte, hne]
+      by_cases hd : Nat.blt d 65535 = true
+      · have hdLt : d < 65535 := by simpa [Nat.blt_eq] using hd
+        have hdNat : (UInt64.ofNat d).toNat = d := Nat.mod_eq_of_lt (by omega)
+        simp only [hd, ↓reduceIte]
+        rw [Bool.eq_iff_iff, Nat.ble_eq, decide_eq_true_eq, UInt64.le_iff_toNat_le, hdNat]
+      · have hdGe : 65535 ≤ d := by simp [Nat.blt_eq] at hd; omega
+        simp only [hd, Bool.false_eq_true, ↓reduceIte]
+        exact Nat.ble_eq_true_of_le (by omega)
+
+private theorem hBoundZero_eq_fast {r : UInt64} (hrLt : r.toNat < 65536) (slow : Nat) :
+    Nat.beq (if r == hMetaSat64 then slow else r.toNat) 0 =
+      if r == (0 : UInt64) then true
+      else if r != hMetaSat64 then false
+      else Nat.beq slow 0 := by
+  by_cases h0 : (r == (0 : UInt64)) = true
+  · have hr0 : r = (0 : UInt64) := beq_iff_eq.mp h0
+    subst hr0
+    have hsat : ((0 : UInt64) == hMetaSat64) = false := by decide
+    simp [hsat]
+  · simp only [h0, Bool.false_eq_true, ↓reduceIte]
+    by_cases hsat : (r == hMetaSat64) = true
+    · have hne : (r != hMetaSat64) = false := by simp [bne, hsat]
+      simp [hsat, hne]
+    · have hne : (r != hMetaSat64) = true := by simp [bne, hsat]
+      have hrNe0 : r.toNat ≠ 0 := by
+        intro hEq
+        exact h0 (beq_iff_eq.mpr (UInt64.toNat_inj.mp hEq))
+      simp only [hsat, Bool.false_eq_true, ↓reduceIte, hne]
+      cases h : Nat.beq r.toNat 0 with
+      | false => rfl
+      | true => exact absurd (Nat.eq_of_beq_eq_true h) hrNe0
+
+/-- Pure-total `HExpr.bvarBound e ≤ d` (`IxCC`-compatible; replaced by unboxed `UInt64` test in Lean C). -/
+@[inline] def hBVarBoundLe {md : Mode} (e : HExpr md) (d : Nat) : Bool :=
+  Nat.ble (HExpr.bvarBound e) d
+
+@[inline] def hBVarBoundLeFast {md : Mode} (e : HExpr md) (d : Nat) : Bool :=
+  let r := hMetaBVarRaw e.metaW
+  if r == (0 : UInt64) then true
+  else if r != hMetaSat64 then
+    if Nat.blt d 65535 then r <= UInt64.ofNat d else true
+  else Nat.ble (HExpr.bvarBoundSlow e) d
+
+@[csimp] theorem hBVarBoundLe_eq_fast : @hBVarBoundLe = @hBVarBoundLeFast := by
+  funext md e d
+  exact hBoundLe_eq_fast (hU64AndFFFF_lt e.metaW) (HExpr.bvarBoundSlow e) d
+
+/-- Pure-total `HExpr.fvarBound e ≤ d` (`IxCC`-compatible; replaced by unboxed `UInt64` test in Lean C). -/
+@[inline] def hFVarBoundLe {md : Mode} (e : HExpr md) (d : Nat) : Bool :=
+  Nat.ble (HExpr.fvarBound e) d
+
+@[inline] def hFVarBoundLeFast {md : Mode} (e : HExpr md) (d : Nat) : Bool :=
+  let r := hMetaFVarRaw e.metaW
+  if r == (0 : UInt64) then true
+  else if r != hMetaSat64 then
+    if Nat.blt d 65535 then r <= UInt64.ofNat d else true
+  else Nat.ble (HExpr.fvarBoundSlow e) d
+
+@[csimp] theorem hFVarBoundLe_eq_fast : @hFVarBoundLe = @hFVarBoundLeFast := by
+  funext md e d
+  exact hBoundLe_eq_fast (hU64AndFFFF_lt (e.metaW >>> (16 : UInt64))) (HExpr.fvarBoundSlow e) d
+
+/-- Pure-total `HExpr.bvarBound e == 0` (`IxCC`-compatible; replaced by unboxed `UInt64` test in Lean C). -/
+@[inline] def hBVarBoundZero {md : Mode} (e : HExpr md) : Bool :=
+  Nat.beq (HExpr.bvarBound e) 0
+
+@[inline] def hBVarBoundZeroFast {md : Mode} (e : HExpr md) : Bool :=
+  let r := hMetaBVarRaw e.metaW
+  if r == (0 : UInt64) then true
+  else if r != hMetaSat64 then false
+  else Nat.beq (HExpr.bvarBoundSlow e) 0
+
+@[csimp] theorem hBVarBoundZero_eq_fast : @hBVarBoundZero = @hBVarBoundZeroFast := by
+  funext md e
+  exact hBoundZero_eq_fast (hU64AndFFFF_lt e.metaW) (HExpr.bvarBoundSlow e)
+
+/-- Pure-total `HExpr.fvarBound e == 0` (`IxCC`-compatible; replaced by unboxed `UInt64` test in Lean C). -/
+@[inline] def hFVarBoundZero {md : Mode} (e : HExpr md) : Bool :=
+  Nat.beq (HExpr.fvarBound e) 0
+
+@[inline] def hFVarBoundZeroFast {md : Mode} (e : HExpr md) : Bool :=
+  let r := hMetaFVarRaw e.metaW
+  if r == (0 : UInt64) then true
+  else if r != hMetaSat64 then false
+  else Nat.beq (HExpr.fvarBoundSlow e) 0
+
+@[csimp] theorem hFVarBoundZero_eq_fast : @hFVarBoundZero = @hFVarBoundZeroFast := by
+  funext md e
+  exact hBoundZero_eq_fast (hU64AndFFFF_lt (e.metaW >>> (16 : UInt64))) (HExpr.fvarBoundSlow e)
+
+/-- Pure-total `HExpr.maxLP e == 0` (`IxCC`-compatible; replaced by unboxed `UInt64` test in Lean C). -/
+@[inline] def hMaxLPZero {md : Mode} (e : HExpr md) : Bool :=
+  Nat.beq (HExpr.maxLP e) 0
+
+@[inline] def hMaxLPZeroFast {md : Mode} (e : HExpr md) : Bool :=
+  let r := hMetaMaxLPRaw e.metaW
+  if r == (0 : UInt64) then true
+  else if r != hMetaSat64 then false
+  else Nat.beq (HExpr.maxLPSlow e) 0
+
+@[csimp] theorem hMaxLPZero_eq_fast : @hMaxLPZero = @hMaxLPZeroFast := by
+  funext md e
+  exact hBoundZero_eq_fast (hU64AndFFFF_lt (e.metaW >>> (32 : UInt64))) (HExpr.maxLPSlow e)
+
+/-- Pure-total `UInt32` strict less-than (`IxCC`-compatible; replaced by unboxed `<` in Lean C). -/
+@[inline] def u32LtFO (a b : UInt32) : Bool := Nat.blt a.toNat b.toNat
+
+@[inline] def u32LtFast (a b : UInt32) : Bool := decide (a < b)
+
+@[csimp] theorem u32LtFO_eq_fast : @u32LtFO = @u32LtFast := by
+  funext a b
+  unfold u32LtFO u32LtFast
+  rw [Bool.eq_iff_iff, Nat.blt_eq, decide_eq_true_eq, UInt32.lt_iff_toNat_lt]
+
+namespace HExpr
+
+@[inline] def hasFvar {md : Mode} (e : HExpr md) : Bool := !hFVarBoundZero e
 @[inline] def looseBVarsBounded {md : Mode} (k : Nat) (e : HExpr md) : Bool :=
   match k with
-  | 0 => Nat.beq (bvarBound e) 0
-  | _ => Nat.ble (bvarBound e) k
+  | 0 => hBVarBoundZero e
+  | _ => hBVarBoundLe e k
 
 /-- O(1) clamped depth for `e`. -/
 @[inline] def clampDepth {md : Mode} (depth : Nat) (e : HExpr md) : Nat :=
@@ -829,8 +980,7 @@ def maxLPSlow {md : Mode} : HExpr md → Nat
     if Nat.blt k0 depth then k0 else depth
 
 @[inline] def fvarBoundLe {md : Mode} (k : Nat) (e : HExpr md) : Bool :=
-  let k0 := fvarBound e
-  if Nat.beq k0 0 then true else Nat.ble k0 k
+  hFVarBoundLe e k
 
 end HExpr
 
@@ -1933,7 +2083,7 @@ Note: the `bvarBound ≤ d` guard already handles all unchanged subterms; a term
 `bvarBound > d` contains a live loose `bvar` at or above `d`, so skipping redundant
 `hexprEqFO` checks on every rebuilt parent eliminates dead equality/RC overhead. -/
 def hInst1Go {md : Mode} (v : HExpr md) (d : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.bvarBound e) d then e
+  if hBVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ i => if Nat.beq i d then v else HExpr.mkBVar (i - 1)
@@ -1950,7 +2100,7 @@ def hInst1Go {md : Mode} (v : HExpr md) (d : Nat) (e : HExpr md) : HExpr md :=
 
 /-- O(1)-guarded `instantiate1` at `d = 0`. -/
 def hInst1Go0 {md : Mode} (v : HExpr md) (e : HExpr md) : HExpr md :=
-  if Nat.beq (HExpr.bvarBound e) 0 then e
+  if hBVarBoundZero e then e
   else
     match e with
     | .bvar _ _ i => if Nat.beq i 0 then v else HExpr.mkBVar (i - 1)
@@ -1967,12 +2117,12 @@ def hInst1Go0 {md : Mode} (v : HExpr md) (e : HExpr md) : HExpr md :=
 
 @[inline] def hInst1 {md : Mode} (e v : HExpr md) (d : Nat := 0) : HExpr md :=
   match d with
-  | 0 => if Nat.beq (HExpr.bvarBound e) 0 then e else hInst1Go0 v e
-  | _ => if Nat.ble (HExpr.bvarBound e) d then e else hInst1Go v d e
+  | 0 => if hBVarBoundZero e then e else hInst1Go0 v e
+  | _ => if hBVarBoundLe e d then e else hInst1Go v d e
 
 /-- O(1)-guarded bulk instantiation for a closed replacement list `vs` at `d ≥ 1`. -/
 def hInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.bvarBound e) d then e
+  if hBVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ i => hInstBVarList d vs (i - d)
@@ -1991,7 +2141,7 @@ def hInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (e : HExpr md
 
 /-- O(1)-guarded bulk instantiation for a closed replacement list `vs` at `d = 0`. -/
 def hInstListClosedGo0 {md : Mode} (vs : List (HExpr md)) (e : HExpr md) : HExpr md :=
-  if Nat.beq (HExpr.bvarBound e) 0 then e
+  if hBVarBoundZero e then e
   else
     match e with
     | .bvar _ _ i => hInstBVarList 0 vs i
@@ -2015,12 +2165,12 @@ def hInstListClosedGo0 {md : Mode} (vs : List (HExpr md)) (e : HExpr md) : HExpr
   | v :: rest =>
     match d with
     | 0 =>
-      if Nat.beq (HExpr.bvarBound e) 0 then e
+      if hBVarBoundZero e then e
       else match rest with
         | [] => hInst1Go0 v e
         | _ :: _ => hInstListClosedGo0 vs e
     | _ =>
-      if Nat.ble (HExpr.bvarBound e) d then e
+      if hBVarBoundLe e d then e
       else match rest with
         | [] => hInst1Go v d e
         | _ :: _ => hInstListClosedGo vs d e
@@ -2029,7 +2179,7 @@ def hInstListClosedGo0 {md : Mode} (vs : List (HExpr md)) (e : HExpr md) : HExpr
 (guarded by `!hShouldInternMeta e.metaW` i.e. `< 64` nodes so zero DAG blowup is possible;
 explicit 10-constructor `HExpr` dispatch avoids wildcard join points in `IxCC`). -/
 def hEqInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (ta e : HExpr md) : Bool :=
-  if Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
+  if hBVarBoundLe e d then hexprEqFO ta e
   else
     match e with
     | .bvar _ _ i =>
@@ -2092,13 +2242,13 @@ def hEqInstListClosedGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (ta e : HEx
   match vs with
   | [] => hexprEqFO ta e
   | _ :: _ =>
-    if Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
+    if hBVarBoundLe e d then hexprEqFO ta e
     else if !hIsSmallMeta e.metaW then false
     else hEqInstListClosedGo vs d ta e
 
 /-- O(1)-guarded `abstract1` over `HExpr` with unchanged-child reuse. -/
 def hAbstract1Go {md : Mode} (d k : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.fvarBound e) d then e
+  if hFVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ _ => e
@@ -2129,11 +2279,11 @@ def hAbstract1Go {md : Mode} (d k : Nat) (e : HExpr md) : HExpr md :=
       if hexprEqFO sub' sub then e else HExpr.mkProj s i sub'
 
 @[inline] def hAbstract1 {md : Mode} (e : HExpr md) (d : Nat) (k : Nat := 0) : HExpr md :=
-  if Nat.ble (HExpr.fvarBound e) d then e else hAbstract1Go d k e
+  if hFVarBoundLe e d then e else hAbstract1Go d k e
 
 /-- O(1)-guarded `abstractRange` over `HExpr` with unchanged-child reuse. -/
 def hAbstractRangeGo {md : Mode} (d hi c : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.fvarBound e) d then e
+  if hFVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ _ => e
@@ -2166,14 +2316,14 @@ def hAbstractRangeGo {md : Mode} (d hi c : Nat) (e : HExpr md) : HExpr md :=
 
 @[inline] def hAbstractRange {md : Mode} (e : HExpr md) (d k : Nat) (c : Nat := 0) : HExpr md :=
   if Nat.beq k 0 then e
-  else if Nat.ble (HExpr.fvarBound e) d then e
+  else if hFVarBoundLe e d then e
   else if Nat.beq k 1 then hAbstract1Go d c e
   else hAbstractRangeGo d (d + k) c e
 
 /-- O(1)-guarded level-parameter instantiation over `HExpr` with unchanged-child reuse. -/
 def hInstLevelParamsGo {md : Mode} (ks : List LevelParam) (us : List Level)
     (e : HExpr md) : HExpr md :=
-  if Nat.beq (HExpr.maxLP e) 0 then e
+  if hMaxLPZero e then e
   else
     match e with
     | .bvar _ _ _ => e
@@ -2221,7 +2371,7 @@ def hInstLevelParamsGo {md : Mode} (ks : List LevelParam) (us : List Level)
 
 /-- O(1)-guarded `allLevelParamsDefined` over `HExpr`. -/
 def hAllLevelParamsDefinedGo {md : Mode} (params : List LevelParam) (e : HExpr md) : Bool :=
-  if Nat.beq (HExpr.maxLP e) 0 then true
+  if hMaxLPZero e then true
   else
     match e with
     | .bvar _ _ _ => true
@@ -2387,11 +2537,11 @@ def hInstSpine {md : Mode} : List (HExpr md) → Nat → HExpr md → HExpr md
 /-! ## `HExpr` well-scopedness and fvar-leaf containment (O(1) closed skip) -/
 
 def hFvarTypesWscoped {md : Mode} (e : HExpr md) : Bool :=
-  if Nat.beq (HExpr.fvarBound e) 0 then true
+  if hFVarBoundZero e then true
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => true
-    | .fvar _ _ idx ty => Nat.ble (HExpr.fvarBound ty) idx && hFvarTypesWscoped ty
+    | .fvar _ _ idx ty => hFVarBoundLe ty idx && hFvarTypesWscoped ty
     | .app _ _ f a => hFvarTypesWscoped f && hFvarTypesWscoped a
     | .lam _ _ ty b _ => hFvarTypesWscoped ty && hFvarTypesWscoped b
     | .forallE _ _ ty b _ => hFvarTypesWscoped ty && hFvarTypesWscoped b
@@ -2399,14 +2549,14 @@ def hFvarTypesWscoped {md : Mode} (e : HExpr md) : Bool :=
     | .proj _ _ _ _ sub => hFvarTypesWscoped sub
 
 @[inline] def hWscoped {md : Mode} (d : Nat) (e : HExpr md) : Bool :=
-  Nat.ble (HExpr.fvarBound e) d && hFvarTypesWscoped e
+  hFVarBoundLe e d && hFvarTypesWscoped e
 
 def hExprListWscoped {md : Mode} (d : Nat) : List (HExpr md) → Bool
   | [] => true
   | e :: rest => hWscoped d e && hExprListWscoped d rest
 
 def hExprHasFvarLeaf {md : Mode} (idx : Nat) (ty : HExpr md) (e : HExpr md) : Bool :=
-  if Nat.ble (HExpr.fvarBound e) idx then false
+  if hFVarBoundLe e idx then false
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => false
@@ -2420,7 +2570,7 @@ def hExprHasFvarLeaf {md : Mode} (idx : Nat) (ty : HExpr md) (e : HExpr md) : Bo
     | .proj _ _ _ _ sub => hExprHasFvarLeaf idx ty sub
 
 def hExprFvarLeavesSub {md : Mode} (target : HExpr md) (e : HExpr md) : Bool :=
-  if Nat.beq (HExpr.fvarBound e) 0 then true
+  if hFVarBoundZero e then true
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => true
@@ -3025,7 +3175,7 @@ def probeGetLoop {md : Mode} (hs : Array UInt32) (ka kb : Array (HExpr md))
   let hb := b.hash ||| (0 : UInt64)
   let ha32 := hNonZeroHash32 ha
   let hb32 := hNonZeroHash32 hb
-  let swap := Nat.blt hb32.toNat ha32.toNat
+  let swap := u32LtFO hb32 ha32
   let h := hNonZeroHash32 (if swap then hMixHash hb ha else hMixHash ha hb)
   let qa := if swap then b else a
   let qb := if swap then a else b
@@ -3091,7 +3241,7 @@ def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKa oldKb : Array (HExpr md
   let hb := b.hash ||| (0 : UInt64)
   let ha32 := hNonZeroHash32 ha
   let hb32 := hNonZeroHash32 hb
-  let swap := Nat.blt hb32.toNat ha32.toNat
+  let swap := u32LtFO hb32 ha32
   let h := hNonZeroHash32 (if swap then hMixHash hb ha else hMixHash ha hb)
   let qa := if swap then b else a
   let qb := if swap then a else b
@@ -3359,6 +3509,11 @@ resets `epochs` only on 32-bit wrap). -/
       ⟨cfMkFillU32A (m.toNat + 1) (0 : UInt32), hs, offs, ks, vs, (1 : UInt32), m, (0 : UInt32)⟩
     else ⟨eps, hs, offs, ks, vs, ep', m, (0 : UInt32)⟩
 
+/-- Reclaim oversized `SubstMemo` (`cap > 4096`) at declaration boundaries so hot tables
+stay L2-resident (`2048` slots) after a giant declaration. -/
+@[inline] def shrinkIfBig {md : Mode} (sm : SubstMemo md) : SubstMemo md :=
+  if Nat.blt 4095 sm.mask.toNat then SubstMemo.empty 2048 else sm
+
 def probeGetLoop {md : Mode} (eps hs offs : Array UInt32)
     (ks vs : Array (HExpr md)) (ep m h d32 : UInt32) (e : HExpr md) :
     Nat → UInt32 → Option (HExpr md)
@@ -3366,10 +3521,12 @@ def probeGetLoop {md : Mode} (eps hs offs : Array UInt32)
   | fuel + 1, slot =>
     let idx := slot.toNat
     if eps.getD idx (0 : UInt32) != ep then none
-    else if hs.getD idx (0 : UInt32) == h &&
-        (offs.getD idx (0 : UInt32) >>> (1 : UInt32)) == d32 &&
-        hexprEqFO (ks.getD idx HExpr.dummy) e then
-      some (vs.getD idx HExpr.dummy)
+    else if hs.getD idx (0 : UInt32) == h then
+      let ow := offs.getD idx (0 : UInt32)
+      if (ow >>> (1 : UInt32)) == d32 && hexprEqFO (ks.getD idx HExpr.dummy) e then
+        if (ow &&& (1 : UInt32)) == (0 : UInt32) then some e
+        else some (vs.getD idx HExpr.dummy)
+      else probeGetLoop eps hs offs ks vs ep m h d32 e fuel ((slot + (1 : UInt32)) &&& m)
     else probeGetLoop eps hs offs ks vs ep m h d32 e fuel ((slot + (1 : UInt32)) &&& m)
 
 def probeGetHitLoop {md : Mode} (eps hs offs : Array UInt32)
@@ -3382,7 +3539,8 @@ def probeGetHitLoop {md : Mode} (eps hs offs : Array UInt32)
     else if hs.getD idx (0 : UInt32) == h then
       let ow := offs.getD idx (0 : UInt32)
       if (ow >>> (1 : UInt32)) == d32 && hexprEqFO (ks.getD idx HExpr.dummy) e then
-        .hit (vs.getD idx HExpr.dummy) ((ow &&& (1 : UInt32)) != (0 : UInt32))
+        if (ow &&& (1 : UInt32)) == (0 : UInt32) then .hit e false
+        else .hit (vs.getD idx HExpr.dummy) true
       else probeGetHitLoop eps hs offs ks vs ep m h d32 e fuel ((slot + (1 : UInt32)) &&& m)
     else probeGetHitLoop eps hs offs ks vs ep m h d32 e fuel ((slot + (1 : UInt32)) &&& m)
 
@@ -3393,10 +3551,12 @@ def probeGetHitLoop {md : Mode} (eps hs offs : Array UInt32)
     let slot := h &&& sm.mask
     let idx := slot.toNat
     if sm.epochs.getD idx (0 : UInt32) != sm.curEpoch then none
-    else if sm.hashes.getD idx (0 : UInt32) == h &&
-        (sm.offsets.getD idx (0 : UInt32) >>> (1 : UInt32)) == d32 &&
-        hexprEqFO (sm.keys.getD idx HExpr.dummy) e then
-      some (sm.vals.getD idx HExpr.dummy)
+    else if sm.hashes.getD idx (0 : UInt32) == h then
+      let ow := sm.offsets.getD idx (0 : UInt32)
+      if (ow >>> (1 : UInt32)) == d32 && hexprEqFO (sm.keys.getD idx HExpr.dummy) e then
+        if (ow &&& (1 : UInt32)) == (0 : UInt32) then some e
+        else some (sm.vals.getD idx HExpr.dummy)
+      else probeGetLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
     else probeGetLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
   else none
 
@@ -3410,7 +3570,8 @@ def probeGetHitLoop {md : Mode} (eps hs offs : Array UInt32)
     else if sm.hashes.getD idx (0 : UInt32) == h then
       let ow := sm.offsets.getD idx (0 : UInt32)
       if (ow >>> (1 : UInt32)) == d32 && hexprEqFO (sm.keys.getD idx HExpr.dummy) e then
-        .hit (sm.vals.getD idx HExpr.dummy) ((ow &&& (1 : UInt32)) != (0 : UInt32))
+        if (ow &&& (1 : UInt32)) == (0 : UInt32) then .hit e false
+        else .hit (sm.vals.getD idx HExpr.dummy) true
       else probeGetHitLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
     else probeGetHitLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
   else .miss
@@ -3442,9 +3603,10 @@ def rehashPut {md : Mode} (dst : SubstMemo md) (h ow : UInt32) (k v : HExpr md) 
     let idx :=
       if eps.getD idx0 (0 : UInt32) != ep then idx0
       else probeEmptySlot eps ep m idx0 15 ((startSlot + (1 : UInt32)) &&& m)
+    let vs' := if (ow &&& (1 : UInt32)) == (0 : UInt32) then vs else vs.setIfInBounds idx v
     ⟨eps.setIfInBounds idx ep, hs.setIfInBounds idx (h ||| (0 : UInt32)),
      offs.setIfInBounds idx (ow ||| (0 : UInt32)), ks.setIfInBounds idx k,
-     vs.setIfInBounds idx v, ep, m, lv + (1 : UInt32)⟩
+     vs', ep, m, lv + (1 : UInt32)⟩
 
 def rehashLoop {md : Mode} (oldEps oldHs oldOffs : Array UInt32)
     (oldKs oldVs : Array (HExpr md)) (ep : UInt32) :
@@ -3452,13 +3614,15 @@ def rehashLoop {md : Mode} (oldEps oldHs oldOffs : Array UInt32)
   | 0, _, dst => dst
   | fuel + 1, i, dst =>
     if oldEps.getD i (0 : UInt32) == ep then
-      let dst1 := rehashPut dst (oldHs.getD i (0 : UInt32)) (oldOffs.getD i (0 : UInt32))
-        (oldKs.getD i HExpr.dummy) (oldVs.getD i HExpr.dummy)
+      let ow := oldOffs.getD i (0 : UInt32)
+      let v := if (ow &&& (1 : UInt32)) == (0 : UInt32) then HExpr.dummy else oldVs.getD i HExpr.dummy
+      let dst1 := rehashPut dst (oldHs.getD i (0 : UInt32)) ow (oldKs.getD i HExpr.dummy) v
       rehashLoop oldEps oldHs oldOffs oldKs oldVs ep fuel (i + 1) dst1
     else
       rehashLoop oldEps oldHs oldOffs oldKs oldVs ep fuel (i + 1) dst
 
-/-- Destructuring linear-RC 16-probe insert with packed `changed` bit and live-preserving doubling. -/
+/-- Destructuring linear-RC 16-probe insert with packed `changed` bit and live-preserving doubling.
+When `ch == false`, skips `vs.setIfInBounds` completely (zero dirty cache line / RC churn on `vals`). -/
 def setFlag {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat)
     (v : HExpr md) (ch : Bool) : SubstMemo md :=
   if Nat.blt d 1073741824 then
@@ -3487,9 +3651,10 @@ def setFlag {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat)
         let idx :=
           if eps.getD idx0 (0 : UInt32) != ep then idx0
           else probeEmptySlot eps ep m idx0 15 ((startSlot + (1 : UInt32)) &&& m)
+        let vs' := if ch then vs.setIfInBounds idx v else vs
         ⟨eps.setIfInBounds idx ep, hs.setIfInBounds idx (h ||| (0 : UInt32)),
          offs.setIfInBounds idx (ow ||| (0 : UInt32)), ks.setIfInBounds idx e,
-         vs.setIfInBounds idx v, ep, m, lv + (1 : UInt32)⟩
+         vs', ep, m, lv + (1 : UInt32)⟩
   else sm
 
 /-- Destructuring linear-RC 16-probe insert (for boolean/unit walks). -/
@@ -3863,7 +4028,7 @@ structure HSubstRes (md : Mode) where
 /-- Pointer-preserving, hash-consing DAG-memoized `hInst1` (linear RC=1!). -/
 def hInst1MemoGo {md : Mode} (v : HExpr md) (d : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.ble (HExpr.bvarBound e) d then ⟨e, false, sm, ic⟩
+  if hBVarBoundLe e d then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then ⟨hInst1 e v d, true, sm, ic⟩
   else
     match e with
@@ -3936,7 +4101,7 @@ def hInst1MemoGo {md : Mode} (v : HExpr md) (d : Nat) (e : HExpr md)
 /-- Pointer-preserving, hash-consing DAG-memoized `hInstListClosed` (linear RC=1!). -/
 def hInstListClosedMemoGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.ble (HExpr.bvarBound e) d then ⟨e, false, sm, ic⟩
+  if hBVarBoundLe e d then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then ⟨hInstListClosed e vs d, true, sm, ic⟩
   else
     match e with
@@ -4008,7 +4173,7 @@ def hInstListClosedMemoGo {md : Mode} (vs : List (HExpr md)) (d : Nat) (e : HExp
 /-- Pointer-preserving, hash-consing DAG-memoized `hAbstract1` (linear RC=1!). -/
 def hAbstract1MemoGo {md : Mode} (d k : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.ble (HExpr.fvarBound e) d then ⟨e, false, sm, ic⟩
+  if hFVarBoundLe e d then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then
     let r := hAbstract1Go d k e
     ⟨r, !hexprEqFO r e, sm, ic⟩
@@ -4081,7 +4246,7 @@ def hAbstract1MemoGo {md : Mode} (d k : Nat) (e : HExpr md)
 /-- Pointer-preserving, hash-consing DAG-memoized `hAbstractRange` (linear RC=1!). -/
 def hAbstractRangeMemoGo {md : Mode} (d hi c : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.ble (HExpr.fvarBound e) d then ⟨e, false, sm, ic⟩
+  if hFVarBoundLe e d then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then
     let r := hAbstractRangeGo d hi c e
     ⟨r, !hexprEqFO r e, sm, ic⟩
@@ -4156,7 +4321,7 @@ def hAbstractRangeMemoGo {md : Mode} (d hi c : Nat) (e : HExpr md)
 /-- Pointer-preserving, hash-consing DAG-memoized `hInstLevelParams` (linear RC=1!). -/
 def hInstLevelParamsMemoGo {md : Mode} (ks : List LevelParam) (us : List Level)
     (e : HExpr md) (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.beq (HExpr.maxLP e) 0 then ⟨e, false, sm, ic⟩
+  if hMaxLPZero e then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then
     let r := hInstLevelParamsGo ks us e
     ⟨r, !hexprEqFO r e, sm, ic⟩
@@ -4384,15 +4549,15 @@ def empty {md : Mode} (whnfCap : Nat := 16384) (inferCap : Nat := 32768)
     inferIOC       := ExprCache.empty (if Nat.blt inferCap 32 then inferCap else inferCap / 4)
     annotC         := AnnotCache.empty (if Nat.blt inferCap 32 then inferCap else inferCap / 2)
     defeqC         := DefEqCache.empty defeqCap
-    lvlEquivC      := LvlEquivCache.empty 4096
+    lvlEquivC      := LvlEquivCache.empty 1024
     constTyC       := ConstInstCache.empty constCap
     constValC      := ConstInstCache.empty (if Nat.blt constCap 32 then constCap else constCap / 2)
     ruleBodyC      := RuleBodyCache.empty (if Nat.blt constCap 32 then constCap else constCap / 4)
-    substM         := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 8192)
+    substM         := SubstMemo.empty (if Nat.blt inferCap 32 then inferCap else 2048)
     internC        := InternCache.empty
       (if Nat.blt inferCap 512 then inferCap
        else if Nat.blt inferCap 4096 then 4096
-       else 16384) }
+       else 8192) }
 
 /-- Destructuring linear-RC cache updaters (drop outer `CheckCache` box BEFORE
 mutating inner `Array`s so `lean_array_fset` mutates in-place with RC=1, zero copy!). -/
@@ -4464,7 +4629,7 @@ def setRuleBody {md : Mode} : CheckCache md → Key md → Key md → List Level
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
     ⟨wc.maybeReset 65536, wcc.maybeReset 32768, wf.maybeReset 65536,
      inf.maybeReset 65536, iio.maybeReset 32768, ann.maybeReset 32768,
-     deq.maybeReset 65536, lvl, cty, cval, rb, sm, ic.bump⟩
+     deq.maybeReset 65536, lvl, cty, cval, rb, sm.shrinkIfBig, ic.bump⟩
 
 @[inline] def internAppC {md : Mode} : CheckCache md → HExpr md → HExpr md → HSubstCacheRes md
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>
@@ -4539,7 +4704,7 @@ def mkAppNArrRevGo {md : Mode} (f : HExpr md) (argsRev : Array (HExpr md)) :
 
 /-- Small-term O(1)-indexed array substitution (`fvs` stored outermost-first, i.e. reverse of `subsRev`). -/
 def hInstArrClosedGo {md : Mode} (fvs : Array (HExpr md)) (d : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.bvarBound e) d then e
+  if hBVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ i =>
@@ -4560,7 +4725,7 @@ def hInstArrClosedGo {md : Mode} (fvs : Array (HExpr md)) (d : Nat) (e : HExpr m
 /-- Pointer-preserving, hash-consing DAG-memoized O(1)-array substitution (`fvs` outermost-first). -/
 def hInstArrClosedMemoGo {md : Mode} (fvs : Array (HExpr md)) (d : Nat) (e : HExpr md)
     (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.ble (HExpr.bvarBound e) d then ⟨e, false, sm, ic⟩
+  if hBVarBoundLe e d then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then ⟨hInstArrClosedGo fvs d e, true, sm, ic⟩
   else
     match e with
@@ -4638,7 +4803,7 @@ def hInstArrClosedMemoGo {md : Mode} (fvs : Array (HExpr md)) (d : Nat) (e : HEx
 (innermost-first, semantics identical to `hInstListClosed e ((argsRev.toList.drop base).take count) d`). -/
 def hInstArrRevRangeGo {md : Mode} (argsRev : Array (HExpr md)) (base count : Nat)
     (d : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.bvarBound e) d then e
+  if hBVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ i =>
@@ -4665,7 +4830,7 @@ def hInstArrRevRangeGo {md : Mode} (argsRev : Array (HExpr md)) (base count : Na
 `argsRev[base .. base + count - 1]` (zero `List` allocation, zero `Array` copy). -/
 def hInstArrRevRangeMemoGo {md : Mode} (argsRev : Array (HExpr md)) (base count : Nat)
     (d : Nat) (e : HExpr md) (sm : SubstMemo md) (ic : InternCache md) : HSubstRes md :=
-  if Nat.ble (HExpr.bvarBound e) d then ⟨e, false, sm, ic⟩
+  if hBVarBoundLe e d then ⟨e, false, sm, ic⟩
   else if hIsSmallMeta e.metaW then ⟨hInstArrRevRangeGo argsRev base count d e, true, sm, ic⟩
   else
     match e with
@@ -4755,7 +4920,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
 (fast-paths small `< 63`-node terms with small `v` so `InternCache` sharing is preserved!). -/
 @[inline] def inst1C {md : Mode} (e v : HExpr md) (d : Nat) (c : CheckCache md) :
     HSubstCacheRes md :=
-  if Nat.ble (HExpr.bvarBound e) d then ⟨e, c⟩
+  if hBVarBoundLe e d then ⟨e, c⟩
   else if hIsSmallMeta e.metaW then ⟨hInst1 e v d, c⟩
   else
     match e with
@@ -4780,7 +4945,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
   match vs with
   | [] => ⟨e, c⟩
   | v :: rest =>
-    if Nat.ble (HExpr.bvarBound e) d then ⟨e, c⟩
+    if hBVarBoundLe e d then ⟨e, c⟩
     else if hIsSmallMeta e.metaW then
       match rest with
       | [] => ⟨hInst1 e v d, c⟩
@@ -4811,7 +4976,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
 (`fvs` stored outermost-first, semantics identical to `instListClosedC e fvs.toList.reverse d`). -/
 @[inline] def instArrRevC {md : Mode} (e : HExpr md) (fvs : Array (HExpr md)) (d : Nat)
     (c : CheckCache md) : HSubstCacheRes md :=
-  if Nat.beq fvs.size 0 || Nat.ble (HExpr.bvarBound e) d then ⟨e, c⟩
+  if Nat.beq fvs.size 0 || hBVarBoundLe e d then ⟨e, c⟩
   else if Nat.beq fvs.size 1 then c.inst1C e (fvs.getD 0 HExpr.dummy) d
   else if hIsSmallMeta e.metaW then ⟨hInstArrClosedGo fvs d e, c⟩
   else
@@ -4833,7 +4998,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
 (zero `List` allocation, zero `Array` copy, skips `SubstMemo.bump` on small bodies!). -/
 @[inline] def instArrRevRangeC {md : Mode} (e : HExpr md) (argsRev : Array (HExpr md))
     (base count d : Nat) (c : CheckCache md) : HSubstCacheRes md :=
-  if Nat.beq count 0 || Nat.ble (HExpr.bvarBound e) d then ⟨e, c⟩
+  if Nat.beq count 0 || hBVarBoundLe e d then ⟨e, c⟩
   else if Nat.beq count 1 then c.inst1C e (argsRev.getD base HExpr.dummy) d
   else if hIsSmallMeta e.metaW then ⟨hInstArrRevRangeGo argsRev base count d e, c⟩
   else
@@ -4856,7 +5021,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
 (fast-paths small `< 16`-node terms with zero `SubstMemo.bump`!). -/
 @[inline] def abstract1C {md : Mode} (e : HExpr md) (d k : Nat) (c : CheckCache md) :
     HSubstCacheRes md :=
-  if Nat.ble (HExpr.fvarBound e) d then ⟨e, c⟩
+  if hFVarBoundLe e d then ⟨e, c⟩
   else if hIsSmallMeta e.metaW then ⟨hAbstract1Go d k e, c⟩
   else
     match e with
@@ -4873,7 +5038,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
 @[inline] def abstractRangeC {md : Mode} (e : HExpr md) (d k ch : Nat) (c : CheckCache md) :
     HSubstCacheRes md :=
   if Nat.beq k 0 then ⟨e, c⟩
-  else if Nat.ble (HExpr.fvarBound e) d then ⟨e, c⟩
+  else if hFVarBoundLe e d then ⟨e, c⟩
   else if Nat.beq k 1 then abstract1C e d ch c
   else if hIsSmallMeta e.metaW then ⟨hAbstractRangeGo d (d + k) ch e, c⟩
   else
@@ -4895,7 +5060,7 @@ def hListLongerThan {md : Mode} : Nat → List (HExpr md) → Bool
   match ks with
   | [] => ⟨e, c⟩
   | _ :: _ =>
-    if Nat.beq (HExpr.maxLP e) 0 then ⟨e, c⟩
+    if hMaxLPZero e then ⟨e, c⟩
     else if hIsSmallMeta e.metaW then ⟨hInstLevelParamsGo ks us e, c⟩
     else
       match e with
@@ -4932,7 +5097,7 @@ structure HFvarListMemoRes (md : Mode) where
 /-- DAG-memoized `hFvarTypesWscoped` (`tag` parameter prevents constant-0 `probeGetHitLoop` unrolling, O(DAG size)). -/
 def hFvarTypesWscopedMemoGo {md : Mode} (tag : Nat) (e : HExpr md) (sm : SubstMemo md) :
     HBoolMemoRes md :=
-  if Nat.beq (HExpr.fvarBound e) 0 then ⟨true, sm⟩
+  if hFVarBoundZero e then ⟨true, sm⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨true, sm⟩
@@ -4940,7 +5105,7 @@ def hFvarTypesWscopedMemoGo {md : Mode} (tag : Nat) (e : HExpr md) (sm : SubstMe
       match sm.getHit e tag with
       | .hit _ _ => ⟨true, sm⟩
       | .miss =>
-        if !Nat.ble (HExpr.fvarBound ty) idx then ⟨false, sm⟩
+        if !hFVarBoundLe ty idx then ⟨false, sm⟩
         else
           match hFvarTypesWscopedMemoGo tag ty sm with
           | ⟨true, sm1⟩ => ⟨true, sm1.set e tag e⟩
@@ -5003,7 +5168,7 @@ def hFvarPairInList {md : Mode} (idx : Nat) (ty : HExpr md) : List (Nat × HExpr
 /-- DAG-memoized collection of distinct `(idx, ty)` `.fvar` leaves of `e` (O(DAG size)). -/
 def hCollectFvarLeavesMemoGo {md : Mode} (tag : Nat) (e : HExpr md)
     (acc : List (Nat × HExpr md)) (sm : SubstMemo md) : HFvarListMemoRes md :=
-  if Nat.beq (HExpr.fvarBound e) 0 then ⟨acc, sm⟩
+  if hFVarBoundZero e then ⟨acc, sm⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨acc, sm⟩
@@ -5058,7 +5223,7 @@ def hCollectFvarLeavesMemoGo {md : Mode} (tag : Nat) (e : HExpr md)
 /-- DAG-memoized check that every `.fvar` leaf of `e` belongs to `allowed` (O(DAG size)). -/
 def hCheckFvarLeavesInMemoGo {md : Mode} (tag : Nat) (allowed : List (Nat × HExpr md))
     (e : HExpr md) (sm : SubstMemo md) : HBoolMemoRes md :=
-  if Nat.beq (HExpr.fvarBound e) 0 then ⟨true, sm⟩
+  if hFVarBoundZero e then ⟨true, sm⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => ⟨true, sm⟩
@@ -5117,13 +5282,13 @@ def hCheckFvarLeavesInMemoGo {md : Mode} (tag : Nat) (allowed : List (Nat × HEx
 
 def hExprListAllFvarClosed {md : Mode} : List (HExpr md) → Bool
   | [] => true
-  | e :: rest => Nat.beq (HExpr.fvarBound e) 0 && hExprListAllFvarClosed rest
+  | e :: rest => hFVarBoundZero e && hExprListAllFvarClosed rest
 
 def hFvarTypesWscopedListMemoGo {md : Mode} (d : Nat) :
     List (HExpr md) → SubstMemo md → HBoolMemoRes md
   | [], sm => ⟨true, sm⟩
   | e :: rest, sm =>
-    if !Nat.ble (HExpr.fvarBound e) d then ⟨false, sm⟩
+    if !hFVarBoundLe e d then ⟨false, sm⟩
     else
       match hFvarTypesWscopedMemoGo 0 e sm with
       | ⟨false, sm1⟩ => ⟨false, sm1⟩
@@ -5140,8 +5305,8 @@ def hCheckFvarLeavesListMemoGo {md : Mode} (allowed : List (Nat × HExpr md)) :
 /-- O(DAG size) linear-RC `CheckCache`-threaded `hWscoped`. -/
 @[inline] def hWscopedC {md : Mode} (d : Nat) (e : HExpr md) (c : CheckCache md) :
     HBoolCacheRes md :=
-  if !Nat.ble (HExpr.fvarBound e) d then ⟨false, c⟩
-  else if Nat.beq (HExpr.fvarBound e) 0 then ⟨true, c⟩
+  if !hFVarBoundLe e d then ⟨false, c⟩
+  else if hFVarBoundZero e then ⟨true, c⟩
   else
     match c with
     | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
@@ -5162,7 +5327,7 @@ def hCheckFvarLeavesListMemoGo {md : Mode} (allowed : List (Nat × HExpr md)) :
 @[inline] def hExprListFvarLeavesSubC {md : Mode} (target : HExpr md) (es : List (HExpr md))
     (c : CheckCache md) : HBoolCacheRes md :=
   if hExprListAllFvarClosed es then ⟨true, c⟩
-  else if Nat.beq (HExpr.fvarBound target) 0 then ⟨false, c⟩
+  else if hFVarBoundZero target then ⟨false, c⟩
   else
     match c with
     | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
@@ -6943,7 +7108,7 @@ end DualArena
 /-- Guarded `HExpr` bulk instantiation for a `bvar`-closed `SubstRAL` at `d ≥ 1`
 (`O(1)` closed skip + `O(log L)` lookup + `O(1)` stack depth). -/
 def hInstRALClosedGo {md : Mode} (vs : SubstRAL (HExpr md)) (d : Nat) (e : HExpr md) : HExpr md :=
-  if Nat.ble (HExpr.bvarBound e) d then e
+  if hBVarBoundLe e d then e
   else
     match e with
     | .bvar _ _ i =>
@@ -6962,7 +7127,7 @@ def hInstRALClosedGo {md : Mode} (vs : SubstRAL (HExpr md)) (d : Nat) (e : HExpr
 
 /-- Specialized `d = 0` guarded `HExpr` bulk instantiation over `SubstRAL`. -/
 def hInstRALClosedGo0 {md : Mode} (vs : SubstRAL (HExpr md)) (e : HExpr md) : HExpr md :=
-  if Nat.beq (HExpr.bvarBound e) 0 then e
+  if hBVarBoundZero e then e
   else
     match e with
     | .bvar _ _ i =>
@@ -6983,7 +7148,7 @@ def hInstRALClosedGo0 {md : Mode} (vs : SubstRAL (HExpr md)) (e : HExpr md) : HE
     (d : Nat := 0) : HExpr md :=
   if Nat.beq vs.len 0 then e
   else match d with
-    | 0 => if Nat.beq (HExpr.bvarBound e) 0 then e else hInstRALClosedGo0 vs e
-    | _ => if Nat.ble (HExpr.bvarBound e) d then e else hInstRALClosedGo vs d e
+    | 0 => if hBVarBoundZero e then e else hInstRALClosedGo0 vs e
+    | _ => if hBVarBoundLe e d then e else hInstRALClosedGo vs d e
 
 end Ix.Kernel

@@ -3648,10 +3648,10 @@ structure HResolveCacheRes (md : Mode) where
   cache : CheckCache md
 
 /-- DAG-memoized `hConstsResolveAt` reusing `SubstMemo` (precomputed `natOk`/`strOk`, zero-alloc
-`ctx.hasAt`, `!hShouldInternMeta` `< 16` cutoff). -/
+`ctx.hasAt`, `hIsSmallMeta` `< 64` cutoff). -/
 def hConstsResolveAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
     (natOk strOk : Bool) (e : HExpr md) (sm : SubstMemo md) : HResolveRes md :=
-  if !hShouldInternMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, sm⟩
+  if hIsSmallMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, sm⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ => ⟨true, sm⟩
@@ -3722,7 +3722,7 @@ def hConstsResolveAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
     (c : CheckCache md) : HResolveCacheRes md :=
   let natOk := ctx.hasNat
   let strOk := ctx.hasStr
-  if !hShouldInternMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, c⟩
+  if hIsSmallMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, c⟩
   else
     match c with
     | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
@@ -4262,105 +4262,131 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : UnliftCache md :=
     mask   := UInt32.ofNat (cap - 1)
     clock  := (0 : UInt32) }
 
-@[inline] def get? {md : Mode} (c : UnliftCache md) (e : HExpr md) : Option (Expr md) :=
-  let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-  let i0 := base
-  if c.hashes.getD i0 (0 : UInt32) == h && hexprEqFO (c.keys.getD i0 HExpr.dummy) e then
-    some (c.vals.getD i0 (.bvar 0))
+/-- Slow path for ways 1..3 of 4-way `UnliftCache.get?` (stops early on the first empty `0` slot
+since `UnliftCache.setWithHash` fills ways 0→3 in order and never clears slots). -/
+@[noinline] def getSlow? {md : Mode} (c : UnliftCache md) (h : UInt32) (base : Nat)
+    (e : HExpr md) : Option (Expr md) :=
+  let i1 := base + 1
+  let h1 := c.hashes.getD i1 (0 : UInt32)
+  if h1 == (0 : UInt32) then none
+  else if h1 == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
+    some (c.vals.getD i1 (.bvar 0))
   else
-    let i1 := base + 1
-    if c.hashes.getD i1 (0 : UInt32) == h && hexprEqFO (c.keys.getD i1 HExpr.dummy) e then
-      some (c.vals.getD i1 (.bvar 0))
+    let i2 := base + 2
+    let h2 := c.hashes.getD i2 (0 : UInt32)
+    if h2 == (0 : UInt32) then none
+    else if h2 == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
+      some (c.vals.getD i2 (.bvar 0))
     else
-      let i2 := base + 2
-      if c.hashes.getD i2 (0 : UInt32) == h && hexprEqFO (c.keys.getD i2 HExpr.dummy) e then
-        some (c.vals.getD i2 (.bvar 0))
-      else
-        let i3 := base + 3
-        if c.hashes.getD i3 (0 : UInt32) == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
-          some (c.vals.getD i3 (.bvar 0))
-        else none
+      let i3 := base + 3
+      let h3 := c.hashes.getD i3 (0 : UInt32)
+      if h3 == h && hexprEqFO (c.keys.getD i3 HExpr.dummy) e then
+        some (c.vals.getD i3 (.bvar 0))
+      else none
 
-@[inline] def set {md : Mode} (c : UnliftCache md) (e : HExpr md) (v : Expr md) : UnliftCache md :=
-  let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
+/-- Inline probe-0 fast path using an already-extracted `HExpr` hash word (zero `e.hash` switch,
+immediate `none` on empty way 0, `@[noinline]` slow path for ways 1..3). -/
+@[inline] def getWithHash? {md : Mode} (c : UnliftCache md) (eh : UInt64)
+    (e : HExpr md) : Option (Expr md) :=
+  let h := hNonZeroHash32 (eh ||| (0 : UInt64))
+  let base := ((h &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
+  let h0 := c.hashes.getD base (0 : UInt32)
+  if h0 == (0 : UInt32) then none
+  else if h0 == h && hexprEqFO (c.keys.getD base HExpr.dummy) e then
+    some (c.vals.getD base (.bvar 0))
+  else c.getSlow? h base e
+
+@[inline] def get? {md : Mode} (c : UnliftCache md) (e : HExpr md) : Option (Expr md) :=
+  c.getWithHash? e.hash e
+
+/-- Linear-RC 4-way insert using an already-extracted `HExpr` hash word (zero `e.hash` switch,
+zero `ks.getD` / `hexprEqFO` reads — `hToExprMemo` only inserts after a `getWithHash?` miss). -/
+@[noinline] def setWithHash {md : Mode} (c : UnliftCache md) (eh : UInt64)
+    (e : HExpr md) (v : Expr md) : UnliftCache md :=
+  let h := hNonZeroHash32 (eh ||| (0 : UInt64))
   match c with
   | ⟨hs, ks, vs, m, clk⟩ =>
     let base := ((h &&& m) &&& (0xfffffffc : UInt32)).toNat
-    let i0 := base
-    let h0 := hs.getD i0 (0 : UInt32)
     let idx :=
-      if h0 == (0 : UInt32) || (h0 == h && hexprEqFO (ks.getD i0 HExpr.dummy) e) then i0
-      else
-        let i1 := base + 1
-        let h1 := hs.getD i1 (0 : UInt32)
-        if h1 == (0 : UInt32) || (h1 == h && hexprEqFO (ks.getD i1 HExpr.dummy) e) then i1
-        else
-          let i2 := base + 2
-          let h2 := hs.getD i2 (0 : UInt32)
-          if h2 == (0 : UInt32) || (h2 == h && hexprEqFO (ks.getD i2 HExpr.dummy) e) then i2
-          else
-            let i3 := base + 3
-            let h3 := hs.getD i3 (0 : UInt32)
-            if h3 == (0 : UInt32) || (h3 == h && hexprEqFO (ks.getD i3 HExpr.dummy) e) then i3
-            else base + (clk &&& (3 : UInt32)).toNat
-    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e, vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+      if hs.getD base (0 : UInt32) == (0 : UInt32) then base
+      else if hs.getD (base + 1) (0 : UInt32) == (0 : UInt32) then base + 1
+      else if hs.getD (base + 2) (0 : UInt32) == (0 : UInt32) then base + 2
+      else if hs.getD (base + 3) (0 : UInt32) == (0 : UInt32) then base + 3
+      else base + (clk &&& (3 : UInt32)).toNat
+    ⟨hs.setIfInBounds idx (h ||| (0 : UInt32)), ks.setIfInBounds idx e,
+     vs.setIfInBounds idx v, m, clk + (1 : UInt32)⟩
+
+@[inline] def set {md : Mode} (c : UnliftCache md) (e : HExpr md) (v : Expr md) : UnliftCache md :=
+  c.setWithHash e.hash e v
 
 end UnliftCache
 
-/-- DAG-memoized `HExpr → Expr` unlifting (structurally recursive on `e`). -/
+/-- DAG-memoized `HExpr → Expr` unlifting (structurally recursive on `e`; bypasses `UnliftCache`
+via `HExpr.toExpr` on small subtrees `< 64` nodes to avoid cache probes, inserts, and thrashing). -/
 def hToExprMemo {md : Mode} : HExpr md → UnliftCache md → Expr md × UnliftCache md
   | .bvar _ _ i, uc => (.bvar i, uc)
   | .sort _ _ u, uc => (.sort u, uc)
   | .const _ _ n us, uc => (.const n us, uc)
   | .lit _ _ l, uc => (.lit l, uc)
-  | e@(.fvar _ _ idx ty), uc =>
-    match uc.get? e with
-    | some r => (r, uc)
-    | none =>
-      let (rt, uc1) := hToExprMemo ty uc
-      let res := .fvar idx rt
-      (res, uc1.set e res)
-  | e@(.app _ _ f a), uc =>
-    match uc.get? e with
-    | some r => (r, uc)
-    | none =>
-      let (rf, uc1) := hToExprMemo f uc
-      let (ra, uc2) := hToExprMemo a uc1
-      let res := .app rf ra
-      (res, uc2.set e res)
-  | e@(.lam _ _ ty b bm), uc =>
-    match uc.get? e with
-    | some r => (r, uc)
-    | none =>
-      let (rt, uc1) := hToExprMemo ty uc
-      let (rb, uc2) := hToExprMemo b uc1
-      let res := .lam rt rb bm
-      (res, uc2.set e res)
-  | e@(.forallE _ _ ty b bm), uc =>
-    match uc.get? e with
-    | some r => (r, uc)
-    | none =>
-      let (rt, uc1) := hToExprMemo ty uc
-      let (rb, uc2) := hToExprMemo b uc1
-      let res := .forallE rt rb bm
-      (res, uc2.set e res)
-  | e@(.letE _ _ ty v b lm), uc =>
-    match uc.get? e with
-    | some r => (r, uc)
-    | none =>
-      let (rt, uc1) := hToExprMemo ty uc
-      let (rv, uc2) := hToExprMemo v uc1
-      let (rb, uc3) := hToExprMemo b uc2
-      let res := .letE rt rv rb lm
-      (res, uc3.set e res)
-  | e@(.proj _ _ s i sub), uc =>
-    match uc.get? e with
-    | some r => (r, uc)
-    | none =>
-      let (rs, uc1) := hToExprMemo sub uc
-      let res := .proj s i rs
-      (res, uc1.set e res)
+  | e@(.fvar hh m idx ty), uc =>
+    if hIsSmallMeta m then (.fvar idx ty.toExpr, uc)
+    else
+      match uc.getWithHash? hh e with
+      | some r => (r, uc)
+      | none =>
+        let (rt, uc1) := hToExprMemo ty uc
+        let res := .fvar idx rt
+        (res, uc1.setWithHash hh e res)
+  | e@(.app hh m f a), uc =>
+    if hIsSmallMeta m then (.app f.toExpr a.toExpr, uc)
+    else
+      match uc.getWithHash? hh e with
+      | some r => (r, uc)
+      | none =>
+        let (rf, uc1) := hToExprMemo f uc
+        let (ra, uc2) := hToExprMemo a uc1
+        let res := .app rf ra
+        (res, uc2.setWithHash hh e res)
+  | e@(.lam hh m ty b bm), uc =>
+    if hIsSmallMeta m then (.lam ty.toExpr b.toExpr bm, uc)
+    else
+      match uc.getWithHash? hh e with
+      | some r => (r, uc)
+      | none =>
+        let (rt, uc1) := hToExprMemo ty uc
+        let (rb, uc2) := hToExprMemo b uc1
+        let res := .lam rt rb bm
+        (res, uc2.setWithHash hh e res)
+  | e@(.forallE hh m ty b bm), uc =>
+    if hIsSmallMeta m then (.forallE ty.toExpr b.toExpr bm, uc)
+    else
+      match uc.getWithHash? hh e with
+      | some r => (r, uc)
+      | none =>
+        let (rt, uc1) := hToExprMemo ty uc
+        let (rb, uc2) := hToExprMemo b uc1
+        let res := .forallE rt rb bm
+        (res, uc2.setWithHash hh e res)
+  | e@(.letE hh m ty v b lm), uc =>
+    if hIsSmallMeta m then (.letE ty.toExpr v.toExpr b.toExpr lm, uc)
+    else
+      match uc.getWithHash? hh e with
+      | some r => (r, uc)
+      | none =>
+        let (rt, uc1) := hToExprMemo ty uc
+        let (rv, uc2) := hToExprMemo v uc1
+        let (rb, uc3) := hToExprMemo b uc2
+        let res := .letE rt rv rb lm
+        (res, uc3.setWithHash hh e res)
+  | e@(.proj hh m s i sub), uc =>
+    if hIsSmallMeta m then (.proj s i sub.toExpr, uc)
+    else
+      match uc.getWithHash? hh e with
+      | some r => (r, uc)
+      | none =>
+        let (rs, uc1) := hToExprMemo sub uc
+        let res := .proj s i rs
+        (res, uc1.setWithHash hh e res)
 
 /-- O(1) short-circuit unlift: returns `orig` without walking when `h == origH`. -/
 @[inline] def hUnliftIfChanged {md : Mode} (orig : Expr md) (origH h : HExpr md)

@@ -428,9 +428,10 @@ def cfkReadCharListGo (ws : Array UInt32) (nWords : Nat) :
     else cfkReadCharListGo ws nWords rem rC.pos (Char.ofNat rC.val :: acc)
 
 /-- DAG-preserving decode of the bottom-up `CFK1` expression table directly into
-`Array (HExpr .anon)` ONLY (zero upfront `Expr .anon` allocation). Raw `Expr`s are
-unlifted lazily via `hToExprMemo` only when needed (skipping theorem/opaque proof terms). -/
-def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+`Array (HExpr .anon)` ONLY (zero upfront `Expr .anon` allocation, zero `PhaseAEnv`
+dependency so chunks can be decoded in parallel). Raw `Expr`s are unlifted lazily
+via `hToExprMemo` only when needed (skipping theorem/opaque proof terms). -/
+def cfkReadHExprTableGo (ws : Array UInt32) (nWords : Nat)
     (lvls : Array Level) :
     Nat → Nat → Array (HExpr .anon) → CfkRes (Array (HExpr .anon))
   | 0, pos, hAcc => ⟨true, hAcc, pos⟩
@@ -441,7 +442,7 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
       | 0 =>
         let rI := cfkReadNat ws nWords rT.pos
         if !rI.ok then ⟨false, hAcc, rI.pos⟩
-        else cfkReadHExprTableGo ctx ws nWords lvls rem rI.pos
+        else cfkReadHExprTableGo ws nWords lvls rem rI.pos
           (hAcc.push (HExpr.mkBVar rI.val))
       | 1 =>
         let rI := cfkReadNat ws nWords rT.pos
@@ -449,13 +450,13 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
         if !rI.ok || !rTy.ok || !Nat.blt rTy.val hAcc.size then ⟨false, hAcc, rTy.pos⟩
         else
           let he := HExpr.mkFVar rI.val (hAcc.getD rTy.val HExpr.dummy)
-          cfkReadHExprTableGo ctx ws nWords lvls rem rTy.pos (hAcc.push he)
+          cfkReadHExprTableGo ws nWords lvls rem rTy.pos (hAcc.push he)
       | 2 =>
         let rU := cfkReadNat ws nWords rT.pos
         if !rU.ok || !Nat.blt rU.val lvls.size then ⟨false, hAcc, rU.pos⟩
         else
           let u := lvls.getD rU.val .zero
-          cfkReadHExprTableGo ctx ws nWords lvls rem rU.pos
+          cfkReadHExprTableGo ws nWords lvls rem rU.pos
             (hAcc.push (HExpr.mkSort u))
       | 3 =>
         let rK := cfkReadKey ws nWords rT.pos
@@ -464,9 +465,8 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           let rUs := cfkReadLevelIdList ws nWords lvls rK.pos
           if !rUs.ok then ⟨false, hAcc, rUs.pos⟩
           else
-            let k := ctx.internKey rK.val
-            cfkReadHExprTableGo ctx ws nWords lvls rem rUs.pos
-              (hAcc.push (HExpr.mkConst k rUs.val))
+            cfkReadHExprTableGo ws nWords lvls rem rUs.pos
+              (hAcc.push (HExpr.mkConst rK.val rUs.val))
       | 4 =>
         let rF := cfkReadNat ws nWords rT.pos
         let rA := cfkReadNat ws nWords rF.pos
@@ -474,7 +474,7 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           ⟨false, hAcc, rA.pos⟩
         else
           let he := HExpr.mkApp (hAcc.getD rF.val HExpr.dummy) (hAcc.getD rA.val HExpr.dummy)
-          cfkReadHExprTableGo ctx ws nWords lvls rem rA.pos (hAcc.push he)
+          cfkReadHExprTableGo ws nWords lvls rem rA.pos (hAcc.push he)
       | 5 =>
         let rTy := cfkReadNat ws nWords rT.pos
         let rB := cfkReadNat ws nWords rTy.pos
@@ -485,7 +485,7 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           if !rBm.ok then ⟨false, hAcc, rBm.pos⟩
           else
             let he := HExpr.mkLam (hAcc.getD rTy.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rBm.val
-            cfkReadHExprTableGo ctx ws nWords lvls rem rBm.pos (hAcc.push he)
+            cfkReadHExprTableGo ws nWords lvls rem rBm.pos (hAcc.push he)
       | 6 =>
         let rTy := cfkReadNat ws nWords rT.pos
         let rB := cfkReadNat ws nWords rTy.pos
@@ -496,7 +496,7 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           if !rBm.ok then ⟨false, hAcc, rBm.pos⟩
           else
             let he := HExpr.mkForallE (hAcc.getD rTy.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rBm.val
-            cfkReadHExprTableGo ctx ws nWords lvls rem rBm.pos (hAcc.push he)
+            cfkReadHExprTableGo ws nWords lvls rem rBm.pos (hAcc.push he)
       | 7 =>
         let rTy := cfkReadNat ws nWords rT.pos
         let rV := cfkReadNat ws nWords rTy.pos
@@ -510,13 +510,13 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           else
             let he := HExpr.mkLetE (hAcc.getD rTy.val HExpr.dummy)
               (hAcc.getD rV.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rLm.val
-            cfkReadHExprTableGo ctx ws nWords lvls rem rLm.pos (hAcc.push he)
+            cfkReadHExprTableGo ws nWords lvls rem rLm.pos (hAcc.push he)
       | 8 =>
         let rN := cfkReadBigNat ws nWords rT.pos
         if !rN.ok then ⟨false, hAcc, rN.pos⟩
         else
           let lit := Literal.natVal rN.val
-          cfkReadHExprTableGo ctx ws nWords lvls rem rN.pos
+          cfkReadHExprTableGo ws nWords lvls rem rN.pos
             (hAcc.push (HExpr.mkLit lit))
       | 9 =>
         let rLen := cfkReadNat ws nWords rT.pos
@@ -527,7 +527,7 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           if !rCs.ok then ⟨false, hAcc, rCs.pos⟩
           else
             let lit := Literal.strVal (String.ofList rCs.val)
-            cfkReadHExprTableGo ctx ws nWords lvls rem rCs.pos
+            cfkReadHExprTableGo ws nWords lvls rem rCs.pos
               (hAcc.push (HExpr.mkLit lit))
       | 10 =>
         let rS := cfkReadKey ws nWords rT.pos
@@ -538,9 +538,8 @@ def cfkReadHExprTableGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Na
           if !rIdx.ok || !rSub.ok || !Nat.blt rSub.val hAcc.size then
             ⟨false, hAcc, rSub.pos⟩
           else
-            let s := ctx.internKey rS.val
-            let he := HExpr.mkProj s rIdx.val (hAcc.getD rSub.val HExpr.dummy)
-            cfkReadHExprTableGo ctx ws nWords lvls rem rSub.pos (hAcc.push he)
+            let he := HExpr.mkProj rS.val rIdx.val (hAcc.getD rSub.val HExpr.dummy)
+            cfkReadHExprTableGo ws nWords lvls rem rSub.pos (hAcc.push he)
       | _ => ⟨false, hAcc, rT.pos⟩
 
 /-! ## Full `Declaration .anon` and `Evidences .anon` decoders -/
@@ -1596,63 +1595,108 @@ def nativeEnvEmpty (capHint : Nat) : PhaseAEnv :=
   ⟨FinalHEnv.empty cap true, 0, 0, KeyTrie.empty, [], Array.emptyWithCapacity capHint,
    indCache, lc, uc, false⟩
 
+/-- Pre-decoded `CFK1` chunk produced by `nativeDecodeChunk` (parallelizable across
+CPU cores with zero dependency on `PhaseAEnv`), retaining only the compact evidence
+and declaration tail (`tailWords`) plus the decoded `lvls` and `hExprs` tables. -/
+structure DecodedCfkChunk where
+  ok        : Bool
+  declCount : Nat
+  taskCount : Nat
+  nWords    : Nat
+  tailWords : Array UInt32
+  lvls      : Array Level
+  hExprs    : Array (HExpr .anon)
+
+/-- Cold failure value for `nativeDecodeChunk`. -/
+@[noinline] def cfkFailDecodedChunk : DecodedCfkChunk :=
+  ⟨false, 0, 0, 0, #[], #[], #[]⟩
+
+instance : Inhabited DecodedCfkChunk := ⟨cfkFailDecodedChunk⟩
+
+/-- Pure-total IxCC-compatible `UInt32` slice `ws[pos .. pos + rem)` (zero `USize`). -/
+def cfkSliceU32Go (ws : Array UInt32) : Nat → Nat → Array UInt32 → Array UInt32
+  | 0, _, acc => acc
+  | rem + 1, pos, acc =>
+    cfkSliceU32Go ws rem (pos + 1) (acc.push (ws.getD pos (0 : UInt32)))
+
+/-- Parallelizable front half of `CFK1` Phase-A ingestion: validates the chunk header
+and bounds, decodes `lvls` and `hExprs` with zero `PhaseAEnv` dependency, and slices
+only the compact evidence/declaration tail into `tailWords` so the full chunk buffer
+can be dropped immediately. -/
+def nativeDecodeChunk (words : Array UInt32) (byteLen : Nat) : DecodedCfkChunk :=
+  let nWords := byteLen / 4
+  if Nat.blt nWords 3 || !Nat.beq (byteLen % 4) 0 || Nat.blt words.size nWords then
+    cfkFailDecodedChunk
+  else
+    let magic := words.getD 0 (0 : UInt32)
+    if magic != cfk1Magic then cfkFailDecodedChunk
+    else
+      let declCount := (words.getD 1 (0 : UInt32)).toNat
+      let taskCount := (words.getD 2 (0 : UInt32)).toNat
+      -- Full-declaration `CFK1` payload:
+      -- `numLevels`, levels, `numExprs`, exprs, `numEvEntries`, evidences, `declCount` decls
+      let rNL := cfkReadNat words nWords 3
+      if !rNL.ok || !Nat.ble rNL.val (nWords - rNL.pos) then cfkFailDecodedChunk
+      else
+        let rLvls := cfkReadLevelTableGo words nWords rNL.val rNL.pos
+          (Array.emptyWithCapacity rNL.val)
+        if !rLvls.ok then cfkFailDecodedChunk
+        else
+          let rNE := cfkReadNat words nWords rLvls.pos
+          if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then cfkFailDecodedChunk
+          else
+            let rHExprs := cfkReadHExprTableGo words nWords rLvls.val rNE.val rNE.pos
+              (Array.emptyWithCapacity rNE.val)
+            if !rHExprs.ok then cfkFailDecodedChunk
+            else
+              let tailLen := nWords - rHExprs.pos
+              let tailWords := cfkSliceU32Go words tailLen rHExprs.pos
+                (Array.emptyWithCapacity tailLen)
+              ⟨true, declCount, taskCount, tailLen, tailWords, rLvls.val, rHExprs.val⟩
+
+/-- Serial installation half of `CFK1` Phase-A ingestion: decodes evidences and
+declarations from a pre-decoded `DecodedCfkChunk` into `env`, synchronously checking
+non-parallel declarations via `checkDeclNativeSeq` and queueing verified-hint Phase-B
+tasks. -/
+def nativeInstallDecodedChunk (env : PhaseAEnv) (chunk : DecodedCfkChunk) : PhaseAEnv :=
+  match env, chunk with
+  | ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩,
+    ⟨ok, declCount, taskCount, nWords, tailWords, lvls, hExprs⟩ =>
+    if failed || !ok then cfkFailEnv
+    else
+      let rNEv := cfkReadNat tailWords nWords 0
+      if !rNEv.ok || !Nat.ble rNEv.val (nWords - rNEv.pos) then
+        cfkFailEnv
+      else
+        let nExprs := hExprs.size
+        let decUcCap :=
+          if Nat.ble nExprs 64 then 64
+          else if Nat.ble nExprs 512 then 512
+          else if Nat.ble nExprs 4096 then 2048
+          else 4096
+        let rEv := cfkReadEvidencesGo tailWords nWords hExprs rNEv.val rNEv.pos ev
+          (UnliftCache.empty decUcCap)
+        if !rEv.ok then cfkFailEnv
+        else
+          let prevTasks := tasks.size
+          let w0 : CfkPhaseAWork :=
+            ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, rEv.uc, rEv.pos⟩
+          match cfkProcessDeclsGo tailWords nWords lvls hExprs rEv.val declCount w0 with
+          | ⟨ok1, ctx1, limit1, natOpCount1, indTrie1, tasks1, cache1, lc1, uc1, _, pos1⟩ =>
+            if !ok1 || !Nat.beq pos1 nWords ||
+                !Nat.beq (tasks1.size - prevTasks) taskCount then
+              cfkFailEnv
+            else
+              ⟨ctx1.refreshCaps limit1, limit1, natOpCount1, indTrie1, rEv.val, tasks1,
+               cache1, lc1, uc1, false⟩
+
 /-- Root 2: decode one full-declaration `CFK1` `Array UInt32` chunk (`byteLen` valid bytes),
 synchronously verify all non-parallel declarations in Phase A via `checkDeclNativeSeq`,
 and queue verified-hint parallel Phase-B tasks into `env`. Always runs full `CFK1` decoding
 (zero in-band test shortcut). -/
 def nativeEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv :=
-  match env with
-  | ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩ =>
-    if failed then cfkFailEnv
-    else
-      let nWords := byteLen / 4
-      if Nat.blt nWords 3 || !Nat.beq (byteLen % 4) 0 || Nat.blt words.size nWords then cfkFailEnv
-      else
-        let magic := words.getD 0 (0 : UInt32)
-        if magic != cfk1Magic then cfkFailEnv
-        else
-          let declCount := (words.getD 1 (0 : UInt32)).toNat
-          let taskCount := (words.getD 2 (0 : UInt32)).toNat
-          -- Full-declaration `CFK1` payload:
-          -- `numLevels`, levels, `numExprs`, exprs, `numEvEntries`, evidences, `declCount` decls
-          let rNL := cfkReadNat words nWords 3
-          if !rNL.ok || !Nat.ble rNL.val (nWords - rNL.pos) then cfkFailEnv
-          else
-            let rLvls := cfkReadLevelTableGo words nWords rNL.val rNL.pos
-              (Array.emptyWithCapacity rNL.val)
-            if !rLvls.ok then cfkFailEnv
-            else
-              let rNE := cfkReadNat words nWords rLvls.pos
-              if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then cfkFailEnv
-              else
-                let rHExprs := cfkReadHExprTableGo ctx words nWords rLvls.val rNE.val rNE.pos
-                  (Array.emptyWithCapacity rNE.val)
-                if !rHExprs.ok then cfkFailEnv
-                else
-                  let rNEv := cfkReadNat words nWords rHExprs.pos
-                  if !rNEv.ok || !Nat.ble rNEv.val (nWords - rNEv.pos) then
-                    cfkFailEnv
-                  else
-                    let decUcCap :=
-                      if Nat.ble rNE.val 64 then 64
-                      else if Nat.ble rNE.val 512 then 512
-                      else if Nat.ble rNE.val 4096 then 2048
-                      else 4096
-                    let rEv := cfkReadEvidencesGo words nWords rHExprs.val rNEv.val rNEv.pos ev
-                      (UnliftCache.empty decUcCap)
-                    if !rEv.ok then cfkFailEnv
-                    else
-                      let prevTasks := tasks.size
-                      let w0 : CfkPhaseAWork :=
-                        ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, rEv.uc, rEv.pos⟩
-                      match cfkProcessDeclsGo words nWords rLvls.val rHExprs.val rEv.val declCount w0 with
-                      | ⟨ok1, ctx1, limit1, natOpCount1, indTrie1, tasks1, cache1, lc1, uc1, _, pos1⟩ =>
-                        if !ok1 || !Nat.beq pos1 nWords ||
-                            !Nat.beq (tasks1.size - prevTasks) taskCount then
-                          cfkFailEnv
-                        else
-                          ⟨ctx1.refreshCaps limit1, limit1, natOpCount1, indTrie1, rEv.val, tasks1,
-                           cache1, lc1, uc1, false⟩
+  if env.failed then cfkFailEnv
+  else nativeInstallDecodedChunk env (nativeDecodeChunk words byteLen)
 
 /-- Construct the step-exact Phase-B view of `ctx` matching the capabilities and
 `natOp` availability recorded when `t` was queued (zero allocation when equal). -/

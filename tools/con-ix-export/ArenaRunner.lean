@@ -222,12 +222,13 @@ private def cfkcMagicLE : UInt32 := 0x434B4643
 /-- Ingest `bs` into `ConIxPhaseAEnv`, transparently unwrapping `"CFKA"` (80 B header)
 and multi-chunk `"CFKC"` framing into repeated `conix_env_add_batch` calls, or passing
 any single-buffer payload (`.ixe` v6, `.olean`/`OLPK`, `CFK1`, NDJSON) directly.
-When `"CFKC"` multi-chunk framing is detected with `threads > 1`, validates all chunk
-headers fail-closed and converts chunks into `Array UInt32` across parallel workers before
-feeding them sequentially into `conix_env_add_batch`. -/
+When `"CFKC"` multi-chunk framing is detected with `threads > 1` and `nChunks > 1`,
+validates all chunk headers fail-closed, decodes chunks in parallel via
+`Ix.Kernel.nativeDecodeChunk` (marking each valid chunk's `lvls` and `hExprs` persistent
+on its worker thread while leaving `tailWords` freeable), and installs decoded chunks
+sequentially in exact order via `Ix.Kernel.nativeInstallDecodedChunk`. -/
 private def ingestBytes (bs : ByteArray) (threads : Nat) : IO ConIxPhaseAEnv := do
   let capHint := min 1048576 (max 128 (bs.size / 128))
-  let env0 := conix_env_empty capHint
   let (payOff, payLen) :=
     if bs.size >= 80 && readU32LE bs 0 == cfkaMagicLE then
       let flags := readU32LE bs 4
@@ -239,7 +240,7 @@ private def ingestBytes (bs : ByteArray) (threads : Nat) : IO ConIxPhaseAEnv := 
     let payEnd := payOff + payLen
     if threads <= 1 || nChunks <= 1 then
       let mut cur := payOff + 8
-      let mut env := env0
+      let mut env := conix_env_empty capHint
       for _ in [0 : nChunks] do
         if cur + 4 > payEnd then
           return { env with failed := true }
@@ -256,21 +257,21 @@ private def ingestBytes (bs : ByteArray) (threads : Nat) : IO ConIxPhaseAEnv := 
       let mut cur := payOff + 8
       let maxPossible := (payEnd - cur) / 16
       if nChunks > maxPossible then
-        return { env0 with failed := true }
+        return mkFailedConIxEnv false
       let mut spans : Array (Nat × Nat) := Array.emptyWithCapacity nChunks
       let mut totalChunkBytes : Nat := 0
       for _ in [0 : nChunks] do
         if cur + 4 > payEnd then
-          return { env0 with failed := true }
+          return mkFailedConIxEnv false
         let clen := (readU32LE bs cur).toNat
         cur := cur + 4
         if clen < 12 || clen % 4 != 0 || cur + clen > payEnd then
-          return { env0 with failed := true }
+          return mkFailedConIxEnv false
         spans := spans.push (cur, clen)
         totalChunkBytes := totalChunkBytes + clen
         cur := cur + clen
       let nWorkers := min threads nChunks
-      let mut taskListRev : List (Task (Except IO.Error (Array (Array UInt32 × Nat)))) := []
+      let mut taskListRev : List (Task (Except IO.Error (Array Ix.Kernel.DecodedCfkChunk))) := []
       let mut startIdx := 0
       let mut accBytes := 0
       for w in [0 : nWorkers] do
@@ -291,13 +292,22 @@ private def ingestBytes (bs : ByteArray) (threads : Nat) : IO ConIxPhaseAEnv := 
         let sliceHi := endIdx
         startIdx := endIdx
         let t ← IO.asTask (prio := .dedicated) do
-          let mut out : Array (Array UInt32 × Nat) := Array.emptyWithCapacity (sliceHi - sliceLo)
+          let mut out : Array Ix.Kernel.DecodedCfkChunk := Array.emptyWithCapacity (sliceHi - sliceLo)
           for idx in [sliceLo : sliceHi] do
             let (off, clen) := spans[idx]!
-            out := out.push (byteArraySliceToWords bs off clen, clen)
+            let words := byteArraySliceToWords bs off clen
+            let dec := Ix.Kernel.nativeDecodeChunk words clen
+            if dec.ok then
+              markPersistent dec.lvls
+              markPersistent dec.hExprs
+              out := out.push dec
+            else
+              out := out.push dec
+              break
           return out
         taskListRev := t :: taskListRev
-      let mut env := env0
+      let mut nEnv : Ix.Kernel.PhaseAEnv := Ix.Kernel.nativeEnvEmpty capHint
+      let mut failed : Bool := false
       let mut remTasks := taskListRev.reverse
       while !remTasks.isEmpty do
         match remTasks with
@@ -306,17 +316,30 @@ private def ingestBytes (bs : ByteArray) (threads : Nat) : IO ConIxPhaseAEnv := 
           remTasks := rest
           match ← IO.wait t with
           | .ok chunkArr =>
-            if !env.failed then
-              for (words, clen) in chunkArr do
-                env := conix_env_add_batch env words clen
-                if env.failed then break
+            if !failed && !nEnv.failed then
+              for dec in chunkArr do
+                nEnv := Ix.Kernel.nativeInstallDecodedChunk nEnv dec
+                if nEnv.failed then break
           | .error _ =>
-            if !env.failed then
-              env := { env with failed := true }
-      return env
+            failed := true
+      if failed || nEnv.failed then
+        return mkFailedConIxEnv false
+      else
+        return { mode        := modeCfk1
+                 failed      := false
+                 declined    := false
+                 conixEnv    := default
+                 nativeEnv   := nEnv
+                 rawBytes    := #[]
+                 streamMagic := 0
+                 streamNext  := 0
+                 streamTotal := 0
+                 ixeRes      := none
+                 exportRes   := none
+                 oleanRes    := none }
   else
     let words := byteArraySliceToWords bs payOff payLen
-    return conix_env_add_batch env0 words payLen
+    return conix_env_add_batch (conix_env_empty capHint) words payLen
 
 private def pushU32LE (buf : ByteArray) (v : UInt32) : ByteArray :=
   (((buf.push (v &&& 0xFF).toUInt8).push ((v >>> 8) &&& 0xFF).toUInt8).push
@@ -518,13 +541,23 @@ private def checkBatchedParallel (env : ConIxPhaseAEnv) (total threads batch fue
     IO (Nat × Nat × Option Nat) := do
   if threads <= 1 || total <= batch then
     return checkBatched env total batch fuel
-  markPersistent env
+  let envRun :=
+    if env.mode == modeCfk1 then
+      { env with nativeEnv :=
+        { env.nativeEnv with
+          indTrie  := Ix.Kernel.KeyTrie.empty
+          ev       := []
+          indCache := Ix.Kernel.CheckCache.empty 8 8 8 8
+          lc       := Ix.Kernel.LiftCache.empty 16
+          uc       := Ix.Kernel.UnliftCache.empty 16 } }
+    else env
+  markPersistent envRun
   let step := max 1 batch
   let isSmall := if total <= 256 then 1 else 0
   let stopRef ← IO.mkRef (0 : Nat) -- 0 = ok, 1 = reject, 2 = decline
   let mut tasks : Array (Task (Except IO.Error (Nat × Nat × Option Nat))) := #[]
-  if env.mode == modeCfk1 && total > 64 then
-    let (heavyIdxs, normalSpans) := buildCfkWorklists env.nativeEnv.tasks total step
+  if envRun.mode == modeCfk1 && total > 64 then
+    let (heavyIdxs, normalSpans) := buildCfkWorklists envRun.nativeEnv.tasks total step
     let heavyCount := heavyIdxs.size
     let normalCount := normalSpans.size
     let nWorkers := max 1 (min threads (heavyCount + normalCount))
@@ -545,7 +578,7 @@ private def checkBatchedParallel (env : ConIxPhaseAEnv) (total threads batch fue
               if c >= heavyCount then (heavyCount, c) else (c, c + 1)
             if h : hPos < heavyIdxs.size then
               let idx := heavyIdxs[hPos]
-              let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache idx (idx + 1) fuel
+              let ⟨resVal, nextCache⟩ := conix_check_batch_cached envRun cache idx (idx + 1) fuel
               cache := nextCache
               if resVal >= conixCheckErrBit then
                 myCode := 1
@@ -569,7 +602,7 @@ private def checkBatchedParallel (env : ConIxPhaseAEnv) (total threads batch fue
               if c >= normalCount then (normalCount, c) else (c, c + 1)
             if h : sPos < normalSpans.size then
               let (lo, hi) := normalSpans[sPos]
-              let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
+              let ⟨resVal, nextCache⟩ := conix_check_batch_cached envRun cache lo hi fuel
               cache := nextCache
               if resVal >= conixCheckErrBit then
                 myCode := 1
@@ -608,7 +641,7 @@ private def checkBatchedParallel (env : ConIxPhaseAEnv) (total threads batch fue
               let next := min total (c + dynStep)
               ((c, next), next)
           if lo >= total then break
-          let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
+          let ⟨resVal, nextCache⟩ := conix_check_batch_cached envRun cache lo hi fuel
           cache := nextCache
           if resVal >= conixCheckErrBit then
             myCode := 1
@@ -655,10 +688,12 @@ def main (args : List String) : IO UInt32 := do
     | .error msg =>
       IO.eprint msg
       return 80
+  let bsSize := bs.size
 
   let env ← ingestBytes bs cfg.threads
   let t1 ← IO.monoNanosNow
 
+  let envMode := env.mode
   let tc := conix_env_task_count env
   if env.failed || tc >= conixDeclineBit then
     let code : UInt32 :=
@@ -666,13 +701,13 @@ def main (args : List String) : IO UInt32 := do
     let verdict := if code == 2 then "DECLINE" else "REJECT"
     if cfg.stats then
       let phaseAMs := (t1 - t0) / 1000000
-      IO.eprintln s!"verdict={verdict} exit={code} stage=phaseA mode={modeName env.mode} bytes={bs.size} tasks=0 checked=0 phaseA_ms={phaseAMs} phaseB_ms=0 total_ms={phaseAMs}"
+      IO.eprintln s!"verdict={verdict} exit={code} stage=phaseA mode={modeName envMode} bytes={bsSize} tasks=0 checked=0 phaseA_ms={phaseAMs} phaseB_ms=0 total_ms={phaseAMs}"
     return code
 
-  if !modeMatches cfg.mode env.mode then
+  if !modeMatches cfg.mode envMode then
     if cfg.stats then
       let phaseAMs := (t1 - t0) / 1000000
-      IO.eprintln s!"verdict=REJECT exit=1 stage=modeMismatch mode={modeName env.mode} bytes={bs.size} tasks={tc} checked=0 phaseA_ms={phaseAMs} phaseB_ms=0 total_ms={phaseAMs}"
+      IO.eprintln s!"verdict=REJECT exit=1 stage=modeMismatch mode={modeName envMode} bytes={bsSize} tasks={tc} checked=0 phaseA_ms={phaseAMs} phaseB_ms=0 total_ms={phaseAMs}"
     return 1
 
   let target := if cfg.maxTasks > 0 && cfg.maxTasks < tc then cfg.maxTasks else tc
@@ -684,7 +719,7 @@ def main (args : List String) : IO UInt32 := do
     let phaseBMs := (t2 - t1) / 1000000
     let totalMs := (t2 - t0) / 1000000
     let failStr := match failIdx with | some i => toString i | none => "-"
-    IO.eprintln s!"verdict={verdict} exit={code} stage=phaseB mode={modeName env.mode} bytes={bs.size} tasks={target} checked={checked} failed_idx={failStr} phaseA_ms={phaseAMs} phaseB_ms={phaseBMs} total_ms={totalMs}"
+    IO.eprintln s!"verdict={verdict} exit={code} stage=phaseB mode={modeName envMode} bytes={bsSize} tasks={target} checked={checked} failed_idx={failStr} phaseA_ms={phaseAMs} phaseB_ms={phaseBMs} total_ms={totalMs}"
   return UInt32.ofNat code
 
 end ConIxArenaRunner

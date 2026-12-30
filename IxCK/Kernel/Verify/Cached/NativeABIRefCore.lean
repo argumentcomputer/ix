@@ -635,7 +635,7 @@ private theorem cfkHExprTable_push {hAcc : Array (HExpr .anon)}
   · simp only [hlt, ↓reduceIte]; exact hinv i hlt
   · simp only [hlt, ↓reduceIte]; exact hwf
 
-private theorem cfkReadHExprTableGo_eq_proj (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+private theorem cfkReadHExprTableGo_eq_proj (ws : Array UInt32) (nWords : Nat)
     (lvls : Array Level) (rem pos : Nat) (hAcc : Array (HExpr .anon))
     (tPos : Nat) (sVal : Key .anon) (sPos : Nat) (idxVal idxPos : Nat) (subVal subPos : Nat)
     (hT : cfkReadNat ws nWords pos = ⟨true, 10, tPos⟩)
@@ -643,19 +643,19 @@ private theorem cfkReadHExprTableGo_eq_proj (ctx : FinalHEnv .anon) (ws : Array 
     (hIdx : cfkReadNat ws nWords sPos = ⟨true, idxVal, idxPos⟩)
     (hSub : cfkReadNat ws nWords idxPos = ⟨true, subVal, subPos⟩)
     (hlt : Nat.blt subVal hAcc.size = true) :
-    cfkReadHExprTableGo ctx ws nWords lvls (rem + 1) pos hAcc =
-      cfkReadHExprTableGo ctx ws nWords lvls rem subPos
-        (hAcc.push (HExpr.mkProj (ctx.internKey sVal) idxVal (hAcc.getD subVal HExpr.dummy))) := by
+    cfkReadHExprTableGo ws nWords lvls (rem + 1) pos hAcc =
+      cfkReadHExprTableGo ws nWords lvls rem subPos
+        (hAcc.push (HExpr.mkProj sVal idxVal (hAcc.getD subVal HExpr.dummy))) := by
   unfold cfkReadHExprTableGo
   simp only [hT, hS, hIdx, hSub, hlt, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   cases rem <;> rfl
 
-theorem cfkReadHExprTableGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+theorem cfkReadHExprTableGo_spec (ws : Array UInt32) (nWords : Nat)
     (lvls : Array Level) :
     ∀ (rem pos : Nat) (hAcc : Array (HExpr .anon))
       (hExprs : Array (HExpr .anon)) (pos' : Nat),
       CfkHExprTableOk hAcc →
-      cfkReadHExprTableGo ctx ws nWords lvls rem pos hAcc = ⟨true, hExprs, pos'⟩ →
+      cfkReadHExprTableGo ws nWords lvls rem pos hAcc = ⟨true, hExprs, pos'⟩ →
       CfkHExprTableOk hExprs := by
   intro rem
   induction rem with
@@ -839,10 +839,10 @@ theorem cfkReadHExprTableGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
                   simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
                   have hlt := lt_of_blt hbad.2
                   rw [hbad.1.1] at hIdx; rw [hbad.1.2] at hSub
-                  rw [cfkReadHExprTableGo_eq_proj ctx ws nWords lvls rem pos hAcc tPos sVal sPos
+                  rw [cfkReadHExprTableGo_eq_proj ws nWords lvls rem pos hAcc tPos sVal sPos
                     idxVal idxPos subVal subPos hT hS hIdx hSub hbad.2] at hOrig
                   exact ih subPos _ hExprs pos'
-                    (cfkHExprTable_push hinv (.proj (ctx.internKey sVal) idxVal (hinv subVal hlt))) hOrig
+                    (cfkHExprTable_push hinv (.proj sVal idxVal (hinv subVal hlt))) hOrig
         · match tVal, hge with
           | t' + 11, _ => exact nomatch h
 
@@ -3163,6 +3163,140 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
                         exact hgo (.indDecl blk nP) _ (by rw [hdecEq]; exact hdec2) hs h
         | _ + 8, h => subst h; exact nomatch hw'ok
 
+/-- Every chunk accepted by `nativeDecodeChunk` has a well-formed `hExprs` table and
+preserves the header `declCount` and `taskCount`. -/
+theorem nativeDecodeChunk_spec {words : Array UInt32} {byteLen : Nat} {chunk : DecodedCfkChunk}
+    (h : nativeDecodeChunk words byteLen = chunk)
+    (hok : chunk.ok = true) :
+    CfkHExprTableOk chunk.hExprs ∧
+    chunk.declCount = (words.getD 1 0).toNat ∧
+    chunk.taskCount = (words.getD 2 0).toNat := by
+  unfold nativeDecodeChunk at h
+  dsimp only at h
+  by_cases h1 : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0 ||
+      Nat.blt words.size (byteLen / 4)) = true
+  · rw [ite_eq_left h1] at h; subst h; exact nomatch hok
+  rw [ite_eq_right h1] at h
+  by_cases h2 : (words.getD 0 (0 : UInt32) != cfk1Magic) = true
+  · rw [ite_eq_left h2] at h; subst h; exact nomatch hok
+  rw [ite_eq_right h2] at h
+  by_cases hnlBad : (!(cfkReadNat words (byteLen / 4) 3).ok ||
+      !Nat.ble (cfkReadNat words (byteLen / 4) 3).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) 3).pos)) = true
+  · rw [ite_eq_left hnlBad] at h; subst h; exact nomatch hok
+  rw [ite_eq_right hnlBad] at h
+  cases hLvls : cfkReadLevelTableGo words (byteLen / 4) _ _ _ with
+  | mk lOk lvls lPos =>
+    rw [hLvls] at h; dsimp only at h
+    cases lOk with
+    | false => subst h; exact nomatch hok
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hneBad : (!(cfkReadNat words (byteLen / 4) lPos).ok ||
+          !Nat.ble (cfkReadNat words (byteLen / 4) lPos).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) lPos).pos)) = true
+      · rw [ite_eq_left hneBad] at h; subst h; exact nomatch hok
+      rw [ite_eq_right hneBad] at h
+      cases hTbl : cfkReadHExprTableGo words (byteLen / 4) lvls _ _ _ with
+      | mk tOk hExprs tPos =>
+        rw [hTbl] at h; dsimp only at h
+        cases tOk with
+        | false => rw [show (!false) = true from rfl] at h; subst h; exact Bool.noConfusion hok
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          subst h
+          exact ⟨cfkReadHExprTableGo_spec words (byteLen / 4) lvls _ _ _ hExprs tPos
+            (fun _ hi => by simp at hi) hTbl, rfl, rfl⟩
+
+/-- Oversized `byteLen` (beyond `words.size * 4`) fails closed in `nativeDecodeChunk`. -/
+theorem nativeDecodeChunk_oversized_byteLen (words : Array UInt32) (byteLen : Nat)
+    (hover : words.size * 4 < byteLen) :
+    (nativeDecodeChunk words byteLen).ok = false := by
+  unfold nativeDecodeChunk
+  dsimp only
+  have hcond : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0 ||
+      Nat.blt words.size (byteLen / 4)) = true := by
+    by_cases hmod : byteLen % 4 = 0
+    · have hlt : words.size < byteLen / 4 := by omega
+      have hblt : Nat.blt words.size (byteLen / 4) = true := by
+        simpa [Nat.blt_eq] using hlt
+      simp [hblt]
+    · have hneq : Nat.beq (byteLen % 4) 0 = false := by
+        cases h : Nat.beq (byteLen % 4) 0
+        · rfl
+        · exact absurd (Nat.eq_of_beq_eq_true h) hmod
+      simp [hneq]
+  rw [ite_eq_left hcond]
+  rfl
+
+/-- Any accepted `nativeInstallDecodedChunk` call implies `env.failed = false` and
+`chunk.ok = true`. -/
+theorem nativeInstallDecodedChunk_chunk_ok {env env' : PhaseAEnv} {chunk : DecodedCfkChunk}
+    (h : nativeInstallDecodedChunk env chunk = env')
+    (hok : env'.failed = false) :
+    env.failed = false ∧ chunk.ok = true := by
+  rcases env with ⟨_, _, _, _, _, _, _, _, _, failed⟩
+  rcases chunk with ⟨ok, _, _, _, _, _, _⟩
+  unfold nativeInstallDecodedChunk at h
+  dsimp only at h
+  cases failed with
+  | true => subst h; exact nomatch hok
+  | false =>
+    cases ok with
+    | false => subst h; exact nomatch hok
+    | true => exact ⟨rfl, rfl⟩
+
+/-- Single-chunk installation preservation of `PhaseATrace`: given any pre-decoded
+`DecodedCfkChunk` with a well-formed `hExprs` table, every accepted
+`nativeInstallDecodedChunk` call decodes `chunk.declCount` genuine `Declaration .anon`s
+forming a `PhaseATrace`. -/
+theorem nativeInstallDecodedChunk_trace {env env' : PhaseAEnv} {chunk : DecodedCfkChunk}
+    (htblOk : CfkHExprTableOk chunk.hExprs)
+    (h : nativeInstallDecodedChunk env chunk = env')
+    (hok : env'.failed = false) :
+    env.failed = false ∧
+    chunk.ok = true ∧
+    ∃ ds : List (Declaration .anon),
+      ds.length = chunk.declCount ∧
+      PhaseATrace (PhaseAGhost.ofEnv env) ds (PhaseAGhost.ofEnv env') := by
+  rcases env with ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩
+  rcases chunk with ⟨ok, declCount, taskCount, nWords, tailWords, lvls, hExprs⟩
+  dsimp only at htblOk
+  unfold nativeInstallDecodedChunk at h
+  dsimp only at h
+  cases failed with
+  | true => subst h; exact nomatch hok
+  | false =>
+    cases ok with
+    | false => subst h; exact nomatch hok
+    | true =>
+      refine ⟨rfl, rfl, ?_⟩
+      simp only [Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hevBad : (!(cfkReadNat tailWords nWords 0).ok ||
+          !Nat.ble (cfkReadNat tailWords nWords 0).val (nWords - (cfkReadNat tailWords nWords 0).pos)) = true
+      · rw [ite_eq_left hevBad] at h; subst h; exact nomatch hok
+      rw [ite_eq_right hevBad] at h
+      cases hEv : cfkReadEvidencesGo tailWords nWords hExprs _ _ ev _ with
+      | mk evOk ev' evUc evPos =>
+        rw [hEv] at h; dsimp only at h
+        cases evOk with
+        | false => subst h; exact Bool.noConfusion hok
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          have hdecEv : evUc.Sound :=
+            cfkReadEvidencesGo_uc_sound htblOk _ _ ev _ ev' evUc evPos (UnliftCache.empty_sound _) hEv
+          cases hProc : cfkProcessDeclsGo tailWords nWords lvls hExprs ev' declCount
+              ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, evUc, evPos⟩ with
+          | mk ok1 ctx1 limit1 natOpCount1 indTrie1 tasks1 cache1 lc1 uc1 decUc1 pos1 =>
+            rw [hProc] at h; dsimp only at h
+            by_cases hbad : (!ok1 || !Nat.beq pos1 nWords ||
+                !Nat.beq (tasks1.size - tasks.size) taskCount) = true
+            · rw [ite_eq_left hbad] at h; subst h; exact Bool.noConfusion hok
+            rw [ite_eq_right hbad] at h
+            subst h
+            have hok1 : ok1 = true := by cases ok1 <;> simp_all
+            obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace tailWords nWords lvls hExprs ev'
+              htblOk declCount _ _ rfl hdecEv hProc hok1
+            exact ⟨ds, hlen, .refresh htr⟩
+
 /-- Single-chunk preservation of `PhaseATrace`: every accepted `CFK1` chunk decodes
 to `declCount` genuine `Declaration .anon`s forming a `PhaseATrace`. -/
 theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {byteLen : Nat}
@@ -3172,97 +3306,31 @@ theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {b
     ∃ ds : List (Declaration .anon),
       ds.length = (words.getD 1 0).toNat ∧
       PhaseATrace (PhaseAGhost.ofEnv env) ds (PhaseAGhost.ofEnv env') := by
-  rcases env with ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩
   unfold nativeEnvAddBatch at h
-  dsimp only at h
-  cases failed with
-  | true => subst h; exact nomatch hok
+  cases hf : env.failed with
+  | true => simp only [hf, ↓reduceIte] at h; subst h; exact nomatch hok
   | false =>
-    refine ⟨rfl, ?_⟩
-    by_cases h1 : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0 ||
-        Nat.blt words.size (byteLen / 4)) = true
-    · rw [ite_eq_left h1] at h; subst h; exact nomatch hok
-    rw [ite_eq_right h1] at h
-    by_cases h2 : (words.getD 0 (0 : UInt32) != cfk1Magic) = true
-    · rw [ite_eq_left h2] at h; subst h; exact nomatch hok
-    rw [ite_eq_right h2] at h
-    by_cases hnlBad : (!(cfkReadNat words (byteLen / 4) 3).ok ||
-        !Nat.ble (cfkReadNat words (byteLen / 4) 3).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) 3).pos)) = true
-    · rw [ite_eq_left hnlBad] at h; subst h; exact nomatch hok
-    rw [ite_eq_right hnlBad] at h
-    cases hLvls : cfkReadLevelTableGo words (byteLen / 4) _ _ _ with
-    | mk lOk lvls lPos =>
-      rw [hLvls] at h; dsimp only at h
-      cases lOk with
-      | false => subst h; exact nomatch hok
-      | true =>
-        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-        by_cases hneBad : (!(cfkReadNat words (byteLen / 4) lPos).ok ||
-            !Nat.ble (cfkReadNat words (byteLen / 4) lPos).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) lPos).pos)) = true
-        · rw [ite_eq_left hneBad] at h; subst h; exact nomatch hok
-        rw [ite_eq_right hneBad] at h
-        cases hTbl : cfkReadHExprTableGo ctx words (byteLen / 4) lvls _ _ _ with
-        | mk tOk hExprs tPos =>
-          rw [hTbl] at h; dsimp only at h
-          cases tOk with
-          | false => rw [show (!false) = true from rfl] at h; subst h; exact Bool.noConfusion hok
-          | true =>
-            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-            have htblOk : CfkHExprTableOk hExprs :=
-              cfkReadHExprTableGo_spec ctx words (byteLen / 4) lvls _ _ _ hExprs tPos
-                (fun _ hi => by simp at hi) hTbl
-            by_cases hevBad : (!(cfkReadNat words (byteLen / 4) tPos).ok ||
-                !Nat.ble (cfkReadNat words (byteLen / 4) tPos).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) tPos).pos)) = true
-            · rw [ite_eq_left hevBad] at h; subst h; exact nomatch hok
-            rw [ite_eq_right hevBad] at h
-            cases hEv : cfkReadEvidencesGo words (byteLen / 4) hExprs _ _ ev _ with
-            | mk evOk ev' evUc evPos =>
-              rw [hEv] at h; dsimp only at h
-              cases evOk with
-              | false => subst h; exact Bool.noConfusion hok
-              | true =>
-                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                have hdecEv : evUc.Sound :=
-                  cfkReadEvidencesGo_uc_sound htblOk _ _ ev _ ev' evUc evPos (UnliftCache.empty_sound _) hEv
-                cases hProc : cfkProcessDeclsGo words (byteLen / 4) lvls hExprs ev'
-                    (words.getD 1 0).toNat
-                    ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, evUc, evPos⟩ with
-                | mk ok1 ctx1 limit1 natOpCount1 indTrie1 tasks1 cache1 lc1 uc1 decUc1 pos1 =>
-                  rw [hProc] at h; dsimp only at h
-                  by_cases hbad : (!ok1 || !Nat.beq pos1 (byteLen / 4) ||
-                      !Nat.beq (tasks1.size - tasks.size) (words.getD 2 0).toNat) = true
-                  · rw [ite_eq_left hbad] at h; subst h; exact Bool.noConfusion hok
-                  rw [ite_eq_right hbad] at h
-                  subst h
-                  have hok1 : ok1 = true := by cases ok1 <;> simp_all
-                  obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace words (byteLen / 4) lvls hExprs ev'
-                    htblOk (words.getD 1 0).toNat _ _ rfl hdecEv hProc hok1
-                  exact ⟨ds, hlen, .refresh htr⟩
+    simp only [hf, Bool.false_eq_true, ↓reduceIte] at h
+    have hck := (nativeInstallDecodedChunk_chunk_ok h hok).2
+    obtain ⟨htbl, hdc, _⟩ := nativeDecodeChunk_spec rfl hck
+    obtain ⟨_, _, ds, hlen, htr⟩ := nativeInstallDecodedChunk_trace htbl h hok
+    exact ⟨rfl, ds, hlen.trans hdc, htr⟩
 
 /-- Oversized `byteLen` (beyond `words.size * 4`) fails closed in `nativeEnvAddBatch`. -/
 theorem nativeEnvAddBatch_oversized_byteLen (env : PhaseAEnv) (words : Array UInt32)
     (byteLen : Nat) (hover : words.size * 4 < byteLen) :
     (nativeEnvAddBatch env words byteLen).failed = true := by
-  rcases env with ⟨ctx, limit, natOpCount, indTrie, ev, tasks, indCache, lc, uc, failed⟩
-  unfold nativeEnvAddBatch
-  dsimp only
-  cases failed with
+  cases hres : (nativeEnvAddBatch env words byteLen).failed with
   | true => rfl
   | false =>
-    have hcond : (Nat.blt (byteLen / 4) 3 || !Nat.beq (byteLen % 4) 0 ||
-        Nat.blt words.size (byteLen / 4)) = true := by
-      by_cases hmod : byteLen % 4 = 0
-      · have hlt : words.size < byteLen / 4 := by omega
-        have hblt : Nat.blt words.size (byteLen / 4) = true := by
-          simpa [Nat.blt_eq] using hlt
-        simp [hblt]
-      · have hneq : Nat.beq (byteLen % 4) 0 = false := by
-          cases h : Nat.beq (byteLen % 4) 0
-          · rfl
-          · exact absurd (Nat.eq_of_beq_eq_true h) hmod
-        simp [hneq]
-    rw [ite_eq_left hcond]
-    rfl
+    unfold nativeEnvAddBatch at hres
+    cases hf : env.failed with
+    | true => simp only [hf, ↓reduceIte] at hres; exact Bool.noConfusion hres
+    | false =>
+      simp only [hf, Bool.false_eq_true, ↓reduceIte] at hres
+      have hck := (nativeInstallDecodedChunk_chunk_ok rfl hres).2
+      have hbad := nativeDecodeChunk_oversized_byteLen words byteLen hover
+      rw [hbad] at hck; exact Bool.noConfusion hck
 
 /-! ## Section 7: `PhaseA` invariant & forward replay into `EnvModelT` / `StrongModel` -/
 

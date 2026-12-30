@@ -1016,6 +1016,209 @@ private theorem hMergeMetaBin_eq_pack (m1 m2 : UInt64) :
                 · simp [h1, h2, h3, h4, h5, h6, h7, h8, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
                     hlp_ge (i - 32) (by omega), show 50 ≤ i by omega, h1023_ge (i - 50) (by omega)]
 
+private theorem u64_hSatPred16_lt65536 {x : UInt64} (hx : x.toNat < 65536) :
+    (hSatPred16 x).toNat < 65536 := by
+  unfold hSatPred16
+  by_cases hsat : (x == hMetaSat64) = true
+  · rw [ite_eq_left hsat]; decide
+  · rw [ite_eq_right hsat]
+    by_cases h0 : (x == (0 : UInt64)) = true
+    · rw [ite_eq_left h0]; decide
+    · rw [ite_eq_right h0]
+      have hxPos : 1 ≤ x.toNat := by
+        have hne : x ≠ (0 : UInt64) := fun h => h0 (beq_iff_eq.mpr h)
+        have : x.toNat ≠ 0 := fun h => hne (UInt64.toNat_inj.mp h)
+        omega
+      have hsub : (x - (1 : UInt64)).toNat = x.toNat - 1 := by
+        rw [UInt64.toNat_sub_of_le]
+        · rfl
+        · exact UInt64.le_iff_toNat_le.mpr hxPos
+      omega
+
+private theorem u64_or_eq_zero {a b : UInt64} (h : (a ||| b) = (0 : UInt64)) :
+    a = (0 : UInt64) ∧ b = (0 : UInt64) := by
+  constructor
+  · apply u64_eq_of_testBit; intro i hi
+    have hb := congrArg (fun x : UInt64 => x.toNat.testBit i) h
+    simp only [UInt64.toNat_or, Nat.testBit_or, show (0 : UInt64).toNat = 0 from rfl,
+      Nat.zero_testBit, Bool.or_eq_false_iff] at hb
+    simp [hb.1]
+  · apply u64_eq_of_testBit; intro i hi
+    have hb := congrArg (fun x : UInt64 => x.toNat.testBit i) h
+    simp only [UInt64.toNat_or, Nat.testBit_or, show (0 : UInt64).toNat = 0 from rfl,
+      Nat.zero_testBit, Bool.or_eq_false_iff] at hb
+    simp [hb.2]
+
+private theorem hMergeMetaBinder_eq_pack (mt mb pwLP : UInt64) :
+    hMergeMetaBinder mt mb pwLP =
+      hPackMeta
+        (hMaxU64 (hMetaBVarRaw mt) (hSatPred16 (hMetaBVarRaw mb)))
+        (hMaxU64 (hMetaFVarRaw mt) (hMetaFVarRaw mb))
+        (hMaxU64 (hMaxU64 (hMetaMaxLPRaw mt) (hMetaMaxLPRaw mb)) pwLP)
+        (hMetaHasLet mt || hMetaHasLet mb)
+        (hMetaHasLetProj mt || hMetaHasLetProj mb)
+        (hSat10 ((1 : UInt64) + hMetaSizeRaw mt + hMetaSizeRaw mb))
+        true
+        (hMetaHasLit mt || hMetaHasLit mb) := by
+  unfold hMergeMetaBinder
+  dsimp only
+  let bv := hMaxU64 (hMetaBVarRaw mt) (hSatPred16 (hMetaBVarRaw mb))
+  let fv := hMaxU64 (hMetaFVarRaw mt) (hMetaFVarRaw mb)
+  let lp := hMaxU64 (hMaxU64 (hMetaMaxLPRaw mt) (hMetaMaxLPRaw mb)) pwLP
+  let lp16 := lp &&& (0xFFFF : UInt64)
+  let sz := hSat10 ((1 : UInt64) + hMetaSizeRaw mt + hMetaSizeRaw mb)
+  have hbvLt : bv.toNat < 65536 :=
+    u64_hMax_lt65536 (u64_and_ffff_lt _) (u64_hSatPred16_lt65536 (u64_and_ffff_lt _))
+  have hfvLt : fv.toNat < 65536 := u64_hMax_lt65536 (u64_and_ffff_lt _) (u64_and_ffff_lt _)
+  have hlp16Lt : lp16.toNat < 65536 := u64_and_ffff_lt _
+  have hlo :
+      (if ((mt &&& (0x0000FFFFFFFFFFFF : UInt64)) |||
+           (mb &&& (0x0000FFFFFFFFFFFE : UInt64)) ||| pwLP) == (0 : UInt64) then (0 : UInt64)
+       else bv ||| (fv <<< (16 : UInt64)) ||| (lp16 <<< (32 : UInt64))) =
+      bv ||| (fv <<< (16 : UInt64)) ||| (lp16 <<< (32 : UInt64)) := by
+    by_cases hz : (((mt &&& (0x0000FFFFFFFFFFFF : UInt64)) |||
+        (mb &&& (0x0000FFFFFFFFFFFE : UInt64)) ||| pwLP) == (0 : UInt64)) = true
+    · rw [ite_eq_left hz]
+      obtain ⟨h12, hpw0⟩ := u64_or_eq_zero (beq_iff_eq.mp hz)
+      obtain ⟨hmt0, hmb0⟩ := u64_or_eq_zero h12
+      have h0 : (0 : UInt64) = ((0 : UInt64) &&& (0x0000FFFFFFFFFFFF : UInt64)) := by decide
+      obtain ⟨hbt, hft, hlt⟩ := u64_lo48_raw_eq (hmt0.trans h0)
+      have hbt0 : hMetaBVarRaw mt = 0 := hbt.trans (by decide)
+      have hft0 : hMetaFVarRaw mt = 0 := hft.trans (by decide)
+      have hlt0 : hMetaMaxLPRaw mt = 0 := hlt.trans (by decide)
+      have hmbBit : ∀ i, 1 ≤ i → i < 48 → mb.toNat.testBit i = false := by
+        intro i hi1 hi48
+        have hb := congrArg (fun x : UInt64 => x.toNat.testBit i) hmb0
+        have hm : (0x0000FFFFFFFFFFFE : UInt64).toNat.testBit i = true := by
+          have hall : ∀ k < 64, 1 ≤ k → k < 48 → (0x0000FFFFFFFFFFFE : UInt64).toNat.testBit k = true := by decide
+          exact hall i (by omega) hi1 hi48
+        simp only [UInt64.toNat_and, Nat.testBit_and, hm, Bool.and_true,
+          show (0 : UInt64).toNat = 0 from rfl, Nat.zero_testBit] at hb
+        exact hb
+      have hfb0 : hMetaFVarRaw mb = 0 := by
+        apply u64_eq_of_testBit; intro i hi
+        unfold hMetaFVarRaw
+        have hshr : (mb >>> (16 : UInt64)).toNat = mb.toNat >>> 16 := u64_toNat_shr_lt64 mb (k := 16) (by omega)
+        rw [UInt64.toNat_and, hshr, Nat.testBit_and, Nat.testBit_shiftRight]
+        by_cases h16 : i < 16
+        · rw [hmbBit (16 + i) (by omega) (by omega)]; simp
+        · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+          rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+      have hlb0 : hMetaMaxLPRaw mb = 0 := by
+        apply u64_eq_of_testBit; intro i hi
+        unfold hMetaMaxLPRaw
+        have hshr : (mb >>> (32 : UInt64)).toNat = mb.toNat >>> 32 := u64_toNat_shr_lt64 mb (k := 32) (by omega)
+        rw [UInt64.toNat_and, hshr, Nat.testBit_and, Nat.testBit_shiftRight]
+        by_cases h16 : i < 16
+        · rw [hmbBit (32 + i) (by omega) (by omega)]; simp
+        · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+          rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+      have hbbPred0 : hSatPred16 (hMetaBVarRaw mb) = 0 := by
+        have hbb01 : hMetaBVarRaw mb = 0 ∨ hMetaBVarRaw mb = 1 := by
+          cases hbit0 : mb.toNat.testBit 0
+          · left; apply u64_eq_of_testBit; intro i hi
+            unfold hMetaBVarRaw
+            rw [UInt64.toNat_and, Nat.testBit_and]
+            by_cases hi0 : i = 0
+            · subst hi0; simp [hbit0]
+            · by_cases h16 : i < 16
+              · rw [hmbBit i (by omega) (by omega)]; simp
+              · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+                rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+          · right; apply u64_eq_of_testBit; intro i hi
+            unfold hMetaBVarRaw
+            rw [UInt64.toNat_and, Nat.testBit_and]
+            by_cases hi0 : i = 0
+            · subst hi0; simp [hbit0, show (0xFFFF : UInt64).toNat = 0xFFFF from rfl,
+                show (1 : UInt64).toNat = 1 from rfl]
+            · have h1 : (1 : UInt64).toNat = 1 := rfl
+              rw [h1, testBit_one_of_pos (by omega)]
+              by_cases h16 : i < 16
+              · rw [hmbBit i (by omega) (by omega)]; simp
+              · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+                rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+        rcases hbb01 with h' | h' <;> rw [h'] <;> decide
+      have hbv0 : bv = 0 := by simp only [bv, hbt0, hbbPred0]; decide
+      have hfv0 : fv = 0 := by simp only [fv, hft0, hfb0]; decide
+      have hlp0 : lp16 = 0 := by simp only [lp16, lp, hlt0, hlb0, hpw0]; decide
+      rw [hbv0, hfv0, hlp0]; decide
+    · rw [ite_eq_right hz]
+  change (if ((mt &&& (0x0000FFFFFFFFFFFF : UInt64)) |||
+              (mb &&& (0x0000FFFFFFFFFFFE : UInt64)) ||| pwLP) == (0 : UInt64) then (0 : UInt64)
+          else bv ||| (fv <<< (16 : UInt64)) ||| (lp16 <<< (32 : UInt64))) |||
+         (((mt ||| mb) &&& (0x2003000000000000 : UInt64)) ||| (0x1000000000000000 : UInt64)) |||
+         ((sz &&& (1023 : UInt64)) <<< (50 : UInt64)) =
+         hPackMeta bv fv lp
+           (hMetaHasLet mt || hMetaHasLet mb)
+           (hMetaHasLetProj mt || hMetaHasLetProj mb)
+           sz true
+           (hMetaHasLit mt || hMetaHasLit mb)
+  rw [hlo]
+  apply u64_eq_of_testBit; intro i hi
+  rw [testBit_pack bv fv lp sz _ _ _ _ hi]
+  have hshl16 : (fv <<< (16 : UInt64)).toNat = (fv.toNat <<< 16) % 2 ^ 64 :=
+    u64_toNat_shl_lt64 fv (k := 16) (by omega)
+  have hshl32 : (lp16 <<< (32 : UInt64)).toNat = (lp16.toNat <<< 32) % 2 ^ 64 :=
+    u64_toNat_shl_lt64 lp16 (k := 32) (by omega)
+  have hshl50 : ((sz &&& (1023 : UInt64)) <<< (50 : UInt64)).toNat = ((sz.toNat &&& 1023) <<< 50) % 2 ^ 64 := by
+    have h := u64_toNat_shl_lt64 (sz &&& (1023 : UInt64)) (k := 50) (by omega)
+    simp only [UInt64.toNat_and] at h; exact h
+  simp only [UInt64.toNat_or, UInt64.toNat_and, hshl16, hshl32, hshl50,
+    Nat.testBit_or, Nat.testBit_and, testBit_mod_two_pow64 _ hi, Nat.testBit_shiftLeft,
+    u64_hasLet_eq_testBit, u64_hasLetProj_eq_testBit, u64_hasLit_eq_testBit]
+  have hflagBit : ∀ j, j < 64 →
+      (0x2003000000000000 : UInt64).toNat.testBit j =
+        (decide (j = 48) || decide (j = 49) || decide (j = 61)) := by
+    have hgoal : ∀ k < 64, (0x2003000000000000 : UInt64).toNat.testBit k =
+        (decide (k = 48) || decide (k = 49) || decide (k = 61)) := by decide
+    exact hgoal
+  have hblpBit : ∀ j, j < 64 →
+      (0x1000000000000000 : UInt64).toNat.testBit j = decide (j = 60) := by
+    have hgoal : ∀ k < 64, (0x1000000000000000 : UInt64).toNat.testBit k = decide (k = 60) := by decide
+    exact hgoal
+  rw [hflagBit i hi, hblpBit i hi]
+  have hbv_ge : ∀ j, 16 ≤ j → bv.toNat.testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 16 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  have hfv_ge : ∀ j, 16 ≤ j → fv.toNat.testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 16 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  have hlp16_ge : ∀ j, 16 ≤ j → lp16.toNat.testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 16 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  have hlp16_lt : ∀ j, j < 16 → lp16.toNat.testBit j = lp.toNat.testBit j := fun j hj => by
+    simp only [lp16, UInt64.toNat_and, Nat.testBit_and]
+    have h0x : (0xFFFF : UInt64).toNat = 2 ^ 16 - 1 := rfl
+    rw [h0x, Nat.testBit_two_pow_sub_one, decide_eq_true hj, Bool.and_true]
+  have h1023_lt : ∀ j, j < 10 → (1023 : Nat).testBit j = true := fun j hj => by
+    have : (1023 : Nat) = 2 ^ 10 - 1 := rfl
+    rw [this, Nat.testBit_two_pow_sub_one]; exact decide_eq_true hj
+  have h1023_ge : ∀ j, 10 ≤ j → (1023 : Nat).testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 10 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  by_cases h1 : i < 16
+  · simp [h1, show ¬ (16 ≤ i) by omega, show ¬ (32 ≤ i) by omega, show ¬ (50 ≤ i) by omega,
+      show i ≠ 48 by omega, show i ≠ 49 by omega, show i ≠ 60 by omega, show i ≠ 61 by omega]
+  · by_cases h2 : i < 32
+    · simp [h1, h2, hbv_ge i (by omega), show 16 ≤ i by omega, show ¬ (32 ≤ i) by omega,
+        show ¬ (50 ≤ i) by omega, show i ≠ 48 by omega, show i ≠ 49 by omega,
+        show i ≠ 60 by omega, show i ≠ 61 by omega]
+    · by_cases h3 : i < 48
+      · simp [h1, h2, h3, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
+          hlp16_lt (i - 32) (by omega),
+          show 16 ≤ i by omega, show 32 ≤ i by omega, show ¬ (50 ≤ i) by omega,
+          show i ≠ 48 by omega, show i ≠ 49 by omega, show i ≠ 60 by omega, show i ≠ 61 by omega]
+      · by_cases h4 : i = 48
+        · subst h4; simp [hbv_ge 48 (by omega), hfv_ge 32 (by omega), hlp16_ge 16 (by omega)]
+        · by_cases h5 : i = 49
+          · subst h5; simp [hbv_ge 49 (by omega), hfv_ge 33 (by omega), hlp16_ge 17 (by omega)]
+          · by_cases h6 : i < 60
+            · simp [h1, h2, h3, h4, h5, h6, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
+                hlp16_ge (i - 32) (by omega), show 50 ≤ i by omega, h1023_lt (i - 50) (by omega),
+                show i ≠ 60 by omega, show i ≠ 61 by omega]
+            · by_cases h7 : i = 60
+              · subst h7; simp [hbv_ge 60 (by omega), hfv_ge 44 (by omega), hlp16_ge 28 (by omega), h1023_ge 10 (by omega)]
+              · by_cases h8 : i = 61
+                · subst h8; simp [hbv_ge 61 (by omega), hfv_ge 45 (by omega), hlp16_ge 29 (by omega), h1023_ge 11 (by omega)]
+                · simp [h1, h2, h3, h4, h5, h6, h7, h8, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
+                    hlp16_ge (i - 32) (by omega), show 50 ≤ i by omega, h1023_ge (i - 50) (by omega)]
+
 /-- 16-bit saturating metadata match: either saturated at `65535` (falling back to exact walk)
 or strictly `< 65535` and equal to the exact structural quantity. -/
 def SatMatch16 (raw : UInt64) (exact : Nat) : Prop :=
@@ -1329,7 +1532,7 @@ theorem HExpr.Wf.meta_spec {md : Mode} {e : HExpr md} (h : e.Wf) :
       | false => simp only [Bool.false_eq_true, ↓reduceIte, pwMaxParamFO_zero_of_hasParams_false hp]; omega
     have hmw : (HExpr.mkLam ty b bm).metaW = hMergeMetaBinder ty.metaW b.metaW (hPwMaxParam bm.pw) := rfl
     rw [hmw]
-    simp only [HExpr.toExpr_mkLam, hMergeMetaBinder, Expr.bvarBound, fvarBoundDeep,
+    simp only [HExpr.toExpr_mkLam, hMergeMetaBinder_eq_pack, Expr.bvarBound, fvarBoundDeep,
       exprMaxLevelParamFO, exprMetaFO, exprMetaMergeBinFO, exprHasBLP, exprHasLit, natMaxFO_eq,
       u64_pack_bvar, u64_pack_fvar, u64_pack_maxLP, u64_pack_hasLet, u64_pack_hasLetProj,
       u64_pack_hasBLP, u64_pack_hasLit, u64_and_ffff_of_le hb.1, u64_and_ffff_of_le hf.1,
@@ -1350,7 +1553,7 @@ theorem HExpr.Wf.meta_spec {md : Mode} {e : HExpr md} (h : e.Wf) :
       | false => simp only [Bool.false_eq_true, ↓reduceIte, pwMaxParamFO_zero_of_hasParams_false hp]; omega
     have hmw : (HExpr.mkForallE ty b bm).metaW = hMergeMetaBinder ty.metaW b.metaW (hPwMaxParam bm.pw) := rfl
     rw [hmw]
-    simp only [HExpr.toExpr_mkForallE, hMergeMetaBinder, Expr.bvarBound, fvarBoundDeep,
+    simp only [HExpr.toExpr_mkForallE, hMergeMetaBinder_eq_pack, Expr.bvarBound, fvarBoundDeep,
       exprMaxLevelParamFO, exprMetaFO, exprMetaMergeBinFO, exprHasBLP, exprHasLit, natMaxFO_eq,
       u64_pack_bvar, u64_pack_fvar, u64_pack_maxLP, u64_pack_hasLet, u64_pack_hasLetProj,
       u64_pack_hasBLP, u64_pack_hasLit, u64_and_ffff_of_le hb.1, u64_and_ffff_of_le hf.1,
@@ -1435,7 +1638,7 @@ theorem HExpr.Wf.hasLit_eq {md : Mode} {e : HExpr md} (h : e.Wf) :
 
 theorem HExpr.Wf.hasFvar_eq {md : Mode} {e : HExpr md} (h : e.Wf) :
     e.hasFvar = e.toExpr.hasFvar := by
-  unfold HExpr.hasFvar
+  unfold HExpr.hasFvar hFVarBoundZero
   rw [h.fvarBound_eq, natBeq_eq_beq, ← Expr.fvarRange_bne_zero, Bool.eq_iff_iff]
   simp only [Bool.not_eq_true', bne_iff_ne, beq_iff_eq, beq_eq_false_iff_ne]
   exact not_congr (fvarBoundDeep_eq_zero_iff e.toExpr)
@@ -1445,24 +1648,21 @@ theorem HExpr.Wf.looseBVarsBounded_eq {md : Mode} {e : HExpr md} (h : e.Wf) (k :
   unfold HExpr.looseBVarsBounded
   cases k with
   | zero =>
+    unfold hBVarBoundZero
     rw [h.bvarBound_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
     exact ⟨fun hb => Nat.le_of_eq (Nat.eq_of_beq_eq_true hb), fun hle => by
       have hz : e.toExpr.bvarBound = 0 := by omega
       rw [hz]; exact Nat.beq_refl 0⟩
   | succ n =>
+    unfold hBVarBoundLe
     rw [h.bvarBound_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
     exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
 
 theorem HExpr.Wf.fvarBoundLe_iff {md : Mode} {e : HExpr md} (h : e.Wf) (k : Nat) :
     e.fvarBoundLe k = true ↔ fvarBoundDeep e.toExpr ≤ k := by
-  unfold HExpr.fvarBoundLe
+  unfold HExpr.fvarBoundLe hFVarBoundLe
   rw [h.fvarBound_eq]
-  by_cases hz : Nat.beq (fvarBoundDeep e.toExpr) 0 = true
-  · rw [ite_eq_left hz]
-    have h0 := Nat.eq_of_beq_eq_true hz
-    exact ⟨fun _ => by omega, fun _ => rfl⟩
-  · rw [ite_eq_right hz]
-    exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
+  exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
 
 /-! ## Section 4: `Array.setIfInBounds`, `cfMkFill*`, and pure-`Array` cache soundness -/
 
@@ -2168,8 +2368,8 @@ theorem DefEqCache.getRaw_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     Rules.DefEq env (max (fvarBoundDeep a.toExpr) (fvarBoundDeep b.toExpr)) a.toExpr b.toExpr := by
   unfold DefEqCache.getRaw at hget
   dsimp only at hget
-  cases hsw : Nat.blt (hNonZeroHash32 (b.hash ||| (0 : UInt64))).toNat
-      (hNonZeroHash32 (a.hash ||| (0 : UInt64))).toNat with
+  cases hsw : u32LtFO (hNonZeroHash32 (b.hash ||| (0 : UInt64)))
+      (hNonZeroHash32 (a.hash ||| (0 : UInt64))) with
   | false =>
     simp only [hsw, Bool.false_eq_true, ↓reduceIte] at hget
     exact DefEqCache.probeGetLoop_sound hc ha hb 16 _ hget
@@ -3152,8 +3352,8 @@ def SubstMemo.OpOk {md : Mode} (P : HExpr md → Nat → HExpr md → Bool → P
     let k := sm.keys.getD i HExpr.dummy
     let ow := sm.offsets.getD i (0 : UInt32)
     let d := (ow >>> (1 : UInt32)).toNat
-    let v := sm.vals.getD i HExpr.dummy
     let ch := (ow &&& (1 : UInt32)) != (0 : UInt32)
+    let v := if ch then sm.vals.getD i HExpr.dummy else k
     k.Wf ∧ P k d v ch
 
 theorem SubstMemo.OpOk.baseInv {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
@@ -3214,6 +3414,13 @@ theorem SubstMemo.bump_opOk {md : Mode} (P : HExpr md → Nat → HExpr md → B
               have h2 := congrArg UInt32.toNat heq
               omega⟩
 
+theorem SubstMemo.shrinkIfBig_baseInv {md : Mode} {sm : SubstMemo md} (hinv : sm.BaseInv) :
+    sm.shrinkIfBig.BaseInv := by
+  unfold SubstMemo.shrinkIfBig
+  split
+  · exact SubstMemo.empty_baseInv (by decide)
+  · exact hinv
+
 theorem SubstMemo.probeGetLoop_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
     {sm : SubstMemo md} (hok : sm.OpOk P) {e v : HExpr md} {d : Nat}
     (he : e.Wf) (hd : d < 1073741824) :
@@ -3236,20 +3443,34 @@ theorem SubstMemo.probeGetLoop_opOk {md : Mode} {P : HExpr md → Nat → HExpr 
               !(sm.epochs.getD slot.toNat (0 : UInt32) == sm.curEpoch) := rfl
           rw [hne, hcmp] at hep
           exact nomatch hep
-      by_cases hcond : (sm.hashes.getD slot.toNat (0 : UInt32) ==
-            hNonZeroHash32 (hMixHash e.hash (UInt32.ofNat d).toUInt64) &&
-          (sm.offsets.getD slot.toNat (0 : UInt32) >>> (1 : UInt32)) == UInt32.ofNat d &&
-          hexprEqFO (sm.keys.getD slot.toNat HExpr.dummy) e) = true
-      · rw [ite_eq_left hcond] at h
-        obtain rfl := Option.some.inj h
-        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-        obtain ⟨hk, hp⟩ := hok.2.2 slot.toNat hepEq
-        have heq : sm.keys.getD slot.toNat HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
-        have hdEq : (sm.offsets.getD slot.toNat (0 : UInt32) >>> (1 : UInt32)).toNat = d := by
-          rw [hcond.1.2]; exact Nat.mod_eq_of_lt (by omega)
-        rw [heq, hdEq] at hp
-        exact ⟨_, hp⟩
-      · rw [ite_eq_right hcond] at h
+      by_cases hh : (sm.hashes.getD slot.toNat (0 : UInt32) ==
+            hNonZeroHash32 (hMixHash e.hash (UInt32.ofNat d).toUInt64)) = true
+      · rw [ite_eq_left hh] at h
+        by_cases hcond : ((sm.offsets.getD slot.toNat (0 : UInt32) >>> (1 : UInt32)) == UInt32.ofNat d &&
+            hexprEqFO (sm.keys.getD slot.toNat HExpr.dummy) e) = true
+        · rw [ite_eq_left hcond] at h
+          simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+          obtain ⟨hk, hp⟩ := hok.2.2 slot.toNat hepEq
+          have heq : sm.keys.getD slot.toNat HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
+          have hdEq : (sm.offsets.getD slot.toNat (0 : UInt32) >>> (1 : UInt32)).toNat = d := by
+            rw [hcond.1]; exact Nat.mod_eq_of_lt (by omega)
+          rw [heq, hdEq] at hp
+          by_cases hfl : ((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32)) = true
+          · rw [ite_eq_left hfl] at h
+            obtain rfl := Option.some.inj h
+            have hne : ((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) != (0 : UInt32)) = false := by
+              change (!((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32))) = false; rw [hfl]; rfl
+            simp only [hne, Bool.false_eq_true, ↓reduceIte] at hp
+            exact ⟨false, hp⟩
+          · rw [ite_eq_right hfl] at h
+            obtain rfl := Option.some.inj h
+            have hne : ((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) != (0 : UInt32)) = true := by
+              change (!((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32))) = true; rw [Bool.eq_false_iff.mpr hfl]; rfl
+            simp only [hne, ↓reduceIte] at hp
+            exact ⟨true, hp⟩
+        · rw [ite_eq_right hcond] at h
+          exact probeGetLoop_opOk hok he hd fuel _ h
+      · rw [ite_eq_right hh] at h
         exact probeGetLoop_opOk hok he hd fuel _ h
 
 theorem SubstMemo.probeGetHitLoop_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
@@ -3281,14 +3502,25 @@ theorem SubstMemo.probeGetHitLoop_opOk {md : Mode} {P : HExpr md → Nat → HEx
         by_cases hcond : ((sm.offsets.getD slot.toNat (0 : UInt32) >>> (1 : UInt32)) == UInt32.ofNat d &&
             hexprEqFO (sm.keys.getD slot.toNat HExpr.dummy) e) = true
         · rw [ite_eq_left hcond] at h
-          obtain ⟨rfl, rfl⟩ := HSubstHit.hit.inj h
           simp only [Bool.and_eq_true, beq_iff_eq] at hcond
           obtain ⟨hk, hp⟩ := hok.2.2 slot.toNat hepEq
           have heq : sm.keys.getD slot.toNat HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
           have hdEq : (sm.offsets.getD slot.toNat (0 : UInt32) >>> (1 : UInt32)).toNat = d := by
             rw [hcond.1]; exact Nat.mod_eq_of_lt (by omega)
           rw [heq, hdEq] at hp
-          exact hp
+          by_cases hfl : ((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32)) = true
+          · rw [ite_eq_left hfl] at h
+            obtain ⟨rfl, rfl⟩ := HSubstHit.hit.inj h
+            have hne : ((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) != (0 : UInt32)) = false := by
+              change (!((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32))) = false; rw [hfl]; rfl
+            simp only [hne, Bool.false_eq_true, ↓reduceIte] at hp
+            exact hp
+          · rw [ite_eq_right hfl] at h
+            obtain ⟨rfl, rfl⟩ := HSubstHit.hit.inj h
+            have hne : ((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) != (0 : UInt32)) = true := by
+              change (!((sm.offsets.getD slot.toNat (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32))) = true; rw [Bool.eq_false_iff.mpr hfl]; rfl
+            simp only [hne, ↓reduceIte] at hp
+            exact hp
         · rw [ite_eq_right hcond] at h
           exact probeGetHitLoop_opOk hok he hd fuel _ h
       · rw [ite_eq_right hh] at h
@@ -3334,7 +3566,7 @@ private theorem SubstMemo.rehashPut_baseInv {md : Mode} {dst : SubstMemo md} (hi
            by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
            by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
            by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
-           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz4,
+           by rw [Array.size_setIfInBounds]; split <;> simp [Array.size_setIfInBounds, hsz4],
            fun i => by
              by_cases hlt : idx < eps.size
              · by_cases hi : i = idx
@@ -3356,7 +3588,10 @@ private theorem SubstMemo.rehashLoop_baseInv {md : Mode} (oldEps oldHs oldOffs :
 
 private theorem SubstMemo.rehashPut_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
     {dst : SubstMemo md} (hok : dst.OpOk P) (h ow : UInt32) {k v : HExpr md}
-    (hk : k.Wf) (hp : P k (ow >>> (1 : UInt32)).toNat v ((ow &&& (1 : UInt32)) != (0 : UInt32))) :
+    (hk : k.Wf)
+    (hp : P k (ow >>> (1 : UInt32)).toNat
+      (if (ow &&& (1 : UInt32)) != (0 : UInt32) then v else k)
+      ((ow &&& (1 : UInt32)) != (0 : UInt32))) :
     (SubstMemo.rehashPut dst h ow k v).OpOk P ∧ (SubstMemo.rehashPut dst h ow k v).curEpoch = dst.curEpoch := by
   have hbi := SubstMemo.rehashPut_baseInv hok.1 h ow k v
   rcases dst with ⟨eps, hs, offs, ks, vs, ep, m, lv⟩
@@ -3372,21 +3607,37 @@ private theorem SubstMemo.rehashPut_opOk {md : Mode} {P : HExpr md → Nat → H
   · by_cases hi : i = idx
     · subst hi
       rw [array_getD_setIfInBounds_eq ks (hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt),
-          array_getD_setIfInBounds_eq offs (hsz2 ▸ hsz1 ▸ hlt),
-          array_getD_setIfInBounds_eq vs (hsz4 ▸ hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt)]
+          array_getD_setIfInBounds_eq offs (hsz2 ▸ hsz1 ▸ hlt)]
       have how : (ow ||| (0 : UInt32)) = ow := by
         apply u32_eq_of_toNat; simp [UInt32.toNat_or]
       rw [how]
-      exact ⟨hk, hp⟩
+      by_cases hfl : ((ow &&& (1 : UInt32)) == (0 : UInt32)) = true
+      · have hne : ((ow &&& (1 : UInt32)) != (0 : UInt32)) = false := by simp [bne, hfl]
+        simp only [hne, Bool.false_eq_true, ↓reduceIte] at hp ⊢
+        exact ⟨hk, hp⟩
+      · have hne : ((ow &&& (1 : UInt32)) != (0 : UInt32)) = true := by simp [bne, hfl]
+        simp only [hne, ↓reduceIte] at hp ⊢
+        rw [ite_eq_right hfl, array_getD_setIfInBounds_eq vs (hsz4 ▸ hsz3 ▸ hsz2 ▸ hsz1 ▸ hlt)]
+        exact ⟨hk, hp⟩
     · rw [array_getD_setIfInBounds_ne eps hi] at heq
-      rw [array_getD_setIfInBounds_ne ks hi, array_getD_setIfInBounds_ne offs hi,
-          array_getD_setIfInBounds_ne vs hi]
+      rw [array_getD_setIfInBounds_ne ks hi, array_getD_setIfInBounds_ne offs hi]
+      have hvsNe : (if (ow &&& (1 : UInt32)) == (0 : UInt32) then vs else vs.setIfInBounds idx v).getD i HExpr.dummy =
+          vs.getD i HExpr.dummy := by
+        split
+        · rfl
+        · exact array_getD_setIfInBounds_ne vs hi v HExpr.dummy
+      rw [hvsNe]
       exact hall i heq
   · have hge : eps.size ≤ idx := Nat.le_of_not_lt hlt
     rw [array_getD_setIfInBounds_of_ge eps hge] at heq
     rw [array_getD_setIfInBounds_of_ge ks (hsz3 ▸ hsz2 ▸ hsz1 ▸ hge),
-        array_getD_setIfInBounds_of_ge offs (hsz2 ▸ hsz1 ▸ hge),
-        array_getD_setIfInBounds_of_ge vs (hsz4 ▸ hsz3 ▸ hsz2 ▸ hsz1 ▸ hge)]
+        array_getD_setIfInBounds_of_ge offs (hsz2 ▸ hsz1 ▸ hge)]
+    have hvsGe : (if (ow &&& (1 : UInt32)) == (0 : UInt32) then vs else vs.setIfInBounds idx v).getD i HExpr.dummy =
+        vs.getD i HExpr.dummy := by
+      split
+      · rfl
+      · exact array_getD_setIfInBounds_of_ge vs (hsz4 ▸ hsz3 ▸ hsz2 ▸ hsz1 ▸ hge) v HExpr.dummy i
+    rw [hvsGe]
     exact hall i heq
 
 private theorem SubstMemo.rehashLoop_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
@@ -3394,7 +3645,9 @@ private theorem SubstMemo.rehashLoop_opOk {md : Mode} {P : HExpr md → Nat → 
     (hold : ∀ j, oldEps.getD j (0 : UInt32) = ep →
       (oldKs.getD j HExpr.dummy).Wf ∧
       P (oldKs.getD j HExpr.dummy) ((oldOffs.getD j (0 : UInt32)) >>> (1 : UInt32)).toNat
-        (oldVs.getD j HExpr.dummy) (((oldOffs.getD j (0 : UInt32)) &&& (1 : UInt32)) != (0 : UInt32))) :
+        (if ((oldOffs.getD j (0 : UInt32)) &&& (1 : UInt32)) != (0 : UInt32)
+         then oldVs.getD j HExpr.dummy else oldKs.getD j HExpr.dummy)
+        (((oldOffs.getD j (0 : UInt32)) &&& (1 : UInt32)) != (0 : UInt32))) :
     ∀ fuel i {dst : SubstMemo md}, dst.OpOk P → dst.curEpoch = ep →
       (SubstMemo.rehashLoop oldEps oldHs oldOffs oldKs oldVs ep fuel i dst).OpOk P
   | 0, _, _, hok, _ => hok
@@ -3403,14 +3656,27 @@ private theorem SubstMemo.rehashLoop_opOk {md : Mode} {P : HExpr md → Nat → 
     by_cases hmatch : (oldEps.getD i (0 : UInt32) == ep) = true
     · rw [ite_eq_left hmatch]
       obtain ⟨hk, hp⟩ := hold i (beq_iff_eq.mp hmatch)
-      obtain ⟨hok1, hep1⟩ := SubstMemo.rehashPut_opOk hok _ _ hk hp
+      have hp' : P (oldKs.getD i HExpr.dummy) ((oldOffs.getD i (0 : UInt32)) >>> (1 : UInt32)).toNat
+          (if ((oldOffs.getD i (0 : UInt32)) &&& (1 : UInt32)) != (0 : UInt32) then
+            (if ((oldOffs.getD i (0 : UInt32)) &&& (1 : UInt32)) == (0 : UInt32) then HExpr.dummy
+             else oldVs.getD i HExpr.dummy)
+           else oldKs.getD i HExpr.dummy)
+          (((oldOffs.getD i (0 : UInt32)) &&& (1 : UInt32)) != (0 : UInt32)) := by
+        by_cases hfl : ((oldOffs.getD i (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32)) = true
+        · have hne : ((oldOffs.getD i (0 : UInt32) &&& (1 : UInt32)) != (0 : UInt32)) = false := by
+            change (!((oldOffs.getD i (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32))) = false; rw [hfl]; rfl
+          simpa only [hne, Bool.false_eq_true, ↓reduceIte] using hp
+        · have hne : ((oldOffs.getD i (0 : UInt32) &&& (1 : UInt32)) != (0 : UInt32)) = true := by
+            change (!((oldOffs.getD i (0 : UInt32) &&& (1 : UInt32)) == (0 : UInt32))) = true; rw [Bool.eq_false_iff.mpr hfl]; rfl
+          simpa only [hne, hfl, Bool.false_eq_true, ↓reduceIte] using hp
+      obtain ⟨hok1, hep1⟩ := SubstMemo.rehashPut_opOk hok _ _ hk hp'
       exact SubstMemo.rehashLoop_opOk oldEps oldHs oldOffs oldKs oldVs ep hold fuel (i + 1) hok1 (hep1.trans hep)
     · rw [ite_eq_right hmatch]
       exact SubstMemo.rehashLoop_opOk oldEps oldHs oldOffs oldKs oldVs ep hold fuel (i + 1) hok hep
 
 theorem SubstMemo.setFlag_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
     {sm : SubstMemo md} (hok : sm.OpOk P) {e v : HExpr md} {d : Nat} {ch : Bool}
-    (he : e.Wf) (hp : P e d v ch) : (sm.setFlag e d v ch).OpOk P := by
+    (he : e.Wf) (hp : P e d (if ch then v else e) ch) : (sm.setFlag e d v ch).OpOk P := by
   unfold SubstMemo.setFlag
   by_cases hd : Nat.blt d 1073741824 = true
   · rw [ite_eq_left hd]
@@ -3418,11 +3684,10 @@ theorem SubstMemo.setFlag_opOk {md : Mode} {P : HExpr md → Nat → HExpr md �
     rcases sm with ⟨eps, hs, offs, ks, vs, ep, m, lv⟩
     obtain ⟨⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩, hepNe, hall⟩ := hok
     dsimp only at hsz0 hsz1 hsz2 hsz3 hsz4 hle hepNe hall ⊢
-    have howD : (((UInt32.ofNat d <<< (1 : UInt32)) ||| (if ch then (1 : UInt32) else (0 : UInt32))) >>>
-        (1 : UInt32)).toNat = d := by
-      rw [u32_pack_offset_shr hdLt ch]; exact Nat.mod_eq_of_lt (by omega)
-    have howFl : ((((UInt32.ofNat d <<< (1 : UInt32)) ||| (if ch then (1 : UInt32) else (0 : UInt32))) &&&
-        (1 : UInt32)) != (0 : UInt32)) = ch := u32_pack_offset_flag hdLt ch
+    let ow : UInt32 := (UInt32.ofNat d <<< (1 : UInt32)) ||| (if ch then (1 : UInt32) else (0 : UInt32))
+    have howD : (ow >>> (1 : UInt32)).toNat = d := by
+      dsimp only [ow]; rw [u32_pack_offset_shr hdLt ch]; exact Nat.mod_eq_of_lt (by omega)
+    have howFl : ((ow &&& (1 : UInt32)) != (0 : UInt32)) = ch := u32_pack_offset_flag hdLt ch
     by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
     · rw [ite_eq_left hgrow]
       simp only [Bool.and_eq_true] at hgrow
@@ -3449,19 +3714,28 @@ theorem SubstMemo.setFlag_opOk {md : Mode} {P : HExpr md → Nat → HExpr md �
          hepNe,
          fun i heq => by rw [cfMkFillU32A_getD] at heq; exact absurd heq.symm hepNe⟩
       have hdst1 := SubstMemo.rehashLoop_opOk eps hs offs ks vs ep hall (m.toNat + 1) 0 hdst0 rfl
-      exact (SubstMemo.rehashPut_opOk hdst1 _ _ he (by rw [howD, howFl]; exact hp)).1
+      exact (SubstMemo.rehashPut_opOk hdst1 _ ow he (by rw [howD, howFl]; exact hp)).1
     · rw [ite_eq_right hgrow]
       have hput := SubstMemo.rehashPut_opOk (P := P)
         (dst := ⟨eps, hs, offs, ks, vs, ep, m, lv⟩) ⟨⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩, hepNe, hall⟩
-        (hNonZeroHash32 (hMixHash e.hash (UInt32.ofNat d).toUInt64))
-        ((UInt32.ofNat d <<< (1 : UInt32)) ||| (if ch then (1 : UInt32) else (0 : UInt32)))
+        (hNonZeroHash32 (hMixHash e.hash (UInt32.ofNat d).toUInt64)) ow
         he (by rw [howD, howFl]; exact hp)
-      exact hput.1
+      have hvsEq : ∀ idx, (if ch then vs.setIfInBounds idx v else vs) =
+          (if (ow &&& (1 : UInt32)) == (0 : UInt32) then vs else vs.setIfInBounds idx v) := fun idx => by
+        have hfl0 : ((ow &&& (1 : UInt32)) == (0 : UInt32)) = !ch := by
+          cases hc : ((ow &&& (1 : UInt32)) == (0 : UInt32)) <;>
+            simp [bne, hc] at howFl <;> simp [howFl.symm]
+        rw [hfl0]; cases ch <;> rfl
+      have hput1 := hput.1
+      unfold SubstMemo.rehashPut at hput1
+      dsimp only at hput1 ⊢
+      rw [hvsEq]
+      exact hput1
   · rw [ite_eq_right hd]; exact hok
 
 theorem SubstMemo.setFlagSized_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
     {sm : SubstMemo md} (hok : sm.OpOk P) {e v : HExpr md} {d : Nat} {ch : Bool}
-    (he : e.Wf) (hp : P e d v ch) : (sm.setFlagSized e d v ch).OpOk P := by
+    (he : e.Wf) (hp : P e d (if ch then v else e) ch) : (sm.setFlagSized e d v ch).OpOk P := by
   unfold SubstMemo.setFlagSized
   split
   · exact hok
@@ -3469,7 +3743,7 @@ theorem SubstMemo.setFlagSized_opOk {md : Mode} {P : HExpr md → Nat → HExpr 
 
 theorem SubstMemo.set_opOk {md : Mode} {P : HExpr md → Nat → HExpr md → Bool → Prop}
     {sm : SubstMemo md} (hok : sm.OpOk P) {e v : HExpr md} {d : Nat}
-    (he : e.Wf) (hp : P e d v false) : (sm.set e d v).OpOk P :=
+    (he : e.Wf) (hp : P e d e false) : (sm.set e d v).OpOk P :=
   sm.setFlag_opOk hok he hp
 
 /-! ## Section 6: `CheckCache.Ok` and monotonic environment weakening -/
@@ -3579,7 +3853,8 @@ theorem CheckCache.Ok.bumpIntern {md : Mode} {env : Env md} {c : CheckCache md}
     ExprCache.maybeReset_sound 32768 hc.inferIOOk,
     AnnotCache.maybeReset_sound 32768 hc.annotOk,
     DefEqCache.maybeReset_sound 65536 hc.defeqOk,
-    hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
+    hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk,
+    SubstMemo.shrinkIfBig_baseInv hc.substOk,
     InternCache.bump_wf hc.internOk⟩
 
 theorem CheckCache.Ok.setWhnfCore {md : Mode} {env : Env md} {c : CheckCache md}
@@ -3998,7 +4273,7 @@ theorem hInst1Go_spec {md : Mode} {v : HExpr md} (hv : v.Wf) :
     ∀ (d : Nat) {e : HExpr md}, e.Wf →
       (hInst1Go v d e).Wf ∧ (hInst1Go v d e).toExpr = e.toExpr.instantiate1 v.toExpr d
   | d, e, he => by
-    unfold hInst1Go
+    unfold hInst1Go hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -4049,8 +4324,8 @@ theorem hInst1Go_spec {md : Mode} {v : HExpr md} (hv : v.Wf) :
 theorem hInst1Go0_eq {md : Mode} (v : HExpr md) :
     ∀ (e : HExpr md), hInst1Go0 v e = hInst1Go v 0 e := by
   intro e
-  have hble0 : ∀ x : HExpr md, Nat.ble x.bvarBound 0 = Nat.beq x.bvarBound 0 := fun x => by
-    cases x.bvarBound <;> rfl
+  have hble0 : ∀ x : HExpr md, hBVarBoundLe x 0 = hBVarBoundZero x := fun x => by
+    unfold hBVarBoundLe hBVarBoundZero; cases x.bvarBound <;> rfl
   induction e with
   | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
     conv => lhs; unfold hInst1Go0
@@ -4089,7 +4364,7 @@ theorem hInst1Go0_eq {md : Mode} (v : HExpr md) :
 
 theorem hInst1_spec {md : Mode} {v : HExpr md} (hv : v.Wf) (d : Nat) {e : HExpr md} (he : e.Wf) :
     (hInst1 e v d).Wf ∧ (hInst1 e v d).toExpr = e.toExpr.instantiate1 v.toExpr d := by
-  unfold hInst1
+  unfold hInst1 hBVarBoundZero hBVarBoundLe
   cases d with
   | zero =>
     by_cases h0 : Nat.beq e.bvarBound 0 = true
@@ -4114,7 +4389,7 @@ theorem hInst1MemoGo_spec {md : Mode} {v : HExpr md} (hv : v.Wf) :
       let r := hInst1MemoGo v d e sm ic
       Inst1Op v e d r.val r.changed ∧ r.memo.OpOk (Inst1Op v) ∧ r.intern.Wf
   | d, e, sm, ic, he, hsm, hic => by
-    unfold hInst1MemoGo
+    unfold hInst1MemoGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -4295,7 +4570,7 @@ theorem CheckCache.inst1C_spec {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (d : Nat) :
     let r := c.inst1C e v d
     r.val.Wf ∧ r.val.toExpr = e.toExpr.instantiate1 v.toExpr d ∧ r.cache.Ok env := by
-  unfold CheckCache.inst1C
+  unfold CheckCache.inst1C hBVarBoundLe
   by_cases hle : Nat.ble e.bvarBound d = true
   · rw [ite_eq_left hle]
     have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -4599,7 +4874,7 @@ theorem hAbstract1Go_spec {md : Mode} (d : Nat) :
     ∀ (k : Nat) {e : HExpr md}, e.Wf →
       (hAbstract1Go d k e).Wf ∧ (hAbstract1Go d k e).toExpr = e.toExpr.abstract1 d k
   | k, e, he => by
-    unfold hAbstract1Go
+    unfold hAbstract1Go hFVarBoundLe
     by_cases hle : Nat.ble e.fvarBound d = true
     · rw [ite_eq_left hle]
       have hfv : fvarBoundDeep e.toExpr ≤ d := he.fvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -4686,7 +4961,7 @@ theorem hAbstract1MemoGo_spec {md : Mode} (d : Nat) :
       let r := hAbstract1MemoGo d k e sm ic
       Abs1Op d e k r.val r.changed ∧ r.memo.OpOk (Abs1Op d) ∧ r.intern.Wf
   | k, e, sm, ic, he, hsm, hic => by
-    unfold hAbstract1MemoGo
+    unfold hAbstract1MemoGo hFVarBoundLe
     by_cases hle : Nat.ble e.fvarBound d = true
     · rw [ite_eq_left hle]
       have hfv : fvarBoundDeep e.toExpr ≤ d := he.fvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -4855,7 +5130,7 @@ theorem CheckCache.abstract1C_spec {md : Mode} {env : Env md} {c : CheckCache md
     (hc : c.Ok env) {e : HExpr md} (he : e.Wf) (d k : Nat) :
     let r := c.abstract1C e d k
     r.val.Wf ∧ r.val.toExpr = e.toExpr.abstract1 d k ∧ r.cache.Ok env := by
-  unfold CheckCache.abstract1C
+  unfold CheckCache.abstract1C hFVarBoundLe
   by_cases hle : Nat.ble e.fvarBound d = true
   · rw [ite_eq_left hle]
     have hfv : fvarBoundDeep e.toExpr ≤ d := he.fvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -4896,7 +5171,7 @@ theorem hAbstractRangeGo_spec {md : Mode} (d k : Nat) :
       (hAbstractRangeGo d (d + k) c e).Wf ∧
       (hAbstractRangeGo d (d + k) c e).toExpr = e.toExpr.abstractRange d k c
   | c, e, he => by
-    unfold hAbstractRangeGo
+    unfold hAbstractRangeGo hFVarBoundLe
     by_cases hle : Nat.ble e.fvarBound d = true
     · rw [ite_eq_left hle]
       have hfv : e.toExpr.fvarRange ≤ d :=
@@ -4990,7 +5265,7 @@ theorem hAbstractRangeMemoGo_spec {md : Mode} (d k : Nat) :
       let r := hAbstractRangeMemoGo d (d + k) c e sm ic
       AbsRangeOp d k e c r.val r.changed ∧ r.memo.OpOk (AbsRangeOp d k) ∧ r.intern.Wf
   | c, e, sm, ic, he, hsm, hic => by
-    unfold hAbstractRangeMemoGo
+    unfold hAbstractRangeMemoGo hFVarBoundLe
     by_cases hle : Nat.ble e.fvarBound d = true
     · rw [ite_eq_left hle]
       have hfv : e.toExpr.fvarRange ≤ d :=
@@ -5168,7 +5443,7 @@ theorem CheckCache.abstractRangeC_spec {md : Mode} {env : Env md} {c : CheckCach
     (hc : c.Ok env) {e : HExpr md} (he : e.Wf) (d k ch : Nat) :
     let r := c.abstractRangeC e d k ch
     r.val.Wf ∧ r.val.toExpr = e.toExpr.abstractRange d k ch ∧ r.cache.Ok env := by
-  unfold CheckCache.abstractRangeC
+  unfold CheckCache.abstractRangeC hFVarBoundLe
   by_cases hk0 : Nat.beq k 0 = true
   · rw [ite_eq_left hk0]
     have h0 : k = 0 := Nat.eq_of_beq_eq_true hk0
@@ -5253,7 +5528,7 @@ theorem hInstListClosedGo_spec {md : Mode} {vs : List (HExpr md)}
       (hInstListClosedGo vs d e).Wf ∧
       (hInstListClosedGo vs d e).toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d
   | d, e, he => by
-    unfold hInstListClosedGo
+    unfold hInstListClosedGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -5302,7 +5577,7 @@ theorem hEqInstListClosedGo_sound {md : Mode} {vs : List (HExpr md)}
       hEqInstListClosedGo vs d ta e = true →
       ta.toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d
   | d, ta, e, he, h => by
-    unfold hEqInstListClosedGo at h
+    unfold hEqInstListClosedGo hBVarBoundLe at h
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle] at h
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -5412,7 +5687,7 @@ theorem hEqInstListClosed_sound {md : Mode} {vs : List (HExpr md)}
     {ta e : HExpr md} {d : Nat} (he : e.Wf)
     (h : hEqInstListClosed ta e vs d = true) :
     ta.toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d := by
-  unfold hEqInstListClosed at h
+  unfold hEqInstListClosed hBVarBoundLe at h
   cases vs with
   | nil =>
     rw [List.map_nil, Expr.instantiateList_nil]; exact hexprEqFO_toExpr h
@@ -5470,8 +5745,8 @@ private theorem expr_instantiateList_singleton {md : Mode} (v : Expr md) :
 theorem hInstListClosedGo0_eq {md : Mode} (vs : List (HExpr md)) :
     ∀ (e : HExpr md), hInstListClosedGo0 vs e = hInstListClosedGo vs 0 e := by
   intro e
-  have hble0 : ∀ x : HExpr md, Nat.ble x.bvarBound 0 = Nat.beq x.bvarBound 0 := fun x => by
-    cases x.bvarBound <;> rfl
+  have hble0 : ∀ x : HExpr md, hBVarBoundLe x 0 = hBVarBoundZero x := fun x => by
+    unfold hBVarBoundLe hBVarBoundZero; cases x.bvarBound <;> rfl
   induction e with
   | bvar _ _ _ =>
     conv => lhs; unfold hInstListClosedGo0
@@ -5517,7 +5792,7 @@ theorem hInstListClosed_spec {md : Mode} {vs : List (HExpr md)}
     (d : Nat) {e : HExpr md} (he : e.Wf) :
     (hInstListClosed e vs d).Wf ∧
     (hInstListClosed e vs d).toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d := by
-  unfold hInstListClosed
+  unfold hInstListClosed hBVarBoundZero hBVarBoundLe
   cases vs with
   | nil => exact ⟨he, (Expr.instantiateList_nil e.toExpr d).symm⟩
   | cons v rest =>
@@ -5565,7 +5840,7 @@ theorem hInstListClosedMemoGo_spec {md : Mode} {vs : List (HExpr md)}
       let r := hInstListClosedMemoGo vs d e sm ic
       InstListOp vs e d r.val r.changed ∧ r.memo.OpOk (InstListOp vs) ∧ r.intern.Wf
   | d, e, sm, ic, he, hsm, hic => by
-    unfold hInstListClosedMemoGo
+    unfold hInstListClosedMemoGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -5792,7 +6067,7 @@ theorem hInstArrClosedGo_spec {md : Mode} {fvs : Array (HExpr md)}
       (CheckCache.hInstArrClosedGo fvs d e).Wf ∧
       (CheckCache.hInstArrClosedGo fvs d e).toExpr = e.toExpr.instantiateList (fvs.toList.reverse.map HExpr.toExpr) d
   | d, e, he => by
-    unfold CheckCache.hInstArrClosedGo
+    unfold CheckCache.hInstArrClosedGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -5848,7 +6123,7 @@ theorem hInstArrClosedMemoGo_spec {md : Mode} {fvs : Array (HExpr md)}
       InstListOp fvs.toList.reverse e d r.val r.changed ∧
       r.memo.OpOk (InstListOp fvs.toList.reverse) ∧ r.intern.Wf
   | d, e, sm, ic, he, hsm, hic => by
-    unfold CheckCache.hInstArrClosedMemoGo
+    unfold CheckCache.hInstArrClosedMemoGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -6058,7 +6333,7 @@ theorem CheckCache.instArrRevC_spec {md : Mode} {env : Env md} {c : CheckCache m
     let r := c.instArrRevC e fvs d
     r.val.Wf ∧ r.val.toExpr = e.toExpr.instantiateList (fvs.toList.reverse.map HExpr.toExpr) d ∧
     r.cache.Ok env := by
-  unfold CheckCache.instArrRevC
+  unfold CheckCache.instArrRevC hBVarBoundLe
   by_cases hskip : (Nat.beq fvs.size 0 || Nat.ble e.bvarBound d) = true
   · rw [ite_eq_left hskip]
     simp only [Bool.or_eq_true] at hskip
@@ -6177,7 +6452,7 @@ theorem hInstArrRevRangeGo_spec {md : Mode} {argsRev : Array (HExpr md)}
       (CheckCache.hInstArrRevRangeGo argsRev base count d e).toExpr =
         e.toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d
   | d, e, he => by
-    unfold CheckCache.hInstArrRevRangeGo
+    unfold CheckCache.hInstArrRevRangeGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -6234,7 +6509,7 @@ theorem hInstArrRevRangeMemoGo_spec {md : Mode} {argsRev : Array (HExpr md)}
       InstListOp ((argsRev.toList.drop base).take count) e d r.val r.changed ∧
       r.memo.OpOk (InstListOp ((argsRev.toList.drop base).take count)) ∧ r.intern.Wf
   | d, e, sm, ic, he, hsm, hic => by
-    unfold CheckCache.hInstArrRevRangeMemoGo
+    unfold CheckCache.hInstArrRevRangeMemoGo hBVarBoundLe
     by_cases hle : Nat.ble e.bvarBound d = true
     · rw [ite_eq_left hle]
       have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -6446,7 +6721,7 @@ theorem CheckCache.instArrRevRangeC_spec {md : Mode} {env : Env md} {c : CheckCa
     r.val.Wf ∧
     r.val.toExpr = e.toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d ∧
     r.cache.Ok env := by
-  unfold CheckCache.instArrRevRangeC
+  unfold CheckCache.instArrRevRangeC hBVarBoundLe
   by_cases hskip : (Nat.beq count 0 || Nat.ble e.bvarBound d) = true
   · rw [ite_eq_left hskip]
     simp only [Bool.or_eq_true] at hskip
@@ -6512,7 +6787,7 @@ theorem CheckCache.instListClosedC_spec {md : Mode} {env : Env md} {c : CheckCac
     (he : e.Wf) (hvsWf : ∀ v ∈ vs, v.Wf) (hvsCl : ∀ v ∈ vs, v.toExpr.bvarBound = 0) (d : Nat) :
     let r := c.instListClosedC e vs d
     r.val.Wf ∧ r.val.toExpr = e.toExpr.instantiateList (vs.map HExpr.toExpr) d ∧ r.cache.Ok env := by
-  unfold CheckCache.instListClosedC
+  unfold CheckCache.instListClosedC hBVarBoundLe
   cases vs with
   | nil => exact ⟨he, (Expr.instantiateList_nil e.toExpr d).symm, hc⟩
   | cons v rest =>
@@ -6624,7 +6899,7 @@ theorem hInstLevelParamsGo_spec {md : Mode} (ks : List LevelParam) (us : List Le
       (hInstLevelParamsGo ks us e).Wf ∧
       (hInstLevelParamsGo ks us e).toExpr = e.toExpr.instantiateLevelParams ks us
   | e, he => by
-    unfold hInstLevelParamsGo
+    unfold hInstLevelParamsGo hMaxLPZero
     by_cases h0 : Nat.beq e.maxLP 0 = true
     · rw [ite_eq_left h0]
       have hm0 : exprMaxLevelParamFO e.toExpr = 0 := he.maxLP_eq ▸ Nat.eq_of_beq_eq_true h0
@@ -6729,7 +7004,7 @@ theorem hInstLevelParamsMemoGo_spec {md : Mode} (ks : List LevelParam) (us : Lis
       let r := hInstLevelParamsMemoGo ks us e sm ic
       InstLPOp ks us e 0 r.val r.changed ∧ r.memo.OpOk (InstLPOp ks us) ∧ r.intern.Wf
   | e, sm, ic, he, hsm, hic => by
-    unfold hInstLevelParamsMemoGo
+    unfold hInstLevelParamsMemoGo hMaxLPZero
     by_cases h0 : Nat.beq e.maxLP 0 = true
     · rw [ite_eq_left h0]
       have hm0 : exprMaxLevelParamFO e.toExpr = 0 := he.maxLP_eq ▸ Nat.eq_of_beq_eq_true h0
@@ -6936,7 +7211,7 @@ theorem CheckCache.instLevelParamsC_spec {md : Mode} {env : Env md} {c : CheckCa
     (hc : c.Ok env) (ks : List LevelParam) (us : List Level) {e : HExpr md} (he : e.Wf) :
     let r := c.instLevelParamsC ks us e
     r.val.Wf ∧ r.val.toExpr = e.toExpr.instantiateLevelParams ks us ∧ r.cache.Ok env := by
-  unfold CheckCache.instLevelParamsC
+  unfold CheckCache.instLevelParamsC hMaxLPZero
   cases ks with
   | nil => exact ⟨he, (exprInstLevelParams_nil us e.toExpr).symm, hc⟩
   | cons k ks' =>
@@ -7053,7 +7328,7 @@ theorem hAllLevelParamsDefinedGo_eq {md : Mode} (params : List LevelParam) :
     ∀ {e : HExpr md}, e.Wf →
       hAllLevelParamsDefinedGo params e = e.toExpr.allLevelParamsDefined params
   | e, he => by
-    unfold hAllLevelParamsDefinedGo
+    unfold hAllLevelParamsDefinedGo hMaxLPZero
     by_cases h0 : Nat.beq e.maxLP 0 = true
     · rw [ite_eq_left h0]
       have hm0 : exprMaxLevelParamFO e.toExpr = 0 := he.maxLP_eq ▸ Nat.eq_of_beq_eq_true h0
@@ -7125,7 +7400,7 @@ theorem hAllLevelParamsDefined_eq {md : Mode} (params : List LevelParam) {e : HE
   by_cases h0 : Nat.beq e.maxLP 0 = true
   · rw [ite_eq_left h0]
     have hgo := hAllLevelParamsDefinedGo_eq params he
-    unfold hAllLevelParamsDefinedGo at hgo
+    unfold hAllLevelParamsDefinedGo hMaxLPZero at hgo
     rw [ite_eq_left h0] at hgo
     exact hgo
   · rw [ite_eq_right h0]
@@ -7201,7 +7476,7 @@ theorem hFvarTypesWscopedMemoGo_sound {md : Mode} (tag : Nat) :
       let r := hFvarTypesWscopedMemoGo tag e sm
       (r.ok = true → exprFvarTypesWscoped e.toExpr) ∧ r.memo.OpOk WscopedOp
   | e, sm, he, hsm => by
-    unfold hFvarTypesWscopedMemoGo
+    unfold hFvarTypesWscopedMemoGo hFVarBoundZero hFVarBoundLe
     by_cases h0 : Nat.beq e.fvarBound 0 = true
     · rw [ite_eq_left h0]
       exact ⟨fun _ => exprFvarTypesWscoped_of_zero (he.fvarBound_eq ▸ Nat.eq_of_beq_eq_true h0), hsm⟩
@@ -7355,7 +7630,7 @@ theorem hWscopedC_sound {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) (d : Nat) {e : HExpr md} (he : e.Wf) :
     let r := hWscopedC d e c
     (r.ok = true → e.toExpr.wscopedB d = true) ∧ r.cache.Ok env := by
-  unfold hWscopedC
+  unfold hWscopedC hFVarBoundLe hFVarBoundZero
   by_cases hle : Nat.ble e.fvarBound d = true
   · simp only [hle, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     have hfv : fvarBoundDeep e.toExpr ≤ d := he.fvarBound_eq ▸ Nat.le_of_ble_eq_true hle
@@ -7483,8 +7758,23 @@ private theorem SubstMemo.setFlag_baseInv {md : Mode} {sm : SubstMemo md} (hinv 
       have hdst1 := SubstMemo.rehashLoop_baseInv eps hs offs ks vs ep (m.toNat + 1) 0 hdst0
       exact (SubstMemo.rehashPut_baseInv hdst1 _ _ e v).1
     · rw [ite_eq_right hgrow]
-      exact (SubstMemo.rehashPut_baseInv (dst := ⟨eps, hs, offs, ks, vs, ep, m, lv⟩)
-        ⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩ _ _ e v).1
+      rename_i hd
+      have hdLt : d < 1073741824 := Nat.le_of_ble_eq_true hd
+      let ow : UInt32 := (UInt32.ofNat d <<< (1 : UInt32)) ||| (if ch then (1 : UInt32) else (0 : UInt32))
+      have howFl : ((ow &&& (1 : UInt32)) != (0 : UInt32)) = ch := u32_pack_offset_flag hdLt ch
+      have hput := (SubstMemo.rehashPut_baseInv (dst := ⟨eps, hs, offs, ks, vs, ep, m, lv⟩)
+        ⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩
+        (hNonZeroHash32 (hMixHash e.hash (UInt32.ofNat d).toUInt64)) ow e v).1
+      unfold SubstMemo.rehashPut at hput
+      dsimp only at hput ⊢
+      have hvsEq : ∀ idx, (if ch then vs.setIfInBounds idx v else vs) =
+          (if (ow &&& (1 : UInt32)) == (0 : UInt32) then vs else vs.setIfInBounds idx v) := fun idx => by
+        have hfl0 : ((ow &&& (1 : UInt32)) == (0 : UInt32)) = !ch := by
+          cases hc : ((ow &&& (1 : UInt32)) == (0 : UInt32)) <;>
+            simp [bne, hc] at howFl <;> simp [howFl.symm]
+        rw [hfl0]; cases ch <;> rfl
+      rw [hvsEq]
+      exact hput
   · exact hinv
 
 theorem hCollectFvarLeavesMemoGo_sound {md : Mode} (target : Expr md) (tag : Nat) :
@@ -7496,7 +7786,7 @@ theorem hCollectFvarLeavesMemoGo_sound {md : Mode} (target : Expr md) (tag : Nat
       let r := hCollectFvarLeavesMemoGo tag e acc sm
       (∀ p ∈ r.leaves, (p.1, p.2.toExpr) ∈ target.fvarLeaves) ∧ r.memo.BaseInv
   | e, acc, sm, he, hsub, hacc, hsm => by
-    unfold hCollectFvarLeavesMemoGo
+    unfold hCollectFvarLeavesMemoGo hFVarBoundZero
     by_cases h0 : Nat.beq e.fvarBound 0 = true
     · rw [ite_eq_left h0]; exact ⟨hacc, hsm⟩
     · rw [ite_eq_right h0]
@@ -7632,7 +7922,7 @@ theorem hCheckFvarLeavesInMemoGo_sound {md : Mode} (target : Expr md) (tag : Nat
       (r.ok = true → ∀ l ∈ e.toExpr.fvarLeaves, l ∈ target.fvarLeaves) ∧
       r.memo.OpOk (LeavesSubOp target)
   | e, sm, he, hsm => by
-    unfold hCheckFvarLeavesInMemoGo
+    unfold hCheckFvarLeavesInMemoGo hFVarBoundZero
     by_cases h0 : Nat.beq e.fvarBound 0 = true
     · rw [ite_eq_left h0]
       have hempty := fvarLeaves_empty_of_zero (he.fvarBound_eq ▸ Nat.eq_of_beq_eq_true h0)
@@ -7802,7 +8092,7 @@ theorem hExprListWscopedC_sound {md : Mode} {env : Env md} {c : CheckCache md}
     induction xs with
     | nil => exact nomatch he
     | cons x xs ih =>
-      simp only [hExprListAllFvarClosed, Bool.and_eq_true] at hc'
+      simp only [hExprListAllFvarClosed, hFVarBoundZero, Bool.and_eq_true] at hc'
       rcases List.mem_cons.mp he with rfl | hmem
       · have hx := hxs e (List.mem_cons_self ..)
         have hz : fvarBoundDeep e.toExpr = 0 := hx.fvarBound_eq ▸ Nat.eq_of_beq_eq_true hc'.1
@@ -7817,7 +8107,7 @@ theorem hExprListWscopedC_sound {md : Mode} {env : Env md} {c : CheckCache md}
     | nil => intro sm _ hsm; exact ⟨(fun _ _ h => nomatch h), hsm⟩
     | cons x xs ih =>
       intro sm hxs hsm
-      unfold hFvarTypesWscopedListMemoGo
+      unfold hFvarTypesWscopedListMemoGo hFVarBoundLe
       have hx := hxs x (List.mem_cons_self ..)
       have hrest := fun y hy => hxs y (List.mem_cons_of_mem _ hy)
       by_cases hle : Nat.ble x.fvarBound d = true
@@ -7859,7 +8149,7 @@ theorem hExprListFvarLeavesSubC_sound {md : Mode} {env : Env md} {c : CheckCache
     induction xs with
     | nil => exact nomatch he
     | cons x xs ih =>
-      simp only [hExprListAllFvarClosed, Bool.and_eq_true] at hc'
+      simp only [hExprListAllFvarClosed, hFVarBoundZero, Bool.and_eq_true] at hc'
       rcases List.mem_cons.mp he with rfl | hmem
       · have hx := hxs e (List.mem_cons_self ..)
         have hempty := fvarLeaves_empty_of_zero (hx.fvarBound_eq ▸ Nat.eq_of_beq_eq_true hc'.1)
@@ -7892,7 +8182,7 @@ theorem hExprListFvarLeavesSubC_sound {md : Mode} {env : Env md} {c : CheckCache
           rcases List.mem_cons.mp he with rfl | hmem
           · exact ihx rfl
           · exact ihxs ht' e hmem
-  unfold hExprListFvarLeavesSubC
+  unfold hExprListFvarLeavesSubC hFVarBoundZero
   by_cases hcl : hExprListAllFvarClosed es = true
   · rw [ite_eq_left hcl]; exact ⟨fun _ => hallClosed hes hcl, hc⟩
   · rw [ite_eq_right hcl]
@@ -9913,7 +10203,7 @@ theorem hInstRALClosedGo_spec {md : Mode} {vs : SubstRAL (HExpr md)}
       (hInstRALClosedGo vs d h).toExpr = e.instantiateList (vs.toList.map HExpr.toExpr) d
   | d, _, h, hh, hto => by
     subst hto
-    unfold hInstRALClosedGo
+    unfold hInstRALClosedGo hBVarBoundLe
     by_cases hle : Nat.ble (HExpr.bvarBound h) d = true
     · rw [if_pos hle]
       have hbb : h.toExpr.bvarBound ≤ d := by
@@ -9997,7 +10287,7 @@ theorem hInstRALClosedGo0_spec {md : Mode} {vs : SubstRAL (HExpr md)}
       (hInstRALClosedGo0 vs h).toExpr = e.instantiateList (vs.toList.map HExpr.toExpr) 0
   | _, h, hh, hto => by
     subst hto
-    unfold hInstRALClosedGo0
+    unfold hInstRALClosedGo0 hBVarBoundZero
     by_cases hz : Nat.beq (HExpr.bvarBound h) 0 = true
     · rw [if_pos hz]
       have hbb : h.toExpr.bvarBound ≤ 0 := by
@@ -10075,7 +10365,7 @@ theorem hInstRALClosed_spec {md : Mode} {vs : SubstRAL (HExpr md)}
     (hInstRALClosed h vs d).Wf ∧
     (hInstRALClosed h vs d).toExpr = e.instantiateList (vs.toList.map HExpr.toExpr) d := by
   subst hto
-  unfold hInstRALClosed
+  unfold hInstRALClosed hBVarBoundZero hBVarBoundLe
   by_cases hem : Nat.beq vs.len 0 = true
   · rw [if_pos hem]
     have hnil : vs.toList = [] := List.eq_nil_of_length_eq_zero (hwf.length_eq.trans (Nat.eq_of_beq_eq_true hem))

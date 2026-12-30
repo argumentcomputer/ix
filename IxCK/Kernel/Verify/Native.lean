@@ -1942,10 +1942,10 @@ theorem UnliftCache.empty_sound {md : Mode} (cap : Nat) :
           by rw [cfMkFillHExpr_size, cfMkFillExprLoop_size]; simp,
           fun i hne => absurd (cfMkFillU32_getD _ 0 i) hne⟩
 
-theorem UnliftCache.get?_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
-    {e : HExpr md} {r : Expr md} (he : e.Wf) (hget : uc.get? e = some r) : r = e.toExpr := by
-  have hnz := hNonZeroHash32_ne_zero (e.hash ||| (0 : UInt64))
-  have hway : ∀ idx, (uc.hashes.getD idx 0 == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
+theorem UnliftCache.getSlow?_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
+    {h : UInt32} (hnz : h ≠ 0) {base : Nat} {e : HExpr md} {r : Expr md}
+    (he : e.Wf) (hget : uc.getSlow? h base e = some r) : r = e.toExpr := by
+  have hway : ∀ idx, (uc.hashes.getD idx 0 == h &&
       hexprEqFO (uc.keys.getD idx HExpr.dummy) e) = true →
       some (uc.vals.getD idx (.bvar 0)) = some r → r = e.toExpr := by
     intro idx hcond heq
@@ -1953,22 +1953,45 @@ theorem UnliftCache.get?_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound
     obtain rfl := Option.some.inj heq
     obtain ⟨hkW, hvE⟩ := huc.2.2 idx (hcond.1 ▸ hnz)
     rw [hvE, hkW.eq_of_hexprEqFO he hcond.2]
-  unfold UnliftCache.get? at hget; dsimp only at hget
+  unfold UnliftCache.getSlow? at hget; dsimp only at hget
+  split at hget; · exact nomatch hget
   split at hget; · exact hway _ ‹_› hget
-  split at hget; · exact hway _ ‹_› hget
+  split at hget; · exact nomatch hget
   split at hget; · exact hway _ ‹_› hget
   split at hget; · exact hway _ ‹_› hget
   exact nomatch hget
 
-theorem UnliftCache.set_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
-    {e : HExpr md} {v : Expr md} (heW : e.Wf) (hvE : v = e.toExpr) : (uc.set e v).Sound := by
+theorem UnliftCache.getWithHash?_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
+    {eh : UInt64} {e : HExpr md} {r : Expr md} (he : e.Wf)
+    (hget : uc.getWithHash? eh e = some r) : r = e.toExpr := by
+  have hnz := hNonZeroHash32_ne_zero (eh ||| (0 : UInt64))
+  have hway : ∀ idx, (uc.hashes.getD idx 0 == hNonZeroHash32 (eh ||| (0 : UInt64)) &&
+      hexprEqFO (uc.keys.getD idx HExpr.dummy) e) = true →
+      some (uc.vals.getD idx (.bvar 0)) = some r → r = e.toExpr := by
+    intro idx hcond heq
+    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+    obtain rfl := Option.some.inj heq
+    obtain ⟨hkW, hvE⟩ := huc.2.2 idx (hcond.1 ▸ hnz)
+    rw [hvE, hkW.eq_of_hexprEqFO he hcond.2]
+  unfold UnliftCache.getWithHash? at hget; dsimp only at hget
+  split at hget; · exact nomatch hget
+  split at hget; · exact hway _ ‹_› hget
+  exact UnliftCache.getSlow?_sound huc hnz he hget
+
+theorem UnliftCache.get?_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
+    {e : HExpr md} {r : Expr md} (he : e.Wf) (hget : uc.get? e = some r) : r = e.toExpr :=
+  UnliftCache.getWithHash?_sound huc he hget
+
+theorem UnliftCache.setWithHash_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
+    {eh : UInt64} {e : HExpr md} {v : Expr md} (heW : e.Wf) (hvE : v = e.toExpr) :
+    (uc.setWithHash eh e v).Sound := by
   rcases uc with ⟨hs, ks, vs, m, clk⟩
   obtain ⟨hsz1, hsz2, hall⟩ := huc
-  unfold UnliftCache.set; dsimp only
+  unfold UnliftCache.setWithHash; dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           fun i hne => ?_⟩
-  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
+  generalize hidx : (if hs.getD _ 0 == 0 then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
@@ -1982,6 +2005,10 @@ theorem UnliftCache.set_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
     rw [array_getD_setIfInBounds_of_ge ks (hsz1 ▸ hge), array_getD_setIfInBounds_of_ge vs (hsz2 ▸ hsz1 ▸ hge)]
     exact hall i hne
 
+theorem UnliftCache.set_sound {md : Mode} {uc : UnliftCache md} (huc : uc.Sound)
+    {e : HExpr md} {v : Expr md} (heW : e.Wf) (hvE : v = e.toExpr) : (uc.set e v).Sound :=
+  UnliftCache.setWithHash_sound huc heW hvE
+
 theorem hToExprMemo_spec {md : Mode} :
     ∀ {e : HExpr md} (uc : UnliftCache md), e.Wf → uc.Sound →
       (hToExprMemo e uc).1 = e.toExpr ∧ (hToExprMemo e uc).2.Sound
@@ -1991,65 +2018,83 @@ theorem hToExprMemo_spec {md : Mode} :
   | .lit _ _ _, uc, _, huc => ⟨rfl, huc⟩
   | .fvar hh mm idx ty, uc, heW, huc => by
     unfold hToExprMemo
-    cases hg : uc.get? (.fvar hh mm idx ty) with
-    | some r => exact ⟨UnliftCache.get?_sound huc heW hg, huc⟩
-    | none =>
-      obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc heW.inv_fvar huc
-      have hrE : Expr.fvar idx (hToExprMemo ty uc).1 = (HExpr.fvar hh mm idx ty).toExpr := by
-        simp [HExpr.toExpr, htE]
-      exact ⟨hrE, UnliftCache.set_sound huc1 heW hrE⟩
+    by_cases hsm : hIsSmallMeta mm = true
+    · rw [ite_eq_left hsm]; exact ⟨rfl, huc⟩
+    · rw [ite_eq_right hsm]
+      cases hg : uc.getWithHash? hh (.fvar hh mm idx ty) with
+      | some r => exact ⟨UnliftCache.getWithHash?_sound huc heW hg, huc⟩
+      | none =>
+        obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc heW.inv_fvar huc
+        have hrE : Expr.fvar idx (hToExprMemo ty uc).1 = (HExpr.fvar hh mm idx ty).toExpr := by
+          simp [HExpr.toExpr, htE]
+        exact ⟨hrE, UnliftCache.setWithHash_sound huc1 heW hrE⟩
   | .app hh mm f a, uc, heW, huc => by
     unfold hToExprMemo
-    cases hg : uc.get? (.app hh mm f a) with
-    | some r => exact ⟨UnliftCache.get?_sound huc heW hg, huc⟩
-    | none =>
-      obtain ⟨hfE, huc1⟩ := hToExprMemo_spec uc heW.inv_app.1 huc
-      obtain ⟨haE, huc2⟩ := hToExprMemo_spec (hToExprMemo f uc).2 heW.inv_app.2 huc1
-      have hrE : Expr.app (hToExprMemo f uc).1 (hToExprMemo a (hToExprMemo f uc).2).1 =
-          (HExpr.app hh mm f a).toExpr := by simp [HExpr.toExpr, hfE, haE]
-      exact ⟨hrE, UnliftCache.set_sound huc2 heW hrE⟩
+    by_cases hsm : hIsSmallMeta mm = true
+    · rw [ite_eq_left hsm]; exact ⟨rfl, huc⟩
+    · rw [ite_eq_right hsm]
+      cases hg : uc.getWithHash? hh (.app hh mm f a) with
+      | some r => exact ⟨UnliftCache.getWithHash?_sound huc heW hg, huc⟩
+      | none =>
+        obtain ⟨hfE, huc1⟩ := hToExprMemo_spec uc heW.inv_app.1 huc
+        obtain ⟨haE, huc2⟩ := hToExprMemo_spec (hToExprMemo f uc).2 heW.inv_app.2 huc1
+        have hrE : Expr.app (hToExprMemo f uc).1 (hToExprMemo a (hToExprMemo f uc).2).1 =
+            (HExpr.app hh mm f a).toExpr := by simp [HExpr.toExpr, hfE, haE]
+        exact ⟨hrE, UnliftCache.setWithHash_sound huc2 heW hrE⟩
   | .lam hh mm ty b bm, uc, heW, huc => by
     unfold hToExprMemo
-    cases hg : uc.get? (.lam hh mm ty b bm) with
-    | some r => exact ⟨UnliftCache.get?_sound huc heW hg, huc⟩
-    | none =>
-      obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc heW.inv_lam.1 huc
-      obtain ⟨hbE, huc2⟩ := hToExprMemo_spec (hToExprMemo ty uc).2 heW.inv_lam.2 huc1
-      have hrE : Expr.lam (hToExprMemo ty uc).1 (hToExprMemo b (hToExprMemo ty uc).2).1 bm =
-          (HExpr.lam hh mm ty b bm).toExpr := by simp [HExpr.toExpr, htE, hbE]
-      exact ⟨hrE, UnliftCache.set_sound huc2 heW hrE⟩
+    by_cases hsm : hIsSmallMeta mm = true
+    · rw [ite_eq_left hsm]; exact ⟨rfl, huc⟩
+    · rw [ite_eq_right hsm]
+      cases hg : uc.getWithHash? hh (.lam hh mm ty b bm) with
+      | some r => exact ⟨UnliftCache.getWithHash?_sound huc heW hg, huc⟩
+      | none =>
+        obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc heW.inv_lam.1 huc
+        obtain ⟨hbE, huc2⟩ := hToExprMemo_spec (hToExprMemo ty uc).2 heW.inv_lam.2 huc1
+        have hrE : Expr.lam (hToExprMemo ty uc).1 (hToExprMemo b (hToExprMemo ty uc).2).1 bm =
+            (HExpr.lam hh mm ty b bm).toExpr := by simp [HExpr.toExpr, htE, hbE]
+        exact ⟨hrE, UnliftCache.setWithHash_sound huc2 heW hrE⟩
   | .forallE hh mm ty b bm, uc, heW, huc => by
     unfold hToExprMemo
-    cases hg : uc.get? (.forallE hh mm ty b bm) with
-    | some r => exact ⟨UnliftCache.get?_sound huc heW hg, huc⟩
-    | none =>
-      obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc heW.inv_forallE.1 huc
-      obtain ⟨hbE, huc2⟩ := hToExprMemo_spec (hToExprMemo ty uc).2 heW.inv_forallE.2 huc1
-      have hrE : Expr.forallE (hToExprMemo ty uc).1 (hToExprMemo b (hToExprMemo ty uc).2).1 bm =
-          (HExpr.forallE hh mm ty b bm).toExpr := by simp [HExpr.toExpr, htE, hbE]
-      exact ⟨hrE, UnliftCache.set_sound huc2 heW hrE⟩
+    by_cases hsm : hIsSmallMeta mm = true
+    · rw [ite_eq_left hsm]; exact ⟨rfl, huc⟩
+    · rw [ite_eq_right hsm]
+      cases hg : uc.getWithHash? hh (.forallE hh mm ty b bm) with
+      | some r => exact ⟨UnliftCache.getWithHash?_sound huc heW hg, huc⟩
+      | none =>
+        obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc heW.inv_forallE.1 huc
+        obtain ⟨hbE, huc2⟩ := hToExprMemo_spec (hToExprMemo ty uc).2 heW.inv_forallE.2 huc1
+        have hrE : Expr.forallE (hToExprMemo ty uc).1 (hToExprMemo b (hToExprMemo ty uc).2).1 bm =
+            (HExpr.forallE hh mm ty b bm).toExpr := by simp [HExpr.toExpr, htE, hbE]
+        exact ⟨hrE, UnliftCache.setWithHash_sound huc2 heW hrE⟩
   | .letE hh mm ty v b lm, uc, heW, huc => by
     unfold hToExprMemo
-    cases hg : uc.get? (.letE hh mm ty v b lm) with
-    | some r => exact ⟨UnliftCache.get?_sound huc heW hg, huc⟩
-    | none =>
-      obtain ⟨htW, hvW, hbW⟩ := heW.inv_letE
-      obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc htW huc
-      obtain ⟨hvE, huc2⟩ := hToExprMemo_spec (hToExprMemo ty uc).2 hvW huc1
-      obtain ⟨hbE, huc3⟩ := hToExprMemo_spec (hToExprMemo v (hToExprMemo ty uc).2).2 hbW huc2
-      have hrE : Expr.letE (hToExprMemo ty uc).1 (hToExprMemo v (hToExprMemo ty uc).2).1
-          (hToExprMemo b (hToExprMemo v (hToExprMemo ty uc).2).2).1 lm =
-          (HExpr.letE hh mm ty v b lm).toExpr := by simp [HExpr.toExpr, htE, hvE, hbE]
-      exact ⟨hrE, UnliftCache.set_sound huc3 heW hrE⟩
+    by_cases hsm : hIsSmallMeta mm = true
+    · rw [ite_eq_left hsm]; exact ⟨rfl, huc⟩
+    · rw [ite_eq_right hsm]
+      cases hg : uc.getWithHash? hh (.letE hh mm ty v b lm) with
+      | some r => exact ⟨UnliftCache.getWithHash?_sound huc heW hg, huc⟩
+      | none =>
+        obtain ⟨htW, hvW, hbW⟩ := heW.inv_letE
+        obtain ⟨htE, huc1⟩ := hToExprMemo_spec uc htW huc
+        obtain ⟨hvE, huc2⟩ := hToExprMemo_spec (hToExprMemo ty uc).2 hvW huc1
+        obtain ⟨hbE, huc3⟩ := hToExprMemo_spec (hToExprMemo v (hToExprMemo ty uc).2).2 hbW huc2
+        have hrE : Expr.letE (hToExprMemo ty uc).1 (hToExprMemo v (hToExprMemo ty uc).2).1
+            (hToExprMemo b (hToExprMemo v (hToExprMemo ty uc).2).2).1 lm =
+            (HExpr.letE hh mm ty v b lm).toExpr := by simp [HExpr.toExpr, htE, hvE, hbE]
+        exact ⟨hrE, UnliftCache.setWithHash_sound huc3 heW hrE⟩
   | .proj hh mm s i sub, uc, heW, huc => by
     unfold hToExprMemo
-    cases hg : uc.get? (.proj hh mm s i sub) with
-    | some r => exact ⟨UnliftCache.get?_sound huc heW hg, huc⟩
-    | none =>
-      obtain ⟨hsE, huc1⟩ := hToExprMemo_spec uc heW.inv_proj huc
-      have hrE : Expr.proj s i (hToExprMemo sub uc).1 = (HExpr.proj hh mm s i sub).toExpr := by
-        simp [HExpr.toExpr, hsE]
-      exact ⟨hrE, UnliftCache.set_sound huc1 heW hrE⟩
+    by_cases hsm : hIsSmallMeta mm = true
+    · rw [ite_eq_left hsm]; exact ⟨rfl, huc⟩
+    · rw [ite_eq_right hsm]
+      cases hg : uc.getWithHash? hh (.proj hh mm s i sub) with
+      | some r => exact ⟨UnliftCache.getWithHash?_sound huc heW hg, huc⟩
+      | none =>
+        obtain ⟨hsE, huc1⟩ := hToExprMemo_spec uc heW.inv_proj huc
+        have hrE : Expr.proj s i (hToExprMemo sub uc).1 = (HExpr.proj hh mm s i sub).toExpr := by
+          simp [HExpr.toExpr, hsE]
+        exact ⟨hrE, UnliftCache.setWithHash_sound huc1 heW hrE⟩
 
 theorem hUnliftIfChanged_spec {md : Mode} {orig : Expr md} {origH h : HExpr md} {uc : UnliftCache md}
     (hoW : origH.Wf) (hoE : origH.toExpr = orig) (hhW : h.Wf) (huc : uc.Sound) :
@@ -2651,7 +2696,7 @@ theorem hConstsResolveAtC_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {
     fun h => hcaps.1 ▸ h
   have hstr : ctx.hasStr = true → strLitSupported env = true :=
     fun h => hcaps.2.1 ▸ h
-  by_cases hsm : (!hShouldInternMeta e.metaW) = true
+  by_cases hsm : hIsSmallMeta e.metaW = true
   · rw [ite_eq_left hsm]
     exact ⟨hConstsResolveAtFlags_sound hag hnat hstr, hc⟩
   · rw [ite_eq_right hsm]
