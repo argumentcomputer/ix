@@ -527,6 +527,12 @@ theorem cells_reset_result (facts : CellsFunFacts F bodies P pairs slow) :
       (cellsTablesOf_reuse_abi F P pairs slow hge).1 (cellsTablesOf_reuse_abi F P pairs slow hge).2
       tagged slotTagged hfn prog.reuse.isUniqueProc prog.reuse.incProc prog.reuse.decProc
       hneArr hvc hmask (facts.defs source.fn function hlt before.frame.lookup) notWord
+      (fun h => by
+        simp only [cellsTablesOf_eq, NatCells.cellTables, ArrayNative.arrOpWrapperId,
+          Option.some.injEq] at h
+        have : ArrayNative.arrReuseBase (layoutOf P) ≤ ArrayNative.arrBase (layoutOf P) + 15 + 2 :=
+          h ▸ hge
+        simp only [ArrayNative.arrReuseBase] at this; omega)
       frameLookup hctor hev' before.frame.bounded hready heap.arr.ordered
       (before.frame.env.withRest _) slotReal before.running callers
       with

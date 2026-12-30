@@ -117,6 +117,43 @@ def wordProposal (cfg : Config) (p : Program) (index : AddrMap CId)
   checkWord cfg p f w op thm
   return (f, .word w op thm)
 
+/-- Cached `wordProposal` threading a per-program `RefsCache`. -/
+def wordProposalC (cfg : Config) (p : Program) (index : AddrMap CId) (cache : RefsCache)
+    (prop : Proposal) : Except String (CId × Resolve) × RefsCache :=
+  match resolveHint index prop.subject "subject" with
+  | .error e => (.error e, cache)
+  | .ok f =>
+    match prop.theorem? with
+    | none => (.error "word: missing theorem", cache)
+    | some ta =>
+      match resolveHint index ta "theorem" with
+      | .error e => (.error e, cache)
+      | .ok thm =>
+        match (Pinned.wordAt? p.known.pins (p.addr f)).orElse
+            fun _ => (statementWordOp? p f thm).map (.w64, ·) with
+        | none => (.error "word: the subject is not a pinned word operation", cache)
+        | some (w, op) =>
+          let (res, cache') := checkWordC cfg p cache f w op thm
+          (res.map fun () => (f, .word w op thm), cache')
+
+/-- Cached `limbProposal` threading a per-program `RefsCache`. -/
+def limbProposalC (cfg : Config) (p : Program) (index : AddrMap CId) (cache : RefsCache)
+    (prop : Proposal) : Except String (CId × Resolve) × RefsCache :=
+  match resolveHint index prop.subject "subject" with
+  | .error e => (.error e, cache)
+  | .ok f =>
+    match prop.theorem? with
+    | none => (.error "limb: missing theorem", cache)
+    | some ta =>
+      match resolveHint index ta "theorem" with
+      | .error e => (.error e, cache)
+      | .ok thm =>
+        match Pinned.limbAt? cfg.limbPins (p.addr f) with
+        | none => (.error "limb: the subject is not a pinned LimbOp", cache)
+        | some op =>
+          let (res, cache') := checkLimbC cfg p cache cfg.limbPins f op thm
+          (res.map fun () => (f, .limb op thm), cache')
+
 /-- An `array` proposal: its subject is a pinned `Array` operation, its theorem the operation's
 stored equation (`checkArrayThm`: the `Array.toList` equation, or a representation primitive's
 canonical equation). -/

@@ -336,7 +336,7 @@ private def funcHasCall (F : Func) : Bool :=
 
 /-- The block count up to which a caller takes a read-only leaf loop (`isReadOnlyLoopLeaf`) at
 a hot site: `findUnrollLoopSite`'s window, so the caller's own tight loops still unroll. -/
-def maxLoopLeafCallerBlocks : Nat := 400
+def maxLoopLeafCallerBlocks : Nat := 800
 
 /-- A read-only leaf loop: a function with a natural loop and no store or call anywhere (a
 search over an array or a list) whose hot path is short. At a call site inside a loop its frame,
@@ -405,7 +405,7 @@ def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                           else
                             !hasHotStore && hotBlks ≤ 4 && hotStmts ≤ 12
                         let leafLoop := hot && isReadOnlyLoopLeaf callee
-                        let maxCaller := if leafLoop then maxLoopLeafCallerBlocks else 200
+                        let maxCaller := if leafLoop then maxLoopLeafCallerBlocks else 600
                         if (smallEnough || leafLoop) &&
                            callerWeighted + weightedBlks + 1 ≤ maxCaller &&
                            !funcCallsFun callee gi &&
@@ -454,7 +454,7 @@ def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                         if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
                         else hotBlks ≤ 8 && hotStmts ≤ 24
                     if smallEnough &&
-                       callerWeighted + weightedBlks ≤ 200 &&
+                       callerWeighted + weightedBlks ≤ 600 &&
                        recOk &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then

@@ -2607,7 +2607,12 @@ theorem lib_call_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {
             hslotW.symm.trans ((libraryTables_retWidth (cellsTablesOf F P pairs slow) f).symm.trans
               (facts.retWidth f range))
           obtain ⟨finalTarget, hfinalRun, tracePost, nextCursor, nextEnv⟩ :=
-            lib_call_cont_step returned hslotEq (hcont (callers' := callers)) hfit hrel hwordRet
+            lib_call_cont_step returned hslotEq
+              (fun h1 h2 h3 h4 => hcont (callers' := callers) h1 h2 h3 h4 (fun h => by
+                simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
+                  ArrayNative.arrOpWrapperId, ArrayNative.arrBase, Layout.init, Layout.incProc,
+                  layoutOf, Option.some.injEq] at h; omega))
+              hfit hrel hwordRet
           rw [← arr_state_eq hfinalRun] at tracePost
           have allTrace : Sem.Star (Lir.semStep lp)
               { mem := memory, ctx := context, stack := target :: callers } _

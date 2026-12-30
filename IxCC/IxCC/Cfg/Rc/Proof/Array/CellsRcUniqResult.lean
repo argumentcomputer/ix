@@ -287,6 +287,7 @@ theorem cells_ensureUniq_arrK_step {R : Rt.NatCells.CellTables}
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t k))
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (notWord : W.mem source.fn dst = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     {fs : List Own.RVal} (has : value.asArr H = some fs)
     (hc0 : ∀ c, value = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
@@ -317,7 +318,7 @@ theorem cells_ensureUniq_arrK_step {R : Rt.NatCells.CellTables}
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   rcases cells_uniqCall_step lookup cursor head hnoElide hparams hret tagged dstTagged hwrap rfl
       hdefs
-      notWord frameLookup bounded env hdst running callers
+      notWord hnotSize frameLookup bounded env hdst running callers
       (fun r H'' a' m' => r = res ∧ H'' = H' ∧
         ∀ l, r = .loc l → Rt.Rc.Array.LiveArrKind a' m' l k)
       (fun w hvw => by
@@ -815,7 +816,19 @@ theorem cells_ensureUnique_result (facts : CellsFunFacts F bodies P pairs slow) 
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).1
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).2 tagged dstTagged hok
       (prog.runtime.wrapEnsureUniq _) (facts.defs source.fn function hlt before.frame.lookup)
-      notWord frameLookup hasA hc0A hkA heval0 before.frame.bounded hready heap.arr.ordered
+      notWord
+      (fun h => by
+        simp only [cellsTablesOf_eq, NatCells.cellTables, ArrayNative.arrOpWrapperId,
+          ArrayNative.arrBase, Option.some.injEq] at h
+        cases (cellsL F P).arrKind source.fn src with
+        | boxed =>
+          simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase,
+            ArrayUniq.elemKindIndex] at h
+          omega
+        | packed pw =>
+          cases pw <;> simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase,
+            ArrayUniq.elemKindIndex] at h <;> omega)
+      frameLookup hasA hc0A hkA heval0 before.frame.bounded hready heap.arr.ordered
       (before.frame.env.withRest _) hreal before.running callers with
     ⟨addresses', mem', bump', slots', lists', cost, after, hd, ready', hkeep,
       kinds, hresK, star, cur, rel⟩ | failed

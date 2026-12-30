@@ -134,7 +134,7 @@ def PostStep.run (p : Shrink.Params) (s : PostStep) (P : Program) (cap : Nat := 
     if r.length ≤ P.size then Inline.round P r >>= fun x => checkGlobalNodes x.1 cap
     else .error "inline: a round lists more callers than the program has globals"
   | .prune => pure (Prune.run P)
-  | .narrow c => checkGlobalNodes (Defun.Narrow.run c P) cap
+  | .narrow c => checkReachable (Defun.Narrow.run c P) cap
   | .deadParam => checkGlobalNodes (DeadParam.run P) cap
 
 /-- Replay a post-P8 certificate on the output of `Anf.defun`. -/

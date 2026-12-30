@@ -435,38 +435,67 @@ def timed {ε α : Type} (action : ExceptT ε IO α) : ExceptT ε IO (α × Nat)
 /-- A pure stage, evaluated when the action runs (so `timed` measures it). -/
 def lift {α : Type} (x : Unit → Except Err α) : ExceptT Err IO α := ExceptT.mk (IO.lazyPure x)
 
+/-- Opt-in millisecond phase logger gated by `IXCC_PHASE_LOG=1`. -/
+private def phaseLogEnabled : IO Bool := do
+  return (← IO.getEnv "IXCC_PHASE_LOG") == some "1"
+
+private def phaseTimed {ε α : Type} (enabled : Bool) (label : String)
+    (action : ExceptT ε IO α) : ExceptT ε IO α := do
+  if !enabled then
+    action
+  else
+    let t0 ← IO.monoMsNow
+    let r ← action
+    let t1 ← IO.monoMsNow
+    IO.eprintln s!"[ixcc-phase] {label}: {t1 - t0} ms"
+    pure r
+
 /-- Auto-discovered ingress: decodes the envelope, resolves `--root`, runs the certified kernel's
 acceptance and N5 mode check, discovers `.eqn`/`.word` proposals from theorem statements, and
 builds `Recheck.Input` plus encoded hints bytes when requested. -/
 def ingressAuto (bytes : ByteArray) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool) :
     ExceptT Err IO (Input × Nat × Nat × ByteArray) := do
-  let env ← lift fun _ =>
+  let plog ← phaseLogEnabled
+  let env ← phaseTimed plog "ingress.decodeEnv" <| lift fun _ =>
     (decodeEnvAt bytes limits).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
-  let chosen ← lift fun _ =>
+  let chosen ← phaseTimed plog "ingress.resolveRoots" <| lift fun _ =>
     (Src.AutoHints.resolveRoots env roots).mapError fun m =>
       { stage := .cli, code := "cli.root", message := m }
-  let acc ← lift fun _ =>
-    (Src.KernelFront.accept env limits).mapError fun r =>
-      { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+  let acc ← phaseTimed plog "ingress.accept" <|
+    if plog then
+      ExceptT.mk do
+        return (← Src.KernelFront.acceptProfiled env limits).mapError fun r =>
+          { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+    else
+      lift fun _ =>
+        (Src.KernelFront.accept env limits).mapError fun r =>
+          { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
   let pins := Src.KernelFront.pinsOfTable acc.table
-  let (proposals, tAutoMs) ← timed (lift fun _ => .ok (Src.AutoHints.discover env pins))
+  let (proposals, tAutoMs) ← phaseTimed plog "ingress.autoHints" <|
+    timed (lift fun _ => .ok (Src.AutoHints.discover env pins))
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals }
-  let records ← lift fun _ =>
+  let records ← phaseTimed plog "ingress.reach" <| lift fun _ =>
     (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
-  lift fun _ =>
-    (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
-      { stage := .ingress, code := "mode-check", message := r.report }
-  let p ← lift fun _ =>
+  phaseTimed plog "ingress.modeCheck" <|
+    if plog then
+      ExceptT.mk do
+        return (← Src.KernelFront.modeCheckProfiled { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+          { stage := .ingress, code := "mode-check", message := r.report }
+    else
+      lift fun _ =>
+        (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+          { stage := .ingress, code := "mode-check", message := r.report }
+  let p ← phaseTimed plog "ingress.readConsts" <| lift fun _ =>
     (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
       { stage := .ingress, code := "ingress", message := m }
   let p := { p with known := { pins } }
   let p := { p with known := Src.Pinned.known p }
-  let rd ← lift fun _ =>
+  let rd ← phaseTimed plog "ingress.readingBuild" <| lift fun _ =>
     (Src.KernelFront.Reading.build acc p).mapError fun m =>
       { stage := .ingress, code := "faithful", message := m }
   let inp : Input := { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
@@ -1250,8 +1279,10 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     allowUnsafeExterns && !X86.IxMP.CertBlobs.isCertifiedBuiltInTable extraExterns
   let unsafeBanner : Array String :=
     if hasUnverifiedExtern then #["[UNVERIFIED EXTERN-FFI — NOT GROUNDED]"] else #[]
+  let plog ← phaseLogEnabled
   let externTable := effectiveExternTable cfg.isa extraExterns
-  let addrNames := extractAddrNamesOfEnv inp.env
+  let addrNames ← phase .declined (phaseTimed plog "compile.addrNames" <| lift fun _ =>
+    .ok (extractAddrNamesOfEnv inp.env))
   if o.dumps.contains "natcells" then
     IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp o.packedExports))
   if o.stream then
@@ -1335,14 +1366,21 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   let isFastUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
     o.opt && !o.stdin && o.cert.isNone && o.emitCert.isNone && (o.exe.isNone || !o.embedCert)
   if isFastUncert then
-    unless (inp.kernel.rd.assertsMap inp.program).toList.isEmpty do
+    let assertsEmpty ← phase .declined (phaseTimed plog "compile.assertsMap" <| lift fun _ =>
+      .ok (inp.kernel.rd.assertsMap inp.program).toList.isEmpty)
+    unless assertsEmpty do
       failure .declined { stage := .rt, code := "assert.route",
                           message := "uncertified staging route checks no definition \
           assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
           or pass --emit-cert / --grounded to check assertions" }
-    let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
-      Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1)
-        externTable addrNames)
+    let p ← phase .declined (phaseTimed plog "compile.produceObject" <|
+      if plog then
+        ExceptT.mk (Recheck.NatCells.produceObjectProfiled cfg inp o.packedExports
+          (limits.workers.getD 1) externTable addrNames)
+      else
+        lift fun _ => withRetry cfg fun cfg =>
+          Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1)
+            externTable addrNames)
     let mut outputs : Array Output := #[]
     let mut stdout : Array String := unsafeBanner ++ #["certification: none (uncertified staging route; \
       no certificate, no replay)"]

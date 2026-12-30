@@ -720,4 +720,280 @@ no call can reach an unchecked body. -/
 def check (P : Program) (cert : ShapeCert) : Bool :=
   wfOk cert && P.funs.toList.all fun e => funOk P cert e.1 e.2
 
+/-! ## Compiled fast path for `check` (`@[csimp]`) -/
+
+private def ctorOkFast (datas : Array (DataDecl Key.CtorKey)) (cert : ShapeCert)
+    (fs : FunShapes) (c : CtorInfo) (args : List Arg) : Shape → Bool
+  | .any => true
+  | .data d =>
+    match datas[d]? with
+    | some D =>
+      match ctorFields D c.key with
+      | some fl => argsOk fs args fl
+      | none => false
+    | none => false
+  | .enum ind =>
+    args.isEmpty &&
+      match cert.enum? ind with
+      | some ks => ks.contains c.key
+      | none => false
+  | .fn _ _ => isClo c.key
+  | _ => false
+
+def projShapeFast (P : Program) (datas : Array (DataDecl Key.CtorKey))
+    (fs : FunShapes) (x : Var) (c : Key.CtorKey) (i : Nat) : Option Shape :=
+  match fs.var x with
+  | .data d =>
+    match datas[d]? with
+    | some D =>
+      match ctorFields D c with
+      | some fl => fl[i]?
+      | none => none
+    | none => none
+  | .natLt a => if P.known.natSucc == some c && i == 0 then some (.natLt a) else none
+  | .word w => if P.known.natSucc == some c && i == 0 then some (.natLt w.size) else none
+  | σ => if σ.le .nat && P.known.natSucc == some c && i == 0 then some .nat else none
+
+def listDataElemFast (listC : Option (CtorInfo × CtorInfo))
+    (datas : Array (DataDecl Key.CtorKey)) (d : Nat) : Option Shape :=
+  match listC, datas[d]? with
+  | some (nilC, consC), some D =>
+    match ctorFields D nilC.key, ctorFields D consC.key with
+    | some [], some [e, .data d'] => if d' == d then some e else none
+    | _, _ => none
+  | _, _ => none
+
+private def arrListOkFast (listC : Option (CtorInfo × CtorInfo))
+    (datas : Array (DataDecl Key.CtorKey)) (fs : FunShapes) :
+    Lam.Prim → List Arg → Shape → Bool
+  | .arr .ofList, [a], .arr e none =>
+    match argShape fs a with
+    | .data d =>
+      match listDataElemFast listC datas d with
+      | some e' => e'.le e
+      | none => false
+    | _ => false
+  | .arr .toList, [a], .data d =>
+    match argShape fs a, listDataElemFast listC datas d with
+    | .arr e' _, some e => e'.le e
+    | _, _ => false
+  | _, _, _ => false
+
+def rhsOkFast (P : Program) (cert : ShapeCert)
+    (datas : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (fs : FunShapes) : Rhs → Shape → Bool
+  | .arg a, τ => argOk fs a τ
+  | .ctor c args, τ => ctorOkFast datas cert fs c args τ
+  | .proj x c i, τ =>
+    τ == .any ||
+      match projShapeFast P datas fs x c i with
+      | some σ => σ.le τ
+      | none => false
+  | .prim op args, τ =>
+    τ == .any ||
+      (match τ with
+       | .enum ind => isBoolPrim op && boolEnumOk P cert ind
+       | _ => false) ||
+      arrListOkFast listC datas fs op args τ ||
+      primRhsOk op (args.map (argShape fs)) τ
+  | .call g args, τ => argsOk fs args (cert.fn g).params && (cert.fn g).ret.le τ
+
+mutual
+private def codeOkFast (P : Program) (cert : ShapeCert)
+    (datas : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (fs : FunShapes) : Code → Bool
+  | .bind x (.prim op args) (.case b alts d) =>
+    rhsOkFast P cert datas listC fs (.prim op args) (fs.var x) &&
+      if b == x && P.known.boolTrue != P.known.boolFalse then
+        match natBoundOfPrim op args with
+        | some fact =>
+          if fact.var != x then
+            altsOkBoundFast P cert datas listC fs fact alts && optOkFast P cert datas listC fs d
+          else altsOkFast P cert datas listC fs alts && optOkFast P cert datas listC fs d
+        | none => altsOkFast P cert datas listC fs alts && optOkFast P cert datas listC fs d
+      else altsOkFast P cert datas listC fs alts && optOkFast P cert datas listC fs d
+  | .bind x r k =>
+    rhsOkFast P cert datas listC fs r (fs.var x) && codeOkFast P cert datas listC fs k
+  | .jp j ps _ body k =>
+    paramsOk fs ps (fs.join j) && codeOkFast P cert datas listC fs body && codeOkFast P cert datas listC fs k
+  | .jmp j args => argsOk fs args (fs.join j)
+  | .case _ alts d => altsOkFast P cert datas listC fs alts && optOkFast P cert datas listC fs d
+  | .ret a => argOk fs a fs.ret
+  | .tcall g args => argsOk fs args (cert.fn g).params && (cert.fn g).ret.le fs.ret
+  | .trap => true
+
+private def altsOkFast (P : Program) (cert : ShapeCert)
+    (datas : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (fs : FunShapes) : List Alt → Bool
+  | [] => true
+  | .mk _ body :: rest =>
+    codeOkFast P cert datas listC fs body && altsOkFast P cert datas listC fs rest
+
+private def altsOkBoundFast (P : Program) (cert : ShapeCert)
+    (datas : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (fs : FunShapes) (fact : NatBoundFact) : List Alt → Bool
+  | [] => true
+  | .mk key body :: rest =>
+    let fs' := if fact.matchesKey P.known key then fs.refineVar fact.var fact.bound else fs
+    codeOkFast P cert datas listC fs' body && altsOkBoundFast P cert datas listC fs fact rest
+
+private def optOkFast (P : Program) (cert : ShapeCert)
+    (datas : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (fs : FunShapes) : Option Code → Bool
+  | none => true
+  | some c => codeOkFast P cert datas listC fs c
+end
+
+private def funOkFast (P : Program) (cert : ShapeCert)
+    (datas : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (f : FunId) (fd : Fir.Fun) : Bool :=
+  paramsOk (cert.fn f) (fd.params.map (·.1)) (cert.fn f).params &&
+    codeOkFast P cert datas listC (cert.fn f) fd.body
+
+private theorem ctorOkFast_eq (cert : ShapeCert) (fs : FunShapes) (c : CtorInfo)
+    (args : List Arg) (σ : Shape) :
+    ctorOkFast cert.datas.toArray cert fs c args σ = ctorOk cert fs c args σ := by
+  cases σ <;> simp [ctorOkFast, ctorOk, ShapeCert.data?]
+
+theorem projShapeFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes)
+    (x : Var) (c : Key.CtorKey) (i : Nat) :
+    projShapeFast P cert.datas.toArray fs x c i = projShape P cert fs x c i := by
+  unfold projShapeFast projShape
+  cases fs.var x <;> simp [ShapeCert.data?]
+
+theorem listDataElemFast_eq (P : Program) (cert : ShapeCert) (d : Nat) :
+    listDataElemFast (Fir.listCtors P.ctors P.known) cert.datas.toArray d =
+      listDataElem? P cert d := by
+  simp [listDataElemFast, listDataElem?, ShapeCert.data?]
+
+private theorem arrListOkFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes)
+    (op : Lam.Prim) (args : List Arg) (τ : Shape) :
+    arrListOkFast (Fir.listCtors P.ctors P.known) cert.datas.toArray fs op args τ =
+      arrListOk P cert fs op args τ := by
+  unfold arrListOkFast arrListOk
+  cases op <;> simp [listDataElemFast_eq]
+
+private theorem rhsOkFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes)
+    (r : Rhs) (τ : Shape) :
+    rhsOkFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) fs r τ =
+      rhsOk P cert fs r τ := by
+  cases r with
+  | arg _ => rfl
+  | ctor c args => exact ctorOkFast_eq cert fs c args τ
+  | proj x c i => simp [rhsOkFast, rhsOk, projShapeFast_eq]
+  | prim op args => simp [rhsOkFast, rhsOk, arrListOkFast_eq]
+  | call _ _ => rfl
+
+mutual
+private theorem codeOkFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes) :
+    ∀ c : Code,
+      codeOkFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) fs c =
+        codeOk P cert fs c
+  | .bind x r k => by
+    cases r with
+    | prim op args =>
+      cases k with
+      | case b alts d =>
+        simp only [codeOkFast, codeOk, rhsOkFast_eq]
+        split
+        · split
+          · split
+            · rw [altsOkBoundFast_eq, optOkFast_eq]
+            · rw [altsOkFast_eq, optOkFast_eq]
+          · rw [altsOkFast_eq, optOkFast_eq]
+        · rw [altsOkFast_eq, optOkFast_eq]
+      | _ => simp only [codeOkFast, codeOk, rhsOkFast_eq, codeOkFast_eq]
+    | _ => simp only [codeOkFast, codeOk, rhsOkFast_eq, codeOkFast_eq]
+  | .jp j ps _ body k => by simp only [codeOkFast, codeOk, codeOkFast_eq]
+  | .jmp _ _ => rfl
+  | .case _ alts d => by simp only [codeOkFast, codeOk, altsOkFast_eq, optOkFast_eq]
+  | .ret _ => rfl
+  | .tcall _ _ => rfl
+  | .trap => rfl
+
+private theorem altsOkFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes) :
+    ∀ alts : List Alt,
+      altsOkFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) fs alts =
+        altsOk P cert fs alts
+  | [] => rfl
+  | .mk _ b :: rest => by simp only [altsOkFast, altsOk, codeOkFast_eq, altsOkFast_eq]
+
+private theorem altsOkBoundFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes)
+    (fact : NatBoundFact) :
+    ∀ alts : List Alt,
+      altsOkBoundFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) fs fact alts =
+        altsOkBound P cert fs fact alts
+  | [] => rfl
+  | .mk _ b :: rest => by simp only [altsOkBoundFast, altsOkBound, codeOkFast_eq, altsOkBoundFast_eq]
+
+private theorem optOkFast_eq (P : Program) (cert : ShapeCert) (fs : FunShapes) :
+    ∀ d : Option Code,
+      optOkFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) fs d =
+        optOk P cert fs d
+  | none => rfl
+  | some c => codeOkFast_eq P cert fs c
+end
+
+private theorem funOkFast_eq (P : Program) (cert : ShapeCert) (f : FunId) (fd : Fir.Fun) :
+    funOkFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) f fd =
+      funOk P cert f fd := by
+  simp only [funOkFast, funOk, codeOkFast_eq]
+
+private def splitAllChunks {α : Type} (sz : Nat) : Nat → List α → List (List α)
+  | 0, xs => if xs.isEmpty then [] else [xs]
+  | n + 1, xs =>
+    if xs.isEmpty then []
+    else xs.take sz :: splitAllChunks sz n (xs.drop sz)
+
+private theorem splitAllChunks_flatten {α : Type} (sz : Nat) :
+    ∀ (n : Nat) (xs : List α), (splitAllChunks sz n xs).flatten = xs
+  | 0, xs => by
+    unfold splitAllChunks
+    cases xs <;> simp
+  | n + 1, xs => by
+    unfold splitAllChunks
+    cases xs with
+    | nil => simp
+    | cons x rest =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.flatten_cons]
+      rw [splitAllChunks_flatten sz n ((x :: rest).drop sz), List.take_append_drop]
+
+def parAllChunks {α : Type} (xs : List α) (p : α → Bool) : Bool :=
+  if xs.length < 128 then xs.all p
+  else
+    let chunks := splitAllChunks 64 xs.length xs
+    let tasks := chunks.map fun ch => Task.spawn fun _ => ch.all p
+    tasks.all fun t => t.get
+
+theorem parAllChunks_eq {α : Type} (xs : List α) (p : α → Bool) :
+    parAllChunks xs p = xs.all p := by
+  unfold parAllChunks
+  split
+  · rfl
+  · dsimp only
+    rw [List.all_map]
+    have hcomp : ((fun t : Task Bool => t.get) ∘ fun ch : List α => Task.spawn fun _ => ch.all p) =
+        fun ch : List α => ch.all p := by
+      funext ch; rfl
+    rw [hcomp, ← List.all_flatten, splitAllChunks_flatten]
+
+/-- Compiled fast path for `check`: precomputes `cert.datas.toArray` (`O(1)` lookup) and
+`Fir.listCtors P.ctors P.known` once, and checks functions in parallel 64-item chunks. -/
+def checkFast (P : Program) (cert : ShapeCert) : Bool :=
+  wfOk cert &&
+    let datas := cert.datas.toArray
+    let listC := Fir.listCtors P.ctors P.known
+    parAllChunks P.funs.toList fun e => funOkFast P cert datas listC e.1 e.2
+
+@[csimp] theorem check_eq_fast : @check = @checkFast := by
+  funext P cert
+  unfold check checkFast
+  dsimp only
+  rw [parAllChunks_eq]
+  have hfn : (fun e : FunId × Fir.Fun =>
+      funOkFast P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) e.1 e.2) =
+      (fun e : FunId × Fir.Fun => funOk P cert e.1 e.2) := by
+    funext e; exact funOkFast_eq P cert e.1 e.2
+  rw [hfn]
+
 end IxCC.Fir.Shape

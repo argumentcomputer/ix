@@ -408,9 +408,9 @@ private def sampleMem8 : X86.Memory :=
   memFromU32s [5, 9, 2, 40, 7, 1, 33, 12]
 
 -- Test 3d: a read-only leaf loop at a hot site IS inlined into a caller past the general
--- 200-block budget, and `Lir.Opt.run` keeps `Lir.eval`.
+-- 600-block budget, and `Lir.Opt.run` keeps `Lir.eval`.
 private def _guard_8 (_ : Unit) : Bool :=
-  let p0 := bigLoopCaller 210 searchLeaf
+  let p0 := bigLoopCaller 610 searchLeaf
   let pInl := Lir.Opt.inlineHelpersLoop .leaf 4 p0
   let pRun := Lir.Opt.run p0
   let orig := Lir.eval p0 4000 [Region.heap, 8, 10] sampleMem8 Region.ctx
@@ -426,9 +426,9 @@ private def _guard_9 (_ : Unit) : Bool :=
   let p0 := bigLoopCaller Lir.Opt.maxLoopLeafCallerBlocks searchLeaf
   p0.wellFormed && (Lir.Opt.findHelperCallSite p0 0).isNone
 
--- Test 3f: a loop-free read-only callee keeps the 200-block caller budget.
+-- Test 3f: a loop-free read-only callee keeps the 600-block caller budget.
 private def _guard_10 (_ : Unit) : Bool :=
-  let p0 := bigLoopCaller 210 probeLeaf
+  let p0 := bigLoopCaller 610 probeLeaf
   p0.wellFormed && (Lir.Opt.findHelperCallSite p0 0).isNone
 
 /-! ## 5. `GraphColor` Low-GPR Coloring Bias & Strict x86-64 Code-Size Win -/

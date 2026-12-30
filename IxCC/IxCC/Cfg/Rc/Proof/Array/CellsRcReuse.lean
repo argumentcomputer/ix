@@ -159,6 +159,7 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (hmask : mask < 2 ^ 61)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (notWord : W.mem source.fn slot = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (hctor : ∀ l rc m b, value = .loc l → H.cell? l = some (.live rc m b) → b.ctor = ctor)
     {sv : Own.RVal} {H' : Own.Heap true}
@@ -262,7 +263,7 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
       hkeep, kinds, Rt.Rc.Array.star_call hF hb hpos hst' ha1 hfn hb1 star,
       (hcur (tenv.insert slot u) []).withEnvs (source.env.insert slot sv) (tenv.insert slot u) [],
       ?_⟩
-    exact env.bind_of (T := default) (H := H) hdefs hbm hi trivial hdst
+    exact env.bind_of (T := default) (H := H) hdefs hbm hi (fun h => absurd h hnotSize) hdst
       (fun _ => ⟨u, hu, Lir.env_insert_self _ _ _⟩)
       (fun w' hw' => by rw [slotTagged] at hw'; cases hw')
       (fun y _ hy => Lir.env_insert_ne _ _ (Ne.symm hy))
@@ -494,8 +495,9 @@ theorem cells_reuse_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (hneArr : ctor.key ≠ .arr) (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (notWord : W.mem source.fn dst = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {sv : Own.RVal} (slotLookup : source.env.get? slotReg = some sv)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     (fits : ArgsFit R source.fn (R.paramWidths g 0) (.var slotReg :: args) (sv :: vs))
@@ -607,6 +609,7 @@ theorem cells_reuse_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
       (env.of_keep hkeep1).mono (fun y l hy => hkeep l (bounded y _ hy))
     obtain ⟨after, haDsts, hstarRet, hcur', henv'⟩ :=
       hretCont hcellRet hretFit henv1 (fun hm => by rw [notWord] at hm; cases hm)
+        (fun h => absurd h hnotSize)
     have hstepAll := hss1.trans_same hstep2
       (fun l rc m b hl hc => let ⟨r0, h0⟩ := hlb.2 l rc m b hl hc; ⟨r0, m, b, h0⟩)
     have hstarAll : Sem.Star (Lir.semStep lp)

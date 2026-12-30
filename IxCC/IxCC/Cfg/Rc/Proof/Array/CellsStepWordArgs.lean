@@ -241,8 +241,8 @@ theorem wordArg_of {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
     {addresses : AddressMap} {bound : Nat} {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth f) (Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     {ok : Own.Body → Prop} {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {ctx base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}
@@ -273,7 +273,7 @@ theorem wordArg_of {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
         exact ⟨w, hreg, cellWord_natIn_rep inv hn hcw⟩
       imm := fun y hy _ him => by
         subst hy
-        have hc : (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y = true := by
+        have hc : (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y = true := by
           rw [← himmT]; exact him
         exact (ImmVal.nat (himm y v hc heval) hn).1
       lit := fun m hm => by
@@ -289,8 +289,8 @@ theorem wordArgs_of {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
     {addresses : AddressMap} {bound : Nat} {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth f) (Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     {ok : Own.Body → Prop} {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {ctx base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}

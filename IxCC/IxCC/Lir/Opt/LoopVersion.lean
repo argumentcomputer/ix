@@ -9,9 +9,10 @@ Fallback optimization for unannotated `.shared` Lean 4 arrays when static `@uniq
 Given a natural loop over a heap array `arr` (defined strictly above the loop header)
 whose header tests `iv < lim` (or `iv ≤ lim`) with invariant `lim`, and whose body
 repeatedly performs:
-1. A uniqueness check `rc := load.64 [arr + 0]; br eq/ne rc, 0` (per
-   `IxCC.Rt.Rc.Array.Ops`, `count == 0` encodes `refcount == 1`, unique ownership;
-   static cells store negative/high counts and take the slow path), and/or
+1. A uniqueness check `rc := load.32 [arr + 4]; br eq/ne.32 rc, 0` (per
+   `IxCC.Cfg.Rc.ArrayInline` / `IxCC.Rt.Rc.Array.Ops`, `count == 0` encodes `refcount == 1`,
+   unique ownership; static cells store negative counts and take the slow path; legacy
+   `load.64 [arr + 0]; br eq/ne.64` is also recognized), and/or
 2. A bounds check `sz := load.64 [arr + 8]; br ult/ule/uge/ugt idx, sz`,
 where every store inside the loop writes strictly to element slots `[arr + idx·s + disp]`
 with `disp ≥ 24` and the loop is call-free, `versionFunc` peels one iteration `P` (executing
@@ -41,7 +42,7 @@ set_option autoImplicit false
 
 namespace IxCC.Lir.Opt.DynLoopVersion
 
-open IxCC.Lir (VReg Label Arg Addr Base Cond Rhs Stmt Edge Term Block Func Word)
+open IxCC.Lir (VReg Label Width Arg Addr Base Cond Rhs Stmt Edge Term Block Func Word)
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg pruneUnreachable
   checkFuncWithPlan inferFuncPlanAllDefs FuncPlan)
 open IxCC.Lir.Opt.TagUnswitch (rv rStmt rTerm rEdge maxLoopBlocks maxRegionBlocks
@@ -51,11 +52,13 @@ open IxCC.Lir.Opt.TagUnswitch (rv rStmt rTerm rEdge maxLoopBlocks maxRegionBlock
 header slots `[arr + 0]` or `[arr + 8]` (`symAddrDisjointEx`). -/
 def lim58 : Word := UInt64.ofNat (2 ^ 58)
 
-/-- A per-iteration uniqueness guard `rc := load.64 [arr + 0]; br eq/ne rc, 0`. -/
+/-- A per-iteration uniqueness guard `rc := load.32 [arr + 4]; br eq/ne.32 rc, 0`
+(or legacy `rc := load.64 [arr + 0]; br eq/ne.64 rc, 0`). -/
 structure UniqueGuard where
   blk : Label
   arr : VReg
   rc : VReg
+  width : Width
   fastEdge : Edge
   deriving Repr, Inhabited
 
@@ -67,10 +70,13 @@ structure SizeGuard where
   inEdge : Edge
   deriving Repr, Inhabited
 
-/-- Match `rc := load.64 .zero [arr + 0]`. -/
-def rcLoad? : Stmt → Option (VReg × VReg)
+/-- Match `rc := load.32 .zero [arr + 4]` (RC array count field) or legacy
+`rc := load.64 .zero [arr + 0]`. Returns `(rc, arr, width)`. -/
+def rcLoad? : Stmt → Option (VReg × VReg × Width)
+  | .assign rc (.load .w32 .zero { base := some (.v arr), index := none, disp := 4 }) =>
+      some (rc, arr, .w32)
   | .assign rc (.load .w64 .zero { base := some (.v arr), index := none, disp := 0 }) =>
-      some (rc, arr)
+      some (rc, arr, .w64)
   | _ => none
 
 /-- Match `sz := load.64 .zero [arr + 8]`. -/
@@ -87,28 +93,28 @@ def storesOnlyArrElems (arr : VReg) (blocksOf : List Block) : Bool :=
           m.base == some (.v arr) && decide (m.disp ≥ 24)
       | _ => true
 
-/-- Match a uniqueness check block `br eq/ne .w64 rc, 0`. Returns the edge taken when `rc == 0`. -/
+/-- Match a uniqueness check block `br eq/ne (.w32/.w64) rc, 0`. Returns the edge taken when `rc == 0`. -/
 def matchUniqueGuard (inLoop : Label → Bool) (above : VReg → Bool) (loopBody : List Stmt)
     (b : Label) (blk : Block) : Option UniqueGuard :=
   match blk.term with
-  | .br .eq .w64 (.v rc) (.imm 0) t f
-  | .br .eq .w64 (.imm 0) (.v rc) t f =>
-      if !inLoop t.target then none
+  | .br .eq w (.v rc) (.imm 0) t f
+  | .br .eq w (.imm 0) (.v rc) t f =>
+      if (w != .w32 && w != .w64) || !inLoop t.target then none
       else loopBody.findSome? fun s =>
         match rcLoad? s with
-        | some (r, arr) =>
-            if r == rc && above arr && f.target != t.target then
-              some { blk := b, arr, rc, fastEdge := t }
+        | some (r, arr, rw) =>
+            if r == rc && rw == w && above arr && f.target != t.target then
+              some { blk := b, arr, rc, width := rw, fastEdge := t }
             else none
         | none => none
-  | .br .ne .w64 (.v rc) (.imm 0) t f
-  | .br .ne .w64 (.imm 0) (.v rc) t f =>
-      if !inLoop f.target then none
+  | .br .ne w (.v rc) (.imm 0) t f
+  | .br .ne w (.imm 0) (.v rc) t f =>
+      if (w != .w32 && w != .w64) || !inLoop f.target then none
       else loopBody.findSome? fun s =>
         match rcLoad? s with
-        | some (r, arr) =>
-            if r == rc && above arr && f.target != t.target then
-              some { blk := b, arr, rc, fastEdge := f }
+        | some (r, arr, rw) =>
+            if r == rc && rw == w && above arr && f.target != t.target then
+              some { blk := b, arr, rc, width := rw, fastEdge := f }
             else none
         | none => none
   | _ => none
@@ -235,7 +241,7 @@ def versionAt (G : Func) (h : Label) : Option Func := do
   let sBlocks := region.filterMap fun b => G.blocks[b]?.map (copy renS labS)
   let pBlocks := region.filterMap fun b => G.blocks[b]?.map (copy renP labP)
   let dropInF (s : Stmt) : Bool :=
-    rcLoad? s != some (ug.rc, arr) &&
+    rcLoad? s != some (ug.rc, arr, ug.width) &&
     match sg? with
     | some sg => sizeLoad? s != some (sg.sz, arr)
     | none => true
@@ -249,19 +255,19 @@ def versionAt (G : Func) (h : Label) : Option Func := do
     { params := blk.params.map (rv renF), body, term, cold := blk.cold }
   let toArgs := mParams.map Arg.v
   let szCond : Cond := if isStrict then .ule else .ult
-  let conds : List (Cond × Arg × Arg) :=
-    [(.ult, lim, .imm lim58), (.eq, .v rcP, .imm 0)] ++
+  let conds : List (Cond × Width × Arg × Arg) :=
+    [(.ult, .w64, lim, .imm lim58), (.eq, ug.width, .v rcP, .imm 0)] ++
     match sg? with
-    | some sg => [(szCond, lim, .v (rv renP sg.sz))]
+    | some sg => [(szCond, .w64, lim, .v (rv renP sg.sz))]
     | none => []
   let toS : Block :=
     { params := [], body := #[], cold := true
       term := .jump { target := labS h, args := toArgs } }
-  let guardBlocks : List Block := conds.zipIdx.map fun ((c, a, b), i) =>
+  let guardBlocks : List Block := conds.zipIdx.map fun ((c, w, a, b), i) =>
     { params := if i == 0 then mParams else []
       cold := hdr.cold
       body := #[]
-      term := .br c .w64 a b
+      term := .br c w a b
         { target := if i + 1 < gN then n + i + 1 else rfL }
         { target := n + gN + i } }
   let relays : List Block :=

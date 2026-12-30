@@ -423,11 +423,17 @@ def exportReturnsAgreeWith (expParams : ExportParamShapes) (F : Fir.Program) (L 
       (fd.params.zipIdx).foldl (init := acc1) fun a (_, idx) =>
         Fir.ShapeInfer.collectShapeDatas cert fuel (expParams f idx) a
   let packedDatas := expDatas.filter fun d => !(tbl.getD d false)
-  let anyRetReach : List Fir.FunId := F.exports.foldl (init := []) fun acc f =>
-    if Fir.ShapeInfer.shapeHasAny cert fuel [] (cert.fn f).ret then
-      (Fir.ShapeInfer.reachFromFuns F (F.size + 1) [f]).foldl (init := acc) fun a g =>
-        if a.contains g then a else g :: a
-    else acc
+  let anyRetRoots : List Fir.FunId := F.exports.filter fun f =>
+    Fir.ShapeInfer.shapeHasAny cert fuel [] (cert.fn f).ret
+  let anyRetReach : List Fir.FunId :=
+    if anyRetRoots.isEmpty then [] else Fir.ShapeInfer.reachFromFuns F (F.size + 1) anyRetRoots
+  let expParamKeys : List (Fir.FunId × Nat × List Key.CtorKey) :=
+    F.exports.foldl (init := []) fun acc g =>
+      match F.fun? g with
+      | none => acc
+      | some gd =>
+        (gd.params.zipIdx).foldl (init := acc) fun a (p, idx) =>
+          (g, idx, Fir.ShapeInfer.exportParamProjKeys F 6 p.1 gd.body []) :: a
   let ctorsOk : Bool := packedDatas.all fun d =>
     match cert.data? d with
     | none => false
@@ -445,13 +451,8 @@ def exportReturnsAgreeWith (expParams : ExportParamShapes) (F : Fir.Program) (L 
           | some gd => !(Fir.ShapeInfer.codeCtorAllocsMismatch k d (cert.fn g) gd.body)
           | none => true) &&
         -- No export parameter projecting `k` may assume a shape other than `.data d`.
-        F.exports.all (fun g =>
-          match F.fun? g with
-          | none => true
-          | some gd =>
-            (gd.params.zipIdx).all fun (p, idx) =>
-              !(Fir.ShapeInfer.exportParamProjKeys F 6 p.1 gd.body []).contains k ||
-                expParams g idx == .data d)
+        expParamKeys.all (fun (g, idx, ks) =>
+          !ks.contains k || expParams g idx == .data d)
   let expRetArrs : List (Fir.FunId × Shape.Shape) := F.exports.filterMap fun f =>
     match (cert.fn f).ret with
     | .arr e _ => some (f, e)

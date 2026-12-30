@@ -49,7 +49,7 @@ theorem CellsEnvRel.insertRawDst {R : Rt.NatCells.CellTables} {W : WordDefs.Word
     {word : Word} (hxv : ρl'[x]? = some word) (hrv : RawValW w v word)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' where
   words := {
@@ -121,7 +121,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
@@ -193,7 +193,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
         hkeep2 y (Nat.lt_succ_of_lt hy1) (Nat.ne_of_lt hy1), hkeep1 y hy]
     have haddr : ∀ y l, fr.env.get? y = some (.loc l) → a'' l = addresses l := fun y l hy =>
       hss.retained l (hbnd y _ hy)
-    have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
+    have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId)
         (fr.env.insert x (.lit (.nat n))) :=
       immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi
         (fun _ => ⟨vs, _, hvs, hep⟩)
@@ -248,8 +248,8 @@ theorem rawOperands_below {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg
     {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
     ∀ {as : List Fir.Arg} {vs : List Own.RVal} {ns : List Nat},
       (∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a) →
@@ -428,7 +428,7 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
@@ -475,7 +475,7 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     ⟨ρl', r, hs2, hr, hxr, hkeep2⟩ | ⟨hge, -⟩
   · have hkeep : ∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]? := fun y hy hyx => by
       rw [hkeep2 y hy hyx, hk1 y hy]
-    have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
+    have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId)
         (fr.env.insert x (.lit (.nat n))) :=
       immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi
         (fun _ => ⟨vs, _, hvs, hep⟩)

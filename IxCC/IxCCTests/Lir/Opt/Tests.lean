@@ -485,7 +485,7 @@ private def coldWeightedTailProg : Program :=
   { main := 0, funcs := #[wrap, mkColdHelperCallee 100] }
 
 private def hotOverCapHelperProg : Program :=
-  let pad := 196
+  let pad := 596
   let chain : List Block := (List.range pad).map fun k =>
     { params := [], body := #[], term := .jump ⟨k + 1, []⟩ }
   let loop : List Block := [
@@ -507,7 +507,7 @@ private def hotOverCapHelperProg : Program :=
   { main := 0, funcs := #[mkFunc [0, 1] 1 (chain ++ loop).toArray "hot_caller", callee] }
 
 private def coldOverWeightedCapProg : Program :=
-  { main := 0, funcs := #[mkColdLoopCaller 300, mkColdHelperCallee 100] }
+  { main := 0, funcs := #[mkColdLoopCaller 900, mkColdHelperCallee 300] }
 
 private def countFunCalls (F : Func) : Nat :=
   F.blocks.foldl (init := 0) fun acc b =>
@@ -561,7 +561,7 @@ private def countFunTails (F : Func) : Nat :=
   qOpt.wellFormed &&
   countFunTails qOpt.funcs[0]! == 0
 
--- Zero-cold callers past 200 hot blocks and cold-heavy callers past the weighted cap are rejected.
+-- Zero-cold callers past 600 hot blocks and cold-heavy callers past the weighted cap are rejected.
 #guard
   hotOverCapHelperProg.wellFormed &&
   (findHelperCallSite hotOverCapHelperProg 0).isNone &&

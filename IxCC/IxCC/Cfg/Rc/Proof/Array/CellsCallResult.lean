@@ -502,6 +502,15 @@ theorem cells_call_continue
       after mem' context base bump' limit regionBytes slots' lists' callers sourceLookup
       activation heapState)
 
+private theorem cellsTablesOf_wrapSizeId_ne_lt {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f : Nat}
+    (hf : f < P.base.size) :
+    (cellsTablesOf F P pairs slow).wrapSizeId ≠ some f := by
+  intro h
+  simp only [cellsTablesOf_eq, NatCells.cellTables, ArrayNative.arrOpWrapperId,
+    ArrayNative.arrBase, Layout.init, Layout.incProc, layoutOf, Option.some.injEq] at h
+  omega
+
 /-- **After the callee's return**: the callee's `CellsReturned` over the heap after the operands'
 coercion, the run from the caller's frame to the callee's `ret`, and `step_call`'s continuation
 (`hcont`) give the `CellsResultAt` of `x := f args; k` from the bound result on. The callee's
@@ -593,6 +602,7 @@ theorem cells_call_returned
       CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses'
         (funcFirst bodies source.fn sourceFunction) source₀ ρl₁ →
       (wordX = true → NatCells.WordLits.IsWord res) →
+      ((cellsTablesOf F P pairs slow).wrapSizeId = some f → ImmVal res) →
       ∃ after : Lir.Frame, after.dsts = [] ∧
         Sem.Star (Lir.semStep lp)
           (Lir.atState mem' context target.fn lbl (pos + 1) (ρl₁.insert dst retWd) callers') 0
@@ -603,6 +613,7 @@ theorem cells_call_returned
           (funcFirst bodies source.fn sourceFunction)
           { source₀ with rest := rest', env := source₀.env.insert x res } after.env)
     (hretWord : wordX = true → retWord = true)
+    (hnotSize : (cellsTablesOf F P pairs slow).wrapSizeId ≠ some f)
     {value : Fir.Val}
     (returned : CellsReturned P pairs lp H addresses mem₁
       (holdRoots external (owned₁ ++ slotVals)) context base limit regionBytes value F.ctors
@@ -655,6 +666,7 @@ theorem cells_call_returned
       (fun y l hy => returned.history.retained l (before.frame.bounded y _ hy))
   obtain ⟨finalTarget, hfinalRun, tracePost, nextCursor, nextEnv⟩ :=
     hcont (callers' := callers) returned.represented hfit hrel hwordRet
+      (fun h => absurd h hnotSize)
   rw [← arr_state_eq hfinalRun] at tracePost
   have allTrace := trace.trans ((Lir.star_of_step returnStep).trans tracePost)
   obtain ⟨Γ', state, typed', uok', projNotIn', slotsNonArr', havailSub⟩ :=
@@ -774,6 +786,7 @@ theorem cells_call_clock
       CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses'
         (funcFirst bodies source.fn sourceFunction) source₀ ρl₁ →
       ((cellsW F P).mem source₀.fn x = true → NatCells.WordLits.IsWord res) →
+      ((cellsTablesOf F P pairs slow).wrapSizeId = some f → ImmVal res) →
       ∃ after : Lir.Frame, after.dsts = [] ∧
         Sem.Star (Lir.semStep lp)
           (Lir.atState mem' context target.fn lbl (pos + 1) (ρl₁.insert dst retWd) callers') 0
@@ -858,7 +871,7 @@ theorem cells_call_clock
           hretValFn hretRep
           (fun den vg hw =>
             cells_call_retFit facts hrefCall hretValFn hbox2 hvarX hslotW range den vg hw)
-          privSub afterOwned kinds₁ hrest' hnofuse hkeep1 hsource₀ hcont hretWord returned
+          privSub afterOwned kinds₁ hrest' hnofuse hkeep1 hsource₀ hcont hretWord (cellsTablesOf_wrapSizeId_ne_lt range) returned
           (hslotW.symm.trans (facts.retWidth _ range)) (trace.trans calleeTrace)
       · exact CellsResultAt.of_failsHeap (FailsHeap.prefix trace failed)
     | timeout =>
@@ -971,6 +984,7 @@ theorem cells_call_fast
       CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses'
         (funcFirst bodies source.fn sourceFunction) source₀ ρl₁ →
       ((cellsW F P).mem source₀.fn x = true → NatCells.WordLits.IsWord res) →
+      ((cellsTablesOf F P pairs slow).wrapSizeId = some f → ImmVal res) →
       ∃ after : Lir.Frame, after.dsts = [] ∧
         Sem.Star (Lir.semStep lp)
           (Lir.atState mem' context target.fn lbl (pos + 1) (ρl₁.insert dst retWd) callers') 0
@@ -1008,7 +1022,7 @@ theorem cells_call_fast
     hretValFn hretRep
     (fun den vg hw =>
       cells_call_retFit facts hrefCall hretValFn hbox2 hvarX hslotW range den vg hw)
-    privSub afterOwned kinds₁ hrest' hnofuse hkeep1 hsource₀ hcont hretWord returned
+    privSub afterOwned kinds₁ hrest' hnofuse hkeep1 hsource₀ hcont hretWord (cellsTablesOf_wrapSizeId_ne_lt range) returned
     (hslotW.symm.trans (facts.retWidth _ range)) trace
 
 /-! ## The call step -/

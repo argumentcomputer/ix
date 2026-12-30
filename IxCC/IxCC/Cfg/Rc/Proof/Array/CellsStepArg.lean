@@ -245,7 +245,7 @@ theorem CellsCursor.step_arg {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp 
     (hfun : NatCells.WordLits.FunOk Q lay L W source.fn fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {ok : Own.Body → Prop}
     {addresses : AddressMap} {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)

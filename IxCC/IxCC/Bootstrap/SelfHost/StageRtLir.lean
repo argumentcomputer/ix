@@ -280,7 +280,8 @@ private def buildMulCapsArr (consumed : IxCC.Cfg.Program) :
       buildMulCapsArr consumed rem (f + 1) (out.push m)
 
 private def buildImmArr (consumed : IxCC.Cfg.Program)
-    (varsArr : Array (IxCC.Src.NatMap IxCC.Src.Width)) :
+    (varsArr : Array (IxCC.Src.NatMap IxCC.Src.Width))
+    (wrapSizeId : Option IxCC.Lir.FunId) :
     Nat → Nat → Array IxCC.Src.NatSet → Array IxCC.Src.NatSet
   | 0, _, out => out
   | rem + 1, f, out =>
@@ -289,8 +290,8 @@ private def buildImmArr (consumed : IxCC.Cfg.Program)
         | none => .leaf
         | some fd =>
             let vw := if h : f < varsArr.size then varsArr[f] else .leaf
-            IxCC.Rt.NatCells.immVarsOf (fun x => vw.get? x) fd
-      buildImmArr consumed varsArr rem (f + 1) (out.push s)
+            IxCC.Rt.NatCells.immVarsOf (fun x => vw.get? x) fd wrapSizeId
+      buildImmArr consumed varsArr wrapSizeId rem (f + 1) (out.push s)
 
 private def buildRawTablesFromMaps (c : InlineCtx) (consumed : IxCC.Cfg.Program)
     (varsArr : Array (IxCC.Src.NatMap IxCC.Src.Width))
@@ -321,7 +322,8 @@ private def buildCellTablesFromMaps (c : InlineCtx) (consumed : IxCC.Cfg.Program
     (R : IxCC.Rt.LowerRaw.RawTables) (slow : IxCC.Rt.NatCells.NatSlow)
     (varsArr : Array (IxCC.Src.NatMap IxCC.Src.Width))
     (b64Arr b63Arr : Array IxCC.Src.NatSet) : IxCC.Rt.NatCells.CellTables :=
-  let immArr := buildImmArr consumed varsArr c.sourceCount 0 (Array.mkEmpty c.sourceCount)
+  let sizeId := some (c.arrBase + 17)
+  let immArr := buildImmArr consumed varsArr sizeId c.sourceCount 0 (Array.mkEmpty c.sourceCount)
   { R with
     slow
     immVar := fun f x =>
@@ -332,7 +334,8 @@ private def buildCellTablesFromMaps (c : InlineCtx) (consumed : IxCC.Cfg.Program
     below63 := fun f x =>
       if h : f < b63Arr.size then b63Arr[f].contains x else false
     satParams := fun g =>
-      if g < c.sourceCount then [] else runtimeSatParamsFast c g }
+      if g < c.sourceCount then [] else runtimeSatParamsFast c g
+    wrapSizeId := sizeId }
 
 /-! ## Section 3: Linear-Time First-Order `ArrayInline` & `FastDecArr` (`finishProgramClean`) -/
 

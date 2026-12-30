@@ -273,27 +273,41 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
         { stage := .anf, code := "anf.produce", message := m }
       finishTrace trace
   let dictTrace (c : Nat) : Except Err Anf.Pipeline.Trace :=
-    (Anf.DictSpec.produce budgets lam c (splitUserRoots? := splitUserRoots?)).mapError fun m =>
+    (Anf.DictSpec.produce budgets lam c (splitUserRoots? := splitUserRoots?) (postCap := cap)).mapError fun m =>
       { stage := .anf, code := "anf.produce", message := m }
-  let dictCap := if splitUserRoots?.isSome && cap > Anf.maxBackWork then cap - cap / 8 else cap
+  let dictCap := if splitUserRoots?.isSome && cap > Anf.maxBackWork then cap - cap / 16 else cap
   let runDict : Unit → Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) :=
     fun _ => do
-      let trace ← dictTrace dictCap
+      let trace ← (dictTrace dictCap).mapError fun e =>
+        { e with message := s!"dictTrace({dictCap}): {e.message}" }
       match finishTrace trace with
       | .ok r => pure r
       | .error e =>
+        let lastInfo := match trace.stages.getLast? with
+          | some (nm, q) => s!" [last={nm} funs={q.size} bw={Anf.backWork q} fo={Anf.firstOrder q}]"
+          | none => ""
+        let e' := { e with message := s!"finishTrace({cap}): {e.message}{lastInfo}" }
         -- A `defun.*` failure (e.g. `defun.budget`: too many closure keys) cannot be fixed by
         -- starving `DictSpec` of budget; only a post-P8 `backWork` overflow benefits from
         -- reserving headroom.
-        if e.code.startsWith "defun." then throw e
+        if e.code.startsWith "defun." then throw e'
         else
           match dictTrace (cap - cap / 4) >>= finishTrace with
           | .ok r => pure r
-          | .error _ => throw e
-  if Anf.DictSpec.shouldPreferDictSpec lam then
+          | .error _ => throw e'
+  let preferDict := Anf.DictSpec.shouldPreferDictSpec lam ||
+    (splitUserRoots?.isSome && lam.globals.size ≥ 256)
+  if preferDict then
     match runDict () with
     | .ok r => .ok r
-    | .error _ => runStd ()
+    | .error eDict =>
+      if Anf.DictSpec.shouldPreferDictSpec lam && cap > Anf.maxBackWork then
+        .error { eDict with message := s!"dictSpec: {eDict.code}: {eDict.message}" }
+      else
+        match runStd () with
+        | .ok r => .ok r
+        | .error eStd =>
+          .error { eDict with message := s!"dictSpec: {eDict.code}: {eDict.message} (std fallback: {eStd.message})" }
   else
     match runStd () with
     | .ok r@(trStd, anfStd, _) =>
@@ -325,18 +339,20 @@ private def parMapTable {α β : Type} (xs : Array α) (f : α → β) : Array �
     let tasks := xs.map fun x => Task.spawn fun _ => f x
     tasks.map Task.get
 
-/-- Producer-side equivalent of `Src.Table.build` that evaluates independent proposal checks
-(`word`, `array`, `limb`, `csimp`, `eqn`) in parallel via `Task.spawn`, folding the results in
-the exact sequential order of `hints`. Untrusted: every produced table is validated by
-`validateTableProducer` and replayed from `TableCert` via `Src.Table.ofCert`. -/
-private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
-    (hints : Array Src.Proposal) : Src.Table × Array Src.Diag × Src.Table.Stats := Id.run do
+/-- Producer-side equivalent of `Src.Table.build` using a parallel-built `RefsCache` (sharing
+computed `declRefs` and already-verified axiom-clean sets across all `word`, `limb`, `csimp`, and
+`eqn` proposals). Untrusted: every produced table is validated by `validateTableProducer` and
+replayed from `TableCert` via `Src.Table.ofCert`. -/
+private def buildTableProducerWithCache (cfg : Src.Table.Config) (p : Src.Program)
+    (hints : Array Src.Proposal) :
+    Src.Table × Array Src.Diag × Src.Table.Stats × Src.Table.RefsCache := Id.run do
   let n := p.size
   let index := Src.Table.addrIndex p
   let lookup := fun (a : Ixon.Address) => index.get? a
   let mut resolve : Src.NatMap Src.Resolve := .leaf
   let mut diags : Array Src.Diag := #[]
   let mut stats : Src.Table.Stats := {}
+  let mut refsCache : Src.Table.RefsCache := Src.Table.RefsCache.parBuild p
   let hintDiag := fun (prop : Src.Proposal) (msg : String) =>
     ({ code := "hint", addr := some prop.subject, name := prop.name?, message := msg } : Src.Diag)
   for c in [0:n] do
@@ -349,9 +365,10 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
         if cfg.prims.contains op then
           diags := diags.push { code := "hint", addr := some (p.addr c), message := msg }
   if cfg.words then
-    let wordRes := parMapTable (hints.filter (·.kind == .word)) fun prop =>
-      (prop, Src.Table.wordProposal cfg p index prop)
-    for (prop, res) in wordRes do
+    for prop in hints do
+      if prop.kind != .word then continue
+      let (res, cache') := Src.Table.wordProposalC cfg p index refsCache prop
+      refsCache := cache'
       match res with
       | .ok (f, entry) =>
         if (resolve.get? f).isNone then
@@ -389,18 +406,20 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
             stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
           | .error _ => pure ()
   if cfg.words then
-    let limbRes := parMapTable (hints.filter (·.kind == .limb)) fun prop =>
-      (prop, Src.Table.limbProposal cfg p index prop)
-    for (prop, res) in limbRes do
+    for prop in hints do
+      if prop.kind != .limb then continue
+      let (res, cache') := Src.Table.limbProposalC cfg p index refsCache prop
+      refsCache := cache'
       match res with
       | .ok (f, entry) =>
         if (resolve.get? f).isNone then
           resolve := resolve.insert f entry
           stats := { stats with limbAccepted := stats.limbAccepted.push f }
       | .error msg => diags := diags.push (hintDiag prop msg)
-  let csimpRes := parMapTable (hints.filter (·.kind == .csimp)) fun prop =>
-    (prop, Src.Table.csimpProposal p index prop)
-  for (prop, res) in csimpRes do
+  for prop in hints do
+    if prop.kind != .csimp then continue
+    let (res, cache') := Src.Table.csimpProposalC p index refsCache prop
+    refsCache := cache'
     match res with
     | .ok (f, entry) =>
       if (resolve.get? f).isNone then
@@ -415,9 +434,10 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
         let d : Src.Diag := { code := "hint", addr := some (p.addr f)
                               message := "csimp: target not admissible or redirect cycle" }
         diags := diags.push d
-  let eqnRes := parMapTable (hints.filter (·.kind == .eqn)) fun prop =>
-    (prop, Src.Table.eqnProposal p index prop)
-  for (prop, res) in eqnRes do
+  for prop in hints do
+    if prop.kind != .eqn then continue
+    let (res, cache') := Src.Table.eqnProposalC p index refsCache prop
+    refsCache := cache'
     match res with
     | .ok (f, entry) =>
       stats := { stats with eqnAccepted := stats.eqnAccepted.push f }
@@ -504,17 +524,23 @@ private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
       if let some f := lookup prop.subject then
         stats := { stats with guessRefused := stats.guessRefused.push (f, msg) }
       diags := diags.push (hintDiag prop msg)
-  return ({ resolve, recKind, lazy, inline, opaqueByValue, guess }, diags, stats)
+  return ({ resolve, recKind, lazy, inline, opaqueByValue, guess }, diags, stats, refsCache)
 
-/-- Producer-side equivalent of `Src.Table.validate` that checks `resolve` entries in parallel
-via `Task.spawn`, reporting the exact same first error in `toList` order. Untrusted: replay paths
-run `Src.Table.ofCert` / `Src.Table.validate`. -/
-private def validateTableProducer (cfg : Src.Table.Config) (p : Src.Program) : Except String Unit := do
+private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
+    (hints : Array Src.Proposal) : Src.Table × Array Src.Diag × Src.Table.Stats :=
+  let (t, d, s, _) := buildTableProducerWithCache cfg p hints
+  (t, d, s)
+
+/-- Producer-side equivalent of `Src.Table.validate` reusing a pre-warmed `RefsCache`.
+Untrusted: replay paths run `Src.Table.ofCert` / `Src.Table.validate`. -/
+private def validateTableProducerWithCache (cfg : Src.Table.Config) (p : Src.Program)
+    (refsCache0 : Src.Table.RefsCache) : Except String Unit := do
   unless Src.Pinned.knownOk p do throw "known: a pinned constant is misidentified"
-  let resolveRes := parMapTable p.table.resolve.toList.toArray fun (c, r) =>
-    (c, Src.Table.validateResolve cfg p c r)
-  for (c, r) in resolveRes do
-    match r with
+  let mut cache := refsCache0
+  for (c, r) in p.table.resolve.toList do
+    let (res, cache') := Src.Table.validateResolveC cfg p cache c r
+    cache := cache'
+    match res with
     | .ok () => pure ()
     | .error msg => throw s!"table entry of constant {c}: {msg}"
   Src.Table.validateEach (Src.Table.validateRecKind p) p.table.recKind.toList
@@ -525,6 +551,9 @@ private def validateTableProducer (cfg : Src.Table.Config) (p : Src.Program) : E
   Src.Table.validateEach (Src.Table.validateOpaque p) p.table.opaqueByValue.toList
   Src.Table.validateEach (Src.Table.Guess.validateGuess p) p.table.guess.toList
 
+private def validateTableProducer (cfg : Src.Table.Config) (p : Src.Program) : Except String Unit :=
+  validateTableProducerWithCache cfg p (Src.Table.RefsCache.parBuild p)
+
 /-- Run the front-end (`Table.build`, the kernel annotator, `Recheck.annotation`,
 `Src.admit`), `Lam.erase`, `produceAnfAdaptive`, and `Fir.lowerArr` once (identical
 to `Fir.lower` on all array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
@@ -532,10 +561,10 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
     (splitUserRoots? : Option Nat := none) :
     Except Err ProducedFir := do
   let P := inp.program
-  let (table, tableDiags, tableStats) :=
-    buildTableProducer { cfg.table with autoArrays := true, nativeArrays } P inp.hints.proposals
+  let (table, tableDiags, tableStats, refsCache) :=
+    buildTableProducerWithCache { cfg.table with autoArrays := true, nativeArrays } P inp.hints.proposals
   let p0 := { P with table }
-  (validateTableProducer cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
+  (validateTableProducerWithCache cfg.table p0 refsCache).mapError fun m => { stage := .table, code := "table.entry", message := m }
   let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
     { stage := .relevance, code := "relevance-oracle", message := m }
   let (src, checked) ← match Src.Recheck.annotation p0 ann with
@@ -563,6 +592,157 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
          mid := trace.cert
          tableDiags, tableStats, fires := trace.fires, stages
          wordHints := Src.Table.wordHints src adm.reached }
+
+/-- Opt-in profiled `produceFir` for `IXCC_PHASE_LOG=1`. -/
+def produceFirProfiled (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := false)
+    (splitUserRoots? : Option Nat := none)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
+    IO (Except Err ProducedFir) := do
+  let _ := addrNames
+  let log := fun (name : String) (t0 : Nat) => do
+    let t1 ← IO.monoMsNow
+    IO.eprintln s!"[ixcc-phase] fir.{name}: {t1 - t0} ms"
+    pure t1
+  let t0 ← IO.monoMsNow
+  let P := inp.program
+  let tcfg := { cfg.table with autoArrays := true, nativeArrays }
+  let (table, tableDiags, tableStats, refsCache) :=
+    buildTableProducerWithCache tcfg P inp.hints.proposals
+  let t1 ← log s!"tableBuild(progSz={P.size},hints={inp.hints.proposals.size},res={table.resolve.toList.length},prim={tableStats.primAccepted.size},word={tableStats.wordAccepted.size},arr={tableStats.arrayAccepted.size},csimp={tableStats.csimpAccepted.size},eqnAcc={tableStats.eqnAccepted.size},eqnRef={tableStats.eqnRefused.size},case={tableStats.caseAccepted.size},lazy={tableStats.lazyAccepted.size},sparse={tableStats.sparseAccepted.size})" t0
+  let p0 := { P with table }
+  match (validateTableProducerWithCache cfg.table p0 refsCache).mapError (fun m =>
+      ({ stage := .table, code := "table.entry", message := m } : Err)) with
+  | .error e => return .error e
+  | .ok () => pure ()
+  let t2 ← log "tableValidate" t1
+  let ann ← match (inp.kernel.annotateChecked p0).mapError (fun m =>
+      ({ stage := .relevance, code := "relevance-oracle", message := m } : Err)) with
+    | .error e => return .error e
+    | .ok a => pure a
+  let t3 ← log "annotate" t2
+  let (src, checked) ← match Src.Recheck.annotation p0 ann with
+    | .ok r => pure r
+    | .error (.install m) => return .error { stage := .relevance, code := "relevance-S1", message := m }
+    | .error (.relevance errs) =>
+      return .error { stage := .relevance, code := s!"relevance-{(errs[0]?.map (·.rule)).getD "S1"}",
+                      message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p0)) }
+    | .error (.table m) => return .error { stage := .table, code := "table.entry", message := m }
+  let t4 ← log "recheckAnn" t3
+  let adm ← match Src.admit src (Recheck.sidecarName inp.hints) cfg.admit with
+    | .ok adm => pure adm
+    | .error diags =>
+      let d := diags[0]?.getD (Src.Diag.of "admit" "rejected")
+      return .error { Err.ofDiag .admit d with message := "; ".intercalate (diags.toList.map fun d => (splitCode d.render).2) }
+  let t5 ← log s!"admit(reached={adm.reached.toList.length})" t4
+  let (lam, _) ← match (Lam.erase src checked).mapError Err.ofErase with
+    | .error e => return .error e
+    | .ok r => pure r
+  let preferDict := Anf.DictSpec.shouldPreferDictSpec lam ||
+    (splitUserRoots?.isSome && lam.globals.size ≥ 256)
+  let t6 ← log s!"erase(globals={lam.globals.size},preferDict={preferDict})" t5
+  let budgets := Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets
+  let finishTraceP (tag : String) (trace0 : Anf.Pipeline.Trace) :
+      IO (Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program))) := do
+    let ta ← IO.monoMsNow
+    let trace1 := match splitUserRoots? with
+      | some nUser => Anf.DictSpec.separateRootGroups budgets trace0 nUser cfg.maxBackWork
+      | none => trace0
+    let tb ← log s!"anf.{tag}.sepPre(steps={trace1.cert.steps.length},post={trace1.cert.post.isSome})" ta
+    let trace := match splitUserRoots? with
+      | some nUser => Anf.DictSpec.separateRootGroupsPost budgets trace1 nUser cfg.maxBackWork
+      | none => trace1
+    let tc ← log s!"anf.{tag}.sepPost" tb
+    match Recheck.produceClosures src trace cfg.maxBackWork with
+    | .error e => return .error e
+    | .ok (anf, stages) =>
+      let _ ← log s!"anf.{tag}.closures(anfSz={anf.size})" tc
+      return .ok (trace, anf, stages)
+  let runStdP : IO (Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program))) := do
+    let ta ← IO.monoMsNow
+    match (Anf.Pipeline.produce budgets lam).mapError (fun m =>
+        ({ stage := .anf, code := "anf.produce", message := m } : Err)) with
+    | .error e =>
+      let _ ← log s!"anf.std.produce.ERR({e.message})" ta
+      return .error e
+    | .ok trace =>
+      let _ ← log s!"anf.std.produce(steps={trace.cert.steps.length},post={trace.cert.post.isSome})" ta
+      finishTraceP "std" trace
+  let dictCap := if splitUserRoots?.isSome && cfg.maxBackWork > Anf.maxBackWork then
+    cfg.maxBackWork - cfg.maxBackWork / 16 else cfg.maxBackWork
+  let runDictP : IO (Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program))) := do
+    let ta ← IO.monoMsNow
+    match (Anf.DictSpec.produce budgets lam dictCap (splitUserRoots? := splitUserRoots?) (postCap := cfg.maxBackWork)).mapError (fun m =>
+        ({ stage := .anf, code := "anf.produce", message := m } : Err)) with
+    | .error e =>
+      let _ ← log s!"anf.dict.produce.ERR({e.message})" ta
+      return .error e
+    | .ok trace =>
+      let _ ← log s!"anf.dict.produce(steps={trace.cert.steps.length},post={trace.cert.post.isSome})" ta
+      match ← finishTraceP "dict" trace with
+      | .ok r => return .ok r
+      | .error e =>
+        if e.code.startsWith "defun." then return .error e
+        else
+          let tb ← IO.monoMsNow
+          match (Anf.DictSpec.produce budgets lam (cfg.maxBackWork - cfg.maxBackWork / 4)
+              (splitUserRoots? := splitUserRoots?) (postCap := cfg.maxBackWork)).mapError (fun m =>
+              ({ stage := .anf, code := "anf.produce", message := m } : Err)) with
+          | .error _ => return .error e
+          | .ok trace2 =>
+            let _ ← log "anf.dict.retry" tb
+            match ← finishTraceP "dict2" trace2 with
+            | .ok r => return .ok r
+            | .error _ => return .error e
+  let anfRes : Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) ←
+    if preferDict then
+      match ← runDictP with
+      | .ok r => pure (.ok r)
+      | .error eDict =>
+        if Anf.DictSpec.shouldPreferDictSpec lam && cfg.maxBackWork > Anf.maxBackWork then pure (.error eDict)
+        else runStdP
+    else
+      match ← runStdP with
+      | .ok r@(trStd, anfStd, _) =>
+        let stdPre := ((trStd.stages.getLast?).map Prod.snd).getD anfStd
+        let stdShared := match splitUserRoots? with
+          | some nUser => Anf.DictSpec.hasSharedRootGlobals anfStd nUser
+          | none => false
+        IO.eprintln s!"[ixcc-phase] fir.anf.stdCheck(fo={Anf.firstOrder stdPre},shared={stdShared})"
+        if Anf.firstOrder stdPre && !stdShared then pure (.ok r)
+        else
+          match ← runDictP with
+          | .ok rDict@(trDict, anfDict, _) =>
+            let dictPre := ((trDict.stages.getLast?).map Prod.snd).getD anfDict
+            let dictShared := match splitUserRoots? with
+              | some nUser => Anf.DictSpec.hasSharedRootGlobals anfDict nUser
+              | none => false
+            if (stdShared && !dictShared) ||
+                (!dictShared && (Anf.firstOrder dictPre || anfDict.size < anfStd.size)) then
+              pure (.ok rDict)
+            else pure (.ok r)
+          | .error _ => pure (.ok r)
+      | .error e =>
+        match ← runDictP with
+        | .ok r => pure (.ok r)
+        | .error _ => pure (.error e)
+  let (trace, anf, stages) ← match anfRes with
+    | .error e => return .error e
+    | .ok r => pure r
+  let t7 ← log "anf" t6
+  let rawFir ← match (Fir.lowerArr anf).mapError Err.ofFir with
+    | .error e => return .error e
+    | .ok r => pure r
+  let t8 ← log s!"firLower(funs={rawFir.funs.size})" t7
+  let firRawOpt := Own.Plain.FirOpt.runRaw cfg.copyGate rawFir
+  let fir := Own.Plain.plainLowerFir firRawOpt
+  let _ ← log s!"firOpt(funs={fir.funs.size})" t8
+  let hasNoRc := (inp.kernel.rd.assertsMap src).toList.any fun (_, a) => a.alloc == .noRc
+  return .ok { src, checked, lam, anf, fir, rawFir, firRawOpt, hasNoRc, nativeArrays,
+               tableCert := Src.Table.TableCert.ofTable table,
+               relevance := ann,
+               mid := trace.cert,
+               tableDiags, tableStats, fires := trace.fires, stages,
+               wordHints := Src.Table.wordHints src adm.reached }
 
 /-- What single-pass `RcReplay.produceWith` found beside the certificate. -/
 structure Produced where

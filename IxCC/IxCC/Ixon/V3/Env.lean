@@ -134,29 +134,44 @@ def getAddressList (limit : Nat := 16384) : EnvM (Array Address) := do
     result := result.push address
   return result
 
+private def parMapEnv {α β : Type} (width : Nat) (f : α → β) (xs : Array α) : Array β :=
+  if xs.size < 64 then xs.map f
+  else
+    let width := max 1 width
+    let n := xs.size
+    let size := (n + width - 1) / width
+    let chunks := if size == 0 then 0 else (n + size - 1) / size
+    (((Array.range chunks).map fun c => Task.spawn fun _ =>
+      (xs.extract (c * size) ((c + 1) * size)).map f).map Task.get).flatten
+
+private def checkObjectEntry (constants : Bool) (maxObjectBytes : Nat)
+    (entry : Address × ByteArray) : Option String :=
+  let (address, bytes) := entry
+  if !(Address.blake3Pure bytes == address) then some "ixon-v4: object hash mismatch"
+  else if constants then
+    match _root_.Ixon.Canonical.deConstant maxObjectBytes univNodeLimit bytes with
+    | .ok c =>
+      if withinKernelDepth c then none
+      else some s!"ixon-v4: record {address} nests deeper than the kernel reads \
+        ({kernelDepthLimit}, shares expanded)"
+    | .error error => some error
+  else none
+
 def getObjectTable (constants : Bool) (maxEntries : Nat := 16384)
     (maxObjectBytes : Nat := 1024 * 1024) :
     EnvM (Array (Address × ByteArray)) := do
   let count ← getBoundedCount maxEntries 65
-  let mut result : Array (Address × ByteArray) := #[]
+  let mut result : Array (Address × ByteArray) := Array.mkEmpty count
   for _ in [:count] do
     let address ← getAddress
     requireAscending (result.back?.map Prod.fst) address
     let size ← getNat
     if size > maxObjectBytes then throw "ixon-v4: object byte budget exceeded"
     let bytes ← _root_.Ixon.getBytes size
-    unless Address.blake3Pure bytes == address do throw "ixon-v4: object hash mismatch"
-    if constants then
-      -- the kernel's canonical decoder only: IxCC's consumer budget applies to
-      -- the records the seeds reach (`Src.Ingress.reach`)
-      match _root_.Ixon.Canonical.deConstant maxObjectBytes univNodeLimit bytes with
-      | .ok c =>
-        -- what the kernel's reader and typing core walk (`withinKernelDepth`)
-        unless withinKernelDepth c do
-          throw s!"ixon-v4: record {address} nests deeper than the kernel reads \
-            ({kernelDepthLimit}, shares expanded)"
-      | .error error => throw error
     result := result.push (address, bytes)
+  let errs := parMapEnv 32 (checkObjectEntry constants maxObjectBytes) result
+  for err? in errs do
+    if let some err := err? then throw err
   return result
 
 /-- The role binding of the role-bound envelope (ix's `getBindingHeader`): the

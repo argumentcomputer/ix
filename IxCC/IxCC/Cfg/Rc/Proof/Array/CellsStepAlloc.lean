@@ -128,7 +128,7 @@ theorem CellsCursor.step_alloc {R : Rt.NatCells.CellTables} {P : Cfg.Program} {l
     (hfl : c.fieldless = true) (hxTagged : R.varWidth source.fn x = none) (real : x < bound)
     {pol : Own.AllocPol} {T : Own.Tables} {H H' : Own.Heap true} {v : Own.RVal}
     (effect : Own.evalRhs pol T source.env H (.alloc c as kind) = .ok (v, H'))
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd) (source.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId) (source.env.insert x v))
     (hwl : W.mem source.fn x = true → NatCells.WordLits.IsWord v)
     (mem : Memory) (ctx : Word) (callers : List Lir.Frame) :
     H' = H ∧ v = .ctor0 c ∧ ∃ after : Lir.Frame, after.dsts = [] ∧
@@ -248,7 +248,7 @@ theorem cells_alloc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (bounded : Own.Plain.EnvBounded H.size source.env)
     {bound : Nat} (supply : bound ≤ supOf fd) (real : x < bound)
     (env : CellsEnvRel R W fd addresses bound source target.env)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId)
       (source.env.insert x (H.alloc .rc { ctor, fields }).1))
     (hwl : W.mem source.fn x = true → NatCells.WordLits.IsWord (H.alloc .rc { ctor, fields }).1)
     (running : target.dsts = []) (callers : List Lir.Frame) :

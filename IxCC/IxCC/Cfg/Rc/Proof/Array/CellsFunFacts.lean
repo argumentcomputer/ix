@@ -35,7 +35,8 @@ structure CellsFunFacts (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
     funcFirst bodies f sfd ≤ Rt.Proof.supOf fd
   immT : ∀ f fd, (consumed P pairs).fun? f = some fd → ∀ y,
     (cellsTablesOf F P pairs slow).immVar f y =
-      (Rt.NatCells.immVarsOf ((cellsTablesOf F P pairs slow).varWidth f) fd).contains y
+      (Rt.NatCells.immVarsOf ((cellsTablesOf F P pairs slow).varWidth f) fd
+        (cellsTablesOf F P pairs slow).wrapSizeId).contains y
   funOk : ∀ f fd, f < P.base.size → (consumed P pairs).fun? f = some fd →
     NatCells.WordLits.FunOk (consumed P pairs) (layoutOf P) (cellsArrL F) (cellsW F P) f fd
   paramWidths : ∀ g sfd, F.fun? g = some sfd →

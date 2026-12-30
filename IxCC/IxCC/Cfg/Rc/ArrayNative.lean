@@ -660,6 +660,13 @@ def inferArrCellsWith (expParams : Raw.ExportParamShapes)
   let cand := Raw.demote F (Raw.layoutOfCert F sc)
   if ok && Raw.arrLayoutOkWith expParams F cand then cand else Raw.trivialArrLayout F
 
+/-- Build a verified `ArrLayout` directly from a pre-computed `(sc, ok)` pair (avoiding
+re-running `Fir.ShapeInfer.runCellsWith` when the caller already computed it). -/
+def verifiedArrLayoutCellsFromCert (expParams : Raw.ExportParamShapes)
+    (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (ok : Bool) : Raw.ArrLayout :=
+  let cand := Raw.demote F (Raw.layoutOfCert F sc)
+  if ok && Raw.arrLayoutOkWith expParams F cand then cand else Raw.trivialArrLayout F
+
 /-- `verifiedArrLayoutCells` parameterized by `expParams` and `(rootParams, seedDynDatas)`. -/
 def verifiedArrLayoutCellsWith (expParams : Raw.ExportParamShapes)
     (rootParams : Src.NatMap (List Shape.Shape))

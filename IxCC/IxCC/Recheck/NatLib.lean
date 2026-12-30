@@ -78,6 +78,88 @@ def check (p : Src.Program) (cands : List (Ixon.Address × Ixon.Address)) :
     List Entry × List (Option Lam.Prim × String) :=
   (Src.msort candLt cands).foldl (step p) ([], [])
 
+private def stepC (p : Src.Program)
+    (st : (List Entry × List (Option Lam.Prim × String)) × Src.Table.RefsCache)
+    (cand : Ixon.Address × Ixon.Address) :
+    (List Entry × List (Option Lam.Prim × String)) × Src.Table.RefsCache :=
+  let ((E, diags), cache) := st
+  match p.lookup cand.1, p.lookup cand.2 with
+  | some c, some t =>
+    match Src.Table.natEntryOp? p c t with
+    | none =>
+      ((E, diags ++ [(none, s!"natlib.statement: theorem {cand.2} states no entry equation")]), cache)
+    | some op =>
+      if E.any (·.op == op) then ((E, diags), cache)
+      else if p.roots.any (·.2 == c) then
+        ((E, diags ++ [(some op,
+          s!"natlib.rootIsEntry: {op.name}: entry {cand.1} is a root of the program")]), cache)
+      else
+        let (res, cache') := Src.Table.checkNatEntryC p cache op c t
+        match res with
+        | .ok () => ((E ++ [{ op, entry := c, thm := t }], diags), cache')
+        | .error m => ((E, diags ++ [(some op, m)]), cache')
+  | _, _ => ((E, diags ++ [(none, s!"natlib.statement: candidate {cand.1} / {cand.2} is not read")]), cache)
+
+private theorem stepC_eq (p : Src.Program) (acc : List Entry × List (Option Lam.Prim × String))
+    (cache : Src.Table.RefsCache) (cand : Ixon.Address × Ixon.Address)
+    (hcache : Src.Table.RefsCacheOk p cache) :
+    (stepC p (acc, cache) cand).1 = step p acc cand ∧
+      Src.Table.RefsCacheOk p (stepC p (acc, cache) cand).2 := by
+  obtain ⟨E, diags⟩ := acc
+  unfold stepC step
+  dsimp only
+  cases p.lookup cand.1 with
+  | none => exact ⟨rfl, hcache⟩
+  | some c =>
+    cases p.lookup cand.2 with
+    | none => exact ⟨rfl, hcache⟩
+    | some t =>
+      simp only
+      cases Src.Table.natEntryOp? p c t with
+      | none => exact ⟨rfl, hcache⟩
+      | some op =>
+        simp only
+        cases E.any (·.op == op) with
+        | true => simp only [↓reduceIte, true_and]; exact hcache
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases p.roots.any (·.2 == c) with
+          | true => simp only [↓reduceIte, true_and]; exact hcache
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte]
+            have h := Src.Table.checkNatEntryC_eq p cache op c t hcache
+            generalize hc : Src.Table.checkNatEntryC p cache op c t = r at h ⊢
+            obtain ⟨res, cache'⟩ := r
+            dsimp only at h ⊢
+            rw [h.1]
+            cases Src.Table.checkNatEntry p op c t with
+            | ok u => cases u; exact ⟨rfl, h.2⟩
+            | error m => exact ⟨rfl, h.2⟩
+
+private theorem foldl_stepC_eq (p : Src.Program) :
+    ∀ (cs : List (Ixon.Address × Ixon.Address))
+      (acc : List Entry × List (Option Lam.Prim × String))
+      (cache : Src.Table.RefsCache),
+      Src.Table.RefsCacheOk p cache →
+      (cs.foldl (stepC p) (acc, cache)).1 = cs.foldl (step p) acc
+  | [], _, _, _ => rfl
+  | cand :: rest, acc, cache, hcache => by
+    simp only [List.foldl_cons]
+    have h := stepC_eq p acc cache cand hcache
+    rw [← h.1]
+    exact foldl_stepC_eq p rest (stepC p (acc, cache) cand).1 (stepC p (acc, cache) cand).2 h.2
+
+/-- Cached `NatLib.check` sharing one parallel-built `RefsCache` across all candidate axiom-closure walks. -/
+def checkFast (p : Src.Program) (cands : List (Ixon.Address × Ixon.Address)) :
+    List Entry × List (Option Lam.Prim × String) :=
+  ((Src.msort candLt cands).foldl (stepC p) (([], []), Src.Table.RefsCache.parBuild p)).1
+
+@[csimp] theorem check_eq_fast : @check = @checkFast := by
+  funext p cands
+  unfold check checkFast
+  exact (foldl_stepC_eq p (Src.msort candLt cands) ([], []) (Src.Table.RefsCache.parBuild p)
+    (Src.Table.RefsCacheOk.parBuild p)).symm
+
 /-- `p` with the entries appended to its roots, after the user's roots. -/
 def attach (p : Src.Program) (E : List Entry) : Src.Program :=
   { p with roots := p.roots ++ E.map fun e => (p.addr e.entry, e.entry) }
@@ -343,34 +425,149 @@ def ownUnfolding? (p : Src.Program) (L : Src.NatSet) (c : Src.CId) (prop : Src.P
   guard (Src.Table.checkEqn p c t).isOk
   pure (c, ty)
 
-/-- `ownUnfolding?` with a prebuilt address index and a threaded `RefsCache`. -/
+/-- Per-program memoization caches for `libraryProposals` (`valueConsts`, `casesShaped`,
+`runsRecursor`, and `recursiveByValue`), avoiding repeated BFS traversals across proposals. -/
+private structure LibPropCache where
+  valConsts : Array (Option (List Src.CId))
+  cases : Array (Option Bool)
+  runsRec : Array (Option Bool)
+  recByVal : Array (Option Bool)
+
+private def LibPropCache.empty (n : Nat) : LibPropCache :=
+  { valConsts := Array.replicate n none
+    cases := Array.replicate n none
+    runsRec := Array.replicate n none
+    recByVal := Array.replicate n none }
+
+private def valueConstsCached (p : Src.Program) (m : LibPropCache) (c : Src.CId) :
+    List Src.CId × LibPropCache :=
+  match m.valConsts[c]? with
+  | some (some xs) => (xs, m)
+  | _ =>
+    let xs := (Src.NatMap.toList (valueConsts p c)).map (·.1)
+    let arr' := if h : c < m.valConsts.size then m.valConsts.set c (some xs) h else m.valConsts
+    (xs, { m with valConsts := arr' })
+
+private def casesShapedCached (p : Src.Program) (m : LibPropCache) (c : Src.CId) :
+    Bool × LibPropCache :=
+  match m.cases[c]? with
+  | some (some b) => (b, m)
+  | _ =>
+    let b := casesShaped p c
+    let arr' := if h : c < m.cases.size then m.cases.set c (some b) h else m.cases
+    (b, { m with cases := arr' })
+
+private def runsRecursorCached (p : Src.Program) (m : LibPropCache) (h : Src.CId) :
+    Bool × LibPropCache :=
+  match m.runsRec[h]? with
+  | some (some b) => (b, m)
+  | _ =>
+    let (b, m') :=
+      if isRecursor p h then (true, m)
+      else Id.run do
+        let mut seen : Array Bool := Array.replicate p.size false
+        if hlt : h < seen.size then seen := seen.set h true hlt
+        let mut frontier : List Src.CId := [h]
+        let mut m := m
+        let mut hit := false
+        for _ in [0:p.size + 1] do
+          if frontier.isEmpty then break
+          let mut next : List Src.CId := []
+          for c in frontier do
+            let (isC, m1) := casesShapedCached p m c
+            m := m1
+            if isC then continue
+            let (ds, m2) := valueConstsCached p m c
+            m := m2
+            for d in ds do
+              if isRecursor p d then
+                hit := true
+                break
+              if hlt : d < seen.size then
+                if !seen[d] then
+                  seen := seen.set d true hlt
+                  next := d :: next
+            if hit then break
+          if hit then break
+          frontier := next
+        return (hit, m)
+    let arr' := if hlt : h < m'.runsRec.size then m'.runsRec.set h (some b) hlt else m'.runsRec
+    (b, { m' with runsRec := arr' })
+
+private def recursiveByValueCached (p : Src.Program) :
+    Nat → LibPropCache → Src.CId → Bool × LibPropCache
+  | 0, m, _ => (false, m)
+  | fuel + 1, m, c =>
+    match m.recByVal[c]? with
+    | some (some b) => (b, m)
+    | _ =>
+      let (b, m') :=
+        match valueCall? p c with
+        | none => (false, m)
+        | some (h, args) =>
+          let (hit1, m1) :=
+            if passesCode p h args then runsRecursorCached p m h else (false, m)
+          if hit1 then (true, m1)
+          else if args.all (fun (a, _, _) => onlyCodeless p a) then
+            recursiveByValueCached p fuel m1 h
+          else (false, m1)
+      let arr' := if hlt : c < m'.recByVal.size then m'.recByVal.set c (some b) hlt else m'.recByVal
+      (b, { m' with recByVal := arr' })
+
+/-- `ownUnfolding?` with a prebuilt address index, `LibPropCache`, and a threaded `RefsCache`. -/
 private def ownUnfoldingC? (p : Src.Program) (index : Src.AddrMap Src.CId)
-    (cache : Src.Table.RefsCache) (L : Src.NatSet) (c : Src.CId) (prop : Src.Proposal) :
-    Option (Src.CId × Src.Term) × Src.Table.RefsCache :=
+    (cache : Src.Table.RefsCache) (lp : LibPropCache) (L : Src.NatSet) (c : Src.CId)
+    (prop : Src.Proposal) :
+    Option (Src.CId × Src.Term) × Src.Table.RefsCache × LibPropCache :=
   match prop.theorem?.bind index.get? with
-  | none => (none, cache)
+  | none => (none, cache, lp)
   | some t =>
     match p.decl? t with
     | some (.thm _ _ ty _) =>
       match Src.Table.eqApp? p ty.pis.2 with
-      | none => (none, cache)
+      | none => (none, cache, lp)
       | some (_, _, rhs) =>
         if !(rhs.mentions c && (Src.NatMap.toList (termConsts rhs .leaf)).all fun (d, _) =>
             d == c || L.contains d || codeless p d) then
-          (none, cache)
-        else if !recursiveByValue p (p.size + 1) c then
-          (none, cache)
+          (none, cache, lp)
         else
-          let (res, cache') := Src.Table.checkEqnC p cache c t
-          (if res.isOk then some (c, ty) else none, cache')
-    | _ => (none, cache)
+          let (isRec, lp') := recursiveByValueCached p (p.size + 1) lp c
+          if !isRec then
+            (none, cache, lp')
+          else
+            let (res, cache') := Src.Table.checkEqnC p cache c t
+            (if res.isOk then some (c, ty) else none, cache', lp')
+    | _ => (none, cache, lp)
+
+/-- Precomputed expected `Nat.beq`/`Nat.ble` RHS terms for the 12 fixed-width word decisions,
+resolved in `O(1)` via `index` (eliminating `O(props * p.size)` `Program.lookup` scans). -/
+private def precomputeDecWordBoolRhss (p : Src.Program) (index : Src.AddrMap Src.CId) :
+    List Src.Term :=
+  let lookupPin (pin : Option Nat) : Option Src.CId :=
+    pin.bind fun n => index.get? (Src.Pinned.addrOfNat n)
+  let beqC? := lookupPin (p.known.pins.prim? .beq)
+  let bleC? := lookupPin (p.known.pins.prim? .ble)
+  let succC? := p.known.natSucc
+  Src.Width.all.flatMap fun w =>
+    match lookupPin (p.known.pins.wordOp? w .toNat) with
+    | none => []
+    | some toNatC =>
+      let a : Src.Term := .app (.const toNatC []) (.var 1) .strict .rel
+      let b : Src.Term := .app (.const toNatC []) (.var 0) .strict .rel
+      let tEq := beqC?.map fun beqC =>
+        .app (.app (.const beqC []) a .strict .rel) b .strict .rel
+      let tLt := bleC?.bind fun bleC => succC?.map fun succC =>
+        .app (.app (.const bleC []) (.app (.const succC []) a .strict .rel) .strict .rel) b .strict .rel
+      let tLe := bleC?.map fun bleC =>
+        .app (.app (.const bleC []) a .strict .rel) b .strict .rel
+      [tEq, tLt, tLe].filterMap id
 
 /-- Whether an `.eqn` proposal states a fixed-width word decision equation
 (`UInt{8,16,32,64}.dec{Eq,Lt,Le} = @Decidable.intro _ (Nat.beq/ble (toNat _) (toNat _)) _`):
 kept even when the `Nat` library reaches the decision constant so word comparisons inside
 `IxMP` do not unfold through `BitVec.toNat` → `Fin.val (2^w)` → `Nat.pow`. -/
-private def isWordDecProp (p : Src.Program) (index : Src.AddrMap Src.CId)
-    (prop : Src.Proposal) : Bool :=
+private def isWordDecPropFast (p : Src.Program) (index : Src.AddrMap Src.CId)
+    (expectedBools : List Src.Term) (prop : Src.Proposal) : Bool :=
   match prop.theorem?.bind index.get? with
   | none => false
   | some t =>
@@ -378,9 +575,13 @@ private def isWordDecProp (p : Src.Program) (index : Src.AddrMap Src.CId)
     | some (.thm _ 0 ty _) =>
       match Src.Table.eqApp? p ty.pis.2 with
       | some (_, _, rhs) =>
-        Src.Width.all.any fun w =>
-          [Src.WordOp.decEq, .decLt, .decLe].any fun op =>
-            (Src.Table.matchDecWordRhs p w op rhs).isSome
+        match rhs.spine with
+        | (.const decIntro [], [(_, _, _), (boolTerm, _, _), (_, _, _)]) =>
+          match p.table.resolveOf decIntro, p.decl? decIntro with
+          | none, some (.ctor true 0 _ 0 1 2 _) =>
+            expectedBools.any fun eb => boolTerm.eqv eb
+          | _, _ => false
+        | _ => false
       | none => false
     | _ => false
 
@@ -409,17 +610,21 @@ What the rule does not see, since it decides by statements and not by names:
 def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Proposal) :
     Array Src.Proposal :=
   let index := Src.Table.addrIndex p
+  let expectedBools := precomputeDecWordBoolRhss p index
   let about (prop : Src.Proposal) : Option Src.CId :=
-    if prop.kind == .eqn && !isWordDecProp p index prop then
-      (index.get? prop.subject).filter L.contains
+    if prop.kind == .eqn then
+      match (index.get? prop.subject).filter L.contains with
+      | some c => if !isWordDecPropFast p index expectedBools prop then some c else none
+      | none => none
     else none
-  let (infoRev, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p))
-    fun (acc, cache) prop =>
+  let (infoRev, _, _) := props.toList.foldl
+    (init := ([], Src.Table.RefsCache.parBuild p, LibPropCache.empty p.size))
+    fun (acc, cache, lp) prop =>
       match about prop with
-      | none => ((prop, none) :: acc, cache)
+      | none => ((prop, none) :: acc, cache, lp)
       | some c =>
-        let (o, cache') := ownUnfoldingC? p index cache L c prop
-        ((prop, some o) :: acc, cache')
+        let (o, cache', lp') := ownUnfoldingC? p index cache lp L c prop
+        ((prop, some o) :: acc, cache', lp')
   let info := infoRev.reverse
   let own := info.filterMap fun (_, o) => o.bind id
   (info.filterMap fun

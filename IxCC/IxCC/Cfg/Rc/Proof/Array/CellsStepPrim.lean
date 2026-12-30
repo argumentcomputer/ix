@@ -163,7 +163,7 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
@@ -307,7 +307,7 @@ theorem instrRaw_prim_sim_guarded' {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
@@ -949,7 +949,7 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x : VReg} {op : Lam.Prim} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.prim op as)) :: tail)
     (hop : Rt.NatCells.isNatPrim op = true) (real : x < bound)
@@ -1020,7 +1020,7 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
   have hwl : W.mem source.fn x = true → NatCells.WordLits.IsWord v := fun hm => by
     rcases NatCells.WordLits.wordRhs_prim (hfun.bind block hblockMem x _ hinstrMem hm) with
       ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
-  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd)
+  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId)
       (source.env.insert x v) :=
     immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hblockMem hinstrMem
       (fun _ => ⟨_, _, hvs, hep⟩)

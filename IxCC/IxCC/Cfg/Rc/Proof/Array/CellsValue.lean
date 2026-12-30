@@ -495,7 +495,8 @@ theorem immResult_sound {nc : Bool} {T : Own.Tables} {H H' : Own.Heap nc} {op : 
 /-! ### The one-pass analysis `immVarsOf` -/
 
 /-- One instruction of `immVarsOf`. -/
-def immStep (raw : VReg → Option Src.Width) (s : Src.NatSet) : Cfg.Instr → Src.NatSet
+def immStep (raw : VReg → Option Src.Width) (wrapSizeId : Option Lir.FunId) (s : Src.NatSet) :
+    Cfg.Instr → Src.NatSet
   | .bind x (.fir (.prim op as)) =>
     if Rt.NatCells.immResult op (as.map (Rt.NatCells.argKnown raw s.contains)) then
       Src.NatSet.insert s x
@@ -504,13 +505,17 @@ def immStep (raw : VReg → Option Src.Width) (s : Src.NatSet) : Cfg.Instr → S
     if Rt.NatCells.argKnown raw s.contains a then Src.NatSet.insert s x else s
   | .bind x (.alloc c [] _) =>
     if c.arity == 0 then Src.NatSet.insert s x else s
+  | .bind x (.fir (.call g _)) =>
+    if wrapSizeId == some g then Src.NatSet.insert s x else s
   | _ => s
 
-theorem immVarsOf_eq (raw : VReg → Option Src.Width) (fd : Cfg.Fun) :
-    Rt.NatCells.immVarsOf raw fd = (fd.blocks.flatMap (·.body)).foldl (immStep raw) .leaf := by
+theorem immVarsOf_eq (raw : VReg → Option Src.Width) (fd : Cfg.Fun)
+    (wrapSizeId : Option Lir.FunId) :
+    Rt.NatCells.immVarsOf raw fd wrapSizeId =
+      (fd.blocks.flatMap (·.body)).foldl (immStep raw wrapSizeId) .leaf := by
   suffices h : ∀ (bs : List Cfg.Block) (s : Src.NatSet),
-      bs.foldl (fun s b => b.body.foldl (immStep raw) s) s =
-        (bs.flatMap (·.body)).foldl (immStep raw) s from h _ _
+      bs.foldl (fun s b => b.body.foldl (immStep raw wrapSizeId) s) s =
+        (bs.flatMap (·.body)).foldl (immStep raw wrapSizeId) s from h _ _
   intro bs
   induction bs with
   | nil => intro s; rfl
@@ -518,27 +523,32 @@ theorem immVarsOf_eq (raw : VReg → Option Src.Width) (fd : Cfg.Fun) :
     intro s; simp only [List.foldl_cons, List.flatMap_cons, List.foldl_append]; exact ih _
 
 /-- An instruction RHS that puts `x` in a set of known registers `S`: a primitive `immResult`
-accepts, a copy of an operand `argKnown` accepts, or a nullary constructor allocation. -/
-def RhsKnown (raw : VReg → Option Src.Width) (S : Src.NatSet) : Own.Rhs → Prop
+accepts, a copy of an operand `argKnown` accepts, a nullary constructor allocation, or a call
+to the shared `Array.size` wrapper `wrapSizeId`. -/
+def RhsKnown (raw : VReg → Option Src.Width) (wrapSizeId : Option Lir.FunId) (S : Src.NatSet) :
+    Own.Rhs → Prop
   | .fir (.prim op as) =>
     Rt.NatCells.immResult op (as.map (Rt.NatCells.argKnown raw S.contains)) = true
   | .fir (.arg a) => Rt.NatCells.argKnown raw S.contains a = true
   | .alloc c [] _ => c.arity = 0
+  | .fir (.call g _) => wrapSizeId = some g
   | _ => False
 
-theorem RhsKnown.mono {raw : VReg → Option Src.Width} {S S' : Src.NatSet}
-    (hS : ∀ y, S.contains y = true → S'.contains y = true) {r : Own.Rhs}
-    (h : RhsKnown raw S r) : RhsKnown raw S' r := by
+theorem RhsKnown.mono {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId}
+    {S S' : Src.NatSet} (hS : ∀ y, S.contains y = true → S'.contains y = true) {r : Own.Rhs}
+    (h : RhsKnown raw wrapSizeId S r) : RhsKnown raw wrapSizeId S' r := by
   cases r with
   | fir fr =>
     cases fr <;> simp only [RhsKnown] at h ⊢
     · exact argKnown_mono hS h
     · exact immResult_mono (fun _ => argKnown_mono hS) h
+    · exact h
   | alloc c as m => cases as <;> exact h
   | _ => exact h
 
-theorem immStep_mono {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.Instr} {y : Nat}
-    (h : s.contains y = true) : (immStep raw s i).contains y = true := by
+theorem immStep_mono {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId}
+    {s : Src.NatSet} {i : Cfg.Instr} {y : Nat}
+    (h : s.contains y = true) : (immStep raw wrapSizeId s i).contains y = true := by
   unfold immStep
   split
   · split
@@ -550,17 +560,21 @@ theorem immStep_mono {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg
   · split
     · rw [natSet_contains_insert, h, Bool.or_true]
     · exact h
+  · split
+    · rw [natSet_contains_insert, h, Bool.or_true]
+    · exact h
   · exact h
 
-theorem foldl_immStep_mono {raw : VReg → Option Src.Width} :
+theorem foldl_immStep_mono {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId} :
     ∀ (is : List Cfg.Instr) {s : Src.NatSet} {y : Nat}, s.contains y = true →
-      (is.foldl (immStep raw) s).contains y = true
+      (is.foldl (immStep raw wrapSizeId) s).contains y = true
   | [], _, _, h => h
   | _ :: is, _, _, h => foldl_immStep_mono is (immStep_mono h)
 
-theorem immStep_mem {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.Instr} {x : Nat}
-    (h : (immStep raw s i).contains x = true) :
-    s.contains x = true ∨ ∃ r, i = .bind x r ∧ RhsKnown raw s r := by
+theorem immStep_mem {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId}
+    {s : Src.NatSet} {i : Cfg.Instr} {x : Nat}
+    (h : (immStep raw wrapSizeId s i).contains x = true) :
+    s.contains x = true ∨ ∃ r, i = .bind x r ∧ RhsKnown raw wrapSizeId s r := by
   unfold immStep at h
   split at h
   · next y op as =>
@@ -587,16 +601,24 @@ theorem immStep_mem {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.
       · subst hx; exact .inr ⟨.alloc c [] m, rfl, beq_iff_eq.mp hk⟩
       · simp only [hx, decide_false, Bool.false_or] at h; exact .inl h
     · exact .inl h
+  · next y g as =>
+    split at h
+    · next hk =>
+      rw [natSet_contains_insert] at h
+      by_cases hx : x = y
+      · subst hx; exact .inr ⟨.fir (.call g as), rfl, beq_iff_eq.mp hk⟩
+      · simp only [hx, decide_false, Bool.false_or] at h; exact .inl h
+    · exact .inl h
   · exact .inl h
 
-theorem foldl_immStep_mem {raw : VReg → Option Src.Width} :
+theorem foldl_immStep_mem {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId} :
     ∀ (is : List Cfg.Instr) (s : Src.NatSet) (x : Nat),
-      (is.foldl (immStep raw) s).contains x = true →
+      (is.foldl (immStep raw wrapSizeId) s).contains x = true →
       s.contains x = true ∨
-        ∃ r, Cfg.Instr.bind x r ∈ is ∧ RhsKnown raw (is.foldl (immStep raw) s) r
+        ∃ r, Cfg.Instr.bind x r ∈ is ∧ RhsKnown raw wrapSizeId (is.foldl (immStep raw wrapSizeId) s) r
   | [], _, _, h => .inl h
   | i :: is, s, x, h => by
-    rcases foldl_immStep_mem is (immStep raw s i) x h with h1 | ⟨r, hr, hd⟩
+    rcases foldl_immStep_mem is (immStep raw wrapSizeId s i) x h with h1 | ⟨r, hr, hd⟩
     · rcases immStep_mem h1 with h2 | ⟨r, rfl, hd⟩
       · exact .inl h2
       · exact .inr ⟨r, List.mem_cons_self .., hd.mono fun y hy =>
@@ -604,10 +626,11 @@ theorem foldl_immStep_mem {raw : VReg → Option Src.Width} :
     · exact .inr ⟨r, List.mem_cons_of_mem _ hr, hd⟩
 
 /-- **Every register `immVarsOf` knows** is bound by an instruction that its own result accepts. -/
-theorem immVarsOf_mem {raw : VReg → Option Src.Width} {fd : Cfg.Fun} {x : Nat}
-    (h : (Rt.NatCells.immVarsOf raw fd).contains x = true) :
+theorem immVarsOf_mem {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId}
+    {fd : Cfg.Fun} {x : Nat}
+    (h : (Rt.NatCells.immVarsOf raw fd wrapSizeId).contains x = true) :
     ∃ b ∈ fd.blocks, ∃ r, Cfg.Instr.bind x r ∈ b.body ∧
-      RhsKnown raw (Rt.NatCells.immVarsOf raw fd) r := by
+      RhsKnown raw wrapSizeId (Rt.NatCells.immVarsOf raw fd wrapSizeId) r := by
   rw [immVarsOf_eq] at h ⊢
   rcases foldl_immStep_mem _ _ x h with h0 | ⟨r, hr, hd⟩
   · rw [natSet_contains_leaf] at h0; cases h0
@@ -648,23 +671,26 @@ theorem bind_unique : ∀ {bs : List Cfg.Block}, (bs.flatMap Cfg.Check.instrDefs
 
 /-- What binding `x := rhs` puts in `x` at `Heap true` (`Cfg.Rc.step`): an operand copy its
 value; a scalar primitive `Own.Plain.evalPrim`'s result; a nullary constructor allocation a
-`.ctor0`. -/
-def BindsVal (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap true) : Own.Rhs → Own.RVal → Prop
+`.ctor0`; a call to `wrapSizeId` an immediate (`ImmVal`). -/
+def BindsVal (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap true)
+    (wrapSizeId : Option Lir.FunId := none) : Own.Rhs → Own.RVal → Prop
   | .fir (.arg a), v => Own.evalArg ρ a = some v
   | .fir (.prim op as), v => op.isArr = false →
       ∃ vs H', Own.evalArgs ρ as = some vs ∧ Own.Plain.evalPrim T H op vs = .ok (v, H')
   | .alloc c [] _, v => c.arity = 0 → ∃ c', v = .ctor0 c'
+  | .fir (.call g _), v => wrapSizeId = some g → ImmVal v
   | _, _ => True
 
 /-- **`immVarsOf` is an invariant of every binding** of a function whose bound registers are
 distinct: binding an instruction's value keeps `ImmEnv`. -/
-theorem immVarsOf_bind {raw : VReg → Option Src.Width} {fd : Cfg.Fun} {T : Own.Tables}
-    {H : Own.Heap true} {ρ : Own.Env} {ρl : Lir.Env}
+theorem immVarsOf_bind {raw : VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId}
+    {fd : Cfg.Fun} {T : Own.Tables} {H : Own.Heap true} {ρ : Own.Env} {ρl : Lir.Env}
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
-    (hraw : RawWordsW raw ρ ρl) (himm : ImmEnv (Rt.NatCells.immVarsOf raw fd) ρ)
+    (hraw : RawWordsW raw ρ ρl) (himm : ImmEnv (Rt.NatCells.immVarsOf raw fd wrapSizeId) ρ)
     {b : Cfg.Block} (hb : b ∈ fd.blocks) {x : Nat} {rhs : Own.Rhs}
-    (hi : Cfg.Instr.bind x rhs ∈ b.body) {v : Own.RVal} (hval : BindsVal T ρ H rhs v) :
-    ImmEnv (Rt.NatCells.immVarsOf raw fd) (ρ.insert x v) := by
+    (hi : Cfg.Instr.bind x rhs ∈ b.body) {v : Own.RVal}
+    (hval : BindsVal T ρ H wrapSizeId rhs v) :
+    ImmEnv (Rt.NatCells.immVarsOf raw fd wrapSizeId) (ρ.insert x v) := by
   intro y w hy hget
   rw [Src.NatMap.get?_insert] at hget
   by_cases hyx : y = x
@@ -681,6 +707,10 @@ theorem immVarsOf_bind {raw : VReg → Option Src.Width} {fd : Cfg.Fun} {T : Own
         simp only [BindsVal] at hval
         simp only [RhsKnown] at hd
         exact argKnown_sound hraw himm hd hval
+      | call g as =>
+        simp only [BindsVal] at hval
+        simp only [RhsKnown] at hd
+        exact hval hd
       | prim op as =>
         have hnarr : op.isArr = false := by
           cases op with

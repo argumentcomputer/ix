@@ -313,6 +313,465 @@ theorem asCtor_ok {K : Lam.Known} {dc : DecCert} (hk : knownClosure K = false)
           have := hS (.clo f j) hc0
           simp [closureKey] at this
 
+private theorem ValOk.arr {dc : DecCert} {xs : List Val} (h : ∀ v ∈ xs, ValOk dc v) :
+    ValOk dc (.con .arr xs) :=
+  .con .arr xs
+    (fun _ v hv => h v (List.mem_of_getElem? hv))
+    (fun _ v _ => by simp [fieldFlow]; exact ClosOk.none v)
+
+private theorem asArr_valOk {dc : DecCert} {a : Val} {xs : List Val}
+    (ha : ValOk dc a) (h : a.asArr = some xs) : ∀ v ∈ xs, ValOk dc v := by
+  cases ha with
+  | con c fs hV _ =>
+    cases c with
+    | arr =>
+      simp only [Val.asArr, Option.some.injEq] at h
+      subst h
+      intro v hv
+      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hv
+      exact hV i _ (List.getElem?_eq_getElem hi)
+    | src _ => simp [Val.asArr] at h
+    | clo _ _ => simp [Val.asArr] at h
+  | lit _ => simp [Val.asArr] at h
+  | box => simp [Val.asArr] at h
+
+private theorem asList_valOk {dc : DecCert} {nilK consK : Key.CtorKey} :
+    ∀ {l : Val} {xs : List Val}, ValOk dc l → Val.asList nilK consK l = some xs →
+      ∀ v ∈ xs, ValOk dc v
+  | .con k [], xs, _, h => by
+    simp only [Val.asList] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; intro _ hv; cases hv
+    · cases h
+  | .con k [hd, tl], xs, hl, h => by
+    simp only [Val.asList] at h
+    split at h
+    · cases htl : Val.asList nilK consK tl with
+      | none => simp [htl] at h
+      | some rest =>
+        simp only [htl, Option.map_some, Option.some.injEq] at h
+        subst h
+        cases hl with
+        | con _ _ hV _ =>
+          have hhd : ValOk dc hd := hV 0 hd rfl
+          have htlOk : ValOk dc tl := hV 1 tl rfl
+          intro v hv
+          rcases List.mem_cons.1 hv with rfl | hmem
+          · exact hhd
+          · exact asList_valOk htlOk htl v hmem
+    · cases h
+  | .con _ (_ :: []), _, _, h => by simp [Val.asList] at h
+  | .con _ (_ :: _ :: _ :: _), _, _, h => by simp [Val.asList] at h
+  | .lit _, _, _, h => by simp [Val.asList] at h
+  | .box, _, _, h => by simp [Val.asList] at h
+  | .clos .., _, _, h => by simp [Val.asList] at h
+
+private theorem closOk_of_not_closureKey (a : KAbs) {c : Key.CtorKey}
+    (hc : Defun.closureKey c = false) (fs : List Val) : ClosOk a (.con c fs) := by
+  cases c with
+  | src _ => trivial
+  | arr => trivial
+  | clo _ _ => simp [Defun.closureKey] at hc
+
+private theorem ofList_closOk (a : KAbs) {nilK consK : Key.CtorKey}
+    (hN : Defun.closureKey nilK = false) (hC : Defun.closureKey consK = false) :
+    ∀ xs : List Val, ClosOk a (Val.ofList nilK consK xs)
+  | [] => closOk_of_not_closureKey a hN []
+  | x :: xs => closOk_of_not_closureKey a hC [x, Val.ofList nilK consK xs]
+
+private theorem ofList_valOk {dc : DecCert} {nilK consK : Key.CtorKey}
+    (hN : Defun.closureKey nilK = false) (hC : Defun.closureKey consK = false)
+    (h0 : (fieldFlow dc consK 0).isNone = true) :
+    ∀ {xs : List Val}, (∀ v ∈ xs, ValOk dc v) →
+      ValOk dc (Val.ofList nilK consK xs)
+  | [], _ =>
+    .con nilK [] (fun _ _ hi => by simp at hi) (fun _ _ hi => by simp at hi)
+  | x :: xs, hxs => by
+    have h0eq : fieldFlow dc consK 0 = none := Option.isNone_iff_eq_none.1 h0
+    have htl := ofList_valOk hN hC h0 (fun v hv => hxs v (List.mem_cons_of_mem x hv))
+    refine .con consK [x, Val.ofList nilK consK xs] ?_ ?_
+    · intro i v hi
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi; exact hxs x List.mem_cons_self
+      | succ i =>
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hi
+          subst hi; exact htl
+        | succ i => simp at hi
+    · intro i v hi
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        subst hi; rw [h0eq]; exact ClosOk.none x
+      | succ i =>
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hi
+          subst hi; exact ofList_closOk _ hN hC xs
+        | succ i => simp at hi
+
+private theorem mem_of_mem_set {α : Type} :
+    ∀ {xs : List α} {i : Nat} {v w : α}, w ∈ xs.set i v → w = v ∨ w ∈ xs
+  | [], _, _, _, h => by simp at h
+  | _ :: _, 0, _, _, h => by
+    simp only [List.set_cons_zero, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact .inl rfl
+    · exact .inr (List.mem_cons_of_mem _ h)
+  | x :: xs, i + 1, v, w, h => by
+    simp only [List.set_cons_succ, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact .inr List.mem_cons_self
+    · rcases mem_of_mem_set h with rfl | hm
+      · exact .inl rfl
+      · exact .inr (List.mem_cons_of_mem x hm)
+
+private theorem mem_of_mem_dropLast {α : Type} :
+    ∀ {xs : List α} {w : α}, w ∈ xs.dropLast → w ∈ xs
+  | [], _, h => by simp at h
+  | [_], _, h => by simp at h
+  | x :: y :: rest, w, h => by
+    simp only [List.dropLast_cons_of_ne_nil (List.cons_ne_nil y rest), List.mem_cons] at h
+    rcases h with rfl | hm
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem x (mem_of_mem_dropLast hm)
+
+private theorem mem_of_mem_drop {α : Type} :
+    ∀ {xs : List α} {n : Nat} {w : α}, w ∈ xs.drop n → w ∈ xs
+  | xs, 0, _, h => by simpa using h
+  | [], _ + 1, _, h => by simp at h
+  | x :: xs, n + 1, w, h => List.mem_cons_of_mem x (mem_of_mem_drop (by simpa using h))
+
+private theorem mem_of_mem_extractList {α : Type} {xs : List α} {s e : Nat} {w : α}
+    (h : w ∈ Src.ArraySpec.extractList xs s e) : w ∈ xs :=
+  mem_of_mem_drop (List.mem_of_mem_take h)
+
+private theorem mem_of_mem_copySliceList {α : Type} {src dest : List α} {so doff len : Nat} {w : α}
+    (h : w ∈ Src.ArraySpec.copySliceList src so dest doff len) : w ∈ src ∨ w ∈ dest := by
+  unfold Src.ArraySpec.copySliceList at h
+  simp only [List.mem_append] at h
+  rcases h with (h1 | h2) | h3
+  · exact .inr (mem_of_mem_extractList h1)
+  · exact .inl (mem_of_mem_extractList h2)
+  · exact .inr (mem_of_mem_extractList h3)
+
+private theorem arrOp_eval_ok {P : Program} {dc : DecCert} {op : Src.ArrOp} {bf : KAbs}
+    {vs : List Val} (hbf : arrPrimFlow P dc op = some bf) (hvs : ∀ v ∈ vs, ValOk dc v) :
+    match op.eval (modelOf P.known) vs with
+    | .ok v => ValOk dc v ∧ ClosOk bf v
+    | .stuck | .trap => True
+    | .timeout | .resource _ => False := by
+  cases op with
+  | empty =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons c rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases Val.asNat c with
+        | none => trivial
+        | some _ => exact ⟨ValOk.arr (fun _ h => nomatch h), trivial⟩
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | replicate =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons n rest =>
+      cases rest with
+      | cons v rest' =>
+        cases rest' with
+        | nil =>
+          simp only [Src.ArrOp.eval, modelOf]
+          cases Val.asNat n with
+          | none => trivial
+          | some k =>
+            have hv : ValOk dc v := hvs v (List.mem_cons_of_mem _ List.mem_cons_self)
+            exact ⟨ValOk.arr (fun w hw => by rw [List.eq_of_mem_replicate hw]; exact hv), trivial⟩
+        | cons _ _ => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | size =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases Val.asArr a with
+        | none => trivial
+        | some xs => exact ⟨.lit (.nat xs.length), ClosOk.lit _ _⟩
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | get =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | cons i rest' =>
+        cases rest' with
+        | nil =>
+          simp only [Src.ArrOp.eval, modelOf]
+          cases ha : Val.asArr a with
+          | none => trivial
+          | some xs =>
+            cases Val.asNat i with
+            | none => trivial
+            | some k =>
+              dsimp only
+              cases hxk : xs[k]? with
+              | none => trivial
+              | some x =>
+                have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+                exact ⟨hxs x (List.mem_of_getElem? hxk), ClosOk.none x⟩
+        | cons _ _ => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | set =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | cons i rest1 =>
+        cases rest1 with
+        | cons v rest2 =>
+          cases rest2 with
+          | nil =>
+            simp only [Src.ArrOp.eval, modelOf]
+            cases ha : Val.asArr a with
+            | none => trivial
+            | some xs =>
+              cases Val.asNat i with
+              | none => trivial
+              | some k =>
+                dsimp only
+                by_cases hlt : k < xs.length
+                · simp only [hlt, ↓reduceIte]
+                  have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+                  have hv : ValOk dc v :=
+                    hvs v (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
+                  exact ⟨ValOk.arr fun w hw =>
+                    (mem_of_mem_set hw).elim (fun he => he ▸ hv) (hxs w), trivial⟩
+                · simp only [hlt, ↓reduceIte]
+          | cons _ _ => simp [Src.ArrOp.eval]
+        | nil => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | push =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | cons v rest' =>
+        cases rest' with
+        | nil =>
+          simp only [Src.ArrOp.eval, modelOf]
+          cases ha : Val.asArr a with
+          | none => trivial
+          | some xs =>
+            have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+            have hv : ValOk dc v := hvs v (List.mem_cons_of_mem _ List.mem_cons_self)
+            refine ⟨ValOk.arr fun w hw => ?_, trivial⟩
+            simp only [List.mem_append, List.mem_singleton] at hw
+            exact hw.elim (hxs w) (fun he => he ▸ hv)
+        | cons _ _ => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | pop =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases ha : Val.asArr a with
+        | none => trivial
+        | some xs =>
+          have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+          exact ⟨ValOk.arr fun w hw => hxs w (mem_of_mem_dropLast hw), trivial⟩
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | append =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | cons b rest' =>
+        cases rest' with
+        | nil =>
+          simp only [Src.ArrOp.eval, modelOf]
+          cases ha : Val.asArr a with
+          | none => trivial
+          | some xs =>
+            cases hb : Val.asArr b with
+            | none => trivial
+            | some ys =>
+              have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+              have hys := asArr_valOk (hvs b (List.mem_cons_of_mem _ List.mem_cons_self)) hb
+              refine ⟨ValOk.arr fun w hw => ?_, trivial⟩
+              exact (List.mem_append.1 hw).elim (hxs w) (hys w)
+        | cons _ _ => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | extract =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | cons s rest1 =>
+        cases rest1 with
+        | cons e rest2 =>
+          cases rest2 with
+          | nil =>
+            simp only [Src.ArrOp.eval, modelOf]
+            cases ha : Val.asArr a with
+            | none => trivial
+            | some xs =>
+              cases Val.asNat s with
+              | none => trivial
+              | some sn =>
+                cases Val.asNat e with
+                | none => trivial
+                | some en =>
+                  have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+                  exact ⟨ValOk.arr fun w hw => hxs w (mem_of_mem_extractList hw), trivial⟩
+          | cons _ _ => simp [Src.ArrOp.eval]
+        | nil => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | copySlice =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons src rest1 =>
+      cases rest1 with
+      | cons so rest2 =>
+        cases rest2 with
+        | cons dst rest3 =>
+          cases rest3 with
+          | cons doff rest4 =>
+            cases rest4 with
+            | cons len rest5 =>
+              cases rest5 with
+              | nil =>
+                simp only [Src.ArrOp.eval, modelOf]
+                cases hsrc : Val.asArr src with
+                | none => trivial
+                | some xs =>
+                  cases Val.asNat so with
+                  | none => trivial
+                  | some son =>
+                    cases hdst : Val.asArr dst with
+                    | none => trivial
+                    | some ys =>
+                      cases Val.asNat doff with
+                      | none => trivial
+                      | some don =>
+                        cases Val.asNat len with
+                        | none => trivial
+                        | some lenn =>
+                          have hxs := asArr_valOk (hvs src List.mem_cons_self) hsrc
+                          have hys := asArr_valOk
+                            (hvs dst (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))) hdst
+                          exact ⟨ValOk.arr fun w hw =>
+                            (mem_of_mem_copySliceList hw).elim (hxs w) (hys w), trivial⟩
+              | cons _ _ => simp [Src.ArrOp.eval]
+            | nil => simp [Src.ArrOp.eval]
+          | nil => simp [Src.ArrOp.eval]
+        | nil => simp [Src.ArrOp.eval]
+      | nil => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | ofList =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons l rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases hnil : P.known.listNil with
+        | none => trivial
+        | some nilK =>
+          cases hcons : P.known.listCons with
+          | none => trivial
+          | some consK =>
+            dsimp only
+            cases hl : Val.asList nilK consK l with
+            | none => trivial
+            | some xs =>
+              have hxs := asList_valOk (hvs l List.mem_cons_self) hl
+              exact ⟨ValOk.arr hxs, trivial⟩
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | toList =>
+    simp only [arrPrimFlow] at hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases ha : Val.asArr a with
+        | none => trivial
+        | some xs =>
+          have hxs := asArr_valOk (hvs a List.mem_cons_self) ha
+          cases hnil : P.known.listNil with
+          | none =>
+            simp only [hnil, Option.some.injEq] at hbf; subst hbf
+            exact ⟨.box, ClosOk.box _⟩
+          | some nilK =>
+            cases hcons : P.known.listCons with
+            | none =>
+              simp only [hnil, hcons, Option.some.injEq] at hbf; subst hbf
+              exact ⟨.box, ClosOk.box _⟩
+            | some consK =>
+              simp only [hnil, hcons] at hbf
+              split at hbf
+              · next hcond =>
+                simp only [Option.some.injEq] at hbf; subst hbf
+                simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+                exact ⟨ofList_valOk hcond.1.1 hcond.1.2 hcond.2 hxs,
+                  ofList_closOk _ hcond.1.1 hcond.1.2 xs⟩
+              · cases hbf
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | toLimbs =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons n rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases Val.asNat n with
+        | none => trivial
+        | some k =>
+          refine ⟨ValOk.arr fun w hw => ?_, trivial⟩
+          obtain ⟨m, -, rfl⟩ := List.mem_map.1 hw
+          exact .lit (.nat m)
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+  | ofLimbs =>
+    simp only [arrPrimFlow, Option.some.injEq] at hbf; subst hbf
+    cases vs with
+    | cons a rest =>
+      cases rest with
+      | nil =>
+        simp only [Src.ArrOp.eval, modelOf]
+        cases Val.asArr a with
+        | none => trivial
+        | some xs =>
+          dsimp only
+          cases Src.ArrOp.limbVals Val.asNat xs with
+          | none => trivial
+          | some ls => exact ⟨.lit (.nat (NatRep.natOfLimbs ls)), ClosOk.lit _ _⟩
+      | cons _ _ => simp [Src.ArrOp.eval]
+    | nil => simp [Src.ArrOp.eval]
+
+private theorem checkBindPlain_prim_not_arr (P : Program) (dc : DecCert) (env : List KAbs)
+    {p : Lam.Prim} (hpa : p.isArr = false) (as : List Atom) :
+    checkBindPlain P dc env (.prim p as) = some (some [], []) := by
+  cases p <;> first | rfl | cases hpa
+
 theorem primResult_ok {K : Lam.Known} {dc : DecCert} (hk : knownClosure K = false)
     {p : Lam.Prim} {vs : List Val} {v : Val} (hpa : p.isArr = false) (h : primResult K p vs = .ok v) :
     ValOk dc v ∧ ClosOk (some []) v := by
@@ -1458,7 +1917,12 @@ theorem checkBindPlain_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop
             rw [fieldFlows_get dc c as.length i (by omega), Option.getD_some] at this
             exact this)
         cases c with
-        | arr => cases hck
+        | arr =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at hck
+          obtain ⟨rfl, rfl⟩ := hck
+          refine (SimUpTo.ok ⟨rfl, hvcon, trivial⟩).congr (fun k => ?_) (fun k => ?_)
+          · rw [evalBind_con, hvs]; rfl
+          · rw [evalBind_con, hvs]; rfl
         | clo f j =>
           simp only [Option.some.injEq, Prod.mk.injEq] at hck
           obtain ⟨rfl, rfl⟩ := hck
@@ -1502,57 +1966,89 @@ theorem checkBindPlain_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop
         refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
         rw [evalBind_proj, hx]; rfl
   | prim p as =>
-    simp only [checkBindPlain] at hck
-    cases hpa : p.isArr
-    case true => simp [hpa] at hck
-    simp only [hpa, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hck
-    obtain ⟨rfl, rfl⟩ := hck
-    cases hvs : evalAtoms ρ as with
-    | none =>
-      refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
-      rw [evalBind_prim, hvs]; rfl
-    | some vs =>
-      cases hpr : primResult P.known p vs with
-      | ok v =>
-        obtain ⟨hv, hc⟩ := primResult_ok hcl.knownOk hpa hpr
-        refine (SimUpTo.ok ⟨rfl, hv, hc⟩).congr (fun k => ?_) (fun k => ?_)
-        · rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
-        · rw [evalBind_prim, hvs, hcl.known]; simp [Result.ofOption, hpr]
-      | stuck =>
+    cases hpa : p.isArr with
+    | true =>
+      obtain ⟨op, rfl⟩ := Lam.Prim.isArr_eq_true hpa
+      simp only [checkBindPlain, Option.map_eq_some_iff, Prod.mk.injEq] at hck
+      obtain ⟨bf', hbf, rfl, rfl⟩ := hck
+      cases hvs : evalAtoms ρ as with
+      | none =>
         refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
-        rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
-      | trap =>
-        refine SimUpTo.trap.congr (fun k => ?_) (fun k => ?_)
-        · rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
-        · rw [evalBind_prim, hvs, hcl.known]; simp [Result.ofOption, hpr]
-      | timeout =>
-        unfold primResult at hpr
-        rw [arrResult_of_not_arr hpa] at hpr
-        cases hna : natArgs vs with
-        | none => rw [hna] at hpr; cases hpr
-        | some ns =>
-          rw [hna] at hpr; dsimp only at hpr
-          cases hp : p.sem ns with
-          | none => rw [hp] at hpr; cases hpr
-          | some r =>
-            rw [hp] at hpr
-            cases r with
-            | nat _ => cases hpr
-            | bool b => cases b <;> (simp only at hpr; cases hbt : P.known.boolTrue <;> cases hbf : P.known.boolFalse <;> simp [hbt, hbf] at hpr)
-      | resource _ =>
-        unfold primResult at hpr
-        rw [arrResult_of_not_arr hpa] at hpr
-        cases hna : natArgs vs with
-        | none => rw [hna] at hpr; cases hpr
-        | some ns =>
-          rw [hna] at hpr; dsimp only at hpr
-          cases hp : p.sem ns with
-          | none => rw [hp] at hpr; cases hpr
-          | some r =>
-            rw [hp] at hpr
-            cases r with
-            | nat _ => cases hpr
-            | bool b => cases b <;> (simp only at hpr; cases hbt : P.known.boolTrue <;> cases hbf : P.known.boolFalse <;> simp [hbt, hbf] at hpr)
+        rw [evalBind_prim, hvs]; rfl
+      | some vs =>
+        have hvsOk : ∀ v ∈ vs, ValOk dc v := by
+          intro v hv
+          obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hv
+          exact (henv.atoms hvs i _ (List.getElem?_eq_getElem hi)).1
+        have heval := arrOp_eval_ok hbf hvsOk
+        cases hpr : primResult P.known (.arr op) vs with
+        | ok v =>
+          rw [primResult_arr] at hpr
+          rw [hpr] at heval
+          refine (SimUpTo.ok ⟨rfl, heval.1, heval.2⟩).congr (fun k => ?_) (fun k => ?_)
+          · rw [evalBind_prim, hvs]; simp [Result.ofOption, primResult_arr, hpr]
+          · rw [evalBind_prim, hvs, hcl.known]; simp [Result.ofOption, primResult_arr, hpr]
+        | stuck =>
+          refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
+          rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
+        | trap =>
+          refine SimUpTo.trap.congr (fun k => ?_) (fun k => ?_)
+          · rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
+          · rw [evalBind_prim, hvs, hcl.known]; simp [Result.ofOption, hpr]
+        | timeout =>
+          rw [primResult_arr] at hpr; rw [hpr] at heval; exact False.elim heval
+        | resource _ =>
+          rw [primResult_arr] at hpr; rw [hpr] at heval; exact False.elim heval
+    | false =>
+      rw [checkBindPlain_prim_not_arr P dc env hpa as] at hck
+      simp only [Option.some.injEq, Prod.mk.injEq] at hck
+      obtain ⟨rfl, rfl⟩ := hck
+      cases hvs : evalAtoms ρ as with
+      | none =>
+        refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
+        rw [evalBind_prim, hvs]; rfl
+      | some vs =>
+        cases hpr : primResult P.known p vs with
+        | ok v =>
+          obtain ⟨hv, hc⟩ := primResult_ok hcl.knownOk hpa hpr
+          refine (SimUpTo.ok ⟨rfl, hv, hc⟩).congr (fun k => ?_) (fun k => ?_)
+          · rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
+          · rw [evalBind_prim, hvs, hcl.known]; simp [Result.ofOption, hpr]
+        | stuck =>
+          refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
+          rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
+        | trap =>
+          refine SimUpTo.trap.congr (fun k => ?_) (fun k => ?_)
+          · rw [evalBind_prim, hvs]; simp [Result.ofOption, hpr]
+          · rw [evalBind_prim, hvs, hcl.known]; simp [Result.ofOption, hpr]
+        | timeout =>
+          unfold primResult at hpr
+          rw [arrResult_of_not_arr hpa] at hpr
+          cases hna : natArgs vs with
+          | none => rw [hna] at hpr; cases hpr
+          | some ns =>
+            rw [hna] at hpr; dsimp only at hpr
+            cases hp' : p.sem ns with
+            | none => rw [hp'] at hpr; cases hpr
+            | some r =>
+              rw [hp'] at hpr
+              cases r with
+              | nat _ => cases hpr
+              | bool b => cases b <;> (simp only at hpr; cases hbt : P.known.boolTrue <;> cases hbf : P.known.boolFalse <;> simp [hbt, hbf] at hpr)
+        | resource _ =>
+          unfold primResult at hpr
+          rw [arrResult_of_not_arr hpa] at hpr
+          cases hna : natArgs vs with
+          | none => rw [hna] at hpr; cases hpr
+          | some ns =>
+            rw [hna] at hpr; dsimp only at hpr
+            cases hp' : p.sem ns with
+            | none => rw [hp'] at hpr; cases hpr
+            | some r =>
+              rw [hp'] at hpr
+              cases r with
+              | nat _ => cases hpr
+              | bool b => cases b <;> (simp only at hpr; cases hbt : P.known.boolTrue <;> cases hbf : P.known.boolFalse <;> simp [hbt, hbf] at hpr)
   | glob g =>
     simp only [checkBindPlain] at hck
     cases hPg : P.global? g with

@@ -366,14 +366,14 @@ private def produceLargeLitInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program
 
 private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (ctx : PhaseCtx)
     (hoCap : Nat) (forceInlineCIds : Src.NatSet := .leaf) (singleUseCap : Nat := 2048)
-    (smallCap : Nat := 16) :
+    (smallCap : Nat := 16) (tightBW : Bool := false) :
     Anf.Inline.Round :=
   let live := ctx.live
   let recs := ctx.recs
   let counts := ctx.counts
   let isWrapKey (k : Key.GKey) : Bool :=
     match k with | .byName .. | .wrapper .. => true | _ => false
-  let effSmallCap := min B.size smallCap
+  let effSmallCap := if tightBW then 0 else min B.size smallCap
   let (hoInl, singleUseInl, smallInl) :=
     P.globalList.foldl
       (init := ((.leaf : Src.NatMap Bool), (.leaf : Src.NatMap Bool), (.leaf : Src.NatMap Bool)))
@@ -396,6 +396,7 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (c
             let isRoot := P.roots.contains g
             let hoOk :=
               !(cnt > 1 && fnCnt ≥ 4 && !isWrap && !gd.ps.isEmpty) &&
+              !(tightBW && fnCnt ≥ 4 && !isWrap && !gd.ps.isEmpty && sz > 128) &&
               (gd.ps.isEmpty ||
                 isWrap ||
                 (ctx.largeNatMap.getD g false && sz ≤ 64 && !isRoot) ||
@@ -404,6 +405,7 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (c
                   (cnt ≤ 1 || fnCnt == 0 || sz ≤ 32)))
             let suOk :=
               cnt == 1 && hasHO &&
+              !(tightBW && fnCnt ≥ 4 && sz > 128) &&
               (if singleUseCap ≤ 4096 then sz ≤ singleUseCap else gd.body.nodesLe singleUseCap) &&
               !isRoot
             let smOk :=
@@ -416,8 +418,11 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (c
   let liveCallers := (P.globalList.filter fun (f, _) => live.contains f).toArray
   let res := parMap liveCallers fun (f, gd) =>
     let fSz := ctx.sizeMap.getD f 0
+    let fHO := ctx.hoMap.getD f false
+    if tightBW && !fHO && fSz > 1024 then none
+    else
     let allowSmall := effSmallCap > 0 && fSz ≤ 3072
-    let allowSingle := fSz ≤ 4096
+    let allowSingle := if tightBW then fSz ≤ 1536 else fSz ≤ 4096
     let sites : Std.HashSet Anf.GlobalId := (ctx.sitesMap.getD f []).foldl (·.insert ·) {}
     let paps := (ctx.paps.get? f).getD .leaf
     let refs := (gd.body.refs.foldl (init := (({} : Std.HashSet Anf.GlobalId), ([] : List Anf.GlobalId)))
@@ -425,9 +430,16 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (c
     let cs := refs.filter fun g =>
       g != f && (match P.global? g with
         | some gd' =>
+          let gSz := ctx.sizeMap.getD g 0
+          let gFn := ctx.fnCntMap.getD g 0
+          let gIsDictOrCaf := gd'.ps.isEmpty || ctx.dictBuilderMap.getD g false ||
+            ctx.largeNatMap.getD g false || isWrapKey gd'.key
           Anf.Inline.inlineAllowedFor B gd.key gd'.key &&
+          (!tightBW || fHO || gIsDictOrCaf) &&
+          !(tightBW && gFn > 0 && fSz + gSz > 2560) &&
+          !(tightBW && gFn == 0 && !gIsDictOrCaf && fSz + gSz > 3072) &&
           (hoInl.getD g false ||
-            (singleUseInl.getD g false && (allowSingle || ctx.sizeMap.getD g 0 ≤ 256)) ||
+            (singleUseInl.getD g false && (allowSingle || gSz ≤ 256)) ||
             ((allowSmall || paps.contains g) && smallInl.getD g false)) &&
           (gd'.ps.isEmpty || sites.contains g || paps.contains g)
         | none => false)
@@ -435,7 +447,7 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (c
   res.toList.filterMap id
 
 private def produceWrapperAndCafInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program)
-    (ctx : PhaseCtx) :
+    (ctx : PhaseCtx) (tightBW : Bool := false) :
     Anf.Inline.Round :=
   let live := ctx.live
   let recs := ctx.recs
@@ -454,15 +466,19 @@ private def produceWrapperAndCafInlineRound (B : Anf.Inline.Budgets) (P : Anf.Pr
           ((gd.ps.isEmpty && fnCnt < 4) ||
             (ctx.dictBuilderMap.getD g false && fnCnt < 4) ||
             (!gd.ps.isEmpty && fnCnt < 4 && !P.roots.contains g &&
-              (sz ≤ 16 || (ctx.hoMap.getD g false && sz ≤ 64))) ||
+              ((!tightBW && sz ≤ 16) || (ctx.hoMap.getD g false && sz ≤ 64))) ||
             (ctx.largeNatMap.getD g false && sz ≤ 64 && !P.roots.contains g) ||
-            (counts.getD g 0 == 1 && sz ≤ 32 && !P.roots.contains g) ||
+            (!tightBW && counts.getD g 0 == 1 && sz ≤ 32 && !P.roots.contains g) ||
             match gd.key with
             | .byName .. | .wrapper .. => true
             | _ => false)
         if ok then m.insert g true else m
   let liveCallers := (P.globalList.filter fun (f, _) => live.contains f).toArray
   let res := parMap liveCallers fun (f, gd) =>
+    let fSz := ctx.sizeMap.getD f 0
+    let fHO := ctx.hoMap.getD f false
+    if tightBW && !fHO && fSz > 1024 then none
+    else
     let sites : Std.HashSet Anf.GlobalId := (ctx.sitesMap.getD f []).foldl (·.insert ·) {}
     let paps := (ctx.paps.get? f).getD .leaf
     let refs := (gd.body.refs.foldl (init := (({} : Std.HashSet Anf.GlobalId), ([] : List Anf.GlobalId)))
@@ -471,6 +487,8 @@ private def produceWrapperAndCafInlineRound (B : Anf.Inline.Budgets) (P : Anf.Pr
       g != f && wrapInl.getD g false && (match P.global? g with
         | some gd' =>
           Anf.Inline.inlineAllowedFor B gd.key gd'.key &&
+          (!tightBW || fHO || gd'.ps.isEmpty || ctx.dictBuilderMap.getD g false ||
+            match gd'.key with | .byName .. | .wrapper .. => true | _ => false) &&
           (gd'.ps.isEmpty || sites.contains g || paps.contains g)
         | none => false)
     if cs.isEmpty then none else some (f, cs.take Anf.Inline.maxCertCallees)
@@ -533,7 +551,7 @@ private def mergeRounds (r1 r2 : Anf.Inline.Round) : Anf.Inline.Round := Id.run 
     (byCaller[f]?).bind fun cs => if cs.isEmpty then none else some (f, cs)
 
 private def produceClosureConsumerRound (B : Anf.Inline.Budgets) (P : Anf.Program)
-    (ctx : PhaseCtx) (maxNodes : Nat) : Anf.Inline.Round :=
+    (ctx : PhaseCtx) (maxNodes : Nat) (tightBW : Bool := false) : Anf.Inline.Round :=
   let recs := ctx.recs
   let counts := ctx.counts
   let results := parMap ctx.calls fun (f, calls) =>
@@ -550,13 +568,18 @@ private def produceClosureConsumerRound (B : Anf.Inline.Budgets) (P : Anf.Progra
           | some gd' =>
             let cnt := counts.getD g 0
             let gSz := ctx.sizeMap.getD g 0
+            let gFn := ctx.fnCntMap.getD g 0
             let isWrap := match gd'.key with | .byName .. | .wrapper .. => true | _ => false
             Anf.Inline.inlineAllowedFor B gd.key gd'.key &&
             !Anf.Inline.hasDirectWrittenContract gd' &&
             !ctx.callsRecMap.getD g false &&
-            !(cnt > 1 && ctx.fnCntMap.getD g 0 ≥ 4 && !isWrap && !gd'.ps.isEmpty) &&
+            !(cnt > 1 && gFn ≥ 4 && !isWrap && !gd'.ps.isEmpty) &&
+            !(tightBW && gFn ≥ 4 && !isWrap && gSz > 128) &&
+            !(tightBW && gFn > 0 && fSz + gSz > 2560) &&
             ((if maxNodes ≤ 4096 then gSz ≤ maxNodes else gd'.body.nodesLe maxNodes) ||
-              (cnt == 1 && fSz ≤ 3072 && (gSz ≤ 4096 || gd'.body.nodesLe 12288)))
+              (cnt == 1 && fSz ≤ (if tightBW then 1536 else 3072) &&
+                (if tightBW then gSz ≤ 1024 else gSz ≤ 4096 || gd'.body.nodesLe 12288)) ||
+              (gFn == 0 && ctx.hoMap.getD g false && gSz ≤ 4096))
           | none => false)
       if cs.isEmpty then none else some (f, cs.take Anf.Inline.maxCertCallees)
   results.toList.filterMap id
@@ -638,7 +661,8 @@ private def checkCallerAfterInline (P : Anf.Program) (p : Anf.Shrink.Params)
         return (true, false)
       prevNodes := nextNodes
       cur := next
-  if prevNodes ≤ 8192 then
+  if prevNodes ≤ 8192 ||
+      (prevNodes ≤ 14336 && Anf.Pipeline.countFnOnly cur.body < Anf.Pipeline.countFnOnly gdOld.body) then
     let ok := hoCapOk effCap gdOld cur
     return (ok, !ok)
   return (false, false)
@@ -715,9 +739,43 @@ private def takeRoundSmartInfo (B : Anf.Pipeline.Budgets) (P : Anf.Program) (r :
       else match tryOne rFit with
       | some P3 => some (rFit, P3)
       | none =>
-        let withSz := rFit.map fun e => (e, ((P.global? e.1).map (·.body.nodesUpTo 4096)).getD 0)
-        let sorted := (withSz.toArray.qsort fun a b => a.2 < b.2).toList.map Prod.fst
-        binarySearchPrefix sorted tryOne
+        let ctors1 := P.ctors.length + 1
+        let bwOf (gd : Anf.GDef) : Nat :=
+          let n := gd.body.nodesUpTo Anf.maxGlobalNodes
+          n * n + (n + Anf.Exp.caseWorkGo (n + 1) [gd.body] 0) * ctors1
+        let baseBW := Anf.backWork P
+        let scored := parMap rFit.toArray fun e@(f, cs) =>
+          match P.global? f with
+          | none => (e, (0 : Int), false, 0)
+          | some gd =>
+            let isHO := Anf.Inline.hasFnOrApp gd.body
+            let oldBW := bwOf gd
+            match (Anf.Walk.global { prog := P, «inline» := cs } gd).run {} with
+            | .ok (gd', _) =>
+              let newBW := bwOf gd'
+              let delta : Int := (newBW : Int) - (oldBW : Int)
+              (e, delta, isHO, gd.body.nodesUpTo 4096)
+            | .error _ => (e, (backCap : Int) + 1, isHO, 4097)
+        -- Pack net-negative/zero-delta callers first, then HO callers by smallest Δbw,
+        -- then non-HO callers by smallest Δbw.
+        let ordered := scored.qsort fun a b =>
+          let aFree := a.2.1 ≤ 0
+          let bFree := b.2.1 ≤ 0
+          if aFree != bFree then aFree
+          else if a.2.2.1 != b.2.2.1 then a.2.2.1
+          else if a.2.1 != b.2.1 then a.2.1 < b.2.1
+          else a.2.2.2 < b.2.2.2
+        let (_, packedRev) := ordered.foldl (init := ((baseBW : Int), ([] : Anf.Inline.Round)))
+          fun (curBW, acc) (e, delta, isHO, _) =>
+            let cap1 : Int := if isHO then (backCap : Int) else (backCap : Int) - (backCap / 16 : Int)
+            if delta ≤ 0 || (curBW + delta ≤ cap1 && (isHO || delta ≤ (backCap / 16 : Int))) then
+              (curBW + delta, e :: acc)
+            else (curBW, acc)
+        let packed := packedRev.reverse
+        let tryPacked := if packed.isEmpty then none else (tryOne packed).map (packed, ·)
+        tryPacked.orElse fun _ =>
+          let sorted := ordered.toList.map Prod.fst
+          binarySearchPrefix sorted tryOne
     match tryRaw r with
     | some (Q3, P3) =>
       let checks := parMap r.toArray fun (f, cs) =>
@@ -1012,7 +1070,7 @@ private def shrinkBounded (P : Anf.Program) (p : Anf.Shrink.Params)
   | 0, n, work, acc => (gd, n, work, acc, false)
   | budget + 1, n, work, acc =>
     match Anf.Shrink.round P p gd with
-    | .error _ => (gd, n, work, acc, false)
+    | .error _ => (gd, n, work, acc, true)
     | .ok (gd', f) =>
       if f.total == 0 then (gd, n, work, acc, true)
       else
@@ -1024,10 +1082,11 @@ private def shrinkBounded (P : Anf.Program) (p : Anf.Shrink.Params)
           !decide (Anf.Pipeline.countFnOnly gd'.body < Anf.Pipeline.countFnOnly gd.body)
         if !capBlocked &&
             gd'.body.nodesLe Anf.maxGlobalNodes &&
-            decide (gd'.body.depthUpTo Anf.maxDepth Anf.maxGlobalNodes ≤ Anf.maxDepth) &&
-            decide (work + f.work ≤ Anf.maxStepWork) then
-          shrinkBounded P p hoGrowthCap gd' budget (n + 1) (work + f.work) (acc.add f)
-        else (gd, n, work, acc, false)
+            decide (gd'.body.depthUpTo Anf.maxDepth Anf.maxGlobalNodes ≤ Anf.maxDepth) then
+          if decide (work + f.work ≤ Anf.maxStepWork) then
+            shrinkBounded P p hoGrowthCap gd' budget (n + 1) (work + f.work) (acc.add f)
+          else (gd, n, work, acc, false)
+        else (gd, n, work, acc, true)
 
 private def runShrinkParallelTracked (P : Anf.Program) (B : Anf.Shrink.Budgets) (hoGrowthCap : Nat)
     (items : Array (Anf.GlobalId × Anf.GDef)) :
@@ -1044,6 +1103,8 @@ private def runShrinkParallelTracked (P : Anf.Program) (B : Anf.Shrink.Budgets) 
           if work + dw ≤ Anf.maxStepWork then
             let fks' := if atFix then Anf.Defun.gkeyCode gd'.key :: fks else fks
             (gm.insert g gd', rm.insert g n, fires.add f, work + dw, fks')
+          else if work ≥ Anf.maxStepWork && dw > 0 then
+            (gm.insert g gd, rm.insert g 0, fires, work, fks)
           else
             let (gd2, n2, work2, f2, atFix2) := shrinkBounded P B.params hoGrowthCap gd B.rounds 0 work {}
             let fks' := if atFix2 then Anf.Defun.gkeyCode gd2.key :: fks else fks
@@ -1068,12 +1129,12 @@ private def produceLiveShrink (B : Anf.Shrink.Budgets) (P : Anf.Program)
     (List.replicate P.size 0, P, {}, cleanKeys)
   else
     let keyed := parMap dirtyLive fun (g, gd) =>
-      (g, gd, Anf.Inline.hasFnOrApp gd.body, Anf.Pipeline.countFnOnly gd.body)
+      (g, gd, Anf.Inline.hasFnOrApp gd.body, gd.body.nodesUpTo 16385)
     let rankedLive :=
-      (keyed.qsort fun (g1, _, ho1, fn1) (g2, _, ho2, fn2) =>
+      (keyed.qsort fun (g1, _, ho1, sz1) (g2, _, ho2, sz2) =>
         if ho1 != ho2 then ho1
-        else if fn1 != fn2 then fn1 > fn2
-        else g1 > g2).map fun (g, gd, _, _) => (g, gd)
+        else if sz1 != sz2 then sz1 < sz2
+        else g1 < g2).map fun (g, gd, _, _) => (g, gd)
     let (shrunkMap, roundMap, totalFires, fixedKeys) :=
       runShrinkParallelTracked P B hoGrowthCap rankedLive
     let cleanKeys' := fixedKeys.foldl (·.insert ·) cleanKeys
@@ -1082,12 +1143,23 @@ private def produceLiveShrink (B : Anf.Shrink.Budgets) (P : Anf.Program)
     let cert := (List.range P.size).map fun g => roundMap.getD g 0
     (cert, P', totalFires, cleanKeys')
 
+private def produceShrinkAllTracked (B : Anf.Shrink.Budgets) (P : Anf.Program)
+    (cleanKeys : Std.HashSet (List Nat)) :
+    Anf.Shrink.Cert × Anf.Program × Std.HashSet (List Nat) :=
+  let dirty := (P.globalList.filter fun (_, gd) =>
+    !cleanKeys.contains (Anf.Defun.gkeyCode gd.key)).toArray
+  if dirty.isEmpty then (List.replicate P.size 0, P, cleanKeys)
+  else
+    let (shrunkMap, roundMap, _, fixedKeys) := runShrinkParallelTracked P B 0 dirty
+    let cleanKeys' := fixedKeys.foldl (·.insert ·) cleanKeys
+    let globals' := Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, shrunkMap.getD g gd))
+    let P' := { P with globals := globals' }
+    let cert := (List.range P.size).map fun g => roundMap.getD g 0
+    (cert, P', cleanKeys')
+
 private def produceShrinkAll (B : Anf.Shrink.Budgets) (P : Anf.Program) :
     Except String (Anf.Shrink.Cert × Anf.Program) :=
-  let (shrunkMap, roundMap, _) := runShrinkParallel P B 0 P.globalList.toArray
-  let globals' := Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, shrunkMap.getD g gd))
-  let P' := { P with globals := globals' }
-  let cert := (List.range P.size).map fun g => roundMap.getD g 0
+  let (cert, P', _) := produceShrinkAllTracked B P {}
   .ok (cert, P')
 
 private def liveShrinkFixpoint (B : Anf.Pipeline.Budgets) (reserve : Nat) :
@@ -1146,21 +1218,19 @@ private def hasPostDeadParams (P : Anf.Program) : Bool :=
   !(Anf.DeadParam.buildPlan P P.size P.globalList).isEmpty &&
   P.globalList.all (fun (_, gd) => Anf.DeadParam.globBelow P.size gd.body)
 
-private def doPostShrinkFast (shrinkFn : Anf.Program → Except String (Anf.Shrink.Cert × Anf.Program))
-    (cap : Nat) : Nat → Anf.Program → List Anf.Pipeline.PostStep →
-      Anf.Program × List Anf.Pipeline.PostStep
-  | 0, P, steps => (P, steps)
-  | rem + 1, P, steps =>
-    if steps.length + 1 > Anf.Pipeline.maxPostSteps then (P, steps)
+private def doPostShrinkFast (Bshrink : Anf.Shrink.Budgets)
+    (cap : Nat) : Nat → Anf.Program → List Anf.Pipeline.PostStep → Std.HashSet (List Nat) →
+      Anf.Program × List Anf.Pipeline.PostStep × Std.HashSet (List Nat)
+  | 0, P, steps, ck => (P, steps, ck)
+  | rem + 1, P, steps, ck =>
+    if steps.length + 1 > Anf.Pipeline.maxPostSteps then (P, steps, ck)
     else
-      match shrinkFn P with
-      | .ok (c, P') =>
-        if c.any (· > 0) && c.length ≤ P.size && Anf.Shrink.checkCert c then
-          match Anf.Pipeline.checkGlobalNodes P' cap with
-          | .ok P'' => doPostShrinkFast shrinkFn cap rem P'' (.shrink c :: steps)
-          | .error _ => (P, steps)
-        else (P, steps)
-      | .error _ => (P, steps)
+      let (c, P', ck') := produceShrinkAllTracked Bshrink P ck
+      if c.any (· > 0) && c.length ≤ P.size && Anf.Shrink.checkCert c then
+        match Anf.Pipeline.checkGlobalNodes P' cap with
+        | .ok P'' => doPostShrinkFast Bshrink cap rem P'' (.shrink c :: steps) ck'
+        | .error _ => (P, steps, ck)
+      else (P, steps, ck')
 
 private def doPostPruneFast (P : Anf.Program) (steps : List Anf.Pipeline.PostStep) :
     Anf.Program × List Anf.Pipeline.PostStep :=
@@ -1169,74 +1239,95 @@ private def doPostPruneFast (P : Anf.Program) (steps : List Anf.Pipeline.PostSte
     let P' := Anf.Prune.run P
     if P'.size < P.size then (P', .prune :: steps) else (P, steps)
 
-private def doPostInlineRoundsFast (p : Anf.Shrink.Params)
-    (shrinkFn : Anf.Program → Except String (Anf.Shrink.Cert × Anf.Program))
+private def doPostInlineRoundsFast (Bshrink : Anf.Shrink.Budgets)
     (noInline : List Key.GKey) (cap : Nat) :
-    Nat → Anf.Program → List Anf.Pipeline.PostStep → Anf.Program × List Anf.Pipeline.PostStep
-  | 0, P, steps => (P, steps)
-  | rem + 1, P, steps =>
-    if steps.length + 3 > Anf.Pipeline.maxPostSteps then (P, steps)
+    Nat → Anf.Program → List Anf.Pipeline.PostStep → Std.HashSet (List Nat) →
+      Anf.Program × List Anf.Pipeline.PostStep × Std.HashSet (List Nat)
+  | 0, P, steps, ck => (P, steps, ck)
+  | rem + 1, P, steps, ck =>
+    if steps.length + 3 > Anf.Pipeline.maxPostSteps then (P, steps, ck)
     else
       let r := Anf.Inline.producePostP8 128 P noInline
-      if r.isEmpty || !Anf.Inline.checkCert r then (P, steps)
+      if r.isEmpty || !Anf.Inline.checkCert r then (P, steps, ck)
       else
         let res :=
-          match Anf.Pipeline.PostStep.run p (.inline r) P cap with
+          match Anf.Pipeline.PostStep.run Bshrink.params (.inline r) P cap with
           | .ok P3 => some (r, P3)
           | .error _ =>
             let ctx := SingleCallerCtx.ofProgram P
             let r' := (parMap r.toArray fun e =>
               if ctx.postInlineOk P cap e then some e else none).toList.filterMap id
             if r'.isEmpty then none
-            else (Anf.Pipeline.PostStep.run p (.inline r') P cap).toOption.map (r', ·)
+            else (Anf.Pipeline.PostStep.run Bshrink.params (.inline r') P cap).toOption.map (r', ·)
         match res with
-        | none => (P, steps)
+        | none => (P, steps, ck)
         | some (r', P3) =>
-          let (P2, steps2) := doPostShrinkFast shrinkFn cap 4 P3 (.inline r' :: steps)
-          doPostInlineRoundsFast p shrinkFn noInline cap rem P2 steps2
+          let ck1 := invalidateInlineCallers P r' ck
+          let (P2, steps2, ck2) := doPostShrinkFast Bshrink cap 4 P3 (.inline r' :: steps) ck1
+          doPostInlineRoundsFast Bshrink noInline cap rem P2 steps2 ck2
 
-private def doPostDeadParamRoundsFast (p : Anf.Shrink.Params)
-    (shrinkFn : Anf.Program → Except String (Anf.Shrink.Cert × Anf.Program))
+private def doPostDeadParamRoundsFast (Bshrink : Anf.Shrink.Budgets)
     (cap : Nat) :
-    Nat → Anf.Program → List Anf.Pipeline.PostStep → Anf.Program × List Anf.Pipeline.PostStep
-  | 0, P, steps => (P, steps)
-  | rem + 1, P, steps =>
-    if steps.length + 4 > Anf.Pipeline.maxPostSteps || !hasPostDeadParams P then (P, steps)
+    Nat → Anf.Program → List Anf.Pipeline.PostStep → Std.HashSet (List Nat) →
+      Anf.Program × List Anf.Pipeline.PostStep × Std.HashSet (List Nat)
+  | 0, P, steps, ck => (P, steps, ck)
+  | rem + 1, P, steps, ck =>
+    if steps.length + 4 > Anf.Pipeline.maxPostSteps || !hasPostDeadParams P then (P, steps, ck)
     else
-      match Anf.Pipeline.PostStep.run p .deadParam P cap with
-      | .error _ => (P, steps)
+      match Anf.Pipeline.PostStep.run Bshrink.params .deadParam P cap with
+      | .error _ => (P, steps, ck)
       | .ok Pd =>
         let (P1, steps1) := doPostPruneFast Pd (.deadParam :: steps)
-        let (P2, steps2) := doPostShrinkFast shrinkFn cap 4 P1 steps1
+        let (P2, steps2, ck2) := doPostShrinkFast Bshrink cap 4 P1 steps1 {}
         let (P3, steps3) := doPostPruneFast P2 steps2
-        doPostDeadParamRoundsFast p shrinkFn cap rem P3 steps3
+        doPostDeadParamRoundsFast Bshrink cap rem P3 steps3 ck2
 
 /-- Fast producer equivalent of `Anf.Pipeline.producePostBy`, replacing the per-caller
 whole-program `PostStep.run` scan in inline fallback filtering with `SingleCallerCtx.postInlineOk`
-(`O(|f'|)` per caller) and parallelized `produceShrinkAll`. Produces standard `PostCert` steps
-replayed by unmodified `Anf.Pipeline.runPost`. -/
-private def producePostFast (p : Anf.Shrink.Params)
-    (shrinkFn : Anf.Program → Except String (Anf.Shrink.Cert × Anf.Program))
+(`O(|f'|)` per caller) and parallelized `produceShrinkAllTracked`. Produces standard `PostCert`
+steps replayed by unmodified `Anf.Pipeline.runPost`. -/
+private def producePostFast (Bshrink : Anf.Shrink.Budgets)
     (baseSize : Nat) (Q8 : Anf.Program) (noInline : List Key.GKey := [])
     (cap : Nat := Anf.maxBackWork) : Anf.Pipeline.PostCert × Anf.Program :=
-  let (P1, s1) := doPostShrinkFast shrinkFn cap 4 Q8 []
-  let (P2, s2) := doPostInlineRoundsFast p shrinkFn noInline cap 6 P1 s1
+  let p := Bshrink.params
+  -- Prune unreachable P8 dispatchers (unused arities in 1..maxApp) first so dead
+  -- dispatchers do not inflate `backWork` before shrink/narrow/inline run.
+  let (P0a, s0a) := doPostPruneFast Q8 []
+  -- If `backWork` still exceeds `cap` after pruning dead dispatchers, run an early
+  -- P9 flow-directed narrowing pass to cut surviving dispatchers' quadratic switch work.
+  let (P0, s0) :=
+    if Anf.backWork P0a > cap && hasPostDispatchers P0a &&
+        s0a.length + 2 ≤ Anf.Pipeline.maxPostSteps then
+      match Anf.Defun.Flow.analyse P0a 8 with
+      | some cert =>
+        if Anf.Defun.Narrow.checkCert cert then
+          match Anf.Pipeline.PostStep.run p (.narrow cert) P0a cap with
+          | .ok Pn => (Pn, .narrow cert :: s0a)
+          | .error _ => (P0a, s0a)
+        else (P0a, s0a)
+      | none => (P0a, s0a)
+    else (P0a, s0a)
+  let (P1, s1, ck1) := doPostShrinkFast Bshrink cap 4 P0 s0 {}
+  let (P2, s2, ck2) := doPostInlineRoundsFast Bshrink noInline cap 6 P1 s1 ck1
   let (P3, s3) := doPostPruneFast P2 s2
-  let (P4, s4) :=
-    if hasPostDispatchers P3 && s3.length + 2 ≤ Anf.Pipeline.maxPostSteps then
+  let narrowsUsed := (s3.filter Anf.Pipeline.PostStep.isNarrow).length
+  let (P4, s4, ck4) :=
+    if hasPostDispatchers P3 && narrowsUsed < Anf.Pipeline.maxPostNarrow &&
+        s3.length + 2 ≤ Anf.Pipeline.maxPostSteps then
       match Anf.Defun.Flow.analyse P3 4 with
       | some cert =>
         if Anf.Defun.Narrow.checkCert cert then
           match Anf.Pipeline.PostStep.run p (.narrow cert) P3 cap with
           | .ok Pn =>
-            let (Pn1, sn1) := doPostShrinkFast shrinkFn cap 4 Pn (.narrow cert :: s3)
-            let (Pn2, sn2) := doPostInlineRoundsFast p shrinkFn noInline cap 4 Pn1 sn1
-            doPostPruneFast Pn2 sn2
-          | .error _ => (P3, s3)
-        else (P3, s3)
-      | none => (P3, s3)
-    else (P3, s3)
-  let (P5, s5) := doPostDeadParamRoundsFast p shrinkFn cap 3 P4 s4
+            let (Pn1, sn1, ckn1) := doPostShrinkFast Bshrink cap 4 Pn (.narrow cert :: s3) {}
+            let (Pn2, sn2, ckn2) := doPostInlineRoundsFast Bshrink noInline cap 4 Pn1 sn1 ckn1
+            let (Pn3, sn3) := doPostPruneFast Pn2 sn2
+            (Pn3, sn3, ckn2)
+          | .error _ => (P3, s3, ck2)
+        else (P3, s3, ck2)
+      | none => (P3, s3, ck2)
+    else (P3, s3, ck2)
+  let (P5, s5, _) := doPostDeadParamRoundsFast Bshrink cap 3 P4 s4 ck4
   let pc : Anf.Pipeline.PostCert := { baseSize, shrink := p, steps := s5.reverse }
   if Anf.Pipeline.checkPostCert pc then (pc, P5) else ({ baseSize, shrink := p, steps := [] }, Q8)
 
@@ -1453,7 +1544,8 @@ standard `Anf.Pipeline.Trace` whose `cert` is replayed by unmodified
 def produce (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
     (backCap : Nat := Anf.maxBackWork)
     (forceInlineCIds : Src.NatSet := .leaf)
-    (splitUserRoots? : Option Nat := none) :
+    (splitUserRoots? : Option Nat := none)
+    (postCap : Nat := backCap) :
     Except String Anf.Pipeline.Trace := do
   let B : Anf.Pipeline.Budgets :=
     { B0 with shrink := { B0.shrink with params := preShrinkParams } }
@@ -1480,6 +1572,7 @@ def produce (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
       Anf.Program × Array Anf.Pipeline.Step × Array (String × Anf.Program) × Anf.Walk.Fires ×
         Std.HashSet (List Nat) :=
     liveShrinkFixpoint B reserve maxRounds P0 steps0 stages0 fires0 ck backCap 5000
+  let isTight (Q : Anf.Program) : Bool := Anf.backWork Q * 2 > backCap
   let mut triedRecStars : Std.HashSet (String × String) := {}
   let live0 := liveGlobals P
   if !liveFirstOrder P live0 && steps.size + 5 ≤ Anf.Pipeline.maxSteps then
@@ -1494,7 +1587,7 @@ def produce (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
     let live := liveGlobals P
     if liveFirstOrder P live then break
     let ctx := PhaseCtx.buildFromLive P live
-    let rw := produceWrapperAndCafInlineRound B.inline P ctx
+    let rw := produceWrapperAndCafInlineRound B.inline P ctx (tightBW := isTight P)
     let some (r', P3) := takeRoundSmart B P rw backCap | break
     cleanKeys := invalidateInlineCallers P r' cleanKeys
     steps := steps.push (.inline r'); stages := stages.push ("P3", P3)
@@ -1520,12 +1613,14 @@ def produce (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
     let mut rAll : Anf.Inline.Round := []
     let mut rAllHoRej : Bool := false
     if ctx.hasAnyHO && steps.size + 5 ≤ Anf.Pipeline.maxSteps then
+      let tight := isTight P
+      let hoCap := if tight then 2500 else 5000
       let rr := produceRecStarInlineRound B.inline P ctx.live triedRecStars 8192
       let ru := produceKnownConRecUnrollRound B.inline P ctx 512
-      let rc := produceClosureConsumerRound B.inline P ctx 1024
-      let rs := produceSafeInlineRound B.inline P ctx 512 forceInlineCIds 2048
+      let rc := produceClosureConsumerRound B.inline P ctx (if tight then 512 else 1024) (tightBW := tight)
+      let rs := produceSafeInlineRound B.inline P ctx 512 forceInlineCIds (if tight then 512 else 2048) (tightBW := tight)
       rAll := mergeRounds rr (mergeRounds ru (mergeRounds rc rs))
-      let (rRes, rHoRej) := takeRoundSmartInfo B P rAll backCap 5000
+      let (rRes, rHoRej) := takeRoundSmartInfo B P rAll backCap hoCap
       if let some (r', P3) := rRes then
         triedRecStars := recordTriedRecStars P r' triedRecStars
         cleanKeys := invalidateInlineCallers P r' cleanKeys
@@ -1538,7 +1633,7 @@ def produce (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
       (P, steps, stages, fires, cleanKeys) := applyShrink 4 1 P steps stages fires cleanKeys
     else
       if ctx.hasAnyHO && steps.size + 6 ≤ Anf.Pipeline.maxSteps then
-        let rw := produceSafeInlineRound B.inline P ctx 1024 forceInlineCIds
+        let rw := produceSafeInlineRound B.inline P ctx 1024 forceInlineCIds (tightBW := isTight P)
         let (res1, rej1) :=
           if rw.isEmpty then (none, false)
           else if rw == rAll then (none, rAllHoRej)
@@ -1611,23 +1706,22 @@ def produce (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
       steps := steps.push .prune; stages := stages.push ("prune", P)
   let (post, postOut) : Option Anf.Pipeline.PostCert × Option Anf.Program :=
     if Anf.firstOrder P then (none, none)
-    else match Anf.defun P backCap with
+    else match Anf.defun P postCap with
       | .ok Q8 =>
         let (pc0, Qout0) :=
-          producePostFast Bpost.shrink.params
-          (produceShrinkAll Bpost.shrink)
-          P.size Q8 (Anf.Inline.expandNoInline B.inline Q8) backCap
+          producePostFast Bpost.shrink
+          P.size Q8 (Anf.Inline.expandNoInline B.inline Q8) postCap
         let (pc, Qout) :=
           if pc0.steps.length + 3 ≤ Anf.Pipeline.maxPostSteps then
             let rl := produceLargeLitInlineRound B.inline Qout0
-            match takePostLargeLitRound Bpost.shrink.params Qout0 rl backCap with
+            match takePostLargeLitRound Bpost.shrink.params Qout0 rl postCap with
             | none => (pc0, Qout0)
             | some (r', Q1) =>
               let (steps1, Q2) : List Anf.Pipeline.PostStep × Anf.Program :=
                 match produceShrinkAll Bpost.shrink Q1 with
                 | .ok (c, _) =>
                   if c.any (· > 0) && c.length ≤ Q1.size && Anf.Shrink.checkCert c then
-                    match Anf.Pipeline.PostStep.run Bpost.shrink.params (.shrink c) Q1 backCap with
+                    match Anf.Pipeline.PostStep.run Bpost.shrink.params (.shrink c) Q1 postCap with
                     | .ok Qs' => ([.inline r', .shrink c], Qs')
                     | .error _ => ([.inline r'], Q1)
                   else ([.inline r'], Q1)

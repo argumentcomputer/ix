@@ -99,7 +99,7 @@ private theorem envRel_bind {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     (hword : R.varWidth fr.fn x = none → ∃ w, ρl'[x]? = some w ∧ CellWord addresses v w)
     (hraw : ∀ sw, R.varWidth fr.fn x = some sw → ∃ w, ρl'[x]? = some w ∧ RawValW sw v w)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses bound { fr with rest, env := fr.env.insert x v } ρl' where
   words := {
@@ -168,7 +168,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call g as)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
@@ -198,6 +198,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
         RetFit (R.varWidth source.fn x) (R.retWidth g) res →
         CellsEnvRel R W fd addresses' bound source ρl₁ →
         (W.mem source.fn x = true → NatCells.WordLits.IsWord res) →
+        (R.wrapSizeId = some g → ImmVal res) →
         ∃ after : Lir.Frame, after.dsts = [] ∧
           Sem.Star (Lir.semStep lp)
             (Lir.atState mem' context target.fn lbl (pos + 1) (ρl₁.insert dst retW) callers') 0
@@ -271,10 +272,11 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
         ⟨pre ++ [.bind x (.fir (.call g as))], by simpa using body⟩
       have himmBind : ∀ (res : Own.RVal) (ρ' : Lir.Env),
           RawWordsW (R.varWidth source.fn) source.env ρ' →
-          ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd) source.env →
-          ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd) (source.env.insert x res) :=
-        fun res ρ' hr hi => immVarsOf_bind (T := ownTables R.base) (H := ({} : Own.Heap true))
-          hdefs hr hi hblockMem hinstrMem (v := res) trivial
+          ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId) source.env →
+          (R.wrapSizeId = some g → ImmVal res) →
+          ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId) (source.env.insert x res) :=
+        fun res ρ' hr hi himmR => immVarsOf_bind (T := ownTables R.base) (H := ({} : Own.Heap true))
+          hdefs hr hi hblockMem hinstrMem (v := res) himmR
       cases hwx : R.varWidth source.fn x with
       | none =>
         cases hrg : R.retWidth g with
@@ -285,7 +287,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
           refine .inl ⟨mem₁, bump₁, slots₁, lists₁, c, off + st₁.cur, st₁.acc.length, x, las,
             words, ρl₁, function, blk, hpos, hstar1, hstep, by rw [fn]; exact targetLookup, hblk,
             hstmt, hlas, hslots, hkeep1, ?_⟩
-          intro addresses' mem' callers' res retW hslot _ rel' hwl
+          intro addresses' mem' callers' res retW hslot _ rel' hwl himmR
           try rw [hrg] at hslot
           let afterFrame : Lir.Frame :=
             { fn := source.fn, label := off + st₁.cur, pos := st₁.acc.length + 1,
@@ -299,7 +301,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
           · exact envRel_bind rel' real (fun _ => ⟨retW, Lir.env_insert_self .., hslot⟩)
               (fun sw hsw => by rw [hwx] at hsw; cases hsw)
               (fun y _ hne => Lir.env_insert_ne _ _ (Ne.symm hne))
-              (himmBind res _ rel'.raws rel'.imm) hwl tail
+              (himmBind res _ rel'.raws rel'.imm himmR) hwl tail
         | some wg =>
           simp only [hwx, hrg] at hk
           obtain ⟨t, stA, htA, hrestA⟩ := run_bind hk
@@ -320,7 +322,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
           refine .inl ⟨mem₁, bump₁, slots₁, lists₁, c, off + st₁.cur, st₁.acc.length,
             st₁.fresh, las, words, ρl₁, function, blk, hpos, hstar1, hstep,
             by rw [fn]; exact targetLookup, hblk, hstmt, hlas, hslots, hkeep1, ?_⟩
-          intro addresses' mem' callers' res retW hslot hfit rel' hwl
+          intro addresses' mem' callers' res retW hslot hfit rel' hwl himmR
           try rw [hrg] at hslot
           obtain ⟨nRes, rfl, hltWg, hretEq⟩ := RawValW.lit hslot
           rcases deliverRaw_run (addresses := addresses') (ρl := ρl₁.insert st₁.fresh retW)
@@ -337,7 +339,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
                 labeled', opened', Nat.le_trans fresh grows.fresh, hbodyNext, rfl, rfl, rfl⟩
             · refine envRel_bind rel' real (fun _ => ⟨wOut, hρx, hslotOut⟩)
                 (fun sw hsw => by rw [hwx] at hsw; cases hsw) (fun y hy hne => ?_)
-                (himmBind _ _ rel'.raws rel'.imm) hwl tail
+                (himmBind _ _ rel'.raws rel'.imm himmR) hwl tail
               have hy1 : y < st₁.fresh := Nat.lt_of_lt_of_le hy hsup1
               show ρl'[y]? = ρl₁[y]?
               rw [hkeepD y hne, Lir.env_insert_ne _ _ (by omega)]
@@ -355,7 +357,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
           refine .inl ⟨mem₁, bump₁, slots₁, lists₁, c, off + st₁.cur, st₁.acc.length, x, las,
             words, ρl₁, function, blk, hpos, hstar1, hstep, by rw [fn]; exact targetLookup, hblk,
             hstmt, hlas, hslots, hkeep1, ?_⟩
-          intro addresses' mem' callers' res retW hslot hfit rel' hwl
+          intro addresses' mem' callers' res retW hslot hfit rel' hwl himmR
           try rw [hrg] at hslot
           try rw [hwx] at hfit
           obtain ⟨n, rfl, hlt⟩ := hfit
@@ -374,7 +376,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
               (fun sw hsw => by
                 rw [hwx] at hsw; cases hsw; exact ⟨retW, Lir.env_insert_self .., hraw⟩)
               (fun y _ hne => Lir.env_insert_ne _ _ (Ne.symm hne))
-              (himmBind _ _ rel'.raws rel'.imm) hwl tail
+              (himmBind _ _ rel'.raws rel'.imm himmR) hwl tail
         | none =>
           simp only [hwx, hrg] at hk
           obtain ⟨t, stA, htA, hrestA⟩ := run_bind hk
@@ -397,7 +399,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
           refine .inl ⟨mem₁, bump₁, slots₁, lists₁, c, off + st₁.cur, st₁.acc.length,
             st₁.fresh, las, words, ρl₁, function, blk, hpos, hstar1, hstep,
             by rw [fn]; exact targetLookup, hblk, hstmt, hlas, hslots, hkeep1, ?_⟩
-          intro addresses' mem' callers' res retW hslot hfit rel' hwl
+          intro addresses' mem' callers' res retW hslot hfit rel' hwl himmR
           try rw [hrg] at hslot
           try rw [hwx] at hfit
           obtain ⟨n, rfl, hlt⟩ := hfit
@@ -415,7 +417,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
               (fun sw hsw => by
                 rw [hwx] at hsw; cases hsw
                 exact ⟨_, hρx, hlt, rfl⟩) (fun y hy hne => ?_)
-              (himmBind _ _ rel'.raws rel'.imm) hwl tail
+              (himmBind _ _ rel'.raws rel'.imm himmR) hwl tail
             have hy1 : y < st₁.fresh := Nat.lt_of_lt_of_le hy hsup1
             show ρl'[y]? = ρl₁[y]?
             rw [hkeepT y (by show y < st₁.fresh + 1; omega) hne, Lir.env_insert_ne _ _ (by omega)]
@@ -441,7 +443,7 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call g as)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
@@ -470,6 +472,7 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
         RetFit (R.varWidth source.fn x) (R.retWidth g) res →
         CellsEnvRel R W fd addresses' bound source ρl₁ →
         (W.mem source.fn x = true → NatCells.WordLits.IsWord res) →
+        (R.wrapSizeId = some g → ImmVal res) →
         ∃ after : Lir.Frame, after.dsts = [] ∧
           Sem.Star (Lir.semStep lp)
             (Lir.atState mem' context target.fn lbl (pos + 1) (ρl₁.insert dst retW) callers') 0

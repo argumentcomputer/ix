@@ -1416,11 +1416,15 @@ theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp
         dsimp only; split
         · simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
           split
-          · rename_i hw
-            have hw' : w = .w64 := by simpa using hw
-            subst hw'; rw [ha]
-            simp only [BinOp.eval, X86.Encode.truncate64, UInt64.or_zero, Option.some.injEq] at he
-            exact congrArg some he
+          · rename_i hcond
+            simp only [Bool.or_eq_true, beq_iff_eq] at hcond
+            rw [ha]
+            simp only [BinOp.eval, UInt64.or_zero, Option.some.injEq] at he
+            rcases hcond with rfl | hnar
+            · rw [X86.Encode.truncate64] at he; exact congrArg some he
+            · have htr : w.truncate va = va := by
+                simpa [X86.Width.truncate] using isNarrowMaskedBy_sound hnar ha
+              rw [htr] at he; exact congrArg some he
           · rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha, SymExpr.eval, Option.bind_some]; exact he
         · simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
           split
@@ -1486,8 +1490,17 @@ theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp
           exact congrArg some he
         · split
           · simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
-            simp only [BinOp.eval, X86.Encode.truncate64, UInt64.xor_zero, Option.some.injEq] at he
-            rw [ha, he]
+            split
+            · rename_i hcond
+              simp only [Bool.or_eq_true, beq_iff_eq] at hcond
+              rw [ha]
+              simp only [BinOp.eval, UInt64.xor_zero, Option.some.injEq] at he
+              rcases hcond with rfl | hnar
+              · rw [X86.Encode.truncate64] at he; exact congrArg some he
+              · have htr : w.truncate va = va := by
+                  simpa [X86.Width.truncate] using isNarrowMaskedBy_sound hnar ha
+                rw [htr] at he; exact congrArg some he
+            · rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha, SymExpr.eval, Option.bind_some]; exact he
           · rw [SymExpr.eval, Option.bind_eq_bind, ha, hb]; exact he
     | shl =>
         dsimp only; split
@@ -4556,6 +4569,42 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
           have hmod : vx % d = vx := UInt64.toNat_inj.mp (by
             rw [UInt64.toNat_mod, Nat.mod_eq_of_lt hvx_lt])
           simpa [hmod] using hvx
+        · exact hres
+      · rename_i w x
+        split
+        · split
+          · rename_i hcond
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+            simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, BinOp.eval] at hres
+            obtain ⟨vx, hvx, _, rfl, rfl⟩ := hres
+            have hrx := rangeOfCore_sound hfacts 3 hvx
+            have hle : vx.toNat ≤ w.mask.toNat := Nat.le_trans hrx.2 hcond.2
+            have hlt : vx.toNat < 2 ^ w.bits := by
+              have hwm : w.mask.toNat < 2 ^ w.bits := by cases w <;> decide
+              omega
+            have htr : w.truncate vx = vx := UInt64.toNat_inj.mp (by
+              rw [X86.Encode.truncate_nat, Nat.mod_eq_of_lt hlt])
+            rw [UInt64.or_zero, htr]; exact hvx
+          · exact hres
+        · exact hres
+      · rename_i w x
+        split
+        · split
+          · rename_i hcond
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+            simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, BinOp.eval] at hres
+            obtain ⟨vx, hvx, _, rfl, rfl⟩ := hres
+            have hrx := rangeOfCore_sound hfacts 3 hvx
+            have hle : vx.toNat ≤ w.mask.toNat := Nat.le_trans hrx.2 hcond.2
+            have hlt : vx.toNat < 2 ^ w.bits := by
+              have hwm : w.mask.toNat < 2 ^ w.bits := by cases w <;> decide
+              omega
+            have htr : w.truncate vx = vx := UInt64.toNat_inj.mp (by
+              rw [X86.Encode.truncate_nat, Nat.mod_eq_of_lt hlt])
+            rw [UInt64.xor_zero, htr]; exact hvx
+          · exact hres
         · exact hres
       · exact hres
   | fuel + 1, .select c w a b t f, v, h => by

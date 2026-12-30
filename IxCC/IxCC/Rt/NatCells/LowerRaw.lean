@@ -76,6 +76,9 @@ structure CellTables extends RawTables where
   bound of an array procedure, where every natural from `2^64` on means the same as `2^64 - 1`
   because no array has `2^63` elements. A missing entry does not saturate. -/
   satParams : FunId → List Bool := fun _ => []
+  /-- The shared `Array.size` wrapper (`ArrayNative.arrOpWrapperId l 2`), whose result is always
+  a tagged immediate below `2^63` (never a heap-allocated leaf cell). -/
+  wrapSizeId : Option FunId := none
 
 /-- Whether a comparison of `a` and `b` reads both operands as raw words, given the raw registers
 (`raw`) and the tagged registers certified below `2^64` (`below`): one operand is a raw register;
@@ -123,14 +126,18 @@ def immResult : Lam.Prim → List Bool → Bool
   | _, _ => false
 
 /-- The tagged registers of `fd` statically known to hold an immediate, in one pass over the
-blocks in order (every register has one definition; a block parameter is not known). -/
-def immVarsOf (raw : VReg → Option Src.Width) (fd : Cfg.Fun) : Src.NatSet :=
+blocks in order (every register has one definition; a block parameter is not known). When
+`wrapSizeId` is set to the shared `Array.size` wrapper id, calls to it are also known immediates
+(every array size fits below `2^63`). -/
+def immVarsOf (raw : VReg → Option Src.Width) (fd : Cfg.Fun)
+    (wrapSizeId : Option FunId := none) : Src.NatSet :=
   fd.blocks.foldl (init := .leaf) fun s b => b.body.foldl (init := s) fun s i =>
     match i with
     | .bind x (.fir (.prim op as)) =>
       if immResult op (as.map (argKnown raw s.contains)) then Src.NatSet.insert s x else s
     | .bind x (.fir (.arg a)) => if argKnown raw s.contains a then Src.NatSet.insert s x else s
     | .bind x (.alloc c [] _) => if c.arity == 0 then Src.NatSet.insert s x else s
+    | .bind x (.fir (.call g _)) => if wrapSizeId == some g then Src.NatSet.insert s x else s
     | _ => s
 
 /-- Whether a call `g as` in function `f` is a reference-count marker (`inc`, `dec`, or `freeLeaf`)

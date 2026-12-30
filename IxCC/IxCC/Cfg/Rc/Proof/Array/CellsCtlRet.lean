@@ -67,7 +67,7 @@ theorem CellsCursor.ret {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir
     {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (supply : bound ≤ supOf fd)
     {v : Own.RVal} (hval : Own.evalArg source.env a = some v)
     (hfit : ArgsFit R source.fn [R.retWidth source.fn] [a] [v])
@@ -167,7 +167,7 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (supply : bound ≤ supOf fd)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env as = some vs)
     (hfit : ArgsFit R source.fn (R.paramWidths g 0) as vs)
