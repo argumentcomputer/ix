@@ -280,6 +280,9 @@ pub struct WhirHop4Proof {
   pub proof: Vec<u8>,
   pub root0: Digest64,
   pub stats: Hop4ProofStats,
+  /// Intermediate verified standalone `F9 04` Transparent envelope (`< 512,000 B`)
+  /// emitted alongside `F9 05` ZK when `via_m24_bridge` runs (`Hop 3 -> Hop 4a -> Hop 4b`).
+  pub hop4a_transparent_proof: Option<Vec<u8>>,
 }
 
 /// Prove and self-verify a real cryptographically bound Option D2 (`WHIR-in-WHIR`,
@@ -300,14 +303,42 @@ pub fn prove_bound_root_d2(
   zk_seed: Option<&[u8]>,
   require_pinned_vk: bool,
 ) -> Result<WhirHop4Proof, String> {
+  prove_bound_root_d2_with_tier(
+    config,
+    aggr_vk_bytes,
+    claims_bytes,
+    batch_proof_bytes,
+    shard_count,
+    zk_seed,
+    require_pinned_vk,
+    None,
+  )
+}
+
+/// Variant of [`prove_bound_root_d2`] supporting an explicit `Hop3Tier` override
+/// (e.g. `Some(Hop3Tier::Shards5)` `m = 26` for `Hop 2.5` narrow-tiling 1-shard proofs).
+#[allow(clippy::too_many_arguments)]
+pub fn prove_bound_root_d2_with_tier(
+  config: &WhirConfig,
+  aggr_vk_bytes: &[u8],
+  claims_bytes: &[u8],
+  batch_proof_bytes: &[u8],
+  shard_count: usize,
+  zk_seed: Option<&[u8]>,
+  require_pinned_vk: bool,
+  hop3_tier_override: Option<crate::whir_d2::Hop3Tier>,
+) -> Result<WhirHop4Proof, String> {
   config.validate()?;
   let preset = config.preset.ok_or_else(|| {
     "prove_bound_root_d2 requires a locked Option D2 preset (v7-j or cdhz25), not WhirConfig::custom"
       .to_owned()
   })?;
   let d2_preset = preset.to_d2_preset();
-  let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
-    .map_err(|e| e.to_string())?;
+  let tier = match hop3_tier_override {
+    Some(ov) => ov,
+    None => crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
+      .map_err(|e| e.to_string())?,
+  };
   let expected_qpow: usize = if !config.mode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
     usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
   } else {
@@ -345,6 +376,7 @@ pub fn prove_bound_root_d2(
     enforce_size_cap: config.enforce_max_proof_bytes,
     enforce_prod_geometry: true,
     panel_cols: None,
+    hop3_tier_override,
   };
   let comp = WhirD2Compressor::with_live_backend(d2_cfg);
   let out = comp
@@ -357,6 +389,7 @@ pub fn prove_bound_root_d2(
     proof: out.envelope,
     root0: out.hop4_root0,
     stats: out.stats,
+    hop4a_transparent_proof: out.hop4a_transparent_envelope,
   })
 }
 

@@ -324,6 +324,37 @@ def decodeV7Key (bytes : ByteArray) : Option DecodedV7Key :=
             ++ encU64 queryPowBits).toArray⟩
       pure ⟨sys, vkDigest64, seedBytes⟩) bytes
 
+/-- Compute the Option 1A `Hop 3` authenticated verifying-key digest (`DOM_V7_VK_AUTH`,
+`"ix/v7/vk/auth\0\0\0"`) directly from dense layout-8 Pure Protocol `v7` verifying-key bytes,
+binding `vkDigest64`, `stage_1_pinning = 1`, `cap_height = 0`, ALL FRI params, `n_circ`,
+per-circuit `(preprocessedHeight, preprocessedIndex_or_0xFFFF, v7NumPublics = 20)`, `has_prep`,
+and optional `preprocessedCommit` (`64 B`). Matches `Cryptix.CertiWHIR.Hop3Air.v7VkAuthDigest64`
+and Rust `whir_prover::compute_v7_vk_auth_digest_64` 100% bit-for-bit. -/
+def v7VkAuthDigest64OfKeyBytes (vkBytes : ByteArray) : Except String Digest64 := do
+  let some decoded := decodeV7Key vkBytes
+    | throw "invalid or off-floor Pure Protocol v7 layout-8 verifying key"
+  let sys := decoded.sys
+  let preimageBytes : List UInt8 :=
+    decoded.vkDigest64.toBytes.data.toList ++
+    encU8 1 ++
+    encU64 0 ++
+    encU64 sys.fri.logBlowup ++
+    encU64 sys.fri.logFinalPolyLen ++
+    encU64 sys.fri.maxLogArity ++
+    encU64 sys.fri.numQueries ++
+    encU64 sys.fri.commitPowBits ++
+    encU64 sys.fri.queryPowBits ++
+    encU64 sys.circuits.size ++
+    (sys.circuits.toList.zipIdx.flatMap fun (c, i) =>
+      let prepIdx := match sys.preprocessedIndices.getD i none with
+        | some idx => idx
+        | none     => 0xFFFF
+      encU64 c.preprocessedHeight ++ encU64 prepIdx ++ encU64 v7NumPublics) ++
+    (match sys.preprocessedCommit with
+     | none    => encU8 0
+     | some pc => encU8 1 ++ pc.toBytes.data.toList)
+  pure (Blake2bDomain.v7VkAuth.hashBytes ⟨preimageBytes.toArray⟩)
+
 structure DecodedV7ZkKey where
   sys : System Goldilocks Digest64
   hidingParams : HidingParams

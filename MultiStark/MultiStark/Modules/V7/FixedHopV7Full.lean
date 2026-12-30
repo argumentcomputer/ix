@@ -72,9 +72,18 @@ def withLibraries (source : Modules.Program Nat) : Modules.Program F :=
     |>.append (Library.Blake2b512Narrow.declarations.toField F)
     |>.append (source.toField F)
 
+private def b2SchedModule : Modules.Program Nat := aiur⟦
+module B2Sched {
+  type U64 = UInt64::U64;
+  enum MList {
+    End,
+    Cons(Field, [&U64; 8], &MList),
+  }
+}
+⟧
+
 /-- Narrow-tiling override for `MmcsV7::b2_compress_p`: unpacks packed `Block128P`
-and runs all 12 RFC 7693 rounds via inlined `Blake2b512::blake2b_round` (96 calls
-to the non-`inline` `Blake2b512::g_fn` wide unit), dropping `MmcsV7::b2_round2_m1`. -/
+and runs all 12 RFC 7693 rounds via `b2_half_val` + `Blake2b512::g_fn` wide units. -/
 private def mmcsV7NarrowOverrides : Modules.Program Nat := aiur⟦
 module MmcsV7 {
   type U8 = UInt8::U8;
@@ -98,6 +107,101 @@ module MmcsV7 {
     [b0, b1, b2, b3, b4, b5, b6, b7]
   }
 
+  fn b2_finalize_ptr(vp_lo: &Digest64, vp_hi: &Digest64) -> &Digest64 {
+    let lo = *(vp_lo);
+    let hi = *(vp_hi);
+    &([
+      Blake2b512::u64_xor(lo[0], hi[0]),
+      Blake2b512::u64_xor(lo[1], hi[1]),
+      Blake2b512::u64_xor(lo[2], hi[2]),
+      Blake2b512::u64_xor(lo[3], hi[3]),
+      Blake2b512::u64_xor(lo[4], hi[4]),
+      Blake2b512::u64_xor(lo[5], hi[5]),
+      Blake2b512::u64_xor(lo[6], hi[6]),
+      Blake2b512::u64_xor(lo[7], hi[7])
+    ])
+  }
+
+  fn b2_make_mlist(mp: [&U64; 16]) -> &B2Sched::MList {
+    let l24 = &(B2Sched::MList::End);
+    let l23 = &(B2Sched::MList::Cons(1, [mp[1],  mp[12], mp[0],  mp[2],  mp[11], mp[7],  mp[5],  mp[3]],  l24));
+    let l22 = &(B2Sched::MList::Cons(0, [mp[14], mp[10], mp[4],  mp[8],  mp[9],  mp[15], mp[13], mp[6]],  l23));
+    let l21 = &(B2Sched::MList::Cons(0, [mp[8],  mp[9],  mp[10], mp[11], mp[12], mp[13], mp[14], mp[15]], l22));
+    let l20 = &(B2Sched::MList::Cons(0, [mp[0],  mp[1],  mp[2],  mp[3],  mp[4],  mp[5],  mp[6],  mp[7]],  l21));
+    let l19 = &(B2Sched::MList::Cons(0, [mp[15], mp[11], mp[9],  mp[14], mp[3],  mp[12], mp[13], mp[0]],  l20));
+    let l18 = &(B2Sched::MList::Cons(0, [mp[10], mp[2],  mp[8],  mp[4],  mp[7],  mp[6],  mp[1],  mp[5]],  l19));
+    let l17 = &(B2Sched::MList::Cons(0, [mp[12], mp[2],  mp[13], mp[7],  mp[1],  mp[4],  mp[10], mp[5]],  l18));
+    let l16 = &(B2Sched::MList::Cons(0, [mp[6],  mp[15], mp[14], mp[9],  mp[11], mp[3],  mp[0],  mp[8]],  l17));
+    let l15 = &(B2Sched::MList::Cons(0, [mp[5],  mp[0],  mp[15], mp[4],  mp[8],  mp[6],  mp[2],  mp[10]], l16));
+    let l14 = &(B2Sched::MList::Cons(0, [mp[13], mp[11], mp[7],  mp[14], mp[12], mp[1],  mp[3],  mp[9]],  l15));
+    let l13 = &(B2Sched::MList::Cons(0, [mp[0],  mp[7],  mp[6],  mp[3],  mp[9],  mp[2],  mp[8],  mp[11]], l14));
+    let l12 = &(B2Sched::MList::Cons(0, [mp[12], mp[5],  mp[1],  mp[15], mp[14], mp[13], mp[4],  mp[10]], l13));
+    let l11 = &(B2Sched::MList::Cons(0, [mp[4],  mp[13], mp[7],  mp[5],  mp[15], mp[14], mp[1],  mp[9]],  l12));
+    let l10 = &(B2Sched::MList::Cons(0, [mp[2],  mp[12], mp[6],  mp[10], mp[0],  mp[11], mp[8],  mp[3]],  l11));
+    let l9  = &(B2Sched::MList::Cons(0, [mp[14], mp[1],  mp[11], mp[12], mp[6],  mp[8],  mp[3],  mp[13]], l10));
+    let l8  = &(B2Sched::MList::Cons(0, [mp[9],  mp[0],  mp[5],  mp[7],  mp[2],  mp[4],  mp[10], mp[15]], l9));
+    let l7  = &(B2Sched::MList::Cons(0, [mp[2],  mp[6],  mp[5],  mp[10], mp[4],  mp[0],  mp[15], mp[8]],  l8));
+    let l6  = &(B2Sched::MList::Cons(0, [mp[7],  mp[9],  mp[3],  mp[1],  mp[13], mp[12], mp[11], mp[14]], l7));
+    let l5  = &(B2Sched::MList::Cons(0, [mp[10], mp[14], mp[3],  mp[6],  mp[7],  mp[1],  mp[9],  mp[4]],  l6));
+    let l4  = &(B2Sched::MList::Cons(0, [mp[11], mp[8],  mp[12], mp[0],  mp[5],  mp[2],  mp[15], mp[13]], l5));
+    let l3  = &(B2Sched::MList::Cons(0, [mp[1],  mp[12], mp[0],  mp[2],  mp[11], mp[7],  mp[5],  mp[3]],  l4));
+    let l2  = &(B2Sched::MList::Cons(0, [mp[14], mp[10], mp[4],  mp[8],  mp[9],  mp[15], mp[13], mp[6]],  l3));
+    let l1  = &(B2Sched::MList::Cons(0, [mp[8],  mp[9],  mp[10], mp[11], mp[12], mp[13], mp[14], mp[15]], l2));
+    &(B2Sched::MList::Cons(0, [mp[0],  mp[1],  mp[2],  mp[3],  mp[4],  mp[5],  mp[6],  mp[7]],  l1))
+  }
+
+  -- Zero-runtime-row narrow carrier for `Blake2b512::g_fn`'s call channel so
+  -- `tiling_export2` registers the channel in `present` when both
+  -- `b2_step_2g_driver` and `Blake2b512::g_fn` are wide units.
+  fn b2_g_fn_carrier() -> () {
+    let z: U64 = [UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
+                  UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
+    let _ = Blake2b512::g_fn(z, z, z, z, z, z);
+    ()
+  }
+
+  -- 2-G-per-row 48-step BLAKE2b-512 driver calling non-inline `Blake2b512::g_fn`
+  -- twice per row (`H = 2^24`, `width ≈ 240`, `32 GiB` 1x trace) while keeping
+  -- `Blake2b512::g_fn` narrow (`H = 2^25`, `width ≈ 180`, `48 GiB` 1x trace) so
+  -- EVERY individual circuit's coset block (`<= 66 GiB`) fits cleanly in 95.5 GiB
+  -- Blackwell VRAM AND ALL 17 `Hop3RamLayout::new(true)` caps hold!
+  fn b2_step_2g_driver(sub: Field, odd: Field, v: [U64; 16], ml: &B2Sched::MList) -> &Digest64 {
+    let B2Sched::MList::Cons(is_last_ml, q, next) = *(ml);
+    let (p0, p1, p2, p3, next_sub, next_odd, next_ml, rot_mode, is_done) = match sub {
+      0 => { (q[0], q[1], q[2], q[3], 1, odd,     ml,   0,       0) },
+      _ => { (q[4], q[5], q[6], q[7], 0, 1 - odd, next, 1 + odd, is_last_ml) },
+    };
+    let m0 = *(p0);
+    let m1 = *(p1);
+    let m2 = *(p2);
+    let m3 = *(p3);
+    let [a0, b0, c0, d0] = Blake2b512::g_fn(v[0], v[4], v[8],  v[12], m0, m1);
+    let [a1, b1, c1, d1] = Blake2b512::g_fn(v[1], v[5], v[9],  v[13], m2, m3);
+    let [r2a, r2b, r2c, r2d] = match sub {
+      0 => { [v[10], v[11], c0, c1] },
+      _ => { [c0, c1, v[10], v[11]] },
+    };
+    let [r1a, r1b, r1c, r1d, r3a, r3b, r3c, r3d] = match rot_mode {
+      0 => { [v[6], v[7], b0,   b1,   v[14], v[15], d0,   d1] },
+      1 => { [v[7], b0,   b1,   v[6], d1,    v[14], v[15], d0] },
+      _ => { [b1,   v[6], v[7], b0,   v[15], d0,    d1,   v[14]] },
+    };
+    let nv: [U64; 16] = [
+      v[2], v[3], a0, a1,
+      r1a, r1b, r1c, r1d,
+      r2a, r2b, r2c, r2d,
+      r3a, r3b, r3c, r3d
+    ];
+    match is_done {
+      1 => {
+        let vlo: Digest64 = [nv[0], nv[1], nv[2], nv[3], nv[4], nv[5], nv[6], nv[7]];
+        let vhi: Digest64 = [nv[8], nv[9], nv[10], nv[11], nv[12], nv[13], nv[14], nv[15]];
+        b2_finalize_ptr(&vlo, &vhi)
+      },
+      _ => { b2_step_2g_driver(next_sub, next_odd, nv, next_ml) },
+    }
+  }
+
   fn b2_compress_p(h: Digest64, m: Block128P, t_lo: Field, is_last: Field) -> Digest64 {
     let iv_w = Blake2b512::iv();
     let raw_t = hint::<[Field; 4]>("u32.bytes", t_lo);
@@ -114,38 +218,82 @@ module MmcsV7 {
       0 => { iv_w[6] },
       _ => { not_iv6 },
     };
-    let mw: Block128 = [
-      wordp_to_u64(m[0]),  wordp_to_u64(m[1]),  wordp_to_u64(m[2]),  wordp_to_u64(m[3]),
-      wordp_to_u64(m[4]),  wordp_to_u64(m[5]),  wordp_to_u64(m[6]),  wordp_to_u64(m[7]),
-      wordp_to_u64(m[8]),  wordp_to_u64(m[9]),  wordp_to_u64(m[10]), wordp_to_u64(m[11]),
-      wordp_to_u64(m[12]), wordp_to_u64(m[13]), wordp_to_u64(m[14]), wordp_to_u64(m[15])
+    let mp: [&U64; 16] = [
+      &(wordp_to_u64(m[0])),  &(wordp_to_u64(m[1])),
+      &(wordp_to_u64(m[2])),  &(wordp_to_u64(m[3])),
+      &(wordp_to_u64(m[4])),  &(wordp_to_u64(m[5])),
+      &(wordp_to_u64(m[6])),  &(wordp_to_u64(m[7])),
+      &(wordp_to_u64(m[8])),  &(wordp_to_u64(m[9])),
+      &(wordp_to_u64(m[10])), &(wordp_to_u64(m[11])),
+      &(wordp_to_u64(m[12])), &(wordp_to_u64(m[13])),
+      &(wordp_to_u64(m[14])), &(wordp_to_u64(m[15]))
     ];
-    let v: [U64; 16] = [
+    let ml = b2_make_mlist(mp);
+    let v0: [U64; 16] = [
       h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
       iv_w[0], iv_w[1], iv_w[2], iv_w[3], v12, iv_w[5], v14, iv_w[7]
     ];
-    let v = Blake2b512::blake2b_round(v, mw);
-    let v = Blake2b512::blake2b_round(v, [mw[14], mw[10], mw[4], mw[8], mw[9], mw[15], mw[13], mw[6], mw[1], mw[12], mw[0], mw[2], mw[11], mw[7], mw[5], mw[3]]);
-    let v = Blake2b512::blake2b_round(v, [mw[11], mw[8], mw[12], mw[0], mw[5], mw[2], mw[15], mw[13], mw[10], mw[14], mw[3], mw[6], mw[7], mw[1], mw[9], mw[4]]);
-    let v = Blake2b512::blake2b_round(v, [mw[7], mw[9], mw[3], mw[1], mw[13], mw[12], mw[11], mw[14], mw[2], mw[6], mw[5], mw[10], mw[4], mw[0], mw[15], mw[8]]);
-    let v = Blake2b512::blake2b_round(v, [mw[9], mw[0], mw[5], mw[7], mw[2], mw[4], mw[10], mw[15], mw[14], mw[1], mw[11], mw[12], mw[6], mw[8], mw[3], mw[13]]);
-    let v = Blake2b512::blake2b_round(v, [mw[2], mw[12], mw[6], mw[10], mw[0], mw[11], mw[8], mw[3], mw[4], mw[13], mw[7], mw[5], mw[15], mw[14], mw[1], mw[9]]);
-    let v = Blake2b512::blake2b_round(v, [mw[12], mw[5], mw[1], mw[15], mw[14], mw[13], mw[4], mw[10], mw[0], mw[7], mw[6], mw[3], mw[9], mw[2], mw[8], mw[11]]);
-    let v = Blake2b512::blake2b_round(v, [mw[13], mw[11], mw[7], mw[14], mw[12], mw[1], mw[3], mw[9], mw[5], mw[0], mw[15], mw[4], mw[8], mw[6], mw[2], mw[10]]);
-    let v = Blake2b512::blake2b_round(v, [mw[6], mw[15], mw[14], mw[9], mw[11], mw[3], mw[0], mw[8], mw[12], mw[2], mw[13], mw[7], mw[1], mw[4], mw[10], mw[5]]);
-    let v = Blake2b512::blake2b_round(v, [mw[10], mw[2], mw[8], mw[4], mw[7], mw[6], mw[1], mw[5], mw[15], mw[11], mw[9], mw[14], mw[3], mw[12], mw[13], mw[0]]);
-    let v = Blake2b512::blake2b_round(v, mw);
-    let v = Blake2b512::blake2b_round(v, [mw[14], mw[10], mw[4], mw[8], mw[9], mw[15], mw[13], mw[6], mw[1], mw[12], mw[0], mw[2], mw[11], mw[7], mw[5], mw[3]]);
+    let xp = b2_step_2g_driver(0, 0, v0, ml);
+    let x = *(xp);
     [
-      Blake2b512::u64_xor(h[0], Blake2b512::u64_xor(v[0], v[8])),
-      Blake2b512::u64_xor(h[1], Blake2b512::u64_xor(v[1], v[9])),
-      Blake2b512::u64_xor(h[2], Blake2b512::u64_xor(v[2], v[10])),
-      Blake2b512::u64_xor(h[3], Blake2b512::u64_xor(v[3], v[11])),
-      Blake2b512::u64_xor(h[4], Blake2b512::u64_xor(v[4], v[12])),
-      Blake2b512::u64_xor(h[5], Blake2b512::u64_xor(v[5], v[13])),
-      Blake2b512::u64_xor(h[6], Blake2b512::u64_xor(v[6], v[14])),
-      Blake2b512::u64_xor(h[7], Blake2b512::u64_xor(v[7], v[15]))
+      Blake2b512::u64_xor(h[0], x[0]),
+      Blake2b512::u64_xor(h[1], x[1]),
+      Blake2b512::u64_xor(h[2], x[2]),
+      Blake2b512::u64_xor(h[3], x[3]),
+      Blake2b512::u64_xor(h[4], x[4]),
+      Blake2b512::u64_xor(h[5], x[5]),
+      Blake2b512::u64_xor(h[6], x[6]),
+      Blake2b512::u64_xor(h[7], x[7])
     ]
+  }
+}
+⟧
+
+/-- Narrow-tiling 1-element loop override for `ProofDeserializeV7::read_u64p_vec_n`
+(replaces the 4-way unrolled wide-circuit version locally without touching
+`ProofDeserializeV7.lean` or any pinned `aggregation-v7*` VK): as a wide unit it
+shrinks from `803` nodes / `220` lookup_args to `~180` nodes / `~50` lookup_args
+while eliminating `16.5M` narrow rows/shard so all circuits fit `<= 2^25` rows! -/
+private def proofDeserializeV7NarrowOverrides : Modules.Program Nat := aiur⟦
+module ProofDeserializeV7 {
+  type U64P = [Field; 2];
+
+  fn read_u64p_vec_n(i: Field, n: Field) -> (Lists::List<U64P>, Field) {
+    match n {
+      0 => { ((&(Lists::Node::Nil)), i) },
+      _ => {
+        let (x0, j0) = read_u64p_at(i);
+        let (rest, j1) = read_u64p_vec_n(j0, n - 1);
+        ((&(Lists::Node::Cons(x0, rest))), j1)
+      },
+    }
+  }
+}
+⟧
+
+/-- Narrow-tiling 1-element loop override for `PcsV7::ro_dot_base8`
+(replaces the 8-way unrolled wide-circuit dot product locally without touching
+`PcsV7.lean` or any pinned `aggregation-v7*` VK): as a tiny wide unit (`w ≈ 30`,
+`4` lookups, `~133` `claimed`) it eliminates `32.8M` narrow places so `shards = 4`
+fits BOTH `places <= 2^25` AND `claimed ~ 3,766 <= 4,096` with `330+` free slots! -/
+private def pcsV7NarrowOverrides : Modules.Program Nat := aiur⟦
+module PcsV7 {
+  type Ext5 = GoldilocksExt5::Ext5;
+  type U64P = [Field; 2];
+
+  fn ro_dot_base8(p_x: Lists::List<U64P>, col_ws: Lists::List<Ext5>, acc: Ext5, len: Field) -> (Ext5, Field) {
+    match (*(p_x)) {
+      Lists::Node::Nil => { (acc, len) },
+      Lists::Node::Cons(l0, r0) => {
+        let &Lists::Node::Cons(w0, wr0) = col_ws;
+        let v0 = ProofDeserializeV7::u64p_to_field(l0);
+        let nacc: Ext5 = [
+          acc[0] + v0 * w0[0], acc[1] + v0 * w0[1], acc[2] + v0 * w0[2],
+          acc[3] + v0 * w0[3], acc[4] + v0 * w0[4]
+        ];
+        ro_dot_base8(r0, wr0, nacc, len + 1)
+      },
+    }
   }
 }
 ⟧
@@ -197,9 +345,11 @@ module FixedHopV7Full {
   --   `claim_digest_words` equals the 16 LE `u32` limbs of
   --   `BLAKE2b-512("ix/v7/vk/digest\0", flattened_claims)` (`v7ClaimDigest64`).
   -- * Reads the inner 1-shard `PinnedBatchProof` from IO channel `0` (key `0`),
-  --   enforces exact byte length, `headers.length == 1`, `messages == []`,
-  --   full `FixedIxvmKeyV7::verify_batch_fixed` verification against the baked
-  --   inner VK tables, and `found == claims`.
+  --   enforces exact byte length, `headers.length == 1`, full
+  --   `FixedIxvmKeyV7::verify_batch_fixed` verification against the baked inner
+  --   VK tables (including `RomAdmissionV7::assert_closure_pairs` and
+  --   `assert_closure_widths_ok_fixed` for segmented ROM boundary messages),
+  --   and `found == claims`.
   fn verify_root(claim_digest_words: [Field; 16]) -> () {
     let (cidx, clen) = hint::<(Field, Field)>("stark.io.info", (2, 0));
     let cbytes = StarkIO::read_byte_stream(2, cidx, clen);
@@ -212,13 +362,17 @@ module FixedHopV7Full {
     let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, 0));
     let (batch, stop) = ProofDeserializeV7::read_batch(idx);
     assert_eq!(stop, idx + len, "fixed-hop v7: trailing bytes after inner batch proof");
-    let ProofDeserializeV7::BatchV7::Mk(headers, messages, _proofs, _pinned) = batch;
+    let ProofDeserializeV7::BatchV7::Mk(headers, _messages, _proofs, _pinned) = batch;
     assert_eq!(Lists::length(headers), 1, "fixed-hop v7: inner batch must be 1-shard unary");
-    let Lists::Node::Nil = (*(messages));
     let found = FixedIxvmKeyV7::verify_batch_fixed(batch);
     assert_eq!(BatchVerifierV7::assert_same_claims(found, claims), 1,
       "fixed-hop v7: inner batch claims mismatch");
-    ()
+    -- Keep narrow carrier `MmcsV7::b2_g_fn_carrier` reachable without executing it
+    -- (`clen` is the non-zero byte length of bincode claims).
+    match clen {
+      0 => { MmcsV7::b2_g_fn_carrier() },
+      _ => { () },
+    }
   }
 }
 ⟧
@@ -232,13 +386,25 @@ def templateSource : Modules.Program Nat :=
       | .definitions d => d.program.functions
       | .alias _ => []
     | none => []
+  let pdOverrides := match proofDeserializeV7NarrowOverrides.findModule? "ProofDeserializeV7" with
+    | some m => match m.body with
+      | .definitions d => d.program.functions
+      | .alias _ => []
+    | none => []
+  let pcsOverrides := match pcsV7NarrowOverrides.findModule? "PcsV7" with
+    | some m => match m.body with
+      | .definitions d => d.program.functions
+      | .alias _ => []
+    | none => []
   let base : Modules.Program Nat :=
-    [MultiStark.Source.b2m16, MultiStark.Source.starkIO,
+    [MultiStark.Source.b2m16, MultiStark.Source.starkIO, b2SchedModule,
       V7.primitives, V7.transcriptV7, V7.mmcsV7, V7.pcsFriExt5,
       V7.proofDeserializeV7, V7.vkDigestV7, V7.systemDeserializeV7,
       V7.challengerV7, V7.mmcsMultiV7, V7.pcsV7, V7.romAdmissionV7,
       V7.batchVerifierV7, V7.fixedIxvmKeyV7, entryModule].foldl Modules.Program.append {}
-  overrideModuleFns "MmcsV7" mmcsOverrides base
+  overrideModuleFns "PcsV7" pcsOverrides
+    (overrideModuleFns "ProofDeserializeV7" pdOverrides
+      (overrideModuleFns "MmcsV7" mmcsOverrides base))
 
 -- Compile-time check of the unpopulated template against `Blake2b512Narrow` libraries.
 #aiur_check libraries.append templateSource

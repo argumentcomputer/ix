@@ -26,7 +26,8 @@ use crate::{
     ArcMatrixGenerator, BuiltTiling2Inputs, DEFAULT_TILING2_LOOKUP_GROUP_SIZE,
     Tiling2ClaimShape, Tiling2FixedMatrices, Tiling2Layout,
     build_tiling2_circuit_inputs, check_all_preprocessed_active,
-    pack_tiling2_witness_parallel, release_fixed_witness_tables,
+    compute_tiling2_target_heights, pack_tiling2_witness_parallel,
+    release_fixed_witness_tables,
   },
   v7::{
     V7_HEADER_LEN, V7_INNER_LB4_PARAMS, V7EnvelopeHeader, check_cdhz25_params,
@@ -100,6 +101,9 @@ pub const HOP3_MAX_FINAL_POLY: usize = 256;
 pub const HOP3_MAX_QUERIES: usize = 200;
 pub const HOP3_MAX_FRI_ROUNDS: usize = 12;
 pub const HOP3_MAX_LEAF_VALS: usize = 1_024;
+/// Dynamic per-proof pruned Merkle DAG node cap (`unique_leaves + merges <= 4,096`)
+/// enforced inside `Hop 3` `CoreChipAir` v2 (`hop3_v7_aggr_air.rs:360,4947-4995`).
+pub const HOP3_MAX_DAG_NODES: usize = 4_096;
 
 // ════════════════════════════════════════════════════════════════════════════
 // Canonical Protocol v7 claims codec & digest helpers
@@ -223,10 +227,15 @@ impl Tiling2V7Config {
     }
   }
 
-  /// Production `Hop 2.5` default (`lb=4, q=142, mla=4, lfp=8, qpow=28`) on
-  /// optional CUDA `device`.
+  /// Production `Hop 2.5` default (`lb=4, q=142, mla=4, lfp=8, qpow=28`,
+  /// `lookup_group_size = 8` for minimal `claimed <= 4096` and 2.5x smaller
+  /// Stage-2 LDEs under `lb=4` degree cap `17`) on optional CUDA `device`.
   pub fn hop25_default(device: Option<i32>) -> Self {
-    Self { device, ..Self::new(TILING2_V7_DEFAULT_PARAMS) }
+    Self {
+      device,
+      lookup_group_size: multi_stark::lookup::MAX_LOOKUP_GROUP,
+      ..Self::new(TILING2_V7_DEFAULT_PARAMS)
+    }
   }
 }
 
@@ -262,9 +271,16 @@ pub struct Tiling2V7VkStats {
 }
 
 impl Tiling2V7VkStats {
-  /// Check every dimension against `whir-prover`'s production
+  /// Check every static VK/opening dimension against `whir-prover`'s production
   /// `Hop3RamLayout::new(true)` caps, returning `Ok(())` iff this VK fits 100%
   /// inside existing `CoreChipAir` v2 with zero RAM/ROM changes.
+  ///
+  /// Note: dynamic per-proof pruned Merkle DAG slot usage
+  /// (`unique_leaves + merges <= HOP3_MAX_DAG_NODES = 4,096`) depends on actual
+  /// Fiat-Shamir query indices (~3.47k expected for `q = 142, H_lde = 30`) and
+  /// is checked per proof by `whir_prover::hop3_v7_aggr_air::encode_hop3_witness_tapes`
+  /// (and verified on real `A1d` proofs via [`Tiling2V7Prover::check_hop3_proof_limits`]).
+  /// 1-shard proofs enforce empty `messages` (`0 <= max_msgs`).
   pub fn check_hop3_ram_layout(&self) -> Result<(), String> {
     let mut violations = Vec::new();
     let mut check = |name: &str, got: usize, cap: usize| {
@@ -654,6 +670,11 @@ where
   };
   let pinning = system.pinning_transcript(&preamble);
   let point = pinning.point();
+  if !system.pinning_point_ok(point, stage1.log_degrees.iter().copied()) {
+    return Err(
+      "tiling2 v7 Stage-1 pinning point z0 lies on trace or LDE domain".into(),
+    );
+  }
   let fixed =
     pinned_eval_v7::fixed_values_from_system(system, key, &stage1.active, point);
   let pin_traces = arc_traces
@@ -666,6 +687,10 @@ where
     point,
   );
   // All 1x host main traces (`arc_traces`) are now dropped before Round 2!
+  // `BatchPins::new` intentionally leaves `from_commitment = false` so
+  // `open_with_known` cross-checks our 1x host pins against the committed LDEs
+  // (failing closed with `PinMismatch` on any discrepancy; on CUDA `RecomputeLde`
+  // uses batched 1x GPU OOD interpolation with minimal latency/RAM overhead).
   let pins = BatchPins::new(vec![shard_pins]);
   let transcript = pinning.absorb(pins.values());
   let proof = system
@@ -927,6 +952,7 @@ impl Tiling2V7Prover {
   ) -> Result<Self, String> {
     validate_v7_device(config.device)?;
     validate_v7_params(config.params, config.enforce_cdhz25_floor)?;
+    layout.claim_shape()?.validate()?;
 
     let cp = config.params.commitment();
     let fp = config.params.fri();
@@ -961,13 +987,9 @@ impl Tiling2V7Prover {
       config.align_fri_heights,
     )?;
 
-    // Witness packing for `MixedCompact` only consults `compact_fixed` (never
-    // `shard_fixed`), so release `shard_fixed` immediately after `inputs` has
-    // moved it.
-    if let Tiling2FixedMatrices::MixedCompact { shard_fixed, .. } = &mut fixed {
-      shard_fixed.values = Vec::new();
-      shard_fixed.values.shrink_to_fit();
-    }
+    // `build_tiling2_circuit_inputs` already moved `shard_fixed.values` into
+    // `shard_prep_shared` via `std::mem::replace`, leaving `fixed` holding only
+    // compact lookup tables for witness packing.
 
     let shared_inputs = inputs.into_iter().enumerate().map(move |(i, input)| {
       let preprocessed =
@@ -975,8 +997,7 @@ impl Tiling2V7Prover {
       SharedCircuitInputs { inputs: input, preprocessed }
     });
 
-    let effective_device = if config.keep_prover_key { config.device } else { None };
-    let (verifier_system, backend, budget) = match effective_device {
+    let (verifier_system, backend, budget) = match config.device {
       #[cfg(feature = "cuda")]
       Some(dev) => {
         let cuda_cfg = build_cuda_v7_config(
@@ -989,12 +1010,19 @@ impl Tiling2V7Prover {
         let budget = compute_v7_row_budget(&cuda_sys.circuits);
         cuda_sys.config = cuda_sys.config.with_batch_row_budget(budget);
         let verifier_sys = build_verifier_shell(&cuda_sys, config.params, budget)?;
+        let key = if config.keep_prover_key {
+          Some(cuda_pk)
+        } else {
+          drop(cuda_pk);
+          multi_stark::cuda::release_device_memory();
+          None
+        };
         (
           verifier_sys,
           Tiling2V7ProverBackend::Cuda {
             device: dev,
             system: cuda_sys,
-            key: Some(cuda_pk),
+            key,
           },
           budget,
         )
@@ -1064,8 +1092,9 @@ impl Tiling2V7Prover {
   }
 
   /// Compute exact VK and 1-shard opening dimension statistics against
-  /// `whir-prover`'s `Hop3RamLayout::new(true)` (`CoreChipAir` v2).
-  pub fn vk_stats(&self) -> Tiling2V7VkStats {
+  /// `whir-prover`'s `Hop3RamLayout::new(true)` (`CoreChipAir` v2), surfacing
+  /// any malformed claim shape error fail-closed.
+  pub fn vk_stats(&self) -> Result<Tiling2V7VkStats, String> {
     let circuits = &self.verifier_system.circuits;
     let prep_indices = &self.verifier_system.preprocessed_indices;
     let lb = self.config.params.log_blowup;
@@ -1155,15 +1184,13 @@ impl Tiling2V7Prover {
     distinct_lh.sort_by(|a, b| b.cmp(a));
     let fri_rounds = v7_fold_schedule(&distinct_lh, lfp + lb, mla).len();
 
-    let (num_claims, total_claim_vals) = match self.layout.claim_shape() {
-      Ok(shape) => (
-        shape.request_template.len(),
-        shape.request_template.iter().map(Vec::len).sum(),
-      ),
-      Err(_) => (0, 0),
-    };
+    let shape = self.layout.claim_shape()?;
+    shape.validate()?;
+    let num_claims = shape.request_template.len();
+    let total_claim_vals =
+      shape.request_template.iter().map(Vec::len).sum();
 
-    Tiling2V7VkStats {
+    Ok(Tiling2V7VkStats {
       n_circ,
       total_nodes,
       total_consts,
@@ -1185,15 +1212,38 @@ impl Tiling2V7Prover {
       circuit_log_heights,
       circuit_names: self.names.clone(),
       vk_bytes_len: self.vk_bytes.len(),
-    }
+    })
   }
 
   /// Validate [`Self::vk_stats`] against `Hop3RamLayout::new(true)` caps and
   /// return the stats on success.
   pub fn check_hop3_ram_layout(&self) -> Result<Tiling2V7VkStats, String> {
-    let stats = self.vk_stats();
+    let stats = self.vk_stats()?;
     stats.check_hop3_ram_layout()?;
     Ok(stats)
+  }
+
+  /// Verify dynamic per-proof `Hop 3` `CoreChipAir` v2 limits (including
+  /// `max_dag_nodes <= HOP3_MAX_DAG_NODES = 4,096` across all pruned Merkle
+  /// openings) by encoding real `Hop 3` Micro-VM witness tapes against this
+  /// prover's verifying key.
+  pub fn check_hop3_proof_limits(
+    &self,
+    pinned_batch_proof_bytes: &[u8],
+  ) -> Result<(usize, usize), String> {
+    let decoded_sys =
+      decode_v7_key_bytes(&self.vk_bytes, self.config.enforce_cdhz25_floor)
+        .map_err(|e| format!("hop3 dynamic check VK decode failed: {e:?}"))?;
+    let decoded_pb = decode_v7_pinned_batch_proof(pinned_batch_proof_bytes)
+      .map_err(|e| format!("hop3 dynamic check proof decode failed: {e:?}"))?;
+    let (wit_s, wit_e) =
+      whir_prover::hop3_v7_aggr_air::encode_hop3_witness_tapes(
+        &decoded_sys,
+        &decoded_pb,
+        self.config.enforce_cdhz25_floor,
+      )
+      .map_err(|e| format!("hop3 dynamic limit check failed: {e:?}"))?;
+    Ok((wit_s.len(), wit_e.len()))
   }
 
   pub fn layout(&self) -> &Tiling2Layout {
@@ -1227,6 +1277,55 @@ impl Tiling2V7Prover {
   /// Configured Protocol `v7` QROM-Q1 batch row budget enforced during verify.
   pub const fn batch_row_budget(&self) -> BatchRowBudget {
     self.budget
+  }
+
+  /// Compute exact per-circuit target heights and pack Aiur execution traces
+  /// in parallel BEFORE constructing [`Tiling2V7Prover`] (so callers can drop
+  /// `trace`, `record`, `plan`, and `program` BEFORE `prepare_with_config`
+  /// commits the preprocessed fixed matrices, cutting peak Host RSS by ~100 GiB
+  /// on Full-`Mathlib` `Hop 2.5` runs!).
+  pub fn pack_witness_before_prepare(
+    layout: &Tiling2Layout,
+    fixed: &Tiling2FixedMatrices,
+    config: &Tiling2V7Config,
+    plan: &TracePlan<'_, NativeField<Val>>,
+    record: &Execution<NativeField<Val>>,
+    trace: &Trace<Val>,
+    wide_claim: &[Val],
+  ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<Vec<Val>>), String> {
+    validate_v7_params(config.params, config.enforce_cdhz25_floor)?;
+    layout.claim_shape()?.validate()?;
+    let cp = config.params.commitment();
+    let fp = config.params.fri();
+    let min_log = if fp.log_final_poly_len > 0 {
+      fp.log_final_poly_len + 1
+    } else {
+      1
+    };
+    let max_valid_log = Val::TWO_ADICITY - cp.log_blowup;
+    if min_log > max_valid_log {
+      return Err(format!(
+        "tiling2 v7 min_log ({min_log}) exceeds max_valid_log ({max_valid_log})"
+      ));
+    }
+    let target_heights = compute_tiling2_target_heights(
+      layout,
+      cp.log_blowup,
+      fp.max_log_arity,
+      min_log,
+      max_valid_log,
+      true,
+      config.align_fri_heights,
+    )?;
+    pack_tiling2_witness_parallel(
+      layout,
+      fixed,
+      &target_heights,
+      plan,
+      record,
+      trace,
+      wide_claim,
+    )
   }
 
   /// Pack Aiur execution traces in parallel using Rayon without launching the
@@ -1268,6 +1367,71 @@ impl Tiling2V7Prover {
     }
   }
 
+  #[cfg(feature = "cuda")]
+  fn prove_v7_transient_on_device(
+    &self,
+    traces: Vec<RowMajorMatrix<Val>>,
+    narrow_claims: &[Vec<Val>],
+    device: Option<i32>,
+  ) -> Result<V7BatchProof, String> {
+    let lookup_sizes: Vec<usize> = self
+      .verifier_system
+      .circuits
+      .iter()
+      .map(|c| c.lookup_group_size)
+      .collect();
+    let preps = self.existing_preprocessed_arcs();
+    let shared =
+      self.layout.shared_circuit_inputs_with_preps(&lookup_sizes, &preps)?;
+    match device {
+      Some(req_dev) => {
+        let cuda_cfg = build_cuda_v7_config(
+          self.config.params,
+          req_dev,
+          self.config.spill_dir.as_deref(),
+          Some(self.budget),
+        );
+        let (cuda_sys, cuda_pk) = System::new_shared(cuda_cfg, shared);
+        if cuda_sys.vk_digest_64 != self.verifier_system.vk_digest_64
+          || cuda_sys.preprocessed_commit
+            != self.verifier_system.preprocessed_commit
+        {
+          return Err(
+            "transient CUDA v7 system VK or preprocessed_commit mismatch".into(),
+          );
+        }
+        let cuda_proof =
+          prove_v7_one_shard_generic(&cuda_sys, &cuda_pk, traces, narrow_claims)?;
+        drop(cuda_pk);
+        drop(cuda_sys);
+        multi_stark::cuda::release_device_memory();
+        Ok(multi_stark::cuda::v7_pcs::cuda_v7_batch_proof_into_cpu(cuda_proof))
+      },
+      None => {
+        let cpu_cfg = build_cpu_v7_config(self.config.params, Some(self.budget));
+        let (cpu_sys, cpu_pk) = System::new_shared(cpu_cfg, shared);
+        if cpu_sys.vk_digest_64 != self.verifier_system.vk_digest_64
+          || cpu_sys.preprocessed_commit
+            != self.verifier_system.preprocessed_commit
+        {
+          return Err(
+            "transient CPU v7 system VK or preprocessed_commit mismatch".into(),
+          );
+        }
+        prove_v7_one_shard_generic(&cpu_sys, &cpu_pk, traces, narrow_claims)
+      },
+    }
+  }
+
+  /// Serialize `(pinned_batch_proof_bytes, claims_bytes, f900_envelope_bytes)`
+  /// and self-verify against BOTH `multi-stark` and `whir_prover::verify_v7_batch_ref`.
+  ///
+  /// When `self.config.enforce_cdhz25_floor` is `true` (all production runs),
+  /// `f900_envelope_bytes` is guaranteed to be a full `141 B + payload` `F9 00`
+  /// envelope (failing closed if `check_cdhz25_params` ever fails). Only in
+  /// below-floor unit tests (`enforce_cdhz25_floor = false` with sub-floor
+  /// params) is `f900_envelope_bytes` intentionally empty so sub-floor tests
+  /// can never mint an invalid `F9 00` envelope.
   fn finish_proof_outputs(
     &self,
     proof: &V7BatchProof,
@@ -1277,24 +1441,30 @@ impl Tiling2V7Prover {
       proof.to_bytes().map_err(|e| format!("v7 proof encode failed: {e}"))?;
     let claims_bytes = encode_v7_claims_bytes(narrow_claims);
     let f900_envelope_bytes =
-      if check_cdhz25_params(&self.config.params).is_ok() {
-        let header = V7EnvelopeHeader {
-          zk: false,
-          ext_degree: u8::try_from(EXTENSION_DEGREE_V7).unwrap(),
-          params: self.config.params,
-          fixed_outer_shape: true,
-          salt_bytes: 0,
-          shrinker_vk_digest_64: self.vk_digest_64(),
-          claim_digest_64: v7_claim_digest_64(narrow_claims),
-        };
-        let hdr_bytes = header.to_bytes()?;
-        let mut env =
-          Vec::with_capacity(V7_HEADER_LEN + pinned_batch_proof_bytes.len());
-        env.extend_from_slice(&hdr_bytes);
-        env.extend_from_slice(&pinned_batch_proof_bytes);
-        env
-      } else {
-        Vec::new()
+      match check_cdhz25_params(&self.config.params) {
+        Ok(()) => {
+          let header = V7EnvelopeHeader {
+            zk: false,
+            ext_degree: u8::try_from(EXTENSION_DEGREE_V7).unwrap(),
+            params: self.config.params,
+            fixed_outer_shape: true,
+            salt_bytes: 0,
+            shrinker_vk_digest_64: self.vk_digest_64(),
+            claim_digest_64: v7_claim_digest_64(narrow_claims),
+          };
+          let hdr_bytes = header.to_bytes()?;
+          let mut env =
+            Vec::with_capacity(V7_HEADER_LEN + pinned_batch_proof_bytes.len());
+          env.extend_from_slice(&hdr_bytes);
+          env.extend_from_slice(&pinned_batch_proof_bytes);
+          env
+        },
+        Err(err) if self.config.enforce_cdhz25_floor => {
+          return Err(format!(
+            "cannot mint F9 00 envelope under CDHZ25 floor: {err}"
+          ));
+        },
+        Err(_) => Vec::new(),
       };
     self.verify_v7_pinned(&claims_bytes, &pinned_batch_proof_bytes)?;
     Ok((pinned_batch_proof_bytes, claims_bytes, f900_envelope_bytes))
@@ -1324,9 +1494,11 @@ impl Tiling2V7Prover {
   /// on CPU (`device = None`) or CUDA (`device = Some(dev)`), returning
   /// `(pinned_batch_proof_bytes, claims_bytes, f900_envelope_bytes)`.
   ///
-  /// When `execution_witness` is [`Tiling2V7Witness::AiurExecution`], the wide
-  /// intermediate `Trace` is packed via Rayon and dropped immediately before
-  /// Stage-1 LDE commitment starts.
+  /// `f900_envelope_bytes` is a full `141 B + payload` `F9 00` envelope whenever
+  /// `self.config.params` meets the `CDHZ25` floor, and empty only for below-floor
+  /// tests (`enforce_cdhz25_floor = false`). When `execution_witness` is
+  /// [`Tiling2V7Witness::AiurExecution`], the wide intermediate `Trace` is packed
+  /// via Rayon and dropped immediately before Stage-1 LDE commitment starts.
   pub fn prove_v7_pinned(
     &self,
     execution_witness: Tiling2V7Witness<'_>,
@@ -1341,7 +1513,9 @@ impl Tiling2V7Prover {
 
   /// Prove pre-packed Stage-1 main traces against explicit narrow claim rows on
   /// CPU (`device = None`) or CUDA (`device = Some(dev)`), returning
-  /// `(pinned_batch_proof_bytes, claims_bytes, f900_envelope_bytes)`.
+  /// `(pinned_batch_proof_bytes, claims_bytes, f900_envelope_bytes)`
+  /// (`f900_envelope_bytes` is empty only when `enforce_cdhz25_floor = false`
+  /// with sub-floor params).
   pub fn prove_v7_pinned_with_claims(
     &self,
     traces: Vec<RowMajorMatrix<Val>>,
@@ -1368,66 +1542,11 @@ impl Tiling2V7Prover {
         multi_stark::cuda::v7_pcs::cuda_v7_batch_proof_into_cpu(cuda_proof)
       },
       #[cfg(feature = "cuda")]
-      (_, Some(req_dev)) => {
+      (_, target_device) => {
         if !self.config.keep_prover_key {
           return Err("verifier-only Tiling2V7Prover cannot prove".into());
         }
-        let lookup_sizes: Vec<usize> = self
-          .verifier_system
-          .circuits
-          .iter()
-          .map(|c| c.lookup_group_size)
-          .collect();
-        let preps = self.existing_preprocessed_arcs();
-        let shared =
-          self.layout.shared_circuit_inputs_with_preps(&lookup_sizes, &preps)?;
-        let cuda_cfg = build_cuda_v7_config(
-          self.config.params,
-          req_dev,
-          self.config.spill_dir.as_deref(),
-          Some(self.budget),
-        );
-        let (cuda_sys, cuda_pk) = System::new_shared(cuda_cfg, shared);
-        if cuda_sys.vk_digest_64 != self.verifier_system.vk_digest_64
-          || cuda_sys.preprocessed_commit
-            != self.verifier_system.preprocessed_commit
-        {
-          return Err(
-            "transient CUDA v7 system VK or preprocessed_commit mismatch".into(),
-          );
-        }
-        let cuda_proof =
-          prove_v7_one_shard_generic(&cuda_sys, &cuda_pk, traces, narrow_claims)?;
-        drop(cuda_pk);
-        drop(cuda_sys);
-        multi_stark::cuda::release_device_memory();
-        multi_stark::cuda::v7_pcs::cuda_v7_batch_proof_into_cpu(cuda_proof)
-      },
-      #[cfg(feature = "cuda")]
-      (Tiling2V7ProverBackend::Cuda { .. }, None) => {
-        if !self.config.keep_prover_key {
-          return Err("verifier-only Tiling2V7Prover cannot prove".into());
-        }
-        let lookup_sizes: Vec<usize> = self
-          .verifier_system
-          .circuits
-          .iter()
-          .map(|c| c.lookup_group_size)
-          .collect();
-        let preps = self.existing_preprocessed_arcs();
-        let shared =
-          self.layout.shared_circuit_inputs_with_preps(&lookup_sizes, &preps)?;
-        let cpu_cfg = build_cpu_v7_config(self.config.params, Some(self.budget));
-        let (cpu_sys, cpu_pk) = System::new_shared(cpu_cfg, shared);
-        if cpu_sys.vk_digest_64 != self.verifier_system.vk_digest_64
-          || cpu_sys.preprocessed_commit
-            != self.verifier_system.preprocessed_commit
-        {
-          return Err(
-            "transient CPU v7 system VK or preprocessed_commit mismatch".into(),
-          );
-        }
-        prove_v7_one_shard_generic(&cpu_sys, &cpu_pk, traces, narrow_claims)?
+        self.prove_v7_transient_on_device(traces, narrow_claims, target_device)?
       },
       #[cfg(not(feature = "cuda"))]
       (_, Some(_)) => unreachable!("validated by validate_v7_device"),
@@ -1437,8 +1556,11 @@ impl Tiling2V7Prover {
 
   /// One-shot memory-bounded proving for large `A1d` (`2xW20 2^26 + g_fn 2^25`)
   /// runs: packs and drops the wide witness trace, releases fixed witness
-  /// lookup tables BEFORE Stage-1 LDE commitment, proves, and immediately drops
-  /// the [`ProverKey`] (plus CUDA device pools) before returning.
+  /// lookup tables BEFORE Stage-1 LDE commitment, proves, and unconditionally
+  /// drops the [`ProverKey`] (plus CUDA device pools) and clears
+  /// `keep_prover_key = false` across ALL arms before returning.
+  /// (`f900_envelope_bytes` is empty only when `enforce_cdhz25_floor = false`
+  /// with sub-floor params.)
   pub fn prove_v7_pinned_dropping_key(
     &mut self,
     execution_witness: Tiling2V7Witness<'_>,
@@ -1450,6 +1572,7 @@ impl Tiling2V7Prover {
       self.resolve_witness(execution_witness, public_claim_vals)?;
     release_fixed_witness_tables(&mut self.fixed);
     self.fixed_tables_released = true;
+    self.config.keep_prover_key = false;
     let proof = match (&mut self.backend, device) {
       (Tiling2V7ProverBackend::Cpu { system, key }, None) => {
         let k = key
@@ -1472,9 +1595,29 @@ impl Tiling2V7Prover {
         multi_stark::cuda::release_device_memory();
         multi_stark::cuda::v7_pcs::cuda_v7_batch_proof_into_cpu(cuda_proof)
       },
-      _ => {
-        return self.prove_v7_pinned_with_claims(traces, &narrow_claims, device);
+      #[cfg(feature = "cuda")]
+      (backend, target_device) => {
+        // Take and drop the existing ProverKey BEFORE building any transient
+        // target-device key so peak RAM/VRAM never overlaps (~2x avoidance on A1d).
+        match backend {
+          Tiling2V7ProverBackend::Cpu { key, .. } => {
+            let k = key.take().ok_or(
+              "verifier-only or already-dropped Tiling2V7Prover cannot prove",
+            )?;
+            drop(k);
+          },
+          Tiling2V7ProverBackend::Cuda { key, .. } => {
+            let k = key.take().ok_or(
+              "verifier-only or already-dropped Tiling2V7Prover cannot prove",
+            )?;
+            drop(k);
+            multi_stark::cuda::release_device_memory();
+          },
+        }
+        self.prove_v7_transient_on_device(traces, &narrow_claims, target_device)?
       },
+      #[cfg(not(feature = "cuda"))]
+      (_, Some(_)) => unreachable!("validated by validate_v7_device"),
     };
     self.finish_proof_outputs(&proof, &narrow_claims)
   }

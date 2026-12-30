@@ -16,7 +16,7 @@
 //! - `aggr-compare ...` benchmarks and cross-checks fixed-`IxVM`-VK vs
 //!   dynamic-VK `MultiStark::ix_aggr` artifacts (including negative controls).
 use ix_prover::{
-  aggr_compare, codegen, e2e_prove, fft_compare, load_program,
+  aggr_compare, codegen, e2e_prove, fft_compare, hop25, load_program,
   protocol::atomic_json, system::Program, tools, v7, whir,
 };
 use serde_json::json;
@@ -247,8 +247,9 @@ fn whir_check(
       "mode": mode.label(),
       "qpow": qpow,
       "proof_bytes": bytes.len(),
+      "cap_bytes": mode.max_envelope_bytes(),
       "under_mode_cap": bytes.len() < mode.max_envelope_bytes(),
-      "under_500_kib": bytes.len() < whir::WHIR_MAX_PROOF_BYTES,
+      "under_500_kib": !mode.is_zk() && bytes.len() < whir::WHIR_MAX_PROOF_BYTES,
       "verify_ms": verify_ms,
       "root0_u64": root0,
       "rejected_tampered_proof": true,
@@ -543,6 +544,8 @@ fn main() {
     Some("v7-shrink-whir") => {
       e2e_prove::run_v7_shrink_whir(args.into_iter().skip(2))
     },
+    Some("hop25-size") => hop25::run_hop25_size(args.into_iter().skip(2)),
+    Some("hop25-vk") => hop25::run_hop25_vk(args.into_iter().skip(2)),
     Some("bench-v7") => e2e_prove::run_bench_v7(args.into_iter().skip(2)),
     Some("bench-v6-v7") => e2e_prove::run_bench_v6_v7(args.into_iter().skip(2)),
     Some("v7-vk") => v7_vk_cmd(args.into_iter().skip(2)),

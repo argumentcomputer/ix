@@ -422,6 +422,7 @@ fn compress_v7_certiwhir_impl(
     enforce_size_cap: true,
     enforce_prod_geometry: true,
     panel_cols: None,
+    hop3_tier_override: None,
   };
   let comp = WhirD2Compressor::with_live_backend(cfg);
   let out = comp
@@ -771,7 +772,7 @@ mod tests {
 
   #[test]
   fn certiwhir_v2_rejects_v1_stubs_unpinned_vk_and_forged_envelopes() {
-    let vk_pinned = PinnedAggrV7Vk::AggregationV7C.digest64();
+    let vk_pinned = PinnedAggrV7Vk::Hop25Tiling2V7A.digest64();
     let mut vk_pinned_bytes = [0u8; 64];
     for (k, &w) in vk_pinned.iter().enumerate() {
       vk_pinned_bytes[k * 8..(k + 1) * 8].copy_from_slice(&w.to_le_bytes());

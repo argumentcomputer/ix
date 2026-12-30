@@ -1126,7 +1126,195 @@ pub enum Tiling2FixedMatrices {
   },
 }
 
+/// Stream one `IXTLFX01` block from a `BufRead` directly into a `RowMajorMatrix<Val>`
+/// without holding a duplicate multi-GiB raw byte buffer in RAM. Returns `Ok(None)`
+/// cleanly at EOF if `allow_eof` is true.
+fn read_fixed_block_from_reader<R: std::io::BufRead>(
+  r: &mut R,
+  allow_eof: bool,
+) -> Result<Option<RowMajorMatrix<Val>>, String> {
+  let mut hdr = [0u8; 24];
+  let mut filled = 0usize;
+  while filled < 24 {
+    let n = r
+      .read(&mut hdr[filled..])
+      .map_err(|e| format!("read IXTLFX01 header: {e}"))?;
+    if n == 0 {
+      if filled == 0 && allow_eof {
+        return Ok(None);
+      }
+      return Err("fixed matrix block truncated before 24-byte IXTLFX01 header".into());
+    }
+    filled += n;
+  }
+  if &hdr[..8] != FIXED_MAGIC {
+    return Err("fixed matrix block does not begin with IXTLFX01 magic".into());
+  }
+  let rows = usize::try_from(u64::from_le_bytes(hdr[8..16].try_into().unwrap()))
+    .map_err(|e| format!("IXTLFX01 rows overflows usize: {e}"))?;
+  let width =
+    usize::try_from(u64::from_le_bytes(hdr[16..24].try_into().unwrap()))
+      .map_err(|e| format!("IXTLFX01 width overflows usize: {e}"))?;
+  let cells = rows.checked_mul(width).ok_or("IXTLFX01 cell count overflow")?;
+  let mut values = Val::zero_vec(cells);
+  let mut cell_idx = 0usize;
+  while cell_idx < cells {
+    let buf = r
+      .fill_buf()
+      .map_err(|e| format!("read IXTLFX01 body at cell {cell_idx}: {e}"))?;
+    if buf.is_empty() {
+      return Err(format!("truncated IXTLFX01 entry at cell {cell_idx}"));
+    }
+    let mut pos = 0usize;
+    // Fast path while at least 9 bytes remain in `buf` (1 len byte + up to 8 payload bytes).
+    while cell_idx < cells && pos + 9 <= buf.len() {
+      let len_byte = buf[pos];
+      if len_byte == 0 {
+        pos += 1;
+        cell_idx += 1;
+        continue;
+      }
+      let len = usize::from(len_byte);
+      if len > 8 {
+        return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
+      }
+      let entry = &buf[pos + 1..pos + 1 + len];
+      let mut tmp = [0u8; 8];
+      tmp[..len].copy_from_slice(entry);
+      let x = u64::from_le_bytes(tmp);
+      if x >= Val::ORDER_U64 {
+        return Err(format!(
+          "IXTLFX01 entry {x} at cell {cell_idx} is not below Goldilocks modulus"
+        ));
+      }
+      values[cell_idx] = Val::from_u64(x);
+      pos += 1 + len;
+      cell_idx += 1;
+    }
+    r.consume(pos);
+    // Slow boundary path for the final <= 8 bytes of `buf` (or exact EOF).
+    if cell_idx < cells {
+      let mut lb = [0u8; 1];
+      r.read_exact(&mut lb).map_err(|e| {
+        format!("truncated IXTLFX01 entry at cell {cell_idx}: {e}")
+      })?;
+      let len = usize::from(lb[0]);
+      if len == 0 {
+        cell_idx += 1;
+        continue;
+      }
+      if len > 8 {
+        return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
+      }
+      let mut tmp = [0u8; 8];
+      r.read_exact(&mut tmp[..len]).map_err(|e| {
+        format!("malformed IXTLFX01 entry at cell {cell_idx}: {e}")
+      })?;
+      let x = u64::from_le_bytes(tmp);
+      if x >= Val::ORDER_U64 {
+        return Err(format!(
+          "IXTLFX01 entry {x} at cell {cell_idx} is not below Goldilocks modulus"
+        ));
+      }
+      values[cell_idx] = Val::from_u64(x);
+      cell_idx += 1;
+    }
+  }
+  Ok(Some(RowMajorMatrix::new(values, width)))
+}
+
+fn read_single_fixed_block_from_path(
+  path: &std::path::Path,
+  expected_rows: usize,
+  expected_width: usize,
+) -> Result<RowMajorMatrix<Val>, String> {
+  let file = std::fs::File::open(path)
+    .map_err(|e| format!("open FIXED.bin {}: {e}", path.display()))?;
+  let mut reader = std::io::BufReader::with_capacity(4 * 1024 * 1024, file);
+  let mat = read_fixed_block_from_reader(&mut reader, false)?
+    .ok_or("empty FIXED.bin")?;
+  let trailing = std::io::BufRead::fill_buf(&mut reader)
+    .map_err(|e| format!("check FIXED.bin EOF: {e}"))?;
+  if !trailing.is_empty() {
+    return Err("FIXED.bin has trailing bytes after IXTLFX01 block".into());
+  }
+  if mat.height() != expected_rows || mat.width() != expected_width {
+    return Err(format!(
+      "FIXED.bin dimensions ({} x {}) != expected ({expected_rows} x {expected_width})",
+      mat.height(),
+      mat.width()
+    ));
+  }
+  Ok(mat)
+}
+
+fn read_fixed_blocks_from_path(
+  path: &std::path::Path,
+) -> Result<Vec<RowMajorMatrix<Val>>, String> {
+  let file = std::fs::File::open(path)
+    .map_err(|e| format!("open tables.bin {}: {e}", path.display()))?;
+  let mut reader = std::io::BufReader::with_capacity(4 * 1024 * 1024, file);
+  let mut out = Vec::new();
+  while let Some(mat) = read_fixed_block_from_reader(&mut reader, true)? {
+    out.push(mat);
+  }
+  Ok(out)
+}
+
 impl Tiling2FixedMatrices {
+  /// Stream `fixed_path` (and optional `tables_path` for Option B) directly
+  /// from disk into `RowMajorMatrix<Val>` without allocating a duplicate
+  /// multi-GiB raw file buffer in RAM.
+  pub fn load_from_paths(
+    layout: &Tiling2Layout,
+    fixed_path: &std::path::Path,
+    tables_path: Option<&std::path::Path>,
+  ) -> Result<Self, String> {
+    match &layout.kind {
+      Tiling2LayoutKind::SingleCircuit(sc) => {
+        let fixed =
+          read_single_fixed_block_from_path(fixed_path, sc.rows, sc.fixed_width)?;
+        validate_single_circuit_fixed(sc, &fixed)?;
+        Ok(Self::SingleCircuit(fixed))
+      },
+      Tiling2LayoutKind::MixedCompact(_) => {
+        let shard_fixed = read_single_fixed_block_from_path(
+          fixed_path,
+          layout.places,
+          layout.shard_fixed_width,
+        )?;
+        let compact_fixed = if layout.compact.is_empty() {
+          Vec::new()
+        } else {
+          let tp = tables_path
+            .ok_or("mixed-compact tiling2 layout requires tables.bin path")?;
+          let blocks = read_fixed_blocks_from_path(tp)?;
+          if blocks.len() != layout.compact.len() {
+            return Err(format!(
+              "tables.bin has {} blocks, layout expects {} compact tables",
+              blocks.len(),
+              layout.compact.len()
+            ));
+          }
+          for (i, (blk, meta)) in blocks.iter().zip(&layout.compact).enumerate()
+          {
+            if blk.height() != meta.rows || blk.width() != meta.fixed_width {
+              return Err(format!(
+                "tables.bin block {i} shape ({} x {}) != compact[{i}] ({} x {})",
+                blk.height(),
+                blk.width(),
+                meta.rows,
+                meta.fixed_width
+              ));
+            }
+          }
+          blocks
+        };
+        Ok(Self::MixedCompact { shard_fixed, compact_fixed })
+      },
+    }
+  }
+
   /// Parse `fixed_bytes` (and `tables_bytes` for Option B) against `layout`.
   pub fn load(
     layout: &Tiling2Layout,
@@ -4002,6 +4190,87 @@ pub(crate) struct BuiltTiling2Inputs {
   pub(crate) names: Vec<String>,
 }
 
+/// Deterministically compute the per-circuit target row heights matching
+/// [`build_tiling2_circuit_inputs`] without moving or committing preprocessed
+/// matrices (used so `Hop 2.5` can pack & drop wide Aiur traces BEFORE
+/// `System::new_shared` allocates preprocessed LDEs/Merkle trees).
+pub(crate) fn compute_tiling2_target_heights(
+  layout: &Tiling2Layout,
+  log_blowup: usize,
+  max_log_arity: usize,
+  min_log: usize,
+  max_valid_log: usize,
+  stage_1_pinning: bool,
+  align_fri_heights: bool,
+) -> Result<Vec<usize>, String> {
+  let _ = log_blowup;
+  let min_height = 1usize << min_log;
+  let mut target_heights: Vec<usize> = Vec::new();
+  match &layout.kind {
+    Tiling2LayoutKind::SingleCircuit(sc) => {
+      let log_h = sc.rows.ilog2() as usize;
+      if log_h < min_log || log_h > max_valid_log {
+        return Err(format!(
+          "single_circuit height 2^{log_h} outside admissible [{min_log}, {max_valid_log}]"
+        ));
+      }
+      target_heights.push(sc.rows);
+    },
+    Tiling2LayoutKind::MixedCompact(mc) => {
+      let shard_raw_log =
+        layout.places.max(min_height).next_power_of_two().ilog2() as usize;
+      let wu_raw_logs: Vec<usize> = mc
+        .wide_units
+        .iter()
+        .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
+        .collect();
+      let compact_raw_logs: Vec<usize> = layout
+        .compact
+        .iter()
+        .map(|meta| {
+          meta.rows.max(min_height).next_power_of_two().ilog2() as usize
+        })
+        .collect();
+      let max_log = shard_raw_log
+        .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
+        .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));
+      if max_log > max_valid_log {
+        return Err(format!(
+          "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
+        ));
+      }
+      let mla = max_log_arity.max(1);
+      let align_log = |raw: usize| -> usize {
+        if !align_fri_heights || mla <= 1 || raw >= max_log {
+          raw
+        } else {
+          let rem = (max_log - raw) % mla;
+          if rem == 0 { raw } else { raw + rem }
+        }
+      };
+      let shard_h = 1usize << align_log(shard_raw_log);
+      for _ in &mc.narrow_circuits {
+        target_heights.push(shard_h);
+      }
+      for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
+        let wu_log = if stage_1_pinning
+          && (wu.circuit.main_width > 512
+            || (wu.circuit.main_width > 64 && raw_log >= 18))
+        {
+          raw_log
+        } else {
+          align_log(raw_log)
+        };
+        target_heights.push(1usize << wu_log);
+      }
+      for &raw_log in &compact_raw_logs {
+        target_heights.push(1usize << align_log(raw_log));
+      }
+    },
+  }
+  Ok(target_heights)
+}
+
 pub(crate) fn build_tiling2_circuit_inputs(
   layout: &Tiling2Layout,
   fixed: &mut Tiling2FixedMatrices,
@@ -5970,6 +6239,10 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
 
   fn width(&self) -> usize {
     self.0.width()
+  }
+
+  fn as_host_matrix_arc(&self) -> Option<Arc<RowMajorMatrix<Val>>> {
+    Some(Arc::clone(&self.0))
   }
 
   fn write_rows(&self, first: usize, output: &mut [Val]) {

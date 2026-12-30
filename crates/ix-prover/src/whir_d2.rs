@@ -88,14 +88,26 @@ pub const HOP4_PUB_IO_DOMAIN: &[u8; 16] = b"ix/whir/hop4/v2\0";
 /// Domain-separation prefix for `Hop 3` `pub_io_bytes` (`16 B`, §3.2).
 pub const HOP3_PUB_IO_DOMAIN: &[u8; 16] = b"ix/whir/hop3/v2\0";
 
-/// Pinned `aggregation-v7-vk64` hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_VK64_HEX: &str = "c9aca6259c10e98f0bdc9384710bf63ee4b69bbd76301785dbcb74f51d9a5754b9a82f811d63caf6fe2d428a0cbc291b04fc44fa0fe90b11a4b5b413ac6af14c";
+/// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
+pub const AGGREGATION_V7_VK64_HEX: &str = "1e4e9748467de8e08baff5fea11e3ab2a9038a409777b055202fcb1a53739217c84c332add297e4fd596121727eb5e20d47681c5202af17d585cb2fc2ef23c4e";
 
-/// Pinned `aggregation-v7-a-vk64` (`ix-aggr-v7-a-w2`) hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_A_VK64_HEX: &str = "59d5ea6b6985ffc03af6d6af8bc8919dc3ce41a5b0a4f28f55d63832cf01efd9f35fbb6a49b5b569ff9c4c5bea00417868651da5f3697da09a3f1b6ac9f79080";
+/// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-a` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
+pub const AGGREGATION_V7_A_VK64_HEX: &str = "349ee93e1db0f1b31cce495f28b463ee9f4a845a5d47dfcd07f01188ab8e65b20c9b72d3ff79aefa8a7292a010ec6b99ff72af78d318364c064724c8d72e22e9";
 
-/// Pinned `aggregation-v7-c-vk64` (`ix-aggr-v7-c-w2`) hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_C_VK64_HEX: &str = "bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe";
+/// Pinned Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-a` (`FixedHopV7Full` narrow-tiling shrinker for `aggregation-v7-a`) authenticated VK hex digest from `tools/formal-aiur.keys`.
+pub const HOP25_TILING2_V7_A_VK64_HEX: &str = "73178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c3";
+
+/// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-c` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
+pub const AGGREGATION_V7_C_VK64_HEX: &str = "e3b8063c8e78497fd16109232192df21ba66b9aa5c36f04e207e2c3aa92dfbf521a56047d3c328ffe2d2968d290a3df0e4ba5f110d05c3f5f635011579bf4c31";
+
+/// Pinned Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-c` (`FixedHopV7Full` narrow-tiling shrinker for `aggregation-v7-c`) authenticated VK hex digest from `tools/formal-aiur.keys`.
+pub const HOP25_TILING2_V7_C_VK64_HEX: &str = "aa498ac37b9ad9e36ab8cb83306b1c587dd520c0f663f24ad40116e86eda9626f53be16264fff9253ca71d1be0658e8120e0c5d0d97f88255851ea136958c32d";
+
+/// Optional alias for Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-c` authenticated VK slot.
+pub const AGGREGATION_V7_C_VK64_HEX_OPT: Option<&str> = Some(AGGREGATION_V7_C_VK64_HEX);
+
+/// Optional alias for Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-c` authenticated VK slot.
+pub const HOP25_TILING2_V7_C_VK64_HEX_OPT: Option<&str> = Some(HOP25_TILING2_V7_C_VK64_HEX);
 
 /// Structured error type for Option D2 `WhirEnvelopeHeaderV2` coding, validation, and proving.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -315,6 +327,28 @@ impl Hop3Tier {
     }
   }
 
+  /// Capacity rank (`Shard1 < Shards5 < Shards8`) for taking the larger of shard-based and trace-based tiers.
+  #[inline]
+  pub const fn capacity_rank(self) -> u8 {
+    match self {
+      Self::Shard1 => 0,
+      Self::Shards5 => 1,
+      Self::Shards8 => 2,
+    }
+  }
+
+  /// Parse a CLI `Hop3Tier` flag (`s1`, `s5`, `s8`).
+  pub fn parse(raw: &str) -> Result<Self, WhirD2Error> {
+    match raw.to_ascii_lowercase().as_str() {
+      "s1" | "1" | "shard1" => Ok(Self::Shard1),
+      "s5" | "5" | "shards5" => Ok(Self::Shards5),
+      "s8" | "8" | "shards8" => Ok(Self::Shards8),
+      other => Err(WhirD2Error::InvalidConfig(format!(
+        "unknown Hop3Tier {other:?} (expected `s1`, `s5`, or `s8`)"
+      ))),
+    }
+  }
+
   /// Automatic minimal `Hop 3` tier selector (`S = 1 -> s1`, `2..=5 -> s5`, `6..=8 -> s8`).
   pub const fn select_for_shards(shards: usize) -> Result<Self, WhirD2Error> {
     match shards {
@@ -350,17 +384,24 @@ impl Hop3Tier {
   }
 }
 
-/// Frozen pinned Pure Protocol `v7` aggregation programs (`tools/formal-aiur.keys` §3.1).
+/// Frozen pinned Option 1A (`DOM_V7_VK_AUTH`) Pure Protocol `v7` inner programs (`tools/formal-aiur.keys` §3.1).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PinnedAggrV7Vk {
   AggregationV7,
   AggregationV7A,
   AggregationV7C,
+  Hop25Tiling2V7A,
+  Hop25Tiling2V7C,
 }
 
 impl PinnedAggrV7Vk {
-  pub const ALL: [Self; 3] =
-    [Self::AggregationV7, Self::AggregationV7A, Self::AggregationV7C];
+  pub const ALL: [Self; 5] = [
+    Self::AggregationV7,
+    Self::AggregationV7A,
+    Self::AggregationV7C,
+    Self::Hop25Tiling2V7A,
+    Self::Hop25Tiling2V7C,
+  ];
 
   #[inline]
   pub const fn program_name(self) -> &'static str {
@@ -368,7 +409,15 @@ impl PinnedAggrV7Vk {
       Self::AggregationV7 => "aggregation-v7",
       Self::AggregationV7A => "aggregation-v7-a",
       Self::AggregationV7C => "aggregation-v7-c",
+      Self::Hop25Tiling2V7A => "hop25-tiling2-v7-a",
+      Self::Hop25Tiling2V7C => "hop25-tiling2-v7-c",
     }
+  }
+
+  /// True iff this pinned inner VK is a `Hop 2.5` narrow-tiling shrinker (`FixedHopV7Full`).
+  #[inline]
+  pub const fn is_hop25(self) -> bool {
+    matches!(self, Self::Hop25Tiling2V7A | Self::Hop25Tiling2V7C)
   }
 
   #[inline]
@@ -377,6 +426,8 @@ impl PinnedAggrV7Vk {
       Self::AggregationV7 => AGGREGATION_V7_VK64_HEX,
       Self::AggregationV7A => AGGREGATION_V7_A_VK64_HEX,
       Self::AggregationV7C => AGGREGATION_V7_C_VK64_HEX,
+      Self::Hop25Tiling2V7A => HOP25_TILING2_V7_A_VK64_HEX,
+      Self::Hop25Tiling2V7C => HOP25_TILING2_V7_C_VK64_HEX,
     }
   }
 
@@ -389,9 +440,34 @@ impl PinnedAggrV7Vk {
   }
 }
 
-/// Returns `true` iff `d` matches one of the 3 frozen `aggregation-v7{,-a,-c}-vk64` digests.
+/// Returns `true` iff `d` matches a pinned `Hop 2.5` narrow-tiling shrinker VK
+/// (`hop25-tiling2-v7-a` or optional `hop25-tiling2-v7-c` once populated).
+pub fn is_pinned_hop25_vk64(d: &Digest64) -> bool {
+  if PinnedAggrV7Vk::from_digest64(d).is_some_and(PinnedAggrV7Vk::is_hop25) {
+    return true;
+  }
+  if let Some(hex) = HOP25_TILING2_V7_C_VK64_HEX_OPT
+    && digest64_from_hex(hex).is_ok_and(|pin| &pin == d)
+  {
+    return true;
+  }
+  false
+}
+
+/// Returns `true` iff `d` matches one of the frozen Option 1A (`DOM_V7_VK_AUTH`) pinned inner VKs
+/// (including optional `aggregation-v7-c` / `hop25-tiling2-v7-c` slots once populated).
 pub fn is_pinned_aggr_v7_vk64(d: &Digest64) -> bool {
-  PinnedAggrV7Vk::from_digest64(d).is_some()
+  if PinnedAggrV7Vk::from_digest64(d).is_some() {
+    return true;
+  }
+  for opt_hex in [AGGREGATION_V7_C_VK64_HEX_OPT, HOP25_TILING2_V7_C_VK64_HEX_OPT] {
+    if let Some(hex) = opt_hex
+      && digest64_from_hex(hex).is_ok_and(|pin| &pin == d)
+    {
+      return true;
+    }
+  }
+  false
 }
 
 /// Parses a 128-char hex string into a canonical `Digest64`.
@@ -430,8 +506,9 @@ pub fn digest64_to_hex(d: &Digest64) -> String {
   out
 }
 
-/// Extracts and header-checks the 64-byte `*-vk64` (`vkBytes[6..70)`) from dense layout-8
-/// Pure Protocol `v7` verifying-key bytes.
+/// Extracts and header-checks the 64-byte raw `*-vk64` (`vkBytes[6..70)`) from dense layout-8
+/// Pure Protocol `v7` verifying-key bytes (used by `F9 00` headers; for `Hop 3` / `CertiWHIR` v2,
+/// use [`extract_v7_vk_auth64_from_key_bytes`] which binds `prep_commit` and FRI params!).
 pub fn extract_v7_vk64_from_key_bytes(vk_bytes: &[u8]) -> Result<Digest64, WhirD2Error> {
   if vk_bytes.len() < 70 {
     return Err(WhirD2Error::MalformedV7Key(format!(
@@ -449,6 +526,19 @@ pub fn extract_v7_vk64_from_key_bytes(vk_bytes: &[u8]) -> Result<Digest64, WhirD
   }
   let arr: [u8; 64] = vk_bytes[6..70].try_into().unwrap();
   Ok(bytes_to_digest64(&arr))
+}
+
+/// Strictly decodes dense layout-8 Pure Protocol `v7` verifying-key bytes and computes the
+/// Option 1A (`DOM_V7_VK_AUTH`, `"ix/v7/vk/auth\0\0\0"`) authenticated VK digest binding
+/// `v7_vk_digest_64`, `stage_1_pinning`, `cap_height`, ALL FRI params, `n_circ`, per-circuit
+/// `(prep_h, prep_idx, num_publics=20)`, `has_prep`, and `prep_commit`.
+pub fn extract_v7_vk_auth64_from_key_bytes(
+  vk_bytes: &[u8],
+  enforce_cdhz25_floor: bool,
+) -> Result<Digest64, WhirD2Error> {
+  let sys = whir_prover::decode_v7_key_bytes(vk_bytes, enforce_cdhz25_floor)
+    .map_err(|e| WhirD2Error::MalformedV7Key(format!("{e:?}")))?;
+  Ok(sys.vk_auth_digest_64())
 }
 
 /// Decodes bincode `Vec<Vec<Val>>` claims strictly (`< p`, exact EOF) and computes the
@@ -987,8 +1077,11 @@ pub struct WhirD2CompressConfig {
   pub enforce_size_cap: bool,
   /// Enforce locked Option A / Path I production geometry (`m_4 = 23` / `m = 24` trans, `C = 20`).
   pub enforce_prod_geometry: bool,
-  /// Optional panel-stream column count for Round-0 LDE memory bounding (`None` = auto).
+  /// Optional panel-stream column count for Round-0 LDE memory bounding (`None` = auto `Some(4)` for `m >= 24`).
   pub panel_cols: Option<usize>,
+  /// Optional explicit `Hop3Tier` override (e.g., `Some(Hop3Tier::Shards5)` `m = 26` for
+  /// `Hop 2.5` narrow-tiling 1-shard proofs which need `~7.9M–12.5M` `CoreChipAir` v2 macro-rows).
+  pub hop3_tier_override: Option<Hop3Tier>,
 }
 
 impl WhirD2CompressConfig {
@@ -1002,6 +1095,7 @@ impl WhirD2CompressConfig {
       enforce_size_cap: true,
       enforce_prod_geometry: true,
       panel_cols: None,
+      hop3_tier_override: None,
     }
   }
 
@@ -1015,6 +1109,7 @@ impl WhirD2CompressConfig {
       enforce_size_cap: true,
       enforce_prod_geometry: true,
       panel_cols: None,
+      hop3_tier_override: None,
     }
   }
 
@@ -1028,6 +1123,7 @@ impl WhirD2CompressConfig {
       enforce_size_cap: true,
       enforce_prod_geometry: true,
       panel_cols: None,
+      hop3_tier_override: None,
     }
   }
 
@@ -1041,6 +1137,7 @@ impl WhirD2CompressConfig {
       enforce_size_cap: true,
       enforce_prod_geometry: true,
       panel_cols: None,
+      hop3_tier_override: None,
     }
   }
 
@@ -1065,6 +1162,12 @@ impl WhirD2CompressConfig {
   #[must_use]
   pub const fn with_panel_cols(mut self, panel_cols: Option<usize>) -> Self {
     self.panel_cols = panel_cols;
+    self
+  }
+
+  #[must_use]
+  pub const fn with_hop3_tier_override(mut self, tier: Option<Hop3Tier>) -> Self {
+    self.hop3_tier_override = tier;
     self
   }
 
@@ -1170,6 +1273,9 @@ pub struct WhirD2InnerProof {
   pub hop3_proof_bytes: usize,
   /// Hop-4 prover stats (timings + byte breakdown).
   pub stats: whir_prover::Hop4ProofStats,
+  /// When `via_m24_bridge` runs (`Hop 3 -> Hop 4a m=24 trans -> Hop 4b m=23 ZK`),
+  /// the intermediate standalone `Hop 4a` `F9 04` inner envelope (`pack_hop4_envelope`).
+  pub hop4a_inner_envelope: Option<Vec<u8>>,
 }
 
 /// Verified output of [`WhirD2Compressor::compress_batch_proof`].
@@ -1184,11 +1290,20 @@ pub struct WhirD2CompressedEnvelope {
   /// Final canonical bound envelope (`141 B` `WhirEnvelopeHeaderV2 || hop4_inner_envelope`),
   /// strictly `< 512,000 B` (Transparent) or `< 560,000 B` (ZK).
   pub envelope: Vec<u8>,
+  /// When `via_m24_bridge` ran (`F9 05` ZK over `Hop 4a` `m = 24` transparent),
+  /// the verified standalone `F9 04` Transparent envelope (`< 512,000 B`).
+  pub hop4a_transparent_envelope: Option<Vec<u8>>,
 }
 
 /// Pluggable Option D2 prover/verifier backend trait matching W2's `Hop3V7AggrAir` + `Hop4WhirVerAir`
 /// (`whir-prover/src/{hop3_v7_aggr_air,hop4_whir_ver_air}.rs`).
 pub trait WhirD2Backend {
+  /// Derive the Option 1A (`DOM_V7_VK_AUTH`) authenticated inner VK digest from layout-8
+  /// verifying-key bytes. Production backends MUST decode the full VK and bind `prep_commit`.
+  fn derive_inner_vk_digest_64(&self, aggr_vk_bytes: &[u8]) -> Result<Digest64, WhirD2Error> {
+    extract_v7_vk_auth64_from_key_bytes(aggr_vk_bytes, true)
+  }
+
   fn prove_hop3_and_hop4(
     &self,
     req: &WhirD2ProveRequest<'_>,
@@ -1222,6 +1337,30 @@ pub fn strip_v7_batch_proof_framing(batch_proof_bytes: &[u8]) -> Result<&[u8], W
   } else {
     Ok(batch_proof_bytes.strip_prefix(b"IXV7AG0\0").unwrap_or(batch_proof_bytes))
   }
+}
+
+/// Executes `PROG_VERIFY_BATCH_V7` in the `MicroVM` over `(aggr_vk_bytes, batch_proof_bytes)`
+/// and returns `(steps, needed_macro_rows, tier)` where `tier` is the smallest [`Hop3Tier`]
+/// (`s1 m=24` -> `s5 m=26` -> `s8 m=27`) accommodating both `shard_count` and the exact trace!
+pub fn select_minimal_hop3_tier_for_v7_batch(
+  aggr_vk_bytes: &[u8],
+  batch_proof_bytes: &[u8],
+  shard_count: usize,
+  enforce_cdhz25_floor: bool,
+) -> Result<(usize, usize, Hop3Tier), WhirD2Error> {
+  let shard_tier = Hop3Tier::select_for_shards(shard_count)?;
+  let raw_batch = strip_v7_batch_proof_framing(batch_proof_bytes)?;
+  let sys = whir_prover::decode_v7_key_bytes(aggr_vk_bytes, enforce_cdhz25_floor)
+    .map_err(|e| WhirD2Error::MalformedV7Key(format!("{e:?}")))?;
+  let pb_proof = whir_prover::decode_v7_pinned_batch_proof(raw_batch)
+    .map_err(|e| WhirD2Error::BackendFailed(format!("decode v7 batch proof: {e:?}")))?;
+  let (steps, needed_macro, wire_min_tier) =
+    whir_prover::estimate_hop3_min_tier(&sys, &pb_proof, enforce_cdhz25_floor)
+      .map_err(|e| WhirD2Error::BackendFailed(format!("Hop 3 auto-tier estimate: {e:?}")))?;
+  let trace_tier = Hop3Tier::from_wire_tier(wire_min_tier);
+  let chosen =
+    if trace_tier.capacity_rank() >= shard_tier.capacity_rank() { trace_tier } else { shard_tier };
+  Ok((steps, needed_macro, chosen))
 }
 
 /// Resolve [`WhirBackend`] from [`WhirDevice`], failing closed on mismatched CUDA devices or CPU builds.
@@ -1314,6 +1453,10 @@ impl LiveW2ProverBackend {
 }
 
 impl WhirD2Backend for LiveW2ProverBackend {
+  fn derive_inner_vk_digest_64(&self, aggr_vk_bytes: &[u8]) -> Result<Digest64, WhirD2Error> {
+    extract_v7_vk_auth64_from_key_bytes(aggr_vk_bytes, self.enforce_cdhz25_floor)
+  }
+
   fn prove_hop3_and_hop4(
     &self,
     req: &WhirD2ProveRequest<'_>,
@@ -1321,7 +1464,7 @@ impl WhirD2Backend for LiveW2ProverBackend {
     let raw_batch = strip_v7_batch_proof_framing(req.batch_proof_bytes)?;
     let sys = whir_prover::decode_v7_key_bytes(req.aggr_vk_bytes, self.enforce_cdhz25_floor)
       .map_err(|e| WhirD2Error::MalformedV7Key(format!("{e:?}")))?;
-    if sys.vk_digest_64 != req.inner_vk_digest_64 {
+    if sys.vk_auth_digest_64() != req.inner_vk_digest_64 {
       return Err(WhirD2Error::InnerVkMismatch);
     }
     let pb_proof = whir_prover::decode_v7_pinned_batch_proof(raw_batch)
@@ -1356,25 +1499,38 @@ impl WhirD2Backend for LiveW2ProverBackend {
         .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop 4 trans params: {e:?}")))?;
     }
 
+    // Auto-enable 4-column Round-0 LDE paneling for `log_n >= 24` or large LDE domains `>= 2^28`
+    // (essential on `m = 26` `Shards5`, `m = 27` `Shards8`, and `m = 23/24` `b0 = 8/9` where
+    // unpaneled 20-col Round-0 LDE needs `320–640 GiB` > `249 GiB` host RAM!).
+    let hop3_panel_cols = self.panel_cols.or_else(|| {
+      (hop3_params.log_n >= 24 || hop3_params.log_domain_at_round(0) >= 28).then_some(4)
+    });
+    let hop4_panel_cols = self.panel_cols.or_else(|| {
+      (hop4a_params.log_n >= 24
+        || hop4_params.log_n >= 24
+        || hop4_params.log_domain_at_round(0) >= 28)
+      .then_some(4)
+    });
+
     let (hop3_proof, _hop3_root0, _hop3_stats, hop3_rom) = whir_prover::prove_hop3_transparent(
       &sys,
       &pb_proof,
       hop3_params,
       self.enforce_cdhz25_floor,
       backend,
-      self.panel_cols,
+      hop3_panel_cols,
     )
     .map_err(|e| WhirD2Error::BackendFailed(format!("Hop 3 prove_hop3_transparent: {e:?}")))?;
 
     let wire_preset = req.preset.to_wire_preset();
     let wire_tier = req.hop3_tier.to_wire_tier();
-    let (full_envelope, hop4_root0, stats) = if req.via_m24_bridge {
+    let (full_envelope, hop4_root0, stats, hop4a_inner_envelope) = if req.via_m24_bridge {
       if !req.mode.is_zk() {
         return Err(WhirD2Error::InvalidConfig(
           "via_m24_bridge is only valid for F9 05 ZK envelopes".into(),
         ));
       }
-      let (env, root0, st, _hop4a_proof) = whir_prover::prove_hop4_bridged_zk_seeded(
+      let (env, root0, st, hop4a_proof) = whir_prover::prove_hop4_bridged_zk_seeded(
         hop3_params,
         &hop3_rom,
         hop4a_params,
@@ -1385,15 +1541,15 @@ impl WhirD2Backend for LiveW2ProverBackend {
         &req.claim_digest_64,
         &hop3_proof,
         backend,
-        self.panel_cols,
+        hop4_panel_cols,
         req.zk_seed,
       )
       .map_err(|e| {
         WhirD2Error::BackendFailed(format!("Hop 4b prove_hop4_bridged_zk_seeded: {e:?}"))
       })?;
-      (env, root0, st)
+      (env, root0, st, Some(hop4a_proof))
     } else if req.mode.is_zk() {
-      whir_prover::prove_hop4_bound_zk_seeded(
+      let (env, root0, st) = whir_prover::prove_hop4_bound_zk_seeded(
         hop3_params,
         &hop3_rom,
         hop4_params,
@@ -1403,14 +1559,15 @@ impl WhirD2Backend for LiveW2ProverBackend {
         &req.claim_digest_64,
         &hop3_proof,
         backend,
-        self.panel_cols,
+        hop4_panel_cols,
         req.zk_seed,
       )
       .map_err(|e| {
         WhirD2Error::BackendFailed(format!("Hop 4 prove_hop4_bound_zk_seeded: {e:?}"))
-      })?
+      })?;
+      (env, root0, st, None)
     } else {
-      whir_prover::prove_hop4_bound_transparent(
+      let (env, root0, st) = whir_prover::prove_hop4_bound_transparent(
         hop3_params,
         &hop3_rom,
         hop4_params,
@@ -1420,11 +1577,12 @@ impl WhirD2Backend for LiveW2ProverBackend {
         &req.claim_digest_64,
         &hop3_proof,
         backend,
-        self.panel_cols,
+        hop4_panel_cols,
       )
       .map_err(|e| {
         WhirD2Error::BackendFailed(format!("Hop 4 prove_hop4_bound_transparent: {e:?}"))
-      })?
+      })?;
+      (env, root0, st, None)
     };
 
     if full_envelope.len() <= WHIR_ENVELOPE_HEADER_V2_LEN {
@@ -1437,6 +1595,7 @@ impl WhirD2Backend for LiveW2ProverBackend {
       hop4_root0,
       hop3_proof_bytes: hop3_proof.len(),
       stats,
+      hop4a_inner_envelope,
     })
   }
 
@@ -1514,6 +1673,7 @@ impl WhirD2Compressor<LiveW2ProverBackend> {
       enforce_size_cap: true,
       enforce_prod_geometry: true,
       panel_cols: None,
+      hop3_tier_override: None,
     };
     Self::with_live_backend(cfg).verify_envelope(
       expected_inner_vk,
@@ -1569,11 +1729,21 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
     custom_hop4_params: Option<WhirParams>,
   ) -> Result<WhirD2CompressedEnvelope, WhirD2Error> {
     self.config.validate()?;
-    let hop3_tier = Hop3Tier::select_for_shards(shard_count)?;
-    let inner_vk_digest_64 = extract_v7_vk64_from_key_bytes(aggr_vk_bytes)?;
+    let inner_vk_digest_64 = self.backend.derive_inner_vk_digest_64(aggr_vk_bytes)?;
     if self.config.require_pinned_vk && !is_pinned_aggr_v7_vk64(&inner_vk_digest_64) {
       return Err(WhirD2Error::UnpinnedInnerVk(digest64_to_hex(&inner_vk_digest_64)));
     }
+    let hop3_tier = if let Some(ov) = self.config.hop3_tier_override {
+      if shard_count == 0 || shard_count > ov.max_shards() {
+        return Err(WhirD2Error::InvalidShardCount(shard_count));
+      }
+      ov
+    } else if shard_count == 1 && is_pinned_hop25_vk64(&inner_vk_digest_64) {
+      // `Hop 2.5` narrow-tiling 1-shard proofs require `Hop3Tier::Shards5` (`m = 26`).
+      Hop3Tier::Shards5
+    } else {
+      Hop3Tier::select_for_shards(shard_count)?
+    };
     let claim_digest_64 = v7_claim_digest64_from_bincode(claims_bytes)?;
     let hop3_params = custom_hop3_params.unwrap_or_else(|| hop3_tier.hop3_whir_params());
     let hop3_vk_digest_64 =
@@ -1679,6 +1849,58 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
       ));
     }
 
+    let hop4a_transparent_envelope = if let Some(hop4a_inner) = inner.hop4a_inner_envelope {
+      let trans_hdr = if self.config.enforce_prod_geometry {
+        WhirEnvelopeHeaderV2::new_prod(
+          false,
+          self.config.preset,
+          hop3_tier,
+          inner_vk_digest_64,
+          claim_digest_64,
+        )
+      } else {
+        WhirEnvelopeHeaderV2 {
+          zk: false,
+          preset: self.config.preset,
+          log_n: u16::try_from(hop4_m24_params.log_n).unwrap_or(WHIR_PROD_M24_LOG_N),
+          query_pow_bits: u8::try_from(hop4_m24_params.query_pow_bits)
+            .unwrap_or(WHIR_PROD_M24_TRANS_QPOW),
+          num_cols: u8::try_from(hop4_m24_params.num_cols).unwrap_or(WHIR_PROD_NUM_COLS),
+          fixed_outer_shape: true,
+          hop3_tier,
+          via_m24_bridge: false,
+          salt_bytes: 0,
+          inner_vk_digest_64,
+          claim_digest_64,
+        }
+      };
+      let trans_hdr_bytes = trans_hdr.encode(self.config.enforce_prod_geometry)?;
+      let trans_len = WHIR_ENVELOPE_HEADER_V2_LEN + hop4a_inner.len();
+      let trans_cap = max_envelope_bytes_for_mode(false);
+      if self.config.enforce_size_cap && trans_len >= trans_cap {
+        return Err(WhirD2Error::EnvelopeOversized { size: trans_len, cap: trans_cap });
+      }
+      let mut trans_env = Vec::with_capacity(trans_len);
+      trans_env.extend_from_slice(&trans_hdr_bytes);
+      trans_env.extend_from_slice(&hop4a_inner);
+      let (vh, _) = self.verify_envelope_with_params(
+        &inner_vk_digest_64,
+        &claim_digest_64,
+        &trans_env,
+        Some(&hop3_params),
+        None,
+        Some(&hop4_m24_params),
+      )?;
+      if vh != trans_hdr {
+        return Err(WhirD2Error::BackendFailed(
+          "Hop 4a transparent self-verification header mismatch".into(),
+        ));
+      }
+      Some(trans_env)
+    } else {
+      None
+    };
+
     Ok(WhirD2CompressedEnvelope {
       header,
       hop3_vk_digest_64,
@@ -1687,6 +1909,7 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
       hop3_proof_bytes: inner.hop3_proof_bytes,
       stats: inner.stats,
       envelope,
+      hop4a_transparent_envelope,
     })
   }
 
@@ -1772,6 +1995,10 @@ mod tests {
   }
 
   impl WhirD2Backend for MockAcceptingBackend {
+    fn derive_inner_vk_digest_64(&self, aggr_vk_bytes: &[u8]) -> Result<Digest64, WhirD2Error> {
+      extract_v7_vk64_from_key_bytes(aggr_vk_bytes)
+    }
+
     fn prove_hop3_and_hop4(
       &self,
       req: &WhirD2ProveRequest<'_>,
@@ -1808,6 +2035,7 @@ mod tests {
           prove_ms: 0.0,
           verify_ms: 0.0,
         },
+        hop4a_inner_envelope: None,
       })
     }
 
@@ -1844,7 +2072,7 @@ mod tests {
 
   #[test]
   fn all_prod_presets_and_tiers_header_roundtrip() {
-    let vk = PinnedAggrV7Vk::AggregationV7C.digest64();
+    let vk = PinnedAggrV7Vk::Hop25Tiling2V7A.digest64();
     let cl = v7_claim_digest64_from_bincode(&sample_claims_bincode()).unwrap();
     for preset in [Hop4Preset::V7J, Hop4Preset::Cdhz25] {
       for zk in [false, true] {
@@ -2062,7 +2290,7 @@ mod tests {
 
   #[test]
   fn compressor_plumbing_pinned_vk_cap_and_live_backend_fail_closed_on_malformed() {
-    let vk_c = PinnedAggrV7Vk::AggregationV7C.digest64();
+    let vk_c = PinnedAggrV7Vk::AggregationV7A.digest64();
     let vk_bytes = synthetic_layout8_vk(&vk_c);
     let claims = sample_claims_bincode();
 
@@ -2121,6 +2349,15 @@ mod tests {
       Err(WhirD2Error::InvalidGeometry { .. })
     ));
 
+    // 2b. 1-shard `Hop25Tiling2V7A` auto-selects `Hop3Tier::Shards5` (`m = 26`, bridged ZK).
+    let vk_h25 = PinnedAggrV7Vk::Hop25Tiling2V7A.digest64();
+    let vk_h25_bytes = synthetic_layout8_vk(&vk_h25);
+    let out_h25 = comp
+      .compress_batch_proof(&vk_h25_bytes, &claims, &[0u8; 16], 1)
+      .expect("mock D2 Hop 2.5 1-shard compress must succeed");
+    assert_eq!(out_h25.header.hop3_tier, Hop3Tier::Shards5);
+    assert!(out_h25.header.via_m24_bridge);
+
     // 3. Unpinned VK fails closed before invoking backend.
     let mut bad_vk = vk_c;
     bad_vk[0] ^= 1;
@@ -2145,22 +2382,23 @@ mod tests {
 
   #[test]
   fn kat_vectors_for_lean_rust_parity() {
-    // Hard cross-language KAT lock (Option A `m_4 = 23`): every constant below MUST match
-    // `Tests/Ix/WhirD2Tests.lean` bit-for-bit across Lean 4 and Rust (`claimDigest64`,
-    // all 3 `Hop3Tier` `hop3VkDigest64`, direct & bridged `141 B` `WhirEnvelopeHeaderV2`,
-    // `hop4aVkDigest64`, and `208 B` / `272 B` `hop4PubIoBytesOpt`).
+    // Hard cross-language KAT lock (Option A `m_4 = 23` + Option 1A `DOM_V7_VK_AUTH`):
+    // every constant below MUST match `Tests/Ix/WhirD2Tests.lean` bit-for-bit across
+    // Lean 4 and Rust (`claimDigest64`, all 3 `Hop3Tier` `hop3VkDigest64`, direct &
+    // bridged `141 B` `WhirEnvelopeHeaderV2`, `hop4aVkDigest64`, and `208 B`/`272 B`
+    // `hop4PubIoBytesOpt` anchored on `Hop25Tiling2V7A`).
     const KAT_CLAIM_DIGEST64_HEX: &str =
       "4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
-    const KAT_HOP3_VK_S1_V7C_HEX: &str =
-      "71736a519d1f8319109ed90b776ff2d0aadc0920791f686c3c107c65c650fdcbdfc99c510eb7954381958fd2c5fff7deb2b206e2dc7ab7106419b6498b2da2b6";
-    const KAT_HOP3_VK_S5_V7C_HEX: &str =
-      "8beae5957ca7f385033b2c5b845317f9cc95a1cbc3161ed1e7ddcf12f0e4d8088efd9da39160122eac99c5d7ae931811fa59bb873c3137a784067ddef92386ba";
-    const KAT_HOP3_VK_S8_V7C_HEX: &str =
-      "001c232d3e879de97f442fb5ce4011584db70f26a721a8ea6637dfc849ec228121691995a99d9d662f3b243ccd1d44779e767daae00dfb5fa9061a6204e5f018";
-    const KAT_HEADER141_CDHZ25_ZK_S5_V7C_HEX: &str =
-      "f9050006050217002214050240bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
+    const KAT_HOP3_VK_S1_H25A_HEX: &str =
+      "41eb9c271d1b026a116f7a8775d0ea630da34d58de58ab35cbe30e4bae143cf642bbf2ebe79f43d681b34cd86f75cf9c884c3a5c4cc792be40c7aa623f201cea";
+    const KAT_HOP3_VK_S5_H25A_HEX: &str =
+      "9d861222306ca9e62c9a3821ae1c6b7c6cd86b70ae790b4b2653fb8c230300c61ce2c86db428221eb4619b058637051880f592cc22a63d1c550f47b74c5b78fc";
+    const KAT_HOP3_VK_S8_H25A_HEX: &str =
+      "e5710a53b906f46a96ea0f934612ce860da137a73474a439ce3ef83d6b8b087e5bed0cd769eaa63f1a474198bce5c042aa118327592ab64aad0311a21f4a0140";
+    const KAT_HEADER141_CDHZ25_ZK_S5_H25A_HEX: &str =
+      "f905000605021700221405024073178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c34d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
     const KAT_PUB_IO_208_HASH_HEX: &str =
-      "c4b1eca3fce3fd0370def9131e12854d283060ba7e51dde51a902ee34ed79a140f38a5dd099d7a4ea216ec66960b88d0f4626e26f1139c26fc7f7e05bdcf106f";
+      "8740069430294729051f6142e1a06fc9c81864dda925f664a39af390e72bca0265ce36210cf69f50913f64c012376fc5e659bbeecd573d3384654818817bbaa5";
 
     let bytes_to_hex = |bs: &[u8]| -> String {
       const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -2175,65 +2413,69 @@ mod tests {
     let vk_v7 = PinnedAggrV7Vk::AggregationV7.digest64();
     let vk_a = PinnedAggrV7Vk::AggregationV7A.digest64();
     let vk_c = PinnedAggrV7Vk::AggregationV7C.digest64();
+    let vk_h25 = PinnedAggrV7Vk::Hop25Tiling2V7A.digest64();
+    let vk_h25c = PinnedAggrV7Vk::Hop25Tiling2V7C.digest64();
     assert_eq!(digest64_to_hex(&vk_v7), AGGREGATION_V7_VK64_HEX);
     assert_eq!(digest64_to_hex(&vk_a), AGGREGATION_V7_A_VK64_HEX);
     assert_eq!(digest64_to_hex(&vk_c), AGGREGATION_V7_C_VK64_HEX);
+    assert_eq!(digest64_to_hex(&vk_h25), HOP25_TILING2_V7_A_VK64_HEX);
+    assert_eq!(digest64_to_hex(&vk_h25c), HOP25_TILING2_V7_C_VK64_HEX);
 
     let cl = v7_claim_digest64_from_bincode(&sample_claims_bincode()).unwrap();
     assert_eq!(digest64_to_hex(&cl), KAT_CLAIM_DIGEST64_HEX);
 
-    let h3_s1 = compute_hop3_vk_digest64(Hop3Tier::Shard1, &vk_c);
-    let h3_s5 = compute_hop3_vk_digest64(Hop3Tier::Shards5, &vk_c);
-    let h3_s8 = compute_hop3_vk_digest64(Hop3Tier::Shards8, &vk_c);
-    assert_eq!(digest64_to_hex(&h3_s1), KAT_HOP3_VK_S1_V7C_HEX);
-    assert_eq!(digest64_to_hex(&h3_s5), KAT_HOP3_VK_S5_V7C_HEX);
-    assert_eq!(digest64_to_hex(&h3_s8), KAT_HOP3_VK_S8_V7C_HEX);
+    let h3_s1 = compute_hop3_vk_digest64(Hop3Tier::Shard1, &vk_h25);
+    let h3_s5 = compute_hop3_vk_digest64(Hop3Tier::Shards5, &vk_h25);
+    let h3_s8 = compute_hop3_vk_digest64(Hop3Tier::Shards8, &vk_h25);
+    assert_eq!(digest64_to_hex(&h3_s1), KAT_HOP3_VK_S1_H25A_HEX);
+    assert_eq!(digest64_to_hex(&h3_s5), KAT_HOP3_VK_S5_H25A_HEX);
+    assert_eq!(digest64_to_hex(&h3_s8), KAT_HOP3_VK_S8_H25A_HEX);
 
     let hdr = WhirEnvelopeHeaderV2::new_prod_direct_m23(
       true,
       Hop4Preset::Cdhz25,
       Hop3Tier::Shards5,
-      vk_c,
+      vk_h25,
       cl,
     );
     let hdr_bytes = hdr.encode(true).unwrap();
-    assert_eq!(bytes_to_hex(&hdr_bytes), KAT_HEADER141_CDHZ25_ZK_S5_V7C_HEX);
+    assert_eq!(bytes_to_hex(&hdr_bytes), KAT_HEADER141_CDHZ25_ZK_S5_H25A_HEX);
 
     // Option A bridged header (`m_4 = 23`, `via_m24_bridge = true`, flags byte = 0x0D) & hop4aVk KAT locks:
-    const KAT_HOP4A_VK_CDHZ25_S5_V7C_HEX: &str =
-      "f8a79b797726b33bcbe3f35b424293cc6b5a62068521f1f0eb043003725318156b5fb582c4c0b19b894be4147ba0107387b87d7707854e1701c80fd72dfc3e62";
-    const KAT_HOP4A_VK_V7J_S8_V7C_HEX: &str =
-      "85669475991337858bc8719077f35b0a1ae50ac6de5aa6b5de89ff71c29d0931c26686a453ad48509fc8631116acae03bacc49baef1eb7b7dd2101b136a9344e";
-    const KAT_HEADER141_BRIDGE_CDHZ25_ZK_S5_V7C_HEX: &str =
-      "f90500060502170022140d0240bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
+    const KAT_HOP4A_VK_CDHZ25_S5_H25A_HEX: &str =
+      "3a62d9b32933f16bbd98eab830ce6024698bdc09221c910efdad409d2687a05cbcf15e17c0a830eb8a293b438eb069a4e4f00d2470561ae47cc26bbdac03bfe2";
+    const KAT_HOP4A_VK_V7J_S8_H25A_HEX: &str =
+      "e78e56cf48f7d6cc1a90a3edd43fcf324e66c8ceca3c2db187a4af49b1d4fc496b1377d4cb852d65a6825dc263acc1684613adebcf99d56f584076771f5010f8";
+    const KAT_HEADER141_BRIDGE_CDHZ25_ZK_S5_H25A_HEX: &str =
+      "f90500060502170022140d024073178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c34d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
 
     let hdr_b = WhirEnvelopeHeaderV2::new_prod(
       true,
       Hop4Preset::Cdhz25,
       Hop3Tier::Shards5,
-      vk_c,
+      vk_h25,
       cl,
     );
     let hdr_b_bytes = hdr_b.encode(true).unwrap();
     assert_eq!(hdr_b_bytes[10], 0x0D); // fixedOuterShape(1) | s5(2<<1) | viaM24Bridge(1<<3)
-    assert_eq!(bytes_to_hex(&hdr_b_bytes), KAT_HEADER141_BRIDGE_CDHZ25_ZK_S5_V7C_HEX);
+    assert_eq!(bytes_to_hex(&hdr_b_bytes), KAT_HEADER141_BRIDGE_CDHZ25_ZK_S5_H25A_HEX);
     assert_eq!(WhirEnvelopeHeaderV2::decode(&hdr_b_bytes, true, true).unwrap(), hdr_b);
 
-    let h4a_cdhz_s5 = compute_hop4a_vk_digest64(Hop4Preset::Cdhz25, &vk_c, &h3_s5);
-    let h4a_v7j_s8 = compute_hop4a_vk_digest64(Hop4Preset::V7J, &vk_c, &h3_s8);
-    assert_eq!(digest64_to_hex(&h4a_cdhz_s5), KAT_HOP4A_VK_CDHZ25_S5_V7C_HEX);
-    assert_eq!(digest64_to_hex(&h4a_v7j_s8), KAT_HOP4A_VK_V7J_S8_V7C_HEX);
+    let h4a_cdhz_s5 = compute_hop4a_vk_digest64(Hop4Preset::Cdhz25, &vk_h25, &h3_s5);
+    let h4a_v7j_s8 = compute_hop4a_vk_digest64(Hop4Preset::V7J, &vk_h25, &h3_s8);
+    assert_eq!(digest64_to_hex(&h4a_cdhz_s5), KAT_HOP4A_VK_CDHZ25_S5_H25A_HEX);
+    assert_eq!(digest64_to_hex(&h4a_v7j_s8), KAT_HOP4A_VK_V7J_S8_H25A_HEX);
     assert_eq!(hdr_b.effective_prev_vk_digest64(), h4a_cdhz_s5);
 
-    let pub_io = build_hop4_pub_io_bytes(&vk_c, &cl, &h3_s5);
+    let pub_io = build_hop4_pub_io_bytes(&vk_h25, &cl, &h3_s5);
     assert_eq!(&pub_io[0..16], HOP4_PUB_IO_DOMAIN);
-    assert_eq!(&pub_io[16..80], &digest64_to_bytes(&vk_c));
+    assert_eq!(&pub_io[16..80], &digest64_to_bytes(&vk_h25));
     assert_eq!(&pub_io[80..144], &digest64_to_bytes(&cl));
     assert_eq!(&pub_io[144..208], &digest64_to_bytes(&h3_s5));
     let pub_io_hash = WhirDomain::TxInit.hash_digest64(&pub_io);
     assert_eq!(digest64_to_hex(&pub_io_hash), KAT_PUB_IO_208_HASH_HEX);
 
-    let pub_io_272 = build_hop4_pub_io_bytes_opt(&vk_c, &cl, &h3_s5, Some(&h4a_cdhz_s5));
+    let pub_io_272 = build_hop4_pub_io_bytes_opt(&vk_h25, &cl, &h3_s5, Some(&h4a_cdhz_s5));
     assert_eq!(pub_io_272.len(), 272);
     assert_eq!(&pub_io_272[..208], &pub_io[..]);
     assert_eq!(&pub_io_272[208..272], &digest64_to_bytes(&h4a_cdhz_s5));
@@ -2312,7 +2554,7 @@ mod tests {
     };
     let (system, pk) = System::new(cfg_v7, [circ0, circ1]);
     let vk_bytes = v7_vk_to_bytes(&system, v7_params).expect("encode v7 vk");
-    let inner_vk = extract_v7_vk64_from_key_bytes(&vk_bytes).expect("extract vk64");
+    let inner_vk = extract_v7_vk_auth64_from_key_bytes(&vk_bytes, false).expect("extract vk_auth64");
 
     let encode_claims = |rows: &[&[u64]]| -> Vec<u8> {
       let mut out = Vec::new();
@@ -2369,7 +2611,7 @@ mod tests {
       .expect("decode_v7_key_bytes must accept stark_verifier::v7::v7_vk_to_bytes");
     let decoded_bp1 = whir_prover::decode_v7_pinned_batch_proof(&bp1_bytes)
       .expect("decode_v7_pinned_batch_proof must accept multi-stark BatchProof::to_bytes");
-    assert_eq!(decoded_sys.vk_digest_64, inner_vk);
+    assert_eq!(decoded_sys.vk_auth_digest_64(), inner_vk);
     assert_eq!(decoded_bp1.claim_digest_64(), claim1_dig);
     whir_prover::verify_v7_batch_ref(&decoded_sys, &decoded_bp1)
       .expect("verify_v7_batch_ref must accept 1-shard v7 batch");

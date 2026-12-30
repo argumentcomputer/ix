@@ -877,7 +877,11 @@ fn option_b_a1d_pure_v7_production_cdhz25_e2e_verify_and_tamper_reject() {
   verify_v7_batch_ref(&decoded_whir_vk, &decoded_pb)
     .expect("direct whir_prover::verify_v7_batch_ref ACCEPT");
 
-  // Also verify direct `Hop 3` (`CoreChipAir` v2) witness-tape encoding with `enforce_cdhz25_floor = true`!
+  // Also verify direct `Hop 3` (`CoreChipAir` v2) witness-tape encoding + dynamic `max_dag_nodes <= 4096` check!
+  let (hop3_s_len, hop3_e_len) = prover
+    .check_hop3_proof_limits(&proof_bytes)
+    .expect("Hop 3 CoreChipAir v2 dynamic limits must accept Hop 2.5 proof");
+  assert!(hop3_s_len > 0 && hop3_e_len > 0);
   let (hop3_wit_s, hop3_wit_e) =
     whir_prover::hop3_v7_aggr_air::encode_hop3_witness_tapes(
       &decoded_whir_vk,
@@ -885,7 +889,8 @@ fn option_b_a1d_pure_v7_production_cdhz25_e2e_verify_and_tamper_reject() {
       true,
     )
     .expect("Hop 3 CoreChipAir v2 encode_hop3_witness_tapes must accept Hop 2.5 proof");
-  assert!(!hop3_wit_s.is_empty() && !hop3_wit_e.is_empty());
+  assert_eq!(hop3_wit_s.len(), hop3_s_len);
+  assert_eq!(hop3_wit_e.len(), hop3_e_len);
 
   // 6. 1-bit tamper rejection across ALL 4 surfaces:
   // (a) Header 1-bit flips (tag, version, ext_deg, lb, q, qpow, mla, lfp, flags, salt, vk_dig, claim_dig).
@@ -1033,8 +1038,10 @@ fn option_b_prepacked_and_dropping_key_and_option_c_single_circuit_parity() {
       None,
     )
     .expect("prove dropping key");
-  // Below-floor params must NOT mint an invalid F9 00 envelope.
+  // Below-floor params must NOT mint an invalid F9 00 envelope, and
+  // `prove_v7_pinned_dropping_key` must clear `keep_prover_key = false` (P2-1).
   assert!(env_bytes.is_empty());
+  assert!(!prover.config().keep_prover_key);
   prover.verify_v7_pinned(&claims_bytes, &proof_bytes).expect("verify Option B");
   verify_v7_pinned_from_vk_bytes(prover.vk_bytes(), &claims_bytes, &proof_bytes, false)
     .expect("standalone verify Option B");
@@ -1180,7 +1187,7 @@ fn fail_closed_security_guards_and_hop3_ram_caps() {
   assert!(verifier_only.verify_v7_f900_envelope(&dummy_claims, &zk_hdr).is_err());
 
   // 4. `Tiling2V7VkStats::check_hop3_ram_layout` catches exceeded Hop3 caps.
-  let mut overflow_stats = verifier_only.vk_stats();
+  let mut overflow_stats = verifier_only.vk_stats().expect("vk_stats");
   overflow_stats.n_circ = HOP3_MAX_CIRC + 1;
   let err = overflow_stats.check_hop3_ram_layout().unwrap_err();
   assert!(err.contains("n_circ"), "unexpected error: {err}");

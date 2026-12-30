@@ -134,5 +134,9 @@ def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
   verifyWhirEnvelope := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirEnvelopeBytes
   verifyWhirPcsDiagnostic := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirPcsEnvelopeDiagnostic
   verifyWhirV2Envelope := Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+  vkAuthDigest64OfKeyBytes := fun vkBytes =>
+    (Ix.Cert.MultiStark.V7PureVerifier.v7VkAuthDigest64OfKeyBytes vkBytes).map (·.toBytes)
+  hop25NarrowClaimsBytes := fun busCode claims =>
+    Ix.Cert.Whir.BoundVerifier.hop25NarrowClaimsBytes busCode claims
 
 end Ix.Cli.PureStarkVerifierKernel

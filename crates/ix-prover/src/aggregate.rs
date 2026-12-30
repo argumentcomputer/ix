@@ -6264,6 +6264,12 @@ impl FormalV7 {
       .decode(&self.public_input(root_claim_bytes))?;
     let claim_vals =
       self.aggr.backend().claim(self.aggr_entry, &args, &[])?;
+    if matches!(self.config.mode, ProtocolMode::V7Zk) {
+      return Err(
+        "encode_root_v7_envelope requires transparent Protocol v7 root proof (got v7-zk)"
+          .into(),
+      );
+    }
     let header = stark_shrinker::v7::V7EnvelopeHeader {
       zk: false,
       ext_degree: u8::try_from(stark_key::security::EXTENSION_DEGREE_V7)
@@ -6274,13 +6280,12 @@ impl FormalV7 {
       shrinker_vk_digest_64: self.aggr.vk_digest_64(),
       claim_digest_64: stark_shrinker::v7::hash_publics_v7(&claim_vals),
     };
-    Ok(
-      stark_shrinker::v7::check_cdhz25_params(&self.config.params)
-        .ok()
-        .and_then(|()| {
-          stark_shrinker::v7::encode_v7_envelope(&header, &batch).ok()
-        }),
-    )
+    if stark_shrinker::v7::check_cdhz25_params(&self.config.params).is_err() {
+      return Ok(None);
+    }
+    let env = stark_shrinker::v7::encode_v7_envelope(&header, &batch)
+      .map_err(|e| format!("v7 root envelope encode: {e}"))?;
+    Ok(Some(env))
   }
 
   /// Iteratively shrink a multi-shard root proof down to a single trace shard

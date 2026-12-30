@@ -289,15 +289,19 @@ theorem forShardCount_gt8_rejected (n : Nat) (hn : 8 < n) : forShardCount? n = n
 
 end Hop3Tier
 
-/-! ## Frozen Pinned `aggregation-v7{,-a,-c}-vk64` Digests (`tools/formal-aiur.keys`) -/
+/-! ## Frozen Pinned Option 1A (`DOM_V7_VK_AUTH`) Digests (`tools/formal-aiur.keys`) -/
 
-/-- Frozen Pure Protocol `v7` aggregation systems admitted as pinned Option D2 inner VKs
-(`tools/formal-aiur.keys` `vk-b2m16 aggregation-v7{,-a,-c}-vk64` and
-`whir-d2-interface-spec.md` §3.1). -/
+/-- Frozen Option 1A (`Blake2bDomain.v7VkAuth`, `"ix/v7/vk/auth\0\0\0"`) Pure Protocol `v7`
+systems admitted as pinned Option D2 inner VKs (`tools/formal-aiur.keys` and
+`whir-d2-interface-spec.md` §3.1). Every pinned digest cryptographically binds
+`v7_vk_digest_64`, `stage_1_pinning`, `cap_height`, ALL FRI params, `n_circ`, per-circuit
+`(prep_h, prep_idx, num_publics = 20)`, `has_prep`, AND `prep_commit`. -/
 inductive PinnedAggrV7Program where
   | aggregationV7
   | aggregationV7A
   | aggregationV7C
+  | hop25Tiling2V7A
+  | hop25Tiling2V7C
   deriving BEq, DecidableEq, Repr, Inhabited
 
 namespace PinnedAggrV7Program
@@ -306,69 +310,117 @@ def programName : PinnedAggrV7Program → String
   | .aggregationV7 => "aggregation-v7"
   | .aggregationV7A => "aggregation-v7-a"
   | .aggregationV7C => "aggregation-v7-c"
+  | .hop25Tiling2V7A => "hop25-tiling2-v7-a"
+  | .hop25Tiling2V7C => "hop25-tiling2-v7-c"
 
-/-- Exact 128-char lowercase hex of `vk-b2m16 <program>-vk64` from `tools/formal-aiur.keys`. -/
+/-- Key name of the standalone `vk-b2m16 <key> <128-hex>` pin in `tools/formal-aiur.keys`. -/
+def formalKeysKeyName : PinnedAggrV7Program → String
+  | .aggregationV7 => "aggregation-v7-vk-auth64"
+  | .aggregationV7A => "aggregation-v7-a-vk-auth64"
+  | .aggregationV7C => "aggregation-v7-c-vk-auth64"
+  | .hop25Tiling2V7A => "hop25-tiling2-v7-a-vk64"
+  | .hop25Tiling2V7C => "hop25-tiling2-v7-c-vk64"
+
+/-- True iff this pinned inner VK is a `Hop 2.5` narrow-tiling shrinker (`FixedHopV7Full`). -/
+def isHop25 : PinnedAggrV7Program → Bool
+  | .hop25Tiling2V7A | .hop25Tiling2V7C => true
+  | _ => false
+
+/-- Exact 128-char lowercase hex of the Option 1A (`DOM_V7_VK_AUTH`) authenticated VK digest
+from `tools/formal-aiur.keys`. -/
 def vkDigest64Hex : PinnedAggrV7Program → String
   | .aggregationV7 =>
-    "c9aca6259c10e98f0bdc9384710bf63ee4b69bbd76301785dbcb74f51d9a5754b9a82f811d63caf6fe2d428a0cbc291b04fc44fa0fe90b11a4b5b413ac6af14c"
+    "1e4e9748467de8e08baff5fea11e3ab2a9038a409777b055202fcb1a53739217c84c332add297e4fd596121727eb5e20d47681c5202af17d585cb2fc2ef23c4e"
   | .aggregationV7A =>
-    "59d5ea6b6985ffc03af6d6af8bc8919dc3ce41a5b0a4f28f55d63832cf01efd9f35fbb6a49b5b569ff9c4c5bea00417868651da5f3697da09a3f1b6ac9f79080"
+    "349ee93e1db0f1b31cce495f28b463ee9f4a845a5d47dfcd07f01188ab8e65b20c9b72d3ff79aefa8a7292a010ec6b99ff72af78d318364c064724c8d72e22e9"
   | .aggregationV7C =>
-    "bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe"
+    "e3b8063c8e78497fd16109232192df21ba66b9aa5c36f04e207e2c3aa92dfbf521a56047d3c328ffe2d2968d290a3df0e4ba5f110d05c3f5f635011579bf4c31"
+  | .hop25Tiling2V7A =>
+    "73178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c3"
+  | .hop25Tiling2V7C =>
+    "aa498ac37b9ad9e36ab8cb83306b1c587dd520c0f663f24ad40116e86eda9626f53be16264fff9253ca71d1be0658e8120e0c5d0d97f88255851ea136958c32d"
 
-/-- Frozen `Digest64` (8 little-endian `UInt64` words) for each pinned `aggregation-v7*` VK
-(`Blake2bDomain.v7VerifyingKey`, matching `tools/formal-aiur.keys` `*-vk64` bit-for-bit). -/
+/-- Frozen Option 1A `Digest64` (8 little-endian `UInt64` words) for each pinned inner VK
+(`Blake2bDomain.v7VkAuth`, matching `tools/formal-aiur.keys` bit-for-bit). -/
 def vkDigest64 : PinnedAggrV7Program → Digest64
   | .aggregationV7 =>
-    ⟨0x8fe9109c25a6acc9, 0x3ef60b718493dc0b, 0x85173076bd9bb6e4, 0x54579a1df574cbdb,
-     0xf6ca631d812fa8b9, 0x1b29bc0c8a422dfe, 0x110be90ffa44fc04, 0x4cf16aac13b4b5a4⟩
+    ⟨0xe0e87d4648974e1e, 0xb23a1ea1fef5af8b, 0x55b07797408a03a9, 0x179273531acb2f20,
+     0x4f7e29dd2a334cc8, 0x205eeb27171296d5, 0x7df12a20c58176d4, 0x4e3cf22efcb25c58⟩
   | .aggregationV7A =>
-    ⟨0xc0ff85696bead559, 0x9d91c88bafd6f63a, 0x8ff2a4b0a541cec3, 0xd9ef01cf3238d655,
-     0x69b5b5496abb5ff3, 0x784100ea5b4c9cff, 0xa07d69f3a51d6568, 0x8090f7c96a1b3f9a⟩
+    ⟨0xb3f1b01d3ee99e34, 0xee63b4285f49ce1c, 0xcddf475d5a844a9f, 0xb2658eab8811f007,
+     0xfaae79ffd3729b0c, 0x996bec10a092728a, 0x4c3618d378af72ff, 0xe9222ed7c8244706⟩
   | .aggregationV7C =>
-    ⟨0xdee2a5ed8ba15ebb, 0x29686d48a5f4c7e4, 0xf6f0694d7b36ebdc, 0x5b1cfecd0329dc6a,
-     0x834a2f4411cc40c2, 0xf5b5e038d4c0d2b6, 0x2dec06a3485c94da, 0xbe1c7e9d761bc302⟩
+    ⟨0x7f49788e3c06b8e3, 0x21df9221230961d1, 0x4ef0365caab966ba, 0xf5fb2da93a2c7e20,
+     0xff28c3d34760a521, 0xf03d0a298d96d2e2, 0xf5c3050d115fbae4, 0x314cbf79150135f6⟩
+  | .hop25Tiling2V7A =>
+    ⟨0x5ff27af718881773, 0xf6bf2016f23f35aa, 0x32c2f08d72cbe1c8, 0x6fda1acc46e7ddf1,
+     0x5243e051204713b3, 0x8685aa4fdf227c33, 0xbc203f83beb3cb63, 0xc33798f1a65d820f⟩
+  | .hop25Tiling2V7C =>
+    ⟨0xe3d99a7bc38a49aa, 0x581c6b3083cbb86a, 0x4af263f6c020d57d, 0x2696da6ee81601d4,
+     0x25f9ff6462e13bf5, 0x818e65e01b1da73c, 0x25887fd9d0c5e020, 0x2dc3586913ea5158⟩
+
+/-- Optional Option 1A `DOM_V7_VK_AUTH` slot for `aggregation-v7-c`. -/
+def optionalAggregationV7CVk64? : Option Digest64 := some aggregationV7C.vkDigest64
+
+/-- Optional Option 1A `DOM_V7_VK_AUTH` slot for `hop25-tiling2-v7-c`. -/
+def optionalHop25Tiling2V7CVk64? : Option Digest64 := some hop25Tiling2V7C.vkDigest64
 
 def all : List PinnedAggrV7Program :=
-  [.aggregationV7, .aggregationV7A, .aggregationV7C]
+  [.aggregationV7, .aggregationV7A, .aggregationV7C, .hop25Tiling2V7A, .hop25Tiling2V7C]
 
 def ofProgramName? : String → Option PinnedAggrV7Program
   | "aggregation-v7" => some .aggregationV7
   | "aggregation-v7-a" => some .aggregationV7A
   | "aggregation-v7-c" => some .aggregationV7C
+  | "hop25-tiling2-v7-a" => some .hop25Tiling2V7A
+  | "hop25-tiling2-v7-c" => some .hop25Tiling2V7C
   | _ => none
 
-/-- Identify which pinned `aggregation-v7*` program owns `d`, if any. -/
+/-- Identify which pinned Option 1A inner program owns `d`, if any. -/
 def ofVkDigest64? (d : Digest64) : Option PinnedAggrV7Program :=
   if d = aggregationV7.vkDigest64 then some .aggregationV7
   else if d = aggregationV7A.vkDigest64 then some .aggregationV7A
   else if d = aggregationV7C.vkDigest64 then some .aggregationV7C
+  else if d = hop25Tiling2V7A.vkDigest64 then some .hop25Tiling2V7A
+  else if d = hop25Tiling2V7C.vkDigest64 then some .hop25Tiling2V7C
   else none
 
-/-- True iff `d` equals one of the 3 frozen `aggregation-v7{,-a,-c}-vk64` digests. -/
+/-- True iff `d` equals one of the 5 frozen Option 1A pinned inner VK digests. -/
 def isPinnedVk64 (d : Digest64) : Bool :=
   (ofVkDigest64? d).isSome
 
-/-- Kernel-checked: all 3 pinned `Digest64` words match their exact `tools/formal-aiur.keys`
+/-- Kernel-checked: all 5 active pinned `Digest64` words match their exact `tools/formal-aiur.keys`
 hex digests bit-for-bit. -/
 theorem vkDigest64_toHex_matches_keys :
     aggregationV7.vkDigest64.toHex = aggregationV7.vkDigest64Hex ∧
     aggregationV7A.vkDigest64.toHex = aggregationV7A.vkDigest64Hex ∧
-    aggregationV7C.vkDigest64.toHex = aggregationV7C.vkDigest64Hex := by
-  exact ⟨by decide, by decide, by decide⟩
+    aggregationV7C.vkDigest64.toHex = aggregationV7C.vkDigest64Hex ∧
+    hop25Tiling2V7A.vkDigest64.toHex = hop25Tiling2V7A.vkDigest64Hex ∧
+    hop25Tiling2V7C.vkDigest64.toHex = hop25Tiling2V7C.vkDigest64Hex := by
+  exact ⟨by decide, by decide, by decide, by decide, by decide⟩
 
-/-- Kernel-checked: all 3 frozen `aggregation-v7{,-a,-c}-vk64` digests are pairwise distinct. -/
+/-- Kernel-checked: all 5 active frozen Option 1A pinned digests are pairwise distinct. -/
 theorem vkDigest64_pairwise_distinct :
     aggregationV7.vkDigest64 ≠ aggregationV7A.vkDigest64 ∧
     aggregationV7.vkDigest64 ≠ aggregationV7C.vkDigest64 ∧
-    aggregationV7A.vkDigest64 ≠ aggregationV7C.vkDigest64 := by
-  exact ⟨by decide, by decide, by decide⟩
+    aggregationV7.vkDigest64 ≠ hop25Tiling2V7A.vkDigest64 ∧
+    aggregationV7.vkDigest64 ≠ hop25Tiling2V7C.vkDigest64 ∧
+    aggregationV7A.vkDigest64 ≠ aggregationV7C.vkDigest64 ∧
+    aggregationV7A.vkDigest64 ≠ hop25Tiling2V7A.vkDigest64 ∧
+    aggregationV7A.vkDigest64 ≠ hop25Tiling2V7C.vkDigest64 ∧
+    aggregationV7C.vkDigest64 ≠ hop25Tiling2V7A.vkDigest64 ∧
+    aggregationV7C.vkDigest64 ≠ hop25Tiling2V7C.vkDigest64 ∧
+    hop25Tiling2V7A.vkDigest64 ≠ hop25Tiling2V7C.vkDigest64 := by
+  exact ⟨by decide, by decide, by decide, by decide, by decide,
+         by decide, by decide, by decide, by decide, by decide⟩
 
 theorem isPinnedVk64_iff (d : Digest64) :
     isPinnedVk64 d = true ↔
       d = aggregationV7.vkDigest64 ∨
       d = aggregationV7A.vkDigest64 ∨
-      d = aggregationV7C.vkDigest64 := by
+      d = aggregationV7C.vkDigest64 ∨
+      d = hop25Tiling2V7A.vkDigest64 ∨
+      d = hop25Tiling2V7C.vkDigest64 := by
   unfold isPinnedVk64 ofVkDigest64?
   by_cases h1 : d = aggregationV7.vkDigest64
   · simp [h1]
@@ -376,7 +428,11 @@ theorem isPinnedVk64_iff (d : Digest64) :
     · simp only [h1, ↓reduceIte]; simp [h2]
     · by_cases h3 : d = aggregationV7C.vkDigest64
       · simp only [h1, h2, ↓reduceIte]; simp [h3]
-      · simp only [h1, h2, h3, ↓reduceIte]; simp
+      · by_cases h4 : d = hop25Tiling2V7A.vkDigest64
+        · simp only [h1, h2, h3, ↓reduceIte]; simp [h4]
+        · by_cases h5 : d = hop25Tiling2V7C.vkDigest64
+          · simp only [h1, h2, h3, h4, ↓reduceIte]; simp [h5]
+          · simp only [h1, h2, h3, h4, h5, ↓reduceIte]; simp
 
 theorem ofVkDigest64_sound {d : Digest64} {prog : PinnedAggrV7Program}
     (h : ofVkDigest64? d = some prog) : d = prog.vkDigest64 := by
@@ -387,7 +443,11 @@ theorem ofVkDigest64_sound {d : Digest64} {prog : PinnedAggrV7Program}
     · simp only [h1, ↓reduceIte] at h; simp only [h2, ↓reduceIte] at h; cases h; exact h2
     · by_cases h3 : d = aggregationV7C.vkDigest64
       · simp only [h1, h2, ↓reduceIte] at h; simp only [h3, ↓reduceIte] at h; cases h; exact h3
-      · simp only [h1, h2, h3, ↓reduceIte] at h; cases h
+      · by_cases h4 : d = hop25Tiling2V7A.vkDigest64
+        · simp only [h1, h2, h3, ↓reduceIte] at h; simp only [h4, ↓reduceIte] at h; cases h; exact h4
+        · by_cases h5 : d = hop25Tiling2V7C.vkDigest64
+          · simp only [h1, h2, h3, h4, ↓reduceIte] at h; simp only [h5, ↓reduceIte] at h; cases h; exact h5
+          · simp only [h1, h2, h3, h4, h5, ↓reduceIte] at h; cases h
 
 end PinnedAggrV7Program
 

@@ -1046,8 +1046,9 @@ pub fn check_v7_proved_preset(
       ))
     },
     V7_EP1_LOG_BLOWUP => {
-      if fri.max_log_arity == 1
-        && fri.log_final_poly_len == 0
+      let valid_lb4_inner = (fri.max_log_arity == 1 && fri.log_final_poly_len == 0)
+        || (matches!(fri.max_log_arity, 3 | 4) && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN);
+      if valid_lb4_inner
         && fri.num_queries >= V7_INNER_LB4_NUM_QUERIES
         && fri.commit_proof_of_work_bits == 0
         && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
@@ -1065,7 +1066,7 @@ pub fn check_v7_proved_preset(
       Err(format!(
         "Protocol v7 lb={V7_EP1_LOG_BLOWUP} parameters outside proved CDHZ25 presets: \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected inner \
-         (lfp=0, mla=1, q>={V7_INNER_LB4_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS}) \
+         ((lfp=0, mla=1) or (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla in 3..=4), q>={V7_INNER_LB4_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS}) \
          or EP1 (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla={V7_EP1_MAX_LOG_ARITY}, q={V7_EP1_NUM_QUERIES}, cpow=0, qpow={V7_EP1_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,

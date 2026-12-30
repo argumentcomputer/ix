@@ -436,6 +436,30 @@ def verifyBoundWhirEnvelopeV2Custom
     envelopeBytes := envelope.size
   }
 
+/-- Pure-Lean deterministic `Hop 2.5` narrow-tiling claim derivation (`W = 20`, 1 row):
+hashes canonical bincode `innerClaimsBytes` (`Vec<Vec<Val>>`) via
+`Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes` (`64 B`), unpacks all 16
+little-endian `u32` words matching `FixedHopV7Full::pack_digest64`, and encodes the
+single `W = 20` narrow claim row `[busCode, w0..w15, 0, 0, 0]` (`176 B` bincode).
+Matches Rust `ix_prover::hop25::hop25_narrow_claims_from_inner_claims` bit-for-bit. -/
+def hop25NarrowClaimsBytes (busCode : UInt64 := 1) (innerClaimsBytes : ByteArray) :
+    Except String ByteArray := do
+  if busCode == 0 || busCode.toNat ≥ 0xFFFFFFFF00000001 then
+    throw s!"invalid Hop 2.5 bus_code {busCode}"
+  let innerDigest ← Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes innerClaimsBytes
+  if innerDigest.size ≠ 64 then
+    throw s!"internal error: v7ClaimDigest64OfBytes returned {innerDigest.size} bytes"
+  let mut out := Ix.Crypto.Blake2b512.pushWord64 ByteArray.empty 1
+  out := Ix.Crypto.Blake2b512.pushWord64 out 20
+  out := Ix.Crypto.Blake2b512.pushWord64 out busCode
+  for i in [0:16] do
+    let w32 := readU32LE innerDigest (4 * i)
+    out := Ix.Crypto.Blake2b512.pushWord64 out w32.toUInt64
+  out := Ix.Crypto.Blake2b512.pushWord64 out 0
+  out := Ix.Crypto.Blake2b512.pushWord64 out 0
+  out := Ix.Crypto.Blake2b512.pushWord64 out 0
+  pure out
+
 /-- Production pure-Lean zero-FFI `V7Backend.verifyWhirV2Envelope` entrypoint using live
 `defaultBoundHop4Backend` (`prodWhirVerHop4Backend`, compiled `WhirVerTables`) and mandatory
 pinned `aggregation-v7{,-a,-c}-vk64` enforcement. -/
@@ -603,7 +627,9 @@ theorem verifyBoundWhirEnvelopeV2With_binds_pinned_vk {backend : BoundHop4Backen
   cases prog
   · exact Or.inl rfl
   · exact Or.inr (Or.inl rfl)
-  · exact Or.inr (Or.inr rfl)
+  · exact Or.inr (Or.inr (Or.inl rfl))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl rfl)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr rfl)))
 
 /-- Kernel-checked: any envelope with `envelope.size ≥ 560_000` (including exact `560_000`)
 is unconditionally rejected by `verifyBoundWhirEnvelopeV2With`. -/

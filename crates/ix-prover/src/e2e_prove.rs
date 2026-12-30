@@ -48,7 +48,7 @@ use crate::{
   },
   whir::{
     WhirConfig, WhirDevice, WhirMode, WhirPreset,
-    prove_bound_root_d2, verify_hop4,
+    prove_bound_root_d2_with_tier, verify_hop4,
   },
 };
 
@@ -390,6 +390,358 @@ impl WhirPresetChoice {
   }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhirTerminalChoice {
+  Off,
+  Zk,
+  Transparent,
+  Both,
+}
+
+impl WhirTerminalChoice {
+  fn parse(raw: &str) -> Result<Self, String> {
+    match raw.to_ascii_lowercase().as_str() {
+      "off" | "none" | "0" => Ok(Self::Off),
+      "zk" | "f905" | "v7-whir-128-zk" => Ok(Self::Zk),
+      "transparent" | "f904" | "v7-whir-128" => Ok(Self::Transparent),
+      "both" => Ok(Self::Both),
+      other => Err(format!(
+        "invalid --whir-terminal {other:?} (expected zk, transparent, both, or off)"
+      )),
+    }
+  }
+
+  fn is_enabled(self) -> bool {
+    !matches!(self, Self::Off)
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compress_root_to_terminal_whir(
+  log_tag: &str,
+  out_dir: &Path,
+  device: Option<i32>,
+  aggr_vk: &[u8],
+  claims_bytes: &[u8],
+  proof_bytes: &[u8],
+  shard_count: usize,
+  hop25_bundle: Option<&crate::hop25::Hop25BundleDir>,
+  whir_terminal: WhirTerminalChoice,
+  whir_preset: WhirPresetChoice,
+  whir_qpow_override: Option<usize>,
+  require_pinned_vk: bool,
+  explicit_hop3_tier: Option<crate::whir_d2::Hop3Tier>,
+) -> Result<(Option<Value>, Vec<Value>), String> {
+  if !whir_terminal.is_enabled() {
+    return Ok((None, Vec::new()));
+  }
+  release_cuda_if_enabled(device);
+
+  let (eff_vk, eff_claims, eff_proof, eff_shards, hop25_report) =
+    if let Some(bundle) = hop25_bundle {
+      if shard_count != 1 {
+        return Err(format!(
+          "Hop 2.5 requires a 1-shard Pure v7 root proof, got {shard_count} shards"
+        ));
+      }
+      let spill_dir = crate::aggregate::resolve_prover_spill_dir()?;
+      let t_h25 = Instant::now();
+      let h25 = crate::hop25::prove_hop25_for_root(
+        bundle,
+        claims_bytes,
+        proof_bytes,
+        device,
+        spill_dir,
+        stark_shrinker::TILING2_V7_DEFAULT_PARAMS,
+      )?;
+      let h25_wall_s = t_h25.elapsed().as_secs_f64();
+
+      fs::write(out_dir.join("hop25.vk.bin"), &h25.hop25_vk_bytes)
+        .map_err(|e| e.to_string())?;
+      fs::write(out_dir.join("hop25_claims.bin"), &h25.hop25_claims_bytes)
+        .map_err(|e| e.to_string())?;
+      fs::write(out_dir.join("hop25_v7_proof.bin"), &h25.hop25_proof_bytes)
+        .map_err(|e| e.to_string())?;
+      fs::write(out_dir.join("hop25_v7_envelope.bin"), &h25.hop25_f900_envelope)
+        .map_err(|e| e.to_string())?;
+
+      let hex_bytes = |b: &[u8; 64]| {
+        let mut s = String::with_capacity(128);
+        for &byte in b {
+          use std::fmt::Write as _;
+          let _ = write!(s, "{byte:02x}");
+        }
+        s
+      };
+      let h25_vk64_hex = hex_bytes(&h25.hop25_vk_digest_64);
+      let inner_cd_hex = hex_bytes(&h25.inner_claim_digest_64);
+      let h25_cd_hex = hex_bytes(&h25.hop25_claim_digest_64);
+      let vram_after_h25 = cuda_vram_info(device);
+      eprintln!(
+        "[{log_tag}] Hop 2.5 (n_circ={}, total_nodes={}, vk64={}..): exec={:.1}ms trace={:.1}ms prep={:.1}ms pack={:.1}ms prove={:.1}ms verify={:.1}ms wall={:.2}s | proof={} B env={} B | rss_hwm={:.1} MiB",
+        h25.vk_stats.n_circ,
+        h25.vk_stats.total_nodes,
+        &h25_vk64_hex[..16],
+        h25.exec_ms,
+        h25.trace_ms,
+        h25.prepare_ms,
+        h25.pack_ms,
+        h25.prove_ms,
+        h25.verify_ms,
+        h25_wall_s,
+        h25.hop25_proof_bytes.len(),
+        h25.hop25_f900_envelope.len(),
+        rss_hwm_mib(),
+      );
+      let report = json!({
+        "bundle_dir": bundle.root.display().to_string(),
+        "hop25_vk_bytes": h25.hop25_vk_bytes.len(),
+        "hop25_vk_digest_64": h25_vk64_hex,
+        "inner_claim_digest_64": inner_cd_hex,
+        "hop25_claim_digest_64": h25_cd_hex,
+        "hop25_proof_bytes": h25.hop25_proof_bytes.len(),
+        "hop25_f900_envelope_bytes": h25.hop25_f900_envelope.len(),
+        "num_circuits": h25.vk_stats.n_circ,
+        "total_nodes": h25.vk_stats.total_nodes,
+        "total_zeros": h25.vk_stats.total_zeros,
+        "total_lookups": h25.vk_stats.total_lookups,
+        "total_lookup_args": h25.vk_stats.total_lookup_args,
+        "max_width": h25.vk_stats.max_width,
+        "max_leaf_vals": h25.vk_stats.max_leaf_vals,
+        "hop3_witness_scalar_len": h25.hop3_witness_scalar_len,
+        "hop3_witness_ext_len": h25.hop3_witness_ext_len,
+        "exec_ms": h25.exec_ms,
+        "trace_ms": h25.trace_ms,
+        "prepare_ms": h25.prepare_ms,
+        "pack_ms": h25.pack_ms,
+        "prove_ms": h25.prove_ms,
+        "verify_ms": h25.verify_ms,
+        "wall_s": h25_wall_s,
+        "rss_hwm_mib": rss_hwm_mib(),
+        "vram_after_drop_mib": vram_after_h25.map(|(u, _)| u),
+      });
+      (
+        h25.hop25_vk_bytes,
+        h25.hop25_claims_bytes,
+        h25.hop25_proof_bytes,
+        1usize,
+        Some(report),
+      )
+    } else {
+      (
+        aggr_vk.to_vec(),
+        claims_bytes.to_vec(),
+        proof_bytes.to_vec(),
+        shard_count,
+        None,
+      )
+    };
+
+  release_cuda_if_enabled(device);
+  let resolved_tier = match explicit_hop3_tier {
+    Some(ov) => ov,
+    None => {
+      let (steps, needed_macro, tier) =
+        crate::whir_d2::select_minimal_hop3_tier_for_v7_batch(
+          &eff_vk, &eff_proof, eff_shards, true,
+        )
+        .map_err(|e| e.to_string())?;
+      eprintln!(
+        "[{log_tag}] Hop 3 auto-tier: steps={steps}, needed_macro={needed_macro} -> tier={} (m={})",
+        tier.name(),
+        tier.hop3_whir_params().log_n,
+      );
+      tier
+    },
+  };
+  let hop3_tier_override = Some(resolved_tier);
+  let wdev = WhirDevice::from_option(device);
+  let expected_inner_vk64 =
+    crate::whir_d2::extract_v7_vk_auth64_from_key_bytes(&eff_vk, true)
+      .map_err(|e| e.to_string())?;
+  let expected_claim_digest64 = crate::whir_d2::v7_claim_digest64_from_bincode(&eff_claims)
+    .map_err(|e| e.to_string())?;
+
+  let verify_and_record = |preset: WhirPreset,
+                           wmode: WhirMode,
+                           wcfg: &WhirConfig,
+                           env_bytes: &[u8],
+                           expected_root0: Option<[u64; 8]>,
+                           prove_ms: f64,
+                           wall_ms: f64,
+                           qpow_used: usize,
+                           source: &str|
+   -> Result<Value, String> {
+    let hdr = crate::whir_d2::WhirEnvelopeHeaderV2::decode(env_bytes, true, true)
+      .map_err(|e| format!("decode terminal WHIR header: {e}"))?;
+    if hdr.inner_vk_digest_64 != expected_inner_vk64 {
+      return Err("CertiWHIR envelope inner_vk_digest_64 mismatch".into());
+    }
+    if hdr.claim_digest_64 != expected_claim_digest64 {
+      return Err("CertiWHIR envelope claim_digest_64 mismatch".into());
+    }
+    let (vroot, vms) = verify_hop4(wcfg, env_bytes)?;
+    if let Some(exp_r0) = expected_root0
+      && vroot != exp_r0
+    {
+      return Err("CertiWHIR verify root0 mismatch".into());
+    }
+    let mut bad = env_bytes.to_vec();
+    if let Some(last) = bad.last_mut() {
+      *last ^= 1;
+    }
+    if verify_hop4(wcfg, &bad).is_ok() {
+      return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
+    }
+    let other_mode = match wmode {
+      WhirMode::Transparent => WhirMode::Zk,
+      WhirMode::Zk => WhirMode::Transparent,
+    };
+    let other_qpow =
+      usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(other_mode.is_zk()));
+    let other_cfg = WhirConfig::from_preset(preset, other_mode, other_qpow);
+    if verify_hop4(&other_cfg, env_bytes).is_ok() {
+      return Err("CONTROL FAILED: CertiWHIR accepted wrong mode".into());
+    }
+    let tag = match preset {
+      WhirPreset::Cdhz25 => "cdhz25",
+      WhirPreset::V7J => "v7j",
+    };
+    let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
+    let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
+    fs::write(out_dir.join(&fname), env_bytes).map_err(|e| e.to_string())?;
+    let mode_cap = wmode.max_envelope_bytes();
+    eprintln!(
+      "[{log_tag}] Option D2 CertiWHIR {} {} (dev={}, tier={}, src={source}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
+      preset.name(),
+      wmode.label(),
+      wdev.label(),
+      hdr.hop3_tier.name(),
+      env_bytes.len(),
+      env_bytes.len() as f64 / 1024.0,
+      mode_cap,
+      prove_ms,
+      wall_ms,
+      vms,
+    );
+    Ok(json!({
+      "file": fname,
+      "source": source,
+      "preset": preset.name(),
+      "mode": wmode.label(),
+      "hop3_tier": hdr.hop3_tier.name(),
+      "via_m24_bridge": hdr.via_m24_bridge,
+      "log_n": hdr.log_n,
+      "qpow": qpow_used,
+      "device": wdev.label(),
+      "proof_bytes": env_bytes.len(),
+      "proof_kib": env_bytes.len() as f64 / 1024.0,
+      "under_mode_cap": env_bytes.len() < mode_cap,
+      "prove_ms": prove_ms,
+      "wall_ms": wall_ms,
+      "verify_ms": vms,
+      "root0_hex": hex_digest64(&vroot),
+      "inner_vk_digest_64": crate::whir_d2::digest64_to_hex(&hdr.inner_vk_digest_64),
+      "claim_digest_64": crate::whir_d2::digest64_to_hex(&hdr.claim_digest_64),
+      "tamper_rejected": true,
+      "cross_mode_rejected": true,
+    }))
+  };
+
+  let mut whir_reports = Vec::new();
+  for preset in whir_preset.presets() {
+    let tier = match hop3_tier_override {
+      Some(ov) => ov,
+      None => crate::whir_d2::Hop3Tier::select_for_shards(eff_shards)
+        .map_err(|e| e.to_string())?,
+    };
+    let modes_to_run: Vec<WhirMode> = match whir_terminal {
+      WhirTerminalChoice::Off => Vec::new(),
+      WhirTerminalChoice::Zk => vec![WhirMode::Zk],
+      WhirTerminalChoice::Transparent => vec![WhirMode::Transparent],
+      WhirTerminalChoice::Both => {
+        if !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+          // Bridged ZK emits BOTH the final `F9 05` ZK (`m=23`) AND standalone
+          // `Hop 4a` `F9 04` Transparent (`m=24`) from the exact same `Hop 3` pass!
+          vec![WhirMode::Zk]
+        } else {
+          vec![WhirMode::Zk, WhirMode::Transparent]
+        }
+      },
+    };
+    let mut emitted_transparent = false;
+    for wmode in modes_to_run {
+      let locked_qpow: usize =
+        if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+          usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
+        } else {
+          usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
+        };
+      let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
+      let wcfg = WhirConfig::from_preset(preset, wmode, effective_qpow)
+        .with_device(wdev);
+      let fresh_seed = if wmode.is_zk() {
+        Some(crate::whir_d2::fill_os_csprng_seed()?)
+      } else {
+        None
+      };
+      let t_w = Instant::now();
+      let wproof = prove_bound_root_d2_with_tier(
+        &wcfg,
+        &eff_vk,
+        &eff_claims,
+        &eff_proof,
+        eff_shards,
+        fresh_seed.as_ref().map(|s| s.as_slice()),
+        require_pinned_vk,
+        hop3_tier_override,
+      )?;
+      let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
+      whir_reports.push(verify_and_record(
+        preset,
+        wmode,
+        &wcfg,
+        &wproof.proof,
+        Some(wproof.root0),
+        wproof.stats.prove_ms,
+        w_wall_ms,
+        wproof.params.query_pow_bits,
+        if wmode.is_zk() { "hop4b-zk" } else { "hop4-trans" },
+      )?);
+      if !wmode.is_zk() {
+        emitted_transparent = true;
+      }
+      if whir_terminal == WhirTerminalChoice::Both
+        && !emitted_transparent
+        && let Some(ref trans_env) = wproof.hop4a_transparent_proof
+      {
+        let trans_qpow = usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW);
+        let trans_cfg = WhirConfig::from_preset(
+          preset,
+          WhirMode::Transparent,
+          trans_qpow,
+        )
+        .with_device(wdev);
+        whir_reports.push(verify_and_record(
+          preset,
+          WhirMode::Transparent,
+          &trans_cfg,
+          trans_env,
+          None,
+          wproof.stats.prove_ms,
+          w_wall_ms,
+          trans_qpow,
+          "hop4a-trans-from-bridge",
+        )?);
+        emitted_transparent = true;
+      }
+      release_cuda_if_enabled(device);
+    }
+  }
+
+  Ok((hop25_report, whir_reports))
+}
+
 /// `ix-prover e2e-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR ...`
 #[allow(clippy::too_many_lines)]
 pub fn run_e2e_prove(
@@ -413,9 +765,12 @@ pub fn run_e2e_prove(
   let mut fresh = false;
   let mut claims_only = false;
   let mut select: Option<Vec<u32>> = None;
-  let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
+  let mut whir_terminal = WhirTerminalChoice::Zk;
   let mut whir_preset = WhirPresetChoice::Both;
   let mut whir_qpow_override: Option<usize> = None;
+  let mut hop25_dir: Option<PathBuf> = None;
+  let mut disable_hop25 = false;
+  let mut require_pinned_vk = true;
   let mut v7_params = configured_v7_params()?;
   let mut v7_max_cells: Option<u64> = None;
   let mut v7_leaf_max_cells: Option<u64> =
@@ -523,16 +878,17 @@ pub fn run_e2e_prove(
         select = Some(parse_u32_list(&s)?);
       },
       "--whir-terminal" => {
-        let s = args.next().ok_or("--whir-terminal requires zk|transparent|off")?;
-        whir_mode = if s.eq_ignore_ascii_case("off")
-          || s.eq_ignore_ascii_case("none")
-          || s == "0"
-        {
-          None
-        } else {
-          Some(WhirMode::parse(&s)?)
-        };
+        let s = args
+          .next()
+          .ok_or("--whir-terminal requires zk|transparent|both|off")?;
+        whir_terminal = WhirTerminalChoice::parse(&s)?;
       },
+      "--hop25-dir" => {
+        hop25_dir = Some(PathBuf::from(args.next().ok_or("--hop25-dir requires DIR")?));
+      },
+      "--no-hop25" => disable_hop25 = true,
+      "--require-pinned-vk" => require_pinned_vk = true,
+      "--allow-unpinned-vk" => require_pinned_vk = false,
       "--whir-preset" => {
         let s = args.next().ok_or("--whir-preset requires cdhz25|v7-j|both")?;
         whir_preset = WhirPresetChoice::parse(&s)?;
@@ -774,10 +1130,11 @@ pub fn run_e2e_prove(
         let _ = stark_shrinker::v7::decode_v7_zk_envelope(zk_env)?;
       }
 
-      // Bound Option D2 CertiWHIR (`WHIR-in-WHIR`, Option A `m_4 = 23`) terminal proofs!
+      // Bound Option D2 CertiWHIR (`Hop 2.5 -> Hop 3 -> Hop 4a -> Hop 4b`, Option A `m_4 = 23`) terminal proofs!
       let mut whir_reports = Vec::new();
       let mut root_shrink_report: Option<Value> = None;
-      if let Some(wmode) = whir_mode {
+      let mut hop25_report: Option<Value> = None;
+      if whir_terminal.is_enabled() {
         let pb_root = whir_prover::decode_v7_pinned_batch_proof(&bundle.root_v7_proof_bytes)
           .map_err(|e| format!("decode root v7 batch proof for Option D2: {e:?}"))?;
         let initial_shards = pb_root.headers.len();
@@ -811,97 +1168,31 @@ pub fn run_e2e_prove(
               initial_shards,
             )
           };
-        release_cuda_if_enabled(device);
-        let wdev = WhirDevice::from_option(device);
-        for preset in whir_preset.presets() {
-          let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
-            .map_err(|e| e.to_string())?;
-          let locked_qpow: usize =
-            if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
-              usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
-            } else {
-              usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
-            };
-          let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
-          let wcfg = WhirConfig::from_preset(preset, wmode, effective_qpow)
-            .with_device(wdev);
-          let fresh_seed = if wmode.is_zk() {
-            Some(crate::whir_d2::fill_os_csprng_seed()?)
-          } else {
-            None
-          };
-          let t_w = Instant::now();
-          let wproof = prove_bound_root_d2(
-            &wcfg,
-            &bundle.aggr_vk,
-            &whir_claims_bytes,
-            &whir_root_bytes,
-            shard_count,
-            fresh_seed.as_ref().map(|s| s.as_slice()),
-            false,
-          )?;
-          let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
-          let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
-          if vroot != wproof.root0 {
-            return Err("CertiWHIR verify root0 mismatch".into());
-          }
-          // Tamper + cross-mode controls.
-          let mut bad = wproof.proof.clone();
-          if let Some(last) = bad.last_mut() {
-            *last ^= 1;
-          }
-          if verify_hop4(&wcfg, &bad).is_ok() {
-            return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
-          }
-          let other_mode = match wmode {
-            WhirMode::Transparent => WhirMode::Zk,
-            WhirMode::Zk => WhirMode::Transparent,
-          };
-          let other_qpow =
-            usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(other_mode.is_zk()));
-          let other_cfg = WhirConfig::from_preset(preset, other_mode, other_qpow);
-          if verify_hop4(&other_cfg, &wproof.proof).is_ok() {
-            return Err("CONTROL FAILED: CertiWHIR accepted wrong mode".into());
-          }
-          let tag = match preset {
-            WhirPreset::Cdhz25 => "cdhz25",
-            WhirPreset::V7J => "v7j",
-          };
-          let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
-          let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
-          fs::write(out_dir.join(&fname), &wproof.proof)
-            .map_err(|e| e.to_string())?;
-          let mode_cap = wmode.max_envelope_bytes();
-          eprintln!(
-            "[e2e-prove] Option D2 CertiWHIR {} {} (dev={}, shards={}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
-            preset.name(),
-            wmode.label(),
-            wdev.label(),
-            shard_count,
-            wproof.proof.len(),
-            wproof.proof.len() as f64 / 1024.0,
-            mode_cap,
-            wproof.stats.prove_ms,
-            w_wall_ms,
-            vms,
-          );
-          whir_reports.push(json!({
-            "file": fname,
-            "preset": preset.name(),
-            "mode": wmode.label(),
-            "qpow": wproof.params.query_pow_bits,
-            "device": wdev.label(),
-            "proof_bytes": wproof.proof.len(),
-            "proof_kib": wproof.proof.len() as f64 / 1024.0,
-            "under_mode_cap": wproof.proof.len() < mode_cap,
-            "prove_ms": wproof.stats.prove_ms,
-            "wall_ms": w_wall_ms,
-            "verify_ms": vms,
-            "root0_hex": hex_digest64(&wproof.root0),
-            "tamper_rejected": true,
-            "cross_mode_rejected": true,
-          }));
-        }
+        let resolved_hop25 = if disable_hop25 {
+          None
+        } else {
+          crate::hop25::Hop25BundleDir::resolve(
+            hop25_dir.as_deref(),
+            Some(&aggr_path),
+          )?
+        };
+        let (h25_rep, w_reps) = compress_root_to_terminal_whir(
+          "e2e-prove",
+          &out_dir,
+          device,
+          &bundle.aggr_vk,
+          &whir_claims_bytes,
+          &whir_root_bytes,
+          shard_count,
+          resolved_hop25.as_ref(),
+          whir_terminal,
+          whir_preset,
+          whir_qpow_override,
+          require_pinned_vk,
+          None,
+        )?;
+        hop25_report = h25_rep;
+        whir_reports = w_reps;
       }
 
       let vram = cuda_vram_info(device);
@@ -949,6 +1240,7 @@ pub fn run_e2e_prove(
         "prove_wall_s": prove_wall_s,
         "total_wall_s": t_total.elapsed().as_secs_f64(),
         "root_shrink": root_shrink_report,
+        "hop25": hop25_report,
         "terminal_whir": whir_reports,
         "rss_cur_mib": rss_cur_mib(),
         "rss_hwm_mib": rss_hwm_mib(),
@@ -1575,9 +1867,12 @@ pub fn run_subtree_prove(
   let mut pick_largest = false;
   let mut assume_binding = true;
   let mut fresh = false;
-  let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
+  let mut whir_terminal = WhirTerminalChoice::Zk;
   let mut whir_preset = WhirPresetChoice::Both;
   let mut whir_qpow_override: Option<usize> = None;
+  let mut hop25_dir: Option<PathBuf> = None;
+  let mut disable_hop25 = false;
+  let mut require_pinned_vk = true;
   let mut v7_params = configured_v7_params()?;
   let mut v7_max_cells: Option<u64> = None;
   let mut v7_leaf_max_cells: Option<u64> =
@@ -1688,16 +1983,17 @@ pub fn run_subtree_prove(
       "--no-assume-binding" => assume_binding = false,
       "--fresh" => fresh = true,
       "--whir-terminal" => {
-        let s = args.next().ok_or("--whir-terminal requires zk|transparent|off")?;
-        whir_mode = if s.eq_ignore_ascii_case("off")
-          || s.eq_ignore_ascii_case("none")
-          || s == "0"
-        {
-          None
-        } else {
-          Some(WhirMode::parse(&s)?)
-        };
+        let s = args
+          .next()
+          .ok_or("--whir-terminal requires zk|transparent|both|off")?;
+        whir_terminal = WhirTerminalChoice::parse(&s)?;
       },
+      "--hop25-dir" => {
+        hop25_dir = Some(PathBuf::from(args.next().ok_or("--hop25-dir requires DIR")?));
+      },
+      "--no-hop25" => disable_hop25 = true,
+      "--require-pinned-vk" => require_pinned_vk = true,
+      "--allow-unpinned-vk" => require_pinned_vk = false,
       "--whir-preset" => {
         let s = args.next().ok_or("--whir-preset requires cdhz25|v7-j|both")?;
         whir_preset = WhirPresetChoice::parse(&s)?;
@@ -1955,7 +2251,8 @@ pub fn run_subtree_prove(
       }
 
       let mut whir_reports = Vec::new();
-      if let Some(wmode) = whir_mode {
+      let mut hop25_report: Option<Value> = None;
+      if whir_terminal.is_enabled() {
         let pb_root = whir_prover::decode_v7_pinned_batch_proof(&bundle.root_v7_proof_bytes)
           .map_err(|e| format!("decode subtree root v7 batch proof for Option D2: {e:?}"))?;
         let initial_shards = pb_root.headers.len();
@@ -1981,70 +2278,31 @@ pub fn run_subtree_prove(
               initial_shards,
             )
           };
-        release_cuda_if_enabled(device);
-        let wdev = WhirDevice::from_option(device);
-        for preset in whir_preset.presets() {
-          let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
-            .map_err(|e| e.to_string())?;
-          let locked_qpow: usize =
-            if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
-              usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
-            } else {
-              usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
-            };
-          let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
-          let wcfg = WhirConfig::from_preset(preset, wmode, effective_qpow).with_device(wdev);
-          let fresh_seed = if wmode.is_zk() {
-            Some(crate::whir_d2::fill_os_csprng_seed()?)
-          } else {
-            None
-          };
-          let t_w = Instant::now();
-          let wproof = prove_bound_root_d2(
-            &wcfg,
-            &bundle.aggr_vk,
-            &whir_claims_bytes,
-            &whir_root_bytes,
-            shard_count,
-            fresh_seed.as_ref().map(|s| s.as_slice()),
-            false,
-          )?;
-          let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
-          let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
-          if vroot != wproof.root0 {
-            return Err("CertiWHIR verify root0 mismatch".into());
-          }
-          let mut bad = wproof.proof.clone();
-          if let Some(last) = bad.last_mut() {
-            *last ^= 1;
-          }
-          if verify_hop4(&wcfg, &bad).is_ok() {
-            return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
-          }
-          let tag = match preset {
-            WhirPreset::Cdhz25 => "cdhz25",
-            WhirPreset::V7J => "v7j",
-          };
-          let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
-          let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
-          fs::write(out_dir.join(&fname), &wproof.proof).map_err(|e| e.to_string())?;
-          let mode_cap = wmode.max_envelope_bytes();
-          whir_reports.push(json!({
-            "file": fname,
-            "preset": preset.name(),
-            "mode": wmode.label(),
-            "qpow": wproof.params.query_pow_bits,
-            "device": wdev.label(),
-            "proof_bytes": wproof.proof.len(),
-            "proof_kib": wproof.proof.len() as f64 / 1024.0,
-            "under_mode_cap": wproof.proof.len() < mode_cap,
-            "prove_ms": wproof.stats.prove_ms,
-            "wall_ms": w_wall_ms,
-            "verify_ms": vms,
-            "root0_hex": hex_digest64(&wproof.root0),
-            "tamper_rejected": true,
-          }));
-        }
+        let resolved_hop25 = if disable_hop25 {
+          None
+        } else {
+          crate::hop25::Hop25BundleDir::resolve(
+            hop25_dir.as_deref(),
+            Some(&aggr_path),
+          )?
+        };
+        let (h25_rep, w_reps) = compress_root_to_terminal_whir(
+          "subtree-prove",
+          &out_dir,
+          device,
+          &bundle.aggr_vk,
+          &whir_claims_bytes,
+          &whir_root_bytes,
+          shard_count,
+          resolved_hop25.as_ref(),
+          whir_terminal,
+          whir_preset,
+          whir_qpow_override,
+          require_pinned_vk,
+          None,
+        )?;
+        hop25_report = h25_rep;
+        whir_reports = w_reps;
       }
       let vram = cuda_vram_info(device);
       json!({
@@ -2083,6 +2341,7 @@ pub fn run_subtree_prove(
         "leaves_wall_s": leaves_wall_s,
         "aggr_wall_s": aggr_wall_s,
         "total_wall_s": t_total.elapsed().as_secs_f64(),
+        "hop25": hop25_report,
         "terminal_whir": whir_reports,
         "rss_hwm_mib": rss_hwm_mib(),
         "vram_used_mib": vram.map(|(u, _)| u),
@@ -2112,13 +2371,27 @@ fn shrink_root_for_whir(
   aggr_prog: &crate::system::Program,
   device: Option<i32>,
   max_ram_bytes: usize,
-  v7_cfg: FormalV7Config,
+  mut v7_cfg: FormalV7Config,
   root_claim_bytes: &[u8],
   root_outer_claims_bytes: &[u8],
   root_v7_proof_bytes: &[u8],
   initial_shards: usize,
   out_dir: &Path,
 ) -> Result<ShrunkRootForWhir, String> {
+  // Under Pure `v7` Mode 8b (`64e7188e7f`), a final `<= 4 -> 1` unary wrap needs
+  // > 2.55B cells / > 2^23 rows (observed ~5.3 GiB record, 1.8 GiB VRAM, 14.9s
+  // on Blackwell). Relax `shard_max_{cells,rows}_aggr` when callers did not
+  // pin explicit aggr caps so `3 -> 1` never stalls at a 3-shard fixed point.
+  if initial_shards <= 4 {
+    if v7_cfg.shard_max_cells_aggr.is_none() {
+      v7_cfg.shard_max_cells_aggr =
+        Some(v7_cfg.shard_max_cells.unwrap_or(0).max(12_000_000_000));
+    }
+    if v7_cfg.shard_max_rows_aggr.is_none() {
+      v7_cfg.shard_max_rows_aggr =
+        Some(v7_cfg.shard_max_rows.max(33_554_432));
+    }
+  }
   let backend = FormalV7::new(ixvm_prog, aggr_prog, 1, device, v7_cfg)?
     .with_max_ram_bytes(max_ram_bytes);
   let lanes = backend.lanes(1)?;
@@ -2159,16 +2432,23 @@ fn shrink_root_for_whir(
 
 /// Shrink an existing verified multi-shard Pure `v7` root proof down to a
 /// single shard (`18 -> 4 -> 1`) via iterative unary `aggregation-v7` wraps
-/// and optionally compress it into a bound Option D2 `CertiWHIR` (`F9 04` /
-/// `F9 05`) terminal proof.
+/// (or consume an already 1-shard root directly via `--aggr-vk` + `--root-claims`)
+/// and optionally compress it via `Hop 2.5 -> Hop 3 -> Hop 4a -> Hop 4b` into
+/// bound Option D2 `CertiWHIR` (`F9 04` / `F9 05`) terminal proofs.
+#[allow(clippy::too_many_lines)]
 pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
   mut args: I,
 ) -> Result<(), String> {
   let mut ixvm_path: Option<PathBuf> = None;
   let mut aggr_path: Option<PathBuf> = None;
+  let mut aggr_vk_path: Option<PathBuf> = None;
   let mut root_claim_path: Option<PathBuf> = None;
+  let mut root_claims_path: Option<PathBuf> = None;
   let mut root_proof_path: Option<PathBuf> = None;
   let mut out_dir: Option<PathBuf> = None;
+  let mut hop25_dir: Option<PathBuf> = None;
+  let mut disable_hop25 = false;
+  let mut require_pinned_vk = true;
   let mut device: Option<i32> =
     if cfg!(feature = "cuda") { Some(0) } else { None };
   let mut max_ram_gib: usize = 0;
@@ -2183,22 +2463,38 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
         usize::try_from(n).map_err(|_| "IX_V7_AGGR_MAX_ROWS overflow".to_owned())
       })
       .transpose()?;
-  let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
+  let mut whir_terminal = WhirTerminalChoice::Zk;
   let mut whir_preset = WhirPresetChoice::V7J;
   let mut whir_qpow_override: Option<usize> = None;
+  let mut hop3_tier_override: Option<crate::whir_d2::Hop3Tier> = None;
 
   while let Some(arg) = args.next() {
     match arg.as_str() {
       "--ixvm" => ixvm_path = Some(PathBuf::from(args.next().ok_or("--ixvm requires PATH")?)),
       "--aggr" => aggr_path = Some(PathBuf::from(args.next().ok_or("--aggr requires PATH")?)),
+      "--aggr-vk" => {
+        aggr_vk_path =
+          Some(PathBuf::from(args.next().ok_or("--aggr-vk requires PATH")?))
+      },
       "--root-claim" => {
         root_claim_path =
           Some(PathBuf::from(args.next().ok_or("--root-claim requires PATH")?))
+      },
+      "--root-claims" => {
+        root_claims_path =
+          Some(PathBuf::from(args.next().ok_or("--root-claims requires PATH")?))
       },
       "--root-proof" => {
         root_proof_path =
           Some(PathBuf::from(args.next().ok_or("--root-proof requires PATH")?))
       },
+      "--hop25-dir" => {
+        hop25_dir =
+          Some(PathBuf::from(args.next().ok_or("--hop25-dir requires DIR")?))
+      },
+      "--no-hop25" => disable_hop25 = true,
+      "--require-pinned-vk" => require_pinned_vk = true,
+      "--allow-unpinned-vk" => require_pinned_vk = false,
       "--out-dir" => {
         out_dir = Some(PathBuf::from(args.next().ok_or("--out-dir requires DIR")?))
       },
@@ -2242,12 +2538,10 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
           Some(s.parse().map_err(|e| format!("invalid --v7-aggr-max-rows {s:?}: {e}"))?);
       },
       "--whir-terminal" => {
-        let s = args.next().ok_or("--whir-terminal requires zk|transparent|off")?;
-        whir_mode = if s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("none") || s == "0" {
-          None
-        } else {
-          Some(WhirMode::parse(&s)?)
-        };
+        let s = args
+          .next()
+          .ok_or("--whir-terminal requires zk|transparent|both|off")?;
+        whir_terminal = WhirTerminalChoice::parse(&s)?;
       },
       "--whir-preset" => {
         let s = args.next().ok_or("--whir-preset requires cdhz25|v7-j|both")?;
@@ -2257,100 +2551,201 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
         let s = args.next().ok_or("--whir-qpow requires N")?;
         whir_qpow_override = Some(s.parse().map_err(|e| format!("invalid --whir-qpow {s:?}: {e}"))?);
       },
+      "--hop3-tier" => {
+        let s = args.next().ok_or("--hop3-tier requires s1|s5|s8")?;
+        hop3_tier_override = Some(crate::whir_d2::Hop3Tier::parse(&s).map_err(|e| e.to_string())?);
+      },
       other => return Err(format!("unknown v7-shrink-whir argument {other:?}")),
     }
   }
 
-  let ixvm_path = ixvm_path.ok_or("--ixvm is required")?;
-  let aggr_path = aggr_path.ok_or("--aggr is required")?;
-  let root_claim_path = root_claim_path.ok_or("--root-claim is required")?;
   let root_proof_path = root_proof_path.ok_or("--root-proof is required")?;
   let out_dir = out_dir.ok_or("--out-dir is required")?;
   fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
 
   let t_total = Instant::now();
-  let ixvm_prog = load_program(&ixvm_path)?;
-  let aggr_prog = load_program(&aggr_path)?;
-  let root_claim_bytes = fs::read(&root_claim_path)
-    .map_err(|e| format!("read {}: {e}", root_claim_path.display()))?;
   let raw_proof_bytes = fs::read(&root_proof_path)
     .map_err(|e| format!("read {}: {e}", root_proof_path.display()))?;
-  let raw_proof_bytes = raw_proof_bytes
-    .strip_prefix(crate::aggregate::AGGR_V7_MAGIC)
-    .unwrap_or(&raw_proof_bytes)
+  let raw_proof_bytes = crate::whir_d2::strip_v7_batch_proof_framing(&raw_proof_bytes)
+    .map_err(|e| e.to_string())?
     .to_vec();
 
   let pb_in = whir_prover::decode_v7_pinned_batch_proof(&raw_proof_bytes)
     .map_err(|e| format!("decode input root v7 batch proof: {e:?}"))?;
   let initial_shards = pb_in.headers.len();
-  let shard_max_rows = match shard_max_rows_override {
-    Some(r) => r,
-    None => configured_v7_shard_max_rows_for_device(device)?,
-  };
-  let effective_max_ram_bytes = if max_ram_gib > 0 {
-    max_ram_gib.saturating_mul(1usize << 30)
+
+  let direct_1sh =
+    initial_shards == 1 && aggr_vk_path.is_some() && root_claims_path.is_some();
+
+  let (
+    aggr_vk,
+    root_claim_bytes_opt,
+    shrunk_claims_bytes,
+    shrunk_proof_bytes,
+    shrunk_envelope_bytes,
+    final_shards,
+    hop_shards,
+    shrink_wall_s,
+    mut v7_verify_ms,
+  ) = if direct_1sh {
+    let vk_path = aggr_vk_path.as_ref().unwrap();
+    let claims_path = root_claims_path.as_ref().unwrap();
+    let aggr_vk =
+      fs::read(vk_path).map_err(|e| format!("read {}: {e}", vk_path.display()))?;
+    let claims_bytes = fs::read(claims_path)
+      .map_err(|e| format!("read {}: {e}", claims_path.display()))?;
+    let root_claim_bytes_opt = root_claim_path
+      .as_ref()
+      .map(|p| fs::read(p).map_err(|e| format!("read {}: {e}", p.display())))
+      .transpose()?;
+    // Fail closed: verify the 1-shard root batch proof against `aggr.vk.bin` + `root_claims.bin`!
+    let t_v = Instant::now();
+    if require_pinned_vk {
+      let decoded_aggr = whir_prover::decode_v7_key_bytes(&aggr_vk, true)
+        .map_err(|e| format!("decode input 1-shard aggr.vk for pin check: {e:?}"))?;
+      let aggr_vk_auth = decoded_aggr.vk_auth_digest_64();
+      if !crate::whir_d2::is_pinned_aggr_v7_vk64(&aggr_vk_auth) {
+        return Err(format!(
+          "input 1-shard aggr.vk Option 1A vk_auth_64 {} is not in the pinned aggregation-v7 set \
+           (pass --allow-unpinned-vk only for non-canonical dev/bench runs)",
+          crate::whir_d2::digest64_to_hex(&aggr_vk_auth)
+        ));
+      }
+    }
+    let (sys, params) = stark_verifier::v7::v7_vk_from_bytes(&aggr_vk)?;
+    let claim_vals = decode_claims_vals(&claims_bytes)?;
+    let slices: Vec<&[Val]> = claim_vals.iter().map(Vec::as_slice).collect();
+    let proof_decoded = aiur::trace::stark::decode_v7_batch_proof(&raw_proof_bytes)
+      .map_err(|e| format!("decode input 1-shard v7 root batch proof: {e}"))?;
+    sys
+      .verify_batch_statement(&slices, &proof_decoded.preamble.messages, &proof_decoded)
+      .map_err(|e| format!("input 1-shard v7 root verify failed: {e:?}"))?;
+    let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
+    let flat: Vec<Val> = claim_vals.iter().flat_map(|c| c.iter().copied()).collect();
+    let hdr = stark_shrinker::v7::V7EnvelopeHeader {
+      zk: false,
+      ext_degree: 5,
+      params,
+      fixed_outer_shape: false,
+      salt_bytes: 0,
+      shrinker_vk_digest_64: sys.vk_digest_64,
+      claim_digest_64: stark_shrinker::v7::hash_publics_v7(&flat),
+    };
+    let env_bytes = stark_shrinker::v7::encode_v7_envelope(&hdr, &proof_decoded)?;
+    (
+      aggr_vk,
+      root_claim_bytes_opt,
+      claims_bytes,
+      raw_proof_bytes,
+      Some(env_bytes),
+      1usize,
+      vec![1usize],
+      0.0f64,
+      verify_ms,
+    )
   } else {
-    record_pool::host::total_memory()
-      .map(|total| ((total / 4).saturating_mul(3)).min(180usize << 30))
-      .unwrap_or(0)
-  };
-  let v7_cfg = FormalV7Config {
-    params: v7_params,
-    mode: ProtocolMode::V7,
-    terminal_whir: None,
-    shard_max_cells: v7_max_cells,
-    shard_max_cells_leaf: None,
-    shard_max_cells_aggr: v7_aggr_max_cells,
-    shard_max_rows,
-    shard_max_rows_leaf: None,
-    shard_max_rows_aggr,
-    retention: configured_v7_retention().unwrap_or(V7Retention::Drop),
-    zk_seed: None,
-  };
+    let ixvm_path = ixvm_path.ok_or(
+      "--ixvm is required (or pass --aggr-vk + --root-claims for a direct 1-shard root)",
+    )?;
+    let aggr_path = aggr_path.as_ref().ok_or(
+      "--aggr is required (or pass --aggr-vk + --root-claims for a direct 1-shard root)",
+    )?;
+    let root_claim_path = root_claim_path.ok_or("--root-claim is required")?;
+    let ixvm_prog = load_program(&ixvm_path)?;
+    let aggr_prog = load_program(aggr_path)?;
+    let root_claim_bytes = fs::read(&root_claim_path)
+      .map_err(|e| format!("read {}: {e}", root_claim_path.display()))?;
 
-  let backend = FormalV7::new(&ixvm_prog, &aggr_prog, 1, device, v7_cfg)?
-    .with_max_ram_bytes(effective_max_ram_bytes);
-  let outer = aggregate_controller::backend::Identity::outer_claim(
-    &backend,
-    ChildKind::Aggr,
-    &root_claim_bytes,
-  );
-  let claims_bytes =
-    aggregate_controller::backend::Identity::claims_bytes(&backend, &outer);
-  let in_proof = V7FormalProof::from_raw(
-    ChildKind::Aggr,
-    Arc::from(raw_proof_bytes.as_slice()),
-    initial_shards,
-  );
-  // Fail closed: verify the input root proof before shrinking.
-  backend.verify(ChildKind::Aggr, &outer, &in_proof)?;
+    let shard_max_rows = match shard_max_rows_override {
+      Some(r) => r,
+      None => configured_v7_shard_max_rows_for_device(device)?,
+    };
+    let effective_max_ram_bytes = if max_ram_gib > 0 {
+      max_ram_gib.saturating_mul(1usize << 30)
+    } else {
+      record_pool::host::total_memory()
+        .map(|total| ((total / 4).saturating_mul(3)).min(180usize << 30))
+        .unwrap_or(0)
+    };
+    let mut v7_cfg = FormalV7Config {
+      params: v7_params,
+      mode: ProtocolMode::V7,
+      terminal_whir: None,
+      shard_max_cells: v7_max_cells,
+      shard_max_cells_leaf: None,
+      shard_max_cells_aggr: v7_aggr_max_cells,
+      shard_max_rows,
+      shard_max_rows_leaf: None,
+      shard_max_rows_aggr,
+      retention: configured_v7_retention().unwrap_or(V7Retention::Drop),
+      zk_seed: None,
+    };
+    if initial_shards <= 4 {
+      if v7_cfg.shard_max_cells_aggr.is_none() {
+        v7_cfg.shard_max_cells_aggr =
+          Some(v7_cfg.shard_max_cells.unwrap_or(0).max(12_000_000_000));
+      }
+      if v7_cfg.shard_max_rows_aggr.is_none() {
+        v7_cfg.shard_max_rows_aggr =
+          Some(v7_cfg.shard_max_rows.max(33_554_432));
+      }
+    }
 
-  let lanes = backend.lanes(1)?;
-  let shrunk = backend.shrink_root_to_single_shard(
-    &lanes[0],
-    &root_claim_bytes,
-    &in_proof,
-    &claims_bytes,
-  )?;
-  let aggr_vk = backend.aggr_vk().to_vec();
-  let shrunk_proof_bytes = shrunk.proof.raw_bytes()?.to_vec();
-  let final_shards = shrunk.proof.shards;
-  backend.release_device_memory(&lanes[0]);
-  drop(lanes);
-  drop(backend);
+    let backend = FormalV7::new(&ixvm_prog, &aggr_prog, 1, device, v7_cfg)?
+      .with_max_ram_bytes(effective_max_ram_bytes);
+    let outer = aggregate_controller::backend::Identity::outer_claim(
+      &backend,
+      ChildKind::Aggr,
+      &root_claim_bytes,
+    );
+    let claims_bytes =
+      aggregate_controller::backend::Identity::claims_bytes(&backend, &outer);
+    let in_proof = V7FormalProof::from_raw(
+      ChildKind::Aggr,
+      Arc::from(raw_proof_bytes.as_slice()),
+      initial_shards,
+    );
+    // Fail closed: verify the input root proof before shrinking.
+    backend.verify(ChildKind::Aggr, &outer, &in_proof)?;
+
+    let lanes = backend.lanes(1)?;
+    let shrunk = backend.shrink_root_to_single_shard(
+      &lanes[0],
+      &root_claim_bytes,
+      &in_proof,
+      &claims_bytes,
+    )?;
+    let aggr_vk = backend.aggr_vk().to_vec();
+    let shrunk_proof_bytes = shrunk.proof.raw_bytes()?.to_vec();
+    let final_shards = shrunk.proof.shards;
+    backend.release_device_memory(&lanes[0]);
+    drop(lanes);
+    drop(backend);
+    (
+      aggr_vk,
+      Some(root_claim_bytes),
+      shrunk.claims_bytes,
+      shrunk_proof_bytes,
+      shrunk.envelope_bytes,
+      final_shards,
+      shrunk.hop_shards,
+      shrunk.wall_s,
+      0.0f64,
+    )
+  };
 
   fs::write(out_dir.join("aggr.vk.bin"), &aggr_vk).map_err(|e| e.to_string())?;
-  fs::write(out_dir.join("root_claim.bin"), &root_claim_bytes)
-    .map_err(|e| e.to_string())?;
-  fs::write(out_dir.join("root_claims.bin"), &shrunk.claims_bytes)
+  if let Some(ref rc) = root_claim_bytes_opt {
+    fs::write(out_dir.join("root_claim.bin"), rc).map_err(|e| e.to_string())?;
+  }
+  fs::write(out_dir.join("root_claims.bin"), &shrunk_claims_bytes)
     .map_err(|e| e.to_string())?;
   fs::write(out_dir.join("root_v7_proof.bin"), &shrunk_proof_bytes)
     .map_err(|e| e.to_string())?;
 
-  let mut v7_verify_ms = 0.0f64;
   let mut v7_env_bytes = 0usize;
   let mut v7_tamper_rejected = false;
-  if let Some(ref env_bytes) = shrunk.envelope_bytes {
+  if let Some(ref env_bytes) = shrunk_envelope_bytes {
     v7_env_bytes = env_bytes.len();
     fs::write(out_dir.join("root_v7_envelope.bin"), env_bytes)
       .map_err(|e| e.to_string())?;
@@ -2360,7 +2755,7 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
     if hdr.params != params || hdr.shrinker_vk_digest_64 != sys.vk_digest_64 {
       return Err("shrunk root v7 envelope header mismatch".into());
     }
-    let claim_vals = decode_claims_vals(&shrunk.claims_bytes)?;
+    let claim_vals = decode_claims_vals(&shrunk_claims_bytes)?;
     let flat: Vec<Val> = claim_vals.iter().flat_map(|c| c.iter().copied()).collect();
     if hdr.claim_digest_64 != stark_shrinker::v7::hash_publics_v7(&flat) {
       return Err("shrunk root v7 envelope claim_digest_64 mismatch".into());
@@ -2386,112 +2781,43 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
     }
   }
 
-  let mut whir_reports = Vec::new();
-  if let Some(wmode) = whir_mode {
-    release_cuda_if_enabled(device);
-    let wdev = WhirDevice::from_option(device);
-    for preset in whir_preset.presets() {
-      let tier = crate::whir_d2::Hop3Tier::select_for_shards(final_shards)
-        .map_err(|e| e.to_string())?;
-      let locked_qpow: usize =
-        if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
-          usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
-        } else {
-          usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
-        };
-      let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
-      let wcfg =
-        WhirConfig::from_preset(preset, wmode, effective_qpow).with_device(wdev);
-      let fresh_seed = if wmode.is_zk() {
-        Some(crate::whir_d2::fill_os_csprng_seed()?)
-      } else {
-        None
-      };
-      let t_w = Instant::now();
-      let wproof = prove_bound_root_d2(
-        &wcfg,
-        &aggr_vk,
-        &shrunk.claims_bytes,
-        &shrunk_proof_bytes,
-        final_shards,
-        fresh_seed.as_ref().map(|s| s.as_slice()),
-        false,
-      )?;
-      let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
-      let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
-      if vroot != wproof.root0 {
-        return Err("CertiWHIR verify root0 mismatch".into());
-      }
-      let mut bad = wproof.proof.clone();
-      if let Some(last) = bad.last_mut() {
-        *last ^= 1;
-      }
-      if verify_hop4(&wcfg, &bad).is_ok() {
-        return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
-      }
-      let other_mode = match wmode {
-        WhirMode::Transparent => WhirMode::Zk,
-        WhirMode::Zk => WhirMode::Transparent,
-      };
-      let other_qpow = usize::from(
-        preset.to_d2_preset().expected_prod_query_pow_bits(other_mode.is_zk()),
-      );
-      let other_cfg = WhirConfig::from_preset(preset, other_mode, other_qpow);
-      if verify_hop4(&other_cfg, &wproof.proof).is_ok() {
-        return Err("CONTROL FAILED: CertiWHIR accepted wrong mode".into());
-      }
-      let tag = match preset {
-        WhirPreset::Cdhz25 => "cdhz25",
-        WhirPreset::V7J => "v7j",
-      };
-      let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
-      let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
-      fs::write(out_dir.join(&fname), &wproof.proof).map_err(|e| e.to_string())?;
-      let mode_cap = wmode.max_envelope_bytes();
-      eprintln!(
-        "[v7-shrink-whir] Option D2 CertiWHIR {} {} (dev={}, shards={}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
-        preset.name(),
-        wmode.label(),
-        wdev.label(),
-        final_shards,
-        wproof.proof.len(),
-        wproof.proof.len() as f64 / 1024.0,
-        mode_cap,
-        wproof.stats.prove_ms,
-        w_wall_ms,
-        vms,
-      );
-      whir_reports.push(json!({
-        "file": fname,
-        "preset": preset.name(),
-        "mode": wmode.label(),
-        "qpow": wproof.params.query_pow_bits,
-        "device": wdev.label(),
-        "proof_bytes": wproof.proof.len(),
-        "proof_kib": wproof.proof.len() as f64 / 1024.0,
-        "under_mode_cap": wproof.proof.len() < mode_cap,
-        "prove_ms": wproof.stats.prove_ms,
-        "wall_ms": w_wall_ms,
-        "verify_ms": vms,
-        "root0_hex": hex_digest64(&wproof.root0),
-        "tamper_rejected": true,
-        "cross_mode_rejected": true,
-      }));
-    }
-  }
+  let resolved_hop25 = if disable_hop25 {
+    None
+  } else {
+    crate::hop25::Hop25BundleDir::resolve(
+      hop25_dir.as_deref(),
+      aggr_path.as_deref(),
+    )?
+  };
+  let (hop25_report, whir_reports) = compress_root_to_terminal_whir(
+    "v7-shrink-whir",
+    &out_dir,
+    device,
+    &aggr_vk,
+    &shrunk_claims_bytes,
+    &shrunk_proof_bytes,
+    final_shards,
+    resolved_hop25.as_ref(),
+    whir_terminal,
+    whir_preset,
+    whir_qpow_override,
+    require_pinned_vk,
+    hop3_tier_override,
+  )?;
 
   let vram = cuda_vram_info(device);
   let summary = json!({
-    "root_claim_b2m16": Address::hash(&root_claim_bytes).hex(),
+    "root_claim_b2m16": root_claim_bytes_opt.as_ref().map(|b| Address::hash(b).hex()),
     "aggr_vk_b2m16": Address::hash(&aggr_vk).hex(),
     "initial_shards": initial_shards,
     "final_shards": final_shards,
-    "hop_shards": shrunk.hop_shards,
-    "shrink_wall_s": shrunk.wall_s,
+    "hop_shards": hop_shards,
+    "shrink_wall_s": shrink_wall_s,
     "root_v7_proof_bytes": shrunk_proof_bytes.len(),
     "root_v7_envelope_bytes": v7_env_bytes,
     "root_v7_rust_verify_ms": v7_verify_ms,
     "root_v7_tamper_rejected": v7_tamper_rejected,
+    "hop25": hop25_report,
     "terminal_whir": whir_reports,
     "total_wall_s": t_total.elapsed().as_secs_f64(),
     "rss_hwm_mib": rss_hwm_mib(),

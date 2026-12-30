@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! The formal IxVM and recursive verifier prover as a library. [`aggregate`]
 //! is the formal backend of the aggregate controller, which proves
 //! manifests, their joins and `ix aggregate` with streamed shard proving,
@@ -21,6 +22,7 @@ pub mod e2e_prove;
 mod executor;
 pub mod fft_compare;
 pub mod fixed_ixvm_key;
+pub mod hop25;
 pub mod lazy_assumed;
 mod output;
 pub mod protocol;

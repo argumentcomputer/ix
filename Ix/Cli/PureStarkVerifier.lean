@@ -78,6 +78,10 @@ structure V7Backend where
     verifyWhirEnvelope
   verifyWhirV2Envelope : ByteArray → ByteArray → ByteArray → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
     fun _ _ _ => .error "pure-Lean Option D2 CertiWHIR v2 verifier backend is not configured"
+  vkAuthDigest64OfKeyBytes : ByteArray → Except String ByteArray :=
+    fun _ => .error "pure-Lean Option 1A v7VkAuthDigest64OfKeyBytes backend is not configured"
+  hop25NarrowClaimsBytes : UInt64 → ByteArray → Except String ByteArray :=
+    fun _ _ => .error "pure-Lean Hop 2.5 hop25NarrowClaimsBytes backend is not configured"
 
 /-- 8-byte prefix carried by direct IxVM (`IXAIUR2\0`) proofs. -/
 def ixvmMagic : ByteArray := "IXAIUR2\x00".toUTF8
