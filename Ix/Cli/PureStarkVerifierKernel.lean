@@ -3,6 +3,7 @@ import Ix.Cert.MultiStark.PinnedProductionVerifier
 import Ix.Cert.MultiStark.Ep1PureVerifier
 import Ix.Cert.MultiStark.V7PureVerifier
 import Ix.Cert.Whir.BoundVerifier
+import Ix.Cert.Whir.AccTrailer
 import Ix.Cli.PureStarkVerifier
 import Ix.Cli.ClaimPolicy
 
@@ -138,5 +139,9 @@ def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
     (Ix.Cert.MultiStark.V7PureVerifier.v7VkAuthDigest64OfKeyBytes vkBytes).map (·.toBytes)
   hop25NarrowClaimsBytes := fun busCode claims =>
     Ix.Cert.Whir.BoundVerifier.hop25NarrowClaimsBytes busCode claims
+  verifyIxCertAccBytes := fun trailerBytes binaryCoreBytes =>
+    (Ix.Cert.Whir.AccTrailer.verifyIxCertAcc trailerBytes binaryCoreBytes).map (·.verifiedWhir.header)
+  verifyIxFfiAccBytes := fun trailerBytes coreBinaryBytes =>
+    (Ix.Cert.Whir.AccTrailer.verifyIxFfiAcc trailerBytes coreBinaryBytes).map (·.verifiedWhir.header)
 
 end Ix.Cli.PureStarkVerifierKernel

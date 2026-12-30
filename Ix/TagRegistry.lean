@@ -14,7 +14,8 @@
     `IxNS` claims).
   - `0xE9 xx` (Bank 1): storage, file, container, report, manifest & pin headers
     (`00..17` incl. `17` `.ixffi` `AccFfiArtifact`, plus `18..23` IxDE 0.7 & Infra
-    control-plane objects, wire `[0xE9, kind, major, minor]`,
+    control-plane objects, plus `24..25` WHIR ACC `.ix.cert` / `.ixffi` trailers,
+    wire `[0xE9, kind, major, minor]`,
     replacing ASCII magics and JSON-first formats).
   - `0xEA xx` (Bank 2): identity, network, RPC & sealed envelopes (`00..0A`,
     `10..14`, wire `[0xEA, kind, major, minor]`).
@@ -144,6 +145,8 @@ inductive ObjectTag where
   | infraCostPolicy           -- E9 21 (IxDE 0.7 Infra pinned SkuSnapshot & u64 spend cap policy)
   | infraReceipt              -- E9 22 (IxDE 0.7 Infra live-inventory / CostExplorer reconcile receipt)
   | infraWalEntry             -- E9 23 (IxDE 0.7 Infra E0 PendingBoundary WAL record)
+  | ixCertWhirAcc             -- E9 24 (Ix 0.7 WHIR ACC .ix.cert trailer [0xE9, 0x24, 0x00, 0x06])
+  | ixFfiWhirAcc              -- E9 25 (Ix 0.7 WHIR ACC .ixffi trailer [0xE9, 0x25, 0x00, 0x06])
   -- 0xEA xx (Bank 2): Identity, Network, RPC & Sealed Envelopes
   | deviceCertV1              -- EA 00
   | deviceRevocationList      -- EA 01
@@ -259,6 +262,8 @@ def wireBytes : ObjectTag → List UInt8
   | .infraCostPolicy          => [0xE9, 0x21]
   | .infraReceipt             => [0xE9, 0x22]
   | .infraWalEntry            => [0xE9, 0x23]
+  | .ixCertWhirAcc            => [0xE9, 0x24]
+  | .ixFfiWhirAcc             => [0xE9, 0x25]
   | .deviceCertV1             => [0xEA, 0x00]
   | .deviceRevocationList     => [0xEA, 0x01]
   | .swarmTicketV1            => [0xEA, 0x02]
@@ -330,7 +335,8 @@ def bank : ObjectTag → TagBank
   | .artifactPin | .compileEquations | .tensorBlob | .ixhBinderHints | .ixsplitPlan
   | .accFfiArtifact | .wikiPageOp | .issueOp | .reviewRecord | .convNode
   | .importEnvSnapshot | .preIxon | .ixccIncEntry | .infraFleetSpec
-  | .infraStorageSpec | .infraCostPolicy | .infraReceipt | .infraWalEntry => .e9
+  | .infraStorageSpec | .infraCostPolicy | .infraReceipt | .infraWalEntry
+  | .ixCertWhirAcc | .ixFfiWhirAcc => .e9
   | .deviceCertV1 | .deviceRevocationList | .swarmTicketV1 | .nodeCapsV1
   | .jobDescriptorV1 | .endpointRecord | .softReceipt | .epochBundle
   | .hsmRootDelegationCert | .sealedEnvelope | .teeQuote | .rpcBlob
@@ -375,8 +381,8 @@ def isDeprecatedMigrationOnly (t : ObjectTag) : Bool :=
 def isProductionAllowed (t : ObjectTag) : Bool :=
   !t.isTestOnly && !t.isDeprecatedMigrationOnly
 
-/-- Complete ordered enumeration of all 105 allocated `Ix 0.7` / `Ix 1.0` enum entries
-(104 non-test-only slots; 104 non-deprecated slots; 103 strict production slots
+/-- Complete ordered enumeration of all 107 allocated `Ix 0.7` / `Ix 1.0` enum entries
+(106 non-test-only slots; 106 non-deprecated slots; 105 strict production slots
 excluding test-only `F9 11` and deprecated migration-only `E8 03`). -/
 def all : List ObjectTag := [
   .comm, .assumptionTree, .evalClaim, .checkClaim, .checkEnvClaim,
@@ -394,6 +400,7 @@ def all : List ObjectTag := [
   .wikiPageOp, .issueOp, .reviewRecord, .convNode, .importEnvSnapshot,
   .preIxon, .ixccIncEntry, .infraFleetSpec, .infraStorageSpec,
   .infraCostPolicy, .infraReceipt, .infraWalEntry,
+  .ixCertWhirAcc, .ixFfiWhirAcc,
   .deviceCertV1, .deviceRevocationList, .swarmTicketV1, .nodeCapsV1,
   .jobDescriptorV1, .endpointRecord, .softReceipt, .epochBundle,
   .hsmRootDelegationCert, .sealedEnvelope, .teeQuote, .rpcBlob,
@@ -539,6 +546,8 @@ def decodeE9? : UInt8 → Option ObjectTag
   | 0x21 => some .infraCostPolicy
   | 0x22 => some .infraReceipt
   | 0x23 => some .infraWalEntry
+  | 0x24 => some .ixCertWhirAcc
+  | 0x25 => some .ixFfiWhirAcc
   | _    => none
 
 /-- Map a `0xEA sub` byte to its `ObjectTag`. -/
@@ -729,9 +738,32 @@ def allWireBytesDistinct : Bool :=
   let ws := ObjectTag.all.map ObjectTag.wireBytes
   ws.length == ws.eraseDups.length
 
-/-- Kernel-checked: all 105 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
+/-- Kernel-checked: all 107 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
 theorem all_wireBytes_distinct : allWireBytesDistinct = true := by
   decide
+
+/-- Kernel-checked: Ix 0.7 WHIR ACC trailer slots `E9 24` (`ixCertWhirAcc`, `.ix.cert` ACC)
+and `E9 25` (`ixFfiWhirAcc`, `.ixffi` ACC) carry 4-byte `IxVersion.current` (`[0x00, 0x06]`)
+headers, decode cleanly in production mode, and fail closed on truncation, dev `0xFF.*`,
+and non-`0.6` versions while `E9 26` remains unallocated. -/
+theorem whirAcc_slots_ok :
+    ObjectTag.ixCertWhirAcc.carriesIxVersion = true ∧
+    ObjectTag.ixFfiWhirAcc.carriesIxVersion = true ∧
+    encodeHeader .ixCertWhirAcc IxVersion.current = ByteArray.mk #[0xE9, 0x24, 0x00, 0x06] ∧
+    encodeHeader .ixFfiWhirAcc IxVersion.current = ByteArray.mk #[0xE9, 0x25, 0x00, 0x06] ∧
+    peekHeaderProduction (ByteArray.mk #[0xE9, 0x24, 0x00, 0x06]) =
+      .ok ⟨.ixCertWhirAcc, some IxVersion.current, 4, none⟩ ∧
+    peekHeaderProduction (ByteArray.mk #[0xE9, 0x25, 0x00, 0x06]) =
+      .ok ⟨.ixFfiWhirAcc, some IxVersion.current, 4, none⟩ ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x24])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x24, 0x00, 0x05])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x24, 0xFF, 0x00])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x25])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x25, 0x00, 0x07])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x25, 0xFF, 0x00])).isOk = false ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x26, 0x00, 0x06]) =
+      .error (.unallocatedTag 0xE9 (some 0x26)) := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: Argument-Carrying FFI slots `E8 11` (`accFfiClaim`) and
 `E9 17` (`accFfiArtifact`, `.ixffi`) carry 4-byte `IxVersion.current` (`[0x00, 0x06]`)
@@ -757,7 +789,7 @@ theorem accFfi_slots_ok :
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: IxDE 0.7 + Infra slots `E9 18..23` decode cleanly, while
-`E9 24` remains unallocated. -/
+`E9 26` remains unallocated. -/
 theorem ixde07_new_slots_ok :
     peekHeader (ByteArray.mk #[0xE9, 0x18, 0x00, 0x06]) =
       .ok ⟨.wikiPageOp, some IxVersion.current, 4, none⟩ ∧
@@ -783,8 +815,8 @@ theorem ixde07_new_slots_ok :
       .ok ⟨.infraReceipt, some IxVersion.current, 4, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE9, 0x23, 0x00, 0x06]) =
       .ok ⟨.infraWalEntry, some IxVersion.current, 4, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x24, 0x00, 0x06]) =
-      .error (.unallocatedTag 0xE9 (some 0x24)) := by
+    peekHeader (ByteArray.mk #[0xE9, 0x26, 0x00, 0x06]) =
+      .error (.unallocatedTag 0xE9 (some 0x26)) := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: legacy `E8 03` (`roleTable`) is deprecated migration-only,

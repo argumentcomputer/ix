@@ -82,6 +82,22 @@ structure V7Backend where
     fun _ => .error "pure-Lean Option 1A v7VkAuthDigest64OfKeyBytes backend is not configured"
   hop25NarrowClaimsBytes : UInt64 → ByteArray → Except String ByteArray :=
     fun _ _ => .error "pure-Lean Hop 2.5 hop25NarrowClaimsBytes backend is not configured"
+  verifyIxCertAccBytes : ByteArray → ByteArray → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
+    fun _ _ => .error "pure-Lean WHIR ACC .ix.cert (E9 24) verifier backend is not configured"
+  verifyIxFfiAccBytes : ByteArray → ByteArray → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
+    fun _ _ => .error "pure-Lean WHIR ACC .ixffi (E9 25) verifier backend is not configured"
+
+/-- True iff `bytes` begins with the 4-byte `.ix.cert` WHIR ACC header `[0xE9, 0x24, 0x00, 0x06]`. -/
+def isIxCertWhirAccHeader (bytes : ByteArray) : Bool :=
+  bytes.size ≥ 4 &&
+  bytes.get! 0 == 0xE9 && bytes.get! 1 == 0x24 &&
+  bytes.get! 2 == 0x00 && bytes.get! 3 == 0x06
+
+/-- True iff `bytes` begins with the 4-byte `.ixffi` WHIR ACC header `[0xE9, 0x25, 0x00, 0x06]`. -/
+def isIxFfiWhirAccHeader (bytes : ByteArray) : Bool :=
+  bytes.size ≥ 4 &&
+  bytes.get! 0 == 0xE9 && bytes.get! 1 == 0x25 &&
+  bytes.get! 2 == 0x00 && bytes.get! 3 == 0x06
 
 /-- 8-byte prefix carried by direct IxVM (`IXAIUR2\0`) proofs. -/
 def ixvmMagic : ByteArray := "IXAIUR2\x00".toUTF8

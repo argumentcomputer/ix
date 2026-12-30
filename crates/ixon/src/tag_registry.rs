@@ -7,9 +7,10 @@
 //! - `E8 00..25` extended claims & preimages (fixing `E8 0D..10` drift; `E8 0C`
 //!   `RoleTableV6` superseding deprecated migration-only `E8 03`; `E8 11`
 //!   versioned 4-byte `AccFfiClaim`).
-//! - `E9 00..23` containers, manifests, typed reports, pins, tensor blobs,
-//!   sidecars, `.ixffi` (`E9 17` `AccFfiArtifact`), and IxDE 0.7 / Infra
-//!   objects (`E9 18..23` `WikiPageOp`..`InfraWalEntry`).
+//! - `E9 00..25` containers, manifests, typed reports, pins, tensor blobs,
+//!   sidecars, `.ixffi` (`E9 17` `AccFfiArtifact`), IxDE 0.7 / Infra objects
+//!   (`E9 18..23` `WikiPageOp`..`InfraWalEntry`), and WHIR ACC trailers
+//!   (`E9 24` `IxCertWhirAcc`, `E9 25` `IxFfiWhirAcc`).
 //! - `EA 00..14` identity, network, RPC & sealed envelopes.
 //! - `F0..F5`/`F7` core proofs (`F6` retired).
 //! - `F8 00..42` extended proofs & `H-CBPT` Merkle proofs.
@@ -128,6 +129,10 @@ pub enum ObjectTag {
   InfraCostPolicy,
   InfraReceipt,
   InfraWalEntry,
+  /// Ix 0.7 WHIR ACC `.ix.cert` trailer (`E9 24`, 4-byte versioned header).
+  IxCertWhirAcc,
+  /// Ix 0.7 WHIR ACC `.ixffi` trailer (`E9 25`, 4-byte versioned header).
+  IxFfiWhirAcc,
   // 0xEA xx (Bank 2)
   DeviceCertV1,
   DeviceRevocationList,
@@ -211,10 +216,10 @@ pub const fn security_level_of(tag: CryptoPayloadTag) -> SecurityLevel {
 }
 
 impl ObjectTag {
-  /// Ordered slice of all 105 allocated `Ix 0.7` / `Ix 1.0` enum entries
-  /// (104 non-test-only slots; 104 non-deprecated slots; 103 strict production slots
+  /// Ordered slice of all 107 allocated `Ix 0.7` / `Ix 1.0` enum entries
+  /// (106 non-test-only slots; 106 non-deprecated slots; 105 strict production slots
   /// excluding test-only `F9 11` and deprecated migration-only `E8 03`).
-  pub const ALL: [Self; 105] = [
+  pub const ALL: [Self; 107] = [
     Self::Comm,
     Self::AssumptionTree,
     Self::EvalClaim,
@@ -276,6 +281,8 @@ impl ObjectTag {
     Self::InfraCostPolicy,
     Self::InfraReceipt,
     Self::InfraWalEntry,
+    Self::IxCertWhirAcc,
+    Self::IxFfiWhirAcc,
     Self::DeviceCertV1,
     Self::DeviceRevocationList,
     Self::SwarmTicketV1,
@@ -387,6 +394,8 @@ impl ObjectTag {
       Self::InfraCostPolicy => &[0xE9, 0x21],
       Self::InfraReceipt => &[0xE9, 0x22],
       Self::InfraWalEntry => &[0xE9, 0x23],
+      Self::IxCertWhirAcc => &[0xE9, 0x24],
+      Self::IxFfiWhirAcc => &[0xE9, 0x25],
       Self::DeviceCertV1 => &[0xEA, 0x00],
       Self::DeviceRevocationList => &[0xEA, 0x01],
       Self::SwarmTicketV1 => &[0xEA, 0x02],
@@ -662,6 +671,8 @@ const fn decode_e9(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x21 => Ok(ObjectTag::InfraCostPolicy),
     0x22 => Ok(ObjectTag::InfraReceipt),
     0x23 => Ok(ObjectTag::InfraWalEntry),
+    0x24 => Ok(ObjectTag::IxCertWhirAcc),
+    0x25 => Ok(ObjectTag::IxFfiWhirAcc),
     _ => Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(sub) }),
   }
 }
@@ -859,5 +870,5 @@ const fn all_wire_bytes_disjoint() -> bool {
   true
 }
 
-// Compile-time check: all 105 allocated tags have distinct wire bytes.
+// Compile-time check: all 107 allocated tags have distinct wire bytes.
 const _: () = assert!(all_wire_bytes_disjoint());

@@ -461,6 +461,58 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       return rc
   if p.hasFlag "dynamic-claim" then
     return ← finishCode .R40 (← verifyDynamicInputs p vcfg devMode)
+  -- Detect WHIR ACC `.ix.cert` (`E9 24 00 06`) and `.ixffi` (`E9 25 00 06`) trailers and
+  -- verify them purely in Lean via `Ix.Cert.Whir.AccTrailer` / `BoundVerifier` (`O(1)` ACC mode).
+  if !p.hasFlag "aggregate" && !p.hasFlag "partition-only" then
+    let accInputs := p.variableArgsAs! String
+    let accBinFlag? := (p.flag? "acc-binary").map (·.as! String)
+    let mut anyAcc := false
+    let mut allAcc := !accInputs.isEmpty
+    for input in accInputs do
+      if let .ok rawBytes ← (readBytesInput input).toBaseIO then
+        if PureStarkVerifier.isIxCertWhirAccHeader rawBytes ||
+            PureStarkVerifier.isIxFfiWhirAccHeader rawBytes then
+          anyAcc := true
+        else
+          allAcc := false
+      else
+        allAcc := false
+    if anyAcc || accBinFlag?.isSome then
+      if accInputs.isEmpty then
+        return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+          "--acc-binary requires at least one WHIR ACC .ix.cert (E9 24) or .ixffi (E9 25) trailer file"
+      if !allAcc then
+        return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+          "cannot mix WHIR ACC trailers (E9 24 / E9 25) with non-ACC proof inputs in one `ix verify` call"
+      let some binPath := accBinFlag?
+        | return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+            "WHIR ACC trailer verification requires `--acc-binary <binary-or-ffi-blob>` to bind B2M16 core digest"
+      let some v7b := vcfg.hooks.pureV7Stark?
+        | return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
+            "pure-Lean Option D2 WHIR ACC verifier backend is not configured"
+      let binBytes ← try IO.FS.readBinFile ⟨binPath⟩
+        catch err =>
+          return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+            s!"failed to read --acc-binary {binPath}: {err}"
+      let mut lastPathId : AcceptPathId := .R27
+      for input in accInputs do
+        let rawBytes ← try readBytesInput input
+          catch err =>
+            return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
+        let isFfi := PureStarkVerifier.isIxFfiWhirAccHeader rawBytes
+        let res :=
+          if isFfi then v7b.verifyIxFfiAccBytes rawBytes binBytes
+          else v7b.verifyIxCertAccBytes rawBytes binBytes
+        match res with
+        | .error err =>
+          return ← emitVerifyError ixonMode toolName input .verifierRejected exitError err
+        | .ok hdr =>
+          lastPathId := if hdr.zk then .R30 else .R27
+          if !ixonMode then
+            let kindLabel := if isFfi then ".ixffi WHIR ACC (E9 25)" else ".ix.cert WHIR ACC (E9 24)"
+            let modeLabel := if hdr.zk then "F9 05 ZK" else "F9 04 transparent"
+            IO.println s!"ok: {kindLabel} {input} verified against {binPath} ({binBytes.size} B, {modeLabel}, preset={hdr.preset.name}, m={hdr.logN})"
+      return ← finishCode lastPathId exitOk "WHIR ACC trailer verification succeeded"
   -- Detect standalone ElabClaim proofs (when `--elab-proof` is absent) and dispatch directly to
   -- the certified frontend verifier path before loading any IxVM artifact or key.
   let elabProofFlag? := (p.flag? "elab-proof").map (·.as! String)
@@ -634,7 +686,8 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   boolFlag "aggregate" "Interpret proofs as aggregate roots (or catalog roots with `--ixc`).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
   natFlag "structural-above" "With `--aggregate --ixes`: structural join threshold (default 0; must match proving).",
-  boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index."
+  boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index.",
+  strFlag "acc-binary" "Path to binary core or FFI blob verified against a WHIR ACC `.ix.cert` (`E9 24`) or `.ixffi` (`E9 25`) trailer."
 ]
 
 private def devVerifySpecificFlags : Array Cli.Flag := #[

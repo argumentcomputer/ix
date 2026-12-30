@@ -334,7 +334,7 @@ fn semver_incompatibility_0x_and_minor_bump_1x_invariance() {
 
 #[test]
 fn tag_registry_roundtrip_and_reject_matrix() {
-  assert_eq!(ObjectTag::ALL.len(), 105);
+  assert_eq!(ObjectTag::ALL.len(), 107);
   for tag in ObjectTag::ALL {
     let hdr = encode_header(tag, IxVersion::CURRENT);
     let parsed = peek_header(&hdr, true, None)
@@ -348,15 +348,15 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   }
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| !t.is_test_only()).count(),
-    104
+    106
   );
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| !t.is_deprecated_migration_only()).count(),
-    104
+    106
   );
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| t.is_production_allowed()).count(),
-    103
+    105
   );
   // AccFfi (`E8 11` versioned 4B, `E9 17`) & CertiWHIR (`F9 04`, `F9 05`) parity with Lean TagRegistry.
   assert!(ObjectTag::AccFfiClaim.carries_ix_version());
@@ -520,6 +520,8 @@ fn tag_registry_roundtrip_and_reject_matrix() {
     (0x21, ObjectTag::InfraCostPolicy),
     (0x22, ObjectTag::InfraReceipt),
     (0x23, ObjectTag::InfraWalEntry),
+    (0x24, ObjectTag::IxCertWhirAcc),
+    (0x25, ObjectTag::IxFfiWhirAcc),
   ] {
     assert_eq!(
       peek_header(&[0xE9, sub, 0x00, 0x06], false, None).unwrap().tag,
@@ -527,8 +529,8 @@ fn tag_registry_roundtrip_and_reject_matrix() {
     );
   }
   assert_eq!(
-    peek_header(&[0xE9, 0x24, 0x00, 0x06], false, None),
-    Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(0x24) })
+    peek_header(&[0xE9, 0x26, 0x00, 0x06], false, None),
+    Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(0x26) })
   );
   assert_eq!(
     peek_header(&[0xF9, 0x04, 0x00, 0x06], false, None).unwrap().tag,

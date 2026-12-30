@@ -6,6 +6,7 @@ Released under Apache 2.0; see LICENSE.
 import IxCC.Bootstrap.A1Compiler
 import IxCC.Bootstrap.MiniLir
 import IxCC.Crypto.B2M16
+import IxCC.Exe.Cert.WhirAcc
 import IxCC.Recheck.BinaryCert
 import IxCC.X86.Exe.Cert
 import IxCC.X86.Exe.Thread.IxckShellDefs
@@ -248,6 +249,66 @@ def verifyConIxElfBytes (image : ByteArray)
   let sum ← verifyConIxElfBytesCore image expectedClaim?
   checkExpectedCoreRoot sum.coreRoot.hash expectedCoreRoot?
   pure sum
+
+/-- Verified metadata returned by `verifyConIxElfAccBytes` for WHIR ACC (`E9 24 00 06`) binaries. -/
+structure ConIxAccVerifySummary where
+  coreSize           : Nat
+  trailerSize        : Nat
+  phdrCount          : Nat
+  coreRoot           : ByteArray
+  sourceRoot         : ByteArray
+  statementDigest64  : ByteArray
+  proofMode          : IxCC.Exe.Cert.WhirAcc.AccProofMode
+  compilerProfileTag : UInt32
+  abiTag             : UInt32
+  seccompEnabled     : Bool
+  allowedSyscallMask : UInt64
+  deriving BEq, DecidableEq, Inhabited
+
+/-- Pure-Lean verifier for a static `con-ix` `ELF64 || 0xCC-sled || .ix.cert(E9 24 00 06)`
+WHIR ACC executable: enforces all static W^X / zero-`PT_INTERP` / zero-`PT_DYNAMIC` /
+`env_region` / RX stub / `0xCC` sled / `B2M16(zeroShdr(core))` / seccomp invariants AND
+delegates the Option D2 v2 `CertiWHIR` proof to `whirVerify` (fail-closed by default unless
+bound Option D2 verification is supplied via `ix verify --acc-binary`). -/
+def verifyConIxElfAccBytes (image : ByteArray)
+    (whirVerify : IxCC.Exe.Cert.WhirAcc.WhirBoundVerifierFn :=
+      IxCC.Exe.Cert.WhirAcc.failClosedWhirBoundVerifier)
+    (expectedCoreRoot? : Option ByteArray := none) :
+    Except String ConIxAccVerifySummary := do
+  let (coreSz, trailerBytes) ← (extractTrailerMultiPhdr image).mapError fun e =>
+    s!"verify-con-ix: trailer: {e.render}"
+  let core := image.extract 0 coreSz
+  let some elfView := parseMultiPhdr core
+    | throw "verify-con-ix: unreadable ELF64 program headers"
+  if !checkConIxElfLayout coreSz elfView then
+    throw "verify-con-ix: ELF64 violates static W^X / zero-PT_INTERP / zero-PT_DYNAMIC / env_region layout"
+  let some rxPh := elfView.programs.find? (isRxLoadSegment coreSz)
+    | throw "verify-con-ix: missing RX PT_LOAD segment"
+  let rxEnd := rxPh.offset + rxPh.fileSize
+  if !containsSubBytes core rxEnd lockXaddStubBytes then
+    throw "verify-con-ix: RX PT_LOAD missing certified lock xadd stub (F0 48 0F C1 07 C3)"
+  if !containsSubBytes core rxEnd ldmxcsrStubBytes then
+    throw "verify-con-ix: RX PT_LOAD missing certified ldmxcsr 0x1F80 stub"
+  let (trailer, stmtDig) ←
+    IxCC.Exe.Cert.WhirAcc.verifyIxCertAccAgainstElfWith image coreSz trailerBytes whirVerify
+  if !trailer.statement.seccompPolicy.seccompEnabled then
+    throw "verify-con-ix: WHIR ACC seccompEnabled must be true"
+  if (trailer.statement.seccompPolicy.allowedSyscallMask &&& (~~~ixckAllowedSyscallMask)) != 0 then
+    throw "verify-con-ix: WHIR ACC allowedSyscallMask exceeds certified ConIx allowlist"
+  checkExpectedCoreRoot trailer.statement.binaryCoreB2M16 expectedCoreRoot?
+  pure {
+    coreSize := coreSz
+    trailerSize := trailerBytes.size
+    phdrCount := elfView.programs.length
+    coreRoot := trailer.statement.binaryCoreB2M16
+    sourceRoot := trailer.statement.sourceRootB2M16
+    statementDigest64 := stmtDig
+    proofMode := trailer.proofMode
+    compilerProfileTag := trailer.statement.compilerProfileTag
+    abiTag := trailer.statement.abiTag
+    seccompEnabled := trailer.statement.seccompPolicy.seccompEnabled
+    allowedSyscallMask := trailer.statement.seccompPolicy.allowedSyscallMask
+  }
 
 /-- Deterministic exit code for standalone `verify-con-ix` (`0` = accepted, `1` = rejected). -/
 def verifyConIxExitCode (image : ByteArray)
