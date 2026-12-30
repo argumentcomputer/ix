@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Env.KeyTrie
 public import IxCK.Kernel.Checker.EqFast
+public import IxCK.Kernel.Checker.FastCsimp
 public import IxCK.Kernel.CoreDefs
 public import IxCK.Kernel.StdAxioms
 public import IxCK.Kernel.Roles
