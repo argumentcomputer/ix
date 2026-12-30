@@ -70,9 +70,10 @@ theorem postStep_tables {prm : Shrink.Params} {s : PostStep} {P Q : Program} {ca
     exact prune_tables P
   | narrow c =>
     simp only [PostStep.run] at h
-    rw [checkGlobalNodes_ok h]
+    rw [checkReachable_ok h]
+    have hp := prune_tables (Defun.Narrow.run c P)
     have ht := Defun.Narrow.Proof.run_tables c P
-    exact ⟨ht.1, ht.2.1⟩
+    exact ⟨hp.1.trans ht.1, hp.2.trans ht.2.1⟩
   | deadParam =>
     simp only [PostStep.run] at h
     rw [checkGlobalNodes_ok h]
@@ -137,9 +138,11 @@ theorem postStep_correct (prm : Shrink.Params) (s : PostStep) (P Q : Program) {c
     exact ⟨hw1, prune_firstOrder hw hfo, href⟩
   | narrow c =>
     simp only [PostStep.run] at h
-    rw [checkGlobalNodes_ok h]
-    obtain ⟨hw1, href⟩ := Defun.Narrow.Proof.run_refines (c := c) hw
-    exact ⟨hw1, Defun.Narrow.Proof.run_firstOrder hw hfo, href⟩
+    rw [checkReachable_ok h]
+    obtain ⟨hw1, href1⟩ := Defun.Narrow.Proof.run_refines (c := c) hw
+    have hfo1 := Defun.Narrow.Proof.run_firstOrder (c := c) hw hfo
+    obtain ⟨hw2, href2⟩ := Prune.Proof.run_refines hw1
+    exact ⟨hw2, prune_firstOrder hw1 hfo1, href1.trans href2⟩
   | deadParam =>
     simp only [PostStep.run] at h
     rw [checkGlobalNodes_ok h]
@@ -346,22 +349,39 @@ private theorem postStep_root_arity (prm : Shrink.Params) (s : PostStep) (P Q : 
     exact congrArg some hn
   | narrow c =>
     simp only [PostStep.run] at h
-    rw [checkGlobalNodes_ok h]
-    rcases Defun.Narrow.Proof.run_spec (c := c) hw with heq | ⟨-, hw', S, hcl⟩
-    · rw [heq]; exact ⟨hw, har⟩
-    · refine ⟨hw', fun g hr => ?_⟩
-      rw [(Defun.Narrow.Proof.run_tables c P).2.2] at hr
-      obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har g hr)
-      have hSg : S g := hcl.roots g (List.mem_of_getElem? hr)
-      cases hdk : Walk.isDispatchKey gd.key with
-      | false =>
-        obtain ⟨gd', -, hQg, hps', -, -⟩ := hcl.nonDisp g gd hg hdk
-        simp only [Program.arity?, hQg, Option.map_some, GDef.arity, hps']
-        exact congrArg some hn
-      | true =>
-        obtain ⟨hQg, -⟩ := hcl.disp g gd hSg hg hdk
-        simp only [Program.arity?, hQg, Option.map_some, GDef.arity]
-        exact congrArg some hn
+    rw [checkReachable_ok h]
+    have hN : (Defun.Narrow.run c P).WF ∧
+        ∀ g, (Defun.Narrow.run c P).roots[idx]? = some g → (Defun.Narrow.run c P).arity? g = some n := by
+      rcases Defun.Narrow.Proof.run_spec (c := c) hw with heq | ⟨-, hw', S, hcl⟩
+      · rw [heq]; exact ⟨hw, har⟩
+      · refine ⟨hw', fun g hr => ?_⟩
+        rw [(Defun.Narrow.Proof.run_tables c P).2.2] at hr
+        obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har g hr)
+        have hSg : S g := hcl.roots g (List.mem_of_getElem? hr)
+        cases hdk : Walk.isDispatchKey gd.key with
+        | false =>
+          obtain ⟨gd', -, hQg, hps', -, -⟩ := hcl.nonDisp g gd hg hdk
+          simp only [Program.arity?, hQg, Option.map_some, GDef.arity, hps']
+          exact congrArg some hn
+        | true =>
+          obtain ⟨hQg, -⟩ := hcl.disp g gd hSg hg hdk
+          simp only [Program.arity?, hQg, Option.map_some, GDef.arity]
+          exact congrArg some hn
+    obtain ⟨hw1, har1⟩ := hN
+    refine ⟨(Prune.Proof.run_refines hw1).1, fun g' hr' => ?_⟩
+    have hroots : (Prune.run (Defun.Narrow.run c P)).roots =
+        (Defun.Narrow.run c P).roots.map fun r => (Prune.Proof.renOf (Defun.Narrow.run c P)).getD r r := by
+      rw [Prune.Proof.run_eq' (Defun.Narrow.run c P)]
+    rw [hroots, List.getElem?_map, Option.map_eq_some_iff] at hr'
+    obtain ⟨g, hrg, rfl⟩ := hr'
+    obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har1 g hrg)
+    have hS := (Prune.Proof.run_seen hw1.1).2 g (List.mem_of_getElem? hrg)
+    have hglob : (Prune.run (Defun.Narrow.run c P)).global?
+        ((Prune.Proof.renOf (Defun.Narrow.run c P)).getD g g) =
+        some { gd with body := _ } :=
+      (Prune.Proof.setting hw1.1 hw1.2).glob g gd hS hg
+    simp only [Program.arity?, hglob, Option.map_some, GDef.arity]
+    exact congrArg some hn
   | deadParam =>
     simp only [PostStep.run] at h
     rw [checkGlobalNodes_ok h]

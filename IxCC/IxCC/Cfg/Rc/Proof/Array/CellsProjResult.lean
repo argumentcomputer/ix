@@ -469,7 +469,7 @@ theorem cells_proj_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     {bound : Nat} (real : x < bound) (supply : bound ≤ supOf fd)
     (himmT : ∀ z, R.immVar source.fn z =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains z)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains z)
     {T : Own.Tables} {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp T ok)
     (hentry : R.base.known.natSucc = some c → R.varWidth source.fn y = none →
       R.immVar source.fn y = false → (R.slow.entry .natPred).isSome = true)

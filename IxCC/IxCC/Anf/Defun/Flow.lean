@@ -28,7 +28,7 @@ open Narrow (Abs Cert)
 def maxFlowSet : Nat := 16
 
 /-- Maximum fixpoint iterations. -/
-def maxIters : Nat := 32
+def maxIters : Nat := 64
 
 def absBot : Abs := some []
 
@@ -169,7 +169,17 @@ def stepBindPlain (P : Program) (ctors : Array Lam.CtorInfo) (env : List Abs) (b
       | .src _, _ => absBot
       | .arr, _ => absBot
     (rf, st)
+  | .proj .arr _ _ => (none, st)
   | .proj c i _ => (getFieldFlow st (findCtorIdx ctors c) i, st)
+  | .prim (.arr .get) _ => (none, st)
+  | .prim (.arr .toList) _ =>
+    let st := match P.known.listCons with
+      | some consK =>
+        match findCtorIdx ctors consK with
+        | some idx => joinFields st idx [none, absBot]
+        | none => st
+      | none => st
+    (absBot, st)
   | .prim _ _ => (absBot, st)
   | .glob g =>
     match P.global? g with
@@ -215,7 +225,9 @@ def stepAltsPlain (P : Program) (ctors : Array Lam.CtorInfo) (onRet : St → Abs
     (env : List Abs) (jenv : List (List Abs)) (st : St) : List Alt → St
   | [] => st
   | .mk c n b :: rest =>
-    let ffs := getFieldFlows st (findCtorIdx ctors c) n
+    let ffs := match c with
+      | .arr => List.replicate n none
+      | _ => getFieldFlows st (findCtorIdx ctors c) n
     let st := stepExpPlain P ctors onRet (ffs.reverse ++ env) jenv st b
     stepAltsPlain P ctors onRet env jenv st rest
 
@@ -318,7 +330,9 @@ def stepAlts (P : Program) (ctors : Array Lam.CtorInfo) (maxArms : Nat) (curG : 
     List Alt → Nat × Nat × St
   | [] => (jid, sid, st)
   | .mk c n b :: rest =>
-    let ffs := getFieldFlows st (findCtorIdx ctors c) n
+    let ffs := match c with
+      | .arr => List.replicate n none
+      | _ => getFieldFlows st (findCtorIdx ctors c) n
     let (jid1, sid1, st1) := stepExp P ctors maxArms curG (ffs.reverse ++ env) jenv jid sid st b
     stepAlts P ctors maxArms curG env jenv jid1 sid1 st1 rest
 
@@ -412,7 +426,9 @@ def extractAlts (P : Program) (ctors : Array Lam.CtorInfo) (maxArms : Nat) (st :
     (srAcc : List Abs) : List Alt → Nat × Nat × List (List Abs) × List Abs
   | [] => (jid, sid, jsAcc, srAcc)
   | .mk c n b :: rest =>
-    let ffs := getFieldFlows st (findCtorIdx ctors c) n
+    let ffs := match c with
+      | .arr => List.replicate n none
+      | _ => getFieldFlows st (findCtorIdx ctors c) n
     let (jid1, sid1, js1, sr1) :=
       extractExp P ctors maxArms st curG (ffs.reverse ++ env) jid sid jsAcc srAcc b
     extractAlts P ctors maxArms st curG env jid1 sid1 js1 sr1 rest

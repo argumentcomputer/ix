@@ -155,9 +155,11 @@ theorem cellTables_immVar {l : Native.Layout} {L : Raw.ArrLayout} {consumed : Cf
     (hinv : Src.NatMap.Inv consumed.funs) (hf : consumed.fun? f = some fd) (y : Nat) :
     (NatCells.cellTables l L consumed slow bounded bounded63).immVar f y =
       (Rt.NatCells.immVarsOf
-        ((NatCells.cellTables l L consumed slow bounded bounded63).varWidth f) fd).contains y := by
+        ((NatCells.cellTables l L consumed slow bounded bounded63).varWidth f) fd
+        (NatCells.cellTables l L consumed slow bounded bounded63).wrapSizeId).contains y := by
   have hl := ofList_map_toList_get? hinv (G := fun (f, fd) =>
-      (f, Rt.NatCells.immVarsOf ((ArrayNative.rawTables l L consumed).varWidth f) fd))
+      (f, Rt.NatCells.immVarsOf ((ArrayNative.rawTables l L consumed).varWidth f) fd
+        (some (ArrayNative.arrOpWrapperId l 2))))
     (fun _ => rfl) hf
   simp only [NatCells.cellTables, Src.NatMap.getD]
   rw [hl]

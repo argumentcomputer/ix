@@ -49,6 +49,36 @@ def validateResolve (cfg : Config) (p : Program) (f : CId) : Resolve → Except 
     let e ← checkCase p f
     unless e == .case r do throw "case: not the checked recursor"
 
+/-- Cached `validateResolve` threading a per-program `RefsCache` into `.word`, `.limb`, `.csimp`,
+and `.eqn` checks. -/
+def validateResolveC (cfg : Config) (p : Program) (cache : RefsCache) (f : CId) :
+    Resolve → Except String Unit × RefsCache
+  | .prim op => (checkPrim p f op cfg.prims, cache)
+  | .word w op thm => checkWordC cfg p cache f w op thm
+  | .array op thm => (checkArrayEntry (ArrayPins.forProgram p) p f op thm, cache)
+  | .limb op thm => checkLimbC cfg p cache cfg.limbPins f op thm
+  | .csimp g us thm =>
+    let (res, cache') := checkCsimpC p cache f g thm
+    let r : Except String Unit := do
+      let e ← res
+      unless e == .csimp g us thm do throw "csimp: not the checked entry"
+      unless (safeDefn? p g).isSome || (p.table.resolveOf g).isSome do
+        throw "csimp: target not admissible"
+      unless csimpAcyclic p.table.resolve p.size f do throw "csimp: redirect cycle"
+    (r, cache')
+  | .eqn thm body =>
+    let (res, cache') := checkEqnC p cache f thm
+    let r : Except String Unit := do
+      let e ← res
+      unless e == .eqn thm body do throw "eqn: not the checked body"
+      unless eqnAcyclic p p.table.resolve f do throw "eqn: cyclic unconditional unfolding"
+    (r, cache')
+  | .case r =>
+    let r : Except String Unit := do
+      let e ← checkCase p f
+      unless e == .case r do throw "case: not the checked recursor"
+    (r, cache)
+
 /-- Check each entry of a column (structural on the list); an error names
 the constant. -/
 def validateEach {α : Type} (check : CId → α → Except String Unit) :

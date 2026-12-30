@@ -101,6 +101,187 @@ structure Layout where
   byAddr : AddrMap CId := {}
   deriving Inhabited
 
+/-- Fast `O(B)` check of distinct sharing-entry variants on a strictly sorted
+block array (blocks with the same `(true, index)` are contiguous). -/
+private def distinctVariantsSortedIx (blocks : Array _root_.Ixon.BinderBlock) : Bool := Id.run do
+  let n := blocks.size
+  let mut i := 0
+  for _ in [:n] do
+    if i ≥ n then break
+    let b := blocks[i]!
+    if !b.shared then
+      i := i + 1
+      continue
+    let idx := b.index
+    let mut j := i + 1
+    for _ in [:n] do
+      if j ≥ n then break
+      let bj := blocks[j]!
+      if !bj.shared || bj.index != idx then break
+      for k in [i:j] do
+        if blocks[k]!.nodes == bj.nodes then return false
+      j := j + 1
+    i := j
+  return true
+
+/-- `O(B)` binder-data completeness check on `_root_.Ixon.Constant`, equivalent
+to `_root_.Ixon.Constant.bindersComplete` without the `O(B^2)` nested variant scan. -/
+private def bindersCompleteFastIx (c : _root_.Ixon.Constant) : Bool := Id.run do
+  let roots := c.info.binderRoots
+  if roots.isEmpty then return c.binders.isEmpty
+  unless _root_.Ixon.blocksAscending c.binders.toList do return false
+  let lvls := c.info.maxLvls
+  let full := _root_.Ixon.binderfulEntries c.sharing
+  let mut walk : _root_.Ixon.BinderWalk :=
+    { visited := Array.replicate c.binders.size false, variants := Array.replicate c.sharing.size 0 }
+  for h : r in [:roots.size] do
+    let shape := roots[r].numberedNodes full #[]
+    if shape.isEmpty then continue
+    let some i := _root_.Ixon.findBlock c.binders false r.toUInt64 0 | return false
+    let some root := c.binders[i]? | return false
+    walk := { walk with visited := walk.visited.set! i true, count := walk.count + 1 }
+    match _root_.Ixon.checkBinderNodes lvls c.info.uncheckedSafety full c.sharing c.binders
+        (c.binders.size + 1) shape root.nodes walk with
+    | some w => walk := w
+    | none => return false
+  unless walk.count == c.binders.size do return false
+  distinctVariantsSortedIx c.binders
+
+private def v3BlockKeyLt (a b : V3.BinderBlock) : Bool :=
+  (!a.shared && b.shared) ||
+    (a.shared == b.shared &&
+      (a.index < b.index || (a.index == b.index && a.variant < b.variant)))
+
+private def v3BlocksAscending (blocks : Array V3.BinderBlock) : Bool := Id.run do
+  if blocks.size ≤ 1 then return true
+  for i in [:blocks.size - 1] do
+    if !v3BlockKeyLt blocks[i]! blocks[i + 1]! then return false
+  return true
+
+/-- Binary search in a strictly sorted `V3.BinderBlock` array (`O(log B)`). -/
+private def findBlockV3 (blocks : Array V3.BinderBlock) (shared : Bool) (index variant : UInt64) :
+    Option Nat := Id.run do
+  let key : V3.BinderBlock := ⟨shared, index, variant, #[]⟩
+  let mut lo := 0
+  let mut hi := blocks.size
+  for _ in [:65] do
+    if lo < hi then
+      let mid := (lo + hi) / 2
+      match blocks[mid]? with
+      | none => return none
+      | some b =>
+        if b.shared == shared && b.index == index && b.variant == variant then return some mid
+        if v3BlockKeyLt b key then lo := mid + 1 else hi := mid
+  return none
+
+private def blockNodesFast (c : V3.Constant) (shared : Bool) (index variant : UInt64) :
+    Option (Array V3.BinderNode) :=
+  (findBlockV3 c.binders shared index variant).bind fun i => (c.binders[i]?).map (·.nodes)
+
+private def v3HasBinderUnder (full : Array Bool) : V3.Expr → Bool
+  | .lam .. | .all .. => true
+  | .app f a => v3HasBinderUnder full f || v3HasBinderUnder full a
+  | .letE _ _ t v b => v3HasBinderUnder full t || v3HasBinderUnder full v || v3HasBinderUnder full b
+  | .prj _ _ v => v3HasBinderUnder full v
+  | .share n => full[n.toNat]?.getD false
+  | _ => false
+
+private def binderfulEntriesV3 (sharing : Array V3.Expr) : Array Bool :=
+  sharing.foldl (fun out e => out.push (v3HasBinderUnder out e)) #[]
+
+private def v3NumberedNodes (full : Array Bool) :
+    V3.Expr → Array (Option Nat) → Array (Option Nat)
+  | .lam t b, acc => v3NumberedNodes full b (v3NumberedNodes full t (acc.push none))
+  | .all t b, acc => v3NumberedNodes full b (v3NumberedNodes full t (acc.push none))
+  | .app f a, acc => v3NumberedNodes full a (v3NumberedNodes full f acc)
+  | .letE _ _ t v b, acc =>
+    v3NumberedNodes full b (v3NumberedNodes full v (v3NumberedNodes full t acc))
+  | .prj _ _ v, acc => v3NumberedNodes full v acc
+  | .share n, acc => if full[n.toNat]?.getD false then acc.push (some n.toNat) else acc
+  | _, acc => acc
+
+private def v3ParamsAscending (ps : Array UInt64) : Bool := Id.run do
+  if ps.size ≤ 1 then return true
+  for i in [:ps.size - 1] do
+    if !(ps[i]! < ps[i + 1]!) then return false
+  return true
+
+private def v3NodeCanonical (lvls : Nat) : V3.BinderNode → Bool
+  | .ifAllZero params _ =>
+    !params.isEmpty && v3ParamsAscending params && params.all (·.toNat < lvls)
+  | _ => true
+
+private def v3CheckBinderNodes (lvls : Nat) (undecidedOnly : Bool) (full : Array Bool)
+    (sharing : Array V3.Expr) (blocks : Array V3.BinderBlock) :
+    Nat → Array (Option Nat) → Array V3.BinderNode → _root_.Ixon.BinderWalk →
+      Option _root_.Ixon.BinderWalk
+  | 0, _, _, _ => none
+  | fuel + 1, shape, nodes, walk => do
+    if shape.size != nodes.size then none
+    let mut walk := walk
+    for (kind, node) in shape.zip nodes do
+      match kind, node with
+      | none, .share _ => none
+      | none, node =>
+        if undecidedOnly then
+          unless (node matches .undecided _) do none
+        else if !v3NodeCanonical lvls node then none
+      | some _, .never _ | some _, .zero _ | some _, .ifAllZero _ _ | some _, .undecided _ => none
+      | some n, .share v =>
+        let some i := findBlockV3 blocks true n.toUInt64 v | none
+        if walk.visited[i]?.getD false then continue
+        if v.toNat != walk.variants[n]?.getD 0 then none
+        let some entry := sharing[n]? | none
+        let some sub := blocks[i]? | none
+        walk := { visited := walk.visited.set! i true, count := walk.count + 1,
+                  variants := walk.variants.set! n (v.toNat + 1) }
+        walk ← v3CheckBinderNodes lvls undecidedOnly full sharing blocks fuel
+          (v3NumberedNodes full entry #[]) sub.nodes walk
+    return walk
+
+private def distinctVariantsSortedV3 (blocks : Array V3.BinderBlock) : Bool := Id.run do
+  let n := blocks.size
+  let mut i := 0
+  for _ in [:n] do
+    if i ≥ n then break
+    let b := blocks[i]!
+    if !b.shared then
+      i := i + 1
+      continue
+    let idx := b.index
+    let mut j := i + 1
+    for _ in [:n] do
+      if j ≥ n then break
+      let bj := blocks[j]!
+      if !bj.shared || bj.index != idx then break
+      for k in [i:j] do
+        if blocks[k]!.nodes == bj.nodes then return false
+      j := j + 1
+    i := j
+  return true
+
+/-- `O(B)` binder-data completeness check directly on `V3.Constant` (no `V4.constantToIx` copy). -/
+private def bindersCompleteFastV3 (c : V3.Constant) : Bool := Id.run do
+  let roots := c.info.binderRoots
+  if roots.isEmpty then return c.binders.isEmpty
+  unless v3BlocksAscending c.binders do return false
+  let lvls := c.info.maxLvls
+  let full := binderfulEntriesV3 c.sharing
+  let mut walk : _root_.Ixon.BinderWalk :=
+    { visited := Array.replicate c.binders.size false, variants := Array.replicate c.sharing.size 0 }
+  for h : r in [:roots.size] do
+    let shape := v3NumberedNodes full roots[r] #[]
+    if shape.isEmpty then continue
+    let some i := findBlockV3 c.binders false r.toUInt64 0 | return false
+    let some root := c.binders[i]? | return false
+    walk := { walk with visited := walk.visited.set! i true, count := walk.count + 1 }
+    match v3CheckBinderNodes lvls c.info.uncheckedSafety full c.sharing c.binders
+        (c.binders.size + 1) shape root.nodes walk with
+    | some w => walk := w
+    | none => return false
+  unless walk.count == c.binders.size do return false
+  distinctVariantsSortedV3 c.binders
+
 namespace Layout
 
 def push (l : Layout) (ref : CRef) (addr : Ixon.Address) (item : Item) : Layout × CId :=
@@ -114,7 +295,7 @@ each inductive's constructors immediately follow that inductive's type). -/
 def add (l : Layout) (address : Ixon.Address) (c : V3.Constant) (proofs : Bool := true) :
     Layout := Id.run do
   let src := l.sources.size
-  let binderful := c.binderfulEntries
+  let binderful := binderfulEntriesV3 c.sharing
   match c.info with
   | .muts members =>
     -- Members first (their ids resolve `recur`), constructors after.
@@ -265,13 +446,13 @@ structure Ctx where
 
 /-- The sharing entries of one stored constant converted so far, used by every root of its
 members. Entry `j` of `entries` is a shared term whose `ref`s are all below `j` (entries are
-appended after the entries they use), `env` holds every entry's expansion, built once from the
-expansions below it, and `keys` maps a sharing entry `(sharingIndex, variant)` (`shareKey`) to its
-entry and its height. `NatMap`s, which every kernel evaluates. -/
+appended after the entries they use), `expansions` caches each entry's expansion lazily on demand
+(so theorem proofs read via `runS` never expand proof sharing entries), and `keys` maps a sharing
+entry `(sharingIndex, variant)` (`shareKey`) to its entry and its height. -/
 structure ShareTable where
   keys : NatMap (Nat × Nat) := .leaf
   entries : Array STerm := #[]
-  env : NatMap Term := .leaf
+  expansions : Array (Option Term) := #[]
 
 instance : Inhabited ShareTable := ⟨{}⟩
 
@@ -279,7 +460,51 @@ instance : Inhabited ShareTable := ⟨{}⟩
 def ShareTable.push (tb : ShareTable) (k : Nat) (t : STerm) (h : Nat) : Nat × ShareTable :=
   let j := tb.entries.size
   (j, { keys := tb.keys.insert k (j, h), entries := tb.entries.push t
-        env := tb.env.insert j (t.expand tb.env) })
+        expansions := tb.expansions.push none })
+
+private def expandSTermLazy (entries : Array STerm) :
+    Nat → Array (Option Term) → STerm → Term × Array (Option Term)
+  | _, memo, .var i => (.var i, memo)
+  | _, memo, .sort u => (.sort u, memo)
+  | _, memo, .const c us => (.const c us, memo)
+  | _, memo, .natLit n => (.natLit n, memo)
+  | _, memo, .strLit s => (.strLit s, memo)
+  | 0, memo, _ => (Term.unreadProof, memo)
+  | fuel + 1, memo, .app f a m r =>
+    let (f', m1) := expandSTermLazy entries fuel memo f
+    let (a', m2) := expandSTermLazy entries fuel m1 a
+    (.app f' a' m r, m2)
+  | fuel + 1, memo, .lam b d t =>
+    let (d', m1) := expandSTermLazy entries fuel memo d
+    let (t', m2) := expandSTermLazy entries fuel m1 t
+    (.lam b d' t', m2)
+  | fuel + 1, memo, .pi b d t =>
+    let (d', m1) := expandSTermLazy entries fuel memo d
+    let (t', m2) := expandSTermLazy entries fuel m1 t
+    (.pi b d' t', m2)
+  | fuel + 1, memo, .letE n lm r t v b =>
+    let (t', m1) := expandSTermLazy entries fuel memo t
+    let (v', m2) := expandSTermLazy entries fuel m1 v
+    let (b', m3) := expandSTermLazy entries fuel m2 b
+    (.letE n lm r t' v' b', m3)
+  | fuel + 1, memo, .proj s i e =>
+    let (e', m1) := expandSTermLazy entries fuel memo e
+    (.proj s i e', m1)
+  | fuel + 1, memo, .ref j =>
+    if h : j < memo.size then
+      match memo[j] with
+      | some t => (t, memo)
+      | none =>
+        match entries[j]? with
+        | some e =>
+          let (t, m1) := expandSTermLazy entries fuel memo e
+          (t, m1.set! j (some t))
+        | none => (Term.unreadProof, memo)
+    else (Term.unreadProof, memo)
+
+def ShareTable.expandRoot (tb : ShareTable) (t : STerm) : Term × ShareTable :=
+  let (res, exp1) := expandSTermLazy tb.entries (maxTermDepth + tb.entries.size + 16) tb.expansions t
+  (res, { tb with expansions := exp1 })
 
 /-- The shared table's key of `(sharingIndex, variant)` (injective: `sharingIndex` is below `2^64`).
 Putting `variant` in the high 64 bits keeps keys unboxed scalars whenever `variant == 0`
@@ -394,7 +619,7 @@ def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (STer
       let some expansion := ctx.source.constant.sharing[i.toNat]?
         | throw s!"src ingress: share index {i} out of range"
       let subNodes ← if isBinderful then
-          match ctx.source.constant.blockNodes? true i variant with
+          match blockNodesFast ctx.source.constant true i variant with
           | some ns => pure ns
           | none =>
             throw s!"src ingress: missing binder block for share ({i}, {variant})"
@@ -410,7 +635,7 @@ def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (STer
 /-- Convert one root expression `e` at root index `rootIdx` in `V3.ConstantInfo.binderRoots`,
 verifying that every node in the root's binder block is consumed. -/
 def convRoot (ctx : Ctx) (rootIdx : UInt64) (fuel : Nat) (e : V3.Expr) : ConvM STerm := do
-  let nodes := (ctx.source.constant.blockNodes? false rootIdx 0).getD #[]
+  let nodes := (blockNodesFast ctx.source.constant false rootIdx 0).getD #[]
   let blk : BlockCtx := { shared := false, index := rootIdx, variant := 0, nodes }
   let (t, _, endOrd) ← convH ctx blk fuel 0 e
   unless endOrd == nodes.size do
@@ -752,7 +977,7 @@ def decodeRead (bytes : ByteArray) (proofs : Bool)
     (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
     Except String V3.Constant := do
   let decoded ← _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes
-  unless decoded.bindersComplete do
+  unless bindersCompleteFastIx decoded do
     throw "ixon-v5: binder-data section is not complete"
   unless decoded.modesCanonical do
     throw "ixon-v5: record modes are not canonical"
@@ -858,6 +1083,64 @@ def reachLoop (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array 
       | .error e => .error e
     else .ok st
 
+private def parMapIngress {α β : Type} (chunkSz : Nat) (f : α → β) (xs : Array α) : Array β :=
+  if xs.size < 32 then xs.map f
+  else
+    let size := max 1 chunkSz
+    let chunks := (xs.size + size - 1) / size
+    let tasks := (Array.range chunks).map fun c => Task.spawn fun _ =>
+      (xs.extract (c * size) ((c + 1) * size)).map f
+    (tasks.map Task.get).flatten
+
+/-- Wave-parallel `reachLoop`: collects all pending unvisited frontier items in
+the current queue slice, decodes them in parallel across chunks via `Task.spawn`,
+and inserts decoded records and pushes edges in exact queue order. -/
+private def reachWaveLoop (env : V3.Env) (eqnIndex : AddrMap Nat)
+    (eqnGroups : Array (Array Ixon.Address))
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
+    Nat → ReachState → Except String ReachState
+  | 0, st =>
+    if st.qi < st.queue.size then .error "src ingress: the walk exceeded its bound" else .ok st
+  | fuel + 1, st =>
+    if st.qi ≥ st.queue.size then .ok st
+    else do
+      -- Collect unique pending items from `st.queue[st.qi:]` in exact queue order.
+      let mut planned : AddrMap Bool := {}
+      let mut batch : Array (Ixon.Address × Bool × Ixon.Address × ByteArray × Bool) := #[]
+      let mut parent := st.parent
+      for idx in [st.qi:st.queue.size] do
+        let (a, proofs, from_) := st.queue[idx]!
+        let prevRead := st.read[a]?
+        if prevRead.any (fun r => r.proofs || !proofs) then continue
+        let prevPlan := planned[a]?
+        if prevPlan.any (fun p => p || !proofs) then continue
+        let some bytes := env.consts[a]? | continue
+        let first := prevRead.isNone && prevPlan.isNone
+        if !parent.contains a then parent := parent.insert a from_
+        planned := planned.insert a proofs
+        batch := batch.push (a, proofs, from_, bytes, first)
+      let st0 : ReachState := { st with parent, qi := st.queue.size }
+      if batch.isEmpty then
+        reachWaveLoop env eqnIndex eqnGroups maxObjectBytes maxSharing fuel st0
+      else
+        let decoded := parMapIngress 16 (fun (_, proofs, _, bytes, _) =>
+          decodeRead bytes proofs maxObjectBytes maxSharing) batch
+        let mut read := st0.read
+        let mut queue := st0.queue
+        for h : i in [0:batch.size] do
+          let (a, proofs, _, _, first) := batch[i]
+          let c ← match decoded[i]! with
+            | .ok c => pure c
+            | .error m => throw s!"{m} (record {a}{trail parent a})"
+          read := read.insert a { address := a, constant := c, proofs }
+          for b in edges c proofs do queue := queue.push (b, proofs, a)
+          if first then
+            for k in definitionKeys a c do
+              for t in ((eqnIndex[k]?).bind (eqnGroups[·]?)).getD #[] do
+                queue := queue.push (t, true, a)
+        reachWaveLoop env eqnIndex eqnGroups maxObjectBytes maxSharing fuel
+          { read, parent, queue, qi := st0.qi }
+
 /-- **The records the seeds reach**, decoded, in address order (module
 note): the least set holding the seeds that are records of `env`, closed under
 `edges`; a record is read with proofs exactly when a proof seed reaches it,
@@ -876,7 +1159,7 @@ def reach (env : V3.Env) (s : Seeds)
     (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
     Except String (Array Read) := do
   let (eqnIndex, eqnGroups) := eqnsBySubject s.eqns
-  let st ← reachLoop env eqnIndex eqnGroups maxObjectBytes maxSharing walkFuel
+  let st ← reachWaveLoop env eqnIndex eqnGroups maxObjectBytes maxSharing walkFuel
     { read := {}, parent := {}, qi := 0
       queue := s.statement.map (fun a => (a, false, a)) ++ s.proofs.map (fun a => (a, true, a)) }
   -- `msort`, structural (`Array.qsort` is not evaluable); addresses are distinct, so the order
@@ -885,56 +1168,22 @@ def reach (env : V3.Env) (s : Seeds)
 
 /-! ## Entry point -/
 
-/-- **Read the records `records`** (the walk's output, `reach`) into a
-program. Every record must have a complete binder-data section and canonical
-modes. Every record other than a projection record is converted, in address
-order; a theorem of a record read without proofs is converted by its statement
-(its type; its proof `Shared.ofTerm Term.unreadProof`) and recorded in `byStatement`; a
-projection record is an alias of the block member it names, which is keyed by
-that record's address, so one that names no member of a block read is refused.
-`roots` are resolved by address. The table is left empty (`Table.build` fills
-it) and the pins are the default (`Pins.fixed`); ingress sets the kernel's
-admitted role table's (`KernelFront.pinsOfTable`). -/
-def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address) :
-    Except String Program := do
-  let sorted := msort (fun x y => x.address.cmpBytes y.address == .lt) records.toList
-  let mut layout : Layout := {}
-  let mut projections : Array Ixon.Address := #[]
-  for r in sorted do
-    unless r.constant.bindersComplete do
-      throw s!"src ingress: record {r.address} has incomplete binder-data section"
-    unless r.constant.modesCanonical do
-      throw s!"src ingress: record {r.address} has non-canonical modes"
-    match r.constant.info with
-    | .cPrj _ | .rPrj _ | .iPrj _ | .dPrj _ => projections := projections.push r.address
-    | _ => pure ()
-    layout := layout.add r.address r.constant r.proofs
-  let byAddr := layout.byAddr
-  for address in projections do
-    unless byAddr.contains address do
-      throw s!"src ingress: projection record {address} names no member of a block in the closure"
-  let isInductive := fun (c : CId) => match layout.items[c]? with
-    | some (.indc ..) => true
-    | _ => false
-  let ctorsOf := fun (c : CId) => match layout.items[c]? with
-    | some (.indc _ _ _ ctors) => ctors
-    | _ => #[]
-  let mut consts : Array ConstEntry := Array.mkEmpty layout.items.size
-  let mut byStatement : NatSet := .leaf
+private def convertSourceGroup (env : V3.Env) (layout : Layout)
+    (isInductive : CId → Bool) (ctorsOf : CId → Array CId)
+    (lo hi : Nat) : Except String (Array ConstEntry × Array CId) := do
+  let mut out : Array ConstEntry := Array.mkEmpty (hi - lo)
+  let mut byStmt : Array CId := #[]
   let mut table : ShareTable := {}
-  let mut currentSrc : Option Nat := none
-  for h : id in [0:layout.items.size] do
-    let item := layout.items[id]
-    if currentSrc != some item.src then
-      table := {}
-      currentSrc := some item.src
-    let source := layout.sources[item.src]?.getD default
-    let ctx : Ctx := { env, source, byAddr }
-    let runS := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) =>
-      (convRoot ctx rootIdx depthBudget e).run m
-    let run := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) => do
-      let (t, m') ← runS rootIdx e m
-      pure (t.expand m'.env, m')
+  let some firstItem := layout.items[lo]? | return (out, byStmt)
+  let source := layout.sources[firstItem.src]?.getD default
+  let ctx : Ctx := { env, source, byAddr := layout.byAddr }
+  let runS := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) =>
+    (convRoot ctx rootIdx depthBudget e).run m
+  let run := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) => do
+    let (t, m') ← runS rootIdx e m
+    pure (m'.expandRoot t)
+  for id in [lo:hi] do
+    let some item := layout.items[id]? | continue
     let ref := layout.refs[id]?.getD default
     let addr := layout.addrs[id]?.getD default
     let (decl, table') ← match item with
@@ -982,8 +1231,69 @@ def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address
         pure (Decl.axio (!a.isUnsafe) a.lvls.toNat ty, c0)
     table := table'
     if let .defn d _ _ := item then
-      if d.kind == .thm && !source.proofs then byStatement := byStatement.insert id
-    consts := consts.push { ref, addr, decl }
+      if d.kind == .thm && !source.proofs then byStmt := byStmt.push id
+    out := out.push { ref, addr, decl }
+  return (out, byStmt)
+
+/-- **Read the records `records`** (the walk's output, `reach`) into a
+program. Every record must have a complete binder-data section and canonical
+modes. Every record other than a projection record is converted, in address
+order; a theorem of a record read without proofs is converted by its statement
+(its type; its proof `Shared.ofTerm Term.unreadProof`) and recorded in `byStatement`; a
+projection record is an alias of the block member it names, which is keyed by
+that record's address, so one that names no member of a block read is refused.
+`roots` are resolved by address. The table is left empty (`Table.build` fills
+it) and the pins are the default (`Pins.fixed`); ingress sets the kernel's
+admitted role table's (`KernelFront.pinsOfTable`). -/
+def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address) :
+    Except String Program := do
+  let sorted := (msort (fun x y => x.address.cmpBytes y.address == .lt) records.toList).toArray
+  let checks := parMapIngress 16 (fun r : Read =>
+    if !bindersCompleteFastV3 r.constant then
+      .error s!"src ingress: record {r.address} has incomplete binder-data section"
+    else if !r.constant.modesCanonical then
+      .error s!"src ingress: record {r.address} has non-canonical modes"
+    else .ok ()) sorted
+  for chk in checks do chk
+  let mut layout : Layout := {}
+  let mut projections : Array Ixon.Address := #[]
+  for r in sorted do
+    match r.constant.info with
+    | .cPrj _ | .rPrj _ | .iPrj _ | .dPrj _ => projections := projections.push r.address
+    | _ => pure ()
+    layout := layout.add r.address r.constant r.proofs
+  let byAddr := layout.byAddr
+  for address in projections do
+    unless byAddr.contains address do
+      throw s!"src ingress: projection record {address} names no member of a block in the closure"
+  let isInductive := fun (c : CId) => match layout.items[c]? with
+    | some (.indc ..) => true
+    | _ => false
+  let ctorsOf := fun (c : CId) => match layout.items[c]? with
+    | some (.indc _ _ _ ctors) => ctors
+    | _ => #[]
+  -- Group contiguous items sharing `item.src` so each source block converts independently in parallel.
+  let mut groups : Array (Nat × Nat) := Array.mkEmpty layout.sources.size
+  let mut lo := 0
+  let nItems := layout.items.size
+  for _ in [:nItems] do
+    if lo ≥ nItems then break
+    let src := layout.items[lo]!.src
+    let mut hi := lo + 1
+    for _ in [:nItems] do
+      if hi ≥ nItems then break
+      if layout.items[hi]!.src != src then break
+      hi := hi + 1
+    groups := groups.push (lo, hi)
+    lo := hi
+  let groupRes := parMapIngress 16 (fun (lo, hi) =>
+    convertSourceGroup env layout isInductive ctorsOf lo hi) groups
+  let mut consts : Array ConstEntry := Array.mkEmpty layout.items.size
+  let mut byStatement : NatSet := .leaf
+  for res in groupRes do
+    let (entries, stmts) ← res
+    for e in entries do consts := consts.push e
+    for id in stmts do byStatement := byStatement.insert id
   let mut rootIds : Array (Ixon.Address × CId) := #[]
   for root in roots do
     match byAddr[root]? with

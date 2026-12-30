@@ -161,7 +161,7 @@ theorem CellsEnvRel.insert_of (h : CellsEnvRel R W fd addresses bound fr ρl)
     (hraw : ∀ w, R.varWidth fr.fn x = some w → ∃ word, ρl'[x]? = some word ∧ RawValW w v word)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' where
   words := {
@@ -203,7 +203,7 @@ theorem CellsEnvRel.insert_raw (h : CellsEnvRel R W fd addresses bound fr ρl)
     (hrv : RawValW w v word)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' :=
   h.insert_of hx (fun hD => (hD (omitW_of_raw hxw)).elim)
@@ -217,7 +217,7 @@ theorem CellsEnvRel.insert_omitted (h : CellsEnvRel R W fd addresses bound fr ρ
     (hxw : R.varWidth fr.fn x = none)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' :=
   h.insert_of hx (fun hD => (hD (omitW_of_fused hxF)).elim)
@@ -228,11 +228,11 @@ theorem CellsEnvRel.insert_omitted (h : CellsEnvRel R W fd addresses bound fr ρ
 makes `v` an immediate, whose word does not depend on the address map. -/
 theorem CellsEnvRel.insert_imm (h : CellsEnvRel R W fd addresses bound fr ρl)
     {x : Nat} {v : Own.RVal} (hx : x < bound) (hxw : R.varWidth fr.fn x = none)
-    (hknown : (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd).contains x = true)
+    (hknown : (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId).contains x = true)
     {u : Lir.Word} (hxv : ρl'[x]? = some u) (hvw : valueWord addresses v = some u)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' :=
   h.insert_of hx (fun _ => ⟨u, .of_immVal (himm.immVal_insert hknown) hvw, hxv⟩)
@@ -245,7 +245,8 @@ its blocks, `v` what the binding puts in `x`). -/
 theorem CellsEnvRel.bind_of (h : CellsEnvRel R W fd addresses bound fr ρl)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup) {b : Cfg.Block}
     (hb : b ∈ fd.blocks) {x : Nat} {rhs : Own.Rhs} (hi : Cfg.Instr.bind x rhs ∈ b.body)
-    {T : Own.Tables} {H : Own.Heap true} {v : Own.RVal} (hval : BindsVal T fr.env H rhs v)
+    {T : Own.Tables} {H : Own.Heap true} {v : Own.RVal}
+    (hval : BindsVal T fr.env H R.wrapSizeId rhs v)
     (hx : x < bound)
     (hword : ¬ OmitW (R.varWidth fr.fn) (Rt.Proof.Fused R.base fd) x →
       ∃ u, CellWord addresses' v u ∧ ρl'[x]? = some u)

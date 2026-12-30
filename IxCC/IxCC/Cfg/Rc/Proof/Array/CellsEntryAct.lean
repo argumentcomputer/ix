@@ -294,11 +294,11 @@ theorem param_not_instrDef {x : Nat} :
 
 /-- **No parameter is an immediate-known register** of a function whose registers are defined
 once: `immVarsOf` knows only instruction binders. -/
-theorem immVarsOf_param {raw : Lir.VReg → Option Src.Width} {fd : Cfg.Fun}
-    (hnd : (fd.blocks.flatMap Cfg.Check.blockDefs).Nodup) {i : Nat} {b : Cfg.Block}
+theorem immVarsOf_param {raw : Lir.VReg → Option Src.Width} {wrapSizeId : Option Lir.FunId}
+    {fd : Cfg.Fun} (hnd : (fd.blocks.flatMap Cfg.Check.blockDefs).Nodup) {i : Nat} {b : Cfg.Block}
     (hb : fd.blocks[i]? = some b) {x : Nat} (hx : x ∈ b.params.map Prod.fst) :
-    (Rt.NatCells.immVarsOf raw fd).contains x = false := by
-  cases hc : (Rt.NatCells.immVarsOf raw fd).contains x with
+    (Rt.NatCells.immVarsOf raw fd wrapSizeId).contains x = false := by
+  cases hc : (Rt.NatCells.immVarsOf raw fd wrapSizeId).contains x with
   | false => rfl
   | true =>
     obtain ⟨b', hb', r, hr, -⟩ := immVarsOf_mem hc

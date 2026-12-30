@@ -79,7 +79,7 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))

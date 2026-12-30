@@ -225,6 +225,87 @@ def backWork (P : Program) : Nat :=
     let n := gd.body.nodesUpTo maxGlobalNodes
     acc + n * n + (n + Exp.caseWorkGo (n + 1) [gd.body] 0) * (P.ctors.length + 1)) 0
 
+private def splitChunks {α : Type} : Nat → List α → List (List α)
+  | _, [] => []
+  | 0, x :: xs => [x :: xs]
+  | n + 1, x :: xs =>
+    (x :: xs).take (n + 1) :: splitChunks (n + 1) ((x :: xs).drop (n + 1))
+termination_by _ l => l.length
+decreasing_by
+  simp only [List.length_drop, List.length_cons]
+  omega
+
+private theorem splitChunks_flatten {α : Type} (n : Nat) (xs : List α) :
+    (splitChunks n xs).flatten = xs := by
+  induction n, xs using splitChunks.induct with
+  | case1 => simp [splitChunks]
+  | case2 x xs => simp [splitChunks]
+  | case3 m x xs ih =>
+    rw [splitChunks]
+    simp only [List.flatten_cons, ih, List.take_append_drop]
+
+private def globalBackWorkCost (ctors1 : Nat) (gd : GDef) : Nat :=
+  let n := gd.body.nodesUpTo maxGlobalNodes
+  n * n + (n + Exp.caseWorkGo (n + 1) [gd.body] 0) * ctors1
+
+private def backWorkChunkSum (ctors1 : Nat) (xs : List (GlobalId × GDef)) : Nat :=
+  xs.foldl (fun acc (_, gd) => acc + globalBackWorkCost ctors1 gd) 0
+
+private theorem foldl_add_shift {α : Type} (f : α → Nat) :
+    ∀ (xs : List α) (a b : Nat),
+      xs.foldl (fun acc x => acc + f x) (a + b) = a + xs.foldl (fun acc x => acc + f x) b
+  | [], _, _ => rfl
+  | x :: xs, a, b => by
+    simp only [List.foldl_cons, Nat.add_assoc]
+    exact foldl_add_shift f xs a (b + f x)
+
+private theorem task_get_spawn {α : Type} (f : Unit → α) : (Task.spawn f).get = f () := rfl
+
+private theorem foldl_chunks_sum (ctors1 : Nat) :
+    ∀ (chunks : List (List (GlobalId × GDef))) (acc : Nat),
+      (chunks.map fun ch => Task.spawn fun _ => backWorkChunkSum ctors1 ch).foldl
+          (fun s t => s + t.get) acc =
+        chunks.flatten.foldl (fun s (_, gd) => s + globalBackWorkCost ctors1 gd) acc
+  | [], _ => rfl
+  | ch :: rest, acc => by
+    simp only [List.map_cons, List.foldl_cons, task_get_spawn, List.flatten_cons, List.foldl_append]
+    have hshift := foldl_add_shift (fun p : GlobalId × GDef => globalBackWorkCost ctors1 p.2) ch acc 0
+    rw [Nat.add_zero] at hshift
+    show (rest.map fun ch => Task.spawn fun _ => backWorkChunkSum ctors1 ch).foldl
+        (fun s t => s + t.get) (acc + backWorkChunkSum ctors1 ch) = _
+    rw [backWorkChunkSum, ← hshift]
+    exact foldl_chunks_sum ctors1 rest _
+
+/-- Parallel `backWork` over 64-global chunks via `Task.spawn` (`backWork_eq_fast`). -/
+def backWorkFast (P : Program) : Nat :=
+  let gs := P.globalList
+  let ctors1 := P.ctors.length + 1
+  if gs.length < 128 then
+    backWorkChunkSum ctors1 gs
+  else
+    let tasks := (splitChunks 64 gs).map fun ch =>
+      Task.spawn fun _ => backWorkChunkSum ctors1 ch
+    tasks.foldl (fun acc t => acc + t.get) 0
+
+@[csimp] theorem backWork_eq_fast : @backWork = @backWorkFast := by
+  funext P
+  have hbase : backWork P = backWorkChunkSum (P.ctors.length + 1) P.globalList := by
+    unfold backWork backWorkChunkSum
+    have hf : (fun acc (x : GlobalId × GDef) =>
+        let n := x.2.body.nodesUpTo maxGlobalNodes
+        acc + n * n + (n + Exp.caseWorkGo (n + 1) [x.2.body] 0) * (P.ctors.length + 1)) =
+      (fun acc (x : GlobalId × GDef) => acc + globalBackWorkCost (P.ctors.length + 1) x.2) := by
+      funext acc ⟨_, gd⟩
+      simp only [globalBackWorkCost, Nat.add_assoc]
+    rw [hf]
+  rw [hbase]
+  unfold backWorkFast
+  dsimp only
+  split
+  · rfl
+  · rw [foldl_chunks_sum, splitChunks_flatten]
+    rfl
+
 /-- `backWork` a program may reach after P1 and after every middle-end step:
 enough for one global at `maxGlobalNodes` (the most a committed program
 reaches: `tests-corpus`'s budget survey). See
@@ -290,6 +371,95 @@ def mapMWithin {α β : Type} (f : α → Except String β) (size : β → Nat �
         match mapMWithin f size budget msg (used.1 + (size y).1, used.2 + (size y).2) xs with
         | .error e => .error e
         | .ok ys => .ok (y :: ys)
+
+private def mapMWithinSeq {α β : Type} (f : α → Except String β) (size : β → Nat × Nat)
+    (budget : Nat × Nat) (msg : String) : Nat × Nat → List α → Except String (List β)
+  | _, [] => .ok []
+  | used, x :: xs =>
+    match f x with
+    | .error e => .error e
+    | .ok y =>
+      if used.1 + (size y).1 > budget.1 || used.2 + (size y).2 > budget.2 then .error msg
+      else
+        match mapMWithinSeq f size budget msg (used.1 + (size y).1, used.2 + (size y).2) xs with
+        | .error e => .error e
+        | .ok ys => .ok (y :: ys)
+
+private theorem mapMWithinSeq_eq {α β : Type} (f : α → Except String β) (size : β → Nat × Nat)
+    (budget : Nat × Nat) (msg : String) :
+    ∀ used xs, mapMWithinSeq f size budget msg used xs = mapMWithin f size budget msg used xs
+  | _, [] => rfl
+  | used, x :: xs => by
+    simp only [mapMWithinSeq, mapMWithin]
+    cases f x with
+    | error _ => rfl
+    | ok y =>
+      dsimp only
+      split
+      · rfl
+      · rw [mapMWithinSeq_eq]
+
+private def mapMWithinFromPre {β : Type} (budget : Nat × Nat) (msg : String) :
+    Nat × Nat → List (Except String (β × Nat × Nat)) → Except String (List β)
+  | _, [] => .ok []
+  | used, r :: rs =>
+    match r with
+    | .error e => .error e
+    | .ok (y, s) =>
+      if used.1 + s.1 > budget.1 || used.2 + s.2 > budget.2 then .error msg
+      else
+        match mapMWithinFromPre budget msg (used.1 + s.1, used.2 + s.2) rs with
+        | .error e => .error e
+        | .ok ys => .ok (y :: ys)
+
+private theorem mapMWithinFromPre_map {α β : Type} (f : α → Except String β) (size : β → Nat × Nat)
+    (budget : Nat × Nat) (msg : String) :
+    ∀ used (xs : List α),
+      mapMWithinFromPre budget msg used (xs.map fun x => (f x).map fun y => (y, size y)) =
+        mapMWithin f size budget msg used xs
+  | _, [] => rfl
+  | used, x :: xs => by
+    simp only [List.map_cons, mapMWithinFromPre, mapMWithin]
+    cases hx : f x with
+    | error e =>
+      have h1 : Except.map (fun y => (y, size y)) (Except.error e : Except String β) = Except.error e := rfl
+      rw [h1]
+    | ok y =>
+      have h1 : Except.map (fun y => (y, size y)) (Except.ok y : Except String β) = Except.ok (y, size y) := rfl
+      rw [h1]
+      dsimp only
+      split
+      · rfl
+      · rw [mapMWithinFromPre_map]
+
+private theorem chunks_par_map_eq {α γ : Type} (g : α → γ) :
+    ∀ chunks : List (List α),
+      ((chunks.map fun ch => Task.spawn fun _ => ch.map g).map Task.get).flatten =
+        chunks.flatten.map g
+  | [] => rfl
+  | ch :: rest => by
+    simp only [List.map_cons, task_get_spawn, List.flatten_cons, List.map_append,
+      chunks_par_map_eq g rest]
+
+/-- Parallel `mapMWithin`: evaluates per-element transforms and sizes in 64-element chunks via
+`Task.spawn`, then checks errors and running budgets in exact list order (`mapMWithin_eq_fast`). -/
+def mapMWithinFast {α β : Type} (f : α → Except String β) (size : β → Nat × Nat)
+    (budget : Nat × Nat) (msg : String) (used : Nat × Nat) (xs : List α) :
+    Except String (List β) :=
+  if xs.length < 128 then
+    mapMWithinSeq f size budget msg used xs
+  else
+    let g := fun x => (f x).map fun y => (y, size y)
+    let tasks := (splitChunks 64 xs).map fun ch => Task.spawn fun _ => ch.map g
+    mapMWithinFromPre budget msg used (tasks.map Task.get).flatten
+
+@[csimp] theorem mapMWithin_eq_fast : @mapMWithin = @mapMWithinFast := by
+  funext α β f size budget msg used xs
+  unfold mapMWithinFast
+  dsimp only
+  split
+  · exact (mapMWithinSeq_eq f size budget msg used xs).symm
+  · rw [chunks_par_map_eq, splitChunks_flatten, mapMWithinFromPre_map]
 
 /-- On success, `mapMWithin` is `mapM`. -/
 theorem mapMWithin_mapM {α β : Type} {f : α → Except String β} {size : β → Nat × Nat}

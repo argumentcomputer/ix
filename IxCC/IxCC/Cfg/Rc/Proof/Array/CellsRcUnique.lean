@@ -135,6 +135,7 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
     {gF : Lir.Func} (hg : lp.funcs[g]? = some gF) (hgp : gF.params = [0])
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (notWord : W.mem source.fn dst = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (bounded : Own.Plain.EnvBounded H.size source.env)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base limit : Word}
@@ -199,7 +200,7 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
       hkeep, kinds, ?_,
       (hcur (tenv.insert dst u) []).withEnvs (source.env.insert dst r) (tenv.insert dst u) [], ?_⟩
     · exact Rt.Rc.Array.star_call1 (c := c) (c' := 0) hF hb hpos hst' ha1 hg hb1 hret1 (.refl _)
-    · exact env.bind_of (T := default) (H := H) hdefs hbm hi trivial hdst
+    · exact env.bind_of (T := default) (H := H) hdefs hbm hi (fun h => absurd h hnotSize) hdst
         (fun _ => ⟨u, hru, Lir.env_insert_self _ _ _⟩)
         (fun w' hw' => by rw [dstTagged] at hw'; cases hw')
         (fun y _ hy => Lir.env_insert_ne _ _ (Ne.symm hy))
@@ -231,6 +232,7 @@ theorem cells_ensureUniq_nat_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (notWord : W.mem source.fn dst = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     {n : Nat} (hn : value.natIn H = some n)
     (bounded : Own.Plain.EnvBounded H.size source.env)
@@ -259,7 +261,7 @@ theorem cells_ensureUniq_nat_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   rcases cells_uniqCall_step lookup cursor head hnoElide hparams hret tagged dstTagged hwrap rfl
       hdefs
-      notWord frameLookup bounded env hdst running callers
+      notWord hnotSize frameLookup bounded env hdst running callers
       (fun r H' _ _ =>
         Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (r, H'))
       (fun w hcw => by
@@ -302,6 +304,7 @@ theorem cells_ensureUniq_arr_step {R : Rt.NatCells.CellTables}
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (notWord : W.mem source.fn dst = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     {fs : List Own.RVal} (has : value.asArr H = some fs)
     (hc0 : ∀ c, value = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
@@ -332,7 +335,7 @@ theorem cells_ensureUniq_arr_step {R : Rt.NatCells.CellTables}
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   rcases cells_uniqCall_step lookup cursor head hnoElide hparams hret tagged dstTagged hwrap rfl
       hdefs
-      notWord frameLookup bounded env hdst running callers
+      notWord hnotSize frameLookup bounded env hdst running callers
       (fun r H'' a' m' => r = res ∧ H'' = H' ∧
         ∀ l, r = .loc l → Rt.Rc.Array.LiveArrKind a' m' l (.packed .w64))
       (fun w hcw => by

@@ -758,6 +758,42 @@ def roundWith (expParams : Raw.ExportParamShapes)
         gs.toList.any fun (_, (_, changed)) => changed)
   else (P, false)
 
+/-- Parameterized round with optional pre-computed `(cert, ok)` from the caller, also returning
+the verified `ArrLayout` used for `Own.Plain.plainLowerFir P`. -/
+def roundWithLayout (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (P : Fir.Program) (initCert? : Option (Fir.Shape.ShapeCert × Bool) := none) :
+    Fir.Program × Bool × Raw.ArrLayout :=
+  let F := Own.Plain.plainLowerFir P
+  let L := match initCert? with
+    | some (sc, ok) => ArrayNative.verifiedArrLayoutCellsFromCert expParams F sc ok
+    | none => ArrayNative.verifiedArrLayoutCellsWith expParams rootParams seedDynDatas F
+  if Raw.arrLayoutOkWith expParams F L then
+    let (L', Wctx, U, H, promote) := roundState F L P
+    let fs := Own.Plain.AlphaRename.mapWithKeyAux
+      (fun f fd => boxFun F L' Wctx f fd U H promote) 0 1 P.funs
+    let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' Wctx) 0 1 (fs.map (·.1))
+    ({ P with funs := gs.map (·.1) },
+      fs.toList.any (fun (_, (_, changed)) => changed) ||
+        gs.toList.any fun (_, (_, changed)) => changed,
+      L)
+  else (P, false, L)
+
+/-- Parameterized `Box.run` returning the final program and (when a round converged with
+`changed = false`) its already-verified `ArrLayout` so callers avoid re-running `ShapeInfer`. -/
+def runWithLayout (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (P : Fir.Program) (initCert? : Option (Fir.Shape.ShapeCert × Bool) := none) :
+    Fir.Program × Option Raw.ArrLayout := go 4 initCert? P
+where
+  go : Nat → Option (Fir.Shape.ShapeCert × Bool) → Fir.Program → Fir.Program × Option Raw.ArrLayout
+    | 0, _, P => (P, none)
+    | fuel + 1, ic?, P =>
+      let (P', changed, L) := roundWithLayout expParams rootParams seedDynDatas P ic?
+      if changed then go fuel none (Own.Plain.AlphaRename.run P') else (P, some L)
+
 /-- Parameterized `Box.run` for typed export boundaries. -/
 def runWith (expParams : Raw.ExportParamShapes)
     (rootParams : Src.NatMap (List Shape.Shape))

@@ -120,9 +120,12 @@ def retFlow (dc : DecCert) (g : GlobalId) : KAbs :=
   (dc.rets.get? g).getD none
 
 def fieldFlow (dc : DecCert) (k : Key.CtorKey) (i : Nat) : KAbs :=
-  match dc.fields.find? fun p => decide (p.1 = k) with
-  | some (_, fs) => fs.getD i (some [])
-  | none => some []
+  match k with
+  | .arr => none
+  | _ =>
+    match dc.fields.find? fun p => decide (p.1 = k) with
+    | some (_, fs) => fs.getD i (some [])
+    | none => some []
 
 def fieldFlows (dc : DecCert) (k : Key.CtorKey) (n : Nat) : List KAbs :=
   (List.range n).map (fieldFlow dc k)
@@ -238,6 +241,23 @@ def dedupKeysAux (seen : List Key.CtorKey) : List Key.CtorKey → List Key.CtorK
 
 def dedupKeys (ks : List Key.CtorKey) : List Key.CtorKey := dedupKeysAux [] ks
 
+/-- Flow check for an array primitive: arrays carry unconstrained elements
+(`fieldFlow dc .arr _ = none`), so `get` returns `none`, `toList` requires
+`List.cons`'s element field to be unconstrained (when `List` pins are set and
+non-closure), and all other array primitives return a non-closure value
+(`some []`). -/
+def arrPrimFlow (P : Program) (dc : DecCert) : Src.ArrOp → Option KAbs
+  | .get => some none
+  | .toList =>
+    match P.known.listNil, P.known.listCons with
+    | some nilK, some consK =>
+      if !Defun.closureKey nilK && !Defun.closureKey consK &&
+          (fieldFlow dc consK 0).isNone then
+        some (some [])
+      else none
+    | _, _ => some (some [])
+  | _ => some (some [])
+
 /-- Check a single binding's flow against `dc`, returning its result flow (and
 whether a dispatcher call `d` was made unnarrowed, recorded in `used`). -/
 def checkBindPlain (P : Program) (dc : DecCert) (env : List KAbs) (b : Bind) :
@@ -250,10 +270,13 @@ def checkBindPlain (P : Program) (dc : DecCert) (env : List KAbs) (b : Bind) :
       match c with
       | .clo .. => some (some [c], [])
       | .src _ => some (some [], [])
-      | .arr => none
+      | .arr => some (some [], [])
     else none
   | .proj c i _ => some (fieldFlow dc c i, [])
-  | .prim p _ => if p.isArr then none else some (some [], [])
+  | .prim p _ =>
+    match p with
+    | .arr op => (arrPrimFlow P dc op).map (·, [])
+    | _ => some (some [], [])
   | .glob g =>
     match P.global? g with
     | some gd => if gd.ps.isEmpty then some (retFlow dc g, [g]) else none

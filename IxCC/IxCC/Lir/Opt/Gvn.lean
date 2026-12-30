@@ -467,14 +467,26 @@ private def simplifyBinRhs (sc : GvnScope) (sg : SegOpt) (o : BinOp) (w : Width)
           | _, _ => if w == .w64 && a == b then .arg a else .bin .and w a b
       | .or =>
           match a, b with
+          | .v r, .imm 0 =>
+              if w == .w64 || isNarrowMaskedBy (symOf sc r) w.mask ||
+                 condFromFactsEx sc.facts .ule .w64 (symOf sc r) (.imm w.mask) == some true ||
+                 condFromFactsEx sc.facts .ule .w64 (.reg r) (.imm w.mask) == some true then
+                .arg (.v r)
+              else .bin .or w (.v r) (.imm 0)
           | a, .imm 0 => if w == .w64 then .arg a else .bin .or w a (.imm 0)
           | _, .imm k => if w.truncate k == w.mask then .arg (.imm w.mask) else .bin .or w a (.imm k)
           | _, _ => if w == .w64 && a == b then .arg a else .bin .or w a b
       | .xor =>
           if a == b then .arg (.imm 0)
-          else match w, a, b with
-          | .w64, a, .imm 0 => .arg a
-          | _, _, _ => .bin .xor w a b
+          else match a, b with
+          | .v r, .imm 0 =>
+              if w == .w64 || isNarrowMaskedBy (symOf sc r) w.mask ||
+                 condFromFactsEx sc.facts .ule .w64 (symOf sc r) (.imm w.mask) == some true ||
+                 condFromFactsEx sc.facts .ule .w64 (.reg r) (.imm w.mask) == some true then
+                .arg (.v r)
+              else .bin .xor w (.v r) (.imm 0)
+          | a, .imm 0 => if w == .w64 then .arg a else .bin .xor w a (.imm 0)
+          | _, _ => .bin .xor w a b
       | .shl =>
           match a, b with
           | .imm 0, _ => .arg (.imm 0)
@@ -726,7 +738,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               | none =>
                   let sg2 := { sg1 with loadMap := (e', x) :: sg1.loadMap }
                   let sc2a :=
-                    if ext == .zero && addr.isMemFree && memFactSurvivesEx sc.facts sg1.smem w addr && sc.memEq.length < 32 then
+                    if ext == .zero && addr.isMemFree && memFactSurvivesEx sc.facts sg1.smem w addr && sc.memEq.length < 64 then
                       { sc with memEq := { width := w, addr, val := .reg x } :: sc.memEq }
                     else sc
                   let sc2b :=
@@ -734,7 +746,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                       { sc2a with rangeMap := sc2a.rangeMap.insert x (GvnRange.ofWidth w) }
                     else sc2a
                   let sc2 :=
-                    if ext == .zero && (w == .w32 || w == .w8) && sc2b.facts.length < 24 then
+                    if ext == .zero && w != .w64 && sc2b.facts.length < 24 then
                       { sc2b with facts := { cond := .ule, width := .w64, lhs := .reg x, rhs := .imm w.mask, result := true } :: sc2b.facts }
                     else sc2b
                   ([.assign x (.load w ext m)], sc2, sg2, fresh)
@@ -767,6 +779,11 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                                 (symAsArg sc sg rx).map .arg
                               else if o == .and && w == .w64 && rx == ea && b == .imm k' then none
                               else (symAsArg sc sg rx).map fun ax => .bin .and .w64 ax (.imm k')
+                          | .bin .or w' rx (.imm 0) | .bin .xor w' rx (.imm 0) =>
+                              if w' != .w64 &&
+                                 condFromFactsEx sc.facts .ule .w64 rx (.imm w'.mask) == some true then
+                                (symAsArg sc sg rx).map .arg
+                              else none
                           | .bin .shr .w64 rx (.imm s') =>
                               if o == .shr && w == .w64 && rx == ea && b == .imm s' then none
                               else (symAsArg sc sg rx).map fun ax => .bin .shr .w64 ax (.imm s')
@@ -974,7 +991,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
           if ca.isSome then (w, ca, a') :: kept else kept
         let memEq0 := sc.memEq.filter fun mf => symAddrDisjointEx sc.facts mf.width mf.addr w addr
         let memEq' :=
-          if ca.isSome && addr.isMemFree && memEq0.length < 32 then
+          if ca.isSome && addr.isMemFree && memEq0.length < 64 then
             let valFwd : Option SymExpr :=
               match a' with
               | .imm k => some (.imm (w.truncate k))
@@ -2282,13 +2299,164 @@ def widenMemOpsFunc (F : Func) : Func :=
     { blk with body := (go .leaf [] [] blk.body.toList).toArray }
   { F with blocks := F.blocks.map widenBlock }
 
-/-- Combined mask-narrowing + GVN + DSE + LE load/store widening + DCE + `mulAddCarry64` fusion +
-non-loop cold-OOB marking + unreachable-block pruning pass on one function.
-Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned, so newly
-exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
+/-- Thread empty-array `Array.size` join diamonds (`join(sz): [szRaw := shr .w64 sz, 1;]
+br .ult/.uge/.ugt/.ule .w64 i, szRaw/sz -> inBounds | oob`) by redirecting constant-zero
+(`sz = 0` or `sz = 1` with `shr 1`) predecessors directly to a fresh hop block `j_empty -> oob`,
+inserting an `oob_split` relay when `join` has two distinct successors so no critical edge is
+introduced. Leaving the non-empty `Array.size` branch `b1` as the sole predecessor of `join'`
+lets `gvnPassFunc` propagate `arr & 1 == 0`, `[arr+8] == t0`, and `i < t0` into `inBounds`,
+collapsing all 3 duplicate checks in `Array.getD` / `Array.setIfInBounds`.
+Untrusted producer: validated by `checkFuncWithPlan` in `Driver.optimizeFuncWithPlan`. -/
+private def threadEmptyArrJoinStep (F : Func) : Option Func :=
+  let n := F.blocks.size
+  if n ≤ 2 || n ≥ 2400 then none
+  else
+    let preds := F.preds
+    let doms := F.dominators
+    let isKnownOddAt (j : Label) : Arg → Bool
+      | .imm k => (k &&& 1) == 1
+      | .v x =>
+          (List.range n).any fun u =>
+            if !Lir.Func.dominates doms u j then false
+            else match F.blocks[u]? with
+            | none => false
+            | some b =>
+                b.body.any (fun s =>
+                  match s with
+                  | .assign r (.bin .or .w64 _ (.imm k))
+                  | .assign r (.bin .or .w64 (.imm k) _) => r == x && (k &&& 1) == 1
+                  | _ => false) ||
+                (u != j && match b.term with
+                  | .br .tz .w64 (.v r) (.imm 1) _ fE => r == x && Lir.Func.dominates doms fE.target j
+                  | .br .tnz .w64 (.v r) (.imm 1) tE _ => r == x && Lir.Func.dominates doms tE.target j
+                  | _ => false)
+    let usedOutside (skip : Label) (rs : List VReg) : Bool :=
+      (List.range n).any fun u =>
+        if u == skip then false
+        else match F.blocks[u]? with
+        | none => false
+        | some b =>
+            b.body.any (fun s => s.uses.any rs.contains) ||
+            b.term.uses.any rs.contains ||
+            b.term.edgeUses.any rs.contains
+    -- Match candidate join `j`: returns `(j, oobIsTrue, oobEdge, inbEdge, acceptImm1)`.
+    let cand? : Option (Label × Bool × Edge × Edge × Bool) :=
+      (List.range n).findSome? fun j =>
+        if j == 0 then none
+        else match F.blocks[j]? with
+        | none => none
+        | some bj =>
+            if bj.cold then none
+            else match bj.params with
+            | [sz] =>
+                let ps := preds[j]?.getD []
+                if ps.length < 2 || !ps.all (· < j) then none
+                else
+                  let matchBr (cmpReg : VReg) (acceptImm1 : Bool) (localRegs : List VReg) :
+                      Option (Label × Bool × Edge × Edge × Bool) :=
+                    match bj.term with
+                    | .br c .w64 a b tE fE =>
+                        if !(j < tE.target && j < fE.target) then none
+                        else
+                          -- Static decision when `cmpReg == 0` (or `cmpReg == 1` with odd `other`):
+                          -- `ult _ 0` -> false (`fE`), `uge _ 0` -> true (`tE`),
+                          -- `ugt 0 _` -> false (`fE`), `ule 0 _` -> true (`tE`).
+                          let oobMatch? : Option (Bool × Arg) :=
+                            match c, a, b with
+                            | .ult, other, .v r => if r == cmpReg then some (false, other) else none
+                            | .uge, other, .v r => if r == cmpReg then some (true, other) else none
+                            | .ugt, .v r, other => if r == cmpReg then some (false, other) else none
+                            | .ule, .v r, other => if r == cmpReg then some (true, other) else none
+                            | _, _, _ => none
+                          match oobMatch? with
+                          | none => none
+                          | some (oobIsTrue, otherArg) =>
+                              let accept1 := acceptImm1 || isKnownOddAt j otherArg
+                              if usedOutside j localRegs then none
+                              else
+                                let isEmptyPred (p : Label) : Bool :=
+                                  match F.blocks[p]? with
+                                  | some bp =>
+                                      match bp.term with
+                                      | .jump { target := t, args := [.imm k] } =>
+                                          t == j && (k == 0 || (accept1 && k == 1))
+                                      | _ => false
+                                  | none => false
+                                let hasEmpty := ps.any isEmptyPred
+                                let hasNonEmpty := ps.any fun p => !isEmptyPred p
+                                if hasEmpty && hasNonEmpty then
+                                  let oobE := if oobIsTrue then tE else fE
+                                  let inbE := if oobIsTrue then fE else tE
+                                  if oobE.args.any (fun a => a.uses.any localRegs.contains) then none
+                                  else some (j, oobIsTrue, oobE, inbE, accept1)
+                                else none
+                    | _ => none
+                  if bj.body.isEmpty then
+                    matchBr sz false [sz]
+                  else if bj.body.size == 1 then
+                    match (bj.body[0]? : Option Stmt) with
+                    | some (Stmt.assign szRaw (.bin .shr .w64 (.v sz') (.imm 1))) =>
+                        if sz' == sz then matchBr szRaw true [sz, szRaw] else none
+                    | _ => none
+                  else none
+            | _ => none
+    match cand? with
+    | none => none
+    | some (j, oobIsTrue, oobE, inbE, acceptImm1) =>
+        let needOobSplit := oobE.target != inbE.target
+        let extra := if needOobSplit then 2 else 1
+        let shift (l : Label) : Label :=
+          if l < j then l else if l == j then j + 1 else l + extra
+        let shiftEdge (e : Edge) : Edge := { e with target := shift e.target }
+        let shiftTerm (t : Term) : Term := t.setEdges (t.edges.map shiftEdge)
+        let oobShifted : Edge := shiftEdge oobE
+        let oobCold : Bool := (F.blocks[oobE.target]?.map (·.cold)).getD false
+        let jEmptyBlk : Block := { params := [], body := #[], term := .jump oobShifted, cold := false }
+        let oobSplitBlk : Block := { params := [], body := #[], term := .jump oobShifted, cold := oobCold }
+        let newBlocks : List Block := (List.range n).flatMap fun u =>
+          match F.blocks[u]? with
+          | none => []
+          | some b =>
+              if u == j then
+                let term' := match b.term with
+                  | .br c w a x tE fE =>
+                      let tE' := if oobIsTrue && needOobSplit then { target := j + 2, args := [] } else shiftEdge tE
+                      let fE' := if !oobIsTrue && needOobSplit then { target := j + 2, args := [] } else shiftEdge fE
+                      .br c w a x tE' fE'
+                  | t => shiftTerm t
+                let join' : Block := { b with term := term' }
+                if needOobSplit then [jEmptyBlk, join', oobSplitBlk]
+                else [jEmptyBlk, join']
+              else
+                let term' :=
+                  if u < j then
+                    match b.term with
+                    | .jump { target := t, args := [.imm k] } =>
+                        if t == j && (k == 0 || (acceptImm1 && k == 1)) then
+                          .jump { target := j, args := [] }
+                        else shiftTerm b.term
+                    | _ => shiftTerm b.term
+                  else shiftTerm b.term
+                [{ b with term := term' }]
+        some { F with blocks := newBlocks.toArray }
+
+/-- Apply up to `fuel` rounds of empty-array join threading (`threadEmptyArrJoinStep`). -/
+def threadEmptyArrJoinFunc (F : Func) : Func :=
+  let rec go : Nat → Func → Func
+    | 0, cur => cur
+    | fuel + 1, cur =>
+        match threadEmptyArrJoinStep cur with
+        | none => cur
+        | some next => go fuel next
+  go 8 F
+
+/-- Combined mask-narrowing + empty-array join threading + GVN + DSE + LE load/store widening +
+DCE + `mulAddCarry64` fusion + non-loop cold-OOB marking + unreachable-block pruning pass on one
+function. Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned,
+so newly exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
 def gvnFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSummary) := #[]) :
     Func :=
-  let F0 := elimRedundantMasksFunc F
+  let F0 := threadEmptyArrJoinFunc (elimRedundantMasksFunc F)
   let rec gvnIter : Nat → Func → Func
     | 0, cur => cur
     | fuel + 1, cur =>

@@ -49,15 +49,17 @@ def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
     (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet)
     (bounded63 : Src.NatMap Src.NatSet := .leaf) : Rt.NatCells.CellTables :=
   let R := rawTables l L consumed
+  let sizeId := some (ArrayNative.arrOpWrapperId l 2)
   let imm : Src.NatMap Src.NatSet := Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
-    (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))
+    (f, Rt.NatCells.immVarsOf (R.varWidth f) fd sizeId))
   { R with
     slow
     immVar := (fun f x => (imm.getD f .leaf).contains x)
     leafAlloc := some (packedOpsFns l .w64).alloc
     below64 := fun f x => (bounded.getD f .leaf).contains x
     below63 := fun f x => (bounded63.getD f .leaf).contains x
-    satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g }
+    satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g
+    wrapSizeId := sizeId }
 
 /-! ## The library's own `Nat` arithmetic
 
@@ -1132,7 +1134,8 @@ private def cellTablesWithImm (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.P
     leafAlloc := some (packedOpsFns l .w64).alloc
     below64 := fun f x => (bounded.getD f .leaf).contains x
     below63 := fun f x => (bounded63.getD f .leaf).contains x
-    satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g }
+    satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g
+    wrapSizeId := some (ArrayNative.arrOpWrapperId l 2) }
 
 /-- Parallel compiled implementation of `lowerFunctions`, taking precomputed `lib` (`reachFrom`)
 and `effL` (`cellsLayout W arrL`). Caches `regShapes` once across `boundedRegs` and
@@ -1156,8 +1159,9 @@ def lowerFunctionsWith (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W 
         (fs.var y).le (.natLt (2 ^ 63))).map (·.1)))) F.funs.toList)
   let tImm := Task.spawn fun _ =>
     let R := rawTables l effL consumed
+    let sizeId := some (ArrayNative.arrOpWrapperId l 2)
     Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Cfg.Fun) =>
-      (p.1, Rt.NatCells.immVarsOf (R.varWidth p.1) p.2)) consumed.funs.toList)
+      (p.1, Rt.NatCells.immVarsOf (R.varWidth p.1) p.2 sizeId)) consumed.funs.toList)
   let tMapInv := Task.spawn fun _ => mapInvRefusal F arrL
   let tLayoutKeys := Task.spawn fun _ => layoutKeysRefusal F arrL
   unless tNodup.get do
@@ -1245,11 +1249,13 @@ theorem lowerFunctions_eq_with (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLay
       boundedRegs63 arrL F := by
     rw [parMapList_eq]; rfl
   have himm : (let R := rawTables l (cellsLayout W arrL) consumed
+      let sizeId := some (ArrayNative.arrOpWrapperId l 2)
       Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Cfg.Fun) =>
-        (p.1, Rt.NatCells.immVarsOf (R.varWidth p.1) p.2)) consumed.funs.toList)) =
+        (p.1, Rt.NatCells.immVarsOf (R.varWidth p.1) p.2 sizeId)) consumed.funs.toList)) =
       let R := rawTables l (cellsLayout W arrL) consumed
+      let sizeId := some (ArrayNative.arrOpWrapperId l 2)
       Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
-        (f, Rt.NatCells.immVarsOf (R.varWidth f) fd)) := by
+        (f, Rt.NatCells.immVarsOf (R.varWidth f) fd sizeId)) := by
     dsimp only; rw [parMapList_eq]
   have hrb := regBoundRefusal_from_shapes F arrL
   dsimp only [Task.spawn]
@@ -1263,8 +1269,9 @@ theorem lowerFunctions_eq_with (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLay
         unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
       (boundedRegs arrL F) (boundedRegs63 arrL F)
       (let R := rawTables l (cellsLayout W arrL) consumed
+       let sizeId := some (ArrayNative.arrOpWrapperId l 2)
        Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
-         (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))) =
+         (f, Rt.NatCells.immVarsOf (R.varWidth f) fd sizeId))) =
       cellTables l (cellsLayout W arrL) consumed
       { slow with
         library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains

@@ -430,7 +430,7 @@ theorem instrRaw_foldTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} 
   rw [instrRaw_foldTagged_eq hcmp hxw hfold] at hrun
   obtain ⟨hpl, vs, hvs, hep⟩ := evalRhs_litFold hcmp hfold heval
   have hop := isNatPrim_of_litFold hfold
-  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v) :=
+  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v) :=
     immVarsOf_bind (T := ownTables R.base) (H := H) hdefs rel.raws rel.imm hb hi
       (fun _ => ⟨vs, H', hvs, hep⟩)
   have hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v := fun hm => by
@@ -521,7 +521,7 @@ theorem instrRaw_foldRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl
   have hop := isNatPrim_of_litFold hfold
   have hstar := assign_open_star (ctx := ctx) hF hH hC ho mem ρl rest
-  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
+  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId)
       (fr.env.insert x (.lit (.nat m))) :=
     immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi
       (fun _ => ⟨vs, _, hvs, hep⟩)

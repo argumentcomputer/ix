@@ -489,7 +489,7 @@ def addCInfoIfCanonical (P : Program) (cinfo : CInfoEnv) (y : Var) (ck : Key.Cto
     | none => cinfo
 
 /-- Maximum projections hoisted above a single call site. -/
-def maxHoistPerCall : Nat := 16
+def maxHoistPerCall : Nat := 32
 
 abbrev HoistCand := Var × Key.CtorKey × Nat
 

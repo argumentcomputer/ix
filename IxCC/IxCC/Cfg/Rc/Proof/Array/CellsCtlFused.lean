@@ -218,8 +218,8 @@ private theorem rawOperand_ctl {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd 
     {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {a : Fir.Arg} (hlive : LiveArg (Rt.Proof.Fused R.base fd) a) {v : Own.RVal} {n : Nat}
     (hv : Own.evalArg ρ a = some v) (hn : v.natIn H = some n) :
@@ -555,7 +555,7 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     (hterm : block.term = .switch x alts d)
     (haltsNil : ∀ ke ∈ alts, ke.2.args = []) (hdNil : ∀ e, d = some e → e.args = [])
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {addresses : AddressMap} {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)
     (supply : bound ≤ supOf fd)

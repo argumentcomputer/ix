@@ -103,6 +103,78 @@ def checkNatEntry (p : Program) (op : Lam.Prim) (c thm : CId) : Except String Un
     throw s!"natlib: {op.name}: the theorem does not state the entry's canonical equation"
   checkAxiomClosure p thm
 
+/-- `checkNatEntry` threading a per-program `RefsCache` across `checkAxiomClosureC`. -/
+def checkNatEntryC (p : Program) (cache : RefsCache) (op : Lam.Prim) (c thm : CId) :
+    Except String Unit × RefsCache :=
+  match natEntryEqnType p op c with
+  | none => (.error s!"natlib: {op.name}: the program lacks a pinned constant of the canonical equation", cache)
+  | some expected =>
+    match natEntryFnType p op with
+    | none => (.error s!"natlib: {op.name}: the program lacks a pinned constant of the entry's type", cache)
+    | some fnTy =>
+      match p.decl? c with
+      | some (.defn .defn .safe 0 cty _) =>
+        if !(cty.nodesLe maxTermNodes && cty.eqv fnTy) then
+          (.error s!"natlib: {op.name}: the entry does not have the primitive's type", cache)
+        else
+          match p.decl? thm with
+          | some (.thm .safe 0 ty _) =>
+            if p.byStatement.contains thm then
+              (.error s!"natlib: {op.name}: the equation was read by its statement without its proof", cache)
+            else if !ty.nodesLe maxTermNodes then
+              (.error s!"natlib: {op.name}: the equation exceeds the node budget", cache)
+            else if !ty.eqv expected then
+              (.error s!"natlib: {op.name}: the theorem does not state the entry's canonical equation", cache)
+            else
+              checkAxiomClosureC p cache thm
+          | _ => (.error s!"natlib: {op.name}: the equation is not a safe level-monomorphic theorem", cache)
+      | _ => (.error s!"natlib: {op.name}: the entry is not a safe level-monomorphic definition", cache)
+
+theorem checkNatEntryC_eq (p : Program) (cache : RefsCache) (op : Lam.Prim) (c thm : CId)
+    (hcache : RefsCacheOk p cache) :
+    (checkNatEntryC p cache op c thm).1 = checkNatEntry p op c thm ∧
+      RefsCacheOk p (checkNatEntryC p cache op c thm).2 := by
+  unfold checkNatEntryC checkNatEntry
+  cases natEntryEqnType p op c with
+  | none => exact ⟨rfl, hcache⟩
+  | some expected =>
+    cases natEntryFnType p op with
+    | none => exact ⟨rfl, hcache⟩
+    | some fnTy =>
+      cases p.decl? c with
+      | none => exact ⟨rfl, hcache⟩
+      | some dc =>
+        cases dc with
+        | defn k saf lv cty _ =>
+          cases k <;> cases saf <;> cases lv <;> try exact ⟨rfl, hcache⟩
+          simp only
+          cases (cty.nodesLe maxTermNodes && cty.eqv fnTy) with
+          | false => simp [hcache, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            cases p.decl? thm with
+            | none => exact ⟨rfl, hcache⟩
+            | some dt =>
+              cases dt with
+              | thm saf2 lv2 ty _ =>
+                cases saf2 <;> cases lv2 <;> try exact ⟨rfl, hcache⟩
+                simp only
+                cases p.byStatement.contains thm with
+                | true => simp [hcache, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte]
+                  cases ty.nodesLe maxTermNodes with
+                  | false => simp [hcache, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+                  | true =>
+                    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                    cases ty.eqv expected with
+                    | false => simp [hcache, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+                    | true =>
+                      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                      exact checkAxiomClosureC_eq p cache thm hcache
+              | _ => exact ⟨rfl, hcache⟩
+        | _ => exact ⟨rfl, hcache⟩
+
 /-- The operation whose canonical equation at `c` the theorem `thm` states, if any (the first
 in `natEntryOps`; the statements of two operations never coincide). -/
 def natEntryOp? (p : Program) (c thm : CId) : Option Lam.Prim :=

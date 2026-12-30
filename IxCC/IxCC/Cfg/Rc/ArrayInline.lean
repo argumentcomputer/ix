@@ -1186,6 +1186,88 @@ def lowerNativeWith (expParams : Raw.ExportParamShapes)
     natGcd := l.init + 2
     roots }
 
+/-- Like `lowerNativeWith`, accepting a caller-supplied `arrL` (still verified by
+`Raw.arrLayoutOkWith expParams F arrL`) and running independent checks/passes in parallel via
+`Task.spawn` (mirroring `lowerNativeFast`) to avoid re-running `Fir.ShapeInfer.runCellsWith`. -/
+def lowerNativeWithLayout (expParams : Raw.ExportParamShapes)
+    (arrL : Raw.ArrLayout)
+    (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Rt.Lowered := do
+  let tScoped := Task.spawn fun _ => checkScopedProgramN true F bodies P borrows uniqs
+  let tSwitches := Task.spawn fun _ => (Rt.checkSwitches P.base).mapError (·.render)
+  let tArrOk := Task.spawn fun _ => Raw.arrLayoutOkWith expParams F arrL
+  let tUniqSets := Task.spawn fun _ =>
+    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs true)
+  unless tScoped.get do
+    throw "unchecked RC Cfg candidate"
+  unless !P.base.ctors.any (·.key == .arr) do
+    throw "constructor table must not contain the reserved array key"
+  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
+    throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
+  tSwitches.get
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+    throw "constructor table has a layout the counted heap does not allocate"
+  unless tArrOk.get do
+    throw (Raw.arrLayoutRefusal F arrL)
+  let entries := Rt.NatCells.natPrims.filterMap slow.entry
+  let tLib := Task.spawn fun _ => NatCells.reachFrom F entries
+  let W := WordDefs.checkedWordDefs P.base l arrL
+  let lib := tLib.get
+  let effL := NatCells.cellsLayout W arrL
+  let tLibRefusal := Task.spawn fun _ => NatCells.libraryRefusalWith F arrL effL entries lib
+  let tConsume := Task.spawn fun _ => consumeAll P effL tUniqSets.get true true
+  let tPtrPlan := Task.spawn fun _ => PtrEq.buildPlan F effL borrows lib.contains W.ret
+  if let some why := tLibRefusal.get then throw why
+  let pairs ← tConsume.get
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  let rawFuncs ← NatCells.lowerFunctionsWith F l arrL W consumed slow P.base.size lib effL
+  let funcs := PtrEq.instrumentFuncs l tPtrPlan.get rawFuncs
+  let base : Lir.Program :=
+    (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+  let program := NatCells.wrapRoots l consumed (cellsUserRoots slow roots) base
+  let roots := NatCells.wrappedRoots base.funcs.size (cellsUserRoots slow roots)
+  program.check
+  return {
+    program
+    init := l.init
+    natPow := l.init + 1
+    natGcd := l.init + 2
+    roots }
+
+/-- Public wrapper around `ArrayInline.lowerNativeWithLayout` installing `cx_drop` (`Gen.decArr`),
+skipping the redundant second whole-program `Lir.Program.check` (already verified on `original`). -/
+def lowerPublicWithLayout (expParams : Raw.ExportParamShapes)
+    (arrL : Raw.ArrLayout)
+    (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Public.Lowered := do
+  let original ← lowerNativeWithLayout expParams arrL config F bodies P borrows uniqs ll slow
+  let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let drop := original.program.funcs.size
+  let dropFn := Public.dropWrapper layout.decProc
+  let program : Lir.Program :=
+    { original.program with funcs := original.program.funcs.push dropFn }
+  dropFn.checkShape program drop
+  dropFn.checkSsa drop
+  return { runtime := { original with program }, drop }
+
 /-- Public wrapper around `ArrayInline.lowerNativeWith` installing `cx_drop` (`Gen.decArr`). -/
 def lowerPublicWith (expParams : Raw.ExportParamShapes)
     (rootParams : Src.NatMap (List Shape.Shape))

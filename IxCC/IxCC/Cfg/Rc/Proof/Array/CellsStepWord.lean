@@ -207,7 +207,7 @@ theorem instrRaw_word_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim (.word w op) as) =
@@ -237,7 +237,7 @@ theorem instrRaw_word_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
   have hn64 : n < 2 ^ 64 := Nat.lt_of_lt_of_le hnlt (width_size_le_u64 _)
   have hsemM : (Lam.Prim.word w op).sem (ns.map (· % 2 ^ 64)) = some (.nat n) :=
     wordSem_mod hsem
-  have hval : BindsVal (ownTables R.base) fr.env H (.fir (.prim (.word w op) as)) v :=
+  have hval : BindsVal (ownTables R.base) fr.env H R.wrapSizeId (.fir (.prim (.word w op) as)) v :=
     fun _ => ⟨vs, H', hvs, hep⟩
   have hwl := FunOk.isWord_of_plainPrim hfun hb hi rfl heval
   obtain ⟨o, st₁, hco, hcase⟩ := instrRaw_word_split hrun
@@ -457,7 +457,7 @@ theorem CellsCursor.step_word {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x : VReg} {w : Src.Width} {op : Src.WordOp} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.prim (.word w op) as)) :: tail)
     (real : x < bound)

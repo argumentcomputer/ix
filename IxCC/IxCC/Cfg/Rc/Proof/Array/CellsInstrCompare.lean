@@ -53,8 +53,8 @@ theorem rawOperand_of_rel {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg
     {ρ : Own.Env} {ρl : Lir.Env}
     (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {a : Fir.Arg} (hlive : LiveArg (Rt.Proof.Fused R.base fd) a) {v : Own.RVal} {n : Nat}
     (hv : Own.evalArg ρ a = some v) (hn : v.natIn H = some n) :
@@ -152,7 +152,7 @@ theorem instrRaw_cmpRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a' ∈ [a, b], LiveArg (Rt.Proof.Fused R.base fd) a')
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op [a, b]) = .ok (v, H'))
@@ -200,7 +200,7 @@ theorem instrRaw_cmpRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
   cases hsem
   obtain ⟨hHH, hvw⟩ := evalPrim_decision_word hT hte hns hs hep addresses
   obtain ⟨⟨info, rfl⟩, -⟩ := evalPrim_bool hep hns hs
-  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
+  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId)
       (fr.env.insert x (.ctor0 info)) :=
     immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi
       (fun _ => ⟨_, _, hvs, hep⟩)

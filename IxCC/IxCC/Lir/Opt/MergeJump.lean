@@ -216,13 +216,18 @@ def findMergeJumpSite (F : Func) : Option (Label × Label) :=
             match F.blocks[b]? with
             | none => none
             | some blkB =>
-                if blkA.body.size + blkB.body.size ≤ 64 then
+                if blkA.body.size + blkB.body.size ≤ 128 then
                   match mergeJumpMode F a b with
                   | some true => some (a, b)
                   | some false =>
-                      if blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1 then some (a, b)
+                      let isParamTagBr : Bool :=
+                        match blkB.term with
+                        | .br .tnz .w64 (.v p) (.imm 1) _ _ | .br .tz .w64 (.v p) (.imm 1) _ _ =>
+                            blkB.params.contains p
+                        | _ => false
+                      if blkB.body.size ≤ 40 && blkB.term.edges.length ≤ 1 then some (a, b)
                       else if blkB.body.isEmpty && !blkB.params.isEmpty &&
-                              jArgs.any (fun | .imm _ => true | .v _ => false) &&
+                              (jArgs.any (fun | .imm _ => true | .v _ => false) || isParamTagBr) &&
                               blkB.term.edges.all (fun e => decide (b < e.target)) &&
                               blkB.params.all (fun p => !funcUsesRegOutside F b p) then
                         match blkB.term with

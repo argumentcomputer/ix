@@ -85,11 +85,256 @@ def declExtraConsts : Decl → List CId
   | .recr _ _ _ _ _ _ _ ind rules _ => ind :: rules.map (·.ctor)
   | _ => []
 
+theorem contains_insert_set (S : NatSet) (k x : Nat) :
+    (S.insert k).contains x = (x == k || S.contains x) := by
+  unfold NatSet.insert NatMap.contains
+  rw [NatMap.get?_insert_pure]
+  cases hb : (x == k)
+  · have h : ¬x = k := fun e => by rw [beq_iff_eq.2 e] at hb; cases hb
+    rw [ite_eq_right h]
+    rfl
+  · rw [ite_eq_left (beq_iff_eq.1 hb)]
+    rfl
+
+private def natSetOfList : List CId → NatSet
+  | [] => .leaf
+  | c :: cs => (natSetOfList cs).insert c
+
+private theorem natSetOfList_contains : ∀ (xs : List CId) (x : Nat),
+    (natSetOfList xs).contains x = xs.contains x
+  | [], _ => rfl
+  | c :: cs, x => by
+    rw [natSetOfList, contains_insert_set, natSetOfList_contains cs x, List.contains_cons]
+
+private def stermConstsSet : STerm → NatSet × List CId → NatSet × List CId
+  | .const c _, (S, acc) => if S.contains c then (S, acc) else (S.insert c, c :: acc)
+  | .app f a _ _, p =>
+    let p1 := stermConstsSet f p
+    stermConstsSet a p1
+  | .lam _ d t, p | .pi _ d t, p =>
+    let p1 := stermConstsSet d p
+    stermConstsSet t p1
+  | .letE _ _ _ t v b, p =>
+    let p1 := stermConstsSet t p
+    let p2 := stermConstsSet v p1
+    stermConstsSet b p2
+  | .proj s _ e, (S, acc) =>
+    let p1 := if S.contains s then (S, acc) else (S.insert s, s :: acc)
+    stermConstsSet e p1
+  | _, p => p
+
+private theorem stermConstsSet_spec : ∀ (t : STerm) (S : NatSet) (acc : List CId),
+    (∀ x, S.contains x = acc.contains x) →
+    (stermConstsSet t (S, acc)).2 = t.consts acc ∧
+      ∀ x, (stermConstsSet t (S, acc)).1.contains x = (t.consts acc).contains x
+  | .const c _, S, acc, hS => by
+    simp only [stermConstsSet, STerm.consts, hS c]
+    cases hc : acc.contains c
+    · simp only [Bool.false_eq_true, ↓reduceIte, true_and]
+      intro x
+      simp only [contains_insert_set, hS x, List.contains_cons]
+    · simp only [↓reduceIte, true_and]
+      exact hS
+  | .app f a _ _, S, acc, hS => by
+    simp only [stermConstsSet, STerm.consts, forceThen_eq]
+    obtain ⟨h1, hS1⟩ := stermConstsSet_spec f S acc hS
+    rw [← h1] at hS1 ⊢
+    exact stermConstsSet_spec a (stermConstsSet f (S, acc)).1 (stermConstsSet f (S, acc)).2 hS1
+  | .lam _ d t, S, acc, hS => by
+    simp only [stermConstsSet, STerm.consts, forceThen_eq]
+    obtain ⟨h1, hS1⟩ := stermConstsSet_spec d S acc hS
+    rw [← h1] at hS1 ⊢
+    exact stermConstsSet_spec t (stermConstsSet d (S, acc)).1 (stermConstsSet d (S, acc)).2 hS1
+  | .pi _ d t, S, acc, hS => by
+    simp only [stermConstsSet, STerm.consts, forceThen_eq]
+    obtain ⟨h1, hS1⟩ := stermConstsSet_spec d S acc hS
+    rw [← h1] at hS1 ⊢
+    exact stermConstsSet_spec t (stermConstsSet d (S, acc)).1 (stermConstsSet d (S, acc)).2 hS1
+  | .letE _ _ _ t v b, S, acc, hS => by
+    simp only [stermConstsSet, STerm.consts, forceThen_eq]
+    obtain ⟨h1, hS1⟩ := stermConstsSet_spec t S acc hS
+    rw [← h1] at hS1 ⊢
+    obtain ⟨h2, hS2⟩ := stermConstsSet_spec v (stermConstsSet t (S, acc)).1 (stermConstsSet t (S, acc)).2 hS1
+    rw [← h2] at hS2 ⊢
+    exact stermConstsSet_spec b _ _ hS2
+  | .proj s _ e, S, acc, hS => by
+    simp only [stermConstsSet, STerm.consts, hS s]
+    cases hs : acc.contains s
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      apply stermConstsSet_spec e (S.insert s) (s :: acc)
+      intro x
+      simp only [contains_insert_set, hS x, List.contains_cons]
+    · simp only [↓reduceIte]
+      exact stermConstsSet_spec e S acc hS
+  | .var _, _, _, hS | .sort _, _, _, hS | .natLit _, _, _, hS | .strLit _, _, _, hS
+  | .ref _, _, _, hS => ⟨rfl, hS⟩
+
+private def sharedConstsGoSet : List STerm → NatSet × List CId → NatSet × List CId
+  | [], p => p
+  | e :: es, p =>
+    let p1 := stermConstsSet e p
+    sharedConstsGoSet es p1
+
+private theorem sharedConstsGoSet_spec : ∀ (es : List STerm) (S : NatSet) (acc : List CId),
+    (∀ x, S.contains x = acc.contains x) →
+    (sharedConstsGoSet es (S, acc)).2 = Shared.consts.go es acc ∧
+      ∀ x, (sharedConstsGoSet es (S, acc)).1.contains x = (Shared.consts.go es acc).contains x
+  | [], _, _, hS => ⟨rfl, hS⟩
+  | e :: es, S, acc, hS => by
+    simp only [sharedConstsGoSet, Shared.consts.go, forceThen_eq]
+    obtain ⟨h1, hS1⟩ := stermConstsSet_spec e S acc hS
+    rw [← h1] at hS1 ⊢
+    exact sharedConstsGoSet_spec es (stermConstsSet e (S, acc)).1 (stermConstsSet e (S, acc)).2 hS1
+
+private def sharedConstsPair (s : Shared) : NatSet × List CId :=
+  sharedConstsGoSet s.entries (stermConstsSet s.root (.leaf, []))
+
+private theorem sharedConstsPair_spec (s : Shared) :
+    (sharedConstsPair s).2 = s.consts ∧
+      ∀ x, (sharedConstsPair s).1.contains x = s.consts.contains x := by
+  unfold sharedConstsPair Shared.consts
+  obtain ⟨h1, hS1⟩ := stermConstsSet_spec s.root .leaf [] (fun _ => rfl)
+  rw [← h1] at hS1 ⊢
+  exact sharedConstsGoSet_spec s.entries (stermConstsSet s.root (.leaf, [])).1
+    (stermConstsSet s.root (.leaf, [])).2 hS1
+
+/-- `NatSet`-backed `Shared.consts`: `O(log n)` membership checks instead of linear scans. -/
+def sharedConstsFast (s : Shared) : List CId :=
+  (sharedConstsPair s).2
+
+@[csimp] theorem sharedConsts_eq_fast : @Shared.consts = @sharedConstsFast := by
+  funext s
+  exact (sharedConstsPair_spec s).1.symm
+
+private def termConstsBudgetSet : Term → Nat → NatSet → List CId → Option (Nat × NatSet × List CId)
+  | _, 0, _, _ => none
+  | .const c _, b + 1, S, acc =>
+    if S.contains c then some (b, S, acc) else some (b, S.insert c, c :: acc)
+  | .app f a _ _, b + 1, S, acc => do
+    let (b1, S1, acc1) ← termConstsBudgetSet f b S acc
+    termConstsBudgetSet a b1 S1 acc1
+  | .lam _ d t, b + 1, S, acc | .pi _ d t, b + 1, S, acc => do
+    let (b1, S1, acc1) ← termConstsBudgetSet d b S acc
+    termConstsBudgetSet t b1 S1 acc1
+  | .letE _ _ _ t v body, b + 1, S, acc => do
+    let (b1, S1, acc1) ← termConstsBudgetSet t b S acc
+    let (b2, S2, acc2) ← termConstsBudgetSet v b1 S1 acc1
+    termConstsBudgetSet body b2 S2 acc2
+  | .proj s _ e, b + 1, S, acc =>
+    if S.contains s then termConstsBudgetSet e b S acc
+    else termConstsBudgetSet e b (S.insert s) (s :: acc)
+  | _, b + 1, S, acc => some (b, S, acc)
+
+private theorem termConstsBudgetSet_spec :
+    ∀ (t : Term) (b : Nat) (S : NatSet) (acc : List CId),
+      (∀ x, S.contains x = acc.contains x) →
+      match termConstsBudgetSet t b S acc with
+      | none => t.constsBudget b acc = none
+      | some (b', S', acc') =>
+        t.constsBudget b acc = some (b', acc') ∧ ∀ x, S'.contains x = acc'.contains x
+  | t, 0, _, _, _ => by cases t <;> rfl
+  | .const c _, b + 1, S, acc, hS => by
+    simp only [termConstsBudgetSet, Term.constsBudget, hS c]
+    cases acc.contains c
+    · exact ⟨rfl, fun x => by simp only [contains_insert_set, hS x, List.contains_cons]⟩
+    · exact ⟨rfl, hS⟩
+  | .app f a _ _, b + 1, S, acc, hS => by
+    simp only [termConstsBudgetSet, Term.constsBudget, Option.bind_eq_bind]
+    have hf := termConstsBudgetSet_spec f b S acc hS
+    cases h1 : termConstsBudgetSet f b S acc with
+    | none => rw [h1] at hf; simp [hf]
+    | some r1 =>
+      obtain ⟨b1, S1, acc1⟩ := r1
+      rw [h1] at hf
+      simp only [Option.bind_some, hf.1]
+      exact termConstsBudgetSet_spec a b1 S1 acc1 hf.2
+  | .lam _ d t, b + 1, S, acc, hS => by
+    simp only [termConstsBudgetSet, Term.constsBudget, Option.bind_eq_bind]
+    have hd := termConstsBudgetSet_spec d b S acc hS
+    cases h1 : termConstsBudgetSet d b S acc with
+    | none => rw [h1] at hd; simp [hd]
+    | some r1 =>
+      obtain ⟨b1, S1, acc1⟩ := r1
+      rw [h1] at hd
+      simp only [Option.bind_some, hd.1]
+      exact termConstsBudgetSet_spec t b1 S1 acc1 hd.2
+  | .pi _ d t, b + 1, S, acc, hS => by
+    simp only [termConstsBudgetSet, Term.constsBudget, Option.bind_eq_bind]
+    have hd := termConstsBudgetSet_spec d b S acc hS
+    cases h1 : termConstsBudgetSet d b S acc with
+    | none => rw [h1] at hd; simp [hd]
+    | some r1 =>
+      obtain ⟨b1, S1, acc1⟩ := r1
+      rw [h1] at hd
+      simp only [Option.bind_some, hd.1]
+      exact termConstsBudgetSet_spec t b1 S1 acc1 hd.2
+  | .letE _ _ _ t v body, b + 1, S, acc, hS => by
+    simp only [termConstsBudgetSet, Term.constsBudget, Option.bind_eq_bind]
+    have ht := termConstsBudgetSet_spec t b S acc hS
+    cases h1 : termConstsBudgetSet t b S acc with
+    | none => rw [h1] at ht; simp [ht]
+    | some r1 =>
+      obtain ⟨b1, S1, acc1⟩ := r1
+      rw [h1] at ht
+      simp only [Option.bind_some, ht.1]
+      have hv := termConstsBudgetSet_spec v b1 S1 acc1 ht.2
+      cases h2 : termConstsBudgetSet v b1 S1 acc1 with
+      | none => rw [h2] at hv; simp [hv]
+      | some r2 =>
+        obtain ⟨b2, S2, acc2⟩ := r2
+        rw [h2] at hv
+        simp only [Option.bind_some, hv.1]
+        exact termConstsBudgetSet_spec body b2 S2 acc2 hv.2
+  | .proj s _ e, b + 1, S, acc, hS => by
+    simp only [termConstsBudgetSet, Term.constsBudget, hS s]
+    cases acc.contains s
+    · exact termConstsBudgetSet_spec e b (S.insert s) (s :: acc)
+        (fun x => by simp only [contains_insert_set, hS x, List.contains_cons])
+    · exact termConstsBudgetSet_spec e b S acc hS
+  | .var _, _ + 1, _, _, hS | .sort _, _ + 1, _, _, hS | .natLit _, _ + 1, _, _, hS
+  | .strLit _, _ + 1, _, _, hS => ⟨rfl, hS⟩
+
+/-- `NatSet`-backed `Term.constsBudget`: `O(log n)` membership checks. -/
+def termConstsBudgetFast (t : Term) (b : Nat) (acc : List CId) : Option (Nat × List CId) :=
+  match termConstsBudgetSet t b (natSetOfList acc) acc with
+  | none => none
+  | some (b', _, acc') => some (b', acc')
+
+@[csimp] theorem termConstsBudget_eq_fast : @Term.constsBudget = @termConstsBudgetFast := by
+  funext t b acc
+  unfold termConstsBudgetFast
+  have h := termConstsBudgetSet_spec t b (natSetOfList acc) acc (natSetOfList_contains acc)
+  cases hs : termConstsBudgetSet t b (natSetOfList acc) acc with
+  | none => rw [hs] at h; exact h
+  | some r => obtain ⟨b', S', acc'⟩ := r; rw [hs] at h; exact h.1
+
 def collectTermsConsts : List Term → Nat → List CId → Option (Nat × List CId)
   | [], b, acc => some (b, acc)
   | t :: ts, b, acc => do
     let (b1, acc1) ← t.constsBudget b acc
     collectTermsConsts ts b1 acc1
+
+private def collectTermsConstsSet : List Term → Nat → NatSet → List CId → Option (Nat × List CId)
+  | [], b, _, acc => some (b, acc)
+  | t :: ts, b, S, acc => do
+    let (b1, S1, acc1) ← termConstsBudgetSet t b S acc
+    collectTermsConstsSet ts b1 S1 acc1
+
+private theorem collectTermsConstsSet_eq :
+    ∀ (ts : List Term) (b : Nat) (S : NatSet) (acc : List CId),
+      (∀ x, S.contains x = acc.contains x) →
+      collectTermsConstsSet ts b S acc = collectTermsConsts ts b acc
+  | [], _, _, _, _ => rfl
+  | t :: ts, b, S, acc, hS => by
+    simp only [collectTermsConstsSet, collectTermsConsts, Option.bind_eq_bind]
+    have h := termConstsBudgetSet_spec t b S acc hS
+    cases hs : termConstsBudgetSet t b S acc with
+    | none => rw [hs] at h; simp [h]
+    | some r =>
+      obtain ⟨b1, S1, acc1⟩ := r
+      rw [hs] at h
+      simp only [Option.bind_some, h.1]
+      exact collectTermsConstsSet_eq ts b1 S1 acc1 h.2
 
 /-- A constant the axiom-closure walk may pass: in range, not read only by its
 statement (`Program.byStatement`), and a standard axiom if an axiom. A theorem
@@ -110,6 +355,35 @@ def declRefs (d : Decl) : Option (List CId) :=
   | .thm _ _ t s =>
     if s.wellScoped then (collectTermsConsts [t] maxBodyNodes s.consts).map (·.2) else none
   | _ => (collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d)).map (·.2)
+
+/-- `NatSet`-backed `declRefs`, reusing `sharedConstsPair`'s `NatSet` directly for theorem
+statements and avoiding `natSetOfList` rebuilds across term lists. -/
+def declRefsFast (d : Decl) : Option (List CId) :=
+  match d with
+  | .thm _ _ t s =>
+    if s.wellScoped then
+      let (S, acc) := sharedConstsPair s
+      (collectTermsConstsSet [t] maxBodyNodes S acc).map (·.2)
+    else none
+  | _ =>
+    let extra := declExtraConsts d
+    (collectTermsConstsSet (declTerms d) maxBodyNodes (natSetOfList extra) extra).map (·.2)
+
+@[csimp] theorem declRefs_eq_fast : @declRefs = @declRefsFast := by
+  funext d
+  unfold declRefs declRefsFast
+  cases d with
+  | thm _ _ t s =>
+    dsimp only
+    split
+    · obtain ⟨hacc, hS⟩ := sharedConstsPair_spec s
+      rw [← hacc] at hS ⊢
+      rw [collectTermsConstsSet_eq [t] maxBodyNodes (sharedConstsPair s).1 (sharedConstsPair s).2 hS]
+    · rfl
+  | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
+  | quot _ _ _ | axio _ _ _ =>
+    dsimp only
+    rw [collectTermsConstsSet_eq _ maxBodyNodes _ _ (natSetOfList_contains _)]
 
 /-- Why `declRefs d` is `none`. -/
 def declRefsRefusal : Decl → String
@@ -172,17 +446,6 @@ theorem addCounts_getD : ∀ (T : NatMap Nat) (xs : List CId) (x : Nat),
       omega
     · rw [ite_eq_right h, ite_eq_right (fun hb => h (beq_iff_eq.1 hb).symm)]
       rfl
-
-theorem contains_insert_set (S : NatSet) (k x : Nat) :
-    (S.insert k).contains x = (x == k || S.contains x) := by
-  unfold NatSet.insert NatMap.contains
-  rw [NatMap.get?_insert_pure]
-  cases hb : (x == k)
-  · have h : ¬x = k := fun e => by rw [beq_iff_eq.2 e] at hb; cases hb
-    rw [ite_eq_right h]
-    rfl
-  · rw [ite_eq_left (beq_iff_eq.1 hb)]
-    rfl
 
 /-- `axiomWalk` with its membership tests on lookup tables: `S` holds the
 constants visited and `T` counts each constant's occurrences in `todo`, so a
@@ -286,72 +549,761 @@ theorem checkAxiomClosure_eq_walk (p : Program) (thm : CId) :
   rw [axiomWalkS_eq p _ [thm] [] _ _ (fun _ => rfl)
     (fun x => by rw [addCounts_getD]; exact Nat.zero_add _)]
 
-/-- Per-program cache of `declRefs` results indexed by `CId`: `none` means not yet computed,
-`some r` records `declRefs d = r` for `p.decl? c = some d`. -/
-abbrev RefsCache := Array (Option (Option (List CId)))
+/-- Every constant in `V` is `< p.size`, passes `declAxiomOk`, has `declRefs d = some refs`
+with `refs.Nodup`, and every `r ∈ refs` stays in `V`. -/
+def AxiomNodeClean (p : Program) (c : CId) (refs : List CId) : Prop :=
+  ∃ d, p.decl? c = some d ∧ declAxiomOk p c d = true ∧ declRefs d = some refs ∧ refs.Nodup
+
+/-- `c` has a closed, valid, duplicate-free transitive axiom closure in `p`. -/
+def AxiomClean (p : Program) (c : CId) : Prop :=
+  ∃ V : CId → Prop, V c ∧ ∀ x, V x → ∃ refs, AxiomNodeClean p x refs ∧ ∀ r ∈ refs, V r
+
+private theorem list_length_le_erase_succ {α : Type} [BEq α] [LawfulBEq α] (a : α) :
+    ∀ xs : List α, xs.length ≤ (xs.erase a).length + 1
+  | [] => Nat.zero_le _
+  | x :: rest => by
+    simp only [List.erase_cons]
+    cases h : (x == a)
+    · simp only [List.length_cons]
+      exact Nat.succ_le_succ (list_length_le_erase_succ a rest)
+    · simp only [List.length_cons]
+      exact Nat.le_refl _
+
+private theorem nodup_lt_length_le : ∀ (n : Nat) (xs : List Nat),
+    xs.Nodup → (∀ x ∈ xs, x < n) → xs.length ≤ n
+  | 0, [], _, _ => Nat.le_refl 0
+  | 0, x :: _, _, hlt => absurd (hlt x List.mem_cons_self) (Nat.not_lt_zero _)
+  | n + 1, xs, hnd, hlt => by
+    have herase_lt : ∀ y ∈ xs.erase n, y < n := by
+      intro y hy
+      have hmem : y ∈ xs := List.mem_of_mem_erase hy
+      have hne : y ≠ n := fun heq => by
+        subst heq
+        exact (List.Nodup.not_mem_erase hnd) hy
+      have hy' := hlt y hmem
+      omega
+    have ih := nodup_lt_length_le n (xs.erase n) (hnd.erase n) herase_lt
+    have hle := list_length_le_erase_succ n xs
+    omega
+
+private theorem sterm_consts_nodup : ∀ (t : STerm) (acc : List CId),
+    acc.Nodup → (t.consts acc).Nodup
+  | .const c _, acc, h => by
+    simp only [STerm.consts]
+    cases hc : acc.contains c
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact List.nodup_cons.2 ⟨(fun hm => by rw [List.contains_iff_mem.2 hm] at hc; cases hc), h⟩
+    · simp only [↓reduceIte]; exact h
+  | .app f a _ _, acc, h => by
+    simp only [STerm.consts, forceThen_eq]
+    exact sterm_consts_nodup a _ (sterm_consts_nodup f acc h)
+  | .lam _ d t, acc, h => by
+    simp only [STerm.consts, forceThen_eq]
+    exact sterm_consts_nodup t _ (sterm_consts_nodup d acc h)
+  | .pi _ d t, acc, h => by
+    simp only [STerm.consts, forceThen_eq]
+    exact sterm_consts_nodup t _ (sterm_consts_nodup d acc h)
+  | .letE _ _ _ t v b, acc, h => by
+    simp only [STerm.consts, forceThen_eq]
+    exact sterm_consts_nodup b _ (sterm_consts_nodup v _ (sterm_consts_nodup t acc h))
+  | .proj s _ e, acc, h => by
+    simp only [STerm.consts]
+    cases hs : acc.contains s
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      apply sterm_consts_nodup e
+      exact List.nodup_cons.2 ⟨(fun hm => by rw [List.contains_iff_mem.2 hm] at hs; cases hs), h⟩
+    · simp only [↓reduceIte]; exact sterm_consts_nodup e acc h
+  | .var _, _, h | .sort _, _, h | .natLit _, _, h | .strLit _, _, h | .ref _, _, h => h
+
+private theorem shared_consts_go_nodup : ∀ (es : List STerm) (acc : List CId),
+    acc.Nodup → (Shared.consts.go es acc).Nodup
+  | [], _, h => h
+  | e :: es, acc, h => by
+    simp only [Shared.consts.go, forceThen_eq]
+    exact shared_consts_go_nodup es _ (sterm_consts_nodup e acc h)
+
+private theorem shared_consts_nodup (s : Shared) : s.consts.Nodup :=
+  shared_consts_go_nodup s.entries _ (sterm_consts_nodup s.root [] List.nodup_nil)
+
+private theorem term_constsBudget_nodup : ∀ (t : Term) (b : Nat) (acc : List CId) (b' : Nat) (acc' : List CId),
+    acc.Nodup → t.constsBudget b acc = some (b', acc') → acc'.Nodup
+  | t, 0, _, _, _, _, h => by cases t <;> simp [Term.constsBudget] at h
+  | .const c _, _ + 1, acc, _, acc', hnd, h => by
+    simp only [Term.constsBudget, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    cases hc : acc.contains c
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact List.nodup_cons.2 ⟨(fun hm => by rw [List.contains_iff_mem.2 hm] at hc; cases hc), hnd⟩
+    · simp only [↓reduceIte]; exact hnd
+  | .app f a _ _, b + 1, acc, b', acc', hnd, h => by
+    simp only [Term.constsBudget, Option.bind_eq_bind] at h
+    cases h1 : f.constsBudget b acc with
+    | none => simp [h1] at h
+    | some p1 =>
+      obtain ⟨b1, acc1⟩ := p1
+      simp only [h1, Option.bind_some] at h
+      exact term_constsBudget_nodup a b1 acc1 b' acc' (term_constsBudget_nodup f b acc b1 acc1 hnd h1) h
+  | .lam _ d t, b + 1, acc, b', acc', hnd, h => by
+    simp only [Term.constsBudget, Option.bind_eq_bind] at h
+    cases h1 : d.constsBudget b acc with
+    | none => simp [h1] at h
+    | some p1 =>
+      obtain ⟨b1, acc1⟩ := p1
+      simp only [h1, Option.bind_some] at h
+      exact term_constsBudget_nodup t b1 acc1 b' acc' (term_constsBudget_nodup d b acc b1 acc1 hnd h1) h
+  | .pi _ d t, b + 1, acc, b', acc', hnd, h => by
+    simp only [Term.constsBudget, Option.bind_eq_bind] at h
+    cases h1 : d.constsBudget b acc with
+    | none => simp [h1] at h
+    | some p1 =>
+      obtain ⟨b1, acc1⟩ := p1
+      simp only [h1, Option.bind_some] at h
+      exact term_constsBudget_nodup t b1 acc1 b' acc' (term_constsBudget_nodup d b acc b1 acc1 hnd h1) h
+  | .letE _ _ _ t v body, b + 1, acc, b', acc', hnd, h => by
+    simp only [Term.constsBudget, Option.bind_eq_bind] at h
+    cases h1 : t.constsBudget b acc with
+    | none => simp [h1] at h
+    | some p1 =>
+      obtain ⟨b1, acc1⟩ := p1
+      simp only [h1, Option.bind_some] at h
+      cases h2 : v.constsBudget b1 acc1 with
+      | none => simp [h2] at h
+      | some p2 =>
+        obtain ⟨b2, acc2⟩ := p2
+        simp only [h2, Option.bind_some] at h
+        have hnd1 := term_constsBudget_nodup t b acc b1 acc1 hnd h1
+        have hnd2 := term_constsBudget_nodup v b1 acc1 b2 acc2 hnd1 h2
+        exact term_constsBudget_nodup body b2 acc2 b' acc' hnd2 h
+  | .proj s _ e, b + 1, acc, b', acc', hnd, h => by
+    simp only [Term.constsBudget] at h
+    cases hs : acc.contains s
+    · simp only [hs, Bool.false_eq_true, ↓reduceIte] at h
+      apply term_constsBudget_nodup e b (s :: acc) b' acc' _ h
+      exact List.nodup_cons.2 ⟨(fun hm => by rw [List.contains_iff_mem.2 hm] at hs; cases hs), hnd⟩
+    · simp only [hs, ↓reduceIte] at h
+      exact term_constsBudget_nodup e b acc b' acc' hnd h
+  | .var _, _ + 1, _, _, _, hnd, h | .sort _, _ + 1, _, _, _, hnd, h
+  | .natLit _, _ + 1, _, _, _, hnd, h | .strLit _, _ + 1, _, _, _, hnd, h => by
+    simp only [Term.constsBudget, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    exact hnd
+
+private theorem collectTermsConsts_nodup :
+    ∀ (ts : List Term) (b : Nat) (acc : List CId) (b' : Nat) (acc' : List CId),
+      acc.Nodup → collectTermsConsts ts b acc = some (b', acc') → acc'.Nodup
+  | [], _, _, _, _, hnd, h => by
+    simp only [collectTermsConsts, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    exact hnd
+  | t :: ts, b, acc, b', acc', hnd, h => by
+    simp only [collectTermsConsts, Option.bind_eq_bind] at h
+    cases h1 : t.constsBudget b acc with
+    | none => simp [h1] at h
+    | some p1 =>
+      obtain ⟨b1, acc1⟩ := p1
+      simp only [h1, Option.bind_some] at h
+      exact collectTermsConsts_nodup ts b1 acc1 b' acc'
+        (term_constsBudget_nodup t b acc b1 acc1 hnd h1) h
+
+private def listNodupBool : List CId → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && listNodupBool xs
+
+private theorem listNodupBool_sound : ∀ xs : List CId, listNodupBool xs = true → xs.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    simp only [listNodupBool, Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine List.nodup_cons.2 ⟨fun hm => ?_, listNodupBool_sound xs h.2⟩
+    rw [List.contains_iff_mem.2 hm] at h
+    cases h.1
+
+private def declExtraConstsNodup : Decl → Bool
+  | .induct _ _ _ _ _ ctors => listNodupBool ctors
+  | .recr _ _ _ _ _ _ _ ind rules _ => listNodupBool (ind :: rules.map (·.ctor))
+  | _ => true
+
+private theorem declRefs_nodup {d : Decl} {refs : List CId}
+    (hex : declExtraConstsNodup d = true) (h : declRefs d = some refs) : refs.Nodup := by
+  cases d with
+  | thm _ _ t s =>
+    simp only [declRefs] at h
+    split at h
+    · cases hc : collectTermsConsts [t] maxBodyNodes s.consts with
+      | none => rw [hc] at h; cases h
+      | some p1 =>
+        rw [hc] at h
+        simp only [Option.map_some, Option.some.injEq] at h
+        subst h
+        exact collectTermsConsts_nodup [t] maxBodyNodes s.consts p1.1 p1.2 (shared_consts_nodup s) hc
+    · cases h
+  | defn _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+    simp only [declRefs, declExtraConsts] at h
+    cases hc : collectTermsConsts _ maxBodyNodes _ with
+    | none => rw [hc] at h; cases h
+    | some p1 =>
+      rw [hc] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact collectTermsConsts_nodup _ maxBodyNodes _ p1.1 p1.2
+        (by first | exact List.nodup_nil | exact List.nodup_cons.2 ⟨(fun hm => by cases hm), List.nodup_nil⟩) hc
+  | induct _ _ _ _ _ ctors =>
+    simp only [declRefs, declExtraConsts] at h
+    cases hc : collectTermsConsts _ maxBodyNodes ctors with
+    | none => rw [hc] at h; cases h
+    | some p1 =>
+      rw [hc] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact collectTermsConsts_nodup _ maxBodyNodes ctors p1.1 p1.2
+        (listNodupBool_sound ctors hex) hc
+  | recr _ _ _ _ _ _ _ ind rules _ =>
+    simp only [declRefs, declExtraConsts] at h
+    cases hc : collectTermsConsts _ maxBodyNodes (ind :: rules.map (·.ctor)) with
+    | none => rw [hc] at h; cases h
+    | some p1 =>
+      rw [hc] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact collectTermsConsts_nodup _ maxBodyNodes _ p1.1 p1.2
+        (listNodupBool_sound _ hex) hc
+
+private theorem declAxiomOk_lt {p : Program} {c : CId} {d : Decl}
+    (h : declAxiomOk p c d = true) : c < p.size := by
+  unfold declAxiomOk at h
+  obtain ⟨h12, _⟩ := Bool.and_eq_true_iff.1 h
+  obtain ⟨h1, _⟩ := Bool.and_eq_true_iff.1 h12
+  exact of_decide_eq_true h1
+
+private theorem filter_contains_cons_eq {c : CId} :
+    ∀ (xs seen : List CId), c ∉ xs →
+      (xs.filter (fun x => (c :: seen).contains x)).length =
+        (xs.filter (fun x => seen.contains x)).length
+  | [], _, _ => rfl
+  | x :: rest, seen, hnot => by
+    have hxc : (x == c) = false := by
+      cases h : (x == c)
+      · rfl
+      · exact False.elim (hnot (by rw [beq_iff_eq.1 h]; exact List.mem_cons_self))
+    have hnot' : c ∉ rest := fun hm => hnot (List.mem_cons_of_mem x hm)
+    rw [List.filter_cons, List.filter_cons, List.contains_cons, hxc, Bool.false_or]
+    cases seen.contains x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact filter_contains_cons_eq rest seen hnot'
+    · simp only [↓reduceIte, List.length_cons]
+      exact congrArg Nat.succ (filter_contains_cons_eq rest seen hnot')
+
+private theorem filter_eq_c_le_one {c : CId} :
+    ∀ (xs : List CId), xs.Nodup → (xs.filter (fun x => x == c)).length ≤ 1
+  | [], _ => Nat.zero_le 1
+  | x :: rest, hnd => by
+    obtain ⟨hxNot, hrestNd⟩ := List.nodup_cons.1 hnd
+    simp only [List.filter_cons]
+    cases h : (x == c)
+    · exact filter_eq_c_le_one rest hrestNd
+    · have hxc : x = c := beq_iff_eq.1 h
+      subst hxc
+      have hzero : rest.filter (fun y => y == x) = [] := by
+        apply List.filter_eq_nil_iff.2
+        intro y hy
+        cases hyx : (y == x)
+        · simp
+        · exact False.elim (hxNot (by rw [← beq_iff_eq.1 hyx]; exact hy))
+      simp [hzero]
+
+private theorem axiomWalk_ok_of_closed {p : Program} {V : CId → Prop}
+    (hV : ∀ x, V x → ∃ refs, AxiomNodeClean p x refs ∧ ∀ r ∈ refs, V r) :
+    ∀ (fuel : Nat) (todo seen : List CId),
+      (∀ c ∈ todo, V c) → todo.Nodup →
+      seen.Nodup → (∀ s ∈ seen, s < p.size) →
+      (todo.filter (seen.contains ·)).length + 2 * (p.size - seen.length) ≤ fuel →
+      axiomWalk p fuel todo seen = .ok ()
+  | 0, [], _, _, _, _, _, _ => rfl
+  | _ + 1, [], _, _, _, _, _, _ => rfl
+  | 0, c :: rest, seen, htodoV, _, hseenNd, hseenLt, hfuel => by
+    cases hsc : seen.contains c with
+    | true =>
+      simp only [List.filter_cons, hsc, ↓reduceIte, List.length_cons] at hfuel
+      omega
+    | false =>
+      obtain ⟨refs, ⟨d, _, hok, _, _⟩, _⟩ := hV c (htodoV c List.mem_cons_self)
+      have hclt : c < p.size := declAxiomOk_lt hok
+      have hcNot : c ∉ seen := fun hm => by rw [List.contains_iff_mem.2 hm] at hsc; cases hsc
+      have hlen : (c :: seen).length ≤ p.size :=
+        nodup_lt_length_le p.size (c :: seen) (List.nodup_cons.2 ⟨hcNot, hseenNd⟩)
+          (fun x hx => by rcases List.mem_cons.1 hx with rfl | hx; exact hclt; exact hseenLt x hx)
+      simp only [List.length_cons] at hlen
+      omega
+  | fuel + 1, c :: rest, seen, htodoV, htodoNd, hseenNd, hseenLt, hfuel => by
+    have hrestNd : rest.Nodup := (List.nodup_cons.1 htodoNd).2
+    have hcNotRest : c ∉ rest := (List.nodup_cons.1 htodoNd).1
+    cases hsc : seen.contains c with
+    | true =>
+      simp only [axiomWalk, hsc, ↓reduceIte]
+      simp only [List.filter_cons, hsc, ↓reduceIte, List.length_cons] at hfuel
+      exact axiomWalk_ok_of_closed hV fuel rest seen
+        (fun r hr => htodoV r (List.mem_cons_of_mem c hr)) hrestNd hseenNd hseenLt (by omega)
+    | false =>
+      obtain ⟨refs, ⟨d, hd, hok, hrefs, hrefsNd⟩, hrefsV⟩ := hV c (htodoV c List.mem_cons_self)
+      have hclt : c < p.size := declAxiomOk_lt hok
+      have hcNot : c ∉ seen := fun hm => by rw [List.contains_iff_mem.2 hm] at hsc; cases hsc
+      simp only [axiomWalk, hsc, Bool.false_eq_true, ↓reduceIte, hd, hok, Bool.not_true, hrefs]
+      let newRefs := refs.filter (fun r => !seen.contains r && !rest.contains r)
+      have hnewNd : newRefs.Nodup := hrefsNd.filter _
+      have hnewDisjRest : ∀ r ∈ newRefs, r ∉ rest := by
+        intro r hr hm
+        have hf := (List.mem_filter.1 hr).2
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hf
+        rw [List.contains_iff_mem.2 hm] at hf
+        cases hf.2
+      have hnewNotSeen : ∀ r ∈ newRefs, seen.contains r = false := by
+        intro r hr
+        have hf := (List.mem_filter.1 hr).2
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hf
+        exact hf.1
+      have hnewFilt : newRefs.filter (fun x => (c :: seen).contains x) =
+          newRefs.filter (fun x => x == c) := by
+        apply List.filter_congr
+        intro x hx
+        simp only [List.contains_cons, hnewNotSeen x hx, Bool.or_false]
+      have hnewLen : (newRefs.filter (fun x => (c :: seen).contains x)).length ≤ 1 := by
+        rw [hnewFilt]
+        exact filter_eq_c_le_one newRefs hnewNd
+      have hrestLen : (rest.filter (fun x => (c :: seen).contains x)).length =
+          (rest.filter (fun x => seen.contains x)).length :=
+        filter_contains_cons_eq rest seen hcNotRest
+      have hlen : (c :: seen).length ≤ p.size :=
+        nodup_lt_length_le p.size (c :: seen) (List.nodup_cons.2 ⟨hcNot, hseenNd⟩)
+          (fun x hx => by rcases List.mem_cons.1 hx with rfl | hx; exact hclt; exact hseenLt x hx)
+      simp only [List.filter_cons, hsc, Bool.false_eq_true, ↓reduceIte] at hfuel
+      simp only [List.length_cons] at hlen
+      apply axiomWalk_ok_of_closed hV fuel (newRefs ++ rest) (c :: seen)
+      · intro r hr
+        rcases List.mem_append.1 hr with hr | hr
+        · exact hrefsV r (List.mem_filter.1 hr).1
+        · exact htodoV r (List.mem_cons_of_mem c hr)
+      · exact List.nodup_append.2 ⟨hnewNd, hrestNd, fun a ha b hb heq => by subst heq; exact hnewDisjRest a ha hb⟩
+      · exact List.nodup_cons.2 ⟨hcNot, hseenNd⟩
+      · intro s hs
+        rcases List.mem_cons.1 hs with rfl | hs
+        · exact hclt
+        · exact hseenLt s hs
+      · rw [List.filter_append, List.length_append, hrestLen]
+        simp only [List.length_cons]
+        omega
+
+private theorem checkAxiomClosure_ok_of_clean {p : Program} {thm : CId}
+    (h : AxiomClean p thm) : checkAxiomClosure p thm = .ok () := by
+  obtain ⟨V, hVthm, hV⟩ := h
+  rw [checkAxiomClosure_eq_walk]
+  have hw := axiomWalk_ok_of_closed hV (p.size * 2 + 16) [thm] []
+    (fun c hc => by rcases List.mem_singleton.1 hc with rfl; exact hVthm)
+    (List.nodup_cons.2 ⟨(fun hm => by cases hm), List.nodup_nil⟩)
+    List.nodup_nil
+    (fun _ hm => by cases hm)
+    (by simp; omega)
+  rw [hw]
+  rfl
+
+/-- Per-program cache of `declRefs` results and already-verified axiom-clean constants, indexed
+by `CId`: `refs[c] = some r` records `declRefs d = r` for `p.decl? c = some d`, and
+`ok[c] = true` records `AxiomClean p c`. -/
+structure RefsCache where
+  refs : Array (Option (Option (List CId)))
+  ok : Array Bool
 
 namespace RefsCache
 
-/-- Empty `declRefs` cache sized to `p.size`. -/
+/-- Empty `declRefs` + axiom-clean cache sized to `p.size`. -/
 def empty (p : Program) : RefsCache :=
-  Array.replicate p.size none
+  { refs := Array.replicate p.size none, ok := Array.replicate p.size false }
 
-/-- Record `r` at slot `c` of `cache` when `c < cache.size`. -/
+/-- Record `r` at slot `c` of `cache.refs` when `c < cache.refs.size`. -/
 def put (cache : RefsCache) (c : CId) (r : Option (List CId)) : RefsCache :=
-  if h : c < cache.size then cache.set c (some r) h else cache
+  if h : c < cache.refs.size then { cache with refs := cache.refs.set c (some r) h } else cache
 
 /-- Look up `declRefs d` for constant `c` in `cache`, computing and storing it on a miss. -/
 def getOrCompute (cache : RefsCache) (c : CId) (d : Decl) :
     Option (List CId) × RefsCache :=
-  match cache[c]? with
+  match cache.refs[c]? with
   | some (some r) => (r, cache)
   | _ =>
     let r := declRefs d
     (r, cache.put c r)
 
+/-- Mark every constant in `cs` as verified axiom-clean in `cache.ok`. -/
+def markOk (cache : RefsCache) : List CId → RefsCache
+  | [] => cache
+  | c :: cs =>
+    let ok' := if h : c < cache.ok.size then cache.ok.set c true h else cache.ok
+    markOk { cache with ok := ok' } cs
+
+private def refsEntry (p : Program) (c : CId) : Option (Option (List CId)) :=
+  (p.decl? c).map declRefs
+
+private def parMapRefs {α β : Type} (width : Nat) (f : α → β) (xs : Array α) : Array β :=
+  if xs.size < 256 then xs.map f
+  else
+    let w := max 1 width
+    let n := xs.size
+    let size := (n + w - 1) / w
+    let chunks := if size == 0 then 0 else (n + size - 1) / size
+    (((Array.range chunks).map fun c => Task.spawn fun _ =>
+      (xs.extract (c * size) ((c + 1) * size)).map f).map Task.get).flatten
+
+private theorem slices_flatten_refs {α : Type} (xs : Array α) (s : Nat) :
+    ∀ k, ((Array.range k).map fun c => xs.extract (c * s) ((c + 1) * s)).flatten =
+      xs.extract 0 (k * s)
+  | 0 => by simp
+  | k + 1 => by
+    rw [Array.range_succ, Array.map_append, Array.flatten_append, slices_flatten_refs xs s k]
+    rw [show ((#[k] : Array Nat).map fun c => xs.extract (c * s) ((c + 1) * s)).flatten =
+      xs.extract (k * s) ((k + 1) * s) by simp]
+    rw [Array.extract_append_extract, Nat.min_eq_left (Nat.zero_le _),
+      Nat.max_eq_right (Nat.mul_le_mul_right s (Nat.le_succ k))]
+
+private theorem ceil_mul_ge_refs (n s : Nat) (pos : 0 < s) : n ≤ (n + s - 1) / s * s := by
+  have split := Nat.div_add_mod (n + s - 1) s
+  have small := Nat.mod_lt (n + s - 1) pos
+  generalize (n + s - 1) / s = q at split ⊢
+  generalize (n + s - 1) % s = r at split small
+  rw [Nat.mul_comm] at split
+  omega
+
+private theorem parMapRefs_eq {α β : Type} (width : Nat) (f : α → β) (xs : Array α) :
+    parMapRefs width f xs = xs.map f := by
+  unfold parMapRefs
+  split
+  · rfl
+  · simp only [Array.map_map, Function.comp_def]
+    have hwpos : 0 < max 1 width := Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_left 1 width)
+    have hcov : xs.size ≤ (if ((xs.size + max 1 width - 1) / max 1 width == 0) = true then 0
+        else (xs.size + (xs.size + max 1 width - 1) / max 1 width - 1) /
+          ((xs.size + max 1 width - 1) / max 1 width)) *
+        ((xs.size + max 1 width - 1) / max 1 width) := by
+      by_cases h0 : (xs.size + max 1 width - 1) / max 1 width = 0
+      · have := ceil_mul_ge_refs xs.size (max 1 width) hwpos
+        rw [h0, Nat.zero_mul] at this
+        simp only [h0]
+        omega
+      · simp only [h0, beq_iff_eq, ite_false]
+        exact ceil_mul_ge_refs xs.size _ (Nat.pos_of_ne_zero h0)
+    have hflat := slices_flatten_refs xs ((xs.size + max 1 width - 1) / max 1 width)
+      (if ((xs.size + max 1 width - 1) / max 1 width == 0) = true then 0
+       else (xs.size + (xs.size + max 1 width - 1) / max 1 width - 1) /
+         ((xs.size + max 1 width - 1) / max 1 width))
+    rw [Array.extract_eq_self_of_le hcov] at hflat
+    have hmap := congrArg (Array.map f) hflat
+    rw [Array.map_flatten, Array.map_map] at hmap
+    simpa [Function.comp_def, Task.get, Task.spawn] using hmap
+
+/-- Populate `refs` for all constants `< p.size` in parallel across 32 chunks when `p.size ≥ 256`
+(else `empty p`). Satisfies `RefsCacheOk p` (`RefsCacheOk.parBuild`). -/
+def parBuild (p : Program) : RefsCache :=
+  if p.size < 256 then empty p
+  else { refs := parMapRefs 32 (refsEntry p) (Array.range p.size)
+         ok := Array.replicate p.size false }
+
 end RefsCache
 
-/-- Invariant of a `RefsCache` for `p`: every populated slot `c` equals `declRefs` of
-`p.decl? c`. -/
+/-- Invariant of a `RefsCache` for `p`: every populated `refs` slot `c` equals `declRefs` of
+`p.decl? c`, and every `ok` slot set to `true` satisfies `AxiomClean p c`. -/
 def RefsCacheOk (p : Program) (cache : RefsCache) : Prop :=
-  ∀ c r, cache[c]? = some (some r) → ∃ d, p.decl? c = some d ∧ declRefs d = r
+  (∀ c r, cache.refs[c]? = some (some r) → ∃ d, p.decl? c = some d ∧ declRefs d = r) ∧
+  (∀ c, cache.ok[c]? = some true → AxiomClean p c)
 
 theorem RefsCacheOk.empty (p : Program) : RefsCacheOk p (RefsCache.empty p) := by
-  intro c r h
-  unfold RefsCache.empty at h
-  by_cases hc : c < p.size <;> simp [hc] at h
+  refine ⟨fun c r h => ?_, fun c h => ?_⟩
+  · unfold RefsCache.empty at h
+    by_cases hc : c < p.size <;> simp [hc] at h
+  · unfold RefsCache.empty at h
+    by_cases hc : c < p.size <;> simp [hc] at h
+
+theorem RefsCacheOk.parBuild (p : Program) : RefsCacheOk p (RefsCache.parBuild p) := by
+  unfold RefsCache.parBuild
+  split
+  · exact RefsCacheOk.empty p
+  · refine ⟨fun c r h => ?_, fun c h => ?_⟩
+    · dsimp only at h
+      rw [RefsCache.parMapRefs_eq] at h
+      by_cases hc : c < p.size
+      · simp only [Array.getElem?_map, Array.getElem?_range, hc, ↓reduceIte, Option.map_some,
+          Option.some.injEq] at h
+        unfold RefsCache.refsEntry at h
+        exact Option.map_eq_some_iff.mp h
+      · simp [hc] at h
+    · dsimp only at h
+      by_cases hc : c < p.size <;> simp [hc] at h
 
 theorem RefsCacheOk.put {p : Program} {cache : RefsCache} (hok : RefsCacheOk p cache)
     {c : CId} {d : Decl} (hd : p.decl? c = some d) :
     RefsCacheOk p (cache.put c (declRefs d)) := by
-  intro k r hk
-  unfold RefsCache.put at hk
-  split at hk
+  unfold RefsCache.put
+  split
   · next hlt =>
+    refine ⟨fun k r hk => ?_, hok.2⟩
     by_cases hck : c = k
     · subst hck
       rw [Array.getElem?_set_self hlt] at hk
       cases hk
       exact ⟨d, hd, rfl⟩
     · rw [Array.getElem?_set_ne hlt hck] at hk
-      exact hok k r hk
-  · exact hok k r hk
+      exact hok.1 k r hk
+  · exact hok
+
+theorem RefsCache.getOrCompute_ok_eq (cache : RefsCache) (c : CId) (d : Decl) :
+    (cache.getOrCompute c d).2.ok = cache.ok := by
+  unfold RefsCache.getOrCompute
+  cases cache.refs[c]? with
+  | none => dsimp only; unfold RefsCache.put; split <;> rfl
+  | some slot =>
+    cases slot with
+    | none => dsimp only; unfold RefsCache.put; split <;> rfl
+    | some _ => rfl
 
 theorem RefsCache.getOrCompute_spec {p : Program} {cache : RefsCache}
     (hok : RefsCacheOk p cache) {c : CId} {d : Decl} (hd : p.decl? c = some d) :
     (cache.getOrCompute c d).1 = declRefs d ∧
       RefsCacheOk p (cache.getOrCompute c d).2 := by
   unfold RefsCache.getOrCompute
-  cases hget : cache[c]? with
+  cases hget : cache.refs[c]? with
   | none => exact ⟨rfl, RefsCacheOk.put hok hd⟩
   | some slot =>
     cases slot with
     | none => exact ⟨rfl, RefsCacheOk.put hok hd⟩
     | some r =>
-      obtain ⟨d', hd', hr⟩ := hok c r hget
+      obtain ⟨d', hd', hr⟩ := hok.1 c r hget
       rw [hd] at hd'
       cases hd'
       exact ⟨hr.symm, hok⟩
+
+theorem RefsCacheOk.markOk {p : Program} :
+    ∀ (cache : RefsCache) (cs : List CId),
+      RefsCacheOk p cache → (∀ c ∈ cs, AxiomClean p c) →
+      RefsCacheOk p (cache.markOk cs)
+  | cache, [], hok, _ => hok
+  | cache, c :: cs, hok, hall => by
+    unfold RefsCache.markOk
+    apply RefsCacheOk.markOk _ cs _ (fun x hx => hall x (List.mem_cons_of_mem c hx))
+    refine ⟨hok.1, fun k hk => ?_⟩
+    dsimp only at hk
+    split at hk
+    · next hlt =>
+      by_cases hck : c = k
+      · subst hck; exact hall c List.mem_cons_self
+      · rw [Array.getElem?_set_ne hlt hck] at hk
+        exact hok.2 k hk
+    · exact hok.2 k hk
+
+private def pushUnseen (okArr seen : Array Bool) : List CId → List CId → List CId
+  | [], todo => todo
+  | r :: rs, todo =>
+    let todo' :=
+      if okArr[r]?.getD false || seen[r]?.getD false then todo
+      else r :: todo
+    pushUnseen okArr seen rs todo'
+
+private theorem pushUnseen_mem_todo (okArr seen : Array Bool) :
+    ∀ (rs todo : List CId) {x : CId}, x ∈ todo → x ∈ pushUnseen okArr seen rs todo
+  | [], _, _, hx => hx
+  | r :: rs, todo, x, hx => by
+    unfold pushUnseen
+    apply pushUnseen_mem_todo okArr seen rs
+    split
+    · exact hx
+    · exact List.mem_cons_of_mem r hx
+
+private theorem pushUnseen_mem_refs (okArr seen : Array Bool) :
+    ∀ (rs todo : List CId) {r : CId}, r ∈ rs →
+      okArr[r]? = some true ∨ seen[r]? = some true ∨ r ∈ pushUnseen okArr seen rs todo
+  | [], _, _, hr => by cases hr
+  | y :: rs, todo, r, hr => by
+    unfold pushUnseen
+    rcases List.mem_cons.1 hr with rfl | hrest
+    · cases hok : okArr[r]? with
+      | some b =>
+        cases b with
+        | true => exact Or.inl rfl
+        | false =>
+          cases hs : seen[r]? with
+          | some b2 =>
+            cases b2 with
+            | true => exact Or.inr (Or.inl rfl)
+            | false =>
+              simp only [Option.getD_some, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+              exact Or.inr (Or.inr (pushUnseen_mem_todo okArr seen rs (r :: todo) List.mem_cons_self))
+          | none =>
+            simp only [Option.getD_some, Option.getD_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+            exact Or.inr (Or.inr (pushUnseen_mem_todo okArr seen rs (r :: todo) List.mem_cons_self))
+      | none =>
+        cases hs : seen[r]? with
+        | some b2 =>
+          cases b2 with
+          | true => exact Or.inr (Or.inl rfl)
+          | false =>
+            simp only [Option.getD_some, Option.getD_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+            exact Or.inr (Or.inr (pushUnseen_mem_todo okArr seen rs (r :: todo) List.mem_cons_self))
+        | none =>
+          simp only [Option.getD_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+          exact Or.inr (Or.inr (pushUnseen_mem_todo okArr seen rs (r :: todo) List.mem_cons_self))
+    · exact pushUnseen_mem_refs okArr seen rs _ hrest
+
+/-- Fast mutable-array axiom-closure walk skipping already-verified constants in `cache.ok`.
+Returns `(true, visited, cache')` when every reachable constant is verified clean; returns
+`(false, [], cache')` on any refusal or budget edge case so the caller falls back to exact
+`axiomWalkC` for bit-for-bit identical error messages. -/
+private def axiomWalkFastOk (p : Program) :
+    Nat → RefsCache → Array Bool → List CId → List CId →
+    Bool × List CId × RefsCache
+  | _, cache, _, visited, [] => (true, visited, cache)
+  | 0, cache, _, _, _ :: _ => (false, [], cache)
+  | fuel + 1, cache, seen, visited, c :: todo =>
+    if cache.ok[c]?.getD false || seen[c]?.getD false then
+      axiomWalkFastOk p fuel cache seen visited todo
+    else if hlt : c < seen.size then
+      match p.decl? c with
+      | none => (false, [], cache)
+      | some d =>
+        if !declAxiomOk p c d || !declExtraConstsNodup d then (false, [], cache)
+        else
+          let (refs?, cache1) := cache.getOrCompute c d
+          match refs? with
+          | none => (false, [], cache1)
+          | some refs =>
+            let seen1 := seen.set c true hlt
+            let todo1 := pushUnseen cache1.ok seen1 refs todo
+            axiomWalkFastOk p fuel cache1 seen1 (c :: visited) todo1
+    else (false, [], cache)
+
+private theorem axiomWalkFastOk_spec (p : Program) (thm : CId) :
+    ∀ (fuel : Nat) (cache : RefsCache) (seen : Array Bool) (visited todo : List CId),
+      RefsCacheOk p cache →
+      (∀ x, seen[x]? = some true →
+        ∃ refs, AxiomNodeClean p x refs ∧
+          ∀ r ∈ refs, cache.ok[r]? = some true ∨ seen[r]? = some true ∨ r ∈ todo) →
+      (∀ x ∈ visited, seen[x]? = some true) →
+      (cache.ok[thm]? = some true ∨ seen[thm]? = some true ∨ thm ∈ todo) →
+      let r := axiomWalkFastOk p fuel cache seen visited todo
+      RefsCacheOk p r.2.2 ∧
+        (r.1 = true → AxiomClean p thm ∧ ∀ v ∈ r.2.1, AxiomClean p v)
+  | fuel, cache, seen, visited, [], hcache, hseen, hvis, hthm => by
+    have hbase : axiomWalkFastOk p fuel cache seen visited [] = (true, visited, cache) := by
+      cases fuel <;> rfl
+    simp only [hbase]
+    refine ⟨hcache, fun _ => ?_⟩
+    let V : CId → Prop := fun x => seen[x]? = some true ∨ AxiomClean p x
+    have hVclosed : ∀ x, V x → ∃ refs, AxiomNodeClean p x refs ∧ ∀ r ∈ refs, V r := by
+      intro x hx
+      rcases hx with hs | ⟨W, hWx, hW⟩
+      · obtain ⟨refs, hnc, hclosed⟩ := hseen x hs
+        refine ⟨refs, hnc, fun r hr => ?_⟩
+        rcases hclosed r hr with hok | hs' | hnil
+        · exact Or.inr (hcache.2 r hok)
+        · exact Or.inl hs'
+        · cases hnil
+      · obtain ⟨refs, hnc, hW'⟩ := hW x hWx
+        exact ⟨refs, hnc, fun r hr => Or.inr ⟨W, hW' r hr, hW⟩⟩
+    have hVclean : ∀ x, V x → AxiomClean p x := fun x hx => ⟨V, hx, hVclosed⟩
+    refine ⟨hVclean thm ?_, fun v hv => hVclean v (Or.inl (hvis v hv))⟩
+    rcases hthm with hok | hs | hnil
+    · exact Or.inr (hcache.2 thm hok)
+    · exact Or.inl hs
+    · cases hnil
+  | 0, cache, _, _, _ :: _, hcache, _, _, _ => by
+    simp only [axiomWalkFastOk]
+    exact ⟨hcache, fun h => by cases h⟩
+  | fuel + 1, cache, seen, visited, c :: todo, hcache, hseen, hvis, hthm => by
+    unfold axiomWalkFastOk
+    dsimp only
+    cases hskip : (cache.ok[c]?.getD false || seen[c]?.getD false) with
+    | true =>
+      simp only [↓reduceIte]
+      have hcOkOrSeen : cache.ok[c]? = some true ∨ seen[c]? = some true := by
+        rcases Bool.or_eq_true_iff.1 hskip with h1 | h2
+        · cases hok : cache.ok[c]? with
+          | none => simp [hok] at h1
+          | some b => cases b <;> simp [hok] at h1; exact Or.inl rfl
+        · cases hs : seen[c]? with
+          | none => simp [hs] at h2
+          | some b => cases b <;> simp [hs] at h2; exact Or.inr rfl
+      apply axiomWalkFastOk_spec p thm fuel cache seen visited todo hcache
+      · intro x hx
+        obtain ⟨refs, hnc, hcl⟩ := hseen x hx
+        refine ⟨refs, hnc, fun r hr => ?_⟩
+        rcases hcl r hr with h1 | h2 | h3
+        · exact Or.inl h1
+        · exact Or.inr (Or.inl h2)
+        · rcases List.mem_cons.1 h3 with rfl | h3
+          · rcases hcOkOrSeen with hc1 | hc2
+            · exact Or.inl hc1
+            · exact Or.inr (Or.inl hc2)
+          · exact Or.inr (Or.inr h3)
+      · exact hvis
+      · rcases hthm with h1 | h2 | h3
+        · exact Or.inl h1
+        · exact Or.inr (Or.inl h2)
+        · rcases List.mem_cons.1 h3 with rfl | h3
+          · rcases hcOkOrSeen with hc1 | hc2
+            · exact Or.inl hc1
+            · exact Or.inr (Or.inl hc2)
+          · exact Or.inr (Or.inr h3)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      split
+      · next hlt =>
+        cases hd : p.decl? c with
+        | none => exact ⟨hcache, fun h => by cases h⟩
+        | some d =>
+          dsimp only
+          cases hok : declAxiomOk p c d with
+          | false => simp only [Bool.not_false, Bool.true_or, ↓reduceIte]; exact ⟨hcache, fun h => by cases h⟩
+          | true =>
+            cases hex : declExtraConstsNodup d with
+            | false => simp only [Bool.not_true, Bool.not_false, Bool.false_or, ↓reduceIte]; exact ⟨hcache, fun h => by cases h⟩
+            | true =>
+              simp only [Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+              have hspec := RefsCache.getOrCompute_spec hcache hd
+              have hokEq := RefsCache.getOrCompute_ok_eq cache c d
+              generalize hgc : cache.getOrCompute c d = pair at hspec hokEq ⊢
+              obtain ⟨refs?, cache1⟩ := pair
+              dsimp only at hspec hokEq ⊢
+              cases refs? with
+              | none => exact ⟨hspec.2, fun h => by cases h⟩
+              | some refs =>
+                have hrefsEq : declRefs d = some refs := hspec.1.symm
+                have hndRefs : refs.Nodup := declRefs_nodup hex hrefsEq
+                have hncC : AxiomNodeClean p c refs := ⟨d, hd, hok, hrefsEq, hndRefs⟩
+                let seen1 := seen.set c true hlt
+                let todo1 := pushUnseen cache1.ok seen1 refs todo
+                have hseenMono : ∀ x : Nat, seen[x]? = some true → seen1[x]? = some true := by
+                  intro x hx
+                  by_cases hcx : c = x
+                  · subst hcx; exact Array.getElem?_set_self hlt
+                  · rw [Array.getElem?_set_ne hlt hcx]; exact hx
+                apply axiomWalkFastOk_spec p thm fuel cache1 seen1 (c :: visited) todo1 hspec.2
+                · intro x hx
+                  by_cases hcx : c = x
+                  · subst hcx
+                    exact ⟨refs, hncC, fun r hr => pushUnseen_mem_refs cache1.ok seen1 refs todo hr⟩
+                  · rw [Array.getElem?_set_ne hlt hcx] at hx
+                    obtain ⟨refsX, hncX, hclX⟩ := hseen x hx
+                    refine ⟨refsX, hncX, fun r hr => ?_⟩
+                    rcases hclX r hr with h1 | h2 | h3
+                    · exact Or.inl (by rw [hokEq]; exact h1)
+                    · exact Or.inr (Or.inl (hseenMono r h2))
+                    · rcases List.mem_cons.1 h3 with rfl | h3
+                      · exact Or.inr (Or.inl (Array.getElem?_set_self hlt))
+                      · exact Or.inr (Or.inr (pushUnseen_mem_todo cache1.ok seen1 refs todo h3))
+                · intro x hx
+                  rcases List.mem_cons.1 hx with rfl | hx
+                  · exact Array.getElem?_set_self hlt
+                  · exact hseenMono x (hvis x hx)
+                · rcases hthm with h1 | h2 | h3
+                  · exact Or.inl (by rw [hokEq]; exact h1)
+                  · exact Or.inr (Or.inl (hseenMono thm h2))
+                  · rcases List.mem_cons.1 h3 with rfl | h3
+                    · exact Or.inr (Or.inl (Array.getElem?_set_self hlt))
+                    · exact Or.inr (Or.inr (pushUnseen_mem_todo cache1.ok seen1 refs todo h3))
+      · exact ⟨hcache, fun h => by cases h⟩
 
 /-- `axiomWalkS` threading a per-program `RefsCache` so `declRefs` is computed at most once per
 constant across multiple axiom-closure checks on `p`. Produces the exact result of `axiomWalkS`
@@ -406,19 +1358,42 @@ theorem axiomWalkC_eq (p : Program) :
           | some refs =>
             exact axiomWalkC_eq p cache' fuel _ _ _ hspec.2
 
-/-- Cached `checkAxiomClosure` threading a per-program `RefsCache`. -/
+/-- Cached `checkAxiomClosure` threading a per-program `RefsCache` (both `declRefs` and
+already-verified axiom-clean constants). Fast-paths via O(1) array DFS skipping verified
+subtrees; falls back to exact `axiomWalkC` on refusal for bit-for-bit identical error messages. -/
 def checkAxiomClosureC (p : Program) (cache : RefsCache) (thm : CId) :
     Except String Unit × RefsCache :=
-  let (res, cache') := axiomWalkC p cache (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf
-  (res.mapError (axiomClosureMessage p), cache')
+  let (okRes, visited, cache1) :=
+    axiomWalkFastOk p (1 <<< 24) cache (Array.replicate p.size false) [] [thm]
+  if okRes then
+    (.ok (), cache1.markOk visited)
+  else
+    let (res, cache2) := axiomWalkC p cache1 (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf
+    (res.mapError (axiomClosureMessage p), cache2)
 
 theorem checkAxiomClosureC_eq (p : Program) (cache : RefsCache) (thm : CId)
     (hcache : RefsCacheOk p cache) :
     (checkAxiomClosureC p cache thm).1 = checkAxiomClosure p thm ∧
       RefsCacheOk p (checkAxiomClosureC p cache thm).2 := by
-  unfold checkAxiomClosureC checkAxiomClosure
-  have h := axiomWalkC_eq p cache (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf hcache
-  exact ⟨congrArg (Except.mapError (axiomClosureMessage p)) h.1, h.2⟩
+  unfold checkAxiomClosureC
+  have hfast := axiomWalkFastOk_spec p thm (1 <<< 24) cache (Array.replicate p.size false) [] [thm]
+    hcache
+    (fun x hx => by by_cases hlt : x < p.size <;> simp [hlt] at hx)
+    (fun _ hx => by cases hx)
+    (Or.inr (Or.inr List.mem_cons_self))
+  generalize hr : axiomWalkFastOk p (1 <<< 24) cache (Array.replicate p.size false) [] [thm] = res at hfast ⊢
+  obtain ⟨okRes, visited, cache1⟩ := res
+  dsimp only at hfast ⊢
+  cases okRes with
+  | true =>
+    simp only [↓reduceIte]
+    obtain ⟨hcleanThm, hcleanVis⟩ := hfast.2 rfl
+    exact ⟨(checkAxiomClosure_ok_of_clean hcleanThm).symm, RefsCacheOk.markOk cache1 visited hfast.1 hcleanVis⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    unfold checkAxiomClosure
+    have h := axiomWalkC_eq p cache1 (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf hfast.1
+    exact ⟨congrArg (Except.mapError (axiomClosureMessage p)) h.1, h.2⟩
 
 /-- A constant in `p` is within bounds, was not read only by its statement
 (`Program.byStatement`), and, if an axiom, is a standard Lean axiom. -/

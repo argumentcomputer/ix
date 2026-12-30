@@ -95,16 +95,33 @@ private def coldHasCallAnc (F : Func) (preds : Array (List Label)) (s : Label) :
               go fuel todo' seen'
   go (F.blocks.size + 1) [s] (Src.NatSet.insert .leaf s)
 
+/-- Whether hot block `j` is a `reuse` publish join: non-cold, parameterized, and starting with
+a `.store` whose base address is one of `j.params` (so splitting cold free-list / bump-alloc
+predecessors out of `j` leaves the hot `reset`/`reuse` predecessor as sole pred, enabling
+`dseFunc` + `isSelfStore` to delete redundant shell and unchanged field stores). -/
+private def isReusePubJoin (F : Func) (j : Label) : Bool :=
+  match F.blocks[j]? with
+  | none => false
+  | some b =>
+      !b.cold && !b.params.isEmpty &&
+      match (b.body[0]? : Option Stmt) with
+      | some (Stmt.store _ m _) =>
+          match m.base with
+          | some (.v p) => b.params.contains p
+          | _ => false
+      | _ => false
+
 /-- Raw candidate slow-exit edges of `F` before loop-header filtering: a cold non-entry block
-with a call (directly or reachable backward through cold predecessors) that jumps with arguments
-into a hot non-entry block. -/
+with a call (directly or reachable backward through cold predecessors), or any cold arg-jump
+into a `reuse` publish join (`isReusePubJoin`), that jumps with arguments into a hot non-entry
+block. -/
 private def rawSlowExitEdges (F : Func) : List (Label × Label) :=
   let jumps := coldArgJumps F
   if jumps.isEmpty then []
   else if jumps.all fun (s, _) => (F.blocks[s]?.map blockCalls).getD false then jumps
   else
     let preds := F.preds
-    jumps.filter fun (s, _) => coldHasCallAnc F preds s
+    jumps.filter fun (s, j) => coldHasCallAnc F preds s || isReusePubJoin F j
 
 /-- The slow exits of `F`: a cold block other than the entry that calls a function and ends in a
 jump with arguments into a block that is neither cold, nor the entry, nor in `hdrs`. -/
@@ -197,15 +214,27 @@ def chooseSlowExits (F : Func) (budget : Nat) : List SlowExit :=
     else
       let edgeFuel := F.edgeCount + 1
       let hasHdrs := !hdrList.isEmpty
+      let hasPub := edges.any fun (_, j) => isReusePubJoin F j
+      let liveInPub := if hasPub then computeLiveIn F else #[]
+      let pubSingleOk (s j : Label) : Bool :=
+        isReusePubJoin F j &&
+          let defs := regionDefs F [j]
+          (F.succs j).all fun t =>
+            t != j &&
+            decide (t ≤ j) == decide (if s < j then t ≤ s else t < s) &&
+            ((liveInPub[t]?.getD .leaf).toList.all fun (x, _) => !defs.contains x)
       let cands := edges.filterMap fun (s, j) =>
-        match exitRegionBounded F hdrs edgeFuel budget j with
-        | none => none
-        | some r =>
-            if regionWorthSplitting F j r then some (s, j, r) else none
+        if pubSingleOk s j then
+          if regionWorthSplitting F j [j] then some (s, j, [j]) else none
+        else
+          match exitRegionBounded F hdrs edgeFuel budget j with
+          | none => none
+          | some r =>
+              if regionWorthSplitting F j r then some (s, j, r) else none
       if cands.isEmpty then []
       else
         let needsLive := hasHdrs && cands.any fun (_, _, r) => regionEntersHdr F hdrs r
-        let liveIn := if needsLive then computeLiveIn F else #[]
+        let liveIn := if needsLive then (if hasPub then liveInPub else computeLiveIn F) else #[]
         let ordered := cands.mergeSort fun a b => a.2.2.length ≤ b.2.2.length
         let (_, chosen) := ordered.foldl (init := (budget, ([] : List SlowExit)))
           fun (left, acc) (s, j, r) =>

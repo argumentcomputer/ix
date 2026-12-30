@@ -62,7 +62,7 @@ theorem cells_fieldless_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp 
         after ∧
       CellsEnvRel R W fd addresses bound
         { source with rest := rest', env := source.env.insert x (.ctor0 c) } after.env := by
-  have himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd)
+  have himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId)
       (source.env.insert x (.ctor0 c)) := by
     intro z v hz hv
     rw [Src.NatMap.get?_insert] at hv
@@ -585,9 +585,10 @@ theorem cells_alloc_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (cursor : CellsCursor R P lp { source with rest := .bind x (.fir (.call g as)) :: rest' }
       target)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {b : Cfg.Block} (hb : b ∈ fd.blocks) (hi : Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body)
     (hnil : R.paramWidths g 0 = []) (hret : R.retWidth g = none)
     (hxTagged : R.varWidth source.fn x = none)
@@ -635,9 +636,10 @@ theorem cells_alloc_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     exact argsFit_nil_of_keeps hcert keeps envOk as fields wordFree hden hargs
   have hparams : ∀ w ∈ R.paramWidths g 0, w = none := by
     rw [hnil]; intro w hw; cases hw
-  have himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd)
+  have himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId)
       (source.env.insert x (H.alloc .rc { ctor, fields }).1) :=
-    immVarsOf_bind (T := ownTables R.base) (H := H) hdefs env.raws env.imm hb hi trivial
+    immVarsOf_bind (T := ownTables R.base) (H := H) hdefs env.raws env.imm hb hi
+      (fun h => absurd h hnotSize)
   exact cells_alloc_step (source := { source with rest := .bind x (.fir (.call g as)) :: rest' })
     lookup cursor rfl hnoElide hparams hret hxTagged hpos hsmall htag hneArr hnobj hnsc hshared
     hwrap hproc hargs hlen fit okNew (fun y u hy hu => env.imm y u (by rw [← himmT]; exact hy) hu)
@@ -813,7 +815,13 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
   rcases cells_alloc_call_step (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
       (source := source) (x := x) (as := args) (rest' := rest') (cert := (cellsArrL F).cert)
       (certL := (cellsL F P).cert) (sourceEnv := sourceEnv) (H := H)
-      lookup cursor hnoElide hdefs himmT hb hi habi.1 habi.2 hxTagged positive hsmall htag hneArr
+      lookup cursor hnoElide
+      (fun h => by
+        simp only [cellsTablesOf_eq, NatCells.cellTables, ArrayNative.arrOpWrapperId,
+          ArrayNative.arrBase, Layout.allocWrapper, Layout.init, Layout.incProc,
+          Option.some.injEq] at h
+        omega)
+      hdefs himmT hb hi habi.1 habi.2 hxTagged positive hsmall htag hneArr
       hnobj hnsc hshared hwrap hproc frameArgs arity (cellsL_cert F P) hkeeps before.shape.envOk
       hwordFree hden hbodyOk inv
       before.frame.bounded supply real before.frame.env hwl before.running callers with

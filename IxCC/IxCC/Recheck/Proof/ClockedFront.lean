@@ -1431,15 +1431,18 @@ private theorem postStep_root_sim_fo_box (prm : Shrink.Params) {cap : Nat} (idx 
         ((Prune.Proof.run_seen hw.1).2 r (List.mem_of_getElem? hr)) xs hfo).2.2
   | narrow c =>
     simp only [Pipeline.PostStep.run] at h
-    rw [Pipeline.Proof.checkGlobalNodes_ok h]
-    refine ⟨(Defun.Narrow.Proof.run_refines (c := c) hw).1, ?_⟩
-    unfold runAt
-    rw [(Defun.Narrow.Proof.run_tables c P).2.2]
-    cases hr : P.roots[idx]? with
-    | none => exact sim_stuck_any _
-    | some r =>
-      exact (narrow_global_sim_fo_box (c := c) hw r
-        (fun _ _ => .inr (List.mem_of_getElem? hr)) xs hfo).2.2
+    have h1 : (Defun.Narrow.run c P).WF ∧
+        Sim (fun v w => anfBoxObs v = anfBoxObs w) id
+          (runAt P idx xs) (runAt (Defun.Narrow.run c P) idx xs) := by
+      refine ⟨(Defun.Narrow.Proof.run_refines (c := c) hw).1, ?_⟩
+      unfold runAt
+      rw [(Defun.Narrow.Proof.run_tables c P).2.2]
+      cases hr : P.roots[idx]? with
+      | none => exact sim_stuck_any _
+      | some r =>
+        exact (narrow_global_sim_fo_box (c := c) hw r
+          (fun _ _ => .inr (List.mem_of_getElem? hr)) xs hfo).2.2
+    exact checkReachable_root_sim_fo_box hfo h1 h
   | deadParam =>
     simp only [Pipeline.PostStep.run] at h
     rw [Pipeline.Proof.checkGlobalNodes_ok h]
@@ -1589,9 +1592,12 @@ def trackPostStep (p : Shrink.Params) (cap : Nat) (s : Pipeline.PostStep) (P : P
     match P.global? g with
     | some gd =>
       if !Walk.isDispatchKey gd.key then
-        match Pipeline.checkGlobalNodes (Defun.Narrow.run c P) cap with
-        | .ok Q => some (Q, g)
-        | .error _ => none
+        let P1 := Defun.Narrow.run c P
+        if (Prune.reach P1 (Prune.Proof.fuelOf P1) P1.roots .leaf).contains g then
+          match Pipeline.checkReachable P1 cap with
+          | .ok Q => some (Q, (Prune.Proof.renOf P1).getD g g)
+          | .error _ => none
+        else none
       else none
     | none => none
   | .deadParam =>
@@ -1805,7 +1811,6 @@ private theorem trackPostStep_sound {p : Shrink.Params} {cap : Nat} {s : Pipelin
     · cases htr
   | narrow c =>
     simp only [Pipeline.PostStep.run] at hrun
-    have hEq := Pipeline.Proof.checkGlobalNodes_ok hrun
     simp only [trackPostStep] at htr
     cases hPg : P.global? g with
     | none => rw [hPg] at htr; cases htr
@@ -1814,20 +1819,27 @@ private theorem trackPostStep_sound {p : Shrink.Params} {cap : Nat} {s : Pipelin
       dsimp only at htr
       split at htr
       · rename_i hnd
-        rw [hrun] at htr
-        simp only [Option.some.injEq, Prod.mk.injEq] at htr
-        obtain ⟨rfl, rfl⟩ := htr
-        have hnd' : Walk.isDispatchKey gd.key = false := by
-          cases hd : Walk.isDispatchKey gd.key <;> simp_all
-        have hAct : ∀ gd', P.global? g = some gd' → Walk.isDispatchKey gd'.key = false ∨ g ∈ P.roots := by
-          intro gd' hg'
-          rw [hPg, Option.some.injEq] at hg'
-          subst hg'
-          exact .inl hnd'
-        rw [hEq]
-        have h0 := narrow_global_sim_fo_box (c := c) hw g hAct [] (fun _ h => by cases h)
-        exact ⟨rfl, h0.1, (h0.2.1 hlt).1, (h0.2.1 hlt).2, fun xs hfo =>
-          (narrow_global_sim_fo_box (c := c) hw g hAct xs hfo).2.2⟩
+        split at htr
+        · rename_i hreach
+          rw [hrun] at htr
+          simp only [Option.some.injEq, Prod.mk.injEq] at htr
+          obtain ⟨rfl, rfl⟩ := htr
+          have hnd' : Walk.isDispatchKey gd.key = false := by
+            cases hd : Walk.isDispatchKey gd.key <;> simp_all
+          have hAct : ∀ gd', P.global? g = some gd' → Walk.isDispatchKey gd'.key = false ∨ g ∈ P.roots := by
+            intro gd' hg'
+            rw [hPg, Option.some.injEq] at hg'
+            subst hg'
+            exact .inl hnd'
+          have h0 := narrow_global_sim_fo_box (c := c) hw g hAct [] (fun _ h => by cases h)
+          have hlt1 : g < (Defun.Narrow.run c P).size := (h0.2.1 hlt).1
+          rw [Pipeline.Proof.checkReachable_ok hrun]
+          have h2 := prune_global_sim_fo_box h0.1 g hreach [] (fun _ h => by cases h)
+          exact ⟨rfl, h2.1, (h2.2.1 hlt1).1, (h2.2.1 hlt1).2.trans (h0.2.1 hlt).2, fun xs hfo =>
+            sim_box_comp (Anf.run_mono _ _ xs)
+              (narrow_global_sim_fo_box (c := c) hw g hAct xs hfo).2.2
+              (prune_global_sim_fo_box h0.1 g hreach xs hfo).2.2⟩
+        · cases htr
       · cases htr
   | deadParam =>
     simp only [Pipeline.PostStep.run] at hrun

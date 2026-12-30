@@ -224,8 +224,9 @@ theorem cells_reuse_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (hneArr : ctor.key ≠ .arr) (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (notWord : W.mem source.fn dst = false)
+    (hnotSize : R.wrapSizeId ≠ some g)
     {H : Own.Heap true} {sv : Own.RVal} (slotLookup : source.env.get? slotReg = some sv)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     {cert certL : Fir.Shape.ShapeCert} {sourceEnv : Fir.Env}
@@ -271,7 +272,7 @@ theorem cells_reuse_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
   exact cells_reuse_step
     (source := { source with rest := .bind dst (.fir (.call g (.var slotReg :: args))) :: rest' })
     lookup cursor rfl hnoElide hparams hret dstTagged hfn halloc hneArr hvc hdefs himmT notWord
-    slotLookup hvs fits okNew hslot heval bounded inv supply (env.withRest _) hdst running callers
+    hnotSize slotLookup hvs fits okNew hslot heval bounded inv supply (env.withRest _) hdst running callers
 
 /-! ## The result -/
 
@@ -432,7 +433,14 @@ theorem cells_reuse_result (facts : CellsFunFacts F bodies P pairs slow) :
       (rest' := rest') (cert := (cellsArrL F).cert) (certL := (cellsL F P).cert)
       (sourceEnv := sourceEnv) (H := H)
       before.frame.lookup cursor hnoElide habi.1 habi.2 slotTagged dstTagged hfn halloc hneArr hvc
-      hdefs himmT notWord slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs
+      hdefs himmT notWord
+      (fun h => by
+        simp only [cellsTablesOf_eq, NatCells.cellTables, ArrayNative.arrOpWrapperId,
+          Option.some.injEq] at h
+        have : ArrayNative.arrReuseBase (layoutOf P) ≤ ArrayNative.arrBase (layoutOf P) + 15 + 2 :=
+          h ▸ hge
+        simp only [ArrayNative.arrReuseBase] at this; omega)
+      slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs
       hden hbodyOk hslot hev' before.frame.bounded inv supply before.frame.env xReal before.running
       callers with
     ⟨addresses', mem', bump', slots', lists', cost, after, hd, hlb, hstep, star, cur, rel⟩ |

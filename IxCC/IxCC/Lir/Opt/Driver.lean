@@ -208,12 +208,12 @@ def localPlan (p : Program) : ProgPlan :=
   { funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2 }
 
 /-- Bounded call summaries for `runLocalAt`: skips whole-program `progSums`
-when `sumCandidates` has `> 64` odd-entry candidates or any candidate exceeds
-`512` blocks (matching `Lir.Opt.Producer.localSums`). -/
+when `sumCandidates` has `> 512` odd-entry candidates or any candidate exceeds
+`4096` blocks. -/
 def localSums (p : Program) : Array (Option CallSummary) :=
   let cands := sumCandidates p
-  if cands.length ≤ 64 && cands.all fun (fi, _) =>
-      ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512 then
+  if cands.length ≤ 512 && cands.all fun (fi, _) =>
+      ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 4096 then
     progSums p
   else #[]
 
@@ -374,7 +374,7 @@ def versionOddFuncFuel : Nat := 64
 def mergeJumpFuel : Nat := 512
 def mergeJumpPassFuel : Nat := 256
 def tailInlineFuel : Nat := 32
-def helperInlineFuel : Nat := 128
+def helperInlineFuel : Nat := 512
 def versionOddFuel : Nat := 32
 def ifConvFuel : Nat := 128
 def selfInlineFuel : Nat := 64
@@ -497,11 +497,16 @@ def findMergeJumpSiteDriver (F : Func) : Option (Label × Label) :=
                   else if predCounts[b]! == 1 && paramsUnusedFast blkB.params then
                     if totalBody ≤ 64 then some (a, b)
                     else scan fuel (a + 1) (pass2.orElse fun _ => some (a, b))
-                  else if totalBody ≤ 64 then
+                  else if totalBody ≤ 128 then
+                    let isParamTagBr : Bool :=
+                      match blkB.term with
+                      | .br .tnz .w64 (.v p) (.imm 1) _ _ | .br .tz .w64 (.v p) (.imm 1) _ _ =>
+                          blkB.params.contains p
+                      | _ => false
                     let multiCand :=
-                      (blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1) ||
+                      (blkB.body.size ≤ 40 && blkB.term.edges.length ≤ 1) ||
                       (blkB.body.isEmpty && !blkB.params.isEmpty &&
-                        jArgs.any (fun | .imm _ => true | .v _ => false) &&
+                        (jArgs.any (fun | .imm _ => true | .v _ => false) || isParamTagBr) &&
                         blkB.term.edges.all (fun e => decide (b < e.target)) &&
                         match blkB.term with | .br .. => true | _ => false)
                     if multiCand &&
@@ -1729,8 +1734,8 @@ private theorem localSums_eq_of_sumEnvEq {p q : Program} (h : SumEnvEq p q) :
   dsimp only
   obtain ⟨hcands, hagree⟩ := sumCandidates_eq_of_sumEnvEq h
   rw [← hcands]
-  have hall : (sumCandidates p).all (fun (fi, _) => ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512) =
-      (sumCandidates p).all (fun (fi, _) => ((q.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512) := by
+  have hall : (sumCandidates p).all (fun (fi, _) => ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 4096) =
+      (sumCandidates p).all (fun (fi, _) => ((q.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 4096) := by
     rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
     constructor
     · intro hp ⟨fi, odd⟩ hx
@@ -3389,5 +3394,43 @@ theorem runPar_eq_run (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) :
   unfold runPar
   dsimp only
   rw [runParPre_fst_eq, loopStagesParFull_eq, postLoopStagesParFull_eq]
+
+/-- Opt-in per-stage profiled `runPar` (used only when `IXCC_PHASE_LOG=1` is set). -/
+def runParProfiled (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) : IO Program := do
+  let log := fun (nm : String) (t0 : Nat) => do
+    let t1 ← IO.monoMsNow
+    IO.eprintln s!"[ixcc-phase] lirOpt.{nm}: {t1 - t0} ms"
+    pure t1
+  let t0 ← IO.monoMsNow
+  let s1  := mkSums (runLocalPar workers p)
+  let t1 ← log "runLocalPar" t0
+  let s1s := pipeS s1 (slowExitPassWithSums (List.range p.funcs.size))
+  let t2 ← log "slowExit" t1
+  let s1m := pipeS s1s (mergeJumpPassLoopParWithSums workers mergeJumpPassFuel .leaf)
+  let t3 ← log "mergeJump" t2
+  let s1v := pipeS s1m (fun q sums => versionOddFuncOrderLoopWithSums versionOddFuncFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t4 ← log "versionOddFunc" t3
+  let s2  := pipeS s1v (fun q sums => inlineTailOrderLoopWithSums deny tailInlineFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t5 ← log "inlineTail" t4
+  let s3  := pipeS s2  (fun q sums => inlineHelpersOrderLoopWithSums deny helperInlineFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t6 ← log "inlineHelpers" t5
+  let s3t := pipeS s3  (tailLoopPassWithSums (List.range p.funcs.size))
+  let t7 ← log "tailLoop" t6
+  let s4  := pipeS s3t (fun q sums => versionOddOrderLoopWithSums versionOddFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t8 ← log "versionOdd" t7
+  let s5  := pipeS s4  (fun q sums => ifConvOrderLoopWithSums ifConvFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t9 ← log "ifConv" t8
+  let s6  := pipeS s5  (fun q sums => inlineSelfOrderLoopWithSums selfInlineFuel .leaf .leaf (hotFuncOrder q.funcs) q sums)
+  let t10 ← log "inlineSelf" t9
+  let s7  := pipeS s6  (fun q sums => unrollOrderLoopWithSums unrollFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t11 ← log "unroll" t10
+  let s8  := pipeS s7  (fun q sums => sinkLoadOrderLoopWithSums sinkLoadPassFuel .leaf (hotFuncOrder q.funcs) q sums)
+  let t12 ← log "sinkLoad" t11
+  let p8  := s8.1
+  let p9  := loopStagesParFull workers p8
+  let t13 ← log "loopStages" t12
+  let p10 := postLoopStagesParFull workers (sameFuncs p8 p9) p9
+  let _ ← log "postLoopStages" t13
+  return p10
 
 end IxCC.Lir.Opt

@@ -129,7 +129,7 @@ theorem CellsEnvRel.bindParams {R : Rt.NatCells.CellTables} {W : WordDefs.WordDe
     (hb : ∀ x ∈ params, x < bound) :
     ∃ after, Lir.bindParams ρl params words = some after ∧
       ∀ fr' : Cfg.Frame, fr'.fn = fr.fn → fr'.env = Own.bindAll fr.env params values →
-        ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) fr'.env →
+        ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) fr'.env →
         NatCells.WordLits.FrameWL W fr' →
         CellsEnvRel R W fd addresses bound fr' after := by
   obtain ⟨after, hbind, hw, hr⟩ := cellWords_bindParams h.words h.raws hslot hl1 hl2 hb

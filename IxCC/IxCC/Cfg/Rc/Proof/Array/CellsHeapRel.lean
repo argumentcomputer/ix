@@ -127,7 +127,7 @@ structure CellsEnvRel (R : Rt.NatCells.CellTables) (W : WordDefs.WordDefs) (fd :
   words : CellWords addresses (RawW.OmitW (R.varWidth fr.fn) (Rt.Proof.Fused R.base fd)) bound
     fr.env target
   raws : RawW.RawWordsW (R.varWidth fr.fn) fr.env target
-  imm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) fr.env
+  imm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) fr.env
   wl : NatCells.WordLits.FrameWL W fr
 
 /-! ## Failures -/

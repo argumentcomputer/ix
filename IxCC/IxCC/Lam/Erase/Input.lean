@@ -141,9 +141,94 @@ def hasArray : Bool :=
     | .array .. => true
     | _ => false
 
+private def isArrResolve : Resolve → Bool
+  | .array .. => true
+  | _ => false
+
+private def hasArrayMap : NatMap Resolve → Bool
+  | .leaf => false
+  | .node v z o => v.any isArrResolve || hasArrayMap z || hasArrayMap o
+
+private theorem hasArrayMap_of_get? :
+    ∀ (m : NatMap Resolve) (k : Nat) (r : Resolve),
+      m.get? k = some r → isArrResolve r = true → hasArrayMap m = true
+  | .leaf, _, _, h, _ => by simp [NatMap.get?] at h
+  | .node v z o, k, r, h, hr => by
+    simp only [NatMap.get?_node_eq] at h
+    by_cases hk0 : k = 0
+    · subst hk0
+      simp only [BEq.rfl, ↓reduceIte] at h
+      subst h
+      simp [hasArrayMap, hr]
+    · have hk0b : (k == 0) = false := beq_false_of_ne hk0
+      simp only [hk0b, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases he : k % 2 = 0
+      · have heb : (k % 2 == 0) = true := decide_eq_true he
+        simp only [heb, ↓reduceIte] at h
+        have hz := hasArrayMap_of_get? z (k / 2) r h hr
+        simp [hasArrayMap, hz]
+      · have heb : (k % 2 == 0) = false := decide_eq_false he
+        simp only [heb, Bool.false_eq_true, ↓reduceIte] at h
+        have ho := hasArrayMap_of_get? o (k / 2) r h hr
+        simp [hasArrayMap, ho]
+
+private theorem entriesAux_any_isArr :
+    ∀ (m : NatMap Resolve) (k w : Nat) (acc : List (Nat × Resolve)),
+      (m.entriesAux k w acc).any (fun x => isArrResolve x.2) =
+        (hasArrayMap m || acc.any (fun x => isArrResolve x.2))
+  | .leaf, _, _, _ => by simp [NatMap.entriesAux, hasArrayMap]
+  | .node v z o, k, w, acc => by
+    simp only [NatMap.entriesAux, hasArrayMap]
+    cases v with
+    | none =>
+      simp only [Option.any_none, Bool.false_or]
+      rw [entriesAux_any_isArr z, entriesAux_any_isArr o, Bool.or_assoc]
+    | some r =>
+      simp only [List.any_cons, Option.any_some]
+      rw [entriesAux_any_isArr z, entriesAux_any_isArr o, Bool.or_assoc, Bool.or_assoc]
+
+/-- Fast zero-allocation `hasArray` checking `known.arrayMk` in `O(log N)` first, then walking
+the `resolve` trie directly without materializing `resolve.toList`. -/
+def hasArrayFast (I : Input) : Bool :=
+  (match I.known.arrayMk.bind I.resolve.get? with
+   | some r => isArrResolve r
+   | none => false) || hasArrayMap I.resolve
+
+@[csimp] theorem hasArray_eq_fast : @hasArray = @hasArrayFast := by
+  funext I
+  have h1 : I.hasArray = hasArrayMap I.resolve := by
+    have hpred : (fun (x : Nat × Resolve) => match x.2 with | .array .. => true | _ => false) =
+        (fun x => isArrResolve x.2) := by
+      funext ⟨_, r⟩; cases r <;> rfl
+    show I.resolve.toList.any (fun x => match x.2 with | .array .. => true | _ => false) =
+      hasArrayMap I.resolve
+    rw [hpred, NatMap.toList, entriesAux_any_isArr]
+    simp
+  rw [h1]
+  unfold hasArrayFast
+  cases hm : I.known.arrayMk with
+  | none => simp
+  | some c =>
+    cases hg : I.resolve.get? c with
+    | none => simp [hg]
+    | some r =>
+      simp only [Option.bind_some, hg]
+      cases hr : isArrResolve r with
+      | false => simp
+      | true =>
+        simp [hasArrayMap_of_get? I.resolve c r hg hr]
+
 /-- Whether inductive `t` is the pinned `Array` inductive when native array lowering is active. -/
 def isArrayInd (t : CId) : Bool :=
   I.hasArray && I.known.arrayMk.any fun c => I.ctorsOf t == [c]
+
+/-- Fast `isArrayInd`: checks the `O(1)` `arrayMk` match before `hasArray`. -/
+def isArrayIndFast (I : Input) (t : CId) : Bool :=
+  I.known.arrayMk.any (fun c => I.ctorsOf t == [c]) && I.hasArray
+
+@[csimp] theorem isArrayInd_eq_fast : @isArrayInd = @isArrayIndFast := by
+  funext I t
+  exact Bool.and_comm _ _
 
 /-- The special head a constant is, as SrcEval's δ dispatches (E8): a
 primitive, word, array or `case` entry, else a constructor, recursor or quotient

@@ -1356,8 +1356,7 @@ private theorem postStep_refines_fo_box (prm : Shrink.Params) {cap : Nat} (idx :
     exact prune_run_refines_fo_box hw idx xs hfo
   | narrow _ =>
     simp only [Pipeline.PostStep.run] at h
-    rw [Pipeline.Proof.checkGlobalNodes_ok h]
-    exact narrow_run_refines_fo_box hw idx xs hfo
+    exact checkReachable_refines_fo_box hfo (narrow_run_refines_fo_box hw idx xs hfo) h
   | deadParam =>
     simp only [Pipeline.PostStep.run] at h
     rw [Pipeline.Proof.checkGlobalNodes_ok h]

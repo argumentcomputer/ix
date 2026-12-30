@@ -91,7 +91,7 @@ theorem CellsCursor.step_arrPrim_ok {R : Rt.NatCells.CellTables} {W : WordDefs.W
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
@@ -104,6 +104,8 @@ theorem CellsCursor.step_arrPrim_ok {R : Rt.NatCells.CellTables} {W : WordDefs.W
     {res : Own.RVal}
     (retFit : RetFit (R.varWidth source.fn x) (R.retWidth callee) res)
     (wordRes : W.mem source.fn x = true → NatCells.WordLits.IsWord res)
+    (immRes : ∀ {addresses' resW}, CellSlot addresses' (R.retWidth callee) res resW →
+      R.wrapSizeId = some callee → ImmVal res)
     (Post : Memory → Word → List Slot → (Nat → List Word) → Word → Memory → AddressMap → Prop)
     (call : ∀ {mem₁ : Memory} {bump₁ : Word} {slots₁ : List Slot} {lists₁ : Nat → List Word}
         {words : List Word},
@@ -150,7 +152,7 @@ theorem CellsCursor.step_arrPrim_ok {R : Rt.NatCells.CellTables} {W : WordDefs.W
     · have rel1 : CellsEnvRel R W fd addresses' bound source ρl₁ :=
         (rel.of_keep hkeep).mono haddr
       obtain ⟨after, hdsts, hpost0, hcur, hrel'⟩ :=
-        hk (callers' := callers) hslot retFit rel1 wordRes
+        hk (callers' := callers) hslot retFit rel1 wordRes (immRes hslot)
       exact .inl ⟨mem₁, bump₁, slots₁, lists₁, resW, mem', addresses', after, _, hstep,
         hpost, hdsts, (hpre.trans (hret caller callers dst rfl)).trans hpost0, hcur, hrel'⟩
     · obtain ⟨_, hreach⟩ := hheap (caller :: callers)
@@ -173,7 +175,7 @@ theorem CellsCursor.step_arrPrim {R : Rt.NatCells.CellTables} {W : WordDefs.Word
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
@@ -186,6 +188,8 @@ theorem CellsCursor.step_arrPrim {R : Rt.NatCells.CellTables} {W : WordDefs.Word
     {res : Own.RVal}
     (retFit : RetFit (R.varWidth source.fn x) (R.retWidth callee) res)
     (wordRes : W.mem source.fn x = true → NatCells.WordLits.IsWord res)
+    (immRes : ∀ {addresses' resW}, CellSlot addresses' (R.retWidth callee) res resW →
+      R.wrapSizeId = some callee → ImmVal res)
     (Post : Memory → Word → List Slot → (Nat → List Word) → Word → Memory → AddressMap → Prop)
     (call : ∀ {mem₁ : Memory} {bump₁ : Word} {slots₁ : List Slot} {lists₁ : Nat → List Word}
         {words : List Word},
@@ -235,7 +239,7 @@ theorem CellsCursor.step_arrPrim {R : Rt.NatCells.CellTables} {W : WordDefs.Word
     · have rel1 : CellsEnvRel R W fd addresses' bound source ρl₁ :=
         (rel.of_keep hkeep).mono haddr
       obtain ⟨after, hdsts, hpost0, hcur, hrel'⟩ :=
-        hk (callers' := callers) hslot retFit rel1 wordRes
+        hk (callers' := callers) hslot retFit rel1 wordRes (immRes hslot)
       exact .inl ⟨mem₁, bump₁, slots₁, lists₁, resW, mem', addresses', after, _, hstep,
         hpost, hdsts, (hpre.trans (hret caller callers dst rfl)).trans hpost0, hcur, hrel'⟩
     · obtain ⟨_, hreach⟩ := htrap (caller :: callers)
@@ -258,7 +262,7 @@ theorem CellsCursor.step_arrPrim_trap {R : Rt.NatCells.CellTables} {W : WordDefs
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
@@ -314,7 +318,7 @@ theorem CellsCursor.step_arrPrim_okSat {R : Rt.NatCells.CellTables} {W : WordDef
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
@@ -327,6 +331,8 @@ theorem CellsCursor.step_arrPrim_okSat {R : Rt.NatCells.CellTables} {W : WordDef
     {res : Own.RVal}
     (retFit : RetFit (R.varWidth source.fn x) (R.retWidth callee) res)
     (wordRes : W.mem source.fn x = true → NatCells.WordLits.IsWord res)
+    (immRes : ∀ {addresses' resW}, CellSlot addresses' (R.retWidth callee) res resW →
+      R.wrapSizeId = some callee → ImmVal res)
     (Post : Memory → Word → List Slot → (Nat → List Word) → Word → Memory → AddressMap → Prop)
     (call : ∀ {mem₁ : Memory} {bump₁ : Word} {slots₁ : List Slot} {lists₁ : Nat → List Word}
         {words : List Word},
@@ -374,7 +380,7 @@ theorem CellsCursor.step_arrPrim_okSat {R : Rt.NatCells.CellTables} {W : WordDef
     · have rel1 : CellsEnvRel R W fd addresses' bound source ρl₁ :=
         (rel.of_keep hkeep).mono haddr
       obtain ⟨after, hdsts, hpost0, hcur, hrel'⟩ :=
-        hk (callers' := callers) hslot retFit rel1 wordRes
+        hk (callers' := callers) hslot retFit rel1 wordRes (immRes hslot)
       exact .inl ⟨mem₁, bump₁, slots₁, lists₁, resW, mem', addresses', after, _, hstep,
         hpost, hdsts, (hpre.trans (hret caller callers dst rfl)).trans hpost0, hcur, hrel'⟩
     · obtain ⟨_, hreach⟩ := hheap (caller :: callers)
@@ -394,7 +400,7 @@ theorem CellsCursor.step_arrPrim_trapSat {R : Rt.NatCells.CellTables} {W : WordD
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
     (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)

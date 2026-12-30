@@ -127,8 +127,8 @@ operand coerced to an immediate, denote naturals below `2^63`. -/
 theorem coerceArgs_known {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
     {ρ : Own.Env} {ρl : Lir.Env} {H : Own.Heap true}
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y) :
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y) :
     ∀ {ws : List (Option Src.Width)} {as : List Fir.Arg} {las : List Lir.Arg}
       {vs : List Own.RVal} {ns : List Nat} {st st' : St},
       (∀ w ∈ ws, w = none) →
@@ -186,8 +186,8 @@ theorem coerceArgs_known {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.
                 obtain ⟨hlen, hrel⟩ := coerceArgs_known raws himm himmT hws' h3 hvas hns'
                 refine ⟨by simp [hlen], .cons ⟨fun hk => ?_, fun w hw => ?_⟩ hrel⟩
                 · have hk' : Rt.NatCells.argKnown (R.varWidth f)
-                      (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains a = true := by
-                    have him : R.immVar f = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains :=
+                      (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains a = true := by
+                    have him : R.immVar f = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains :=
                       funext himmT
                     rw [← him]
                     exact hk
@@ -343,7 +343,7 @@ theorem CellsEnvRel.insert {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs} 
     {uw : Word} (hxv : ρl'[x]? = some uw) (hcw : CellWord addresses' v uw)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
     CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' where
   words := {
@@ -398,8 +398,8 @@ theorem coercedPrim_nat_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {vs : List Own.RVal} {ns : List Nat} {n : Nat}
     (hvs : Own.evalArgs ρ as = some vs) (hns : Own.Plain.natArgsIn H0 vs = some ns)
@@ -466,8 +466,8 @@ theorem coercedPrim_dec_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
-    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId) ρ)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {vs : List Own.RVal} {ns : List Nat} {b : Bool} {v : Own.RVal}
     (hvs : Own.evalArgs ρ as = some vs) (hns : Own.Plain.natArgsIn H0 vs = some ns)
@@ -569,7 +569,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
@@ -600,7 +600,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   have hpl : Own.Plain.placeNat H n = (v, H') :=
     evalPrim_nat hep hns hsem (scalarImm_of_compareOf_none hop hcmp)
   obtain ⟨g, hg, -, hent⟩ := hcover.get (mem_natPrims hop) hentry
-  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v) :=
+  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId) (fr.env.insert x v) :=
     immVarsOf_bind (T := ownTables R.base) (H := H) hdefs rel.raws rel.imm hb hi
       (fun _ => ⟨vs, H', hvs, hep⟩)
   have hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v := fun hm => by
@@ -648,7 +648,7 @@ theorem instrRaw_cmpTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
-    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
+    (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd R.wrapSizeId).contains y)
     (hlive : ∀ a' ∈ [a, b], LiveArg (Rt.Proof.Fused R.base fd) a')
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op [a, b]) = .ok (v, H'))
@@ -679,7 +679,7 @@ theorem instrRaw_cmpTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   obtain ⟨bb, rfl⟩ := sem_bool_of_compareOf_some hc hsem
   obtain ⟨⟨info, rfl⟩, hHH⟩ := evalPrim_bool hep hns hsem
   obtain ⟨g, hg, hent, -⟩ := hcover.get (mem_natPrims hop) hentry
-  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
+  have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd R.wrapSizeId)
       (fr.env.insert x (.ctor0 info)) :=
     immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi
       (fun _ => ⟨vs, _, hvs, hep⟩)

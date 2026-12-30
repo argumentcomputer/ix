@@ -376,7 +376,7 @@ theorem CellsCursor.jump_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (supply : bound ≤ supOf fd)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env e.args = some vs)
     (hfit : ArgsFit R source.fn (R.paramWidths source.fn e.target) e.args vs)
@@ -384,7 +384,7 @@ theorem CellsCursor.jump_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
       (targetBlock.params.map Prod.fst).map (R.varWidth source.fn))
     (hlen : targetBlock.params.length = vs.length)
     (hps : ∀ p ∈ targetBlock.params, p.1 < bound)
-    (imm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd)
+    (imm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId)
       (Own.bindAll source.env (targetBlock.params.map Prod.fst) vs))
     (wl' : NatCells.WordLits.FrameWL W
       { fn := source.fn, blk := e.target, rest := targetBlock.body,
@@ -470,7 +470,7 @@ theorem CellsCursor.jump_to_loop_guard {R : Rt.NatCells.CellTables} {P : Cfg.Pro
     {ok : Own.Body → Prop} {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (supply : bound ≤ supOf fd)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env e.args = some vs)
     (hfit : ArgsFit R source.fn (R.paramWidths source.fn 0) e.args vs)

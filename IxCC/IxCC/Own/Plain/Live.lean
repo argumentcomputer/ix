@@ -1974,6 +1974,8 @@ def canFuseReset (s : Nat) (natCells : Bool := false) : Code → Bool
   | .bind _ (.ctor _ []) k => canFuseReset s natCells k
   | .bind _ (.arg (.lit _)) k => canFuseReset s natCells k
   | .bind _ (.arg .erased) k => canFuseReset s natCells k
+  | .bind _ (.prim (.arr .size) _) k => canFuseReset s natCells k
+  | .bind _ (.prim (.arr .get) _) k => canFuseReset s natCells k
   | .bind _ (.prim (.arr _) _) _ => false
   | .bind _ (.prim op _) k => (!natCells || scalarImmResult op) && canFuseReset s natCells k
   | .case _ alts dflt => canFuseResetAlts s natCells alts || canFuseResetOpt s natCells dflt
@@ -1994,6 +1996,36 @@ def maxResetSplitDepth : Nat := 4
 
 /-- Maximum branch count of a single `.case` node `sinkOneReset` will split across. -/
 def maxResetSplitArms : Nat := 4
+
+mutual
+/-- Whether any variable in `vs` is referenced anywhere inside `code`. Used by `sinkOneReset`
+to guarantee that sinking `.reset` (which advances the borrow epoch) past a read-only
+`.prim (.arr .get)` never leaves that borrowed element live across the sunk `.reset`. -/
+def anyVarUsedInCode (vs : VSet) : Code → Bool
+  | .act (.inc x _) k | .act (.dec x) k => vs.contains x || anyVarUsedInCode vs k
+  | .bind _ r k => (rhsVars r).any vs.contains || anyVarUsedInCode vs k
+  | .reset _ x _ fs _ k =>
+    vs.contains x || (fs.filterMap id).any vs.contains || anyVarUsedInCode vs k
+  | .reuse _ _ _ args _ k => (argVars args).any vs.contains || anyVarUsedInCode vs k
+  | .dropSlot _ k => anyVarUsedInCode vs k
+  | .ensureUnique _ src k => vs.contains src || anyVarUsedInCode vs k
+  | .jp _ _ cap _ b k =>
+    cap.any vs.contains || anyVarUsedInCode vs b || anyVarUsedInCode vs k
+  | .jmp _ args => (argVars args).any vs.contains
+  | .case x alts dflt =>
+    vs.contains x || anyVarUsedInAlts vs alts || anyVarUsedInOpt vs dflt
+  | .ret a => (argVars [a]).any vs.contains
+  | .tcall _ args => (argVars args).any vs.contains
+  | .trap => false
+
+def anyVarUsedInAlts (vs : VSet) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => anyVarUsedInCode vs b || anyVarUsedInAlts vs rest
+
+def anyVarUsedInOpt (vs : VSet) : Option Code → Bool
+  | none => false
+  | some b => anyVarUsedInCode vs b
+end
 
 mutual
 /-- Rename reset slot `oldS` to `newS` throughout `Code` so duplicated branch resets keep
@@ -2025,63 +2057,103 @@ def renameSlotOpt (oldS newS : Nat) : Option Code → Option Code
 end
 
 mutual
+/-- Speculative helper for `sinkOneReset` tracking `sunkBorrows` (borrowed results of
+`.prim (.arr .get)` bindings already sunk past). Returns `none` if any stop point where
+`.reset` would land still references a variable in `sunkBorrows`, forcing the caller to fall
+back before that `.arr .get`. -/
+def sinkOneResetAux (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
+    (fVars : VSet) (u : Bool) (splitBudget : Nat) (sunkBorrows : VSet) (code : Code) (ns : Nat)
+    (natCells : Bool := false) : Option (Code × Nat) :=
+  let stopAt (k : Code) (n : Nat) : Option (Code × Nat) :=
+    if VSet.isEmpty sunkBorrows || !anyVarUsedInCode sunkBorrows k then
+      some (.reset s x c fs u k, n)
+    else none
+  match code with
+  | .bind y (.ctor c0 []) k =>
+    if y != x && !fVars.contains y && canFuseReset s natCells k then
+      match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows k ns natCells with
+      | some (k', ns') => some (.bind y (.ctor c0 []) k', ns')
+      | none => stopAt code ns
+    else stopAt code ns
+  | .bind y (.arg (.lit l)) k =>
+    if y != x && !fVars.contains y && canFuseReset s natCells k then
+      match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows k ns natCells with
+      | some (k', ns') => some (.bind y (.arg (.lit l)) k', ns')
+      | none => stopAt code ns
+    else stopAt code ns
+  | .bind y (.arg .erased) k =>
+    if y != x && !fVars.contains y && canFuseReset s natCells k then
+      match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows k ns natCells with
+      | some (k', ns') => some (.bind y (.arg .erased) k', ns')
+      | none => stopAt code ns
+    else stopAt code ns
+  | .bind y (.prim (.arr .size) args) k =>
+    if y != x && !fVars.contains y && !(argVars args).contains x && canFuseReset s natCells k then
+      match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows k ns natCells with
+      | some (k', ns') => some (.bind y (.prim (.arr .size) args) k', ns')
+      | none => stopAt code ns
+    else stopAt code ns
+  | .bind y (.prim (.arr .get) args) k =>
+    if y != x && !fVars.contains y && !(argVars args).contains x && canFuseReset s natCells k then
+      match sinkOneResetAux s x c fs fVars u splitBudget (Src.NatSet.insert sunkBorrows y) k ns natCells with
+      | some (k', ns') => some (.bind y (.prim (.arr .get) args) k', ns')
+      | none => stopAt code ns
+    else stopAt code ns
+  | .bind _ (.prim (.arr _) _) _ =>
+    stopAt code ns
+  | .bind y (.prim op args) k =>
+    if (!natCells || scalarImmResult op) && y != x && !fVars.contains y && !(argVars args).contains x && canFuseReset s natCells k then
+      match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows k ns natCells with
+      | some (k', ns') => some (.bind y (.prim op args) k', ns')
+      | none => stopAt code ns
+    else stopAt code ns
+  | .case z alts dflt =>
+    let arms := alts.length + if dflt.isSome then 1 else 0
+    if 0 < splitBudget && 0 < arms && arms ≤ maxResetSplitArms && z != x &&
+        (canFuseResetAlts s natCells alts || canFuseResetOpt s natCells dflt) then
+      match sinkOneResetAltsAux s x c fs fVars u (splitBudget - 1) sunkBorrows alts ns natCells with
+      | none => stopAt code ns
+      | some (alts', ns1) =>
+        match sinkOneResetOptAux s x c fs fVars u (splitBudget - 1) sunkBorrows dflt ns1 natCells with
+        | none => stopAt code ns
+        | some (dflt', ns2) => some (.case z alts' dflt', ns2)
+    else stopAt code ns
+  | k => stopAt k ns
+
+def sinkOneResetAltsAux (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
+    (fVars : VSet) (u : Bool) (splitBudget : Nat) (sunkBorrows : VSet) :
+    List Alt → Nat → (natCells : Bool := false) → Option (List Alt × Nat)
+  | [], ns, _ => some ([], ns)
+  | .mk key b :: rest, ns, natCells =>
+    let s' := ns
+    match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows b (ns + 1) natCells with
+    | none => none
+    | some (b', ns1) =>
+      match sinkOneResetAltsAux s x c fs fVars u splitBudget sunkBorrows rest ns1 natCells with
+      | none => none
+      | some (rest', ns2) => some (.mk key (renameSlot s s' b') :: rest', ns2)
+
+def sinkOneResetOptAux (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
+    (fVars : VSet) (u : Bool) (splitBudget : Nat) (sunkBorrows : VSet) :
+    Option Code → Nat → (natCells : Bool := false) → Option (Option Code × Nat)
+  | none, ns, _ => some (none, ns)
+  | some b, ns, natCells =>
+    let s' := ns
+    match sinkOneResetAux s x c fs fVars u splitBudget sunkBorrows b (ns + 1) natCells with
+    | none => none
+    | some (b', ns1) => some (some (renameSlot s s' b'), ns1)
+end
+
 /-- Push a single `.reset s x c fs u` past pure non-releasing bindings (`ctor` arity 0,
-non-var `arg`, scalar `prim` not referencing `x`) and `.case z` (`z ≠ x`, bounded by
+non-var `arg`, read-only `.prim (.arr .size)` / `.prim (.arr .get)` when safe across epoch
+advance, scalar `prim` not referencing `x`) and `.case z` (`z ≠ x`, bounded by
 `splitBudget` and `maxResetSplitArms`) when doing so lands it directly adjacent to `.reuse _ s`,
 assigning fresh SSA slot IDs on `.case` splits so every branch keeps a distinct CFG slot register. -/
 def sinkOneReset (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
     (fVars : VSet) (u : Bool) (splitBudget : Nat) (code : Code) (ns : Nat)
     (natCells : Bool := false) : Code × Nat :=
-  match code with
-  | .bind y (.ctor c0 []) k =>
-    if y != x && !fVars.contains y && canFuseReset s natCells k then
-      let (k', ns') := sinkOneReset s x c fs fVars u splitBudget k ns natCells
-      (.bind y (.ctor c0 []) k', ns')
-    else (.reset s x c fs u (.bind y (.ctor c0 []) k), ns)
-  | .bind y (.arg (.lit l)) k =>
-    if y != x && !fVars.contains y && canFuseReset s natCells k then
-      let (k', ns') := sinkOneReset s x c fs fVars u splitBudget k ns natCells
-      (.bind y (.arg (.lit l)) k', ns')
-    else (.reset s x c fs u (.bind y (.arg (.lit l)) k), ns)
-  | .bind y (.arg .erased) k =>
-    if y != x && !fVars.contains y && canFuseReset s natCells k then
-      let (k', ns') := sinkOneReset s x c fs fVars u splitBudget k ns natCells
-      (.bind y (.arg .erased) k', ns')
-    else (.reset s x c fs u (.bind y (.arg .erased) k), ns)
-  | .bind y (.prim (.arr op) args) k =>
-    (.reset s x c fs u (.bind y (.prim (.arr op) args) k), ns)
-  | .bind y (.prim op args) k =>
-    if (!natCells || scalarImmResult op) && y != x && !fVars.contains y && !(argVars args).contains x && canFuseReset s natCells k then
-      let (k', ns') := sinkOneReset s x c fs fVars u splitBudget k ns natCells
-      (.bind y (.prim op args) k', ns')
-    else (.reset s x c fs u (.bind y (.prim op args) k), ns)
-  | .case z alts dflt =>
-    let arms := alts.length + if dflt.isSome then 1 else 0
-    if 0 < splitBudget && 0 < arms && arms ≤ maxResetSplitArms && z != x &&
-        (canFuseResetAlts s natCells alts || canFuseResetOpt s natCells dflt) then
-      let (alts', ns1) := sinkOneResetAlts s x c fs fVars u (splitBudget - 1) alts ns natCells
-      let (dflt', ns2) := sinkOneResetOpt s x c fs fVars u (splitBudget - 1) dflt ns1 natCells
-      (.case z alts' dflt', ns2)
-    else (.reset s x c fs u (.case z alts dflt), ns)
-  | k => (.reset s x c fs u k, ns)
-
-def sinkOneResetAlts (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
-    (fVars : VSet) (u : Bool) (splitBudget : Nat) : List Alt → Nat → (natCells : Bool := false) → List Alt × Nat
-  | [], ns, _ => ([], ns)
-  | .mk key b :: rest, ns, natCells =>
-    let s' := ns
-    let (b', ns1) := sinkOneReset s x c fs fVars u splitBudget b (ns + 1) natCells
-    let (rest', ns2) := sinkOneResetAlts s x c fs fVars u splitBudget rest ns1 natCells
-    (.mk key (renameSlot s s' b') :: rest', ns2)
-
-def sinkOneResetOpt (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
-    (fVars : VSet) (u : Bool) (splitBudget : Nat) : Option Code → Nat → (natCells : Bool := false) → Option Code × Nat
-  | none, ns, _ => (none, ns)
-  | some b, ns, natCells =>
-    let s' := ns
-    let (b', ns1) := sinkOneReset s x c fs fVars u splitBudget b (ns + 1) natCells
-    (some (renameSlot s s' b'), ns1)
-end
+  (sinkOneResetAux s x c fs fVars u splitBudget .leaf code ns natCells).getD
+    (.reset s x c fs u code, ns)
 
 mutual
 def sinkResetsAux : Code → Nat → (natCells : Bool := false) → Code × Nat
@@ -2267,16 +2339,24 @@ private def collectAliasEnsureOpt (fs : Fir.Shape.FunShapes) (mutArgs : VSet) (a
 end
 
 /-- Identify pre-loop / pre-mutating-call SSA alias bindings (`PreLoopAlias`) eligible for
+`.ensureUnique dst src` emission across `F` using a precomputed shape certificate `cert`:
+requires `ctor0Valid` on empty arrays and static `.arr` shape agreement under `cert`. -/
+def collectEnsureVarsWithCert (F : Fir.Program) (cert : Fir.Shape.ShapeCert) : Src.NatMap VSet :=
+  if !ctor0Valid F.ctors (Fir.arrInfo 0) then .leaf
+  else
+    let selfMut := PreLoopAlias.programMutMasks F
+    mapWithKeyAux (fun f fd =>
+      let mutArgs := collectMutEntryArgs f selfMut .leaf .leaf .leaf .leaf .leaf fd.body
+      collectAliasEnsure (cert.fn f) mutArgs .leaf fd.body) 0 1 F.funs
+
+/-- Identify pre-loop / pre-mutating-call SSA alias bindings (`PreLoopAlias`) eligible for
 `.ensureUnique dst src` emission across `F`: requires `ctor0Valid` on empty arrays and static
 `.arr` shape agreement. -/
 def collectEnsureVars (F : Fir.Program) (natCells : Bool := false) : Src.NatMap VSet :=
   if !ctor0Valid F.ctors (Fir.arrInfo 0) then .leaf
   else
     let (cert, _) := if natCells then Fir.ShapeInfer.runCells F else Fir.ShapeInfer.run F
-    let selfMut := PreLoopAlias.programMutMasks F
-    mapWithKeyAux (fun f fd =>
-      let mutArgs := collectMutEntryArgs f selfMut .leaf .leaf .leaf .leaf .leaf fd.body
-      collectAliasEnsure (cert.fn f) mutArgs .leaf fd.body) 0 1 F.funs
+    collectEnsureVarsWithCert F cert
 
 mutual
 /-- Prune candidate `.ensureUnique x y` bindings whose source `y` is already statically `@unique`
@@ -2405,12 +2485,14 @@ def liveMapCellsFull (F : Fir.Program) (noResetMap : Src.NatMap VSet := .leaf) :
   (bodies, borrows, uniqs)
 
 /-- Array-aware counted-cells (`natCells := true`) ownership producer without `reset`/`reuse`
-(interprocedural `@borrowed` + `@unique` + pruned `ensureUnique` + epoch-borrowed `proj`/`arrGet`). -/
-def liveMapArrCells (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
+using a precomputed shape certificate `cert` (interprocedural `@borrowed` + `@unique` + pruned
+`ensureUnique` + epoch-borrowed `proj`/`arrGet`). -/
+def liveMapArrCellsWithCert (F : Fir.Program) (cert : Fir.Shape.ShapeCert) :
+    Src.NatMap Code × BorrowSigs × UniqSigs :=
   let borrows := inferBorrowsWith F false (natCells := true)
   let annotatedPairs : Src.NatMap (ACode × VSet) := F.funs.map fun fd => annotate .leaf fd.body
   let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
-  let ensureMap0 := collectEnsureVars F (natCells := true)
+  let ensureMap0 := collectEnsureVarsWithCert F cert
   let (uniqs0, jMaps0) := inferUniqsWithJ F borrows annotatedBodies true ensureMap0 (natCells := true)
   let ensureMap := pruneEnsureMap F borrows annotatedBodies uniqs0 jMaps0 ensureMap0 (natCells := true)
   let uniqs := inferUniqs F borrows annotatedBodies true ensureMap (natCells := true)
@@ -2420,6 +2502,12 @@ def liveMapArrCells (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSig
     liveBodyWithAnnotated borrows bs (fd.params.map (·.1)) ab lb (ensureMap.getD f .leaf)
       (natCells := true) (succ := F.known.natSucc)) 0 1 F.funs
   (bodies, borrows, uniqs)
+
+/-- Array-aware counted-cells (`natCells := true`) ownership producer without `reset`/`reuse`
+(interprocedural `@borrowed` + `@unique` + pruned `ensureUnique` + epoch-borrowed `proj`/`arrGet`). -/
+def liveMapArrCells (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
+  let cert := if ctor0Valid F.ctors (Fir.arrInfo 0) then (Fir.ShapeInfer.runCells F).1 else {}
+  liveMapArrCellsWithCert F cert
 
 /-- Counted-cells (`natCells := true`) ownership producer with interprocedural `@borrowed` only
 (fallback when `@unique` masks or `reset`/`reuse` are refused or exceed limits). -/

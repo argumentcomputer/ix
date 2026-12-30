@@ -261,7 +261,7 @@ theorem cells_word_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
-      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd R.wrapSizeId).contains y)
     (real : x < bound)
     {t : Rt.Rc.Array.Ops.Fns} (halloc : R.leafAlloc = some t.alloc)
     (hfns : FnsOk lp t (.packed .w64))

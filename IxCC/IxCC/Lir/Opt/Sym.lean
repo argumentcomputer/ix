@@ -519,7 +519,9 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
             if w == .w64 && a == b then a else .bin .and w a b
     | .or =>
         match a, b with
-        | a, .imm 0 => if w == .w64 then a else .bin .or w a (.imm 0)
+        | a, .imm 0 =>
+            if w == .w64 || isNarrowMaskedBy a w.mask then a
+            else .bin .or w a (.imm 0)
         | _, .imm k =>
             if w.truncate k == w.mask then .imm w.mask
             else if w == .w64 && k == 1 then
@@ -536,9 +538,11 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
             | none => .bin .or w a b
     | .xor =>
         if a == b then .imm 0
-        else match w, a, b with
-        | .w64, a, .imm 0 => a
-        | _, _, _ => .bin .xor w a b
+        else match a, b with
+        | a, .imm 0 =>
+            if w == .w64 || isNarrowMaskedBy a w.mask then a
+            else .bin .xor w a (.imm 0)
+        | _, _ => .bin .xor w a b
     | .shl =>
         match a, b with
         | .imm 0, _ => .imm 0
@@ -1439,6 +1443,16 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
           | .bin .urem .w64 x (.imm d) =>
               let rx := rangeOfCore 3 facts x
               if d != 0 && rx.lo ≤ rx.hi && rx.hi < d.toNat then x else res
+          | .bin .or w x (.imm 0) =>
+              if w != .w64 then
+                let rx := rangeOfCore 3 facts x
+                if rx.lo ≤ rx.hi && rx.hi ≤ w.mask.toNat then x else res
+              else res
+          | .bin .xor w x (.imm 0) =>
+              if w != .w64 then
+                let rx := rangeOfCore 3 facts x
+                if rx.lo ≤ rx.hi && rx.hi ≤ w.mask.toNat then x else res
+              else res
           | _ => res
       | .select c w a b t f =>
           let a' := a.normFactsFuel fuel facts

@@ -334,6 +334,55 @@ def checkStatementWord (p : Program) (f : CId) (op : WordOp) (thm : CId) : Excep
   unless ty.eqv expected do throw s!"word: the theorem does not state {op.leanName .w64}'s equation"
   checkAxiomClosure p thm
 
+/-- Cached `checkStatementWord` threading a per-program `RefsCache`. -/
+def checkStatementWordC (p : Program) (cache : RefsCache) (f : CId) (op : WordOp) (thm : CId) :
+    Except String Unit × RefsCache :=
+  if !statementWordOps.contains op then
+    (.error s!"word: {op.leanName .w64} is not an operation a statement names", cache)
+  else
+    match safeDefn? p f with
+    | some (0, _, _) =>
+      match statementWordEqnType p op f with
+      | none => (.error s!"word: a constant the statement of {op.leanName .w64} names is absent", cache)
+      | some expected =>
+        match p.decl? thm with
+        | some (.thm .safe 0 ty _) =>
+          if p.byStatement.contains thm then
+            (.error "word: the equation was read by its statement; its proof is not in the program", cache)
+          else if !ty.nodesLe maxTermNodes then
+            (.error "word: the statement exceeds the node budget", cache)
+          else if !ty.eqv expected then
+            (.error s!"word: the theorem does not state {op.leanName .w64}'s equation", cache)
+          else
+            checkAxiomClosureC p cache thm
+        | _ => (.error "word: the equation is not a safe level-monomorphic theorem", cache)
+    | _ => (.error s!"word: the subject of {op.leanName .w64} is not a safe level-monomorphic definition", cache)
+
+/-- Cached `checkWord` threading a per-program `RefsCache`. -/
+def checkWordC (cfg : Config) (p : Program) (cache : RefsCache) (f : CId) (w : Width)
+    (op : WordOp) (thm : CId) : Except String Unit × RefsCache :=
+  if !cfg.words then (.error "word: fixed-width words are not enabled", cache)
+  else if w == .w64 && statementWordOps.contains op then checkStatementWordC p cache f op thm
+  else if !(WordOp.primitives w).contains op then
+    (.error s!"word: {op.leanName w} is not a primitive operation", cache)
+  else if !(some (Pinned.addrNat (p.addr f)) == p.known.pins.wordOp? w op) then
+    (.error "word: the address is not the pinned one", cache)
+  else
+    match wordEqnType p w op with
+    | none => (.error s!"word: a constant the statement of {op.leanName w} names is absent", cache)
+    | some expected =>
+      match p.decl? thm with
+      | some (.thm .safe 0 ty _) =>
+        if p.byStatement.contains thm then
+          (.error "word: the equation was read by its statement; its proof is not in the program", cache)
+        else if !ty.nodesLe maxTermNodes then
+          (.error "word: the statement exceeds the node budget", cache)
+        else if !ty.eqv expected then
+          (.error s!"word: the theorem does not state {op.leanName w}'s equation", cache)
+        else
+          checkAxiomClosureC p cache thm
+      | _ => (.error "word: the equation is not a safe level-monomorphic theorem", cache)
+
 /-- **Check `word w op thm` for constant `f`** (the module docstring; a limb component of
 `statementWordOps` at width 64 by `checkStatementWord`). -/
 def checkWord (cfg : Config) (p : Program) (f : CId) (w : Width) (op : WordOp) (thm : CId) :
@@ -466,5 +515,27 @@ def checkLimb (cfg : Config) (p : Program) (pins : Pinned.LimbPins) (f : CId) (o
   unless ty.nodesLe maxTermNodes do throw "limb: the statement exceeds the node budget"
   unless ty.eqv expected do throw s!"limb: the theorem does not state {op.leanName}'s equation"
   checkAxiomClosure p thm
+
+/-- Cached `checkLimb` threading a per-program `RefsCache`. -/
+def checkLimbC (cfg : Config) (p : Program) (cache : RefsCache) (pins : Pinned.LimbPins)
+    (f : CId) (op : LimbOp) (thm : CId) : Except String Unit × RefsCache :=
+  if !cfg.words then (.error "limb: fixed-width words are not enabled", cache)
+  else if !(some (Pinned.addrNat (p.addr f)) == pins.op? op) then
+    (.error s!"limb: {op.leanName} address is not the pinned one", cache)
+  else
+    match limbEqnType p pins op with
+    | none => (.error s!"limb: a constant the statement of {op.leanName} names is absent", cache)
+    | some expected =>
+      match p.decl? thm with
+      | some (.thm .safe 0 ty _) =>
+        if p.byStatement.contains thm then
+          (.error "limb: the equation was read by its statement; its proof is not in the program", cache)
+        else if !ty.nodesLe maxTermNodes then
+          (.error "limb: the statement exceeds the node budget", cache)
+        else if !ty.eqv expected then
+          (.error s!"limb: the theorem does not state {op.leanName}'s equation", cache)
+        else
+          checkAxiomClosureC p cache thm
+      | _ => (.error "limb: the equation is not a safe level-monomorphic theorem", cache)
 
 end IxCC.Src.Table
