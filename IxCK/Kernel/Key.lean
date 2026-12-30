@@ -874,8 +874,10 @@ private theorem getU64_eq_slice {x y : ByteArray} {off : Nat}
   · exact h6
   · exact h7
 
-/-- Inline 8×`UInt64` equality of two 64-byte `ByteArray`s. -/
-@[inline] def addrEq64 (x y : @& ByteArray) (hx : x.size = 64) (hy : y.size = 64) : Bool :=
+/-- Out-of-line 8×`UInt64` equality of two 64-byte `ByteArray`s, reached only
+when `ByteArray` pointer equality fails and cached 64-bit hashes match. Keeping
+this non-inline lets `Key.beqPtr` inline compactly into callers. -/
+@[noinline] def addrEq64 (x y : @& ByteArray) (hx : x.size = 64) (hy : y.size = 64) : Bool :=
   getU64 x 0 (by omega) == getU64 y 0 (by omega) &&
   getU64 x 8 (by omega) == getU64 y 8 (by omega) &&
   getU64 x 16 (by omega) == getU64 y 16 (by omega) &&
@@ -972,32 +974,184 @@ private theorem instBEqAddress_beq_eq_decide (a b : Address) :
   funext a b
   rw [instBEqAddress_beq_eq_decide, addrBeqFast_eq]
 
+/-- Fast O(1) constructor-tag index for `Role`, proved equal to `Role.toIdx`. -/
+@[inline] def Role.toIdxFast (r : Role) : Nat := r.ctorIdx
+
+theorem Role.toIdx_eq_ctorIdx (r : Role) : r.toIdx = r.ctorIdx := by
+  cases r <;> rfl
+
+@[csimp] theorem Role.toIdx_eq_toIdxFast : @Role.toIdx = @Role.toIdxFast := by
+  funext r; exact Role.toIdx_eq_ctorIdx r
+
+/-- Fast tag-index equality for `Role` via `Role.toIdx` (`Role.ctorIdx`). -/
+@[inline] def Role.beqFast (r₁ r₂ : Role) : Bool :=
+  r₁.toIdx == r₂.toIdx
+
+private theorem Role.beqFast_eq (r₁ r₂ : Role) :
+    Role.beqFast r₁ r₂ = decide (r₁ = r₂) := by
+  unfold Role.beqFast
+  by_cases h : r₁ = r₂
+  · subst h; simp
+  · have hne : r₁.toIdx ≠ r₂.toIdx := fun he => h (Role.toIdx_inj he)
+    simp [h, hne]
+
+/-- Non-inline recursive helper for derived (`Key.aux`) key equality in `.anon`
+mode: checks pointer identity, cached 64-bit hash, and 8×`UInt64` address
+equality at every nesting level without re-allocating `.aux` nodes. -/
+def Key.beqAuxAnonSub : (a b : @& Key .anon) →
+    { res : Bool // res = decide (a = b) }
+  | .id x, .id y =>
+    ⟨addrBeqFast x y, by rw [addrBeqFast_eq]; simp⟩
+  | .role r₁, .role r₂ =>
+    ⟨Role.beqFast r₁ r₂, by rw [Role.beqFast_eq]; simp⟩
+  | .aux k₁ d₁, .aux k₂ d₂ =>
+    if hd : d₁ == d₂ then
+      ⟨withPtrEq k₁ k₂
+        (fun _ => k₁.hashData == k₂.hashData && (Key.beqAuxAnonSub k₁ k₂).1)
+        (fun h => by subst h; simp [(Key.beqAuxAnonSub k₁ k₁).2]),
+       by
+         have hd' : d₁ = d₂ := eq_of_beq hd
+         subst hd'
+         show (k₁.hashData == k₂.hashData && (Key.beqAuxAnonSub k₁ k₂).1) =
+           decide (Key.aux k₁ d₁ = Key.aux k₂ d₁)
+         rw [(Key.beqAuxAnonSub k₁ k₂).2]
+         by_cases hk : k₁ = k₂
+         · subst hk; simp
+         · simp [hk]⟩
+    else
+      ⟨false, by
+        have hd' : d₁ ≠ d₂ := fun h => hd (by simp [h])
+        simp [hd']⟩
+  | .id _, .role _ | .id _, .aux _ _
+  | .role _, .id _ | .role _, .aux _ _
+  | .aux _ _, .id _ | .aux _ _, .role _ =>
+    ⟨false, by simp⟩
+
+/-- Non-inline recursive helper for derived (`Key.aux`) key equality in `.meta`
+mode. -/
+def Key.beqAuxMetaSub : (a b : @& Key .meta) →
+    { res : Bool // res = decide (a = b) }
+  | .id x, .id y =>
+    ⟨addrBeqFast x y, by rw [addrBeqFast_eq]; simp⟩
+  | .role r₁, .role r₂ =>
+    ⟨Role.beqFast r₁ r₂, by rw [Role.beqFast_eq]; simp⟩
+  | .aux k₁ d₁, .aux k₂ d₂ =>
+    if hd : d₁ == d₂ then
+      ⟨withPtrEq k₁ k₂
+        (fun _ => k₁.hashData == k₂.hashData && (Key.beqAuxMetaSub k₁ k₂).1)
+        (fun h => by subst h; simp [(Key.beqAuxMetaSub k₁ k₁).2]),
+       by
+         have hd' : d₁ = d₂ := eq_of_beq hd
+         subst hd'
+         show (k₁.hashData == k₂.hashData && (Key.beqAuxMetaSub k₁ k₂).1) =
+           decide (Key.aux k₁ d₁ = Key.aux k₂ d₁)
+         rw [(Key.beqAuxMetaSub k₁ k₂).2]
+         by_cases hk : k₁ = k₂
+         · subst hk; simp
+         · simp [hk]⟩
+    else
+      ⟨false, by
+        have hd' : d₁ ≠ d₂ := fun h => hd (by simp [h])
+        simp [hd']⟩
+  | .id _, .role _ | .id _, .aux _ _
+  | .role _, .id _ | .role _, .aux _ _
+  | .aux _ _, .id _ | .aux _ _, .role _ =>
+    ⟨false, by simp⟩
+
+/-- Non-inline recursive helper for derived (`Key.aux`) key equality in `.source`
+mode. -/
+def Key.beqAuxSourceSub : (a b : @& Key .source) →
+    { res : Bool // res = decide (a = b) }
+  | .id x, .id y =>
+    ⟨x == y, by simp [BEq.beq, Name.beq]⟩
+  | .role r₁, .role r₂ =>
+    ⟨Role.beqFast r₁ r₂, by rw [Role.beqFast_eq]; simp⟩
+  | .aux k₁ d₁, .aux k₂ d₂ =>
+    if hd : d₁ == d₂ then
+      ⟨withPtrEq k₁ k₂
+        (fun _ => k₁.hashData == k₂.hashData && (Key.beqAuxSourceSub k₁ k₂).1)
+        (fun h => by subst h; simp [(Key.beqAuxSourceSub k₁ k₁).2]),
+       by
+         have hd' : d₁ = d₂ := eq_of_beq hd
+         subst hd'
+         show (k₁.hashData == k₂.hashData && (Key.beqAuxSourceSub k₁ k₂).1) =
+           decide (Key.aux k₁ d₁ = Key.aux k₂ d₁)
+         rw [(Key.beqAuxSourceSub k₁ k₂).2]
+         by_cases hk : k₁ = k₂
+         · subst hk; simp
+         · simp [hk]⟩
+    else
+      ⟨false, by
+        have hd' : d₁ ≠ d₂ := fun h => hd (by simp [h])
+        simp [hd']⟩
+  | .id _, .role _ | .id _, .aux _ _
+  | .role _, .id _ | .role _, .aux _ _
+  | .aux _ _, .id _ | .aux _ _, .role _ =>
+    ⟨false, by simp⟩
+
 /-- Non-inline recursive helper for derived (`Key.aux`) key equality. -/
-@[specialize md] def Key.beqAux (a b : @& Key md) : Bool :=
-  match a, b with
-  | .aux k₁ d₁, .aux k₂ d₂ => d₁ == d₂ && Key.beq k₁ k₂
-  | _, _ => false
+@[inline] def Key.beqAux : {md : Mode} → (a b : @& Key md) → Bool
+  | .anon, a, b => (Key.beqAuxAnonSub a b).1
+  | .meta, a, b => (Key.beqAuxMetaSub a b).1
+  | .source, a, b => (Key.beqAuxSourceSub a b).1
+
+private theorem Key.beqAux_eq {md : Mode} (a b : Key md) :
+    Key.beqAux a b = decide (a = b) := by
+  cases md
+  · exact (Key.beqAuxAnonSub a b).2
+  · exact (Key.beqAuxMetaSub a b).2
+  · exact (Key.beqAuxSourceSub a b).2
 
 /-- Inline structural comparison after pointer and cached-hash checks: compares
-32-byte addresses via `addrBeqFast`, names via `Name.beq` (`Name.beqPtr`),
-roles by tag, and derived keys via `Key.beqAux`. -/
+64-byte addresses via `addrBeqFast`, names via `Name.beq` (`Name.beqPtr`),
+roles via `Role.toIdx`, and derived keys via `Key.beqAux` without re-allocating
+`.aux` nodes. -/
 @[inline] def Key.beqStruct : {md : Mode} → (a b : @& Key md) → Bool
   | .anon, .id x, .id y => addrBeqFast x y
   | .meta, .id x, .id y => addrBeqFast x y
   | .source, .id x, .id y => x == y
-  | _, .role r₁, .role r₂ => r₁ == r₂
-  | _, a@(.aux _ _), b@(.aux _ _) => Key.beqAux a b
+  | _, .role r₁, .role r₂ => Role.beqFast r₁ r₂
+  | .anon, .aux k₁ d₁, .aux k₂ d₂ =>
+    d₁ == d₂ &&
+      withPtrEq k₁ k₂
+        (fun _ => k₁.hashData == k₂.hashData && (Key.beqAuxAnonSub k₁ k₂).1)
+        (fun h => by subst h; simp [(Key.beqAuxAnonSub k₁ k₁).2])
+  | .meta, .aux k₁ d₁, .aux k₂ d₂ =>
+    d₁ == d₂ &&
+      withPtrEq k₁ k₂
+        (fun _ => k₁.hashData == k₂.hashData && (Key.beqAuxMetaSub k₁ k₂).1)
+        (fun h => by subst h; simp [(Key.beqAuxMetaSub k₁ k₁).2])
+  | .source, .aux k₁ d₁, .aux k₂ d₂ =>
+    d₁ == d₂ &&
+      withPtrEq k₁ k₂
+        (fun _ => k₁.hashData == k₂.hashData && (Key.beqAuxSourceSub k₁ k₂).1)
+        (fun h => by subst h; simp [(Key.beqAuxSourceSub k₁ k₁).2])
   | _, _, _ => false
 
 private theorem Key.beqStruct_eq {md : Mode} (a b : Key md) :
     Key.beqStruct a b = decide (a = b) := by
   cases md <;> cases a <;> cases b <;>
-    simp [Key.beqStruct, Key.beqAux, Key.beq, addrBeqFast_eq, BEq.beq, Name.beq, Bool.and_comm]
+    simp [Key.beqStruct, Role.beqFast_eq, addrBeqFast_eq, BEq.beq, Name.beq]
+  · rename_i k₁ d₁ k₂ d₂
+    show (decide (d₁ = d₂) && (decide (k₁.hashData = k₂.hashData) && (Key.beqAuxAnonSub k₁ k₂).1)) =
+      (decide (k₁ = k₂) && decide (d₁ = d₂))
+    rw [(Key.beqAuxAnonSub k₁ k₂).2]
+    by_cases hd : d₁ = d₂ <;> by_cases hk : k₁ = k₂ <;> simp [hd, hk]
+  · rename_i k₁ d₁ k₂ d₂
+    show (decide (d₁ = d₂) && (decide (k₁.hashData = k₂.hashData) && (Key.beqAuxMetaSub k₁ k₂).1)) =
+      (decide (k₁ = k₂) && decide (d₁ = d₂))
+    rw [(Key.beqAuxMetaSub k₁ k₂).2]
+    by_cases hd : d₁ = d₂ <;> by_cases hk : k₁ = k₂ <;> simp [hd, hk]
+  · rename_i k₁ d₁ k₂ d₂
+    show (decide (d₁ = d₂) && (decide (k₁.hashData = k₂.hashData) && (Key.beqAuxSourceSub k₁ k₂).1)) =
+      (decide (k₁ = k₂) && decide (d₁ = d₂))
+    rw [(Key.beqAuxSourceSub k₁ k₂).2]
+    by_cases hd : d₁ = d₂ <;> by_cases hk : k₁ = k₂ <;> simp [hd, hk]
 
 /-- Key equality in `Name`'s shape: **pointer**, then the **cached hash**,
 then the mode-specialized structural comparison. The implementation of
 `Key.beq`; `Key.beqPtr_eq` proves all guards redundant. -/
-@[inline, specialize md] def Key.beqPtr {md : Mode} (a b : Key md) : Bool :=
+@[inline, specialize md] def Key.beqPtr {md : Mode} (a b : @& Key md) : Bool :=
   match md with
   | .anon =>
     withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
@@ -1026,9 +1180,21 @@ theorem Key.beqPtr_eq (a b : Key md) : Key.beqPtr a b = decide (a = b) := by
 @[csimp] theorem Key.beq_eq_beqPtr : @Key.beq = @Key.beqPtr := by
   funext md a b; exact (Key.beqPtr_eq a b).symm
 
+/-- Fast `BEq (Key md)` instance dispatching directly to `Key.beqPtr` so
+downstream `Std.HashMap (Key md) _` and `==` sites do not inherit the
+pre-`@[csimp]` `Key.beq` body from `instBEqKey`. -/
+@[instance_reducible, inline] def instBEqKeyFast {md : Mode} : BEq (Key md) := ⟨Key.beqPtr⟩
+
+@[csimp] theorem instBEqKey_eq_fast : @instBEqKey = @instBEqKeyFast := by
+  funext md
+  change BEq.mk (Key.beq (md := md)) = BEq.mk (Key.beqPtr (md := md))
+  congr 1
+  funext a b
+  exact (Key.beqPtr_eq a b).symm
+
 /-- Fast `DecidableEq (Key md)` using pointer identity, cached 64-bit hash,
-and 4×`UInt64` address equality (`Key.beqPtr`). -/
-@[inline, specialize md] def Key.decEqFast {md : Mode} (a b : Key md) : Decidable (a = b) :=
+and 8×`UInt64` address equality (`Key.beqPtr`). -/
+@[inline, specialize md] def Key.decEqFast {md : Mode} (a b : @& Key md) : Decidable (a = b) :=
   if h : Key.beqPtr a b = true then
     isTrue (of_decide_eq_true (by rwa [← Key.beqPtr_eq]))
   else
@@ -1038,6 +1204,14 @@ and 4×`UInt64` address equality (`Key.beqPtr`). -/
 
 @[csimp] theorem instDecidableEqKey_decEq_eq_fast :
     @instDecidableEqKey.decEq = @Key.decEqFast := by
+  funext md a b
+  exact Subsingleton.elim _ _
+
+/-- Fast `DecidableEq (Key md)` instance dispatching directly to
+`Key.decEqFast` so downstream `decide (a = b)` / `if a = b` sites do not
+inherit the pre-`@[csimp]` `instDecidableEqKey.decEq` body. -/
+@[csimp] theorem instDecidableEqKey_eq_fast :
+    @instDecidableEqKey = @Key.decEqFast := by
   funext md a b
   exact Subsingleton.elim _ _
 

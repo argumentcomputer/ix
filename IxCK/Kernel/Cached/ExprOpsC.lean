@@ -43,9 +43,29 @@ def getAppArgsAccC : Expr md → List (Expr md) → List (Expr md)
 @[inline] def getAppArgsC (e : Expr md) : List (Expr md) := getAppArgsAccC e []
 
 /-- The number of arguments in an application spine, without allocating. -/
-def appSpineLen : Expr md → Nat → Nat
+def appSpineLen : @& Expr md → Nat → Nat
   | .app f _ .., n => appSpineLen f (n + 1)
   | _, n => n
+
+private theorem appSpineLen_add (e : Expr md) : ∀ n : Nat,
+    appSpineLen e n = appSpineLen e 0 + n := by
+  induction e with
+  | app f a ihf _ =>
+    intro n
+    rw [appSpineLen, ihf (n + 1), appSpineLen, ihf 1]
+    omega
+  | _ => intro n; simp [appSpineLen]
+
+/-- Mode-specialized persistent dummy expressions (`m_rc = 0`, zero atomic RC
+operations in `Array.replicate`). -/
+def dummyExprAnon : Expr .anon := .bvar 0
+def dummyExprMeta : Expr .meta := .bvar 0
+def dummyExprSource : Expr .source := .bvar 0
+
+@[inline] def dummyExpr : {md : Mode} → Expr md
+  | .anon => dummyExprAnon
+  | .meta => dummyExprMeta
+  | .source => dummyExprSource
 
 /-- Fill an array of length `appSpineLen e 0` with the spine arguments of `e`,
 walking from the outermost argument backward (no intermediate list). -/
@@ -53,11 +73,146 @@ def getAppArgsArrGo : Expr md → Nat → Array (Expr md) → Array (Expr md)
   | .app f a .., i + 1, acc => getAppArgsArrGo f i (acc.set! i a)
   | _, _, acc => acc
 
+/-- Proof-indexed spine-argument filler: zero bounds checks, zero `Inhabited`
+overhead, borrowed spine traversal. -/
+def getAppArgsArrFastGo : (e : @& Expr md) → (i : Nat) → (acc : Array (Expr md)) →
+    i ≤ acc.size → Array (Expr md)
+  | .app f a .., i + 1, acc, h =>
+    getAppArgsArrFastGo f i (acc.set i a (by omega)) (by rw [Array.size_set]; omega)
+  | _, _, acc, _ => acc
+
+private theorem getAppArgsArrFastGo_eq_go : ∀ (e : Expr md) (i : Nat)
+    (acc1 acc2 : Array (Expr md)) (h1 : i ≤ acc1.size),
+    i = appSpineLen e 0 → acc1.size = acc2.size → acc1.toList.drop i = acc2.toList.drop i →
+    getAppArgsArrFastGo e i acc1 h1 = getAppArgsArrGo e i acc2
+  | .app f a, i + 1, acc1, acc2, h1, hi, hsz, hdrop => by
+    have hfl : i = appSpineLen f 0 := by
+      rw [appSpineLen, appSpineLen_add] at hi; omega
+    have hsz' : (acc1.set i a (by omega)).size = (acc2.set! i a).size := by
+      simp [hsz]
+    have hdrop' : (acc1.set i a (by omega)).toList.drop i = (acc2.set! i a).toList.drop i := by
+      have hi2 : i < acc2.size := by omega
+      rw [Array.set!_eq_setIfInBounds, Array.toList_set, Array.toList_setIfInBounds]
+      have hlen1 : i < (acc1.toList.set i a).length := by simp; omega
+      have hlen2 : i < (acc2.toList.set i a).length := by simp [hi2]
+      rw [List.drop_eq_getElem_cons hlen1, List.drop_eq_getElem_cons hlen2]
+      simp only [List.getElem_set_self, List.drop_set_of_lt (Nat.lt_succ_self i), hdrop]
+    exact getAppArgsArrFastGo_eq_go f i _ _ _ hfl hsz' hdrop'
+  | .app f a, 0, _, _, _, hi, _, _ => by
+    rw [appSpineLen, appSpineLen_add] at hi; omega
+  | .bvar _, i, acc1, acc2, _, hi, _, hdrop
+  | .fvar .., i, acc1, acc2, _, hi, _, hdrop
+  | .sort _, i, acc1, acc2, _, hi, _, hdrop
+  | .const .., i, acc1, acc2, _, hi, _, hdrop
+  | .lit _, i, acc1, acc2, _, hi, _, hdrop
+  | .lam .., i, acc1, acc2, _, hi, _, hdrop
+  | .forallE .., i, acc1, acc2, _, hi, _, hdrop
+  | .letE .., i, acc1, acc2, _, hi, _, hdrop
+  | .proj .., i, acc1, acc2, _, hi, _, hdrop => by
+    have h0 : i = 0 := by simpa [appSpineLen] using hi
+    subst h0
+    simp only [getAppArgsArrFastGo, getAppArgsArrGo]
+    exact Array.toList_inj.mp (by simpa using hdrop)
+
 /-- The arguments of an application spine as an `Array`, outermost last,
 in one exact-sized allocation without building an intermediate `List`. -/
-@[inline] def getAppArgsArr (e : Expr md) : Array (Expr md) :=
+def getAppArgsArr (e : Expr md) : Array (Expr md) :=
   let n := appSpineLen e 0
   getAppArgsArrGo e n (Array.replicate n e)
+
+/-- Fast runtime implementation of `getAppArgsArr`: inline 0/1/2-arg fast paths,
+persistent `dummyExpr` (zero atomic RC ops in `Array.replicate`), and proof-indexed
+`Array.set` (zero bounds checks). Swapped in for `getAppArgsArr` via `@[csimp]`. -/
+@[inline, specialize md] def getAppArgsArrFast (e : @& Expr md) : Array (Expr md) :=
+  match e with
+  | .app f a .. =>
+    match f with
+    | .app f2 a2 .. =>
+      match f2 with
+      | .app .. =>
+        let n := appSpineLen f2 2
+        getAppArgsArrFastGo e n (Array.replicate n dummyExpr) (by simp)
+      | _ => #[a2, a]
+    | _ => #[a]
+  | _ => #[]
+
+private theorem getAppArgsArrFast_eq (e : Expr md) :
+    getAppArgsArrFast e = getAppArgsArr e := by
+  cases e with
+  | app f a =>
+    cases f with
+    | app f2 a2 =>
+      cases f2 with
+      | app f3 a3 =>
+        have hn : appSpineLen (.app f3 a3) 2 = appSpineLen (.app (.app (.app f3 a3) a2) a) 0 := by
+          simp only [appSpineLen]
+        simp only [getAppArgsArrFast, getAppArgsArr, hn]
+        exact getAppArgsArrFastGo_eq_go _ _ _ _ _ rfl (by simp) (by simp)
+      | _ =>
+        apply Array.toList_inj.mp
+        simp [getAppArgsArrFast, getAppArgsArr, appSpineLen, getAppArgsArrGo,
+          Array.toList_setIfInBounds]
+    | _ =>
+      simp [getAppArgsArrFast, getAppArgsArr, appSpineLen, getAppArgsArrGo]
+  | _ =>
+    simp [getAppArgsArrFast, getAppArgsArr, appSpineLen, getAppArgsArrGo]
+
+@[csimp] theorem getAppArgsArr_eq_fast : @getAppArgsArr = @getAppArgsArrFast := by
+  funext md e
+  exact (getAppArgsArrFast_eq e).symm
+
+/-- Single-pass spine-head and argument-array filler (proof-indexed `Array.set`). -/
+def getAppFnArgsArrGo : (e : @& Expr md) → (i : Nat) → (acc : Array (Expr md)) →
+    i ≤ acc.size → Expr md × Array (Expr md)
+  | .app f a .., i + 1, acc, h =>
+    getAppFnArgsArrGo f i (acc.set i a (by omega)) (by rw [Array.size_set]; omega)
+  | e, _, acc, _ => (e, acc)
+
+private theorem getAppFnArgsArrGo_eq : ∀ (e : Expr md) (i : Nat)
+    (acc : Array (Expr md)) (h : i ≤ acc.size),
+    i = appSpineLen e 0 →
+    getAppFnArgsArrGo e i acc h = (e.getAppFn, getAppArgsArrFastGo e i acc h)
+  | .app f a, i + 1, acc, h, hi => by
+    have hfl : i = appSpineLen f 0 := by
+      rw [appSpineLen, appSpineLen_add] at hi; omega
+    exact getAppFnArgsArrGo_eq f i (acc.set i a (by omega)) _ hfl
+  | .app f a, 0, _, _, hi => by
+    rw [appSpineLen, appSpineLen_add] at hi; omega
+  | .bvar _, _, _, _, _ | .fvar .., _, _, _, _ | .sort _, _, _, _, _
+  | .const .., _, _, _, _ | .lit _, _, _, _, _ | .lam .., _, _, _, _
+  | .forallE .., _, _, _, _ | .letE .., _, _, _, _ | .proj .., _, _, _, _ => rfl
+
+/-- Extract the application head and argument array together without walking the
+spine twice: 0/1/2-arg inline fast paths, persistent `dummyExpr`, proof-indexed `set`. -/
+@[inline, specialize md] def getAppFnArgsArr (e : @& Expr md) : Expr md × Array (Expr md) :=
+  match e with
+  | .app f a .. =>
+    match f with
+    | .app f2 a2 .. =>
+      match f2 with
+      | .app .. =>
+        let n := appSpineLen f2 2
+        getAppFnArgsArrGo e n (Array.replicate n dummyExpr) (by simp)
+      | _ => (f2, #[a2, a])
+    | _ => (f, #[a])
+  | _ => (e, #[])
+
+theorem getAppFnArgsArr_eq (e : Expr md) :
+    getAppFnArgsArr e = (e.getAppFn, e.getAppArgsArr) := by
+  rw [← getAppArgsArrFast_eq]
+  cases e with
+  | app f a =>
+    cases f with
+    | app f2 a2 =>
+      cases f2 with
+      | app f3 a3 =>
+        have hn : appSpineLen (.app f3 a3) 2 = appSpineLen (.app (.app (.app f3 a3) a2) a) 0 := by
+          simp only [appSpineLen]
+        simp only [getAppFnArgsArr, getAppArgsArrFast]
+        exact getAppFnArgsArrGo_eq _ _ _ _ hn
+      | _ => rfl
+    | _ => rfl
+  | _ => rfl
 
 /-- Apply `f` to the argument range `args[i:j]`. -/
 @[specialize md] def mkAppRange (f : Expr md) (args : @& Array (Expr md)) (i j : Nat) : Expr md :=
@@ -234,9 +389,156 @@ structure PKey where
 instance : BEq PKey := ⟨fun a b => a.val == b.val⟩
 instance : Hashable PKey := ⟨fun k => hash64 (UInt64.ofNat k.val)⟩
 
-/-- The hash-map table: the incumbent's `Std.HashMap`, keyed by the
-packed address instead of the structural pair. -/
-abbrev HTab (s : Expr md → Nat → Expr md) := Std.HashMap PKey (PEnt s)
+/-- Full-avalanche 64-bit hash of `(addr, c)` with uniform entropy in the low
+bits for power-of-2 bitmask open addressing (`hkey.toUSize &&& mask`). -/
+@[inline] def pkeyHash (addr : USize) (c : Nat) : UInt64 :=
+  let x := (addr.toUInt64 >>> 3) ^^^ (UInt64.ofNat c * 0x9e3779b97f4a7c15)
+  let x := x * 0xbf58476d1ce4e5b9
+  x ^^^ (x >>> 32) ^^^ (x >>> 16)
+
+theorem usize_land_le (a b : USize) : (a &&& b).toNat ≤ b.toNat := by
+  rw [USize.toNat_and]
+  exact Nat.and_le_right
+
+theorem usize_size_ge : 2 ^ 32 ≤ USize.size := by
+  rcases System.Platform.numBits_eq with h | h <;> simp [USize.size, h]
+
+theorem usize_toNat_ofNat_lt {n : Nat} (h : n < 2 ^ 32) : (USize.ofNat n).toNat = n := by
+  have hs : n < USize.size := Nat.lt_of_lt_of_le h usize_size_ge
+  exact USize.toNat_ofNat_of_lt hs
+
+theorem usize_sub_one_lt {x : USize} (h : x ≠ 0) : (x - 1).toNat < x.toNat := by
+  have hx : 0 < x.toNat := match Nat.eq_zero_or_pos x.toNat with
+    | .inl h0 => absurd (USize.toNat_inj.mp (by simpa using h0)) h
+    | .inr hp => hp
+  have hlt := USize.toNat_lt_size x
+  have h1 : (1 : USize).toNat = 1 := USize.toNat_one
+  rw [USize.toNat_sub, h1]
+  have hmod : (USize.size - 1 + x.toNat) % USize.size = x.toNat - 1 := by
+    rw [show USize.size - 1 + x.toNat = (x.toNat - 1) + USize.size by omega,
+      Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+  rw [hmod]
+  omega
+
+/-- One slot of the flat open-addressed substitution memo table:
+either `.empty` (scalar tag, 0 allocations) or `.occ` holding the 64-bit hash key,
+the input node, its rebuilt value, the cursor, and the self-proving equality.
+Replaces `Option` + `PEnt` + `AssocList.cons` (3 heap objects → 1, 0 pointer chasing). -/
+inductive FlatSlot (s : Expr md → Nat → Expr md) where
+  | empty
+  | occ (key : UInt64) (node val : Expr md) (depth : Nat) (eq : val = s node depth)
+
+instance : Inhabited (FlatSlot s) := ⟨.empty⟩
+
+/-- Flat open-addressed linear-probing memo table for substitution walks.
+Starts at capacity 64, doubles at 50% load (`count ≥ mask >>> 1`), uses
+proof-indexed `uget`/`uset` (zero bounds checks), and has no table invariant
+beyond `hmask : mask.toNat + 1 = slots.size`. -/
+structure FlatTab (s : Expr md → Nat → Expr md) where
+  slots : Array (FlatSlot s)
+  count : USize
+  mask : USize
+  hmask : mask.toNat + 1 = slots.size
+
+/-- Initial flat table of capacity 16 containing one entry (zero probing). -/
+@[inline] def FlatTab.singleton {s : Expr md → Nat → Expr md}
+    (hkey : UInt64) (node val : Expr md) (c : Nat) (eq : val = s node c) : FlatTab s :=
+  let slots : Array (FlatSlot s) := Array.replicate 16 .empty
+  let idx : USize := hkey.toUSize &&& 15
+  have h15 : (15 : USize).toNat = 15 := usize_toNat_ofNat_lt (by decide)
+  have hlt : idx.toNat < slots.size := by
+    have hle : idx.toNat ≤ (15 : USize).toNat := usize_land_le hkey.toUSize 15
+    simp only [slots, Array.size_replicate, h15] at hle ⊢
+    omega
+  { slots := slots.uset idx (.occ hkey node val c eq) hlt
+    count := 1
+    mask := 15
+    hmask := by simp [slots, Array.uset, h15] }
+
+/-- Linear-probing slot lookup: returns the matching slot index `≤ mask`,
+or `mask + 1` on miss. Zero allocations, unboxed `USize` loop. -/
+def FlatTab.probeIdx {s : Expr md → Nat → Expr md}
+    (slots : @& Array (FlatSlot s)) (mask : USize) (hmask : mask.toNat + 1 = slots.size)
+    (hkey : UInt64) (c : Nat) (fuel : USize) (idx : USize) : USize :=
+  if hf : fuel == 0 then mask + 1
+  else
+    let idx' := idx &&& mask
+    have hlt : idx'.toNat < slots.size := by
+      have : idx'.toNat ≤ mask.toNat := usize_land_le idx mask; omega
+    match slots[idx']'hlt with
+    | .empty => mask + 1
+    | .occ k' _ _ depth _ =>
+      if k' == hkey && depth == c then idx'
+      else probeIdx slots mask hmask hkey c (fuel - 1) (idx' + 1)
+termination_by fuel.toNat
+decreasing_by
+  exact usize_sub_one_lt (by intro h0; subst h0; simp at hf)
+
+/-- Linear-probing in-place insertion into `slots`, preserving `slots.size`. -/
+def FlatTab.putGo {s : Expr md → Nat → Expr md}
+    (slots : Array (FlatSlot s)) (mask : USize) (hmask : mask.toNat + 1 = slots.size)
+    (hkey : UInt64) (c : Nat) (slot : FlatSlot s) (fuel : USize) (idx : USize) :
+    { a : Array (FlatSlot s) // a.size = slots.size } :=
+  if hf : fuel == 0 then ⟨slots, rfl⟩
+  else
+    let idx' := idx &&& mask
+    have hlt : idx'.toNat < slots.size := by
+      have : idx'.toNat ≤ mask.toNat := usize_land_le idx mask; omega
+    match slots[idx']'hlt with
+    | .empty => ⟨slots.uset idx' slot hlt, by simp [Array.uset]⟩
+    | .occ k' _ _ depth _ =>
+      if k' == hkey && depth == c then
+        ⟨slots.uset idx' slot hlt, by simp [Array.uset]⟩
+      else
+        putGo slots mask hmask hkey c slot (fuel - 1) (idx' + 1)
+termination_by fuel.toNat
+decreasing_by
+  exact usize_sub_one_lt (by intro h0; subst h0; simp at hf)
+
+/-- Rehash all occupied slots from `old` into `dst` (double capacity, zero `hash64`). -/
+def FlatTab.rehashGo {s : Expr md → Nat → Expr md}
+    (old : @& Array (FlatSlot s)) (i : Nat)
+    (dst : Array (FlatSlot s)) (newMask : USize) (hmask : newMask.toNat + 1 = dst.size) :
+    { a : Array (FlatSlot s) // a.size = dst.size } :=
+  if h : i < old.size then
+    match old[i]'h with
+    | .empty => rehashGo old (i + 1) dst newMask hmask
+    | slot@(.occ hkey _ _ depth _) =>
+      let ⟨dst', hsz⟩ := putGo dst newMask hmask hkey depth slot (newMask + 1) hkey.toUSize
+      let ⟨res, hsz2⟩ := rehashGo old (i + 1) dst' newMask (hsz ▸ hmask)
+      ⟨res, hsz2.trans hsz⟩
+  else ⟨dst, rfl⟩
+termination_by old.size - i
+
+/-- Insert into a flat table, doubling capacity at 50% load (`count ≥ mask >>> 1`). -/
+def FlatTab.insert {s : Expr md → Nat → Expr md} (t : FlatTab s)
+    (hkey : UInt64) (node val : Expr md) (c : Nat) (eq : val = s node c) : FlatTab s :=
+  let ⟨slots, count, mask, hmask⟩ := t
+  let slot := FlatSlot.occ hkey node val c eq
+  if count ≥ (mask >>> 1) then
+    if hcap : mask < 268435456 then
+      let newCap := slots.size * 2
+      have hmlt : mask.toNat < 268435456 := by
+        have h1 := USize.lt_iff_toNat_lt.mp hcap
+        have h2 : (268435456 : USize).toNat = 268435456 := usize_toNat_ofNat_lt (by decide)
+        omega
+      let newMask : USize := USize.ofNat (newCap - 1)
+      have hnm : newMask.toNat + 1 = (Array.replicate newCap (.empty : FlatSlot s)).size := by
+        have hlt2 : newCap - 1 < 2 ^ 32 := by omega
+        rw [usize_toNat_ofNat_lt hlt2, Array.size_replicate]
+        omega
+      let ⟨dst, hdst⟩ := rehashGo slots 0 (Array.replicate newCap .empty) newMask hnm
+      let ⟨dst2, hdst2⟩ := putGo dst newMask (hdst ▸ hnm) hkey c slot (newMask + 1) hkey.toUSize
+      { slots := dst2, count := count + 1, mask := newMask, hmask := by rw [hdst2, hdst, hnm] }
+    else
+      let ⟨slots', hsz⟩ := putGo slots mask hmask hkey c slot (mask + 1) hkey.toUSize
+      { slots := slots', count := count + 1, mask := mask, hmask := by rw [hsz, hmask] }
+  else
+    let ⟨slots', hsz⟩ := putGo slots mask hmask hkey c slot (mask + 1) hkey.toUSize
+    { slots := slots', count := count + 1, mask := mask, hmask := by rw [hsz, hmask] }
+
+/-- The flat open-addressed substitution memo table. -/
+abbrev HTab (s : Expr md → Nat → Expr md) := FlatTab s
 
 /-- The pointer-keyed memo: absent until the first shared compound
 node. -/
@@ -247,32 +549,54 @@ beside the memo. -/
 abbrev ResXP (s : Expr md → Nat → Expr md) (e : Expr md) (c : Nat) :=
   { r : (Expr md) // r = s e c } × MemoXP s
 
-/-- The record: the entry under its packed key, in the table or in a
-fresh one. -/
+/-- Record an entry under its 64-bit hash key in the flat table (or create a
+fresh 64-slot table on first shared node). -/
+@[inline] def MemoXP.insertFlat {s : Expr md → Nat → Expr md} (memo : MemoXP s)
+    (hkey : UInt64) (node val : Expr md) (c : Nat) (eq : val = s node c) : MemoXP s :=
+  match memo with
+  | none => some (FlatTab.singleton hkey node val c eq)
+  | some m => some (m.insert hkey node val c eq)
+
+/-- Compatibility wrapper for `MemoXP.insert`. -/
 @[inline] def MemoXP.insert {s : Expr md → Nat → Expr md} (memo : MemoXP s) (key : Nat)
     (p : PEnt s) : MemoXP s :=
-  match memo with
-  | none => some (({} : HTab s).insert ⟨key⟩ p)
-  | some m => some (m.insert ⟨key⟩ p)
+  memo.insertFlat (hash64 (UInt64.ofNat key)) p.node p.val p.depth p.eq
 
-/-- The shared-node step over the pointer-keyed memo: the address
-read, the probe, the validated hit — else the descent and the record
-under the key read BEFORE the descent (the result is a `Squash`, so
-the address is unobservable: `withAddr`). -/
-@[inline] def MemoXP.shared {s : Expr md → Nat → Expr md} (memo : MemoXP s) (e : Expr md) (c : Nat)
+/-- The shared-node step over the flat open-addressed pointer-keyed memo:
+the address read, the unboxed probe, the validated hit (reusing `memo` with
+zero allocation) — else the descent and the record under the key read BEFORE
+the descent (the result is a `Squash`, so the address is unobservable: `withAddr`). -/
+@[inline] def MemoXP.shared {s : Expr md → Nat → Expr md} (memo : MemoXP s) (e : @& Expr md) (c : Nat)
     (rec : Unit → Squash (ResXP s e c)) : Squash (ResXP s e c) :=
   withAddr e fun addr =>
-  let key := pkey addr c
+  let hkey := pkeyHash addr c
   match memo with
   | none => Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
-      Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, r, c, hr⟩)
+      Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e r c hr)
   | some m =>
-    match m[(⟨key⟩ : PKey)]? with
-    | some p => p.hit e c (fun r => Squash.mk (r, memo)) fun _ =>
+    let idx := FlatTab.probeIdx m.slots m.mask m.hmask hkey c (m.mask + 1) hkey.toUSize
+    if hlt : idx ≤ m.mask then
+      have hlt' : idx.toNat < m.slots.size := by
+        have := USize.le_iff_toNat_le.mp hlt
+        have := m.hmask
+        omega
+      match m.slots[idx]'hlt' with
+      | .occ _ node val depth eq =>
+        if hd : depth = c then
+          match Expr.ptrDec node e with
+          | isTrue hn => Squash.mk (⟨val, by rw [eq, hn, hd]⟩, memo)
+          | isFalse _ =>
+            Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+              Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e r c hr)
+        else
+          Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+            Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e r c hr)
+      | .empty =>
         Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
-          Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, r, c, hr⟩)
-    | none => Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
-        Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, r, c, hr⟩)
+          Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e r c hr)
+    else
+      Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+        Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e r c hr)
 
 /-- The cursor-free instance (`instLevelParams`): the cursored memo at
 cursor `0`. -/
@@ -280,9 +604,121 @@ abbrev MemoXP0 (s : Expr md → Expr md) := MemoXP (fun e _ => s e)
 
 abbrev ResXP0 (s : Expr md → Expr md) (e : Expr md) := { r : (Expr md) // r = s e } × MemoXP0 s
 
-@[inline] def MemoXP0.shared {s : Expr md → Expr md} (memo : MemoXP0 s) (e : Expr md)
+@[inline] def MemoXP0.shared {s : Expr md → Expr md} (memo : MemoXP0 s) (e : @& Expr md)
     (rec : Unit → Squash (ResXP0 s e)) : Squash (ResXP0 s e) :=
   MemoXP.shared (s := fun e _ => s e) memo e 0 rec
+
+/-! ### Bounded live-node size checkers (zero allocation, `@&` borrowed)
+
+For small terms (`< 24` live compound nodes — the vast majority of kernel calls,
+especially on persistent `FEnv` expressions where `withExcl` always answers `false`),
+these O(24) unboxed register scans route directly to a bare-`Expr` / bare-`Bool`
+`*Direct` traversal with zero `Memo`, zero `Prod`, zero `FlatTab`, and zero `withExcl`
+overhead. Truly large terms or potential DAGs exhaust the budget in O(24) steps and
+fall through to the exact memoized flat-table walks. -/
+
+/-- Default compound-node budget for the zero-memo `*Direct` fast path. -/
+def smallWalkBudget : UInt32 := 24
+
+/-- Unboxed bounded live-node scan for bvar substitutions above cursor `d` (`d < 32700`).
+Returns `> 0` iff fewer than `rem` live compound nodes are visited, `0` on exhaustion. -/
+@[specialize md] def hasSmallLiveBVarU (e : @& Expr md) (d : UInt64) (rem : UInt32) : UInt32 :=
+  if rem == 0 then 0
+  else if bvarOfData e.data ≤ d then rem
+  else match e with
+    | .app f a .. =>
+      let rem := hasSmallLiveBVarU f d (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveBVarU a d rem
+    | .lam ty body _ .. | .forallE ty body _ .. =>
+      let rem := hasSmallLiveBVarU ty d (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveBVarU body (d + 1) rem
+    | .letE ty val body _ =>
+      let rem := hasSmallLiveBVarU ty d (rem - 1)
+      if rem == 0 then 0 else
+      let rem := hasSmallLiveBVarU val d rem
+      if rem == 0 then 0 else hasSmallLiveBVarU body (d + 1) rem
+    | .proj _ _ sub .. => hasSmallLiveBVarU sub d (rem - 1)
+    | _ => rem
+
+/-- Bounded live-node checker for bvar substitutions (`> 0` iff `< rem` live compound nodes). -/
+@[inline, specialize md] def hasSmallLiveBVar (e : @& Expr md) (d : Nat) (rem : Nat) : Nat :=
+  if d < 32700 && rem < 4294967295 then
+    (hasSmallLiveBVarU e (UInt64.ofNat d) (UInt32.ofNat rem)).toNat
+  else 0
+
+/-- Unboxed bounded live-node scan for fvar abstractions above level `d` (`d < 32767`). -/
+@[specialize md] def hasSmallLiveFVarU (e : @& Expr md) (d : UInt64) (rem : UInt32) : UInt32 :=
+  if rem == 0 then 0
+  else if fvarOfData e.data ≤ d then rem
+  else match e with
+    | .app f a .. =>
+      let rem := hasSmallLiveFVarU f d (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveFVarU a d rem
+    | .lam ty body _ .. | .forallE ty body _ .. =>
+      let rem := hasSmallLiveFVarU ty d (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveFVarU body d rem
+    | .letE ty val body _ =>
+      let rem := hasSmallLiveFVarU ty d (rem - 1)
+      if rem == 0 then 0 else
+      let rem := hasSmallLiveFVarU val d rem
+      if rem == 0 then 0 else hasSmallLiveFVarU body d rem
+    | .proj _ _ sub .. => hasSmallLiveFVarU sub d (rem - 1)
+    | _ => rem
+
+/-- Bounded live-node checker for fvar abstractions (`> 0` iff `< rem` live compound nodes). -/
+@[inline, specialize md] def hasSmallLiveFVar (e : @& Expr md) (d : Nat) (rem : Nat) : Nat :=
+  if d < 32767 && rem < 4294967295 then
+    (hasSmallLiveFVarU e (UInt64.ofNat d) (UInt32.ofNat rem)).toNat
+  else 0
+
+/-- Unboxed bounded live-node scan for deep fvar walks (`wscopedB`, `leavesSub`:
+cutoff `fvarB == 0`, descends into `.fvar` type annotations). -/
+@[specialize md] def hasSmallLiveFVar0U (e : @& Expr md) (rem : UInt32) : UInt32 :=
+  if rem == 0 then 0
+  else if fvarOfData e.data == 0 then rem
+  else match e with
+    | .fvar _ ty .. => hasSmallLiveFVar0U ty (rem - 1)
+    | .app f a .. =>
+      let rem := hasSmallLiveFVar0U f (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveFVar0U a rem
+    | .lam ty body _ .. | .forallE ty body _ .. =>
+      let rem := hasSmallLiveFVar0U ty (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveFVar0U body rem
+    | .letE ty val body _ =>
+      let rem := hasSmallLiveFVar0U ty (rem - 1)
+      if rem == 0 then 0 else
+      let rem := hasSmallLiveFVar0U val rem
+      if rem == 0 then 0 else hasSmallLiveFVar0U body rem
+    | .proj _ _ sub .. => hasSmallLiveFVar0U sub (rem - 1)
+    | _ => rem
+
+/-- Unboxed bounded live-node scan for level-parameter walks (`instLevelParams`,
+`allLevelParamsDefinedC`: cutoff `!e.hasLP`, descends into `.fvar` annotations). -/
+@[specialize md] def hasSmallLiveLPU (e : @& Expr md) (rem : UInt32) : UInt32 :=
+  if rem == 0 then 0
+  else if !e.hasLP then rem
+  else match e with
+    | .const .. => rem - 1
+    | .fvar _ ty .. => hasSmallLiveLPU ty (rem - 1)
+    | .app f a .. =>
+      let rem := hasSmallLiveLPU f (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveLPU a rem
+    | .lam ty body _ .. | .forallE ty body _ .. =>
+      let rem := hasSmallLiveLPU ty (rem - 1)
+      if rem == 0 then 0 else hasSmallLiveLPU body rem
+    | .letE ty val body _ =>
+      let rem := hasSmallLiveLPU ty (rem - 1)
+      if rem == 0 then 0 else
+      let rem := hasSmallLiveLPU val rem
+      if rem == 0 then 0 else hasSmallLiveLPU body rem
+    | .proj _ _ sub .. => hasSmallLiveLPU sub (rem - 1)
+    | _ => rem
+
+/-- Bounded live-node checker for level-parameter walks (`> 0` iff `< rem` live nodes). -/
+@[inline, specialize md] def hasSmallLiveLP (e : @& Expr md) (rem : Nat) : Nat :=
+  if rem < 4294967295 then
+    (hasSmallLiveLPU e (UInt32.ofNat rem)).toNat
+  else 0
 
 /-! ### `instantiate1LiftC` (task #214, P4)
 
@@ -362,10 +798,83 @@ test, the exclusivity read. -/
     enterLiftP v sub d memo (fun h => instantiate1LiftXP v memo sub d h) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by rw [instantiate1LiftP]; simp [hcut, hs, mkProj]⟩, memo)
 
-/-- The cached `Expr.instantiate1Lift`: the cutoff, then the walk. -/
-@[specialize md] def instantiate1LiftC (e : @& (Expr md)) (v : Expr md) (d : Nat := 0) : Expr md :=
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `instantiate1LiftC`. -/
+@[specialize md] def instantiate1LiftDirect (v : @& Expr md) (e : @& Expr md) (d : Nat) : Expr md :=
+  if e.bvarB ≤ d then e else
+  match e with
+  | .bvar i .. =>
+    if i = d then Expr.liftLooseBVars d 0 v else if i > d then Expr.mkBvar (i - 1) else e
+  | .fvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. => mkApp (instantiate1LiftDirect v f d) (instantiate1LiftDirect v a d)
+  | .lam ty body m .. =>
+    mkLam (instantiate1LiftDirect v ty d) (instantiate1LiftDirect v body (d + 1)) m
+  | .forallE ty body m .. =>
+    mkForallE (instantiate1LiftDirect v ty d) (instantiate1LiftDirect v body (d + 1)) m
+  | .letE ty val body lmeta =>
+    mkLetE (instantiate1LiftDirect v ty d) (instantiate1LiftDirect v val d)
+      (instantiate1LiftDirect v body (d + 1)) lmeta
+  | .proj sn i sub .. => mkProj sn i (instantiate1LiftDirect v sub d)
+
+theorem instantiate1LiftDirect_eq (v : Expr md) : ∀ (e : Expr md) (d : Nat),
+    instantiate1LiftDirect v e d = instantiate1LiftP v e d := by
+  intro e
+  induction e with
+  | app f a ihf iha =>
+    intro d; rw [instantiate1LiftDirect, instantiate1LiftP]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    intro d; rw [instantiate1LiftDirect, instantiate1LiftP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    intro d; rw [instantiate1LiftDirect, instantiate1LiftP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    intro d; rw [instantiate1LiftDirect, instantiate1LiftP]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    intro d; rw [instantiate1LiftDirect, instantiate1LiftP]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    intro d; rw [instantiate1LiftDirect, instantiate1LiftP]
+
+@[inline, specialize md] def instantiate1LiftDispatch (v : @& Expr md) (e : @& Expr md) (d : Nat)
+    (hcut : ¬ e.bvarB ≤ d) : Expr md :=
+  match e, hcut with
+  | .bvar i .., _ =>
+    if i = d then Expr.liftLooseBVars d 0 v else Expr.mkBvar (i - 1)
+  | e, hcut =>
+    if d < 32700 && hasSmallLiveBVarU e (UInt64.ofNat d) smallWalkBudget != 0 then
+      instantiate1LiftDirect v e d
+    else
+      resTerm (instantiate1LiftXP v none e d hcut)
+
+theorem instantiate1LiftDispatch_eq (v e : Expr md) (d : Nat) (hcut : ¬ e.bvarB ≤ d) :
+    instantiate1LiftDispatch v e d hcut = instantiate1LiftP v e d := by
+  cases e with
+  | bvar i =>
+    have hge : d ≤ i := by rw [bvarB_eq, bvarBound] at hcut; omega
+    simp only [instantiate1LiftDispatch, instantiate1LiftP, hcut, ↓reduceIte]
+    by_cases hid : i = d
+    · simp [hid]
+    · have hgt : i > d := by omega
+      simp [hid, hgt]
+  | _ =>
+    dsimp only [instantiate1LiftDispatch]
+    split
+    · exact instantiate1LiftDirect_eq v _ d
+    · exact resTerm_eq _
+
+/-- The cached `Expr.instantiate1Lift`: cutoff, inline `.bvar`/small-tree fast path,
+else flat-memoized DAG walk. -/
+@[inline, specialize md] def instantiate1LiftC (e : @& (Expr md)) (v : @& Expr md) (d : Nat := 0) : Expr md :=
   if hcut : e.bvarB ≤ d then e else
-  resTerm (instantiate1LiftXP v none e d hcut)
+  resTerm (M := Unit) (Squash.mk (⟨instantiate1LiftDispatch v e d hcut,
+    instantiate1LiftDispatch_eq v e d hcut⟩, ()))
 
 /-- The plain descent of `instantiate1C`: the reference the walk is
 verified against (`instantiate1P_spec`, `Verify/Cached/OpsC.lean`, is
@@ -430,10 +939,80 @@ wrapper and `enter1P` test it). -/
     enter1P v sub d memo (fun h => instantiate1XP v memo sub d h) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by rw [instantiate1P]; simp [hcut, hs, mkProj]⟩, memo)
 
-/-- The cached `Expr.instantiate1`: the cutoff, then the walk. -/
-@[specialize md] def instantiate1C (e : @& (Expr md)) (v : Expr md) (d : Nat := 0) : Expr md :=
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `instantiate1C`. -/
+@[specialize md] def instantiate1Direct (v : @& Expr md) (e : @& Expr md) (d : Nat) : Expr md :=
+  if e.bvarB ≤ d then e else
+  match e with
+  | .bvar i .. => if i = d then v else if i > d then Expr.mkBvar (i - 1) else e
+  | .fvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. => mkApp (instantiate1Direct v f d) (instantiate1Direct v a d)
+  | .lam ty body m .. => mkLam (instantiate1Direct v ty d) (instantiate1Direct v body (d + 1)) m
+  | .forallE ty body m .. =>
+    mkForallE (instantiate1Direct v ty d) (instantiate1Direct v body (d + 1)) m
+  | .letE ty val body lmeta =>
+    mkLetE (instantiate1Direct v ty d) (instantiate1Direct v val d)
+      (instantiate1Direct v body (d + 1)) lmeta
+  | .proj sn i sub .. => mkProj sn i (instantiate1Direct v sub d)
+
+theorem instantiate1Direct_eq (v : Expr md) : ∀ (e : Expr md) (d : Nat),
+    instantiate1Direct v e d = instantiate1P v e d := by
+  intro e
+  induction e with
+  | app f a ihf iha =>
+    intro d; rw [instantiate1Direct, instantiate1P]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    intro d; rw [instantiate1Direct, instantiate1P]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    intro d; rw [instantiate1Direct, instantiate1P]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    intro d; rw [instantiate1Direct, instantiate1P]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    intro d; rw [instantiate1Direct, instantiate1P]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    intro d; rw [instantiate1Direct, instantiate1P]
+
+@[inline, specialize md] def instantiate1Dispatch (v : @& Expr md) (e : @& Expr md) (d : Nat)
+    (hcut : ¬ e.bvarB ≤ d) : Expr md :=
+  match e, hcut with
+  | .bvar i .., _ => if i = d then v else Expr.mkBvar (i - 1)
+  | e, hcut =>
+    if d < 32700 && hasSmallLiveBVarU e (UInt64.ofNat d) smallWalkBudget != 0 then
+      instantiate1Direct v e d
+    else
+      resTerm (instantiate1XP v none e d hcut)
+
+theorem instantiate1Dispatch_eq (v e : Expr md) (d : Nat) (hcut : ¬ e.bvarB ≤ d) :
+    instantiate1Dispatch v e d hcut = instantiate1P v e d := by
+  cases e with
+  | bvar i =>
+    have hge : d ≤ i := by rw [bvarB_eq, bvarBound] at hcut; omega
+    simp only [instantiate1Dispatch, instantiate1P, hcut, ↓reduceIte]
+    by_cases hid : i = d
+    · simp [hid]
+    · have hgt : i > d := by omega
+      simp [hid, hgt]
+  | _ =>
+    dsimp only [instantiate1Dispatch]
+    split
+    · exact instantiate1Direct_eq v _ d
+    · exact resTerm_eq _
+
+/-- The cached `Expr.instantiate1`: cutoff, inline `.bvar`/small-tree fast path,
+else flat-memoized DAG walk. -/
+@[inline, specialize md] def instantiate1C (e : @& (Expr md)) (v : @& Expr md) (d : Nat := 0) : Expr md :=
   if hcut : e.bvarB ≤ d then e else
-  resTerm (instantiate1XP v none e d hcut)
+  resTerm (M := Unit) (Squash.mk (⟨instantiate1Dispatch v e d hcut,
+    instantiate1Dispatch_eq v e d hcut⟩, ()))
 
 /-- The plain descent of `instantiateListC`: the reference
 `instantiateListXP` carries its own proof against. -/
@@ -569,14 +1148,147 @@ decreasing_by
 
 end
 
-/-- The cached `Expr.instantiateList` (bulk): the cutoff, then the walk. -/
+mutual
+
+/-- DAG-safe re-entry for `instantiateListDirect` at shorter live prefix `j < k`. -/
+@[specialize md] def reentListDirect (vs : @& Array (Expr md)) (k d : Nat)
+    (j : Nat) (_hj : j < k) (w : @& Expr md) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) : Expr md :=
+  if d < 32700 && hasSmallLiveBVarU w (UInt64.ofNat d) smallWalkBudget != 0 then
+    instantiateListDirect vs j w d h0
+  else
+    resTerm (instantiateListXP vs j none w d h0 hw)
+termination_by (j, sizeOf w + 1)
+decreasing_by
+  all_goals (apply Prod.Lex.right; omega)
+
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `instantiateListC`. -/
+@[specialize md] def instantiateListDirect (vs : @& Array (Expr md)) (k : Nat)
+    (e : @& Expr md) (d : Nat) (hk : ¬ k = 0) : Expr md :=
+  if e.bvarB ≤ d then e else
+  match e with
+  | .bvar i .. =>
+    if i < d then e
+    else if hlt : i - d < k then
+      if h : i - d < vs.size then
+        let w := vs[i - d]
+        if h0 : i - d = 0 || w.bvarB ≤ d then w
+        else
+          have h0' : ¬ i - d = 0 ∧ ¬ w.bvarB ≤ d := by
+            simpa only [Bool.or_eq_true, decide_eq_true_eq, not_or] using h0
+          reentListDirect vs k d (i - d) hlt w h0'.1 h0'.2
+      else e
+    else Expr.mkBvar (i - k)
+  | .fvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. => mkApp (instantiateListDirect vs k f d hk) (instantiateListDirect vs k a d hk)
+  | .lam ty body m .. =>
+    mkLam (instantiateListDirect vs k ty d hk) (instantiateListDirect vs k body (d + 1) hk) m
+  | .forallE ty body m .. =>
+    mkForallE (instantiateListDirect vs k ty d hk) (instantiateListDirect vs k body (d + 1) hk) m
+  | .letE ty val body lmeta =>
+    mkLetE (instantiateListDirect vs k ty d hk) (instantiateListDirect vs k val d hk)
+      (instantiateListDirect vs k body (d + 1) hk) lmeta
+  | .proj sn i sub .. => mkProj sn i (instantiateListDirect vs k sub d hk)
+termination_by (k, sizeOf e)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; simp +arith +decide)
+
+end
+
+theorem instantiateListDirect_eq (vs : Array (Expr md)) :
+    ∀ (k : Nat) (e : Expr md) (d : Nat) (hk : ¬ k = 0),
+      instantiateListDirect vs k e d hk = instantiateListP vs e k d := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ihk =>
+  intro e
+  induction e with
+  | bvar i =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · split
+      · rfl
+      · split
+        · rename_i hlt
+          split
+          · split
+            · rfl
+            · rename_i h0
+              rw [reentListDirect.eq_def]
+              split
+              · exact ihk (i - d) hlt _ d _
+              · exact resTerm_eq _
+          · rfl
+        · rfl
+  | app f a ihf iha =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [ihf d hk, iha d hk]
+  | lam ty b m iht ihb =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [iht d hk, ihb (d + 1) hk]
+  | forallE ty b m iht ihb =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [iht d hk, ihb (d + 1) hk]
+  | letE ty val b l iht ihv ihb =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [iht d hk, ihv d hk, ihb (d + 1) hk]
+  | proj s i sub ih =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [ih d hk]
+  | _ =>
+    intro d hk
+    rw [instantiateListDirect.eq_def, instantiateListP.eq_def]
+    simp only [hk, ↓reduceIte]
+
+@[inline, specialize md] def instantiateListDispatch (vs : @& Array (Expr md)) (k : Nat)
+    (e : @& Expr md) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) : Expr md :=
+  if d < 32700 && hasSmallLiveBVarU e (UInt64.ofNat d) smallWalkBudget != 0 then
+    instantiateListDirect vs k e d hk
+  else
+    resTerm (instantiateListXP vs k none e d hk hcut)
+
+theorem instantiateListDispatch_eq (vs : Array (Expr md)) (k : Nat) (e : Expr md) (d : Nat)
+    (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) :
+    instantiateListDispatch vs k e d hk hcut = instantiateListP vs e k d := by
+  unfold instantiateListDispatch
+  split
+  · exact instantiateListDirect_eq vs k e d hk
+  · exact resTerm_eq _
+
+/-- The cached `Expr.instantiateList` (bulk): cutoff, small-tree direct fast path,
+else flat-memoized DAG walk. -/
 @[specialize md] def instantiateListC (e : @& (Expr md)) (vs : List (Expr md)) (d : Nat := 0) : Expr md :=
   match vs with
   | [] => e
   | v :: vs' =>
     let a := (v :: vs').toArray
     if hcut : e.bvarB ≤ d then e
-    else resTerm (instantiateListXP a a.size none e d (by simp [a]) hcut)
+    else resTerm (M := Unit) (Squash.mk (⟨instantiateListDispatch a a.size e d (by simp [a]) hcut,
+      instantiateListDispatch_eq a a.size e d (by simp [a]) hcut⟩, ()))
 
 /-- The plain descent of `instantiateRevRange` (as `instantiateListP` on
 the reversed prefix `vs[:n]`): the reference of `instantiateRevXP`. -/
@@ -709,17 +1421,196 @@ decreasing_by
 
 end
 
+mutual
+
+/-- DAG-safe re-entry for `instantiateRevDirect` at shorter live prefix `j < k`. -/
+@[specialize md] def reentRevDirect (vs : @& Array (Expr md)) (n k d : Nat) (hn : n ≤ vs.size)
+    (j : Nat) (_hj : j < k) (w : @& Expr md) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) : Expr md :=
+  if d < 32700 && hasSmallLiveBVarU w (UInt64.ofNat d) smallWalkBudget != 0 then
+    instantiateRevDirect vs n j w d h0 hn
+  else
+    resTerm (instantiateRevXP vs n j none w d h0 hn hw)
+termination_by (j, sizeOf w + 1)
+decreasing_by
+  all_goals (apply Prod.Lex.right; omega)
+
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `instantiateRevRange`. -/
+@[specialize md] def instantiateRevDirect (vs : @& Array (Expr md)) (n k : Nat)
+    (e : @& Expr md) (d : Nat) (hk : ¬ k = 0) (hn : n ≤ vs.size) : Expr md :=
+  if e.bvarB ≤ d then e else
+  match e with
+  | .bvar i .. =>
+    if i < d then e
+    else if hlt : i - d < k then
+      if hn' : i - d < n then
+        let w := vs[n - 1 - (i - d)]'(by omega)
+        if h0 : i - d = 0 || w.bvarB ≤ d then w
+        else
+          have h0' : ¬ i - d = 0 ∧ ¬ w.bvarB ≤ d := by
+            simpa only [Bool.or_eq_true, decide_eq_true_eq, not_or] using h0
+          reentRevDirect vs n k d hn (i - d) hlt w h0'.1 h0'.2
+      else e
+    else Expr.mkBvar (i - k)
+  | .fvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. =>
+    mkApp (instantiateRevDirect vs n k f d hk hn) (instantiateRevDirect vs n k a d hk hn)
+  | .lam ty body m .. =>
+    mkLam (instantiateRevDirect vs n k ty d hk hn)
+      (instantiateRevDirect vs n k body (d + 1) hk hn) m
+  | .forallE ty body m .. =>
+    mkForallE (instantiateRevDirect vs n k ty d hk hn)
+      (instantiateRevDirect vs n k body (d + 1) hk hn) m
+  | .letE ty val body lmeta =>
+    mkLetE (instantiateRevDirect vs n k ty d hk hn)
+      (instantiateRevDirect vs n k val d hk hn)
+      (instantiateRevDirect vs n k body (d + 1) hk hn) lmeta
+  | .proj sn i sub .. => mkProj sn i (instantiateRevDirect vs n k sub d hk hn)
+termination_by (k, sizeOf e)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; simp +arith +decide)
+
+end
+
+theorem instantiateRevDirect_eq (vs : Array (Expr md)) (n : Nat) (hn : n ≤ vs.size) :
+    ∀ (k : Nat) (e : Expr md) (d : Nat) (hk : ¬ k = 0),
+      instantiateRevDirect vs n k e d hk hn = instantiateRevP vs n e k d := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ihk =>
+  intro e
+  induction e with
+  | bvar i =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · split
+      · rfl
+      · split
+        · rename_i hlt
+          split
+          · rename_i hn'
+            simp only [hn', hn, and_self, ↓reduceDIte]
+            split
+            · rfl
+            · rw [reentRevDirect.eq_def]
+              split
+              · exact ihk (i - d) hlt _ d _
+              · exact resTerm_eq _
+          · rename_i hn'
+            simp only [hn', false_and, ↓reduceDIte]
+        · rfl
+  | app f a ihf iha =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [ihf d hk, iha d hk]
+  | lam ty b m iht ihb =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [iht d hk, ihb (d + 1) hk]
+  | forallE ty b m iht ihb =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [iht d hk, ihb (d + 1) hk]
+  | letE ty val b l iht ihv ihb =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [iht d hk, ihv d hk, ihb (d + 1) hk]
+  | proj s i sub ih =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+    split
+    · rfl
+    · rw [ih d hk]
+  | _ =>
+    intro d hk
+    rw [instantiateRevDirect.eq_def, instantiateRevP.eq_def]
+    simp only [hk, ↓reduceIte]
+
+theorem reentRevDirect_eq (vs : Array (Expr md)) (n k d : Nat) (hn : n ≤ vs.size)
+    (j : Nat) (hj : j < k) (w : Expr md) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) :
+    reentRevDirect vs n k d hn j hj w h0 hw = instantiateRevP vs n w j d := by
+  rw [reentRevDirect.eq_def]
+  split
+  · exact instantiateRevDirect_eq vs n hn j w d h0
+  · exact resTerm_eq _
+
+/-- Inline `.bvar`/small-tree dispatch for `instantiateRevRange`: handles bare
+`.bvar j` in a handful of instructions without any call or dead branches, routes
+`< 24`-node terms to `instantiateRevDirect`, and falls through to flat-memoized
+`instantiateRevXP` only on genuinely large terms / potential DAGs. -/
+@[inline, specialize md] def instantiateRevDispatch (vs : @& Array (Expr md)) (n k : Nat)
+    (e : @& Expr md) (d : Nat) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hkn : k ≤ n)
+    (hcut : ¬ e.bvarB ≤ d) : Expr md :=
+  match e, hcut with
+  | .bvar i .., _ =>
+    if hlt : i - d < k then
+      let w := vs[n - 1 - (i - d)]'(by omega)
+      if h0 : i - d = 0 || w.bvarB ≤ d then w
+      else
+        have h0' : ¬ i - d = 0 ∧ ¬ w.bvarB ≤ d := by
+          simpa only [Bool.or_eq_true, decide_eq_true_eq, not_or] using h0
+        reentRevDirect vs n k d hn (i - d) hlt w h0'.1 h0'.2
+    else Expr.mkBvar (i - k)
+  | e, hcut =>
+    if d < 32700 && hasSmallLiveBVarU e (UInt64.ofNat d) smallWalkBudget != 0 then
+      instantiateRevDirect vs n k e d hk hn
+    else
+      resTerm (instantiateRevXP vs n k none e d hk hn hcut)
+
+theorem instantiateRevDispatch_eq (vs : Array (Expr md)) (n k : Nat)
+    (e : Expr md) (d : Nat) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hkn : k ≤ n)
+    (hcut : ¬ e.bvarB ≤ d) :
+    instantiateRevDispatch vs n k e d hk hn hkn hcut = instantiateRevP vs n e k d := by
+  cases e with
+  | bvar i =>
+    have hi : ¬ i < d := by rw [bvarB_eq, bvarBound] at hcut; omega
+    rw [instantiateRevDispatch, instantiateRevP.eq_def]
+    simp only [hk, hcut, hi, ↓reduceIte]
+    split
+    · rename_i hlt
+      have hn' : i - d < n := Nat.lt_of_lt_of_le hlt hkn
+      simp only [hn', hn, and_self, ↓reduceDIte]
+      split
+      · rfl
+      · exact reentRevDirect_eq vs n k d hn _ hlt _ _ _
+    · rfl
+  | _ =>
+    dsimp only [instantiateRevDispatch]
+    split
+    · exact instantiateRevDirect_eq vs n hn k _ d hk
+    · exact resTerm_eq _
+
 /-- Bulk instantiation from the range `vs[s:n]` of an array, read from its end:
 bound variable `j` below `n - s` becomes `vs[n - 1 - j]`, matching official's
 `instantiate(e, n - s, vs.data() + s)` with zero intermediate array/list
 allocation (task #583). `n` is clamped to `vs.size`, so `instantiateRevRange_spec`
 needs no hypothesis. -/
-@[specialize md] def instantiateRevRange (e : @& (Expr md)) (vs : @& Array (Expr md))
+@[inline, specialize md] def instantiateRevRange (e : @& (Expr md)) (vs : @& Array (Expr md))
     (s n : Nat) (d : Nat := 0) : Expr md :=
   let n := min n vs.size
   if hk : n - s = 0 then e
   else if hcut : e.bvarB ≤ d then e
-  else resTerm (instantiateRevXP vs n (n - s) none e d hk (Nat.min_le_right ..) hcut)
+  else resTerm (M := Unit) (Squash.mk
+    (⟨instantiateRevDispatch vs n (n - s) e d hk (Nat.min_le_right ..) (Nat.sub_le ..) hcut,
+      instantiateRevDispatch_eq vs n (n - s) e d hk (Nat.min_le_right ..) (Nat.sub_le ..) hcut⟩,
+      ()))
 
 /-- Bulk instantiation on a reversed accumulator array: the whole array's range. -/
 @[inline] def instantiateRev (e : @& (Expr md)) (vs : @& Array (Expr md)) (d : Nat := 0) : Expr md :=
@@ -786,10 +1677,75 @@ theorem abstract1P_cut {d : Nat} {e : Expr md} {k : Nat} (h : e.fvarB ≤ d) :
     enterAbs1P d sub k memo (fun h => abstract1XP d memo sub k h) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by rw [abstract1P]; simp [hcut, hs, mkProj]⟩, memo)
 
-/-- The cached `Expr.abstract1`: the cutoff, then the walk. -/
-@[specialize md] def abstract1C (e : @& (Expr md)) (d : Nat) (k : Nat := 0) : Expr md :=
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `abstract1C`. -/
+@[specialize md] def abstract1Direct (d : Nat) (e : @& Expr md) (k : Nat) : Expr md :=
+  if e.fvarB ≤ d then e else
+  match e with
+  | .fvar idx .. => if idx = d then Expr.mkBvar k else e
+  | .bvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. => mkApp (abstract1Direct d f k) (abstract1Direct d a k)
+  | .lam ty body m .. => mkLam (abstract1Direct d ty k) (abstract1Direct d body (k + 1)) m
+  | .forallE ty body m .. =>
+    mkForallE (abstract1Direct d ty k) (abstract1Direct d body (k + 1)) m
+  | .letE ty val body lmeta =>
+    mkLetE (abstract1Direct d ty k) (abstract1Direct d val k)
+      (abstract1Direct d body (k + 1)) lmeta
+  | .proj sn i sub .. => mkProj sn i (abstract1Direct d sub k)
+
+theorem abstract1Direct_eq (d : Nat) : ∀ (e : Expr md) (k : Nat),
+    abstract1Direct d e k = abstract1P d e k := by
+  intro e
+  induction e with
+  | app f a ihf iha =>
+    intro k; rw [abstract1Direct, abstract1P]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    intro k; rw [abstract1Direct, abstract1P]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    intro k; rw [abstract1Direct, abstract1P]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    intro k; rw [abstract1Direct, abstract1P]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    intro k; rw [abstract1Direct, abstract1P]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    intro k; rw [abstract1Direct, abstract1P]
+
+@[inline, specialize md] def abstract1Dispatch (d : Nat) (e : @& Expr md) (k : Nat)
+    (hcut : ¬ e.fvarB ≤ d) : Expr md :=
+  match e, hcut with
+  | e@(.fvar idx ..), _ => if idx = d then Expr.mkBvar k else e
+  | e, hcut =>
+    if d < 32767 && hasSmallLiveFVarU e (UInt64.ofNat d) smallWalkBudget != 0 then
+      abstract1Direct d e k
+    else
+      resTerm (abstract1XP d none e k hcut)
+
+theorem abstract1Dispatch_eq (d : Nat) (e : Expr md) (k : Nat) (hcut : ¬ e.fvarB ≤ d) :
+    abstract1Dispatch d e k hcut = abstract1P d e k := by
+  cases e with
+  | fvar idx ty =>
+    simp only [abstract1Dispatch, abstract1P, hcut, ↓reduceIte]
+  | _ =>
+    dsimp only [abstract1Dispatch]
+    split
+    · exact abstract1Direct_eq d _ k
+    · exact resTerm_eq _
+
+/-- The cached `Expr.abstract1`: cutoff, inline `.fvar`/small-tree fast path,
+else flat-memoized DAG walk. -/
+@[inline, specialize md] def abstract1C (e : @& (Expr md)) (d : Nat) (k : Nat := 0) : Expr md :=
   if hcut : e.fvarB ≤ d then e else
-  resTerm (abstract1XP d none e k hcut)
+  resTerm (M := Unit) (Squash.mk (⟨abstract1Dispatch d e k hcut,
+    abstract1Dispatch_eq d e k hcut⟩, ()))
 
 /-- The plain descent of `abstractRangeC`: the reference of
 `abstractRangeXP`. -/
@@ -866,14 +1822,82 @@ theorem abstractRangeP_cut {d k : Nat} {e : Expr md} {c : Nat} (h : e.fvarB ≤ 
   | .const n us => Squash.mk (leafAbsRP d k (.const n us) c hcut rfl, memo)
   | .lit l => Squash.mk (leafAbsRP d k (.lit l) c hcut rfl, memo)
 
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `abstractRangeC`. -/
+@[specialize md] def abstractRangeDirect (d k : Nat) (e : @& Expr md) (c : Nat) : Expr md :=
+  if e.fvarB ≤ d then e else
+  match e with
+  | .fvar idx .. =>
+    if d ≤ idx ∧ idx < d + k then Expr.mkBvar (c + (d + k - 1 - idx)) else e
+  | .bvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. => mkApp (abstractRangeDirect d k f c) (abstractRangeDirect d k a c)
+  | .lam ty body m .. =>
+    mkLam (abstractRangeDirect d k ty c) (abstractRangeDirect d k body (c + 1)) m
+  | .forallE ty body m .. =>
+    mkForallE (abstractRangeDirect d k ty c) (abstractRangeDirect d k body (c + 1)) m
+  | .letE ty val body lmeta =>
+    mkLetE (abstractRangeDirect d k ty c) (abstractRangeDirect d k val c)
+      (abstractRangeDirect d k body (c + 1)) lmeta
+  | .proj sn i sub .. => mkProj sn i (abstractRangeDirect d k sub c)
+
+theorem abstractRangeDirect_eq (d k : Nat) : ∀ (e : Expr md) (c : Nat),
+    abstractRangeDirect d k e c = abstractRangeP d k e c := by
+  intro e
+  induction e with
+  | app f a ihf iha =>
+    intro c; rw [abstractRangeDirect, abstractRangeP]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    intro c; rw [abstractRangeDirect, abstractRangeP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    intro c; rw [abstractRangeDirect, abstractRangeP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    intro c; rw [abstractRangeDirect, abstractRangeP]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    intro c; rw [abstractRangeDirect, abstractRangeP]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    intro c; rw [abstractRangeDirect, abstractRangeP]
+
+@[inline, specialize md] def abstractRangeDispatch (d k : Nat) (e : @& Expr md) (c : Nat)
+    (hcut : ¬ e.fvarB ≤ d) : Expr md :=
+  match e, hcut with
+  | e@(.fvar idx ..), _ =>
+    if d ≤ idx ∧ idx < d + k then Expr.mkBvar (c + (d + k - 1 - idx)) else e
+  | e, hcut =>
+    if d < 32767 && hasSmallLiveFVarU e (UInt64.ofNat d) smallWalkBudget != 0 then
+      abstractRangeDirect d k e c
+    else
+      resTerm (abstractRangeXP d k none e c hcut)
+
+theorem abstractRangeDispatch_eq (d k : Nat) (e : Expr md) (c : Nat) (hcut : ¬ e.fvarB ≤ d) :
+    abstractRangeDispatch d k e c hcut = abstractRangeP d k e c := by
+  cases e with
+  | fvar idx ty =>
+    simp only [abstractRangeDispatch, abstractRangeP, hcut, ↓reduceIte]
+  | _ =>
+    dsimp only [abstractRangeDispatch]
+    split
+    · exact abstractRangeDirect_eq d k _ c
+    · exact resTerm_eq _
+
 /-- The cached `Expr.abstractRange` (`k = 0` is the identity and skips
-the traversal, as in the arena): the cutoff, then the walk. -/
-@[specialize md] def abstractRangeC (e : @& (Expr md)) (d k : Nat) (c : Nat := 0) : Expr md :=
+the traversal, as in the arena): cutoff, inline `.fvar`/small-tree fast path,
+else flat-memoized DAG walk. -/
+@[inline, specialize md] def abstractRangeC (e : @& (Expr md)) (d k : Nat) (c : Nat := 0) : Expr md :=
   match k with
   | 0 => e
   | _ + 1 =>
     if hcut : e.fvarB ≤ d then e else
-    resTerm (abstractRangeXP d k none e c hcut)
+    resTerm (M := Unit) (Squash.mk (⟨abstractRangeDispatch d k e c hcut,
+      abstractRangeDispatch_eq d k e c hcut⟩, ()))
 
 /-! ## Level instantiation -/
 
@@ -967,11 +1991,182 @@ occurrence and worth recording. -/
     enterLPP ks us sub memo (fun h => instLevelParamsXP ks us memo sub h) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by rw [instLevelParamsP.eq_def, if_neg hcut]; simp only [hs, mkProj]⟩, memo)
 
-/-- The cached `Expr.instantiateLevelParams`: the cutoff, then the
-walk. -/
-@[specialize md] def instLevelParams (ks : List LevelParam) (us : List Level) (e : @& (Expr md)) : Expr md :=
+/-- Recursive worker for `isIdLevelSubst`. -/
+def isIdLevelSubstGo : @& List LevelParam → @& List Level → Bool
+  | [], _ | _, [] => true
+  | k :: ks, .param p :: us => k == p && isIdLevelSubstGo ks us
+  | _, _ => false
+
+/-- True when substituting `us` for `ks` is the identity on every level parameter
+(handles `[]`, `[0] ↦ [.param 0]`, `[0, 1] ↦ [.param 0, .param 1]`, etc. in O(k)
+without touching the expression). -/
+@[inline] def isIdLevelSubst : @& List LevelParam → @& List Level → Bool
+  | [], _ | _, [] => true
+  | [k], [.param p] => k == p
+  | k :: ks, .param p :: us => k == p && isIdLevelSubstGo ks us
+  | _, _ => false
+
+private theorem isIdLevelSubst_eq_go : ∀ ks us, isIdLevelSubst ks us = isIdLevelSubstGo ks us
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | [k], [.param p] => by simp [isIdLevelSubst, isIdLevelSubstGo]
+  | [k], .zero :: _ | [k], .succ _ :: _ | [k], .max .. :: _ | [k], .imax .. :: _ => rfl
+  | [k], .param _ :: _ :: _ => rfl
+  | _ :: _ :: _, u :: vs => by cases u <;> cases vs <;> rfl
+
+private theorem subst_go_of_isIdLevelSubstGo : ∀ ks us,
+    isIdLevelSubstGo ks us = true → ∀ n, Level.subst.go ks us n = .param n
+  | [], _, _, _ => rfl
+  | _ :: _, [], _, _ => rfl
+  | k :: ks, .param p :: us, h, n => by
+    simp only [isIdLevelSubstGo, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨hkp, hrest⟩ := h
+    rw [Level.subst.go]
+    split
+    · subst hkp; rename_i hkn; subst hkn; rfl
+    · exact subst_go_of_isIdLevelSubstGo ks us hrest n
+  | _ :: _, .zero :: _, h, _ | _ :: _, .succ _ :: _, h, _
+  | _ :: _, .max .. :: _, h, _ | _ :: _, .imax .. :: _, h, _ => Bool.noConfusion h
+
+private theorem level_subst_of_isIdLevelSubst {ks : List LevelParam} {us : List Level}
+    (h : isIdLevelSubst ks us = true) : ∀ u : Level, Level.subst ks us u = u
+  | .zero => rfl
+  | .succ a => by rw [Level.subst, level_subst_of_isIdLevelSubst h a]
+  | .max a b => by
+    rw [Level.subst, level_subst_of_isIdLevelSubst h a, level_subst_of_isIdLevelSubst h b]
+  | .imax a b => by
+    rw [Level.subst, level_subst_of_isIdLevelSubst h a, level_subst_of_isIdLevelSubst h b]
+  | .param n => subst_go_of_isIdLevelSubstGo ks us (isIdLevelSubst_eq_go ks us ▸ h) n
+
+private theorem binderMeta_substPWC_of_isIdLevelSubst {ks : List LevelParam} {us : List Level}
+    (h : isIdLevelSubst ks us = true) (m : BinderMeta) : m.substPWC ks us = m := by
+  rw [BinderMeta.substPWC_eq]
+  have hgo : ∀ n, Level.subst.go ks us n = .param n :=
+    subst_go_of_isIdLevelSubstGo ks us (isIdLevelSubst_eq_go ks us ▸ h)
+  have hpw : Level.substPW ks us m.pw = m.pw := by
+    unfold Level.substPW
+    have hfn : (fun n => Level.zeronessOf (Level.subst.go ks us n)) =
+        (fun n => PropWhen.ifAllZero [n]) := by
+      funext n; rw [hgo n]; rfl
+    rw [hfn, PropWhen.bindZ_unit]
+  rw [hpw]
+
+/-- Identity level substitution leaves `instLevelParamsP` unchanged. -/
+theorem instLevelParamsP_of_isIdLevelSubst {ks : List LevelParam} {us : List Level}
+    (h : isIdLevelSubst ks us = true) : ∀ (e : Expr md), instLevelParamsP ks us e = e := by
+  intro e
+  induction e with
+  | sort u =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkSort, level_subst_of_isIdLevelSubst h]
+  | const n vs =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkConst, List.map_id'' (level_subst_of_isIdLevelSubst h)]
+  | fvar idx ty iht =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkFVar, iht]
+  | app f a ihf iha =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkApp, ihf, iha]
+  | lam ty b m iht ihb =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkLam, iht, ihb, binderMeta_substPWC_of_isIdLevelSubst h]
+  | forallE ty b m iht ihb =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkForallE, iht, ihb, binderMeta_substPWC_of_isIdLevelSubst h]
+  | letE ty val b l iht ihv ihb =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkLetE, iht, ihv, ihb]
+  | proj s i sub ih =>
+    rw [instLevelParamsP]; split
+    · rfl
+    · simp only [mkProj, ih]
+  | _ =>
+    rw [instLevelParamsP]; split <;> rfl
+
+/-- Zero-memo, zero-`Prod` bare-`Expr` descent for small terms in `instLevelParams`. -/
+@[specialize md] def instLevelParamsDirect (ks : @& List LevelParam) (us : @& List Level)
+    (e : @& Expr md) : Expr md :=
+  if !e.hasLP then e else
+  match e with
+  | .bvar .. | .lit .. => e
+  | .sort u .. => mkSort (Level.subst ks us u)
+  | .const n vs .. => mkConst n (vs.map (Level.subst ks us))
+  | .fvar idx ty .. => mkFVar idx (instLevelParamsDirect ks us ty)
+  | .app f a .. => mkApp (instLevelParamsDirect ks us f) (instLevelParamsDirect ks us a)
+  | .lam ty body m .. =>
+    mkLam (instLevelParamsDirect ks us ty) (instLevelParamsDirect ks us body) (m.substPWC ks us)
+  | .forallE ty body m .. =>
+    mkForallE (instLevelParamsDirect ks us ty) (instLevelParamsDirect ks us body) (m.substPWC ks us)
+  | .letE ty val body lmeta =>
+    mkLetE (instLevelParamsDirect ks us ty) (instLevelParamsDirect ks us val)
+      (instLevelParamsDirect ks us body) lmeta
+  | .proj s i sub .. => mkProj s i (instLevelParamsDirect ks us sub)
+
+theorem instLevelParamsDirect_eq (ks : List LevelParam) (us : List Level) : ∀ (e : Expr md),
+    instLevelParamsDirect ks us e = instLevelParamsP ks us e := by
+  intro e
+  induction e with
+  | fvar idx ty iht =>
+    rw [instLevelParamsDirect, instLevelParamsP]; split
+    · rfl
+    · simp only [iht]
+  | app f a ihf iha =>
+    rw [instLevelParamsDirect, instLevelParamsP]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    rw [instLevelParamsDirect, instLevelParamsP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    rw [instLevelParamsDirect, instLevelParamsP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    rw [instLevelParamsDirect, instLevelParamsP]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    rw [instLevelParamsDirect, instLevelParamsP]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    rw [instLevelParamsDirect, instLevelParamsP]
+
+@[inline, specialize md] def instLevelParamsDispatch (ks : @& List LevelParam) (us : @& List Level)
+    (e : @& Expr md) (hcut : ¬ (!e.hasLP) = true) : Expr md :=
+  if isIdLevelSubst ks us then e
+  else if hasSmallLiveLPU e smallWalkBudget != 0 then
+    instLevelParamsDirect ks us e
+  else
+    resTerm (instLevelParamsXP ks us none e hcut)
+
+theorem instLevelParamsDispatch_eq (ks : List LevelParam) (us : List Level) (e : Expr md)
+    (hcut : ¬ (!e.hasLP) = true) :
+    instLevelParamsDispatch ks us e hcut = instLevelParamsP ks us e := by
+  unfold instLevelParamsDispatch
+  split
+  · rename_i hId
+    exact (instLevelParamsP_of_isIdLevelSubst hId e).symm
+  · split
+    · exact instLevelParamsDirect_eq ks us e
+    · exact resTerm_eq _
+
+/-- The cached `Expr.instantiateLevelParams`: cutoff, O(k) identity-substitution
+short-circuit, small-tree direct fast path, else flat-memoized DAG walk. -/
+@[inline, specialize md] def instLevelParams (ks : @& List LevelParam) (us : @& List Level)
+    (e : @& (Expr md)) : Expr md :=
   if hcut : (!e.hasLP) = true then e else
-  resTerm (instLevelParamsXP ks us none e hcut)
+  resTerm (M := Unit) (Squash.mk (⟨instLevelParamsDispatch ks us e hcut,
+    instLevelParamsDispatch_eq ks us e hcut⟩, ()))
 
 /-- The cached `ProjEntry.typeAt`: the same two instantiations through
 the memoized, **sharing-preserving** `instLevelParams` and
@@ -1066,9 +2261,115 @@ in the model); then the entry's proof is the walk's. -/
     | isFalse _ => miss ()
   else miss ()
 
-/-- The `Bool` table: the packed address-and-cursor key under the
-mixing hash of `PKey`. -/
-abbrev BTab (s : Expr md → Nat → Bool) := Std.HashMap PKey (BEnt s)
+/-- One slot of the flat open-addressed `Bool` memo table (replaces
+`Option` + `BEnt` + `AssocList.cons`). -/
+inductive FlatBSlot (s : Expr md → Nat → Bool) where
+  | empty
+  | occ (key : UInt64) (node : Expr md) (depth : Nat) (val : Bool) (eq : val = s node depth)
+
+instance : Inhabited (FlatBSlot s) := ⟨.empty⟩
+
+/-- Flat open-addressed linear-probing table for general `Bool` walks (used by
+`MemoB` / `MemoB0`, including `constsResolveFC` in `StateC.lean`). -/
+structure FlatBTab (s : Expr md → Nat → Bool) where
+  slots : Array (FlatBSlot s)
+  count : USize
+  mask : USize
+  hmask : mask.toNat + 1 = slots.size
+
+@[inline] def FlatBTab.singleton {s : Expr md → Nat → Bool}
+    (hkey : UInt64) (node : Expr md) (c : Nat) (val : Bool) (eq : val = s node c) : FlatBTab s :=
+  let slots : Array (FlatBSlot s) := Array.replicate 16 .empty
+  let idx : USize := hkey.toUSize &&& 15
+  have h15 : (15 : USize).toNat = 15 := usize_toNat_ofNat_lt (by decide)
+  have hlt : idx.toNat < slots.size := by
+    have hle : idx.toNat ≤ (15 : USize).toNat := usize_land_le hkey.toUSize 15
+    simp only [slots, Array.size_replicate, h15] at hle ⊢
+    omega
+  { slots := slots.uset idx (.occ hkey node c val eq) hlt
+    count := 1
+    mask := 15
+    hmask := by simp [slots, Array.uset, h15] }
+
+def FlatBTab.probeIdx {s : Expr md → Nat → Bool}
+    (slots : @& Array (FlatBSlot s)) (mask : USize) (hmask : mask.toNat + 1 = slots.size)
+    (hkey : UInt64) (c : Nat) (fuel : USize) (idx : USize) : USize :=
+  if hf : fuel == 0 then mask + 1
+  else
+    let idx' := idx &&& mask
+    have hlt : idx'.toNat < slots.size := by
+      have : idx'.toNat ≤ mask.toNat := usize_land_le idx mask; omega
+    match slots[idx']'hlt with
+    | .empty => mask + 1
+    | .occ k' _ depth _ _ =>
+      if k' == hkey && depth == c then idx'
+      else probeIdx slots mask hmask hkey c (fuel - 1) (idx' + 1)
+termination_by fuel.toNat
+decreasing_by
+  exact usize_sub_one_lt (by intro h0; subst h0; simp at hf)
+
+def FlatBTab.putGo {s : Expr md → Nat → Bool}
+    (slots : Array (FlatBSlot s)) (mask : USize) (hmask : mask.toNat + 1 = slots.size)
+    (hkey : UInt64) (c : Nat) (slot : FlatBSlot s) (fuel : USize) (idx : USize) :
+    { a : Array (FlatBSlot s) // a.size = slots.size } :=
+  if hf : fuel == 0 then ⟨slots, rfl⟩
+  else
+    let idx' := idx &&& mask
+    have hlt : idx'.toNat < slots.size := by
+      have : idx'.toNat ≤ mask.toNat := usize_land_le idx mask; omega
+    match slots[idx']'hlt with
+    | .empty => ⟨slots.uset idx' slot hlt, by simp [Array.uset]⟩
+    | .occ k' _ depth _ _ =>
+      if k' == hkey && depth == c then
+        ⟨slots.uset idx' slot hlt, by simp [Array.uset]⟩
+      else
+        putGo slots mask hmask hkey c slot (fuel - 1) (idx' + 1)
+termination_by fuel.toNat
+decreasing_by
+  exact usize_sub_one_lt (by intro h0; subst h0; simp at hf)
+
+def FlatBTab.rehashGo {s : Expr md → Nat → Bool}
+    (old : @& Array (FlatBSlot s)) (i : Nat)
+    (dst : Array (FlatBSlot s)) (newMask : USize) (hmask : newMask.toNat + 1 = dst.size) :
+    { a : Array (FlatBSlot s) // a.size = dst.size } :=
+  if h : i < old.size then
+    match old[i]'h with
+    | .empty => rehashGo old (i + 1) dst newMask hmask
+    | slot@(.occ hkey _ depth _ _) =>
+      let ⟨dst', hsz⟩ := putGo dst newMask hmask hkey depth slot (newMask + 1) hkey.toUSize
+      let ⟨res, hsz2⟩ := rehashGo old (i + 1) dst' newMask (hsz ▸ hmask)
+      ⟨res, hsz2.trans hsz⟩
+  else ⟨dst, rfl⟩
+termination_by old.size - i
+
+def FlatBTab.insert {s : Expr md → Nat → Bool} (t : FlatBTab s)
+    (hkey : UInt64) (node : Expr md) (c : Nat) (val : Bool) (eq : val = s node c) : FlatBTab s :=
+  let ⟨slots, count, mask, hmask⟩ := t
+  let slot := FlatBSlot.occ hkey node c val eq
+  if count ≥ (mask >>> 1) then
+    if hcap : mask < 268435456 then
+      let newCap := slots.size * 2
+      have hmlt : mask.toNat < 268435456 := by
+        have h1 := USize.lt_iff_toNat_lt.mp hcap
+        have h2 : (268435456 : USize).toNat = 268435456 := usize_toNat_ofNat_lt (by decide)
+        omega
+      let newMask : USize := USize.ofNat (newCap - 1)
+      have hnm : newMask.toNat + 1 = (Array.replicate newCap (.empty : FlatBSlot s)).size := by
+        have hlt2 : newCap - 1 < 2 ^ 32 := by omega
+        rw [usize_toNat_ofNat_lt hlt2, Array.size_replicate]
+        omega
+      let ⟨dst, hdst⟩ := rehashGo slots 0 (Array.replicate newCap .empty) newMask hnm
+      let ⟨dst2, hdst2⟩ := putGo dst newMask (hdst ▸ hnm) hkey c slot (newMask + 1) hkey.toUSize
+      { slots := dst2, count := count + 1, mask := newMask, hmask := by rw [hdst2, hdst, hnm] }
+    else
+      let ⟨slots', hsz⟩ := putGo slots mask hmask hkey c slot (mask + 1) hkey.toUSize
+      { slots := slots', count := count + 1, mask := mask, hmask := by rw [hsz, hmask] }
+  else
+    let ⟨slots', hsz⟩ := putGo slots mask hmask hkey c slot (mask + 1) hkey.toUSize
+    { slots := slots', count := count + 1, mask := mask, hmask := by rw [hsz, hmask] }
+
+/-- The flat open-addressed `Bool` table. -/
+abbrev BTab (s : Expr md → Nat → Bool) := FlatBTab s
 
 /-- The pointer-keyed `Bool` memo: absent until the first shared
 compound node. -/
@@ -1079,32 +2380,49 @@ the memo. -/
 abbrev ResB (s : Expr md → Nat → Bool) (e : Expr md) (c : Nat) :=
   { r : Bool // r = s e c } × MemoB s
 
-/-- The record: the entry under its packed key, in the table or in a
-fresh one. -/
+@[inline] def MemoB.insertFlat {s : Expr md → Nat → Bool} (memo : MemoB s)
+    (hkey : UInt64) (node : Expr md) (c : Nat) (val : Bool) (eq : val = s node c) : MemoB s :=
+  match memo with
+  | none => some (FlatBTab.singleton hkey node c val eq)
+  | some m => some (m.insert hkey node c val eq)
+
+/-- Compatibility wrapper for `MemoB.insert`. -/
 @[inline] def MemoB.insert {s : Expr md → Nat → Bool} (memo : MemoB s) (key : Nat)
     (p : BEnt s) : MemoB s :=
-  match memo with
-  | none => some (({} : BTab s).insert ⟨key⟩ p)
-  | some m => some (m.insert ⟨key⟩ p)
+  memo.insertFlat (hash64 (UInt64.ofNat key)) p.node p.depth p.val p.eq
 
-/-- The shared-node step over the pointer-keyed `Bool` memo: the
-address read, the probe, the validated hit — else the descent and the
-record under the key read BEFORE the descent (`MemoXP.shared`
-verbatim, with `BEnt` for `PEnt`). -/
-@[inline] def MemoB.shared {s : Expr md → Nat → Bool} (memo : MemoB s) (e : Expr md) (c : Nat)
+/-- The shared-node step over the flat open-addressed `Bool` memo. -/
+@[inline] def MemoB.shared {s : Expr md → Nat → Bool} (memo : MemoB s) (e : @& Expr md) (c : Nat)
     (rec : Unit → Squash (ResB s e c)) : Squash (ResB s e c) :=
   withAddr e fun addr =>
-  let key := pkey addr c
+  let hkey := pkeyHash addr c
   match memo with
   | none => Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
-      Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, c, r, hr⟩)
+      Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e c r hr)
   | some m =>
-    match m[(⟨key⟩ : PKey)]? with
-    | some p => p.hit e c (fun r => Squash.mk (r, memo)) fun _ =>
+    let idx := FlatBTab.probeIdx m.slots m.mask m.hmask hkey c (m.mask + 1) hkey.toUSize
+    if hlt : idx ≤ m.mask then
+      have hlt' : idx.toNat < m.slots.size := by
+        have := USize.le_iff_toNat_le.mp hlt
+        have := m.hmask
+        omega
+      match m.slots[idx]'hlt' with
+      | .occ _ node depth val eq =>
+        if hd : depth = c then
+          match Expr.ptrDec node e with
+          | isTrue hn => Squash.mk (⟨val, by rw [eq, hn, hd]⟩, memo)
+          | isFalse _ =>
+            Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+              Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e c r hr)
+        else
+          Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+            Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e c r hr)
+      | .empty =>
         Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
-          Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, c, r, hr⟩)
-    | none => Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
-        Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, c, r, hr⟩)
+          Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e c r hr)
+    else
+      Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+        Squash.mk (⟨r, hr⟩, memo.insertFlat hkey e c r hr)
 
 /-- The cursor-free instance: the cursored `Bool` memo at cursor
 `0`. -/
@@ -1112,9 +2430,232 @@ abbrev MemoB0 (s : Expr md → Bool) := MemoB (fun e _ => s e)
 
 abbrev ResB0 (s : Expr md → Bool) (e : Expr md) := { r : Bool // r = s e } × MemoB0 s
 
-@[inline] def MemoB0.shared {s : Expr md → Bool} (memo : MemoB0 s) (e : Expr md)
+@[inline] def MemoB0.shared {s : Expr md → Bool} (memo : MemoB0 s) (e : @& Expr md)
     (rec : Unit → Squash (ResB0 s e)) : Squash (ResB0 s e) :=
   MemoB.shared (s := fun e _ => s e) memo e 0 rec
+
+/-! ### Zero-`Prod` `BoolSt` + `FlatTrueTab` for conjunctive `Bool` walks
+
+For conjunctive walks (`allLevelParamsDefined`, `wscopedB`, `leavesSub`),
+any `false` result immediately short-circuits the entire walk, so the memo
+only ever records `true` entries (`FlatTrueSlot`), and the walk returns
+`BoolSt` (`.fail | .empty | .tab t`) directly — eliminating the `(Bool, Memo)`
+`Prod` allocation on every recursive step! -/
+
+/-- One slot of the flat open-addressed table of proved-`true` nodes
+(no `val : Bool` field, no `Option`, no `AssocList.cons`). -/
+inductive FlatTrueSlot (s : Expr md → Nat → Bool) where
+  | empty
+  | occ (key : UInt64) (node : Expr md) (depth : Nat) (eq : s node depth = true)
+
+instance : Inhabited (FlatTrueSlot s) := ⟨.empty⟩
+
+/-- Flat open-addressed table of proved-`true` nodes. -/
+structure FlatTrueTab (s : Expr md → Nat → Bool) where
+  slots : Array (FlatTrueSlot s)
+  count : USize
+  mask : USize
+  hmask : mask.toNat + 1 = slots.size
+
+@[inline] def FlatTrueTab.singleton {s : Expr md → Nat → Bool}
+    (hkey : UInt64) (node : Expr md) (c : Nat) (eq : s node c = true) : FlatTrueTab s :=
+  let slots : Array (FlatTrueSlot s) := Array.replicate 16 .empty
+  let idx : USize := hkey.toUSize &&& 15
+  have h15 : (15 : USize).toNat = 15 := usize_toNat_ofNat_lt (by decide)
+  have hlt : idx.toNat < slots.size := by
+    have hle : idx.toNat ≤ (15 : USize).toNat := usize_land_le hkey.toUSize 15
+    simp only [slots, Array.size_replicate, h15] at hle ⊢
+    omega
+  { slots := slots.uset idx (.occ hkey node c eq) hlt
+    count := 1
+    mask := 15
+    hmask := by simp [slots, Array.uset, h15] }
+
+def FlatTrueTab.probeIdx {s : Expr md → Nat → Bool}
+    (slots : @& Array (FlatTrueSlot s)) (mask : USize) (hmask : mask.toNat + 1 = slots.size)
+    (hkey : UInt64) (c : Nat) (fuel : USize) (idx : USize) : USize :=
+  if hf : fuel == 0 then mask + 1
+  else
+    let idx' := idx &&& mask
+    have hlt : idx'.toNat < slots.size := by
+      have : idx'.toNat ≤ mask.toNat := usize_land_le idx mask; omega
+    match slots[idx']'hlt with
+    | .empty => mask + 1
+    | .occ k' _ depth _ =>
+      if k' == hkey && depth == c then idx'
+      else probeIdx slots mask hmask hkey c (fuel - 1) (idx' + 1)
+termination_by fuel.toNat
+decreasing_by
+  exact usize_sub_one_lt (by intro h0; subst h0; simp at hf)
+
+def FlatTrueTab.putGo {s : Expr md → Nat → Bool}
+    (slots : Array (FlatTrueSlot s)) (mask : USize) (hmask : mask.toNat + 1 = slots.size)
+    (hkey : UInt64) (c : Nat) (slot : FlatTrueSlot s) (fuel : USize) (idx : USize) :
+    { a : Array (FlatTrueSlot s) // a.size = slots.size } :=
+  if hf : fuel == 0 then ⟨slots, rfl⟩
+  else
+    let idx' := idx &&& mask
+    have hlt : idx'.toNat < slots.size := by
+      have : idx'.toNat ≤ mask.toNat := usize_land_le idx mask; omega
+    match slots[idx']'hlt with
+    | .empty => ⟨slots.uset idx' slot hlt, by simp [Array.uset]⟩
+    | .occ k' _ depth _ =>
+      if k' == hkey && depth == c then
+        ⟨slots.uset idx' slot hlt, by simp [Array.uset]⟩
+      else
+        putGo slots mask hmask hkey c slot (fuel - 1) (idx' + 1)
+termination_by fuel.toNat
+decreasing_by
+  exact usize_sub_one_lt (by intro h0; subst h0; simp at hf)
+
+def FlatTrueTab.rehashGo {s : Expr md → Nat → Bool}
+    (old : @& Array (FlatTrueSlot s)) (i : Nat)
+    (dst : Array (FlatTrueSlot s)) (newMask : USize) (hmask : newMask.toNat + 1 = dst.size) :
+    { a : Array (FlatTrueSlot s) // a.size = dst.size } :=
+  if h : i < old.size then
+    match old[i]'h with
+    | .empty => rehashGo old (i + 1) dst newMask hmask
+    | slot@(.occ hkey _ depth _) =>
+      let ⟨dst', hsz⟩ := putGo dst newMask hmask hkey depth slot (newMask + 1) hkey.toUSize
+      let ⟨res, hsz2⟩ := rehashGo old (i + 1) dst' newMask (hsz ▸ hmask)
+      ⟨res, hsz2.trans hsz⟩
+  else ⟨dst, rfl⟩
+termination_by old.size - i
+
+def FlatTrueTab.insert {s : Expr md → Nat → Bool} (t : FlatTrueTab s)
+    (hkey : UInt64) (node : Expr md) (c : Nat) (eq : s node c = true) : FlatTrueTab s :=
+  let ⟨slots, count, mask, hmask⟩ := t
+  let slot := FlatTrueSlot.occ hkey node c eq
+  if count ≥ (mask >>> 1) then
+    if hcap : mask < 268435456 then
+      let newCap := slots.size * 2
+      have hmlt : mask.toNat < 268435456 := by
+        have h1 := USize.lt_iff_toNat_lt.mp hcap
+        have h2 : (268435456 : USize).toNat = 268435456 := usize_toNat_ofNat_lt (by decide)
+        omega
+      let newMask : USize := USize.ofNat (newCap - 1)
+      have hnm : newMask.toNat + 1 = (Array.replicate newCap (.empty : FlatTrueSlot s)).size := by
+        have hlt2 : newCap - 1 < 2 ^ 32 := by omega
+        rw [usize_toNat_ofNat_lt hlt2, Array.size_replicate]
+        omega
+      let ⟨dst, hdst⟩ := rehashGo slots 0 (Array.replicate newCap .empty) newMask hnm
+      let ⟨dst2, hdst2⟩ := putGo dst newMask (hdst ▸ hnm) hkey c slot (newMask + 1) hkey.toUSize
+      { slots := dst2, count := count + 1, mask := newMask, hmask := by rw [hdst2, hdst, hnm] }
+    else
+      let ⟨slots', hsz⟩ := putGo slots mask hmask hkey c slot (mask + 1) hkey.toUSize
+      { slots := slots', count := count + 1, mask := mask, hmask := by rw [hsz, hmask] }
+  else
+    let ⟨slots', hsz⟩ := putGo slots mask hmask hkey c slot (mask + 1) hkey.toUSize
+    { slots := slots', count := count + 1, mask := mask, hmask := by rw [hsz, hmask] }
+
+/-- Input memo state for conjunctive `BoolSt` walks: either unallocated (`.empty`,
+scalar `0`) or holding a flat open-addressed table of proved-`true` nodes. -/
+inductive TrueMemo (s : Expr md → Nat → Bool) where
+  | empty
+  | tab (t : FlatTrueTab s)
+
+/-- Zero-`Prod` state+result for conjunctive `Bool`-valued DAG walks:
+- `.fail`: `s e c = false` (scalar tag `0`, short-circuits immediately)
+- `.empty`: `s e c = true` with no table allocated yet (scalar tag `1`)
+- `.tab t`: `s e c = true` with flat table `t` (reused in place via Lean's reset/reuse) -/
+inductive BoolSt (s : Expr md → Nat → Bool) (e : Expr md) (c : Nat) where
+  | fail (h : s e c = false)
+  | empty (h : s e c = true)
+  | tab (t : FlatTrueTab s) (h : s e c = true)
+
+@[inline] def BoolSt.ofMemo {s : Expr md → Nat → Bool} {e : Expr md} {c : Nat}
+    (memo : TrueMemo s) (h : s e c = true) : BoolSt s e c :=
+  match memo with
+  | .empty => .empty h
+  | .tab t => .tab t h
+
+@[inline] def BoolSt.andThen {s : Expr md → Nat → Bool}
+    {e₁ e₂ : Expr md} {c₁ c₂ : Nat}
+    (m : Squash (BoolSt s e₁ c₁))
+    (onFail : s e₁ c₁ = false → s e₂ c₂ = false)
+    (onTrue : s e₁ c₁ = true → TrueMemo s → Squash (BoolSt s e₂ c₂)) :
+    Squash (BoolSt s e₂ c₂) :=
+  m.lift fun
+    | .fail h => Squash.mk (.fail (onFail h))
+    | .empty h => onTrue h .empty
+    | .tab t h => onTrue h (.tab t)
+
+@[inline] def BoolSt.map {s : Expr md → Nat → Bool}
+    {e₁ e₂ : Expr md} {c₁ c₂ : Nat}
+    (m : Squash (BoolSt s e₁ c₁))
+    (onFail : s e₁ c₁ = false → s e₂ c₂ = false)
+    (onTrue : s e₁ c₁ = true → s e₂ c₂ = true) :
+    Squash (BoolSt s e₂ c₂) :=
+  m.lift fun
+    | .fail h => Squash.mk (.fail (onFail h))
+    | .empty h => Squash.mk (.empty (onTrue h))
+    | .tab t h => Squash.mk (.tab t (onTrue h))
+
+/-- Shared-node step over `TrueMemo`/`BoolSt`: on `.fail`, drops the table immediately
+without inserting; on `true`, records the node in `FlatTrueTab`. -/
+@[inline] def TrueMemo.shared {s : Expr md → Nat → Bool}
+    (memo : TrueMemo s) (e : @& Expr md) (c : Nat)
+    (rec : Unit → Squash (BoolSt s e c)) : Squash (BoolSt s e c) :=
+  withAddr e fun addr =>
+  let hkey := pkeyHash addr c
+  match memo with
+  | .empty =>
+    Squash.lift (rec ()) fun
+      | .fail hf => Squash.mk (.fail hf)
+      | .empty ht => Squash.mk (.tab (FlatTrueTab.singleton hkey e c ht) ht)
+      | .tab t ht => Squash.mk (.tab (t.insert hkey e c ht) ht)
+  | .tab t =>
+    let idx := FlatTrueTab.probeIdx t.slots t.mask t.hmask hkey c (t.mask + 1) hkey.toUSize
+    if hlt : idx ≤ t.mask then
+      have hlt' : idx.toNat < t.slots.size := by
+        have := USize.le_iff_toNat_le.mp hlt
+        have := t.hmask
+        omega
+      match t.slots[idx]'hlt' with
+      | .occ _ node depth eq =>
+        if hd : depth = c then
+          match Expr.ptrDec node e with
+          | isTrue hn => Squash.mk (.tab t (by rw [← hn, ← hd, eq]))
+          | isFalse _ =>
+            Squash.lift (rec ()) fun
+              | .fail hf => Squash.mk (.fail hf)
+              | .empty ht => Squash.mk (.tab (FlatTrueTab.singleton hkey e c ht) ht)
+              | .tab t' ht => Squash.mk (.tab (t'.insert hkey e c ht) ht)
+        else
+          Squash.lift (rec ()) fun
+            | .fail hf => Squash.mk (.fail hf)
+            | .empty ht => Squash.mk (.tab (FlatTrueTab.singleton hkey e c ht) ht)
+            | .tab t' ht => Squash.mk (.tab (t'.insert hkey e c ht) ht)
+      | .empty =>
+        Squash.lift (rec ()) fun
+          | .fail hf => Squash.mk (.fail hf)
+          | .empty ht => Squash.mk (.tab (FlatTrueTab.singleton hkey e c ht) ht)
+          | .tab t' ht => Squash.mk (.tab (t'.insert hkey e c ht) ht)
+    else
+      Squash.lift (rec ()) fun
+        | .fail hf => Squash.mk (.fail hf)
+        | .empty ht => Squash.mk (.tab (FlatTrueTab.singleton hkey e c ht) ht)
+        | .tab t' ht => Squash.mk (.tab (t'.insert hkey e c ht) ht)
+
+/-- Extract the boolean decision from a `BoolSt` walk. -/
+@[inline] def resBoolSt {s : Expr md → Nat → Bool} {e : Expr md} {c : Nat}
+    (st : Squash (BoolSt s e c)) : Bool :=
+  Quotient.lift (fun
+    | .fail _ => false
+    | .empty _ => true
+    | .tab _ _ => true)
+    (fun p q _ => by
+      rcases p with h1 | h1 | ⟨_, h1⟩ <;> rcases q with h2 | h2 | ⟨_, h2⟩ <;>
+        first | rfl | exact absurd (h1.symm.trans h2) (by decide)) st
+
+theorem resBoolSt_eq {s : Expr md → Nat → Bool} {e : Expr md} {c : Nat}
+    (st : Squash (BoolSt s e c)) : resBoolSt st = s e c := by
+  induction st using Quotient.ind with
+  | _ p =>
+    cases p with
+    | fail h => exact h.symm
+    | empty h => exact h.symm
+    | tab _ h => exact h.symm
 
 /-- The decision of a `Bool` walk's result (the quotient lifts: the
 decision is fixed by its subtype). -/
@@ -1224,12 +2765,130 @@ and `enterWSP` test it). -/
     enterWSP sub d memo (fun h => wscopedBXP memo sub d h) |>.lift fun (⟨rs, hs⟩, memo) =>
     Squash.mk (⟨rs, by rw [wscopedBP]; simp [hcut, ← hs]⟩, memo)
 
-/-- The cached `Expr.wscopedB d` (one memoized DAG walk): the cutoff,
-then the walk. -/
-@[specialize md] def wscopedBC (d : Nat) (e : Expr md) : Bool :=
+/-- Zero-memo, zero-`Prod` bare-`Bool` descent for small terms in `wscopedBC`. -/
+@[specialize md] def wscopedBDirect (e : @& Expr md) (d : Nat) : Bool :=
+  if e.fvarB == 0 then true else
+  match e with
+  | .bvar .. | .sort .. | .const .. | .lit .. => true
+  | .fvar idx ty .. => idx < d && wscopedBDirect ty idx
+  | .app f a .. => wscopedBDirect f d && wscopedBDirect a d
+  | .lam ty body _ .. | .forallE ty body _ .. => wscopedBDirect ty d && wscopedBDirect body d
+  | .letE ty val body _ => wscopedBDirect ty d && wscopedBDirect val d && wscopedBDirect body d
+  | .proj _ _ sub .. => wscopedBDirect sub d
+
+theorem wscopedBDirect_eq : ∀ (e : Expr md) (d : Nat), wscopedBDirect e d = wscopedBP e d := by
+  intro e
+  induction e with
+  | fvar idx ty iht =>
+    intro d; rw [wscopedBDirect, wscopedBP]; split
+    · rfl
+    · simp only [iht]
+  | app f a ihf iha =>
+    intro d; rw [wscopedBDirect, wscopedBP]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    intro d; rw [wscopedBDirect, wscopedBP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    intro d; rw [wscopedBDirect, wscopedBP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    intro d; rw [wscopedBDirect, wscopedBP]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    intro d; rw [wscopedBDirect, wscopedBP]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    intro d; rw [wscopedBDirect, wscopedBP]
+
+/-- Child step of `wscopedBSt`: zero-`Prod` `BoolSt` + `FlatTrueTab`. -/
+@[inline] def enterWSSt (e : @& Expr md) (d : Nat) (memo : TrueMemo (md := md) wscopedBP)
+    (rec : (hcut : (e.fvarB == 0) = false) → Squash (BoolSt wscopedBP e d)) :
+    Squash (BoolSt wscopedBP e d) :=
+  match hcut : e.fvarB == 0 with
+  | true => Squash.mk (BoolSt.ofMemo memo (wscopedBP_cut hcut))
+  | false =>
+    if !isCompoundF e then rec hcut
+    else withExcl e fun excl =>
+      if excl then rec hcut else memo.shared e d fun _ => rec hcut
+
+/-- Zero-`Prod` `BoolSt` DAG walk for `wscopedBC`. -/
+@[specialize md] def wscopedBSt (memo : TrueMemo (md := md) wscopedBP) (e : @& Expr md) (d : Nat)
+    (hcut : (e.fvarB == 0) = false) : Squash (BoolSt wscopedBP e d) :=
+  match e with
+  | .bvar .. => Squash.mk (BoolSt.ofMemo memo (by rw [wscopedBP]; simp [hcut]))
+  | .sort .. => Squash.mk (BoolSt.ofMemo memo (by rw [wscopedBP]; simp [hcut]))
+  | .const .. => Squash.mk (BoolSt.ofMemo memo (by rw [wscopedBP]; simp [hcut]))
+  | .lit .. => Squash.mk (BoolSt.ofMemo memo (by rw [wscopedBP]; simp [hcut]))
+  | .fvar idx ty .. =>
+    if hidx : idx < d then
+      BoolSt.map (enterWSSt ty idx memo (wscopedBSt memo ty idx))
+        (fun ht => by rw [wscopedBP]; simp [hcut, hidx, ht])
+        (fun ht => by rw [wscopedBP]; simp [hcut, hidx, ht])
+    else
+      Squash.mk (.fail (by rw [wscopedBP]; simp [hcut, hidx]))
+  | .app f a .. =>
+    BoolSt.andThen (enterWSSt f d memo (wscopedBSt memo f d))
+      (fun hf => by rw [wscopedBP]; simp [hcut, hf])
+      fun hf memo =>
+    BoolSt.map (enterWSSt a d memo (wscopedBSt memo a d))
+      (fun ha => by rw [wscopedBP]; simp [hcut, hf, ha])
+      (fun ha => by rw [wscopedBP]; simp [hcut, hf, ha])
+  | .lam ty body _ .. =>
+    BoolSt.andThen (enterWSSt ty d memo (wscopedBSt memo ty d))
+      (fun ht => by rw [wscopedBP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.map (enterWSSt body d memo (wscopedBSt memo body d))
+      (fun hb => by rw [wscopedBP]; simp [hcut, ht, hb])
+      (fun hb => by rw [wscopedBP]; simp [hcut, ht, hb])
+  | .forallE ty body _ .. =>
+    BoolSt.andThen (enterWSSt ty d memo (wscopedBSt memo ty d))
+      (fun ht => by rw [wscopedBP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.map (enterWSSt body d memo (wscopedBSt memo body d))
+      (fun hb => by rw [wscopedBP]; simp [hcut, ht, hb])
+      (fun hb => by rw [wscopedBP]; simp [hcut, ht, hb])
+  | .letE ty val body _ =>
+    BoolSt.andThen (enterWSSt ty d memo (wscopedBSt memo ty d))
+      (fun ht => by rw [wscopedBP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterWSSt val d memo (wscopedBSt memo val d))
+      (fun hv => by rw [wscopedBP]; simp [hcut, ht, hv])
+      fun hv memo =>
+    BoolSt.map (enterWSSt body d memo (wscopedBSt memo body d))
+      (fun hb => by rw [wscopedBP]; simp [hcut, ht, hv, hb])
+      (fun hb => by rw [wscopedBP]; simp [hcut, ht, hv, hb])
+  | .proj _ _ sub .. =>
+    BoolSt.map (enterWSSt sub d memo (wscopedBSt memo sub d))
+      (fun hs => by rw [wscopedBP]; simp [hcut, hs])
+      (fun hs => by rw [wscopedBP]; simp [hcut, hs])
+
+@[inline, specialize md] def wscopedBDispatch (e : @& Expr md) (d : Nat)
+    (hcut : (e.fvarB == 0) = false) : Bool :=
+  if hasSmallLiveFVar0U e smallWalkBudget != 0 then
+    wscopedBDirect e d
+  else
+    resBoolSt (wscopedBSt .empty e d hcut)
+
+theorem wscopedBDispatch_eq (e : Expr md) (d : Nat) (hcut : (e.fvarB == 0) = false) :
+    wscopedBDispatch e d hcut = wscopedBP e d := by
+  unfold wscopedBDispatch
+  split
+  · exact wscopedBDirect_eq e d
+  · exact resBoolSt_eq _
+
+/-- The cached `Expr.wscopedB d`: cutoff, small-tree direct fast path,
+else zero-`Prod` `BoolSt` DAG walk. -/
+@[specialize md] def wscopedBC (d : Nat) (e : @& Expr md) : Bool :=
   match hcut : e.fvarB == 0 with
   | true => true
-  | false => resBool (wscopedBXP none e d hcut)
+  | false => resBool (M := Unit) (Squash.mk (⟨wscopedBDispatch e d hcut,
+      wscopedBDispatch_eq e d hcut⟩, ()))
 
 /-- Core of `fvarLeavesC` (memoized set accumulation).
 
@@ -1392,11 +3051,138 @@ and `enterLSub` test it). -/
     enterLSub bl sub memo (fun h => leavesSubXP bl memo sub h) |>.lift fun (⟨rs, hs⟩, memo) =>
     Squash.mk (⟨rs, by rw [leavesSubP]; simp [hcut, ← hs]⟩, memo)
 
-/-- The cached leaf-subset test: the cutoff, then the walk. -/
-@[specialize md] def leavesSubC (bl : List (Nat × Expr md)) (e : Expr md) : Bool :=
+/-- Zero-memo, zero-`Prod` bare-`Bool` descent for small terms in `leavesSubC`. -/
+@[specialize md] def leavesSubDirect (bl : @& List (Nat × Expr md)) (e : @& Expr md) : Bool :=
+  if e.fvarB == 0 then true else
+  match e with
+  | .bvar .. | .sort .. | .const .. | .lit .. => true
+  | .fvar idx ty .. => leafMem bl idx ty && leavesSubDirect bl ty
+  | .app f a .. => leavesSubDirect bl f && leavesSubDirect bl a
+  | .lam ty body _ .. | .forallE ty body _ .. =>
+    leavesSubDirect bl ty && leavesSubDirect bl body
+  | .letE ty val body _ =>
+    leavesSubDirect bl ty && leavesSubDirect bl val && leavesSubDirect bl body
+  | .proj _ _ sub .. => leavesSubDirect bl sub
+
+theorem leavesSubDirect_eq (bl : List (Nat × Expr md)) : ∀ (e : Expr md),
+    leavesSubDirect bl e = leavesSubP bl e := by
+  intro e
+  induction e with
+  | fvar idx ty iht =>
+    rw [leavesSubDirect, leavesSubP]; split
+    · rfl
+    · simp only [iht]
+  | app f a ihf iha =>
+    rw [leavesSubDirect, leavesSubP]; split
+    · rfl
+    · simp only [ihf, iha]
+  | lam ty b m iht ihb =>
+    rw [leavesSubDirect, leavesSubP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | forallE ty b m iht ihb =>
+    rw [leavesSubDirect, leavesSubP]; split
+    · rfl
+    · simp only [iht, ihb]
+  | letE ty val b l iht ihv ihb =>
+    rw [leavesSubDirect, leavesSubP]; split
+    · rfl
+    · simp only [iht, ihv, ihb]
+  | proj s i sub ih =>
+    rw [leavesSubDirect, leavesSubP]; split
+    · rfl
+    · simp only [ih]
+  | _ =>
+    rw [leavesSubDirect, leavesSubP]
+
+/-- Child step of `leavesSubSt`: zero-`Prod` `BoolSt` + `FlatTrueTab`. -/
+@[inline] def enterLSubSt (bl : @& List (Nat × Expr md)) (e : @& Expr md)
+    (memo : TrueMemo (fun e _ => leavesSubP bl e))
+    (rec : (hcut : (e.fvarB == 0) = false) →
+      Squash (BoolSt (fun e _ => leavesSubP bl e) e 0)) :
+    Squash (BoolSt (fun e _ => leavesSubP bl e) e 0) :=
+  match hcut : e.fvarB == 0 with
+  | true => Squash.mk (BoolSt.ofMemo memo (leavesSubP_cut hcut))
+  | false =>
+    if !isCompoundF e then rec hcut
+    else withExcl e fun excl =>
+      if excl then rec hcut else memo.shared e 0 fun _ => rec hcut
+
+/-- Zero-`Prod` `BoolSt` DAG walk for `leavesSubC`. -/
+@[specialize md] def leavesSubSt (bl : @& List (Nat × Expr md))
+    (memo : TrueMemo (fun e _ => leavesSubP bl e)) (e : @& Expr md)
+    (hcut : (e.fvarB == 0) = false) :
+    Squash (BoolSt (fun e _ => leavesSubP bl e) e 0) :=
+  match e with
+  | .bvar .. => Squash.mk (BoolSt.ofMemo memo (by rw [leavesSubP]; simp [hcut]))
+  | .sort .. => Squash.mk (BoolSt.ofMemo memo (by rw [leavesSubP]; simp [hcut]))
+  | .const .. => Squash.mk (BoolSt.ofMemo memo (by rw [leavesSubP]; simp [hcut]))
+  | .lit .. => Squash.mk (BoolSt.ofMemo memo (by rw [leavesSubP]; simp [hcut]))
+  | .fvar idx ty .. =>
+    if hlm : leafMem bl idx ty = true then
+      BoolSt.map (enterLSubSt bl ty memo (leavesSubSt bl memo ty))
+        (fun ht => by rw [leavesSubP]; simp [hcut, hlm, ht])
+        (fun ht => by rw [leavesSubP]; simp [hcut, hlm, ht])
+    else
+      Squash.mk (.fail (by rw [leavesSubP]; simp [hcut, hlm]))
+  | .app f a .. =>
+    BoolSt.andThen (enterLSubSt bl f memo (leavesSubSt bl memo f))
+      (fun hf => by rw [leavesSubP]; simp [hcut, hf])
+      fun hf memo =>
+    BoolSt.map (enterLSubSt bl a memo (leavesSubSt bl memo a))
+      (fun ha => by rw [leavesSubP]; simp [hcut, hf, ha])
+      (fun ha => by rw [leavesSubP]; simp [hcut, hf, ha])
+  | .lam ty body _ .. =>
+    BoolSt.andThen (enterLSubSt bl ty memo (leavesSubSt bl memo ty))
+      (fun ht => by rw [leavesSubP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.map (enterLSubSt bl body memo (leavesSubSt bl memo body))
+      (fun hb => by rw [leavesSubP]; simp [hcut, ht, hb])
+      (fun hb => by rw [leavesSubP]; simp [hcut, ht, hb])
+  | .forallE ty body _ .. =>
+    BoolSt.andThen (enterLSubSt bl ty memo (leavesSubSt bl memo ty))
+      (fun ht => by rw [leavesSubP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.map (enterLSubSt bl body memo (leavesSubSt bl memo body))
+      (fun hb => by rw [leavesSubP]; simp [hcut, ht, hb])
+      (fun hb => by rw [leavesSubP]; simp [hcut, ht, hb])
+  | .letE ty val body _ =>
+    BoolSt.andThen (enterLSubSt bl ty memo (leavesSubSt bl memo ty))
+      (fun ht => by rw [leavesSubP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLSubSt bl val memo (leavesSubSt bl memo val))
+      (fun hv => by rw [leavesSubP]; simp [hcut, ht, hv])
+      fun hv memo =>
+    BoolSt.map (enterLSubSt bl body memo (leavesSubSt bl memo body))
+      (fun hb => by rw [leavesSubP]; simp [hcut, ht, hv, hb])
+      (fun hb => by rw [leavesSubP]; simp [hcut, ht, hv, hb])
+  | .proj _ _ sub .. =>
+    BoolSt.map (enterLSubSt bl sub memo (leavesSubSt bl memo sub))
+      (fun hs => by rw [leavesSubP]; simp [hcut, hs])
+      (fun hs => by rw [leavesSubP]; simp [hcut, hs])
+
+@[inline, specialize md] def leavesSubDispatch (bl : @& List (Nat × Expr md)) (e : @& Expr md)
+    (hcut : (e.fvarB == 0) = false) : Bool :=
+  if hasSmallLiveFVar0U e smallWalkBudget != 0 then
+    leavesSubDirect bl e
+  else
+    resBoolSt (leavesSubSt bl .empty e hcut)
+
+theorem leavesSubDispatch_eq (bl : List (Nat × Expr md)) (e : Expr md)
+    (hcut : (e.fvarB == 0) = false) :
+    leavesSubDispatch bl e hcut = leavesSubP bl e := by
+  unfold leavesSubDispatch
+  split
+  · exact leavesSubDirect_eq bl e
+  · exact resBoolSt_eq _
+
+/-- The cached leaf-subset test: cutoff, small-tree direct fast path,
+else zero-`Prod` `BoolSt` DAG walk. -/
+@[specialize md] def leavesSubC (bl : @& List (Nat × Expr md)) (e : @& Expr md) : Bool :=
   match hcut : e.fvarB == 0 with
   | true => true
-  | false => resBool (leavesSubXP bl none e hcut)
+  | false => resBool (M := Unit) (Squash.mk (⟨leavesSubDispatch bl e hcut,
+      leavesSubDispatch_eq bl e hcut⟩, ()))
 
 /-- The fabrication leaf guard: every `fvar` leaf of `fab` is one of
 `base` (short-circuits on `fvar`-free fabrications, `O(1)` off the
@@ -1565,10 +3351,537 @@ cutoff: the wrapper and `enterLPD` test it). -/
   | .sort u => Squash.mk (leafLPD params (.sort u) hcut rfl, memo)
   | .const n us => Squash.mk (leafLPD params (.const n us) hcut rfl, memo)
 
-/-- The cached `Expr.allLevelParamsDefined params` (one memoized DAG
-walk): the cutoff, then the walk. -/
-@[specialize md] def allLevelParamsDefinedC (params : List LevelParam) (e : Expr md) : Bool :=
-  if hcut : e.hasLP = true then resBool (allLevelParamsDefinedXP params none e hcut)
+/-- Check whether `ps = [i, i + 1, ..., i + len - 1]`, returning `some (i + len)` if so.
+In particular `paramsRangeLen? params 0 = some k` iff `params = [0, 1, ..., k - 1]`
+(true for 100% of `.anon` declarations). -/
+def paramsRangeLen? : @& List LevelParam → Nat → Option Nat
+  | [], k => some k
+  | p :: ps, k => if p == k then paramsRangeLen? ps (k + 1) else none
+
+/-- Boolean check that `ps = [i, i + 1, ..., i + ps.length - 1]`. -/
+@[inline] def paramsIsRange (ps : @& List LevelParam) (i : Nat) : Bool :=
+  (paramsRangeLen? ps i).isSome
+
+private theorem paramsRangeLen?_le : ∀ (ps : List LevelParam) (lo hi : Nat),
+    paramsRangeLen? ps lo = some hi → lo ≤ hi
+  | [], lo, hi, h => by simp [paramsRangeLen?] at h; omega
+  | p :: ps, lo, hi, h => by
+    rw [paramsRangeLen?] at h
+    split at h
+    · have := paramsRangeLen?_le ps (lo + 1) hi h; omega
+    · cases h
+
+private theorem paramsRangeLen?_mem : ∀ (ps : List LevelParam) (lo hi : Nat),
+    paramsRangeLen? ps lo = some hi →
+    ∀ (p : Nat), ps.contains p = decide (lo ≤ p ∧ p < hi)
+  | [], lo, hi, h, p => by
+    simp only [paramsRangeLen?, Option.some.injEq] at h
+    subst h
+    simp
+  | a :: ps, lo, hi, h, p => by
+    rw [paramsRangeLen?] at h
+    split at h
+    · rename_i heq
+      have halo : a = lo := by simpa using heq
+      subst halo
+      have hle := paramsRangeLen?_le ps (a + 1) hi h
+      have ih := paramsRangeLen?_mem ps (a + 1) hi h p
+      rw [List.contains_cons, ih]
+      by_cases hpa : p = a
+      · subst hpa
+        have hlt : p < hi := by omega
+        simp [hlt]
+      · have hpa' : (p == a) = false := by simpa [beq_eq_false_iff_ne] using hpa
+        rw [hpa', Bool.false_or]
+        by_cases hlt : a + 1 ≤ p ∧ p < hi
+        · have hlt' : a ≤ p ∧ p < hi := ⟨Nat.le_of_succ_le hlt.1, hlt.2⟩
+          simp [hlt, hlt']
+        · have hlt' : ¬ (a ≤ p ∧ p < hi) := fun ⟨h1, h2⟩ =>
+            hlt ⟨Nat.lt_of_le_of_ne h1 (Ne.symm hpa), h2⟩
+          simp [hlt, hlt']
+    · cases h
+
+private theorem paramsRangeLen?_zero_contains {params : List LevelParam} {k : Nat}
+    (h : paramsRangeLen? params 0 = some k) (p : LevelParam) :
+    params.contains p = decide (p < k) := by
+  rw [paramsRangeLen?_mem params 0 k h p]
+  simp
+
+private theorem allParamsDefined_of_not_hasParamData (params : List LevelParam) :
+    ∀ u : Level, u.hasParamData = false → Level.allParamsDefined params u = true
+  | .zero, _ => rfl
+  | .param _, h => Bool.noConfusion h
+  | .succ a, h => allParamsDefined_of_not_hasParamData params a h
+  | .max a b, h => by
+    have hab : a.hasParamData = false ∧ b.hasParamData = false := by
+      simpa [Level.hasParamData] using h
+    simp only [Level.allParamsDefined,
+      allParamsDefined_of_not_hasParamData params a hab.1,
+      allParamsDefined_of_not_hasParamData params b hab.2, Bool.and_self]
+  | .imax a b, h => by
+    have hab : a.hasParamData = false ∧ b.hasParamData = false := by
+      simpa [Level.hasParamData] using h
+    simp only [Level.allParamsDefined,
+      allParamsDefined_of_not_hasParamData params a hab.1,
+      allParamsDefined_of_not_hasParamData params b hab.2, Bool.and_self]
+
+/-- O(1)-per-parameter level definedness when `params = [0, 1, ..., k - 1]`,
+with an O(1) `!u.hasParamData` cutoff for closed ground levels. -/
+def levelAllParamsLt (k : Nat) (u : @& Level) : Bool :=
+  if !u.hasParamData then true else
+  match u with
+  | .zero => true
+  | .succ a => levelAllParamsLt k a
+  | .max a b | .imax a b => levelAllParamsLt k a && levelAllParamsLt k b
+  | .param n => decide (n < k)
+
+theorem levelAllParamsLt_eq {params : List LevelParam} {k : Nat}
+    (h : paramsRangeLen? params 0 = some k) :
+    ∀ u : Level, levelAllParamsLt k u = Level.allParamsDefined params u
+  | .zero => rfl
+  | .param n => by
+    simp only [levelAllParamsLt, Level.hasParamData, Bool.not_true, Bool.false_eq_true,
+      ↓reduceIte, Level.allParamsDefined, paramsRangeLen?_zero_contains h]
+  | .succ a => by
+    rw [levelAllParamsLt]
+    split
+    · rename_i hnp
+      exact (allParamsDefined_of_not_hasParamData params (.succ a) (by simpa using hnp)).symm
+    · rw [Level.allParamsDefined, levelAllParamsLt_eq h a]
+  | .max a b => by
+    rw [levelAllParamsLt]
+    split
+    · rename_i hnp
+      exact (allParamsDefined_of_not_hasParamData params (.max a b) (by simpa using hnp)).symm
+    · rw [Level.allParamsDefined, levelAllParamsLt_eq h a, levelAllParamsLt_eq h b]
+  | .imax a b => by
+    rw [levelAllParamsLt]
+    split
+    · rename_i hnp
+      exact (allParamsDefined_of_not_hasParamData params (.imax a b) (by simpa using hnp)).symm
+    · rw [Level.allParamsDefined, levelAllParamsLt_eq h a, levelAllParamsLt_eq h b]
+
+/-- Zero-closure list check for `levelAllParamsLt`. -/
+def levelsAllParamsLt (k : Nat) : @& List Level → Bool
+  | [] => true
+  | u :: us => levelAllParamsLt k u && levelsAllParamsLt k us
+
+theorem levelsAllParamsLt_eq {params : List LevelParam} {k : Nat}
+    (h : paramsRangeLen? params 0 = some k) :
+    ∀ us : List Level, levelsAllParamsLt k us = us.all (Level.allParamsDefined params)
+  | [] => rfl
+  | u :: us => by
+    rw [levelsAllParamsLt, List.all_cons, levelAllParamsLt_eq h u, levelsAllParamsLt_eq h us]
+
+/-- General level definedness with O(1) `!u.hasParamData` cutoff. -/
+def levelAllParamsDef (params : @& List LevelParam) (u : @& Level) : Bool :=
+  if !u.hasParamData then true else
+  match u with
+  | .zero => true
+  | .succ a => levelAllParamsDef params a
+  | .max a b | .imax a b => levelAllParamsDef params a && levelAllParamsDef params b
+  | .param n => params.contains n
+
+theorem levelAllParamsDef_eq (params : List LevelParam) :
+    ∀ u : Level, levelAllParamsDef params u = Level.allParamsDefined params u
+  | .zero => rfl
+  | .param n => by simp [levelAllParamsDef, Level.hasParamData, Level.allParamsDefined]
+  | .succ a => by
+    rw [levelAllParamsDef]; split
+    · rename_i hnp
+      exact (allParamsDefined_of_not_hasParamData params (.succ a) (by simpa using hnp)).symm
+    · rw [Level.allParamsDefined, levelAllParamsDef_eq params a]
+  | .max a b => by
+    rw [levelAllParamsDef]; split
+    · rename_i hnp
+      exact (allParamsDefined_of_not_hasParamData params (.max a b) (by simpa using hnp)).symm
+    · rw [Level.allParamsDefined, levelAllParamsDef_eq params a, levelAllParamsDef_eq params b]
+  | .imax a b => by
+    rw [levelAllParamsDef]; split
+    · rename_i hnp
+      exact (allParamsDefined_of_not_hasParamData params (.imax a b) (by simpa using hnp)).symm
+    · rw [Level.allParamsDefined, levelAllParamsDef_eq params a, levelAllParamsDef_eq params b]
+
+/-- Zero-closure list check for `levelAllParamsDef`. -/
+def levelsAllParamsDef (params : @& List LevelParam) : @& List Level → Bool
+  | [] => true
+  | u :: us => levelAllParamsDef params u && levelsAllParamsDef params us
+
+theorem levelsAllParamsDef_eq (params : List LevelParam) :
+    ∀ us : List Level, levelsAllParamsDef params us = us.all (Level.allParamsDefined params)
+  | [] => rfl
+  | u :: us => by
+    rw [levelsAllParamsDef, List.all_cons, levelAllParamsDef_eq params u,
+      levelsAllParamsDef_eq params us]
+
+private theorem pw_paramsDefined_of_not_hasParams (params : List LevelParam) (pw : PropWhen)
+    (h : pw.hasParams = false) : pw.paramsDefined params = true := by
+  revert h
+  refine pw.casesZ (motive := fun w => w.hasParams = false → w.paramsDefined params = true)
+    (fun _ => by simp) (fun ps h => ?_)
+  rw [PropWhen.hasParams_ifAllZero] at h
+  have he : ps = [] := List.isEmpty_iff.mp (by simpa using h)
+  subst he; simp
+
+@[inline] def pwParamsDefinedFast (params : @& List LevelParam) (pw : @& PropWhen) : Bool :=
+  if !pw.hasParams then true else pw.paramsDefined params
+
+theorem pwParamsDefinedFast_eq (params : List LevelParam) (pw : PropWhen) :
+    pwParamsDefinedFast params pw = pw.paramsDefined params := by
+  unfold pwParamsDefinedFast
+  cases h : pw.hasParams
+  · simp [pw_paramsDefined_of_not_hasParams params pw h]
+  · simp
+
+/-- Zero-memo, zero-`Prod` bare-`Bool` descent for small terms when `params = [0..k-1]`. -/
+@[specialize md] def allLevelParamsDefinedLtDirect (params : @& List LevelParam) (k : Nat)
+    (e : @& Expr md) : Bool :=
+  if e.hasLP then
+    match e with
+    | .bvar .. | .lit .. => true
+    | .sort u .. => levelAllParamsLt k u
+    | .const _ us .. => levelsAllParamsLt k us
+    | .fvar _ ty .. => allLevelParamsDefinedLtDirect params k ty
+    | .app f a .. =>
+      allLevelParamsDefinedLtDirect params k f && allLevelParamsDefinedLtDirect params k a
+    | .lam ty body m .. | .forallE ty body m .. =>
+      allLevelParamsDefinedLtDirect params k ty && allLevelParamsDefinedLtDirect params k body
+        && pwParamsDefinedFast params m.pw
+    | .letE ty val body _ =>
+      allLevelParamsDefinedLtDirect params k ty && allLevelParamsDefinedLtDirect params k val
+        && allLevelParamsDefinedLtDirect params k body
+    | .proj _ _ sub .. => allLevelParamsDefinedLtDirect params k sub
+  else true
+
+theorem allLevelParamsDefinedLtDirect_eq {params : List LevelParam} {k : Nat}
+    (h : paramsRangeLen? params 0 = some k) :
+    ∀ (e : Expr md), allLevelParamsDefinedLtDirect params k e = allLevelParamsDefinedP params e := by
+  intro e
+  induction e with
+  | sort u =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · exact levelAllParamsLt_eq h u
+    · rfl
+  | const _ us =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · exact levelsAllParamsLt_eq h us
+    · rfl
+  | fvar _ ty iht =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · exact iht
+    · rfl
+  | app f a ihf iha =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · rw [ihf, iha]
+    · rfl
+  | lam ty b m iht ihb =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · rw [iht, ihb, pwParamsDefinedFast_eq]
+    · rfl
+  | forallE ty b m iht ihb =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · rw [iht, ihb, pwParamsDefinedFast_eq]
+    · rfl
+  | letE ty val b _ iht ihv ihb =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · rw [iht, ihv, ihb]
+    · rfl
+  | proj _ _ sub ih =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]; split
+    · exact ih
+    · rfl
+  | _ =>
+    rw [allLevelParamsDefinedLtDirect, allLevelParamsDefinedP]
+
+/-- Zero-memo, zero-`Prod` bare-`Bool` descent for small terms (general `params`). -/
+@[specialize md] def allLevelParamsDefinedDirect (params : @& List LevelParam)
+    (e : @& Expr md) : Bool :=
+  if e.hasLP then
+    match e with
+    | .bvar .. | .lit .. => true
+    | .sort u .. => levelAllParamsDef params u
+    | .const _ us .. => levelsAllParamsDef params us
+    | .fvar _ ty .. => allLevelParamsDefinedDirect params ty
+    | .app f a .. =>
+      allLevelParamsDefinedDirect params f && allLevelParamsDefinedDirect params a
+    | .lam ty body m .. | .forallE ty body m .. =>
+      allLevelParamsDefinedDirect params ty && allLevelParamsDefinedDirect params body
+        && pwParamsDefinedFast params m.pw
+    | .letE ty val body _ =>
+      allLevelParamsDefinedDirect params ty && allLevelParamsDefinedDirect params val
+        && allLevelParamsDefinedDirect params body
+    | .proj _ _ sub .. => allLevelParamsDefinedDirect params sub
+  else true
+
+theorem allLevelParamsDefinedDirect_eq (params : List LevelParam) :
+    ∀ (e : Expr md), allLevelParamsDefinedDirect params e = allLevelParamsDefinedP params e := by
+  intro e
+  induction e with
+  | sort u =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · exact levelAllParamsDef_eq params u
+    · rfl
+  | const _ us =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · exact levelsAllParamsDef_eq params us
+    · rfl
+  | fvar _ ty iht =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · exact iht
+    · rfl
+  | app f a ihf iha =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · rw [ihf, iha]
+    · rfl
+  | lam ty b m iht ihb =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · rw [iht, ihb, pwParamsDefinedFast_eq]
+    · rfl
+  | forallE ty b m iht ihb =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · rw [iht, ihb, pwParamsDefinedFast_eq]
+    · rfl
+  | letE ty val b _ iht ihv ihb =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · rw [iht, ihv, ihb]
+    · rfl
+  | proj _ _ sub ih =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]; split
+    · exact ih
+    · rfl
+  | _ =>
+    rw [allLevelParamsDefinedDirect, allLevelParamsDefinedP]
+
+/-- Non-compound child of `allLevelParamsDefinedLtSt` using O(1) `n < k`. -/
+@[inline] def leafLPDLt (params : @& List LevelParam) (k : Nat)
+    (hrange : paramsRangeLen? params 0 = some k) (e : @& Expr md)
+    (hcut : e.hasLP = true) (hc : (!isCompoundF e) = true) :
+    { r : Bool // r = allLevelParamsDefinedP params e } :=
+  match e with
+  | .bvar .. => ⟨true, by rw [allLevelParamsDefinedP]; simp [hcut]⟩
+  | .lit .. => ⟨true, by rw [allLevelParamsDefinedP]; simp [hcut]⟩
+  | .sort u .. =>
+    ⟨levelAllParamsLt k u, by rw [allLevelParamsDefinedP]; simp [hcut, levelAllParamsLt_eq hrange]⟩
+  | .const _ us .. =>
+    ⟨levelsAllParamsLt k us, by rw [allLevelParamsDefinedP]; simp [hcut, levelsAllParamsLt_eq hrange]⟩
+  | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. =>
+    absurd hc (by simp [isCompoundF])
+
+@[inline] def enterLPDLtSt (params : @& List LevelParam) (k : Nat)
+    (hrange : paramsRangeLen? params 0 = some k) (e : @& Expr md)
+    (memo : TrueMemo (md := md) (fun e _ => allLevelParamsDefinedP params e))
+    (rec : (hcut : e.hasLP = true) →
+      Squash (BoolSt (fun e _ => allLevelParamsDefinedP params e) e 0)) :
+    Squash (BoolSt (fun e _ => allLevelParamsDefinedP params e) e 0) :=
+  if hcut : e.hasLP = true then
+    if hc : !isCompoundF e then
+      match leafLPDLt params k hrange e hcut hc with
+      | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+      | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+    else withExcl e fun excl =>
+      if excl then rec hcut else memo.shared e 0 fun _ => rec hcut
+  else Squash.mk (BoolSt.ofMemo memo (allLevelParamsDefinedP_cut hcut))
+
+/-- Zero-`Prod` `BoolSt` DAG walk for `allLevelParamsDefinedC` when `params = [0..k-1]`. -/
+@[specialize md] def allLevelParamsDefinedLtSt (params : @& List LevelParam) (k : Nat)
+    (hrange : paramsRangeLen? params 0 = some k)
+    (memo : TrueMemo (md := md) (fun e _ => allLevelParamsDefinedP params e)) (e : @& Expr md)
+    (hcut : e.hasLP = true) :
+    Squash (BoolSt (fun e _ => allLevelParamsDefinedP params e) e 0) :=
+  match e with
+  | .fvar _ ty .. =>
+    BoolSt.map (enterLPDLtSt params k hrange ty memo (allLevelParamsDefinedLtSt params k hrange memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+  | .app f a .. =>
+    BoolSt.andThen (enterLPDLtSt params k hrange f memo (allLevelParamsDefinedLtSt params k hrange memo f))
+      (fun hf => by rw [allLevelParamsDefinedP]; simp [hcut, hf])
+      fun hf memo =>
+    BoolSt.map (enterLPDLtSt params k hrange a memo (allLevelParamsDefinedLtSt params k hrange memo a))
+      (fun ha => by rw [allLevelParamsDefinedP]; simp [hcut, hf, ha])
+      (fun ha => by rw [allLevelParamsDefinedP]; simp [hcut, hf, ha])
+  | .lam ty body m .. =>
+    BoolSt.andThen (enterLPDLtSt params k hrange ty memo (allLevelParamsDefinedLtSt params k hrange memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLPDLtSt params k hrange body memo (allLevelParamsDefinedLtSt params k hrange memo body))
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hb])
+      fun hb memo =>
+    if hpw : pwParamsDefinedFast params m.pw = true then
+      Squash.mk (BoolSt.ofMemo memo (by
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hpw]))
+    else
+      Squash.mk (.fail (by
+        have hf : pwParamsDefinedFast params m.pw = false := Bool.eq_false_iff.mpr hpw
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hf]))
+  | .forallE ty body m .. =>
+    BoolSt.andThen (enterLPDLtSt params k hrange ty memo (allLevelParamsDefinedLtSt params k hrange memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLPDLtSt params k hrange body memo (allLevelParamsDefinedLtSt params k hrange memo body))
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hb])
+      fun hb memo =>
+    if hpw : pwParamsDefinedFast params m.pw = true then
+      Squash.mk (BoolSt.ofMemo memo (by
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hpw]))
+    else
+      Squash.mk (.fail (by
+        have hf : pwParamsDefinedFast params m.pw = false := Bool.eq_false_iff.mpr hpw
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hf]))
+  | .letE ty val body _ =>
+    BoolSt.andThen (enterLPDLtSt params k hrange ty memo (allLevelParamsDefinedLtSt params k hrange memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLPDLtSt params k hrange val memo (allLevelParamsDefinedLtSt params k hrange memo val))
+      (fun hv => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hv])
+      fun hv memo =>
+    BoolSt.map (enterLPDLtSt params k hrange body memo (allLevelParamsDefinedLtSt params k hrange memo body))
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hv, hb])
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hv, hb])
+  | .proj _ _ sub .. =>
+    BoolSt.map (enterLPDLtSt params k hrange sub memo (allLevelParamsDefinedLtSt params k hrange memo sub))
+      (fun hs => by rw [allLevelParamsDefinedP]; simp [hcut, hs])
+      (fun hs => by rw [allLevelParamsDefinedP]; simp [hcut, hs])
+  | .bvar i =>
+    match leafLPDLt params k hrange (.bvar i) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+  | .lit l =>
+    match leafLPDLt params k hrange (.lit l) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+  | .sort u =>
+    match leafLPDLt params k hrange (.sort u) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+  | .const n us =>
+    match leafLPDLt params k hrange (.const n us) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+
+@[inline] def enterLPDSt (params : @& List LevelParam) (e : @& Expr md)
+    (memo : TrueMemo (md := md) (fun e _ => allLevelParamsDefinedP params e))
+    (rec : (hcut : e.hasLP = true) →
+      Squash (BoolSt (fun e _ => allLevelParamsDefinedP params e) e 0)) :
+    Squash (BoolSt (fun e _ => allLevelParamsDefinedP params e) e 0) :=
+  if hcut : e.hasLP = true then
+    if hc : !isCompoundF e then
+      match leafLPD params e hcut hc with
+      | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+      | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+    else withExcl e fun excl =>
+      if excl then rec hcut else memo.shared e 0 fun _ => rec hcut
+  else Squash.mk (BoolSt.ofMemo memo (allLevelParamsDefinedP_cut hcut))
+
+/-- Zero-`Prod` `BoolSt` DAG walk for `allLevelParamsDefinedC` (general `params`). -/
+@[specialize md] def allLevelParamsDefinedSt (params : @& List LevelParam)
+    (memo : TrueMemo (md := md) (fun e _ => allLevelParamsDefinedP params e)) (e : @& Expr md)
+    (hcut : e.hasLP = true) :
+    Squash (BoolSt (fun e _ => allLevelParamsDefinedP params e) e 0) :=
+  match e with
+  | .fvar _ ty .. =>
+    BoolSt.map (enterLPDSt params ty memo (allLevelParamsDefinedSt params memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+  | .app f a .. =>
+    BoolSt.andThen (enterLPDSt params f memo (allLevelParamsDefinedSt params memo f))
+      (fun hf => by rw [allLevelParamsDefinedP]; simp [hcut, hf])
+      fun hf memo =>
+    BoolSt.map (enterLPDSt params a memo (allLevelParamsDefinedSt params memo a))
+      (fun ha => by rw [allLevelParamsDefinedP]; simp [hcut, hf, ha])
+      (fun ha => by rw [allLevelParamsDefinedP]; simp [hcut, hf, ha])
+  | .lam ty body m .. =>
+    BoolSt.andThen (enterLPDSt params ty memo (allLevelParamsDefinedSt params memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLPDSt params body memo (allLevelParamsDefinedSt params memo body))
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hb])
+      fun hb memo =>
+    if hpw : pwParamsDefinedFast params m.pw = true then
+      Squash.mk (BoolSt.ofMemo memo (by
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hpw]))
+    else
+      Squash.mk (.fail (by
+        have hf : pwParamsDefinedFast params m.pw = false := Bool.eq_false_iff.mpr hpw
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hf]))
+  | .forallE ty body m .. =>
+    BoolSt.andThen (enterLPDSt params ty memo (allLevelParamsDefinedSt params memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLPDSt params body memo (allLevelParamsDefinedSt params memo body))
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hb])
+      fun hb memo =>
+    if hpw : pwParamsDefinedFast params m.pw = true then
+      Squash.mk (BoolSt.ofMemo memo (by
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hpw]))
+    else
+      Squash.mk (.fail (by
+        have hf : pwParamsDefinedFast params m.pw = false := Bool.eq_false_iff.mpr hpw
+        rw [allLevelParamsDefinedP]; simp [hcut, ht, hb, ← pwParamsDefinedFast_eq, hf]))
+  | .letE ty val body _ =>
+    BoolSt.andThen (enterLPDSt params ty memo (allLevelParamsDefinedSt params memo ty))
+      (fun ht => by rw [allLevelParamsDefinedP]; simp [hcut, ht])
+      fun ht memo =>
+    BoolSt.andThen (enterLPDSt params val memo (allLevelParamsDefinedSt params memo val))
+      (fun hv => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hv])
+      fun hv memo =>
+    BoolSt.map (enterLPDSt params body memo (allLevelParamsDefinedSt params memo body))
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hv, hb])
+      (fun hb => by rw [allLevelParamsDefinedP]; simp [hcut, ht, hv, hb])
+  | .proj _ _ sub .. =>
+    BoolSt.map (enterLPDSt params sub memo (allLevelParamsDefinedSt params memo sub))
+      (fun hs => by rw [allLevelParamsDefinedP]; simp [hcut, hs])
+      (fun hs => by rw [allLevelParamsDefinedP]; simp [hcut, hs])
+  | .bvar i =>
+    match leafLPD params (.bvar i) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+  | .lit l =>
+    match leafLPD params (.lit l) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+  | .sort u =>
+    match leafLPD params (.sort u) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+  | .const n us =>
+    match leafLPD params (.const n us) hcut rfl with
+    | ⟨true, hr⟩ => Squash.mk (BoolSt.ofMemo memo hr.symm)
+    | ⟨false, hr⟩ => Squash.mk (.fail hr.symm)
+
+@[inline, specialize md] def allLevelParamsDefinedDispatch (params : @& List LevelParam)
+    (e : @& Expr md) (hcut : e.hasLP = true) : Bool :=
+  match hrange : paramsRangeLen? params 0 with
+  | some k =>
+    if hasSmallLiveLPU e smallWalkBudget != 0 then
+      allLevelParamsDefinedLtDirect params k e
+    else
+      resBoolSt (allLevelParamsDefinedLtSt params k hrange .empty e hcut)
+  | none =>
+    if hasSmallLiveLPU e smallWalkBudget != 0 then
+      allLevelParamsDefinedDirect params e
+    else
+      resBoolSt (allLevelParamsDefinedSt params .empty e hcut)
+
+theorem allLevelParamsDefinedDispatch_eq (params : List LevelParam) (e : Expr md)
+    (hcut : e.hasLP = true) :
+    allLevelParamsDefinedDispatch params e hcut = allLevelParamsDefinedP params e := by
+  unfold allLevelParamsDefinedDispatch
+  split
+  · rename_i k hrange
+    split
+    · exact allLevelParamsDefinedLtDirect_eq hrange e
+    · exact resBoolSt_eq _
+  · split
+    · exact allLevelParamsDefinedDirect_eq params e
+    · exact resBoolSt_eq _
+
+/-- The cached `Expr.allLevelParamsDefined params`: cutoff, O(1) `[0..k-1]` range
+fast path, small-tree direct fast path, else zero-`Prod` `BoolSt` DAG walk. -/
+@[specialize md] def allLevelParamsDefinedC (params : @& List LevelParam) (e : @& Expr md) : Bool :=
+  if hcut : e.hasLP = true then
+    resBool (M := Unit) (Squash.mk (⟨allLevelParamsDefinedDispatch params e hcut,
+      allLevelParamsDefinedDispatch_eq params e hcut⟩, ()))
   else true
 
 end Ix.Kernel.Expr

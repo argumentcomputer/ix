@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Inductives.BlockParts
+import all Init.Util
 
 @[expose] public section
 
@@ -80,6 +81,1199 @@ def exprListEqGeran : List (Expr md) → List (Expr md) → Bool
   | [], [] => true
   | x :: xs, y :: ys => exprEqGeran x y && exprListEqGeran xs ys
   | _, _ => false
+
+private theorem levelIsEquiv_refl_true (u : Level) :
+    (Level.isEquiv u u == some true) = true := by
+  simp [Level.isEquiv]
+
+private theorem levelListEquiv_refl : ∀ us : List Level, levelListEquiv us us = true
+  | [] => rfl
+  | l :: ls => by
+    simp only [levelListEquiv, levelIsEquiv_refl_true, levelListEquiv_refl ls, Bool.and_self]
+
+private theorem exprEqGeran_refl : ∀ e : Expr md, exprEqGeran e e = true
+  | .bvar _ => by simp [exprEqGeran]
+  | .fvar _ _ => by simp [exprEqGeran]
+  | .sort u => by simp [exprEqGeran, levelIsEquiv_refl_true]
+  | .const _ us => by simp [exprEqGeran, levelListEquiv_refl]
+  | .app f a => by simp [exprEqGeran, exprEqGeran_refl f, exprEqGeran_refl a]
+  | .lam t b _ => by simp [exprEqGeran, exprEqGeran_refl t, exprEqGeran_refl b]
+  | .forallE t b _ => by simp [exprEqGeran, exprEqGeran_refl t, exprEqGeran_refl b]
+  | .letE t v b _ => by
+    simp [exprEqGeran, exprEqGeran_refl t, exprEqGeran_refl v, exprEqGeran_refl b]
+  | .lit _ => by simp [exprEqGeran]
+  | .proj _ _ e => by simp [exprEqGeran, exprEqGeran_refl e]
+
+private theorem exprEqPW_refl : ∀ e : Expr md, exprEqPW e e = true
+  | .bvar _ => by simp [exprEqPW]
+  | .fvar _ _ => by simp [exprEqPW]
+  | .sort u => by simp [exprEqPW, levelIsEquiv_refl_true]
+  | .const _ us => by simp [exprEqPW, levelListEquiv_refl]
+  | .app f a => by simp [exprEqPW, exprEqPW_refl f, exprEqPW_refl a]
+  | .lam t b _ => by simp [exprEqPW, exprEqPW_refl t, exprEqPW_refl b]
+  | .forallE t b _ => by simp [exprEqPW, exprEqPW_refl t, exprEqPW_refl b]
+  | .letE t v b _ => by
+    simp [exprEqPW, exprEqPW_refl t, exprEqPW_refl v, exprEqPW_refl b]
+  | .lit _ => by simp [exprEqPW]
+  | .proj _ _ e => by simp [exprEqPW, exprEqPW_refl e]
+
+private theorem exprListEqGeran_refl : ∀ xs : List (Expr md), exprListEqGeran xs xs = true
+  | [] => rfl
+  | x :: xs => by
+    simp only [exprListEqGeran, exprEqGeran_refl, exprListEqGeran_refl xs, Bool.and_self]
+
+/-- Pointer-short-circuiting `levelListEquiv`: checks pointer identity on both
+the list spine and individual `Level` elements before calling `Level.isEquiv`. -/
+def levelListEquivSub :
+    (us vs : @& List Level) → { b : Bool // b = levelListEquiv us vs }
+  | [], [] => ⟨true, rfl⟩
+  | us@(l₁ :: ls₁), vs@(l₂ :: ls₂) =>
+    ⟨withPtrEq us vs
+      (fun _ =>
+        withPtrEq l₁ l₂ (fun _ => Level.isEquiv l₁ l₂ == some true)
+          (fun h => by subst h; exact levelIsEquiv_refl_true l₁) &&
+        (levelListEquivSub ls₁ ls₂).1)
+      (fun h => by
+        have hcons : l₁ :: ls₁ = l₂ :: ls₂ := by
+          rename_i h1 h2
+          exact h1.symm.trans (h.trans h2)
+        cases hcons
+        simp only [withPtrEq, levelIsEquiv_refl_true, (levelListEquivSub ls₁ ls₁).2,
+          levelListEquiv_refl, Bool.and_self]),
+     by
+       simp only [withPtrEq, (levelListEquivSub ls₁ ls₂).2, levelListEquiv]⟩
+  | [], _ :: _ => ⟨false, rfl⟩
+  | _ :: _, [] => ⟨false, rfl⟩
+
+/-- Fast pointer-first `levelListEquiv`, proved equal via `levelListEquiv_eq_fast`. -/
+@[inline] def levelListEquivFast (us vs : @& List Level) : Bool :=
+  (levelListEquivSub us vs).1
+
+@[csimp] theorem levelListEquiv_eq_fast : @levelListEquiv = @levelListEquivFast := by
+  funext us vs
+  exact (levelListEquivSub us vs).2.symm
+
+/-- Unboxed 3-state result for bounded zero-allocation equality quick passes. -/
+inductive QuickEqRes where
+  | eq
+  | ne
+  | overflow
+
+abbrev EqMemo (md : Mode) := Std.HashMap (Expr md × Expr md) Bool
+
+private def EqMemoInv (rel : Expr md → Expr md → Bool) (m : EqMemo md) : Prop :=
+  ∀ (k : Expr md × Expr md) (v : Bool), m[k]? = some v → v = rel k.1 k.2
+
+private theorem EqMemoInv.empty (rel : Expr md → Expr md → Bool) :
+    EqMemoInv rel (∅ : EqMemo md) := by
+  intro k v h
+  simp at h
+
+private theorem EqMemoInv.insert {rel : Expr md → Expr md → Bool} {m : EqMemo md}
+    (hm : EqMemoInv rel m) {a b : Expr md} {v : Bool} (hv : v = rel a b) :
+    EqMemoInv rel (m.insert (a, b) v) := by
+  intro k r hk
+  rw [Std.HashMap.getElem?_insert] at hk
+  split at hk
+  · rename_i heq
+    have hkeq : (a, b) = k := eq_of_beq heq
+    cases hkeq
+    cases hk
+    exact hv
+  · exact hm k r hk
+
+/-- Zero-allocation borrowed quick pass for `exprEqGeran` up to `fuel` nesting
+levels, using `Expr.beqMemo` (`withPtrEq` + O(1) `data`/`hashW` guard) at every
+node and falling back to memoized DAG traversal only on `.overflow`. -/
+@[specialize md] def exprEqGeranQuick {md : Mode} :
+    Nat → (@& Expr md) → (@& Expr md) → QuickEqRes
+  | fuel, a, b =>
+    if Expr.beqMemo a b then .eq
+    else match fuel with
+    | 0 => .overflow
+    | fuel' + 1 =>
+      match a with
+      | .bvar i =>
+        match b with
+        | .bvar j => if i == j then .eq else .ne
+        | _ => .ne
+      | .fvar i _ =>
+        match b with
+        | .fvar j _ => if i == j then .eq else .ne
+        | _ => .ne
+      | .sort u =>
+        match b with
+        | .sort v =>
+          if withPtrEq u v (fun _ => Level.isEquiv u v == some true)
+            (fun h => by subst h; exact levelIsEquiv_refl_true u) then .eq else .ne
+        | _ => .ne
+      | .const n₁ us₁ =>
+        match b with
+        | .const n₂ us₂ => if n₁ == n₂ && levelListEquivFast us₁ us₂ then .eq else .ne
+        | _ => .ne
+      | .app f₁ a₁ =>
+        match b with
+        | .app f₂ a₂ =>
+          match exprEqGeranQuick fuel' f₁ f₂ with
+          | .eq => exprEqGeranQuick fuel' a₁ a₂
+          | r => r
+        | _ => .ne
+      | .lam t₁ b₁ _ =>
+        match b with
+        | .lam t₂ b₂ _ =>
+          match exprEqGeranQuick fuel' t₁ t₂ with
+          | .eq => exprEqGeranQuick fuel' b₁ b₂
+          | r => r
+        | _ => .ne
+      | .forallE t₁ b₁ _ =>
+        match b with
+        | .forallE t₂ b₂ _ =>
+          match exprEqGeranQuick fuel' t₁ t₂ with
+          | .eq => exprEqGeranQuick fuel' b₁ b₂
+          | r => r
+        | _ => .ne
+      | .letE t₁ v₁ b₁ _ =>
+        match b with
+        | .letE t₂ v₂ b₂ _ =>
+          match exprEqGeranQuick fuel' t₁ t₂ with
+          | .eq =>
+            match exprEqGeranQuick fuel' v₁ v₂ with
+            | .eq => exprEqGeranQuick fuel' b₁ b₂
+            | r => r
+          | r => r
+        | _ => .ne
+      | .lit l₁ =>
+        match b with
+        | .lit l₂ => if l₁ == l₂ then .eq else .ne
+        | _ => .ne
+      | .proj s₁ i₁ e₁ =>
+        match b with
+        | .proj s₂ i₂ e₂ =>
+          if s₁ == s₂ && i₁ == i₂ then exprEqGeranQuick fuel' e₁ e₂ else .ne
+        | _ => .ne
+
+private theorem exprEqGeranQuick_spec {md : Mode} :
+    ∀ (fuel : Nat) (a b : Expr md),
+      (exprEqGeranQuick fuel a b = .eq → exprEqGeran a b = true) ∧
+      (exprEqGeranQuick fuel a b = .ne → exprEqGeran a b = false)
+  | 0, a, b => by
+    unfold exprEqGeranQuick
+    by_cases hbeq : Expr.beqMemo a b = true
+    · rw [if_pos hbeq]
+      have hab : a = b := of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+      subst hab
+      exact ⟨fun _ => exprEqGeran_refl a, fun h => by cases h⟩
+    · rw [if_neg hbeq]
+      dsimp only
+      exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+  | fuel' + 1, a, b => by
+    unfold exprEqGeranQuick
+    by_cases hbeq : Expr.beqMemo a b = true
+    · rw [if_pos hbeq]
+      have hab : a = b := of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+      subst hab
+      exact ⟨fun _ => exprEqGeran_refl a, fun h => by cases h⟩
+    · rw [if_neg hbeq]
+      dsimp only
+      cases a with
+      | bvar i =>
+        cases b with
+        | bvar j => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqGeran]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | fvar i _ =>
+        cases b with
+        | fvar j _ => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqGeran]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | sort u =>
+        cases b with
+        | sort v => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqGeran, withPtrEq]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | const n₁ us₁ =>
+        cases b with
+        | const n₂ us₂ =>
+          dsimp only
+          have hll : levelListEquivFast us₁ us₂ = levelListEquiv us₁ us₂ :=
+            (levelListEquivSub us₁ us₂).2
+          constructor <;> intro h <;> split at h <;> simp_all [exprEqGeran]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | app f₁ a₁ =>
+        cases b with
+        | app f₂ a₂ =>
+          dsimp only
+          have ihf := exprEqGeranQuick_spec fuel' f₁ f₂
+          have iha := exprEqGeranQuick_spec fuel' a₁ a₂
+          cases h1 : exprEqGeranQuick fuel' f₁ f₂ with
+          | eq =>
+            have hf := ihf.1 h1
+            exact ⟨(fun h => by simp [exprEqGeran, hf, iha.1 h]),
+                   (fun h => by simp [exprEqGeran, hf, iha.2 h])⟩
+          | ne =>
+            have hf := ihf.2 h1
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqGeran, hf])⟩
+          | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | lam t₁ b₁ _ =>
+        cases b with
+        | lam t₂ b₂ _ =>
+          dsimp only
+          have iht := exprEqGeranQuick_spec fuel' t₁ t₂
+          have ihb := exprEqGeranQuick_spec fuel' b₁ b₂
+          cases h1 : exprEqGeranQuick fuel' t₁ t₂ with
+          | eq =>
+            have ht := iht.1 h1
+            exact ⟨(fun h => by simp [exprEqGeran, ht, ihb.1 h]),
+                   (fun h => by simp [exprEqGeran, ht, ihb.2 h])⟩
+          | ne =>
+            have ht := iht.2 h1
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqGeran, ht])⟩
+          | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | forallE t₁ b₁ _ =>
+        cases b with
+        | forallE t₂ b₂ _ =>
+          dsimp only
+          have iht := exprEqGeranQuick_spec fuel' t₁ t₂
+          have ihb := exprEqGeranQuick_spec fuel' b₁ b₂
+          cases h1 : exprEqGeranQuick fuel' t₁ t₂ with
+          | eq =>
+            have ht := iht.1 h1
+            exact ⟨(fun h => by simp [exprEqGeran, ht, ihb.1 h]),
+                   (fun h => by simp [exprEqGeran, ht, ihb.2 h])⟩
+          | ne =>
+            have ht := iht.2 h1
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqGeran, ht])⟩
+          | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | letE t₁ v₁ b₁ _ =>
+        cases b with
+        | letE t₂ v₂ b₂ _ =>
+          dsimp only
+          have iht := exprEqGeranQuick_spec fuel' t₁ t₂
+          have ihv := exprEqGeranQuick_spec fuel' v₁ v₂
+          have ihb := exprEqGeranQuick_spec fuel' b₁ b₂
+          cases h1 : exprEqGeranQuick fuel' t₁ t₂ with
+          | eq =>
+            have ht := iht.1 h1
+            cases h2 : exprEqGeranQuick fuel' v₁ v₂ with
+            | eq =>
+              have hv := ihv.1 h2
+              exact ⟨(fun h => by simp [exprEqGeran, ht, hv, ihb.1 h]),
+                     (fun h => by simp [exprEqGeran, ht, hv, ihb.2 h])⟩
+            | ne =>
+              have hv := ihv.2 h2
+              exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqGeran, ht, hv])⟩
+            | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+          | ne =>
+            have ht := iht.2 h1
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqGeran, ht])⟩
+          | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | lit l₁ =>
+        cases b with
+        | lit l₂ => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqGeran]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | proj s₁ i₁ e₁ =>
+        cases b with
+        | proj s₂ i₂ e₂ =>
+          dsimp only
+          have ihe := exprEqGeranQuick_spec fuel' e₁ e₂
+          by_cases hsi : (s₁ == s₂ && i₁ == i₂) = true
+          · rw [if_pos hsi]
+            exact ⟨(fun h => by simp [exprEqGeran, hsi, ihe.1 h]),
+                   (fun h => by simp [exprEqGeran, hsi, ihe.2 h])⟩
+          · rw [if_neg hsi]
+            have hsi' : (s₁ == s₂ && i₁ == i₂) = false := Bool.eq_false_iff.mpr hsi
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqGeran, hsi'])⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+
+/-- Memoized DAG-safe pass for `exprEqGeran` on deep terms, short-circuiting
+pointer-equal / structurally identical subterms via `Expr.beqMemo` and caching
+compound pairs in `Std.HashMap`. -/
+@[specialize md] def exprEqGeranMemo {md : Mode} (memo : EqMemo md)
+    (a b : Expr md) : Bool × EqMemo md :=
+  match a with
+  | .bvar i =>
+    match b with
+    | .bvar j => (i == j, memo)
+    | _ => (false, memo)
+  | .fvar i _ =>
+    match b with
+    | .fvar j _ => (i == j, memo)
+    | _ => (false, memo)
+  | .sort u =>
+    match b with
+    | .sort v =>
+      (withPtrEq u v (fun _ => Level.isEquiv u v == some true)
+        (fun h => by subst h; exact levelIsEquiv_refl_true u), memo)
+    | _ => (false, memo)
+  | .const n₁ us₁ =>
+    match b with
+    | .const n₂ us₂ => (n₁ == n₂ && levelListEquivFast us₁ us₂, memo)
+    | _ => (false, memo)
+  | .lit l₁ =>
+    match b with
+    | .lit l₂ => (l₁ == l₂, memo)
+    | _ => (false, memo)
+  | .app f₁ a₁ =>
+    match b with
+    | .app f₂ a₂ =>
+      if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqGeranMemo memo f₁ f₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqGeranMemo memo₁ a₁ a₂
+            (r₂, memo₂.insert k r₂)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .lam t₁ b₁ _ =>
+    match b with
+    | .lam t₂ b₂ _ =>
+      if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqGeranMemo memo t₁ t₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqGeranMemo memo₁ b₁ b₂
+            (r₂, memo₂.insert k r₂)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .forallE t₁ b₁ _ =>
+    match b with
+    | .forallE t₂ b₂ _ =>
+      if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqGeranMemo memo t₁ t₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqGeranMemo memo₁ b₁ b₂
+            (r₂, memo₂.insert k r₂)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .letE t₁ v₁ b₁ _ =>
+    match b with
+    | .letE t₂ v₂ b₂ _ =>
+      if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqGeranMemo memo t₁ t₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqGeranMemo memo₁ v₁ v₂
+            if r₂ then
+              let (r₃, memo₃) := exprEqGeranMemo memo₂ b₁ b₂
+              (r₃, memo₃.insert k r₃)
+            else
+              (false, memo₂.insert k false)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .proj s₁ i₁ e₁ =>
+    match b with
+    | .proj s₂ i₂ e₂ =>
+      if !(s₁ == s₂ && i₁ == i₂) then (false, memo)
+      else if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqGeranMemo memo e₁ e₂
+          (r₁, memo₁.insert k r₁)
+    | _ => (false, memo)
+
+private theorem exprEqGeranMemo_spec {md : Mode} :
+    ∀ (a b : Expr md) (memo : EqMemo md), EqMemoInv exprEqGeran memo →
+      (exprEqGeranMemo memo a b).1 = exprEqGeran a b ∧
+      EqMemoInv exprEqGeran (exprEqGeranMemo memo a b).2 := by
+  intro a
+  induction a with
+  | bvar i =>
+    intro b memo hm
+    cases b <;> exact ⟨rfl, hm⟩
+  | fvar i _ =>
+    intro b memo hm
+    cases b <;> exact ⟨rfl, hm⟩
+  | sort u =>
+    intro b memo hm
+    cases b <;> simp [exprEqGeranMemo, exprEqGeran, withPtrEq, hm]
+  | const n₁ us₁ =>
+    intro b memo hm
+    cases b with
+    | const n₂ us₂ =>
+      have hll : levelListEquivFast us₁ us₂ = levelListEquiv us₁ us₂ := (levelListEquivSub us₁ us₂).2
+      exact ⟨by simp [exprEqGeranMemo, exprEqGeran, hll], hm⟩
+    | _ => exact ⟨rfl, hm⟩
+  | lit l₁ =>
+    intro b memo hm
+    cases b <;> exact ⟨rfl, hm⟩
+  | app f₁ a₁ ihf iha =>
+    intro b memo hm
+    cases b with
+    | app f₂ a₂ =>
+      unfold exprEqGeranMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.app f₁ a₁) (.app f₂ a₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.app f₁ a₁ = Expr.app f₂ a₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqGeran_refl], hm⟩
+      · rw [if_neg hbeq]
+        cases hget : memo[(Expr.app f₁ a₁, Expr.app f₂ a₂)]? with
+        | some r => exact ⟨hm _ _ hget, hm⟩
+        | none =>
+          obtain ⟨hr₁, hm₁⟩ := ihf f₂ memo hm
+          cases hr₁' : (exprEqGeranMemo memo f₁ f₂).1 with
+          | false =>
+            have hf : exprEqGeran f₁ f₂ = false := hr₁.symm.trans hr₁'
+            have hres : false = exprEqGeran (.app f₁ a₁) (.app f₂ a₂) := by simp [exprEqGeran, hf]
+            exact ⟨hres, hm₁.insert hres⟩
+          | true =>
+            have hf : exprEqGeran f₁ f₂ = true := hr₁.symm.trans hr₁'
+            obtain ⟨hr₂, hm₂⟩ := iha a₂ (exprEqGeranMemo memo f₁ f₂).2 hm₁
+            have hres : (exprEqGeranMemo (exprEqGeranMemo memo f₁ f₂).2 a₁ a₂).1 =
+                exprEqGeran (.app f₁ a₁) (.app f₂ a₂) := by
+              simp [exprEqGeran, hf, hr₂]
+            exact ⟨hres, hm₂.insert hres⟩
+    | _ => exact ⟨rfl, hm⟩
+  | lam t₁ b₁ m₁ iht ihb =>
+    intro b memo hm
+    cases b with
+    | lam t₂ b₂ m₂ =>
+      unfold exprEqGeranMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.lam t₁ b₁ m₁) (.lam t₂ b₂ m₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.lam t₁ b₁ m₁ = Expr.lam t₂ b₂ m₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqGeran_refl], hm⟩
+      · rw [if_neg hbeq]
+        cases hget : memo[(Expr.lam t₁ b₁ m₁, Expr.lam t₂ b₂ m₂)]? with
+        | some r => exact ⟨hm _ _ hget, hm⟩
+        | none =>
+          obtain ⟨hr₁, hm₁⟩ := iht t₂ memo hm
+          cases hr₁' : (exprEqGeranMemo memo t₁ t₂).1 with
+          | false =>
+            have ht : exprEqGeran t₁ t₂ = false := hr₁.symm.trans hr₁'
+            have hres : false = exprEqGeran (.lam t₁ b₁ m₁) (.lam t₂ b₂ m₂) := by
+              simp [exprEqGeran, ht]
+            exact ⟨hres, hm₁.insert hres⟩
+          | true =>
+            have ht : exprEqGeran t₁ t₂ = true := hr₁.symm.trans hr₁'
+            obtain ⟨hr₂, hm₂⟩ := ihb b₂ (exprEqGeranMemo memo t₁ t₂).2 hm₁
+            have hres : (exprEqGeranMemo (exprEqGeranMemo memo t₁ t₂).2 b₁ b₂).1 =
+                exprEqGeran (.lam t₁ b₁ m₁) (.lam t₂ b₂ m₂) := by
+              simp [exprEqGeran, ht, hr₂]
+            exact ⟨hres, hm₂.insert hres⟩
+    | _ => exact ⟨rfl, hm⟩
+  | forallE t₁ b₁ m₁ iht ihb =>
+    intro b memo hm
+    cases b with
+    | forallE t₂ b₂ m₂ =>
+      unfold exprEqGeranMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.forallE t₁ b₁ m₁) (.forallE t₂ b₂ m₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.forallE t₁ b₁ m₁ = Expr.forallE t₂ b₂ m₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqGeran_refl], hm⟩
+      · rw [if_neg hbeq]
+        cases hget : memo[(Expr.forallE t₁ b₁ m₁, Expr.forallE t₂ b₂ m₂)]? with
+        | some r => exact ⟨hm _ _ hget, hm⟩
+        | none =>
+          obtain ⟨hr₁, hm₁⟩ := iht t₂ memo hm
+          cases hr₁' : (exprEqGeranMemo memo t₁ t₂).1 with
+          | false =>
+            have ht : exprEqGeran t₁ t₂ = false := hr₁.symm.trans hr₁'
+            have hres : false = exprEqGeran (.forallE t₁ b₁ m₁) (.forallE t₂ b₂ m₂) := by
+              simp [exprEqGeran, ht]
+            exact ⟨hres, hm₁.insert hres⟩
+          | true =>
+            have ht : exprEqGeran t₁ t₂ = true := hr₁.symm.trans hr₁'
+            obtain ⟨hr₂, hm₂⟩ := ihb b₂ (exprEqGeranMemo memo t₁ t₂).2 hm₁
+            have hres : (exprEqGeranMemo (exprEqGeranMemo memo t₁ t₂).2 b₁ b₂).1 =
+                exprEqGeran (.forallE t₁ b₁ m₁) (.forallE t₂ b₂ m₂) := by
+              simp [exprEqGeran, ht, hr₂]
+            exact ⟨hres, hm₂.insert hres⟩
+    | _ => exact ⟨rfl, hm⟩
+  | letE t₁ v₁ b₁ m₁ iht ihv ihb =>
+    intro b memo hm
+    cases b with
+    | letE t₂ v₂ b₂ m₂ =>
+      unfold exprEqGeranMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.letE t₁ v₁ b₁ m₁ = Expr.letE t₂ v₂ b₂ m₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqGeran_refl], hm⟩
+      · rw [if_neg hbeq]
+        cases hget : memo[(Expr.letE t₁ v₁ b₁ m₁, Expr.letE t₂ v₂ b₂ m₂)]? with
+        | some r => exact ⟨hm _ _ hget, hm⟩
+        | none =>
+          obtain ⟨hr₁, hm₁⟩ := iht t₂ memo hm
+          cases hr₁' : (exprEqGeranMemo memo t₁ t₂).1 with
+          | false =>
+            have ht : exprEqGeran t₁ t₂ = false := hr₁.symm.trans hr₁'
+            have hres : false = exprEqGeran (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) := by
+              simp [exprEqGeran, ht]
+            exact ⟨hres, hm₁.insert hres⟩
+          | true =>
+            have ht : exprEqGeran t₁ t₂ = true := hr₁.symm.trans hr₁'
+            obtain ⟨hr₂, hm₂⟩ := ihv v₂ (exprEqGeranMemo memo t₁ t₂).2 hm₁
+            cases hr₂' : (exprEqGeranMemo (exprEqGeranMemo memo t₁ t₂).2 v₁ v₂).1 with
+            | false =>
+              have hv : exprEqGeran v₁ v₂ = false := hr₂.symm.trans hr₂'
+              have hres : false = exprEqGeran (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) := by
+                simp [exprEqGeran, ht, hv]
+              exact ⟨hres, hm₂.insert hres⟩
+            | true =>
+              have hv : exprEqGeran v₁ v₂ = true := hr₂.symm.trans hr₂'
+              obtain ⟨hr₃, hm₃⟩ := ihb b₂
+                (exprEqGeranMemo (exprEqGeranMemo memo t₁ t₂).2 v₁ v₂).2 hm₂
+              have hres :
+                  (exprEqGeranMemo (exprEqGeranMemo (exprEqGeranMemo memo t₁ t₂).2 v₁ v₂).2 b₁ b₂).1 =
+                  exprEqGeran (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) := by
+                simp [exprEqGeran, ht, hv, hr₃]
+              exact ⟨hres, hm₃.insert hres⟩
+    | _ => exact ⟨rfl, hm⟩
+  | proj s₁ i₁ e₁ ihe =>
+    intro b memo hm
+    cases b with
+    | proj s₂ i₂ e₂ =>
+      unfold exprEqGeranMemo; dsimp only
+      by_cases hsi : (s₁ == s₂ && i₁ == i₂) = true
+      · simp only [hsi, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        by_cases hbeq : Expr.beqMemo (.proj s₁ i₁ e₁) (.proj s₂ i₂ e₂) = true
+        · rw [if_pos hbeq]
+          have hab : Expr.proj s₁ i₁ e₁ = Expr.proj s₂ i₂ e₂ :=
+            of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+          exact ⟨by rw [hab, exprEqGeran_refl], hm⟩
+        · rw [if_neg hbeq]
+          cases hget : memo[(Expr.proj s₁ i₁ e₁, Expr.proj s₂ i₂ e₂)]? with
+          | some r => exact ⟨hm _ _ hget, hm⟩
+          | none =>
+            obtain ⟨hr₁, hm₁⟩ := ihe e₂ memo hm
+            have hres : (exprEqGeranMemo memo e₁ e₂).1 =
+                exprEqGeran (.proj s₁ i₁ e₁) (.proj s₂ i₂ e₂) := by
+              simp [exprEqGeran, hsi, hr₁]
+            exact ⟨hres, hm₁.insert hres⟩
+      · have hsi' : (s₁ == s₂ && i₁ == i₂) = false := Bool.eq_false_iff.mpr hsi
+        simp only [hsi', Bool.not_false, ↓reduceIte]
+        exact ⟨by simp [exprEqGeran, hsi'], hm⟩
+    | _ => exact ⟨rfl, hm⟩
+
+/-- Fast pointer-first + DAG-memoized `exprEqGeran`, proved equal via
+`exprEqGeran_eq_fast`. -/
+@[specialize md] def exprEqGeranFast {md : Mode} (a b : @& Expr md) : Bool :=
+  match exprEqGeranQuick 6 a b with
+  | .eq => true
+  | .ne => false
+  | .overflow => (exprEqGeranMemo ∅ a b).1
+
+private theorem exprEqGeranFast_eq {md : Mode} (a b : Expr md) :
+    exprEqGeranFast a b = exprEqGeran a b := by
+  unfold exprEqGeranFast
+  have hq := exprEqGeranQuick_spec 6 a b
+  cases h : exprEqGeranQuick 6 a b with
+  | eq => exact (hq.1 h).symm
+  | ne => exact (hq.2 h).symm
+  | overflow => exact (exprEqGeranMemo_spec a b ∅ (EqMemoInv.empty exprEqGeran)).1
+
+@[csimp] theorem exprEqGeran_eq_fast : @exprEqGeran = @exprEqGeranFast := by
+  funext md a b
+  exact (exprEqGeranFast_eq a b).symm
+
+/-- Zero-allocation borrowed quick pass for `exprEqPW` up to `fuel` nesting
+levels, using `Expr.beqMemo` (`withPtrEq` + O(1) `data`/`hashW` guard) at every
+node and falling back to memoized DAG traversal only on `.overflow`. -/
+@[specialize md] def exprEqPWQuick {md : Mode} :
+    Nat → (@& Expr md) → (@& Expr md) → QuickEqRes
+  | fuel, a, b =>
+    if Expr.beqMemo a b then .eq
+    else match fuel with
+    | 0 => .overflow
+    | fuel' + 1 =>
+      match a with
+      | .bvar i =>
+        match b with
+        | .bvar j => if i == j then .eq else .ne
+        | _ => .ne
+      | .fvar i _ =>
+        match b with
+        | .fvar j _ => if i == j then .eq else .ne
+        | _ => .ne
+      | .sort u =>
+        match b with
+        | .sort v =>
+          if withPtrEq u v (fun _ => Level.isEquiv u v == some true)
+            (fun h => by subst h; exact levelIsEquiv_refl_true u) then .eq else .ne
+        | _ => .ne
+      | .const n₁ us₁ =>
+        match b with
+        | .const n₂ us₂ => if n₁ == n₂ && levelListEquivFast us₁ us₂ then .eq else .ne
+        | _ => .ne
+      | .app f₁ a₁ =>
+        match b with
+        | .app f₂ a₂ =>
+          match exprEqPWQuick fuel' f₁ f₂ with
+          | .eq => exprEqPWQuick fuel' a₁ a₂
+          | r => r
+        | _ => .ne
+      | .lam t₁ b₁ m₁ =>
+        match b with
+        | .lam t₂ b₂ m₂ =>
+          if m₁.pw == m₂.pw then
+            match exprEqPWQuick fuel' t₁ t₂ with
+            | .eq => exprEqPWQuick fuel' b₁ b₂
+            | r => r
+          else .ne
+        | _ => .ne
+      | .forallE t₁ b₁ m₁ =>
+        match b with
+        | .forallE t₂ b₂ m₂ =>
+          if m₁.pw == m₂.pw then
+            match exprEqPWQuick fuel' t₁ t₂ with
+            | .eq => exprEqPWQuick fuel' b₁ b₂
+            | r => r
+          else .ne
+        | _ => .ne
+      | .letE t₁ v₁ b₁ _ =>
+        match b with
+        | .letE t₂ v₂ b₂ _ =>
+          match exprEqPWQuick fuel' t₁ t₂ with
+          | .eq =>
+            match exprEqPWQuick fuel' v₁ v₂ with
+            | .eq => exprEqPWQuick fuel' b₁ b₂
+            | r => r
+          | r => r
+        | _ => .ne
+      | .lit l₁ =>
+        match b with
+        | .lit l₂ => if l₁ == l₂ then .eq else .ne
+        | _ => .ne
+      | .proj s₁ i₁ e₁ =>
+        match b with
+        | .proj s₂ i₂ e₂ =>
+          if s₁ == s₂ && i₁ == i₂ then exprEqPWQuick fuel' e₁ e₂ else .ne
+        | _ => .ne
+
+private theorem exprEqPWQuick_spec {md : Mode} :
+    ∀ (fuel : Nat) (a b : Expr md),
+      (exprEqPWQuick fuel a b = .eq → exprEqPW a b = true) ∧
+      (exprEqPWQuick fuel a b = .ne → exprEqPW a b = false)
+  | 0, a, b => by
+    unfold exprEqPWQuick
+    by_cases hbeq : Expr.beqMemo a b = true
+    · rw [if_pos hbeq]
+      have hab : a = b := of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+      subst hab
+      exact ⟨fun _ => exprEqPW_refl a, fun h => by cases h⟩
+    · rw [if_neg hbeq]
+      dsimp only
+      exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+  | fuel' + 1, a, b => by
+    unfold exprEqPWQuick
+    by_cases hbeq : Expr.beqMemo a b = true
+    · rw [if_pos hbeq]
+      have hab : a = b := of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+      subst hab
+      exact ⟨fun _ => exprEqPW_refl a, fun h => by cases h⟩
+    · rw [if_neg hbeq]
+      dsimp only
+      cases a with
+      | bvar i =>
+        cases b with
+        | bvar j => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqPW]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | fvar i _ =>
+        cases b with
+        | fvar j _ => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqPW]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | sort u =>
+        cases b with
+        | sort v => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqPW, withPtrEq]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | const n₁ us₁ =>
+        cases b with
+        | const n₂ us₂ =>
+          dsimp only
+          have hll : levelListEquivFast us₁ us₂ = levelListEquiv us₁ us₂ :=
+            (levelListEquivSub us₁ us₂).2
+          constructor <;> intro h <;> split at h <;> simp_all [exprEqPW]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | app f₁ a₁ =>
+        cases b with
+        | app f₂ a₂ =>
+          dsimp only
+          have ihf := exprEqPWQuick_spec fuel' f₁ f₂
+          have iha := exprEqPWQuick_spec fuel' a₁ a₂
+          cases h1 : exprEqPWQuick fuel' f₁ f₂ with
+          | eq =>
+            have hf := ihf.1 h1
+            exact ⟨(fun h => by simp [exprEqPW, hf, iha.1 h]),
+                   (fun h => by simp [exprEqPW, hf, iha.2 h])⟩
+          | ne =>
+            have hf := ihf.2 h1
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, hf])⟩
+          | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | lam t₁ b₁ m₁ =>
+        cases b with
+        | lam t₂ b₂ m₂ =>
+          dsimp only
+          by_cases hpw : (m₁.pw == m₂.pw) = true
+          · rw [if_pos hpw]
+            have iht := exprEqPWQuick_spec fuel' t₁ t₂
+            have ihb := exprEqPWQuick_spec fuel' b₁ b₂
+            cases h1 : exprEqPWQuick fuel' t₁ t₂ with
+            | eq =>
+              have ht := iht.1 h1
+              exact ⟨(fun h => by simp [exprEqPW, hpw, ht, ihb.1 h]),
+                     (fun h => by simp [exprEqPW, hpw, ht, ihb.2 h])⟩
+            | ne =>
+              have ht := iht.2 h1
+              exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, hpw, ht])⟩
+            | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+          · rw [if_neg hpw]
+            have hpw' : (m₁.pw == m₂.pw) = false := Bool.eq_false_iff.mpr hpw
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, hpw'])⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | forallE t₁ b₁ m₁ =>
+        cases b with
+        | forallE t₂ b₂ m₂ =>
+          dsimp only
+          by_cases hpw : (m₁.pw == m₂.pw) = true
+          · rw [if_pos hpw]
+            have iht := exprEqPWQuick_spec fuel' t₁ t₂
+            have ihb := exprEqPWQuick_spec fuel' b₁ b₂
+            cases h1 : exprEqPWQuick fuel' t₁ t₂ with
+            | eq =>
+              have ht := iht.1 h1
+              exact ⟨(fun h => by simp [exprEqPW, hpw, ht, ihb.1 h]),
+                     (fun h => by simp [exprEqPW, hpw, ht, ihb.2 h])⟩
+            | ne =>
+              have ht := iht.2 h1
+              exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, hpw, ht])⟩
+            | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+          · rw [if_neg hpw]
+            have hpw' : (m₁.pw == m₂.pw) = false := Bool.eq_false_iff.mpr hpw
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, hpw'])⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | letE t₁ v₁ b₁ _ =>
+        cases b with
+        | letE t₂ v₂ b₂ _ =>
+          dsimp only
+          have iht := exprEqPWQuick_spec fuel' t₁ t₂
+          have ihv := exprEqPWQuick_spec fuel' v₁ v₂
+          have ihb := exprEqPWQuick_spec fuel' b₁ b₂
+          cases h1 : exprEqPWQuick fuel' t₁ t₂ with
+          | eq =>
+            have ht := iht.1 h1
+            cases h2 : exprEqPWQuick fuel' v₁ v₂ with
+            | eq =>
+              have hv := ihv.1 h2
+              exact ⟨(fun h => by simp [exprEqPW, ht, hv, ihb.1 h]),
+                     (fun h => by simp [exprEqPW, ht, hv, ihb.2 h])⟩
+            | ne =>
+              have hv := ihv.2 h2
+              exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, ht, hv])⟩
+            | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+          | ne =>
+            have ht := iht.2 h1
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, ht])⟩
+          | overflow => exact ⟨(fun h => by cases h), (fun h => by cases h)⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | lit l₁ =>
+        cases b with
+        | lit l₂ => dsimp only; constructor <;> intro h <;> split at h <;> simp_all [exprEqPW]
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+      | proj s₁ i₁ e₁ =>
+        cases b with
+        | proj s₂ i₂ e₂ =>
+          dsimp only
+          have ihe := exprEqPWQuick_spec fuel' e₁ e₂
+          by_cases hsi : (s₁ == s₂ && i₁ == i₂) = true
+          · rw [if_pos hsi]
+            exact ⟨(fun h => by simp [exprEqPW, hsi, ihe.1 h]),
+                   (fun h => by simp [exprEqPW, hsi, ihe.2 h])⟩
+          · rw [if_neg hsi]
+            have hsi' : (s₁ == s₂ && i₁ == i₂) = false := Bool.eq_false_iff.mpr hsi
+            exact ⟨(fun h => by cases h), (fun _ => by simp [exprEqPW, hsi'])⟩
+        | _ => exact ⟨(fun h => by cases h), fun _ => rfl⟩
+
+/-- Memoized DAG-safe pass for `exprEqPW` on deep terms, short-circuiting
+pointer-equal / structurally identical subterms via `Expr.beqMemo` and caching
+compound pairs in `Std.HashMap`. -/
+@[specialize md] def exprEqPWMemo {md : Mode} (memo : EqMemo md)
+    (a b : Expr md) : Bool × EqMemo md :=
+  match a with
+  | .bvar i =>
+    match b with
+    | .bvar j => (i == j, memo)
+    | _ => (false, memo)
+  | .fvar i _ =>
+    match b with
+    | .fvar j _ => (i == j, memo)
+    | _ => (false, memo)
+  | .sort u =>
+    match b with
+    | .sort v =>
+      (withPtrEq u v (fun _ => Level.isEquiv u v == some true)
+        (fun h => by subst h; exact levelIsEquiv_refl_true u), memo)
+    | _ => (false, memo)
+  | .const n₁ us₁ =>
+    match b with
+    | .const n₂ us₂ => (n₁ == n₂ && levelListEquivFast us₁ us₂, memo)
+    | _ => (false, memo)
+  | .lit l₁ =>
+    match b with
+    | .lit l₂ => (l₁ == l₂, memo)
+    | _ => (false, memo)
+  | .app f₁ a₁ =>
+    match b with
+    | .app f₂ a₂ =>
+      if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqPWMemo memo f₁ f₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqPWMemo memo₁ a₁ a₂
+            (r₂, memo₂.insert k r₂)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .lam t₁ b₁ m₁ =>
+    match b with
+    | .lam t₂ b₂ m₂ =>
+      if Expr.beqMemo a b then (true, memo)
+      else if !(m₁.pw == m₂.pw) then (false, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqPWMemo memo t₁ t₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqPWMemo memo₁ b₁ b₂
+            (r₂, memo₂.insert k r₂)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .forallE t₁ b₁ m₁ =>
+    match b with
+    | .forallE t₂ b₂ m₂ =>
+      if Expr.beqMemo a b then (true, memo)
+      else if !(m₁.pw == m₂.pw) then (false, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqPWMemo memo t₁ t₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqPWMemo memo₁ b₁ b₂
+            (r₂, memo₂.insert k r₂)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .letE t₁ v₁ b₁ _ =>
+    match b with
+    | .letE t₂ v₂ b₂ _ =>
+      if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqPWMemo memo t₁ t₂
+          if r₁ then
+            let (r₂, memo₂) := exprEqPWMemo memo₁ v₁ v₂
+            if r₂ then
+              let (r₃, memo₃) := exprEqPWMemo memo₂ b₁ b₂
+              (r₃, memo₃.insert k r₃)
+            else
+              (false, memo₂.insert k false)
+          else
+            (false, memo₁.insert k false)
+    | _ => (false, memo)
+  | .proj s₁ i₁ e₁ =>
+    match b with
+    | .proj s₂ i₂ e₂ =>
+      if !(s₁ == s₂ && i₁ == i₂) then (false, memo)
+      else if Expr.beqMemo a b then (true, memo)
+      else
+        let k := (a, b)
+        match memo[k]? with
+        | some r => (r, memo)
+        | none =>
+          let (r₁, memo₁) := exprEqPWMemo memo e₁ e₂
+          (r₁, memo₁.insert k r₁)
+    | _ => (false, memo)
+
+private theorem exprEqPWMemo_spec {md : Mode} :
+    ∀ (a b : Expr md) (memo : EqMemo md), EqMemoInv exprEqPW memo →
+      (exprEqPWMemo memo a b).1 = exprEqPW a b ∧
+      EqMemoInv exprEqPW (exprEqPWMemo memo a b).2 := by
+  intro a
+  induction a with
+  | bvar i =>
+    intro b memo hm
+    cases b <;> exact ⟨rfl, hm⟩
+  | fvar i _ =>
+    intro b memo hm
+    cases b <;> exact ⟨rfl, hm⟩
+  | sort u =>
+    intro b memo hm
+    cases b <;> simp [exprEqPWMemo, exprEqPW, withPtrEq, hm]
+  | const n₁ us₁ =>
+    intro b memo hm
+    cases b with
+    | const n₂ us₂ =>
+      have hll : levelListEquivFast us₁ us₂ = levelListEquiv us₁ us₂ := (levelListEquivSub us₁ us₂).2
+      exact ⟨by simp [exprEqPWMemo, exprEqPW, hll], hm⟩
+    | _ => exact ⟨rfl, hm⟩
+  | lit l₁ =>
+    intro b memo hm
+    cases b <;> exact ⟨rfl, hm⟩
+  | app f₁ a₁ ihf iha =>
+    intro b memo hm
+    cases b with
+    | app f₂ a₂ =>
+      unfold exprEqPWMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.app f₁ a₁) (.app f₂ a₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.app f₁ a₁ = Expr.app f₂ a₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqPW_refl], hm⟩
+      · rw [if_neg hbeq]
+        cases hget : memo[(Expr.app f₁ a₁, Expr.app f₂ a₂)]? with
+        | some r => exact ⟨hm _ _ hget, hm⟩
+        | none =>
+          obtain ⟨hr₁, hm₁⟩ := ihf f₂ memo hm
+          cases hr₁' : (exprEqPWMemo memo f₁ f₂).1 with
+          | false =>
+            have hf : exprEqPW f₁ f₂ = false := hr₁.symm.trans hr₁'
+            have hres : false = exprEqPW (.app f₁ a₁) (.app f₂ a₂) := by simp [exprEqPW, hf]
+            exact ⟨hres, hm₁.insert hres⟩
+          | true =>
+            have hf : exprEqPW f₁ f₂ = true := hr₁.symm.trans hr₁'
+            obtain ⟨hr₂, hm₂⟩ := iha a₂ (exprEqPWMemo memo f₁ f₂).2 hm₁
+            have hres : (exprEqPWMemo (exprEqPWMemo memo f₁ f₂).2 a₁ a₂).1 =
+                exprEqPW (.app f₁ a₁) (.app f₂ a₂) := by
+              simp [exprEqPW, hf, hr₂]
+            exact ⟨hres, hm₂.insert hres⟩
+    | _ => exact ⟨rfl, hm⟩
+  | lam t₁ b₁ m₁ iht ihb =>
+    intro b memo hm
+    cases b with
+    | lam t₂ b₂ m₂ =>
+      unfold exprEqPWMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.lam t₁ b₁ m₁) (.lam t₂ b₂ m₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.lam t₁ b₁ m₁ = Expr.lam t₂ b₂ m₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqPW_refl], hm⟩
+      · rw [if_neg hbeq]
+        by_cases hpw : (m₁.pw == m₂.pw) = true
+        · simp only [hpw, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+          cases hget : memo[(Expr.lam t₁ b₁ m₁, Expr.lam t₂ b₂ m₂)]? with
+          | some r => exact ⟨hm _ _ hget, hm⟩
+          | none =>
+            obtain ⟨hr₁, hm₁⟩ := iht t₂ memo hm
+            cases hr₁' : (exprEqPWMemo memo t₁ t₂).1 with
+            | false =>
+              have ht : exprEqPW t₁ t₂ = false := hr₁.symm.trans hr₁'
+              have hres : false = exprEqPW (.lam t₁ b₁ m₁) (.lam t₂ b₂ m₂) := by
+                simp [exprEqPW, hpw, ht]
+              exact ⟨hres, hm₁.insert hres⟩
+            | true =>
+              have ht : exprEqPW t₁ t₂ = true := hr₁.symm.trans hr₁'
+              obtain ⟨hr₂, hm₂⟩ := ihb b₂ (exprEqPWMemo memo t₁ t₂).2 hm₁
+              have hres : (exprEqPWMemo (exprEqPWMemo memo t₁ t₂).2 b₁ b₂).1 =
+                  exprEqPW (.lam t₁ b₁ m₁) (.lam t₂ b₂ m₂) := by
+                simp [exprEqPW, hpw, ht, hr₂]
+              exact ⟨hres, hm₂.insert hres⟩
+        · have hpw' : (m₁.pw == m₂.pw) = false := Bool.eq_false_iff.mpr hpw
+          simp only [hpw', Bool.not_false, ↓reduceIte]
+          exact ⟨by simp [exprEqPW, hpw'], hm⟩
+    | _ => exact ⟨rfl, hm⟩
+  | forallE t₁ b₁ m₁ iht ihb =>
+    intro b memo hm
+    cases b with
+    | forallE t₂ b₂ m₂ =>
+      unfold exprEqPWMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.forallE t₁ b₁ m₁) (.forallE t₂ b₂ m₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.forallE t₁ b₁ m₁ = Expr.forallE t₂ b₂ m₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqPW_refl], hm⟩
+      · rw [if_neg hbeq]
+        by_cases hpw : (m₁.pw == m₂.pw) = true
+        · simp only [hpw, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+          cases hget : memo[(Expr.forallE t₁ b₁ m₁, Expr.forallE t₂ b₂ m₂)]? with
+          | some r => exact ⟨hm _ _ hget, hm⟩
+          | none =>
+            obtain ⟨hr₁, hm₁⟩ := iht t₂ memo hm
+            cases hr₁' : (exprEqPWMemo memo t₁ t₂).1 with
+            | false =>
+              have ht : exprEqPW t₁ t₂ = false := hr₁.symm.trans hr₁'
+              have hres : false = exprEqPW (.forallE t₁ b₁ m₁) (.forallE t₂ b₂ m₂) := by
+                simp [exprEqPW, hpw, ht]
+              exact ⟨hres, hm₁.insert hres⟩
+            | true =>
+              have ht : exprEqPW t₁ t₂ = true := hr₁.symm.trans hr₁'
+              obtain ⟨hr₂, hm₂⟩ := ihb b₂ (exprEqPWMemo memo t₁ t₂).2 hm₁
+              have hres : (exprEqPWMemo (exprEqPWMemo memo t₁ t₂).2 b₁ b₂).1 =
+                  exprEqPW (.forallE t₁ b₁ m₁) (.forallE t₂ b₂ m₂) := by
+                simp [exprEqPW, hpw, ht, hr₂]
+              exact ⟨hres, hm₂.insert hres⟩
+        · have hpw' : (m₁.pw == m₂.pw) = false := Bool.eq_false_iff.mpr hpw
+          simp only [hpw', Bool.not_false, ↓reduceIte]
+          exact ⟨by simp [exprEqPW, hpw'], hm⟩
+    | _ => exact ⟨rfl, hm⟩
+  | letE t₁ v₁ b₁ m₁ iht ihv ihb =>
+    intro b memo hm
+    cases b with
+    | letE t₂ v₂ b₂ m₂ =>
+      unfold exprEqPWMemo; dsimp only
+      by_cases hbeq : Expr.beqMemo (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) = true
+      · rw [if_pos hbeq]
+        have hab : Expr.letE t₁ v₁ b₁ m₁ = Expr.letE t₂ v₂ b₂ m₂ :=
+          of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+        exact ⟨by rw [hab, exprEqPW_refl], hm⟩
+      · rw [if_neg hbeq]
+        cases hget : memo[(Expr.letE t₁ v₁ b₁ m₁, Expr.letE t₂ v₂ b₂ m₂)]? with
+        | some r => exact ⟨hm _ _ hget, hm⟩
+        | none =>
+          obtain ⟨hr₁, hm₁⟩ := iht t₂ memo hm
+          cases hr₁' : (exprEqPWMemo memo t₁ t₂).1 with
+          | false =>
+            have ht : exprEqPW t₁ t₂ = false := hr₁.symm.trans hr₁'
+            have hres : false = exprEqPW (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) := by
+              simp [exprEqPW, ht]
+            exact ⟨hres, hm₁.insert hres⟩
+          | true =>
+            have ht : exprEqPW t₁ t₂ = true := hr₁.symm.trans hr₁'
+            obtain ⟨hr₂, hm₂⟩ := ihv v₂ (exprEqPWMemo memo t₁ t₂).2 hm₁
+            cases hr₂' : (exprEqPWMemo (exprEqPWMemo memo t₁ t₂).2 v₁ v₂).1 with
+            | false =>
+              have hv : exprEqPW v₁ v₂ = false := hr₂.symm.trans hr₂'
+              have hres : false = exprEqPW (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) := by
+                simp [exprEqPW, ht, hv]
+              exact ⟨hres, hm₂.insert hres⟩
+            | true =>
+              have hv : exprEqPW v₁ v₂ = true := hr₂.symm.trans hr₂'
+              obtain ⟨hr₃, hm₃⟩ := ihb b₂
+                (exprEqPWMemo (exprEqPWMemo memo t₁ t₂).2 v₁ v₂).2 hm₂
+              have hres :
+                  (exprEqPWMemo (exprEqPWMemo (exprEqPWMemo memo t₁ t₂).2 v₁ v₂).2 b₁ b₂).1 =
+                  exprEqPW (.letE t₁ v₁ b₁ m₁) (.letE t₂ v₂ b₂ m₂) := by
+                simp [exprEqPW, ht, hv, hr₃]
+              exact ⟨hres, hm₃.insert hres⟩
+    | _ => exact ⟨rfl, hm⟩
+  | proj s₁ i₁ e₁ ihe =>
+    intro b memo hm
+    cases b with
+    | proj s₂ i₂ e₂ =>
+      unfold exprEqPWMemo; dsimp only
+      by_cases hsi : (s₁ == s₂ && i₁ == i₂) = true
+      · simp only [hsi, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        by_cases hbeq : Expr.beqMemo (.proj s₁ i₁ e₁) (.proj s₂ i₂ e₂) = true
+        · rw [if_pos hbeq]
+          have hab : Expr.proj s₁ i₁ e₁ = Expr.proj s₂ i₂ e₂ :=
+            of_decide_eq_true (by rwa [Expr.beqMemo_eq] at hbeq)
+          exact ⟨by rw [hab, exprEqPW_refl], hm⟩
+        · rw [if_neg hbeq]
+          cases hget : memo[(Expr.proj s₁ i₁ e₁, Expr.proj s₂ i₂ e₂)]? with
+          | some r => exact ⟨hm _ _ hget, hm⟩
+          | none =>
+            obtain ⟨hr₁, hm₁⟩ := ihe e₂ memo hm
+            have hres : (exprEqPWMemo memo e₁ e₂).1 =
+                exprEqPW (.proj s₁ i₁ e₁) (.proj s₂ i₂ e₂) := by
+              simp [exprEqPW, hsi, hr₁]
+            exact ⟨hres, hm₁.insert hres⟩
+      · have hsi' : (s₁ == s₂ && i₁ == i₂) = false := Bool.eq_false_iff.mpr hsi
+        simp only [hsi', Bool.not_false, ↓reduceIte]
+        exact ⟨by simp [exprEqPW, hsi'], hm⟩
+    | _ => exact ⟨rfl, hm⟩
+
+/-- Fast pointer-first + DAG-memoized `exprEqPW`, proved equal via
+`exprEqPW_eq_fast`. -/
+@[specialize md] def exprEqPWFast {md : Mode} (a b : @& Expr md) : Bool :=
+  match exprEqPWQuick 6 a b with
+  | .eq => true
+  | .ne => false
+  | .overflow => (exprEqPWMemo ∅ a b).1
+
+private theorem exprEqPWFast_eq {md : Mode} (a b : Expr md) :
+    exprEqPWFast a b = exprEqPW a b := by
+  unfold exprEqPWFast
+  have hq := exprEqPWQuick_spec 6 a b
+  cases h : exprEqPWQuick 6 a b with
+  | eq => exact (hq.1 h).symm
+  | ne => exact (hq.2 h).symm
+  | overflow => exact (exprEqPWMemo_spec a b ∅ (EqMemoInv.empty exprEqPW)).1
+
+@[csimp] theorem exprEqPW_eq_fast : @exprEqPW = @exprEqPWFast := by
+  funext md a b
+  exact (exprEqPWFast_eq a b).symm
+
+/-- Concrete-mode `withPtrEq` wrapper for `List (Expr md)`. -/
+@[inline, specialize md] def withExprListPtrEq {md : Mode} (a b : @& List (Expr md))
+    (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
+  match md, a, b, h with
+  | .anon, a, b, h => withPtrEq a b k h
+  | .meta, a, b, h => withPtrEq a b k h
+  | .source, a, b, h => withPtrEq a b k h
+
+private theorem withExprListPtrEq_eq {md : Mode} (a b : List (Expr md))
+    (k : Unit → Bool) (h : a = b → k () = true) :
+    withExprListPtrEq a b k h = k () := by
+  cases md <;> rfl
+
+/-- Pointer-short-circuiting `exprListEqGeran`. -/
+@[specialize md] def exprListEqGeranSub {md : Mode} :
+    (xs ys : @& List (Expr md)) → { b : Bool // b = exprListEqGeran xs ys }
+  | [], [] => ⟨true, rfl⟩
+  | xs@(x :: xt), ys@(y :: yt) =>
+    ⟨withExprListPtrEq xs ys
+      (fun _ => exprEqGeranFast x y && (exprListEqGeranSub xt yt).1)
+      (fun h => by
+        have hcons : x :: xt = y :: yt := by
+          rename_i h1 h2
+          exact h1.symm.trans (h.trans h2)
+        cases hcons
+        simp only [exprEqGeranFast_eq, exprEqGeran_refl, (exprListEqGeranSub xt xt).2,
+          exprListEqGeran_refl, Bool.and_self]),
+     by
+       simp only [withExprListPtrEq_eq, exprEqGeranFast_eq, (exprListEqGeranSub xt yt).2,
+         exprListEqGeran]⟩
+  | [], _ :: _ => ⟨false, rfl⟩
+  | _ :: _, [] => ⟨false, rfl⟩
+
+/-- Fast pointer-first `exprListEqGeran`, proved equal via
+`exprListEqGeran_eq_fast`. -/
+@[inline, specialize md] def exprListEqGeranFast {md : Mode} (xs ys : @& List (Expr md)) : Bool :=
+  (exprListEqGeranSub xs ys).1
+
+@[csimp] theorem exprListEqGeran_eq_fast : @exprListEqGeran = @exprListEqGeranFast := by
+  funext md xs ys
+  exact (exprListEqGeranSub xs ys).2.symm
+
 
 /-- Equivalence of two `AuxClassEntry` values (same container key, Géran-equivalent
 levels, `exprEqGeran`-equal parameter expressions). -/

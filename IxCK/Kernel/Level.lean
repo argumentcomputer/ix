@@ -22,6 +22,28 @@ Soundness of all of this (w.r.t. evaluation of levels into `Nat`) is proved
 in `Ix.Kernel.Verify.Level`.
 -/
 
+namespace Ix.Kernel
+
+/-- Fast `DecidableEq Level` delegating to pointer-and-hash-first, memoized
+`Level.beqPtr` (`IxCK/Kernel/Expr.lean`). -/
+@[inline] def Level.decEqFast (a b : @& Level) : Decidable (a = b) :=
+  if h : Level.beqPtr a b = true then
+    isTrue (of_decide_eq_true (by rwa [← Level.beqPtr_eq]))
+  else
+    isFalse (of_decide_eq_false (by
+      rw [← Level.beqPtr_eq]
+      exact Bool.eq_false_iff.mpr h))
+
+@[csimp] theorem instDecidableEqLevel_decEq_eq_fast :
+    @instDecidableEqLevel.decEq = @Level.decEqFast := by
+  funext a b; exact Subsingleton.elim _ _
+
+@[csimp] theorem instDecidableEqLevel_eq_fast :
+    @instDecidableEqLevel = @Level.decEqFast := by
+  funext a b; exact Subsingleton.elim _ _
+
+end Ix.Kernel
+
 namespace Ix.Kernel.Level
 
 /-! ### Per-call memos on shared levels
@@ -1121,6 +1143,192 @@ def leqCoreBFrom (budget fuel : Nat) (l r : Level) (diff : Int) (n : Nat) :
     Option (Option Bool × Nat) :=
   (leqCoreBGo budget fuel l r diff {} n).map fun p => (p.1, p.2.2)
 
+/-- Zero-allocation fast path for `leqCoreBFrom`: peels `.succ` chains and
+decides `.zero`/`.param` base pairs without allocating `LeqMemo` or `LeqKey`,
+falling back to `leqCoreBGo` only when a `.max` or `.imax` node is reached. -/
+def leqCoreBFromFast (budget : @& Nat) :
+    Nat → (@& Level) → (@& Level) → (@& Int) → Nat → Option (Option Bool × Nat)
+  | 0, _, _, _, n => some (none, n)
+  | fuel + 1, .zero, r, diff, n =>
+    if diff ≥ 0 then some (some true, n)
+    else match r with
+      | .zero => some (some false, n)
+      | .param _ => if budget ≤ n then none else some (some false, n + 1)
+      | .succ s => if budget ≤ n then none else leqCoreBFromFast budget fuel .zero s (diff + 1) (n + 1)
+      | _ => (leqCoreBGo budget (fuel + 1) .zero r diff {} n).map fun p => (p.1, p.2.2)
+  | fuel + 1, .succ s, r, diff, n =>
+    match r with
+    | .zero =>
+      if diff < 0 then some (some false, n)
+      else if budget ≤ n then none
+      else leqCoreBFromFast budget fuel s .zero (diff - 1) (n + 1)
+    | _ =>
+      if budget ≤ n then none
+      else leqCoreBFromFast budget fuel s r (diff - 1) (n + 1)
+  | fuel + 1, .param a, r, diff, n =>
+    match r with
+    | .zero =>
+      if diff < 0 then some (some false, n)
+      else if budget ≤ n then none
+      else some (some false, n + 1)
+    | .param x =>
+      if budget ≤ n then none
+      else some (some (a = x && diff ≥ 0), n + 1)
+    | .succ s =>
+      if budget ≤ n then none
+      else leqCoreBFromFast budget fuel (.param a) s (diff + 1) (n + 1)
+    | _ => (leqCoreBGo budget (fuel + 1) (.param a) r diff {} n).map fun p => (p.1, p.2.2)
+  | fuel + 1, l, r, diff, n =>
+    match r with
+    | .zero =>
+      if diff < 0 then some (some false, n)
+      else (leqCoreBGo budget (fuel + 1) l .zero diff {} n).map fun p => (p.1, p.2.2)
+    | .succ s =>
+      if budget ≤ n then none
+      else leqCoreBFromFast budget fuel l s (diff + 1) (n + 1)
+    | _ => (leqCoreBGo budget (fuel + 1) l r diff {} n).map fun p => (p.1, p.2.2)
+
+private theorem leqCoreBFromFast_eq (budget : Nat) :
+    ∀ (fuel : Nat) (l r : Level) (diff : Int) (n : Nat),
+      leqCoreBFromFast budget fuel l r diff n = leqCoreBFrom budget fuel l r diff n
+  | 0, l, r, diff, n => by simp [leqCoreBFromFast, leqCoreBFrom, leqCoreBGo]
+  | fuel + 1, l, r, diff, n => by
+    have hmap : ∀ (o : Option (Option Bool × LeqMemo × Nat)) (k : LeqKey),
+        (o.map fun p => (p.1, if p.2.1.size < leqMemoCap then p.2.1.insert k p.1 else p.2.1, p.2.2)).map
+            (fun p => (p.1, p.2.2)) =
+          o.map fun p => (p.1, p.2.2) := by
+      intro o k; cases o <;> rfl
+    cases l with
+    | zero =>
+      unfold leqCoreBFromFast leqCoreBFrom
+      by_cases hd : diff ≥ 0
+      · rw [leqCoreBGo]; simp [hd]
+      · simp only [hd, ↓reduceIte]
+        have hdlt : diff < 0 := by omega
+        cases r with
+        | zero => rw [leqCoreBGo]; simp [hd, hdlt]
+        | param x =>
+          rw [leqCoreBGo]
+          simp only [hd, and_false, reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+          by_cases hb : budget ≤ n
+          · simp [hb]
+          · simp [hb, restBGo, hd]
+        | succ s =>
+          rw [leqCoreBGo]
+          simp only [hd, and_false, reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+          by_cases hb : budget ≤ n
+          · simp [hb]
+          · simp only [hb, ↓reduceIte, restBGo, hmap]
+            exact leqCoreBFromFast_eq budget fuel .zero s (diff + 1) (n + 1)
+        | max u v => rfl
+        | imax u v => rfl
+    | succ s =>
+      unfold leqCoreBFromFast leqCoreBFrom
+      cases r with
+      | zero =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, true_and, Std.HashMap.getElem?_empty]
+        by_cases hd : diff < 0
+        · simp [hd]
+        · simp only [hd, ↓reduceIte]
+          by_cases hb : budget ≤ n
+          · simp [hb]
+          · simp only [hb, ↓reduceIte, restBGo, hmap]
+            exact leqCoreBFromFast_eq budget fuel s .zero (diff - 1) (n + 1)
+      | succ s' =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel s (.succ s') (diff - 1) (n + 1)
+      | max u v =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel s (.max u v) (diff - 1) (n + 1)
+      | imax u v =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel s (.imax u v) (diff - 1) (n + 1)
+      | param x =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel s (.param x) (diff - 1) (n + 1)
+    | param a =>
+      unfold leqCoreBFromFast leqCoreBFrom
+      cases r with
+      | zero =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, true_and, Std.HashMap.getElem?_empty]
+        by_cases hd : diff < 0
+        · simp [hd]
+        · simp only [hd, ↓reduceIte]
+          by_cases hb : budget ≤ n
+          · simp [hb]
+          · simp [hb, restBGo]
+      | param x =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp [hb, restBGo]
+      | succ s =>
+        rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel (.param a) s (diff + 1) (n + 1)
+      | max u v => rfl
+      | imax u v => rfl
+    | max a b =>
+      unfold leqCoreBFromFast leqCoreBFrom
+      cases r with
+      | zero =>
+        by_cases hd : diff < 0
+        · rw [leqCoreBGo]; simp [hd]
+        · simp [hd]
+      | succ s =>
+        dsimp only; rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel (.max a b) s (diff + 1) (n + 1)
+      | max u v => rfl
+      | imax u v => rfl
+      | param x => rfl
+    | imax a b =>
+      unfold leqCoreBFromFast leqCoreBFrom
+      cases r with
+      | zero =>
+        by_cases hd : diff < 0
+        · rw [leqCoreBGo]; simp [hd]
+        · simp [hd]
+      | succ s =>
+        dsimp only; rw [leqCoreBGo]
+        simp only [reduceCtorEq, false_and, ↓reduceIte, Std.HashMap.getElem?_empty]
+        by_cases hb : budget ≤ n
+        · simp [hb]
+        · simp only [hb, ↓reduceIte, restBGo, hmap]
+          exact leqCoreBFromFast_eq budget fuel (.imax a b) s (diff + 1) (n + 1)
+      | max u v => rfl
+      | imax u v => rfl
+      | param x => rfl
+
+@[csimp] theorem leqCoreBFrom_eq_fast : @leqCoreBFrom = @leqCoreBFromFast := by
+  funext budget fuel l r diff n
+  exact (leqCoreBFromFast_eq budget fuel l r diff n).symm
+
 /-- `leqCore fuel l r diff` with a budget (above): `none` when the walk
 gives up, which happens when its count of new memo entries and Géran
 sublevels would pass `budget` or a Géran call passes its cap `budget / 16`;
@@ -1733,12 +1941,222 @@ theorem LPMemoInv.insert {params : List LevelParam} {memo : Std.HashMap (Expr md
     exact heq
   · exact hm k r' hk
 
-/-- Memoized `allLevelParamsDefined`. -/
-def Expr.allLevelParamsDefinedGo (params : List LevelParam) (memo : Std.HashMap (Expr md) Bool) :
-    (Expr md) → Bool × Std.HashMap (Expr md) Bool
+/-- Check whether `ps` is the contiguous ascending range `[k, k+1, ..., m-1]`,
+returning `some m` if so and `none` otherwise. -/
+def contiguousRangeAux : Nat → (@& List LevelParam) → Option Nat
+  | k, [] => some k
+  | k, x :: xs => if x == k then contiguousRangeAux (k + 1) xs else none
+
+/-- Check whether `params = [0, 1, ..., k-1]` (the canonical numbering of
+Ixon/Lean declarations), enabling `O(1)` `n < k` parameter checks instead of
+linear `List.contains` scans. -/
+@[inline] def contiguousRange? (params : @& List LevelParam) : Option Nat :=
+  contiguousRangeAux 0 params
+
+private theorem contiguousRangeAux_le :
+    ∀ {k m : Nat} {ps : List LevelParam}, contiguousRangeAux k ps = some m → k ≤ m
+  | k, m, [], h => by
+    simp only [contiguousRangeAux, Option.some.injEq] at h; omega
+  | k, m, x :: xs, h => by
+    unfold contiguousRangeAux at h
+    split at h
+    · have := contiguousRangeAux_le h; omega
+    · cases h
+
+private theorem contiguousRangeAux_contains :
+    ∀ {k m : Nat} {ps : List LevelParam},
+      contiguousRangeAux k ps = some m →
+      ∀ n : Nat, ps.contains n = decide (k ≤ n ∧ n < m)
+  | k, m, [], h, n => by
+    simp only [contiguousRangeAux, Option.some.injEq] at h
+    subst h
+    have hnot : ¬ (k ≤ n ∧ n < k) := fun ⟨h1, h2⟩ => Nat.not_lt.mpr h1 h2
+    simp [hnot]
+  | k, m, x :: xs, h, n => by
+    unfold contiguousRangeAux at h
+    split at h
+    · rename_i hxk
+      have hxk' : x = k := eq_of_beq hxk
+      subst hxk'
+      have ih := contiguousRangeAux_contains h n
+      have hle := contiguousRangeAux_le h
+      simp only [List.contains_cons, ih]
+      by_cases hnx : n = x
+      · subst hnx
+        have hlt : n ≤ n ∧ n < m := ⟨Nat.le_refl n, Nat.lt_of_succ_le hle⟩
+        simp [hlt]
+      · by_cases h1 : x + 1 ≤ n ∧ n < m
+        · have h2 : x ≤ n ∧ n < m := ⟨Nat.le_trans (Nat.le_succ x) h1.1, h1.2⟩
+          simp [h1, h2]
+        · have h2 : ¬ (x ≤ n ∧ n < m) := fun ⟨ha, hb⟩ =>
+            h1 ⟨Nat.succ_le_of_lt (Nat.lt_of_le_of_ne ha (Ne.symm hnx)), hb⟩
+          simp [hnx, h1, h2]
+    · cases h
+
+private theorem contiguousRange?_contains {params : List LevelParam} {k : Nat}
+    (h : contiguousRange? params = some k) (n : LevelParam) :
+    params.contains n = decide (n < k) := by
+  have hc := contiguousRangeAux_contains h n
+  simpa using hc
+
+private theorem level_allParamsDefined_of_no_param (params : List LevelParam) :
+    ∀ u : Level, u.hasParamData = false → u.allParamsDefined params = true
+  | .zero, _ => rfl
+  | .succ u, h => level_allParamsDefined_of_no_param params u h
+  | .max u v, h => by
+    simp only [Level.hasParamData, Bool.or_eq_false_iff] at h
+    simp [Level.allParamsDefined, level_allParamsDefined_of_no_param params u h.1,
+      level_allParamsDefined_of_no_param params v h.2]
+  | .imax u v, h => by
+    simp only [Level.hasParamData, Bool.or_eq_false_iff] at h
+    simp [Level.allParamsDefined, level_allParamsDefined_of_no_param params u h.1,
+      level_allParamsDefined_of_no_param params v h.2]
+  | .param _, h => by simp [Level.hasParamData] at h
+
+/-- `Level.allParamsDefined` for contiguous `[0..k-1]` with `O(1)`
+`hasParamData` cutoff. -/
+def Level.allParamsDefinedBelow (k : @& Nat) (u : @& Level) : Bool :=
+  if !u.hasParamData then true
+  else match u with
+    | .zero => true
+    | .succ l => allParamsDefinedBelow k l
+    | .max l r | .imax l r => allParamsDefinedBelow k l && allParamsDefinedBelow k r
+    | .param n => decide (n < k)
+
+private theorem Level.allParamsDefinedBelow_eq {params : List LevelParam} {k : Nat}
+    (hk : contiguousRange? params = some k) (u : Level) :
+    u.allParamsDefinedBelow k = u.allParamsDefined params := by
+  induction u with
+  | zero => rfl
+  | succ l ih =>
+    unfold allParamsDefinedBelow
+    cases hp : l.hasParamData with
+    | false => simp [Level.hasParamData, hp, level_allParamsDefined_of_no_param params l hp, allParamsDefined]
+    | true => simp [Level.hasParamData, hp, allParamsDefined, ih]
+  | max l r ihl ihr =>
+    unfold allParamsDefinedBelow
+    cases hp : (Level.max l r).hasParamData with
+    | false => simp [level_allParamsDefined_of_no_param params (.max l r) hp]
+    | true => simp [allParamsDefined, ihl, ihr]
+  | imax l r ihl ihr =>
+    unfold allParamsDefinedBelow
+    cases hp : (Level.imax l r).hasParamData with
+    | false => simp [level_allParamsDefined_of_no_param params (.imax l r) hp]
+    | true => simp [allParamsDefined, ihl, ihr]
+  | param n =>
+    simp only [allParamsDefinedBelow, Level.hasParamData, Bool.not_true, Bool.false_eq_true, ↓reduceIte, allParamsDefined]; exact (contiguousRange?_contains hk n).symm
+
+/-- `Level.allParamsDefined` for arbitrary `params` with `O(1)`
+`hasParamData` cutoff. -/
+def Level.allParamsDefinedList (params : @& List LevelParam) (u : @& Level) : Bool :=
+  if !u.hasParamData then true
+  else match u with
+    | .zero => true
+    | .succ l => allParamsDefinedList params l
+    | .max l r | .imax l r => allParamsDefinedList params l && allParamsDefinedList params r
+    | .param n => params.contains n
+
+private theorem Level.allParamsDefinedList_eq (params : List LevelParam) (u : Level) :
+    u.allParamsDefinedList params = u.allParamsDefined params := by
+  induction u with
+  | zero => rfl
+  | succ l ih =>
+    unfold allParamsDefinedList
+    cases hp : l.hasParamData with
+    | false => simp [Level.hasParamData, hp, level_allParamsDefined_of_no_param params l hp, allParamsDefined]
+    | true => simp [Level.hasParamData, hp, allParamsDefined, ih]
+  | max l r ihl ihr =>
+    unfold allParamsDefinedList
+    cases hp : (Level.max l r).hasParamData with
+    | false => simp [level_allParamsDefined_of_no_param params (.max l r) hp]
+    | true => simp [allParamsDefined, ihl, ihr]
+  | imax l r ihl ihr =>
+    unfold allParamsDefinedList
+    cases hp : (Level.imax l r).hasParamData with
+    | false => simp [level_allParamsDefined_of_no_param params (.imax l r) hp]
+    | true => simp [allParamsDefined, ihl, ihr]
+  | param n =>
+    simp [allParamsDefinedList, Level.hasParamData, allParamsDefined]
+
+/-- Fast `Level.allParamsDefined`: `O(1)` `hasParamData` cutoff, then `n < k`
+for contiguous `[0..k-1]` parameter lists. -/
+def Level.allParamsDefinedFast (params : @& List LevelParam) (u : @& Level) : Bool :=
+  if !u.hasParamData then true
+  else match contiguousRange? params with
+    | some k => u.allParamsDefinedBelow k
+    | none => u.allParamsDefinedList params
+
+@[csimp] theorem Level.allParamsDefined_eq_fast :
+    @Level.allParamsDefined = @Level.allParamsDefinedFast := by
+  funext params u
+  unfold Level.allParamsDefinedFast
+  cases hp : u.hasParamData with
+  | false =>
+    simp [level_allParamsDefined_of_no_param params u hp]
+  | true =>
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    cases hk : contiguousRange? params with
+    | some k => exact (Level.allParamsDefinedBelow_eq hk u).symm
+    | none => exact (Level.allParamsDefinedList_eq params u).symm
+
+private theorem propWhen_paramsDefined_of_no_params {params : List LevelParam} {pw : PropWhen}
+    (h : pw.hasParams = false) : pw.paramsDefined params = true := by
+  cases pw with
+  | never => simp
+  | ifAllZero ps =>
+    simp only [PropWhen.hasParams_ifAllZero, Bool.not_eq_false', List.isEmpty_iff] at h
+    subst h; simp
+
+private theorem expr_allLevelParamsDefined_of_no_lp (params : List LevelParam) :
+    ∀ e : Expr md, e.hasLP = false → e.allLevelParamsDefined params = true
+  | .bvar _, _ => rfl
+  | .lit _, _ => rfl
+  | .fvar _ t, h =>
+    expr_allLevelParamsDefined_of_no_lp params t (by simpa using h)
+  | .sort u, h => by
+    simp only [Expr.hasLP_sort, levelHasParam_eq_hasParamData] at h
+    exact level_allParamsDefined_of_no_param params u h
+  | .const _ us, h => by
+    simp only [Expr.hasLP_const, Expr.allLevelParamsDefined] at h ⊢
+    induction us with
+    | nil => rfl
+    | cons u us ih =>
+      simp only [levelsHaveParam, Bool.or_eq_false_iff,
+        levelHasParam_eq_hasParamData] at h
+      simp only [List.all_cons, level_allParamsDefined_of_no_param params u h.1,
+        Bool.true_and]
+      exact ih h.2
+  | .app f a, h => by
+    simp only [Expr.hasLP_app, Bool.or_eq_false_iff] at h
+    simp [Expr.allLevelParamsDefined, expr_allLevelParamsDefined_of_no_lp params f h.1,
+      expr_allLevelParamsDefined_of_no_lp params a h.2]
+  | .lam t b m, h => by
+    simp only [Expr.hasLP_lam, Bool.or_eq_false_iff] at h
+    simp [Expr.allLevelParamsDefined, expr_allLevelParamsDefined_of_no_lp params t h.1.1,
+      expr_allLevelParamsDefined_of_no_lp params b h.1.2,
+      propWhen_paramsDefined_of_no_params h.2]
+  | .forallE t b m, h => by
+    simp only [Expr.hasLP_forallE, Bool.or_eq_false_iff] at h
+    simp [Expr.allLevelParamsDefined, expr_allLevelParamsDefined_of_no_lp params t h.1.1,
+      expr_allLevelParamsDefined_of_no_lp params b h.1.2,
+      propWhen_paramsDefined_of_no_params h.2]
+  | .letE t v b _, h => by
+    simp only [Expr.hasLP_letE, Bool.or_eq_false_iff] at h
+    simp [Expr.allLevelParamsDefined, expr_allLevelParamsDefined_of_no_lp params t h.1.1,
+      expr_allLevelParamsDefined_of_no_lp params v h.1.2,
+      expr_allLevelParamsDefined_of_no_lp params b h.2]
+  | .proj _ _ e, h =>
+    expr_allLevelParamsDefined_of_no_lp params e (by simpa using h)
+
+/-- Memoized `allLevelParamsDefined` with `O(1)` `e.hasLP` cutoff and
+short-circuiting on `false`. -/
+@[specialize md] def Expr.allLevelParamsDefinedGo (params : @& List LevelParam)
+    (memo : Std.HashMap (Expr md) Bool) (e : Expr md) : Bool × Std.HashMap (Expr md) Bool :=
+  if !e.hasLP then (true, memo)
+  else match e with
   | .bvar _ => (true, memo)
-  | .sort u => (u.allParamsDefined params, memo)
-  | .const _ us => (us.all (Level.allParamsDefined params), memo)
+  | .sort u => (u.allParamsDefinedList params, memo)
+  | .const _ us => (us.all (Level.allParamsDefinedList params), memo)
   | .lit _ => (true, memo)
   | e =>
     match memo[e]? with
@@ -1749,24 +2167,77 @@ def Expr.allLevelParamsDefinedGo (params : List LevelParam) (memo : Std.HashMap 
         | .fvar _ t => allLevelParamsDefinedGo params memo t
         | .app f a =>
           let (b₁, memo) := allLevelParamsDefinedGo params memo f
-          let (b₂, memo) := allLevelParamsDefinedGo params memo a
-          (b₁ && b₂, memo)
+          if b₁ then allLevelParamsDefinedGo params memo a else (false, memo)
         | .lam t b m =>
           let (b₁, memo) := allLevelParamsDefinedGo params memo t
-          let (b₂, memo) := allLevelParamsDefinedGo params memo b
-          (b₁ && b₂ && m.pw.paramsDefined params, memo)
+          if b₁ then
+            let (b₂, memo) := allLevelParamsDefinedGo params memo b
+            (b₂ && (!m.pw.hasParams || m.pw.paramsDefined params), memo)
+          else (false, memo)
         | .forallE t b m =>
           let (b₁, memo) := allLevelParamsDefinedGo params memo t
-          let (b₂, memo) := allLevelParamsDefinedGo params memo b
-          (b₁ && b₂ && m.pw.paramsDefined params, memo)
+          if b₁ then
+            let (b₂, memo) := allLevelParamsDefinedGo params memo b
+            (b₂ && (!m.pw.hasParams || m.pw.paramsDefined params), memo)
+          else (false, memo)
         | .letE t v b _ =>
           let (b₁, memo) := allLevelParamsDefinedGo params memo t
-          let (b₂, memo) := allLevelParamsDefinedGo params memo v
-          let (b₃, memo) := allLevelParamsDefinedGo params memo b
-          (b₁ && b₂ && b₃, memo)
+          if b₁ then
+            let (b₂, memo) := allLevelParamsDefinedGo params memo v
+            if b₂ then allLevelParamsDefinedGo params memo b else (false, memo)
+          else (false, memo)
         | .proj _ _ sub => allLevelParamsDefinedGo params memo sub
         | e => (e.allLevelParamsDefined params, memo)
       (r, memo.insert e r)
+
+/-- Memoized `allLevelParamsDefined` specialized for contiguous `[0..k-1]`
+level parameter lists (`n < k` instead of `List.contains`), with `O(1)`
+`e.hasLP` cutoff and short-circuiting on `false`. -/
+@[specialize md] def Expr.allLevelParamsDefinedRangeGo (k : @& Nat) (params : @& List LevelParam)
+    (memo : Std.HashMap (Expr md) Bool) (e : Expr md) : Bool × Std.HashMap (Expr md) Bool :=
+  if !e.hasLP then (true, memo)
+  else match e with
+  | .bvar _ => (true, memo)
+  | .sort u => (u.allParamsDefinedBelow k, memo)
+  | .const _ us => (us.all (Level.allParamsDefinedBelow k), memo)
+  | .lit _ => (true, memo)
+  | e =>
+    match memo[e]? with
+    | some r => (r, memo)
+    | none =>
+      let (r, memo) : Bool × Std.HashMap (Expr md) Bool :=
+        match e with
+        | .fvar _ t => allLevelParamsDefinedRangeGo k params memo t
+        | .app f a =>
+          let (b₁, memo) := allLevelParamsDefinedRangeGo k params memo f
+          if b₁ then allLevelParamsDefinedRangeGo k params memo a else (false, memo)
+        | .lam t b m =>
+          let (b₁, memo) := allLevelParamsDefinedRangeGo k params memo t
+          if b₁ then
+            let (b₂, memo) := allLevelParamsDefinedRangeGo k params memo b
+            (b₂ && (!m.pw.hasParams || m.pw.paramsDefined params), memo)
+          else (false, memo)
+        | .forallE t b m =>
+          let (b₁, memo) := allLevelParamsDefinedRangeGo k params memo t
+          if b₁ then
+            let (b₂, memo) := allLevelParamsDefinedRangeGo k params memo b
+            (b₂ && (!m.pw.hasParams || m.pw.paramsDefined params), memo)
+          else (false, memo)
+        | .letE t v b _ =>
+          let (b₁, memo) := allLevelParamsDefinedRangeGo k params memo t
+          if b₁ then
+            let (b₂, memo) := allLevelParamsDefinedRangeGo k params memo v
+            if b₂ then allLevelParamsDefinedRangeGo k params memo b else (false, memo)
+          else (false, memo)
+        | .proj _ _ sub => allLevelParamsDefinedRangeGo k params memo sub
+        | e => (e.allLevelParamsDefined params, memo)
+      (r, memo.insert e r)
+
+private theorem pw_guard_eq (params : List LevelParam) (pw : PropWhen) :
+    (!pw.hasParams || pw.paramsDefined params) = pw.paramsDefined params := by
+  cases hp : pw.hasParams with
+  | false => simp [propWhen_paramsDefined_of_no_params hp]
+  | true => simp
 
 /-- **The memoized walk is `allLevelParamsDefined`.** -/
 theorem Expr.allLevelParamsDefinedGo_spec {params : List LevelParam} :
@@ -1775,77 +2246,300 @@ theorem Expr.allLevelParamsDefinedGo_spec {params : List LevelParam} :
         LPMemoInv params (allLevelParamsDefinedGo params memo e).2 := by
   intro e
   induction e with
-  | bvar i => intro memo hm; exact ⟨rfl, hm⟩
-  | sort u => intro memo hm; exact ⟨rfl, hm⟩
-  | const n us => intro memo hm; exact ⟨rfl, hm⟩
-  | lit l => intro memo hm; exact ⟨rfl, hm⟩
+  | bvar i =>
+    intro memo hm; rw [allLevelParamsDefinedGo]; split <;> exact ⟨rfl, hm⟩
+  | lit l =>
+    intro memo hm; rw [allLevelParamsDefinedGo]; split <;> exact ⟨rfl, hm⟩
+  | sort u =>
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.sort (md := md) u).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.sort u) hlp, hm]
+    | true =>
+      simp [Level.allParamsDefinedList_eq, allLevelParamsDefined, hm]
+  | const n us =>
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.const n us).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.const n us) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, allLevelParamsDefined]
+      refine ⟨?_, hm⟩
+      congr 1; funext u; exact Level.allParamsDefinedList_eq params u
   | fvar i ty ih =>
-    intro memo hm
-    rw [allLevelParamsDefinedGo]
-    split
-    · rename_i r hhit
-      exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
-    · obtain ⟨h1, h2⟩ := ih memo hm
-      refine ⟨by simp [allLevelParamsDefined, h1], ?_⟩
-      exact h2.insert (by simp [allLevelParamsDefined, h1])
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.fvar i ty).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.fvar i ty) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := ih memo hm
+        refine ⟨by simp [allLevelParamsDefined, h1], ?_⟩
+        exact h2.insert (by simp [allLevelParamsDefined, h1])
   | app a b iha ihb =>
-    intro memo hm
-    rw [allLevelParamsDefinedGo]
-    split
-    · rename_i r hhit
-      exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
-    · obtain ⟨h1, h2⟩ := iha memo hm
-      obtain ⟨h3, h4⟩ := ihb _ h2
-      refine ⟨by simp [allLevelParamsDefined, h1, h3], ?_⟩
-      exact h4.insert (by simp [allLevelParamsDefined, h1, h3])
-  | lam ty body bi iht ihb =>
-    intro memo hm
-    rw [allLevelParamsDefinedGo]
-    split
-    · rename_i r hhit
-      exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
-    · obtain ⟨h1, h2⟩ := iht memo hm
-      obtain ⟨h3, h4⟩ := ihb _ h2
-      refine ⟨by simp [allLevelParamsDefined, h1, h3], ?_⟩
-      exact h4.insert (by simp [allLevelParamsDefined, h1, h3])
-  | forallE ty body bi iht ihb =>
-    intro memo hm
-    rw [allLevelParamsDefinedGo]
-    split
-    · rename_i r hhit
-      exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
-    · obtain ⟨h1, h2⟩ := iht memo hm
-      obtain ⟨h3, h4⟩ := ihb _ h2
-      refine ⟨by simp [allLevelParamsDefined, h1, h3], ?_⟩
-      exact h4.insert (by simp [allLevelParamsDefined, h1, h3])
-  | letE ty val body _ iht ihv ihb =>
-    intro memo hm
-    rw [allLevelParamsDefinedGo]
-    split
-    · rename_i r hhit
-      exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
-    · obtain ⟨h1, h2⟩ := iht memo hm
-      obtain ⟨h3, h4⟩ := ihv _ h2
-      obtain ⟨h5, h6⟩ := ihb _ h4
-      refine ⟨by simp [allLevelParamsDefined, h1, h3, h5], ?_⟩
-      exact h6.insert (by simp [allLevelParamsDefined, h1, h3, h5])
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.app a b).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.app a b) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iha memo hm
+        cases hb1 : (allLevelParamsDefinedGo params memo a).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihb _ h2
+          refine ⟨by simp [allLevelParamsDefined, ← h1, h3], ?_⟩
+          exact h4.insert (by simp [allLevelParamsDefined, ← h1, h3])
+  | lam ty body m iht ihb =>
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.lam ty body m).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.lam ty body m) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iht memo hm
+        cases hb1 : (allLevelParamsDefinedGo params memo ty).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihb _ h2
+          refine ⟨by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq], ?_⟩
+          exact h4.insert (by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq])
+  | forallE ty body m iht ihb =>
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.forallE ty body m).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.forallE ty body m) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iht memo hm
+        cases hb1 : (allLevelParamsDefinedGo params memo ty).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihb _ h2
+          refine ⟨by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq], ?_⟩
+          exact h4.insert (by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq])
+  | letE ty val body lm iht ihv ihb =>
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.letE ty val body lm).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.letE ty val body lm) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iht memo hm
+        cases hb1 : (allLevelParamsDefinedGo params memo ty).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihv _ h2
+          cases hb2 : (allLevelParamsDefinedGo params (allLevelParamsDefinedGo params memo ty).2 val).1 with
+          | false =>
+            rw [hb2] at h3
+            refine ⟨by simp [allLevelParamsDefined, ← h1, ← h3], ?_⟩
+            exact h4.insert (by simp [allLevelParamsDefined, ← h1, ← h3])
+          | true =>
+            rw [hb2] at h3
+            obtain ⟨h5, h6⟩ := ihb _ h4
+            refine ⟨by simp [allLevelParamsDefined, ← h1, ← h3, h5], ?_⟩
+            exact h6.insert (by simp [allLevelParamsDefined, ← h1, ← h3, h5])
   | proj s i sub ih =>
-    intro memo hm
-    rw [allLevelParamsDefinedGo]
-    split
-    · rename_i r hhit
-      exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
-    · obtain ⟨h1, h2⟩ := ih memo hm
-      refine ⟨by simp [allLevelParamsDefined, h1], ?_⟩
-      exact h2.insert (by simp [allLevelParamsDefined, h1])
+    intro memo hm; rw [allLevelParamsDefinedGo]
+    cases hlp : (Expr.proj s i sub).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.proj s i sub) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := ih memo hm
+        refine ⟨by simp [allLevelParamsDefined, h1], ?_⟩
+        exact h2.insert (by simp [allLevelParamsDefined, h1])
 
-/-- The executed `allLevelParamsDefined` (one memoized DAG walk). -/
-def Expr.allLevelParamsDefinedFast (params : List LevelParam) (e : Expr md) : Bool :=
-  (allLevelParamsDefinedGo params {} e).1
+private theorem Expr.allLevelParamsDefinedRangeGo_spec {k : Nat} {params : List LevelParam}
+    (hk : contiguousRange? params = some k) :
+    ∀ (e : Expr md) (memo : Std.HashMap (Expr md) Bool), LPMemoInv params memo →
+      (allLevelParamsDefinedRangeGo k params memo e).1 = e.allLevelParamsDefined params ∧
+        LPMemoInv params (allLevelParamsDefinedRangeGo k params memo e).2 := by
+  intro e
+  induction e with
+  | bvar i =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]; split <;> exact ⟨rfl, hm⟩
+  | lit l =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]; split <;> exact ⟨rfl, hm⟩
+  | sort u =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.sort (md := md) u).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.sort u) hlp, hm]
+    | true =>
+      simp [Level.allParamsDefinedBelow_eq hk, allLevelParamsDefined, hm]
+  | const n us =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.const n us).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.const n us) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, allLevelParamsDefined]
+      refine ⟨?_, hm⟩
+      congr 1; funext u; exact Level.allParamsDefinedBelow_eq hk u
+  | fvar i ty ih =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.fvar i ty).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.fvar i ty) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := ih memo hm
+        refine ⟨by simp [allLevelParamsDefined, h1], ?_⟩
+        exact h2.insert (by simp [allLevelParamsDefined, h1])
+  | app a b iha ihb =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.app a b).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.app a b) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iha memo hm
+        cases hb1 : (allLevelParamsDefinedRangeGo k params memo a).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihb _ h2
+          refine ⟨by simp [allLevelParamsDefined, ← h1, h3], ?_⟩
+          exact h4.insert (by simp [allLevelParamsDefined, ← h1, h3])
+  | lam ty body m iht ihb =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.lam ty body m).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.lam ty body m) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iht memo hm
+        cases hb1 : (allLevelParamsDefinedRangeGo k params memo ty).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihb _ h2
+          refine ⟨by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq], ?_⟩
+          exact h4.insert (by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq])
+  | forallE ty body m iht ihb =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.forallE ty body m).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.forallE ty body m) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iht memo hm
+        cases hb1 : (allLevelParamsDefinedRangeGo k params memo ty).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihb _ h2
+          refine ⟨by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq], ?_⟩
+          exact h4.insert (by simp [allLevelParamsDefined, ← h1, h3, pw_guard_eq])
+  | letE ty val body lm iht ihv ihb =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.letE ty val body lm).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.letE ty val body lm) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := iht memo hm
+        cases hb1 : (allLevelParamsDefinedRangeGo k params memo ty).1 with
+        | false =>
+          rw [hb1] at h1
+          refine ⟨by simp [allLevelParamsDefined, ← h1], ?_⟩
+          exact h2.insert (by simp [allLevelParamsDefined, ← h1])
+        | true =>
+          rw [hb1] at h1
+          obtain ⟨h3, h4⟩ := ihv _ h2
+          cases hb2 : (allLevelParamsDefinedRangeGo k params (allLevelParamsDefinedRangeGo k params memo ty).2 val).1 with
+          | false =>
+            rw [hb2] at h3
+            refine ⟨by simp [allLevelParamsDefined, ← h1, ← h3], ?_⟩
+            exact h4.insert (by simp [allLevelParamsDefined, ← h1, ← h3])
+          | true =>
+            rw [hb2] at h3
+            obtain ⟨h5, h6⟩ := ihb _ h4
+            refine ⟨by simp [allLevelParamsDefined, ← h1, ← h3, h5], ?_⟩
+            exact h6.insert (by simp [allLevelParamsDefined, ← h1, ← h3, h5])
+  | proj s i sub ih =>
+    intro memo hm; rw [allLevelParamsDefinedRangeGo]
+    cases hlp : (Expr.proj s i sub).hasLP with
+    | false =>
+      simp [expr_allLevelParamsDefined_of_no_lp params (.proj s i sub) hlp, hm]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rename_i r hhit; exact ⟨(hm _ _ hhit).symm ▸ rfl, hm⟩
+      · obtain ⟨h1, h2⟩ := ih memo hm
+        refine ⟨by simp [allLevelParamsDefined, h1], ?_⟩
+        exact h2.insert (by simp [allLevelParamsDefined, h1])
+
+/-- The executed `allLevelParamsDefined`: `O(1)` `e.hasLP` cutoff, then
+contiguous `[0..k-1]` `n < k` DAG walk when `params = List.range k`, else the
+general memoized DAG walk. -/
+@[specialize md] def Expr.allLevelParamsDefinedFast (params : @& List LevelParam)
+    (e : Expr md) : Bool :=
+  if !e.hasLP then true
+  else match contiguousRange? params with
+    | some k => (allLevelParamsDefinedRangeGo k params {} e).1
+    | none => (allLevelParamsDefinedGo params {} e).1
 
 @[csimp] theorem Expr.allLevelParamsDefined_eq_allLevelParamsDefinedFast :
     @Expr.allLevelParamsDefined = @Expr.allLevelParamsDefinedFast := by
   funext md params e
-  exact (allLevelParamsDefinedGo_spec e {} LPMemoInv.empty).1.symm
+  unfold Expr.allLevelParamsDefinedFast
+  cases hlp : e.hasLP with
+  | false =>
+    simp [expr_allLevelParamsDefined_of_no_lp params e hlp]
+  | true =>
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    cases hk : contiguousRange? params with
+    | some k => exact (allLevelParamsDefinedRangeGo_spec hk e {} LPMemoInv.empty).1.symm
+    | none => exact (allLevelParamsDefinedGo_spec e {} LPMemoInv.empty).1.symm
 
 end Ix.Kernel

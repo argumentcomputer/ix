@@ -2628,6 +2628,49 @@ the answer is unchanged (`memoRedEI`, task #556). -/
     if isWhnfCoreStuck fe e then pure e
     else memoRedEI get' set' f d e
 
+/-- Pure syntactic pre-check for `whnfCore` (zero `FEnv.find?`): atoms and
+applications whose spine head is a stuck non-constant (`sort`/`fvar`/`forallE`/
+`lit`) are unconditionally their own head normal form. -/
+@[inline] def isWhnfCoreEasy : Expr md → Bool
+  | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => true
+  | .app g _ =>
+    match Expr.getAppFn g with
+    | .sort _ | .fvar .. | .forallE .. | .lit _ => true
+    | _ => false
+  | _ => false
+
+/-- Cheap-mode `whnfCore` wrapper (official `whnf_core` / `con-leche` policy):
+short-circuits syntactic easy/non-const-stuck forms and NEVER probes or writes
+`whnfCoreCheapC` (eliminating cheap-mode `DHashMap` churn and `beqGoX`). -/
+@[inline] def memoWhnfCoreCheapI
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => pure e
+    | .app g _ =>
+      match Expr.getAppFn g with
+      | .sort _ | .fvar .. | .forallE .. | .lit _ => pure e
+      | _ => f d e
+    | _ => f d e
+
+/-- Full-mode `whnfCore` wrapper (official `whnf_core` / `con-leche` policy):
+short-circuits syntactic easy/non-const-stuck forms, never probes or inserts
+`whnfCoreC` on `.const`-headed spines (the ι / stuck-head arm), and uses `memoEI`
+directly (zero `r == e` `beqGoX` check on every miss, and caches stuck `.proj`s). -/
+@[inline] def memoWhnfCoreFullI
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => pure e
+    | .app g _ =>
+      match Expr.getAppFn g with
+      | .sort _ | .fvar .. | .forallE .. | .lit _ => pure e
+      | .const .. => f d e
+      | _ => memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp }) f d e
+    | .proj .. =>
+      memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp }) f d e
+    | _ => f d e
+
 /-- `whnf` wrapper short-circuiting guaranteed-stuck values, constants, and
 spines before probing `whnfC`. -/
 @[inline] def memoWhnfI (fe : FEnv md) (f : Nat → Expr md → (CheckCM md) (Expr md)) :
@@ -2720,12 +2763,9 @@ function at the other mode.  The mode-parametric simulation tower
     -- The two modes of `whnfCore` (official `cheap_proj`) under two
     -- memos: their results differ on a stuck projection.
     { whnfCore := fun c => if c then
-          memoWhnfCoreI fe (·.whnfCoreCheapC)
-            (fun st mp => { st with whnfCoreCheapC := mp })
-            (fun d e => whnfCoreBodyI mode (prev ()) fe true d e)
-        else memoWhnfCoreI fe (·.whnfCoreC)
-          (fun st mp => { st with whnfCoreC := mp })
-          (fun d e => whnfCoreBodyI mode (prev ()) fe false d e)
+          memoWhnfCoreCheapI (fun d e => whnfCoreBodyI mode (prev ()) fe true d e)
+        else
+          memoWhnfCoreFullI (fun d e => whnfCoreBodyI mode (prev ()) fe false d e)
       whnf := memoWhnfI fe
         (fun d e => whnfBodyI (prev ()) fe d e)
       infer := memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
@@ -2866,115 +2906,1050 @@ def defeqBodyTC (r : CoreFnsI md) (fe : FEnv md) :
 Placed after all logical definitions so auxiliary helpers never perturb the
 pinned closure manifests. Passes `CoreFnsI` as a literal constructor of the
 six mutual `fast*` entry points so `@[specialize r]` turns recursive knot calls
-into direct static C calls without per-miss closure/record allocation. -/
+into direct static C calls without per-miss closure/record allocation.
+
+Also folds three zero-proof-churn runtime optimizations into `coreKnotIFast`:
+* **Pointer-reusing annotation** (`reuseAppWith`, `reuseProjWith`, `reuseLam`,
+  `reuseForallE`, `AnnotStkFast`): avoids rebuilding unchanged nodes during
+  `annotate` when children return pointer-equal.
+* **1-arg application inference fast path** (`inferBodyIFast`,
+  `inferBodyIOIFast`): skips `getAppArgsArr` allocation on 1-arg `.app f a`
+  where `f` is not `.app`, substituting directly via `Expr.instantiate1C`.
+* **Cached literal support flags** (`natOk`, `strOk`): evaluates
+  `natLitSupportedF fe` and `strLitSupportedF fe` once at `coreKnotIFast` entry
+  and threads them through `annotate`, `infer`, `inferIO`, `whnf`, and `defeq`. -/
+
+/-- `Expr.withAddr` into the subsingleton `{ r : Expr md // r = c }`. -/
+@[inline] def withExprEq {α : Type} {c : Expr md} (a : α)
+    (k : USize → { r : Expr md // r = c }) : { r : Expr md // r = c } :=
+  @Expr.withAddr α { r : Expr md // r = c }
+    ⟨fun x y => Subtype.ext (x.2.trans y.2.symm)⟩ a k
+
+/-- Pointer-reusing `Expr.app`: returns `orig` when both children are pointer-equal
+to the originals (zero allocation, zero `hashW`/`data` recomputation), else
+allocates `Expr.app f' a'`. -/
+@[inline] def reuseAppWith (orig f a f' a' : Expr md) (h : orig = .app f a) : Expr md :=
+  (withExprEq (c := Expr.app f' a') f fun pf =>
+   withExprEq (c := Expr.app f' a') f' fun pf' =>
+   if pf == pf' then
+     withExprEq (c := Expr.app f' a') a fun pa =>
+     withExprEq (c := Expr.app f' a') a' fun pa' =>
+     if pa == pa' then
+       match Expr.ptrDec f f', Expr.ptrDec a a' with
+       | isTrue hf, isTrue ha => ⟨orig, by rw [h, hf, ha]⟩
+       | _, _ => ⟨Expr.app f' a', rfl⟩
+     else ⟨Expr.app f' a', rfl⟩
+   else ⟨Expr.app f' a', rfl⟩).1
+
+private theorem reuseAppWith_eq (orig f a f' a' : Expr md) (h : orig = .app f a) :
+    reuseAppWith orig f a f' a' h = Expr.app f' a' :=
+  Subtype.property (withExprEq (c := Expr.app f' a') f _)
+
+/-- Pointer-reusing `Expr.proj`: returns `orig` when the subject is pointer-equal
+to the original, else allocates `Expr.proj sn i e'`. -/
+@[inline] def reuseProjWith (orig : Expr md) (sn : Key md) (i : Nat) (pe e' : Expr md)
+    (h : orig = .proj sn i pe) : Expr md :=
+  (withExprEq (c := Expr.proj sn i e') pe fun pp =>
+   withExprEq (c := Expr.proj sn i e') e' fun pe' =>
+   if pp == pe' then
+     match Expr.ptrDec pe e' with
+     | isTrue he => ⟨orig, by rw [h, he]⟩
+     | isFalse _ => ⟨Expr.proj sn i e', rfl⟩
+   else ⟨Expr.proj sn i e', rfl⟩).1
+
+private theorem reuseProjWith_eq (orig : Expr md) (sn : Key md) (i : Nat) (pe e' : Expr md)
+    (h : orig = .proj sn i pe) :
+    reuseProjWith orig sn i pe e' h = Expr.proj sn i e' :=
+  Subtype.property (withExprEq (c := Expr.proj sn i e') pe _)
+
+/-- Pointer-reusing `Expr.lam`: returns `orig` when `orig = .lam ty b mb`,
+`mb.pw = mb'.pw`, and both children are pointer-equal to the originals. -/
+@[inline] def reuseLam (orig ty' b' : Expr md) (mb' : BinderMeta) : Expr md :=
+  match h : orig with
+  | .lam ty b mb =>
+    if hp : mb.pw = mb'.pw then
+      (withExprEq (c := Expr.lam ty' b' mb') ty fun pt =>
+       withExprEq (c := Expr.lam ty' b' mb') ty' fun pt' =>
+       if pt == pt' then
+         withExprEq (c := Expr.lam ty' b' mb') b fun pb =>
+         withExprEq (c := Expr.lam ty' b' mb') b' fun pb' =>
+         if pb == pb' then
+           match Expr.ptrDec ty ty', Expr.ptrDec b b' with
+           | isTrue ht, isTrue hb =>
+             ⟨orig, by
+               rw [h, ht, hb]
+               rcases mb with ⟨p₁, d₁⟩; rcases mb' with ⟨p₂, d₂⟩
+               simp only at hp; subst hp
+               rw [Subsingleton.elim d₁ d₂]⟩
+           | _, _ => ⟨Expr.lam ty' b' mb', rfl⟩
+         else ⟨Expr.lam ty' b' mb', rfl⟩
+       else ⟨Expr.lam ty' b' mb', rfl⟩).1
+    else Expr.lam ty' b' mb'
+  | _ => Expr.lam ty' b' mb'
+
+private theorem reuseLam_eq (orig ty' b' : Expr md) (mb' : BinderMeta) :
+    reuseLam orig ty' b' mb' = Expr.lam ty' b' mb' := by
+  cases orig <;> try rfl
+  case lam ty b mb =>
+    unfold reuseLam
+    dsimp only
+    split
+    · exact Subtype.property (withExprEq (c := Expr.lam ty' b' mb') ty _)
+    · rfl
+
+/-- Pointer-reusing `Expr.forallE`: returns `orig` when `orig = .forallE ty b mb`,
+`mb.pw = mb'.pw`, and both children are pointer-equal to the originals. -/
+@[inline] def reuseForallE (orig ty' b' : Expr md) (mb' : BinderMeta) : Expr md :=
+  match h : orig with
+  | .forallE ty b mb =>
+    if hp : mb.pw = mb'.pw then
+      (withExprEq (c := Expr.forallE ty' b' mb') ty fun pt =>
+       withExprEq (c := Expr.forallE ty' b' mb') ty' fun pt' =>
+       if pt == pt' then
+         withExprEq (c := Expr.forallE ty' b' mb') b fun pb =>
+         withExprEq (c := Expr.forallE ty' b' mb') b' fun pb' =>
+         if pb == pb' then
+           match Expr.ptrDec ty ty', Expr.ptrDec b b' with
+           | isTrue ht, isTrue hb =>
+             ⟨orig, by
+               rw [h, ht, hb]
+               rcases mb with ⟨p₁, d₁⟩; rcases mb' with ⟨p₂, d₂⟩
+               simp only at hp; subst hp
+               rw [Subsingleton.elim d₁ d₂]⟩
+           | _, _ => ⟨Expr.forallE ty' b' mb', rfl⟩
+         else ⟨Expr.forallE ty' b' mb', rfl⟩
+       else ⟨Expr.forallE ty' b' mb', rfl⟩).1
+    else Expr.forallE ty' b' mb'
+  | _ => Expr.forallE ty' b' mb'
+
+private theorem reuseForallE_eq (orig ty' b' : Expr md) (mb' : BinderMeta) :
+    reuseForallE orig ty' b' mb' = Expr.forallE ty' b' mb' := by
+  cases orig <;> try rfl
+  case forallE ty b mb =>
+    unfold reuseForallE
+    dsimp only
+    split
+    · exact Subtype.property (withExprEq (c := Expr.forallE ty' b' mb') ty _)
+    · rfl
+
+/-- Flat stack for `annotatePisIFast` / `annotateLamsIFast`: carries the original
+binder node `orig` alongside `(ty', mb)` in one 4-field constructor. -/
+inductive AnnotStkFast (md : Mode) where
+  | nil
+  | cons (orig ty' : Expr md) (mb : BinderMeta) (rest : AnnotStkFast md)
+
+def AnnotStkFast.toList : AnnotStkFast md → List (AnnotBinderEntry md)
+  | .nil => []
+  | .cons _ ty' mb rest => (ty', mb) :: rest.toList
+
+@[specialize md mk] def annotateBindersOutIFast
+    (mk : Expr md → Expr md → Expr md → BinderMeta → Expr md)
+    (d : Nat) (pw? : Option PropWhen) :
+    AnnotStkFast md → Nat → Expr md → (CheckCM md) (Expr md)
+  | .nil, _j, cur => pure cur
+  | .cons orig ty' mb rest, j, cur => do
+    let tyAbs ← abstractRangeM ty' d j
+    let mb' := annotBinderMetaI pw? mb
+    let node := mk orig tyAbs cur mb'
+    annotateBindersOutIFast mk d (pw?.map fun _ => mb'.pw) rest (j - 1) node
+
+private theorem annotateBindersOutIFast_eq
+    (mk : Expr md → Expr md → Expr md → BinderMeta → Expr md)
+    (mk₀ : Expr md → Expr md → BinderMeta → Expr md)
+    (hmk : ∀ orig ty b mb, mk orig ty b mb = mk₀ ty b mb)
+    (d : Nat) :
+    ∀ (pw? : Option PropWhen) (stk : AnnotStkFast md) (j : Nat) (cur : Expr md),
+      annotateBindersOutIFast mk d pw? stk j cur =
+        annotateBindersOutI mk₀ d pw? stk.toList j cur
+  | _, .nil, _, _ => rfl
+  | pw?, .cons orig ty' mb rest, j, cur => by
+    unfold annotateBindersOutIFast annotateBindersOutI AnnotStkFast.toList
+    simp only [hmk, pure_bind]
+    exact congrArg _ (funext fun tyAbs =>
+      annotateBindersOutIFast_eq mk mk₀ hmk d _ rest (j - 1) _)
+
+@[specialize md r] def annotatePisLeafIFast (r : CoreFnsI md) (fe : FEnv md) (d : Nat)
+    (t : Expr md) (k : Nat) (fvs : Array (Expr md)) (stk : AnnotStkFast md) :
+    (CheckCM md) (Expr md) := do
+  let to ← instListRevM t fvs
+  let leaf' ← r.annotate (d + k) to
+  let pw? ← annotatePisPwI r fe d k leaf'
+  let cur ← abstractRangeM leaf' d k
+  annotateBindersOutIFast reuseForallE d pw? stk (k - 1) cur
+
+private theorem annotatePisLeafIFast_eq (r : CoreFnsI md) (fe : FEnv md) (d : Nat)
+    (t : Expr md) (k : Nat) (fvs : Array (Expr md)) (stk : AnnotStkFast md) :
+    annotatePisLeafIFast r fe d t k fvs stk =
+      annotatePisLeafI r fe d t k fvs stk.toList := by
+  unfold annotatePisLeafIFast annotatePisLeafI
+  refine congrArg _ (funext fun to => congrArg _ (funext fun leaf' =>
+    congrArg _ (funext fun pw? => congrArg _ (funext fun cur => ?_))))
+  exact annotateBindersOutIFast_eq reuseForallE (fun ty b mb => .forallE ty b mb)
+    reuseForallE_eq d pw? stk (k - 1) cur
+
+@[specialize md r] def annotatePisIFast (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+    Nat → Expr md → Nat → Array (Expr md) → AnnotStkFast md → (CheckCM md) (Expr md)
+  | fuel + 1, t, k, fvs, stk => do
+    match t with
+    | .forallE ty body mb => do
+      let tyo ← instListRevM ty fvs
+      let ty' ← r.annotate (d + k) tyo
+      let fv := Expr.fvar (d + k) ty'
+      annotatePisIFast r fe d fuel body (k + 1) (fvs.push fv)
+        (.cons t ty' mb stk)
+    | _ => annotatePisLeafIFast r fe d t k fvs stk
+  | 0, t, k, fvs, stk => annotatePisLeafIFast r fe d t k fvs stk
+
+private theorem annotatePisIFast_eq (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+    ∀ (fuel : Nat) (t : Expr md) (k : Nat) (fvs : Array (Expr md)) (stk : AnnotStkFast md),
+      annotatePisIFast r fe d fuel t k fvs stk =
+        annotatePisI r fe d fuel t k fvs stk.toList
+  | 0, t, k, fvs, stk => annotatePisLeafIFast_eq r fe d t k fvs stk
+  | fuel + 1, t, k, fvs, stk => by
+    unfold annotatePisIFast annotatePisI
+    cases t
+    case forallE ty body mb =>
+      simp only [pure_bind]
+      refine congrArg _ (funext fun tyo => congrArg _ (funext fun ty' => ?_))
+      exact annotatePisIFast_eq r fe d fuel body (k + 1) _ (.cons _ ty' mb stk)
+    all_goals exact annotatePisLeafIFast_eq r fe d _ k fvs stk
+
+@[specialize md r] def annotateLamsLeafIFast (r : CoreFnsI md) (fe : FEnv md) (d : Nat)
+    (t : Expr md) (k : Nat) (fvs : Array (Expr md)) (stk : AnnotStkFast md) :
+    (CheckCM md) (Expr md) := do
+  let to ← instListRevM t fvs
+  let leaf' ← r.annotate (d + k) to
+  let pw? ← annotateLamsPwI r fe d k leaf'
+  let cur ← abstractRangeM leaf' d k
+  annotateBindersOutIFast reuseLam d pw? stk (k - 1) cur
+
+private theorem annotateLamsLeafIFast_eq (r : CoreFnsI md) (fe : FEnv md) (d : Nat)
+    (t : Expr md) (k : Nat) (fvs : Array (Expr md)) (stk : AnnotStkFast md) :
+    annotateLamsLeafIFast r fe d t k fvs stk =
+      annotateLamsLeafI r fe d t k fvs stk.toList := by
+  unfold annotateLamsLeafIFast annotateLamsLeafI
+  refine congrArg _ (funext fun to => congrArg _ (funext fun leaf' =>
+    congrArg _ (funext fun pw? => congrArg _ (funext fun cur => ?_))))
+  exact annotateBindersOutIFast_eq reuseLam (fun ty b mb => .lam ty b mb)
+    reuseLam_eq d pw? stk (k - 1) cur
+
+@[specialize md r] def annotateLamsIFast (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+    Nat → Expr md → Nat → Array (Expr md) → AnnotStkFast md → (CheckCM md) (Expr md)
+  | fuel + 1, t, k, fvs, stk => do
+    match t with
+    | .lam ty body mb => do
+      let tyo ← instListRevM ty fvs
+      let ty' ← r.annotate (d + k) tyo
+      let fv := Expr.fvar (d + k) ty'
+      annotateLamsIFast r fe d fuel body (k + 1) (fvs.push fv)
+        (.cons t ty' mb stk)
+    | _ => annotateLamsLeafIFast r fe d t k fvs stk
+  | 0, t, k, fvs, stk => annotateLamsLeafIFast r fe d t k fvs stk
+
+private theorem annotateLamsIFast_eq (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+    ∀ (fuel : Nat) (t : Expr md) (k : Nat) (fvs : Array (Expr md)) (stk : AnnotStkFast md),
+      annotateLamsIFast r fe d fuel t k fvs stk =
+        annotateLamsI r fe d fuel t k fvs stk.toList
+  | 0, t, k, fvs, stk => annotateLamsLeafIFast_eq r fe d t k fvs stk
+  | fuel + 1, t, k, fvs, stk => by
+    unfold annotateLamsIFast annotateLamsI
+    cases t
+    case lam ty body mb =>
+      simp only [pure_bind]
+      refine congrArg _ (funext fun tyo => congrArg _ (funext fun ty' => ?_))
+      exact annotateLamsIFast_eq r fe d fuel body (k + 1) _ (.cons _ ty' mb stk)
+    all_goals exact annotateLamsLeafIFast_eq r fe d _ k fvs stk
+
+/-- Pointer-reusing `annotateBodyI` using cached literal-support flags. -/
+@[specialize md r] def annotateBodyIFast (r : CoreFnsI md) (fe : FEnv md)
+    (natOk strOk : Bool) (depth : Nat) (e : Expr md) : (CheckCM md) (Expr md) :=
+  match he : e with
+  | .bvar _ | .sort _ | .const .. => pure e
+  | .fvar idx _ =>
+    if idx < depth then pure e
+    else throw (.invalid "free variable out of scope")
+  | .lit (.natVal _) =>
+    if natOk then pure e
+    else throw (.invalid "Nat literal without the Nat basis declarations")
+  | .lit (.strVal _) =>
+    if strOk then pure e
+    else throw (.notImplemented
+      "string literals before the String support declarations")
+  | .app f a => do
+    let f' ← r.annotate depth f
+    let a' ← r.annotate depth a
+    pure (reuseAppWith e f a f' a' he)
+  | .forallE ty body mb => withChain depth e do
+    let ty' ← r.annotate depth ty
+    let fv := Expr.fvar depth ty'
+    let fuel ← peelFuelToM true (·.annotC) body
+    annotatePisIFast r fe depth fuel body 1 #[fv] (.cons e ty' mb .nil)
+  | .lam ty body mb => withChain depth e do
+    if (← bvarBoundM e) = 0 then do
+      let ty' ← r.annotate depth ty
+      let fv := Expr.fvar depth ty'
+      let fuel ← peelFuelToM false (·.annotC) body
+      annotateLamsIFast r fe depth fuel body 1 #[fv] (.cons e ty' mb .nil)
+    else do
+      let ty' ← r.annotate depth ty
+      let fv := Expr.fvar depth ty'
+      let ob ← inst1M body fv
+      let body' ← r.annotate (depth + 1) ob
+      let bAbs ← abstract1M body' depth
+      let pw ← if !pwWritten mb.pw then
+          annotPwLamI r fe (depth + 1) body'
+        else pure mb.pw
+      pure (reuseLam e ty' bAbs (mb.withPw pw))
+  | .letE .. => annotateBodyI r fe depth e
+  | .proj sn i pe => do
+    let e' ← r.annotate depth pe
+    let tpe ← r.inferIO depth e'
+    let te ← r.whnf depth tpe
+    match Expr.getAppFn te with
+    | .const T _ => do
+      match fe.findProj? T i with
+      | some entry => do
+        let targs := Expr.getAppArgsC te
+        if hT : T = sn then do
+          unless targs.length = entry.numParams do
+            throw (.invalid "projection parameter mismatch")
+          pure (reuseProjWith e T i pe e' (by rw [he, hT]))
+        else
+          throw (.invalid "invalid projection: the node names another structure")
+      | none =>
+        throw (if (fe.findProj? T 0).isSome then
+            CheckError.invalid "projection index out of range"
+          else .notImplemented "projection on a non-structure-like type")
+    | _ => throw (.notImplemented "projection on a non-structure type")
+
+private theorem annotateBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (e : Expr md) :
+    annotateBodyIFast r fe (natLitSupportedF fe) (strLitSupportedF fe) depth e =
+      annotateBodyI r fe depth e := by
+  cases e with
+  | bvar _ | sort _ | const _ _ | fvar _ _ | letE _ _ _ _ => rfl
+  | lit l => cases l <;> rfl
+  | app f a =>
+    simp only [annotateBodyIFast, annotateBodyI, reuseAppWith_eq]
+  | forallE ty body mb =>
+    simp only [annotateBodyIFast, annotateBodyI, withChain, pure_bind]
+    refine congrArg _ (funext fun ty' => congrArg _ (funext fun fuel => ?_))
+    exact annotatePisIFast_eq r fe depth fuel body 1 #[Expr.fvar depth ty'] (.cons _ ty' mb .nil)
+  | lam ty body mb =>
+    simp only [annotateBodyIFast, annotateBodyI, withChain, pure_bind]
+    refine congrArg _ (funext fun bnd => ?_)
+    split
+    · refine congrArg _ (funext fun ty' => congrArg _ (funext fun fuel => ?_))
+      exact annotateLamsIFast_eq r fe depth fuel body 1 #[Expr.fvar depth ty'] (.cons _ ty' mb .nil)
+    · refine congrArg _ (funext fun ty' => congrArg _ (funext fun ob =>
+        congrArg _ (funext fun body' => congrArg _ (funext fun bAbs => ?_))))
+      simp only [reuseLam_eq]
+  | proj sn i pe =>
+    simp only [annotateBodyIFast, annotateBodyI, pure_bind]
+    refine congrArg _ (funext fun e' => congrArg _ (funext fun tpe =>
+      congrArg _ (funext fun te => ?_)))
+    cases Expr.getAppFn te
+    case const T us =>
+      dsimp only
+      cases fe.findProj? T i with
+      | none => rfl
+      | some entry =>
+        by_cases hT : T = sn
+        · simp only [hT, ↓reduceDIte, ↓reduceIte, reuseProjWith_eq]
+        · simp only [hT, ↓reduceDIte, ↓reduceIte, LoopStep.throw_bind]
+    all_goals rfl
+
+private theorem instantiateRevP_singleton (a : Expr md) :
+    ∀ (e : Expr md) (d : Nat),
+      Expr.instantiateRevP #[a] 1 e 1 d = Expr.instantiate1P a e d := by
+  intro e
+  induction e with
+  | bvar i =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    by_cases hcut : (Expr.bvar (md := md) i).bvarB ≤ d
+    · simp [hcut]
+    · simp only [Nat.one_ne_zero, ↓reduceIte, hcut]
+      by_cases hi : i < d
+      · have hne : ¬ i = d := by omega
+        have hng : ¬ i > d := by omega
+        simp [hi, hne, hng]
+      · by_cases heq : i = d
+        · subst heq; simp
+        · have hgt : i > d := by omega
+          have hnotlt : ¬ i - d < 1 := by omega
+          simp [hi, hnotlt, heq, hgt]
+  | fvar _ _ _ | sort _ | const _ _ | lit _ =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    simp
+  | app f x ihf ihx =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    by_cases hcut : (Expr.app f x).bvarB ≤ d
+    · simp [hcut]
+    · simp only [Nat.one_ne_zero, ↓reduceIte, hcut, ihf d, ihx d]
+  | lam ty b m iht ihb =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    by_cases hcut : (Expr.lam ty b m).bvarB ≤ d
+    · simp [hcut]
+    · simp only [Nat.one_ne_zero, ↓reduceIte, hcut, iht d, ihb (d + 1)]
+  | forallE ty b m iht ihb =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    by_cases hcut : (Expr.forallE ty b m).bvarB ≤ d
+    · simp [hcut]
+    · simp only [Nat.one_ne_zero, ↓reduceIte, hcut, iht d, ihb (d + 1)]
+  | letE ty v b l iht ihv ihb =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    by_cases hcut : (Expr.letE ty v b l).bvarB ≤ d
+    · simp [hcut]
+    · simp only [Nat.one_ne_zero, ↓reduceIte, hcut, iht d, ihv d, ihb (d + 1)]
+  | proj s i sub ih =>
+    intro d
+    rw [Expr.instantiateRevP.eq_def, Expr.instantiate1P.eq_def]
+    by_cases hcut : (Expr.proj s i sub).bvarB ≤ d
+    · simp [hcut]
+    · simp only [Nat.one_ne_zero, ↓reduceIte, hcut, ih d]
+
+private theorem instantiateRevRange_single (body a : Expr md) :
+    Expr.instantiateRevRange body #[a] 0 1 = Expr.instantiate1C body a 0 := by
+  have hsz : #[a].size = 1 := rfl
+  unfold Expr.instantiateRevRange Expr.instantiate1C
+  simp only [hsz, Nat.min_self, Nat.sub_zero, Nat.one_ne_zero, ↓reduceDIte]
+  split
+  · rfl
+  · rw [Expr.resTerm_eq, Expr.resTerm_eq]
+    exact instantiateRevP_singleton a body 0
+
+private theorem inferSpineI_single (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (tf a : Expr md) :
+    inferSpineI r fe depth tf #[a] 0 0 =
+      (match tf with
+      | .forallE dom body _ => do
+        let ta ← r.infer depth a
+        unless ← r.defeq depth ta dom do
+          throw (.invalid (Msg.withTerms "application type mismatch"
+            [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+        pure (Expr.instantiate1C body a 0)
+      | _ => do
+        let w ← r.whnf depth tf
+        match w with
+        | .forallE dom body _ => do
+          let ta ← r.infer depth a
+          unless ← r.defeq depth ta dom do
+            throw (.invalid (Msg.withTerms "application type mismatch"
+              [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+          pure (Expr.instantiate1C body a 0)
+        | _ => throw (.invalid (Msg.withTerms "function expected"
+          [("argument", a), ("function has type", w)]))) := by
+  have hsz : #[a].size = 1 := rfl
+  have hget : (#[a])[0] = a := rfl
+  have hdone : ∀ (body : Expr md),
+      inferSpineI r fe depth body #[a] 0 1 = pure (Expr.instantiate1C body a 0) := fun body => by
+    rw [inferSpineI]
+    simp only [hsz, Nat.lt_irrefl, ↓reduceDIte]
+    rw [instantiateRevRange_single]
+  have hempty : ∀ (e : Expr md), Expr.instantiateRevRange e #[a] 0 0 = e := fun _ => rfl
+  rw [inferSpineI]
+  simp only [hsz, Nat.zero_lt_one, ↓reduceDIte, hget]
+  cases tf
+  case forallE dom body mt =>
+    dsimp only
+    simp only [hempty]
+    refine congrArg _ (funext fun ta => congrArg _ (funext fun ok => ?_))
+    cases ok <;> simp [hdone]
+  all_goals
+    dsimp only
+    simp only [hempty]
+    refine congrArg _ (funext fun w => ?_)
+    cases w
+    case forallE dom body mt =>
+      dsimp only
+      refine congrArg _ (funext fun ta => congrArg _ (funext fun ok => ?_))
+      cases ok <;> simp [hdone]
+    all_goals rfl
+
+private theorem inferSpineIOI_single (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (tf a : Expr md) :
+    inferSpineIOI mode r fe depth tf #[a] 0 0 =
+      (match tf with
+      | .forallE dom body mt => do
+        unless mode.ioSkip mt.pw do
+          let ta ← r.infer depth a
+          unless ← r.defeq depth ta dom do
+            throw (.invalid (Msg.withTerms "application type mismatch"
+              [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+        pure (Expr.instantiate1C body a 0)
+      | _ => do
+        let w ← r.whnf depth tf
+        match w with
+        | .forallE dom body mt => do
+          unless mode.ioSkip mt.pw do
+            let ta ← r.infer depth a
+            unless ← r.defeq depth ta dom do
+              throw (.invalid (Msg.withTerms "application type mismatch"
+                [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+          pure (Expr.instantiate1C body a 0)
+        | _ => throw (.invalid (Msg.withTerms "function expected"
+          [("argument", a), ("function has type", w)]))) := by
+  have hsz : #[a].size = 1 := rfl
+  have hget : (#[a])[0] = a := rfl
+  have hdone : ∀ (body : Expr md),
+      inferSpineIOI mode r fe depth body #[a] 0 1 = pure (Expr.instantiate1C body a 0) := fun body => by
+    rw [inferSpineIOI]
+    simp only [hsz, Nat.lt_irrefl, ↓reduceDIte]
+    rw [instantiateRevRange_single]
+  have hempty : ∀ (e : Expr md), Expr.instantiateRevRange e #[a] 0 0 = e := fun _ => rfl
+  rw [inferSpineIOI]
+  simp only [hsz, Nat.zero_lt_one, ↓reduceDIte, hget]
+  cases tf
+  case forallE dom body mt =>
+    dsimp only
+    simp only [hempty]
+    cases mode.ioSkip mt.pw
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      refine congrArg _ (funext fun ta => congrArg _ (funext fun ok => ?_))
+      cases ok <;> simp [hdone]
+    · simp [hdone]
+  all_goals
+    dsimp only
+    simp only [hempty]
+    refine congrArg _ (funext fun w => ?_)
+    cases w
+    case forallE dom body mt =>
+      dsimp only
+      cases mode.ioSkip mt.pw
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        refine congrArg _ (funext fun ta => congrArg _ (funext fun ok => ?_))
+        cases ok <;> simp [hdone]
+      · simp [hdone]
+    all_goals rfl
+
+/-- `inferBodyI` with 1-argument `.app f a` array-free fast path and cached
+literal-support flags. -/
+@[specialize mode md r] def inferBodyIFast (r : CoreFnsI md) (fe : FEnv md)
+    (natOk strOk : Bool) (depth : Nat) (e : Expr md) : (CheckCM md) (Expr md) :=
+  match e with
+  | .lit (.natVal _) =>
+    if natOk then pure (Expr.const natName [])
+    else throw (.invalid "Nat literal without the Nat basis declarations")
+  | .lit (.strVal _) =>
+    if strOk then pure (Expr.const stringName [])
+    else throw (.notImplemented
+      "string literals before the String support declarations")
+  | .app f a =>
+    match f with
+    | .app _ _ => do
+      let h := Expr.getAppFn f
+      let args := Expr.getAppArgsArr e
+      let tf ← r.infer depth h
+      inferSpineI r fe depth tf args 0 0
+    | _ => do
+      let tf ← r.infer depth f
+      match tf with
+      | .forallE dom body _ => do
+        let ta ← r.infer depth a
+        unless ← r.defeq depth ta dom do
+          throw (.invalid (Msg.withTerms "application type mismatch"
+            [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+        pure (Expr.instantiate1C body a 0)
+      | _ => do
+        let w ← r.whnf depth tf
+        match w with
+        | .forallE dom body _ => do
+          let ta ← r.infer depth a
+          unless ← r.defeq depth ta dom do
+            throw (.invalid (Msg.withTerms "application type mismatch"
+              [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+          pure (Expr.instantiate1C body a 0)
+        | _ => throw (.invalid (Msg.withTerms "function expected"
+          [("argument", a), ("function has type", w)]))
+  | _ => inferBodyI mode r fe depth e
+
+private theorem array_replicate_one_set! (e a : Expr md) :
+    (Array.replicate 1 e).set! 0 a = #[a] := rfl
+
+private theorem inferBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+    inferBodyIFast mode r fe (natLitSupportedF fe) (strLitSupportedF fe) depth e =
+      inferBodyI mode r fe depth e := by
+  cases e with
+  | lit l => cases l <;> rfl
+  | app f a =>
+    cases f
+    case app f' a' => rfl
+    all_goals
+      unfold inferBodyIFast inferBodyI
+      dsimp only [Expr.getAppFn, Expr.getAppArgsArr, Expr.appSpineLen, Expr.getAppArgsArrGo]
+      rw [array_replicate_one_set!]
+      exact congrArg _ (funext fun tf => (inferSpineI_single r fe depth tf a).symm)
+  | _ => rfl
+
+/-- `inferBodyIOI` with 1-argument `.app f a` array-free fast path and cached
+literal-support flags. -/
+@[specialize mode md r] def inferBodyIOIFast (r : CoreFnsI md) (fe : FEnv md)
+    (natOk strOk : Bool) (depth : Nat) (e : Expr md) : (CheckCM md) (Expr md) :=
+  match e with
+  | .app f a =>
+    match f with
+    | .app _ _ => do
+      let h := Expr.getAppFn f
+      let args := Expr.getAppArgsArr e
+      let tf ← r.infer depth h
+      inferSpineIOI mode r fe depth tf args 0 0
+    | _ => do
+      let tf ← r.infer depth f
+      match tf with
+      | .forallE dom body mt => do
+        unless mode.ioSkip mt.pw do
+          let ta ← r.infer depth a
+          unless ← r.defeq depth ta dom do
+            throw (.invalid (Msg.withTerms "application type mismatch"
+              [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+        pure (Expr.instantiate1C body a 0)
+      | _ => do
+        let w ← r.whnf depth tf
+        match w with
+        | .forallE dom body mt => do
+          unless mode.ioSkip mt.pw do
+            let ta ← r.infer depth a
+            unless ← r.defeq depth ta dom do
+              throw (.invalid (Msg.withTerms "application type mismatch"
+                [("argument", a), ("argument has type", ta), ("but is expected to have type", dom)]))
+          pure (Expr.instantiate1C body a 0)
+        | _ => throw (.invalid (Msg.withTerms "function expected"
+          [("argument", a), ("function has type", w)]))
+  | .lit (.natVal _) =>
+    if natOk then pure (Expr.const natName [])
+    else throw (.invalid "Nat literal without the Nat basis declarations")
+  | .lit (.strVal _) =>
+    if strOk then pure (Expr.const stringName [])
+    else throw (.notImplemented
+      "string literals before the String support declarations")
+  | _ => inferBodyIOI mode r fe depth e
+
+private theorem inferBodyIOIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (e : Expr md) :
+    inferBodyIOIFast mode r fe (natLitSupportedF fe) (strLitSupportedF fe) depth e =
+      inferBodyIOI mode r fe depth e := by
+  cases e with
+  | lit l => cases l <;> rfl
+  | app f a =>
+    cases f
+    case app f' a' => rfl
+    all_goals
+      unfold inferBodyIOIFast inferBodyIOI
+      dsimp only [Expr.getAppFn, Expr.getAppArgsArr, Expr.appSpineLen, Expr.getAppArgsArrGo]
+      rw [array_replicate_one_set!]
+      exact congrArg _ (funext fun tf => (inferSpineIOI_single mode r fe depth tf a).symm)
+  | _ => rfl
+
+/-- `reduceNatI` using the cached `natOk` flag instead of re-querying
+`natLitSupportedF fe` on every literal reduction. -/
+@[specialize md r] def reduceNatIFast (r : CoreFnsI md) (fe : FEnv md) (natOk : Bool)
+    (depth : Nat) (e : Expr md) : (CheckCM md) (Option (Expr md)) := do
+  match e with
+  | .app f₁ b =>
+    match f₁ with
+    | .const c us =>
+      match us with
+      | _ :: _ => pure none
+      | [] =>
+        match c with
+        | .role .natSucc =>
+          if natOk then do
+            let w ← r.whnf depth b
+            match rawNatLitC? w with
+            | some n => pure (some (Expr.lit (.natVal (n + 1))))
+            | none => pure none
+          else pure none
+        | _ => pure none
+    | .app f₂ a =>
+      match f₂ with
+      | .const c us =>
+        match us with
+        | _ :: _ => pure none
+        | [] =>
+          match NatBinOp.ofKey? c with
+          | none => pure none
+          | some op =>
+            if natOpStoredF fe c then do
+              let w₁ ← r.whnf depth a
+              match rawNatLitC? w₁ with
+              | some n₁ => do
+                let w₂ ← r.whnf depth b
+                match rawNatLitC? w₂ with
+                | some n₂ => pure (op.resultExec n₁ n₂)
+                | none => pure none
+              | none => pure none
+            else if op.isWf && natOk then do
+              let w₁ ← r.whnf depth a
+              match rawNatLitC? w₁ with
+              | some _ => do
+                let w₂ ← r.whnf depth b
+                match rawNatLitC? w₂ with
+                | some _ => throw (.notImplemented
+                    msg!"native Nat computation on literals ({c})")
+                | none => pure none
+              | none => pure none
+            else pure none
+      | _ => pure none
+    | _ => pure none
+  | _ => pure none
+
+private theorem reduceNatIFast_eq (r : CoreFnsI md) (fe : FEnv md) :
+    reduceNatIFast r fe (natLitSupportedF fe) = reduceNatI r fe := rfl
+
+@[specialize md r] def whnfStepRFast (r : CoreFnsI md) (fe : FEnv md) (natOk : Bool)
+    (depth : Nat) (litDone : Bool) (e : Expr md) : (CheckCM md) (LoopStep (Expr md)) := do
+  let e₁ ← r.whnfCore false depth e
+  match ← reduceNatIFast r fe natOk depth e₁ with
+  | some e₂ => if litDone && e₂.isLit then pure (.done e₂) else pure (.next e₂)
+  | none =>
+    match ← unfoldDefinitionI fe e₁ with
+    | some e₂ => pure (.next e₂)
+    | none => pure (.done e₁)
+
+@[specialize md r] def whnfLoopFastN (r : CoreFnsI md) (fe : FEnv md) (natOk : Bool)
+    (depth : Nat) : Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _ => throw (.internal "fuel exhausted: whnf loop")
+  | n + 1, e => do
+    match ← whnfStepRFast r fe natOk depth (n != 0) e with
+    | .next e' => whnfLoopFastN r fe natOk depth n e'
+    | .done x => pure x
+
+private theorem whnfLoopFastN_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+    ∀ n e, whnfLoopFastN r fe (natLitSupportedF fe) depth n e =
+      whnfLoopI r fe depth n e
+  | 0, _ => rfl
+  | n + 1, e => by
+    rw [whnfLoopFastN, whnfLoopI, whnfStepI_factor]
+    have hstep : whnfStepRFast r fe (natLitSupportedF fe) depth (n != 0) e =
+        whnfStepR r fe depth (n != 0) e := rfl
+    rw [hstep]
+    refine congrArg _ (funext fun s => ?_)
+    cases s with
+    | next e' => exact whnfLoopFastN_eq r fe depth n e'
+    | done x => rfl
+
+@[specialize md r] def whnfBodyIFast (r : CoreFnsI md) (fe : FEnv md) (natOk : Bool)
+    (depth : Nat) (e : Expr md) : (CheckCM md) (Expr md) :=
+  whnfLoopFastN r fe natOk depth whnfLoopFuel e
+
+private theorem whnfBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+    whnfBodyIFast r fe (natLitSupportedF fe) depth e = whnfBodyI r fe depth e :=
+  whnfLoopFastN_eq r fe depth whnfLoopFuel e
+
+@[specialize mode md r] def lazyDeltaReductionIFast (r : CoreFnsI md) (fe : FEnv md)
+    (natOk : Bool) (depth : Nat) : Nat → Expr md → Expr md → (CheckCM md) (LazyRes md)
+  | 0, _, _ => throw (.internal "fuel exhausted: defeq loop")
+  | n + 1, a, b => do
+    match ← defeqOffsetI r depth a b with
+    | some v => pure (.verdict v)
+    | none =>
+    let fold := !Expr.hasFvar a && !Expr.hasFvar b
+    match ← (if fold then reduceNatIFast r fe natOk depth a else pure none) with
+    | some a₂ => do
+      let v ← r.defeq depth a₂ b
+      pure (.verdict v)
+    | none =>
+    match ← (if fold then reduceNatIFast r fe natOk depth b else pure none) with
+    | some b₂ => do
+      let v ← r.defeq depth a b₂
+      pure (.verdict v)
+    | none =>
+    match ← lazyDeltaStepI mode r fe depth a b with
+    | .cont a' b' => lazyDeltaReductionIFast r fe natOk depth n a' b'
+    | .eq => pure (.verdict true)
+    | .diff => pure (.verdict false)
+    | .unknown => pure (.unknown a b)
+
+private theorem lazyDeltaReductionIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+    ∀ n a b, lazyDeltaReductionIFast mode r fe (natLitSupportedF fe) depth n a b =
+      lazyDeltaReductionI mode r fe depth n a b
+  | 0, _, _ => rfl
+  | n + 1, a, b => by
+    unfold lazyDeltaReductionIFast lazyDeltaReductionI
+    simp only [pure_bind, reduceNatIFast_eq]
+    refine congrArg _ (funext fun o => ?_)
+    cases o with
+    | some _ => rfl
+    | none =>
+      dsimp only
+      refine congrArg _ (funext fun o1 => ?_)
+      cases o1 with
+      | some _ => rfl
+      | none =>
+        dsimp only
+        refine congrArg _ (funext fun o2 => ?_)
+        cases o2 with
+        | some _ => rfl
+        | none =>
+          dsimp only
+          refine congrArg _ (funext fun step => ?_)
+          cases step with
+          | cont a' b' => exact lazyDeltaReductionIFast_eq r fe depth n a' b'
+          | eq | diff | unknown => rfl
+
+@[specialize mode md r] def defeqStuckIFast (r : CoreFnsI md) (fe : FEnv md)
+    (strOk : Bool) (depth : Nat) (a b : Expr md) : (CheckCM md) Bool :=
+  match a, b with
+  | .lit (.strVal s), .app (.const cO []) _ =>
+    if cO == stringOfListName && strOk then
+      r.defeq depth (strLitToConstructor s) b
+    else stuckIrrelI mode r fe depth a b
+  | .app (.const cO []) _, .lit (.strVal s) =>
+    if cO == stringOfListName && strOk then
+      r.defeq depth a (strLitToConstructor s)
+    else stuckIrrelI mode r fe depth a b
+  | _, _ => defeqStuckI mode r fe depth a b
+
+private theorem defeqStuckIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (a b : Expr md) :
+    defeqStuckIFast mode r fe (strLitSupportedF fe) depth a b =
+      defeqStuckI mode r fe depth a b := by
+  unfold defeqStuckIFast
+  split
+  · next s cO x =>
+    unfold defeqStuckI
+    simp only [pure_bind, true_and]
+    by_cases h1 : (cO == stringOfListName) = true <;>
+      by_cases h2 : strLitSupportedF fe = true <;> simp [h1, h2]
+  · next cO x s =>
+    unfold defeqStuckI
+    simp only [pure_bind, true_and]
+    by_cases h1 : (cO == stringOfListName) = true <;>
+      by_cases h2 : strLitSupportedF fe = true <;> simp [h1, h2]
+  · rfl
+
+@[specialize mode md r] def defeqBodyIFast (r : CoreFnsI md) (fe : FEnv md)
+    (natOk strOk : Bool) (depth : Nat) (a b : Expr md) : (CheckCM md) Bool := do
+  if a == b then pure true else
+  let bt := Expr.isBoolTrue b
+  let af := Expr.hasFvar a
+  if ← (if bt && !af then boolTrueShortcutI r depth a
+      else pure false) then pure true else
+  let a' ← r.whnfCore true depth a
+  let b' ← r.whnfCore true depth b
+  match ← quickDefEqI mode r depth a' b' with
+  | some v => pure v
+  | none =>
+  if ← propIrrelI r fe depth a' b' then pure true else
+  match ← lazyDeltaReductionIFast mode r fe natOk depth defeqLoopFuel a' b' with
+  | .verdict v => pure v
+  | .unknown a₁ b₁ =>
+  if ← defeqProjPairI mode r fe depth a₁ b₁ then pure true else
+  if !(Expr.headIsProj a₁) && !(Expr.headIsProj b₁) then
+    defeqStuckIFast mode r fe strOk depth a₁ b₁ else
+  let a₂ ← r.whnfCore false depth a₁
+  let b₂ ← r.whnfCore false depth b₁
+  if a₂ == a₁ && b₂ == b₁ then defeqStuckIFast mode r fe strOk depth a₁ b₁
+  else r.defeq depth a₂ b₂
+
+private theorem defeqBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (a b : Expr md) :
+    defeqBodyIFast mode r fe (natLitSupportedF fe) (strLitSupportedF fe) depth a b =
+      defeqBodyI mode r fe depth a b := by
+  unfold defeqBodyIFast defeqBodyI
+  simp only [pure_bind, lazyDeltaReductionIFast_eq, defeqStuckIFast_eq]
+
+/-- `memoAnnotI` using cached literal-support flags. -/
+@[inline] def memoAnnotIFast (natOk strOk : Bool)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) :
+    Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .bvar _ | .sort _ | .const .. => pure e
+    | .fvar idx _ => if idx < d then pure e else throw (.invalid "free variable out of scope")
+    | .lit (.natVal _) =>
+      if natOk then pure e
+      else throw (.invalid "Nat literal without the Nat basis declarations")
+    | .lit (.strVal _) =>
+      if strOk then pure e
+      else throw (.notImplemented
+        "string literals before the String support declarations")
+    | _ => memoEI (·.annotC) (fun st mp => { st with annotC := mp }) f d e
+
+/-- Compute `strLitSupportedF fe` reusing an already-computed `natOk = natLitSupportedF fe`. -/
+@[inline, specialize md] def strLitSupportedAfterNat (fe : FEnv md) (natOk : Bool) : Bool :=
+  natOk &&
+    stringTyOk (fe.find? stringName) &&
+    stringOfListTyOk (fe.find? stringOfListName) &&
+    listTyOk (fe.find? listName) &&
+    listNilTyOk (fe.find? listNilName) &&
+    listConsTyOk (fe.find? listConsName) &&
+    charTyOk (fe.find? charName) &&
+    charOfNatTyOk (fe.find? charOfNatName)
 
 mutual
-@[specialize mode md] def fastWhnfCore (fe : FEnv md) :
+@[specialize mode md] def fastWhnfCore (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Bool → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _, _ => throw (.internal "fuel exhausted: whnfCore")
   | fuel + 1, c, d, e =>
-    if c then
-      memoWhnfCoreI fe (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
-        (fun d e => whnfCoreBodyI mode
-          { whnfCore := fastWhnfCore fe fuel
-            whnf := fastWhnf fe fuel
-            infer := fastInfer fe fuel
-            defeq := fastDefeq fe fuel
-            annotate := fastAnnotate fe fuel
-            inferIO := fastInferIO fe fuel } fe true d e) d e
-    else
-      memoWhnfCoreI fe (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
-        (fun d e => whnfCoreBodyI mode
-          { whnfCore := fastWhnfCore fe fuel
-            whnf := fastWhnf fe fuel
-            infer := fastInfer fe fuel
-            defeq := fastDefeq fe fuel
-            annotate := fastAnnotate fe fuel
-            inferIO := fastInferIO fe fuel } fe false d e) d e
+    match e with
+    | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => pure e
+    | .app g _ =>
+      match Expr.getAppFn g with
+      | .sort _ | .fvar .. | .forallE .. | .lit _ => pure e
+      | .const cn us =>
+        -- Single `fe.find? cn` lookup: zero `whnfCoreC`/`whnfCoreCheapC` probe/insert,
+        -- zero `CoreFnsI` closure allocation on non-recursor `.const` apps, zero double lookup.
+        match fe.find? cn with
+        | some (.recInfo cv mI rP rules) =>
+          if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen e 0 then
+            let args := Expr.getAppArgsArr e
+            if hmI : mI < args.size then
+              let r : CoreFnsI md :=
+                { whnfCore := fastWhnfCore fe natOk strOk fuel
+                  whnf := fastWhnf fe natOk strOk fuel
+                  infer := fastInfer fe natOk strOk fuel
+                  defeq := fastDefeq fe natOk strOk fuel
+                  annotate := fastAnnotate fe natOk strOk fuel
+                  inferIO := fastInferIO fe natOk strOk fuel }
+              (do
+                match ← iotaRecArrI mode r fe d cn us cv mI rP rules args hmI with
+                | some e'' =>
+                  if mI + 1 == args.size then pure (.next e'')
+                  else do
+                    let v' ← whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1) e''
+                    whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) v' args (mI + 1)
+                | none => pure (.done e)) >>=
+                LoopStep.run (whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1))
+            else pure e
+          else pure e
+        | _ => pure e
+      | _ =>
+        if c then
+          whnfCoreBodyI mode
+            { whnfCore := fastWhnfCore fe natOk strOk fuel
+              whnf := fastWhnf fe natOk strOk fuel
+              infer := fastInfer fe natOk strOk fuel
+              defeq := fastDefeq fe natOk strOk fuel
+              annotate := fastAnnotate fe natOk strOk fuel
+              inferIO := fastInferIO fe natOk strOk fuel } fe true d e
+        else
+          memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+            (fun d e => whnfCoreBodyI mode
+              { whnfCore := fastWhnfCore fe natOk strOk fuel
+                whnf := fastWhnf fe natOk strOk fuel
+                infer := fastInfer fe natOk strOk fuel
+                defeq := fastDefeq fe natOk strOk fuel
+                annotate := fastAnnotate fe natOk strOk fuel
+                inferIO := fastInferIO fe natOk strOk fuel } fe false d e) d e
+    | .proj .. =>
+      if c then
+        whnfCoreBodyI mode
+          { whnfCore := fastWhnfCore fe natOk strOk fuel
+            whnf := fastWhnf fe natOk strOk fuel
+            infer := fastInfer fe natOk strOk fuel
+            defeq := fastDefeq fe natOk strOk fuel
+            annotate := fastAnnotate fe natOk strOk fuel
+            inferIO := fastInferIO fe natOk strOk fuel } fe true d e
+      else
+        memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+          (fun d e => whnfCoreBodyI mode
+            { whnfCore := fastWhnfCore fe natOk strOk fuel
+              whnf := fastWhnf fe natOk strOk fuel
+              infer := fastInfer fe natOk strOk fuel
+              defeq := fastDefeq fe natOk strOk fuel
+              annotate := fastAnnotate fe natOk strOk fuel
+              inferIO := fastInferIO fe natOk strOk fuel } fe false d e) d e
+    | _ =>
+      whnfCoreBodyI mode
+        { whnfCore := fastWhnfCore fe natOk strOk fuel
+          whnf := fastWhnf fe natOk strOk fuel
+          infer := fastInfer fe natOk strOk fuel
+          defeq := fastDefeq fe natOk strOk fuel
+          annotate := fastAnnotate fe natOk strOk fuel
+          inferIO := fastInferIO fe natOk strOk fuel } fe c d e
 
-@[specialize mode md] def fastWhnf (fe : FEnv md) :
+@[specialize mode md] def fastWhnf (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: whnf")
   | fuel + 1, d, e =>
     memoWhnfI fe
-      (fun d e => whnfBodyI
-        { whnfCore := fastWhnfCore fe fuel
-          whnf := fastWhnf fe fuel
-          infer := fastInfer fe fuel
-          defeq := fastDefeq fe fuel
-          annotate := fastAnnotate fe fuel
-          inferIO := fastInferIO fe fuel } fe d e) d e
+      (fun d e => whnfBodyIFast
+        { whnfCore := fastWhnfCore fe natOk strOk fuel
+          whnf := fastWhnf fe natOk strOk fuel
+          infer := fastInfer fe natOk strOk fuel
+          defeq := fastDefeq fe natOk strOk fuel
+          annotate := fastAnnotate fe natOk strOk fuel
+          inferIO := fastInferIO fe natOk strOk fuel } fe natOk d e) d e
 
-@[specialize mode md] def fastInfer (fe : FEnv md) :
+@[specialize mode md] def fastInfer (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: infer")
   | fuel + 1, d, e =>
     memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
-      (fun d e => inferBodyI mode
-        { whnfCore := fastWhnfCore fe fuel
-          whnf := fastWhnf fe fuel
-          infer := fastInfer fe fuel
-          defeq := fastDefeq fe fuel
-          annotate := fastAnnotate fe fuel
-          inferIO := fastInferIO fe fuel } fe d e) d e
+      (fun d e => inferBodyIFast mode
+        { whnfCore := fastWhnfCore fe natOk strOk fuel
+          whnf := fastWhnf fe natOk strOk fuel
+          infer := fastInfer fe natOk strOk fuel
+          defeq := fastDefeq fe natOk strOk fuel
+          annotate := fastAnnotate fe natOk strOk fuel
+          inferIO := fastInferIO fe natOk strOk fuel } fe natOk strOk d e) d e
 
-@[specialize mode md] def fastDefeq (fe : FEnv md) :
+@[specialize mode md] def fastDefeq (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → Expr md → (CheckCM md) Bool
   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq")
   | fuel + 1, d, a, b =>
-    memoDefeqI (fun d a b => defeqBodyI mode
-      { whnfCore := fastWhnfCore fe fuel
-        whnf := fastWhnf fe fuel
-        infer := fastInfer fe fuel
-        defeq := fastDefeq fe fuel
-        annotate := fastAnnotate fe fuel
-        inferIO := fastInferIO fe fuel } fe d a b) d a b
+    memoDefeqI (fun d a b => defeqBodyIFast mode
+      { whnfCore := fastWhnfCore fe natOk strOk fuel
+        whnf := fastWhnf fe natOk strOk fuel
+        infer := fastInfer fe natOk strOk fuel
+        defeq := fastDefeq fe natOk strOk fuel
+        annotate := fastAnnotate fe natOk strOk fuel
+        inferIO := fastInferIO fe natOk strOk fuel } fe natOk strOk d a b) d a b
 
-@[specialize mode md] def fastAnnotate (fe : FEnv md) :
+@[specialize mode md] def fastAnnotate (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: annotate")
   | fuel + 1, d, e =>
-    memoAnnotI fe
-      (fun d e => annotateBodyI
-        { whnfCore := fastWhnfCore fe fuel
-          whnf := fastWhnf fe fuel
-          infer := fastInfer fe fuel
-          defeq := fastDefeq fe fuel
-          annotate := fastAnnotate fe fuel
-          inferIO := fastInferIO fe fuel } fe d e) d e
+    memoAnnotIFast natOk strOk
+      (fun d e => annotateBodyIFast
+        { whnfCore := fastWhnfCore fe natOk strOk fuel
+          whnf := fastWhnf fe natOk strOk fuel
+          infer := fastInfer fe natOk strOk fuel
+          defeq := fastDefeq fe natOk strOk fuel
+          annotate := fastAnnotate fe natOk strOk fuel
+          inferIO := fastInferIO fe natOk strOk fuel } fe natOk strOk d e) d e
 
-@[specialize mode md] def fastInferIO (fe : FEnv md) :
+@[specialize mode md] def fastInferIO (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: infer")
   | fuel + 1, d, e =>
     if mode.ioGate then
       memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
-        (fun d e => inferBodyIOI mode
-          { whnfCore := fastWhnfCore fe fuel
-            whnf := fastWhnf fe fuel
-            infer := fastInferIO fe fuel
-            defeq := fastDefeq fe fuel
-            annotate := fastAnnotate fe fuel
-            inferIO := fastInferIO fe fuel } fe d e) d e
+        (fun d e => inferBodyIOIFast mode
+          { whnfCore := fastWhnfCore fe natOk strOk fuel
+            whnf := fastWhnf fe natOk strOk fuel
+            infer := fastInferIO fe natOk strOk fuel
+            defeq := fastDefeq fe natOk strOk fuel
+            annotate := fastAnnotate fe natOk strOk fuel
+            inferIO := fastInferIO fe natOk strOk fuel } fe natOk strOk d e) d e
     else
       memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
-        (fun d e => inferBodyI mode
-          { whnfCore := fastWhnfCore fe fuel
-            whnf := fastWhnf fe fuel
-            infer := fastInfer fe fuel
-            defeq := fastDefeq fe fuel
-            annotate := fastAnnotate fe fuel
-            inferIO := fastInferIO fe fuel } fe d e) d e
+        (fun d e => inferBodyIFast mode
+          { whnfCore := fastWhnfCore fe natOk strOk fuel
+            whnf := fastWhnf fe natOk strOk fuel
+            infer := fastInfer fe natOk strOk fuel
+            defeq := fastDefeq fe natOk strOk fuel
+            annotate := fastAnnotate fe natOk strOk fuel
+            inferIO := fastInferIO fe natOk strOk fuel } fe natOk strOk d e) d e
 end
 
 set_option warn.classDefReducibility false in
 @[inline] def coreKnotIFast (fe : FEnv md) (fuel : Nat) : CoreFnsI md :=
-  { whnfCore := fastWhnfCore mode fe fuel
-    whnf := fastWhnf mode fe fuel
-    infer := fastInfer mode fe fuel
-    defeq := fastDefeq mode fe fuel
-    annotate := fastAnnotate mode fe fuel
-    inferIO := fastInferIO mode fe fuel }
+  let natOk := natLitSupportedF fe
+  let strOk := strLitSupportedAfterNat fe natOk
+  { whnfCore := fastWhnfCore mode fe natOk strOk fuel
+    whnf := fastWhnf mode fe natOk strOk fuel
+    infer := fastInfer mode fe natOk strOk fuel
+    defeq := fastDefeq mode fe natOk strOk fuel
+    annotate := fastAnnotate mode fe natOk strOk fuel
+    inferIO := fastInferIO mode fe natOk strOk fuel }
 
 private theorem coreKnotIFast_eq (fe : FEnv md) :
     ∀ fuel, coreKnotI mode fe fuel = coreKnotIFast mode fe fuel
@@ -2989,26 +3964,103 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
     · funext d e; simp only [fastInferIO]
   | fuel + 1 => by
     have ih := coreKnotIFast_eq fe fuel
+    have hstr : strLitSupportedAfterNat fe (natLitSupportedF fe) = strLitSupportedF fe := rfl
     have hio : (coreKnotI mode fe fuel).ioView =
-        { whnfCore := fastWhnfCore mode fe fuel
-          whnf := fastWhnf mode fe fuel
-          infer := fastInferIO mode fe fuel
-          defeq := fastDefeq mode fe fuel
-          annotate := fastAnnotate mode fe fuel
-          inferIO := fastInferIO mode fe fuel } := by
-      rw [ih]; rfl
+        { whnfCore := fastWhnfCore mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          whnf := fastWhnf mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          infer := fastInferIO mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          defeq := fastDefeq mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          annotate := fastAnnotate mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          inferIO := fastInferIO mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel } := by
+      rw [ih]; unfold coreKnotIFast; dsimp only; rw [hstr]; rfl
+    have hknot : coreKnotI mode fe fuel =
+        { whnfCore := fastWhnfCore mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          whnf := fastWhnf mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          infer := fastInfer mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          defeq := fastDefeq mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          annotate := fastAnnotate mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel
+          inferIO := fastInferIO mode fe (natLitSupportedF fe) (strLitSupportedF fe) fuel } := by
+      rw [ih]; unfold coreKnotIFast; dsimp only; rw [hstr]
     unfold coreKnotI coreKnotIFast
     dsimp only
+    rw [hstr]
     congr 1
-    · funext c d e; cases c <;> (simp only [fastWhnfCore, ih]; rfl)
-    · funext d e; simp only [fastWhnf, ih]; rfl
-    · funext d e; simp only [fastInfer, ih]; rfl
-    · funext d a b; simp only [fastDefeq, ih]; rfl
-    · funext d e; simp only [fastAnnotate, ih]; rfl
+    · funext c d e
+      have hconst : ∀ (g a : Expr md) (cn : Key md) (us : List Level),
+          Expr.getAppFn g = .const cn us →
+          whnfCoreBodyI mode (coreKnotI mode fe fuel) fe c d (.app g a) =
+            (match fe.find? cn with
+            | some (.recInfo cv mI rP rules) =>
+              if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen (.app g a) 0 then
+                let args := Expr.getAppArgsArr (.app g a)
+                if hmI : mI < args.size then
+                  let r := coreKnotI mode fe fuel
+                  (do
+                    match ← iotaRecArrI mode r fe d cn us cv mI rP rules args hmI with
+                    | some e'' =>
+                      if mI + 1 == args.size then pure (.next e'')
+                      else do
+                        let v' ← whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1) e''
+                        whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) v' args (mI + 1)
+                    | none => pure (.done (.app g a))) >>=
+                    LoopStep.run (whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1))
+                else pure (.app g a)
+              else pure (.app g a)
+            | _ => pure (.app g a)) := by
+        intro g a cn us hgf
+        have hfl : whnfCoreLoopFuel = (whnfCoreLoopFuel - 1) + 1 := by
+          unfold whnfCoreLoopFuel; rfl
+        rw [whnfCoreBodyI, whnfCoreLoopI_eq_whnfCoreLoopFast, hfl, whnfCoreLoopFast,
+          whnfCoreStepR]
+        simp only [Expr.getAppFn, hgf, isStuckHeadC, ↓reduceIte, whnfStuckR]
+        cases fe.find? cn with
+        | none => rfl
+        | some ci =>
+          cases ci with
+          | recInfo cv mI rP rules =>
+            dsimp only
+            split
+            · split
+              · rfl
+              · rfl
+            · rfl
+          | _ => rfl
+      rw [fastWhnfCore.eq_def]
+      cases c with
+      | true =>
+        simp only [↓reduceIte, memoWhnfCoreCheapI]
+        cases e with
+        | app g a =>
+          dsimp only
+          cases hgf : g.getAppFn with
+          | sort _ | fvar _ _ | forallE _ _ _ | lit _ => rfl
+          | const cn us =>
+            dsimp only
+            rw [hconst g a cn us hgf, hknot]
+            rfl
+          | _ => simp only [hknot]
+        | _ => simp only [hknot]
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, memoWhnfCoreFullI]
+        cases e with
+        | app g a =>
+          dsimp only
+          cases hgf : g.getAppFn with
+          | sort _ | fvar _ _ | forallE _ _ _ | lit _ => rfl
+          | const cn us =>
+            dsimp only
+            rw [hconst g a cn us hgf, hknot]
+            rfl
+          | _ => simp only [hknot]
+        | _ => simp only [hknot]
+    · funext d e; simp only [fastWhnf, hknot, whnfBodyIFast_eq]
+    · funext d e; simp only [fastInfer, hknot, inferBodyIFast_eq]
+    · funext d a b; simp only [fastDefeq, hknot, defeqBodyIFast_eq]
+    · funext d e; simp only [fastAnnotate, hknot, annotateBodyIFast_eq]; rfl
     · funext d e
       cases hgate : mode.ioGate with
-      | true => simp only [fastInferIO, hgate, hio]; rfl
-      | false => simp only [fastInferIO, hgate, ih]; rfl
+      | true => simp only [fastInferIO, hgate, ↓reduceIte, hio, inferBodyIOIFast_eq]
+      | false => simp only [fastInferIO, hgate, Bool.false_eq_true, ↓reduceIte, hknot, inferBodyIFast_eq]
 
 @[csimp] theorem coreKnotI_eq_fast : @coreKnotI = @coreKnotIFast := by
   funext mode md fe fuel
@@ -3035,12 +4087,9 @@ set_option warn.classDefReducibility false in
   | fuel + 1 =>
     let prev : Thunk (CoreFnsI md) := Thunk.mk fun _ => coreKnotIThunk fe fuel
     { whnfCore := fun c => if c then
-          memoWhnfCoreI fe (·.whnfCoreCheapC)
-            (fun st mp => { st with whnfCoreCheapC := mp })
-            (fun d e => whnfCoreBodyI mode prev.get fe true d e)
-        else memoWhnfCoreI fe (·.whnfCoreC)
-          (fun st mp => { st with whnfCoreC := mp })
-          (fun d e => whnfCoreBodyI mode prev.get fe false d e)
+          memoWhnfCoreCheapI (fun d e => whnfCoreBodyI mode prev.get fe true d e)
+        else
+          memoWhnfCoreFullI (fun d e => whnfCoreBodyI mode prev.get fe false d e)
       whnf := memoWhnfI fe
         (fun d e => whnfBodyI prev.get fe d e)
       infer := memoInferI (·.inferC) (fun st mp => { st with inferC := mp })

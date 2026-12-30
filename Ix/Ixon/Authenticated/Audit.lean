@@ -19,9 +19,13 @@ def operations : Array Lean.Name :=
   #[``Ixon.Authenticated.checkBytes, ``Ixon.Authenticated.checkBytesProjection,
     ``Address.admissionHash]
 
-/-- The kernel's rulings (`assumedSubstitutions` is empty under pure `B2M16`). -/
+/-- The kernel's rulings plus the proved `@[csimp]` for pure `B2M16`
+(`Address.b2m16Pure_eq_fast` in `Ix.Address.Pure`); `assumedSubstitutions`
+remains empty. -/
 def rulings : Ix.Kernel.Audit.RuntimeRulings :=
-  { Ix.Kernel.Audit.runtimeRulings with assumed := Ix.Kernel.Audit.assumedSubstitutions }
+  { Ix.Kernel.Audit.runtimeRulings with
+    assumed := Ix.Kernel.Audit.assumedSubstitutions
+    csimpModules := Ix.Kernel.Audit.runtimeRulings.csimpModules.push `Ix.Address.Pure }
 
 /-- The generic entries the instantiation applies. -/
 def generic : Array Lean.Name :=
@@ -149,15 +153,18 @@ end Ixon.Authenticated.Audit
 -- `ruled assumed 6 -> 0`) and update counts to `12743` compiled functions with zero unruled findings.
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 12743 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
+ Address.admissionHash]: 12802 compiled functions; inherited externs 129, implemented_by 0, unsafe 85, csimp 19; ruled computed_field 30, ctorIdx 42, implemented_by 1, csimp 77 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
--- Under pure 64-byte `B2M16`, the closure passes under the kernel's plain `runtimeRulings`
--- with zero assumed substitutions and zero foreign primitives.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytes,
+-- Under plain `IxCK` `runtimeRulings` (without `Ix.Address.Pure`), the sole
+-- additional project-level execution replacement is the proved `@[csimp]`
+-- `Address.b2m16Pure_eq_fast` (`Address.b2m16Pure`), with zero assumed
+-- substitutions and zero foreign primitives.
+/-- error: project-level execution replacements reached from [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 12743 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
+ Address.admissionHash]:
+[Address.b2m16Pure] -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
@@ -337,7 +344,7 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 -- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), and `e6e8efd271` eliminate all
 -- `Blake3.Rust` FFI (`ruled assumed 6 -> 0`) and update counts to `13166` compiled functions.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 13166 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 13284 compiled functions; inherited externs 129, implemented_by 0, unsafe 85, csimp 19; ruled computed_field 30, ctorIdx 42, implemented_by 1, csimp 77 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 

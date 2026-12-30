@@ -117,16 +117,21 @@ the annotation of the type — `installConstantVal`'s cached twin. -/
 
 /-- The value half of `checkDefnValC`/`checkThmValC`/`checkOpaqueValC`
 minus its inference: the guards and the annotation — `installValue`'s
-cached twin. -/
+cached twin. Checks `allLevelParamsDefinedC` on the raw value before
+annotating and clears `s.annotC` immediately after `annotate` so `jv`
+drops `annotC`'s references (`m_rc = 1` restoration + RSS reduction)
+before subsequent guards, `infer`, and `defeq`. -/
 @[specialize mode md] def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
     (CheckCM md) (Expr md) := do
   unless Expr.looseBVarsBounded 0 value do
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
   if value.hasFvar then
     throw (.invalid msg!"unexpected free variable in value of {cvA.name}")
+  unless Expr.allLevelParamsDefinedC cvA.levelParams value do
+    throw (.invalid msg!"undeclared universe parameter in value of {cvA.name}")
   let jv ← (coreKnotI mode fe checkFuel).annotate 0 value
-  unless Expr.allLevelParamsDefinedC cvA.levelParams value &&
-      Expr.allLevelParamsDefinedC cvA.levelParams jv do
+  modify fun s => { s with annotC := {} }
+  unless Expr.allLevelParamsDefinedC cvA.levelParams jv do
     throw (.invalid msg!"undeclared universe parameter in value of {cvA.name}")
   unless constsResolveFC fe jv do
     throw (unresolvedConstsError msg!"value of {cvA.name}" jv)
@@ -790,9 +795,11 @@ pinned closure manifests. -/
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
   if value.hasFvar then
     throw (.invalid msg!"unexpected free variable in value of {cvA.name}")
+  unless Expr.allLevelParamsDefinedC cvA.levelParams value do
+    throw (.invalid msg!"undeclared universe parameter in value of {cvA.name}")
   let jv ← k.annotate 0 value
-  unless Expr.allLevelParamsDefinedC cvA.levelParams value &&
-      Expr.allLevelParamsDefinedC cvA.levelParams jv do
+  modify fun s => { s with annotC := {} }
+  unless Expr.allLevelParamsDefinedC cvA.levelParams jv do
     throw (.invalid msg!"undeclared universe parameter in value of {cvA.name}")
   unless constsResolveFC fe jv do
     throw (unresolvedConstsError msg!"value of {cvA.name}" jv)

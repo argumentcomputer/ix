@@ -5276,12 +5276,13 @@ private theorem annotValC_congr_view {fe₁ fe₂ : FEnv .anon} (hfe : fe₁.fin
   rw [Ix.Kernel.Cached.coreKnotI_congr hfe, Ix.Kernel.Cached.constsResolveFC_congr hfe]
 
 private theorem checkPending_congr_view {fe₁ fe₂ : FEnv .anon} (hidx : fe₁.idx = fe₂.idx)
+    (hov : fe₁.overlay = fe₂.overlay)
     (pc : Ix.Kernel.Cached.PendingCheck .anon) (core : Ix.Kernel.Cached.CoreConfig) :
     Ix.Kernel.Cached.checkPending .verified fe₁ pc { core } =
     Ix.Kernel.Cached.checkPending .verified fe₂ pc { core } := by
   have hfe : (fe₁.restrictTo pc.vis).find? = (fe₂.restrictTo pc.vis).find? := by
     funext n
-    simp only [FEnv.find?, FEnv.restrictTo, hidx]
+    simp only [FEnv.find?, FEnv.restrictTo, hidx, hov]
     rfl
   have hstep : ∀ (f1 f2 : FEnv .anon) (v : Nat),
       (f1.restrictTo v).find? = (f2.restrictTo v).find? →
@@ -5378,7 +5379,7 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
   let eRes := parRes.installed
   -- View sharing `eRes.fe.idx` with empty `env` so Phase-B worker closures
   -- never capture the 98k-cons `eRes.fe.env` list (eliminates `lean_mark_mt`!).
-  let feView : FEnv .anon := ⟨Env.empty, eRes.fe.idx, eRes.fe.visibleBelow⟩
+  let feView : FEnv .anon := { eRes.fe with env := Env.empty }
   let pend := eRes.pend
   let tMP0 ← IO.monoMsNow
   if persist && maxTasks > 1 && pend.size > 64 then
@@ -5422,7 +5423,7 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
               .ok ⟨j, by
                 rcases hP with ⟨hj, s', hrun⟩
                 have hrun' : Ix.Kernel.Cached.checkPending .verified eRes.fe eRes.pend[j] { core := cfg.core } = .ok ((), s') := by
-                  rw [← checkPending_congr_view (fe₁ := feView) (fe₂ := eRes.fe) rfl eRes.pend[j] cfg.core]
+                  rw [← checkPending_congr_view (fe₁ := feView) (fe₂ := eRes.fe) rfl rfl eRes.pend[j] cfg.core]
                   exact hrun
                 exact Ix.Kernel.Cached.groupChecked_of_run .verified eRes hj hrun'⟩
           tab := tab.set! k (some rr)

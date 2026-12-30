@@ -474,10 +474,19 @@ instance : LawfulHashable Literal where
     rfl
 
 /-- Identity-first decidable equality on literals: short-circuits identical
-pointers in `O(1)` before invoking GMP `__gmpz_cmp`. -/
+`Literal` pointers and identical `Nat` pointers in `O(1)` before invoking GMP
+`__gmpz_cmp`. -/
 @[inline] def Literal.ptrDec (a b : Literal) : Decidable (a = b) :=
-  withPtrEqDecEq (@withPtrEq Literal) (fun _ _ _ _ => rfl) a b
-    (fun _ => instDecidableEqLiteral a b)
+  withPtrEqDecEq (@withPtrEq Literal) (fun _ _ _ _ => rfl) a b fun _ =>
+    match a, b with
+    | .natVal n, .natVal m =>
+      match withPtrEqDecEq (@withPtrEq Nat) (fun _ _ _ _ => rfl) n m (fun _ => Nat.decEq n m) with
+      | isTrue h => isTrue (by rw [h])
+      | isFalse h => isFalse (fun e => h (Literal.natVal.inj e))
+    | .strVal s, .strVal t =>
+      if h : s = t then isTrue (by rw [h]) else isFalse (fun e => h (Literal.strVal.inj e))
+    | .natVal _, .strVal _ | .strVal _, .natVal _ =>
+      isFalse (fun e => Literal.noConfusion e)
 
 /-- Does the level mention a parameter (the official kernel's
 `level.has_param`)?  The specification of the `hasLP` bit of a
@@ -513,10 +522,7 @@ def levelsHaveParam : List Level → Bool
   | u :: us => levelHasParam u || levelsHaveParam us
 
 /-- A level's hash: the cached `@[computed_field]`, so a `.sort`/`.const`
-node's `hash` field is `O(1)` in the level's size *and* exact (formerly
-this was a depth-4-bounded walk, `Level.hashB`, because
-the level had nowhere to put a hash — the same trade `Expr.hashB` made
-earlier). -/
+node's `hash` field is `O(1)` in the level's size *and* exact. -/
 @[inline] def levelHash (u : Level) : UInt64 := u.hashData
 
 /-- `levelHash` folded over a level list. -/
@@ -528,12 +534,13 @@ def levelsHash : List Level → UInt64
 
 `Lean.Expr` stores its derived data in one `UInt64` (`Lean.Expr.Data`:
 a 32-bit hash, a 20-bit `looseBVarRange`, flags).  `Ix.Kernel.Expr` does
-the same, with one `@[computed_field] data : Expr → UInt64` whose
-layout is
+the same, with one `@[computed_field] data : (md : Mode) → Expr md → UInt64`
+whose layout is
 
 | bits | field | width |
 |---|---|---|
-| 63…31 | *reserved* (always 0; held for the cached depth of the kernel-robustness plan's D3(ii)) | 33 |
+| 63…32 | `hash` (32-bit bijective `mix32` hash) | 32 |
+| 31 | *reserved* (always 0) | 1 |
 | 30…16 | `bvarB`, the loose-bvar bound | 15 |
 | 15…1 | `fvarB`, the fvar range | 15 |
 | 0 | `hasLP` | 1 |
@@ -549,25 +556,26 @@ functions `Expr.bvarBound`/`Expr.fvarRange` (`bvarB_eq`, `fvarB_eq`),
 because the accessors fall back to a memoized exact walk on the
 saturated branch.  What saturation costs is *performance*, and only
 on terms that saturate: the `O(1)` field read becomes an `O(DAG)`
-walk.  Measured maxima on the real streams — `init-full` 213,
-`grind-ring-5` 488, `app-lam` (the deepest artificial workload) 4000 —
-leave the branch unreached with 8× headroom.
+walk.
 
 The packing is written with **arithmetic**, not bitwise, operators
-(`* 65536` for a shift, `/ 65536 % 32768` for a field read): the code
-LLVM emits is the same shift-and-mask, and every roundtrip lemma
-below is then `omega` after `UInt64.toNat`. -/
+(`* 4294967296` / `* 65536` for shifts, `/ 4294967296` / `/ 65536 % 32768`
+for field reads): LLVM emits shifts and masks, and every roundtrip lemma
+below is `omega` after `UInt64.toNat`. -/
 
 /-- Saturation value of the two 15-bit range fields: a stored
 `satRange` triggers an on-demand exact recomputation in `bvarB`/`fvarB`. -/
 def satRange : Nat := 32767
 
-/-- Assemble the packed word from the two 15-bit ranges and the
-level-param flag (bits 63…31 stay zero: reserved).  Sums, not `|||`:
-the fields are disjoint, so addition *is* the bitwise join, and the
-arithmetic form is what makes the roundtrip lemmas `omega`-provable. -/
-@[inline] def packData (b f : UInt64) (lp : Bool) : UInt64 :=
-  b * 65536 + f * 2 + (if lp then 1 else 0)
+/-- Assemble the packed word from a 32-bit hash, two 15-bit ranges and
+the level-param flag.  Sums, not `|||`: the fields are disjoint, so
+addition *is* the bitwise join, and the arithmetic form makes the
+roundtrip lemmas `omega`-provable. -/
+@[inline] def packData (h b f : UInt64) (lp : Bool) : UInt64 :=
+  h * 4294967296 + b * 65536 + f * 2 + (if lp then 1 else 0)
+
+/-- Hash field of a packed word (bits 63…32). -/
+@[inline] def hashOfData (w : UInt64) : UInt64 := w / 4294967296
 
 /-- Loose-bvar-bound field of a packed word (bits 30…16). -/
 @[inline] def bvarOfData (w : UInt64) : UInt64 := w / 65536 % 32768
@@ -577,6 +585,15 @@ arithmetic form is what makes the roundtrip lemmas `omega`-provable. -/
 
 /-- Has-level-param field of a packed word (bit 0). -/
 @[inline] def lpOfData (w : UInt64) : Bool := w % 2 == 1
+
+/-- Truncate a mixed hash to the packed word's 32 bits. -/
+@[inline] def hash32 (w : UInt64) : UInt64 := w % 4294967296
+
+/-- Combine two 32-bit hashes (held in `UInt64`s) with Init's `mixHash32`
+(`lean_uint32_mix_hash`, the MurmurHash3_x86_32 block step), which is a
+bijection in each argument when the other is fixed. -/
+@[inline] def mix32 (h k : UInt64) : UInt64 :=
+  (mixHash32 h.toUInt32 k.toUInt32).toUInt64
 
 /-- A leaf's range field: `n + 1`, saturating. -/
 @[inline] def satSucc (n : Nat) : UInt64 := UInt64.ofNat (min (n + 1) satRange)
@@ -628,27 +645,36 @@ theorem max_lt_32768 {a b : UInt64} (ha : a.toNat < 32768)
     (hb : b.toNat < 32768) : (max a b).toNat < 32768 := by
   rw [toNat_max]; omega
 
-theorem bvarOfData_pack (b f : UInt64) (lp : Bool)
+theorem hashOfData_pack (h b f : UInt64) (lp : Bool)
+    (hh : h.toNat < 4294967296) (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
+    hashOfData (packData h b f lp) = h := by
+  apply UInt64.toNat_inj.mp
+  cases lp <;>
+  · simp [hashOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
+      UInt64.toNat_div]
+    omega
+
+theorem bvarOfData_pack (h b f : UInt64) (lp : Bool)
     (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
-    bvarOfData (packData b f lp) = b := by
+    bvarOfData (packData h b f lp) = b := by
   apply UInt64.toNat_inj.mp
   cases lp <;>
   · simp [bvarOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
       UInt64.toNat_div, UInt64.toNat_mod]
     omega
 
-theorem fvarOfData_pack (b f : UInt64) (lp : Bool)
+theorem fvarOfData_pack (h b f : UInt64) (lp : Bool)
     (_hb : b.toNat < 32768) (hf : f.toNat < 32768) :
-    fvarOfData (packData b f lp) = f := by
+    fvarOfData (packData h b f lp) = f := by
   apply UInt64.toNat_inj.mp
   cases lp <;>
   · simp [fvarOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
       UInt64.toNat_div, UInt64.toNat_mod]
     omega
 
-theorem lpOfData_pack (b f : UInt64) (lp : Bool)
+theorem lpOfData_pack (h b f : UInt64) (lp : Bool)
     (_hb : b.toNat < 32768) (_hf : f.toNat < 32768) :
-    lpOfData (packData b f lp) = lp := by
+    lpOfData (packData h b f lp) = lp := by
   cases lp <;>
   · simp [lpOfData, packData, ← UInt64.toNat_inj, UInt64.toNat_add,
       UInt64.toNat_mul, UInt64.toNat_mod]
@@ -660,32 +686,15 @@ theorem lpOfData_pack (b f : UInt64) (lp : Bool)
 `fvar idx type`: an opened variable, identified by its de Bruijn level
 `idx` *and* its type.  Closed input terms contain no `fvar`s.
 
-## No display data (user ruling)
-
-The official kernel's `is_equal` and `hash` ignore binder names and
-`BinderInfo`s (`expr_eq_fn.cpp:52, :100-103`).  An earlier change first made
-every term the checker holds carry them at one normal form; the user's
-ruling on that — *"if we don't keep the names we should drop the
-fields!"* — is why `lam`/`forallE`/`letE` carry no binder name,
-`fvar` no display name and `BinderMeta` no `BinderInfo`: there is
-nothing α-irrelevant in a node, so structural `=`/`==` and the packed
-`hash` ARE α-equivalence, with nothing to normalise and nothing a
-fabricated term could get wrong.  The frontend still *validates* a
-stream's `name` and `binderInfo` fields (a malformed record is
-malformed) and drops them (`IxCK/Kernel/Frontend/ExportC.lean`); the pin
-builder's `pi "a"`/`piI "α"` keep the `Init.Prelude` spelling as a
-reader-facing argument (`IxCK/Kernel/Basis/Builder.lean`).  Error
-messages never printed a binder name; positions (de Bruijn level,
-constant name) are what they carry.
-
-## The computed field (packed)
+## The computed field (single packed word)
 
 Every node carries a block of derived data, **computed once at
-construction time** by Lean's `@[computed_field]` feature — exactly
-`Lean.Expr`'s own arrangement, down to the packing:
+construction time** by Lean's `@[computed_field]` feature — mirroring
+`Lean.Expr`'s own single-word packing:
 
-* `hash`  — the node's 64-bit hash (its own word, `hashW`), so hashing a term for a memo lookup is a
-  field read instead of a traversal;
+* `hash`  — the node's 32-bit bijective (`mix32`) structural hash, packed
+  into bits 63…32 of `data`, so hashing a term for a memo lookup is a
+  field read instead of a traversal and every node keeps one scalar word;
 * `bvarB` — the loose-bvar *bound*: the least `k` with
   `looseBVarsBounded k` (`Expr.bvarBound` is the same recurrence
   spelled as an ordinary function; `bvarB_eq` proves them equal).
@@ -698,25 +707,14 @@ construction time** by Lean's `@[computed_field]` feature — exactly
   kernel's `has_univ_param`).  Level instantiation on a node without
   it is the identity.
 
-**Two words hold all four**: the hash in `hashW`, the rest in `data` (the layout table above
-`satRange`), which is where the node's memory goes: four separate
-fields cost a `UInt64`, two boxed `Nat` pointers and a `Bool`; the
-ranges and the flag take one word.  The 32-bit hash the word kept until
-2026-11 cycled along chains built by one step; the 64-bit hash costs the
-second word (about +17 to +20 % peak memory on Init+Std; a 48-bit hash in
-this word was measured and rejected: it narrows the ranges, and the
-saturated fallback below then costs seconds on honest inputs).  `bvarB` and `fvarB` *saturate* at
-`satRange`; the accessors stay **exact** by falling back, on the
-saturated branch alone, to a memoized walk (`bvarBoundMemo`,
-`fvarRangeMemo` in `Kernel/ExprOps.lean`).  So no lemma anywhere
-weakens and no invariant is threaded: saturation buys memory and
-costs performance, and only on terms that saturate.
+**One word holds all four** (`data`, the layout table above `satRange`),
+keeping `Expr.app` in a 32-byte slab (header + 2 pointers + 1 `UInt64`).
+`bvarB` and `fvarB` *saturate* at `satRange`; the accessors stay **exact**
+by falling back, on the saturated branch alone, to a memoized walk
+(`bvarBoundMemo`, `fvarRangeMemo` in `Kernel/ExprOps.lean`).
 
-The *storage* is the compiler's: `Lean/Elab/ComputedFields.lean:33` —
-*"This file implements the computed fields feature by simulating it
-via `implemented_by`."*  That is a named trust escape; it is
-enumerated, with the user ruling that adopted it, in the trust census
-in `IxCK/Kernel/Cached/ExprNodes.lean`'s module docstring. -/
+The *storage* is the compiler's (`Lean/Elab/ComputedFields.lean`),
+enumerated in the trust census in `IxCK/Kernel/Cached/ExprNodes.lean`. -/
 inductive Expr (md : Mode) where
   | bvar (i : Nat)
   | fvar (idx : Nat) (type : Expr md)
@@ -729,53 +727,73 @@ inductive Expr (md : Mode) where
   | lit (l : Literal)
   | proj (structName : Key md) (idx : Nat) (e : Expr md)
 with
-  /-- The packed derived-data word: reserved (33, always 0) ǀ
+  /-- The packed derived-data word: `hash` (32) ǀ reserved (1) ǀ
   `bvarB` (15, saturating) ǀ `fvarB` (15, saturating) ǀ `hasLP` (1).
-  The hash is the separate word `hashW`. -/
+
+  Recursive constructors combine their children's 32-bit hashes with `mix32`
+  (`mixHash32`), which is a bijection in each argument when the other is
+  fixed: an application is `mix32 h_f h_a`, a binder or let-expression folds
+  its tag (and binder metadata hash) and children in order, and a projection
+  or `fvar` folds its 64-bit leaf values into one 32-bit tag word first.
+  On any iterated chain `x ↦ C[x]` with fixed context `C`, the step is a
+  bijection on `UInt32`, preventing short hash cycles.  Leaves mix their
+  64-bit values with `mixHash` and keep its low 32 bits. -/
   @[computed_field] data : (md : Mode) → Expr md → UInt64
-    | _, .bvar i => packData (satSucc i) 0 false
-    | _, .fvar idx ty => packData 0 (satSucc idx) (lpOfData ty.data)
-    | _, .sort u => packData 0 0 (levelHasParam u)
-    | _, .const _ us => packData 0 0 (levelsHaveParam us)
+    | _, .bvar i =>
+      packData (hash32 (mixHash 3 (Hashable.hash i))) (satSucc i) 0 false
+    | _, .fvar idx ty =>
+      let tyd := ty.data
+      packData (hash32 (mix32 (hash32 (mixHash 5 (Hashable.hash idx)))
+          (hashOfData tyd)))
+        0 (satSucc idx) (lpOfData tyd)
+    | _, .sort u =>
+      packData (hash32 (mixHash 7 (levelHash u))) 0 0 (levelHasParam u)
+    | _, .const n us =>
+      packData (hash32 (mixHash 11 (mixHash (Hashable.hash n)
+          (levelsHash us)))) 0 0 (levelsHaveParam us)
     | _, .app f a =>
-      packData (max (bvarOfData f.data) (bvarOfData a.data))
-        (max (fvarOfData f.data) (fvarOfData a.data))
-        (lpOfData f.data || lpOfData a.data)
+      let fd := f.data
+      let ad := a.data
+      packData (hash32 (mix32 (hashOfData fd) (hashOfData ad)))
+        (max (bvarOfData fd) (bvarOfData ad))
+        (max (fvarOfData fd) (fvarOfData ad))
+        (lpOfData fd || lpOfData ad)
     | _, .lam ty b m =>
-      packData (max (bvarOfData ty.data) (satPred (bvarOfData b.data)))
-        (max (fvarOfData ty.data) (fvarOfData b.data))
-        (lpOfData ty.data || lpOfData b.data || m.pw.hasParams)
+      let tyd := ty.data
+      let bd := b.data
+      packData (hash32 (mix32 (mix32 (hash32 (mixHash 29 m.hashData))
+          (hashOfData tyd)) (hashOfData bd)))
+        (max (bvarOfData tyd) (satPred (bvarOfData bd)))
+        (max (fvarOfData tyd) (fvarOfData bd))
+        (lpOfData tyd || lpOfData bd || m.pw.hasParams)
     | _, .forallE ty b m =>
-      packData (max (bvarOfData ty.data) (satPred (bvarOfData b.data)))
-        (max (fvarOfData ty.data) (fvarOfData b.data))
-        (lpOfData ty.data || lpOfData b.data || m.pw.hasParams)
-    | _, .letE ty v b _ =>
-      packData (max (max (bvarOfData ty.data) (bvarOfData v.data))
-          (satPred (bvarOfData b.data)))
-        (max (max (fvarOfData ty.data) (fvarOfData v.data))
-          (fvarOfData b.data))
-        (lpOfData ty.data || lpOfData v.data || lpOfData b.data)
-    | _, .lit _ => packData 0 0 false
-    | _, .proj _ _ e => packData (bvarOfData e.data) (fvarOfData e.data) (lpOfData e.data)
-  /-- The node's 64-bit structural hash: `mixHash` of the constructor's tag
-  and its fields' hashes, untruncated. Until 2026-11 the hash was the low
-  32 bits of the same recurrence, kept in the packed word; a chain of nodes
-  built by one repeated step then iterates one function on 2^32 values,
-  which enters a cycle after about 50,000 levels (8,323 for
-  `(λx. E) Prop (λy. y)`), and past it every memo probe meets entries of
-  equal hash and descends them (`docs/kernel.md`, "Running time"). -/
-  @[computed_field] hashW : (md : Mode) → Expr md → UInt64
-    | _, .bvar i => mixHash 3 (Hashable.hash i)
-    | _, .fvar idx ty => mixHash 5 (mixHash (Hashable.hash idx) ty.hashW)
-    | _, .sort u => mixHash 7 (levelHash u)
-    | _, .const n us => mixHash 11 (mixHash (Hashable.hash n) (levelsHash us))
-    | _, .app f a => mixHash 17 (mixHash f.hashW a.hashW)
-    | _, .lam ty b m => mixHash 19 (mixHash ty.hashW (mixHash b.hashW m.hashData))
-    | _, .forallE ty b m => mixHash 23 (mixHash ty.hashW (mixHash b.hashW m.hashData))
-    | _, .letE ty v b l => mixHash 29 (mixHash ty.hashW (mixHash v.hashW
-        (if l.hashData == 0 then b.hashW else mixHash b.hashW l.hashData)))
-    | _, .lit l => mixHash 31 (Hashable.hash l)
-    | _, .proj s i e => mixHash 37 (mixHash (Hashable.hash s) (mixHash (Hashable.hash i) e.hashW))
+      let tyd := ty.data
+      let bd := b.data
+      packData (hash32 (mix32 (mix32 (hash32 (mixHash 31 m.hashData))
+          (hashOfData tyd)) (hashOfData bd)))
+        (max (bvarOfData tyd) (satPred (bvarOfData bd)))
+        (max (fvarOfData tyd) (fvarOfData bd))
+        (lpOfData tyd || lpOfData bd || m.pw.hasParams)
+    | _, .letE ty v b l =>
+      let tyd := ty.data
+      let vd := v.data
+      let bd := b.data
+      packData (hash32 (mix32 (mix32 (mix32
+          (if l.hashData == 0 then 37 else hash32 (mixHash 37 l.hashData))
+          (hashOfData tyd)) (hashOfData vd)) (hashOfData bd)))
+        (max (max (bvarOfData tyd) (bvarOfData vd))
+          (satPred (bvarOfData bd)))
+        (max (max (fvarOfData tyd) (fvarOfData vd))
+          (fvarOfData bd))
+        (lpOfData tyd || lpOfData vd || lpOfData bd)
+    | _, .lit l =>
+      packData (hash32 (mixHash 41 (Hashable.hash l))) 0 0 false
+    | _, .proj s i e =>
+      let ed := e.data
+      packData (hash32 (mix32
+          (hash32 (mixHash (mixHash 23 (Hashable.hash s)) (Hashable.hash i)))
+          (hashOfData ed)))
+        (bvarOfData ed) (fvarOfData ed) (lpOfData ed)
 deriving DecidableEq, Repr, Inhabited
 
 /-! ## The packed word's accessors
@@ -790,12 +808,15 @@ walk. -/
 
 namespace Expr
 
-/-- The node's 64-bit hash (`O(1)`, the `hashW` word).  The recurrence reads exactly
-what `is_equal` in the official kernel reads (`expr_eq_fn.cpp`) plus
-the validated `pw` datum and the binder modes
-(`BinderMeta.hashData`); there is no display data in a node,
-so hashing and `DecidableEq` are α-equivalence outright. -/
-@[inline] def hash (e : Expr md) : UInt64 := e.hashW
+/-- The node's 32-bit hash (`O(1)`, bits 63…32 of `Expr.data`).  The
+recurrence reads exactly what `is_equal` in the official kernel reads
+(`expr_eq_fn.cpp`) plus the validated `pw` datum (`BinderMeta.hashData`);
+display annotations are subsingletons and invisible to hashing and equality. -/
+@[inline] def hash (e : Expr md) : UInt64 := hashOfData e.data
+
+/-- Compatibility accessor for the node's cached hash, now stored in the
+upper 32 bits of `Expr.data`. -/
+@[inline] def hashW (e : Expr md) : UInt64 := hashOfData e.data
 
 /-- Has-level-param: is level instantiation ever non-trivial here?
 One bit, so this read is *exact*. -/
@@ -809,11 +830,7 @@ One bit, so this read is *exact*. -/
 
 end Expr
 
-/-- Hashing is the computed field: `O(1)`, no traversal.  (Before task
-#172 B3a this was a *node-budgeted* walk, `Expr.hashB`, because the
-pure representation had nowhere to put a hash.  `levelHash` kept a
-depth budget for the same reason until `Level` got its
-own computed field; no hash in the tree is budgeted any more.) -/
+/-- Hashing is the packed computed field: `O(1)`, no traversal. -/
 instance : Hashable (Expr md) := ⟨Expr.hash⟩
 
 namespace Expr
@@ -850,36 +867,36 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem bvarBRaw_bvar (i : Nat) :
     ((Expr.bvar (md := md)) i).bvarBRaw = min (i + 1) satRange := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData (satSucc i) 0 false)).toNat = _
-  rw [bvarOfData_pack _ _ _ (satSucc_lt i) (by decide), toNat_satSucc]
+  show (bvarOfData (packData _ (satSucc i) 0 false)).toNat = _
+  rw [bvarOfData_pack _ _ _ _ (satSucc_lt i) (by decide), toNat_satSucc]
 
 @[simp] theorem bvarBRaw_fvar (idx : Nat) (ty : Expr md) :
     (Expr.fvar idx ty).bvarBRaw = 0 := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData 0 (satSucc idx) _)).toNat = _
-  rw [bvarOfData_pack _ _ _ (by decide) (satSucc_lt idx)]; rfl
+  show (bvarOfData (packData _ 0 (satSucc idx) _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _ (by decide) (satSucc_lt idx)]; rfl
 
 @[simp] theorem bvarBRaw_sort (u : Level) : ((Expr.sort (md := md)) u).bvarBRaw = 0 := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData 0 0 _)).toNat = _
-  rw [bvarOfData_pack _ _ _ (by decide) (by decide)]; rfl
+  show (bvarOfData (packData _ 0 0 _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
 
 @[simp] theorem bvarBRaw_const (n : Key md) (us : List Level) :
     (Expr.const n us).bvarBRaw = 0 := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData 0 0 _)).toNat = _
-  rw [bvarOfData_pack _ _ _ (by decide) (by decide)]; rfl
+  show (bvarOfData (packData _ 0 0 _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
 
 @[simp] theorem bvarBRaw_lit (l : Literal) : ((Expr.lit (md := md)) l).bvarBRaw = 0 := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData 0 0 _)).toNat = _
-  rw [bvarOfData_pack _ _ _ (by decide) (by decide)]; rfl
+  show (bvarOfData (packData _ 0 0 _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
 
 @[simp] theorem bvarBRaw_app (f a : Expr md) :
     (Expr.app f a).bvarBRaw = max f.bvarBRaw a.bvarBRaw := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData (max _ _) (max _ _) _)).toNat = _
-  rw [bvarOfData_pack _ _ _
+  show (bvarOfData (packData _ (max _ _) (max _ _) _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
   rfl
@@ -889,8 +906,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
       max ty.bvarBRaw
         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData (max _ (satPred _)) (max _ _) _)).toNat = _
-  rw [bvarOfData_pack _ _ _
+  show (bvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max,
     toNat_satPred (bvarOfData_lt _)]
@@ -901,8 +918,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
       max ty.bvarBRaw
         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData (max _ (satPred _)) (max _ _) _)).toNat = _
-  rw [bvarOfData_pack _ _ _
+  show (bvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max,
     toNat_satPred (bvarOfData_lt _)]
@@ -913,9 +930,9 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
       max (max ty.bvarBRaw v.bvarBRaw)
         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData (max (max _ _) (satPred _)) (max (max _ _) _)
+  show (bvarOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
     _)).toNat = _
-  rw [bvarOfData_pack _ _ _
+  rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
       (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
@@ -926,42 +943,42 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem bvarBRaw_proj (s : Key md) (i : Nat) (e : Expr md) :
     (Expr.proj s i e).bvarBRaw = e.bvarBRaw := by
   rw [Expr.bvarBRaw, Expr.data]
-  show (bvarOfData (packData _ _ _)).toNat = _
-  rw [bvarOfData_pack _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+  show (bvarOfData (packData _ _ _ _)).toNat = _
+  rw [bvarOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
   rfl
 
 @[simp] theorem fvarBRaw_bvar (i : Nat) : ((Expr.bvar (md := md)) i).fvarBRaw = 0 := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData (satSucc i) 0 false)).toNat = _
-  rw [fvarOfData_pack _ _ _ (satSucc_lt i) (by decide)]; rfl
+  show (fvarOfData (packData _ (satSucc i) 0 false)).toNat = _
+  rw [fvarOfData_pack _ _ _ _ (satSucc_lt i) (by decide)]; rfl
 
 @[simp] theorem fvarBRaw_fvar (idx : Nat) (ty : Expr md) :
     (Expr.fvar idx ty).fvarBRaw = min (idx + 1) satRange := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData 0 (satSucc idx) _)).toNat = _
-  rw [fvarOfData_pack _ _ _ (by decide) (satSucc_lt idx), toNat_satSucc]
+  show (fvarOfData (packData _ 0 (satSucc idx) _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _ (by decide) (satSucc_lt idx), toNat_satSucc]
 
 @[simp] theorem fvarBRaw_sort (u : Level) : ((Expr.sort (md := md)) u).fvarBRaw = 0 := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData 0 0 _)).toNat = _
-  rw [fvarOfData_pack _ _ _ (by decide) (by decide)]; rfl
+  show (fvarOfData (packData _ 0 0 _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
 
 @[simp] theorem fvarBRaw_const (n : Key md) (us : List Level) :
     (Expr.const n us).fvarBRaw = 0 := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData 0 0 _)).toNat = _
-  rw [fvarOfData_pack _ _ _ (by decide) (by decide)]; rfl
+  show (fvarOfData (packData _ 0 0 _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
 
 @[simp] theorem fvarBRaw_lit (l : Literal) : ((Expr.lit (md := md)) l).fvarBRaw = 0 := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData 0 0 _)).toNat = _
-  rw [fvarOfData_pack _ _ _ (by decide) (by decide)]; rfl
+  show (fvarOfData (packData _ 0 0 _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
 
 @[simp] theorem fvarBRaw_app (f a : Expr md) :
     (Expr.app f a).fvarBRaw = max f.fvarBRaw a.fvarBRaw := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData (max _ _) (max _ _) _)).toNat = _
-  rw [fvarOfData_pack _ _ _
+  show (fvarOfData (packData _ (max _ _) (max _ _) _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
   rfl
@@ -969,8 +986,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem fvarBRaw_lam (ty b : Expr md) (m : BinderMeta) :
     (Expr.lam ty b m).fvarBRaw = max ty.fvarBRaw b.fvarBRaw := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData (max _ (satPred _)) (max _ _) _)).toNat = _
-  rw [fvarOfData_pack _ _ _
+  show (fvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
   rfl
@@ -978,8 +995,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem fvarBRaw_forallE (ty b : Expr md) (m : BinderMeta) :
     (Expr.forallE ty b m).fvarBRaw = max ty.fvarBRaw b.fvarBRaw := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData (max _ (satPred _)) (max _ _) _)).toNat = _
-  rw [fvarOfData_pack _ _ _
+  show (fvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
   rfl
@@ -988,9 +1005,9 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     (Expr.letE ty v b l).fvarBRaw =
       max (max ty.fvarBRaw v.fvarBRaw) b.fvarBRaw := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData (max (max _ _) (satPred _)) (max (max _ _) _)
+  show (fvarOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
     _)).toNat = _
-  rw [fvarOfData_pack _ _ _
+  rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
       (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
@@ -1000,45 +1017,45 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem fvarBRaw_proj (s : Key md) (i : Nat) (e : Expr md) :
     (Expr.proj s i e).fvarBRaw = e.fvarBRaw := by
   rw [Expr.fvarBRaw, Expr.data]
-  show (fvarOfData (packData _ _ _)).toNat = _
-  rw [fvarOfData_pack _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+  show (fvarOfData (packData _ _ _ _)).toNat = _
+  rw [fvarOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
   rfl
 
 /-! ### The has-level-param bit, constructor by constructor -/
 
 @[simp] theorem hasLP_bvar (i : Nat) : ((Expr.bvar (md := md)) i).hasLP = false := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData (satSucc i) 0 false) = _
-  rw [lpOfData_pack _ _ _ (satSucc_lt i) (by decide)]
+  show lpOfData (packData _ (satSucc i) 0 false) = _
+  rw [lpOfData_pack _ _ _ _ (satSucc_lt i) (by decide)]
 
 @[simp] theorem hasLP_fvar (idx : Nat) (ty : Expr md) :
     (Expr.fvar idx ty).hasLP = ty.hasLP := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData 0 (satSucc idx) _) = _
-  rw [lpOfData_pack _ _ _ (by decide) (satSucc_lt idx)]; rfl
+  show lpOfData (packData _ 0 (satSucc idx) _) = _
+  rw [lpOfData_pack _ _ _ _ (by decide) (satSucc_lt idx)]; rfl
 
 @[simp] theorem hasLP_sort (u : Level) :
     ((Expr.sort (md := md)) u).hasLP = levelHasParam u := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData 0 0 _) = _
-  rw [lpOfData_pack _ _ _ (by decide) (by decide)]
+  show lpOfData (packData _ 0 0 _) = _
+  rw [lpOfData_pack _ _ _ _ (by decide) (by decide)]
 
 @[simp] theorem hasLP_const (n : Key md) (us : List Level) :
     (Expr.const n us).hasLP = levelsHaveParam us := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData 0 0 _) = _
-  rw [lpOfData_pack _ _ _ (by decide) (by decide)]
+  show lpOfData (packData _ 0 0 _) = _
+  rw [lpOfData_pack _ _ _ _ (by decide) (by decide)]
 
 @[simp] theorem hasLP_lit (l : Literal) : ((Expr.lit (md := md)) l).hasLP = false := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData 0 0 _) = _
-  rw [lpOfData_pack _ _ _ (by decide) (by decide)]
+  show lpOfData (packData _ 0 0 _) = _
+  rw [lpOfData_pack _ _ _ _ (by decide) (by decide)]
 
 @[simp] theorem hasLP_app (f a : Expr md) :
     (Expr.app f a).hasLP = (f.hasLP || a.hasLP) := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData (max _ _) (max _ _) _) = _
-  rw [lpOfData_pack _ _ _
+  show lpOfData (packData _ (max _ _) (max _ _) _) = _
+  rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
   rfl
@@ -1046,8 +1063,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem hasLP_lam (ty b : Expr md) (m : BinderMeta) :
     (Expr.lam ty b m).hasLP = (ty.hasLP || b.hasLP || m.pw.hasParams) := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData (max _ (satPred _)) (max _ _) _) = _
-  rw [lpOfData_pack _ _ _
+  show lpOfData (packData _ (max _ (satPred _)) (max _ _) _) = _
+  rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
   rfl
@@ -1056,8 +1073,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     (Expr.forallE ty b m).hasLP =
       (ty.hasLP || b.hasLP || m.pw.hasParams) := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData (max _ (satPred _)) (max _ _) _) = _
-  rw [lpOfData_pack _ _ _
+  show lpOfData (packData _ (max _ (satPred _)) (max _ _) _) = _
+  rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
   rfl
@@ -1065,9 +1082,9 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem hasLP_letE (ty v b : Expr md) (l : LetMeta) :
     (Expr.letE ty v b l).hasLP = (ty.hasLP || v.hasLP || b.hasLP) := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData (max (max _ _) (satPred _)) (max (max _ _) _)
+  show lpOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
     _) = _
-  rw [lpOfData_pack _ _ _
+  rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
       (satPred_lt (bvarOfData_lt _)))
     (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
@@ -1077,99 +1094,44 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem hasLP_proj (s : Key md) (i : Nat) (e : Expr md) :
     (Expr.proj s i e).hasLP = e.hasLP := by
   rw [Expr.hasLP, Expr.data]
-  show lpOfData (packData _ _ _) = _
-  rw [lpOfData_pack _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+  show lpOfData (packData _ _ _ _) = _
+  rw [lpOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
   rfl
 
 
 /-! ## Equality
 
-The official kernel's `is_equal`: pointer identity, then the computed
-hashes (a cheap reject — a hash mismatch *is* an inequality), then
-structural descent.  Since instantiation and abstraction return
-unchanged subterms **by reference**, the pointer test decides most
-comparisons in `O(1)`, which is the arena's index comparison in a
-different mechanism.
+The official kernel's `is_equal`: pointer identity, then the single packed
+data word (holding the 32-bit hash, both range bounds and `hasLP`), then a
+memoised structural descent.  Because instantiation and abstraction return
+unchanged subterms by reference, the pointer test decides most comparisons
+in `O(1)`.
 
-**The specification is plain decidable equality**, `beq a b =
-decide (a = b)`, and the executed function is **proved** equal to it
-(`beqMemo_eq`) and substituted by `@[csimp]` — the same arrangement
-as `Name.beq`/`Level.beq`, with no `implemented_by` and nothing
-`unsafe` anywhere on the path.  The two runtime facts a pointer test
-rests on — an address names one immutable object, so pointer-equal
-means equal — enter only through `Init.Util`'s `withPtrEq` and
-`withPtrAddr`, whose *pure* definitions (`k ()`, `k 0`) are what the
-theorem is about; the compiler's substitution of the real address is
-its own contract, licensed by the side conditions those functions
-demand and this file discharges.
+**The specification is plain decidable equality**, `beq a b = decide (a = b)`.
+Both `Expr.beq` and `DecidableEq (Expr md)` run the pointer-first memoised
+implementation via kernel-checked `@[csimp]` theorems (`beq_eq_beqMemo`,
+`instDecidableEqExpr_decEq_eq_decEqPtr`).  Pointer tests enter only through
+`Init.Util`'s `withPtrEq` and `withPtrAddr`, whose pure definitions (`k ()`,
+`k 0`) are what the theorems reason about.
 
-The descent is **memoised** on the DAG so that it is `O(DAG)` rather
-than `O(tree)`: hash-consing identifies structurally equal terms
-however they arose, so the arena never compares two
-distinct-but-equal DAGs, while a reduction that rebuilds a term the
-arena would have collapsed does exactly that.  The memo is
-*verified*, not trusted:
+The descent threads a single-word state (`BeqSt md`: `fail`, `empty`, a
+single inline pair `one`, or an open-addressed SoA table `FlatBeqTab md`)
+behind a `Squash` subtype carrying `s.ok = true ↔ a = b`.  Because `Squash`
+and `Subtype` are erased, every node returns the `BeqSt` directly without
+allocating a per-node result box, and recording entries in `FlatBeqTab`
+mutates four parallel arrays in place with zero per-entry heap allocation. -/
 
-* an entry is the **pair of objects** a completed descent proved
-  equal, together with the proof (`EqPair`), so the map's value type
-  carries the invariant and no lemma about the map is needed;
-* a probe finds a candidate by the address pair (`beqKey`) and then
-  checks the candidate **by identity** (`withPtrEqDecEq` on each
-  side), which is where the `a = b` behind a hit comes from.  At
-  runtime the identity test is the pointer test: the stored objects
-  are held by the memo, so their addresses stay theirs for the life
-  of the comparison and an address match *is* an identity match.  The
-  structural fallback that `withPtrEqDecEq` requires exists for the
-  pure model and is never reached by compiled code;
-* the memo is passed through a quotient (`Squash`) that identifies
-  all its states, so the result of the descent is a *subsingleton*
-  (a `Decidable (a = b)` beside an unobservable state) — which is
-  exactly the side condition `withPtrAddr` asks of a continuation
-  that reads an address.  The compiler erases the quotient; the
-  runtime map is the raw hash map.
-
-The pure model, in which every address is `0`, is a slow but correct
-structural equality: every branch of the descent returns
-`Decidable (a = b)` for its own `a`, `b`, so the equation holds by
-construction and the proof of `beqMemo_eq` is three lines. -/
-
-/-- `true` for the nodes whose comparison recurses.  The memo is
-consulted and written **only** at these: a `bvar`, `sort`, `const` or
-`lit` pair is decided without a descent, so an entry for it can never
-save a walk and every one of them costs a probe, a bucket cons cell
-and, at the end of the call, its `lean_dec_ref`.  Leaves are the
-majority of the nodes of a real term. -/
+/-- `true` for the nodes whose comparison recurses.  Leaves (`bvar`, `sort`,
+`const`, `lit`) are decided directly and never enter the memo. -/
 @[inline] def beqRecursive : Expr md → Bool
   | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => true
   | _ => false
 
-/-- A memo entry: the pair of objects a completed descent proved
-equal, the addresses the descent saw them at, and the proof.  The
-proof is erased; the addresses are the probe's cheap filter; the
-objects are what the probe verifies against (`probeHit`) — and
-holding them is what keeps their addresses theirs. -/
-structure EqPair (md : Mode) where
-  fst : Expr md
-  snd : Expr md
-  pa : USize
-  pb : USize
-  eq : fst = snd
-
-/-- The default a probe reads on a miss: no object has address `0`,
-so its filter never passes at runtime. -/
-def EqPair.dflt : EqPair md := ⟨.bvar 0, .bvar 0, 0, 0, rfl⟩
-
-/-- The memo: keyed on the packed address pair (`beqKey`). -/
-abbrev BeqMap (md : Mode) := Std.HashMap Nat (EqPair md)
-
-/-- The memo key of a pair of addresses, packed into ONE small `Nat`:
-a `Nat × Nat` key would be a `Prod` cell allocated on every probe and
-every write, while a `Nat` below `2^62` is a tagged scalar and costs
-nothing.  The packing need not be injective — the probe verifies the
-stored pair itself — so a collision between distinct pairs costs an
-entry, never an answer. -/
-@[inline] def beqKey (pa pb : USize) : Nat :=
-  ((pa ^^^ (pb * 0x9E3779B97F4A7C15)) &&& 0x3FFFFFFFFFFFFFFF).toNat
+/-- Is the expression an application?  Used by `beqGoX`'s application-spine
+tail loop to avoid probing or word-testing intermediate partial applications. -/
+@[inline] def beqIsApp : Expr md → Bool
+  | .app .. => true
+  | _ => false
 
 /-- `withPtrAddr` into a subsingleton: its side condition — the
 continuation's result does not depend on the address — is then
@@ -1178,239 +1140,607 @@ continuation's result does not depend on the address — is then
     (k : USize → β) : β :=
   withPtrAddr a k (fun _ _ => Subsingleton.elim _ _)
 
-/-- Identity, decided: the pointer test at runtime, the derived
-structural decision in the pure model. -/
-@[inline, specialize md] def ptrDec {md : Mode} (a b : Expr md) : Decidable (a = b) :=
-  match md with
-  | .anon => withPtrEqDecEq (@withPtrEq (Expr .anon)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
-  | .meta => withPtrEqDecEq (@withPtrEq (Expr .meta)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
-  | .source => withPtrEqDecEq (@withPtrEq (Expr .source)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
+/-- Structural `DecidableEq` with borrowed parameters, for `ptrDecStruct`'s
+pure-model fallback.  Defined before `instDecidableEqExpr_decEq_eq_decEqPtr`
+so it calls structural equality (never recursing back into `beqMemo`), and
+marked `@[noinline]` so `beqGoX` keeps its expression parameters borrowed. -/
+@[noinline, specialize md] def decEqB {md : Mode} (a b : @& Expr md) : Decidable (a = b) :=
+  instDecidableEqExpr a b
 
-/-- Does the entry at `key` identify the pair `(a, b)`?  The stored
-addresses are the filter; the stored objects, tested by identity, are
-the verification, and the proof behind a `true` is the entry's own.
-At runtime a passed filter is an identity match, so `ptrDec` decides
-by pointer and never walks. -/
-@[inline] def probeHit (m : BeqMap md) (key : Nat) (pa pb : USize) (a b : Expr md) :
+/-- Identity, decided, inside `Expr` equality itself: pointer identity at
+runtime, structural equality (`decEqB`) in the pure model.  Reached only
+after `pa == pb` has matched, so at runtime `withPtrEq` always returns
+`isTrue` and `decEqB` is never invoked. -/
+@[inline, specialize md] def ptrDecStruct {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+  match md with
+  | .anon => withPtrEqDecEq (@withPtrEq (Expr .anon)) (fun _ _ _ _ => rfl) a b (fun _ => decEqB a b)
+  | .meta => withPtrEqDecEq (@withPtrEq (Expr .meta)) (fun _ _ _ _ => rfl) a b (fun _ => decEqB a b)
+  | .source => withPtrEqDecEq (@withPtrEq (Expr .source)) (fun _ _ _ _ => rfl) a b (fun _ => decEqB a b)
+
+/-- Borrowed structural equality on universe-level lists, avoiding the
+reference-count increments of generic `List.beq` in `beqGoX`. -/
+def levelsBeq : (@& List Level) → (@& List Level) → Bool
+  | [], [] => true
+  | u :: us, v :: vs => u == v && levelsBeq us vs
+  | _, _ => false
+
+theorem levelsBeq_eq : ∀ us vs : List Level, levelsBeq us vs = (us == vs)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | u :: us, v :: vs => by
+    simp only [levelsBeq, BEq.beq, List.beq]
+    rw [levelsBeq_eq us vs]; rfl
+
+/-- Mix a pair of heap addresses into a slot index in a power-of-two table of
+size `mask + 1`. -/
+@[inline] def beqSlot (pa pb mask : USize) : USize :=
+  let h := ((pa >>> (3 : USize)) * (0x9E3779B97F4A7C15 : USize)) ^^^
+           ((pb >>> (3 : USize)) * (0xBF58476D1CE4E5B9 : USize))
+  (h ^^^ (h >>> (16 : USize))) &&& mask
+
+theorem usize_land_mask_lt {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
+    (hlt : cap < USize.size) (x : USize) :
+    (x &&& (cap - 1).toUSize).toNat < cap := by
+  obtain ⟨k, rfl⟩ := hpow
+  have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
+  have hsub : 2 ^ k - 1 < USize.size := by omega
+  rw [USize.toNat_and, USize.toNat_ofNat', Nat.mod_eq_of_lt hsub,
+    Nat.and_two_pow_sub_one_eq_mod]
+  exact Nat.mod_lt x.toNat hpos
+
+theorem cap16_lt_usize : 16 < USize.size := by
+  cases System.Platform.numBits_eq <;> simp [USize.size, *]
+
+theorem usize_toNat_sub_one {x : USize} (h : x ≠ 0) : (x - 1).toNat = x.toNat - 1 := by
+  have hpos : 0 < x.toNat := Nat.pos_of_ne_zero (fun hz => h (USize.toNat_inj.mp hz))
+  have hle : (1 : USize) ≤ x := by
+    rw [USize.le_iff_toNat_le, USize.toNat_one]; omega
+  rw [USize.toNat_sub_of_le _ _ hle, USize.toNat_one]
+
+/-- Linear-probe the SoA address arrays for an empty slot (returns `idx` with
+`idx.toNat < pas.size`), or return `pas.size.toUSize` if `(paNat, pbNat)` is
+already stored or the probe budget is exhausted.  All arrays are borrowed and
+the return value is an unboxed `USize`, allowing `BeqSt.recordEq` to reuse
+its `BeqSt.table` object and mutate all four arrays in place with zero heap
+allocation. -/
+def findBeqSlot (pas pbs : @& Array Nat) (hsz1 : pbs.size = pas.size)
+    (hpow : ∃ k, pas.size = 2 ^ k) (hlt : pas.size < USize.size)
+    (mask : USize) (hmask : mask = (pas.size - 1).toUSize)
+    (paNat pbNat : @& Nat) (idx : USize) (hidx : idx.toNat < pas.size) (fuel : USize) :
+    USize :=
+  if hf : fuel = 0 then
+    pas.size.toUSize
+  else
+    let k := pas.uget idx hidx
+    if k == 0 then idx
+    else if k == paNat && pbs.uget idx (hsz1 ▸ hidx) == pbNat then
+      pas.size.toUSize
+    else
+      let next := (idx + 1) &&& mask
+      have hnext : next.toNat < pas.size := by
+        dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
+      findBeqSlot pas pbs hsz1 hpow hlt mask hmask paNat pbNat next hnext (fuel - 1)
+termination_by fuel.toNat
+decreasing_by
+  have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
+  rw [usize_toNat_sub_one hf]
+  omega
+
+/-- Linear-probe the SoA arrays for `(paNat, pbNat)` and validate a match by
+pointer identity (`ptrDecStruct`). -/
+@[specialize md]
+def probeBeqLoop {md : Mode}
+    (pas pbs : @& Array Nat) (fsts snds : @& Array (Expr md))
+    (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size) (hsz3 : snds.size = pas.size)
+    (hpow : ∃ k, pas.size = 2 ^ k) (hlt : pas.size < USize.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
+    (mask : USize) (hmask : mask = (pas.size - 1).toUSize)
+    (paNat pbNat : @& Nat) (a b : @& Expr md)
+    (idx : USize) (hidx : idx.toNat < pas.size) (fuel : USize) :
     { h : Bool // h = true → a = b } :=
-  let p := m.getD key EqPair.dflt
-  if p.pa == pa && p.pb == pb then
-    match ptrDec p.fst a, ptrDec p.snd b with
-    | isTrue h1, isTrue h2 => ⟨true, fun _ => h1 ▸ h2 ▸ p.eq⟩
-    | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
-  else ⟨false, fun h => Bool.noConfusion h⟩
+  if hf : fuel = 0 then
+    ⟨false, fun h => Bool.noConfusion h⟩
+  else
+    let k := pas.uget idx hidx
+    if k == 0 then
+      ⟨false, fun h => Bool.noConfusion h⟩
+    else if k == paNat then
+      if pbs.uget idx (hsz1 ▸ hidx) == pbNat then
+        let hf1 : idx.toNat < fsts.size := hsz2 ▸ hidx
+        let hs1 : idx.toNat < snds.size := hsz3 ▸ hidx
+        match ptrDecStruct (fsts.uget idx hf1) a, ptrDecStruct (snds.uget idx hs1) b with
+        | isTrue h1, isTrue h2 =>
+          ⟨true, fun _ => by
+            change fsts[idx.toNat]'hf1 = a at h1
+            change snds[idx.toNat]'hs1 = b at h2
+            exact h1 ▸ h2 ▸ heq idx.toNat hf1 hs1⟩
+        | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
+      else
+        let next := (idx + 1) &&& mask
+        have hnext : next.toNat < pas.size := by
+          dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
+        probeBeqLoop pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt heq mask hmask
+          paNat pbNat a b next hnext (fuel - 1)
+    else
+      let next := (idx + 1) &&& mask
+      have hnext : next.toNat < pas.size := by
+        dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
+      probeBeqLoop pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt heq mask hmask
+        paNat pbNat a b next hnext (fuel - 1)
+termination_by fuel.toNat
+decreasing_by
+  all_goals
+    have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
+    rw [usize_toNat_sub_one hf]
+    omega
 
 /-! ### The memo discipline: memoise only what is shared
 
-The memo is the substitution walks' (`IxCK/Kernel/Cached/ExprOpsC.lean`,
-"The substitution walks"), and the tree has ONE such discipline: at
-every recursive child position `withExclusive`
-(`IxCK/Kernel/Exclusive.lean`) reads the count of the BORROWED
-node, and only a pair whose two nodes are both SHARED is probed and
-recorded — a pair with an exclusive side cannot be queried again
-within this comparison, so it costs no key, no probe and no entry.
-This is the official kernel's `expr_eq_fn::check_cache` guard
-(`src/kernel/expr_eq_fn.cpp`: `if (is_shared(a) && is_shared(b))` in
-front of the probe and the write), which an earlier record could
-not port because a Lean walk saw its arguments owned; now
-`withExclusive` reads a borrowed node's count, and `beqGoX`'s terms
-are borrowed already.
+At every recursive child position `withExcl` reads the reference count of
+the BORROWED node, and only a pair whose two nodes are both shared is probed
+and recorded — a pair with an exclusive side cannot be queried again within
+this comparison.  Every branch returns its state (`BeqSt md`) with the
+proof `s.ok = true ↔ a = b` behind `Squash`, so the descent allocates zero
+per-node result wrappers. -/
 
-The child step `enterBeq` plays `enter*P`'s part: the pointer test,
-the computed-word test, the leaf test, then the two exclusivity
-reads.  There is NO cutoff — the node budget that used to keep the
-table away from small comparisons was the tree's second heuristic
-cutoff after the walks' and went with it — so the table
-appears at the first shared/shared pair proved equal, the root pair
-is never asked (it reaches `beqGoX` past `beqMemo`'s pointer and word
-tests and cannot recur), and nothing bounds the table but the
-comparison's own end.  The entries are `EqPair`s (the pair, its two
-addresses, and its proof), the key is the packed address pair
-(`beqKey`), and a hit is validated by identity on BOTH stored objects
-(`probeHit`) — self-proving entries, so there is no table invariant
-and no lemma about the table at all.  Every branch returns
-`Decidable (a = b)` for its own `a`, `b`, and the memo is behind the
-quotient; `beqMemo_eq` is three lines, as it always was. -/
+/-- The state the descent threads, verdict and memo in one word: `fail` once
+a pair proved unequal, `empty` before the first recorded pair, `one` for a
+single recorded shared pair (avoiding array allocation on small DAGs), and
+`table` storing four flat SoA arrays directly in the constructor (zero
+intermediate table wrapper, zero `EqPair`/`AssocList.cons` allocation, and
+in-place `reset`/`reuse` updates on insert). -/
+inductive BeqSt (md : Mode) where
+  | fail
+  | empty
+  | one (pa pb : USize) (fst snd : Expr md) (eq : fst = snd)
+  | table (pas pbs : Array Nat) (fsts snds : Array (Expr md)) (size : Nat)
+      (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
+      (hsz3 : snds.size = pas.size) (hpow : ∃ k, pas.size = 2 ^ k)
+      (hlt : pas.size < USize.size)
+      (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
 
-/-- The raw result of one node's comparison: the decision and the
-memo (absent until the first recorded pair). -/
-structure BeqResX (a b : Expr md) where
-  dec : Decidable (a = b)
-  map : Option (BeqMap md)
+/-- Is the comparison still going (no unequal pair found)? -/
+@[inline] def BeqSt.ok : BeqSt md → Bool
+  | .fail => false
+  | _ => true
 
-/-- The result as the descent returns it: the raw result behind a
-quotient identifying all of them, so that it is a subsingleton — the
-decision is one (`Decidable` is a subsingleton) and the state is
-unobservable.  Erased by the compiler. -/
-abbrev BeqOutX (a b : Expr md) := Squash (BeqResX a b)
+def BeqSt.mkEmptyTable {md : Mode} (cap : Nat)
+    (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) : BeqSt md :=
+  let dflt : Expr md := .bvar 0
+  .table (Array.replicate cap 0) (Array.replicate cap 0)
+    (Array.replicate cap dflt) (Array.replicate cap dflt)
+    0 (by simp) (by simp) (by simp) (by simpa using hpow) (by simpa using hlt)
+    (by intro i h1 h2; simp)
 
-@[inline] def BeqOutX.mk {a b : Expr md} (d : Decidable (a = b)) (map : Option (BeqMap md)) :
+theorem BeqSt.mkEmptyTable_ok {md : Mode} (cap : Nat)
+    (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) :
+    (BeqSt.mkEmptyTable (md := md) cap hpow hlt).ok = true := rfl
+
+@[inline, specialize md]
+def BeqSt.insertTableNoGrow {md : Mode} (st : BeqSt md)
+    (pa pb : USize) (paNat pbNat : @& Nat) (a b : @& Expr md) (hab : a = b) : BeqSt md :=
+  match st with
+  | .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq =>
+    let mask := (pas.size - 1).toUSize
+    let idx := beqSlot pa pb mask
+    have hidx : idx.toNat < pas.size := usize_land_mask_lt hpow hlt _
+    let slot := findBeqSlot pas pbs hsz1 hpow hlt mask rfl paNat pbNat idx hidx pas.size.toUSize
+    if hslot : slot.toNat < pas.size then
+      let pas' := pas.uset slot paNat hslot
+      let pbs' := pbs.uset slot pbNat (hsz1 ▸ hslot)
+      let fsts' := fsts.uset slot a (hsz2 ▸ hslot)
+      let snds' := snds.uset slot b (hsz3 ▸ hslot)
+      .table pas' pbs' fsts' snds' (size + 1)
+        (by simp [pas', pbs', hsz1])
+        (by simp [pas', fsts', hsz2])
+        (by simp [pas', snds', hsz3])
+        (by simpa [pas'] using hpow)
+        (by simpa [pas'] using hlt)
+        (by
+          intro i h1 h2
+          simp only [fsts', snds', Array.uset]
+          by_cases hi : slot.toNat = i
+          · subst hi; simp [hab]
+          · simp [Array.getElem_set, hi]
+            exact heq i (by simpa [fsts'] using h1) (by simpa [snds'] using h2))
+    else
+      .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq
+  | other => other
+
+theorem BeqSt.insertTableNoGrow_ok {md : Mode} (st : BeqSt md)
+    (hok : st.ok = true) (pa pb : USize) (paNat pbNat : Nat)
+    (a b : Expr md) (hab : a = b) :
+    (st.insertTableNoGrow pa pb paNat pbNat a b hab).ok = true := by
+  cases st with
+  | fail => cases hok
+  | empty | one _ _ _ _ _ => rfl
+  | table _ _ _ _ _ _ _ _ _ _ _ =>
+    simp only [BeqSt.insertTableNoGrow]
+    split <;> rfl
+
+@[specialize md]
+def BeqSt.rehashLoop {md : Mode}
+    (oldPas oldPbs : @& Array Nat) (oldFsts oldSnds : @& Array (Expr md))
+    (hsz1 : oldPbs.size = oldPas.size) (hsz2 : oldFsts.size = oldPas.size)
+    (hsz3 : oldSnds.size = oldPas.size) (hlt : oldPas.size < USize.size)
+    (heq : ∀ (i : Nat) (h1 : i < oldFsts.size) (h2 : i < oldSnds.size), oldFsts[i] = oldSnds[i])
+    (i : USize) (acc : BeqSt md) : BeqSt md :=
+  if hi : i.toNat < oldPas.size then
+    let paNat := oldPas.uget i hi
+    let acc' :=
+      if paNat == 0 then acc
+      else
+        let pbNat := oldPbs.uget i (hsz1 ▸ hi)
+        let hf1 : i.toNat < oldFsts.size := hsz2 ▸ hi
+        let hs1 : i.toNat < oldSnds.size := hsz3 ▸ hi
+        let a := oldFsts.uget i hf1
+        let b := oldSnds.uget i hs1
+        acc.insertTableNoGrow paNat.toUSize pbNat.toUSize paNat pbNat a b (heq i.toNat hf1 hs1)
+    BeqSt.rehashLoop oldPas oldPbs oldFsts oldSnds hsz1 hsz2 hsz3 hlt heq (i + 1) acc'
+  else acc
+termination_by oldPas.size - i.toNat
+decreasing_by
+  have hlt' := hlt
+  simp only [USize.size] at hlt'
+  have hinc : (i + 1).toNat = i.toNat + 1 := by
+    rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+theorem BeqSt.rehashLoop_ok {md : Mode}
+    (oldPas oldPbs : Array Nat) (oldFsts oldSnds : Array (Expr md))
+    (hsz1 : oldPbs.size = oldPas.size) (hsz2 : oldFsts.size = oldPas.size)
+    (hsz3 : oldSnds.size = oldPas.size) (hlt : oldPas.size < USize.size)
+    (heq : ∀ (i : Nat) (h1 : i < oldFsts.size) (h2 : i < oldSnds.size), oldFsts[i] = oldSnds[i])
+    (i : USize) (acc : BeqSt md) (hok : acc.ok = true) :
+    (BeqSt.rehashLoop oldPas oldPbs oldFsts oldSnds hsz1 hsz2 hsz3 hlt heq i acc).ok = true := by
+  unfold BeqSt.rehashLoop
+  split
+  · next hi =>
+    apply BeqSt.rehashLoop_ok
+    split
+    · exact hok
+    · exact BeqSt.insertTableNoGrow_ok _ hok ..
+  · exact hok
+termination_by oldPas.size - i.toNat
+decreasing_by
+  have hlt' := hlt
+  simp only [USize.size] at hlt'
+  have hinc : (i + 1).toNat = i.toNat + 1 := by
+    rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+@[noinline, specialize md]
+def BeqSt.growAndInsert {md : Mode}
+    (pas pbs : Array Nat) (fsts snds : Array (Expr md)) (size : Nat)
+    (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
+    (hsz3 : snds.size = pas.size) (hpow : ∃ k, pas.size = 2 ^ k)
+    (hlt : pas.size < USize.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
+    (pa pb : USize) (a b : @& Expr md) (hab : a = b) : BeqSt md :=
+  let grown :=
+    if hlt2 : pas.size * 2 < USize.size then
+      let hpow2 : ∃ k, pas.size * 2 = 2 ^ k := by
+        obtain ⟨k, hk⟩ := hpow
+        exact ⟨k + 1, by rw [hk, Nat.pow_succ]⟩
+      let fresh := BeqSt.mkEmptyTable (pas.size * 2) hpow2 hlt2
+      BeqSt.rehashLoop pas pbs fsts snds hsz1 hsz2 hsz3 hlt heq 0 fresh
+    else
+      .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq
+  grown.insertTableNoGrow pa pb pa.toNat pb.toNat a b hab
+
+theorem BeqSt.growAndInsert_ok {md : Mode}
+    (pas pbs : Array Nat) (fsts snds : Array (Expr md)) (size : Nat)
+    (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
+    (hsz3 : snds.size = pas.size) (hpow : ∃ k, pas.size = 2 ^ k)
+    (hlt : pas.size < USize.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
+    (pa pb : USize) (a b : Expr md) (hab : a = b) :
+    (BeqSt.growAndInsert pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq pa pb a b hab).ok = true := by
+  unfold BeqSt.growAndInsert
+  apply BeqSt.insertTableNoGrow_ok
+  split
+  · exact BeqSt.rehashLoop_ok _ _ _ _ _ _ _ _ _ _ _ (BeqSt.mkEmptyTable_ok ..)
+  · rfl
+
+/-- Probe the memo state for `(pa, pb)` / `(a, b)`.  Not inlined, with all
+arguments borrowed so `beqGoX` keeps its expression parameters borrowed. -/
+@[noinline, specialize md]
+def probeHitSt {md : Mode} (st : @& BeqSt md) (pa pb : USize) (a b : @& Expr md) :
+    { h : Bool // h = true → a = b } :=
+  match st with
+  | .one pa1 pb1 a1 b1 h1 =>
+    if pa1 == pa && pb1 == pb then
+      match ptrDecStruct a1 a, ptrDecStruct b1 b with
+      | isTrue ha, isTrue hb => ⟨true, fun _ => ha ▸ hb ▸ h1⟩
+      | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
+    else ⟨false, fun h => Bool.noConfusion h⟩
+  | .table pas pbs fsts snds _ hsz1 hsz2 hsz3 hpow hlt heq =>
+    if pa == 0 then ⟨false, fun h => Bool.noConfusion h⟩
+    else
+      let mask := (pas.size - 1).toUSize
+      let idx := beqSlot pa pb mask
+      have hidx : idx.toNat < pas.size := usize_land_mask_lt hpow hlt _
+      probeBeqLoop pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt heq mask rfl
+        pa.toNat pb.toNat a b idx hidx pas.size.toUSize
+  | _ => ⟨false, fun h => Bool.noConfusion h⟩
+
+/-- Record a proved-equal shared pair into the memo state from borrowed
+expression arguments.  Not inlined so `beqGoX` keeps its parameters borrowed.
+On the common `.table` non-growing path, `findBeqSlot` runs borrowed and the
+four `uset`s plus `.table` reconstruction reuse both the arrays and the
+`BeqSt.table` constructor in place with zero heap allocation. -/
+@[noinline, specialize md]
+def BeqSt.recordEq {md : Mode} (st : BeqSt md) (a b : @& Expr md)
+    (pa pb : USize) (h : a = b) : BeqSt md :=
+  if pa == 0 then
+    match st with
+    | .fail => .empty
+    | other => other
+  else
+    match st with
+    | .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq =>
+      if (size + 1) * 2 > pas.size then
+        BeqSt.growAndInsert pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq pa pb a b h
+      else
+        let mask := (pas.size - 1).toUSize
+        let idx := beqSlot pa pb mask
+        have hidx : idx.toNat < pas.size := usize_land_mask_lt hpow hlt _
+        let paNat := pa.toNat
+        let pbNat := pb.toNat
+        let slot := findBeqSlot pas pbs hsz1 hpow hlt mask rfl paNat pbNat idx hidx pas.size.toUSize
+        if hslot : slot.toNat < pas.size then
+          let pas' := pas.uset slot paNat hslot
+          let pbs' := pbs.uset slot pbNat (hsz1 ▸ hslot)
+          let fsts' := fsts.uset slot a (hsz2 ▸ hslot)
+          let snds' := snds.uset slot b (hsz3 ▸ hslot)
+          .table pas' pbs' fsts' snds' (size + 1)
+            (by simp [pas', pbs', hsz1])
+            (by simp [pas', fsts', hsz2])
+            (by simp [pas', snds', hsz3])
+            (by simpa [pas'] using hpow)
+            (by simpa [pas'] using hlt)
+            (by
+              intro i h1 h2
+              simp only [fsts', snds', Array.uset]
+              by_cases hi : slot.toNat = i
+              · subst hi; simp [h]
+              · simp [Array.getElem_set, hi]
+                exact heq i (by simpa [fsts'] using h1) (by simpa [snds'] using h2))
+        else
+          .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq
+    | .one pa1 pb1 a1 b1 h1 =>
+      if pa1 == pa && pb1 == pb then .one pa1 pb1 a1 b1 h1
+      else
+        let t0 := BeqSt.mkEmptyTable 16 ⟨4, rfl⟩ cap16_lt_usize
+        let t1 := t0.insertTableNoGrow pa1 pb1 pa1.toNat pb1.toNat a1 b1 h1
+        t1.insertTableNoGrow pa pb pa.toNat pb.toNat a b h
+    | _ => .one pa pb a b h
+
+theorem BeqSt.recordEq_ok {md : Mode} (st : BeqSt md) (a b : Expr md)
+    (pa pb : USize) (h : a = b) : (st.recordEq a b pa pb h).ok = true := by
+  unfold BeqSt.recordEq
+  split
+  · cases st <;> rfl
+  · cases st with
+    | fail | empty => rfl
+    | one _ _ _ _ _ =>
+      dsimp only
+      split
+      · rfl
+      · exact BeqSt.insertTableNoGrow_ok _
+          (BeqSt.insertTableNoGrow_ok _ (BeqSt.mkEmptyTable_ok ..) ..) ..
+    | table _ _ _ _ _ _ _ _ _ _ _ =>
+      dsimp only
+      split
+      · exact BeqSt.growAndInsert_ok ..
+      · split <;> rfl
+
+/-- A state the descent may enter a node with: one that is not `fail`.
+A subtype, so the proof is erased and the descent's parameter is the `BeqSt`
+itself. -/
+abbrev BeqOk (md : Mode) := { s : BeqSt md // s.ok = true }
+
+/-- The result as the descent returns it: the state, with the proof that it
+is not `fail` exactly when the pair is equal, behind a quotient identifying
+all of them so that it is a subsingleton.  Subtype and quotient are erased:
+at runtime this is the `BeqSt` itself. -/
+abbrev BeqOutX {md : Mode} (a b : Expr md) :=
+  Squash { s : BeqSt md // s.ok = true ↔ a = b }
+
+/-- An equal pair: the state passes through. -/
+@[inline] def BeqOutX.yes {md : Mode} {a b : Expr md} (st : BeqOk md) (h : a = b) :
     BeqOutX a b :=
-  Quot.mk _ ⟨d, map⟩
+  Quot.mk _ ⟨st.1, fun _ => h, fun _ => st.2⟩
 
-/-- The write-back: the entry under its key, in the table or in a
-fresh one. -/
-@[inline] def BeqMap.record (mp : Option (BeqMap md)) (key : Nat) (p : EqPair md) : Option (BeqMap md) :=
-  match mp with
-  | none => some (({} : BeqMap md).insert key p)
-  | some m => some (m.insert key p)
+/-- An unequal pair: `fail`, and the memo is dropped. -/
+@[inline] def BeqOutX.no {md : Mode} {a b : Expr md} (h : ¬ a = b) : BeqOutX a b :=
+  Quot.mk _ ⟨.fail, fun e => Bool.noConfusion e, fun e => absurd e h⟩
 
-/-- The child step of `beqGoX`: pointer identity, the computed word,
-the leaf test, then the exclusivity of each side — an exclusive side
-means the pair cannot recur and the descent runs with the memo
-untouched; a shared/shared pair is probed, and recorded on a completed
-`true`.  The terms are borrowed, so the counts read are the counts of
-the references inside the terms (the requirement stated in
-`IxCK/Kernel/Cached/ExprOpsC.lean`; the check is the IR audit). -/
-@[inline] def enterBeq (map : Option (BeqMap md)) (a b : @& (Expr md))
-    (rec : Option (BeqMap md) → BeqOutX a b) : BeqOutX a b :=
+/-- A node's own decision, the state passing through on `isTrue`. -/
+@[inline] def BeqOutX.mk {md : Mode} {a b : Expr md} (d : Decidable (a = b)) (st : BeqOk md) :
+    BeqOutX a b :=
+  match d with
+  | isTrue h => .yes st h
+  | isFalse h => .no h
+
+/-- A child's result read as the parent's: the same state, the proof moved
+along an equivalence of the two equalities (erased). -/
+@[inline] def BeqOutX.cast {md : Mode} {a b c d : Expr md}
+    (r : BeqOutX a b) (e : (a = b) ↔ (c = d)) : BeqOutX c d :=
+  Squash.lift r fun r => Quot.mk _ ⟨r.1, r.2.trans e⟩
+
+/-- The child step of `beqGoX`: pointer identity, the single packed data word,
+the leaf test, then the exclusivity of each side — an exclusive side means
+the pair cannot recur and the descent runs with the memo untouched; a
+shared/shared pair is probed, and recorded on a completed `true`.  The terms
+are borrowed, so the counts read are the counts of the references inside the
+terms. -/
+@[inline] def enterBeq {md : Mode} (st : BeqOk md) (a b : @& Expr md)
+    (rec : BeqOk md → BeqOutX a b) : BeqOutX a b :=
   withAddr a fun pa => withAddr b fun pb =>
-  if pa == pb then .mk (ptrDec a b) map
+  if pa == pb then .mk (ptrDecStruct a b) st
   else if h : a.data != b.data then
-    .mk (isFalse (fun e => by subst e; simp at h)) map
-  else if h : a.hashW != b.hashW then
-    .mk (isFalse (fun e => by subst e; simp at h)) map
-  else if !beqRecursive a then rec map
+    .no (fun e => by subst e; simp at h)
+  else if !beqRecursive a then rec st
   else withExcl a fun ea =>
-    if ea then rec map
+    if ea then rec st
     else withExcl b fun eb =>
-    if eb then rec map
+    if eb then rec st
     else
       let hit : { h : Bool // h = true → a = b } :=
-        match map with
-        | some m => probeHit m (beqKey pa pb) pa pb a b
-        | none => ⟨false, fun h => Bool.noConfusion h⟩
-      if hh : hit.1 then .mk (isTrue (hit.2 hh)) map
-      else Squash.lift (rec map) fun r =>
-        match r.dec with
-        | isTrue h => .mk (isTrue h) (BeqMap.record r.map (beqKey pa pb) ⟨a, b, pa, pb, h⟩)
-        | d => .mk d r.map
+        match st.1 with
+        | .empty | .fail => ⟨false, fun h => Bool.noConfusion h⟩
+        | _ => probeHitSt st.1 pa pb a b
+      if hh : hit.1 then .yes st (hit.2 hh)
+      else Squash.lift (rec st) fun r =>
+        if h : r.1.ok then
+          .yes ⟨r.1.recordEq a b pa pb (r.2.mp h), BeqSt.recordEq_ok ..⟩ (r.2.mp h)
+        else Quot.mk _ r
 
-/-- The memoised structural descent: the constructor cases with the
-child step (`enterBeq`) in front of every recursive call — every
-branch returning `Decidable (a = b)` for its own `a`, `b` (the module
-docstring above says why that is the whole proof).  A completed
-`false` aborts the comparison at every level, so no unequal pair is
-ever re-queried and only proved-equal pairs are stored, as in the
-official kernel's `expr_eq_fn`.  The root pair reaches it past
-`beqMemo`'s pointer and word tests and is never asked.  The terms are
-borrowed (`@&`): the write-back is the only consumer that stores
-them, and owned terms cost a reference-count pair per node — and the
-exclusivity read would then answer `false` at every node
-(`IxCK/Kernel/Exclusive.lean`, "The borrowed-parameter
-requirement"). -/
-@[specialize md] def beqGoX (map : Option (BeqMap md)) (a b : @& (Expr md)) : BeqOutX a b :=
+/-- The memoised structural descent: the constructor cases with `enterBeq` in
+front of every recursive call.  An application compares its last argument
+first and then walks down the spine in tail position: when both functions
+are applications again, identical pointers short-circuit immediately and
+otherwise the descent continues directly without probing or word-testing
+intermediate partial applications.  A `false` aborts the comparison at every
+level (`fail`), so only proved-equal pairs are stored.  The terms are
+borrowed (`@&`). -/
+@[specialize md] def beqGoX {md : Mode} (st : BeqOk md) (a b : @& Expr md) : BeqOutX a b :=
   match a, b with
   | .bvar i, .bvar j =>
     .mk (if h : i = j then isTrue (by subst h; rfl)
-         else isFalse (fun e => h (Expr.bvar.inj e))) map
+         else isFalse (fun e => h (Expr.bvar.inj e))) st
   | .fvar i t, .fvar j u =>
     if h : i = j then
-      Squash.lift (enterBeq map t u fun m => beqGoX m t u) fun r =>
-        .mk (match r.dec with
-          | isTrue h' => isTrue (by subst h; subst h'; rfl)
-          | isFalse h' => isFalse (fun e => h' (Expr.fvar.inj e).2))
-          r.map
-    else .mk (isFalse (fun e => h (Expr.fvar.inj e).1)) map
+      (enterBeq st t u fun s => beqGoX s t u).cast
+        ⟨fun h' => by subst h; subst h'; rfl, fun e => (Expr.fvar.inj e).2⟩
+    else .no (fun e => h (Expr.fvar.inj e).1)
   | .sort u, .sort v =>
     .mk (if h : u == v then isTrue (by rw [beq_iff_eq.mp h])
-         else isFalse (fun e => h (beq_iff_eq.mpr (Expr.sort.inj e)))) map
+         else isFalse (fun e => h (beq_iff_eq.mpr (Expr.sort.inj e)))) st
   | .const n us, .const m vs =>
-    .mk (if h : n == m && us == vs then
+    .mk (if h : n == m && levelsBeq us vs then
            isTrue (by
              have h1 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).1
-             have h2 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).2
+             have h2' := (Bool.and_eq_true_iff.mp h).2
+             rw [levelsBeq_eq] at h2'
+             have h2 := beq_iff_eq.mp h2'
              rw [h1, h2])
          else isFalse (fun e => h (by
            obtain ⟨h1, h2⟩ := Expr.const.inj e
-           subst h1; subst h2; simp))) map
+           subst h1; subst h2; simp [levelsBeq_eq]))) st
   | .app f x, .app g y =>
-    Squash.lift (enterBeq map f g fun m => beqGoX m f g) fun r₁ =>
-      match r₁.dec with
-      | isFalse h => .mk (isFalse (fun e => h (Expr.app.inj e).1)) r₁.map
-      | isTrue h => Squash.lift (enterBeq r₁.map x y fun m => beqGoX m x y) fun r₂ =>
-        .mk (match r₂.dec with
-          | isTrue h' => isTrue (by subst h; subst h'; rfl)
-          | isFalse h' => isFalse (fun e => h' (Expr.app.inj e).2))
-          r₂.map
+    Squash.lift (enterBeq st x y fun s => beqGoX s x y) fun r₁ =>
+      if h₁ : r₁.1.ok then
+        have hx : x = y := r₁.2.mp h₁
+        let rf : BeqOutX f g :=
+          if hf : f.beqIsApp then
+            if hg : g.beqIsApp then
+              withAddr f fun pf => withAddr g fun pg =>
+              if pf == pg then .mk (ptrDecStruct f g) ⟨r₁.1, h₁⟩
+              else beqGoX ⟨r₁.1, h₁⟩ f g
+            else .no (fun e => by subst e; exact hg hf)
+          else enterBeq ⟨r₁.1, h₁⟩ f g fun s => beqGoX s f g
+        rf.cast ⟨fun h' => by subst hx; subst h'; rfl, fun e => (Expr.app.inj e).1⟩
+      else .no (fun e => h₁ (r₁.2.mpr (Expr.app.inj e).2))
   | .lam t b m, .lam t' b' m' =>
     if h : m = m' then
-      Squash.lift (enterBeq map t t' fun mp => beqGoX mp t t') fun r₁ =>
-        match r₁.dec with
-        | isFalse h₁ => .mk (isFalse (fun e => h₁ (Expr.lam.inj e).1)) r₁.map
-        | isTrue h₁ => Squash.lift (enterBeq r₁.map b b' fun mp => beqGoX mp b b') fun r₂ =>
-          .mk (match r₂.dec with
-            | isTrue h₂ => isTrue (by subst h; subst h₁; subst h₂; rfl)
-            | isFalse h₂ => isFalse (fun e => h₂ (Expr.lam.inj e).2.1))
-            r₂.map
-    else .mk (isFalse (fun e => h (Expr.lam.inj e).2.2)) map
+      Squash.lift (enterBeq st t t' fun s => beqGoX s t t') fun r₁ =>
+        if h₁ : r₁.1.ok then
+          have ht : t = t' := r₁.2.mp h₁
+          (enterBeq ⟨r₁.1, h₁⟩ b b' fun s => beqGoX s b b').cast
+            ⟨fun h' => by subst h; subst ht; subst h'; rfl, fun e => (Expr.lam.inj e).2.1⟩
+        else .no (fun e => h₁ (r₁.2.mpr (Expr.lam.inj e).1))
+    else .no (fun e => h (Expr.lam.inj e).2.2)
   | .forallE t b m, .forallE t' b' m' =>
     if h : m = m' then
-      Squash.lift (enterBeq map t t' fun mp => beqGoX mp t t') fun r₁ =>
-        match r₁.dec with
-        | isFalse h₁ => .mk (isFalse (fun e => h₁ (Expr.forallE.inj e).1)) r₁.map
-        | isTrue h₁ => Squash.lift (enterBeq r₁.map b b' fun mp => beqGoX mp b b') fun r₂ =>
-          .mk (match r₂.dec with
-            | isTrue h₂ => isTrue (by subst h; subst h₁; subst h₂; rfl)
-            | isFalse h₂ => isFalse (fun e => h₂ (Expr.forallE.inj e).2.1))
-            r₂.map
-    else .mk (isFalse (fun e => h (Expr.forallE.inj e).2.2)) map
+      Squash.lift (enterBeq st t t' fun s => beqGoX s t t') fun r₁ =>
+        if h₁ : r₁.1.ok then
+          have ht : t = t' := r₁.2.mp h₁
+          (enterBeq ⟨r₁.1, h₁⟩ b b' fun s => beqGoX s b b').cast
+            ⟨fun h' => by subst h; subst ht; subst h'; rfl, fun e => (Expr.forallE.inj e).2.1⟩
+        else .no (fun e => h₁ (r₁.2.mpr (Expr.forallE.inj e).1))
+    else .no (fun e => h (Expr.forallE.inj e).2.2)
   | .letE t v b l, .letE t' v' b' l' =>
     if h : l = l' then
-      Squash.lift (enterBeq map t t' fun mp => beqGoX mp t t') fun r₁ =>
-        match r₁.dec with
-        | isFalse h₁ => .mk (isFalse (fun e => h₁ (Expr.letE.inj e).1)) r₁.map
-        | isTrue h₁ => Squash.lift (enterBeq r₁.map v v' fun mp => beqGoX mp v v') fun r₂ =>
-          match r₂.dec with
-          | isFalse h₂ => .mk (isFalse (fun e => h₂ (Expr.letE.inj e).2.1)) r₂.map
-          | isTrue h₂ => Squash.lift (enterBeq r₂.map b b' fun mp => beqGoX mp b b') fun r₃ =>
-            .mk (match r₃.dec with
-              | isTrue h₃ => isTrue (by subst h; subst h₁; subst h₂; subst h₃; rfl)
-              | isFalse h₃ => isFalse (fun e => h₃ (Expr.letE.inj e).2.2.1))
-              r₃.map
-    else .mk (isFalse (fun e => h (Expr.letE.inj e).2.2.2)) map
+      Squash.lift (enterBeq st t t' fun s => beqGoX s t t') fun r₁ =>
+        if h₁ : r₁.1.ok then
+          have ht : t = t' := r₁.2.mp h₁
+          Squash.lift (enterBeq ⟨r₁.1, h₁⟩ v v' fun s => beqGoX s v v') fun r₂ =>
+            if h₂ : r₂.1.ok then
+              have hv : v = v' := r₂.2.mp h₂
+              (enterBeq ⟨r₂.1, h₂⟩ b b' fun s => beqGoX s b b').cast
+                ⟨fun h' => by subst h; subst ht; subst hv; subst h'; rfl,
+                 fun e => (Expr.letE.inj e).2.2.1⟩
+            else .no (fun e => h₂ (r₂.2.mpr (Expr.letE.inj e).2.1))
+        else .no (fun e => h₁ (r₁.2.mpr (Expr.letE.inj e).1))
+    else .no (fun e => h (Expr.letE.inj e).2.2.2)
   | .lit l, .lit l' =>
     .mk (match Literal.ptrDec l l' with
          | isTrue h => isTrue (by subst h; rfl)
-         | isFalse h => isFalse (fun e => h (Expr.lit.inj e))) map
+         | isFalse h => isFalse (fun e => h (Expr.lit.inj e))) st
   | .proj s i e, .proj s' i' e' =>
     if h : s == s' && i == i' then
-      Squash.lift (enterBeq map e e' fun mp => beqGoX mp e e') fun r =>
-        .mk (match r.dec with
-          | isTrue h' =>
-            isTrue (by
-              have h1 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).1
-              have h2 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).2
-              rw [h1, h2, h'])
-          | isFalse h' => isFalse (fun e => h' (Expr.proj.inj e).2.2))
-          r.map
-    else .mk (isFalse (fun e => h (by
+      (enterBeq st e e' fun mp => beqGoX mp e e').cast
+        ⟨fun h' => by
+          have h1 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).1
+          have h2 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).2
+          rw [h1, h2, h'],
+         fun e => (Expr.proj.inj e).2.2⟩
+    else .no (fun e => h (by
       obtain ⟨h1, h2, _⟩ := Expr.proj.inj e
-      subst h1; subst h2; simp))) map
-  | a', b' => .mk (instDecidableEqExpr a' b') map
+      subst h1; subst h2; simp))
+  | .bvar .., .fvar .. | .bvar .., .sort .. | .bvar .., .const ..
+  | .bvar .., .app .. | .bvar .., .lam .. | .bvar .., .forallE ..
+  | .bvar .., .letE .. | .bvar .., .lit .. | .bvar .., .proj ..
+  | .fvar .., .bvar .. | .fvar .., .sort .. | .fvar .., .const ..
+  | .fvar .., .app .. | .fvar .., .lam .. | .fvar .., .forallE ..
+  | .fvar .., .letE .. | .fvar .., .lit .. | .fvar .., .proj ..
+  | .sort .., .bvar .. | .sort .., .fvar .. | .sort .., .const ..
+  | .sort .., .app .. | .sort .., .lam .. | .sort .., .forallE ..
+  | .sort .., .letE .. | .sort .., .lit .. | .sort .., .proj ..
+  | .const .., .bvar .. | .const .., .fvar .. | .const .., .sort ..
+  | .const .., .app .. | .const .., .lam .. | .const .., .forallE ..
+  | .const .., .letE .. | .const .., .lit .. | .const .., .proj ..
+  | .app .., .bvar .. | .app .., .fvar .. | .app .., .sort ..
+  | .app .., .const .. | .app .., .lam .. | .app .., .forallE ..
+  | .app .., .letE .. | .app .., .lit .. | .app .., .proj ..
+  | .lam .., .bvar .. | .lam .., .fvar .. | .lam .., .sort ..
+  | .lam .., .const .. | .lam .., .app .. | .lam .., .forallE ..
+  | .lam .., .letE .. | .lam .., .lit .. | .lam .., .proj ..
+  | .forallE .., .bvar .. | .forallE .., .fvar .. | .forallE .., .sort ..
+  | .forallE .., .const .. | .forallE .., .app .. | .forallE .., .lam ..
+  | .forallE .., .letE .. | .forallE .., .lit .. | .forallE .., .proj ..
+  | .letE .., .bvar .. | .letE .., .fvar .. | .letE .., .sort ..
+  | .letE .., .const .. | .letE .., .app .. | .letE .., .lam ..
+  | .letE .., .forallE .. | .letE .., .lit .. | .letE .., .proj ..
+  | .lit .., .bvar .. | .lit .., .fvar .. | .lit .., .sort ..
+  | .lit .., .const .. | .lit .., .app .. | .lit .., .lam ..
+  | .lit .., .forallE .. | .lit .., .letE .. | .lit .., .proj ..
+  | .proj .., .bvar .. | .proj .., .fvar .. | .proj .., .sort ..
+  | .proj .., .const .. | .proj .., .app .. | .proj .., .lam ..
+  | .proj .., .forallE .. | .proj .., .letE .. | .proj .., .lit .. =>
+    .no (fun e => by cases e)
 termination_by structural a
 
-/-- The descent's decision, from a fresh state (no table: the first
-shared/shared pair proved equal creates it). -/
-@[specialize md] def beqDec (a b : Expr md) : Decidable (a = b) :=
-  Squash.lift (beqGoX none a b) fun r => r.dec
+/-- The descent's decision, from a fresh state (`BeqSt.empty`). -/
+@[specialize md] def beqDec {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+  Squash.lift (beqGoX ⟨.empty, rfl⟩ a b) fun r => decidable_of_iff _ r.2
 
-/-- The executed equality: pointer test, computed-word test, then the
-memoised descent.  The implementation of `beq`; `beqMemo_eq` proves
-it is `decide (a = b)`. -/
+/-- The executed equality: pointer test, single packed-word test, then the
+memoised descent.  The implementation of both `beq` (`beq_eq_beqMemo`) and
+`DecidableEq` (`instDecidableEqExpr_decEq_eq_decEqPtr`). -/
 @[inline, specialize md] def beqMemo {md : Mode} (a b : Expr md) : Bool :=
   match md with
-  | .anon => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
-  | .meta => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
-  | .source => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .anon => withPtrEq a b (fun _ => if a.data == b.data then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .meta => withPtrEq a b (fun _ => if a.data == b.data then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .source => withPtrEq a b (fun _ => if a.data == b.data then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
 
-/-- The executed equality is the specification: `withPtrEq a b k h`
-is *defined* as `k ()`, the word guard cannot reject an equal pair,
-and `beqDec` is *a* decision of `a = b`, hence *the* decision. -/
-theorem beqMemo_eq (a b : Expr md) : beqMemo a b = decide (a = b) := by
+/-- The executed equality decides `a = b`. -/
+theorem beqMemo_iff (a b : Expr md) : beqMemo a b = true ↔ a = b := by
   cases md <;>
-    show (if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) = decide (a = b) <;>
-    rw [Subsingleton.elim (beqDec a b) (instDecidableEqExpr a b)] <;>
+    show (if a.data == b.data then @decide (a = b) (beqDec a b) else false) = true ↔ a = b <;>
     by_cases h : a = b
   · subst h; simp
   · simp [h]
@@ -1418,6 +1748,33 @@ theorem beqMemo_eq (a b : Expr md) : beqMemo a b = decide (a = b) := by
   · simp [h]
   · subst h; simp
   · simp [h]
+
+/-- Pointer-first, memoised `DecidableEq (Expr md)`, backed by `beqMemo`. -/
+@[inline, specialize md] def decEqPtr {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+  decidable_of_iff (beqMemo a b = true) (beqMemo_iff a b)
+
+/-- Replace derived structural `DecidableEq (Expr md)` with pointer-first,
+memoised `decEqPtr` in compiled code via `@[csimp]`. -/
+@[csimp] theorem instDecidableEqExpr_decEq_eq_decEqPtr :
+    @instDecidableEqExpr.decEq = @Expr.decEqPtr := by
+  funext md a b; exact Subsingleton.elim _ _
+
+/-- Identity, decided: the pointer test at runtime, `decEqPtr` as fallback.
+Used by downstream memo tables (`IxCK/Kernel/Cached/ExprOpsC.lean`) to
+validate address hits by identity. -/
+@[inline, specialize md] def ptrDec {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+  match md with
+  | .anon => withPtrEqDecEq (@withPtrEq (Expr .anon)) (fun _ _ _ _ => rfl) a b (fun _ => decEqPtr a b)
+  | .meta => withPtrEqDecEq (@withPtrEq (Expr .meta)) (fun _ _ _ _ => rfl) a b (fun _ => decEqPtr a b)
+  | .source => withPtrEqDecEq (@withPtrEq (Expr .source)) (fun _ _ _ _ => rfl) a b (fun _ => decEqPtr a b)
+
+/-- The executed equality is the specification: `withPtrEq a b k h`
+is *defined* as `k ()`, the word guard cannot reject an equal pair,
+and `beqDec` is *a* decision of `a = b`, hence *the* decision. -/
+theorem beqMemo_eq (a b : Expr md) : beqMemo a b = decide (a = b) := by
+  by_cases h : a = b
+  · simp [h, (beqMemo_iff b b).mpr rfl]
+  · simp [h, show beqMemo a b ≠ true from fun h' => h ((beqMemo_iff a b).mp h')]
 
 /-- The executed structural equality.  Definitionally `decide (a = b)`,
 hence definitionally the `BEq` any `DecidableEq` type has, with
@@ -1489,4 +1846,3 @@ a fresh one above it.  Same value either way (`mkBvar_eq`). -/
 end Expr
 
 end Ix.Kernel
-

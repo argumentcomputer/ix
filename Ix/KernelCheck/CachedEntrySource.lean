@@ -83,15 +83,15 @@ set_option warn.classDefReducibility false in
 
 @[noinline] def fastWhnfCoreSource (fe : FEnv .source) (fuel : Nat) (c : Bool)
     (d : Nat) (e : Expr .source) : CheckCM .source (Expr .source) :=
-  fastWhnfCore .verified fe fuel c d e
+  fastWhnfCore .verified fe (natLitSupportedF fe) (strLitSupportedF fe) fuel c d e
 
 @[noinline] def fastDefeqSource (fe : FEnv .source) (fuel : Nat) (d : Nat)
     (a b : Expr .source) : CheckCM .source Bool :=
-  fastDefeq .verified fe fuel d a b
+  fastDefeq .verified fe (natLitSupportedF fe) (strLitSupportedF fe) fuel d a b
 
 @[noinline] def fastInferSource (fe : FEnv .source) (fuel : Nat) (d : Nat)
     (e : Expr .source) : CheckCM .source (Expr .source) :=
-  fastInfer .verified fe fuel d e
+  fastInfer .verified fe (natLitSupportedF fe) (strLitSupportedF fe) fuel d e
 
 end Ix.KernelCheck.CachedEntrySource
 
