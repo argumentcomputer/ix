@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Checker.Circuit
+import all Init.Util
 
 @[expose] public section
 
@@ -40,6 +41,19 @@ native Lean (`leanc -O3`) and certified `IxCC` x86-64 (`--nat-cells`) execution:
 set_option autoImplicit false
 
 namespace Ix.Kernel
+
+/-! ## Proved Lean-C `@[csimp]` Fast `Nat.blt`/`Nat.ble` (Zero Kernel-Term Change for `IxCC`) -/
+
+@[inline] def natBltFastNT (a b : Nat) : Bool := decide (a < b)
+@[inline] def natBleFastNT (a b : Nat) : Bool := decide (a ≤ b)
+
+@[csimp] theorem natBlt_eq_fast : @Nat.blt = @natBltFastNT := by
+  funext a b; unfold natBltFastNT
+  exact Bool.eq_iff_iff.mpr (by simp [Nat.blt_eq])
+
+@[csimp] theorem natBle_eq_fast : @Nat.ble = @natBleFastNT := by
+  funext a b; unfold natBleFastNT
+  exact Bool.eq_iff_iff.mpr (by simp [Nat.ble_eq])
 
 /-! ## Unboxed 63-bit hashing and packed 50-bit metadata helpers -/
 
@@ -118,6 +132,35 @@ def hHashBytesLoop (bs : Array UInt8) (len : Nat) : Nat → Nat → UInt64 → U
            (b4 <<< (32 : UInt64)) ||| (b5 <<< (40 : UInt64)) ||| (b6 <<< (48 : UInt64)) |||
            ((b7 &&& (0x7F : UInt64)) <<< (56 : UInt64))
   hMixHash w (UInt64.ofNat len &&& hHashMask63)
+
+@[inline] def byteAt0Fast (ba : ByteArray) (i : Nat) : UInt8 :=
+  if h : i < ba.size then ba.get i h else (0 : UInt8)
+
+private theorem byteAt0Fast_eq_getD (ba : ByteArray) (i : Nat) :
+    byteAt0Fast ba i = ba.data.getD i (0 : UInt8) := by
+  unfold byteAt0Fast Array.getD
+  rfl
+
+/-- Zero-allocation `ByteArray` header hash using `ByteArray.get` (avoids `lean_byte_array_data`
+boxing/copying the entire `ByteArray` into a fresh `Array UInt8` on every hash!). -/
+@[inline] def hHashByteArrayFast (ba : ByteArray) : UInt64 :=
+  let len := ba.size
+  let b0 := (byteAt0Fast ba 0).toUInt64
+  let b1 := (byteAt0Fast ba 1).toUInt64
+  let b2 := (byteAt0Fast ba 2).toUInt64
+  let b3 := (byteAt0Fast ba 3).toUInt64
+  let b4 := (byteAt0Fast ba 4).toUInt64
+  let b5 := (byteAt0Fast ba 5).toUInt64
+  let b6 := (byteAt0Fast ba 6).toUInt64
+  let b7 := (byteAt0Fast ba 7).toUInt64
+  let w := b0 ||| (b1 <<< (8 : UInt64)) ||| (b2 <<< (16 : UInt64)) ||| (b3 <<< (24 : UInt64)) |||
+           (b4 <<< (32 : UInt64)) ||| (b5 <<< (40 : UInt64)) ||| (b6 <<< (48 : UInt64)) |||
+           ((b7 &&& (0x7F : UInt64)) <<< (56 : UInt64))
+  hMixHash w (UInt64.ofNat len &&& hHashMask63)
+
+@[csimp] theorem hHashByteArray_eq_fast : @hHashByteArray = @hHashByteArrayFast := by
+  funext ba
+  simp only [hHashByteArray, hHashByteArrayFast, ByteArray.size, byteAt0Fast_eq_getD]
 
 /-- O(1) hash of a `String` via its UTF-8 bytes (first 8 bytes + length). -/
 @[inline] def hHashString (s : String) : UInt64 :=
@@ -258,6 +301,203 @@ def keyEqArr {md : Mode} (a b : Key md) : Bool :=
   | .aux k₁ d₁ =>
     match b with
     | .aux k₂ d₂ => derivedEqFO d₁ d₂ && keyEqArr k₁ k₂ | .id _ => false | .role _ => false
+
+private theorem ntNatBeq_eq_decide (x y : Nat) : Nat.beq x y = decide (x = y) :=
+  Bool.eq_iff_iff.mpr (by simp [Nat.beq_eq])
+
+private theorem ntBytesEqRev_sound (a b : Array UInt8) :
+    ∀ (n : Nat), bytesEqRev n a b = true → ∀ j, j < n → a.getD j 0 = b.getD j 0
+  | 0, _, _, hj => absurd hj (Nat.not_lt_zero _)
+  | n + 1, h, j, hj => by
+    unfold bytesEqRev at h
+    by_cases h1 : Nat.blt n a.size = true
+    · rw [dite_eq_left h1] at h
+      by_cases h2 : Nat.blt n b.size = true
+      · rw [dite_eq_left h2] at h
+        rw [Bool.and_eq_true] at h
+        by_cases hjn : j = n
+        · subst hjn
+          have hlt1 : j < a.size := Nat.le_of_ble_eq_true h1
+          have hlt2 : j < b.size := Nat.le_of_ble_eq_true h2
+          simp only [Array.getD, dite_eq_left hlt1, dite_eq_left hlt2]
+          exact UInt8.toNat_inj.mp (Nat.eq_of_beq_eq_true h.1)
+        · exact ntBytesEqRev_sound a b n h.2 j (by omega)
+      · rw [dite_eq_right h2] at h; exact nomatch h
+    · rw [dite_eq_right h1] at h
+      by_cases h2 : Nat.blt n b.size = true
+      · rw [ite_eq_left h2] at h; exact nomatch h
+      · rw [ite_eq_right h2] at h
+        by_cases hjn : j = n
+        · subst hjn
+          have hge1 : ¬ j < a.size := fun hlt => h1 (Nat.ble_eq_true_of_le hlt)
+          have hge2 : ¬ j < b.size := fun hlt => h2 (Nat.ble_eq_true_of_le hlt)
+          simp only [Array.getD, dite_eq_right hge1, dite_eq_right hge2]
+        · exact ntBytesEqRev_sound a b n h j (by omega)
+
+private theorem ntBytesEqRev_refl (a : Array UInt8) :
+    ∀ (n : Nat), bytesEqRev n a a = true
+  | 0 => rfl
+  | n + 1 => by
+    unfold bytesEqRev
+    by_cases h1 : Nat.blt n a.size = true
+    · rw [dite_eq_left h1, dite_eq_left h1]
+      simp only [Nat.beq_refl, Bool.true_and]
+      exact ntBytesEqRev_refl a n
+    · rw [dite_eq_right h1, ite_eq_right h1]
+      exact ntBytesEqRev_refl a n
+
+private theorem ntAddressEqArr_eq_decide (a b : Address) : addressEqArr a b = decide (a = b) := by
+  rw [Bool.eq_iff_iff, decide_eq_true_eq]
+  constructor
+  · intro h
+    unfold addressEqArr at h
+    by_cases hsz : Nat.beq a.hash.data.size b.hash.data.size = true
+    · rw [ite_eq_left hsz] at h
+      have hszEq : a.hash.data.size = b.hash.data.size := Nat.eq_of_beq_eq_true hsz
+      have hget := ntBytesEqRev_sound a.hash.data b.hash.data a.hash.data.size h
+      have hdata : a.hash.data = b.hash.data := by
+        apply Array.ext hszEq
+        intro i hi1 hi2
+        have h1 := hget i hi1
+        simp only [Array.getD, dite_eq_left hi1, dite_eq_left hi2] at h1
+        exact h1
+      cases a with | mk ha => cases b with | mk hb =>
+        cases ha; cases hb; dsimp only at hdata; subst hdata; rfl
+    · rw [ite_eq_right hsz] at h; exact nomatch h
+  · intro h; subst h
+    unfold addressEqArr
+    simp only [Nat.beq_refl, ↓reduceIte]
+    exact ntBytesEqRev_refl a.hash.data a.hash.data.size
+
+/-- Replace `addressEqArr` in Lean C with inline pointer + 8×`UInt64` `addrBeqFast`. -/
+@[csimp] theorem addressEqArr_eq_fast : @addressEqArr = @addrBeqFast := by
+  funext a b
+  rw [ntAddressEqArr_eq_decide, addrBeqFast_eq]
+
+@[inline] def stringEqFastNT (a b : String) : Bool := decide (a = b)
+
+private theorem ntStringEqArr_eq_decide (a b : String) : stringEqArr a b = decide (a = b) := by
+  rw [Bool.eq_iff_iff, decide_eq_true_eq]
+  constructor
+  · intro h
+    unfold stringEqArr at h
+    by_cases hsz : Nat.beq a.toByteArray.data.size b.toByteArray.data.size = true
+    · rw [ite_eq_left hsz] at h
+      have hszEq : a.toByteArray.data.size = b.toByteArray.data.size := Nat.eq_of_beq_eq_true hsz
+      have hget := ntBytesEqRev_sound a.toByteArray.data b.toByteArray.data a.toByteArray.data.size h
+      have hdata : a.toByteArray.data = b.toByteArray.data := by
+        apply Array.ext hszEq
+        intro i hi1 hi2
+        have h1 := hget i hi1
+        simp only [Array.getD, dite_eq_left hi1, dite_eq_left hi2] at h1
+        exact h1
+      have hba : a.toByteArray = b.toByteArray := ByteArray.ext hdata
+      exact String.toByteArray_inj.mp hba
+    · rw [ite_eq_right hsz] at h; exact nomatch h
+  · intro h; subst h
+    unfold stringEqArr
+    simp only [Nat.beq_refl, ↓reduceIte]
+    exact ntBytesEqRev_refl a.toByteArray.data a.toByteArray.data.size
+
+@[csimp] theorem stringEqArr_eq_fast : @stringEqArr = @stringEqFastNT := by
+  funext a b; exact ntStringEqArr_eq_decide a b
+
+private theorem ntNameEqArr_eq_decide : ∀ (a b : Name), nameEqArr a b = decide (a = b)
+  | .anonymous, .anonymous => rfl
+  | .anonymous, .str _ _ => rfl
+  | .anonymous, .num _ _ => rfl
+  | .str _ _, .anonymous => rfl
+  | .str _ _, .num _ _ => rfl
+  | .num _ _, .anonymous => rfl
+  | .num _ _, .str _ _ => rfl
+  | .str p₁ s₁, .str p₂ s₂ => by
+    simp only [nameEqArr, ntStringEqArr_eq_decide, ntNameEqArr_eq_decide p₁ p₂]
+    by_cases hs : s₁ = s₂ <;> by_cases hp : p₁ = p₂ <;> simp [hs, hp]
+  | .num p₁ n₁, .num p₂ n₂ => by
+    simp only [nameEqArr, ntNatBeq_eq_decide, ntNameEqArr_eq_decide p₁ p₂]
+    by_cases hn : n₁ = n₂ <;> by_cases hp : p₁ = p₂ <;> simp [hn, hp]
+
+private theorem ntRoleEqFO_eq_decide (a b : Role) : roleEqFO a b = decide (a = b) := by
+  cases a <;> cases b <;> rfl
+
+private theorem ntDerivedEqFO_eq_decide (a b : Derived) : derivedEqFO a b = decide (a = b) := by
+  cases a <;> cases b <;> simp [derivedEqFO, derivedTag, derivedArg, ntNatBeq_eq_decide]
+
+private theorem ntKeyEqArr_eq_decide {md : Mode} : ∀ (a b : Key md), keyEqArr a b = decide (a = b)
+  | .id a, .id b => by
+    cases md
+    · simp only [keyEqArr, keyIdEqArr, ntAddressEqArr_eq_decide]; by_cases h : a = b <;> simp [h]
+    · simp only [keyEqArr, keyIdEqArr, ntAddressEqArr_eq_decide]; by_cases h : a = b <;> simp [h]
+    · simp only [keyEqArr, keyIdEqArr, ntNameEqArr_eq_decide]; by_cases h : a = b <;> simp [h]
+  | .id _, .role _ => rfl
+  | .id _, .aux _ _ => rfl
+  | .role _, .id _ => rfl
+  | .role r₁, .role r₂ => by
+    simp only [keyEqArr, ntRoleEqFO_eq_decide]; by_cases h : r₁ = r₂ <;> simp [h]
+  | .role _, .aux _ _ => rfl
+  | .aux _ _, .id _ => rfl
+  | .aux _ _, .role _ => rfl
+  | .aux k₁ d₁, .aux k₂ d₂ => by
+    simp only [keyEqArr, ntDerivedEqFO_eq_decide, ntKeyEqArr_eq_decide k₁ k₂]
+    by_cases hd : d₁ = d₂ <;> by_cases hk : k₁ = k₂ <;> simp [hd, hk]
+
+/-- Replace `keyEqArr` in Lean C with `Key.beqPtr` BEFORE `KeyTable` and all caches! -/
+@[csimp] theorem keyEqArr_eq_fast : @keyEqArr = @Key.beqPtr := by
+  funext md a b
+  rw [ntKeyEqArr_eq_decide, Key.beqPtr_eq]
+
+private theorem ntLevelEqFO_eq_decide : ∀ (a b : Level), levelEqFO a b = decide (a = b)
+  | .zero, .zero => rfl
+  | .zero, .succ _ | .zero, .max _ _ | .zero, .imax _ _ | .zero, .param _ => rfl
+  | .succ _, .zero | .succ _, .max _ _ | .succ _, .imax _ _ | .succ _, .param _ => rfl
+  | .succ u₁, .succ u₂ => by
+    simp only [levelEqFO, ntLevelEqFO_eq_decide u₁ u₂]
+    by_cases h : u₁ = u₂ <;> simp [h]
+  | .max _ _, .zero | .max _ _, .succ _ | .max _ _, .imax _ _ | .max _ _, .param _ => rfl
+  | .max a₁ b₁, .max a₂ b₂ => by
+    simp only [levelEqFO, ntLevelEqFO_eq_decide a₁ a₂, ntLevelEqFO_eq_decide b₁ b₂]
+    by_cases ha : a₁ = a₂ <;> by_cases hb : b₁ = b₂ <;> simp [ha, hb]
+  | .imax _ _, .zero | .imax _ _, .succ _ | .imax _ _, .max _ _ | .imax _ _, .param _ => rfl
+  | .imax a₁ b₁, .imax a₂ b₂ => by
+    simp only [levelEqFO, ntLevelEqFO_eq_decide a₁ a₂, ntLevelEqFO_eq_decide b₁ b₂]
+    by_cases ha : a₁ = a₂ <;> by_cases hb : b₁ = b₂ <;> simp [ha, hb]
+  | .param _, .zero | .param _, .succ _ | .param _, .max _ _ | .param _, .imax _ _ => rfl
+  | .param p₁, .param p₂ => by
+    simp only [levelEqFO, ntNatBeq_eq_decide]
+    by_cases h : p₁ = p₂ <;> simp [h]
+
+@[csimp] theorem levelEqFO_eq_fast : @levelEqFO = @Level.beqPtr := by
+  funext a b
+  rw [ntLevelEqFO_eq_decide, Level.beqPtr_eq]
+
+private theorem ntLevelListEqFO_refl : ∀ (us : List Level), levelListEqFO us us = true
+  | [] => rfl
+  | u :: rest => by
+    simp only [levelListEqFO, ntLevelEqFO_eq_decide, decide_true, Bool.true_and]
+    exact ntLevelListEqFO_refl rest
+
+/-- Recursive pointer-short-circuiting `List Level` equality (`Subtype` proof erased at runtime). -/
+def levelListEqPtrAux (xs ys : List Level) : { r : Bool // r = levelListEqFO xs ys } :=
+  match hxs : xs, hys : ys with
+  | [], [] => ⟨true, rfl⟩
+  | [], _ :: _ => ⟨false, rfl⟩
+  | _ :: _, [] => ⟨false, rfl⟩
+  | x :: xt, y :: yt =>
+    ⟨withPtrEq xs ys (fun _ => Level.beqPtr x y && (levelListEqPtrAux xt yt).1)
+      (fun h => by
+        have heq : x :: xt = y :: yt := hxs.symm.trans (h.trans hys)
+        cases heq
+        rw [(levelListEqPtrAux xt xt).2, Level.beqPtr_eq, ntLevelListEqFO_refl]
+        simp),
+     by
+       show (Level.beqPtr x y && (levelListEqPtrAux xt yt).1) = (levelEqFO x y && levelListEqFO xt yt)
+       rw [(levelListEqPtrAux xt yt).2, Level.beqPtr_eq, ntLevelEqFO_eq_decide]⟩
+
+@[inline] def levelListEqPtr (xs ys : List Level) : Bool :=
+  (levelListEqPtrAux xs ys).1
+
+@[csimp] theorem levelListEqFO_eq_fast : @levelListEqFO = @levelListEqPtr := by
+  funext xs ys; exact (levelListEqPtrAux xs ys).2.symm
 
 /-! ## Packed 62-bit `HExpr` metadata word (strictly `< 2^63`) -/
 
@@ -649,6 +889,151 @@ def hexprEqFO {md : Mode} (a b : HExpr md) : Bool :=
     | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
     | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
     | .forallE _ _ _ _ _ => false | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false
+
+private theorem hexprEqFO_refl_nt {md : Mode} (e : HExpr md) : hexprEqFO e e = true := by
+  induction e with
+  | bvar h _ i => simp [hexprEqFO, Nat.beq_refl]
+  | fvar h _ i t ih => simp [hexprEqFO, Nat.beq_refl, ih]
+  | sort h _ u => simp [hexprEqFO, Nat.beq_refl, ntLevelEqFO_eq_decide]
+  | const h _ n us => simp [hexprEqFO, Nat.beq_refl, ntKeyEqArr_eq_decide, ntLevelListEqFO_refl]
+  | app h _ f a ihf iha => simp [hexprEqFO, Nat.beq_refl, ihf, iha]
+  | lam h _ t b m iht ihb => simp [hexprEqFO, Nat.beq_refl, iht, ihb]
+  | forallE h _ t b m iht ihb => simp [hexprEqFO, Nat.beq_refl, iht, ihb]
+  | letE h _ t v b m iht ihv ihb =>
+    have hm : letMetaEqFO m m = true := by cases m with | mk nd => cases nd <;> rfl
+    simp [hexprEqFO, Nat.beq_refl, hm, iht, ihv, ihb]
+  | lit h _ l =>
+    cases l <;> simp [hexprEqFO, litEqArr, ntStringEqArr_eq_decide, Nat.beq_refl]
+  | proj h _ s i sub ih => simp [hexprEqFO, Nat.beq_refl, ntKeyEqArr_eq_decide, ih]
+
+/-- Recursive pointer-short-circuiting `HExpr .anon` equality (1-instruction `withPtrEq` at EVERY
+DAG node, installed IMMEDIATELY after `hexprEqFO` so EVERY cache in `NativeTypes.lean` gets it!). -/
+def hexprEqPtrAnonAux (a b : HExpr .anon) : { r : Bool // r = hexprEqFO a b } :=
+  match ha : a with
+  | .bvar h₁ _ i₁ =>
+    ⟨match b with
+     | .bvar h₂ _ i₂ => decide (h₁ = h₂) && decide (i₁ = i₂)
+     | _ => false,
+     by cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj]⟩
+  | .fvar h₁ _ i₁ t₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .fvar h₂ _ i₂ t₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && (hexprEqPtrAnonAux t₁ t₂).1
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux t₁ t₁).2, hexprEqFO_refl_nt]),
+     by
+       show (match b with
+             | .fvar h₂ _ i₂ t₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && (hexprEqPtrAnonAux t₁ t₂).1
+             | _ => false) = hexprEqFO (.fvar h₁ _ i₁ t₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2]⟩
+  | .sort h₁ _ u₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .sort h₂ _ u₂ => decide (h₁ = h₂) && Level.beqPtr u₁ u₂
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [Level.beqPtr_eq]),
+     by
+       show (match b with
+             | .sort h₂ _ u₂ => decide (h₁ = h₂) && Level.beqPtr u₁ u₂
+             | _ => false) = hexprEqFO (.sort h₁ _ u₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, ntLevelEqFO_eq_decide, Level.beqPtr_eq]⟩
+  | .const h₁ _ n₁ us₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .const h₂ _ n₂ us₂ => decide (h₁ = h₂) && Key.beqPtr n₁ n₂ && levelListEqPtr us₁ us₂
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [Key.beqPtr_eq, levelListEqPtr, (levelListEqPtrAux us₁ us₁).2, ntLevelListEqFO_refl]),
+     by
+       show (match b with
+             | .const h₂ _ n₂ us₂ => decide (h₁ = h₂) && Key.beqPtr n₁ n₂ && levelListEqPtr us₁ us₂
+             | _ => false) = hexprEqFO (.const h₁ _ n₁ us₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, ntKeyEqArr_eq_decide, Key.beqPtr_eq, levelListEqPtr, (levelListEqPtrAux us₁ _).2]⟩
+  | .app h₁ _ f₁ a₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .app h₂ _ f₂ a₂ => decide (h₁ = h₂) && (hexprEqPtrAnonAux a₁ a₂).1 && (hexprEqPtrAnonAux f₁ f₂).1
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux a₁ a₁).2, (hexprEqPtrAnonAux f₁ f₁).2, hexprEqFO_refl_nt]),
+     by
+       show (match b with
+             | .app h₂ _ f₂ a₂ => decide (h₁ = h₂) && (hexprEqPtrAnonAux a₁ a₂).1 && (hexprEqPtrAnonAux f₁ f₂).1
+             | _ => false) = hexprEqFO (.app h₁ _ f₁ a₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux a₁ _).2, (hexprEqPtrAnonAux f₁ _).2]⟩
+  | .lam h₁ _ t₁ b₁ m₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .lam h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux t₁ t₁).2, (hexprEqPtrAnonAux b₁ b₁).2, hexprEqFO_refl_nt]),
+     by
+       show (match b with
+             | .lam h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
+             | _ => false) = hexprEqFO (.lam h₁ _ t₁ b₁ m₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2, (hexprEqPtrAnonAux b₁ _).2]⟩
+  | .forallE h₁ _ t₁ b₁ m₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .forallE h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux t₁ t₁).2, (hexprEqPtrAnonAux b₁ b₁).2, hexprEqFO_refl_nt]),
+     by
+       show (match b with
+             | .forallE h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
+             | _ => false) = hexprEqFO (.forallE h₁ _ t₁ b₁ m₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2, (hexprEqPtrAnonAux b₁ _).2]⟩
+  | .letE h₁ _ t₁ v₁ b₁ l₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .letE h₂ _ t₂ v₂ b₂ l₂ =>
+        decide (h₁ = h₂) && letMetaEqFO l₁ l₂ &&
+          (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux v₁ v₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
+      | _ => false)
+      (fun h => by
+        rw [← h, ha]
+        have hl : letMetaEqFO l₁ l₁ = true := by cases l₁ with | mk nd => cases nd <;> rfl
+        simp [hl, (hexprEqPtrAnonAux t₁ t₁).2, (hexprEqPtrAnonAux v₁ v₁).2, (hexprEqPtrAnonAux b₁ b₁).2, hexprEqFO_refl_nt]),
+     by
+       show (match b with
+             | .letE h₂ _ t₂ v₂ b₂ l₂ =>
+               decide (h₁ = h₂) && letMetaEqFO l₁ l₂ &&
+                 (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux v₁ v₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
+             | _ => false) = hexprEqFO (.letE h₁ _ t₁ v₁ b₁ l₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2, (hexprEqPtrAnonAux v₁ _).2, (hexprEqPtrAnonAux b₁ _).2]⟩
+  | .lit h₁ _ l₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .lit h₂ _ l₂ => decide (h₁ = h₂) && litEqArr l₁ l₂
+      | _ => false)
+      (fun h => by rw [← h, ha]; cases l₁ <;> simp [litEqArr, ntStringEqArr_eq_decide, Nat.beq_refl]),
+     by
+       show (match b with
+             | .lit h₂ _ l₂ => decide (h₁ = h₂) && litEqArr l₁ l₂
+             | _ => false) = hexprEqFO (.lit h₁ _ l₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj]⟩
+  | .proj h₁ _ s₁ i₁ e₁ =>
+    ⟨withPtrEq a b (fun _ =>
+      match b with
+      | .proj h₂ _ s₂ i₂ e₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && Key.beqPtr s₁ s₂ && (hexprEqPtrAnonAux e₁ e₂).1
+      | _ => false)
+      (fun h => by rw [← h, ha]; simp [Key.beqPtr_eq, (hexprEqPtrAnonAux e₁ e₁).2, hexprEqFO_refl_nt]),
+     by
+       show (match b with
+             | .proj h₂ _ s₂ i₂ e₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && Key.beqPtr s₁ s₂ && (hexprEqPtrAnonAux e₁ e₂).1
+             | _ => false) = hexprEqFO (.proj h₁ _ s₁ i₁ e₁) b
+       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, ntKeyEqArr_eq_decide, Key.beqPtr_eq, (hexprEqPtrAnonAux e₁ _).2]⟩
+
+@[inline] def hexprEqPtr {md : Mode} (a b : HExpr md) : Bool :=
+  match md, a, b with
+  | .anon, a, b => (hexprEqPtrAnonAux a b).1
+  | .meta, a, b => withPtrEq a b (fun _ => hexprEqFO a b) (fun h => by subst h; exact hexprEqFO_refl_nt a)
+  | .source, a, b => withPtrEq a b (fun _ => hexprEqFO a b) (fun h => by subst h; exact hexprEqFO_refl_nt a)
+
+@[csimp] theorem hexprEqFO_eq_ptr : @hexprEqFO = @hexprEqPtr := by
+  funext md a b
+  cases md
+  · exact (hexprEqPtrAnonAux a b).2.symm
+  · rfl
+  · rfl
 
 /-! ## O(1)-guarded `HExpr` substitution, abstraction, level instantiation, and spine helpers -/
 
