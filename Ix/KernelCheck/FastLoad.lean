@@ -255,6 +255,410 @@ private def findParentIdxInBucket (backing : ByteArray) (parentOff : Nat)
   termination_by hi - lo
   go 0 bucket.size
 
+private theorem usize_le_of_lt {a b : USize} (h : a < b) : a ≤ b :=
+  USize.le_iff_toNat_le.mpr (Nat.le_of_lt (USize.lt_iff_toNat_lt.mp h))
+
+private theorem usize_add_lt_of_sub {cur eEnd d : USize}
+    (hLe : cur ≤ eEnd) (hd : d < eEnd - cur) : (cur + d).toNat < eEnd.toNat := by
+  have h1 := USize.le_iff_toNat_le.mp hLe
+  have h2 := USize.lt_iff_toNat_lt.mp hd
+  rw [USize.toNat_sub_of_le eEnd cur hLe] at h2
+  have hEndLt : eEnd.toNat < USize.size := eEnd.toBitVec.isLt
+  have hlt : cur.toNat + d.toNat < USize.size := by omega
+  rw [USize.toNat_add, Nat.mod_eq_of_lt hlt]
+  omega
+
+private theorem usize_add_lt_of_le_sub {cur eEnd : USize} {k d : Nat}
+    (hLe : cur ≤ eEnd) (hk : USize.ofNat k ≤ eEnd - cur) (hdk : d < k) (hk32 : k < 4294967296) :
+    (cur + USize.ofNat d).toNat < eEnd.toNat := by
+  have h1 := USize.le_iff_toNat_le.mp hLe
+  have h2 := USize.le_iff_toNat_le.mp hk
+  rw [USize.toNat_sub_of_le eEnd cur hLe, USize.toNat_ofNat_of_lt_32 hk32] at h2
+  have hd : (USize.ofNat d).toNat = d := USize.toNat_ofNat_of_lt_32 (by omega)
+  have hEndLt : eEnd.toNat < USize.size := eEnd.toBitVec.isLt
+  have hlt : cur.toNat + (USize.ofNat d).toNat < USize.size := by omega
+  rw [USize.toNat_add, Nat.mod_eq_of_lt hlt, hd]
+  omega
+
+private theorem usize_add_small_lt {off : USize} {sz d : Nat}
+    (h : off.toNat + d < sz) (hsz : sz ≤ USize.size) : (off + USize.ofNat d).toNat < sz := by
+  have hEq : USize.size = 2 ^ System.Platform.numBits := rfl
+  have hd : (USize.ofNat d).toNat = d := USize.toNat_ofNat_of_lt (by omega)
+  rw [USize.toNat_add, hd, Nat.mod_eq_of_lt (by omega)]
+  exact h
+
+private theorem usize_add_le_of_le {off : USize} {d k sz : Nat}
+    (h : off.toNat + d + k ≤ sz) (hsz : sz ≤ USize.size) (hd : d < 4294967296) (hk : 0 < k := by decide) :
+    (off + OfNat.ofNat d).toNat + k ≤ sz := by
+  have h1 : (OfNat.ofNat d : USize).toNat = d := USize.toNat_ofNat_of_lt_32 hd
+  have hEq : USize.size = 2 ^ System.Platform.numBits := rfl
+  rw [USize.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+private theorem usize_lit_add_le {d k sz : Nat}
+    (h : d + k ≤ sz) (hd : d < 4294967296) : (OfNat.ofNat d : USize).toNat + k ≤ sz := by
+  have h1 : (OfNat.ofNat d : USize).toNat = d := USize.toNat_ofNat_of_lt_32 hd
+  omega
+
+private theorem usize_sub_1_lt {x n : USize} {sz : Nat}
+    (hPos : (0 : USize) < x) (hlt : x < n) (hLo : n.toNat ≤ sz) : (x - 1).toNat < sz := by
+  have h0 : (0 : USize).toNat = 0 := USize.toNat_ofNat_of_lt_32 (by decide)
+  have h1 : (1 : USize).toNat = 1 := USize.toNat_ofNat_of_lt_32 (by decide)
+  have hPos' : 0 < x.toNat := by have := USize.lt_iff_toNat_lt.mp hPos; omega
+  have hlt' : x.toNat < n.toNat := USize.lt_iff_toNat_lt.mp hlt
+  have hle : (1 : USize) ≤ x := USize.le_iff_toNat_le.mpr (by omega)
+  rw [USize.toNat_sub_of_le x 1 hle, h1]; omega
+
+private theorem usize_add_1_toNat {x n : USize} (hlt : x < n) : (x + 1).toNat = x.toNat + 1 := by
+  have h1 : (1 : USize).toNat = 1 := USize.toNat_ofNat_of_lt_32 (by decide)
+  have hlt' : x.toNat < n.toNat := USize.lt_iff_toNat_lt.mp hlt
+  have hn : n.toNat < 2 ^ System.Platform.numBits := n.toBitVec.isLt
+  rw [USize.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+
+/-- Unboxed 64-bit little-endian load from `bytes[off .. off + 8)` using `USize` `uget`. -/
+@[inline] private def loadU64LEU (bytes : ByteArray) (off : USize)
+    (h : off.toNat + 8 ≤ bytes.size) (hsz : bytes.size ≤ USize.size) : UInt64 :=
+  (bytes.uget off (by omega)).toUInt64
+    ||| ((bytes.uget (off + 1) (usize_add_small_lt (d := 1) (by omega) hsz)).toUInt64 <<< 8)
+    ||| ((bytes.uget (off + 2) (usize_add_small_lt (d := 2) (by omega) hsz)).toUInt64 <<< 16)
+    ||| ((bytes.uget (off + 3) (usize_add_small_lt (d := 3) (by omega) hsz)).toUInt64 <<< 24)
+    ||| ((bytes.uget (off + 4) (usize_add_small_lt (d := 4) (by omega) hsz)).toUInt64 <<< 32)
+    ||| ((bytes.uget (off + 5) (usize_add_small_lt (d := 5) (by omega) hsz)).toUInt64 <<< 40)
+    ||| ((bytes.uget (off + 6) (usize_add_small_lt (d := 6) (by omega) hsz)).toUInt64 <<< 48)
+    ||| ((bytes.uget (off + 7) (usize_add_small_lt (d := 7) (by omega) hsz)).toUInt64 <<< 56)
+
+/-- Straight-line 8×`UInt64` equality check of `backing[off .. off + 64)` against `addr.hash`. -/
+@[inline] private def eqBackingAddr64U (backing : ByteArray) (off : USize)
+    (hOff : off.toNat + 64 ≤ backing.size) (hBsz : backing.size ≤ USize.size) (addr : Address) : Bool :=
+  let h := addr.hash
+  if h2 : h.size = 64 then
+    have h64 : h.size ≤ USize.size := by rw [h2]; exact Nat.le_trans (by decide : 64 ≤ 2 ^ 32) USize.le_size
+    loadU64LEU backing off (by omega) hBsz == loadU64LEU h 0 (usize_lit_add_le (d := 0) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 8) (usize_add_le_of_le (d := 8) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 8 (usize_lit_add_le (d := 8) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 16) (usize_add_le_of_le (d := 16) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 16 (usize_lit_add_le (d := 16) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 24) (usize_add_le_of_le (d := 24) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 24 (usize_lit_add_le (d := 24) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 32) (usize_add_le_of_le (d := 32) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 32 (usize_lit_add_le (d := 32) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 40) (usize_add_le_of_le (d := 40) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 40 (usize_lit_add_le (d := 40) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 48) (usize_add_le_of_le (d := 48) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 48 (usize_lit_add_le (d := 48) (by omega) (by decide)) h64 &&
+    loadU64LEU backing (off + 56) (usize_add_le_of_le (d := 56) (by omega) hBsz (by decide)) hBsz ==
+      loadU64LEU h 56 (usize_lit_add_le (d := 56) (by omega) (by decide)) h64
+  else false
+
+@[inline] private def eqBackingAddr64 (backing : ByteArray) (off : Nat) (addr : Address) : Bool :=
+  let offU := off.toUSize
+  if h : offU.toNat = off ∧ off + 64 ≤ backing.size ∧ backing.size ≤ USize.size then
+    eqBackingAddr64U backing offU (by omega) h.2.2 addr
+  else false
+
+/-- Zero-allocation 8×`UInt64` equality check of `Digest64` against `addr.hash`. -/
+@[inline] private def eqDigestAddr64 (d : Cryptix.CertiBlake2b.Digest64) (addr : Address) : Bool :=
+  let h := addr.hash
+  if h2 : h.size = 64 then
+    have h64 : h.size ≤ USize.size := by rw [h2]; exact Nat.le_trans (by decide : 64 ≤ 2 ^ 32) USize.le_size
+    d.w0 == loadU64LEU h 0 (usize_lit_add_le (d := 0) (by omega) (by decide)) h64 &&
+    d.w1 == loadU64LEU h 8 (usize_lit_add_le (d := 8) (by omega) (by decide)) h64 &&
+    d.w2 == loadU64LEU h 16 (usize_lit_add_le (d := 16) (by omega) (by decide)) h64 &&
+    d.w3 == loadU64LEU h 24 (usize_lit_add_le (d := 24) (by omega) (by decide)) h64 &&
+    d.w4 == loadU64LEU h 32 (usize_lit_add_le (d := 32) (by omega) (by decide)) h64 &&
+    d.w5 == loadU64LEU h 40 (usize_lit_add_le (d := 40) (by omega) (by decide)) h64 &&
+    d.w6 == loadU64LEU h 48 (usize_lit_add_le (d := 48) (by omega) (by decide)) h64 &&
+    d.w7 == loadU64LEU h 56 (usize_lit_add_le (d := 56) (by omega) (by decide)) h64
+  else false
+
+private structure Tag0URes where
+  val : UInt64
+  next : USize
+
+/-- Out-of-line cold path for multi-byte (`b ≥ 128`) `TagN(f=0)` reads, keeping
+inlined inner loops compact and L1 instruction-cache resident. -/
+@[noinline] private def readTag0SlowU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : Tag0URes :=
+  if h0 : cur < eEndU then
+    let hLe : cur ≤ eEndU := usize_le_of_lt h0
+    let b := (bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)).toNat
+    if b < 128 then ⟨b.toUInt64, cur + 1⟩
+    else if b < 192 then
+      if h1 : (1 : USize) < eEndU - cur then
+        let lo := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_sub hLe h1) hEnd)).toNat
+        ⟨(128 + ((b - 128) <<< 8) + lo).toUInt64, cur + 2⟩
+      else ⟨0, 0⟩
+    else if b == 192 then
+      if h2 : (3 : USize) ≤ eEndU - cur then
+        let b1 := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h2 (by decide) (by decide)) hEnd)).toNat
+        let b2 := (bytes.uget (cur + 2) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h2 (by decide) (by decide)) hEnd)).toNat
+        ⟨(16512 + b1 + (b2 <<< 8)).toUInt64, cur + 3⟩
+      else ⟨0, 0⟩
+    else if b == 193 then
+      if h3 : (4 : USize) ≤ eEndU - cur then
+        let b1 := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h3 (by decide) (by decide)) hEnd)).toNat
+        let b2 := (bytes.uget (cur + 2) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h3 (by decide) (by decide)) hEnd)).toNat
+        let b3 := (bytes.uget (cur + 3) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h3 (by decide) (by decide)) hEnd)).toNat
+        ⟨(82048 + b1 + (b2 <<< 8) + (b3 <<< 16)).toUInt64, cur + 4⟩
+      else ⟨0, 0⟩
+    else if b == 194 then
+      if h4 : (5 : USize) ≤ eEndU - cur then
+        let b1 := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toNat
+        let b2 := (bytes.uget (cur + 2) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toNat
+        let b3 := (bytes.uget (cur + 3) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toNat
+        let b4 := (bytes.uget (cur + 4) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toNat
+        ⟨(16859264 + b1 + (b2 <<< 8) + (b3 <<< 16) + (b4 <<< 24)).toUInt64, cur + 5⟩
+      else ⟨0, 0⟩
+    else ⟨0, 0⟩
+  else ⟨0, 0⟩
+
+/-- Compact zero-allocation CPS `TagN(f=0)` reader over unboxed `USize` cursor (`bytes.uget`).
+Inlines the 1-byte (`< 128`) and 2-byte (`< 192`) fast paths and delegates rare 3–5 byte
+headers to `@[noinline] readTag0SlowU`. -/
+@[inline] private def readTag0U {α : Type} (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (fail : α) (k : UInt64 → USize → α) : α :=
+  if h0 : cur < eEndU then
+    let b := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
+    if b < 128 then
+      k b.toUInt64 (cur + 1)
+    else if b < 192 then
+      let hLe : cur ≤ eEndU := usize_le_of_lt h0
+      if h1 : (1 : USize) < eEndU - cur then
+        let lo := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_sub hLe h1) hEnd)).toUInt64
+        k ((128 : UInt64) + (((b - 128).toUInt64) <<< 8) + lo) (cur + 2)
+      else fail
+    else
+      let r := readTag0SlowU bytes cur eEndU hEnd
+      if r.next == 0 then fail else k r.val r.next
+  else fail
+
+/-- Zero-allocation `TagN(f=0)` skipper over unboxed `USize` cursor (`0` = fallback). -/
+@[inline] private def skipTag0U (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : USize :=
+  if h0 : cur < eEndU then
+    let b := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
+    if b < 128 then cur + 1
+    else if b < 192 then if (2 : USize) ≤ eEndU - cur then cur + 2 else 0
+    else if b == 192 then if (3 : USize) ≤ eEndU - cur then cur + 3 else 0
+    else if b == 193 then if (4 : USize) ≤ eEndU - cur then cur + 4 else 0
+    else if b == 194 then if (5 : USize) ≤ eEndU - cur then cur + 5 else 0
+    else 0
+  else 0
+
+/-- Out-of-line zero-allocation `nameIdx < nameCountU` validator for 3–5 byte `TagN(f=0)`
+headers (`b ≥ 192`, which includes ~88% of Init+Std name indices!). Zero heap allocation
+(returns unboxed `USize` directly, never allocates `Tag0URes`). -/
+@[noinline] private def checkNameIdxSlowU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : USize :=
+  if h0 : cur < eEndU then
+    let hLe : cur ≤ eEndU := usize_le_of_lt h0
+    let b := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
+    if b == 192 then
+      if h2 : (3 : USize) ≤ eEndU - cur then
+        if (82048 : USize) ≤ nameCountU then cur + 3
+        else
+          let b1 := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h2 (by decide) (by decide)) hEnd)).toUSize
+          let b2 := (bytes.uget (cur + 2) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h2 (by decide) (by decide)) hEnd)).toUSize
+          let v : USize := (16512 : USize) + b1 + (b2 <<< 8)
+          if v < nameCountU then cur + 3 else 0
+      else 0
+    else if b == 193 then
+      if h3 : (4 : USize) ≤ eEndU - cur then
+        let b1 := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h3 (by decide) (by decide)) hEnd)).toUSize
+        let b2 := (bytes.uget (cur + 2) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h3 (by decide) (by decide)) hEnd)).toUSize
+        let b3 := (bytes.uget (cur + 3) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h3 (by decide) (by decide)) hEnd)).toUSize
+        let v : USize := (82048 : USize) + b1 + (b2 <<< 8) + (b3 <<< 16)
+        if v < nameCountU then cur + 4 else 0
+      else 0
+    else if b == 194 then
+      if h4 : (5 : USize) ≤ eEndU - cur then
+        let b1 := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toUInt64
+        let b2 := (bytes.uget (cur + 2) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toUInt64
+        let b3 := (bytes.uget (cur + 3) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toUInt64
+        let b4 := (bytes.uget (cur + 4) (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h4 (by decide) (by decide)) hEnd)).toUInt64
+        let v : UInt64 := (16859264 : UInt64) + b1 + (b2 <<< 8) + (b3 <<< 16) + (b4 <<< 24)
+        if v < nameCountU.toUInt64 then cur + 5 else 0
+      else 0
+    else 0
+  else 0
+
+/-- Compact zero-allocation `nameIdx < nameCountU` validator over unboxed `USize` cursor (`0` = fallback).
+Fast-paths 1-byte (`< 128`), 2-byte (`< 192`), and 4-byte (`193`) inline when `nameCountU ≥ 16512`. -/
+@[inline] private def checkNameIdxU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : USize :=
+  if h0 : cur < eEndU then
+    let b := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
+    if b < 128 then
+      if b.toUSize < nameCountU then cur + 1 else 0
+    else if b < 192 then
+      if (16512 : USize) ≤ nameCountU then
+        if (2 : USize) ≤ eEndU - cur then cur + 2 else 0
+      else
+        let hLe : cur ≤ eEndU := usize_le_of_lt h0
+        if h1 : (1 : USize) < eEndU - cur then
+          let lo := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_sub hLe h1) hEnd)).toUSize
+          let v : USize := (128 : USize) + ((b - 128).toUSize <<< 8) + lo
+          if v < nameCountU then cur + 2 else 0
+        else 0
+    else
+      checkNameIdxSlowU bytes cur eEndU hEnd nameCountU
+  else 0
+
+private def nextPow2 (n : Nat) : Nat :=
+  let rec go (cap fuel : Nat) : Nat :=
+    match fuel with
+    | 0 => cap
+    | fuel + 1 => if cap ≥ n then cap else go (cap <<< 1) fuel
+  go 8 32
+
+private def packBucketKeysLoop (nameRev : Array Address) (bkt : Array Nat)
+    (k : Nat) (acc : Array Nat) : Array Nat :=
+  if h : k < bkt.size then
+    let idx := bkt[k]'h
+    let ah := nameRev[idx]!.hash
+    let key :=
+      if h64 : ah.size = 64 then
+        ((ah[1]'(by omega)).toNat <<< 48)
+          ||| ((ah[2]'(by omega)).toNat <<< 40)
+          ||| ((ah[3]'(by omega)).toNat <<< 32)
+          ||| ((ah[4]'(by omega)).toNat <<< 24)
+          ||| idx
+      else idx
+    packBucketKeysLoop nameRev bkt (k + 1) (acc.push key)
+  else acc
+termination_by bkt.size - k
+
+private def scanTieEnd (keys : Array Nat) (pfx : Nat) (j : Nat) : Nat :=
+  if h : j < keys.size then
+    if (keys[j]'h) >>> 24 == pfx then scanTieEnd keys pfx (j + 1) else j
+  else j
+termination_by keys.size - j
+
+private theorem scanTieEnd_ge (keys : Array Nat) (pfx : Nat) (j : Nat) :
+    j ≤ scanTieEnd keys pfx j := by
+  unfold scanTieEnd
+  split
+  · split
+    · have ih := scanTieEnd_ge keys pfx (j + 1)
+      omega
+    · exact Nat.le_refl _
+  · exact Nat.le_refl _
+termination_by keys.size - j
+
+private def unpackAndCheckTiesLoop (nameRev : Array Address) (keys : Array Nat)
+    (k : Nat) (out : Array Nat) : Option (Array Nat) :=
+  if h : k < keys.size then
+    let key := keys[k]'h
+    let pfx := key >>> 24
+    let hi := scanTieEnd keys pfx (k + 1)
+    if hi == k + 1 then
+      unpackAndCheckTiesLoop nameRev keys (k + 1) (out.push (key &&& 0xFFFFFF))
+    else
+      -- Rare ≥2 entries sharing all 5 prefix bytes (40 bits): sort run by full 64B `addrLt`.
+      let rec collectRun (j : Nat) (acc : Array Nat) : Array Nat :=
+        if hj : j < hi then
+          if hj2 : j < keys.size then
+            collectRun (j + 1) (acc.push ((keys[j]'hj2) &&& 0xFFFFFF))
+          else acc
+        else acc
+      termination_by hi - j
+      let run := (collectRun k (Array.emptyWithCapacity (hi - k))).qsort
+        fun a b => Ixon.addrLt nameRev[a]! nameRev[b]!
+      let rec pushUnique (j : Nat) (acc : Array Nat) : Option (Array Nat) :=
+        if hj : j < run.size then
+          let idx := run[j]'hj
+          if j > 0 && nameRev[run[j - 1]!]! == nameRev[idx]! then none
+          else pushUnique (j + 1) (acc.push idx)
+        else some acc
+      termination_by run.size - j
+      match pushUnique 0 out with
+      | none => none
+      | some out' =>
+        have _ : k + 1 ≤ scanTieEnd keys ((keys[k]'h) >>> 24) (k + 1) := scanTieEnd_ge keys _ (k + 1)
+        unpackAndCheckTiesLoop nameRev keys hi out'
+  else some out
+termination_by keys.size - k
+
+private def insertTabSlot (tab : Array Nat) (mask slot entry : Nat) : Nat → Array Nat
+  | 0 => tab
+  | fuel + 1 =>
+    if tab[slot]! == 0 then tab.set! slot entry
+    else insertTabSlot tab mask ((slot + 1) &&& mask) entry fuel
+
+private def buildBucketTabLoop (nameRev : Array Address) (sorted : Array Nat)
+    (mask k : Nat) (tab : Array Nat) : Array Nat :=
+  if h : k < sorted.size then
+    let idx := sorted[k]'h
+    let ah := nameRev[idx]!.hash
+    let tab' :=
+      if h64 : ah.size = 64 then
+        let b1 := (ah[1]'(by omega)).toNat
+        let b2 := (ah[2]'(by omega)).toNat
+        let b3 := (ah[3]'(by omega)).toNat
+        let b4 := (ah[4]'(by omega)).toNat
+        let b5 := (ah[5]'(by omega)).toNat
+        let b6 := (ah[6]'(by omega)).toNat
+        let slot := (b1 ||| (b2 <<< 8)) &&& mask
+        let tag32 := b3 ||| (b4 <<< 8) ||| (b5 <<< 16) ||| (b6 <<< 24)
+        let entry := (tag32 <<< 24) ||| (idx + 1)
+        insertTabSlot tab mask slot entry tab.size
+      else tab
+    buildBucketTabLoop nameRev sorted mask (k + 1) tab'
+  else tab
+termination_by sorted.size - k
+
+/-- Sort one first-byte bucket using unboxed 56-bit `(b1..b4 <<< 24) ||| idx` keys
+(zero pointer chasing during `qsort`), verify strict distinctness, and build an
+L2-resident flat open-addressed hash table for O(1) parent lookups in Step 3. -/
+private def sortAndIndexBucket (nameRev : Array Address) (bkt : Array Nat) :
+    Option (Array Nat × Array Nat) :=
+  let sortedOpt : Option (Array Nat) :=
+    if bkt.size ≤ 1 then some bkt
+    else
+      let keys := (packBucketKeysLoop nameRev bkt 0 (Array.emptyWithCapacity bkt.size)).qsort (· < ·)
+      unpackAndCheckTiesLoop nameRev keys 0 (Array.emptyWithCapacity bkt.size)
+  match sortedOpt with
+  | none => none
+  | some sorted =>
+    let cap := nextPow2 (sorted.size * 2)
+    let tab := buildBucketTabLoop nameRev sorted (cap - 1) 0 (Array.replicate cap 0)
+    some (sorted, tab)
+
+/-- O(1) parent lookup inside a single first-byte bucket's flat 56-bit tagged open-addressed
+hash table using unboxed `USize` probing (`tab.uget`) and straight-line 8×`UInt64`
+`eqBackingAddr64U` verification on tag match. Returns `nameRev.size` if absent. -/
+private def findParentInBucketTab (backing : ByteArray) (pOff : Nat)
+    (nameRev : Array Address) (tab : Array Nat) : Nat :=
+  let pOffU := pOff.toUSize
+  let capU := tab.size.toUSize
+  if hsz : pOffU.toNat = pOff ∧ pOff + 64 ≤ backing.size ∧ backing.size ≤ USize.size ∧
+      capU.toNat = tab.size ∧ 0 < tab.size then
+    have hBsz : backing.size ≤ USize.size := hsz.2.2.1
+    have hOff64 : pOffU.toNat + 64 ≤ backing.size := by omega
+    let maskU : USize := capU - 1
+    let b1 := (backing.uget (pOffU + 1) (usize_add_small_lt (d := 1) (by omega) hBsz)).toUSize
+    let b2 := (backing.uget (pOffU + 2) (usize_add_small_lt (d := 2) (by omega) hBsz)).toUSize
+    let b3 := (backing.uget (pOffU + 3) (usize_add_small_lt (d := 3) (by omega) hBsz)).toUSize
+    let b4 := (backing.uget (pOffU + 4) (usize_add_small_lt (d := 4) (by omega) hBsz)).toUSize
+    let b5 := (backing.uget (pOffU + 5) (usize_add_small_lt (d := 5) (by omega) hBsz)).toUSize
+    let b6 := (backing.uget (pOffU + 6) (usize_add_small_lt (d := 6) (by omega) hBsz)).toUSize
+    let slot0 : USize := (b1 ||| (b2 <<< 8)) &&& maskU
+    let wantTag : USize := b3 ||| (b4 <<< 8) ||| (b5 <<< 16) ||| (b6 <<< 24)
+    let rec probe (slot : USize) : Nat → Nat
+      | 0 => nameRev.size
+      | fuel + 1 =>
+        if hlt : slot < capU then
+          let eU := (tab.uget slot (by have := USize.lt_iff_toNat_lt.mp hlt; omega)).toUSize
+          if eU == 0 then nameRev.size
+          else if (eU >>> 24) == wantTag then
+            let idx := ((eU &&& 0xFFFFFF) - 1).toNat
+            if eqBackingAddr64U backing pOffU hOff64 hBsz nameRev[idx]! then idx
+            else probe ((slot + 1) &&& maskU) fuel
+          else probe ((slot + 1) &&& maskU) fuel
+        else nameRev.size
+    probe slot0 tab.size
+  else nameRev.size
+
 @[inline] private def fusedHintU64 : Lean.ReducibilityHints → UInt64
   | .opaque => 0
   | .abbrev => 1
@@ -937,412 +1341,513 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
   return .ok { env, constOrder, store, litFlags, hasTier, vcMap, vbMap, constIssue,
                storedRoot := hs.storedRoot, merkleTask, backing, s4Start }
 
-@[inline] private def checkNameIdxStream (bytes : ByteArray) (idx eEnd nameCount : Nat) : Nat :=
-  if idx < eEnd then
-    let b := (bytes.get! idx).toNat
-    if b < 128 then
-      if b < nameCount then idx + 1 else 0
-    else if b < 192 then
-      if idx + 1 < eEnd then
-        let v := 128 + ((b - 128) <<< 8) + (bytes.get! (idx + 1)).toNat
-        if v < nameCount then idx + 2 else 0
-      else 0
-    else
-      let (v, nextIdx) := readTag0Stream bytes idx eEnd
-      if nextIdx != 0 && v.toNat < nameCount then nextIdx else 0
-  else 0
+private def checkIdxVecLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    let next := checkNameIdxU bytes cur eEndU hEnd nameCountU
+    if next == 0 then 0 else checkIdxVecLoop bytes next eEndU hEnd nameCountU k
 
-private def checkIdxVecStream (bytes : ByteArray) (idx eEnd nameCount : Nat) : Nat := Id.run do
-  let (len, cur0) := readTag0Stream bytes idx eEnd
-  if cur0 == 0 then return 0
-  let n := len.toNat
-  if eEnd - cur0 < n then return 0
-  let mut cur := cur0
-  for _ in [0:n] do
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return 0
-  return cur
+@[inline] private def checkIdxVecU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : USize :=
+  readTag0U bytes cur eEndU hEnd 0 fun len cur0 =>
+    let n := len.toNat
+    if (eEndU - cur0).toNat < n then 0
+    else checkIdxVecLoop bytes cur0 eEndU hEnd nameCountU n
 
-private def checkTag0VecStream (bytes : ByteArray) (idx eEnd : Nat) : Nat := Id.run do
-  let (len, cur0) := readTag0Stream bytes idx eEnd
-  if cur0 == 0 then return 0
-  let n := len.toNat
-  if eEnd - cur0 < n then return 0
-  let mut cur := cur0
-  for _ in [0:n] do
-    cur := skipTag0Stream bytes cur eEnd
-    if cur == 0 then return 0
-  return cur
+private def checkTag0VecLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    let next := skipTag0U bytes cur eEndU hEnd
+    if next == 0 then 0 else checkTag0VecLoop bytes next eEndU hEnd k
 
-private def checkMdataStackStream (bytes : ByteArray) (idx eEnd nameCount : Nat) : Nat := Id.run do
-  let (nMaps, cur0) := readTag0Stream bytes idx eEnd
-  if cur0 == 0 then return 0
-  let nm := nMaps.toNat
-  if eEnd - cur0 < nm then return 0
-  let mut cur := cur0
-  for _ in [0:nm] do
-    let (nKvs, cur1) := readTag0Stream bytes cur eEnd
-    if cur1 == 0 then return 0
-    let nk := nKvs.toNat
-    if eEnd - cur1 < nk * 2 then return 0
-    cur := cur1
-    for _ in [0:nk] do
-      cur := checkNameIdxStream bytes cur eEnd nameCount
-      if cur == 0 || cur ≥ eEnd then return 0
-      let dvTag := bytes.get! cur
-      cur := cur + 1
+@[inline] private def checkTag0VecU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : USize :=
+  readTag0U bytes cur eEndU hEnd 0 fun len cur0 =>
+    let n := len.toNat
+    if (eEndU - cur0).toNat < n then 0
+    else checkTag0VecLoop bytes cur0 eEndU hEnd n
+
+private def checkMdataKvsLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    let c1 := checkNameIdxU bytes cur eEndU hEnd nameCountU
+    if c1 == 0 then 0
+    else if h1 : c1 < eEndU then
+      let dvTag := bytes.uget c1 (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h1) hEnd)
+      let c2 := c1 + 1
       match dvTag with
       | 0 | 3 | 4 | 5 =>
-        if eEnd - cur < 64 then return 0
-        cur := cur + 64
+        if (64 : USize) ≤ eEndU - c2 then
+          checkMdataKvsLoop bytes (c2 + 64) eEndU hEnd nameCountU k
+        else 0
       | 1 =>
-        if cur ≥ eEnd then return 0
-        if bytes.get! cur > 1 then return 0
-        cur := cur + 1
+        if h2 : c2 < eEndU then
+          if bytes.uget c2 (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h2) hEnd) > 1 then 0
+          else checkMdataKvsLoop bytes (c2 + 1) eEndU hEnd nameCountU k
+        else 0
       | 2 =>
-        cur := checkNameIdxStream bytes cur eEnd nameCount
-        if cur == 0 then return 0
-      | _ => return 0
-  return cur
+        let c3 := checkNameIdxU bytes c2 eEndU hEnd nameCountU
+        if c3 == 0 then 0 else checkMdataKvsLoop bytes c3 eEndU hEnd nameCountU k
+      | _ => 0
+    else 0
 
-@[inline] private def readExprMetaDeltaStream (bytes : ByteArray) (idx eEnd i : Nat) : Nat × Nat :=
-  if idx < eEnd then
-    let b := (bytes.get! idx).toNat
+private def checkMdataMapsLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    readTag0U bytes cur eEndU hEnd 0 fun nKvs cur1 =>
+      let nk := nKvs.toNat
+      if (eEndU - cur1).toNat < nk * 2 then 0
+      else
+        let c2 := checkMdataKvsLoop bytes cur1 eEndU hEnd nameCountU nk
+        if c2 == 0 then 0 else checkMdataMapsLoop bytes c2 eEndU hEnd nameCountU k
+
+@[noinline] private def checkMdataStackU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : USize :=
+  readTag0U bytes cur eEndU hEnd 0 fun nMaps cur0 =>
+    let nm := nMaps.toNat
+    if (eEndU - cur0).toNat < nm then 0
+    else checkMdataMapsLoop bytes cur0 eEndU hEnd nameCountU nm
+
+/-- Compact zero-allocation CPS reader for one `ExprMetaArena` backward delta
+(`i - 1 - d`) in unboxed `USize`. Inlines only the 1-byte (`< 128`) fast path
+and delegates multi-byte deltas to `@[noinline] readTag0SlowU` so
+`checkExprMetaArenaLoop` stays tiny and L1 instruction-cache resident. -/
+@[inline] private def readDeltaU {α : Type} (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (iU : USize) (fail : α) (k : USize → USize → α) : α :=
+  if h0 : cur < eEndU then
+    let b := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
     if b < 128 then
-      if b < i then (i - 1 - b, idx + 1) else (0, 0)
+      let bu := b.toUSize
+      if bu < iU then k (iU - 1 - bu) (cur + 1) else fail
+    else if b < 192 then
+      let hLe : cur ≤ eEndU := usize_le_of_lt h0
+      if h1 : (1 : USize) < eEndU - cur then
+        let lo := (bytes.uget (cur + 1) (Nat.lt_of_lt_of_le (usize_add_lt_of_sub hLe h1) hEnd)).toUSize
+        let d : USize := (128 : USize) + ((b - 128).toUSize <<< 8) + lo
+        if d < iU then k (iU - 1 - d) (cur + 2) else fail
+      else fail
     else
-      let (d, nextIdx) := readTag0Stream bytes idx eEnd
-      if nextIdx != 0 && d.toNat < i then (i - 1 - d.toNat, nextIdx) else (0, 0)
-  else (0, 0)
+      let r := readTag0SlowU bytes cur eEndU hEnd
+      if r.next != 0 && r.val < iU.toUInt64 then
+        k (iU - 1 - r.val.toUSize) r.next
+      else fail
+  else fail
 
-/-- Zero-allocation canonical streaming validator for `ExprMetaArena`, reusing a
-single `loBuf : Array Nat` across entries. Returns `(nextIdx, loBuf)` where
-`nextIdx == 0` signals invalid/non-canonical bytes (triggering exact fallback). -/
-private def checkExprMetaArenaStream (bytes : ByteArray) (idx eEnd nameCount : Nat)
-    (loBuf : Array Nat) : Nat × Array Nat := Id.run do
-  let (len64, cur0) := readTag0Stream bytes idx eEnd
-  if cur0 == 0 then return (0, loBuf)
-  let n := len64.toNat
-  if eEnd - cur0 < n then return (0, loBuf)
-  let mut lo := loBuf.shrink 0
-  let mut cur := cur0
-  for i in [0:n] do
-    if cur ≥ eEnd then return (0, lo)
-    let tag := bytes.get! cur
-    cur := cur + 1
-    let kind := (tag >>> 3).toNat
-    let mask := tag &&& 7
-    if kind == 0 then
-      if mask != 0 then return (0, lo)
-      lo := lo.push i
-    else if kind == 1 then
-      if mask ≥ 4 then return (0, lo)
-      let mut f := 0
-      if mask &&& 1 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        f := c; cur := cNext
-      let mut a := 0
-      if mask &&& 2 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        a := c; cur := cNext
-      let top1 ←
-        if mask &&& 2 != 0 then
-          if i == 0 then return (0, lo)
-          pure lo[i - 1]!
-        else if i > 0 && a == i - 1 then return (0, lo)
-        else pure i
-      let top0 ←
-        if mask &&& 1 != 0 then
-          if top1 == 0 then return (0, lo)
-          pure lo[top1 - 1]!
-        else if top1 > 0 && f == top1 - 1 then return (0, lo)
-        else pure top1
-      lo := lo.push top0
-    else if kind ≤ 5 then
-      if mask ≥ 4 then return (0, lo)
-      cur := checkNameIdxStream bytes cur eEnd nameCount
-      if cur == 0 then return (0, lo)
-      let mut t := 0
-      if mask &&& 1 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        t := c; cur := cNext
-      let mut b := 0
-      if mask &&& 2 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        b := c; cur := cNext
-      let top1 ←
-        if mask &&& 2 != 0 then
-          if i == 0 then return (0, lo)
-          pure lo[i - 1]!
-        else if i > 0 && b == i - 1 then return (0, lo)
-        else pure i
-      let top0 ←
-        if mask &&& 1 != 0 then
-          if top1 == 0 then return (0, lo)
-          pure lo[top1 - 1]!
-        else if top1 > 0 && t == top1 - 1 then return (0, lo)
-        else pure top1
-      lo := lo.push top0
-    else if kind == 6 then
-      cur := checkNameIdxStream bytes cur eEnd nameCount
-      if cur == 0 then return (0, lo)
-      let mut t := 0
-      if mask &&& 1 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        t := c; cur := cNext
-      let mut v := 0
-      if mask &&& 2 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        v := c; cur := cNext
-      let mut b := 0
-      if mask &&& 4 == 0 then
-        let (c, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        b := c; cur := cNext
-      let top2 ←
-        if mask &&& 4 != 0 then
-          if i == 0 then return (0, lo)
-          pure lo[i - 1]!
-        else if i > 0 && b == i - 1 then return (0, lo)
-        else pure i
-      let top1 ←
-        if mask &&& 2 != 0 then
-          if top2 == 0 then return (0, lo)
-          pure lo[top2 - 1]!
-        else if top2 > 0 && v == top2 - 1 then return (0, lo)
-        else pure top2
-      let top0 ←
-        if mask &&& 1 != 0 then
-          if top1 == 0 then return (0, lo)
-          pure lo[top1 - 1]!
-        else if top1 > 0 && t == top1 - 1 then return (0, lo)
-        else pure top1
-      lo := lo.push top0
-    else if kind == 7 then
-      if mask != 0 then return (0, lo)
-      cur := checkNameIdxStream bytes cur eEnd nameCount
-      if cur == 0 then return (0, lo)
-      lo := lo.push i
-    else if kind == 8 then
-      if mask ≥ 2 then return (0, lo)
-      cur := checkNameIdxStream bytes cur eEnd nameCount
-      if cur == 0 then return (0, lo)
-      let mut c := 0
-      if mask &&& 1 == 0 then
-        let (cv, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        c := cv; cur := cNext
-      let top0 ←
-        if mask &&& 1 != 0 then
-          if i == 0 then return (0, lo)
-          pure lo[i - 1]!
-        else if i > 0 && c == i - 1 then return (0, lo)
-        else pure i
-      lo := lo.push top0
-    else if kind == 9 then
-      if mask ≥ 2 then return (0, lo)
-      cur := checkMdataStackStream bytes cur eEnd nameCount
-      if cur == 0 then return (0, lo)
-      let mut c := 0
-      if mask &&& 1 == 0 then
-        let (cv, cNext) := readExprMetaDeltaStream bytes cur eEnd i
-        if cNext == 0 then return (0, lo)
-        c := cv; cur := cNext
-      let top0 ←
-        if mask &&& 1 != 0 then
-          if i == 0 then return (0, lo)
-          pure lo[i - 1]!
-        else if i > 0 && c == i - 1 then return (0, lo)
-        else pure i
-      lo := lo.push top0
+private structure ArenaStreamRes where
+  cur : USize
+  lo : Array Nat
+
+/-- Pure tail-recursive, L1-I-cache-compact, zero-allocation streaming validator
+for `ExprMetaArena`: uses pre-sized high-water `lo : Array Nat` with inline
+`lo.uset` / `lo.uget` (ZERO `lean_array_push`, ZERO `lean_array_get`, ZERO
+`Nat` arithmetic in the inner loop across ~100M arena nodes!). -/
+private def checkExprMetaArenaLoop (bytes : ByteArray) (eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU nU : USize)
+    (cur iU : USize) (lo : Array Nat) (hLo : nU.toNat ≤ lo.size) : ArenaStreamRes :=
+  if hi : iU < nU then
+    if h0 : cur < eEndU then
+      have hiNat : iU.toNat < nU.toNat := USize.lt_iff_toNat_lt.mp hi
+      have hiLo : iU.toNat < lo.size := Nat.lt_of_lt_of_le hiNat hLo
+      let tag := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
+      let c1 := cur + 1
+      let kind := tag >>> 3
+      let mask := tag &&& 7
+      -- Fast dispatch ordered by frequency: kind 0 (leaf), kind 1 (app), kind 2..5 (lam/all), kind 7 (leaf+name), rest.
+      if kind == 0 then
+        if mask != 0 then ⟨0, lo⟩
+        else
+          let lo' := lo.uset iU iU.toNat hiLo
+          checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU c1 (iU + 1) lo' (by simpa [lo'] using hLo)
+      else if kind == 1 then
+        if mask ≥ 4 then ⟨0, lo⟩
+        else
+          let stepA (f : USize) (cF : USize) : ArenaStreamRes :=
+            let finish (a : USize) (cA : USize) : ArenaStreamRes :=
+              let top1 : USize :=
+                if mask &&& 2 != 0 then
+                  if hPos : (0 : USize) < iU then
+                    (lo.uget (iU - 1) (usize_sub_1_lt hPos hi hLo)).toUSize
+                  else nU
+                else if iU > 0 && a == iU - 1 then nU
+                else iU
+              if hTop1 : top1 < nU then
+                let top0 : USize :=
+                  if mask &&& 1 != 0 then
+                    if hPos1 : (0 : USize) < top1 then
+                      (lo.uget (top1 - 1) (usize_sub_1_lt hPos1 hTop1 hLo)).toUSize
+                    else nU
+                  else if top1 > 0 && f == top1 - 1 then nU
+                  else top1
+                if top0 < nU then
+                  let lo' := lo.uset iU top0.toNat hiLo
+                  checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cA (iU + 1) lo' (by simpa [lo'] using hLo)
+                else ⟨0, lo⟩
+              else ⟨0, lo⟩
+            if mask &&& 2 == 0 then readDeltaU bytes cF eEndU hEnd iU ⟨0, lo⟩ finish
+            else finish 0 cF
+          if mask &&& 1 == 0 then readDeltaU bytes c1 eEndU hEnd iU ⟨0, lo⟩ stepA
+          else stepA 0 c1
+      else if kind ≤ 5 then
+        if mask ≥ 4 then ⟨0, lo⟩
+        else
+          let cN := checkNameIdxU bytes c1 eEndU hEnd nameCountU
+          if cN == 0 then ⟨0, lo⟩
+          else
+            let stepB (t : USize) (cT : USize) : ArenaStreamRes :=
+              let finish (b : USize) (cB : USize) : ArenaStreamRes :=
+                let top1 : USize :=
+                  if mask &&& 2 != 0 then
+                    if hPos : (0 : USize) < iU then
+                      (lo.uget (iU - 1) (usize_sub_1_lt hPos hi hLo)).toUSize
+                    else nU
+                  else if iU > 0 && b == iU - 1 then nU
+                  else iU
+                if hTop1 : top1 < nU then
+                  let top0 : USize :=
+                    if mask &&& 1 != 0 then
+                      if hPos1 : (0 : USize) < top1 then
+                        (lo.uget (top1 - 1) (usize_sub_1_lt hPos1 hTop1 hLo)).toUSize
+                      else nU
+                    else if top1 > 0 && t == top1 - 1 then nU
+                    else top1
+                  if top0 < nU then
+                    let lo' := lo.uset iU top0.toNat hiLo
+                    checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cB (iU + 1) lo' (by simpa [lo'] using hLo)
+                  else ⟨0, lo⟩
+                else ⟨0, lo⟩
+              if mask &&& 2 == 0 then readDeltaU bytes cT eEndU hEnd iU ⟨0, lo⟩ finish
+              else finish 0 cT
+            if mask &&& 1 == 0 then readDeltaU bytes cN eEndU hEnd iU ⟨0, lo⟩ stepB
+            else stepB 0 cN
+      else if kind == 7 then
+        if mask != 0 then ⟨0, lo⟩
+        else
+          let cN := checkNameIdxU bytes c1 eEndU hEnd nameCountU
+          if cN == 0 then ⟨0, lo⟩
+          else
+            let lo' := lo.uset iU iU.toNat hiLo
+            checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cN (iU + 1) lo' (by simpa [lo'] using hLo)
+      else if kind == 6 then
+        let cN := checkNameIdxU bytes c1 eEndU hEnd nameCountU
+        if cN == 0 then ⟨0, lo⟩
+        else
+          let stepV (t : USize) (cT : USize) : ArenaStreamRes :=
+            let stepB (v : USize) (cV : USize) : ArenaStreamRes :=
+              let finish (b : USize) (cB : USize) : ArenaStreamRes :=
+                let top2 : USize :=
+                  if mask &&& 4 != 0 then
+                    if hPos : (0 : USize) < iU then
+                      (lo.uget (iU - 1) (usize_sub_1_lt hPos hi hLo)).toUSize
+                    else nU
+                  else if iU > 0 && b == iU - 1 then nU
+                  else iU
+                if hTop2 : top2 < nU then
+                  let top1 : USize :=
+                    if mask &&& 2 != 0 then
+                      if hPos2 : (0 : USize) < top2 then
+                        (lo.uget (top2 - 1) (usize_sub_1_lt hPos2 hTop2 hLo)).toUSize
+                      else nU
+                    else if top2 > 0 && v == top2 - 1 then nU
+                    else top2
+                  if hTop1 : top1 < nU then
+                    let top0 : USize :=
+                      if mask &&& 1 != 0 then
+                        if hPos1 : (0 : USize) < top1 then
+                          (lo.uget (top1 - 1) (usize_sub_1_lt hPos1 hTop1 hLo)).toUSize
+                        else nU
+                      else if top1 > 0 && t == top1 - 1 then nU
+                      else top1
+                    if top0 < nU then
+                      let lo' := lo.uset iU top0.toNat hiLo
+                      checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cB (iU + 1) lo' (by simpa [lo'] using hLo)
+                    else ⟨0, lo⟩
+                  else ⟨0, lo⟩
+                else ⟨0, lo⟩
+              if mask &&& 4 == 0 then readDeltaU bytes cV eEndU hEnd iU ⟨0, lo⟩ finish
+              else finish 0 cV
+            if mask &&& 2 == 0 then readDeltaU bytes cT eEndU hEnd iU ⟨0, lo⟩ stepB
+            else stepB 0 cT
+          if mask &&& 1 == 0 then readDeltaU bytes cN eEndU hEnd iU ⟨0, lo⟩ stepV
+          else stepV 0 cN
+      else if kind == 8 then
+        if mask ≥ 2 then ⟨0, lo⟩
+        else
+          let cN := checkNameIdxU bytes c1 eEndU hEnd nameCountU
+          if cN == 0 then ⟨0, lo⟩
+          else
+            let finish (cv : USize) (cC : USize) : ArenaStreamRes :=
+              let top0 : USize :=
+                if mask &&& 1 != 0 then
+                  if hPos : (0 : USize) < iU then
+                    (lo.uget (iU - 1) (usize_sub_1_lt hPos hi hLo)).toUSize
+                  else nU
+                else if iU > 0 && cv == iU - 1 then nU
+                else iU
+              if top0 < nU then
+                let lo' := lo.uset iU top0.toNat hiLo
+                checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cC (iU + 1) lo' (by simpa [lo'] using hLo)
+              else ⟨0, lo⟩
+            if mask &&& 1 == 0 then readDeltaU bytes cN eEndU hEnd iU ⟨0, lo⟩ finish
+            else finish 0 cN
+      else if kind == 9 then
+        if mask ≥ 2 then ⟨0, lo⟩
+        else
+          let cM := checkMdataStackU bytes c1 eEndU hEnd nameCountU
+          if cM == 0 then ⟨0, lo⟩
+          else
+            let finish (cv : USize) (cC : USize) : ArenaStreamRes :=
+              let top0 : USize :=
+                if mask &&& 1 != 0 then
+                  if hPos : (0 : USize) < iU then
+                    (lo.uget (iU - 1) (usize_sub_1_lt hPos hi hLo)).toUSize
+                  else nU
+                else if iU > 0 && cv == iU - 1 then nU
+                else iU
+              if top0 < nU then
+                let lo' := lo.uset iU top0.toNat hiLo
+                checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cC (iU + 1) lo' (by simpa [lo'] using hLo)
+              else ⟨0, lo⟩
+            if mask &&& 1 == 0 then readDeltaU bytes cM eEndU hEnd iU ⟨0, lo⟩ finish
+            else finish 0 cM
+      else ⟨0, lo⟩
+    else ⟨0, lo⟩
+  else ⟨cur, lo⟩
+termination_by nU.toNat - iU.toNat
+decreasing_by
+  all_goals
+    have _ : iU.toNat < nU.toNat := USize.lt_iff_toNat_lt.mp hi
+    have hadd : (iU + 1).toNat = iU.toNat + 1 := usize_add_1_toNat hi
+    omega
+
+@[inline] private def checkExprMetaArenaU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) (loBuf : Array Nat) : ArenaStreamRes :=
+  readTag0U bytes cur eEndU hEnd ⟨0, loBuf⟩ fun len64 cur0 =>
+    let n := len64.toNat
+    if (eEndU - cur0).toNat < n then ⟨0, loBuf⟩
     else
-      return (0, lo)
-  return (cur, lo)
+      let nU := n.toUSize
+      if hn : nU.toNat = n then
+        if hSz : nU.toNat ≤ loBuf.size then
+          checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cur0 0 loBuf hSz
+        else
+          let cap := Nat.max (n * 2) 1024
+          let loNew := Array.replicate cap 0
+          checkExprMetaArenaLoop bytes eEndU hEnd nameCountU nU cur0 0 loNew
+            (by rw [Array.size_replicate, hn]; exact Nat.le_trans (by omega : n ≤ n * 2) (Nat.le_max_left _ _))
+      else ⟨0, loBuf⟩
 
-/-- Zero-allocation canonical streaming validator for `Ixon.Univ` (TagN(f=2)),
-enforcing compressed `.succ` telescopes (`!allowSucc` after a `.succ` tag) and
-zero payloads on `MAX`/`IMAX`. Returns `0` on invalid/non-canonical/wide-8-byte. -/
-private def checkUnivStream (bytes : ByteArray) (idx eEnd : Nat) (allowSucc : Bool) :
-    Nat → Nat
+/-- Zero-allocation canonical streaming validator for `Ixon.Univ` (TagN(f=2)) over `USize`. -/
+private def checkUnivStreamU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (allowSucc : Bool) : Nat → USize
   | 0 => 0
   | fuel + 1 =>
-    if idx ≥ eEnd then 0
-    else
-      let b := (bytes.get! idx).toNat
+    if h0 : cur < eEndU then
+      let b := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
       let flag := b >>> 6
       let p := b &&& 63
-      let nextIdx :=
-        if p < 32 then idx + 1
-        else if p < 48 then if idx + 1 < eEnd then idx + 2 else 0
-        else if p == 48 then if idx + 3 ≤ eEnd then idx + 3 else 0
-        else if p == 49 then if idx + 4 ≤ eEnd then idx + 4 else 0
-        else if p == 50 then if idx + 5 ≤ eEnd then idx + 5 else 0
+      let nextCur : USize :=
+        if p < 32 then cur + 1
+        else if p < 48 then if (2 : USize) ≤ eEndU - cur then cur + 2 else 0
+        else if p == 48 then if (3 : USize) ≤ eEndU - cur then cur + 3 else 0
+        else if p == 49 then if (4 : USize) ≤ eEndU - cur then cur + 4 else 0
+        else if p == 50 then if (5 : USize) ≤ eEndU - cur then cur + 5 else 0
         else 0
-      if nextIdx == 0 then 0
+      if nextCur == 0 then 0
       else if flag == 0 then
-        if p == 0 then nextIdx
+        if p == 0 then nextCur
         else if !allowSucc then 0
-        else checkUnivStream bytes nextIdx eEnd false fuel
+        else checkUnivStreamU bytes nextCur eEndU hEnd false fuel
       else if flag == 1 || flag == 2 then
         if p != 0 then 0
         else
-          let c1 := checkUnivStream bytes nextIdx eEnd true fuel
+          let c1 := checkUnivStreamU bytes nextCur eEndU hEnd true fuel
           if c1 == 0 then 0
-          else checkUnivStream bytes c1 eEnd true fuel
-      else
-        nextIdx
+          else checkUnivStreamU bytes c1 eEndU hEnd true fuel
+      else nextCur
+    else 0
 
-/-- Zero-allocation canonical streaming validator for one `ConstantMeta` in
-`bytes[idx..eEnd)` assuming `nameRev` is bijective (`fileNameIdx[nameRev[k]] == k`).
-Returns `(nextIdx, loBuf)` where `nextIdx == 0` triggers exact round-trip fallback. -/
-private def checkConstantMetaStream (bytes : ByteArray) (idx eEnd nameCount : Nat)
-    (loBuf : Array Nat) : Nat × Array Nat := Id.run do
-  if idx ≥ eEnd then return (0, loBuf)
-  let tag := bytes.get! idx
-  let mut cur := idx + 1
-  let mut lo := loBuf
-  match tag with
-  | 255 => pure ()
-  | 0 => -- defn: name, lvls, all, ctx, arena, typeRoot, valueRoot
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    let (cA, loA) := checkExprMetaArenaStream bytes cur eEnd nameCount lo
-    lo := loA
-    if cA == 0 then return (0, lo)
-    cur := skipTag0Stream bytes cA eEnd
-    if cur == 0 then return (0, lo)
-    cur := skipTag0Stream bytes cur eEnd
-    if cur == 0 then return (0, lo)
-  | 1 | 2 => -- axio / quot: name, lvls, arena, typeRoot
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    let (cA, loA) := checkExprMetaArenaStream bytes cur eEnd nameCount lo
-    lo := loA
-    if cA == 0 then return (0, lo)
-    cur := skipTag0Stream bytes cA eEnd
-    if cur == 0 then return (0, lo)
-  | 3 => -- indc: name, lvls, ctors, all, ctx, arena, typeRoot
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    let (cA, loA) := checkExprMetaArenaStream bytes cur eEnd nameCount lo
-    lo := loA
-    if cA == 0 then return (0, lo)
-    cur := skipTag0Stream bytes cA eEnd
-    if cur == 0 then return (0, lo)
-  | 4 => -- ctor: name, lvls, induct, arena, typeRoot
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    let (cA, loA) := checkExprMetaArenaStream bytes cur eEnd nameCount lo
-    lo := loA
-    if cA == 0 then return (0, lo)
-    cur := skipTag0Stream bytes cA eEnd
-    if cur == 0 then return (0, lo)
-  | 5 => -- recr: name, lvls, rules, all, ctx, arena, typeRoot, ruleRoots
-    cur := checkNameIdxStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    cur := checkIdxVecStream bytes cur eEnd nameCount
-    if cur == 0 then return (0, lo)
-    let (cA, loA) := checkExprMetaArenaStream bytes cur eEnd nameCount lo
-    lo := loA
-    if cA == 0 then return (0, lo)
-    cur := skipTag0Stream bytes cA eEnd
-    if cur == 0 then return (0, lo)
-    cur := checkTag0VecStream bytes cur eEnd
-    if cur == 0 then return (0, lo)
-  | 6 => -- muts: all (Vec IdxVec), auxLayout
-    let (nCls64, c1) := readTag0Stream bytes cur eEnd
-    if c1 == 0 then return (0, lo)
-    let nCls := nCls64.toNat
-    if eEnd - c1 < nCls then return (0, lo)
-    cur := c1
-    for _ in [0:nCls] do
-      cur := checkIdxVecStream bytes cur eEnd nameCount
-      if cur == 0 then return (0, lo)
-    if cur ≥ eEnd then return (0, lo)
-    let auxTag := bytes.get! cur
-    cur := cur + 1
-    if auxTag == 0 then pure ()
-    else if auxTag == 1 then
-      let (nPerm64, cP) := readTag0Stream bytes cur eEnd
-      if cP == 0 then return (0, lo)
-      let nPerm := nPerm64.toNat
-      if eEnd - cP < nPerm then return (0, lo)
-      cur := cP
-      for _ in [0:nPerm] do
-        cur := skipTag0Stream bytes cur eEnd
-        if cur == 0 then return (0, lo)
-      cur := checkTag0VecStream bytes cur eEnd
-      if cur == 0 then return (0, lo)
-      let (nEvap64, cE) := readTag0Stream bytes cur eEnd
-      if cE == 0 then return (0, lo)
-      let nEvap := nEvap64.toNat
-      -- Writer normalizes empty `evaporated` with non-empty `perm` to zeros!
-      if nEvap == 0 && nPerm != 0 then return (0, lo)
-      if eEnd - cE < nEvap then return (0, lo)
-      cur := cE
-      for _ in [0:nEvap] do
-        if bytes.get! cur > 1 then return (0, lo)
-        cur := cur + 1
+private def checkUnivVecLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    let next := checkUnivStreamU bytes cur eEndU hEnd true 256
+    if next == 0 then 0 else checkUnivVecLoop bytes next eEndU hEnd k
+
+private def checkPatchesLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    let c1 := skipTag0U bytes cur eEndU hEnd
+    if c1 == 0 then 0
     else
-      return (0, lo)
-  | _ => return (0, lo)
-  -- Trailing tables: metaSharing, metaRefs, metaUnivs, univPatches
-  let (nSharing, cS) := readTag0Stream bytes cur eEnd
-  if cS == 0 || nSharing != 0 then return (0, lo)
-  let (nRefs, cR) := readTag0Stream bytes cS eEnd
-  if cR == 0 || nRefs.toNat > (eEnd - cR) / 64 then return (0, lo)
-  cur := cR + nRefs.toNat * 64
-  let (nUnivs64, cU) := readTag0Stream bytes cur eEnd
-  if cU == 0 then return (0, lo)
-  let nUnivs := nUnivs64.toNat
-  if eEnd - cU < nUnivs then return (0, lo)
-  cur := cU
-  for _ in [0:nUnivs] do
-    cur := checkUnivStream bytes cur eEnd true 256
-    if cur == 0 then return (0, lo)
-  let (nPatches64, cP) := readTag0Stream bytes cur eEnd
-  if cP == 0 then return (0, lo)
-  let nPatches := nPatches64.toNat
-  if eEnd - cP < nPatches * 2 then return (0, lo)
-  cur := cP
-  for _ in [0:nPatches] do
-    cur := skipTag0Stream bytes cur eEnd
-    if cur == 0 then return (0, lo)
-    cur := checkTag0VecStream bytes cur eEnd
-    if cur == 0 then return (0, lo)
-  return (cur, lo)
+      let c2 := checkTag0VecU bytes c1 eEndU hEnd
+      if c2 == 0 then 0 else checkPatchesLoop bytes c2 eEndU hEnd k
+
+private def checkIdxVecsLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    let next := checkIdxVecU bytes cur eEndU hEnd nameCountU
+    if next == 0 then 0 else checkIdxVecsLoop bytes next eEndU hEnd nameCountU k
+
+private def checkBoolBytesLoop (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    if h0 : cur < eEndU then
+      if bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd) > 1 then 0
+      else checkBoolBytesLoop bytes (cur + 1) eEndU hEnd k
+    else 0
+
+@[inline] private def checkMetaTrailingTablesU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) : USize :=
+  readTag0U bytes cur eEndU hEnd 0 fun nSharing cS =>
+    if nSharing != 0 then 0
+    else readTag0U bytes cS eEndU hEnd 0 fun nRefs cR =>
+      let nr := nRefs.toNat
+      if nr > (eEndU - cR).toNat / 64 then 0
+      else
+        let cAfterRefs := cR + (nr * 64).toUSize
+        readTag0U bytes cAfterRefs eEndU hEnd 0 fun nUnivs64 cU =>
+          let nUnivs := nUnivs64.toNat
+          if (eEndU - cU).toNat < nUnivs then 0
+          else
+            let cAfterUnivs := checkUnivVecLoop bytes cU eEndU hEnd nUnivs
+            if cAfterUnivs == 0 then 0
+            else readTag0U bytes cAfterUnivs eEndU hEnd 0 fun nPatches64 cP =>
+              let nPatches := nPatches64.toNat
+              if (eEndU - cP).toNat < nPatches * 2 then 0
+              else checkPatchesLoop bytes cP eEndU hEnd nPatches
+
+/-- Pure tail-recursive zero-allocation streaming validator for one `ConstantMeta` in
+`bytes[cur..eEndU)` assuming `nameRev` is bijective (`fileNameIdx[nameRev[k]] == k`). -/
+private def checkConstantMetaStreamU (bytes : ByteArray) (cur eEndU : USize)
+    (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) (loBuf : Array Nat) : ArenaStreamRes :=
+  if h0 : cur < eEndU then
+    let tag := bytes.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h0) hEnd)
+    let c0 := cur + 1
+    let finishTrailing (cBody : USize) (lo : Array Nat) : ArenaStreamRes :=
+      if cBody == 0 then ⟨0, lo⟩
+      else ⟨checkMetaTrailingTablesU bytes cBody eEndU hEnd, lo⟩
+    match tag with
+    | 255 => finishTrailing c0 loBuf
+    | 0 => -- defn: name, lvls, all, ctx, arena, typeRoot, valueRoot
+      let c1 := checkNameIdxU bytes c0 eEndU hEnd nameCountU
+      if c1 == 0 then ⟨0, loBuf⟩
+      else
+        let c2 := checkIdxVecU bytes c1 eEndU hEnd nameCountU
+        if c2 == 0 then ⟨0, loBuf⟩
+        else
+          let c3 := checkIdxVecU bytes c2 eEndU hEnd nameCountU
+          if c3 == 0 then ⟨0, loBuf⟩
+          else
+            let c4 := checkIdxVecU bytes c3 eEndU hEnd nameCountU
+            if c4 == 0 then ⟨0, loBuf⟩
+            else
+              let rA := checkExprMetaArenaU bytes c4 eEndU hEnd nameCountU loBuf
+              if rA.cur == 0 then rA
+              else
+                let c5 := skipTag0U bytes rA.cur eEndU hEnd
+                if c5 == 0 then ⟨0, rA.lo⟩
+                else finishTrailing (skipTag0U bytes c5 eEndU hEnd) rA.lo
+    | 1 | 2 => -- axio / quot: name, lvls, arena, typeRoot
+      let c1 := checkNameIdxU bytes c0 eEndU hEnd nameCountU
+      if c1 == 0 then ⟨0, loBuf⟩
+      else
+        let c2 := checkIdxVecU bytes c1 eEndU hEnd nameCountU
+        if c2 == 0 then ⟨0, loBuf⟩
+        else
+          let rA := checkExprMetaArenaU bytes c2 eEndU hEnd nameCountU loBuf
+          if rA.cur == 0 then rA
+          else finishTrailing (skipTag0U bytes rA.cur eEndU hEnd) rA.lo
+    | 3 => -- indc: name, lvls, ctors, all, ctx, arena, typeRoot
+      let c1 := checkNameIdxU bytes c0 eEndU hEnd nameCountU
+      if c1 == 0 then ⟨0, loBuf⟩
+      else
+        let c2 := checkIdxVecU bytes c1 eEndU hEnd nameCountU
+        if c2 == 0 then ⟨0, loBuf⟩
+        else
+          let c3 := checkIdxVecU bytes c2 eEndU hEnd nameCountU
+          if c3 == 0 then ⟨0, loBuf⟩
+          else
+            let c4 := checkIdxVecU bytes c3 eEndU hEnd nameCountU
+            if c4 == 0 then ⟨0, loBuf⟩
+            else
+              let c5 := checkIdxVecU bytes c4 eEndU hEnd nameCountU
+              if c5 == 0 then ⟨0, loBuf⟩
+              else
+                let rA := checkExprMetaArenaU bytes c5 eEndU hEnd nameCountU loBuf
+                if rA.cur == 0 then rA
+                else finishTrailing (skipTag0U bytes rA.cur eEndU hEnd) rA.lo
+    | 4 => -- ctor: name, lvls, induct, arena, typeRoot
+      let c1 := checkNameIdxU bytes c0 eEndU hEnd nameCountU
+      if c1 == 0 then ⟨0, loBuf⟩
+      else
+        let c2 := checkIdxVecU bytes c1 eEndU hEnd nameCountU
+        if c2 == 0 then ⟨0, loBuf⟩
+        else
+          let c3 := checkNameIdxU bytes c2 eEndU hEnd nameCountU
+          if c3 == 0 then ⟨0, loBuf⟩
+          else
+            let rA := checkExprMetaArenaU bytes c3 eEndU hEnd nameCountU loBuf
+            if rA.cur == 0 then rA
+            else finishTrailing (skipTag0U bytes rA.cur eEndU hEnd) rA.lo
+    | 5 => -- recr: name, lvls, rules, all, ctx, arena, typeRoot, ruleRoots
+      let c1 := checkNameIdxU bytes c0 eEndU hEnd nameCountU
+      if c1 == 0 then ⟨0, loBuf⟩
+      else
+        let c2 := checkIdxVecU bytes c1 eEndU hEnd nameCountU
+        if c2 == 0 then ⟨0, loBuf⟩
+        else
+          let c3 := checkIdxVecU bytes c2 eEndU hEnd nameCountU
+          if c3 == 0 then ⟨0, loBuf⟩
+          else
+            let c4 := checkIdxVecU bytes c3 eEndU hEnd nameCountU
+            if c4 == 0 then ⟨0, loBuf⟩
+            else
+              let c5 := checkIdxVecU bytes c4 eEndU hEnd nameCountU
+              if c5 == 0 then ⟨0, loBuf⟩
+              else
+                let rA := checkExprMetaArenaU bytes c5 eEndU hEnd nameCountU loBuf
+                if rA.cur == 0 then rA
+                else
+                  let c6 := skipTag0U bytes rA.cur eEndU hEnd
+                  if c6 == 0 then ⟨0, rA.lo⟩
+                  else finishTrailing (checkTag0VecU bytes c6 eEndU hEnd) rA.lo
+    | 6 => -- muts: all (Vec IdxVec), auxLayout
+      readTag0U bytes c0 eEndU hEnd ⟨0, loBuf⟩ fun nCls64 c1 =>
+        let nCls := nCls64.toNat
+        if (eEndU - c1).toNat < nCls then ⟨0, loBuf⟩
+        else
+          let c2 := checkIdxVecsLoop bytes c1 eEndU hEnd nameCountU nCls
+          if c2 == 0 then ⟨0, loBuf⟩
+          else if hAux : c2 < eEndU then
+            let auxTag := bytes.uget c2 (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp hAux) hEnd)
+            let c3 := c2 + 1
+            if auxTag == 0 then finishTrailing c3 loBuf
+            else if auxTag == 1 then
+              readTag0U bytes c3 eEndU hEnd ⟨0, loBuf⟩ fun nPerm64 cP =>
+                let nPerm := nPerm64.toNat
+                if (eEndU - cP).toNat < nPerm then ⟨0, loBuf⟩
+                else
+                  let c4 := checkTag0VecLoop bytes cP eEndU hEnd nPerm
+                  if c4 == 0 then ⟨0, loBuf⟩
+                  else
+                    let c5 := checkTag0VecU bytes c4 eEndU hEnd
+                    if c5 == 0 then ⟨0, loBuf⟩
+                    else readTag0U bytes c5 eEndU hEnd ⟨0, loBuf⟩ fun nEvap64 cE =>
+                      let nEvap := nEvap64.toNat
+                      -- Writer normalizes empty `evaporated` with non-empty `perm` to zeros!
+                      if (nEvap == 0 && nPerm != 0) || (eEndU - cE).toNat < nEvap then ⟨0, loBuf⟩
+                      else finishTrailing (checkBoolBytesLoop bytes cE eEndU hEnd nEvap) loBuf
+            else ⟨0, loBuf⟩
+          else ⟨0, loBuf⟩
+    | _ => ⟨0, loBuf⟩
+  else ⟨0, loBuf⟩
 
 /-- Zero-allocation streaming check of one §5 named span (`header + ConstantMeta + original`). -/
 private def verifyNamedSpanStream (backing : ByteArray) (s : NamedEntrySpan)
@@ -1362,19 +1867,27 @@ private def verifyNamedSpanStream (backing : ByteArray) (s : NamedEntrySpan)
     | none => false
   if !hdrOk then (false, loBuf)
   else
-    let (cur, lo1) := checkConstantMetaStream backing s.metaOff s.eEnd nameCount loBuf
-    if cur == 0 || cur ≥ s.eEnd then (false, lo1)
-    else
-      let origTag := backing.get! cur
-      let cur1 := cur + 1
-      if origTag == 0 then
-        (cur1 == s.eEnd, lo1)
-      else if origTag == 1 then
-        if s.eEnd - cur1 < 64 then (false, lo1)
-        else
-          let (cur2, lo2) := checkConstantMetaStream backing (cur1 + 64) s.eEnd nameCount lo1
-          (cur2 == s.eEnd, lo2)
-      else (false, lo1)
+    let eEndU := s.eEnd.toUSize
+    let metaOffU := s.metaOff.toUSize
+    let nameCountU := nameCount.toUSize
+    if hBounds : eEndU.toNat ≤ backing.size ∧ eEndU.toNat = s.eEnd ∧
+        metaOffU.toNat = s.metaOff ∧ nameCountU.toNat = nameCount then
+      let hEnd : eEndU.toNat ≤ backing.size := hBounds.1
+      let r1 := checkConstantMetaStreamU backing metaOffU eEndU hEnd nameCountU loBuf
+      if r1.cur == 0 then (false, r1.lo)
+      else if hOrig : r1.cur < eEndU then
+        let origTag := backing.uget r1.cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp hOrig) hEnd)
+        let cur1 := r1.cur + 1
+        if origTag == 0 then
+          (cur1 == eEndU, r1.lo)
+        else if origTag == 1 then
+          if (64 : USize) ≤ eEndU - cur1 then
+            let r2 := checkConstantMetaStreamU backing (cur1 + 64) eEndU hEnd nameCountU r1.lo
+            (r2.cur == eEndU, r2.lo)
+          else (false, r1.lo)
+        else (false, r1.lo)
+      else (false, r1.lo)
+    else (false, loBuf)
 
 private def buildFileNameIdxOfRev (nameRev : NameReverseIndex) : NameIndex := Id.run do
   let mut idx : NameIndex := Std.HashMap.emptyWithCapacity nameRev.size
@@ -1445,7 +1958,7 @@ private def verifyNamedRangeWith (backing : ByteArray) (namedSpans : Array Named
     (nameRev : NameReverseIndex) (fileNameIdx? : Option NameIndex) (lo hi : Nat) :
     Except String Unit := do
   let nameCount := nameRev.size
-  let mut loBuf : Array Nat := Array.emptyWithCapacity 256
+  let mut loBuf : Array Nat := Array.replicate 1024 0
   let mut lazyIdx : Option NameIndex := fileNameIdx?
   for i in [lo:hi] do
     let s := namedSpans[i]!
@@ -1608,6 +2121,242 @@ private inductive ParsedNameComp where
 5. Direct §5 scan indexing `nameArr[nameIdx]` directly (zero HashMap lookups),
 6. Parallel zero-alloc streaming §5 validation (overlapped with optional HashMap construction).
 Falls back cleanly to `parseNamesAndNamedPre` on any anomaly so exact error messages stay intact. -/
+private structure ScanNamesRes where
+  nameRev : Array Address
+  addrOffs : Array Nat
+  tags : ByteArray
+  parentOffs : Array Nat
+  payOffs : Array Nat
+  payLens : Array Nat
+  buckets : Array (Array Nat)
+  s5Start : Nat
+
+/-- Tail-recursive `USize` §4 framing scanner (zero `Id.run do` / `ForInStep`).
+When `extractAddrs = false` (parallel mode), defers `backing.extract` to parallel
+workers by recording `addrOffs`. -/
+private def scanNamesLoop (backing : ByteArray) (szU : USize)
+    (hSz : szU.toNat ≤ backing.size) (anonAddr : Address) (extractAddrs : Bool)
+    (nNames i : Nat) (cur : USize)
+    (nameRev : Array Address) (addrOffs : Array Nat) (tags : ByteArray)
+    (parentOffs payOffs payLens : Array Nat) (buckets : Array (Array Nat)) :
+    Option ScanNamesRes :=
+  if i < nNames then
+    if hCur : cur < szU then
+      let hLe : cur ≤ szU := usize_le_of_lt hCur
+      if h65 : (65 : USize) ≤ szU - cur then
+        let b0 := (backing.uget cur (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp hCur) hSz)).toNat
+        let tag := backing.uget (cur + 64)
+          (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h65 (by decide) (by decide)) hSz)
+        let curNat := cur.toNat
+        let c1 := cur + 65
+        let tags' := tags.push tag
+        let buckets' := buckets.modify b0 (·.push i)
+        if tag == 0 then
+          if i != 0 || !eqBackingAddr64 backing curNat anonAddr then none
+          else
+            let nameRev' := if extractAddrs then nameRev.push anonAddr else nameRev
+            let addrOffs' := if extractAddrs then addrOffs else addrOffs.push curNat
+            scanNamesLoop backing szU hSz anonAddr extractAddrs nNames (i + 1) c1
+              nameRev' addrOffs' tags' (parentOffs.push 0) (payOffs.push 0) (payLens.push 0) buckets'
+        else if tag == 1 || tag == 2 then
+          if i == 0 then none
+          else if hC1 : c1 < szU then
+            if (64 : USize) ≤ szU - c1 then
+              let pOff := c1.toNat
+              let c2 := c1 + 64
+              readTag0U backing c2 szU hSz none fun len64 pStartU =>
+                let ln := len64.toNat
+                if (szU - pStartU).toNat < ln then none
+                else
+                  let nameRev' :=
+                    if extractAddrs then nameRev.push ⟨backing.extract curNat (curNat + 64)⟩
+                    else nameRev
+                  let addrOffs' := if extractAddrs then addrOffs else addrOffs.push curNat
+                  scanNamesLoop backing szU hSz anonAddr extractAddrs nNames (i + 1) (pStartU + ln.toUSize)
+                    nameRev' addrOffs' tags' (parentOffs.push pOff) (payOffs.push pStartU.toNat)
+                    (payLens.push ln) buckets'
+            else none
+          else none
+        else none
+      else none
+    else none
+  else some { nameRev, addrOffs, tags, parentOffs, payOffs, payLens, buckets, s5Start := cur.toNat }
+termination_by nNames - i
+
+private def extractAddrRangeLoop (backing : ByteArray) (addrOffs : Array Nat)
+    (i hi : Nat) (acc : Array Address) : Array Address :=
+  if h : i < hi then
+    let off := addrOffs[i]!
+    extractAddrRangeLoop backing addrOffs (i + 1) hi (acc.push ⟨backing.extract off (off + 64)⟩)
+  else acc
+termination_by hi - i
+
+/-- Tail-recursive Step 3 name verifier using O(1) per-bucket open-addressed hash table
+(or binary-search fallback when `bucketTabs? = none`) and zero-allocation `rootSliceFast`
++ 8×`UInt64` `eqDigestAddr64` comparison. -/
+private def verifyNameChunkLoop (backing : ByteArray) (nameRev : Array Address)
+    (tags : ByteArray) (parentOffs payOffs payLens : Array Nat)
+    (sortedBuckets : Array (Array Nat)) (bucketTabs? : Option (Array (Array Nat)))
+    (hi i : Nat) (scratch : ByteArray) (out : Array (Nat × ParsedNameComp)) :
+    Option (Array (Nat × ParsedNameComp)) :=
+  if i < hi then
+    if i == 0 then
+      verifyNameChunkLoop backing nameRev tags parentOffs payOffs payLens sortedBuckets bucketTabs?
+        hi (i + 1) scratch (out.push (0, .anon))
+    else
+      let pOff := parentOffs[i]!
+      let b0 := (backing.get! pOff).toNat
+      let pIdx := match bucketTabs? with
+        | some tabs => findParentInBucketTab backing pOff nameRev tabs[b0]!
+        | none => findParentIdxInBucket backing pOff nameRev sortedBuckets[b0]!
+      if pIdx ≥ i then none
+      else
+        let tag := tags.get! i
+        let payOff := payOffs[i]!
+        let payLen := payLens[i]!
+        let totalLen := 65 + payLen
+        let (hashOk, scratch') :=
+          if totalLen ≤ 256 then
+            let s1 := scratch.set! 0 tag
+            let s2 := ByteArray.copySlice backing pOff s1 1 64 false
+            let s3 := if payLen > 0 then ByteArray.copySlice backing payOff s2 65 payLen false else s2
+            if hle : 0 + totalLen ≤ s3.size then
+              let d := Ix.Address.B2M16Fast.rootSliceFast s3 0 totalLen hle
+              (eqDigestAddr64 d nameRev[i]!, s3)
+            else (false, s3)
+          else
+            let hbuf := ByteArray.emptyWithCapacity totalLen
+            let hbuf := hbuf.push tag
+            let hbuf := ByteArray.copySlice backing pOff hbuf 1 64 false
+            let hbuf := if payLen > 0 then ByteArray.copySlice backing payOff hbuf 65 payLen false else hbuf
+            if hle : 0 + totalLen ≤ hbuf.size then
+              let d := Ix.Address.B2M16Fast.rootSliceFast hbuf 0 totalLen hle
+              (eqDigestAddr64 d nameRev[i]!, scratch)
+            else (false, scratch)
+        if !hashOk then none
+        else if tag == 1 then
+          let sBytes := backing.extract payOff (payOff + payLen)
+          match String.fromUTF8? sBytes with
+          | some s =>
+            verifyNameChunkLoop backing nameRev tags parentOffs payOffs payLens sortedBuckets bucketTabs?
+              hi (i + 1) scratch' (out.push (pIdx, .str s))
+          | none => none
+        else
+          if payLen == 0 || (payLen > 1 && backing.get! (payOff + payLen - 1) == 0) then none
+          else
+            let n := if payLen == 1 then (backing.get! payOff).toNat
+                     else Nat.fromBytesLE (backing.extract payOff (payOff + payLen)).data
+            verifyNameChunkLoop backing nameRev tags parentOffs payOffs payLens sortedBuckets bucketTabs?
+              hi (i + 1) scratch' (out.push (pIdx, .num n))
+  else some out
+termination_by hi - i
+
+private def assembleChunkLoop (nameRev : Array Address) (ch : Array (Nat × ParsedNameComp))
+    (k : Nat) (nameArr : Array Ix.Name) (parentIdxs : Array Nat) : Array Ix.Name × Array Nat :=
+  if h : k < ch.size then
+    let (pIdx, comp) := ch[k]'h
+    let i := nameArr.size
+    let name := match comp with
+      | .anon => Ix.Name.mkAnon
+      | .str s => .str nameArr[pIdx]! s nameRev[i]!
+      | .num n => .num nameArr[pIdx]! n nameRev[i]!
+    assembleChunkLoop nameRev ch (k + 1) (nameArr.push name) (parentIdxs.push pIdx)
+  else (nameArr, parentIdxs)
+termination_by ch.size - k
+
+private def topoClimbLoop (parentIdxs : Array Nat) (visited : ByteArray)
+    (u : Nat) (chain : Array Nat) : Nat → Option (Array Nat)
+  | 0 => none
+  | fuel + 1 =>
+    if visited.get! u == 0 then
+      let p := parentIdxs[u]!
+      if p ≥ u then none
+      else topoClimbLoop parentIdxs visited p (chain.push u) fuel
+    else some chain
+
+private def topoDrainLoop (chain : Array Nat) (emitCursor : Nat) (visited : ByteArray) :
+    Option (Nat × ByteArray) :=
+  if h : 0 < chain.size then
+    let v := chain[chain.size - 1]'(by omega)
+    if v != emitCursor then none
+    else topoDrainLoop chain.pop (emitCursor + 1) (visited.set! v 1)
+  else some (emitCursor, visited)
+termination_by chain.size
+
+private def topoBucketLoop (parentIdxs : Array Nat) (bkt : Array Nat) (nNames k emitCursor : Nat)
+    (visited : ByteArray) (chain : Array Nat) : Option (Nat × ByteArray × Array Nat) :=
+  if h : k < bkt.size then
+    let startIdx := bkt[k]'h
+    if visited.get! startIdx == 0 then
+      match topoClimbLoop parentIdxs visited startIdx (chain.shrink 0) (nNames + 1) with
+      | none => none
+      | some chain1 =>
+        match topoDrainLoop chain1 emitCursor visited with
+        | none => none
+        | some (emit', vis') =>
+          topoBucketLoop parentIdxs bkt nNames (k + 1) emit' vis' (chain1.shrink 0)
+    else topoBucketLoop parentIdxs bkt nNames (k + 1) emitCursor visited chain
+  else some (emitCursor, visited, chain)
+termination_by bkt.size - k
+
+private def topoBucketsLoop (parentIdxs : Array Nat) (sortedBuckets : Array (Array Nat))
+    (nNames b emitCursor : Nat) (visited : ByteArray) (chain : Array Nat) : Bool :=
+  if h : b < sortedBuckets.size then
+    match topoBucketLoop parentIdxs (sortedBuckets[b]'h) nNames 0 emitCursor visited chain with
+    | none => false
+    | some (emit', vis', chain') =>
+      topoBucketsLoop parentIdxs sortedBuckets nNames (b + 1) emit' vis' chain'
+  else emitCursor == nNames
+termination_by sortedBuckets.size - b
+
+private def scanS5Loop (backing : ByteArray) (szU : USize) (hSz : szU.toNat ≤ backing.size)
+    (constOrder : Array Address) (nameArr : Array Ix.Name) (nameRev : Array Address)
+    (nNames nNamed i : Nat) (cur : USize) (hasPrev : Bool) (prevHash : Address)
+    (namedRows : Array NamedRow) (namedSpans : Array NamedEntrySpan) :
+    Option (Array NamedRow × Array NamedEntrySpan × Nat) :=
+  if i < nNamed then
+    let eStart := cur.toNat
+    readTag0U backing cur szU hSz none fun nameIdx c1 =>
+      let ni := nameIdx.toNat
+      if ni ≥ nNames then none
+      else readTag0U backing c1 szU hSz none fun constRank c2 =>
+        let cr := constRank.toNat
+        if cr ≥ constOrder.size then none
+        else readTag0U backing c2 szU hSz none fun hintVal c3 =>
+          let hintsOpt : Option (Option Lean.ReducibilityHints) :=
+            if hintVal == 0 then some none
+            else if hintVal == 1 then some (some .opaque)
+            else if hintVal == 2 then some (some .abbrev)
+            else if hintVal - 3 ≤ (0xFFFFFFFF : UInt64) then some (some (.regular (hintVal - 3).toUInt32))
+            else none
+          match hintsOpt with
+          | none => none
+          | some hints =>
+            readTag0U backing c3 szU hSz none fun metaLen64 metaOffU =>
+              let metaLen := metaLen64.toNat
+              if (szU - metaOffU).toNat < metaLen then none
+              else
+                let metaOff := metaOffU.toNat
+                let eEnd := metaOff + metaLen
+                let name := nameArr[ni]!
+                let nameHash := nameRev[ni]!
+                if hasPrev && !Ixon.addrLt prevHash nameHash then none
+                else
+                  let sp : NamedEntrySpan := { eStart, nameIdx, constRank, hints, metaOff, metaLen, eEnd }
+                  let rw : NamedRow := { name, nameIdx, constRank, addr := constOrder[cr]!, hints, metaOff, metaLen }
+                  scanS5Loop backing szU hSz constOrder nameArr nameRev nNames nNamed (i + 1)
+                    (metaOffU + metaLen.toUSize) true nameHash (namedRows.push rw) (namedSpans.push sp)
+  else some (namedRows, namedSpans, cur.toNat)
+termination_by nNamed - i
+
+/-- Fast parallel §4 + §5 parser & verifier:
+1. Tail-recursive `USize` §4 framing scan (with parallel `Address` extraction when `workers > 1`),
+2. 256-bucket parallel 56-bit key radix sort + duplicate check + L2-resident per-bucket open-addressed hash table,
+3. Parallel O(1) parent lookup + zero-alloc `rootSliceFast` 8×`UInt64` hash verification + UTF-8/Nat decode,
+4. Tail-recursive `nameArr` assembly + dense `visited` DFS verification of `Env.topologicalSortNames`,
+5. Tail-recursive `USize` §5 scan indexing `nameArr[nameIdx]` directly (zero HashMap lookups),
+6. Parallel zero-alloc tail-recursive `USize` streaming §5 validation (+ optional HashMap construction).
+Falls back cleanly to `parseNamesAndNamedPre` on any anomaly so exact error messages stay intact. -/
 private def parseAndVerifyNamesCore (backing : ByteArray) (constOrder : Array Address)
     (s4Start : Nat) (workers : Nat) (persistTables : Bool) (buildMaps : Bool)
     (phaseLog : Bool := false) : IO (Except String (FastMeta × Nat)) := do
@@ -1629,272 +2378,182 @@ private def parseAndVerifyNamesCore (backing : ByteArray) (constOrder : Array Ad
       | .error e => return .error e
       | .ok () => return .ok ({ fm with nameRev }, st.idx)
   let sz := backing.size
-  let anonAddr := Ix.Name.mkAnon.getHash
-  -- Step 1: §4 framing scan + 256-bucket scatter by byte 0 of `addr`.
-  let scanRes : Option (Array Address × ByteArray × Array Nat × Array Nat × Array Nat × Array (Array Nat) × Nat) := Id.run do
-    let (numNames64, cur0) := readTag0Stream backing s4Start sz
-    if cur0 == 0 then return none
-    let nNames := numNames64.toNat
-    if nNames == 0 then return none
-    let mut cur := cur0
-    let mut nameRev : Array Address := Array.emptyWithCapacity nNames
-    let mut tags : ByteArray := ByteArray.emptyWithCapacity nNames
-    let mut parentOffs : Array Nat := Array.emptyWithCapacity nNames
-    let mut payOffs : Array Nat := Array.emptyWithCapacity nNames
-    let mut payLens : Array Nat := Array.emptyWithCapacity nNames
-    let mut buckets : Array (Array Nat) :=
-      Array.replicate 256 (Array.emptyWithCapacity (nNames / 256 + 16))
-    for i in [0:nNames] do
-      if sz - cur < 65 then return none
-      let b0 := (backing.get! cur).toNat
-      let addr : Address := ⟨backing.extract cur (cur + 64)⟩
-      let tag := backing.get! (cur + 64)
-      cur := cur + 65
-      nameRev := nameRev.push addr
-      tags := tags.push tag
-      buckets := buckets.modify b0 (·.push i)
-      if tag == 0 then
-        if i != 0 || addr != anonAddr then return none
-        parentOffs := parentOffs.push 0
-        payOffs := payOffs.push 0
-        payLens := payLens.push 0
-      else if tag == 1 || tag == 2 then
-        if i == 0 || sz - cur < 64 then return none
-        let pOff := cur
-        cur := cur + 64
-        let (len64, pStart) := readTag0Stream backing cur sz
-        if pStart == 0 then return none
-        let ln := len64.toNat
-        if sz - pStart < ln then return none
-        parentOffs := parentOffs.push pOff
-        payOffs := payOffs.push pStart
-        payLens := payLens.push ln
-        cur := pStart + ln
-      else
-        return none
-    return some (nameRev, tags, parentOffs, payOffs, payLens, buckets, cur)
-  let some (nameRev0, tags, parentOffs, payOffs, payLens, buckets, s5Start) := scanRes
-    | return ← fallback "step1-scan"
-  let nNames := nameRev0.size
-  let nameRev ← if persistTables && maxTasks > 1 then
-      unsafe Runtime.markPersistent nameRev0
-    else pure nameRev0
-  let tScan ← IO.monoMsNow
-  -- Step 2: 256-bucket parallel radix sort + strict distinctness check.
-  let sortBucket (bkt : Array Nat) : Option (Array Nat) := Id.run do
-    if bkt.size ≤ 1 then return some bkt
-    let s := bkt.qsort fun i j => Ixon.addrLt nameRev[i]! nameRev[j]!
-    for k in [1:s.size] do
-      if nameRev[s[k - 1]!]! == nameRev[s[k]!]! then return none
-    return some s
-  let sortedBucketsOpt : Option (Array (Array Nat)) := Id.run do
-    if maxTasks == 1 || nNames ≤ 512 then
-      let mut out : Array (Array Nat) := Array.emptyWithCapacity 256
-      for b in [0:256] do
-        match sortBucket buckets[b]! with
-        | some sb => out := out.push sb
-        | none => return none
-      return some out
-    else
-      let nW := Nat.min maxTasks 16
-      let step := (256 + nW - 1) / nW
-      let tasks := (Array.range nW).map fun w =>
-        let bLo := w * step
-        let bHi := Nat.min 256 (bLo + step)
-        Task.spawn fun _ => Id.run do
-          let mut res : Array (Array Nat) := Array.emptyWithCapacity (bHi - bLo)
-          for b in [bLo:bHi] do
-            match sortBucket buckets[b]! with
-            | some sb => res := res.push sb
+  let szU := sz.toUSize
+  let s4StartU := s4Start.toUSize
+  if hBounds : szU.toNat = sz ∧ s4StartU.toNat = s4Start then
+    let hSz : szU.toNat ≤ backing.size := Nat.le_of_eq hBounds.1
+    let anonAddr := Ix.Name.mkAnon.getHash
+    let extractInScan := maxTasks == 1
+    -- Step 1: §4 framing scan + 256-bucket scatter by byte 0 of `addr`.
+    let scanRes : Option ScanNamesRes :=
+      readTag0U backing s4StartU szU hSz none fun numNames64 cur0 =>
+        let nNames := numNames64.toNat
+        if nNames == 0 then none
+        else
+          let buckets := Array.replicate 256 (Array.emptyWithCapacity (nNames / 256 + 16))
+          scanNamesLoop backing szU hSz anonAddr extractInScan nNames 0 cur0
+            (if extractInScan then Array.emptyWithCapacity nNames else #[])
+            (if extractInScan then #[] else Array.emptyWithCapacity nNames)
+            (ByteArray.emptyWithCapacity nNames)
+            (Array.emptyWithCapacity nNames)
+            (Array.emptyWithCapacity nNames)
+            (Array.emptyWithCapacity nNames)
+            buckets
+    let some sr := scanRes | return ← fallback "step1-scan"
+    let nNames := sr.tags.size
+    let nameRev0 : Array Address :=
+      if extractInScan then sr.nameRev
+      else if nNames ≤ 1024 then
+        extractAddrRangeLoop backing sr.addrOffs 0 nNames (Array.emptyWithCapacity nNames)
+      else Id.run do
+        let nW := Nat.min maxTasks 16
+        let cs := (nNames + nW - 1) / nW
+        let tasks := (Array.range nW).map fun w =>
+          let lo := w * cs
+          let hi := Nat.min nNames (lo + cs)
+          Task.spawn fun _ =>
+            extractAddrRangeLoop backing sr.addrOffs lo hi (Array.emptyWithCapacity (hi - lo))
+        let mut out := Array.emptyWithCapacity nNames
+        for t in tasks do
+          out := out ++ t.get
+        return out
+    let nameRev ← if persistTables && maxTasks > 1 then
+        unsafe Runtime.markPersistent nameRev0
+      else pure nameRev0
+    let tScan ← IO.monoMsNow
+    -- Step 2: 256-bucket parallel 56-bit key radix sort + duplicate check + L2-resident hash table.
+    let useFastTab := nNames < 16777216
+    let sortBucketFallback (bkt : Array Nat) : Option (Array Nat) := Id.run do
+      if bkt.size ≤ 1 then return some bkt
+      let s := bkt.qsort fun i j => Ixon.addrLt nameRev[i]! nameRev[j]!
+      for k in [1:s.size] do
+        if nameRev[s[k - 1]!]! == nameRev[s[k]!]! then return none
+      return some s
+    let step2Opt : Option (Array (Array Nat) × Option (Array (Array Nat))) :=
+      if useFastTab then
+        if maxTasks == 1 || nNames ≤ 512 then Id.run do
+          let mut sbs : Array (Array Nat) := Array.emptyWithCapacity 256
+          let mut tabs : Array (Array Nat) := Array.emptyWithCapacity 256
+          for b in [0:256] do
+            match sortAndIndexBucket nameRev sr.buckets[b]! with
+            | some (sb, tb) => sbs := sbs.push sb; tabs := tabs.push tb
             | none => return none
-          return some res
-      let mut out : Array (Array Nat) := Array.emptyWithCapacity 256
-      for t in tasks do
-        match t.get with
-        | some chunk => out := out ++ chunk
-        | none => return none
-      return some out
-  let some sortedBuckets := sortedBucketsOpt | return ← fallback "step2-radix"
-  let tRadix ← IO.monoMsNow
-  -- Step 3: Parallel parent binary search + zero-alloc scratch-buffer B2M16 hash verification + UTF-8/Nat decode.
-  let verifyNameChunk (lo hi : Nat) : Option (Array (Nat × ParsedNameComp)) := Id.run do
-    let mut out : Array (Nat × ParsedNameComp) := Array.emptyWithCapacity (hi - lo)
-    let mut scratch := mkZeroBytes 256
-    for i in [lo:hi] do
-      if i == 0 then
-        out := out.push (0, .anon)
-      else
-        let pOff := parentOffs[i]!
-        let b0 := (backing.get! pOff).toNat
-        let pIdx := findParentIdxInBucket backing pOff nameRev sortedBuckets[b0]!
-        if pIdx ≥ i then return none
-        let tag := tags.get! i
-        let payOff := payOffs[i]!
-        let payLen := payLens[i]!
-        let totalLen := 65 + payLen
-        let mut computedAddr : Address := default
-        if totalLen ≤ 256 then
-          scratch := scratch.set! 0 tag
-          scratch := ByteArray.copySlice backing pOff scratch 1 64 false
-          if payLen > 0 then
-            scratch := ByteArray.copySlice backing payOff scratch 65 payLen false
-          if hle : 0 + totalLen ≤ scratch.size then
-            computedAddr := Ix.Address.B2M16Fast.b2m16SliceFast scratch 0 totalLen hle
-          else
-            return none
-        else
-          let mut hbuf := ByteArray.emptyWithCapacity totalLen
-          hbuf := hbuf.push tag
-          hbuf := ByteArray.copySlice backing pOff hbuf 1 64 false
-          if payLen > 0 then
-            hbuf := ByteArray.copySlice backing payOff hbuf 65 payLen false
-          computedAddr := Address.b2m16 hbuf
-        if computedAddr != nameRev[i]! then return none
-        if tag == 1 then
-          let sBytes := backing.extract payOff (payOff + payLen)
-          match String.fromUTF8? sBytes with
-          | some s => out := out.push (pIdx, .str s)
+          return some (sbs, some tabs)
+        else Id.run do
+          let nW := Nat.min maxTasks 16
+          let step := (256 + nW - 1) / nW
+          let tasks := (Array.range nW).map fun w =>
+            let bLo := w * step
+            let bHi := Nat.min 256 (bLo + step)
+            Task.spawn fun _ => Id.run do
+              let mut sbs : Array (Array Nat) := Array.emptyWithCapacity (bHi - bLo)
+              let mut tabs : Array (Array Nat) := Array.emptyWithCapacity (bHi - bLo)
+              for b in [bLo:bHi] do
+                match sortAndIndexBucket nameRev sr.buckets[b]! with
+                | some (sb, tb) => sbs := sbs.push sb; tabs := tabs.push tb
+                | none => return none
+              return some (sbs, tabs)
+          let mut allSbs : Array (Array Nat) := Array.emptyWithCapacity 256
+          let mut allTabs : Array (Array Nat) := Array.emptyWithCapacity 256
+          for t in tasks do
+            match t.get with
+            | some (cs, ct) => allSbs := allSbs ++ cs; allTabs := allTabs ++ ct
+            | none => return none
+          return some (allSbs, some allTabs)
+      else Id.run do
+        let mut sbs : Array (Array Nat) := Array.emptyWithCapacity 256
+        for b in [0:256] do
+          match sortBucketFallback sr.buckets[b]! with
+          | some sb => sbs := sbs.push sb
           | none => return none
-        else
-          -- Canonical `Nat.toBytesLE`: `0` is encoded as `#[0]` (1 byte), and any `payLen > 1`
-          -- must end with a non-zero MSB.
-          if payLen == 0 || (payLen > 1 && backing.get! (payOff + payLen - 1) == 0) then return none
-          let n := if payLen == 1 then (backing.get! payOff).toNat
-                   else Nat.fromBytesLE (backing.extract payOff (payOff + payLen)).data
-          out := out.push (pIdx, .num n)
-    return some out
-  let compChunksOpt : Option (Array (Array (Nat × ParsedNameComp))) := Id.run do
-    if maxTasks == 1 || nNames ≤ 512 then
-      match verifyNameChunk 0 nNames with
-      | some c => return some #[c]
-      | none => return none
+        return some (sbs, none)
+    let some (sortedBuckets, bucketTabs?) := step2Opt | return ← fallback "step2-radix"
+    let tRadix ← IO.monoMsNow
+    -- Step 3: Parallel O(1) parent lookup + zero-alloc `rootSliceFast` hash verify + UTF-8/Nat decode.
+    let compChunksOpt : Option (Array (Array (Nat × ParsedNameComp))) :=
+      if maxTasks == 1 || nNames ≤ 512 then
+        match verifyNameChunkLoop backing nameRev sr.tags sr.parentOffs sr.payOffs sr.payLens
+            sortedBuckets bucketTabs? nNames 0 (mkZeroBytes 256) (Array.emptyWithCapacity nNames) with
+        | some c => some #[c]
+        | none => none
+      else Id.run do
+        let cs := Nat.max 512 ((nNames + maxTasks - 1) / maxTasks)
+        let nc := (nNames + cs - 1) / cs
+        let tasks := (Array.range nc).map fun c =>
+          let lo := c * cs
+          let hi := Nat.min nNames (lo + cs)
+          Task.spawn fun _ =>
+            verifyNameChunkLoop backing nameRev sr.tags sr.parentOffs sr.payOffs sr.payLens
+              sortedBuckets bucketTabs? hi lo (mkZeroBytes 256) (Array.emptyWithCapacity (hi - lo))
+        let mut all : Array (Array (Nat × ParsedNameComp)) := Array.emptyWithCapacity nc
+        for t in tasks do
+          match t.get with
+          | some ch => all := all.push ch
+          | none => return none
+        return some all
+    let some compChunks := compChunksOpt | return ← fallback "step3-hash"
+    let tHash ← IO.monoMsNow
+    -- Step 4: Tail-recursive `nameArr` assembly + dense `visited` DFS verification of `topologicalSortNames`.
+    let mut nameArr : Array Ix.Name := Array.emptyWithCapacity nNames
+    let mut parentIdxs : Array Nat := Array.emptyWithCapacity nNames
+    for ch in compChunks do
+      let (na, pi) := assembleChunkLoop nameRev ch 0 nameArr parentIdxs
+      nameArr := na
+      parentIdxs := pi
+    let visited0 := (mkZeroBytes nNames).set! 0 1
+    let topoOk := topoBucketsLoop parentIdxs sortedBuckets nNames 0 1 visited0 (Array.emptyWithCapacity 32)
+    if !topoOk then return ← fallback "step4-topo"
+    let tTopo ← IO.monoMsNow
+    -- Step 5: Direct `USize` §5 framing scan indexing `nameArr[nameIdx]` directly (zero HashMap lookups!).
+    let s5StartU := sr.s5Start.toUSize
+    let s5Res : Option (Array NamedRow × Array NamedEntrySpan × Nat) :=
+      if s5StartU.toNat == sr.s5Start then
+        readTag0U backing s5StartU szU hSz none fun numNamed64 cur0 =>
+          let nNamed := numNamed64.toNat
+          scanS5Loop backing szU hSz constOrder nameArr nameRev nNames nNamed 0 cur0 false anonAddr
+            (Array.emptyWithCapacity nNamed) (Array.emptyWithCapacity nNamed)
+      else none
+    let some (namedRows, namedSpans, s6Start) := s5Res | return ← fallback "step5-s5"
+    let tS5 ← IO.monoMsNow
+    -- Step 6: Streaming §5 byte verification (+ optional concurrent HashMap construction).
+    if !buildMaps then
+      match verifyAllNamedSpans backing namedSpans nameRev none maxTasks with
+      | .error e => return .error e
+      | .ok () =>
+        if phaseLog then
+          let tEnd ← IO.monoMsNow
+          IO.eprintln s!"[fast-load]   names detail: scan={tScan - t0}ms radix={tRadix - tScan}ms hash={tHash - tRadix}ms topo={tTopo - tHash}ms s5={tS5 - tTopo}ms verifyNamed={tEnd - tS5}ms (w={maxTasks}, maps=false)"
+        return .ok ({ names := {}, addrToName := {}, namedRows, rowIdx := {}, nameRev }, s6Start)
     else
-      let cs := Nat.max 512 ((nNames + maxTasks - 1) / maxTasks)
-      let nc := (nNames + cs - 1) / cs
-      let tasks := (Array.range nc).map fun c =>
-        let lo := c * cs
-        let hi := Nat.min nNames (lo + cs)
-        Task.spawn fun _ => verifyNameChunk lo hi
-      let mut all : Array (Array (Nat × ParsedNameComp)) := Array.emptyWithCapacity nc
-      for t in tasks do
-        match t.get with
-        | some ch => all := all.push ch
-        | none => return none
-      return some all
-  let some compChunks := compChunksOpt | return ← fallback "step3-hash"
-  let tHash ← IO.monoMsNow
-  -- Step 4: Linear `nameArr` assembly + dense `visited` DFS verification of `topologicalSortNames`.
-  let mut nameArr : Array Ix.Name := Array.emptyWithCapacity nNames
-  let mut parentIdxs : Array Nat := Array.emptyWithCapacity nNames
-  for ch in compChunks do
-    for (pIdx, comp) in ch do
-      let i := nameArr.size
-      parentIdxs := parentIdxs.push pIdx
-      match comp with
-      | .anon => nameArr := nameArr.push Ix.Name.mkAnon
-      | .str s => nameArr := nameArr.push (.str nameArr[pIdx]! s nameRev[i]!)
-      | .num n => nameArr := nameArr.push (.num nameArr[pIdx]! n nameRev[i]!)
-  let topoOk : Bool := Id.run do
-    let mut visited := mkZeroBytes nNames
-    visited := visited.set! 0 1
-    let mut emitCursor : Nat := 1
-    let mut chain : Array Nat := Array.emptyWithCapacity 32
-    for b in [0:256] do
-      for startIdx in sortedBuckets[b]! do
-        if visited.get! startIdx == 0 then
-          chain := chain.shrink 0
-          let mut u := startIdx
-          while visited.get! u == 0 do
-            chain := chain.push u
-            let p := parentIdxs[u]!
-            if p ≥ u then return false
-            u := p
-          while !chain.isEmpty do
-            let v := chain.back!
-            chain := chain.pop
-            if v != emitCursor then return false
-            visited := visited.set! v 1
-            emitCursor := emitCursor + 1
-    return emitCursor == nNames
-  if !topoOk then return ← fallback "step4-topo"
-  let tTopo ← IO.monoMsNow
-  -- Step 5: Direct §5 framing scan indexing `nameArr[nameIdx]` directly (zero HashMap lookups!).
-  let s5Res : Option (Array NamedRow × Array NamedEntrySpan × Nat) := Id.run do
-    let (numNamed64, cur0) := readTag0Stream backing s5Start sz
-    if cur0 == 0 then return none
-    let nNamed := numNamed64.toNat
-    let mut cur := cur0
-    let mut namedRows : Array NamedRow := Array.emptyWithCapacity nNamed
-    let mut namedSpans : Array NamedEntrySpan := Array.emptyWithCapacity nNamed
-    let mut prevHash : Option Address := none
-    for _ in [0:nNamed] do
-      let eStart := cur
-      let (nameIdx, c1) := readTag0Stream backing cur sz
-      if c1 == 0 || nameIdx.toNat ≥ nNames then return none
-      let (constRank, c2) := readTag0Stream backing c1 sz
-      if c2 == 0 || constRank.toNat ≥ constOrder.size then return none
-      let (hintVal, c3) := readTag0Stream backing c2 sz
-      if c3 == 0 then return none
-      let hints : Option Lean.ReducibilityHints ←
-        if hintVal == 0 then pure none
-        else if hintVal == 1 then pure (some .opaque)
-        else if hintVal == 2 then pure (some .abbrev)
-        else if hintVal - 3 ≤ (0xFFFFFFFF : UInt64) then pure (some (.regular (hintVal - 3).toUInt32))
-        else return none
-      let (metaLen64, metaOff) := readTag0Stream backing c3 sz
-      if metaOff == 0 then return none
-      let metaLen := metaLen64.toNat
-      if sz - metaOff < metaLen then return none
-      let eEnd := metaOff + metaLen
-      cur := eEnd
-      let name := nameArr[nameIdx.toNat]!
-      let nameHash := nameRev[nameIdx.toNat]!
-      if let some prev := prevHash then
-        if !Ixon.addrLt prev nameHash then return none
-      prevHash := some nameHash
-      namedSpans := namedSpans.push { eStart, nameIdx, constRank, hints, metaOff, metaLen, eEnd }
-      namedRows := namedRows.push
-        { name, nameIdx, constRank, addr := constOrder[constRank.toNat]!, hints, metaOff, metaLen }
-    return some (namedRows, namedSpans, cur)
-  let some (namedRows, namedSpans, s6Start) := s5Res | return ← fallback "step5-s5"
-  let tS5 ← IO.monoMsNow
-  -- Step 6: Streaming §5 byte verification (+ optional concurrent HashMap construction).
-  if !buildMaps then
-    match verifyAllNamedSpans backing namedSpans nameRev none maxTasks with
-    | .error e => return .error e
-    | .ok () =>
-      if phaseLog then
-        let tEnd ← IO.monoMsNow
-        IO.eprintln s!"[fast-load]   names detail: scan={tScan - t0}ms radix={tRadix - tScan}ms hash={tHash - tRadix}ms topo={tTopo - tHash}ms s5={tS5 - tTopo}ms verifyNamed={tEnd - tS5}ms (w={maxTasks}, maps=false)"
-      return .ok ({ names := {}, addrToName := {}, namedRows, rowIdx := {}, nameRev }, s6Start)
+      let tVerify ← IO.asTask (prio := .default) do
+        return verifyAllNamedSpans backing namedSpans nameRev none maxTasks
+      let tNames ← IO.asTask (prio := .default) do
+        let mut m : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity nNames
+        for i in [0:nNames] do
+          m := m.insert nameRev[i]! nameArr[i]!
+        return m
+      let tRowIdx ← IO.asTask (prio := .default) do
+        let mut m : Std.HashMap Ix.Name Nat := Std.HashMap.emptyWithCapacity namedRows.size
+        for i in [0:namedRows.size] do
+          m := m.insert namedRows[i]!.name i
+        return m
+      let mut addrToName : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity namedRows.size
+      for r in namedRows do
+        addrToName := addrToName.insert r.addr r.name
+      match ← IO.ofExcept (← IO.wait tVerify) with
+      | .error e =>
+        let _ ← IO.wait tNames
+        let _ ← IO.wait tRowIdx
+        return .error e
+      | .ok () =>
+        let names ← IO.ofExcept (← IO.wait tNames)
+        let rowIdx ← IO.ofExcept (← IO.wait tRowIdx)
+        if phaseLog then
+          let tEnd ← IO.monoMsNow
+          IO.eprintln s!"[fast-load]   names detail: scan={tScan - t0}ms radix={tRadix - tScan}ms hash={tHash - tRadix}ms topo={tTopo - tHash}ms s5={tS5 - tTopo}ms verifyNamed+maps={tEnd - tS5}ms (w={maxTasks}, maps=true)"
+        return .ok ({ names, addrToName, namedRows, rowIdx, nameRev }, s6Start)
   else
-    let tVerify ← IO.asTask (prio := .default) do
-      return verifyAllNamedSpans backing namedSpans nameRev none maxTasks
-    let tNames ← IO.asTask (prio := .default) do
-      let mut m : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity nNames
-      for i in [0:nNames] do
-        m := m.insert nameRev[i]! nameArr[i]!
-      return m
-    let tRowIdx ← IO.asTask (prio := .default) do
-      let mut m : Std.HashMap Ix.Name Nat := Std.HashMap.emptyWithCapacity namedRows.size
-      for i in [0:namedRows.size] do
-        m := m.insert namedRows[i]!.name i
-      return m
-    let mut addrToName : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity namedRows.size
-    for r in namedRows do
-      addrToName := addrToName.insert r.addr r.name
-    match ← IO.ofExcept (← IO.wait tVerify) with
-    | .error e =>
-      let _ ← IO.wait tNames
-      let _ ← IO.wait tRowIdx
-      return .error e
-    | .ok () =>
-      let names ← IO.ofExcept (← IO.wait tNames)
-      let rowIdx ← IO.ofExcept (← IO.wait tRowIdx)
-      if phaseLog then
-        let tEnd ← IO.monoMsNow
-        IO.eprintln s!"[fast-load]   names detail: scan={tScan - t0}ms radix={tRadix - tScan}ms hash={tHash - tRadix}ms topo={tTopo - tHash}ms s5={tS5 - tTopo}ms verifyNamed+maps={tEnd - tS5}ms (w={maxTasks}, maps=true)"
-      return .ok ({ names, addrToName, namedRows, rowIdx, nameRev }, s6Start)
+    return ← fallback "step0-usize"
 
 /-- Parse and verify §4 + §5 starting from `s4Start`, returning `(meta, s6Start)`. -/
 def parseAndVerifyNamesIO (backing : ByteArray) (constOrder : Array Address)
@@ -1902,8 +2561,47 @@ def parseAndVerifyNamesIO (backing : ByteArray) (constOrder : Array Address)
     IO (Except String (FastMeta × Nat)) :=
   parseAndVerifyNamesCore backing constOrder s4Start workers persistTables (buildMaps := true) phaseLog
 
-/-- Direct zero-allocation §4+§5 framer matching `skipNamesAndNamedGetM` exactly. -/
-private def skipNamesAndNamedFast (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
+private def skipNamesLoopU (bytes : ByteArray) (szU : USize)
+    (hSz : szU.toNat ≤ bytes.size) (cur : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    if hCur : cur < szU then
+      let hLe : cur ≤ szU := usize_le_of_lt hCur
+      if h65 : (65 : USize) ≤ szU - cur then
+        let tag := bytes.uget (cur + 64)
+          (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h65 (by decide) (by decide)) hSz)
+        let c1 := cur + 65
+        if tag == 0 then
+          skipNamesLoopU bytes szU hSz c1 k
+        else if tag == 1 || tag == 2 then
+          if c1 < szU && (64 : USize) ≤ szU - c1 then
+            let c2 := c1 + 64
+            readTag0U bytes c2 szU hSz 0 fun len64 c3 =>
+              let ln := len64.toNat
+              if (szU - c3).toNat < ln then 0
+              else skipNamesLoopU bytes szU hSz (c3 + ln.toUSize) k
+          else 0
+        else 0
+      else 0
+    else 0
+
+private def skipNamedLoopU (bytes : ByteArray) (szU : USize)
+    (hSz : szU.toNat ≤ bytes.size) (nNames constCount : Nat) (cur : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    readTag0U bytes cur szU hSz 0 fun nameIdx c1 =>
+      if nameIdx.toNat ≥ nNames then 0
+      else readTag0U bytes c1 szU hSz 0 fun constRank c2 =>
+        if constRank.toNat ≥ constCount then 0
+        else readTag0U bytes c2 szU hSz 0 fun hintVal c3 =>
+          if hintVal ≥ 3 && hintVal - 3 > (0xFFFFFFFF : UInt64) then 0
+          else readTag0U bytes c3 szU hSz 0 fun metaLen64 c4 =>
+            let ml := metaLen64.toNat
+            if (szU - c4).toNat < ml then 0
+            else skipNamedLoopU bytes szU hSz nNames constCount (c4 + ml.toUSize) k
+
+/-- Exact error-reporting fallback for `skipNamesAndNamedFast`. -/
+private def skipNamesAndNamedExact (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
     Except String Nat := do
   let sz := bytes.size
   let (numNames, idx0) ← readTag0Fast bytes startIdx
@@ -1957,6 +2655,26 @@ private def skipNamesAndNamedFast (bytes : ByteArray) (startIdx : Nat) (constCou
     if sz - idx4 < ml then throw "skipBytes: unexpected EOF in §5 meta"
     idx := idx4 + ml
   return idx
+
+/-- Direct zero-allocation tail-recursive `USize` §4+§5 framer matching
+`skipNamesAndNamedGetM` exactly (falls back to `skipNamesAndNamedExact` on error
+or 8-byte wide tags so exact diagnostics stay intact). -/
+private def skipNamesAndNamedFast (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
+    Except String Nat :=
+  let szU := bytes.size.toUSize
+  let startU := startIdx.toUSize
+  if hBounds : szU.toNat = bytes.size ∧ startU.toNat = startIdx then
+    let hSz : szU.toNat ≤ bytes.size := Nat.le_of_eq hBounds.1
+    let endU : USize :=
+      readTag0U bytes startU szU hSz 0 fun numNames cur0 =>
+        let nNames := numNames.toNat
+        let c5 := skipNamesLoopU bytes szU hSz cur0 nNames
+        if c5 == 0 then 0
+        else readTag0U bytes c5 szU hSz 0 fun numNamed cur5 =>
+          skipNamedLoopU bytes szU hSz nNames constCount cur5 numNamed.toNat
+    if endU != 0 then .ok endU.toNat
+    else skipNamesAndNamedExact bytes startIdx constCount
+  else skipNamesAndNamedExact bytes startIdx constCount
 
 private def verifyTailCommsGetM (initComms : Std.HashMap Address Comm) (storedRoot : Address)
     (merkleTask : Task Address) : GetM (Std.HashMap Address Comm × Option CircuitMeta) := do

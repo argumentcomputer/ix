@@ -179,6 +179,7 @@ theorem StateClosed.mono {fe₁ fe₂ : FEnv md}
   constTyAt k r h := constsResolveFP_mono hmono (hs.constTyAt k r h)
   constValAt k r h := constsResolveFP_mono hmono (hs.constValAt k r h)
   ruleRhsAt k r h := constsResolveFP_mono hmono (hs.ruleRhsAt k r h)
+  ruleBodyAt k r h := constsResolveFP_mono hmono (hs.ruleBodyAt k r h)
   whnfCoreC k r h := constsResolveFP_mono hmono (hs.whnfCoreC k r h)
   whnfCoreCheapC k r h := constsResolveFP_mono hmono (hs.whnfCoreCheapC k r h)
   whnfC k r h := constsResolveFP_mono hmono (hs.whnfC k r h)

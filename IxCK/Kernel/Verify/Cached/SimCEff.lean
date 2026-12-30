@@ -80,7 +80,7 @@ theorem CSOK.withLsimp {s : CState md} (hs : CSOK mode env s)
     {m' : Std.HashMap Level Level}
     (hm : ∀ u v, m'[u]? = some v → v = Level.simplify u) :
     CSOK mode env { s with lsimpC := m' } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hm, hs.eqv, hs.instC⟩
 
 /-- Replace the `Level.simplify` memo and the equivalence result cache
@@ -90,7 +90,7 @@ theorem CSOK.withLsimpEqv {s : CState md} (hs : CSOK mode env s)
     (hm : ∀ u v, m'[u]? = some v → v = Level.simplify u)
     (he : ∀ l r b, ec'[(l, r)]? = some b → Level.isEquiv l r = some b) :
     CSOK mode env { s with lsimpC := m', eqvC := ec' } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hm, he, hs.instC⟩
 
 /-- Replace the hash-consing table of the ∀ rule's levels: no clause reads
@@ -98,7 +98,7 @@ it (`internLM` validates a hit itself). -/
 theorem CSOK.withIntern {s : CState md} (hs : CSOK mode env s)
     (t : Std.HashMap Level Level) :
     CSOK mode env { s with lvlIntern := t } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
 
 /-! ### The memo-insert closures -/
@@ -333,11 +333,12 @@ private theorem isEquivLM_run {l r : Level} (h : ¬ (l == r) = true)
             | some none => .ok (none, { s with lsimpC := mp })
           | some none => .ok (none, { s with lsimpC := mp }) := by
   unfold isEquivLM; rw [if_neg h]
-  rcases s with ⟨c1, c2, c3, c4, c4b, c5, c6, c7, c8, c9, c10, ec, c12, c13, core⟩
+  rcases s with ⟨c1, c2, c3, c3b, c4, c4b, c5, c6, c7, c8, c9, c10, ec, c12, c13, core⟩
   dsimp only [simplifyMemo, get, getThe, MonadStateOf.get, set, MonadStateOf.set,
     pure, Pure.pure, bind, Bind.bind, throw, throwThe, MonadExceptOf.throw,
     StateT.get, StateT.set, StateT.pure, StateT.bind, StateT.lift,
     Except.pure, Except.bind, Function.comp_def]
+  rw [getEqvC_eq]
   cases _ : ec[(l, r)]?
   · by_cases hbeq : ((simplifyMemoC c10 l).1 == (simplifyMemoC (simplifyMemoC c10 l).2 r).1) = true
     · simp only [hbeq]; rfl
@@ -632,7 +633,7 @@ theorem CSOK.insertInstC {s : CState md} (hs : CSOK mode env s)
         r' = (Expr.instantiateList i vs' d'))
     (hE : r = (Expr.instantiateList e vs d)) :
     CSOK mode env { s with instC := mp.insert (e, vs, d) r } := by
-  refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+  refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, ?_⟩
   intro i' vs' d' r' hl
   simp only at hl
@@ -712,7 +713,7 @@ theorem CSOK.insertConstTy {s : CState md} (hs : CSOK mode env s)
     (hrel : RelC i (ci.toConstantVal.type.instantiateLevelParams
       ci.toConstantVal.levelParams us)) :
     CSOK mode env { s with constTyAt := s.constTyAt.insert (n, us) i } := by
-  refine ⟨?_, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
+  refine ⟨?_, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro n' us' i' hl
   simp only at hl
@@ -735,7 +736,7 @@ theorem CSOK.insertConstVal {s : CState md} (hs : CSOK mode env s)
     (hfind : env.find? n = some (.defnInfo cv v hint))
     (hrel : RelC i (v.instantiateLevelParams cv.levelParams us)) :
     CSOK mode env { s with constValAt := s.constValAt.insert (n, us) i } := by
-  refine ⟨hs.constTy, ?_, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
+  refine ⟨hs.constTy, ?_, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro n' us' i' hl
   simp only at hl
@@ -760,7 +761,7 @@ theorem CSOK.insertRuleRhs {s : CState md} (hs : CSOK mode env s)
     (hrel : RelC i (rl.rhs.instantiateLevelParams cv.levelParams us)) :
     CSOK mode env
       { s with ruleRhsAt := s.ruleRhsAt.insert (c, j, us) i } := by
-  refine ⟨hs.constTy, hs.constVal, ?_, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
+  refine ⟨hs.constTy, hs.constVal, ?_, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro c' j' us' i' hl
   simp only at hl
@@ -774,6 +775,30 @@ theorem CSOK.insertRuleRhs {s : CState md} (hs : CSOK mode env s)
     exact ⟨cv, mI, rP, rules, rl, hfind, hrl, hrel⟩
   · rw [if_neg hk] at hl
     exact hs.ruleRhs c' j' us' i' hl
+
+/-- Inserting a backed entry into `ruleBodyAt` preserves the invariant. -/
+theorem CSOK.insertRuleBody {s : CState md} (hs : CSOK mode env s)
+    {c j : Key md} {us : List Level} {i : Expr md}
+    {cv : ConstantVal md} {mI rP : Nat} {rules : List (RecRule md)} {rl : RecRule md}
+    (hfind : env.find? c = some (.recInfo cv mI rP rules))
+    (hrl : rules.find? (fun r' => r'.ctor == j) = some rl)
+    (hrel : RelC i (foldedRuleBody c cv.levelParams us rP rl)) :
+    CSOK mode env
+      { s with ruleBodyAt := s.ruleBodyAt.insert (c, j, us) i } := by
+  refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, ?_, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+    hs.inferC, hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
+  intro c' j' us' i' hl
+  simp only at hl
+  rw [Std.HashMap.getElem?_insert] at hl
+  by_cases hk : ((c, j, us) : Key md × Key md × List Level) == (c', j', us')
+  · rw [if_pos hk] at hl
+    obtain ⟨rfl, rfl, rfl⟩ : c = c' ∧ j = j' ∧ us = us' := by
+      have h := eq_of_beq hk
+      exact ⟨congrArg Prod.fst h, congrArg (·.2.1) h, congrArg (·.2.2) h⟩
+    cases hl
+    exact ⟨cv, mI, rP, rules, rl, hfind, hrl, hrel⟩
+  · rw [if_neg hk] at hl
+    exact hs.ruleBody c' j' us' i' hl
 
 /-- `constTyAtWithM` under `env`: reuses the already-looked-up `ci` when `us = []`
 or on a miss. -/
@@ -793,6 +818,7 @@ theorem constTyAtWithM_eff (hs : CSOK mode env s₀) {n : Key md}
   · rw [if_neg hskip] at hr
     simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    rw [getPairExprC_eq] at hr
     cases hl : s₀.constTyAt[(n, us)]? with
     | some i =>
       rw [hl] at hr
@@ -903,6 +929,7 @@ theorem constValAtWithM_eff (hs : CSOK mode env s₀) {n : Key md}
   · rw [if_neg hskip] at hr
     simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    rw [getPairExprC_eq] at hr
     cases hl : s₀.constValAt[(n, us)]? with
     | some i =>
       rw [hl] at hr
@@ -1012,6 +1039,7 @@ theorem ruleRhsAtWithM_eff (hs : CSOK mode env s₀) {c j : Key md}
   · rw [if_neg hskip] at hr
     simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    rw [getTripleExprC_eq] at hr
     cases hl : s₀.ruleRhsAt[(c, j, us)]? with
     | some i =>
       rw [hl] at hr
@@ -1041,6 +1069,67 @@ theorem ruleRhsAtWithM_eff (hs : CSOK mode env s₀) {c j : Key md}
           Except.ok.injEq] at hr
         obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
         exact ⟨hs₂.insertRuleRhs hfind hrl hrel, hrel⟩
+
+/-- `ruleBodyAtWithM` under `env`: returns the folded, level-instantiated rule body
+under `rP + rl.nfields` binders while preserving `CSOK`. -/
+theorem ruleBodyAtWithM_eff (hs : CSOK mode env s₀) {c j : Key md}
+    {us : List Level} {cv : ConstantVal md} {mI rP : Nat}
+    {rules : List (RecRule md)} {rl : RecRule md}
+    (hfind : env.find? c = some (.recInfo cv mI rP rules))
+    (hrl : rules.find? (fun r' => r'.ctor == j) = some rl) :
+    CEff mode env s₀
+      (fun i => RelC i (foldedRuleBody c cv.levelParams us rP rl))
+      (ruleBodyAtWithM c j cv rl rP us) := by
+  intro v' s' hr
+  unfold ruleBodyAtWithM at hr
+  dsimp only at hr
+  let rawBody := lamBodyN (rP + rl.nfields) rl.rhs
+  let skipInst := isIdLevelSubstS cv.levelParams us || !rawBody.hasLP
+  by_cases hfast : (decide (rawBody.bvarB ≤ rl.nfields) && skipInst) = true
+  · rw [if_pos hfast] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+    obtain ⟨hbv, hsk⟩ := Bool.and_eq_true_iff.mp hfast
+    have hbv' : rawBody.bvarB ≤ rl.nfields := of_decide_eq_true hbv
+    refine ⟨hs, ?_⟩
+    show rawBody = foldedRuleBody c cv.levelParams us rP rl
+    unfold foldedRuleBody
+    rw [instantiateLevelParams_of_skip hsk, foldPrefixP_cut hbv']
+  · rw [if_neg hfast] at hr
+    simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    rw [getTripleExprC_eq] at hr
+    cases hl : s₀.ruleBodyAt[(c, j, us)]? with
+    | some i =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+      obtain ⟨cv', mI', rP', rules', rl', hfind', hrl', hrel⟩ :=
+        hs.ruleBody c j us _ hl
+      rw [hfind] at hfind'
+      cases hfind'
+      rw [hrl] at hrl'
+      cases hrl'
+      exact ⟨hs, hrel⟩
+    | none =>
+      rw [hl] at hr
+      dsimp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+        pure, StateT.pure, Except.pure] at hr
+      injection hr with h1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ h1
+      have hb : (if skipInst = true then rawBody else Expr.instLevelParams cv.levelParams us rawBody) =
+          rawBody.instantiateLevelParams cv.levelParams us := by
+        by_cases hsk : skipInst = true
+        · rw [if_pos hsk, instantiateLevelParams_of_skip hsk]
+        · rw [if_neg hsk, Expr.instLevelParams_spec]
+      have hrel : RelC (foldPrefixC c us rP
+          (if skipInst = true then rawBody else Expr.instLevelParams cv.levelParams us rawBody)
+          rl.nfields) (foldedRuleBody c cv.levelParams us rP rl) := by
+        show _ = foldedRuleBody c cv.levelParams us rP rl
+        rw [foldPrefixC_eqP, hb]
+        rfl
+      exact ⟨hs.insertRuleBody hfind hrl hrel, hrel⟩
+
 
 /-- `ruleRhsAtM` under the index of `env`. -/
 theorem ruleRhsAtM_eff (hs : CSOK mode env s₀) {cI jI c j : Key md}

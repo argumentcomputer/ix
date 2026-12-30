@@ -3025,6 +3025,7 @@ private theorem stateClosed_flushed_any (fe : FEnv md) (s : CState md) :
   constTyAt _ _ h := by simp [CState.flushed] at h
   constValAt _ _ h := by simp [CState.flushed] at h
   ruleRhsAt _ _ h := by simp [CState.flushed] at h
+  ruleBodyAt _ _ h := by simp [CState.flushed] at h
   whnfCoreC _ _ h := by simp [CState.flushed] at h
   whnfCoreCheapC _ _ h := by simp [CState.flushed] at h
   whnfC _ _ h := by simp [CState.flushed] at h

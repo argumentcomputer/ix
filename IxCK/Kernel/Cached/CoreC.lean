@@ -226,6 +226,151 @@ the recursor has indices). -/
       defEqListI r fe depth (resArgs.drop cnP) idx
     | none => pure false
 
+/-! ## Zero-allocation array-slice helpers for ι reduction (B12) -/
+
+/-- Append `a[i:j]` to `acc` without intermediate allocations. -/
+@[specialize md] def pushRange (acc : Array (Expr md)) (a : @& Array (Expr md))
+    (i j : Nat) : Array (Expr md) :=
+  if h : i < j ∧ i < a.size then pushRange (acc.push a[i]) a (i + 1) j
+  else acc
+termination_by j - i
+
+/-- Values substituted for an unfolded ι rule's `rP + nfields` binders:
+`args[0:p]` followed by `margs[q:]` (innermost last). -/
+@[inline, specialize md] def iotaVals (args : @& Array (Expr md)) (p : Nat)
+    (margs : @& Array (Expr md)) (q : Nat) : Array (Expr md) :=
+  pushRange (pushRange (Array.emptyWithCapacity (p + (margs.size - q))) args 0 p)
+    margs q margs.size
+
+/-- Values substituted for a prefix-folded ι rule body (`ruleBodyAtWithM`, B12):
+the redex's prefix node `pn` for the variable bound outside the prefix, followed
+by `args[0:p]` and `margs[q:]`. -/
+@[inline, specialize md] def iotaValsAt (pn : Expr md) (args : @& Array (Expr md)) (p : Nat)
+    (margs : @& Array (Expr md)) (q : Nat) : Array (Expr md) :=
+  pushRange (pushRange ((Array.emptyWithCapacity (p + 1 + (margs.size - q))).push pn) args 0 p)
+    margs q margs.size
+
+/-- Zero-allocation pairwise definitional equality of array slices
+`a[ia : stopA]` and `b[ib : stopB]`, matching `defEqList` element-by-element
+without allocating extracted arrays or lists. -/
+@[specialize md r] def defEqArrSliceI (r : CoreFnsI md) (depth : Nat)
+    (a : @& Array (Expr md)) (ia stopA : Nat) (b : @& Array (Expr md)) (ib stopB : Nat) :
+    (CheckCM md) Bool :=
+  if ha : ia < stopA ∧ ia < a.size then
+    if hb : ib < stopB ∧ ib < b.size then do
+      if ← r.defeq depth a[ia] b[ib] then
+        defEqArrSliceI r depth a (ia + 1) stopA b (ib + 1) stopB
+      else pure false
+    else pure false
+  else
+    pure (!(ib < stopB && ib < b.size))
+termination_by stopA - ia
+
+/-- Array-slice ι-telescope certification over `args[i:stop]` with deferred
+substitution slice `args[s:i]` via `Expr.instantiateRevRange` (zero `List`,
+zero `Array.extract`, zero `instC` HashMap traffic). Returns `some (ty', s')`
+for continuing with a trailing argument (`major`) or `none` on mismatch. -/
+@[specialize md r] def iotaCertsArrGo (r : CoreFnsI md) (depth : Nat) (lic : Bool)
+    (ty : Expr md) (args : @& Array (Expr md)) (s i stop : Nat) :
+    (CheckCM md) (Option (Expr md × Nat)) :=
+  if hi : i < stop ∧ i < args.size then
+    let arg := args[i]
+    match ty with
+    | .forallE dom body mb =>
+      if lic && mb.pw.isNever then
+        iotaCertsArrGo r depth lic body args s (i + 1) stop
+      else do
+        let dom' := Expr.instantiateRevRange dom args s i
+        let ta ← r.inferIO depth arg
+        if ← r.defeq depth ta dom' then
+          iotaCertsArrGo r depth lic body args s (i + 1) stop
+        else pure none
+    | .bvar _ =>
+      if s < i then
+        let ty' := Expr.instantiateRevRange ty args s i
+        iotaCertsArrGo r depth lic ty' args i i stop
+      else pure none
+    | _ => pure none
+  else pure (some (ty, s))
+termination_by (stop - i, i - s)
+decreasing_by
+  · apply Prod.Lex.left; omega
+  · apply Prod.Lex.left; omega
+  · apply Prod.Lex.right; omega
+
+/-- Certify `args[0:stop]` against telescope `ty` with zero list allocations. -/
+@[inline, specialize md r] def iotaCertsArrI (r : CoreFnsI md) (depth : Nat) (lic : Bool)
+    (ty : Expr md) (args : @& Array (Expr md)) (stop : Nat) : (CheckCM md) Bool := do
+  match ← iotaCertsArrGo r depth lic ty args 0 0 stop with
+  | some _ => pure true
+  | none => pure false
+
+/-- Certify a single trailing argument `last` against residual telescope `ty`
+with deferred substitution slice `args[s:stop]`. -/
+@[specialize md r] def iotaCertsArrLast (r : CoreFnsI md) (depth : Nat) (lic : Bool)
+    (ty : Expr md) (args : @& Array (Expr md)) (s stop : Nat) (last : Expr md) :
+    (CheckCM md) Bool :=
+  match ty with
+  | .forallE dom _ mb =>
+    if lic && mb.pw.isNever then pure true
+    else do
+      let dom' := Expr.instantiateRevRange dom args s stop
+      let ta ← r.inferIO depth last
+      r.defeq depth ta dom'
+  | .bvar _ =>
+    if s < stop then
+      let ty' := Expr.instantiateRevRange ty args s stop
+      match ty' with
+      | .forallE dom _ mb =>
+        if lic && mb.pw.isNever then pure true
+        else do
+          let ta ← r.inferIO depth last
+          r.defeq depth ta dom
+      | _ => pure false
+    else pure false
+  | _ => pure false
+
+/-- Certify `args[0:stop] ++ [last]` against telescope `ty` without allocating
+an extracted array, a list, or an appended list. -/
+@[inline, specialize md r] def iotaCertsArrPlusI (r : CoreFnsI md) (depth : Nat) (lic : Bool)
+    (ty : Expr md) (args : @& Array (Expr md)) (stop : Nat) (last : Expr md) :
+    (CheckCM md) Bool := do
+  match ← iotaCertsArrGo r depth lic ty args 0 0 stop with
+  | some (ty', s') => iotaCertsArrLast r depth lic ty' args s' stop last
+  | none => pure false
+
+/-- Peel `margs.size` `∀`-binders from `ty` with deferred substitution over
+`margs[s:i]` via `Expr.instantiateRevRange` (zero `List` allocation). -/
+@[specialize md] def piResidualArrGo (ty : Expr md) (margs : @& Array (Expr md))
+    (s i : Nat) : Option (Expr md) :=
+  if i < margs.size then
+    match ty with
+    | .forallE _ body _ => piResidualArrGo body margs s (i + 1)
+    | .bvar _ =>
+      if s < i then
+        piResidualArrGo (Expr.instantiateRevRange ty margs s i) margs i i
+      else none
+    | _ => none
+  else some (Expr.instantiateRevRange ty margs s i)
+termination_by (margs.size - i, i - s)
+decreasing_by
+  · apply Prod.Lex.left; omega
+  · apply Prod.Lex.right; omega
+
+/-- Array-slice twin of `iotaIndexOk`: short-circuits `mI = rP` with zero
+allocations, and otherwise computes the constructor's residual type and compares
+its index arguments against `args[rP:mI]` without allocating lists. -/
+@[specialize md r] def iotaIndexOkArrI (r : CoreFnsI md) (depth : Nat)
+    (mI rP cnP : Nat) (tyCtor : Expr md) (margs args : @& Array (Expr md)) :
+    (CheckCM md) Bool :=
+  if mI = rP then pure true
+  else
+    match piResidualArrGo tyCtor margs 0 0 with
+    | some residual =>
+      let resArgs := Expr.getAppArgsArr residual
+      defEqArrSliceI r depth resArgs cnP resArgs.size args rP mI
+    | none => pure false
+
 /-- Zero-allocation left-to-right pairwise definitional equality of two
 equal-length application spines, matching `defEqListI r fe depth a.getAppArgs b.getAppArgs`. -/
 @[specialize md r] def defEqAppArgsI (r : CoreFnsI md) (depth : Nat) :
@@ -877,14 +1022,13 @@ arguments with the recursor's own number of levels
     | _ => false
   | _ => false
 
-/-- Array-spine ι step (tasks #577, #591): takes the already-looked-up
-recursor record and the spine's argument array `args` (with `mI < args.size`),
-avoiding a second `fe.find? c` lookup and intermediate list copies on the hot
-path. -/
-@[specialize mode md r] def iotaRecArrI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+/-- Shared guard, level/param comparison, and telescope certification of the
+array-spine ι step (closure-free, zero intermediate `List` or `Array.extract`
+allocations on plain rules). Returns `some (rl, margs)` when the rule fires. -/
+@[specialize mode md r] def iotaCheckArrI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (c : Key md) (us : List Level) (cv : ConstantVal md) (mI rP : Nat)
     (rules : List (RecRule md)) (args : @& Array (Expr md)) (hmI : mI < args.size) :
-    (CheckCM md) (Option (Expr md)) := do
+    (CheckCM md) (Option (RecRule md × Array (Expr md))) := do
   let major ← prepareMajorI mode r fe depth c rules args[mI]
   match Expr.getAppFn major with
   | .const cj usj =>
@@ -898,39 +1042,35 @@ path. -/
               "iota reduction over a nested auxiliary recursor rule")
           else do
             let margs := Expr.getAppArgsArr major
-            let cmpLvls : List Level ←
+            let cmpLvls : List Level :=
               match rl.fire with
-              | .nested lvls _ => substLevelTreesM cv.levelParams us lvls
-              | _ =>
-                substLevelTreesM cv.levelParams us
-                  (cvj.levelParams.map Level.param)
+              | .nested lvls _ => lvls.map (Level.subst cv.levelParams us)
+              | _ => substLevelParamsC cv.levelParams us cvj.levelParams
             if ← liftFueled "level comparison" (← isEquivListLM usj cmpLvls) then do
               let rP' := min rP (mI + 1)
-              if ← (if rl.compareParams then
-                  certUnlessI mode
-                    ((match rl.fire with | .nested _ _ => true | _ => false)
-                      || Key.isProjFnShape c)
-                    (do
-                      let cmpArgs : List (Expr md) ←
-                        match rl.fire with
-                        | .nested _ pins =>
-                          pinArgsI cv.levelParams us (args.extract 0 rP').toList (rP - 1) pins
-                        | _ => pure (args.extract 0 (min rl.ctorParams (mI + 1))).toList
-                      defEqListI r fe depth (margs.extract 0 rl.ctorParams).toList cmpArgs)
-                  else pure true) then do
-                if ← certAtI mode (do
+              let paramsOk ←
+                if rl.compareParams then
+                  match rl.fire with
+                  | .nested _ pins =>
+                    let cmpArgs ← pinArgsI cv.levelParams us (args.extract 0 rP').toList (rP - 1) pins
+                    defEqListI r fe depth (margs.extract 0 rl.ctorParams).toList cmpArgs
+                  | _ =>
+                    if mode.certs || Key.isProjFnShape c then
+                      defEqArrSliceI r depth margs 0 rl.ctorParams args 0 (min rl.ctorParams (mI + 1))
+                    else pure true
+                else pure true
+              if paramsOk then do
+                let certsOk ←
+                  if mode.certs then do
                     let tyRec ← constTyAtWithM c cv us
-                    if ← iotaCertsI r fe depth mode.betaGate tyRec
-                        ((args.extract 0 mI).toList ++ [major]) then do
+                    if ← iotaCertsArrPlusI r depth mode.betaGate tyRec args mI major then do
                       let tyCtor ← constTyAtWithM cj cvj usj
-                      let margsL := margs.toList
-                      if ← iotaCertsI r fe depth mode.betaGate tyCtor margsL then
-                        iotaIndexOkI r fe depth mI rP rl.ctorParams tyCtor
-                          margsL (args.extract rP mI).toList
+                      if ← iotaCertsArrI r depth mode.betaGate tyCtor margs margs.size then
+                        iotaIndexOkArrI r depth mI rP rl.ctorParams tyCtor margs args
                       else pure false
-                    else pure false) then do
-                  let rhs ← ruleRhsAtWithM c cj cv rl us
-                  pure (some (Expr.mkAppRange (Expr.mkAppRange rhs args 0 rP') margs rl.ctorParams margs.size))
+                    else pure false
+                  else pure true
+                if certsOk then pure (some (rl, margs))
                 else pure none
               else pure none
             else pure none
@@ -938,6 +1078,64 @@ path. -/
       | none => pure none
     | _ => pure none
   | _ => pure none
+
+/-- Array-spine ι step (tasks #577, #591): builds the raw reduct expression
+for `iotaRecI`. -/
+@[specialize mode md r] def iotaRecArrI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (c : Key md) (us : List Level) (cv : ConstantVal md) (mI rP : Nat)
+    (rules : List (RecRule md)) (args : @& Array (Expr md)) (hmI : mI < args.size) :
+    (CheckCM md) (Option (Expr md)) := do
+  match ← iotaCheckArrI mode r fe depth c us cv mI rP rules args hmI with
+  | none => pure none
+  | some (rl, margs) =>
+    let rP' := min rP (mI + 1)
+    let rhs ← ruleRhsAtWithM c rl.ctor cv rl us
+    pure (some (Expr.mkAppRange (Expr.mkAppRange rhs args 0 rP') margs rl.ctorParams margs.size))
+
+/-- Outcome of the stuck-spine ι step (B12 / con-leche #670):
+* `none`: rule did not fire;
+* `reduced e`: all `rP + rl.nfields` binders skip β-cert; substituted directly
+  from the folded/peeled rule body with zero `.app` allocations;
+* `app rhs vals`: `.lam` rule RHS with a checked binder, passed straight to
+  `whnfAppI`/`betaPeelI` on `vals` with zero `.app` allocations;
+* `raw e`: fallback raw reduct. -/
+inductive IotaRes (md : Mode) where
+  | none
+  | reduced (e : Expr md)
+  | app (rhs : Expr md) (vals : Array (Expr md))
+  | raw (e : Expr md)
+
+/-- Stuck-spine ι step with B12 direct ι-β reduction and prefix-folded rule
+bodies (`ruleBodyAtWithM` + `iotaValsAt`), avoiding intermediate `.app`
+allocations and redundant `betaPeel` round-trips. -/
+@[specialize mode md r] def iotaRecStepArrI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (c : Key md) (us : List Level) (cv : ConstantVal md) (mI rP : Nat)
+    (rules : List (RecRule md)) (e : Expr md) (args : @& Array (Expr md))
+    (hmI : mI < args.size) : (CheckCM md) (IotaRes md) := do
+  match ← iotaCheckArrI mode r fe depth c us cv mI rP rules args hmI with
+  | none => pure .none
+  | some (rl, margs) =>
+    let rP' := min rP (mI + 1)
+    if rP ≤ mI + 1 && allLamBetaSkip mode cv.levelParams us (rP + rl.nfields) rl.rhs then
+      let pn := dropArgsC (args.size - rP) e
+      if pn.looseBVarsBounded 0 then do
+        let body ← ruleBodyAtWithM c rl.ctor cv rl rP us
+        pure (.reduced (Expr.instantiateRev body (iotaValsAt pn args rP margs rl.ctorParams)))
+      else
+        let rawBody := lamBodyN (rP + rl.nfields) rl.rhs
+        let body :=
+          if isIdLevelSubstS cv.levelParams us || !rawBody.hasLP then rawBody
+          else Expr.instLevelParams cv.levelParams us rawBody
+        pure (.reduced (Expr.instantiateRev body (iotaVals args rP margs rl.ctorParams)))
+    else do
+      let rhs ← ruleRhsAtWithM c rl.ctor cv rl us
+      match rhs with
+      | .lam .. =>
+        let vals := iotaVals args rP' margs rl.ctorParams
+        if vals.size > 0 then pure (.app rhs vals)
+        else pure (.raw rhs)
+      | _ =>
+        pure (.raw (Expr.mkAppRange (Expr.mkAppRange rhs args 0 rP') margs rl.ctorParams margs.size))
 
 /-- Twin of `iotaRec`. -/
 @[specialize mode md r] def iotaRecI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
@@ -1086,13 +1284,18 @@ def whnfStuckI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
       if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen e 0 then
         let args := Expr.getAppArgsArr e
         if hmI : mI < args.size then do
-          match ← iotaRecArrI mode r fe depth c us cv mI rP rules args hmI with
-          | some e'' =>
+          match ← iotaRecStepArrI mode r fe depth c us cv mI rP rules e args hmI with
+          | .reduced e'' | .raw e'' =>
             if mI + 1 == args.size then k e''
             else do
               let v' ← k e''
               whnfAppI mode r fe depth k v' args (mI + 1)
-          | none => pure e
+          | .app rhs vals =>
+            if mI + 1 == args.size then whnfAppI mode r fe depth k rhs vals 0
+            else do
+              let v' ← whnfAppI mode r fe depth k rhs vals 0
+              whnfAppI mode r fe depth k v' args (mI + 1)
+          | .none => pure e
         else pure e
       else pure e
     | _ => pure e
@@ -1305,13 +1508,19 @@ decreasing_by
       if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen e 0 then
         let args := Expr.getAppArgsArr e
         if hmI : mI < args.size then do
-          match ← iotaRecArrI mode r fe depth c us cv mI rP rules args hmI with
-          | some e'' =>
+          match ← iotaRecStepArrI mode r fe depth c us cv mI rP rules e args hmI with
+          | .reduced e'' | .raw e'' =>
             if mI + 1 == args.size then pure (.next e'')
             else do
               let v' ← whnfCoreLoopFast r fe cheap depth n e''
               whnfAppR r fe cheap depth n v' args (mI + 1)
-          | none => pure (.done e)
+          | .app rhs vals =>
+            if mI + 1 == args.size then whnfAppR r fe cheap depth n rhs vals 0
+            else do
+              let step ← whnfAppR r fe cheap depth n rhs vals 0
+              let v' ← LoopStep.run (whnfCoreLoopFast r fe cheap depth n) step
+              whnfAppR r fe cheap depth n v' args (mI + 1)
+          | .none => pure (.done e)
         else pure (.done e)
       else pure (.done e)
     | _ => pure (.done e)
@@ -1466,11 +1675,25 @@ theorem whnfStuckI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth
             refine congrArg _ (funext fun o => ?_)
             cases o with
             | none => simp [LoopStep.run]
-            | some e'' =>
+            | reduced e'' =>
               simp only [LoopStep.ite_bind, bind_assoc]
               refine ite_congr rfl (fun _ => ?_) (fun _ => ?_)
               · simp [LoopStep.run]
               · exact congrArg _ (funext fun v' =>
+                  whnfAppI_factor mode r fe cheap depth n v' _ (mI + 1))
+            | raw e'' =>
+              simp only [LoopStep.ite_bind, bind_assoc]
+              refine ite_congr rfl (fun _ => ?_) (fun _ => ?_)
+              · simp [LoopStep.run]
+              · exact congrArg _ (funext fun v' =>
+                  whnfAppI_factor mode r fe cheap depth n v' _ (mI + 1))
+            | app rhs vals =>
+              simp only [LoopStep.ite_bind, bind_assoc]
+              refine ite_congr rfl (fun _ => ?_) (fun _ => ?_)
+              · exact whnfAppI_factor mode r fe cheap depth n rhs vals 0
+              · rw [whnfAppI_factor mode r fe cheap depth n rhs vals 0, bind_assoc]
+                refine congrArg _ (funext fun step => ?_)
+                exact congrArg _ (funext fun v' =>
                   whnfAppI_factor mode r fe cheap depth n v' _ (mI + 1))
           · simp [LoopStep.run]
         · simp [LoopStep.run]
@@ -3755,6 +3978,72 @@ private theorem defeqBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
   unfold defeqBodyIFast defeqBodyI
   simp only [pure_bind, lazyDeltaReductionIFast_eq, defeqStuckIFast_eq]
 
+/-- `defeqBodyIFast` when `a == b` has already been tested and returned `false`
+by `memoDefeqIFast`, eliminating the duplicate `beqGoX` call on every `defeqC` miss. -/
+@[specialize mode md r] def defeqBodyNoEqIFast (r : CoreFnsI md) (fe : FEnv md)
+    (natOk strOk : Bool) (depth : Nat) (a b : Expr md) : (CheckCM md) Bool := do
+  let bt := Expr.isBoolTrue b
+  let af := Expr.hasFvar a
+  if ← (if bt && !af then boolTrueShortcutI r depth a
+      else pure false) then pure true else
+  let a' ← r.whnfCore true depth a
+  let b' ← r.whnfCore true depth b
+  match ← quickDefEqI mode r depth a' b' with
+  | some v => pure v
+  | none =>
+  if ← propIrrelI r fe depth a' b' then pure true else
+  match ← lazyDeltaReductionIFast mode r fe natOk depth defeqLoopFuel a' b' with
+  | .verdict v => pure v
+  | .unknown a₁ b₁ =>
+  if ← defeqProjPairI mode r fe depth a₁ b₁ then pure true else
+  if !(Expr.headIsProj a₁) && !(Expr.headIsProj b₁) then
+    defeqStuckIFast mode r fe strOk depth a₁ b₁ else
+  let a₂ ← r.whnfCore false depth a₁
+  let b₂ ← r.whnfCore false depth b₁
+  if a₂ == a₁ && b₂ == b₁ then defeqStuckIFast mode r fe strOk depth a₁ b₁
+  else r.defeq depth a₂ b₂
+
+private theorem defeqBodyNoEqIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    {a b : Expr md} (hne : ¬ (a == b) = true) :
+    defeqBodyNoEqIFast mode r fe (natLitSupportedF fe) (strLitSupportedF fe) depth a b =
+      defeqBodyI mode r fe depth a b := by
+  rw [← defeqBodyIFast_eq]
+  unfold defeqBodyIFast defeqBodyNoEqIFast
+  rw [if_neg hne]
+
+/-- Zero-`Prod`-allocation `defeq` memo wrapper using `getDefeqC` on cache hits
+and skipping the redundant second `a == b` check on misses. -/
+@[inline] def memoDefeqIFast (f : Nat → Expr md → Expr md → (CheckCM md) Bool) :
+    Nat → Expr md → Expr md → (CheckCM md) Bool :=
+  fun d a b =>
+    if a == b then pure true
+    else do
+      match ← modifyGet fun st => (getDefeqC st.defeqC a b, st) with
+      | 2 => pure true
+      | 1 => pure false
+      | _ =>
+        let r ← f d a b
+        modify fun st =>
+          let mp := st.defeqC
+          let st := { st with defeqC := ∅ }
+          { st with defeqC := mp.insert (a, b) r }
+        pure r
+
+private theorem memoDefeqIFast_eq (f g : Nat → Expr md → Expr md → (CheckCM md) Bool)
+    (d : Nat) (a b : Expr md) (hfg : ¬ (a == b) = true → f d a b = g d a b) :
+    memoDefeqIFast f d a b = memoDefeqI g d a b := by
+  unfold memoDefeqIFast memoDefeqI memoBI
+  by_cases heq : (a == b) = true
+  · simp only [heq, ↓reduceIte]
+  · simp only [heq, Bool.false_eq_true, ↓reduceIte]
+    funext st
+    dsimp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get,
+      modifyGet, MonadState.modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      modify, pure, StateT.pure, Except.bind, Except.pure]
+    rw [← getDefeqC_eq st.defeqC a b]
+    generalize getDefeqC st.defeqC a b = hit
+    split <;> simp only [hfg heq]
+
 /-- `memoAnnotI` using cached literal-support flags. -/
 @[inline] def memoAnnotIFast (natOk strOk : Bool)
     (f : Nat → Expr md → (CheckCM md) (Expr md)) :
@@ -3809,13 +4098,19 @@ mutual
                   annotate := fastAnnotate fe natOk strOk fuel
                   inferIO := fastInferIO fe natOk strOk fuel }
               (do
-                match ← iotaRecArrI mode r fe d cn us cv mI rP rules args hmI with
-                | some e'' =>
+                match ← iotaRecStepArrI mode r fe d cn us cv mI rP rules e args hmI with
+                | .reduced e'' | .raw e'' =>
                   if mI + 1 == args.size then pure (.next e'')
                   else do
                     let v' ← whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1) e''
                     whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) v' args (mI + 1)
-                | none => pure (.done e)) >>=
+                | .app rhs vals =>
+                  if mI + 1 == args.size then whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) rhs vals 0
+                  else do
+                    let step ← whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) rhs vals 0
+                    let v' ← LoopStep.run (whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1)) step
+                    whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) v' args (mI + 1)
+                | .none => pure (.done e)) >>=
                 LoopStep.run (whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1))
             else pure e
           else pure e
@@ -3868,15 +4163,44 @@ mutual
 @[specialize mode md] def fastWhnf (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: whnf")
-  | fuel + 1, d, e =>
+  | 1, d, e =>
     memoWhnfI fe
       (fun d e => whnfBodyIFast
-        { whnfCore := fastWhnfCore fe natOk strOk fuel
-          whnf := fastWhnf fe natOk strOk fuel
-          infer := fastInfer fe natOk strOk fuel
-          defeq := fastDefeq fe natOk strOk fuel
-          annotate := fastAnnotate fe natOk strOk fuel
-          inferIO := fastInferIO fe natOk strOk fuel } fe natOk d e) d e
+        { whnfCore := fastWhnfCore fe natOk strOk 0
+          whnf := fastWhnf fe natOk strOk 0
+          infer := fastInfer fe natOk strOk 0
+          defeq := fastDefeq fe natOk strOk 0
+          annotate := fastAnnotate fe natOk strOk 0
+          inferIO := fastInferIO fe natOk strOk 0 } fe natOk d e) d e
+  | fuel + 2, d, e =>
+    match e with
+    | .sort _ | .fvar .. | .forallE .. | .lam .. | .lit _ => pure e
+    | .const c us =>
+      match fe.find? c with
+      | some (.defnInfo cv v _) =>
+        if us.length == cv.levelParams.length then
+          memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+            (fun d _ => do
+              let v' ← constValAtWithM c cv v us
+              whnfLoopFastN
+                { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+                  whnf := fastWhnf fe natOk strOk (fuel + 1)
+                  infer := fastInfer fe natOk strOk (fuel + 1)
+                  defeq := fastDefeq fe natOk strOk (fuel + 1)
+                  annotate := fastAnnotate fe natOk strOk (fuel + 1)
+                  inferIO := fastInferIO fe natOk strOk (fuel + 1) }
+                fe natOk d (whnfLoopFuel - 1) v') d e
+        else pure e
+      | _ => pure e
+    | _ =>
+      memoWhnfI fe
+        (fun d e => whnfBodyIFast
+          { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+            whnf := fastWhnf fe natOk strOk (fuel + 1)
+            infer := fastInfer fe natOk strOk (fuel + 1)
+            defeq := fastDefeq fe natOk strOk (fuel + 1)
+            annotate := fastAnnotate fe natOk strOk (fuel + 1)
+            inferIO := fastInferIO fe natOk strOk (fuel + 1) } fe natOk d e) d e
 
 @[specialize mode md] def fastInfer (fe : FEnv md) (natOk strOk : Bool) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
@@ -3895,7 +4219,7 @@ mutual
     Nat → Nat → Expr md → Expr md → (CheckCM md) Bool
   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq")
   | fuel + 1, d, a, b =>
-    memoDefeqI (fun d a b => defeqBodyIFast mode
+    memoDefeqIFast (fun d a b => defeqBodyNoEqIFast mode
       { whnfCore := fastWhnfCore fe natOk strOk fuel
         whnf := fastWhnf fe natOk strOk fuel
         infer := fastInfer fe natOk strOk fuel
@@ -3996,13 +4320,19 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
                 if hmI : mI < args.size then
                   let r := coreKnotI mode fe fuel
                   (do
-                    match ← iotaRecArrI mode r fe d cn us cv mI rP rules args hmI with
-                    | some e'' =>
+                    match ← iotaRecStepArrI mode r fe d cn us cv mI rP rules (.app g a) args hmI with
+                    | .reduced e'' | .raw e'' =>
                       if mI + 1 == args.size then pure (.next e'')
                       else do
                         let v' ← whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1) e''
                         whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) v' args (mI + 1)
-                    | none => pure (.done (.app g a))) >>=
+                    | .app rhs vals =>
+                      if mI + 1 == args.size then whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) rhs vals 0
+                      else do
+                        let step ← whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) rhs vals 0
+                        let v' ← LoopStep.run (whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1)) step
+                        whnfAppR mode r fe c d (whnfCoreLoopFuel - 1) v' args (mI + 1)
+                    | .none => pure (.done (.app g a))) >>=
                     LoopStep.run (whnfCoreLoopFast mode r fe c d (whnfCoreLoopFuel - 1))
                 else pure (.app g a)
               else pure (.app g a)
@@ -4053,9 +4383,93 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
             rfl
           | _ => simp only [hknot]
         | _ => simp only [hknot]
-    · funext d e; simp only [fastWhnf, hknot, whnfBodyIFast_eq]
+    · funext d e
+      cases fuel with
+      | zero =>
+        rw [fastWhnf.eq_def]
+        simp only [hknot, whnfBodyIFast_eq]
+      | succ fuel' =>
+        rw [fastWhnf.eq_def]
+        cases e with
+        | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ =>
+          simp only [memoWhnfI, isWhnfStuck, ↓reduceIte]
+        | const c us =>
+          have hconstWhnf :
+              memoWhnfI fe (fun d e => whnfBodyI (coreKnotI mode fe (fuel' + 1)) fe d e) d (.const c us) =
+              match fe.find? c with
+              | some (.defnInfo cv v _) =>
+                if us.length == cv.levelParams.length then
+                  memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+                    (fun d _ => do
+                      let v' ← constValAtWithM c cv v us
+                      whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe (natLitSupportedF fe) d
+                        (whnfLoopFuel - 1) v') d (.const c us)
+                else pure (.const c us)
+              | _ => pure (.const c us) := by
+            unfold memoWhnfI isWhnfStuck
+            cases hfc : fe.find? c with
+            | none => rfl
+            | some ci =>
+              cases ci with
+              | defnInfo cv v hint =>
+                dsimp only
+                by_cases hlen : (us.length == cv.levelParams.length) = true
+                · have hne : (us.length != cv.levelParams.length) = false := by
+                    simp [bne, hlen]
+                  rw [if_neg (by simp [hne]), if_pos hlen]
+                  unfold memoEI
+                  dsimp only
+                  refine congrArg _ (funext fun st => ?_)
+                  cases st.whnfC[(Expr.const c us : Expr md)]? with
+                  | some _ => rfl
+                  | none =>
+                    dsimp only
+                    have hbody : whnfBodyI (coreKnotI mode fe (fuel' + 1)) fe d (.const c us) =
+                        (do
+                          let v' ← constValAtWithM c cv v us
+                          whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe (natLitSupportedF fe) d
+                            (whnfLoopFuel - 1) v') := by
+                      have hfl : (whnfLoopFuel - 1) + 1 = whnfLoopFuel := by
+                        unfold whnfLoopFuel; rfl
+                      have hstep : whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                          (natLitSupportedF fe) d ((whnfLoopFuel - 1) + 1) (.const c us) =
+                          (do
+                            match ← whnfStepRFast (coreKnotI mode fe (fuel' + 1)) fe
+                                (natLitSupportedF fe) d ((whnfLoopFuel - 1) != 0) (.const c us) with
+                            | .next e' =>
+                              whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                                (natLitSupportedF fe) d (whnfLoopFuel - 1) e'
+                            | .done x => pure x) := rfl
+                      rw [hfl] at hstep
+                      rw [← whnfBodyIFast_eq, whnfBodyIFast, hstep, whnfStepRFast]
+                      have hwc : (coreKnotI mode fe (fuel' + 1)).whnfCore false d (.const c us) =
+                          pure (.const c us) := rfl
+                      rw [hwc, pure_bind]
+                      have hrn : reduceNatIFast (coreKnotI mode fe (fuel' + 1)) fe (natLitSupportedF fe)
+                          d (.const c us) = pure none := rfl
+                      rw [hrn, pure_bind]
+                      have hunf : unfoldDefinitionI fe (.const c us) =
+                          (constValAtWithM c cv v us >>= fun v' => pure (some v')) := by
+                        unfold unfoldDefinitionI unfoldInfoC unfoldWithInfoI
+                        simp only [Expr.getAppFn, hfc, hlen, ↓reduceIte, Expr.reApplySpine,
+                          bind_assoc, pure_bind]
+                      rw [hunf]
+                      simp only [bind_assoc, pure_bind]
+                    rw [hbody]
+                · have hne : (us.length != cv.levelParams.length) = true := by
+                    simp [bne, hlen]
+                  rw [if_pos hne, if_neg hlen]
+              | _ => rfl
+          rw [hconstWhnf]
+          dsimp only
+          rw [← hknot]
+          rfl
+        | bvar _ | app _ _ | letE _ _ _ _ | proj _ _ _ =>
+          simp only [hknot, whnfBodyIFast_eq]
     · funext d e; simp only [fastInfer, hknot, inferBodyIFast_eq]
-    · funext d a b; simp only [fastDefeq, hknot, defeqBodyIFast_eq]
+    · funext d a b
+      rw [fastDefeq, ← hknot]
+      exact (memoDefeqIFast_eq _ _ d a b (fun hne => defeqBodyNoEqIFast_eq mode _ fe d hne)).symm
     · funext d e; simp only [fastAnnotate, hknot, annotateBodyIFast_eq]; rfl
     · funext d e
       cases hgate : mode.ioGate with
