@@ -5,6 +5,7 @@ public import Ix.Diagnostics.Report
 public import Ix.Cli.Compression
 public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
+public import Ix.Cli.WhirD2
 public import Ix.Cli.CatalogAggregate
 public import Ix.Cli.ClaimPolicy
 public import Ix.Cli.Options
@@ -17,11 +18,13 @@ QROM, contractive `mla=4, lfp=8` + `FixedIxvmKeyV7`, `--aggregate --ixc` catalog
 `--partition-only`) under fail-closed `ClaimPolicy` admission and Lean + pure-Lean
 verification (`Mode.lean`).
 
-Standalone `CertiWHIR` (`F9 04 00 06` transparent / `F9 05 00 06` ZOOK MSB ZK) envelopes in
-Ix 0.6.0 are standalone PCS proximity proofs without Hop-4 `aggregation-v7` STARK-verifier
-AIR/GKR circuit binding (planned for Ix 0.7 Gauss) and are **rejected fail-closed (`rc=1`)**
-by release `ix verify`. PCS-only diagnostics live strictly under
-`ix dev verify --diagnostic-pcs-only` (and `ix-prover whir-check`).
+Bound Option D2 `CertiWHIR` (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`, `envelopeVersion = 2`,
+`F9 04 00 06` `< 512,000 B` Transparent / `F9 05 00 06` `< 560,000 B` ZOOK MSB ZK) envelopes
+are verified **purely in Lean (zero FFI)** by `Ix.Cert.Whir.BoundVerifier` against the compiled
+`Cryptix.CertiWHIR.WhirVerTables` production schedules and pinned `aggregation-v7{,-a,-c}-vk64`
+digests. Legacy standalone `v1` (`envelopeVersion = 1`) PCS-only `CertiWHIR` envelopes carry no
+Hop-4 STARK-verifier circuit binding and remain **rejected fail-closed (`rc=1`)** by release
+`ix verify` (diagnostic PCS-only checks remain strictly under `ix dev verify --diagnostic-pcs-only`).
 
 Legacy Protocol `v6` (`Fp^3` + BLAKE3: `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)
 was retired in Ix 0.6.0 and is rejected fail-closed everywhere.
@@ -38,9 +41,9 @@ All legacy BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`, `--aiur
 
 **`F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) dispatch note:** `ix verify` recognizes the
 4-byte `F9 02 [0x00, 0x06]` header via `FormalAggregate.isV7ZkEnvelopeHeader` /
-`Ix.Cert.V7.V7Header.decode` and fails closed until `IxMP.Prover.V7Zk` replaces legacy Rust
-`crates/aiur/src/trace/stark/zk.rs` end-to-end (root `Ix` does not `require` `IxCC`/`IxMP`,
-and ledger row `R30` remains `.zkInProgress`).
+`Ix.Cert.V7.V7Header.decode` and verifies it purely in Lean when `vcfg.hooks.pureV7Stark?`
+is wired (`PureStarkVerifier.verifyV7Envelope`, the default in production `ix verify`),
+failing closed only when invoked without a pure-Lean `v7` verifier hook.
 
 **Gen-0↔Gen-1 `verify-exe` verification hook note:** Standalone certified ELF64 (`Mode 0x03` /
 `Mode 0x04` `.ix.cert` and unified `E9 09 [0x00, 0x06]` trailers) verification lives in the
@@ -203,8 +206,9 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {})
         FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
       FormalAggregate.rejectRetiredV6Proof s!"dynamic proof {input}" proofBytes
       let isWhir := StarkShrinker.isCertiWhir proofBytes
+      let isWhirV2 := Ix.Cert.Whir.isWhirV2EnvelopePrefix proofBytes
       let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
-      if isWhir && !diagPcsOnly then
+      if isWhir && !isWhirV2 && !diagPcsOnly then
         FormalAggregate.rejectUnboundCertiWhirProof s!"dynamic proof {input}" proofBytes
       let isShrunk := StarkShrinker.isShrunk proofBytes
       let isZk :=
@@ -214,7 +218,19 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {})
       let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
         (validatedVkDigests := some validatedVks)
         (route := vctx.route (isShrunk || isWhir) isZk) (vcfg := vcfg)
-      if isWhir then
+      if isWhirV2 then
+        let aggrProg :=
+          if vctx.fixedIxvmVk then
+            if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+          else FormalKeys.aggrV7Program
+        let claimsBytes := PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index claimBytes
+        let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+          proofBytes vctx.vcfg.hooks.pureV7Stark?
+        IO.println (WhirD2.formatVerifiedBanner input hdr proofBytes.size claimDigest)
+        if let some note := uncertifiedNote? then
+          IO.println note
+        IO.println statement
+      else if isWhir then
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
           | none => statement
@@ -510,7 +526,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if FormalAggregate.isRetiredV6Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           (FormalAggregate.retiredV6ErrorMessage s!"proof {addr}")
-      if StarkShrinker.isCertiWhir wrapper.proof && !diagPcsOnly then
+      if StarkShrinker.isCertiWhir wrapper.proof &&
+          !Ix.Cert.Whir.isWhirV2EnvelopePrefix wrapper.proof && !diagPcsOnly then
         return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
           (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {addr}")
       if FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
@@ -530,9 +547,18 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if FormalAggregate.isRetiredV6Proof rawBytes then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           (FormalAggregate.retiredV6ErrorMessage s!"proof {input}")
-      if StarkShrinker.isCertiWhir rawBytes && !diagPcsOnly then
+      if StarkShrinker.isCertiWhir rawBytes &&
+          !Ix.Cert.Whir.isWhirV2EnvelopePrefix rawBytes && !diagPcsOnly then
         return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
           (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {input}")
+      if FormalAggregate.isRetiredL3Bn254Proof rawBytes then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          s!"proof {input} uses retired BN254 L3 wire format (IXL3BN1), which was removed in \
+          Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)"
+      if FormalAggregate.isL3Proof rawBytes then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          s!"L3 compressed proof {input} is a legacy BLS12-381 pairing proof; verify via \
+          `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`"
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
   let getVerifyCtx : IO FormalAggregate.VerifyContext := do
     match ← vctxRef.get with
@@ -549,7 +575,24 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
-    if StarkShrinker.isCertiWhir wrapper.proof then
+    if Ix.Cert.Whir.isWhirV2EnvelopePrefix wrapper.proof then
+      match wrapper.claim with
+      | .checkEnv .. | .catalog _ => pure ()
+      | _ => throw (IO.userError s!"Option D2 CertiWHIR v2 proof {addr} does not bundle a CheckEnv or Catalog claim")
+      let aggrProg :=
+        if vctx.fixedIxvmVk then
+          if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+        else FormalKeys.aggrV7Program
+      let claimsBytes :=
+        PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser wrapper.claim)
+      let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+        wrapper.proof vctx.vcfg.hooks.pureV7Stark?
+      IO.println (WhirD2.formatVerifiedBanner (toString addr) hdr wrapper.proof.size
+        (Address.blake3 (Ix.Claim.ser wrapper.claim)))
+      IO.println stmt
+      let pathId := if hdr.zk then AcceptPathId.R30 else AcceptPathId.R27
+      return routeExit pathId exitOk
+    else if StarkShrinker.isCertiWhir wrapper.proof then
       FormalAggregate.verifyCertiWhirProofWith addr wrapper stmt vctx
         (diagnosticPcsOnly := diagPcsOnly)
     else
@@ -625,7 +668,7 @@ def verifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runVerifyCmdWith hooks
   withFlags `[Cli|
     verify VIA handler;
-    "Verify formal Pure Protocol v7 STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean verification (direct IXV7VM0/IXV7LF0/F9 00/F9 02, aggregate IXV7AG0/F9 00/F9 02 requiring --ixe unless --root-only, catalog --aggregate --ixc, or --partition-only; legacy Protocol v6 and standalone CertiWHIR F9 04/F9 05 PCS envelopes rejected fail-closed). Bypass, prover-chosen-key, and PCS-only diagnostic flags live under `ix dev verify`."
+    "Verify formal Pure Protocol v7 STARK and bound Option D2 CertiWHIR v2 proof(s) against their bundled claims under fail-closed ClaimPolicy and pure-Lean verification (direct IXV7VM0/IXV7LF0/F9 00/F9 02, aggregate IXV7AG0/F9 00/F9 02, bound Option D2 CertiWHIR v2 F9 04/F9 05, catalog --aggregate --ixc, or --partition-only; legacy Protocol v6 and standalone v1 CertiWHIR PCS stubs rejected fail-closed). Bypass, prover-chosen-key, and PCS-only diagnostic flags live under `ix dev verify`."
 
     ARGS:
       ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."

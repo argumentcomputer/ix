@@ -1,6 +1,6 @@
 # Quickstart (Ix 0.6.0 "Bourbaki")
 
-This walkthrough takes a Lean 4 (`v4.37.1`) module (or `.ix` frontend source) through content-addressed `64 B` `B2M16` compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Pure Protocol `v7` Multi-STARK proving and aggregation (`ix prove` / `ix-prover`), verification (`ix verify` / `stark-export verify-v7`), `< 500 KiB` `CertiWHIR` ZK compression (`ix-prover`), and **513-byte** `B2M16` Merkle margin proofs (`ix margin`).
+This walkthrough takes a Lean 4 (`v4.37.1`) module (or `.ix` frontend source) through content-addressed `64 B` `B2M16` compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Pure Protocol `v7` Multi-STARK proving and aggregation (`ix prove` / `ix-prover`), verification (`ix verify` / `stark-export verify-v7`), bound Option D2 `CertiWHIR` compression (`ix compress` / `ix-prover`: `F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` `m=23` ZK), and **513-byte** `B2M16` Merkle margin proofs (`ix margin`).
 
 Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` and `ixck --version` both print `4.37.1|0.6.0`).
 
@@ -124,25 +124,29 @@ What `ix verify` enforces by default:
 - **Lean-checked verification:** Runs in `BatchVerifier.Mode.lean` against pinned Pure `v7` keys. To run the **pure-Lean zero-FFI verification path with zero Rust verifier**, pass `--ixvm-vk <vk>` / `--aggr-vk <vk>` or run `lake -d MultiStark exe stark-export verify-v7 --tamper-test <vk> <claims> <env>`.
 - **Fail-closed claim policy:** Only unconditional `Check` / `CheckEnv` claims under the default role table (or a table backed by `--binding-proof`) and the standard three Lean axioms are accepted without explicit `--allow-*` flags. See [claims.md](claims.md).
 
-## 6. Compress to `< 500 KiB` `CertiWHIR` ZK (`F9 05`)
+## 6. Compress to Bound Option D2 `CertiWHIR` (`F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` ZK)
 
-In Ix 0.6.0, legacy Protocol `v6` (`IXSTARK6` v3 / `lean-tiling2-v1`) compression is retired fail-closed. Active **128-bit PQ QROM Pure Protocol `v7` + `< 500 KiB` `CertiWHIR` ZK (`F9 05`)** end-to-end proving, aggregation (21 shapes `0..20` incl. `k=4` QuadJoin), and terminal ZK wrapping run via `ix-prover`:
+In Ix 0.6.0, legacy Protocol `v6` (`IXSTARK6` v3 / `lean-tiling2-v1`) compression is retired fail-closed. Active **128-bit PQ QROM Pure Protocol `v7` + bound Option D2 `CertiWHIR` `v2` (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`)** compression emits `< 512,000 B` (`< 500 KiB`) Transparent (`F9 04`) or `< 560,000 B` (`< 550 KiB`, Option D2 `m=23`, `~526–530 KiB`) ZOOK MSB ZK (`F9 05`) envelopes, wired end-to-end into `ix compress` / zero-FFI pure-Lean `ix verify` and GPU `ix-prover`:
 
 ```sh
-# 1. End-to-end Pure v7 proving + aggregation + < 500 KiB CertiWHIR ZK wrap (CDHZ25 & v7-J)
+# Option A: Compress a proved Pure v7 root via `ix compress` and verify purely in Lean via `ix verify`
+ix compress --mode stark-zk "$ROOT_PROOF" --out shrunk_zk.ixp
+ix verify --ixe mymod.ixe --ixes mymod-proven.ixes shrunk_zk.ixp
+
+# Option B: End-to-end GPU Pure v7 proving + aggregation + Hop 2.5 -> Hop 3 -> Hop 4 CertiWHIR wrap
 ix-prover e2e-prove --ixe mymod.ixe --ixes mymod.ixes \
   --ixvm ixvm-c.ixa --aggr aggr-v7-c.ixa --out-dir ./out \
   --protocol v7 --v7-arity 16 --device 0 --max-ram-gib 180 \
-  --whir-terminal zk --whir-preset both --whir-qpow 28
+  --whir-terminal zk --whir-preset cdhz25
 
-# 2. Independently verify the Pure v7 F9 00 root (Rust + pure-Lean zero-FFI)
+# Independently verify the Pure v7 F9 00 root (Rust + pure-Lean zero-FFI)
 ix-prover v7-check ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
 lake -d MultiStark exe stark-export verify-v7 --tamper-test \
   ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
 
-# 3. Independently verify the < 500 KiB CertiWHIR ZK (F9 05) proof (~3.6 ms)
-ix-prover whir-check cdhz25 zk ./out/whir_cdhz25_zk.bin --qpow 28
-ix-prover whir-check v7-j zk ./out/whir_v7j_zk.bin --qpow 28
+# Independently verify the bound Option D2 CertiWHIR F9 05 ZK (< 560,000 B) / F9 04 Trans (< 512,000 B) proof (~4 ms Rust)
+ix-prover whir-check cdhz25 zk ./out/terminal_whir_cdhz25_zk.bin
+ix-prover whir-check cdhz25 transparent ./out/terminal_whir_cdhz25_transparent.bin
 ```
 
 *(Legacy BLS12-381 pairing proofs remain quarantined strictly under `ix legacy`; legacy BN254/`EP3` was removed in Ix 0.6.0. See [legacy-pairing.md](legacy-pairing.md).)*

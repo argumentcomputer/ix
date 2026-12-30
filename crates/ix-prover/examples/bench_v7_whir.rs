@@ -37,8 +37,8 @@ use ix_prover::{
   system::Program,
   v7::{V7System, V7ZkSystem},
   whir::{
-    Hop4Witness, WHIR_DEFAULT_QUERY_POW_BITS, WHIR_MAX_PROOF_BYTES, WhirConfig,
-    WhirDevice, WhirMode, WhirParams, WhirPreset, prove_hop4, verify_hop4,
+    Ext5, WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirMode,
+    WhirParams, WhirPreset, prove_whir_columns, verify_whir_columns,
   },
 };
 use multi_stark::{
@@ -505,12 +505,12 @@ fn build_whir_params(
   whir_log_n: usize,
   qpow: usize,
 ) -> Result<WhirParams, String> {
-  if whir_log_n == 20 {
+  if whir_log_n == 23 {
     return Ok(preset.params(mode, qpow));
   }
   let mut p = preset.params(mode, qpow);
-  if whir_log_n < 10 || whir_log_n > 22 {
-    return Err(format!("--whir-log-n must be in 10..=22, got {whir_log_n}"));
+  if !(10..=23).contains(&whir_log_n) {
+    return Err(format!("--whir-log-n must be in 10..=23, got {whir_log_n}"));
   }
   p.log_n = whir_log_n;
   let max_rounds = (whir_log_n - 4) / p.folding_factor;
@@ -648,14 +648,20 @@ fn run() -> Result<(), String> {
     V7ZkSystem::prepare_below_floor(&program, inner_params)?
   };
   let v7zk_setup_ms = t_setup7zk.elapsed().as_secs_f64() * 1_000.0;
-  // Negative control: short zk_seed (< 32 B) must be rejected fail-closed.
+  // Negative controls: short (< 32 B) and all-zero zk_seed must be rejected fail-closed.
   assert!(
     sys_v7zk
       .prove_record(&record, &entry, &args, &output, Some(&[0x55u8; 31]))
       .is_err(),
     "v7-zk short seed control failed"
   );
-  let zk_seed = [0xA5u8; 32];
+  assert!(
+    sys_v7zk
+      .prove_record(&record, &entry, &args, &output, Some(&[0u8; 32]))
+      .is_err(),
+    "v7-zk all-zero seed control failed"
+  );
+  let zk_seed = ix_prover::whir_d2::fill_os_csprng_seed()?;
   let proven_v7zk =
     sys_v7zk.prove_record(&record, &entry, &args, &output, Some(&zk_seed))?;
   let t_ver7zk = Instant::now();
@@ -701,14 +707,24 @@ fn run() -> Result<(), String> {
   drop(record);
   drop(program);
 
-  // ── Part 2: Terminal CertiWHIR Hop-4 (`v7-J` & `CDHZ25`, `F9 04` + `F9 05`) ──
+  // ── Part 2: Direct Multi-Column CertiWHIR PCS (`v7-J` & `CDHZ25`, `F9 04` + `F9 05`) ──
   println!(
-    "Generating terminal CertiWHIR Hop-4 witness (N=2^{}, C=20, k=3, fln=8, qpow={})...",
+    "Generating CertiWHIR multi-column witness (N=2^{}, C=20, k=3, qpow={})...",
     opts.whir_log_n, opts.qpow
   );
-  let wit = Hop4Witness::generate_valid(opts.whir_log_n, 20);
+  let n_rows = 1usize << opts.whir_log_n;
+  let cols: Vec<Vec<Val>> = (0..20usize)
+    .map(|c| {
+      (0..n_rows)
+        .map(|i| Val::from_u64(((i as u64).wrapping_mul(17) ^ ((c as u64) * 31 + 7)) % 65_537))
+        .collect()
+    })
+    .collect();
+  let eval_point: Vec<Ext5> = (0..opts.whir_log_n)
+    .map(|i| Ext5::from_u64(13 + (i as u64) * 29))
+    .collect();
   println!(
-    "Hop-4 witness ready (peak RSS: {:.1} MiB)\n",
+    "CertiWHIR witness ready (peak RSS: {:.1} MiB)\n",
     peak_rss_mib()
   );
 
@@ -726,19 +742,22 @@ fn run() -> Result<(), String> {
       let seed_opt = if mode.is_zk() {
         // Negative control: < 32 B seed must fail closed.
         assert!(
-          prove_hop4(&cfg, &wit, Some(&[0x11u8; 31])).is_err(),
+          prove_whir_columns(&cfg, &cols, &eval_point, Some(&[0x11u8; 31])).is_err(),
           "CertiWHIR ZK short seed control failed"
         );
         Some(zk_seed.as_slice())
       } else {
         None
       };
-      let proven = prove_hop4(&cfg, &wit, seed_opt)?;
-      let (vr, verify_ms) = verify_hop4(&cfg, &proven.proof)?;
+      let proven = prove_whir_columns(&cfg, &cols, &eval_point, seed_opt)?;
+      let t_v = Instant::now();
+      let vr = verify_whir_columns(&cfg, &proven.proof, &eval_point, &proven.targets)?;
+      let verify_ms = t_v.elapsed().as_secs_f64() * 1_000.0;
       assert_eq!(vr, proven.root0, "CertiWHIR root0 mismatch");
+      let mode_cap = mode.max_envelope_bytes();
       assert!(
-        proven.proof.len() < WHIR_MAX_PROOF_BYTES,
-        "{} {} exceeded 500 KiB: {} B",
+        proven.proof.len() < mode_cap,
+        "{} {} exceeded cap {mode_cap}: {} B",
         preset.name(),
         mode.label(),
         proven.proof.len()
@@ -749,27 +768,26 @@ fn run() -> Result<(), String> {
         *last ^= 1;
       }
       assert!(
-        verify_hop4(&cfg, &bad).is_err(),
+        verify_whir_columns(&cfg, &bad, &eval_point, &proven.targets).is_err(),
         "CertiWHIR tamper control failed"
       );
 
       let bytes = proven.stats.total_bytes;
       let kib = format_kib(bytes);
-      let ws = &proven.stats.whir_stats;
+      let ws = &proven.stats;
       let tot_leaf: usize = ws.round_leaf_bytes.iter().sum();
       let tot_salt: usize = ws.round_salt_bytes.iter().sum();
       let tot_sib: usize = ws.round_sibling_count.iter().sum::<usize>() * 64;
       let rss_mib = peak_rss_mib();
       println!(
-        "[WHIR {:<6} {:<11}] {:>8} B ({kib:6.2} KiB, <500 KiB PASS) | prove={:8.1} ms | verify={verify_ms:6.2} ms | rss={rss_mib:6.1} MiB",
+        "[WHIR {:<6} {:<11}] {:>8} B ({kib:6.2} KiB, <{mode_cap} B PASS) | prove={:8.1} ms | verify={verify_ms:6.2} ms | rss={rss_mib:6.1} MiB",
         preset.name(),
         if mode.is_zk() { "F9 05 ZK" } else { "F9 04 trans" },
         bytes,
-        proven.stats.prove_ms,
+        ws.prove_ms,
       );
       println!(
-        "  breakdown: air+gkr={:.2} KiB, front={:.2} KiB (res={:.2} KiB), leaves={:.2} KiB, salts={:.2} KiB, siblings={:.2} KiB ({:?})",
-        format_kib(proven.stats.air_sumcheck_bytes),
+        "  breakdown: front={:.2} KiB (res={:.2} KiB), leaves={:.2} KiB, salts={:.2} KiB, siblings={:.2} KiB ({:?})",
         format_kib(ws.front_bytes),
         format_kib(ws.residual_bytes),
         format_kib(tot_leaf),
@@ -782,8 +800,8 @@ fn run() -> Result<(), String> {
         "mode": mode.label(),
         "proof_bytes": bytes,
         "proof_kib": kib,
-        "under_500_kib": bytes < WHIR_MAX_PROOF_BYTES,
-        "prove_ms": proven.stats.prove_ms,
+        "under_mode_cap": bytes < mode_cap,
+        "prove_ms": ws.prove_ms,
         "verify_ms": verify_ms,
         "peak_rss_mib": rss_mib,
         "verified": true,

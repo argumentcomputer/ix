@@ -63,21 +63,20 @@ use crate::{
   system::{Program, ProtocolParameters, Prover, System},
   v7::{
     DEFAULT_E2E_V7_PARAMETERS, DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem,
+    configured_v7_kind_max_cells, configured_v7_lever3c_mode,
     configured_v7_params, configured_v7_retention,
     configured_v7_shard_max_cells_for_device,
     configured_v7_shard_max_rows_for_device, v7_params_label,
   },
   whir::{
     WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirHop4Proof,
-    WhirMode, WhirPreset, prove_terminal_root,
+    WhirMode, WhirPreset, prove_bound_root_d2,
   },
 };
 
 pub const AGGR_ENTRY: &str = "MultiStark::ix_aggr";
 /// The call namespace of formal entry claims.
 const FORMAL_CALL_CHANNEL: u64 = 1;
-pub const IXVM_MAGIC: &[u8] = b"IXAIUR2\0";
-pub const AGGR_MAGIC: &[u8] = b"IXAGGR2\0";
 /// Magic prefix for dynamically linked `ixcc-aiur` batch proofs.
 pub const DYNAMIC_MAGIC: &[u8] = b"IXAIURD\0";
 /// Default LRU capacity for dynamically registered `ixcc-aiur` circuits per
@@ -101,10 +100,13 @@ impl ProverChildKind {
     Self::Dynamic { pkg_digest, entry: entry.into() }
   }
 
+  /// Magic prefix for Pure Protocol `v7` (`IXV7LF0\0` / `IXV7AG0\0`) or
+  /// dynamic (`IXAIURD\0`) proofs. Never used by retired Protocol `v6`
+  /// [`Formal`] (which fails closed).
   pub fn magic(&self) -> &'static [u8] {
     match self {
-      Self::Ixvm => IXVM_MAGIC,
-      Self::Aggr => AGGR_MAGIC,
+      Self::Ixvm => IXVM_V7_MAGIC,
+      Self::Aggr => AGGR_V7_MAGIC,
       Self::Dynamic { .. } => DYNAMIC_MAGIC,
     }
   }
@@ -760,6 +762,7 @@ impl FormalProof {
     }
   }
 
+  #[cfg(test)]
   fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
     let cell = OnceLock::new();
     let _ = cell.set(raw);
@@ -796,13 +799,6 @@ impl FormalProof {
     let _ = self.raw.set(encoded);
     *guard = None;
     Ok(self.raw.get().expect("formal proof raw initialized").as_ref())
-  }
-}
-
-fn magic(kind: ChildKind) -> &'static [u8] {
-  match kind {
-    ChildKind::Ixvm => IXVM_MAGIC,
-    ChildKind::Aggr => AGGR_MAGIC,
   }
 }
 
@@ -1409,6 +1405,7 @@ impl<T: Send + 'static> BackgroundDropper<T> {
     }
   }
 
+  #[allow(dead_code)]
   fn stall_ms(&self) -> f64 {
     self.stall_us.load(Ordering::Relaxed) as f64 / 1_000.0
   }
@@ -1430,6 +1427,7 @@ struct PipelineMetrics {
   plan_on_lane_us: AtomicU64,
   arena_trims: AtomicUsize,
   off_lane_verify_us: AtomicU64,
+  #[allow(dead_code)]
   off_lane_encode_us: AtomicU64,
 }
 
@@ -1472,6 +1470,7 @@ impl PipelineMetrics {
     }
   }
 
+  #[allow(dead_code)]
   fn summary(&self, drop_stall_ms: f64) -> String {
     let claims = self.claim_count.load(Ordering::Relaxed);
     let aggrs = self.aggr_count.load(Ordering::Relaxed);
@@ -4757,33 +4756,32 @@ impl Backend for Formal {
     proof.shards
   }
 
-  fn encode_proof(&self, proof: &FormalProof) -> Result<Vec<u8>, String> {
-    let t_enc = Instant::now();
-    let raw = proof.raw_bytes()?;
-    let mut bytes = Vec::with_capacity(magic(proof.kind).len() + raw.len());
-    bytes.extend_from_slice(magic(proof.kind));
-    bytes.extend_from_slice(raw);
-    self.metrics.off_lane_encode_us.fetch_add(
-      u64::try_from(t_enc.elapsed().as_micros()).unwrap_or(u64::MAX),
-      Ordering::Relaxed,
-    );
-    Ok(bytes)
+  fn encode_proof(&self, _proof: &FormalProof) -> Result<Vec<u8>, String> {
+    Err(crate::output::retired_v6_proof_error())
   }
 
   fn decode_proof(&self, bytes: &[u8]) -> Result<FormalProof, String> {
-    let (kind, raw) = if let Some(raw) = bytes.strip_prefix(IXVM_MAGIC) {
-      (ChildKind::Ixvm, raw)
-    } else if let Some(raw) = bytes.strip_prefix(AGGR_MAGIC) {
-      (ChildKind::Aggr, raw)
-    } else {
-      return Err("not a formal Aiur proof".into());
-    };
-    let batch =
-      aiur::trace::stark::decode_batch_proof(raw).map_err(|e| e.to_string())?;
-    if batch.to_bytes().map_err(|e| e.to_string())? != raw {
-      return Err("noncanonical or trailing proof bytes".into());
+    if bytes.starts_with(b"IXAIUR2\0")
+      || bytes.starts_with(b"IXAGGR2\0")
+      || bytes.starts_with(b"IXSTARK6\0")
+      || bytes.starts_with(&[0xF8, 0x00, 0x00, 0x06])
+    {
+      return Err(crate::output::retired_v6_proof_error());
     }
-    Ok(FormalProof::from_raw(kind, raw.into(), batch.proofs.len()))
+    if bytes.starts_with(IXVM_V7_MAGIC)
+      || bytes.starts_with(AGGR_V7_MAGIC)
+      || bytes.starts_with(b"IXV7VM0\0")
+      || bytes.starts_with(&[0xF9, 0x00, 0x00, 0x06])
+      || bytes.starts_with(&[0xF9, 0x02, 0x00, 0x06])
+      || bytes.starts_with(&[0xF9, 0x04, 0x00, 0x06])
+      || bytes.starts_with(&[0xF9, 0x05, 0x00, 0x06])
+    {
+      return Err(
+        "legacy Protocol v6 Formal::decode_proof was retired in Ix 0.6.0 and does not accept Pure Protocol v7 prefixes; use FormalV7"
+          .into(),
+      );
+    }
+    Err(crate::output::retired_v6_proof_error())
   }
 }
 
@@ -4823,124 +4821,27 @@ fn store_address(hex: &str) -> Result<Address, String> {
     .ok_or_else(|| format!("expected a 64-character hex address, got {hex}"))
 }
 
-/// `ix aggregate` for the formal provers over `env`, the environment Lean
-/// checks: the proof it produced, or nothing with `plan_only`.
+/// Retired Protocol `v6` `ix aggregate` entrypoint; fails closed in Ix 0.6.0.
+/// Use [`aggregate_v7`] for Pure Protocol `v7` (`F9 00` / `F9 02`).
 pub fn aggregate(
-  config: &AggregateConfig,
-  env: &ixon::Env,
-  ixvm: &System,
-  aggr: &System,
-  binding_proof_bytes: Option<Vec<u8>>,
+  _config: &AggregateConfig,
+  _env: &ixon::Env,
+  _ixvm: &System,
+  _aggr: &System,
+  _binding_proof_bytes: Option<Vec<u8>>,
 ) -> Result<Option<aggregate_controller::aggregate::Output>, String> {
-  let backend = Formal::new(
-    ixvm,
-    aggr,
-    config.lanes,
-    config.device,
-    config.options.clone(),
-  )?
-  .with_eager_prover(ChildKind::Aggr);
-  // Only restrict IxVM claim proofs to one trace shard when the IxVM system
-  // itself carries an unsegmented ROM circuit (64B segmented IxVM-A and
-  // IxVM-C both support multi-trace-shard leaves under dynamic and fixed VK).
-  let single = ixvm.verifier().admission().has_unsegmented_rom;
-  let backend = backend.with_single_trace_shard_ixvm(single);
-  let controller = aggregate_controller::aggregate::Config {
-    lanes: config.lanes,
-    exec_ahead: config.exec_ahead,
-    structural_above: config.structural_above,
-    quad_joins: effective_quad_joins(config.quad_joins)?,
-    reprove_slot: config.reprove_slot,
-    subtree: config.subtree,
-    plan_only: config.plan_only,
-    use_cache: config.use_cache,
-    write_outputs: config.write_outputs,
-    wrap_root: config.wrap_root,
-    assume_binding: config.assume_binding,
-    binding_proof: match (&config.binding_proof, binding_proof_bytes) {
-      (Some(_), Some(_)) => {
-        return Err(
-          "a binding proof is either stored or supplied as bytes".into(),
-        );
-      },
-      (Some(address), None) => Some(BindingSource::Stored(address.clone())),
-      (None, Some(bytes)) => Some(BindingSource::Bytes(bytes)),
-      (None, None) => None,
-    },
-    store_dir: config.store_dir.clone(),
-    cache_dir: None,
-  };
-  aggregate_controller::aggregate::run(
-    &controller,
-    &backend,
-    env,
-    &config.manifest,
-    &config.proofs.iter().map(Address::hex).collect::<Vec<_>>().join("\n"),
-  )
+  Err(crate::output::retired_v6_proof_error())
 }
 
-/// `ix prove --lanes` for the formal provers over `env`, the environment
-/// Lean checks: the whole run, returning the verified root's store address,
-/// or with `claims_only` one `id address` line per proven claim.
+/// Retired Protocol `v6` `ix prove --lanes` entrypoint; fails closed in Ix 0.6.0.
+/// Use [`prove_lanes_v7`] / [`prove_lanes_v7_lane_result`] for Pure Protocol `v7`.
 pub fn prove_lanes(
-  config: &LaneConfig,
-  env: &ixon::Env,
-  ixvm: &System,
-  aggr: &System,
+  _config: &LaneConfig,
+  _env: &ixon::Env,
+  _ixvm: &System,
+  _aggr: &System,
 ) -> Result<LaneResult, String> {
-  let backend = Formal::new(
-    ixvm,
-    aggr,
-    config.lanes,
-    config.device,
-    config.options.clone(),
-  )?
-  .with_max_ram_bytes(config.max_ram_bytes)?;
-  // Only restrict IxVM claim proofs to one trace shard when joining proofs
-  // from a system that carries an unsegmented ROM circuit; segmented 64B
-  // IxVM-A and IxVM-C both join multi-trace-shard leaves natively.
-  let single =
-    !config.claims_only && ixvm.verifier().admission().has_unsegmented_rom;
-  let backend = backend.with_single_trace_shard_ixvm(single);
-  let mut controller = lanes::Config::new(
-    config.lanes,
-    config.max_ram_bytes,
-    config.exec_jobs,
-    config.structural_above,
-  );
-  controller.fold.quad_joins = effective_quad_joins(config.quad_joins)?;
-  controller.use_cache = config.use_cache;
-  controller.use_index = config.use_index;
-  controller.fresh = config.fresh;
-  controller.out_manifest = config.out_manifest.clone();
-  controller.claims_only = config.claims_only;
-  controller.select = config.select.clone();
-  controller.assume_binding = config.assume_binding;
-  controller.binding_proof = config.binding_proof.clone();
-  controller.store_dir = config.store_dir.clone();
-  let text = lanes::run(&controller, &backend, env, &config.manifest)?;
-  eprintln!(
-    "[lanes] pipeline telemetry: {}",
-    backend.metrics.summary(backend.dropper.stall_ms()),
-  );
-  if !config.claims_only {
-    return Ok(LaneResult::Root(
-      store_address(text.trim())?,
-      backend.claim_trace_shards.load(Ordering::Relaxed),
-    ));
-  }
-  text
-    .lines()
-    .filter(|line| !line.is_empty())
-    .map(|line| {
-      let (id, address) = line
-        .split_once(' ')
-        .ok_or_else(|| format!("malformed claim line {line}"))?;
-      let id = id.parse::<u32>().map_err(|e| format!("claim id {id}: {e}"))?;
-      Ok((id, store_address(address)?))
-    })
-    .collect::<Result<_, String>>()
-    .map(LaneResult::Claims)
+  Err(crate::output::retired_v6_proof_error())
 }
 
 /// `ix aggregate --ixc` as configured: the catalog's members, in manifest
@@ -4958,31 +4859,14 @@ pub struct CatalogConfig {
   pub store_dir: Option<PathBuf>,
 }
 
-/// `ix aggregate --ixc` for the formal provers: every join of the catalog's
-/// plan, from its members' roots, returning the root proof's store address.
+/// Retired Protocol `v6` `ix aggregate --ixc` entrypoint; fails closed in Ix 0.6.0.
+/// Use [`aggregate_catalog_v7`] for Pure Protocol `v7` (`F9 00` / `F9 02`).
 pub fn aggregate_catalog(
-  config: &CatalogConfig,
-  ixvm: &System,
-  aggr: &System,
+  _config: &CatalogConfig,
+  _ixvm: &System,
+  _aggr: &System,
 ) -> Result<Address, String> {
-  let backend =
-    Formal::new(ixvm, aggr, 1, config.device, config.options.clone())?
-      .with_eager_prover(ChildKind::Aggr);
-  let controller = catalog::Config {
-    use_cache: config.use_cache,
-    write_outputs: config.write_outputs,
-    store_dir: config.store_dir.clone(),
-    cache_dir: None,
-  };
-  let proofs: Vec<String> = config.proofs.iter().map(Address::hex).collect();
-  let root = catalog::run(
-    &controller,
-    &backend,
-    &config.members,
-    &proofs,
-    Some(&config.expected_root),
-  )?;
-  store_address(root.trim())
+  Err(crate::output::retired_v6_proof_error())
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -4991,11 +4875,11 @@ pub fn aggregate_catalog(
 // ════════════════════════════════════════════════════════════════════════════
 
 /// Magic prefix for Protocol `v7` (`F9 00`) leaf (`IxVM`) proofs stored by
-/// [`FormalV7`], strictly disjoint from Protocol `v6`'s [`IXVM_MAGIC`].
+/// [`FormalV7`], strictly disjoint from retired Protocol `v6` (`IXAIUR2\0`).
 pub const IXVM_V7_MAGIC: &[u8] = b"IXV7LF0\0";
 /// Magic prefix for Protocol `v7` (`F9 00`) recursive aggregate
 /// (`MultiStark::ix_aggr_v7`) proofs stored by [`FormalV7`], strictly disjoint
-/// from Protocol `v6`'s [`AGGR_MAGIC`].
+/// from retired Protocol `v6` (`IXAGGR2\0`).
 pub const AGGR_V7_MAGIC: &[u8] = b"IXV7AG0\0";
 
 /// Parse `IX_PROVER_PROTOCOL` (`v7` | `v7-zk`; defaults to `V7`).
@@ -5096,10 +4980,26 @@ pub struct FormalV7Config {
   /// Optional `< 500 KiB` `CertiWHIR` (`F9 04`/`F9 05`) terminal root wrap.
   pub terminal_whir: Option<WhirConfig>,
   /// Optional explicit committed base-cell cap per trace shard (`None` auto-sizes
-  /// from `IX_V7_SHARD_MAX_CELLS`, device VRAM, `log_blowup`, and `--max-ram`).
+  /// from `IX_V7_SHARD_MAX_CELLS`, `IX_V7_LEVER3C`, device VRAM, `log_blowup`,
+  /// and `--max-ram`).
   pub shard_max_cells: Option<u64>,
+  /// Optional leaf-only (`IxVM`) committed base-cell cap override (for
+  /// asymmetric Lever 3C tuning via `IX_V7_LEAF_MAX_CELLS` /
+  /// `--v7-leaf-max-cells`); falls back to `shard_max_cells`.
+  pub shard_max_cells_leaf: Option<u64>,
+  /// Optional aggregation-only (`ix_aggr_v7`) committed base-cell cap override
+  /// (`IX_V7_AGGR_MAX_CELLS` / `--v7-aggr-max-cells`); falls back to
+  /// `shard_max_cells`.
+  pub shard_max_cells_aggr: Option<u64>,
   /// Maximum rows per streamed trace shard (`ShardFeed` + `retention`).
   pub shard_max_rows: usize,
+  /// Optional leaf-only (`IxVM`) maximum rows per streamed trace shard override
+  /// (`IX_V7_LEAF_MAX_ROWS` / `--v7-leaf-max-rows`); falls back to `shard_max_rows`.
+  pub shard_max_rows_leaf: Option<usize>,
+  /// Optional aggregation-only (`ix_aggr_v7`) maximum rows per streamed trace
+  /// shard override (`IX_V7_AGGR_MAX_ROWS` / `--v7-aggr-max-rows`); falls back
+  /// to `shard_max_rows`.
+  pub shard_max_rows_aggr: Option<usize>,
   /// Stage-1 retention policy across the multi-shard challenge barrier.
   pub retention: aiur::trace::stark::V7Retention,
   /// Optional `>= 32`-byte caller entropy seed for `v7-zk` / `CertiWHIR` ZK.
@@ -5113,7 +5013,11 @@ impl Default for FormalV7Config {
       mode: ProtocolMode::V7,
       terminal_whir: None,
       shard_max_cells: None,
+      shard_max_cells_leaf: None,
+      shard_max_cells_aggr: None,
       shard_max_rows: DEFAULT_V7_SHARD_MAX_ROWS,
+      shard_max_rows_leaf: None,
+      shard_max_rows_aggr: None,
       retention: aiur::trace::stark::V7Retention::Drop,
       zk_seed: None,
     }
@@ -5123,19 +5027,38 @@ impl Default for FormalV7Config {
 impl FormalV7Config {
   /// Build a [`FormalV7Config`] honoring `IX_PROVER_PROTOCOL`,
   /// `IX_V7_PARAMS`/`IX_V7_ARITY`, `IX_PROVER_WHIR_TERMINAL`,
-  /// `IX_V7_SHARD_MAX_ROWS`, and `IX_V7_RETENTION`.
+  /// `IX_V7_LEVER3C`, `IX_V7_LEAF_MAX_CELLS`, `IX_V7_AGGR_MAX_CELLS`,
+  /// `IX_V7_SHARD_MAX_ROWS`, `IX_V7_LEAF_MAX_ROWS`, `IX_V7_AGGR_MAX_ROWS`,
+  /// and `IX_V7_RETENTION`.
   pub fn from_env(device: Option<i32>) -> Result<Self, String> {
     let mode = configured_protocol_mode()?;
     let params = configured_v7_params()?;
     let terminal_whir = configured_terminal_whir(device)?;
+    let lever3c = configured_v7_lever3c_mode()?;
     let shard_max_rows = configured_v7_shard_max_rows_for_device(device)?;
+    let shard_max_cells_leaf =
+      configured_v7_kind_max_cells("IX_V7_LEAF_MAX_CELLS")?;
+    let shard_max_cells_aggr =
+      configured_v7_kind_max_cells("IX_V7_AGGR_MAX_CELLS")?;
+    let shard_max_rows_leaf =
+      configured_v7_kind_max_cells("IX_V7_LEAF_MAX_ROWS")?
+        .map(|n| usize::try_from(n).map_err(|_| "IX_V7_LEAF_MAX_ROWS overflow".to_owned()))
+        .transpose()?;
+    let shard_max_rows_aggr =
+      configured_v7_kind_max_cells("IX_V7_AGGR_MAX_ROWS")?
+        .map(|n| usize::try_from(n).map_err(|_| "IX_V7_AGGR_MAX_ROWS overflow".to_owned()))
+        .transpose()?;
     let retention = configured_v7_retention()?;
     let cfg = Self {
       params,
       mode,
       terminal_whir,
-      shard_max_cells: None,
+      shard_max_cells: lever3c.default_max_cells(),
+      shard_max_cells_leaf,
+      shard_max_cells_aggr,
       shard_max_rows,
+      shard_max_rows_leaf,
+      shard_max_rows_aggr,
       retention,
       zk_seed: None,
     };
@@ -5147,10 +5070,34 @@ impl FormalV7Config {
     if let Some(0) = self.shard_max_cells {
       return Err("FormalV7Config shard_max_cells must be positive".into());
     }
+    if let Some(0) = self.shard_max_cells_leaf {
+      return Err(
+        "FormalV7Config shard_max_cells_leaf must be positive".into(),
+      );
+    }
+    if let Some(0) = self.shard_max_cells_aggr {
+      return Err(
+        "FormalV7Config shard_max_cells_aggr must be positive".into(),
+      );
+    }
     if self.shard_max_rows == 0 || !self.shard_max_rows.is_power_of_two() {
       return Err(format!(
         "FormalV7Config shard_max_rows must be a positive power of two, got {}",
         self.shard_max_rows
+      ));
+    }
+    if let Some(r) = self.shard_max_rows_leaf
+      && (r == 0 || !r.is_power_of_two())
+    {
+      return Err(format!(
+        "FormalV7Config shard_max_rows_leaf must be a positive power of two, got {r}"
+      ));
+    }
+    if let Some(r) = self.shard_max_rows_aggr
+      && (r == 0 || !r.is_power_of_two())
+    {
+      return Err(format!(
+        "FormalV7Config shard_max_rows_aggr must be a positive power of two, got {r}"
       ));
     }
     if let Some(seed) = &self.zk_seed {
@@ -5207,7 +5154,7 @@ impl V7FormalProof {
     }
   }
 
-  fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
+  pub fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
     let cell = OnceLock::new();
     let _ = cell.set(raw);
     Self {
@@ -5225,7 +5172,7 @@ impl V7FormalProof {
   /// Borrow canonical serialized `V7BatchProof` bytes, encoding lazily off the
   /// GPU lane on first access and dropping the in-memory `V7BatchProof` tree
   /// immediately once materialized.
-  pub(crate) fn raw_bytes(&self) -> Result<&[u8], String> {
+  pub fn raw_bytes(&self) -> Result<&[u8], String> {
     if let Some(raw) = self.raw.get() {
       return Ok(raw.as_ref());
     }
@@ -5735,24 +5682,32 @@ impl FormalV7 {
     // rebuilding a second CPU + CUDA `System`), keep `aggr` CPU-only until
     // pre-warmed for joins (reused directly on CPU lanes), and construct
     // `aggr_zk` lazily at most once in `aggr_zk_slot` when `V7Zk` wraps root.
-    let ixvm = if enforce_floor {
-      V7System::prepare_batch_on_device(ixvm_prog, config.params, device)?
-    } else {
-      V7System::prepare_batch_on_device_below_floor(
-        ixvm_prog,
-        config.params,
-        device,
-      )?
-    };
-    let aggr = if enforce_floor {
-      V7System::prepare_batch(aggr_prog, config.params)?
-    } else {
-      V7System::prepare_batch_on_device_below_floor(
-        aggr_prog,
-        config.params,
-        None,
-      )?
-    };
+    let (ixvm, aggr) = thread::scope(|s| -> Result<(V7System, V7System), String> {
+      let aggr_h = s.spawn(|| {
+        if enforce_floor {
+          V7System::prepare_batch(aggr_prog, config.params)
+        } else {
+          V7System::prepare_batch_on_device_below_floor(
+            aggr_prog,
+            config.params,
+            None,
+          )
+        }
+      });
+      let ixvm = if enforce_floor {
+        V7System::prepare_batch_on_device(ixvm_prog, config.params, device)?
+      } else {
+        V7System::prepare_batch_on_device_below_floor(
+          ixvm_prog,
+          config.params,
+          device,
+        )?
+      };
+      let aggr = aggr_h
+        .join()
+        .map_err(|_| "aggr V7System init thread panicked".to_string())??;
+      Ok((ixvm, aggr))
+    })?;
     let aggr_zk_slot = Arc::new(OnceLock::new());
     let is_ixvm_a = is_ixvm_a_program(ixvm_prog.checked());
     let ixvm_vk = ixvm.vk_bytes()?;
@@ -6031,15 +5986,31 @@ impl FormalV7 {
     let _gpu_guard =
       lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
     lane.prepare_for_prover(kind);
+    let kind_max_cells = match kind {
+      ChildKind::Ixvm => {
+        self.config.shard_max_cells_leaf.or(self.config.shard_max_cells)
+      },
+      ChildKind::Aggr => {
+        self.config.shard_max_cells_aggr.or(self.config.shard_max_cells)
+      },
+    };
+    let kind_max_rows = match kind {
+      ChildKind::Ixvm => {
+        self.config.shard_max_rows_leaf.unwrap_or(self.config.shard_max_rows)
+      },
+      ChildKind::Aggr => {
+        self.config.shard_max_rows_aggr.unwrap_or(self.config.shard_max_rows)
+      },
+    };
     let run = lane.pool.install(|| {
       prover.prove_record_streamed_batch(
         record,
         entry,
         args,
         &record.output,
-        self.config.shard_max_cells,
+        kind_max_cells,
         self.max_ram_bytes,
-        self.config.shard_max_rows,
+        kind_max_rows,
         self.config.retention,
         Some(&lane.feed),
         verify,
@@ -6147,12 +6118,200 @@ impl FormalV7 {
     Ok(proof)
   }
 
+  /// Encode a canonical `F9 00` Protocol `v7` envelope for a verified
+  /// `ChildKind::Aggr` root proof (returns `Ok(None)` if parameters fall below
+  /// the CDHZ25 security floor).
+  pub fn encode_root_v7_envelope(
+    &self,
+    root_claim_bytes: &[u8],
+    proof: &V7FormalProof,
+  ) -> Result<Option<Vec<u8>>, String> {
+    if proof.kind != ChildKind::Aggr {
+      return Err(
+        "encode_root_v7_envelope requires an aggregate (ChildKind::Aggr) proof"
+          .into(),
+      );
+    }
+    let raw = proof.raw_bytes()?;
+    let batch = aiur::trace::stark::decode_v7_batch_proof(raw)
+      .map_err(|e| format!("v7 root envelope decode: {e}"))?;
+    let args = self
+      .aggr
+      .program()
+      .checked()
+      .field()
+      .decode(&self.public_input(root_claim_bytes))?;
+    let claim_vals =
+      self.aggr.backend().claim(self.aggr_entry, &args, &[])?;
+    if matches!(self.config.mode, ProtocolMode::V7Zk) {
+      return Err(
+        "encode_root_v7_envelope requires transparent Protocol v7 root proof (got v7-zk)"
+          .into(),
+      );
+    }
+    let header = stark_shrinker::v7::V7EnvelopeHeader {
+      zk: false,
+      ext_degree: u8::try_from(stark_key::security::EXTENSION_DEGREE_V7)
+        .unwrap(),
+      params: self.config.params,
+      fixed_outer_shape: true,
+      salt_bytes: 0,
+      shrinker_vk_digest_64: self.aggr.vk_digest_64(),
+      claim_digest_64: stark_shrinker::v7::hash_publics_v7(&claim_vals),
+    };
+    if stark_shrinker::v7::check_cdhz25_params(&self.config.params).is_err() {
+      return Ok(None);
+    }
+    let env = stark_shrinker::v7::encode_v7_envelope(&header, &batch)
+      .map_err(|e| format!("v7 root envelope encode: {e}"))?;
+    Ok(Some(env))
+  }
+
+  /// Iteratively shrink a multi-shard root proof down to a single trace shard
+  /// (`18 -> 4 -> 1`) via up to [`MAX_ROOT_SHRINK_HOPS`] unary `aggregation-v7`
+  /// wrap hops, preserving the exact `root_claim_bytes` and `aggr_vk`.
+  ///
+  /// Fails closed if `root_proof.shards == 0`, if any `Aggr -> Aggr` hop fails
+  /// to strictly reduce shard count (`next_shards >= cur_shards`), if the outer
+  /// claim mismatches, or if the final shard count still exceeds
+  /// [`MAX_WHIR_HOP3_SHARDS`] (`8`) after the hop budget.
+  pub fn shrink_root_to_single_shard(
+    &self,
+    lane: &V7Lane,
+    root_claim_bytes: &[u8],
+    root_proof: &V7FormalProof,
+    root_claims_bytes: &[u8],
+  ) -> Result<RootShrinkOutcome, String> {
+    if root_proof.shards == 0 {
+      return Err("cannot shrink a 0-shard v7 root proof".into());
+    }
+    let expected_aggr_outer =
+      self.outer_claim(ChildKind::Aggr, root_claim_bytes);
+    let expected_aggr_claims_bytes = self.claims_bytes(&expected_aggr_outer);
+    if root_proof.kind == ChildKind::Aggr && root_proof.shards == 1 {
+      return Ok(RootShrinkOutcome {
+        proof: root_proof.clone(),
+        claims_bytes: expected_aggr_claims_bytes,
+        envelope_bytes: self
+          .encode_root_v7_envelope(root_claim_bytes, root_proof)?,
+        hop_shards: vec![1],
+        wall_s: 0.0,
+      });
+    }
+
+    let t_total = Instant::now();
+    lane.warm_aggr();
+    let pool_limit = self
+      .max_ram_bytes
+      .and_then(|n| usize::try_from(n).ok())
+      .filter(|&n| n > 0)
+      .or_else(|| record_pool::host::default_budget_for_lanes(1))
+      .unwrap_or(64usize << 30)
+      .max(64usize << 30);
+    let pool = record_pool::RecordPool::new(pool_limit, 16usize << 20);
+    let mut cur_proof = root_proof.clone();
+    let mut cur_claims_bytes = root_claims_bytes.to_vec();
+    let mut hop_shards = vec![cur_proof.shards];
+    let mut hops_used = 0usize;
+
+    for hop in 1..=MAX_ROOT_SHRINK_HOPS {
+      if cur_proof.kind == ChildKind::Aggr && cur_proof.shards <= 1 {
+        break;
+      }
+      let prev_kind = cur_proof.kind;
+      let prev_shards = cur_proof.shards;
+      let reservation = pool
+        .try_admit()
+        .map_err(|e| format!("root shrink hop {hop} pool admission: {e:?}"))?
+        .ok_or_else(|| {
+          format!("root shrink hop {hop} failed to acquire record reservation")
+        })?;
+      let streams = streams::wrap_with_mode(
+        self.keys(),
+        self.ixvm_vk_mode,
+        aggregate_controller::protocol::shape_code(prev_kind, None),
+        Transport {
+          kind: prev_kind,
+          proof: cur_proof.raw_bytes()?,
+          claims: &cur_claims_bytes,
+        },
+      );
+      let t_exec = Instant::now();
+      let (args, mut record) = self
+        .execute_v7_streams(&streams, root_claim_bytes, &reservation)
+        .map_err(String::from)?;
+      drop(streams);
+      compact_v7_host_record(
+        self.aggr.program(),
+        self.aggr_entry,
+        &mut record,
+        Some(&reservation),
+      )
+      .map_err(String::from)?;
+      let exec_ms = t_exec.elapsed().as_secs_f64() * 1000.0;
+      let (wrapped, prove_wall_s, _, _) = self.prove_v7_on_lane_timed(
+        lane,
+        ChildKind::Aggr,
+        &record,
+        self.aggr_entry,
+        &args,
+        true,
+      )?;
+      drop(record);
+      drop(reservation);
+      ix_common::release_host_memory();
+
+      let outer: Vec<u64> = self
+        .aggr
+        .backend()
+        .claim(self.aggr_entry, &args, &[])?
+        .iter()
+        .map(PrimeField64::as_canonical_u64)
+        .collect();
+      if outer != expected_aggr_outer {
+        return Err(format!(
+          "unary root shrink hop {hop} produced mismatched outer claim"
+        ));
+      }
+      let next_shards = wrapped.shards;
+      validate_root_shrink_progress(
+        hop,
+        prev_kind == ChildKind::Aggr,
+        prev_shards,
+        next_shards,
+      )?;
+      eprintln!(
+        "[lanes-v7] root shrink hop {hop}: {prev_shards} -> {next_shards} shard(s), exec={exec_ms:.1}ms, prove_wall={prove_wall_s:.2}s",
+      );
+      hop_shards.push(next_shards);
+      cur_proof = wrapped;
+      cur_claims_bytes = expected_aggr_claims_bytes.clone();
+      hops_used = hop;
+      if next_shards <= 1 {
+        break;
+      }
+    }
+
+    validate_root_shrink_final(hops_used, cur_proof.shards)?;
+    let envelope_bytes =
+      self.encode_root_v7_envelope(root_claim_bytes, &cur_proof)?;
+    Ok(RootShrinkOutcome {
+      proof: cur_proof,
+      claims_bytes: cur_claims_bytes,
+      envelope_bytes,
+      hop_shards,
+      wall_s: t_total.elapsed().as_secs_f64(),
+    })
+  }
+
   /// Wrap a verified Protocol `v7` (`F9 00`) root proof into:
   /// 1. an optional hiding Protocol `v7-zk` (`F9 02`) outer wrap (when
   ///    `config.mode == ProtocolMode::V7Zk`), and
-  /// 2. an optional `< 500 KiB` `CertiWHIR` (`F9 04` / `F9 05`) terminal root
-  ///    proof bound to `(vk_digest_64, claim_digest_64)` (when
-  ///    `config.terminal_whir.is_some()`).
+  /// 2. an optional cryptographically bound Option D2 (`WHIR-in-WHIR`,
+  ///    `WhirEnvelopeHeaderV2`, `F9 04` `< 512,000 B` / `F9 05` `< 560,000 B`)
+  ///    terminal root proof (when `config.terminal_whir.is_some()`), shrinking
+  ///    multi-shard roots down to a single shard (`Shard1`, `m=24 -> m=23`)
+  ///    fail-closed before entering `CertiWHIR`.
   pub fn wrap_root_terminal(
     &self,
     lane: &V7Lane,
@@ -6161,17 +6320,7 @@ impl FormalV7 {
     root_claims_bytes: &[u8],
   ) -> Result<(Option<Vec<u8>>, Option<WhirHop4Proof>), String> {
     let mut zk_envelope = None;
-    let mut bind_vk_digest = self.aggr.vk_digest_64();
-    let args = self
-      .aggr
-      .program()
-      .checked()
-      .field()
-      .decode(&self.public_input(root_claim_bytes))?;
-    let root_claim_vals =
-      self.aggr.backend().claim(self.aggr_entry, &args, &[])?;
-    let mut bind_claim_digest =
-      stark_shrinker::v7::hash_publics_v7(&root_claim_vals);
+    let raw_root_bytes = root_proof.raw_bytes()?;
 
     if self.config.mode == ProtocolMode::V7Zk {
       self.release_device_memory(lane);
@@ -6182,7 +6331,7 @@ impl FormalV7 {
         aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
         Transport {
           kind: ChildKind::Aggr,
-          proof: root_proof.raw_bytes()?,
+          proof: raw_root_bytes,
           claims: root_claims_bytes,
         },
       );
@@ -6194,12 +6343,28 @@ impl FormalV7 {
         root_claim_bytes,
         self.config.zk_seed.as_deref(),
       )?;
-      bind_vk_digest = proven.vk_digest_64;
-      bind_claim_digest = proven.claim_digest_64;
       zk_envelope = proven.envelope_bytes;
     }
 
     let whir_proof = if let Some(whir_cfg) = &self.config.terminal_whir {
+      let shrunk_opt = if root_proof.shards > 1 || root_proof.kind != ChildKind::Aggr {
+        Some(self.shrink_root_to_single_shard(
+          lane,
+          root_claim_bytes,
+          root_proof,
+          root_claims_bytes,
+        )?)
+      } else {
+        None
+      };
+      let (whir_raw_bytes, whir_claims_bytes, whir_shards) = match &shrunk_opt {
+        Some(shrunk) => (
+          shrunk.proof.raw_bytes()?,
+          shrunk.claims_bytes.as_slice(),
+          shrunk.proof.shards,
+        ),
+        None => (raw_root_bytes, root_claims_bytes, root_proof.shards),
+      };
       self.release_device_memory(lane);
       let mut cfg = whir_cfg.clone();
       if matches!(cfg.device, WhirDevice::Cuda(_)) {
@@ -6207,17 +6372,68 @@ impl FormalV7 {
       }
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
-      Some(prove_terminal_root(
+      Some(prove_bound_root_d2(
         &cfg,
-        &bind_vk_digest,
-        &bind_claim_digest,
+        self.aggr_vk(),
+        whir_claims_bytes,
+        whir_raw_bytes,
+        whir_shards,
         self.config.zk_seed.as_deref(),
+        false,
       )?)
     } else {
       None
     };
     Ok((zk_envelope, whir_proof))
   }
+}
+
+/// Maximum unary `aggregation-v7` shrink hops allowed to reduce a multi-shard
+/// root proof down to a single trace shard (`18 -> 4 -> 1`) prior to Option D2
+/// `CertiWHIR`.
+pub const MAX_ROOT_SHRINK_HOPS: usize = 4;
+/// Maximum trace shard count supported by `Hop3Tier::select_for_shards`.
+pub const MAX_WHIR_HOP3_SHARDS: usize = 8;
+
+/// Outcome of [`FormalV7::shrink_root_to_single_shard`].
+#[derive(Clone, Debug)]
+pub struct RootShrinkOutcome {
+  pub proof: V7FormalProof,
+  pub claims_bytes: Vec<u8>,
+  pub envelope_bytes: Option<Vec<u8>>,
+  pub hop_shards: Vec<usize>,
+  pub wall_s: f64,
+}
+
+/// Fail-closed progress check for one unary root shrink hop.
+pub fn validate_root_shrink_progress(
+  hop: usize,
+  prev_is_aggr: bool,
+  prev_shards: usize,
+  next_shards: usize,
+) -> Result<(), String> {
+  if next_shards == 0 {
+    return Err(format!("unary root shrink hop {hop} returned 0 trace shards"));
+  }
+  if prev_is_aggr && next_shards >= prev_shards {
+    return Err(format!(
+      "unary root shrink hop {hop} failed to reduce trace shards ({prev_shards} -> {next_shards})"
+    ));
+  }
+  Ok(())
+}
+
+/// Fail-closed post-loop bound check after unary root shrinking.
+pub fn validate_root_shrink_final(
+  hops_used: usize,
+  final_shards: usize,
+) -> Result<(), String> {
+  if final_shards == 0 || final_shards > MAX_WHIR_HOP3_SHARDS {
+    return Err(format!(
+      "unary root shrink failed to reach <= {MAX_WHIR_HOP3_SHARDS} trace shards within {MAX_ROOT_SHRINK_HOPS} hops (hops={hops_used}, remaining={final_shards})"
+    ));
+  }
+  Ok(())
 }
 
 impl Identity for FormalV7 {
@@ -7505,10 +7721,10 @@ mod tests {
 
   #[test]
   fn magic_prefixes_select_the_kind() {
-    assert_eq!(magic(ChildKind::Ixvm), b"IXAIUR2\0");
-    assert_eq!(magic(ChildKind::Aggr), b"IXAGGR2\0");
-    assert_eq!(ProverChildKind::from(ChildKind::Ixvm).magic(), IXVM_MAGIC);
-    assert_eq!(ProverChildKind::from(ChildKind::Aggr).magic(), AGGR_MAGIC);
+    assert_eq!(v7_magic(ChildKind::Ixvm), IXVM_V7_MAGIC);
+    assert_eq!(v7_magic(ChildKind::Aggr), AGGR_V7_MAGIC);
+    assert_eq!(ProverChildKind::from(ChildKind::Ixvm).magic(), IXVM_V7_MAGIC);
+    assert_eq!(ProverChildKind::from(ChildKind::Aggr).magic(), AGGR_V7_MAGIC);
     let dyn_kind = ProverChildKind::dynamic(Digest([0xAB; 32]), "Prog::main0");
     assert_eq!(dyn_kind.magic(), DYNAMIC_MAGIC);
     assert_eq!(dyn_kind.label(), "dynamic");
@@ -8357,10 +8573,20 @@ mod tests {
       .unwrap();
       cap_ok.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
 
-      let encoded = formal.encode_proof(&proven.proof).unwrap();
+      // Retired Protocol v6 `Formal::encode_proof` MUST fail closed and never
+      // tag legacy `v6` proofs with Pure `v7` magic prefixes.
+      let enc_err = formal
+        .encode_proof(&proven.proof)
+        .expect_err("retired v6 Formal::encode_proof must fail closed");
+      assert!(enc_err.contains("retired"), "{enc_err}");
       let args = &outer[2..];
-      crate::tools::verify(&ixvm_sys, ixvm::IXVM_ENTRY, args, &encoded)
-        .unwrap();
+      crate::tools::verify(
+        &ixvm_sys,
+        ixvm::IXVM_ENTRY,
+        args,
+        proven.proof.raw_bytes().unwrap(),
+      )
+      .unwrap();
     }
   }
 
@@ -8653,13 +8879,12 @@ mod tests {
       1
     );
 
-    let mut ixvm_prefixed = crate::tools::IXVM_MAGIC.to_vec();
-    ixvm_prefixed.extend_from_slice(proven_raw);
+    // Unprefixed raw v6 bytes still enforce S8-04 row_cap in `tools::verify`.
     let tools_err = crate::tools::verify(
       &ixvm_sys,
       ixvm::IXVM_ENTRY,
       raw_args,
-      &ixvm_prefixed,
+      proven_raw,
     )
     .unwrap_err();
     assert!(tools_err.contains("S8-04 row_cap refused"), "{tools_err}");
@@ -8668,11 +8893,133 @@ mod tests {
         &ixvm_sys_cap5,
         ixvm::IXVM_ENTRY,
         raw_args,
-        &ixvm_prefixed,
+        proven_raw,
       )
       .unwrap(),
       1
     );
+    // Pure Protocol v7 magic prefixes MUST NOT be stripped by legacy v6 `tools::verify`
+    // (strict v6/v7 prefix disjointness).
+    for v7_pfx in [IXVM_V7_MAGIC, AGGR_V7_MAGIC, b"IXV7VM0\0"] {
+      let mut v7_tagged = v7_pfx.to_vec();
+      v7_tagged.extend_from_slice(proven_raw);
+      let v7_err = crate::tools::verify(
+        &ixvm_sys_cap5,
+        ixvm::IXVM_ENTRY,
+        raw_args,
+        &v7_tagged,
+      )
+      .unwrap_err();
+      assert!(
+        v7_err.contains("Pure Protocol v7") && v7_err.contains("V7System"),
+        "expected v7 rejection, got: {v7_err}"
+      );
+    }
+    // Retired Protocol v6 prefixes MUST be rejected fail-closed by `tools::verify`.
+    for v6_pfx in [
+      b"IXAIUR2\0".as_slice(),
+      b"IXAGGR2\0".as_slice(),
+      b"IXSTARK6\0".as_slice(),
+      &[0xF8, 0x00, 0x00, 0x06],
+    ] {
+      let mut retired_v6 = v6_pfx.to_vec();
+      retired_v6.extend_from_slice(proven_raw);
+      let retired_err = crate::tools::verify(
+        &ixvm_sys_cap5,
+        ixvm::IXVM_ENTRY,
+        raw_args,
+        &retired_v6,
+      )
+      .unwrap_err();
+      assert!(retired_err.contains("retired"), "{retired_err}");
+    }
+
+    // Legacy v6 `Formal::encode_proof`, `Formal::decode_proof`, `aggregate`,
+    // `prove_lanes`, and `aggregate_catalog` MUST all fail closed and never
+    // emit or accept Pure v7 magic prefixes over legacy v6 proofs.
+    let enc_err = formal
+      .encode_proof(&proven)
+      .expect_err("Formal::encode_proof must fail closed");
+    assert!(enc_err.contains("retired"), "{enc_err}");
+    for prefix in [
+      IXVM_V7_MAGIC,
+      AGGR_V7_MAGIC,
+      b"IXV7VM0\0",
+      b"IXAIUR2\0",
+      b"IXAGGR2\0",
+      b"IXSTARK6\0",
+      &[0xF8, 0x00, 0x00, 0x06][..],
+      &[0xF9, 0x00, 0x00, 0x06][..],
+    ] {
+      let mut buf = prefix.to_vec();
+      buf.extend_from_slice(proven_raw);
+      let Err(dec_err) = formal.decode_proof(&buf) else {
+        panic!("Formal::decode_proof must fail closed for prefix {prefix:?}");
+      };
+      assert!(dec_err.contains("retired"), "{dec_err}");
+    }
+    let dummy_env = ixon::Env::default();
+    let aggr_cfg = AggregateConfig {
+      manifest: PathBuf::new(),
+      proofs: vec![],
+      lanes: 1,
+      device: None,
+      exec_ahead: 0,
+      structural_above: 0,
+      quad_joins: None,
+      reprove_slot: None,
+      subtree: None,
+      plan_only: true,
+      use_cache: false,
+      write_outputs: false,
+      wrap_root: false,
+      assume_binding: false,
+      binding_proof: None,
+      options: Options::default(),
+      store_dir: None,
+    };
+    let aggr_err =
+      aggregate(&aggr_cfg, &dummy_env, &ixvm_sys, &aggr_sys, None)
+        .err()
+        .expect("legacy v6 aggregate must fail closed");
+    assert!(aggr_err.contains("retired"), "{aggr_err}");
+    let lane_cfg = LaneConfig {
+      manifest: PathBuf::new(),
+      lanes: 1,
+      device: None,
+      max_ram_bytes: 2 << 30,
+      exec_jobs: 1,
+      structural_above: 0,
+      quad_joins: None,
+      use_cache: false,
+      use_index: false,
+      fresh: false,
+      out_manifest: None,
+      claims_only: false,
+      select: None,
+      assume_binding: false,
+      binding_proof: None,
+      options: Options::default(),
+      store_dir: None,
+    };
+    let lanes_err = prove_lanes(&lane_cfg, &dummy_env, &ixvm_sys, &aggr_sys)
+      .err()
+      .expect("legacy v6 prove_lanes must fail closed");
+    assert!(lanes_err.contains("retired"), "{lanes_err}");
+    let cat_cfg = CatalogConfig {
+      members: vec![],
+      proofs: vec![],
+      expected_root: vec![],
+      device: None,
+      use_cache: false,
+      write_outputs: false,
+      options: Options::default(),
+      store_dir: None,
+    };
+    let cat_err = aggregate_catalog(&cat_cfg, &ixvm_sys, &aggr_sys)
+      .err()
+      .expect("legacy v6 aggregate_catalog must fail closed");
+    assert!(cat_err.contains("retired"), "{cat_err}");
 
     // `Registry::system` MUST NOT conflate two `Program` handles with the same
     // identity but different `row_cap`s, and `with_tighter_row_cap` keeps the min.
@@ -8721,8 +9068,8 @@ mod tests {
       .verify(dyn_digest5, ixvm::IXVM_ENTRY, raw_args, &[], &dyn_proof)
       .unwrap();
 
-    // `tools::prove` MUST refuse emitting a proof when weighted rows > `row_cap`
-    // and succeed when `<= row_cap`.
+    // `tools::prove` (retired Protocol v6 `IXAIUR2\0` emitter) MUST refuse
+    // emitting any proof file fail-closed in Ix 0.6.0.
     let prove_dir = std::env::temp_dir()
       .join(format!("ix-prover-tools-rowcap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&prove_dir);
@@ -8740,21 +9087,15 @@ mod tests {
     let tools_prove_err =
       crate::tools::prove(&ixvm_sys, &req, &opts, &out_cap4, 1)
         .err()
-        .expect("tools::prove must refuse proof exceeding row_cap");
+        .expect("tools::prove must fail closed as retired Protocol v6");
     assert!(
-      tools_prove_err.contains("S8-04 row_cap refused"),
+      tools_prove_err.contains("retired"),
       "{tools_prove_err}"
     );
     assert!(
       !out_cap4.exists(),
-      "tools::prove must not emit proof file when row_cap fails"
+      "tools::prove must not emit retired v6 proof file"
     );
-    let out_cap5 = prove_dir.join("cap5.proof");
-    let outcome =
-      crate::tools::prove(&ixvm_sys_cap5, &req, &opts, &out_cap5, 1).unwrap();
-    assert_eq!(outcome.status, 0);
-    assert_eq!(outcome.report["verified"], serde_json::json!(true));
-    assert!(out_cap5.exists());
     let _ = std::fs::remove_dir_all(&prove_dir);
   }
 
@@ -9569,8 +9910,9 @@ mod tests {
       std::fs::write(dir.join("allowed.bin"), &allowed).unwrap();
       std::fs::write(dir.join("out_claim.bin"), &flat_out.claim_bytes).unwrap();
       std::fs::write(dir.join("raw_proof.bin"), &raw_proof).unwrap();
+      // Legacy v6 test fixture: never tag with Pure v7 `IXV7AG0\0`.
       let mut prefixed = Vec::with_capacity(8 + raw_proof.len());
-      prefixed.extend_from_slice(magic(ChildKind::Aggr));
+      prefixed.extend_from_slice(b"IXAGGR2\0");
       prefixed.extend_from_slice(&raw_proof);
       std::fs::write(dir.join("aggr_proof.bin"), &prefixed).unwrap();
 
@@ -9594,7 +9936,7 @@ mod tests {
       std::fs::write(dir.join("ixon_proof.addr"), &good_hex).unwrap();
 
       let mut bad_prefixed = Vec::with_capacity(8 + bad_proof.len());
-      bad_prefixed.extend_from_slice(magic(ChildKind::Aggr));
+      bad_prefixed.extend_from_slice(b"IXAGGR2\0");
       bad_prefixed.extend_from_slice(&bad_proof);
       let mut bad_buf = Vec::new();
       ixon::proof::Proof::new(claim, bad_prefixed).put(&mut bad_buf);
@@ -9725,20 +10067,6 @@ mod tests {
     };
     let leaf_prog = make_arity_prog("verify_claim", 8);
     let aggr_prog = make_arity_prog("ix_aggr_v7_stub", 16);
-    let small_whir = WhirConfig::custom(
-      WhirMode::Zk,
-      crate::whir::WhirParams {
-        log_n: 13,
-        num_cols: 20,
-        initial_log_inv_rate: 4,
-        folding_factor: 3,
-        domain_shrink: 1,
-        final_log_len: 4,
-        ood_samples: 2,
-        query_pow_bits: 4,
-        queries: vec![12, 8, 6],
-      },
-    );
     let fast_v7 = aiur::trace::stark::V7Parameters {
       log_blowup: 3,
       num_queries: 4,
@@ -9747,14 +10075,20 @@ mod tests {
       max_log_arity: 1,
       log_final_poly_len: 0,
     };
+    let test_zk_seed: Vec<u8> =
+      (0..32usize).map(|i| u8::try_from((i * 23 + 0x99) & 0xFF).unwrap()).collect();
     let v7_cfg = FormalV7Config {
       params: fast_v7,
       mode: ProtocolMode::V7,
-      terminal_whir: Some(small_whir.clone()),
+      terminal_whir: None,
       shard_max_cells: None,
+      shard_max_cells_leaf: None,
+      shard_max_cells_aggr: None,
       shard_max_rows: 1024,
+      shard_max_rows_leaf: None,
+      shard_max_rows_aggr: None,
       retention: aiur::trace::stark::V7Retention::Drop,
-      zk_seed: Some(vec![0x99; 32]),
+      zk_seed: Some(test_zk_seed),
     };
     let backend = FormalV7::new_with_entries(
       &leaf_prog,
@@ -9830,22 +10164,29 @@ mod tests {
       .decode_proof(&bad_enc)
       .and_then(|p| backend.verify(ChildKind::Aggr, &outer, &p));
     assert!(bad_ok.is_err(), "tampered v7 formal proof must fail closed");
-    assert!(backend.decode_proof(AGGR_MAGIC).is_err());
+    assert!(backend.decode_proof(b"IXAGGR2\0").is_err());
+    assert!(backend.decode_proof(b"IXAIUR2\0").is_err());
 
     let claims_bytes = backend.claims_bytes(&outer);
     let (zk_env, whir_opt) = backend
       .wrap_root_terminal(&lanes[0], claim_bytes, &root_proof, &claims_bytes)
-      .expect("terminal wrap");
+      .expect("terminal wrap without whir");
     assert!(zk_env.is_none());
-    let whir = whir_opt.expect("CertiWHIR terminal proof produced");
-    assert!(whir.proof.len() < crate::whir::WHIR_MAX_PROOF_BYTES);
-    assert_eq!(
-      crate::whir::detect_whir_mode(&whir.proof),
-      Some(WhirMode::Zk)
+    assert!(whir_opt.is_none());
+    // Production Option D2 `prove_bound_root_d2` rejects sub-CDHZ25-floor synthetic VKs fail-closed.
+    assert!(
+      prove_bound_root_d2(
+        &WhirConfig::v7_j_zk(),
+        backend.aggr_vk(),
+        &claims_bytes,
+        root_proof.raw_bytes().unwrap(),
+        root_proof.shards,
+        Some(&[0x99; 32]),
+        false,
+      )
+      .is_err(),
+      "production Option D2 must reject sub-CDHZ25-floor synthetic VK fail-closed"
     );
-    let (vroot, _) =
-      crate::whir::verify_hop4(&small_whir, &whir.proof).expect("verify whir");
-    assert_eq!(vroot, whir.root0);
   }
 
   #[test]
@@ -9889,6 +10230,25 @@ mod tests {
       dropper.defer(vec![0u8; 1024]);
     }
     drop(dropper);
+  }
+
+  #[test]
+  fn root_shrink_validation_fails_closed_on_non_reducing_or_oversized_roots() {
+    // Valid 18 -> 4 -> 1 shrink trajectory passes every guard.
+    assert!(validate_root_shrink_progress(1, true, 18, 4).is_ok());
+    assert!(validate_root_shrink_progress(2, true, 4, 1).is_ok());
+    assert!(validate_root_shrink_final(2, 1).is_ok());
+    assert!(validate_root_shrink_final(4, 8).is_ok());
+    // Leaf -> Aggr initial wrap may keep 1 -> 1.
+    assert!(validate_root_shrink_progress(1, false, 1, 1).is_ok());
+    // Non-reducing or growing Aggr -> Aggr hop MUST fail closed.
+    assert!(validate_root_shrink_progress(1, true, 4, 4).is_err());
+    assert!(validate_root_shrink_progress(1, true, 4, 5).is_err());
+    assert!(validate_root_shrink_progress(1, true, 4, 0).is_err());
+    // Final shard count 0 or > 8 MUST fail closed.
+    assert!(validate_root_shrink_final(4, 0).is_err());
+    assert!(validate_root_shrink_final(4, 9).is_err());
+    assert!(validate_root_shrink_final(4, 18).is_err());
   }
 
   #[test]

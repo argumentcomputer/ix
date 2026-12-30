@@ -134,10 +134,10 @@ def outerVerifyFlags : Array Cli.Flag := #[
 
 /-- Shared Endpoint 1 STARK compression flags (`compress` and `prove env --compress`). -/
 def ep1CompressFlags : Array Cli.Flag := #[
-  strFlag "mode" "Endpoint 1 Pure Protocol v7 STARK/CertiWHIR mode: `stark` (default, transparent Pure v7) or `stark-zk` (hiding Pure v7-zk + CertiWHIR).",
-  strFlag "profile" "Outer FRI profile: `compact` (default: q=55/qpow=30 at lb=4; q=44/qpow=30 at lb=5), `balanced` (q=58/qpow=28; lb=5 q=45/qpow=28), or `fast` (q=62/qpow=24; lb=5 q=47/qpow=24).",
-  natFlag "hops" "Endpoint 1 shrinking hop count (default: 1 for fast ~5 MiB 1-hop `compiled-trace-v1`; pass 4 or `--tiling2-bundle` / IX_TILING2_BUNDLE_DIR for < 500 KiB multi-hop `lean-tiling2-v1`).",
-  strFlag "tiling2-bundle" "Directory containing a `lean-tiling2-v1` multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and selects multi-hop shrinking).",
+  strFlag "mode" "Endpoint 1 Pure Protocol v7 + Option D2 CertiWHIR mode: `stark` (default, transparent `F9 04`, < 512,000 B / < 500 KiB) or `stark-zk` (ZOOK MSB ZK `F9 05`, < 560,000 B / < 550 KiB, Option D2 m=23).",
+  strFlag "profile" "Outer CertiWHIR / FRI profile: `compact` (default, CDHZ25), `balanced` (CDHZ25), or `fast` (v7-J).",
+  natFlag "hops" "Endpoint 1 shrinking hop count (default: 1; Option D2 CertiWHIR produces < 512,000 B / < 500 KiB transparent `F9 04` or < 560,000 B / < 550 KiB m=23 ZK `F9 05`).",
+  strFlag "tiling2-bundle" "Optional Hop 2.5 narrow-tiling / multi-hop bundle directory (`bundle.json`).",
   strFlag "spill-dir" "Directory for disk-backed outer LDE spilling (overrides IX_SHRINK_SPILL_DIR; `none` disables).",
   natFlag "gpu-device" "CUDA device index (requires a CUDA build)."
 ]

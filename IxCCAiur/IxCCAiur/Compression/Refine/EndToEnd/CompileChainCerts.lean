@@ -2490,10 +2490,10 @@ theorem verifiedFields8_of_sharded_chain_pinned
     (hMaxDepth : c.maxDepth = IxCC.AiurBackend.Lower.natLimit)
     (hFirMinFuel : c.firMinFuel = 4611686018427387903)
     (hConstFold : c.constFoldFlag = true)
-    (hCount : cert.compiled.inlined.program.functions.length = 2319)
+    (hCount : cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : cert.compiled.inlined.maxExpandDepth = 5)
     (hRom : IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound
-      cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 35857273205030912) :
+      cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744) :
     VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39)
       c.linked.prepared.environment.source c.publicEntry cert := by
   have hDepthCap :

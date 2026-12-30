@@ -8,13 +8,13 @@
     `unfolded_bodies` slots).
   - `0xE` Rung 1 (`E0..E7`): core claims & commitments (eliminating legacy
     `.ixe` `E4`/`E5` collision).
-  - `0xE8 xx` (Bank 0): extended claims & preimages (`00..10` incl. live drift
+  - `0xE8 xx` (Bank 0): extended claims & preimages (`00..11` incl. live drift
     fix `E8 0D..10`, `0C` `RoleTableV6` superseding deprecated migration-only
-    `03`, `E8 11` reserved for `accFfiClaim` per `jcb/ix-0.6`, plus `20..25`
+    `03`, `11` versioned `AccFfiClaim` `[0xE8, 0x11, 0x00, 0x06]`, plus `20..25`
     `IxNS` claims).
   - `0xE9 xx` (Bank 1): storage, file, container, report, manifest & pin headers
-    (`00..16`, `E9 17` reserved for `accFfiArtifact` per `jcb/ix-0.6`, plus
-    `18..23` IxDE 0.7 & Infra control-plane objects, wire `[0xE9, kind, major, minor]`,
+    (`00..17` incl. `17` `.ixffi` `AccFfiArtifact`, plus `18..23` IxDE 0.7 & Infra
+    control-plane objects, wire `[0xE9, kind, major, minor]`,
     replacing ASCII magics and JSON-first formats).
   - `0xEA xx` (Bank 2): identity, network, RPC & sealed envelopes (`00..0A`,
     `10..14`, wire `[0xEA, kind, major, minor]`).
@@ -22,8 +22,9 @@
   - `0xF` Rung 1 (`F0..F7`): core proofs (`F6` retired).
   - `0xF8 xx` (Bank 0): extended proofs (`00..03`, `20..22`, `24`) and
     `H-CBPT` Merkle proofs (`40..42`).
-  - `0xF9 xx` (Bank 1): proof-system & signature payloads (`00..02`, `04..05`,
-    `10..11`, `20..22`, wire `[0xF9, alg, major, minor]`). `securityLevelOf` is a pure
+  - `0xF9 xx` (Bank 1): proof-system & signature payloads (`00..02`, `04..05`
+    `CertiWHIR` Option D2 `WHIR-in-WHIR` `WhirEnvelopeHeaderV2`, `10..11`,
+    `20..22`, wire `[0xF9, alg, major, minor]`). `securityLevelOf` is a pure
     total function of `0xF9 xx`. Zero slots exist for `SLH-DSA-128s/192s`,
     KZG (`BLS12-381`, or retired `BN254` / `IXL3BN1\0`), or `Ed25519CompatV05`.
 -/
@@ -99,7 +100,7 @@ inductive ObjectTag where
   | evalAssumption            -- E8 0E (drift fix vs proof.rs)
   | linkedCircuitEntry        -- E8 0F (drift fix vs proof.rs)
   | circuitMeta               -- E8 10 (unhashed §7 trailer; drift fix vs Claim.lean/proof.rs)
-  -- E8 11 reserved for `accFfiClaim` per `jcb/ix-0.6` (left unallocated here for clean cherry-pick)
+  | accFfiClaim               -- E8 11 (Argument-Carrying FFI AccFfiClaim; 4-byte versioned header [0xE8, 0x11, 0x00, 0x06])
   | ixnsAuthClaim             -- E8 20
   | ixnsDelegationClaim       -- E8 21
   | ixnsRootClaim             -- E8 22
@@ -130,7 +131,7 @@ inductive ObjectTag where
   | tensorBlob                -- E9 14 (64B-aligned TensorBlobV1 weights/tensors)
   | ixhBinderHints            -- E9 15 (.ixh untrusted RLE PropWhen/waveRank sidecar)
   | ixsplitPlan               -- E9 16 (.ixsplit untrusted sub-declaration sharding plan)
-  -- E9 17 reserved for `accFfiArtifact` per `jcb/ix-0.6` (left unallocated here for clean cherry-pick)
+  | accFfiArtifact            -- E9 17 (.ixffi Argument-Carrying FFI artifact bundle [0xE9, 0x17, 0x00, 0x06])
   | wikiPageOp                -- E9 18 (IxDE 0.7 Verso wiki causal op / snapshot)
   | issueOp                   -- E9 19 (IxDE 0.7 proof-gated issue causal op / spec)
   | reviewRecord              -- E9 1A (IxDE 0.7 merge proposal & PQ review record)
@@ -184,8 +185,8 @@ inductive ObjectTag where
   | certifriV7_128            -- F9 00
   | certifriV7_100            -- F9 01
   | certifriV7_128Zk          -- F9 02
-  | certiWhirV7_128           -- F9 04
-  | certiWhirV7_128Zk         -- F9 05
+  | certiWhirV7_128           -- F9 04 (CertiWHIR Option D2 transparent, WhirEnvelopeHeaderV2)
+  | certiWhirV7_128Zk         -- F9 05 (CertiWHIR Option D2 ZOOK ZK < 500 KiB, WhirEnvelopeHeaderV2)
   | hachiko256                -- F9 10
   | legacyAkitaCat1           -- F9 11 (test-only; banned in production)
   | slhDsaBlake2b256s         -- F9 20
@@ -215,6 +216,7 @@ def wireBytes : ObjectTag → List UInt8
   | .evalAssumption           => [0xE8, 0x0E]
   | .linkedCircuitEntry       => [0xE8, 0x0F]
   | .circuitMeta              => [0xE8, 0x10]
+  | .accFfiClaim              => [0xE8, 0x11]
   | .ixnsAuthClaim            => [0xE8, 0x20]
   | .ixnsDelegationClaim      => [0xE8, 0x21]
   | .ixnsRootClaim            => [0xE8, 0x22]
@@ -244,6 +246,7 @@ def wireBytes : ObjectTag → List UInt8
   | .tensorBlob               => [0xE9, 0x14]
   | .ixhBinderHints           => [0xE9, 0x15]
   | .ixsplitPlan              => [0xE9, 0x16]
+  | .accFfiArtifact           => [0xE9, 0x17]
   | .wikiPageOp               => [0xE9, 0x18]
   | .issueOp                  => [0xE9, 0x19]
   | .reviewRecord             => [0xE9, 0x1A]
@@ -318,16 +321,16 @@ def bank : ObjectTag → TagBank
   | .revealClaim | .containsClaim => .eRung1
   | .catalogClaim | .bindingClaim | .roleTable | .literalClass | .compileClaim
   | .elabClaim | .roleTableV6 | .dynamicLinkStatement | .evalAssumption | .linkedCircuitEntry
-  | .circuitMeta | .ixnsAuthClaim | .ixnsDelegationClaim | .ixnsRootClaim
+  | .circuitMeta | .accFfiClaim | .ixnsAuthClaim | .ixnsDelegationClaim | .ixnsRootClaim
   | .ixnsUpdateEnvelope | .ixnsRevealPredicateClaim | .fsBlob => .e8
   | .ixeEnv | .ixsSlab | .ixspSlabIndex | .gitPointer | .ixcCatalog | .ixesShard
   | .ixprofProfile | .modelAdvice | .b2m16Outboard | .binaryCert
   | .workspaceRevision | .eventsLog | .proxyTranscript | .storedPlan
   | .workerFrame | .toolReport | .benchReport | .migrationManifest
   | .artifactPin | .compileEquations | .tensorBlob | .ixhBinderHints | .ixsplitPlan
-  | .wikiPageOp | .issueOp | .reviewRecord | .convNode | .importEnvSnapshot
-  | .preIxon | .ixccIncEntry | .infraFleetSpec | .infraStorageSpec
-  | .infraCostPolicy | .infraReceipt | .infraWalEntry => .e9
+  | .accFfiArtifact | .wikiPageOp | .issueOp | .reviewRecord | .convNode
+  | .importEnvSnapshot | .preIxon | .ixccIncEntry | .infraFleetSpec
+  | .infraStorageSpec | .infraCostPolicy | .infraReceipt | .infraWalEntry => .e9
   | .deviceCertV1 | .deviceRevocationList | .swarmTicketV1 | .nodeCapsV1
   | .jobDescriptorV1 | .endpointRecord | .softReceipt | .epochBundle
   | .hsmRootDelegationCert | .sealedEnvelope | .teeQuote | .rpcBlob
@@ -344,11 +347,15 @@ def bank : ObjectTag → TagBank
   | .mlDsa87CoSig => .f9
 
 /-- True iff the wire header carries an outer 2-byte `IxVersion` immediately
-after the 2-byte `TagN(4)` tag (`0xE9`, `0xEA`, `0xF9` = 4-byte header). -/
+after the 2-byte `TagN(4)` tag (`0xE9`, `0xEA`, `0xF9`, plus versioned `0xE8 0x11`
+`AccFfiClaim` = 4-byte header). -/
 def carriesIxVersion (t : ObjectTag) : Bool :=
-  match t.bank with
-  | .e9 | .ea | .f9 => true
-  | _ => false
+  match t with
+  | .accFfiClaim => true
+  | _ =>
+    match t.bank with
+    | .e9 | .ea | .f9 => true
+    | _ => false
 
 /-- True iff `t` is banned from production acceptance (currently `F9 11`). -/
 def isTestOnly (t : ObjectTag) : Bool :=
@@ -368,21 +375,22 @@ def isDeprecatedMigrationOnly (t : ObjectTag) : Bool :=
 def isProductionAllowed (t : ObjectTag) : Bool :=
   !t.isTestOnly && !t.isDeprecatedMigrationOnly
 
-/-- Complete ordered enumeration of all 103 allocated `Ix 1.0` enum entries
-(102 non-test-only slots; 102 non-deprecated slots; 101 strict production slots
+/-- Complete ordered enumeration of all 105 allocated `Ix 0.7` / `Ix 1.0` enum entries
+(104 non-test-only slots; 104 non-deprecated slots; 103 strict production slots
 excluding test-only `F9 11` and deprecated migration-only `E8 03`). -/
 def all : List ObjectTag := [
   .comm, .assumptionTree, .evalClaim, .checkClaim, .checkEnvClaim,
   .revealClaim, .containsClaim,
   .catalogClaim, .bindingClaim, .roleTable, .literalClass, .compileClaim,
   .elabClaim, .roleTableV6, .dynamicLinkStatement, .evalAssumption, .linkedCircuitEntry,
-  .circuitMeta, .ixnsAuthClaim, .ixnsDelegationClaim, .ixnsRootClaim,
+  .circuitMeta, .accFfiClaim, .ixnsAuthClaim, .ixnsDelegationClaim, .ixnsRootClaim,
   .ixnsUpdateEnvelope, .ixnsRevealPredicateClaim, .fsBlob,
   .ixeEnv, .ixsSlab, .ixspSlabIndex, .gitPointer, .ixcCatalog, .ixesShard,
   .ixprofProfile, .modelAdvice, .b2m16Outboard, .binaryCert,
   .workspaceRevision, .eventsLog, .proxyTranscript, .storedPlan,
   .workerFrame, .toolReport, .benchReport, .migrationManifest,
   .artifactPin, .compileEquations, .tensorBlob, .ixhBinderHints, .ixsplitPlan,
+  .accFfiArtifact,
   .wikiPageOp, .issueOp, .reviewRecord, .convNode, .importEnvSnapshot,
   .preIxon, .ixccIncEntry, .infraFleetSpec, .infraStorageSpec,
   .infraCostPolicy, .infraReceipt, .infraWalEntry,
@@ -484,6 +492,7 @@ def decodeE8? : UInt8 → Option ObjectTag
   | 0x0E => some .evalAssumption
   | 0x0F => some .linkedCircuitEntry
   | 0x10 => some .circuitMeta
+  | 0x11 => some .accFfiClaim
   | 0x20 => some .ixnsAuthClaim
   | 0x21 => some .ixnsDelegationClaim
   | 0x22 => some .ixnsRootClaim
@@ -517,7 +526,7 @@ def decodeE9? : UInt8 → Option ObjectTag
   | 0x14 => some .tensorBlob
   | 0x15 => some .ixhBinderHints
   | 0x16 => some .ixsplitPlan
-  -- 0x17 reserved for `accFfiArtifact` per `jcb/ix-0.6`
+  | 0x17 => some .accFfiArtifact
   | 0x18 => some .wikiPageOp
   | 0x19 => some .issueOp
   | 0x1A => some .reviewRecord
@@ -608,8 +617,8 @@ nibble space, never a top-level claim/container/proof header. -/
 @[inline] def isFrozenCoreNibble (b0 : UInt8) : Bool :=
   (b0 >>> 4) ≤ 0x0D
 
-/-- Encode a versioned `ObjectTag` header (`[0xE9|0xEA|0xF9, sub, major, minor]`)
-or unversioned tag header (`[tag...]`). -/
+/-- Encode a versioned `ObjectTag` header (`[0xE9|0xEA|0xF9, sub, major, minor]`
+or `[0xE8, 0x11, major, minor]`) or unversioned tag header (`[tag...]`). -/
 def encodeHeader (tag : ObjectTag) (ver : IxVersion := IxVersion.current) : ByteArray :=
   if tag.carriesIxVersion then
     tag.toByteArray ++ ver.toBytes
@@ -720,12 +729,35 @@ def allWireBytesDistinct : Bool :=
   let ws := ObjectTag.all.map ObjectTag.wireBytes
   ws.length == ws.eraseDups.length
 
-/-- Kernel-checked: all 103 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
+/-- Kernel-checked: all 105 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
 theorem all_wireBytes_distinct : allWireBytesDistinct = true := by
   decide
 
+/-- Kernel-checked: Argument-Carrying FFI slots `E8 11` (`accFfiClaim`) and
+`E9 17` (`accFfiArtifact`, `.ixffi`) carry 4-byte `IxVersion.current` (`[0x00, 0x06]`)
+headers, decode cleanly in production mode, and fail closed on truncation, dev
+`0xFF.*`, and non-`0.6` versions. -/
+theorem accFfi_slots_ok :
+    ObjectTag.accFfiClaim.carriesIxVersion = true ∧
+    ObjectTag.accFfiArtifact.carriesIxVersion = true ∧
+    encodeHeader .accFfiClaim IxVersion.current = ByteArray.mk #[0xE8, 0x11, 0x00, 0x06] ∧
+    encodeHeader .accFfiArtifact IxVersion.current = ByteArray.mk #[0xE9, 0x17, 0x00, 0x06] ∧
+    peekHeaderProduction (ByteArray.mk #[0xE8, 0x11, 0x00, 0x06]) =
+      .ok ⟨.accFfiClaim, some IxVersion.current, 4, none⟩ ∧
+    peekHeaderProduction (ByteArray.mk #[0xE9, 0x17, 0x00, 0x06]) =
+      .ok ⟨.accFfiArtifact, some IxVersion.current, 4, none⟩ ∧
+    (peekHeader (ByteArray.mk #[0xE8, 0x11])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE8, 0x11, 0x00])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE8, 0x11, 0x00, 0x05])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE8, 0x11, 0x00, 0x07])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE8, 0x11, 0xFF, 0x00])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x17])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x17, 0x00, 0x05])).isOk = false ∧
+    (peekHeader (ByteArray.mk #[0xE9, 0x17, 0xFF, 0x00])).isOk = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- Kernel-checked: IxDE 0.7 + Infra slots `E9 18..23` decode cleanly, while
-`E8 11` / `E9 17` (reserved per `jcb/ix-0.6`) and `E9 24` remain unallocated. -/
+`E9 24` remains unallocated. -/
 theorem ixde07_new_slots_ok :
     peekHeader (ByteArray.mk #[0xE9, 0x18, 0x00, 0x06]) =
       .ok ⟨.wikiPageOp, some IxVersion.current, 4, none⟩ ∧
@@ -751,13 +783,9 @@ theorem ixde07_new_slots_ok :
       .ok ⟨.infraReceipt, some IxVersion.current, 4, none⟩ ∧
     peekHeader (ByteArray.mk #[0xE9, 0x23, 0x00, 0x06]) =
       .ok ⟨.infraWalEntry, some IxVersion.current, 4, none⟩ ∧
-    peekHeader (ByteArray.mk #[0xE8, 0x11]) =
-      .error (.unallocatedTag 0xE8 (some 0x11)) ∧
-    peekHeader (ByteArray.mk #[0xE9, 0x17, 0x00, 0x06]) =
-      .error (.unallocatedTag 0xE9 (some 0x17)) ∧
     peekHeader (ByteArray.mk #[0xE9, 0x24, 0x00, 0x06]) =
       .error (.unallocatedTag 0xE9 (some 0x24)) := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: legacy `E8 03` (`roleTable`) is deprecated migration-only,
 still accepted by `peekHeader` for `v0.5` migration, and rejected by

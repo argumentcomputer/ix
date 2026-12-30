@@ -1,6 +1,6 @@
 # Live 4-Kernel `1-of-N` Bootstrap Verification (`Ix 0.6.0` "Bourbaki")
 
-> **Verified Snapshot:** `jcb/ix-0.6` timings @ `bcd1dbc430` · `tools/formal-aiur.keys` post-`ad1eb9f302` (`5` active Pure-`v7` programs with `20` `vk-b2m16` pins incl. `*-zk`, retired `v6` `frontend-*` pruned, verified `5/5` Lean↔Rust byte-equal by `CheckFormalKeys.lean --check`) · `Cryptix` (`jcb/cryptix-0.6`) @ `598a556`  
+> **Verified Snapshot:** `jcb/ix-0.6` 4-kernel matrix @ `bcd1dbc430` · `tools/formal-aiur.keys` @ `9d49f7a7eb` (`5` active Pure-`v7` programs with `20` `vk-b2m16` pins incl. `*-zk` + `5` Option 1A `DOM_V7_VK_AUTH` / `hop25-tiling2` pins, verified `5/5` Lean↔Rust byte-equal by `CheckFormalKeys.lean --check`) · `Cryptix` (`jcb/cryptix-0.6`) @ `469e747` · `con-ix-final-v5` @ `43576d0c84` · 32-stage `ixcc-gen2 == ixcc-gen3` fixpoint @ `7c9fe8d88e`  
 > **Reproducible Harness:** [bootstrap-4kernel.sh](../scripts/bootstrap-4kernel.sh) (complements the architectural design in [BOOTSTRAP.md](../BOOTSTRAP.md) and the Rung-1/Stage-2 runner [verify-1-of-n-bootstrap.sh](../scripts/verify-1-of-n-bootstrap.sh))  
 > **Measurement Host:** Clean-room idle Intel Xeon 6975P-C (`64` vCPU / `32` cores, `495 GiB` RAM, Linux `7.0.0-1021-aws`, `x86_64`)
 
@@ -27,7 +27,7 @@ flowchart TD
   A1["Literal 3,235 B a1.elf\nExtracted via scripts/extract_rung1.py\nfrom BOTH .ixe and .ndjson\nSHA-256: 52900b00...46a5e36\nB2M16:   cb13d901...33d8ea5e"]
   S2["Bare-Metal Stage-2 Binaries\n(compiled directly by a1.elf; zero C/LLVM/glibc)\n• b2m16_stage2.elf (10,149 B)\n• verify-exe-stage2.elf (18,614 B)"]
   V7["Locked Pure-v7 Formal Artifacts\n(tools/formal-aiur.keys post-ad1eb9f302)\n• ixvm-a, aggregation-v7, aggregation-v7-a (live-derived)\n• ixvm-c, aggregation-v7-c (provenance-pinned)\n• 20 vk-b2m16 pins (*, *-vk64, *-zk-vk64, *-zk) + CheckFormalKeys --check\n• Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28"]
-  W3["Wave-3 Final-Tag Stamp (~2 min)\nscripts/bootstrap-4kernel.sh --stamp-*\n• ixcc-gen1 == ixcc-gen2 (bit-exact fixed point)\n• Final con-ix static ELF64 || E9 09"]
+  W3["Landed Self-Host & con-ix Digests\nscripts/bootstrap-4kernel.sh --stamp-*\n• ixcc-gen2 == ixcc-gen3 (104,427,808 B, 0 diff)\n• con-ix-final-v5 (10,805,720 B ELF64 || E9 09)"]
 
   SRC --> EXP_ND
   SRC --> EXP_IXE
@@ -54,9 +54,9 @@ flowchart TD
 
 | Component | Version / Exact Digest | Implementation / TCB Role |
 | --- | --- | --- |
-| **Repository (`ix`)** | `bcd1dbc430` (`jcb/ix-0.6`) | Source tree under verification |
-| **Formal Keys Pin** | Post-`ad1eb9f302` ([tools/formal-aiur.keys](../tools/formal-aiur.keys)) | Pure Protocol `v7` `pkg` BLAKE3, `vk` BLAKE3, `vk-b2m16`, `*-vk64`, `*-zk-vk64`, `*-zk` (`5` active programs, `20` `B2M16` pins, `v6` `frontend-*` pruned) |
-| **Cryptix PCS Proofs** | `598a556` (`jcb/cryptix-0.6`) | `CertiFRI v7` / `CertiWHIR` 128-bit PQ QROM proofs |
+| **Repository (`ix`)** | `9d49f7a7eb` (`jcb/ix-0.6`; 4-kernel matrix originally timed at `bcd1dbc430`) | Source tree under verification |
+| **Formal Keys Pin** | `9d49f7a7eb` ([tools/formal-aiur.keys](../tools/formal-aiur.keys)) | Pure Protocol `v7` `pkg` BLAKE3, `vk` BLAKE3, `vk-b2m16`, `*-vk64`, `*-zk-vk64`, `*-zk`, plus 5 Option 1A `DOM_V7_VK_AUTH` / `hop25-tiling2` pins (`5/5` active programs, `25` `B2M16` pins, `v6` `frontend-*` pruned) |
+| **Cryptix PCS Proofs** | `469e747` (`jcb/cryptix-0.6`) | `CertiFRI v7` / Option D2 `CertiWHIR` (`Hop 3` `romLen=24776` + `Hop 4`) 128-bit PQ QROM proofs |
 | **Kernel 1: `Lean 4`** | `v4.37.1` (`commit 6be762c4573d467cf3159beda61a8e74cc269a36`) | Official C++ kernel (`leanchecker --from-export` & `.olean` replay) |
 | **Kernel 2: `IxCK`** | Built from `bcd1dbc430` (`.lake/build/bin/ixck`) | Certified ZFC-sound Ixon v5 (`64 B` `B2M16`) kernel (`meta` & `--anon`) |
 | **Kernel 3: `con-leche`** | Bundled with `v4.37.1` toolchain (`con-leche --verified`) | Formally verified pure-Lean ZFC kernel |
@@ -87,7 +87,7 @@ All timings and Peak RSS values were captured sequentially on an idle 64-vCPU Xe
 > **† Note on `IxCK` exit code `0` vs `9` (`exitTier`) & K3/K4 fail-closed policy:** `ixck check` exits `0` **only** when the entire `.ixe` closure is strictly logical with zero typing-tier axioms (verified above on `a1_rung1` and `v7_params`). Closures importing `Init` `ByteArray`/`UInt64` pull auxiliary `_unsafe_rec` siblings referencing `lcProof` (`fe2bbf67...`) into `IxCK`'s isolated typing tier; `ixck` reports `exitTier` (`rc=9`) while still verifying `100%` of logical subjects with `0` failures and `0` non-standard logical axioms. `scripts/bootstrap-4kernel.sh` strictly enforces `rc=0` (never accepting `rc=9`) for zero-axiom logical cores (`a1_rung1`, `v7_params`), requires `failed=0` on `rc=9` tier-annotated closures, **always fails hard (`exit 1`) on any `rc=1` type-check rejection in K2 (`IxCK`), K3 (`con-leche`), or K4 (`con-ron`)** (permitting only `rc=124`/`134` resource limits on `tier_allowed` closures), and fails closed if `--stamp-con-ix` is invoked without an executable `verify-con-ix` binary.
 
 #### Exact `a1.elf` Cryptographic Consensus & Bare-Metal Stage-2 Execution
-- **Extractor self-test:** `python3 scripts/extract_rung1.py --self-test` → **PASS (`9/9`)**.
+- **Extractor self-test:** `python3 scripts/extract_rung1.py --self-test` → **PASS (`9/9`)**. *(Note: `scripts/extract_rung1.py` requires `python3` on `PATH`; inside a minimal Nix shell without `python3`, run `nix shell nixpkgs#python3 -c python3 scripts/extract_rung1.py --self-test`.)*
 - **Cross-format bit-exact consensus:** Extracting the RHS of `IxCC.Bootstrap.a1_elf_eq` from `a1_rung1.ixe` (`IxCK`-verified), `a1_rung1.ndjson` (`Lean 4`/`con-leche`/`con-ron`-verified), and `a1_capstone.ndjson` yielded three **bit-for-bit identical `3,235 B` ELF64 binaries**:
   - **Size:** `3,235` bytes (`a1_elf_length := rfl`, `∅` axioms)
   - **SHA-256:** `52900b00f6a45f5296efacd0359ed97167c45f26bcbd3847acfb7c60046a5e36`
@@ -170,15 +170,15 @@ Every single kernel was tested against deterministic 1-bit / type-corrupted proo
 
 ---
 
-## 5. Artifact Readiness: Final at `bcd1dbc430` vs Wave-3 Final-Tag Stamp
+## 5. Artifact Readiness & Frozen Release Digests
 
-| Artifact Class | Status at `bcd1dbc430` | Action at Final `0.6.0` Release Tag |
+| Artifact Class | Status | Frozen Digest / Action at Final `0.6.0-rc1` Release Tag |
 | --- | :---: | --- |
-| **Rung-1 `a1.elf` (`3,235 B`) & Stage-2 `b2m16_stage2.elf` / `verify-exe-stage2.elf`** | **FINAL** (4/4 kernels `RC=0`, `0` axioms) | Frozen; re-verified automatically by `scripts/bootstrap-4kernel.sh` |
+| **Rung-1 `a1.elf` (`3,235 B`) & Stage-2 `b2m16_stage2.elf` / `verify-exe-stage2.elf`** | **FINAL** (4/4 kernels `RC=0`, `0` axioms) | SHA-256 `52900b00...46a5e36`, `B2M16` `cb13d901...33d8ea5e`; re-verified automatically by `scripts/bootstrap-4kernel.sh` |
 | **`e2e-statement-lock --strict-release` (`16/16 strictProved`, `56/56` self-tests)** | **FINAL** (`16/16` Lean 4 + `IxCK`, `13/16` `con-leche` + `con-ron`) | Re-checked automatically by `scripts/bootstrap-4kernel.sh` |
-| **Pure-`v7` Formal Keys (`tools/formal-aiur.keys` post-`ad1eb9f302`) & Backing Closures** | **FINAL** (`5/5` Pure-`v7` keys incl. `*-zk` Lean↔Rust byte-equal via `CheckFormalKeys --check`; `ixvm-a`, `aggregation-v7`, `aggregation-v7-a` live-derived bit-exact; `ixvm-c` pin & allowlist verified) | Re-checked automatically by `scripts/bootstrap-4kernel.sh` |
-| **Wave-3 Binary #1: Self-Hosted `ixcc-gen1 == ixcc-gen2` Fixed Point** | **Wave-3 Final-Tag Stamp** | Re-stamp in `~2 min` at final tag with `--stamp-ixcc-gen1 <bin> --stamp-ixcc-gen2 <bin>` |
-| **Wave-3 Binary #2: Final Zero-C Static `con-ix` (`ELF64 \|\| E9 09`)** | **Wave-3 Final-Tag Stamp** | Re-stamp in `~2 min` at final tag with `--stamp-con-ix <bin>` (runs `verify-con-ix` + records SHA-256) |
+| **Pure-`v7` Formal Keys (`tools/formal-aiur.keys` @ `9d49f7a7eb`) & Backing Closures** | **FINAL** (`5/5` Pure-`v7` keys incl. `*-zk` + 5 Option 1A `DOM_V7_VK_AUTH` pins Lean↔Rust byte-equal via `CheckFormalKeys --check`) | Re-checked automatically by `scripts/bootstrap-4kernel.sh` |
+| **Self-Hosted 32-Stage `ixcc-gen2 == ixcc-gen3` Fixed Point (`IxCC/scripts/selfhost-ixcc.sh`)** | **LANDED (`7c9fe8d88e`)** (`32/32` stage `.o`s + `104,427,808 B` static zero-libc ELF64, `0` diff) | SHA-256 `351b4ab3de5d521b9e2e1345e3d2399e2cdf906e0dfe922815ade673116711af`, `B2M16` `5c4eaa87...d70a` (re-stamp at final tag via `--stamp-ixcc-gen1` / `--stamp-ixcc-gen2`) |
+| **Frozen Zero-C Static `con-ix-final-v5` (`ELF64 \|\| E9 09`, `43576d0c84`)** | **LANDED (`43576d0c84`)** (`10,805,720 B` `prod32`, `verify-con-ix PASS`, Ladder-3 `bootstrap-con-ix.sh PASS`, `Mathlib.cfka` `705,621/705,621 RC=0`) | SHA-256 `39df71a6ff582dde40277aa9fb6db919996b23273e937e21876d6bec9022488a` (re-stamp at final tag via `--stamp-con-ix`) |
 
 ---
 

@@ -163,17 +163,18 @@ def catalogMemberRoute (vctx? : Option FormalAggregate.VerifyContext)
   | none =>
     if compressed then .compressed (devKeysOuter := devKeysOuter) else .aggregate
 
-/-- Theorem attribution line for `ix verify --aggregate --ixc`: distinguishes standalone
-`CertiWHIR` (`F9 04` / `F9 05`, always `theorem: none` with zero retired-`v6` `OuterCompact`
-attribution), uncertified, `--dev-keys` outer, single-class non-`Catalog` roots, axiom-bearing
-or open-condition members, certified compiled-IxVM (raw vs historical `OuterCompact`
-transparent/ZK, dynamic vs `--fixed-ixvm-vk`), and handwritten routes. -/
+/-- Theorem attribution line for `ix verify --aggregate --ixc`: distinguishes bound Option D2
+`CertiWHIR` v2 (`certiWhirV2 = true`, verified pure-Lean via `WhirVerAir` against pinned
+`aggregation-v7*` keys), standalone legacy `v1` `CertiWHIR` (`certiWhir = true`, diagnostic only),
+uncertified, `--dev-keys` outer, single-class non-`Catalog` roots, axiom-bearing
+or open-condition members, certified compiled-IxVM, and handwritten routes. -/
 def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     (compressed : Bool := false) (zk : Bool := false)
     (devKeysOuter : Bool := vctx.devKeysOuter)
     (expected? : Option Ix.Claim := none)
     (memberClaims : Array Ix.Claim := #[])
-    (certiWhir : Bool := false) : String :=
+    (certiWhir : Bool := false)
+    (certiWhirV2 : Bool := false) : String :=
   let anyMemberHasAxioms := memberClaims.any fun c =>
     match Ix.Claim.context? c with
     | some ctx => ctx.axioms.isSome
@@ -185,10 +186,16 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     | _ => true
   let conditionalIntro := "theorem: none; catalog root acceptance alone does not supply an accepted witness tree. \
     Compiled leaves require checkLinked and clock checks for the same program. Conditional result: "
-  if certiWhir then
-    "theorem: none; CertiWHIR (F9 04 / F9 05) is a standalone PCS proximity envelope without \
-      Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding in Ix 0.6.0 (planned for \
-      0.7 Gauss); no soundness theorem covers F9 04 / F9 05 as a catalog root proof"
+  if certiWhirV2 then
+    let modeNote := if zk then "F9 05 ZOOK MSB ZK (< 560,000 B)" else "F9 04 transparent (< 512,000 B)"
+    s!"theorem: conditional (Option D2 WHIR-in-WHIR {modeNote}); verified pure-Lean by \
+      Cryptix.CertiWHIR.Hop4Air (WhirVerAir) against pinned aggregation-v7* verifying key \
+      (catalog root acceptance alone does not supply an accepted witness tree; see each \
+      member's statement above)"
+  else if certiWhir then
+    "theorem: none; CertiWHIR v1 (F9 04 / F9 05) is a standalone PCS proximity envelope without \
+      Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding; no soundness theorem covers \
+      legacy v1 envelopes as a catalog root proof"
   else if compressed && devKeysOuter then
     if vctx.uncertified then
       "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and verified under \
@@ -397,6 +404,30 @@ where
     if root.claim != expected then
       return .error s!"aggregate proof {address} states {root.claim}, not the catalog's \
         root {expected}"
+    if Ix.Cert.Whir.isWhirV2EnvelopePrefix root.wrapper.proof then
+      let zk := StarkShrinker.isCertiWhirZk root.wrapper.proof
+      let aggrProg :=
+        if vctx.fixedIxvmVk then
+          if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+        else FormalKeys.aggrV7Program
+      let claimsBytes :=
+        PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser root.wrapper.claim)
+      try
+        let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+          root.wrapper.proof vctx.vcfg.hooks.pureV7Stark?
+        let banner := WhirD2.formatVerifiedBanner (toString address) hdr root.wrapper.proof.size
+          (Ix.Claim.commit expected)
+        let catalogStmt :=
+          s!"  kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected}, \
+            {count} members, {constants} constants, each member's under its own role binding)\n  \
+            subject: the {count} members' claims, as admitted above\n  \
+            {catalogTheoremLine vctx (compressed := true) (zk := zk)
+              (devKeysOuter := p.hasFlag "dev-keys")
+              (expected? := some expected) (memberClaims := memberClaims) (certiWhirV2 := true)}\n  \
+            conditions: each member's, as admitted above"
+        return .ok (s!"{banner}\n{catalogStmt}", false)
+      catch e =>
+        return .error s!"pure-Lean Option D2 CertiWHIR v2 catalog verification of {address} failed: {e}"
     if StarkShrinker.isCertiWhir root.wrapper.proof then
       let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
       unless diagPcsOnly do

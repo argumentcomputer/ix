@@ -71,6 +71,14 @@ def compiledAggrProgram : String := "aggregation-v7-c"
 aggregation circuit (`MultiStark.FixedIxvmKey`, `aggregation-v7-a`). -/
 def ixvmAFixedAggrProgram : String := "aggregation-v7-a"
 
+/-- Standalone `vk-b2m16` key name pinning the canonical Option 1A (`DOM_V7_VK_AUTH`)
+`Hop 2.5` narrow-tiling Protocol `v7` verifying-key digest (`vk_auth_64`) for `aggregation-v7-a`. -/
+def hop25Tiling2V7AKey : String := "hop25-tiling2-v7-a-vk64"
+
+/-- Standalone `vk-b2m16` key name pinning the canonical Option 1A (`DOM_V7_VK_AUTH`)
+`Hop 2.5` narrow-tiling Protocol `v7` verifying-key digest (`vk_auth_64`) for `aggregation-v7-c`. -/
+def hop25Tiling2V7CKey : String := "hop25-tiling2-v7-c-vk64"
+
 private def isLowerHexChar (c : Char) : Bool :=
   ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
@@ -183,9 +191,10 @@ def parse (text : String) : Except String (Array Pin) := do
   let v7StandaloneVkB2m16 : Array String := #[
     "ixvm-a-vk64", "ixvm-a-zk-vk64", "ixvm-a-zk",
     "ixvm-c-vk64", "ixvm-c-zk-vk64", "ixvm-c-zk",
-    "aggregation-v7", "aggregation-v7-vk64", "aggregation-v7-zk-vk64", "aggregation-v7-zk",
-    "aggregation-v7-a", "aggregation-v7-a-vk64", "aggregation-v7-a-zk-vk64", "aggregation-v7-a-zk",
-    "aggregation-v7-c", "aggregation-v7-c-vk64", "aggregation-v7-c-zk-vk64", "aggregation-v7-c-zk",
+    "aggregation-v7", "aggregation-v7-vk64", "aggregation-v7-vk-auth64", "aggregation-v7-zk-vk64", "aggregation-v7-zk",
+    "aggregation-v7-a", "aggregation-v7-a-vk64", "aggregation-v7-a-vk-auth64", "aggregation-v7-a-zk-vk64", "aggregation-v7-a-zk",
+    "aggregation-v7-c", "aggregation-v7-c-vk64", "aggregation-v7-c-vk-auth64", "aggregation-v7-c-zk-vk64", "aggregation-v7-c-zk",
+    "hop25-tiling2-v7-a-vk64", "hop25-tiling2-v7-c-vk64",
     "frontend-parse-vk64", "frontend-parse-zk-vk64", "frontend-parse-zk",
     "frontend-elab-stx-vk64", "frontend-elab-stx-zk-vk64", "frontend-elab-stx-zk",
     "frontend-elab-vk64", "frontend-elab-zk-vk64", "frontend-elab-zk",
@@ -337,6 +346,26 @@ def pinnedV7AggrFor (program : String) : IO V7AggrPin := do
       fun e => s!"tools/formal-aiur.keys: {e}")
     | throw (IO.userError s!"tools/formal-aiur.keys pins no Protocol v7 {program} digests")
   return pin
+
+/-- Extract an optional standalone `vk-b2m16 <key> <128-hex>` digest (such as
+`hop25-tiling2-v7-a-vk64` or `hop25-tiling2-v7-c-vk64`) from `tools/formal-aiur.keys`
+text, after validating the whole file via `parse`. -/
+def parseStandaloneVkB2m16 (text key : String) : Except String (Option String) := do
+  let _ ← parse text
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.startsWith "vk-b2m16 " then
+      match line.splitOn " " with
+      | ["vk-b2m16", k, digest] =>
+        if k == key then return some digest
+      | _ => pure ()
+  return none
+
+/-- Look up an optional committed `Hop 2.5` narrow-tiling Option 1A `vk_auth_64` hex digest
+(`hop25-tiling2-v7-a-vk64` / `hop25-tiling2-v7-c-vk64`) from `tools/formal-aiur.keys`. -/
+def pinnedHop25Tiling2Vk64? (key : String) : IO (Option String) :=
+  IO.ofExcept ((parseStandaloneVkB2m16 Ix.FormalAiurKeys.text key).mapError
+    fun e => s!"tools/formal-aiur.keys: {e}")
 
 /-- The committed Protocol `v7` dynamic recursive aggregator pin from `tools/formal-aiur.keys`. -/
 def pinnedAggregationV7 : IO V7AggrPin :=

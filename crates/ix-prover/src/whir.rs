@@ -1,42 +1,49 @@
-//! Terminal `Cryptix.CertiWHIR` (`F9 04` transparent / `F9 05` ZOOK MSB-blinded
-//! `<500 KiB` ZK) Hop-4 proving and verification integration for `ix-prover`.
+//! Terminal `Cryptix.CertiWHIR` Option D2 (`WHIR-in-WHIR`, Option A `m_4 = 23`,
+//! `F9 04` transparent `< 512,000 B` / `F9 05` ZOOK MSB-blinded ZK `< 560,000 B`)
+//! configuration, bound proving, and verification integration for `ix-prover`.
 //!
-//! Links `whir-prover` (`../Cryptix/whir-prover`), enforces exact `Ix 0.6.0`
-//! framing (`[0xF9, 0x04, 0x00, 0x06]` / `[0xF9, 0x05, 0x00, 0x06]`), the
-//! strict `< 500 KiB` (`512_000` B) terminal proof size ceiling matching
-//! `Ix.Cert.MultiStark.Ep1WhirTerminal`, `64 B` keyed `BLAKE2b-512` leaf salts,
-//! and the `zk_seed.len() >= 32` entropy floor on caller-supplied seeds.
+//! Links W2's `whir-prover` (`../Cryptix/whir-prover`, real unforgeable `Hop 3`
+//! `PROG_VERIFY_BATCH_V7` + `Hop 4` `WhirVerAir`), enforces exact `Ix 0.6.0`
+//! framing (`[0xF9, 0x04, 0x00, 0x06]` / `[0xF9, 0x05, 0x00, 0x06]`), strict
+//! mode-aware envelope caps, `64 B` keyed `BLAKE2b-512` leaf salts, and the
+//! `zk_seed.len() >= 32` entropy floor on caller-supplied seeds.
 //!
-//! Includes [`WhirDevice`] (`Cpu` / `Cuda(i32)`) dispatch wired to
-//! `whir-prover/cuda` when built with `--features cuda`.
+//! All legacy dummy `hop4_witness_for_root_claim` / `prove_terminal_root` stubs
+//! have been removed: [`prove_bound_root_d2`] and [`verify_hop4`] exclusively
+//! prove and verify cryptographically bound Option D2 `WhirEnvelopeHeaderV2`
+//! (`envelopeVersion = 2`) envelopes!
 
 use stark_key::security::check_v7_zk_seed;
 pub use whir_prover::{
   Digest64, Ext5, HEADER_TRANSPARENT as WHIR_TRANSPARENT_HEADER,
-  HEADER_ZK as WHIR_ZK_HEADER, Hop4Instance, Hop4ProofStats, Hop4Witness, Val,
-  WhirParams, WhirProofStats,
+  HEADER_ZK as WHIR_ZK_HEADER, Hop4ProofStats, Val, WhirParams, WhirProofStats,
 };
 
-/// Strict `< 500 KiB` (`512_000` bytes) terminal Hop-4 `CertiWHIR` proof ceiling
-/// matching `Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirMaxProofBytes`.
-pub const WHIR_MAX_PROOF_BYTES: usize = 500 * 1024;
+use crate::whir_d2::{
+  Hop4Preset, WhirD2CompressConfig, WhirD2Compressor, WhirEnvelopeHeaderV2,
+  max_envelope_bytes_for_mode,
+};
 
-/// Default production 128-bit PQ query proof-of-work grinding bits (`qpow = 28`).
+/// Strict `< 500 KiB` (`512_000` bytes) terminal `F9 04` transparent proof ceiling.
+pub const WHIR_MAX_PROOF_BYTES: usize =
+  whir_prover::WHIR_MAX_TRANSPARENT_ENVELOPE_BYTES;
+
+/// Strict `< 550 KiB` (`560_000` bytes) terminal `F9 05` ZK proof ceiling (Option A `m_4 = 23`).
+pub const WHIR_MAX_ZK_PROOF_BYTES: usize = whir_prover::WHIR_MAX_ENVELOPE_BYTES;
+
+/// Default production 128-bit PQ transparent query PoW grinding bits (`qpow = 28`).
 pub const WHIR_DEFAULT_QUERY_POW_BITS: usize = 28;
 
 /// Per-leaf keyed `BLAKE2b-512` salt width (`64 B`) in `v7-whir-128-zk` (`F9 05`).
 pub const WHIR_ZK_LEAF_SALT_BYTES: usize =
   whir_prover::wire::ZK_LEAF_SALT_BYTES;
 
-/// Locked 128-bit PQ terminal `CertiWHIR` parameter families
-/// (`Ix.Cert.MultiStark.Ep1WhirTerminal.WhirTerminalPreset`).
+/// Locked 128-bit PQ terminal Option D2 `CertiWHIR` parameter families.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WhirPreset {
-  /// `v7-J`: transparent `[100, 70, 54, 44]` (`b0 = 5`), ZOOK MSB ZK
-  /// `[84, 61, 49, 41]` (`b0 = 6`, `~479 KiB < 500 KiB`).
+  /// `v7-J`: Option A `m_4 = 23` (`~449.2 KiB` trans, `~525.9 KiB` ZK).
   V7J,
-  /// `CDHZ25`: transparent `[106, 73, 56, 46]` (`b0 = 5`), ZOOK MSB ZK
-  /// `[86, 63, 50, 41]` (`b0 = 6`, `~489 KiB < 500 KiB`).
+  /// `CDHZ25`: Option A `m_4 = 23` (`~460.3 KiB` trans, `~527.5 KiB` ZK).
   Cdhz25,
 }
 
@@ -45,6 +52,13 @@ impl WhirPreset {
     match self {
       Self::V7J => "v7-J",
       Self::Cdhz25 => "CDHZ25",
+    }
+  }
+
+  pub const fn to_d2_preset(self) -> Hop4Preset {
+    match self {
+      Self::V7J => Hop4Preset::V7J,
+      Self::Cdhz25 => Hop4Preset::Cdhz25,
     }
   }
 
@@ -60,15 +74,15 @@ impl WhirPreset {
 
   pub fn transparent_params(self, query_pow_bits: usize) -> WhirParams {
     match self {
-      Self::V7J => WhirParams::v7_j_2p20(query_pow_bits),
-      Self::Cdhz25 => WhirParams::cdhz25_2p20(query_pow_bits),
+      Self::V7J => WhirParams::hop4_v7_j_transparent(query_pow_bits),
+      Self::Cdhz25 => WhirParams::hop4_cdhz25_transparent(query_pow_bits),
     }
   }
 
   pub fn zk_params(self, query_pow_bits: usize) -> WhirParams {
     match self {
-      Self::V7J => WhirParams::v7_j_2p20_zk(query_pow_bits),
-      Self::Cdhz25 => WhirParams::cdhz25_2p20_zk(query_pow_bits),
+      Self::V7J => WhirParams::hop4_v7_j_zk(query_pow_bits),
+      Self::Cdhz25 => WhirParams::hop4_cdhz25_zk(query_pow_bits),
     }
   }
 
@@ -86,7 +100,7 @@ pub enum WhirMode {
   /// Transparent `v7-whir-128` (`[0xF9, 0x04, 0x00, 0x06]`).
   Transparent,
   /// Hiding ZOOK MSB-blinded `v7-whir-128-zk` (`[0xF9, 0x05, 0x00, 0x06]`,
-  /// `64 B` keyed `BLAKE2b-512` leaf salts, `< 500 KiB`).
+  /// `64 B` keyed `BLAKE2b-512` leaf salts, `< 560,000 B`).
   Zk,
 }
 
@@ -100,6 +114,10 @@ impl WhirMode {
 
   pub const fn is_zk(self) -> bool {
     matches!(self, Self::Zk)
+  }
+
+  pub const fn max_envelope_bytes(self) -> usize {
+    max_envelope_bytes_for_mode(self.is_zk())
   }
 
   pub const fn label(self) -> &'static str {
@@ -171,7 +189,7 @@ impl WhirDevice {
   }
 }
 
-/// Complete configuration for terminal Hop-4 `CertiWHIR` proving & verification.
+/// Complete configuration for terminal Hop-4 Option D2 `CertiWHIR` proving & verification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhirConfig {
   pub preset: Option<WhirPreset>,
@@ -182,40 +200,24 @@ pub struct WhirConfig {
 }
 
 impl WhirConfig {
-  /// Locked production `v7-J` transparent Hop-4 config (`qpow = 28`, `< 500 KiB`).
+  /// Locked production Option A `v7-J` transparent Hop-4 config (`m_4 = 23, qpow = 28`).
   pub fn v7_j_transparent() -> Self {
-    Self::from_preset(
-      WhirPreset::V7J,
-      WhirMode::Transparent,
-      WHIR_DEFAULT_QUERY_POW_BITS,
-    )
+    Self::from_preset(WhirPreset::V7J, WhirMode::Transparent, 28)
   }
 
-  /// Locked production `v7-J` ZOOK MSB ZK Hop-4 config (`qpow = 28`, `< 500 KiB`).
+  /// Locked production Option A `v7-J` ZOOK MSB ZK Hop-4 config (`m_4 = 23, qpow = 32`).
   pub fn v7_j_zk() -> Self {
-    Self::from_preset(
-      WhirPreset::V7J,
-      WhirMode::Zk,
-      WHIR_DEFAULT_QUERY_POW_BITS,
-    )
+    Self::from_preset(WhirPreset::V7J, WhirMode::Zk, 32)
   }
 
-  /// Locked production `CDHZ25` transparent Hop-4 config (`qpow = 28`, `< 500 KiB`).
+  /// Locked production Option A `CDHZ25` transparent Hop-4 config (`m_4 = 23, qpow = 28`).
   pub fn cdhz25_transparent() -> Self {
-    Self::from_preset(
-      WhirPreset::Cdhz25,
-      WhirMode::Transparent,
-      WHIR_DEFAULT_QUERY_POW_BITS,
-    )
+    Self::from_preset(WhirPreset::Cdhz25, WhirMode::Transparent, 28)
   }
 
-  /// Locked production `CDHZ25` ZOOK MSB ZK Hop-4 config (`qpow = 28`, `< 500 KiB`).
+  /// Locked production Option A `CDHZ25` ZOOK MSB ZK Hop-4 config (`m_4 = 23, qpow = 34`).
   pub fn cdhz25_zk() -> Self {
-    Self::from_preset(
-      WhirPreset::Cdhz25,
-      WhirMode::Zk,
-      WHIR_DEFAULT_QUERY_POW_BITS,
-    )
+    Self::from_preset(WhirPreset::Cdhz25, WhirMode::Zk, 34)
   }
 
   pub fn from_preset(
@@ -269,7 +271,7 @@ impl WhirConfig {
   }
 }
 
-/// Verified output of terminal Hop-4 `CertiWHIR` proving (`F9 04` or `F9 05`).
+/// Verified output of bound Option D2 terminal `CertiWHIR` proving (`F9 04` or `F9 05`).
 #[derive(Clone, Debug)]
 pub struct WhirHop4Proof {
   pub mode: WhirMode,
@@ -278,224 +280,165 @@ pub struct WhirHop4Proof {
   pub proof: Vec<u8>,
   pub root0: Digest64,
   pub stats: Hop4ProofStats,
+  /// Intermediate verified standalone `F9 04` Transparent envelope (`< 512,000 B`)
+  /// emitted alongside `F9 05` ZK when `via_m24_bridge` runs (`Hop 3 -> Hop 4a -> Hop 4b`).
+  pub hop4a_transparent_proof: Option<Vec<u8>>,
 }
 
-/// Dispatch Hop-4 transparent proving on CPU or (when `feature = "cuda"` and
-/// `whir-prover/cuda` are linked) CUDA GPU.
-fn dispatch_hop4_transparent(
-  instance: &Hop4Instance,
-  witness: &Hop4Witness,
-  device: WhirDevice,
-) -> Result<(Vec<u8>, Digest64, Hop4ProofStats), String> {
-  match device {
-    WhirDevice::Cpu => {
-      Ok(whir_prover::prove_hop4_transparent(instance, witness))
-    },
-    WhirDevice::Cuda(id) => {
-      #[cfg(feature = "cuda")]
-      {
-        let configured = whir_prover::configured_device();
-        if id != configured {
-          return Err(format!(
-            "CertiWHIR CUDA device {id} does not match configured device {configured}; set WHIR_CUDA_DEVICE={id}"
-          ));
-        }
-        Ok(whir_prover::prove_hop4_transparent_cuda(instance, witness))
-      }
-      #[cfg(not(feature = "cuda"))]
-      {
-        let _ = id;
-        Err(
-          "CUDA device requested for CertiWHIR from a CPU build; build with --features cuda"
-            .into(),
-        )
-      }
-    },
-  }
-}
-
-/// Dispatch Hop-4 ZOOK MSB ZK proving on CPU or (when `feature = "cuda"` and
-/// `whir-prover/cuda` are linked) CUDA GPU.
-fn dispatch_hop4_zk(
-  instance: &Hop4Instance,
-  witness: &Hop4Witness,
-  device: WhirDevice,
-) -> Result<(Vec<u8>, Digest64, Hop4ProofStats), String> {
-  match device {
-    WhirDevice::Cpu => Ok(whir_prover::prove_hop4_zk(instance, witness)),
-    WhirDevice::Cuda(id) => {
-      #[cfg(feature = "cuda")]
-      {
-        let configured = whir_prover::configured_device();
-        if id != configured {
-          return Err(format!(
-            "CertiWHIR CUDA device {id} does not match configured device {configured}; set WHIR_CUDA_DEVICE={id}"
-          ));
-        }
-        Ok(whir_prover::prove_hop4_zk_cuda(instance, witness))
-      }
-      #[cfg(not(feature = "cuda"))]
-      {
-        let _ = id;
-        Err(
-          "CUDA device requested for CertiWHIR from a CPU build; build with --features cuda"
-            .into(),
-        )
-      }
-    },
-  }
-}
-
-/// Prove a terminal Hop-4 1-tree `pre`-free AIR + genuine GKR Rational LogUp +
-/// `CertiWHIR` proof (`F9 04` transparent or `F9 05` ZOOK MSB-blinded ZK).
+/// Prove and self-verify a real cryptographically bound Option D2 (`WHIR-in-WHIR`,
+/// `WhirEnvelopeHeaderV2`) proof for a Pure Protocol `v7` `PinnedBatchProof`
+/// (`1 <= shard_count <= 8`), running live `Hop 3` (`PROG_VERIFY_BATCH_V7`) and
+/// `Hop 4` (`WhirVerAir`, direct or `Hop 4a -> Hop 4b` bridged) inside `whir-prover`.
 ///
-/// Enforces:
-/// - device validation (`WhirDevice::Cuda` rejected on CPU builds),
-/// - `zk_seed.len() >= 32` whenever `config.mode == WhirMode::Zk` and `Some(seed)`,
-/// - exact 4-byte wire framing (`[0xF9, 0x04, 0x00, 0x06]` or `[0xF9, 0x05, 0x00, 0x06]`),
-/// - strict `< 500 KiB` (`WHIR_MAX_PROOF_BYTES`) ceiling when enabled.
-pub fn prove_hop4(
+/// Fails closed if `config.preset` is `None` (`WhirConfig::custom`) or if
+/// `config.params.query_pow_bits` disagrees with the locked Option A production preset
+/// (P2-3: never silently overrides caller geometry). When `config.mode` is ZK and
+/// `zk_seed` is `None`, draws fresh 32-byte OS CSPRNG entropy via `fill_os_csprng_seed`.
+pub fn prove_bound_root_d2(
   config: &WhirConfig,
-  witness: &Hop4Witness,
+  aggr_vk_bytes: &[u8],
+  claims_bytes: &[u8],
+  batch_proof_bytes: &[u8],
+  shard_count: usize,
   zk_seed: Option<&[u8]>,
+  require_pinned_vk: bool,
+) -> Result<WhirHop4Proof, String> {
+  prove_bound_root_d2_with_tier(
+    config,
+    aggr_vk_bytes,
+    claims_bytes,
+    batch_proof_bytes,
+    shard_count,
+    zk_seed,
+    require_pinned_vk,
+    None,
+  )
+}
+
+/// Variant of [`prove_bound_root_d2`] supporting an explicit `Hop3Tier` override
+/// (e.g. `Some(Hop3Tier::Shards5)` `m = 26` for `Hop 2.5` narrow-tiling 1-shard proofs).
+#[allow(clippy::too_many_arguments)]
+pub fn prove_bound_root_d2_with_tier(
+  config: &WhirConfig,
+  aggr_vk_bytes: &[u8],
+  claims_bytes: &[u8],
+  batch_proof_bytes: &[u8],
+  shard_count: usize,
+  zk_seed: Option<&[u8]>,
+  require_pinned_vk: bool,
+  hop3_tier_override: Option<crate::whir_d2::Hop3Tier>,
 ) -> Result<WhirHop4Proof, String> {
   config.validate()?;
-  if config.mode.is_zk()
-    && let Some(seed) = zk_seed
-  {
-    check_v7_zk_seed(seed)?;
-  }
-  if witness.cols.len() != config.params.num_cols {
-    return Err(format!(
-      "Hop-4 witness column count {} != params.num_cols {}",
-      witness.cols.len(),
-      config.params.num_cols
-    ));
-  }
-  let expected_len = 1usize << config.params.log_n;
-  for (ci, col) in witness.cols.iter().enumerate() {
-    if col.len() != expected_len {
-      return Err(format!(
-        "Hop-4 witness column {ci} length {} != 2^{} ({expected_len})",
-        col.len(),
-        config.params.log_n
-      ));
-    }
-  }
-  let instance = Hop4Instance { params: config.params.clone() };
-  let (proof, root0, stats) = match config.mode {
-    WhirMode::Transparent => {
-      dispatch_hop4_transparent(&instance, witness, config.device)?
-    },
-    WhirMode::Zk => dispatch_hop4_zk(&instance, witness, config.device)?,
+  let preset = config.preset.ok_or_else(|| {
+    "prove_bound_root_d2 requires a locked Option D2 preset (v7-j or cdhz25), not WhirConfig::custom"
+      .to_owned()
+  })?;
+  let d2_preset = preset.to_d2_preset();
+  let tier = match hop3_tier_override {
+    Some(ov) => ov,
+    None => crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
+      .map_err(|e| e.to_string())?,
   };
-  let expected_hdr = config.mode.header();
-  if !proof.starts_with(&expected_hdr) {
+  let expected_qpow: usize = if !config.mode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+    usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
+  } else {
+    usize::from(d2_preset.expected_prod_query_pow_bits(config.mode.is_zk()))
+  };
+  if config.params.query_pow_bits != expected_qpow {
     return Err(format!(
-      "Hop-4 proof framing mismatch: expected {:02X?}",
-      expected_hdr
+      "prove_bound_root_d2 refuses mismatched query_pow_bits={} for locked Option A preset {} ({}, tier={}): expected {}",
+      config.params.query_pow_bits,
+      preset.name(),
+      config.mode.label(),
+      tier.name(),
+      expected_qpow,
     ));
   }
-  if config.enforce_max_proof_bytes && proof.len() >= WHIR_MAX_PROOF_BYTES {
-    return Err(format!(
-      "terminal CertiWHIR proof size {} B violates <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap",
-      proof.len()
-    ));
-  }
+  let seed_arr: Option<[u8; 32]> = if config.mode.is_zk() {
+    match zk_seed {
+      Some(raw) => {
+        check_v7_zk_seed(raw)?;
+        let mut arr = [0u8; 32];
+        arr.copy_from_slice(&raw[..32]);
+        Some(arr)
+      },
+      None => Some(crate::whir_d2::fill_os_csprng_seed()?),
+    }
+  } else {
+    None
+  };
+  let d2_cfg = WhirD2CompressConfig {
+    preset: d2_preset,
+    mode: config.mode,
+    device: config.device,
+    zk_seed: seed_arr,
+    require_pinned_vk,
+    enforce_size_cap: config.enforce_max_proof_bytes,
+    enforce_prod_geometry: true,
+    panel_cols: None,
+    hop3_tier_override,
+  };
+  let comp = WhirD2Compressor::with_live_backend(d2_cfg);
+  let out = comp
+    .compress_batch_proof(aggr_vk_bytes, claims_bytes, batch_proof_bytes, shard_count)
+    .map_err(|e| e.to_string())?;
   Ok(WhirHop4Proof {
     mode: config.mode,
     preset: config.preset,
-    params: config.params.clone(),
-    proof,
-    root0,
-    stats,
+    params: out.header.hop4_whir_params(),
+    proof: out.envelope,
+    root0: out.hop4_root0,
+    stats: out.stats,
+    hop4a_transparent_proof: out.hop4a_transparent_envelope,
   })
 }
 
-/// Deterministically derive a bound Hop-4 witness from a verified root STARK's
-/// `(vk_digest_64, claim_digest_64)` pair using `BLAKE2b-512` (`B2M16`).
-pub fn hop4_witness_for_root_claim(
-  log_n: usize,
-  num_cols: usize,
-  vk_digest_64: &[u8; 64],
-  claim_digest_64: &[u8; 64],
-) -> Hop4Witness {
-  let mut preimage = Vec::with_capacity(24 + 64 + 64);
-  preimage.extend_from_slice(b"ix/v7/whir-terminal-bind");
-  preimage.extend_from_slice(vk_digest_64);
-  preimage.extend_from_slice(claim_digest_64);
-  let digest = ix_common::address::Address::hash(&preimage);
-  let seed = u64::from_le_bytes(digest.as_bytes()[..8].try_into().unwrap());
-  Hop4Witness::generate_valid_with_seed(log_n, num_cols, seed)
-}
-
-/// Prove and self-verify a `< 500 KiB` terminal `CertiWHIR` (`F9 04` or
-/// `F9 05`) Hop-4 proof bound to a verified root `(vk_digest_64, claim_digest_64)`.
-pub fn prove_terminal_root(
-  config: &WhirConfig,
-  vk_digest_64: &[u8; 64],
-  claim_digest_64: &[u8; 64],
-  zk_seed: Option<&[u8]>,
-) -> Result<WhirHop4Proof, String> {
-  config.validate()?;
-  let witness = hop4_witness_for_root_claim(
-    config.params.log_n,
-    config.params.num_cols,
-    vk_digest_64,
-    claim_digest_64,
-  );
-  let proven = prove_hop4(config, &witness, zk_seed)?;
-  let (verified_root0, _) = verify_hop4(config, &proven.proof)?;
-  if verified_root0 != proven.root0 {
-    return Err("terminal CertiWHIR self-verify root0 mismatch".into());
-  }
-  Ok(proven)
-}
-
-/// Verify a terminal Hop-4 `CertiWHIR` proof (`F9 04` transparent or `F9 05`
-/// ZOOK MSB-blinded ZK) fail-closed on CPU, returning `(root0, verify_ms)`.
+/// Verify a bound Option D2 `WhirEnvelopeHeaderV2` proof (`F9 04` transparent or
+/// `F9 05` ZOOK MSB-blinded ZK) fail-closed on CPU via `whir_prover::verify_hop4_bound_envelope_bridged`,
+/// rejecting legacy `v1` stubs, oversized envelopes, wrong mode/preset, and tampered proofs.
 pub fn verify_hop4(
   config: &WhirConfig,
   proof: &[u8],
 ) -> Result<(Digest64, f64), String> {
-  // Verification runs on CPU regardless of prover device.
-  match config.mode {
-    WhirMode::Transparent => {
-      config.params.validate().map_err(|e| format!("invalid WHIR params: {e:?}"))?
-    },
-    WhirMode::Zk => config
-      .params
-      .validate_zk()
-      .map_err(|e| format!("invalid WHIR-ZK params: {e:?}"))?,
-  }
-  if proof.len() < 4 {
-    return Err("CertiWHIR proof shorter than 4-byte framing header".into());
-  }
-  let expected_hdr = config.mode.header();
-  if proof[..4] != expected_hdr {
+  let enforce_prod = config.preset.is_some();
+  let hdr = WhirEnvelopeHeaderV2::decode(
+    proof,
+    enforce_prod,
+    config.enforce_max_proof_bytes,
+  )
+  .map_err(|e| e.to_string())?;
+  if hdr.zk != config.mode.is_zk() {
     return Err(format!(
-      "CertiWHIR header mismatch: expected {:02X?}, got {:02X?}",
-      expected_hdr,
-      &proof[..4]
+      "CertiWHIR mode mismatch: expected {}, got {}",
+      config.mode.label(),
+      if hdr.zk { "ZK (F9 05)" } else { "transparent (F9 04)" }
     ));
   }
-  if config.enforce_max_proof_bytes && proof.len() >= WHIR_MAX_PROOF_BYTES {
+  if let Some(expected_preset) = config.preset
+    && hdr.preset != expected_preset.to_d2_preset()
+  {
     return Err(format!(
-      "CertiWHIR proof size {} B exceeds <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap",
-      proof.len()
+      "CertiWHIR preset mismatch: expected {}, got {}",
+      expected_preset.name(),
+      hdr.preset.name()
     ));
   }
-  let instance = Hop4Instance { params: config.params.clone() };
-  match config.mode {
-    WhirMode::Transparent => whir_prover::verify_hop4_transparent(&instance, proof)
-      .map_err(|e| format!("CertiWHIR transparent verify failed: {e:?}")),
-    WhirMode::Zk => whir_prover::verify_hop4_zk(&instance, proof)
-      .map_err(|e| format!("CertiWHIR ZK verify failed: {e:?}")),
-  }
+  let custom_h4 = if enforce_prod { None } else { Some(&config.params) };
+  let (_, root0, verify_ms) = whir_prover::verify_hop4_bound_envelope_bridged(
+    proof,
+    &hdr.inner_vk_digest_64,
+    &hdr.claim_digest_64,
+    None,
+    None,
+    None,
+    custom_h4,
+    enforce_prod,
+  )
+  .map_err(|e| format!("CertiWHIR Option D2 verify failed: {e:?}"))?;
+  Ok((root0, verify_ms))
 }
 
-/// Output of direct multi-column `CertiWHIR` proving (`prove_whir_multi` /
-/// `prove_whir_zk_multi`).
+/// Output of direct multi-column `CertiWHIR` PCS opening (`prove_whir_columns`).
 #[derive(Clone, Debug)]
 pub struct WhirMultiProof {
   pub mode: WhirMode,
@@ -505,7 +448,7 @@ pub struct WhirMultiProof {
   pub stats: WhirProofStats,
 }
 
-/// Prove multi-column `CertiWHIR` opening directly (`F9 04` transparent or
+/// Prove multi-column `CertiWHIR` PCS opening directly (`F9 04` transparent or
 /// `F9 05` ZOOK MSB-blinded ZK) over `cols` at `eval_point`.
 pub fn prove_whir_columns(
   config: &WhirConfig,
@@ -514,11 +457,19 @@ pub fn prove_whir_columns(
   zk_seed: Option<&[u8]>,
 ) -> Result<WhirMultiProof, String> {
   config.validate()?;
-  if config.mode.is_zk()
-    && let Some(seed) = zk_seed
-  {
-    check_v7_zk_seed(seed)?;
-  }
+  let seed_arr: Option<[u8; 32]> = if config.mode.is_zk() {
+    match zk_seed {
+      Some(raw) => {
+        check_v7_zk_seed(raw)?;
+        let mut arr = [0u8; 32];
+        arr.copy_from_slice(&raw[..32]);
+        Some(arr)
+      },
+      None => Some(crate::whir_d2::fill_os_csprng_seed()?),
+    }
+  } else {
+    None
+  };
   if cols.len() != config.params.num_cols {
     return Err(format!(
       "column count {} != params.num_cols {}",
@@ -540,7 +491,13 @@ pub fn prove_whir_columns(
       },
       WhirMode::Zk => {
         let (p, r0, targets, _mask_target, stats) =
-          whir_prover::prove_whir_zk(&config.params, cols, eval_point, true);
+          whir_prover::prove_whir_zk_seeded(
+            &config.params,
+            cols,
+            eval_point,
+            true,
+            seed_arr.as_ref(),
+          );
         (p, r0, targets, stats)
       },
     },
@@ -553,7 +510,13 @@ pub fn prove_whir_columns(
             .prove_whir(&config.params, cols, eval_point, true)
             .map_err(|e| format!("CertiWHIR CUDA prove failed: {e}"))?,
           WhirMode::Zk => ctx
-            .prove_whir_zk(&config.params, cols, eval_point, true)
+            .prove_whir_zk_seeded(
+              &config.params,
+              cols,
+              eval_point,
+              true,
+              seed_arr.as_ref(),
+            )
             .map(|(p, r0, targets, _mask_target, stats)| {
               (p, r0, targets, stats)
             })
@@ -570,16 +533,17 @@ pub fn prove_whir_columns(
       }
     },
   };
-  if config.enforce_max_proof_bytes && proof.len() >= WHIR_MAX_PROOF_BYTES {
+  let cap = config.mode.max_envelope_bytes();
+  if config.enforce_max_proof_bytes && proof.len() >= cap {
     return Err(format!(
-      "CertiWHIR multi-column proof size {} B violates <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap",
+      "CertiWHIR multi-column proof size {} B violates < {cap} B cap",
       proof.len()
     ));
   }
   Ok(WhirMultiProof { mode: config.mode, proof, root0, targets, stats })
 }
 
-/// Verify a direct multi-column `CertiWHIR` proof (`F9 04` transparent or
+/// Verify a direct multi-column `CertiWHIR` PCS proof (`F9 04` transparent or
 /// `F9 05` ZOOK MSB-blinded ZK) fail-closed.
 pub fn verify_whir_columns(
   config: &WhirConfig,
@@ -590,9 +554,10 @@ pub fn verify_whir_columns(
   if proof.len() < 4 || proof[..4] != config.mode.header() {
     return Err("CertiWHIR multi-column proof framing header mismatch".into());
   }
-  if config.enforce_max_proof_bytes && proof.len() >= WHIR_MAX_PROOF_BYTES {
+  let cap = config.mode.max_envelope_bytes();
+  if config.enforce_max_proof_bytes && proof.len() >= cap {
     return Err(format!(
-      "CertiWHIR multi-column proof size {} B exceeds <500 KiB cap",
+      "CertiWHIR multi-column proof size {} B exceeds < {cap} B cap",
       proof.len()
     ));
   }
@@ -619,26 +584,13 @@ mod tests {
   use super::*;
   use multi_stark::p3_field::PrimeCharacteristicRing;
 
-  fn small_hop4_params(zk: bool) -> WhirParams {
-    WhirParams {
-      log_n: 13,
-      num_cols: 20,
-      initial_log_inv_rate: if zk { 4 } else { 3 },
-      folding_factor: 3,
-      domain_shrink: 1,
-      final_log_len: 4,
-      ood_samples: 2,
-      query_pow_bits: 4,
-      queries: vec![12, 8, 6],
-    }
-  }
-
   #[test]
   fn preset_and_device_guards_match_spec() {
     assert_eq!(WHIR_TRANSPARENT_HEADER, [0xF9, 0x04, 0x00, 0x06]);
     assert_eq!(WHIR_ZK_HEADER, [0xF9, 0x05, 0x00, 0x06]);
     assert_eq!(WHIR_ZK_LEAF_SALT_BYTES, 64);
     assert_eq!(WHIR_MAX_PROOF_BYTES, 512_000);
+    assert_eq!(WHIR_MAX_ZK_PROOF_BYTES, 560_000);
 
     for cfg in [
       WhirConfig::v7_j_transparent(),
@@ -646,7 +598,8 @@ mod tests {
       WhirConfig::cdhz25_transparent(),
       WhirConfig::cdhz25_zk(),
     ] {
-      cfg.validate().expect("production preset must validate");
+      cfg.validate().expect("production Option A preset must validate");
+      assert_eq!(cfg.params.log_n, 23);
     }
     assert_eq!(WhirPreset::parse("v7-j").unwrap(), WhirPreset::V7J);
     assert_eq!(WhirPreset::parse("CDHZ25").unwrap(), WhirPreset::Cdhz25);
@@ -661,49 +614,21 @@ mod tests {
   }
 
   #[test]
-  fn hop4_transparent_and_zk_prove_verify_and_negative_controls() {
-    let wit = Hop4Witness::generate_valid(13, 20);
-
-    // 1. Transparent Hop-4 (`F9 04`)
-    let cfg_t = WhirConfig::custom(WhirMode::Transparent, small_hop4_params(false));
-    let proven_t = prove_hop4(&cfg_t, &wit, None).expect("prove hop4 trans");
-    assert_eq!(detect_whir_mode(&proven_t.proof), Some(WhirMode::Transparent));
-    assert!(proven_t.proof.len() < WHIR_MAX_PROOF_BYTES);
-    let (vr_t, _) = verify_hop4(&cfg_t, &proven_t.proof).expect("verify trans");
-    assert_eq!(vr_t, proven_t.root0);
-
-    // Wrong mode header (`F9 05` verifier on `F9 04` proof) rejected.
-    let cfg_z = WhirConfig::custom(WhirMode::Zk, small_hop4_params(true));
-    assert!(verify_hop4(&cfg_z, &proven_t.proof).is_err());
-
-    // Tampered last byte & trailing byte rejected.
-    let mut bad_t = proven_t.proof.clone();
-    *bad_t.last_mut().unwrap() ^= 1;
-    assert!(verify_hop4(&cfg_t, &bad_t).is_err());
-    let mut trail_t = proven_t.proof;
-    trail_t.push(0);
-    assert!(verify_hop4(&cfg_t, &trail_t).is_err());
-
-    // 2. Hiding ZOOK MSB Hop-4 (`F9 05`, `64 B` salt + `zk_seed.len() >= 32`)
-    let err = prove_hop4(&cfg_z, &wit, Some(&[0xAAu8; 31]))
-      .expect_err("short zk_seed < 32 B must be rejected");
-    assert!(err.contains("seed too short"), "{err}");
-
-    let proven_z =
-      prove_hop4(&cfg_z, &wit, Some(&[0xAAu8; 32])).expect("prove hop4 zk");
-    assert_eq!(detect_whir_mode(&proven_z.proof), Some(WhirMode::Zk));
-    assert!(proven_z.proof.len() < WHIR_MAX_PROOF_BYTES);
-    let (vr_z, _) = verify_hop4(&cfg_z, &proven_z.proof).expect("verify zk");
-    assert_eq!(vr_z, proven_z.root0);
-
-    // Tamper & header-swap negative controls.
-    assert!(verify_hop4(&cfg_t, &proven_z.proof).is_err());
-    let mut bad_z = proven_z.proof.clone();
-    *bad_z.last_mut().unwrap() ^= 1;
-    assert!(verify_hop4(&cfg_z, &bad_z).is_err());
-    let mut bad_ver = proven_z.proof;
-    bad_ver[2] = 0x01;
-    assert!(verify_hop4(&cfg_z, &bad_ver).is_err());
+  fn verify_hop4_rejects_v1_stubs_and_malformed_envelopes() {
+    let cfg = WhirConfig::v7_j_zk();
+    // Legacy v1 stub (envelopeVersion = 1) must fail closed.
+    let mut v1 = vec![0u8; 200];
+    v1[0..4].copy_from_slice(&WHIR_ZK_HEADER);
+    v1[4] = 5;
+    v1[5] = 1;
+    v1[6..8].copy_from_slice(&20u16.to_le_bytes());
+    v1[8] = 28;
+    v1[9] = 20;
+    v1[10] = 1;
+    v1[11] = 1; // v1!
+    v1[12] = 64;
+    let err = verify_hop4(&cfg, &v1).expect_err("v1 stub must be rejected");
+    assert!(err.contains("envelopeVersion") || err.contains("v1"), "{err}");
   }
 
   #[test]
@@ -731,15 +656,31 @@ mod tests {
     );
 
     let cfg_z = WhirConfig::custom(WhirMode::Zk, params);
+    // P1-1: short, all-zero, and constant seeds must fail closed; OS CSPRNG (`None`) and diverse seeds pass.
     assert!(
       prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[1u8; 16])).is_err()
     );
-    let pz = prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[1u8; 32]))
+    assert!(
+      prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[0u8; 32])).is_err()
+    );
+    assert!(
+      prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[1u8; 32])).is_err()
+    );
+    let diverse_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 17 + 3) & 0xFF).unwrap());
+    let pz = prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&diverse_seed))
       .expect("prove multi zk");
     assert_eq!(
       verify_whir_columns(&cfg_z, &pz.proof, &eval_point, &pz.targets)
         .expect("verify multi zk"),
       pz.root0
+    );
+    let pz_os = prove_whir_columns(&cfg_z, &cols, &eval_point, None)
+      .expect("prove multi zk with OS CSPRNG");
+    assert_eq!(
+      verify_whir_columns(&cfg_z, &pz_os.proof, &eval_point, &pz_os.targets)
+        .expect("verify multi zk OS CSPRNG"),
+      pz_os.root0
     );
     let mut bad_targets = pz.targets;
     bad_targets[0] += Ext5::ONE;
@@ -747,5 +688,18 @@ mod tests {
       verify_whir_columns(&cfg_z, &pz.proof, &eval_point, &bad_targets)
         .is_err()
     );
+
+    // P2-3: `prove_bound_root_d2` refuses `WhirConfig::custom` and mismatched `qpow` overrides.
+    let err_custom = prove_bound_root_d2(&cfg_z, &[], &[], &[], 1, None, false)
+      .expect_err("WhirConfig::custom must be rejected by prove_bound_root_d2");
+    assert!(err_custom.contains("WhirConfig::custom"), "{err_custom}");
+    let bad_qpow_cfg = WhirConfig::from_preset(WhirPreset::Cdhz25, WhirMode::Zk, 28);
+    let err_qpow = prove_bound_root_d2(&bad_qpow_cfg, &[], &[], &[], 1, None, false)
+      .expect_err("mismatched qpow must be rejected by prove_bound_root_d2");
+    assert!(err_qpow.contains("query_pow_bits=28"), "{err_qpow}");
+    let bad_seed_cfg = WhirConfig::cdhz25_zk();
+    let err_zero_seed = prove_bound_root_d2(&bad_seed_cfg, &[], &[], &[], 1, Some(&[0u8; 32]), false)
+      .expect_err("all-zero seed must be rejected by prove_bound_root_d2");
+    assert!(err_zero_seed.contains("all-zero"), "{err_zero_seed}");
   }
 }

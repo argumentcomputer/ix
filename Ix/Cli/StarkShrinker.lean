@@ -46,29 +46,29 @@ def isCertiWhir (proof : ByteArray) : Bool :=
 def isCertiWhirZk (proof : ByteArray) : Bool :=
   Ix.Cert.V7.isWhirZkEnvelopePrefix proof
 
-/-- Release FFI entrypoint for `CertiWHIR` (`F9 04` / `F9 05`) compression: **FAILS CLOSED
-unconditionally in Ix 0.6.0** because `F9 04` / `F9 05` is a standalone PCS proximity envelope
-without Hop-4 `aggregation-v7` STARK-verifier AIR/GKR circuit binding (planned for 0.7 Gauss). -/
+/-- Release Option D2 (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`) compression FFI entrypoint:
+cryptographically verifies `innerProof` against `(innerVk, innerClaims)` in Rust
+(`multi_stark::System::verify_batch_statement`), enforces pinned `aggregation-v7{,-a,-c}-vk64`,
+proves `Hop 3` (`PROG_VERIFY_BATCH_V7`) + `Hop 4` (`WhirVerAir`), enforces strict mode-aware
+caps (`< 512,000 B` `F9 04` Transparent / `< 560,000 B` `F9 05` ZK), and self-verifies. -/
 @[extern "rs_certiwhir_compress_v7"]
 opaque compressV7CertiWhirRaw
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
   IO ByteArray
 
-/-- **DIAGNOSTIC PCS-ONLY (NOT A CLAIM PROOF IN 0.6.0):** Verify `innerProof` cryptographically
-against `(innerVk, innerClaims)` in Rust (`multi_stark::System::verify_batch_statement`), then
-emit a standalone `< 500 KiB` `CertiWHIR` (`F9 04` transparent or `F9 05` ZOOK MSB ZK) PCS
-proximity envelope. Used only by `ix dev compress --diagnostic-pcs-only` (rejected by release
-`ix verify`). -/
+/-- Developer Option D2 (`WHIR-in-WHIR`) compression FFI entrypoint permitting unpinned dev keys
+while STILL cryptographically verifying `innerProof` and running real bound `Hop 3` + `Hop 4`
+proving (`WhirEnvelopeHeaderV2`, zero unbound `v1` PCS stubs). -/
 @[extern "rs_certiwhir_compress_v7_diagnostic"]
 opaque compressV7CertiWhirDiagnosticRaw
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
   IO ByteArray
 
-/-- Release Rust verifier entrypoint for `CertiWHIR` (`F9 04` / `F9 05`) envelopes: **FAILS
-CLOSED unconditionally in Ix 0.6.0** because `F9 04` / `F9 05` carries no Hop-4
-`aggregation-v7` STARK-verifier AIR/GKR circuit binding yet (planned for 0.7 Gauss). -/
+/-- Rust Option D2 (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`) verifier FFI entrypoint
+(cross-check / dev helper; release `ix verify` verifies `F9 04` / `F9 05` v2 envelopes purely
+in Lean via `Ix.Cert.Whir.BoundVerifier`, zero FFI). -/
 @[extern "rs_certiwhir_verify_v7"]
 opaque verifyV7CertiWhirRaw
   (expectedInnerVkDigest64 innerClaims envelope : @& ByteArray) :

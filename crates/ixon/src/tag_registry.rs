@@ -6,14 +6,15 @@
 //! - `E0..E7` core claims & commitments (`.ixe` moved to `E9 00`).
 //! - `E8 00..25` extended claims & preimages (fixing `E8 0D..10` drift; `E8 0C`
 //!   `RoleTableV6` superseding deprecated migration-only `E8 03`; `E8 11`
-//!   reserved for `AccFfiClaim` per `jcb/ix-0.6`).
-//! - `E9 00..16, 18..23` containers, manifests, typed reports, pins, tensor blobs,
-//!   sidecars, and IxDE 0.7 / Infra objects (`E9 17` reserved for
-//!   `AccFfiArtifact` per `jcb/ix-0.6`; `E9 18..23` allocate `WikiPageOp`..`InfraWalEntry`).
+//!   versioned 4-byte `AccFfiClaim`).
+//! - `E9 00..23` containers, manifests, typed reports, pins, tensor blobs,
+//!   sidecars, `.ixffi` (`E9 17` `AccFfiArtifact`), and IxDE 0.7 / Infra
+//!   objects (`E9 18..23` `WikiPageOp`..`InfraWalEntry`).
 //! - `EA 00..14` identity, network, RPC & sealed envelopes.
 //! - `F0..F5`/`F7` core proofs (`F6` retired).
 //! - `F8 00..42` extended proofs & `H-CBPT` Merkle proofs.
-//! - `F9 00..02, 04..05, 10..11, 20..22` proof-system & signature payloads with pure total
+//! - `F9 00..02, 04..05, 10..11, 20..22` proof-system & signature payloads (incl. `F9 04`
+//!   `CertiWhirV7_128` & `F9 05` `CertiWhirV7_128Zk`) with pure total
 //!   [`security_level_of`].
 
 use core::fmt;
@@ -81,6 +82,8 @@ pub enum ObjectTag {
   EvalAssumption,
   LinkedCircuitEntry,
   CircuitMeta,
+  /// Argument-Carrying FFI claim (`E8 11`, carries 2-byte `IxVersion` → 4-byte header).
+  AccFfiClaim,
   IxnsAuthClaim,
   IxnsDelegationClaim,
   IxnsRootClaim,
@@ -111,7 +114,8 @@ pub enum ObjectTag {
   TensorBlob,
   IxhBinderHints,
   IxsplitPlan,
-  // E9 17 reserved for `AccFfiArtifact` per `jcb/ix-0.6`
+  /// Argument-Carrying FFI artifact (`.ixffi`, `E9 17`, 4-byte versioned header).
+  AccFfiArtifact,
   WikiPageOp,
   IssueOp,
   ReviewRecord,
@@ -207,10 +211,10 @@ pub const fn security_level_of(tag: CryptoPayloadTag) -> SecurityLevel {
 }
 
 impl ObjectTag {
-  /// Ordered slice of all 103 allocated `Ix 1.0` enum entries
-  /// (102 non-test-only slots; 102 non-deprecated slots; 101 strict production slots
+  /// Ordered slice of all 105 allocated `Ix 0.7` / `Ix 1.0` enum entries
+  /// (104 non-test-only slots; 104 non-deprecated slots; 103 strict production slots
   /// excluding test-only `F9 11` and deprecated migration-only `E8 03`).
-  pub const ALL: [Self; 103] = [
+  pub const ALL: [Self; 105] = [
     Self::Comm,
     Self::AssumptionTree,
     Self::EvalClaim,
@@ -229,6 +233,7 @@ impl ObjectTag {
     Self::EvalAssumption,
     Self::LinkedCircuitEntry,
     Self::CircuitMeta,
+    Self::AccFfiClaim,
     Self::IxnsAuthClaim,
     Self::IxnsDelegationClaim,
     Self::IxnsRootClaim,
@@ -258,6 +263,7 @@ impl ObjectTag {
     Self::TensorBlob,
     Self::IxhBinderHints,
     Self::IxsplitPlan,
+    Self::AccFfiArtifact,
     Self::WikiPageOp,
     Self::IssueOp,
     Self::ReviewRecord,
@@ -338,6 +344,7 @@ impl ObjectTag {
       Self::EvalAssumption => &[0xE8, 0x0E],
       Self::LinkedCircuitEntry => &[0xE8, 0x0F],
       Self::CircuitMeta => &[0xE8, 0x10],
+      Self::AccFfiClaim => &[0xE8, 0x11],
       Self::IxnsAuthClaim => &[0xE8, 0x20],
       Self::IxnsDelegationClaim => &[0xE8, 0x21],
       Self::IxnsRootClaim => &[0xE8, 0x22],
@@ -367,6 +374,7 @@ impl ObjectTag {
       Self::TensorBlob => &[0xE9, 0x14],
       Self::IxhBinderHints => &[0xE9, 0x15],
       Self::IxsplitPlan => &[0xE9, 0x16],
+      Self::AccFfiArtifact => &[0xE9, 0x17],
       Self::WikiPageOp => &[0xE9, 0x18],
       Self::IssueOp => &[0xE9, 0x19],
       Self::ReviewRecord => &[0xE9, 0x1A],
@@ -440,10 +448,12 @@ impl ObjectTag {
     }
   }
 
-  /// True iff the header carries an outer 2-byte [`IxVersion`].
+  /// True iff the header carries an outer 2-byte [`IxVersion`]
+  /// (banks `E9`, `EA`, `F9`, plus versioned `E8 11` [`ObjectTag::AccFfiClaim`]).
   #[inline]
   pub const fn carries_ix_version(self) -> bool {
-    matches!(self.bank(), TagBank::E9 | TagBank::Ea | TagBank::F9)
+    matches!(self, Self::AccFfiClaim)
+      || matches!(self.bank(), TagBank::E9 | TagBank::Ea | TagBank::F9)
   }
 
   /// True iff banned in production verification.
@@ -603,6 +613,7 @@ const fn decode_e8(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x0E => Ok(ObjectTag::EvalAssumption),
     0x0F => Ok(ObjectTag::LinkedCircuitEntry),
     0x10 => Ok(ObjectTag::CircuitMeta),
+    0x11 => Ok(ObjectTag::AccFfiClaim),
     0x20 => Ok(ObjectTag::IxnsAuthClaim),
     0x21 => Ok(ObjectTag::IxnsDelegationClaim),
     0x22 => Ok(ObjectTag::IxnsRootClaim),
@@ -638,7 +649,7 @@ const fn decode_e9(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x14 => Ok(ObjectTag::TensorBlob),
     0x15 => Ok(ObjectTag::IxhBinderHints),
     0x16 => Ok(ObjectTag::IxsplitPlan),
-    // 0x17 reserved for `AccFfiArtifact` per `jcb/ix-0.6`
+    0x17 => Ok(ObjectTag::AccFfiArtifact),
     0x18 => Ok(ObjectTag::WikiPageOp),
     0x19 => Ok(ObjectTag::IssueOp),
     0x1A => Ok(ObjectTag::ReviewRecord),
@@ -848,5 +859,5 @@ const fn all_wire_bytes_disjoint() -> bool {
   true
 }
 
-// Compile-time check: all 103 allocated tags have distinct wire bytes.
+// Compile-time check: all 105 allocated tags have distinct wire bytes.
 const _: () = assert!(all_wire_bytes_disjoint());

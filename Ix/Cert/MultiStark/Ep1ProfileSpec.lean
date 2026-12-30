@@ -7,20 +7,23 @@ import Ix.Cert.MultiStark.OuterCompact
 import Cryptix.CertiFRI.P3.V7Params
 import Cryptix.CertiWHIR.Params
 
-/-! # Mode `0x03` Endpoint-1 5-Profile Spec & `CertiWHIR` `<500 KiB` Terminal (`Ix.Cert.MultiStark.Ep1ProfileSpec`)
+/-! # Mode `0x03` Endpoint-1 5-Profile Spec & Standalone `m=20` `CertiWHIR` Terminal (`Ix.Cert.MultiStark.Ep1ProfileSpec`)
 
 Unified, Mathlib-free algebraic and wire specification for ALL shipped Mode `0x03`
-Endpoint-1 profiles (`fast`, `fastLb5`, `compact`, `balanced`, `zk`) PLUS the Hop-4
-`Cryptix.CertiWHIR` ZOOK MSB terminal option (`zkWhir`, `[0xF9, 0x05, 0x00, 0x06]`, `<500 KiB`):
+Endpoint-1 profiles (`fast`, `fastLb5`, `compact`, `balanced`, `zk`) PLUS the standalone
+`m=20` `Cryptix.CertiWHIR` ZOOK MSB PCS option (`zkWhir`, `[0xF9, 0x05, 0x00, 0x06]`,
+`479–489 KiB < 512,000 B` standalone PCS; full bound Option D2 `WHIR-in-WHIR` Hop-4 `m=23`
+production envelopes in `Ix.Cert.Whir.EnvelopeV2` enforce `< 512,000 B` / `< 500 KiB`
+Transparent `F9 04` and `< 560,000 B` / `< 550 KiB` ZK `F9 05`, `~526–530 KiB`):
 
 | `Ep1Profile` | CLI Name | Wire Code | Header Prefix | Inner (`≤ 4,096` shards) | EP-1 PCS Parameters | Target Proof Cap |
 |---|---|---:|---|---|---|---|
 | `.fast` | `fast` | `0x00` | `F9 00 00 06` | `CDHZ25` `lb=3, q=187` (`+ lb=2, q=280` Johnson) | `CDHZ25` `lb=4, mla=3, fln=8, q=136` | Transparent fastest prove |
 | `.fastLb5` | `fast-lb5` | `0x01` | `F9 00 00 06` | `CDHZ25` `lb=3, q=187` | `CDHZ25` `lb=5, mla=3, fln=8, q=112` | Transparent fastest verify |
-| `.compact` | `compact` | `0x02` | `F9 00 00 06` (`+ F9 04 00 06` WHIR opt) | `CDHZ25` `lb=4, q=142` | `CDHZ25` `lb=4, q=136` + WHIR `v7J [100,70,54,44]` (`424 KiB`) | `< 500 KiB` |
+| `.compact` | `compact` | `0x02` | `F9 00 00 06` (`+ F9 04 00 06` WHIR opt) | `CDHZ25` `lb=4, q=142` | `CDHZ25` `lb=4, q=136` + WHIR `v7J [100,70,54,44]` (`425 KiB` standalone `m=20` PCS) | `< 512,000 B` (`< 500 KiB`) |
 | `.balanced` | `balanced` | `0x03` | `F9 00 00 06` | `CDHZ25` `lb=4, q=142` | `CDHZ25` `lb=4, mla=3, fln=8, q=136` | Balanced prove/size |
 | `.zk` | `zk` | `0x04` | `F9 02 00 06` | `CDHZ25` `lb=4, q=142` | `v7-128-zk` `lb=4, q=136`, `64 B` leaf salts, `fixedOuterShape=true` | Hiding FRI-ZK |
-| `.zkWhir` | `whir-zk` | `0x05` | `F9 05 00 06` | `CDHZ25` `lb=4, q=142` | `v7-whir-128-zk` ZOOK MSB: `v7J .zk [84,61,49,41]` (`479 KiB`) / `cdhz25 .zk [86,63,50,41]` (`489 KiB`) | **`< 500 KiB`** |
+| `.zkWhir` | `whir-zk` | `0x05` | `F9 05 00 06` | `CDHZ25` `lb=4, q=142` | `v7-whir-128-zk` ZOOK MSB: `v7J .zk [84,61,49,41]` (`479 KiB`) / `cdhz25 .zk [86,63,50,41]` (`489 KiB`) standalone `m=20` PCS (bound Option D2 `m=23` `F9 05` `< 560,000 B` / `< 550 KiB`) | **`< 512,000 B` PCS / `< 560,000 B` Option D2 `m=23` ZK** |
 
 Provides:
 - `Ep1Profile` enum + bijective `wireCode`/`ofWireCode?` and `cliName`/`ofCliName?` codecs;
@@ -46,19 +49,22 @@ open Cryptix.CertiWHIR
 /-- Canonical Endpoint-1 Mode byte (`0x03`). -/
 def ep1ModeByte : UInt8 := 0x03
 
-/-- Strict `< 500 KiB` proof ceiling (`500 * 1024 = 512,000` bytes) for Hop-4 WHIR terminal profiles. -/
+/-- Strict `< 500 KiB` (`512,000` B) ceiling for standalone `m=20` PCS proofs (and bound Option D2
+`F9 04` transparent envelopes); production bound Option D2 `m=23` ZK (`F9 05`) envelopes enforce
+`< 560,000 B` (`< 550 KiB`, `Ix.Cert.Whir.EnvelopeV2`). -/
 def ep1WhirMaxProofKiB : Nat := 500
 
-/-- Strict `< 500 KiB` proof ceiling in bytes (`512,000` bytes). -/
+/-- Strict `< 500 KiB` (`512,000` B) ceiling in bytes for standalone `m=20` PCS proofs
+(bound Option D2 `F9 04` transparent `< 512,000 B`, `F9 05` `m=23` ZK `< 560,000 B`). -/
 def ep1WhirMaxProofBytes : Nat := ep1WhirMaxProofKiB * 1024
 
-/-- Expected Hop-4 ZOOK MSB proof size for `v7JParams .zk` (`[84, 61, 49, 41]`): `479 KiB < 500 KiB`. -/
+/-- Expected standalone `m=20` PCS ZOOK MSB proof size for `v7JParams .zk` (`[84, 61, 49, 41]`): `479 KiB < 500 KiB`. -/
 def ep1WhirV7JZkProofKiB : Nat := 479
 
-/-- Expected Hop-4 ZOOK MSB proof size for `cdhz25Params .zk` (`[86, 63, 50, 41]`): `489 KiB < 500 KiB`. -/
+/-- Expected standalone `m=20` PCS ZOOK MSB proof size for `cdhz25Params .zk` (`[86, 63, 50, 41]`): `489 KiB < 500 KiB`. -/
 def ep1WhirCdhz25ZkProofKiB : Nat := 489
 
-/-- Expected Hop-4 transparent WHIR proof size for `v7JParams .transparent` (`[100, 70, 54, 44]`): `425 KiB < 500 KiB`. -/
+/-- Expected standalone `m=20` PCS transparent WHIR proof size for `v7JParams .transparent` (`[100, 70, 54, 44]`): `425 KiB < 500 KiB`. -/
 def ep1WhirV7JTransparentProofKiB : Nat := 425
 
 /-- All shipped Mode `0x03` Endpoint-1 profiles (`fast`, `fastLb5`, `compact`, `balanced`, `zk`)

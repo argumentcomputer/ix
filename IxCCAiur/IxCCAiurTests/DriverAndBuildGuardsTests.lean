@@ -2051,11 +2051,13 @@ def suite : LSpec.Spec := LSpec.describe "ConcreteArtifactWitness" do
   )
   LSpec.itCheck "guard_009: matchesPinJson rejects vectorized flip" (fun () =>
     s6ConcretePin_blake3Slope63.matchesPinJson
-      ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized" true) == false
+      ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized"
+        (!s6ConcretePin_blake3Slope63.vectorized)) == false
   )
   LSpec.itCheck "guard_010: matchesPinJson rejects vectorized_count flip" (fun () =>
     s6ConcretePin_blake3Slope63.matchesPinJson
-      ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized_count" (1 : Nat)) == false
+      ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized_count"
+        (s6ConcretePin_blake3Slope63.vectorizedCount + 1 : Nat)) == false
   )
   LSpec.itCheck "guard_011: matchesPinJson rejects empty object" (fun () =>
     s6ConcretePin_blake3Slope63.matchesPinJson (Lean.Json.mkObj []) == false

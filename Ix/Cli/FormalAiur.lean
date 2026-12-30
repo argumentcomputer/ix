@@ -1471,7 +1471,13 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
           "--profile-rows", pgoPath.toString,
           "--hot-row-threshold", "160000",
           "--cold-row-threshold", "20000",
-          "--auto-group-max-members", "64"
+          "--auto-group-max-members", "64",
+          "--degree-ext-degree", "5",
+          "--auto-vectorize",
+          "--vec-all-lanes",
+          "--vec-max-lanes", "16",
+          "--vec-ext-degree", "5",
+          "--vec-aggr-col-ops", "1300000"
         ]
       else
         pure #[]
@@ -1481,6 +1487,7 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
       "--preset", "ixvm",
       "--certified-build",
       "--stream-elim",
+      "--blake2b-rounds", "6",
       "--certified-bindings-allowlist", allowlistPath.toString,
       "--certified-bindings-allowlist-digest", compiledIxvmPinnedAllowlistBlake3Hex,
       "--expected-root-address", compiledIxvmPinnedRootAddressHex

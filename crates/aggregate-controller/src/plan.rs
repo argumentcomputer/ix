@@ -55,6 +55,10 @@ pub enum QuadJoinMode {
   /// 4-child quad joins all the way to the root whenever a complete 2-level
   /// binary subtree exists.
   Full,
+  /// Top-aligned 4-child quad joins (`depth_from_root % 2 == 0`): on an
+  /// 8-leaf odd-depth tree, keeps level-1 joins binary (compact host records)
+  /// and collapses the top 2 levels into a single 4-child quad root join!
+  Top,
 }
 
 impl QuadJoinMode {
@@ -63,8 +67,9 @@ impl QuadJoinMode {
       "off" | "none" | "0" | "binary" => Ok(Self::Off),
       "hybrid" => Ok(Self::Hybrid),
       "full" | "all" => Ok(Self::Full),
+      "top" => Ok(Self::Top),
       other => Err(format!(
-        "invalid quad-joins mode {other:?} (expected off, hybrid, or full)"
+        "invalid quad-joins mode {other:?} (expected off, hybrid, full, or top)"
       )),
     }
   }
@@ -74,6 +79,7 @@ impl QuadJoinMode {
       Self::Off => "off",
       Self::Hybrid => "hybrid",
       Self::Full => "full",
+      Self::Top => "top",
     }
   }
 }
@@ -320,6 +326,7 @@ pub fn build_plan_with_quad(
           let mode_allows = match mode {
             QuadJoinMode::Off => false,
             QuadJoinMode::Full => true,
+            QuadJoinMode::Top => depth_from_root.is_multiple_of(2),
             QuadJoinMode::Hybrid => {
               cand_quad_layer <= 2 && depth_from_root >= cand_quad_layer
             },
@@ -886,6 +893,12 @@ mod tests {
     assert_eq!(counts(32, QuadJoinMode::Full), (32, 1, 10));
     assert_eq!(counts(64, QuadJoinMode::Full), (64, 0, 21));
     assert_eq!(counts(128, QuadJoinMode::Full), (128, 1, 42));
+
+    // Top: top-aligned 4-ary (`depth_from_root % 2 == 0`), keeping level-1
+    // binary on odd-depth 8-leaf trees (4 binary L1 + 1 quad root).
+    assert_eq!(counts(4, QuadJoinMode::Top), (4, 0, 1));
+    assert_eq!(counts(8, QuadJoinMode::Top), (8, 4, 1));
+    assert_eq!(counts(16, QuadJoinMode::Top), (16, 0, 5));
 
     // Balanced non-power-of-two trees: `balanced(5)` = `(2, (1, 2))`,
     // `balanced(6)` = `((1, 2), (1, 2))` have their quad candidate at root

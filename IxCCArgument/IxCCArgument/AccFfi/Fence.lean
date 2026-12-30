@@ -83,19 +83,19 @@ info: 'IxCC.Argument.AccFfi.decodeAccFfiArtifact_encodeAccFfiArtifact' depends o
 #guard_msgs in
 #print axioms IxCC.Argument.AccFfi.decodeAccFfiArtifact_rejects_bad_magic
 
-/-- info: 'IxCC.Argument.AccFfi.accFfi_tags_disjoint_from_tagRegistry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Argument.AccFfi.accFfi_tags_registered_and_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms IxCC.Argument.AccFfi.accFfi_tags_disjoint_from_tagRegistry
+#print axioms IxCC.Argument.AccFfi.accFfi_tags_registered_and_disjoint
 
 /--
-info: 'IxCC.Argument.AccFfi.accFfiClaim_peekHeader_unallocated' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.Argument.AccFfi.accFfiClaim_peekHeader_registered' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in
-#print axioms IxCC.Argument.AccFfi.accFfiClaim_peekHeader_unallocated
+#print axioms IxCC.Argument.AccFfi.accFfiClaim_peekHeader_registered
 
-/-- info: 'IxCC.Argument.AccFfi.accFfiArtifact_peekHeader_unallocated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Argument.AccFfi.accFfiArtifact_peekHeader_registered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms IxCC.Argument.AccFfi.accFfiArtifact_peekHeader_unallocated
+#print axioms IxCC.Argument.AccFfi.accFfiArtifact_peekHeader_registered
 
 /-- info: 'IxCC.Argument.AccFfi.accFfiClaim_disjoint_from_ixClaim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

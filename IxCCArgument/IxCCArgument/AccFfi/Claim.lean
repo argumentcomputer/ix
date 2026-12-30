@@ -12,9 +12,12 @@ set_option autoImplicit false
 Defines the canonical types, wire magic tags, ISA feature masks, and runtime
 admission policy for zero-TCB-expansion Argument-Carrying FFI (`.ixffi`) in Ix 0.6:
 
-- `AccFfiClaim` wire tag: **`[0xE8, 0x11, 0x00, 0x06]`** (strictly disjoint from all
-  allocated `Ix.TagRegistry` slots `E8 00..10`, `E8 20..25`, `E9 00..16`, `F9 00..05`).
-- `AccFfiArtifact` (`.ixffi`) wire tag: **`[0xE9, 0x17, 0x00, 0x06]`** carrying
+- `AccFfiClaim` wire tag: **`[0xE8, 0x11, 0x00, 0x06]`** (registered as
+  `Ix.TagRegistry.ObjectTag.accFfiClaim` with `carriesIxVersion = true`, strictly
+  disjoint from all other `Ix.TagRegistry` slots `E8 00..10`, `E8 20..25`,
+  `E9 00..16`, `F9 00..05`).
+- `AccFfiArtifact` (`.ixffi`) wire tag: **`[0xE9, 0x17, 0x00, 0x06]`** (registered
+  as `Ix.TagRegistry.ObjectTag.accFfiArtifact`) carrying
   `(claim, codeBytes, starkEnvelope)` where `starkEnvelope` is a Pure-`v7`
   `F9 00` (`v7-128`) or `F9 02` (`v7-128-zk`) STARK envelope.
 - `Address` is Ix 0.6's universal 64-byte `B2M16` (`BLAKE2b-512` 16 KiB Merkle)
@@ -26,7 +29,7 @@ admission policy for zero-TCB-expansion Argument-Carrying FFI (`.ixffi`) in Ix 0
 
 namespace IxCC.Argument.AccFfi
 
-/-! ## Wire Constants (Disjoint from `Ix.TagRegistry`) -/
+/-! ## Wire Constants (Registered in `Ix.TagRegistry`) -/
 
 /-- Two-byte `TagN(4)` prefix for `AccFfiClaim` (`E8 11`). -/
 def accFfiClaimTag : List UInt8 := [0xE8, 0x11]

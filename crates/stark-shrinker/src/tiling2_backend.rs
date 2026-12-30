@@ -486,6 +486,51 @@ impl Tiling2Layout {
     Tiling2ClaimShape::from_vals(self.shard_width, &self.request)
   }
 
+  /// Rebuild `SharedCircuitInputs` from this layout's parsed circuits reusing
+  /// already-allocated `Arc<RowMajorMatrix<Val>>` preprocessed tables (zero copy).
+  #[cfg(feature = "cuda")]
+  pub(crate) fn shared_circuit_inputs_with_preps(
+    &self,
+    lookup_group_sizes: &[usize],
+    preps: &[Option<Arc<RowMajorMatrix<Val>>>],
+  ) -> Result<Vec<SharedCircuitInputs<Val>>, String> {
+    let parsed: Vec<&ParsedCircuit> = match &self.kind {
+      Tiling2LayoutKind::SingleCircuit(sc) => vec![&sc.circuit],
+      Tiling2LayoutKind::MixedCompact(mc) => mc
+        .narrow_circuits
+        .iter()
+        .chain(mc.wide_units.iter().map(|wu| &wu.circuit))
+        .chain(mc.compact_circuits.iter())
+        .collect(),
+    };
+    if parsed.len() != lookup_group_sizes.len() || parsed.len() != preps.len() {
+      return Err(format!(
+        "tiling2 shared circuit rebuild mismatch: {} circuits, {} group sizes, {} preps",
+        parsed.len(),
+        lookup_group_sizes.len(),
+        preps.len()
+      ));
+    }
+    Ok(
+      parsed
+        .into_iter()
+        .zip(lookup_group_sizes.iter().copied())
+        .zip(preps.iter().cloned())
+        .map(|((pc, lookup_group_size), preprocessed)| SharedCircuitInputs {
+          inputs: CircuitInputs {
+            main_width: pc.main_width,
+            preprocessed: None,
+            constraints: pc.constraints.clone(),
+            ext_constraints: Vec::new(),
+            lookups: pc.lookups.clone(),
+            lookup_group_size,
+          },
+          preprocessed,
+        })
+        .collect(),
+    )
+  }
+
   /// Parse a `tiling_export2 --goldilocks` JSON layout (`ix-tiling-v2-layout-1`).
   pub fn parse(bytes: &[u8]) -> Result<Self, String> {
     let root: Value = serde_json::from_slice(bytes)
@@ -1081,7 +1126,195 @@ pub enum Tiling2FixedMatrices {
   },
 }
 
+/// Stream one `IXTLFX01` block from a `BufRead` directly into a `RowMajorMatrix<Val>`
+/// without holding a duplicate multi-GiB raw byte buffer in RAM. Returns `Ok(None)`
+/// cleanly at EOF if `allow_eof` is true.
+fn read_fixed_block_from_reader<R: std::io::BufRead>(
+  r: &mut R,
+  allow_eof: bool,
+) -> Result<Option<RowMajorMatrix<Val>>, String> {
+  let mut hdr = [0u8; 24];
+  let mut filled = 0usize;
+  while filled < 24 {
+    let n = r
+      .read(&mut hdr[filled..])
+      .map_err(|e| format!("read IXTLFX01 header: {e}"))?;
+    if n == 0 {
+      if filled == 0 && allow_eof {
+        return Ok(None);
+      }
+      return Err("fixed matrix block truncated before 24-byte IXTLFX01 header".into());
+    }
+    filled += n;
+  }
+  if &hdr[..8] != FIXED_MAGIC {
+    return Err("fixed matrix block does not begin with IXTLFX01 magic".into());
+  }
+  let rows = usize::try_from(u64::from_le_bytes(hdr[8..16].try_into().unwrap()))
+    .map_err(|e| format!("IXTLFX01 rows overflows usize: {e}"))?;
+  let width =
+    usize::try_from(u64::from_le_bytes(hdr[16..24].try_into().unwrap()))
+      .map_err(|e| format!("IXTLFX01 width overflows usize: {e}"))?;
+  let cells = rows.checked_mul(width).ok_or("IXTLFX01 cell count overflow")?;
+  let mut values = Val::zero_vec(cells);
+  let mut cell_idx = 0usize;
+  while cell_idx < cells {
+    let buf = r
+      .fill_buf()
+      .map_err(|e| format!("read IXTLFX01 body at cell {cell_idx}: {e}"))?;
+    if buf.is_empty() {
+      return Err(format!("truncated IXTLFX01 entry at cell {cell_idx}"));
+    }
+    let mut pos = 0usize;
+    // Fast path while at least 9 bytes remain in `buf` (1 len byte + up to 8 payload bytes).
+    while cell_idx < cells && pos + 9 <= buf.len() {
+      let len_byte = buf[pos];
+      if len_byte == 0 {
+        pos += 1;
+        cell_idx += 1;
+        continue;
+      }
+      let len = usize::from(len_byte);
+      if len > 8 {
+        return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
+      }
+      let entry = &buf[pos + 1..pos + 1 + len];
+      let mut tmp = [0u8; 8];
+      tmp[..len].copy_from_slice(entry);
+      let x = u64::from_le_bytes(tmp);
+      if x >= Val::ORDER_U64 {
+        return Err(format!(
+          "IXTLFX01 entry {x} at cell {cell_idx} is not below Goldilocks modulus"
+        ));
+      }
+      values[cell_idx] = Val::from_u64(x);
+      pos += 1 + len;
+      cell_idx += 1;
+    }
+    r.consume(pos);
+    // Slow boundary path for the final <= 8 bytes of `buf` (or exact EOF).
+    if cell_idx < cells {
+      let mut lb = [0u8; 1];
+      r.read_exact(&mut lb).map_err(|e| {
+        format!("truncated IXTLFX01 entry at cell {cell_idx}: {e}")
+      })?;
+      let len = usize::from(lb[0]);
+      if len == 0 {
+        cell_idx += 1;
+        continue;
+      }
+      if len > 8 {
+        return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
+      }
+      let mut tmp = [0u8; 8];
+      r.read_exact(&mut tmp[..len]).map_err(|e| {
+        format!("malformed IXTLFX01 entry at cell {cell_idx}: {e}")
+      })?;
+      let x = u64::from_le_bytes(tmp);
+      if x >= Val::ORDER_U64 {
+        return Err(format!(
+          "IXTLFX01 entry {x} at cell {cell_idx} is not below Goldilocks modulus"
+        ));
+      }
+      values[cell_idx] = Val::from_u64(x);
+      cell_idx += 1;
+    }
+  }
+  Ok(Some(RowMajorMatrix::new(values, width)))
+}
+
+fn read_single_fixed_block_from_path(
+  path: &std::path::Path,
+  expected_rows: usize,
+  expected_width: usize,
+) -> Result<RowMajorMatrix<Val>, String> {
+  let file = std::fs::File::open(path)
+    .map_err(|e| format!("open FIXED.bin {}: {e}", path.display()))?;
+  let mut reader = std::io::BufReader::with_capacity(4 * 1024 * 1024, file);
+  let mat = read_fixed_block_from_reader(&mut reader, false)?
+    .ok_or("empty FIXED.bin")?;
+  let trailing = std::io::BufRead::fill_buf(&mut reader)
+    .map_err(|e| format!("check FIXED.bin EOF: {e}"))?;
+  if !trailing.is_empty() {
+    return Err("FIXED.bin has trailing bytes after IXTLFX01 block".into());
+  }
+  if mat.height() != expected_rows || mat.width() != expected_width {
+    return Err(format!(
+      "FIXED.bin dimensions ({} x {}) != expected ({expected_rows} x {expected_width})",
+      mat.height(),
+      mat.width()
+    ));
+  }
+  Ok(mat)
+}
+
+fn read_fixed_blocks_from_path(
+  path: &std::path::Path,
+) -> Result<Vec<RowMajorMatrix<Val>>, String> {
+  let file = std::fs::File::open(path)
+    .map_err(|e| format!("open tables.bin {}: {e}", path.display()))?;
+  let mut reader = std::io::BufReader::with_capacity(4 * 1024 * 1024, file);
+  let mut out = Vec::new();
+  while let Some(mat) = read_fixed_block_from_reader(&mut reader, true)? {
+    out.push(mat);
+  }
+  Ok(out)
+}
+
 impl Tiling2FixedMatrices {
+  /// Stream `fixed_path` (and optional `tables_path` for Option B) directly
+  /// from disk into `RowMajorMatrix<Val>` without allocating a duplicate
+  /// multi-GiB raw file buffer in RAM.
+  pub fn load_from_paths(
+    layout: &Tiling2Layout,
+    fixed_path: &std::path::Path,
+    tables_path: Option<&std::path::Path>,
+  ) -> Result<Self, String> {
+    match &layout.kind {
+      Tiling2LayoutKind::SingleCircuit(sc) => {
+        let fixed =
+          read_single_fixed_block_from_path(fixed_path, sc.rows, sc.fixed_width)?;
+        validate_single_circuit_fixed(sc, &fixed)?;
+        Ok(Self::SingleCircuit(fixed))
+      },
+      Tiling2LayoutKind::MixedCompact(_) => {
+        let shard_fixed = read_single_fixed_block_from_path(
+          fixed_path,
+          layout.places,
+          layout.shard_fixed_width,
+        )?;
+        let compact_fixed = if layout.compact.is_empty() {
+          Vec::new()
+        } else {
+          let tp = tables_path
+            .ok_or("mixed-compact tiling2 layout requires tables.bin path")?;
+          let blocks = read_fixed_blocks_from_path(tp)?;
+          if blocks.len() != layout.compact.len() {
+            return Err(format!(
+              "tables.bin has {} blocks, layout expects {} compact tables",
+              blocks.len(),
+              layout.compact.len()
+            ));
+          }
+          for (i, (blk, meta)) in blocks.iter().zip(&layout.compact).enumerate()
+          {
+            if blk.height() != meta.rows || blk.width() != meta.fixed_width {
+              return Err(format!(
+                "tables.bin block {i} shape ({} x {}) != compact[{i}] ({} x {})",
+                blk.height(),
+                blk.width(),
+                meta.rows,
+                meta.fixed_width
+              ));
+            }
+          }
+          blocks
+        };
+        Ok(Self::MixedCompact { shard_fixed, compact_fixed })
+      },
+    }
+  }
+
   /// Parse `fixed_bytes` (and `tables_bytes` for Option B) against `layout`.
   pub fn load(
     layout: &Tiling2Layout,
@@ -3910,7 +4143,7 @@ pub struct Tiling2OuterBackend {
 /// Enforce `Admissible.fixedActiveOk`: every circuit carrying a preprocessed
 /// fixed trace must be active in a `LeanTiling2V1` outer proof (closing the
 /// Option B `MixedCompact` inactive-preprocessed-circuit gap).
-fn check_all_preprocessed_active<C: ProofConfig>(
+pub(crate) fn check_all_preprocessed_active<C: ProofConfig>(
   sys: &System<C>,
   active: &[bool],
 ) -> Result<(), String> {
@@ -3949,6 +4182,290 @@ fn unpinned_ep1_preset_name(
   }
 }
 
+pub(crate) struct BuiltTiling2Inputs {
+  pub(crate) inputs: Vec<CircuitInputs<Val>>,
+  pub(crate) shard_prep_shared: Option<Arc<RowMajorMatrix<Val>>>,
+  pub(crate) shard_inputs: std::ops::Range<usize>,
+  pub(crate) target_heights: Vec<usize>,
+  pub(crate) names: Vec<String>,
+}
+
+/// Deterministically compute the per-circuit target row heights matching
+/// [`build_tiling2_circuit_inputs`] without moving or committing preprocessed
+/// matrices (used so `Hop 2.5` can pack & drop wide Aiur traces BEFORE
+/// `System::new_shared` allocates preprocessed LDEs/Merkle trees).
+pub(crate) fn compute_tiling2_target_heights(
+  layout: &Tiling2Layout,
+  log_blowup: usize,
+  max_log_arity: usize,
+  min_log: usize,
+  max_valid_log: usize,
+  stage_1_pinning: bool,
+  align_fri_heights: bool,
+) -> Result<Vec<usize>, String> {
+  let _ = log_blowup;
+  let min_height = 1usize << min_log;
+  let mut target_heights: Vec<usize> = Vec::new();
+  match &layout.kind {
+    Tiling2LayoutKind::SingleCircuit(sc) => {
+      let log_h = sc.rows.ilog2() as usize;
+      if log_h < min_log || log_h > max_valid_log {
+        return Err(format!(
+          "single_circuit height 2^{log_h} outside admissible [{min_log}, {max_valid_log}]"
+        ));
+      }
+      target_heights.push(sc.rows);
+    },
+    Tiling2LayoutKind::MixedCompact(mc) => {
+      let shard_raw_log =
+        layout.places.max(min_height).next_power_of_two().ilog2() as usize;
+      let wu_raw_logs: Vec<usize> = mc
+        .wide_units
+        .iter()
+        .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
+        .collect();
+      let compact_raw_logs: Vec<usize> = layout
+        .compact
+        .iter()
+        .map(|meta| {
+          meta.rows.max(min_height).next_power_of_two().ilog2() as usize
+        })
+        .collect();
+      let max_log = shard_raw_log
+        .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
+        .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));
+      if max_log > max_valid_log {
+        return Err(format!(
+          "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
+        ));
+      }
+      let mla = max_log_arity.max(1);
+      let align_log = |raw: usize| -> usize {
+        if !align_fri_heights || mla <= 1 || raw >= max_log {
+          raw
+        } else {
+          let rem = (max_log - raw) % mla;
+          if rem == 0 { raw } else { raw + rem }
+        }
+      };
+      let shard_h = 1usize << align_log(shard_raw_log);
+      for _ in &mc.narrow_circuits {
+        target_heights.push(shard_h);
+      }
+      for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
+        let wu_log = if stage_1_pinning
+          && (wu.circuit.main_width > 512
+            || (wu.circuit.main_width > 64 && raw_log >= 18))
+        {
+          raw_log
+        } else {
+          align_log(raw_log)
+        };
+        target_heights.push(1usize << wu_log);
+      }
+      for &raw_log in &compact_raw_logs {
+        target_heights.push(1usize << align_log(raw_log));
+      }
+    },
+  }
+  Ok(target_heights)
+}
+
+pub(crate) fn build_tiling2_circuit_inputs(
+  layout: &Tiling2Layout,
+  fixed: &mut Tiling2FixedMatrices,
+  log_blowup: usize,
+  max_log_arity: usize,
+  min_log: usize,
+  max_valid_log: usize,
+  lookup_group_size: usize,
+  is_zk: bool,
+  stage_1_pinning: bool,
+  align_fri_heights: bool,
+) -> Result<BuiltTiling2Inputs, String> {
+  let min_height = 1usize << min_log;
+  let mut inputs: Vec<CircuitInputs<Val>> = Vec::new();
+  let mut names: Vec<String> = Vec::new();
+  let mut target_heights: Vec<usize> = Vec::new();
+  // The narrow shards all carry the same padded fixed table. `System::new_shared`
+  // takes it as one `Arc` for all `S` shards; the prover-key cache and the
+  // verifier-only path take owned inputs and get one copy per shard.
+  let mut shard_prep_shared: Option<Arc<RowMajorMatrix<Val>>> = None;
+  let mut shard_inputs = 0..0;
+
+  match (&layout.kind, fixed) {
+    (
+      Tiling2LayoutKind::SingleCircuit(sc),
+      Tiling2FixedMatrices::SingleCircuit(fmat),
+    ) => {
+      let log_h = sc.rows.ilog2() as usize;
+      if log_h < min_log || log_h > max_valid_log {
+        return Err(format!(
+          "single_circuit height 2^{log_h} outside admissible [{min_log}, {max_valid_log}]"
+        ));
+      }
+      let mut ci = CircuitInputs {
+        main_width: sc.main_width,
+        preprocessed: Some(fmat.clone()),
+        constraints: sc.circuit.constraints.clone(),
+        ext_constraints: Vec::new(),
+        lookups: sc.circuit.lookups.clone(),
+        lookup_group_size: 1,
+      };
+      ci.lookup_group_size =
+        choose_lookup_group_size(&ci, lookup_group_size, log_blowup, is_zk);
+      inputs.push(ci);
+      names.push("tiling2_single_circuit".into());
+      target_heights.push(sc.rows);
+    },
+    (
+      Tiling2LayoutKind::MixedCompact(mc),
+      Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed },
+    ) => {
+      let shard_raw_log =
+        layout.places.max(min_height).next_power_of_two().ilog2() as usize;
+      let wu_raw_logs: Vec<usize> = mc
+        .wide_units
+        .iter()
+        .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
+        .collect();
+      let compact_raw_logs: Vec<usize> = layout
+        .compact
+        .iter()
+        .map(|meta| {
+          meta.rows.max(min_height).next_power_of_two().ilog2() as usize
+        })
+        .collect();
+      let max_log = shard_raw_log
+        .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
+        .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));
+      if max_log > max_valid_log {
+        return Err(format!(
+          "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
+        ));
+      }
+      let mla = max_log_arity.max(1);
+      let align_log = |raw: usize| -> usize {
+        if !align_fri_heights || mla <= 1 || raw >= max_log {
+          raw
+        } else {
+          let rem = (max_log - raw) % mla;
+          if rem == 0 { raw } else { raw + rem }
+        }
+      };
+      let shard_log = align_log(shard_raw_log);
+      let shard_h = 1usize << shard_log;
+      let owned_shard =
+        std::mem::replace(shard_fixed, RowMajorMatrix::new(Vec::new(), 0));
+      let mut single_shard_prep = if mc.narrow_circuits.len() == 1 {
+        Some(pad_zero_rows_owned(owned_shard, shard_h))
+      } else {
+        shard_prep_shared =
+          Some(Arc::new(pad_zero_rows_owned(owned_shard, shard_h)));
+        shard_inputs = inputs.len()..inputs.len() + mc.narrow_circuits.len();
+        None
+      };
+      for (k, nc) in mc.narrow_circuits.iter().enumerate() {
+        let mut ci = CircuitInputs {
+          main_width: nc.main_width,
+          preprocessed: single_shard_prep.take(),
+          constraints: nc.constraints.clone(),
+          ext_constraints: Vec::new(),
+          lookups: nc.lookups.clone(),
+          lookup_group_size: 1,
+        };
+        ci.lookup_group_size =
+          choose_lookup_group_size(&ci, lookup_group_size, log_blowup, is_zk);
+        inputs.push(ci);
+        names.push(format!("tiling2_shard_{k}"));
+        target_heights.push(shard_h);
+      }
+      for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
+        let wu_log = if stage_1_pinning
+          && (wu.circuit.main_width > 512
+            || (wu.circuit.main_width > 64 && raw_log >= 18))
+        {
+          raw_log
+        } else {
+          align_log(raw_log)
+        };
+        let wu_h = 1usize << wu_log;
+        let mut ci = CircuitInputs {
+          main_width: wu.circuit.main_width,
+          preprocessed: Some(build_wide_unit_fixed(wu.key_base, wu_h)),
+          constraints: wu.circuit.constraints.clone(),
+          ext_constraints: Vec::new(),
+          lookups: wu.circuit.lookups.clone(),
+          lookup_group_size: 1,
+        };
+        ci.lookup_group_size =
+          choose_lookup_group_size(&ci, lookup_group_size, log_blowup, is_zk);
+        inputs.push(ci);
+        names.push(format!("tiling2_wide_{}", wu.chip));
+        target_heights.push(wu_h);
+      }
+      for (i, (((cc, meta), blk), &raw_log)) in mc
+        .compact_circuits
+        .iter()
+        .zip(&layout.compact)
+        .zip(compact_fixed)
+        .zip(&compact_raw_logs)
+        .enumerate()
+      {
+        let clog = align_log(raw_log);
+        let ch = 1usize << clog;
+        let mut ci = CircuitInputs {
+          main_width: cc.main_width,
+          preprocessed: Some(pad_zero_rows(blk, ch)),
+          constraints: cc.constraints.clone(),
+          ext_constraints: Vec::new(),
+          lookups: cc.lookups.clone(),
+          lookup_group_size: 1,
+        };
+        ci.lookup_group_size =
+          choose_lookup_group_size(&ci, lookup_group_size, log_blowup, is_zk);
+        inputs.push(ci);
+        let kind_label = match meta.kind {
+          CompactKind::Maps => "maps",
+          CompactKind::Roms => "roms",
+        };
+        names.push(format!("tiling2_compact_{kind_label}_{i}"));
+        target_heights.push(ch);
+      }
+    },
+    _ => {
+      return Err(
+        "mismatched Tiling2Layout kind and Tiling2FixedMatrices variant".into(),
+      );
+    },
+  }
+
+  Ok(BuiltTiling2Inputs {
+    inputs,
+    shard_prep_shared,
+    shard_inputs,
+    target_heights,
+    names,
+  })
+}
+
+pub(crate) fn release_fixed_witness_tables(fixed: &mut Tiling2FixedMatrices) {
+  match fixed {
+    Tiling2FixedMatrices::SingleCircuit(m) => {
+      m.values = Vec::new();
+      m.values.shrink_to_fit();
+    },
+    Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed } => {
+      shard_fixed.values = Vec::new();
+      shard_fixed.values.shrink_to_fit();
+      for c in compact_fixed {
+        c.values = Vec::new();
+        c.values.shrink_to_fit();
+      }
+    },
+  }
+}
+
 impl Tiling2OuterBackend {
   /// Build a [`Tiling2OuterBackend`] from a parsed [`Tiling2Layout`] and its
   /// loaded [`Tiling2FixedMatrices`].
@@ -3984,7 +4501,6 @@ impl Tiling2OuterBackend {
     let cp = config.params.commitment();
     let fp = config.params.fri();
     let min_log = min_outer_log_height(fp, is_zk);
-    let min_height = 1usize << min_log;
     let max_valid_log = if is_zk {
       multi_stark::types::v6_zk_max_log_degree(cp.log_blowup)
         .ok_or_else(|| format!("invalid v6-zk log_blowup {}", cp.log_blowup))?
@@ -3992,183 +4508,24 @@ impl Tiling2OuterBackend {
       multi_stark::types::v6_max_log_degree(cp.log_blowup, false)
     };
 
-    let mut inputs: Vec<CircuitInputs<Val>> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    let mut target_heights: Vec<usize> = Vec::new();
-    // The narrow shards all carry the same padded fixed table. `System::new_shared`
-    // takes it as one `Arc` for all `S` shards; the prover-key cache and the
-    // verifier-only path take owned inputs and get one copy per shard.
-    let mut shard_prep_shared: Option<Arc<RowMajorMatrix<Val>>> = None;
-    let mut shard_inputs = 0..0;
-
-    match (&layout.kind, &mut fixed) {
-      (
-        Tiling2LayoutKind::SingleCircuit(sc),
-        Tiling2FixedMatrices::SingleCircuit(fmat),
-      ) => {
-        let log_h = sc.rows.ilog2() as usize;
-        if log_h < min_log || log_h > max_valid_log {
-          return Err(format!(
-            "single_circuit height 2^{log_h} outside admissible [{min_log}, {max_valid_log}]"
-          ));
-        }
-        let mut ci = CircuitInputs {
-          main_width: sc.main_width,
-          preprocessed: Some(fmat.clone()),
-          constraints: sc.circuit.constraints.clone(),
-          ext_constraints: Vec::new(),
-          lookups: sc.circuit.lookups.clone(),
-          lookup_group_size: 1,
-        };
-        ci.lookup_group_size = choose_lookup_group_size(
-          &ci,
-          config.lookup_group_size,
-          cp.log_blowup,
-          is_zk,
-        );
-        inputs.push(ci);
-        names.push("tiling2_single_circuit".into());
-        target_heights.push(sc.rows);
-      },
-      (
-        Tiling2LayoutKind::MixedCompact(mc),
-        Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed },
-      ) => {
-        let shard_raw_log =
-          layout.places.max(min_height).next_power_of_two().ilog2() as usize;
-        let wu_raw_logs: Vec<usize> = mc
-          .wide_units
-          .iter()
-          .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
-          .collect();
-        let compact_raw_logs: Vec<usize> = layout
-          .compact
-          .iter()
-          .map(|meta| {
-            meta.rows.max(min_height).next_power_of_two().ilog2() as usize
-          })
-          .collect();
-        let max_log = shard_raw_log
-          .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
-          .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));
-        if max_log > max_valid_log {
-          return Err(format!(
-            "mixed-compact max height 2^{max_log} exceeds cap 2^{max_valid_log}"
-          ));
-        }
-        // Align constituent circuit heights to `max_log - k * max_log_arity`
-        // so 8-ary FRI folding avoids forced lower-arity rounds and coalesces
-        // Merkle levels. On intermediate hops, skip alignment for large wide
-        // auxiliary chips (>64 cols at >=2^18 rows, or >512 cols) to avoid
-        // 2x-4x host RAM inflation.
-        let mla = fp.max_log_arity.max(1);
-        let align_log = |raw: usize| -> usize {
-          if mla <= 1 || raw >= max_log {
-            raw
-          } else {
-            let rem = (max_log - raw) % mla;
-            if rem == 0 { raw } else { raw + rem }
-          }
-        };
-        let shard_log = align_log(shard_raw_log);
-        let shard_h = 1usize << shard_log;
-        let owned_shard =
-          std::mem::replace(shard_fixed, RowMajorMatrix::new(Vec::new(), 0));
-        let mut single_shard_prep = if mc.narrow_circuits.len() == 1 {
-          Some(pad_zero_rows_owned(owned_shard, shard_h))
-        } else {
-          shard_prep_shared =
-            Some(Arc::new(pad_zero_rows_owned(owned_shard, shard_h)));
-          shard_inputs = inputs.len()..inputs.len() + mc.narrow_circuits.len();
-          None
-        };
-        for (k, nc) in mc.narrow_circuits.iter().enumerate() {
-          let mut ci = CircuitInputs {
-            main_width: nc.main_width,
-            preprocessed: single_shard_prep.take(),
-            constraints: nc.constraints.clone(),
-            ext_constraints: Vec::new(),
-            lookups: nc.lookups.clone(),
-            lookup_group_size: 1,
-          };
-          ci.lookup_group_size = choose_lookup_group_size(
-            &ci,
-            config.lookup_group_size,
-            cp.log_blowup,
-            is_zk,
-          );
-          inputs.push(ci);
-          names.push(format!("tiling2_shard_{k}"));
-          target_heights.push(shard_h);
-        }
-        for (wu, &raw_log) in mc.wide_units.iter().zip(&wu_raw_logs) {
-          let wu_log = if config.stage_1_pinning
-            && (wu.circuit.main_width > 512
-              || (wu.circuit.main_width > 64 && raw_log >= 18))
-          {
-            raw_log
-          } else {
-            align_log(raw_log)
-          };
-          let wu_h = 1usize << wu_log;
-          let mut ci = CircuitInputs {
-            main_width: wu.circuit.main_width,
-            preprocessed: Some(build_wide_unit_fixed(wu.key_base, wu_h)),
-            constraints: wu.circuit.constraints.clone(),
-            ext_constraints: Vec::new(),
-            lookups: wu.circuit.lookups.clone(),
-            lookup_group_size: 1,
-          };
-          ci.lookup_group_size = choose_lookup_group_size(
-            &ci,
-            config.lookup_group_size,
-            cp.log_blowup,
-            is_zk,
-          );
-          inputs.push(ci);
-          names.push(format!("tiling2_wide_{}", wu.chip));
-          target_heights.push(wu_h);
-        }
-        for (i, (((cc, meta), blk), &raw_log)) in mc
-          .compact_circuits
-          .iter()
-          .zip(&layout.compact)
-          .zip(compact_fixed)
-          .zip(&compact_raw_logs)
-          .enumerate()
-        {
-          let clog = align_log(raw_log);
-          let ch = 1usize << clog;
-          let mut ci = CircuitInputs {
-            main_width: cc.main_width,
-            preprocessed: Some(pad_zero_rows(blk, ch)),
-            constraints: cc.constraints.clone(),
-            ext_constraints: Vec::new(),
-            lookups: cc.lookups.clone(),
-            lookup_group_size: 1,
-          };
-          ci.lookup_group_size = choose_lookup_group_size(
-            &ci,
-            config.lookup_group_size,
-            cp.log_blowup,
-            is_zk,
-          );
-          inputs.push(ci);
-          let kind_label = match meta.kind {
-            CompactKind::Maps => "maps",
-            CompactKind::Roms => "roms",
-          };
-          names.push(format!("tiling2_compact_{kind_label}_{i}"));
-          target_heights.push(ch);
-        }
-      },
-      _ => {
-        return Err(
-          "mismatched Tiling2Layout kind and Tiling2FixedMatrices variant"
-            .into(),
-        );
-      },
-    }
+    let BuiltTiling2Inputs {
+      inputs,
+      shard_prep_shared,
+      shard_inputs,
+      target_heights,
+      names,
+    } = build_tiling2_circuit_inputs(
+      &layout,
+      &mut fixed,
+      cp.log_blowup,
+      fp.max_log_arity,
+      min_log,
+      max_valid_log,
+      config.lookup_group_size,
+      is_zk,
+      config.stage_1_pinning,
+      true,
+    )?;
 
     // Only retain padded preprocessed copies when building a verifier-only
     // backend (`FullBackend::fixed_traces`). During proving (`keep_prover_key`)
@@ -4454,20 +4811,7 @@ impl Tiling2OuterBackend {
   }
 
   fn release_fixed_witness_tables(&mut self) {
-    match &mut self.fixed {
-      Tiling2FixedMatrices::SingleCircuit(m) => {
-        m.values = Vec::new();
-        m.values.shrink_to_fit();
-      },
-      Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed } => {
-        shard_fixed.values = Vec::new();
-        shard_fixed.values.shrink_to_fit();
-        for c in compact_fixed {
-          c.values = Vec::new();
-          c.values.shrink_to_fit();
-        }
-      },
-    }
+    release_fixed_witness_tables(&mut self.fixed);
   }
 
   /// Prove pre-packed witness traces (`v6` or `v6-zk`) via streaming Stage-1
@@ -5886,7 +6230,7 @@ impl Tiling2PinnedVkVerifier {
 ///
 /// Serves row tiles to both host-spilled and GPU streaming commits so the
 /// caller retains the 1x host matrix for `witness_pins` without cloning it.
-struct ArcMatrixGenerator(Arc<RowMajorMatrix<Val>>);
+pub(crate) struct ArcMatrixGenerator(pub(crate) Arc<RowMajorMatrix<Val>>);
 
 impl TraceGenerator<Val> for ArcMatrixGenerator {
   fn height(&self) -> usize {
@@ -5895,6 +6239,10 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
 
   fn width(&self) -> usize {
     self.0.width()
+  }
+
+  fn as_host_matrix_arc(&self) -> Option<Arc<RowMajorMatrix<Val>>> {
+    Some(Arc::clone(&self.0))
   }
 
   fn write_rows(&self, first: usize, output: &mut [Val]) {
@@ -5957,6 +6305,10 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
       done += take;
     }
     Ok(())
+  }
+
+  fn as_host_matrix(&self) -> Option<&RowMajorMatrix<Val>> {
+    Some(&self.0)
   }
 }
 

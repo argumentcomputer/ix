@@ -17,7 +17,8 @@ Proves (strictly in `[propext, Classical.choice, Quot.sound]`):
 2. Exact canonicality & injectivity (`decodeAccFfiClaim_eq`, `encodeAccFfiClaim_injective`,
    `decodeAccFfiArtifact_eq`, `encodeAccFfiArtifact_injective`);
 3. Fail-closed rejection of truncated inputs, bad magic headers, and trailing bytes;
-4. Strict wire disjointness from all `Ix.TagRegistry` slots, `Ix.Claim.de`,
+4. Exact `Ix.TagRegistry` registration (`accFfiClaim` / `accFfiArtifact`) and strict
+   wire disjointness from all other `Ix.TagRegistry` slots, `Ix.Claim.de`,
    and `IxCC.Recheck.BinaryCert.decodeUnifiedV1`.
 -/
 
@@ -831,14 +832,18 @@ theorem decodeAccFfiArtifact_rejects_bad_magic {bytes : ByteArray}
   simp only [bind, Except.bind, hm]
   rfl
 
-/-! ## Wire Disjointness Against `Ix.TagRegistry`, `Ix.Claim.de`, and `UnifiedBinaryCertV1` -/
+/-! ## Wire Registration & Disjointness Against `Ix.TagRegistry`, `Ix.Claim.de`, and `UnifiedBinaryCertV1` -/
 
-/-- Neither `[0xE8, 0x11]` nor `[0xE9, 0x17]` collides with any of the 91 allocated
-`Ix.TagRegistry.ObjectTag` wire encodings. -/
-theorem accFfi_tags_disjoint_from_tagRegistry :
+/-- `[0xE8, 0x11]` (`accFfiClaim`) and `[0xE9, 0x17]` (`accFfiArtifact`) match their
+registered `Ix.TagRegistry.ObjectTag` slots and do not collide with any of the other
+91 allocated `Ix.TagRegistry.ObjectTag` wire encodings. -/
+theorem accFfi_tags_registered_and_disjoint :
+    Ix.TagRegistry.ObjectTag.accFfiClaim.wireBytes = accFfiClaimTag ∧
+    Ix.TagRegistry.ObjectTag.accFfiArtifact.wireBytes = accFfiArtifactTag ∧
     (Ix.TagRegistry.ObjectTag.all.all fun t =>
-      t.wireBytes != accFfiClaimTag && t.wireBytes != accFfiArtifactTag) = true := by
-  decide
+      (t == .accFfiClaim || t.wireBytes != accFfiClaimTag) &&
+      (t == .accFfiArtifact || t.wireBytes != accFfiArtifactTag)) = true := by
+  exact ⟨rfl, rfl, by decide⟩
 
 private theorem encodeAccFfiClaim_size_ge4 (c : AccFfiClaim) :
     4 ≤ (encodeAccFfiClaim c).size := by
@@ -860,6 +865,11 @@ private theorem encodeAccFfiClaim_b1 (c : AccFfiClaim) :
 
 private theorem encodeAccFfiClaim_b2 (c : AccFfiClaim) :
     (encodeAccFfiClaim c).data[2]'(Nat.lt_of_lt_of_le (by decide) (encodeAccFfiClaim_size_ge4 c)) = 0x00 := by
+  unfold encodeAccFfiClaim encClaimList accFfiClaimMagicList
+  simp
+
+private theorem encodeAccFfiClaim_b3 (c : AccFfiClaim) :
+    (encodeAccFfiClaim c).data[3]'(Nat.lt_of_lt_of_le (by decide) (encodeAccFfiClaim_size_ge4 c)) = 0x06 := by
   unfold encodeAccFfiClaim encClaimList accFfiClaimMagicList
   simp
 
@@ -886,31 +896,55 @@ private theorem encodeAccFfiArtifact_b2 (a : AccFfiArtifact) :
   unfold encodeAccFfiArtifact encArtifactList accFfiArtifactMagicList
   simp
 
-/-- `Ix.TagRegistry.peekHeader` classifies `encodeAccFfiClaim` strictly outside all existing tags
-(returning `.unallocatedTag 0xE8 (some 0x11)`). -/
-theorem accFfiClaim_peekHeader_unallocated (c : AccFfiClaim) :
+private theorem encodeAccFfiArtifact_b3 (a : AccFfiArtifact) :
+    (encodeAccFfiArtifact a).data[3]'(Nat.lt_of_lt_of_le (by decide) (encodeAccFfiArtifact_size_ge4 a)) = 0x06 := by
+  unfold encodeAccFfiArtifact encArtifactList accFfiArtifactMagicList
+  simp
+
+/-- `Ix.TagRegistry.peekHeader` decodes `encodeAccFfiClaim` directly to the registered
+`Ix.TagRegistry.ObjectTag.accFfiClaim` slot (`[0xE8, 0x11, 0x00, 0x06]`). -/
+theorem accFfiClaim_peekHeader_registered (c : AccFfiClaim) :
     Ix.TagRegistry.peekHeader (encodeAccFfiClaim c) =
-      .error (.unallocatedTag 0xE8 (some 0x11)) := by
+      .ok ⟨.accFfiClaim, some Ix.IxVersion.current, 4, none⟩ := by
   have hsz := encodeAccFfiClaim_size_ge4 c
   have h0 : 0 < (encodeAccFfiClaim c).size := by omega
   have h1 : 1 < (encodeAccFfiClaim c).size := by omega
+  have h2 : 2 < (encodeAccFfiClaim c).size := by omega
+  have h3 : 3 < (encodeAccFfiClaim c).size := by omega
   have g0 : (encodeAccFfiClaim c)[0]'h0 = 0xE8 := encodeAccFfiClaim_b0 c
   have g1 : (encodeAccFfiClaim c)[1]'h1 = 0x11 := encodeAccFfiClaim_b1 c
-  unfold Ix.TagRegistry.peekHeader
-  simp [h0, h1, g0, g1, Ix.TagRegistry.isFrozenCoreNibble, Ix.TagRegistry.decodeE8?]
+  have g2 : (encodeAccFfiClaim c)[2]'h2 = 0x00 := encodeAccFfiClaim_b2 c
+  have g3 : (encodeAccFfiClaim c)[3]'h3 = 0x06 := encodeAccFfiClaim_b3 c
+  unfold Ix.TagRegistry.peekHeader Ix.IxVersion.ofBytesAt?
+  simp [h0, h1, h3, g0, g1, g2, g3,
+    Ix.TagRegistry.isFrozenCoreNibble, Ix.TagRegistry.decodeE8?,
+    Ix.TagRegistry.ObjectTag.isTestOnly, Ix.TagRegistry.ObjectTag.carriesIxVersion,
+    Ix.TagRegistry.ObjectTag.securityLevel?, Ix.TagRegistry.ObjectTag.toCryptoPayloadTag?,
+    Ix.IxVersion.validateProduction, Ix.IxVersion.current,
+    Ix.IxVersion.MAJOR_CURRENT, Ix.IxVersion.MINOR_CURRENT, Ix.IxVersion.MAJOR_DEV]
 
-/-- `Ix.TagRegistry.peekHeader` classifies `encodeAccFfiArtifact` strictly outside all existing tags
-(returning `.unallocatedTag 0xE9 (some 0x17)`). -/
-theorem accFfiArtifact_peekHeader_unallocated (a : AccFfiArtifact) :
+/-- `Ix.TagRegistry.peekHeader` decodes `encodeAccFfiArtifact` directly to the registered
+`Ix.TagRegistry.ObjectTag.accFfiArtifact` slot (`[0xE9, 0x17, 0x00, 0x06]`). -/
+theorem accFfiArtifact_peekHeader_registered (a : AccFfiArtifact) :
     Ix.TagRegistry.peekHeader (encodeAccFfiArtifact a) =
-      .error (.unallocatedTag 0xE9 (some 0x17)) := by
+      .ok ⟨.accFfiArtifact, some Ix.IxVersion.current, 4, none⟩ := by
   have hsz := encodeAccFfiArtifact_size_ge4 a
   have h0 : 0 < (encodeAccFfiArtifact a).size := by omega
   have h1 : 1 < (encodeAccFfiArtifact a).size := by omega
+  have h2 : 2 < (encodeAccFfiArtifact a).size := by omega
+  have h3 : 3 < (encodeAccFfiArtifact a).size := by omega
   have g0 : (encodeAccFfiArtifact a)[0]'h0 = 0xE9 := encodeAccFfiArtifact_b0 a
   have g1 : (encodeAccFfiArtifact a)[1]'h1 = 0x17 := encodeAccFfiArtifact_b1 a
-  unfold Ix.TagRegistry.peekHeader
-  simp [h0, h1, g0, g1, Ix.TagRegistry.isFrozenCoreNibble, Ix.TagRegistry.decodeE9?]
+  have g2 : (encodeAccFfiArtifact a)[2]'h2 = 0x00 := encodeAccFfiArtifact_b2 a
+  have g3 : (encodeAccFfiArtifact a)[3]'h3 = 0x06 := encodeAccFfiArtifact_b3 a
+  unfold Ix.TagRegistry.peekHeader Ix.IxVersion.ofBytesAt?
+  simp [h0, h1, h3, g0, g1, g2, g3,
+    Ix.TagRegistry.isFrozenCoreNibble, Ix.TagRegistry.decodeE9?,
+    Ix.TagRegistry.ObjectTag.isTestOnly, Ix.TagRegistry.ObjectTag.carriesIxVersion,
+    Ix.TagRegistry.ObjectTag.bank,
+    Ix.TagRegistry.ObjectTag.securityLevel?, Ix.TagRegistry.ObjectTag.toCryptoPayloadTag?,
+    Ix.IxVersion.validateProduction, Ix.IxVersion.current,
+    Ix.IxVersion.MAJOR_CURRENT, Ix.IxVersion.MINOR_CURRENT, Ix.IxVersion.MAJOR_DEV]
 
 /-- **Disjointness from `UnifiedBinaryCertV1` (`E9 09`)**: no encoded `AccFfiClaim` (`E8 11`)
 can ever parse as a `UnifiedBinaryCertV1`. -/

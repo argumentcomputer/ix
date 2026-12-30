@@ -3,6 +3,7 @@ public import Ix.Cli.FormalAiur
 public import Ix.TagRegistry
 public import Ix.Address.LegacyBlake3
 public import Ix.Cli.PureStarkVerifier
+public import Ix.Cli.WhirD2
 public import Ix.Cli.Compression
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.AiurCompression
@@ -1702,8 +1703,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
     if isV7ZkEnvelopeHeader wrapper.proof && vcfg.hooks.pureV7Stark?.isNone then
       rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
     rejectRetiredV6Proof s!"aggregate proof {addr}" wrapper.proof
+    let isWhirV2 := Ix.Cert.Whir.isWhirV2EnvelopePrefix wrapper.proof
     let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
-    if StarkShrinker.isCertiWhir wrapper.proof && !diagPcsOnly then
+    if StarkShrinker.isCertiWhir wrapper.proof && !isWhirV2 && !diagPcsOnly then
       rejectUnboundCertiWhirProof s!"aggregate proof {addr}" wrapper.proof
     if isRetiredL3Bn254Proof wrapper.proof then
       throw (IO.userError s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), \
@@ -1745,7 +1747,24 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
       throw (IO.userError s!"refused: aggregate proof {addr} has no --ixe environment binding \
         (an aggregate root alone names no verified constant set); pass --ixe FILE [--ixes MANIFEST] \
         to bind the root to a local environment, or pass --root-only to verify only the root hash")
-    if isWhir then
+    if isWhirV2 then
+      let vctx ← getVerifyCtx
+      let statement ← if compiledMode || vctx.fixedIxvmVk then
+          ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
+            (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter)) (vcfg := vcfg)
+        else pure prelimStatement
+      let aggrProg :=
+        if vctx.fixedIxvmVk then
+          if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+        else FormalKeys.aggrV7Program
+      let claimsBytes :=
+        PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser wrapper.claim)
+      let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+        wrapper.proof vctx.vcfg.hooks.pureV7Stark?
+      IO.println (WhirD2.formatVerifiedBanner (toString addr) hdr wrapper.proof.size
+        (Address.blake3 (Ix.Claim.ser wrapper.claim)))
+      IO.println statement
+    else if isWhir then
       let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
       unless diagPcsOnly do
         rejectUnboundCertiWhirProof s!"aggregate proof {addr}" wrapper.proof

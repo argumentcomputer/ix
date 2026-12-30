@@ -2,11 +2,12 @@
   Tests for `Ix.Version` and `Ix.TagRegistry`:
   - `IxVersion = [0x00, 0x06]`, `0xFF.*` dev rejection, standard SemVer rules
     (`0.x` minor epochs incompatible; `1.x` minor bumps compatible).
-  - All 103 allocated `TagN(4)` enum entries bijective through `encodeHeader` / `peekHeader`
-    (102 non-test-only; 102 non-deprecated; 101 strict production slots).
+  - All 105 allocated `TagN(4)` enum entries bijective through `encodeHeader` / `peekHeader`
+    (104 non-test-only; 104 non-deprecated; 103 strict production slots).
   - Live drift fixes (`E8 0D..10`), Wave 5A slots (`E8 0C` `roleTableV6`, `E9 14..16`),
-    IxDE 0.7 + Infra slots (`E9 18..23`, reserving `E8 11`/`E9 17` per `jcb/ix-0.6`),
-    legacy `E8 03` `roleTable` deprecated migration-only, typed report/pin slots (`E9 0F..13`).
+    AccFfi slots (`E8 11` `accFfiClaim`, `E9 17` `accFfiArtifact`), IxDE 0.7 + Infra slots
+    (`E9 18..23`), CertiWHIR Option D2 slots (`F9 04` / `F9 05`), legacy `E8 03` `roleTable`
+    deprecated migration-only, typed report/pin slots (`E9 0F..13`).
   - Frozen `0x0..0xD` core nibbles (zero Gratzer `Sig`/`Body` split).
   - Pure total `securityLevelOf` and fail-closed rejection matrix.
   - Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
@@ -74,14 +75,14 @@ def runAll : IO Unit := do
     throw <| IO.userError s!"TagRegistry: failed to reject 1.0: {repr other}"
   IO.println s!"OK Tests.Ix.TagRegistry: {ObjectTag.all.length} tags verified"
 
-/-- Compiled LSpec suite covering all 55 concrete TagRegistry/IxVersion checks plus `runAll`. -/
+/-- Compiled LSpec suite covering concrete TagRegistry/IxVersion checks plus `runAll`. -/
 def suite : LSpec.Spec := do
   LSpec.describe "ObjectTag counts" do
-    -- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 35 + 16 + 7 + 11 + 10 = 103).
-    itBool "ObjectTag.all.length == 103" (ObjectTag.all.length == 103)
-    itBool "non-test-only count == 102" ((ObjectTag.all.filter (!·.isTestOnly)).length == 102)
-    itBool "non-deprecated count == 102" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 102)
-    itBool "production-allowed count == 101" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 101)
+    -- Exact count of allocated Ix 0.7/1.0 enum entries (7 + 18 + 36 + 16 + 7 + 11 + 10 = 105).
+    itBool "ObjectTag.all.length == 105" (ObjectTag.all.length == 105)
+    itBool "non-test-only count == 104" ((ObjectTag.all.filter (!·.isTestOnly)).length == 104)
+    itBool "non-deprecated count == 104" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 104)
+    itBool "production-allowed count == 103" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 103)
 
   LSpec.describe "IxVersion compatibility" do
     itBool "IxVersion.current == 0.6" (IxVersion.current == ⟨0x00, 0x06⟩)
@@ -135,10 +136,25 @@ def suite : LSpec.Spec := do
       (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x15, 0x00, 0x06])) (.ok ⟨.ixhBinderHints, some ⟨0x00, 0x06⟩, 4, none⟩))
     itBool "E9 16 00 06 ixsplitPlan"
       (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x16, 0x00, 0x06])) (.ok ⟨.ixsplitPlan, some ⟨0x00, 0x06⟩, 4, none⟩))
-    itBool "E9 17 reserved (unallocated per jcb/ix-0.6)"
-      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x17, 0x00, 0x06])) (.error (.unallocatedTag 0xE9 (some 0x17))))
-    itBool "E8 11 reserved (unallocated per jcb/ix-0.6)"
-      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x11])) (.error (.unallocatedTag 0xE8 (some 0x11))))
+    itBool "E8 11 00 06 accFfiClaim (versioned)"
+      (eqExcept (peekHeaderProduction (ByteArray.mk #[0xE8, 0x11, 0x00, 0x06]))
+        (.ok ⟨.accFfiClaim, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E8 11 truncated rejected"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x11])) (.error (.versionError (.truncated 0))))
+    itBool "E8 11 00 05 rejected versionMismatch"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x11, 0x00, 0x05]))
+        (.error (.versionError (.versionMismatch IxVersion.current ⟨0x00, 0x05⟩))))
+    itBool "E8 11 FF 00 rejected devVersionRejected"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x11, 0xFF, 0x00]))
+        (.error (.versionError (.devVersionRejected ⟨0xFF, 0x00⟩))))
+    itBool "E9 17 00 06 accFfiArtifact (.ixffi)"
+      (eqExcept (peekHeaderProduction (ByteArray.mk #[0xE9, 0x17, 0x00, 0x06]))
+        (.ok ⟨.accFfiArtifact, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 17 truncated rejected"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x17])) (.error (.versionError (.truncated 0))))
+    itBool "E9 17 FF 00 rejected devVersionRejected"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x17, 0xFF, 0x00]))
+        (.error (.versionError (.devVersionRejected ⟨0xFF, 0x00⟩))))
     itBool "E9 18 00 06 wikiPageOp"
       (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x18, 0x00, 0x06])) (.ok ⟨.wikiPageOp, some ⟨0x00, 0x06⟩, 4, none⟩))
     itBool "E9 19 00 06 issueOp"
@@ -233,7 +249,7 @@ def suite : LSpec.Spec := do
        isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06]) == false &&
        isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]) == false)
 
-  LSpec.itThunk "runAll: all 103 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
+  LSpec.itThunk "runAll: all 105 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
     fun () => liftM (m := IO) runAll
 
 end Tests.Ix.TagRegistry
@@ -243,6 +259,7 @@ end Tests.Ix.TagRegistry
 #print axioms Ix.IxVersion.zero_x_minor_mismatch_rejected
 #print axioms Ix.IxVersion.dev_always_rejected
 #print axioms Ix.TagRegistry.all_wireBytes_distinct
+#print axioms Ix.TagRegistry.accFfi_slots_ok
 #print axioms Ix.TagRegistry.all_roundtrip_peekHeader
 #print axioms Ix.TagRegistry.roleTable_deprecated_migration_only
 #print axioms Ix.TagRegistry.wave5a_new_slots_ok

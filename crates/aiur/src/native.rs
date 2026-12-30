@@ -1450,10 +1450,54 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
+  #[inline(never)]
+  fn update_cached_scc_cold(&mut self, caller: usize, scc: u32, height: u64) {
+    if let Some(sccs) = self.sccs
+      && sccs[caller] == scc
+      && let Some(top) = self.heights.last_mut()
+    {
+      top.1 = top.1.max(height.saturating_add(1));
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn record_started_refs_cold(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    row: usize,
+  ) -> Result<(), Failed> {
+    if let Some(plan) = self.refs {
+      self.note(caller, pc, row)?;
+      let refs = plan.functions[function].as_ref();
+      self.frames.push((refs, row, self.pending.mark()));
+    }
+    Ok(())
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn pop_scc_depth_cold(&mut self, scc: u32) -> Option<u64> {
+    if let Some((popped_scc, height)) = self.heights.pop() {
+      debug_assert_eq!(popped_scc, scc);
+      if let Some(parent) = self.heights.last_mut()
+        && parent.0 == scc
+      {
+        parent.1 = parent.1.max(height.saturating_add(1));
+      }
+      Some(height)
+    } else {
+      None
+    }
+  }
+
   /// Const-monomorphized [`Self::begin`]: `DEMAND = false` eliminates all
   /// demand-mode branches and bookkeeping from the sound hot loop, and skips
   /// `heights` push/pop for non-SCC (`NO_SCC`) functions.
-  #[inline(never)]
+  #[inline]
   pub fn begin_mode<const N: usize, const M: usize, const DEMAND: bool>(
     &mut self,
     caller: usize,
@@ -1470,11 +1514,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
           let scc = sccs[function];
-          if scc != crate::trace::depth::NO_SCC
-            && sccs[caller] == scc
-            && let Some(top) = self.heights.last_mut()
-          {
-            top.1 = top.1.max(height.saturating_add(1));
+          if scc != crate::trace::depth::NO_SCC {
+            self.update_cached_scc_cold(caller, scc, height);
           }
         }
         if self.refs.is_some() {
@@ -1489,10 +1530,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
             self.heights.push((scc, 0));
           }
         }
-        if let Some(plan) = self.refs {
-          self.note(caller, pc, row)?;
-          let refs = plan.functions[function].as_ref();
-          self.frames.push((refs, row, self.pending.mark()));
+        if self.refs.is_some() {
+          self.record_started_refs_cold(caller, pc, function, row)?;
         }
         Ok(Begin::Started(row))
       },
@@ -1523,7 +1562,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// Const-monomorphized [`Self::begin_or_read`]: `DEMAND = false` compiles
   /// strictly to the sound lookup/start path with zero demand checks and skips
   /// `heights` push/pop for non-SCC (`NO_SCC`) functions.
-  #[inline(never)]
+  #[inline]
   pub fn begin_or_read_mode<
     const N: usize,
     const M: usize,
@@ -1546,11 +1585,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
           let scc = sccs[function];
-          if scc != crate::trace::depth::NO_SCC
-            && sccs[caller] == scc
-            && let Some(top) = self.heights.last_mut()
-          {
-            top.1 = top.1.max(height.saturating_add(1));
+          if scc != crate::trace::depth::NO_SCC {
+            self.update_cached_scc_cold(caller, scc, height);
           }
         }
         if self.refs.is_some() {
@@ -1565,10 +1601,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
             self.heights.push((scc, 0));
           }
         }
-        if let Some(plan) = self.refs {
-          self.note(caller, pc, row)?;
-          let refs = plan.functions[function].as_ref();
-          self.frames.push((refs, row, self.pending.mark()));
+        if self.refs.is_some() {
+          self.record_started_refs_cold(caller, pc, function, row)?;
         }
         Ok(Some(row))
       },
@@ -1581,7 +1615,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// type consists solely of `Type::Field` (skipping `output_needs_check` at
   /// compile time while preserving exact `sccs` depth tracking under arbitrary
   /// trace chip groupings).
-  #[inline(never)]
+  #[inline]
   pub fn finish_unchecked<const M: usize>(
     &mut self,
     function: usize,
@@ -1591,16 +1625,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   ) -> Result<(), Failed> {
     let depth = if let Some(sccs) = self.sccs {
       let scc = sccs[function];
-      if scc != crate::trace::depth::NO_SCC
-        && let Some((popped_scc, height)) = self.heights.pop()
-      {
-        debug_assert_eq!(popped_scc, scc);
-        if let Some(parent) = self.heights.last_mut()
-          && parent.0 == scc
-        {
-          parent.1 = parent.1.max(height.saturating_add(1));
-        }
-        Some(height)
+      if scc != crate::trace::depth::NO_SCC {
+        self.pop_scc_depth_cold(scc)
       } else {
         None
       }
