@@ -776,26 +776,60 @@ theorem rte_op (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode 
             rte_then (nat1 pc) fun _ => rte_then (ty type) fun _ => rte_then (ty keyType) fun _ =>
             rte_then (polys key) fun _ => rte_last (nats dest))
 
-theorem rte_group (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < m)
-    (g : IGroup F) : RTE true enc m (putIGroup encode g) (getIGroup (F := F)) := by
-  have poly : ∀ p, RTE true enc m (putPolynomial encode p) getPoly := fun p =>
-    (rtp_poly (enc := enc) hcast hlt p).rte
-  have polys : ∀ ps : List (ArithExpr F), RTE true enc m (listP ps (putPolynomial encode)) getPolys :=
-    fun ps => (rtp_listP (xs := ps) (f := id) fun p _ => rtp_poly (enc := enc) hcast hlt p).rte
-  have nat1 : ∀ x, RTE true enc m (monadLift (nat x) : PoolM Unit)
-      (fun _ : Array (ArithExpr F) => getNat) := fun x => (rtp_lift (rt1_nat x)).rte
-  have str1 : ∀ x, RTE true enc m (monadLift (str x) : PoolM Unit)
-      (fun _ : Array (ArithExpr F) => getString) := fun x => (rtp_lift (rt1_str x)).rte
-  unfold putIGroup getIGroup
-  refine rte_cons (str1 _) fun _ => rte_then (nat1 _) fun _ => rte_then (poly _) fun _ =>
-    rte_then (polys _) fun _ => rte_then (polys _) fun _ => ?_
-  refine rte_then (rte_listP fun se _ => ?_) fun _ => rte_last (rte_listP fun mb _ => ?_)
+/-- Exact round-trip for a group record: `putIGroup` reads back as the exact `IGroup` value
+over every extension of the node pool. -/
+theorem rtp_group (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < m)
+    (g : IGroup F) : RTP true enc m (putIGroup encode g) (getIGroup (F := F)) g := by
+  have poly := rtp_poly (enc := enc) hcast hlt
+  have polys : ∀ ps : List (ArithExpr F),
+      RTP true enc m (listP ps (putPolynomial encode)) (fun E => getList (getPoly E)) ps := fun ps => by
+    simpa using rtp_listP (xs := ps) (f := id) fun p _ => poly p
+  unfold putIGroup getIGroup getPolys
+  refine rtp_cons (rtp_lift (rt1_str _)) (rtp_then (rtp_lift (rt1_nat _))
+    (rtp_then (poly _) (rtp_then (polys _) (rtp_then (polys _) ?_))))
+  refine rtp_then (rtp_listP (f := id) fun se _ => ?_) ?_
   · obtain ⟨en, args⟩ := se
-    exact rte_cons (poly _) fun _ => rte_last (polys _)
-  · refine rte_cons (str1 _) fun _ => rte_then (rtp_lift (rt1_array (f := id) fun c _ => rt1_nat c)).rte
-      fun _ => rte_then (nat1 _) fun _ => rte_last (rte_listP fun w _ => ?_)
+    exact rtp_cons (poly en) (rtp_map (polys args) fun _ => by simp).weaken
+  refine (rtp_map (rtp_listP (f := id) fun mb _ => ?_) fun _ => by simp).weaken
+  · refine rtp_cons (rtp_lift (rt1_str _))
+      (rtp_then (rtp_lift (by simpa using rt1_array (xs := mb.columns) (f := id) fun c _ => rt1_nat c))
+        (rtp_then (rtp_lift (rt1_nat _)) ?_))
+    refine (rtp_map (rtp_listP (f := id) fun w _ => ?_) fun _ => by simp).weaken
     obtain ⟨c, v⟩ := w
-    exact rte_cons (nat1 _) fun _ => rte_last (poly _)
+    exact rtp_cons (rtp_lift (rt1_nat c)) (rtp_map (poly v) fun _ => by simp).weaken
+
+theorem rte_group (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < m)
+    (g : IGroup F) : RTE true enc m (putIGroup encode g) (getIGroup (F := F)) :=
+  (rtp_group hcast hlt g).rte
+
+/-- Decoder for one `(chip_name, lanes)` entry in a format-v4 trace section. -/
+def getVectorizedEntry : GetM (String × Nat) := do
+  return (← getString, ← getNat)
+
+/-- Exact round-trip for one horizontal vectorization entry `(name, lanes)`. -/
+theorem rt1_vectorizedEntry (name : String) (lanes : Nat) :
+    RT1 (putVectorizedEntry name lanes) getVectorizedEntry (name, lanes) := by
+  unfold putVectorizedEntry getVectorizedEntry
+  exact rt1_bind_l (rt1_str name) (rt_map (rt1_nat lanes).rt rfl)
+
+/-- Pool-lifted exact round-trip for one horizontal vectorization entry `(name, lanes)`. -/
+theorem rtp_vectorizedEntry (name : String) (lanes : Nat) :
+    RTP true enc m (monadLift (putVectorizedEntry name lanes) : PoolM Unit)
+      (fun _ : Array (ArithExpr F) => getVectorizedEntry) (name, lanes) :=
+  rtp_lift (rt1_vectorizedEntry name lanes)
+
+/-- Exact round-trip for a list of horizontal vectorization entries. -/
+theorem rt1_vectorizedEntries {α : Type} (xs : List α) (nameOf : α → String) (lanesOf : α → Nat) :
+    RT1 (Ixon.list xs fun a => putVectorizedEntry (nameOf a) (lanesOf a))
+      (getList getVectorizedEntry) (xs.map fun a => (nameOf a, lanesOf a)) :=
+  rt1_list fun a _ => rt1_vectorizedEntry (nameOf a) (lanesOf a)
+
+/-- Pool-lifted exact round-trip for a list of horizontal vectorization entries. -/
+theorem rtp_vectorizedEntries {α : Type} (xs : List α) (nameOf : α → String) (lanesOf : α → Nat) :
+    RTP true enc m (monadLift (Ixon.list xs fun a => putVectorizedEntry (nameOf a) (lanesOf a)) : PoolM Unit)
+      (fun _ : Array (ArithExpr F) => getList getVectorizedEntry)
+      (xs.map fun a => (nameOf a, lanesOf a)) :=
+  rtp_lift (rt1_vectorizedEntries xs nameOf lanesOf)
 
 end Records
 
@@ -1035,6 +1069,22 @@ theorem rtp_chips (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, enco
   exact rtp_cons (rtp_putChip hcast hlt c) (RTP.weaken (rtp_map (K := fun _ d => pure (IChip.ofChip c, d))
     (rtp_lift (rt1_depth _ (depth_valid cfg src))) fun _ => rfl))
 
+/-- The compiler's group writer reads back as `IGroup.ofLayout`. -/
+theorem rtp_putGroup (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < m)
+    (g : Optimized.Grouping.Layout F) :
+    RTP true enc m (putGroup encode g) (getIGroup (F := F)) (IGroup.ofLayout g) := by
+  rw [putGroup_eq]
+  exact rtp_group hcast hlt _
+
+/-- The group list of a trace section reads back as `IGroup.ofLayout` of each checked group. -/
+theorem rtp_groups (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < m)
+    {id : String → Except String Nat}
+    (groups : List (Optimized.Grouping.Packed F id)) :
+    RTP true enc m (listP groups fun p => putGroup encode p.checked.layout)
+      (fun E => getList (getIGroup E))
+      (groups.map fun p => IGroup.ofLayout p.checked.layout) :=
+  rtp_listP fun p _ => rtp_putGroup hcast hlt p.checked.layout
+
 end Plans
 
 /-! ## The trace section -/
@@ -1092,6 +1142,28 @@ theorem body_reads {enc : FieldEncoding} {m : Nat} {P C G : PoolM Unit} {chips :
   refine ⟨E₃, e₁, e₂, e₃, ps, gs, g₃, by simp only [append_assoc', List.append_assoc],
     r₁ _ (ext_trans x₂ x₃), r₂ _ x₃, r₃ _ (ext_refl _)⟩
 
+/-- Exact version of `body_reads`: both the chips AND the groups read back as their exact values
+over the final node pool. -/
+theorem body_reads_exact {enc : FieldEncoding} {m : Nat} {P C G : PoolM Unit}
+    {chips : List (IChip F × IDepth)} {groups : List (IGroup F)}
+    (hP : RTE true enc m P (fun E : Array (ArithExpr F) => getList (getIPlan E)))
+    (hC : RTP true enc m C (fun E => getList (do return (← getChipRecord E, ← getIDepth))) chips)
+    (hG : RTP true enc m G (fun E : Array (ArithExpr F) => getList (getIGroup E)) groups)
+    {E : Array (ArithExpr F)} {s s' : NodePool} {b b' : ByteArray} (good : NodesGood enc m E s)
+    (h : (do P; C; G : PoolM Unit) s b = .ok ((), s') b') :
+    ∃ (E' : Array (ArithExpr F)) (e₁ e₂ e₃ : List UInt8) (ps : List (IPlan F)),
+      NodesGood enc m E' s' ∧ b' = b ++ ⟨(e₁ ++ e₂ ++ e₃).toArray⟩ ∧
+      Reads (getList (getIPlan E')) e₁ ps ∧
+      Reads (getList (do return (← getChipRecord E', ← getIDepth))) e₂ chips ∧
+      Reads (getList (getIGroup E')) e₃ groups := by
+  obtain ⟨_, s₁, b₁, h₁, h⟩ := st_bind_ok h
+  obtain ⟨_, s₂, b₂, h₂, h₃⟩ := st_bind_ok h
+  obtain ⟨E₁, e₁, ps, x₁, g₁, rfl, _, r₁⟩ := hP _ _ _ _ _ good h₁
+  obtain ⟨E₂, e₂, x₂, g₂, rfl, _, r₂⟩ := hC _ _ _ _ _ g₁ h₂
+  obtain ⟨E₃, e₃, x₃, g₃, rfl, _, r₃⟩ := hG _ _ _ _ _ g₂ h₃
+  refine ⟨E₃, e₁, e₂, e₃, ps, g₃, by simp only [append_assoc', List.append_assoc],
+    r₁ _ (ext_trans x₂ x₃), r₂ _ x₃, r₃ _ (ext_refl _)⟩
+
 /-- A trace section written as the compiler lays it out reads back with the
 chips its chip list writes and the limbs it starts with. -/
 theorem trace_reads {enc : FieldEncoding} {m : Nat} {limbs : List Nat} {P C G : PoolM Unit}
@@ -1132,6 +1204,98 @@ theorem trace_reads {enc : FieldEncoding} {m : Nat} {limbs : List Nat} {P C G : 
       (reads_bind r₁ (reads_bind r₂ (reads_bind r₃ (reads_bind (reads_pure []) (reads_pure _)))))))
   · have e₁ : (ByteArray.emptyWithCapacity 65536).data.toList = [] := rfl
     simp [ByteArray.data_append, e₁]
+
+/-- Exact round-trip for a format-v3 trace section: reads back the exact chips, limbs, groups,
+and empty `vectorized = []`. -/
+theorem trace_reads_exact {enc : FieldEncoding} {m : Nat} {limbs : List Nat} {P C G : PoolM Unit}
+    {chips : List (IChip F × IDepth)} {groups : List (IGroup F)}
+    (hP : RTE true enc m P (fun E : Array (ArithExpr F) => getList (getIPlan E)))
+    (hC : RTP true enc m C (fun E => getList (do return (← getChipRecord E, ← getIDepth))) chips)
+    (hG : RTP true enc m G (fun E : Array (ArithExpr F) => getList (getIGroup E)) groups) {tr : ByteArray}
+    (h : Ixon.run (do
+        nat planVersion
+        enc.putModulus m
+        nats limbs
+        withNodesWithEncoding enc (modulus := some m) do P; C; G) = .ok tr) :
+    ∃ t : ITrace F, Reads (getTrace (enc == .wide) m) tr.data.toList t ∧
+      t.chips = chips ∧ t.limbs = limbs ∧ t.groups = groups ∧ t.vectorized = [] := by
+  unfold Ixon.run at h
+  split at h
+  case h_2 => cases h
+  rename_i u b₀ hput
+  cases h
+  obtain ⟨b₁, h₁, hput⟩ := bind_unit_ok hput
+  obtain ⟨b₂, h₂, hput⟩ := bind_unit_ok hput
+  obtain ⟨b₃, h₃, h₄⟩ := bind_unit_ok hput
+  obtain ⟨pool, inner, hb, hcount, rfl⟩ := withNodes_ok h₄
+  obtain ⟨E, f₁, f₂, f₃, ps, good, rfl, r₁, r₂, r₃⟩ := body_reads_exact hP hC hG (nodesGood_empty enc m) hb
+  obtain ⟨v, rfl, _, rv⟩ := rt1_nat _ _ _ h₁
+  obtain ⟨em, rfl, _, rm⟩ := rt1_modulus enc m _ _ h₂
+  obtain ⟨el, rfl, _, rl⟩ := rt1_nats limbs _ _ h₃
+  have size : E.size < 2 ^ 64 := good.count ▸ hcount
+  have rn := getNodes_reads good size
+  rw [good.count] at *
+  refine ⟨{ wide := enc == .wide, modulus := m, limbs, plans := ps, chips, groups, vectorized := [] },
+    ?_, rfl, rfl, rfl, rfl⟩
+  unfold getTrace
+  refine reads_congr (e := v ++ ([] ++ (em ++ ([] ++ (el ++ ((tagBytes E.size ++ pool.bytes.data.toList) ++
+    (f₁ ++ (f₂ ++ (f₃ ++ ([] ++ [])))))))))) ?_ ?_
+  · refine reads_bind rv (reads_bind (reads_pure ()) (reads_bind rm ?_))
+    simp only [beq_self_eq_true, ↓reduceIte]
+    exact reads_bind (reads_pure ()) (reads_bind rl (reads_bind rn
+      (reads_bind r₁ (reads_bind r₂ (reads_bind r₃ (reads_bind (reads_pure []) (reads_pure _)))))))
+  · have e₁ : (ByteArray.emptyWithCapacity 65536).data.toList = [] := rfl
+    simp [ByteArray.data_append, e₁]
+
+/-- Exact round-trip for a format-v4 (`planVersionVectorized = 4`) trace section: reads back the
+exact chips, limbs, groups, AND trailing horizontal vectorization entries. -/
+theorem trace_reads_vectorized {enc : FieldEncoding} {m : Nat} {limbs : List Nat}
+    {P C G : PoolM Unit} {chips : List (IChip F × IDepth)} {groups : List (IGroup F)}
+    {α : Type} {xs : List α} {nameOf : α → String} {lanesOf : α → Nat}
+    (hP : RTE true enc m P (fun E : Array (ArithExpr F) => getList (getIPlan E)))
+    (hC : RTP true enc m C (fun E => getList (do return (← getChipRecord E, ← getIDepth))) chips)
+    (hG : RTP true enc m G (fun E : Array (ArithExpr F) => getList (getIGroup E)) groups)
+    {tr : ByteArray}
+    (h : Ixon.run (do
+        nat planVersionVectorized
+        enc.putModulus m
+        nats limbs
+        withNodesWithEncoding enc (modulus := some m) do P; C; G
+        Ixon.list xs fun a => putVectorizedEntry (nameOf a) (lanesOf a)) = .ok tr) :
+    ∃ t : ITrace F, Reads (getTrace (enc == .wide) m) tr.data.toList t ∧
+      t.chips = chips ∧ t.limbs = limbs ∧ t.groups = groups ∧
+      t.vectorized = xs.map fun a => (nameOf a, lanesOf a) := by
+  unfold Ixon.run at h
+  split at h
+  case h_2 => cases h
+  rename_i u b₀ hput
+  cases h
+  obtain ⟨b₁, h₁, hput⟩ := bind_unit_ok hput
+  obtain ⟨b₂, h₂, hput⟩ := bind_unit_ok hput
+  obtain ⟨b₃, h₃, hput⟩ := bind_unit_ok hput
+  obtain ⟨b₄, h₄, h₅⟩ := bind_unit_ok hput
+  obtain ⟨pool, inner, hb, hcount, rfl⟩ := withNodes_ok h₄
+  obtain ⟨E, f₁, f₂, f₃, ps, good, rfl, r₁, r₂, r₃⟩ := body_reads_exact hP hC hG (nodesGood_empty enc m) hb
+  obtain ⟨v, rfl, _, rv⟩ := rt1_nat _ _ _ h₁
+  obtain ⟨em, rfl, _, rm⟩ := rt1_modulus enc m _ _ h₂
+  obtain ⟨el, rfl, _, rl⟩ := rt1_nats limbs _ _ h₃
+  obtain ⟨ev, rfl, _, rvec⟩ := rt1_vectorizedEntries xs nameOf lanesOf _ _ h₅
+  have size : E.size < 2 ^ 64 := good.count ▸ hcount
+  have rn := getNodes_reads good size
+  rw [good.count] at *
+  let vec : List (String × Nat) := xs.map fun a => (nameOf a, lanesOf a)
+  refine ⟨{ wide := enc == .wide, modulus := m, limbs, plans := ps, chips, groups, vectorized := vec },
+    ?_, rfl, rfl, rfl, rfl⟩
+  unfold getTrace
+  refine reads_congr (e := v ++ ([] ++ (em ++ ([] ++ (el ++ ((tagBytes E.size ++ pool.bytes.data.toList) ++
+    (f₁ ++ (f₂ ++ (f₃ ++ (ev ++ [])))))))))) ?_ ?_
+  · refine reads_bind rv (reads_bind (reads_pure ()) (reads_bind rm ?_))
+    simp only [beq_self_eq_true, ↓reduceIte]
+    exact reads_bind (reads_pure ()) (reads_bind rl (reads_bind rn
+      (reads_bind r₁ (reads_bind r₂ (reads_bind r₃ (reads_bind rvec (reads_pure _)))))))
+  · have e₁ : (ByteArray.emptyWithCapacity 65536).data.toList = [] := rfl
+    simp [ByteArray.data_append, e₁]
+
 end Trace
 
 section Export
@@ -1147,21 +1311,104 @@ theorem except_bind_ok' {ε α β : Type} {x : Except ε α} {f : α → Except 
   | error e => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
-/-- The trace section a successful `exportTraceSection` returns reads back with
-the written depth chips, each with the depth metadata of its physical source,
-and the depth limbs of `cfg`. -/
-theorem section_reads {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+/-- Shared plan-list `RTE` helper for `serializeTraceSection` / `serializeVectorizedTraceSection`. -/
+private theorem rte_serializedPlans {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (original : Execution.Bytecode F) (replays : Option (List (Except String (Replay F)))) :
+    RTE true encoding modulus
+      (listP ((program.functions.zip artifact.layouts).zip original.functions).zipIdx
+        fun (((func, layout), code), index) => do
+          unless func.name == code.name do throw "trace bytecode function order mismatch"
+          let replay ← match replays.map List.toArray with
+            | some arr => MonadExcept.ofExcept (arr[index]?.getD (throw "missing trace replay"))
+            | none => MonadExcept.ofExcept (replayFunction program artifact.config func
+                (artifact.entries.contains func.name))
+          putFunctionOf encode artifact.config func replay layout (physical.representative func.name) code)
+      (fun E : Array (ArithExpr F) => getList (getIPlan E)) := by
+  refine rte_listP fun x _ => ?_
+  dsimp only
+  split
+  · refine rte_pure_seq ?_
+    cases replays
+    · exact rte_pure_bind (ofExcept_pool _) fun r => rte_plan hcast hlt _ _ _ _ _ _
+    · exact rte_pure_bind (ofExcept_pool _) fun r => rte_plan hcast hlt _ _ _ _ _ _
+  · exact rte_throw_seq
+
+/-- Exact round-trip for `serializeTraceSection`: reads back the exact depth chips, depth limbs,
+checked function groups, and `vectorized = []`. -/
+theorem serializeTraceSection_reads {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
+    {program : Program F} {artifact : Optimized.Artifact F} {physical : Physical.Prepared artifact}
+    {original : Execution.Bytecode F} {cfg : Depth.Config}
+    {system : Circuit.System F} {id : String → Except String Nat}
+    {plan : Grouping.Plan system id}
+    {replays : Option (List (Except String (Replay F)))} {trace : ByteArray}
+    (h : serializeTraceSection encoding modulus encode program artifact physical original cfg
+      system plan replays = .ok trace) :
+    ∃ t : ITrace F, Reads (getTrace (encoding == .wide) modulus) trace.data.toList t ∧
+      t.chips = (system.chips.zip physical.system.chips).map
+        (fun (c, src) => (IChip.ofChip c, IDepth.of cfg src)) ∧
+      t.limbs = cfg.limbs ∧
+      t.groups = plan.groups.map (fun p => IGroup.ofLayout p.checked.layout) ∧
+      t.vectorized = [] := by
+  unfold serializeTraceSection at h
+  dsimp only at h
+  exact trace_reads_exact
+    (rte_serializedPlans hcast hlt program artifact physical original replays)
+    (rtp_chips hcast hlt cfg _)
+    (rtp_groups hcast hlt plan.groups)
+    h
+
+/-- Exact round-trip for `serializeVectorizedTraceSection` (`planVersionVectorized = 4`):
+reads back the exact depth chips, depth limbs, checked function groups, AND horizontal
+vectorization entries `vplan.entries.map fun e => (e.orig.name, e.lanes)`. -/
+theorem serializeVectorizedTraceSection_reads {encoding : FieldEncoding} {modulus : Nat}
+    {encode : F → Nat}
+    (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
+    {program : Program F} {artifact : Optimized.Artifact F} {physical : Physical.Prepared artifact}
+    {original : Execution.Bytecode F} {cfg : Depth.Config}
+    {system : Circuit.System F} {id : String → Except String Nat}
+    {vplan : Vectorize.VectorizedPlan system id}
+    {replays : Option (List (Except String (Replay F)))} {trace : ByteArray}
+    (h : serializeVectorizedTraceSection encoding modulus encode program artifact physical original cfg
+      system vplan replays = .ok trace) :
+    ∃ t : ITrace F, Reads (getTrace (encoding == .wide) modulus) trace.data.toList t ∧
+      t.chips = (system.chips.zip physical.system.chips).map
+        (fun (c, src) => (IChip.ofChip c, IDepth.of cfg src)) ∧
+      t.limbs = cfg.limbs ∧
+      t.groups = vplan.base.groups.map (fun p => IGroup.ofLayout p.checked.layout) ∧
+      t.vectorized = vplan.entries.map (fun e => (e.orig.name, e.lanes)) := by
+  unfold serializeVectorizedTraceSection at h
+  dsimp only at h
+  exact trace_reads_vectorized (xs := vplan.entries)
+    (nameOf := fun e : Vectorize.VectorizedSingle F => e.orig.name)
+    (lanesOf := fun e : Vectorize.VectorizedSingle F => e.lanes)
+    (rte_serializedPlans hcast hlt program artifact physical original replays)
+    (rtp_chips hcast hlt cfg _)
+    (rtp_groups hcast hlt vplan.base.groups)
+    h
+
+/-- Exact version of `section_reads`: a successful `exportTraceSection` reads back the exact
+written depth chips, depth limbs, checked function groups (`IGroup.ofLayout`), and
+`vectorized = []`. -/
+theorem section_reads_exact {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
     (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
     {program : Program F} {artifact : Optimized.Artifact F} {physical : Physical.Prepared artifact}
     {original : Execution.Bytecode F} {cfg : Depth.Config} {measures : Depth.Structural.Plan}
     {bytecode : Execution.Bytecode F}
     {groups : List (String × List String)} {replays : Option (List (Except String (Replay F)))}
-    {trace : ByteArray}
+    {c2Blowup c2ExtDegree : Nat} {trace : ByteArray}
     (h : exportTraceSection encoding modulus encode program artifact physical original cfg measures
-      bytecode groups replays = .ok trace) :
-    ∃ t : ITrace F, Reads (getTrace (encoding == .wide) modulus) trace.data.toList t ∧
-      (t.chips = ((Depth.system cfg physical.system).chips.zip physical.system.chips).map
-        fun (c, src) => (IChip.ofChip c, IDepth.of cfg src)) ∧ t.limbs = cfg.limbs := by
+      bytecode groups replays c2Blowup c2ExtDegree = .ok trace) :
+    ∃ (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2)
+      (t : ITrace F),
+      Reads (getTrace (encoding == .wide) modulus) trace.data.toList t ∧
+      t.chips = ((Depth.system cfg physical.system).chips.zip physical.system.chips).map
+        (fun (c, src) => (IChip.ofChip c, IDepth.of cfg src)) ∧
+      t.limbs = cfg.limbs ∧
+      t.groups = plan.groups.map (fun p => IGroup.ofLayout p.checked.layout) ∧
+      t.vectorized = [] := by
   unfold exportTraceSection at h
   obtain ⟨_, _, h⟩ := except_bind_ok' h
   dsimp only at h
@@ -1181,17 +1428,120 @@ theorem section_reads {encoding : FieldEncoding} {modulus : Nat} {encode : F →
   obtain ⟨_, _, h⟩ := except_bind_ok' h
   obtain ⟨tr, ht, h⟩ := except_bind_ok' h
   cases h
-  refine trace_reads ?_ (rtp_chips hcast hlt cfg _) ?_ ht
-  · refine rte_listP fun x _ => ?_
-    split
-    · refine rte_pure_seq ?_
-      cases replays
-      · exact rte_pure_bind (ofExcept_pool _) fun r => rte_plan hcast hlt _ _ _ _ _ _
-      · exact rte_pure_bind (ofExcept_pool _) fun r => rte_plan hcast hlt _ _ _ _ _ _
-    · exact rte_throw_seq
-  · refine rte_listP fun p _ => ?_
-    rw [putGroup_eq]
-    exact rte_group hcast hlt _
+  obtain ⟨t, rt, hchips, hlimbs, hgroups, hvec⟩ :=
+    trace_reads_exact
+      (rte_serializedPlans hcast hlt program artifact physical original replays)
+      (rtp_chips hcast hlt cfg _)
+      (rtp_groups hcast hlt plan.groups)
+      ht
+  exact ⟨plan, t, rt, hchips, hlimbs, hgroups, hvec⟩
+
+/-- The trace section a successful `exportTraceSection` returns reads back with
+the written depth chips, each with the depth metadata of its physical source,
+and the depth limbs of `cfg`. -/
+theorem section_reads {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
+    {program : Program F} {artifact : Optimized.Artifact F} {physical : Physical.Prepared artifact}
+    {original : Execution.Bytecode F} {cfg : Depth.Config} {measures : Depth.Structural.Plan}
+    {bytecode : Execution.Bytecode F}
+    {groups : List (String × List String)} {replays : Option (List (Except String (Replay F)))}
+    {trace : ByteArray}
+    (h : exportTraceSection encoding modulus encode program artifact physical original cfg measures
+      bytecode groups replays = .ok trace) :
+    ∃ t : ITrace F, Reads (getTrace (encoding == .wide) modulus) trace.data.toList t ∧
+      (t.chips = ((Depth.system cfg physical.system).chips.zip physical.system.chips).map
+        fun (c, src) => (IChip.ofChip c, IDepth.of cfg src)) ∧ t.limbs = cfg.limbs := by
+  obtain ⟨_, t, rt, hchips, hlimbs, _, _⟩ := section_reads_exact hcast hlt h
+  exact ⟨t, rt, hchips, hlimbs⟩
+
+private theorem vectorizedPlan_build_base {system : Circuit.System F}
+    {id : String → Except String Nat} {base : Grouping.Plan system id}
+    {specs : List (String × Nat)} {vplan : Vectorize.VectorizedPlan system id}
+    (h : Vectorize.VectorizedPlan.build base specs = .ok vplan) :
+    vplan.base = base := by
+  unfold Vectorize.VectorizedPlan.build at h
+  obtain ⟨_, _, h⟩ := except_bind_ok' h
+  dsimp only at h
+  split at h
+  case isFalse =>
+    obtain ⟨_, h, _⟩ := except_bind_ok' h
+    cases h
+  obtain ⟨_, _, h⟩ := except_bind_ok' h
+  cases h
+  rfl
+
+/-- Exact round-trip for `exportTraceSectionWithVectorize` (covering both the `planVersion = 3`
+unvectorized branch and the `planVersionVectorized = 4` certified horizontal vectorization branch):
+reads back the exact depth chips, depth limbs, checked function groups, and either
+`t.vectorized = []` (no vectorized specs) or a certified `VectorizedPlan` over `plan` whose
+entries match `t.vectorized` exactly. -/
+theorem section_reads_vectorized {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
+    {program : Program F} {artifact : Optimized.Artifact F} {physical : Physical.Prepared artifact}
+    {original : Execution.Bytecode F} {cfg : Depth.Config} {measures : Depth.Structural.Plan}
+    {bytecode : Execution.Bytecode F}
+    {groups : List (String × List String)} {vectorize : List (String × Nat)}
+    {autoVectorize : Option Vectorize.VectorizeConfig}
+    {rowCounts : String → Option Nat}
+    {replays : Option (List (Except String (Replay F)))}
+    {blowup? extDegree? : Option Nat}
+    {trace : ByteArray} {decisions : List Vectorize.VectorizeDecision}
+    (h : exportTraceSectionWithVectorize encoding modulus encode program artifact physical original
+      cfg measures bytecode groups vectorize autoVectorize rowCounts replays blowup? extDegree? =
+      .ok (trace, decisions)) :
+    ∃ (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2)
+      (t : ITrace F),
+      Reads (getTrace (encoding == .wide) modulus) trace.data.toList t ∧
+      t.chips = ((Depth.system cfg physical.system).chips.zip physical.system.chips).map
+        (fun (c, src) => (IChip.ofChip c, IDepth.of cfg src)) ∧
+      t.limbs = cfg.limbs ∧
+      t.groups = plan.groups.map (fun p => IGroup.ofLayout p.checked.layout) ∧
+      (t.vectorized = [] ∨
+        ∃ vplan : Vectorize.VectorizedPlan (Depth.system cfg physical.system)
+            (buildCallableLookup bytecode).2.2,
+          vplan.base = plan ∧
+          vplan.checkValidLanesCapped = true ∧
+          t.vectorized = vplan.entries.map (fun e => (e.orig.name, e.lanes))) := by
+  unfold exportTraceSectionWithVectorize at h
+  dsimp only at h
+  obtain ⟨_, _, h⟩ := except_bind_ok' h
+  obtain ⟨plan, _, h⟩ := except_bind_ok' h
+  split at h
+  case isFalse =>
+    obtain ⟨_, h, _⟩ := except_bind_ok' h
+    cases h
+  obtain ⟨_, _, h⟩ := except_bind_ok' h
+  split at h
+  case isFalse =>
+    obtain ⟨_, h, _⟩ := except_bind_ok' h
+    cases h
+  obtain ⟨_, _, h⟩ := except_bind_ok' h
+  split at h
+  · obtain ⟨tr, ht, hret⟩ := except_bind_ok' h
+    cases hret
+    obtain ⟨t, rt, hchips, hlimbs, hgroups, hvec⟩ :=
+      serializeTraceSection_reads hcast hlt ht
+    exact ⟨plan, t, rt, hchips, hlimbs, hgroups, Or.inl hvec⟩
+  · obtain ⟨vplan, hvbuild, h⟩ := except_bind_ok' h
+    have hbase : vplan.base = plan := vectorizedPlan_build_base hvbuild
+    split at h
+    case isFalse =>
+      obtain ⟨_, h, _⟩ := except_bind_ok' h
+      cases h
+    rename_i hvvalid
+    obtain ⟨_, _, h⟩ := except_bind_ok' h
+    split at h
+    case isFalse =>
+      obtain ⟨_, h, _⟩ := except_bind_ok' h
+      cases h
+    obtain ⟨_, _, h⟩ := except_bind_ok' h
+    obtain ⟨tr, ht, hret⟩ := except_bind_ok' h
+    cases hret
+    obtain ⟨t, rt, hchips, hlimbs, hgroups, hvec⟩ :=
+      serializeVectorizedTraceSection_reads hcast hlt ht
+    rw [hbase] at hgroups
+    exact ⟨plan, t, rt, hchips, hlimbs, hgroups, Or.inr ⟨vplan, hbase, hvvalid, hvec⟩⟩
+
 end Export
 
 /-! ## The package -/
@@ -1205,16 +1555,23 @@ theorem reads_some_unit : Reads (getOption (pure ())) [1] (some ()) := by
   refine reads_congr (reads_bind (e₂ := []) (getTag_reads "option" (x := 1) (count := 2) (by decide)) ?_) rfl
   exact reads_pure _
 
-/-- `getPackage` returns the chips and limbs of the trace it read after the program
-section and the option byte. -/
-theorem decode_chips {bytes : ByteArray} {modulus ver p₁ p₂ p₃ p₄ : Nat} {w : Bool} {prog : Export F}
+/-- `getPackage` returns the chips, limbs, group summaries, and complete `ITrace` (including
+exact `groups` and `vectorized` entries) of the trace section it read after the program section
+and the option byte. -/
+theorem decode_package {bytes : ByteArray} {modulus ver p₁ p₂ p₃ p₄ : Nat} {w : Bool} {prog : Export F}
     {t : ITrace F} {s₅ c : Cursor} {pkg : Package F} (hv : (ver == 2 || ver == 3) = true) (hw : (ver == 3) = w)
     (run₁ : getRaw 8 ⟨bytes, 0⟩ = .ok Artifact.packageMagic ⟨bytes, p₁⟩)
     (run₂ : getNat ⟨bytes, p₁⟩ = .ok ver ⟨bytes, p₂⟩)
     (run₃ : getProgram w modulus ⟨bytes, p₂⟩ = .ok prog ⟨bytes, p₃⟩)
     (run₄ : getOption (pure ()) ⟨bytes, p₃⟩ = .ok (some ()) ⟨bytes, p₄⟩)
     (run₅ : getTrace w modulus ⟨bytes, p₄⟩ = .ok t s₅)
-    (hrun : getPackage modulus { bytes } = .ok pkg c) : pkg.chips = (t.chips.map (·.1)).toArray ∧ pkg.limbs = t.limbs := by
+    (hrun : getPackage modulus { bytes } = .ok pkg c) :
+    pkg.chips = (t.chips.map (·.1)).toArray ∧
+    pkg.limbs = t.limbs ∧
+    pkg.groups = (t.groups.map fun g => (g.name, g.members.map (·.name))).toArray ∧
+    pkg.trace = t ∧
+    pkg.trace.groups = t.groups ∧
+    pkg.trace.vectorized = t.vectorized := by
   have magic : (Artifact.packageMagic.data == Artifact.packageMagic.data) = true := by simp
   unfold getPackage at hrun
   rw [show ({ bytes } : Cursor) = ⟨bytes, 0⟩ from rfl, ok_bind run₁] at hrun
@@ -1234,19 +1591,37 @@ theorem decode_chips {bytes : ByteArray} {modulus ver p₁ p₂ p₃ p₄ : Nat}
   obtain ⟨_, _, -, hrun⟩ := estate_bind_ok hrun
   simp only [pure, EStateM.pure, EStateM.Result.ok.injEq] at hrun
   rw [← hrun.1]
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- `getPackage` returns the chips and limbs of the trace it read after the program
+section and the option byte. -/
+theorem decode_chips {bytes : ByteArray} {modulus ver p₁ p₂ p₃ p₄ : Nat} {w : Bool} {prog : Export F}
+    {t : ITrace F} {s₅ c : Cursor} {pkg : Package F} (hv : (ver == 2 || ver == 3) = true) (hw : (ver == 3) = w)
+    (run₁ : getRaw 8 ⟨bytes, 0⟩ = .ok Artifact.packageMagic ⟨bytes, p₁⟩)
+    (run₂ : getNat ⟨bytes, p₁⟩ = .ok ver ⟨bytes, p₂⟩)
+    (run₃ : getProgram w modulus ⟨bytes, p₂⟩ = .ok prog ⟨bytes, p₃⟩)
+    (run₄ : getOption (pure ()) ⟨bytes, p₃⟩ = .ok (some ()) ⟨bytes, p₄⟩)
+    (run₅ : getTrace w modulus ⟨bytes, p₄⟩ = .ok t s₅)
+    (hrun : getPackage modulus { bytes } = .ok pkg c) : pkg.chips = (t.chips.map (·.1)).toArray ∧ pkg.limbs = t.limbs := by
+  obtain ⟨hchips, hlimbs, _⟩ := decode_package hv hw run₁ run₂ run₃ run₄ run₅ hrun
+  exact ⟨hchips, hlimbs⟩
 
 /-- A package that the compiler's writer produced with the trace section `trace`
-and `decodePackage` accepts carries the chips and limbs `getTrace` reads from
-`trace`. -/
-theorem chips_of_decode {encoding : FieldEncoding} {exported : Export F} {modulus : Nat}
+and `decodePackage` accepts carries the chips, limbs, group summaries, and complete `ITrace`
+(including exact `groups` and `vectorized` entries) that `getTrace` reads from `trace`. -/
+theorem package_of_decode {encoding : FieldEncoding} {exported : Export F} {modulus : Nat}
     {encode : F → Nat} {trace bytes : ByteArray} {pkg : Package F} {t : ITrace F}
     (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
     (written : Ixon.run (Artifact.putPackageWithEncoding encoding exported modulus encode (some trace)) =
       .ok bytes)
     (decoded : decodePackage modulus bytes = .ok pkg)
     (rt : Reads (getTrace (encoding == .wide) modulus) trace.data.toList t) :
-    pkg.chips = (t.chips.map (·.1)).toArray ∧ pkg.limbs = t.limbs := by
+    pkg.chips = (t.chips.map (·.1)).toArray ∧
+    pkg.limbs = t.limbs ∧
+    pkg.groups = (t.groups.map fun g => (g.name, g.members.map (·.name))).toArray ∧
+    pkg.trace = t ∧
+    pkg.trace.groups = t.groups ∧
+    pkg.trace.vectorized = t.vectorized := by
   unfold Ixon.run at written
   split at written
   case h_2 => cases written
@@ -1284,9 +1659,51 @@ theorem chips_of_decode {encoding : FieldEncoding} {exported : Export F} {modulu
   cases decoded
   simp only [EStateM.run] at hrun
   cases encoding
-  · exact decode_chips (by decide) rfl run₁ run₂ run₃ run₄ run₅ hrun
-  · exact decode_chips (by decide) rfl run₁ run₂ run₃ run₄ run₅ hrun
+  · exact decode_package (by decide) rfl run₁ run₂ run₃ run₄ run₅ hrun
+  · exact decode_package (by decide) rfl run₁ run₂ run₃ run₄ run₅ hrun
+
+/-- A package that the compiler's writer produced with the trace section `trace`
+and `decodePackage` accepts carries the chips and limbs `getTrace` reads from
+`trace`. -/
+theorem chips_of_decode {encoding : FieldEncoding} {exported : Export F} {modulus : Nat}
+    {encode : F → Nat} {trace bytes : ByteArray} {pkg : Package F} {t : ITrace F}
+    (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encode x < modulus)
+    (written : Ixon.run (Artifact.putPackageWithEncoding encoding exported modulus encode (some trace)) =
+      .ok bytes)
+    (decoded : decodePackage modulus bytes = .ok pkg)
+    (rt : Reads (getTrace (encoding == .wide) modulus) trace.data.toList t) :
+    pkg.chips = (t.chips.map (·.1)).toArray ∧ pkg.limbs = t.limbs := by
+  obtain ⟨hchips, hlimbs, _⟩ := package_of_decode hcast hlt written decoded rt
+  exact ⟨hchips, hlimbs⟩
 
 end Package
+
+section SelfTests
+
+/-- info: 'Aiur.Tiling.Ixa.rtp_group' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms rtp_group
+
+/-- info: 'Aiur.Tiling.Ixa.rt1_vectorizedEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms rt1_vectorizedEntry
+
+/-- info: 'Aiur.Tiling.Ixa.trace_reads_vectorized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms trace_reads_vectorized
+
+/-- info: 'Aiur.Tiling.Ixa.section_reads_vectorized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms section_reads_vectorized
+
+/-- info: 'Aiur.Tiling.Ixa.decode_package' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms decode_package
+
+/-- info: 'Aiur.Tiling.Ixa.package_of_decode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms package_of_decode
+
+end SelfTests
 
 end Aiur.Tiling.Ixa

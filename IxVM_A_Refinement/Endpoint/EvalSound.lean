@@ -16,6 +16,7 @@ import IxVM_A.Obs.KernelClaim
 import Ix.DynamicLink.Soundness
 import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Model.Rules.Sound
+import IxCK.Kernel.Model.Rules.Reads
 import IxCK.Kernel.Model.Capstone
 
 /-! # Soundness of native IxVM `Claim.eval` (`KernelEval`)
@@ -908,6 +909,37 @@ theorem groundedEval_of_eval_thm {env : Ix.Kernel.Env .anon} {kIn kOut : KKey}
     rfl rfl rfl rfl rfl rfl rfl rfl
     hinfIn DefEq.refl hinfOut (defEq_of_exprSemEqStrict hty) hdefC⟩
 
+/-- **Monomorphic `Opaque` (`.axiomInfo`) → `GroundedEval`**: if `kIn` is a monomorphic
+opaque constant whose decoded serialized body `vIn` is closed, well-scoped at `[]`, typed at
+`cvIn.type` in `env`, and `DefEq env 0 vIn vOut` for a monomorphic stored definition `kOut`
+with strictly semantically equal type, then `DefEq env 0 vIn (.const kOut [])` and
+`GroundedEval env vIn (.const kOut []) cvIn.type` hold. -/
+theorem groundedEval_of_eval_opaque {env : Ix.Kernel.Env .anon} {kOut : KKey}
+    {cvIn cvOut : Ix.Kernel.ConstantVal .anon} {vIn vOut : KExpr}
+    {hintOut : Ix.Kernel.ReducibilityHint}
+    (hfOut : env.find? kOut = some (.defnInfo cvOut vOut hintOut))
+    (hlpsOut : cvOut.levelParams = [])
+    (hvIn_f : vIn.hasFvar = false) (hvIn_b : vIn.looseBVarsBounded 0 = true)
+    (hvIn_lvl : vIn.allLevelParamsDefined [] = true)
+    (hvIn_ty : ∃ vt, Infer env .full 0 vIn vt ∧ DefEq env 0 vt cvIn.type)
+    (hty : ExprSemEqStrict cvOut.type cvIn.type)
+    (hdef : DefEq env 0 vIn vOut) :
+    DefEq env 0 vIn (.const kOut []) ∧
+    Ix.DynamicLink.GroundedEval env vIn (.const kOut []) cvIn.type := by
+  have hunfOut : Ix.Kernel.unfoldDefinition env (.const kOut []) = some vOut := by
+    simp [Ix.Kernel.unfoldDefinition, Ix.Kernel.Expr.getAppFn, Ix.Kernel.Expr.getAppArgs,
+      Ix.Kernel.Expr.mkAppN, hfOut, hlpsOut, instantiateLevelParams_nil]
+  have hdefC : DefEq env 0 vIn (.const kOut []) :=
+    DefEq.symm (DefEq.redL (Red.delta hunfOut) hdef.symm)
+  obtain ⟨vt, hinfIn, hdeIn⟩ := hvIn_ty
+  have hinfOut : Infer env .full 0 (.const kOut []) cvOut.type := by
+    have h := Infer.const (env := env) (g := .full) (d := 0) (us := []) hfOut rfl
+      (by simp [Ix.Kernel.ConstantInfo.toConstantVal, hlpsOut])
+    simpa [Ix.Kernel.ConstantInfo.toConstantVal, hlpsOut, instantiateLevelParams_nil] using h
+  refine ⟨hdefC, Ix.DynamicLink.groundedEval_of_closedDefEq
+    hvIn_f hvIn_b rfl rfl hvIn_lvl rfl (instantiateLevelParams_nil vIn) rfl
+    hinfIn hdeIn hinfOut (defEq_of_exprSemEqStrict hty) hdefC⟩
+
 private theorem fvarLeaves_of_hasFvar_false :
     ∀ {e : KExpr}, e.hasFvar = false → e.fvarLeaves = [] := by
   intro e
@@ -1010,10 +1042,16 @@ private theorem ctxOk_zero_of_closed {W : Type u} [Ix.Kernel.SetTheory W]
     Ix.Kernel.Model.CtxOk m φ 0 [] e :=
   ⟨rfl, fun _ hl => by rw [fvarLeaves_of_hasFvar_false hf] at hl; cases hl⟩
 
+private theorem fvarsBelow_zero_of_hasFvar_false :
+    ∀ {e : KExpr}, e.hasFvar = false → Ix.Kernel.Expr.fvarsBelow 0 e := by
+  intro e
+  induction e <;> simp_all [Ix.Kernel.Expr.fvarsBelow, Ix.Kernel.Expr.hasFvar]
+
 /-- **Semantic equality in `Ix.Kernel.Model W (claimedEnv env)` from `PrefixInv` + `DefEq`**:
 for every set-theory universe `W`, the claimed-environment model constructed from `hinv.decl W`
-assigns the exact same set to `kIn` and `kOut` at every level assignment `φ` (and when `kIn`
-is a definition, both `vIn` and `vOut` denote that shared set in `claimedEnv env`). -/
+assigns the exact same set to `kIn` and `kOut` at every level assignment `φ` for `Defn`/`Thm`,
+and for both `Defn` and `Opaque` (`.axiomInfo`) both `vIn` and `vOut` denote that shared set
+`M.cval kOut φ` in `claimedEnv env`. -/
 theorem model_eval_eq_of_prefixInv {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Option Nat}
     {store : Ix.Kernel.Reader.Store} {blob : _root_.Address → Option ByteArray}
     {env : Ix.Kernel.Env .anon}
@@ -1027,7 +1065,11 @@ theorem model_eval_eq_of_prefixInv {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim
     (hfOut : env.find? kOut = some (.defnInfo cvOut vOut hintOut))
     (hkIn_nonAux : Assembly.NonAuxKey kIn) (hkOut_nonAux : Assembly.NonAuxKey kOut)
     (hty : ExprSemEqStrict cvOut.type cvIn.type)
-    (hdef : DefEq env 0 vIn vOut) :
+    (hdef : DefEq env 0 vIn vOut)
+    (hopaq : env.find? kIn = some (.axiomInfo cvIn) →
+      vIn.hasFvar = false ∧ vIn.looseBVarsBounded 0 = true ∧
+      vIn.RefsIn Assembly.NonAuxKey ∧
+      ∃ vt, Infer env .full 0 vIn vt ∧ DefEq env 0 vt cvIn.type) :
     ∀ (W : Type u) [Ix.Kernel.SetTheory W],
       ∃ M : Ix.Kernel.Model W (claimedEnv env),
         (∀ hintIn, env.find? kIn = some (.defnInfo cvIn vIn hintIn) →
@@ -1036,7 +1078,11 @@ theorem model_eval_eq_of_prefixInv {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim
             Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vIn (M.cval kIn φ) ∧
             Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval kIn φ)) ∧
         (env.find? kIn = some (.thmInfo cvIn vIn) →
-          ∀ φ : Ix.Kernel.LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) := by
+          ∀ φ : Ix.Kernel.LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) ∧
+        (env.find? kIn = some (.axiomInfo cvIn) →
+          ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
+            Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vIn (M.cval kOut φ) ∧
+            Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval kOut φ)) := by
   intro W _
   obtain ⟨⟨⟨mp⟩, -⟩, htables, hprojCtor⟩ := Decl.FullDeclInv.ok W env (hinv.decl W)
   have hnaProv : ∀ c ∈ (claimedEnv env).consts,
@@ -1112,7 +1158,7 @@ theorem model_eval_eq_of_prefixInv {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim
     have hfOut_cl : (claimedEnv env).find? kOut = some (.defnInfo cvOut vOut hintOut) := by
       rw [claimedEnv_find? (keptKey_of_not_aux hkOut_nonAux)]; exact hfOut
     exact Ix.Kernel.Semantics.Env.find?_mem hfOut_cl
-  refine ⟨M, ?_, ?_⟩
+  refine ⟨M, ?_, ?_, ?_⟩
   · -- `Defn` input
     intro hintIn hfIn φ ρ
     have hnameIn : cvIn.name = kIn := WhnfAux.name_of_find hfIn
@@ -1206,6 +1252,50 @@ theorem model_eval_eq_of_prefixInv {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim
     rw [hM_cval, ← hnameIn, ← hnameOut]
     exact (Ix.Kernel.SetTheory.mem_univ_zero htaIn_prop hmem_in).trans
       (Ix.Kernel.SetTheory.mem_univ_zero htaIn_prop hmem_out).symm
+  · -- `Opaque` (`.axiomInfo`) input: both `vIn` (decoded opaque body) and `vOut` denote `M.cval kOut φ`
+    intro hfIn φ ρ
+    obtain ⟨hvIn_f, hvIn_b, hvIn_na, vt, hinfIn, _⟩ := hopaq hfIn
+    have hfrIn : Ix.Kernel.Model.Rules.Frame 0 vIn := frame_zero_of_closed hvIn_f hvIn_b
+    obtain ⟨vaIn, hvaIn⟩ :=
+      Ix.Kernel.Model.infer_reads mp.base2 φ hinfIn rfl hfrIn.1 hfrIn.2.1 hfrIn.2.2
+    have hinfSem := Ix.Kernel.Model.Rules.infer_sound
+      (fun ψ => Ix.Kernel.Model.Rules.RulesInputs.ofSem mp ψ) (φ := φ) hinfIn
+      hfrIn (ctxOk_zero_of_closed hvIn_f) hvaIn
+    have hgrIn : Ix.Kernel.Model.Rules.Graded W [] vaIn := hinfSem.2.2.choose_spec.2.1
+    have hwfOut := mp.base2.wf _ hmemOut
+    have hwfOutV := hwfOut.2.2.2.2.1 cvOut vOut hintOut rfl
+    have hfrOut : Ix.Kernel.Model.Rules.Frame 0 vOut := frame_zero_of_closed hwfOutV.1 hwfOutV.2.2.2
+    have hdenOut := mp.defn_reads φ cvOut vOut ⟨hintOut, hmemOut⟩
+    have hgrOut : Ix.Kernel.Model.Rules.Graded W [] (mp.base2.acval cvOut.name φ) :=
+      fun ρ' _ => ⟨mp.base2.acval_wellDenoted cvOut.name φ ρ', mp.acval_validV cvOut.name φ ρ'⟩
+    have hsem := Ix.Kernel.Model.Rules.defeq_sound
+      (fun ψ => Ix.Kernel.Model.Rules.RulesInputs.ofSem mp ψ) (φ := φ) hdef
+      hfrIn hfrOut (ctxOk_zero_of_closed hvIn_f) (ctxOk_zero_of_closed hwfOutV.1)
+      hvaIn hdenOut hgrIn hgrOut ρ (Ix.Kernel.Semantics.Sat_nil W ρ)
+    have hvalEq : Ix.Kernel.Semantics.interp W ρ vaIn = M.cval kOut φ := by
+      rw [hsem, Ix.Kernel.Model.interp_cvalOf mp.base2.cval_closed cvOut.name φ ρ,
+        hM_cval, ← hnameOut]
+    have hdenIn_full : Ix.Kernel.Denotes M.cval env φ ρ vIn (M.cval kOut φ) := by
+      have hden0 := Ix.Kernel.Model.Denotes_of_denoteMeta mp.base2.cval_closed 0 vIn hvaIn
+        (fvarsBelow_zero_of_hasFvar_false hvIn_f) hvIn_b ρ
+        (hgrIn ρ (Ix.Kernel.Semantics.Sat_nil W ρ))
+      rw [Ix.Kernel.Expr.closeN_of_hasFvar vIn 0 0 hvIn_f, hvalEq] at hden0
+      exact hden0
+    have hlit : Ix.Kernel.LitKeys (KeptKey env) :=
+      ⟨keptKey_of_not_aux (fun _ _ h => nomatch h),
+       keptKey_of_not_aux (fun _ _ h => nomatch h),
+       keptKey_of_not_aux (fun _ _ h => nomatch h),
+       keptKey_of_not_aux (fun _ _ h => nomatch h),
+       keptKey_of_not_aux (fun _ _ h => nomatch h),
+       keptKey_of_not_aux (fun _ _ h => nomatch h),
+       keptKey_of_not_aux (fun _ _ h => nomatch h)⟩
+    have hdenIn_cl : Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vIn (M.cval kOut φ) :=
+      Ix.Kernel.Denotes.mono_env (fun _ hK => claimedEnv_find? hK)
+        (claimedEnv_findProj? hnd) hlit hdenIn_full (hmono hvIn_na)
+    have hdenOut_cl : Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval kOut φ) := by
+      have h2 := M.defn_value cvOut vOut hintOut hmemOut_cl φ ρ
+      rwa [hnameOut] at h2
+    exact ⟨hdenIn_cl, hdenOut_cl⟩
 
 /-! ## Section 4: `eval_body`, `eval_output`, and `run_eval` soundness -/
 
@@ -1677,6 +1767,139 @@ theorem eval_output_seed_facts {output : _root_.Address}
       ext1.trans (ext_m2_228.trans ext_ty), ext_eq, ext_val,
       hraw_ty, plannedT, levelsT, ev340, hraw_val, by simpa using plannedV, levelsV⟩
 
+/-- `vIn` is the reader-decoded (and binder-annotated) serialized value of an in-logic
+`Opaque` constant at `input` in `E₀`, either from a standalone `.defn` record or from a
+mutual-block `.dPrj` member (`d_in.kind = .opaq`, `safetyDecline d_in = none`,
+`Annotates vIn valIn₀`). -/
+def OpaqueBodyOf (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (input : _root_.Address)
+    (vIn : KExpr) : Prop :=
+  ∃ (c_in : Ixon.Constant) (d_in : Ixon.Definition) (valIn₀ : KExpr),
+    recordOf E₀ input = some c_in ∧
+    d_in.kind = .opaq ∧
+    Ix.Kernel.Reader.safetyDecline d_in = none ∧
+    ((c_in.info = .defn d_in ∧
+      (exprReader t (fun x => E₀.blobs.get? x) c_in id
+        (soloSelf t input)).read d_in.value = .ok valIn₀) ∨
+     (∃ (p_in : Ixon.DefinitionProj) (cb_in : Ixon.Constant) (ms_in : Array Ixon.MutConst),
+       c_in.info = .dPrj p_in ∧
+       recordOf E₀ p_in.block = some cb_in ∧
+       cb_in.info = .muts ms_in ∧
+       ms_in[p_in.idx.toNat]? = some (.defn d_in) ∧
+       (exprReader t (fun x => E₀.blobs.get? x) cb_in id
+         (blockSelf t p_in.block ms_in)).read d_in.value = .ok valIn₀)) ∧
+    Annotates vIn valIn₀
+
+private theorem role_groupOf_lt_77 (r : Ix.Kernel.Role) :
+    Ix.SpecDigest.groupOf r < 77 := by
+  cases r <;> decide
+
+private theorem expr_refsIn_liftLooseBVars {K : KKey → Prop} {e : KExpr} :
+    ∀ (n c : Nat), e.RefsIn K → (e.liftLooseBVars n c).RefsIn K := by
+  induction e with
+  | bvar _ => intro n c _; simp only [Ix.Kernel.Expr.liftLooseBVars]; split <;> trivial
+  | fvar _ _ | sort _ | lit _ => intro _ _ _; trivial
+  | const _ _ => intro _ _ h; exact h
+  | app _ _ ihf iha => intro n c ⟨hf, ha⟩; exact ⟨ihf n c hf, iha n c ha⟩
+  | lam _ _ _ iht ihb => intro n c ⟨ht, hb⟩; exact ⟨iht n c ht, ihb n (c + 1) hb⟩
+  | forallE _ _ _ iht ihb => intro n c ⟨ht, hb⟩; exact ⟨iht n c ht, ihb n (c + 1) hb⟩
+  | letE _ _ _ _ iht ihv ihb =>
+      intro n c ⟨ht, hv, hb⟩; exact ⟨iht n c ht, ihv n c hv, ihb n (c + 1) hb⟩
+  | proj _ _ _ ihe => intro n c he; exact ihe n c he
+
+private theorem expr_refsIn_instantiate1Lift {K : KKey → Prop} {v : KExpr} (hv : v.RefsIn K)
+    {e : KExpr} :
+    ∀ (j : Nat), e.RefsIn K → (e.instantiate1Lift v j).RefsIn K := by
+  induction e with
+  | bvar _ =>
+      intro j _
+      simp only [Ix.Kernel.Expr.instantiate1Lift]
+      split
+      · exact expr_refsIn_liftLooseBVars j 0 hv
+      · split <;> trivial
+  | fvar _ _ | sort _ | lit _ => intro _ _; trivial
+  | const _ _ => intro _ h; exact h
+  | app _ _ ihf iha => intro j ⟨hf, ha⟩; exact ⟨ihf j hf, iha j ha⟩
+  | lam _ _ _ iht ihb => intro j ⟨ht, hb⟩; exact ⟨iht j ht, ihb (j + 1) hb⟩
+  | forallE _ _ _ iht ihb => intro j ⟨ht, hb⟩; exact ⟨iht j ht, ihb (j + 1) hb⟩
+  | letE _ _ _ _ iht ihv ihb =>
+      intro j ⟨ht, hve, hb⟩; exact ⟨iht j ht, ihv j hve, ihb (j + 1) hb⟩
+  | proj _ _ _ ihe => intro j he; exact ihe j he
+
+private theorem tm_refsIn_nonAux_of_keyOf {t : Ix.Kernel.RoleTable}
+    {d : Nat} {Γ : Nat → KExpr} {h : Heap F} {k : Nat} {E : KExpr} {p : SourceValue F}
+    (rep : Tm (Core.keyOf t) d Γ h k E p) :
+    E.RefsIn Assembly.NonAuxKey := by
+  induction rep with
+  | bvarLocal | bvarFree | sort | litNat | litStr => trivial
+  | const => exact Typing.keyOf_nonAux t _
+  | app _ _ _ ihf iha => exact ⟨ihf, iha⟩
+  | lam _ _ _ _ iht ihb => exact ⟨iht, ihb⟩
+  | forallE _ _ _ _ iht ihb => exact ⟨iht, ihb⟩
+  | letE _ _ _ _ _ ihv ihb => exact expr_refsIn_instantiate1Lift ihv 0 ihb
+  | proj _ _ _ ihe => exact ihe
+
+/-- Extract closedness, level-parameter scoping, and kernel typing `Infer env .full 0 val_c vt ∧
+DefEq env 0 vt cvIn.type` for an `Opaque` constant's canonically annotated body `val_c` directly
+from its walk-checked `CheckedConstOriginAt.opaqueDecl` evidence. -/
+private theorem opaque_typing_of_checkedOrigin
+    {callsA : List (Call F)} {bAddr a_orig : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env} {env : Ix.Kernel.Env .anon}
+    {lim_i nlvls : Nat} {ty₀ val₀ ty_c val_c : KExpr} {cvIn : Ix.Kernel.ConstantVal .anon}
+    (hgood : Good ⟨E, env, t, some 77⟩ callsA)
+    (hinv : Decl.PrefixInv.{u} E t (some 77) env)
+    (hlps : cvIn.levelParams = List.range nlvls)
+    (hty_sem : ExprSemEqStrict ty_c cvIn.type)
+    (horig : Decl.CheckedConstOriginAt (Core.Ctx.stored ⟨E₀, env, t, some lim_i⟩).κ
+      lim_i callsA t bAddr E₀ []
+      (.opaqueDecl ⟨Core.keyOf t a_orig, List.range nlvls, ty₀⟩ val₀)
+      (.opaqueDecl ⟨Core.keyOf t a_orig, List.range nlvls, ty_c⟩ val_c)) :
+    val_c.hasFvar = false ∧
+    val_c.looseBVarsBounded 0 = true ∧
+    val_c.allLevelParamsDefined cvIn.levelParams = true ∧
+    ∃ vt, Infer env .full 0 val_c vt ∧ DefEq env 0 vt cvIn.type := by
+  generalize hd₁ : Ix.Kernel.Declaration.opaqueDecl ⟨Core.keyOf t a_orig, List.range nlvls, ty₀⟩ val₀ = d₁ at horig
+  generalize hd₂ : Ix.Kernel.Declaration.opaqueDecl ⟨Core.keyOf t a_orig, List.range nlvls, ty_c⟩ val_c = d₂ at horig
+  cases horig with
+  | opaqueDecl _ _ _ _ _ _ _ _ _ hval_out_def hm_es hty_tmc_es hrc_es ev_es _ hsub_es
+      _ hm_kc hty_tmc_kc hval_tmc_kc hrc_kc ev_kc _ hsub_kc =>
+    injection hd₂ with hcv hval_eq
+    injection hcv with _ hrange hty_eq
+    subst hval_eq
+    subst hty_eq
+    have hinv_i : Decl.PrefixInv.{u} E t (some lim_i) env :=
+      Binding.prefixInv_lower hinv fun r hr =>
+        ⟨hr.1, fun n hn => by cases hn; exact role_groupOf_lt_77 r⟩
+    let c_i : ScopedCtx := Core.Ctx.stored ⟨E, env, t, some lim_i⟩
+    let zeroGhost : Nat → KExpr := fun _ => .sort .zero
+    have hgood_i : Good ⟨E, env, t, some lim_i⟩ callsA := hgood
+    have hty_tm_es := hty_tmc_es 0 zeroGhost
+    rw [Decl.posOf_range] at hty_tm_es
+    have hty_tm_kc := hty_tmc_kc 0 zeroGhost
+    rw [Decl.posOf_range] at hty_tm_kc
+    have hval_tm_kc := hval_tmc_kc 0 zeroGhost
+    rw [Decl.posOf_range] at hval_tm_kc
+    obtain ⟨stype, _, _, hinf_ty, _, _, _⟩ :=
+      Decl.scoped_core_ensure_sort (c := c_i) hrc_es.toRCRep
+        (hm_es ▸ Decl.typesRep_alloc_nil c_i.κ zeroGhost _)
+        (Decl.ghostScoped_zero zeroGhost)
+        hinv_i.scopedCoreFacts.1 hinv_i.scopedCoreFacts.2
+        (CoreGood.ofRaw (hgood_i.sub hsub_es) (fun _ _ => trivial)) ev_es hty_tm_es
+    obtain ⟨vt, hinf_val, hdef_vt⟩ :=
+      Decl.scoped_core_check (c := c_i) hrc_kc.toRCRep
+        (hm_kc ▸ Decl.typesRep_alloc_nil c_i.κ zeroGhost _)
+        (Decl.ghostScoped_zero zeroGhost)
+        hinv_i.scopedCoreFacts.1 hinv_i.scopedCoreFacts.2
+        (CoreGood.ofRaw (hgood_i.sub hsub_kc) (fun _ _ => trivial)) ev_kc hval_tm_kc hty_tm_kc
+    have hty_f : ty_c.hasFvar = false := tm_depth_zero_hasFvar hty_tm_kc
+    have hty_b : ty_c.looseBVarsBounded 0 = true := Tm.looseBVarsBounded hty_tm_kc
+    have hval_f : val_c.hasFvar = false := tm_depth_zero_hasFvar hval_tm_kc
+    have hval_b : val_c.looseBVarsBounded 0 = true := Tm.looseBVarsBounded hval_tm_kc
+    have hdef_final : DefEq env 0 vt cvIn.type :=
+      DefEq.transClosed hty_f hty_b hty_f hty_b hinf_ty
+        (Ix.Kernel.Rules.PiRed.ofRed Red.refl) hdef_vt (defEq_of_exprSemEqStrict hty_sem)
+    exact ⟨hval_f, hval_b, hlps ▸ hrange.symm ▸ hval_out_def, vt, hinf_val, hdef_final⟩
+  | _ => cases hd₂
+
 /-- **The semantic conclusion established by an accepted native IxVM `Claim.eval`**
 (`validator = 3`, `axioms = none`, `asm = none`) over a valid role table `t` with
 witness `(R, envT)`:
@@ -1684,9 +1907,11 @@ witness `(R, envT)`:
   has a model in every set theory (`ConsistentReadOver`);
 * `outputSafe`: the run loaded a safe standalone `.defn` record at `output`;
 * `evalEq`: the stored constants at `input` and `output` agree in level parameters and
-  erased/semantically-equal types, satisfy kernel `DefEq env 0 vIn vOut`, yield
-  `Ix.DynamicLink.GroundedEval` when monomorphic (`Defn`/`Thm`), and agree semantically
-  in the constructed `Ix.Kernel.Model W (claimedEnv env)` for every `SetTheory W`. -/
+  erased/semantically-equal types, bind `vIn` in all three branches (stored body for `Defn`/`Thm`,
+  and the reader-decoded serialized body `OpaqueBodyOf t E₀ input vIn` for `Opaque`/`.axiomInfo`),
+  satisfy kernel `DefEq env 0 vIn vOut`, yield `Ix.DynamicLink.GroundedEval` when monomorphic
+  across all three branches (`Defn`/`Thm`/`Opaque`), and agree semantically in the constructed
+  `Ix.Kernel.Model W (claimedEnv env)` for every `SetTheory W` across all three branches. -/
 def EvalSoundConclusion (callsA : List (Call F)) (t : Ix.Kernel.RoleTable)
     (R : Ixon.Env) (envT : Ix.Kernel.Env .anon) (input output : _root_.Address) : Prop :=
   ∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
@@ -1707,7 +1932,8 @@ def EvalSoundConclusion (callsA : List (Call F)) (t : Ix.Kernel.RoleTable)
       env.find? (Core.keyOf t output) = some (.defnInfo cvOut vOut hintOut) ∧
       ((∃ hintIn, env.find? (Core.keyOf t input) = some (.defnInfo cvIn vIn hintIn)) ∨
         env.find? (Core.keyOf t input) = some (.thmInfo cvIn vIn) ∨
-        env.find? (Core.keyOf t input) = some (.axiomInfo cvIn)) ∧
+        (env.find? (Core.keyOf t input) = some (.axiomInfo cvIn) ∧
+          OpaqueBodyOf t E₀ input vIn)) ∧
       cvOut.levelParams = cvIn.levelParams ∧
       cvOut.type.eraseMeta = cvIn.type.eraseMeta ∧
       ExprSemEqStrict cvOut.type cvIn.type ∧
@@ -1718,6 +1944,10 @@ def EvalSoundConclusion (callsA : List (Call F)) (t : Ix.Kernel.RoleTable)
         DefEq env 0 (.const (Core.keyOf t input) []) (.const (Core.keyOf t output) []) ∧
         Ix.DynamicLink.GroundedEval env (.const (Core.keyOf t input) [])
           (.const (Core.keyOf t output) []) cvIn.type) ∧
+      (cvIn.levelParams = [] →
+        env.find? (Core.keyOf t input) = some (.axiomInfo cvIn) →
+        DefEq env 0 vIn (.const (Core.keyOf t output) []) ∧
+        Ix.DynamicLink.GroundedEval env vIn (.const (Core.keyOf t output) []) cvIn.type) ∧
       ∀ (W : Type u) [Ix.Kernel.SetTheory W],
         ∃ M : Ix.Kernel.Model W (claimedEnv env),
           (∀ hintIn, env.find? (Core.keyOf t input) = some (.defnInfo cvIn vIn hintIn) →
@@ -1727,7 +1957,11 @@ def EvalSoundConclusion (callsA : List (Call F)) (t : Ix.Kernel.RoleTable)
               Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval (Core.keyOf t input) φ)) ∧
           (env.find? (Core.keyOf t input) = some (.thmInfo cvIn vIn) →
             ∀ φ : Ix.Kernel.LevelParam → Nat,
-              M.cval (Core.keyOf t input) φ = M.cval (Core.keyOf t output) φ)
+              M.cval (Core.keyOf t input) φ = M.cval (Core.keyOf t output) φ) ∧
+          (env.find? (Core.keyOf t input) = some (.axiomInfo cvIn) →
+            ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
+              Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vIn (M.cval (Core.keyOf t output) φ) ∧
+              Ix.Kernel.Denotes M.cval (claimedEnv env) φ ρ vOut (M.cval (Core.keyOf t output) φ))
 
 /-- `EvalSoundConclusion` immediately projects to `ConsistentReadOver` on `[input, output]`. -/
 theorem EvalSoundConclusion.toConsistentReadOver {callsA : List (Call F)} {t : Ix.Kernel.RoleTable}
@@ -2046,11 +2280,16 @@ theorem run_eval_sound
     rw [hld_ci] at hld_i1
     have hvi_eq := Except.ok.inj hld_i1
     subst hvi_eq
-    -- Extract `cvIn`, `ValRep`, and `vIn` (with `TmC c.κ m2_b vIn x_body` and exact `tyIn` `TmExact`)
+    -- Extract `cvIn`, `ValRep`, and `vIn` (with `TmC c.κ m2_b vIn x_body`, opaque body binding,
+    -- closedness/typing in `env`, and erased-type agreement)
     have hInData : ∃ (cvIn : Ix.Kernel.ConstantVal .anon) (vIn : KExpr),
         ((∃ hintIn, ciIn = .defnInfo cvIn vIn hintIn) ∨
           ciIn = .thmInfo cvIn vIn ∨
-          ciIn = .axiomInfo cvIn) ∧
+          (ciIn = .axiomInfo cvIn ∧ OpaqueBodyOf t E₀ input vIn ∧
+            vIn.hasFvar = false ∧ vIn.looseBVarsBounded 0 = true ∧
+            vIn.allLevelParamsDefined cvIn.levelParams = true ∧
+            vIn.RefsIn Assembly.NonAuxKey ∧
+            ∃ vt, Infer env .full 0 vIn vt ∧ DefEq env 0 vt cvIn.type)) ∧
         cvIn.levelParams = List.range d_out.lvls.toNat ∧
         ValRep c.κ m2_b x_nlvls x_ty cvIn ∧
         TmC c.κ m2_b vIn x_body ∧
@@ -2062,7 +2301,8 @@ theorem run_eval_sound
               TmC c.κ m2_b (posOf cvIn.levelParams vIn) x_body) ∨
            (∃ vIn, ciIn = .thmInfo cvIn vIn ∧
               TmC c.κ m2_b (posOf cvIn.levelParams vIn) x_body) ∨
-           ciIn = .axiomInfo cvIn) := by
+           (ciIn = .axiomInfo cvIn ∧
+              ∃ w196, v_ci = .construct kciEnum "Opaque" [x_nlvls, x_ty, x_body, w196])) := by
         cases hci_i1 with
         | defn hv hV =>
           rcases hv_ci_shape with ⟨_, _, h⟩ | h | ⟨_, h⟩
@@ -2083,8 +2323,8 @@ theorem run_eval_sound
           · simp [kciEnum] at h
           · simp [kciEnum] at h
           · simp only [Value.construct.injEq, List.cons.injEq, and_true] at h
-            rcases h with ⟨_, _, rfl, rfl, _, _⟩
-            exact ⟨_, hv, Or.inr (Or.inr rfl)⟩
+            rcases h with ⟨_, _, rfl, rfl, rfl, rfl⟩
+            exact ⟨_, hv, Or.inr (Or.inr ⟨rfl, _, rfl⟩)⟩
         | axio _ | quot _ | induct _ | ctor _ | recr _ =>
           rcases hv_ci_shape with ⟨_, _, h⟩ | h | ⟨_, h⟩ <;> simp [kciEnum] at h
       obtain ⟨cvIn, hvrIn, hkindIn⟩ := hvalRep_and_kind
@@ -2096,7 +2336,7 @@ theorem run_eval_sound
       have hlps_in_eq : cvIn.levelParams = List.range d_out.lvls.toNat := by
         rw [← hlen_in_eq]
         rcases hprov_in with hpin | hkept
-        · rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | rfl
+        · rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩
           · exact absurd rfl ((pinnedBasis_not_defn_thm hpin).1 _ _ _)
           · exact absurd rfl ((pinnedBasis_not_defn_thm hpin).2.1 _ _)
           · exact (pinnedBasis_not_defn_thm hpin).2.2 cvIn rfl
@@ -2107,7 +2347,7 @@ theorem run_eval_sound
             rw [hs] at hc₀; exact (Option.some.inj hc₀).symm
           subst c₀
           have hciIn_name : ciIn.toConstantVal = cvIn := by
-            rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | rfl <;> rfl
+            rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
           have hlps_ci : ciIn.toConstantVal.levelParams = ci₀.toConstantVal.levelParams :=
             hst₀.1.2.1
           rw [hciIn_name] at hlps_ci
@@ -2124,7 +2364,7 @@ theorem run_eval_sound
             · obtain ⟨_, rfl⟩ := hsh₀; rw [hlps_ci]; simp [Ix.Kernel.ConstantInfo.toConstantVal]
             · subst hsh₀; rw [hlps_ci]; simp [Ix.Kernel.ConstantInfo.toConstantVal]
             · subst hsh₀; rw [hlps_ci]; simp [Ix.Kernel.ConstantInfo.toConstantVal]
-      -- Get erased-type equality + `vIn` (including for `Opaque`) from `get_ci_trace_spec` + `checkedAtFull_defn_canon`/`mutsMember_defn_canon`
+      -- Get erased-type equality + `vIn` (with `OpaqueBodyOf`, `NonAuxKey`, and kernel typing for `Opaque`)
       obtain ⟨raw_t, c_t, hh_t, hba_t, hex_t, htr_t⟩ := Ingress.get_ci_trace_spec ha_in ev_get
       have hraw_teq := hS.hashed_inj
         (Claim.hashed_mono hsub_body hh_in) (Claim.hashed_mono hsub_get hh_t)
@@ -2134,7 +2374,13 @@ theorem run_eval_sound
       subst c_t
       have hty_erase_and_opaq :
           cvOut.type.eraseMeta = cvIn.type.eraseMeta ∧
-          (ciIn = .axiomInfo cvIn → ∃ vIn, TmC c.κ m2_b vIn x_body) := by
+          ((ciIn = .axiomInfo cvIn ∧
+              ∃ w196, v_ci = .construct kciEnum "Opaque" [x_nlvls, x_ty, x_body, w196]) →
+            ∃ vIn, TmC c.κ m2_b vIn x_body ∧ OpaqueBodyOf t E₀ input vIn ∧
+              vIn.hasFvar = false ∧ vIn.looseBVarsBounded 0 = true ∧
+              vIn.allLevelParamsDefined cvIn.levelParams = true ∧
+              vIn.RefsIn Assembly.NonAuxKey ∧
+              ∃ vt, Infer env .full 0 vIn vt ∧ DefEq env 0 vt cvIn.type) := by
         have htyOut_er : cvOut.type.eraseMeta = tyOut_c.eraseMeta := by
           rcases hprov_out with hpin | hkept
           · exact absurd rfl ((pinnedBasis_not_defn_thm hpin).1 cvOut vOut hintOut)
@@ -2183,8 +2429,8 @@ theorem run_eval_sound
             (hS.recordOf_eq_recordAt input).symm.trans hrec_in_E0
           have hchk_i := (hchk_in c_in hrec_in_E0).1 d_in hd_in
           have hused_i := (hused_in c_in hrec_in_E0).1 d_in hd_in
-          obtain ⟨_, tyIn₀, valIn₀, tyIn_c, valIn_c, hty_i_rd, hval_i_rd,
-            hty_i_lbb, hty_i_def, hval_i_lbb, hval_i_def, _, _, _⟩ :=
+          obtain ⟨lim_i, tyIn₀, valIn₀, tyIn_c, valIn_c, hty_i_rd, hval_i_rd,
+            hty_i_lbb, hty_i_def, hval_i_lbb, hval_i_def, hcan_ty_i, hcan_val_i, hchk_orig_i⟩ :=
             LoadedReads.checkedAtFull_defn_canon (order_role := []) ht hb hS hrec_in_at
               hd_in hlog_in (by simp) hchk_i hused_i
           have hagree_i : Ingress.BlobReadAgreement
@@ -2203,22 +2449,46 @@ theorem run_eval_sound
               (Ix.Kernel.Reader.recParam (List.range d_in.lvls.toNat))
               (soloSelf t input)).read d_in.value = .ok valIn₀ := by
             rw [Assembly.recParam_range]; exact hval_i_rd
-          obtain ⟨tyIn', hann_ty_i', htmExact_ty_i, _⟩ :=
+          obtain ⟨tyIn', hann_ty_i', htmExact_ty_i, htr_ty_i⟩ :=
             rty_i.toTmCExactTrace_of_blobAgreement (recurAddrs := []) (κ := Core.keyOf t)
               (ps := List.range d_in.lvls.toNat) (by simp) (by simpa using hlvls_i_lt)
               (LoadedReads.readCtx_keyAt_inv ht _) (fun _ _ _ _ hx => by simp at hx)
               hagree_i hread_ty_i' hty_i_lbb hty_i_def
-          obtain ⟨valIn', _, htmExact_val_i, _⟩ :=
+          have htyIn'_eq : tyIn' = tyIn_c := by
+            have hap := htr_ty_i planT_i hlT_i []
+            rw [List.append_nil] at hap
+            unfold LoadedReads.canonAnn at hcan_ty_i
+            rw [LoadedReads.canonTree_eq hbuilt_i, hpT_i] at hcan_ty_i
+            change (Ingress.applyBinderTrace
+              (fun level => bmeta (Ingress.invPosLevel (List.range d_in.lvls.toNat) level))
+              tyIn₀ planT_i).map Prod.fst = some tyIn_c at hcan_ty_i
+            rw [hap] at hcan_ty_i
+            exact Option.some.inj hcan_ty_i
+          subst tyIn'
+          obtain ⟨valIn', hann_val_i', htmExact_val_i, htr_val_i⟩ :=
             rval_i.toTmCExactTrace_of_blobAgreement (recurAddrs := []) (κ := Core.keyOf t)
               (ps := List.range d_in.lvls.toNat) (by simp) (by simpa using hlvls_i_lt)
               (LoadedReads.readCtx_keyAt_inv ht _) (fun _ _ _ _ hx => by simp at hx)
               hagree_i hread_val_i' hval_i_lbb hval_i_def
-          have hty_exact_eq : tyOut_c = tyIn' := by
+          have hvalIn'_eq : valIn' = valIn_c := by
+            have hap := htr_val_i planV_i hlV_i []
+            rw [List.append_nil] at hap
+            unfold LoadedReads.canonAnn at hcan_val_i
+            rw [LoadedReads.canonTree_eq hbuilt_i, hpV_i] at hcan_val_i
+            change (Ingress.applyBinderTrace
+              (fun level => bmeta (Ingress.invPosLevel (List.range d_in.lvls.toNat) level))
+              valIn₀ planV_i).map Prod.fst = some valIn_c at hcan_val_i
+            rw [hap] at hcan_val_i
+            exact Option.some.inj hcan_val_i
+          subst valIn'
+          have hty_exact_eq : tyOut_c = tyIn_c := by
             have h1 := htmExact_ty_o 0 zeroGhost
             have h2 := (htmExact_ty_i 0 zeroGhost).mono (ext_get_b.trans ext_234_250)
             rw [Decl.posOf_range] at h1 h2
             exact Decl.kexpr_struct_eq_one h1 h2 ev_ty_eq
-          have htyIn_er : cvIn.type.eraseMeta = tyIn'.eraseMeta := by
+          have htyIn_er_and_lps :
+              cvIn.type.eraseMeta = tyIn_c.eraseMeta ∧
+              cvIn.levelParams = List.range d_in.lvls.toNat := by
             rcases hprov_in with hpin | hkept
             · exact absurd hpin (hnot_pin_in ciIn hfIn_raw)
             · obtain ⟨-, ci₀, hr₀, hst₀⟩ := hkept
@@ -2235,23 +2505,57 @@ theorem run_eval_sound
               have hty_eq0 : ty₀' = tyIn₀ := by
                 rw [hty₀_over] at hty₀'; exact (Except.ok.inj hty₀').symm
               subst ty₀'
+              have hci_cv : ciIn.toConstantVal = cvIn := by
+                rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+              have hci0_ty : ci₀.toConstantVal.type = tyIn₀ := by
+                cases hk_di : d_in.kind <;> simp only [DefnShape, hk_di] at hsh₀
+                · obtain ⟨_, rfl⟩ := hsh₀; rfl
+                · subst hsh₀; rfl
+                · subst hsh₀; rfl
+              have hci0_lps : ci₀.toConstantVal.levelParams = List.range d_in.lvls.toNat := by
+                cases hk_di : d_in.kind <;> simp only [DefnShape, hk_di] at hsh₀
+                · obtain ⟨_, rfl⟩ := hsh₀; rfl
+                · subst hsh₀; rfl
+                · subst hsh₀; rfl
               have ha1 : Annotates cvIn.type tyIn₀ := by
-                have hci_ty : ciIn.toConstantVal.type = cvIn.type := by
-                  rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | rfl <;> rfl
-                have hci0_ty : ci₀.toConstantVal.type = tyIn₀ := by
-                  cases hk_di : d_in.kind <;> simp only [DefnShape, hk_di] at hsh₀
-                  · obtain ⟨_, rfl⟩ := hsh₀; rfl
-                  · subst hsh₀; rfl
-                  · subst hsh₀; rfl
-                rw [← hci_ty, ← hci0_ty]; exact hst₀.1.2.2
-              exact annotates_eraseMeta_eq ha1 hann_ty_i'
-          refine ⟨by rw [htyOut_er, htyIn_er, hty_exact_eq], fun _ => ?_⟩
+                have h1 := hst₀.1.2.2
+                rwa [hci_cv, hci0_ty] at h1
+              have hlps1 : cvIn.levelParams = List.range d_in.lvls.toNat := by
+                have h1 := hst₀.1.2.1
+                rwa [hci_cv, hci0_lps] at h1
+              exact ⟨annotates_eraseMeta_eq ha1 hann_ty_i', hlps1⟩
+          refine ⟨by rw [htyOut_er, htyIn_er_and_lps.1, hty_exact_eq], fun ⟨_, w196, hv_opaq⟩ => ?_⟩
+          have hd_kind_opaq : d_in.kind = .opaq := by
+            rw [hv_opaq] at hv_eq_i
+            cases hk_di : d_in.kind <;> simp [Ingress.defnValShape, hk_di, kciEnum] at hv_eq_i
+            rfl
+          have heT_i : ∀ i, i ∈ exprRefIdxs d_in.typ → i ∈ usedRefIdxs c_in := fun i hi => by
+            unfold usedRefIdxs; rw [hd_in]; exact List.mem_append_right _ (List.mem_append_left _ hi)
           have heV_i : ∀ i, i ∈ exprRefIdxs d_in.value → i ∈ usedRefIdxs c_in := fun i hi => by
             unfold usedRefIdxs; rw [hd_in]; exact List.mem_append_right _ (List.mem_append_right _ hi)
+          have htmC_ti := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) rty_i heT_i
+            hused_i htmExact_ty_i.toTmC
           have htmC_vi := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) rval_i heV_i
             hused_i htmExact_val_i.toTmC
-          rw [Decl.posOf_range] at htmC_vi
-          exact ⟨valIn', htmC_vi⟩
+          rw [Decl.posOf_range] at htmC_ti htmC_vi
+          have hty_det_i : ExprSemEqStrict tyIn_c cvIn.type := by
+            have h1 := htmC_ti 0 zeroGhost
+            have h2 := hvrIn.2.2.2 0 zeroGhost
+            rw [hlps_in_eq, Decl.posOf_range] at h2
+            exact exprSemEqStrict_of_exprLvEq (tm_depth_zero_hasFvar h1) (tm_noLet h1)
+              (Tm.det h1 h2)
+          have horig_op := (hchk_orig_i .opaque).1
+          simp only [LoadedReads.defnDecl, hd_kind_opaq] at horig_op
+          obtain ⟨hvf_i, hvb_i, hlvl_i, hty_i⟩ :=
+            opaque_typing_of_checkedOrigin hgood hinv htyIn_er_and_lps.2 hty_det_i horig_op
+          have hna_i : valIn_c.RefsIn Assembly.NonAuxKey := by
+            have htm0 := (htmExact_val_i 0 zeroGhost).toTm
+            rw [Decl.posOf_range] at htm0
+            exact tm_refsIn_nonAux_of_keyOf htm0
+          have hopaq_body : OpaqueBodyOf t E₀ input valIn_c :=
+            ⟨c_in, d_in, valIn₀, hrec_in_E0, hd_kind_opaq, hsafe_i,
+              Or.inl ⟨hd_in, hval_i_rd⟩, hann_val_i'⟩
+          exact ⟨valIn_c, htmC_vi, hopaq_body, hvf_i, hvb_i, hlvl_i, hna_i, hty_i⟩
         · -- `.dPrj p_in` case (definition/theorem/opaque member of a mutual block)
           unfold Ingress.GetCITraceResult at htr_t
           rw [hp_in] at htr_t
@@ -2315,8 +2619,8 @@ theorem run_eval_sound
           have hchk_i := (hchk_in c_in hrec_in_E0).2 p_in cb_i' ms_i p_in.idx.toNat d_in
             hp_in hrec_blk_E0 hmuts_i rfl hk_arr
           have hused_i := (hused_in c_in hrec_in_E0).2 p_in cb_i' hp_in hrec_blk_E0
-          obtain ⟨_, tyIn₀, valIn₀, tyIn_c, valIn_c, hty_i_rd, hval_i_rd,
-            hty_i_lbb, hty_i_def, hval_i_lbb, hval_i_def, _, _, _⟩ :=
+          obtain ⟨lim_i, tyIn₀, valIn₀, tyIn_c, valIn_c, hty_i_rd, hval_i_rd,
+            hty_i_lbb, hty_i_def, hval_i_lbb, hval_i_def, hcan_ty_i, hcan_val_i, hchk_orig_i⟩ :=
             LoadedReads.mutsMember_defn_canon (order_role := []) ht hb hS hH
               hrec_blk_at hmuts_i hk_arr hlog_cb_i (by simp) hchk_i hused_i
           have hagree_i : Ingress.BlobReadAgreement
@@ -2335,22 +2639,46 @@ theorem run_eval_sound
               (Ix.Kernel.Reader.recParam (List.range d_in.lvls.toNat))
               (blockSelf t p_in.block ms_i)).read d_in.value = .ok valIn₀ := by
             rw [Assembly.recParam_range]; exact hval_i_rd
-          obtain ⟨tyIn', hann_ty_i', htmExact_ty_i, _⟩ :=
+          obtain ⟨tyIn', hann_ty_i', htmExact_ty_i, htr_ty_i⟩ :=
             rty_i.toTmCExactTrace_of_blobAgreement (recurAddrs := []) (κ := Core.keyOf t)
               (ps := List.range d_in.lvls.toNat) (by simp) (by simpa using hlvls_i_lt)
               (LoadedReads.readCtx_keyAt_inv ht _) (fun _ _ _ _ hx => by simp at hx)
               hagree_i hread_ty_i' hty_i_lbb hty_i_def
-          obtain ⟨valIn', _, htmExact_val_i, _⟩ :=
+          have htyIn'_eq : tyIn' = tyIn_c := by
+            have hap := htr_ty_i planT_i hlT_i []
+            rw [List.append_nil] at hap
+            unfold LoadedReads.canonAnn at hcan_ty_i
+            rw [LoadedReads.canonTree_eq hbuilt_i, hpT_i] at hcan_ty_i
+            change (Ingress.applyBinderTrace
+              (fun level => bmeta (Ingress.invPosLevel (List.range d_in.lvls.toNat) level))
+              tyIn₀ planT_i).map Prod.fst = some tyIn_c at hcan_ty_i
+            rw [hap] at hcan_ty_i
+            exact Option.some.inj hcan_ty_i
+          subst tyIn'
+          obtain ⟨valIn', hann_val_i', htmExact_val_i, htr_val_i⟩ :=
             rval_i.toTmCExactTrace_of_blobAgreement (recurAddrs := []) (κ := Core.keyOf t)
               (ps := List.range d_in.lvls.toNat) (by simp) (by simpa using hlvls_i_lt)
               (LoadedReads.readCtx_keyAt_inv ht _) (fun _ _ _ _ hx => by simp at hx)
               hagree_i hread_val_i' hval_i_lbb hval_i_def
-          have hty_exact_eq : tyOut_c = tyIn' := by
+          have hvalIn'_eq : valIn' = valIn_c := by
+            have hap := htr_val_i planV_i hlV_i []
+            rw [List.append_nil] at hap
+            unfold LoadedReads.canonAnn at hcan_val_i
+            rw [LoadedReads.canonTree_eq hbuilt_i, hpV_i] at hcan_val_i
+            change (Ingress.applyBinderTrace
+              (fun level => bmeta (Ingress.invPosLevel (List.range d_in.lvls.toNat) level))
+              valIn₀ planV_i).map Prod.fst = some valIn_c at hcan_val_i
+            rw [hap] at hcan_val_i
+            exact Option.some.inj hcan_val_i
+          subst valIn'
+          have hty_exact_eq : tyOut_c = tyIn_c := by
             have h1 := htmExact_ty_o 0 zeroGhost
             have h2 := (htmExact_ty_i 0 zeroGhost).mono (ext_get_b.trans ext_234_250)
             rw [Decl.posOf_range] at h1 h2
             exact Decl.kexpr_struct_eq_one h1 h2 ev_ty_eq
-          have htyIn_er : cvIn.type.eraseMeta = tyIn'.eraseMeta := by
+          have htyIn_er_and_lps :
+              cvIn.type.eraseMeta = tyIn_c.eraseMeta ∧
+              cvIn.levelParams = List.range d_in.lvls.toNat := by
             rcases hprov_in with hpin | hkept
             · exact absurd hpin (hnot_pin_in ciIn hfIn_raw)
             · obtain ⟨-, ci₀, hr₀, hst₀⟩ := hkept
@@ -2376,35 +2704,73 @@ theorem run_eval_sound
               have hty_eq0 : ty₀' = tyIn₀ := by
                 rw [hty₀_over] at hty₀'; exact (Except.ok.inj hty₀').symm
               subst ty₀'
+              have hci_cv : ciIn.toConstantVal = cvIn := by
+                rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+              have hci0_ty : ci₀.toConstantVal.type = tyIn₀ := by
+                cases hk_di : d_in.kind <;> simp only [DefnShape, hk_di] at hsh₀
+                · obtain ⟨_, rfl⟩ := hsh₀; rfl
+                · subst hsh₀; rfl
+                · subst hsh₀; rfl
+              have hci0_lps : ci₀.toConstantVal.levelParams = List.range d_in.lvls.toNat := by
+                cases hk_di : d_in.kind <;> simp only [DefnShape, hk_di] at hsh₀
+                · obtain ⟨_, rfl⟩ := hsh₀; rfl
+                · subst hsh₀; rfl
+                · subst hsh₀; rfl
               have ha1 : Annotates cvIn.type tyIn₀ := by
-                have hci_ty : ciIn.toConstantVal.type = cvIn.type := by
-                  rcases hkindIn with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | rfl <;> rfl
-                have hci0_ty : ci₀.toConstantVal.type = tyIn₀ := by
-                  cases hk_di : d_in.kind <;> simp only [DefnShape, hk_di] at hsh₀
-                  · obtain ⟨_, rfl⟩ := hsh₀; rfl
-                  · subst hsh₀; rfl
-                  · subst hsh₀; rfl
-                rw [← hci_ty, ← hci0_ty]; exact hst₀.1.2.2
-              exact annotates_eraseMeta_eq ha1 hann_ty_i'
-          refine ⟨by rw [htyOut_er, htyIn_er, hty_exact_eq], fun _ => ?_⟩
+                have h1 := hst₀.1.2.2
+                rwa [hci_cv, hci0_ty] at h1
+              have hlps1 : cvIn.levelParams = List.range d_in.lvls.toNat := by
+                have h1 := hst₀.1.2.1
+                rwa [hci_cv, hci0_lps] at h1
+              exact ⟨annotates_eraseMeta_eq ha1 hann_ty_i', hlps1⟩
+          refine ⟨by rw [htyOut_er, htyIn_er_and_lps.1, hty_exact_eq], fun ⟨_, w196, hv_opaq⟩ => ?_⟩
+          have hd_kind_opaq : d_in.kind = .opaq := by
+            rw [hv_opaq] at hv_eq_i
+            cases hk_di : d_in.kind <;> simp [Ingress.defnValShape, hk_di, kciEnum] at hv_eq_i
+            rfl
+          have heT_i : ∀ i, i ∈ exprRefIdxs d_in.typ → i ∈ usedRefIdxs cb_i' := fun i hi => by
+            unfold usedRefIdxs; rw [hmuts_i]
+            exact List.mem_append_right _
+              (List.mem_flatMap.mpr ⟨.defn d_in, hmem_d_i, List.mem_append_left _ hi⟩)
           have heV_i : ∀ i, i ∈ exprRefIdxs d_in.value → i ∈ usedRefIdxs cb_i' := fun i hi => by
             unfold usedRefIdxs; rw [hmuts_i]
             exact List.mem_append_right _
               (List.mem_flatMap.mpr ⟨.defn d_in, hmem_d_i, List.mem_append_right _ hi⟩)
+          have htmC_ti := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) rty_i heT_i
+            hused_i htmExact_ty_i.toTmC
           have htmC_vi := Decl.tmC_stored_of_usedRefs (E₀ := E) (lim := some 77) rval_i heV_i
             hused_i htmExact_val_i.toTmC
-          rw [Decl.posOf_range] at htmC_vi
-          exact ⟨valIn', htmC_vi⟩
-      rcases hkindIn with ⟨vIn, hintIn, hci_eq, hV⟩ | ⟨vIn, hci_eq, hV⟩ | hci_eq
+          rw [Decl.posOf_range] at htmC_ti htmC_vi
+          have hty_det_i : ExprSemEqStrict tyIn_c cvIn.type := by
+            have h1 := htmC_ti 0 zeroGhost
+            have h2 := hvrIn.2.2.2 0 zeroGhost
+            rw [hlps_in_eq, Decl.posOf_range] at h2
+            exact exprSemEqStrict_of_exprLvEq (tm_depth_zero_hasFvar h1) (tm_noLet h1)
+              (Tm.det h1 h2)
+          have horig_op := (hchk_orig_i .opaque).1
+          simp only [LoadedReads.defnDecl, hd_kind_opaq] at horig_op
+          obtain ⟨hvf_i, hvb_i, hlvl_i, hty_i⟩ :=
+            opaque_typing_of_checkedOrigin hgood hinv htyIn_er_and_lps.2 hty_det_i horig_op
+          have hna_i : valIn_c.RefsIn Assembly.NonAuxKey := by
+            have htm0 := (htmExact_val_i 0 zeroGhost).toTm
+            rw [Decl.posOf_range] at htm0
+            exact tm_refsIn_nonAux_of_keyOf htm0
+          have hopaq_body : OpaqueBodyOf t E₀ input valIn_c :=
+            ⟨c_in, d_in, valIn₀, hrec_in_E0, hd_kind_opaq, hsafe_i,
+              Or.inr ⟨p_in, cb_i', ms_i, hp_in, hrec_blk_E0, hmuts_i, hk_arr, hval_i_rd⟩,
+              hann_val_i'⟩
+          exact ⟨valIn_c, htmC_vi, hopaq_body, hvf_i, hvb_i, hlvl_i, hna_i, hty_i⟩
+      rcases hkindIn with ⟨vIn, hintIn, hci_eq, hV⟩ | ⟨vIn, hci_eq, hV⟩ | hci_opaq
       · rw [hlps_in_eq, Decl.posOf_range] at hV
         exact ⟨cvIn, vIn, Or.inl ⟨hintIn, hci_eq⟩, hlps_in_eq, hvrIn, hV,
           hty_erase_and_opaq.1⟩
       · rw [hlps_in_eq, Decl.posOf_range] at hV
         exact ⟨cvIn, vIn, Or.inr (Or.inl hci_eq), hlps_in_eq, hvrIn, hV,
           hty_erase_and_opaq.1⟩
-      · obtain ⟨vIn, hV⟩ := hty_erase_and_opaq.2 hci_eq
-        exact ⟨cvIn, vIn, Or.inr (Or.inr hci_eq), hlps_in_eq, hvrIn, hV,
-          hty_erase_and_opaq.1⟩
+      · obtain ⟨vIn, hV, hopaq_body, hvf_i, hvb_i, hlvl_i, hna_i, hty_i⟩ :=
+          hty_erase_and_opaq.2 hci_opaq
+        exact ⟨cvIn, vIn, Or.inr (Or.inr ⟨hci_opaq.1, hopaq_body, hvf_i, hvb_i, hlvl_i, hna_i, hty_i⟩),
+          hlps_in_eq, hvrIn, hV, hty_erase_and_opaq.1⟩
     obtain ⟨cvIn, vIn, hciIn_cases, hlps_in_eq, hvrIn, htmC_vIn, hty_erase_eq⟩ := hInData
     -- 8. Type semantic equality `ExprSemEqStrict cvOut.type cvIn.type`
     have hty_sem_eq : ExprSemEqStrict cvOut.type cvIn.type := by
@@ -2438,28 +2804,50 @@ theorem run_eval_sound
       exprSemEqStrict_of_closed (tm_depth_zero_hasFvar hE_nf) (tm_noLet hE_nf) hsem_nf_raw
     have hdef_vIn_vOut : DefEq env 0 vIn vOut :=
       hdefAll vOut (hsem_nf_strict.trans hval_out_det)
-    -- 10. Assemble `EvalSoundConclusion` (including `GroundedEval` and `Ix.Kernel.Model` equality!)
+    -- 10. Assemble `EvalSoundConclusion` (including `GroundedEval` and `Ix.Kernel.Model` equality across `Defn`/`Thm`/`Opaque`!)
     have hfIn_cases : (∃ hintIn, env.find? (Core.keyOf t input) = some (.defnInfo cvIn vIn hintIn)) ∨
         env.find? (Core.keyOf t input) = some (.thmInfo cvIn vIn) ∨
-        env.find? (Core.keyOf t input) = some (.axiomInfo cvIn) := by
-      rcases hciIn_cases with ⟨hintIn, rfl⟩ | rfl | rfl
+        (env.find? (Core.keyOf t input) = some (.axiomInfo cvIn) ∧
+          OpaqueBodyOf t E₀ input vIn) := by
+      rcases hciIn_cases with ⟨hintIn, rfl⟩ | rfl | ⟨rfl, hopaq_body, _⟩
       · exact Or.inl ⟨hintIn, hfIn_raw⟩
       · exact Or.inr (Or.inl hfIn_raw)
-      · exact Or.inr (Or.inr hfIn_raw)
+      · exact Or.inr (Or.inr ⟨hfIn_raw, hopaq_body⟩)
+    have hopaq_facts : env.find? (Core.keyOf t input) = some (.axiomInfo cvIn) →
+        vIn.hasFvar = false ∧ vIn.looseBVarsBounded 0 = true ∧
+        vIn.allLevelParamsDefined cvIn.levelParams = true ∧
+        vIn.RefsIn Assembly.NonAuxKey ∧
+        ∃ vt, Infer env .full 0 vIn vt ∧ DefEq env 0 vt cvIn.type := by
+      intro hfAx
+      rw [hfIn_raw] at hfAx
+      have hci_eq : ciIn = .axiomInfo cvIn := Option.some.inj hfAx
+      rcases hciIn_cases with ⟨_, h⟩ | h | ⟨_, _, hvf_i, hvb_i, hlvl_i, hna_i, hty_i⟩
+      · rw [h] at hci_eq; cases hci_eq
+      · rw [h] at hci_eq; cases hci_eq
+      · exact ⟨hvf_i, hvb_i, hlvl_i, hna_i, hty_i⟩
     have hmod_all := Typing.claimedEnv_models_of_prefixInv hinv hnd hprov
     have hmod_eq := model_eval_eq_of_prefixInv hinv hnd hprov hfOut_raw
       (Typing.keyOf_nonAux t input) (Typing.keyOf_nonAux t output) hty_sem_eq hdef_vIn_vOut
+      (fun hfAx =>
+        let ⟨hvf, hvb, _, hna, hty⟩ := hopaq_facts hfAx
+        ⟨hvf, hvb, hna, hty⟩)
     refine ⟨E₀, env, hS.loaded, hnd, hextT, hprov, hseeds, hmod_all,
       ⟨c_out, d_out, hrec_out_E0, hc_out_info, hd_out_kind, hd_out_safe⟩,
       cvIn, cvOut, vIn, vOut, hintOut, hfOut_raw, hfIn_cases,
       hlvls_out_eq.trans hlps_in_eq.symm, hty_erase_eq, hty_sem_eq, hdef_vIn_vOut,
-      ?_, hmod_eq⟩
+      ?_, ?_, hmod_eq⟩
     · intro hlps0 hkind_dt
       have hlpsOut0 : cvOut.levelParams = [] := (hlvls_out_eq.trans hlps_in_eq.symm).trans hlps0
       rcases hkind_dt with ⟨hintIn, hfIn_d⟩ | hfIn_t
       · exact groundedEval_of_eval_defn hfIn_d hfOut_raw hlps0 hlpsOut0 hty_sem_eq hdef_vIn_vOut
       · exact groundedEval_of_eval_thm hfIn_t hfOut_raw hlps0 hlpsOut0
           (hinv.store.thmTyped (Core.keyOf t input) cvIn vIn hfIn_t) hty_sem_eq hdef_vIn_vOut
+    · intro hlps0 hfIn_ax
+      have hlpsOut0 : cvOut.levelParams = [] := (hlvls_out_eq.trans hlps_in_eq.symm).trans hlps0
+      obtain ⟨hvf_i, hvb_i, hlvl_i, _, hty_i⟩ := hopaq_facts hfIn_ax
+      rw [hlps0] at hlvl_i
+      exact groundedEval_of_eval_opaque hfOut_raw hlpsOut0 hvf_i hvb_i hlvl_i hty_i
+        hty_sem_eq hdef_vIn_vOut
 
 /-! ## Section 5: `IxVM::verify_claim` decoding, walk extraction, and family fold with `PrefixInv` -/
 
@@ -3754,6 +4142,10 @@ theorem circuitComposed_eval_sound_selfHashed :
 #guard_msgs in
 #print axioms IxVM.Refinement.Endpoint.eval_nf_spine_sound
 
+/-- info: 'IxVM.Refinement.Endpoint.groundedEval_of_eval_opaque' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxVM.Refinement.Endpoint.groundedEval_of_eval_opaque
+
 /-- info: 'IxVM.Refinement.Endpoint.run_eval_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxVM.Refinement.Endpoint.run_eval_sound
@@ -3781,6 +4173,7 @@ run_cmd do
     ``IxVM.Refinement.Endpoint.eval_nf_spine_sound,
     ``IxVM.Refinement.Endpoint.groundedEval_of_eval_defn,
     ``IxVM.Refinement.Endpoint.groundedEval_of_eval_thm,
+    ``IxVM.Refinement.Endpoint.groundedEval_of_eval_opaque,
     ``IxVM.Refinement.Endpoint.model_eval_eq_of_prefixInv,
     ``IxVM.Refinement.Endpoint.eval_body_seed_facts,
     ``IxVM.Refinement.Endpoint.eval_output_seed_facts,

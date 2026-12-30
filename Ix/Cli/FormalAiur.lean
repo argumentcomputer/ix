@@ -2302,6 +2302,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
   let (key, index, _) ← system.identity false
   let claimsBytes := ixvmClaimsBytes index wrapper.claim
   if isPureV7Header wrapper.proof then
+    BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength key vcfg
     if vcfg.qrom64 then
       let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
       IO.ofExcept (checkV7Qrom64 key body (allowZk := false))
@@ -2310,6 +2311,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
     return ()
   if isPureV7ZkHeader wrapper.proof then
     let zkKey ← system.zkKey
+    BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength zkKey vcfg
     if vcfg.qrom64 then
       let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
       IO.ofExcept (checkV7Qrom64 zkKey body (allowZk := true))
@@ -2324,6 +2326,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
     let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
     IO.println BatchVerifier.rustOnlyNotice
     return ()
+  BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength key vcfg
   PureStarkVerifier.verifyProtocolV7Raw key claimsBytes rawBody vcfg.hooks.pureV7Stark?
   let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
 

@@ -2,6 +2,9 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterE2E
+import Aiur.MultiStarkBridgeV7
+import Ix.Cert.MultiStark.V7PureVerifier
+import Ix.Cert.V7.Params
 
 /-! # Executable `checkLinked`-driven E2E capstones (zero `CertifiedBindings23Cert` / `hBound`)
 
@@ -13,7 +16,7 @@ from the single executable linked-program check `IxCC.AiurBackend.StreamBindings
 
 1. **Pinned `IxVM-C` clock/depth/fuel discharge (`verifiedFields8_of_checkLinked_pinned`):**
    discharges `hClock`, `hDepthCap`, and `hHfuel` by `decide` at the shipped `IxVM-C` dimensions
-   (`2335` functions, `maxExpandDepth = 5`, `fuelEraseMin = 4611686018427387903`, `constFold = true`,
+   (`1710` functions, `maxExpandDepth = 5`, `fuelEraseMin = 4611686018427387903`, `constFold = true`,
    `activePtrEqSlope = 1`, `activePtrEqSlack = 54`, `effectiveRomDepthBound = 29295387810463744`,
    `rowCap = 2^39`), yielding `Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)` and
    `VerifiedIxVMProgramFields8BoundedWithCap (2^39)`.
@@ -132,7 +135,7 @@ universe u
 /-! ## Section 1: Pinned `IxVM-C` Clock / Depth / Fuel Discharge via `checkLinked` -/
 
 /-- Discharges `hClock`, `hDepthCap`, and `hHfuel` by `decide` at the shipped `IxVM-C` pin
-dimensions (`rowCap = 2^39`, `2335` functions, `maxExpandDepth = 5`,
+dimensions (`rowCap = 2^39`, `1710` functions, `maxExpandDepth = 5`,
 `fuelEraseMin = 4611686018427387903`, `constFold = true`, `activePtrEqSlope = 1`,
 `activePtrEqSlack = 54`, `effectiveRomDepthBound = 29295387810463744`), producing both
 `Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)` and
@@ -2474,9 +2477,261 @@ theorem compiled_ixvm_ep1_balanced_fixed_ixvm_aggr_full_vset_e2e_bits_123_of_che
     exact ⟨Valid, ch, hV, hG, hVm,
       threeStage_triple_of_124_123 (Nat.cast_nonneg _) (Nat.cast_nonneg _) hUnion⟩
 
+/-! ## Section 4b: IX-19 Content-Fidelity & Live Ix 0.6 Pure `v7` + 29-Binding `B2M16` + 40-Chip Vectorized E2E -/
+
+/-- **IX-19 Content-Fidelity Upgrade of `compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked_auto`:**
+upgrades `IxVMVSetFullLeafConclusion hΩ d` to `IxVMVSetFullFidelityLeafConclusion hΩ d`
+(`OwnedPublicFidelity` + all-declaration `no-False` across mutual defs & uniform inductive blocks). -/
+theorem compiled_ixvm_driver_single_run_vset_full_fidelity_bits_124_pinned_of_checkLinked_auto
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List IxCC.Ixon.Address}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : IxCC.AiurBackend.Driver.frontAutoCertified bytes roots limits noInlineAddrs frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true profileRows = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    (hLinked : checkLinked l = true)
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 1710)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hFuel : fuelEraseMin = 4611686018427387903)
+    (hFold : constFold = true)
+    (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
+    (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
+    (hRom : effectiveRomDepthBound pc.cert.compiled.system
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨hMod, hPin, hCl, hImp, verifyM, hv, hBound⟩ :=
+    compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked_auto hΩ
+      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hb hex hk hsys hdec hkey hbase hplain
+      hfixed hroot hpin hT hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom hbl hqn hqpow s₀
+  let T := FixedTables.fixedTrace sys
+    (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+  refine ⟨hMod, hPin, hCl, hImp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
+  obtain ⟨h124, h60, h80⟩ := hBound A adv Q W hQ hW out
+  have hmono :
+      prob (fun r l =>
+          AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
+          ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+            ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+      prob (fun r l =>
+          AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
+          ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+            ¬ IxVMVSetFullLeafConclusion hΩ d)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] :=
+    prob_mono (fun _ _ ⟨hacc, d, hcl, hnot⟩ =>
+      ⟨hacc, d, hcl, fun hFull =>
+        hnot (Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
+          hΩ hFull.1.1)⟩) _ _
+  exact ⟨hmono.trans h124, fun hw => hmono.trans (h60 hw), fun hw => hmono.trans (h80 hw)⟩
+
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 40-Chip Horizontally Vectorized
+`IxVM-C` IX-19 Content-Fidelity Capstone (`compiled_ixvm_v7_vectorized_b2m16_29_fidelity_VSet`):**
+connects the 29 live `B2M16` bindings (`checkLinkedB2M16_29`, including `b2m16.compress64` &
+`ixvm.bytes.pack16_mod`, zero `blake3.*`), Pure `v7` `decodeV7Key` (`lb=3, mla=4, lfp=8, q≥187,
+qpow=28, maxLogDegree=25`, `CDHZ25` floor), and 40-chip horizontal vectorization
+(`CompiledVectorizedCertOf`, `Aiur.MultiStarkBridgeV7`) directly into
+`IxVMVSetFullFidelityLeafConclusion hΩ d8` (IX-19 `OwnedPublicFidelity` + concrete `VSet.{u}`
+`Model` + all-declaration `no-False`). -/
+theorem compiled_ixvm_v7_vectorized_b2m16_29_fidelity_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {fr : Front} {l : TypedLinked}
+    (hLinked29 : IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29 fr.levels.src l = true)
+    {id : String → Except String Nat}
+    {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+    (hv40 : vcert.entries.length = 40)
+    (hCount : vcert.base.compiled.inlined.program.functions.length = 1710)
+    (hExpand : vcert.base.compiled.inlined.maxExpandDepth = 5)
+    {vkV7Bytes : ByteArray} {k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key}
+    (hV7Key : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k)
+    (hFri : k.sys.fri.logBlowup = 3 ∧ k.sys.fri.maxLogArity = 4 ∧
+      k.sys.fri.logFinalPolyLen = 8 ∧ 187 ≤ k.sys.fri.numQueries ∧
+      k.sys.fri.queryPowBits = 28 ∧ k.sys.fri.commitPowBits = 0)
+    (hPinV7 : MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true)
+    (hMaxDeg25 : k.sys.maxLogDegree = 25)
+    {rowCap : Nat} (hrowCap : rowCap ≤ 2 ^ 39)
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap
+      l.prepared.environment.source l.entry vcert.base)
+    {d8 : Digest8}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Aiur.Circuit.Erasure.Signed vcert.base.compiled.system ⟨l.entry, wires, output⟩)
+    {root : Aiur.Circuit.Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase vcert.base.cfg root =
+      Aiur.Circuit.Erasure.message vcert.base.compiled.system ⟨l.entry, wires, output⟩)
+    (outside : root.channel ∉ vcert.base.cfg.names)
+    (arguments : Aiur.DecodesValues vcert.base.specialized.program.enums wires
+      (Aiur.entryValues ((List.ofFn d8).map .field)))
+    (decoded : output.decode vcert.base.specialized.program.enums = some (.tuple []))
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames vcert.vplan.base).Nodup)
+    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta)
+    (romWidths : List Nat) (hndRom : romWidths.Nodup)
+    (romLayout : Aiur.MultiStarkSpec.RomLayout)
+    (isZk : Bool)
+    (ivlsOf : Nat → List (Nat × Nat))
+    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
+    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
+    (hsat : Aiur.MultiStarkBridgeV7.LoweredVectorizedSystemSatisfiedWithPolicy callableId vcert.vplan
+      fixedMaps romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout
+      isZk k.sys.fri.numQueries .friAware root
+      (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces)
+    (hrowsBound : Aiur.MultiStarkBridge.totalWeightedRows callableId vcert.vplan traces ≤ rowCap)
+    (hromLen : (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).entries.length ≤ rowCap)
+    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
+      (Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy callableId vcert.vplan fixedMaps
+        romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware)
+      traces < Aiur.Library.U32.Goldilocks.modulus)
+    (hromCnt : List.Forall₂ (fun w tr =>
+      (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 < Aiur.Library.U32.Goldilocks.modulus)
+      romWidths (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces))
+    (hromWidths : ∀ w ∈ romWidths, w < Aiur.Library.U32.Goldilocks.modulus)
+    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips vcert.vplan.base,
+      ∀ m ∈ c.memory, m.value.words.length < Aiur.Library.U32.Goldilocks.modulus)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system)
+      (Aiur.Tiling.Grouped.allChips vcert.vplan.base) callableId root Aiur.Library.U32.Goldilocks.modulus = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ()) :
+    l.boundFunIds.length = 29 ∧
+    (∃ g ∈ l.boundFunIds, IxCC.AiurBackend.StreamBindings.boundFunIntrinsic? fr.levels.src l g = some "b2m16.compress64") ∧
+    (∃ g ∈ l.boundFunIds, IxCC.AiurBackend.StreamBindings.boundFunIntrinsic? fr.levels.src l g = some "ixvm.bytes.pack16_mod") ∧
+    vcert.entries.length = 40 ∧
+    vcert.base.compiled.inlined.program.functions.length = 1710 ∧
+    vcert.base.compiled.inlined.maxExpandDepth = 5 ∧
+    Ix.Cert.V7.meetsCdhz25Floor
+      { logBlowup := k.sys.fri.logBlowup, numQueries := k.sys.fri.numQueries,
+        commitPowBits := k.sys.fri.commitPowBits, queryPowBits := k.sys.fri.queryPowBits,
+        maxLogArity := k.sys.fri.maxLogArity, logFinalPolyLen := k.sys.fri.logFinalPolyLen,
+        capHeight := 0 } = true ∧
+    MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+    k.sys.maxLogDegree = 25 ∧
+    MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+    (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).Valid ∧
+    Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d8 := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  let _ := hV7Key
+  obtain ⟨hB29, _, _, _, hB2M, hPack, _, _, _, _, _⟩ :=
+    IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29_sound hLinked29
+  obtain ⟨hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0⟩ := hFri
+  have hCdhz : Ix.Cert.V7.meetsCdhz25Floor
+      { logBlowup := k.sys.fri.logBlowup, numQueries := k.sys.fri.numQueries,
+        commitPowBits := k.sys.fri.commitPowBits, queryPowBits := k.sys.fri.queryPowBits,
+        maxLogArity := k.sys.fri.maxLogArity, logFinalPolyLen := k.sys.fri.logFinalPolyLen,
+        capHeight := 0 } = true := by
+    unfold Ix.Cert.V7.meetsCdhz25Floor
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hCdhzFri : MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true := by
+    unfold MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  set rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+    (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)
+  have hromValid : rom.Valid :=
+    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod
+      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus callableId idOk vcert.vplan vcert.valid
+      vcert.base.wellFormedActivation names fixedMaps romWidths hndRom hromWidths
+      3 Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
+      root ivlsOf hdisj traces hsat hromCnt
+  have hctx : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM rom) root = .ok () := by
+    obtain ⟨hformed, hpub, _, hwf⟩ := Aiur.Circuit.System.checkContext_iff.mp hctxEmpty
+    exact Aiur.Circuit.System.checkContext_iff.mpr
+      ⟨hformed, hpub, Aiur.Circuit.Erasure.rawROM_valid hromValid, hwf⟩
+  obtain ⟨vrows, hwtLe, hchecked⟩ :=
+    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo
+      callableId idOk vcert.vplan vcert.valid vcert.base.wellFormedActivation names fixedMaps romWidths
+      3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
+      root (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces hsat
+      Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
+      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus hbudget hromWidths hmemWidth hshaped hctx
+  obtain ⟨rows, value, heap, hrowsLen, _, hevalB, hrep, hcells, hromDecValid⟩ :=
+    evalFnBoundedCells_of_vectorizedCheckMemo vcert hromValid signed rooted outside
+      (hwtLe.trans hrowsBound) hrowCap hchecked arguments decoded
+  cases hrep
+  rename_i hnil
+  cases hnil
+  obtain ⟨p, hOkP, hv⟩ := hProg d8 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
+  have hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8 :=
+    ixvmCompiledConclusion_of_verify_eq_one Ix.Kernel.VSet.{u} hOkP hv
+  exact ⟨hB29, hB2M, hPack, hv40, hCount, hExpand, hCdhz, hCdhzFri, hMaxDeg25, hPinV7, hromValid,
+    Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion hΩ hConc⟩
+
 /-! ## Section 5: Mechanical `#guard_msgs` Axiom Audit Fences -/
 
 section AxiomFences
+
+/-- info: 'Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_fidelity_bits_124_pinned_of_checkLinked_auto' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_driver_single_run_vset_full_fidelity_bits_124_pinned_of_checkLinked_auto
+
+/-- info: 'Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_v7_vectorized_b2m16_29_fidelity_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_v7_vectorized_b2m16_29_fidelity_VSet
 
 /-- info: 'Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

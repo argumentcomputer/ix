@@ -272,8 +272,8 @@ verifier defaults to grounded and never accepts less without a flag. -/
 def verifyLevelFlags (level : Option String) : List String :=
   match level with
   | some l => if l.startsWith "replay-only" then ["--replay-only"]
-    else if l.startsWith "shaped" then ["--shape-only"] else []
-  | none => []
+    else if l.startsWith "shaped" then ["--shape-only"] else ["--allow-unpinned"]
+  | none => ["--allow-unpinned"]
 
 /-! ## Manifest loading (core + optional extended fixtures) -/
 

@@ -16,8 +16,9 @@ public import Ix.Store
 Implements `ix aggregate --ixc` and `ix verify --aggregate --ixc`: joins the aggregate
 roots of a `.ixc` catalog's members (which may come from different Lean toolchains and carry
 different role bindings) into one `Catalog` root (`Aggr.catalogPlan`), and verifies either
-an `IXAGGR2` aggregate root or an `IXSTARK6\0` v3 shrunk STARK wrapping that catalog root
-(including compiled-IxVM and pinned-VK `--stark-zk` / `1..=8`-hop `lean-tiling2-v1` routes).
+a Pure Protocol `v7` (`F9 00` / `F9 02` / `IXV7AG0`) aggregate root or a bound Option D2
+`CertiWHIR v2` (`F9 04` / `F9 05`) envelope wrapping that catalog root (retired Protocol `v6`
+`IXAGGR2` / `IXSTARK6\0` envelopes are rejected fail-closed in Ix 0.6.0).
 
 Each member's statement is the unconditional `CheckEnv` claim its own aggregate root states
 (`ix aggregate --ixe --ixes --binding-proof`): the canonical claim of the piece
@@ -188,10 +189,11 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     Compiled leaves require checkLinked and clock checks for the same program. Conditional result: "
   if certiWhirV2 then
     let modeNote := if zk then "F9 05 ZOOK MSB ZK (< 560,000 B)" else "F9 04 transparent (< 512,000 B)"
+    let capName := if zk then "verifyBoundWhirV2_zk_qrom128_hvzk_capstone" else "verifyBoundWhirV2_transparent_qrom128_capstone"
     s!"theorem: conditional (Option D2 WHIR-in-WHIR {modeNote}); verified pure-Lean by \
       Cryptix.CertiWHIR.Hop4Air (WhirVerAir) against pinned aggregation-v7* verifying key \
-      (catalog root acceptance alone does not supply an accepted witness tree; see each \
-      member's statement above)"
+      (Ix.Cert.Aggr.RelativizedQrom.{capName}; catalog root acceptance alone does not supply \
+      an accepted witness tree; see each member's statement above)"
   else if certiWhir then
     "theorem: none; CertiWHIR v1 (F9 04 / F9 05) is a standalone PCS proximity envelope without \
       Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding; no soundness theorem covers \
@@ -239,8 +241,10 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, \
             historical Protocol v6-zk OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 05), \
-            WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
-            recursion without ChildKnowledgeAfter); see each member's statement above"
+            WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd takes an open \
+            Relativized R hypothesis in the relativized-ROM model (while \
+            Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+            oracle-gated v6 circuits under OracleGateStructExtract)); see each member's statement above"
         else
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
@@ -249,8 +253,10 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, \
             historical Protocol v6-zk OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 05), \
-            WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
-            recursion without ChildKnowledgeAfter); see each member's statement above"
+            WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd takes an open \
+            Relativized R hypothesis in the relativized-ROM model (while \
+            Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+            oracle-gated v6 circuits under OracleGateStructExtract)); see each member's statement above"
       else if vctx.fixedIxvmVk then
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
@@ -258,8 +264,10 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, \
           historical Protocol v6 OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 04), \
-          WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
-          recursion without ChildKnowledgeAfter); see each member's statement above"
+          WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd takes an open \
+          Relativized R hypothesis in the relativized-ROM model (while \
+          Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+          oracle-gated v6 circuits under OracleGateStructExtract)); see each member's statement above"
       else
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
@@ -267,22 +275,28 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, \
           historical Protocol v6 OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 04), \
-          WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
-          recursion without ChildKnowledgeAfter); see each member's statement above"
+          WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd takes an open \
+          Relativized R hypothesis in the relativized-ROM model (while \
+          Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+          oracle-gated v6 circuits under OracleGateStructExtract)); see each member's statement above"
     else if vctx.fixedIxvmVk then
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed), \
         Pure Protocol v7 (`F9 00`/`F9 02`, Fp^5 + BLAKE2b-512), WellFounded Dep; R24 \
-        MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 discharges recursion without \
-        ChildKnowledgeAfter); see each member's statement above"
+        MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 takes an open Relativized R \
+        hypothesis in the relativized-ROM model, while \
+        Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+        oracle-gated v6 circuits under OracleGateStructExtract); see each member's statement above"
     else
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd, Pure Protocol v7 (`F9 00`/`F9 02`, Fp^5 + BLAKE2b-512), \
         WellFounded Dep; R24 \
-        MultiStarkAggrPcd.handwritten_aggr_relativized_pcd_bits_123 discharges recursion without \
-        ChildKnowledgeAfter); see each member's statement above"
+        MultiStarkAggrPcd.handwritten_aggr_relativized_pcd_bits_123 takes an open Relativized R \
+        hypothesis in the relativized-ROM model, while \
+        Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+        oracle-gated v6 circuits under OracleGateStructExtract); see each member's statement above"
   else
     let fixedSuffix :=
       if vctx.fixedIxvmVk then
@@ -292,7 +306,9 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound" ++
     fixedSuffix ++ " (under dependency acyclicity \
       WellFounded Dep; R24 MultiStarkAggrPcd.{fixed_ixvm_aggr,handwritten_aggr}_relativized_pcd_bits_123 \
-      discharge recursion without ChildKnowledgeAfter)" ++
+      take an open Relativized R hypothesis in the relativized-ROM model, while \
+      Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+      oracle-gated v6 circuits under OracleGateStructExtract)" ++
     (if compressed then
       "; historical compressed outer proof wraps the aggregation root through " ++
       (if zk then "historical Protocol v6-zk OuterCompact (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7; retired in 0.6.0, does NOT cover CertiWHIR F9 05)"

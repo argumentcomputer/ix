@@ -591,7 +591,10 @@ def compileAndFinalize (source : Lean.Environment)
       let cm? ← IO.ofExcept (circuitMeta out artifact)
       IO.ofExcept (validateFinalized out.annotated modeCheck artifact cm?)
       let t1 ← IO.monoMsNow
-      let artifact := strip artifact
+      let preStrip := artifact
+      let artifact := strip preStrip
+      unless Ix.CompileM.finalizedExtendsAnon preStrip artifact do
+        throw (IO.userError "live cert check: strip violated finalizedExtendsAnon")
       IO.ofExcept (checkCircuitMetaAnon artifact cm?)
       let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
       IO.ofExcept (LiveChecks.checkDecodedRoundTrip artifact cm? bytes)

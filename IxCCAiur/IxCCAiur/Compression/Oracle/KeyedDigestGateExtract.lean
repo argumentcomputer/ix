@@ -33,7 +33,7 @@ aggregation program `kA^O` (`toOracleGateWorld MultiStarkSource.Aggregate.source
    - `fieldArgsBounded_of_rom_retained`: discharges `FieldArgsBounded cs callBound` from a
      `WidthROM` bound (`≤ 2 ^ 39`) and `retainedOkB (FixedVerifiedNode.frequent cs) cert = true`.
    - `allowedBlobPins_of_allowBlob`: discharges `AllowedBlobPins kA kV k ad` from a canonical
-     80-byte allowed blob and plain-BLAKE3 collision escape.
+     144-byte allowed blob and `B2M16` packed-digest collision escape.
    - `childSideConds_of_claimLengths`: discharges `OracleGatedChildSideConds` via
      `OracleGatedChildSideConds.ofLengths`.
    - `oracleGateExtract_kAO` (and `oracleGateExtract_kAO_of_rom`): constructs
@@ -59,7 +59,7 @@ open Oracle.RelativizedAggrCore
 open Refine (Canon natV FieldArgsBounded callBound RepU64ListList RepNatList)
 open Refine.Mmcs (RepDigestP LeafNative)
 open Refine.Transcript (ChRep)
-open Refine.Aggr (RepIface childDec keyDigest allowedV allowedA ExternalCheck)
+open Refine.Aggr (RepIface childDec ExternalCheck)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys)
 open CompressWrapSpec (digestBytesToP3)
@@ -781,15 +781,18 @@ def KAOTraceSideConds (R : RepIface) (kA kV : Key) (idxA : ℕ)
   ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length,
     OracleGatedChildSideConds R kA kV idxA k cs i
 
-/-- Discharge `AllowedBlobPins` from a canonical 80-byte allowed blob and plain-BLAKE3 collision
-escape against `allowBlob`. -/
+/-- Discharge `AllowedBlobPins` from a canonical 144-byte allowed blob and `B2M16` packed-digest
+collision escape against `allowBlob`. -/
 theorem allowedBlobPins_of_allowBlob {kA kV : Key} {k : Digest × Digest}
     {ad : Digest32Words} (allowBlob : List UInt8)
-    (had : ad = keyDigest allowBlob)
-    (hV : allowedV allowBlob = keyDigest (setupVkV kV k).data.toList)
-    (hA : allowedA allowBlob = keyDigest (setupVkA kA k).data.toList)
-    (hnocol : ∀ blob : List UInt8, blob.length = 80 →
-      keyDigest blob = keyDigest allowBlob → blob = allowBlob) :
+    (had : ad = Refine.Aggr.B2M16.b2m16KeyDigest allowBlob)
+    (hV : Refine.Aggr.B2M16.allowedV64 allowBlob =
+      Refine.Aggr.B2M16.b2m16Addr (setupVkV kV k).data.toList)
+    (hA : Refine.Aggr.B2M16.allowedA64 allowBlob =
+      Refine.Aggr.B2M16.b2m16Addr (setupVkA kA k).data.toList)
+    (hnocol : ∀ blob : List UInt8, blob.length = 144 →
+      Refine.Aggr.B2M16.b2m16KeyDigest blob = Refine.Aggr.B2M16.b2m16KeyDigest allowBlob →
+      blob = allowBlob) :
     AllowedBlobPins kA kV k ad :=
   allowedBlobPins_of_noCollision allowBlob had hV hA hnocol
 

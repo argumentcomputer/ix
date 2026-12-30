@@ -1562,8 +1562,7 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
       Cryptix.CertiFRI.Oracle.FractionLE (fun y : Y => obs x y = some z)
         (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
-    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
-    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64)
     {VU : X → Y → Cryptix.CertiFRI.Qrom.QState W → Cryptix.CertiFRI.Qrom.QState W}
     (hVU : ∀ x u, Cryptix.CertiFRI.Qrom.IsUnitary (VU x u))
     (alg : Cryptix.CertiFRI.Qrom.QQueryAlgorithm (X × W) X Y)
@@ -1586,10 +1585,10 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
         childrenOf queriesOf bq s.2 (rootOf s) d)
     (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
     (hval : ∀ s, V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s →
-      ∀ n w, extractNode s.2 n = some w →
-        (∃ i, ∃ t : Cryptix.CertiFRI.Oracle.Transcript Msg Chal i,
+      ∀ n w, extractNode s.2 n = some w → ¬ ValidW w →
+        ∃ i, ∃ t : Cryptix.CertiFRI.Oracle.Transcript Msg Chal i,
           i ≤ r ∧ Cryptix.CertiFRI.Qrom.DbSupports decodeChal extractChal s.2 t ∧
-          (doomed i t → ValidW w)))
+          ¬ doomed i t)
     -- Root witness of an `AllValid` extracted tree certifies the grounded ELF core `o.coreBytes`
     -- via non-vacuous `verifyCellsCoreGrounded`
     (hRootSound : ∀ s b (t : Ix.Cert.Aggr.RelativizedQrom.ExtractedTree Witness),
@@ -1681,8 +1680,7 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     exact hnot ⟨payloadBytes, vg, roleTable, envBytes, acc, ce, hcomm, hrole, hwrite, hzeroEq,
       hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩
   obtain ⟨hAdaptLe, hAdaptLt⟩ := Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
-    hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
-    targets htarg hm_cap hVU alg hO bq hN
+    hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract hVU alg hO bq hN
     extractNode childrenOf queriesOf ValidW rootOf d
     (V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf)
     hTreeAcc hex hval

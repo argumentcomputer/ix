@@ -442,10 +442,11 @@ Handwritten direct runs report `theorem: none` while noting
 to IxVM circuit runs);
 certified compiled IxVM runs cite `IxCCAiur.IxVM.CompiledEndToEnd` /
 `IxCCAiur.IxVM.CompiledDriverBridge` / `Refine.EndToEnd.StreamDriverFixedE2E` (direct),
-`Refine.EndToEnd.CompiledIxVMAggrE2E` / `Refine.EndToEnd.CompiledIxVMFixedAggrE2E` /
-`Refine.EndToEnd.StreamDriverFixedE2E` (aggregated), and
-`Refine.EndToEnd.CompiledIxVMOuterE2E` / `Refine.EndToEnd.StreamDriverFixedE2E` +
-`OuterCompact.outerVerify{_zk,}_sound*` (shrunk outer proofs) under `theorem: none`.
+`Refine.EndToEnd.CompiledIxVMAggrE2E` / `Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E` /
+`Refine.EndToEnd.StreamDriverFixedRootedE2E` (aggregated), and
+`Refine.EndToEnd.CompiledIxVMOuterE2E` / `Refine.EndToEnd.StreamDriverFixedRootedE2E` +
+historical `OuterCompact.outerVerify{_zk,}_sound*` alongside active 0.6.0 Pure `v7` / Option D2
+`CertiWHIR v2` (`F9 04`/`F9 05`) capstones under `theorem: none`.
 All theorem statements concern models in set theory, not
 typing by Lean's kernel; these results do not establish normal forms for `eval`, user axioms,
 undischarged assumed leaves or bindings, literal classes, uncertified compiled
@@ -486,8 +487,10 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + ModulesArtifact + \
         CertiFRI ~123b classical byte-ROM, per-chip shipped IxVM-C build), with the compiled-IxVM \
-        binding proof for role table {ctx.binding} verified in this run, state for the pinned \
-        Protocol v6 key (ixvmClaimLength=10): a BLAKE3 collision, or the role table is valid and \
+        binding proof for role table {ctx.binding} verified in this run, state (for historical \
+        Protocol v6 Fp^3 + BLAKE3 keys, ixvmClaimLength=10; active 0.6.0 runtime uses Pure \
+        Protocol v7 F9 00/F9 02 Fp^5 + BLAKE2b-512 verified by V7PureVerifier / \
+        verifyV7Envelope_qrom128_capstone): a hash collision, or the role table is valid and \
         the claimed constants' non-empty environment has a model in every set theory. They state \
         no typing by Lean's kernel"
     else
@@ -498,9 +501,10 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + CertiFRI ~124b \
         classical byte-ROM, per-chip shipped IxVM-C build) concern a single certified compiled \
-        IxVM run under the pinned Protocol v6 key (ixvmClaimLength=10), stating a BLAKE3 \
-        collision or a non-empty environment with a model in every set theory under Ix's kernel \
-        rules. Full two-run role-table validity \
+        IxVM run (historical Protocol v6 Fp^3 + BLAKE3 key, ixvmClaimLength=10; active 0.6.0 \
+        runtime executes Pure Protocol v7 F9 00/F9 02 Fp^5 + BLAKE2b-512 via V7PureVerifier / \
+        verifyV7Envelope_qrom128_capstone), stating a hash collision or a non-empty environment \
+        with a model in every set theory under Ix's kernel rules. Full two-run role-table validity \
         (compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip / \
         Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked, \
         ~123b classical byte-ROM) additionally requires an accepted binding proof for role table \
@@ -518,16 +522,16 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
       if compressed then
         if zk then
           if fixedIxvmVk then
-            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; 19-shape fixed-key outer capstones: Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked / Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; 19-shape fixed-key rooted outer capstones: Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted / Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted; historical retired v6: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
           else
-            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+            "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; historical retired v6: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
         else if fixedIxvmVk then
-          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; 19-shape fixed-key outer capstones: Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked / Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; 19-shape fixed-key rooted outer capstones: Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted / Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted; historical retired v6: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
         else
-          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
+          "Refine.EndToEnd.CompiledIxVMOuterE2E (compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip; single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`): Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip; multi-hop relativized PCD: MultiStarkAggrPcd.multiHopShrink_relativized_pcd; historical retired v6: Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)"
       else
         if fixedIxvmVk then
-          "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key capstones: Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked / Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed)"
+          "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip; 19-shape fixed-key rooted capstones: Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted / Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted)"
         else
           "Refine.EndToEnd.CompiledIxVMAggrE2E (compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip)"
     if compressed && devKeysOuter then
@@ -563,14 +567,19 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         only for closed check-env roots with no undischarged typing assumptions"
     else
       let stage := if compressed then
-        if zk then " with hiding Protocol v6-zk" else " with transparent Protocol v6"
-        else ""
+        if zk then
+          " (active 0.6.0 runtime: hiding Option D2 CertiWHIR v2 F9 05 / Pure v7-zk F9 02 via verifyBoundWhirV2_zk_qrom128_hvzk_capstone; historical retired Protocol v6-zk OuterCompact citations below)"
+        else
+          " (active 0.6.0 runtime: transparent Option D2 CertiWHIR v2 F9 04 / Pure v7 F9 00 via verifyBoundWhirV2_transparent_qrom128_capstone; historical retired Protocol v6 OuterCompact citations below)"
+        else " (active 0.6.0 runtime: Pure Protocol v7 F9 00/F9 02/IXV7AG0, 21 shapes 0..20)"
       s!"theorem: none; conditional aggregation results{stage}: {theoremName} over {aggrBridge}. \
         They require checkLinked, the clock bounds, WellFounded Dep, and a \
         supported leaf and shard layout (or an observed TreeClosed witness tree under StaticPolicy \
         on the 19-shape fixed-key route). Relativized R24 PCD theorems \
         (MultiStarkAggrPcd.{if fixedIxvmVk then "fixed_ixvm_aggr" else "handwritten_aggr"}_relativized_pcd_bits_123 / \
-        multiHopShrink_relativized_pcd) discharge recursion in the relativized-ROM model. \
+        multiHopShrink_relativized_pcd) take an open Relativized R hypothesis in the \
+        relativized-ROM model (while Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed \
+        covers oracle-gated v6 circuits under OracleGateStructExtract). \
         A root proof alone does not supply an accepted witness tree"
   let typingScope (isCheckEnv : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
@@ -619,8 +628,10 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
           aggregation tree under the dependency acyclicity assumption (WellFounded Dep), paired \
           with " ++ pcdCitation ++ " (relativized R24 PCD theorems \
           MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 / \
-          handwritten_aggr_relativized_pcd_bits_123 / outerShrink_relativized_pcd discharge \
-          recursion unconditionally in the relativized-ROM model); \
+          handwritten_aggr_relativized_pcd_bits_123 / outerShrink_relativized_pcd take an open \
+          Relativized R hypothesis in the relativized-ROM model, while \
+          Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+          oracle-gated v6 circuits under OracleGateStructExtract); \
           IxVM.Refinement.Endpoint.circuitComposed covers each leaf IxVM circuit run (not STARK \
           acceptance) paired with a binding \
           proof (Shape 18 Mode 2 equality-reflection roots use distinct validators 14/15 and cannot \
@@ -679,7 +690,8 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         frontend_link_gate_elab_stx_single_run, frontend_link_gate_elab_single_run, \
         frontend_link_gate_elab_ixon_lite_single_run, and \
         frontend_link_gate_elab_ixon_lite_bits_124 (per-chip shipped {prog} build, ~124b \
-        classical byte-ROM) state for the pinned Protocol v6 key (ixvmClaimLength=10): a BLAKE3 \
+        classical byte-ROM) state (for historical Protocol v6 Fp^3 + BLAKE3 frontend keys, \
+        ixvmClaimLength=10; active 0.6.0 runtime uses Pure Protocol v7 Fp^5 + BLAKE2b-512): a hash \
         collision or the pure frontend verifier accepts the committed ElabClaim bytes. They state \
         no kernel typing (pair with a check-env proof for end-to-end source-to-model certification)"
     | .compiledFrontend false prog =>
@@ -1123,7 +1135,7 @@ def refusalLinkedClaim (pol : Policy) (claim : Ix.DynamicLink.LinkedClaim)
     if let some vks := validatedVkDigests then
       unless vks.contains entry.vkDigest do
         return some s!"linked circuit ({entry.vkDigest}:{entry.entryIdx}) has no host-validated \
-          Protocol v6 verifying key; supply its raw .vk bytes via --dynamic-vk <path-or-addr> \
+          Pure Protocol v7 verifying key; supply its raw .vk bytes via --dynamic-vk <path-or-addr> \
           so the host validates structure and security floor before admission"
   let stdClaim : Ix.Claim := match claim.kind with
     | .check const => .check claim.ctx const claim.assumptions
@@ -1185,7 +1197,7 @@ was backed by host-validated bytes (`validateExternalVkBytes`), and when bridged
   if let some vks := validatedVkDigests then
     unless vks.contains stmt.circuit.vkDigest do
       return some s!"the dynamic-link statement uses external circuit \
-        ({stmt.circuit.vkDigest}:{stmt.circuit.entryIdx}) without a host-validated Protocol v6 \
+        ({stmt.circuit.vkDigest}:{stmt.circuit.entryIdx}) without a host-validated Pure Protocol v7 \
         verifying key; supply its raw .vk bytes via --dynamic-vk <path-or-addr> so the host \
         validates structure and security floor before admission"
   return none
@@ -1308,8 +1320,10 @@ def statementDynamicBytes (bytes : ByteArray)
               / compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip / \
               Refine.EndToEnd.CompiledIxVMOuterE2E / Refine.EndToEnd.CompiledIxVMOuterExtract for compiled IxVM / outer STARK) proves Shape-18 \
               Mode-3a linked-circuit soundness (validator {lc.validator}, linkedCircuits \
-              {lc.linkedCircuits}) under WellFounded Dep, relativized R24 PCD (discharging \
-              recursion in the relativized-ROM model), and out-of-band \
+              {lc.linkedCircuits}) under WellFounded Dep, relativized R24 PCD (taking an open \
+              Relativized R hypothesis in the relativized-ROM model; \
+              Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+              oracle-gated v6 circuits under OracleGateStructExtract), and out-of-band \
               TraceRelation/EvalSound premises for each allowlisted --allow-linked-circuit \
               external VK validated via --dynamic-vk (distinct from unlinked validator 3/4/5 \
               aggregated_root_checkEnv_sound)"
@@ -1334,8 +1348,10 @@ def statementDynamicBytes (bytes : ByteArray)
                 / compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip / \
                 Refine.EndToEnd.CompiledIxVMOuterE2E / Refine.EndToEnd.CompiledIxVMOuterExtract for compiled IxVM / outer STARK) proves Shape-17 \
                 DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
-                WellFounded Dep, relativized R24 PCD (discharging recursion without \
-                recursion in the relativized-ROM model), and out-of-band TraceRelation + \
+                WellFounded Dep, relativized R24 PCD (taking an open Relativized R hypothesis \
+                in the relativized-ROM model; \
+                Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
+                oracle-gated v6 circuits under OracleGateStructExtract), and out-of-band TraceRelation + \
                 EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \
                 external VK validated via --dynamic-vk"
           return s!"  kind: dynamic-link (external Multi-STARK circuit execution)\n  \

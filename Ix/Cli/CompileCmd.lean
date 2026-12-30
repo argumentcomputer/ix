@@ -399,11 +399,18 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       | .error e => .error s!"circuit metadata export failed: {e}"
       | .ok cm? => .ok cm?
     else .ok none
+  -- Leave `allowedAliases := none` by default: standard Lean / `Init` closures
+  -- legitimately contain α-identical declarations (e.g., `Eq.casesOn`/`Eq.recOn`)
+  -- that collapse onto the same content address in Ixon, and `aliasFiberAuditCheck`
+  -- is an O(|sub|^2) audit against a caller-supplied allow-list rather than a
+  -- zero-collapse requirement. `compileWritten_sound_live` still certifies full
+  -- quotient-Source soundness (`IxonCommutesCovering`) without an alias allow-list.
   let compileRes ← try
     Ix.CompileM.compileAndFinalize leanEnv constList workers
       allowPartial log (strip := strip) (prefetch := wholeEnv)
       (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits unfoldings)
       (limits := settings.limits) (circuitMeta := circuitMetaCb)
+      (allowedAliases := none)
   finally
     joinCertWarmup
   let (out, finalization) ← match compileRes with
@@ -413,6 +420,9 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       | some code => return code
       | none => throw (IO.userError s!"compile refused: {e}")
   let status := statusOf out.env out.failures.toMap
+  let refused := match finalization with
+    | .refused => true
+    | _ => false
   let status ← match finalization with
     | .refused => pure status
     | .failed e =>
@@ -468,9 +478,10 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   let elapsed := (← IO.monoMsNow) - start
 
   let ungroundedCount := status.ungrounded.size
-  -- Fail-closed default: a requested compilation failure leaves the output
-  -- path untouched when `!allowPartial`; it is neither created nor replaced.
-  let failClosed := !allowPartial && ungroundedCount > 0
+  -- Fail-closed default: a refused finalization or any requested compilation
+  -- failure when `!allowPartial` leaves the output path untouched; it is
+  -- neither created nor replaced.
+  let failClosed := refused || (!allowPartial && ungroundedCount > 0)
 
   -- `--report`: machine-readable compile status, written on success,
   -- fail-closed abort, and partial publish alike.
@@ -507,12 +518,15 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     IO.FS.writeFile (flag.as! String) (report.pretty ++ "\n")
 
   let isPartial := ungroundedCount > 0
-  if isPartial then
+  if isPartial || failClosed then
     let stream ← IO.getStderr
     let verdict := if failClosed then
-      s!"error: {ungroundedCount} requested constant(s) failed to compile; \
+      if ungroundedCount > 0 then
+        s!"error: {ungroundedCount} requested constant(s) failed to compile; \
 nothing written to {outPath} (use --allow-partial to serialize the \
 grounded subset)"
+      else
+        s!"error: compilation refused finalization; nothing written to {outPath}"
     else
       s!"PARTIAL: {ungroundedCount} requested constant(s) failed to compile; \
 serialized the grounded subset ({status.named} named, \

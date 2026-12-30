@@ -4,6 +4,9 @@ import IxCCAiur.IxVM.CompiledChain
 import IxCCAiur.IxVM.CompiledEndToEnd
 import CryptixProofs.CertiFRI.P3.BitsDischarge
 import CryptixProofs.CertiFRI.P3.SetupKeyedSim
+import Aiur.MultiStarkBridgeV7
+import Ix.Cert.MultiStark.V7PureVerifier
+import Ix.Cert.V7.Params
 
 /-! # End-to-End Certified Soundness for Compiled `Ix.Frontend`
 
@@ -4840,9 +4843,807 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_perChip
       cV hbudV hbV hexV hkV hsysV hdecV hkeyV hbaseV hplainV hfixedV hrootV hpinV hTV
       hDepthCapV hHfuelV hblV hqnV hqpowV s₀
 
+/-- **Fused Depth-Capped Whole-Entry Certified Frontend Certificate (`CertifiedFrontendLinkedBelowFused`):**
+extends `CertifiedFrontendLinkedBelow` to certified `InlineFuse` (`entryDepthSlope = 8`,
+`entryDepthSlack = 15 * u32D + 22`), `DeadJpStep`, and optional `--const-fold` (`constFoldFlag`),
+discharging `hfuel` directly via `CertifiedBuild.checkStaticHfuelParametric true ... u32D constFoldFlag = true`
+with ZERO open `hDepth` hypothesis. -/
+structure CertifiedFrontendLinkedBelowFused (verFn : PureFrontendFn)
+    (front : IxCC.AiurBackend.Driver.Front) (idx : Nat)
+    (argsOf : Fields8 → List (SourceValue Fp))
+    (u32D : Nat) (constFoldFlag : Bool) where
+  linked : IxCC.AiurBackend.Driver.TypedLinked
+  publicEntry : String
+  paramsEntry : String
+  levels : IxCC.Recheck.FrontFir
+  hRunFir : IxCC.Recheck.runFir front.cfg front.input.program front.cert = .ok levels
+  rootAddr : IxCC.Ixon.Address
+  srcRoot : IxCC.Src.CId
+  root : FunId
+  hSrcRoot : levels.src.roots[idx]? = some (rootAddr, srcRoot)
+  hFirExport : levels.fir.exports[idx]? = some root
+  P1 : Program
+  P2 : Program
+  P3 : Program
+  PSplit : Program
+  PBase : Program
+  P4 : Program
+  fplan : IxCC.AiurBackend.FuelErase.FuelPlan
+  minFuel : Nat
+  firMinFuel : Nat
+  isDead : CtorKey → Nat → Bool
+  origOf : Array FunId
+  firChain : FirChain levels.fir P1 P2 P3 PSplit fplan firMinFuel isDead origOf
+  deadJpStep : IxCC.AiurBackend.FirPassCompose.DeadJpStep PSplit PBase
+  hRetained : fplan.get? root = none
+  shape : ShapeCert
+  constFoldStep : IxCC.AiurBackend.ConstFoldProof.ConstFoldStep PBase P4 shape constFoldFlag
+  hFuelSlack : minFuel + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFoldFlag ≤ firMinFuel
+  sched : CircuitSchedule
+  lp : LoweredProgram
+  boundFids : List FunId
+  wBig : World Fp
+  bindSlope : Nat
+  bindSlack : Nat
+  maxDepth : Nat
+  hBigCore : bigCoreProgram (functionsOnly P4) shape linked.bigNatPlan = true
+  hLow : BigLoweredWorld (functionsOnly P4) shape sched lp linked.bigNatPlan
+    wBig boundFids
+  hBound : linked.bigNatPlan.isEmpty = false →
+    IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly P4) shape
+      linked.bigNatPlan wBig boundFids (some (bindSlope, bindSlack)) maxDepth
+  hEmpty : linked.bigNatPlan.isEmpty = true → boundFids = []
+  fd : Fun
+  hFun : (functionsOnly P4).fun? root = some fd
+  hSz : root < (functionsOnly P4).size
+  desc : ParamsDesc
+  hDesc : desc.matches (functionsOnly P4) shape root = true
+  hClean : paramsBigRepClean (functionsOnly P4) shape linked.bigNatPlan desc root = true
+  hIxIO : IxVMIOWorld wBig
+  hReaders : ParamsReadersWorld wBig desc
+  hParamsEntry : WorldHasFn wBig paramsEntry paramsEntryParamNames
+    (IxCC.AiurBackend.Lower.qualifyExprF Fp (paramsEntryBody desc (funName root)))
+  hEntryTransferN : ∀ (depth : Nat) (d : Fields8) (h' : Heap Fp),
+    EvalFnN linked.prepared.environment.source.world depth publicEntry
+      (argsOf d) [] (.tuple []) h' →
+    ∃ (dBig : Nat) (hBig' : Heap Fp),
+      dBig ≤ 8 * depth + (15 * u32D + 22) ∧
+      Heap.Extends hBig' h' ∧
+      EvalFnN wBig dBig paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig'
+  hFrontAgree : FrontFrontendAgreement verFn front.cfg front.input.program front.cert
+    levels idx srcRoot desc (functionsOnly P4)
+
+/-- **Fused Static `checkStaticHfuelParametric true` Discharge for `CertifiedFrontendLinkedBelowFused`:**
+discharges `VerifiedFrontendProgramBoundedArgsWithCap rowCap` directly from
+`inlineFuseDepthBound u32D (groupedCallDepth rowCap ...) ≤ c.maxDepth` and
+`checkStaticHfuelParametric true rowCap c.firMinFuel ... u32D constFoldFlag = true` with ZERO `hDepth`. -/
+theorem verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused
+    {rowCap u32D : Nat} {constFoldFlag : Bool}
+    {verFn : PureFrontendFn} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    {argsOf : Fields8 → List (SourceValue Fp)}
+    (c : CertifiedFrontendLinkedBelowFused verFn front idx argsOf u32D constFoldFlag)
+    {id : String → Except String Nat}
+    (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound u32D
+        (IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
+          cert.compiled.inlined.program.functions.length
+          cert.compiled.inlined.maxExpandDepth) ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true rowCap c.firMinFuel
+        cert.compiled.inlined.program.functions.length
+        cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
+        u32D constFoldFlag = true) :
+    VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn
+      c.linked.prepared.environment.source c.publicEntry argsOf cert := by
+  intro d8 rom rows heap _ hromLen hrowsLen hcells hromValid evB
+  have evN := EvalFnN.ofEvalFnBounded evB
+  obtain ⟨dBig, hBig', hdBig, hExt, evBig⟩ := c.hEntryTransferN _ d8 heap evN
+  have hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
+      (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
+      BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
+        (bigFast (functionsOnly c.P4) c.shape) heap (.base (.data dId)) v w →
+      firValCtorDepth v ≤
+        IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) :=
+    fun _ _ _ hptr hbtvr =>
+      IxCC.AiurBackend.BigNatChainBridge.btvr_firValCtorDepth_le_romValDepthBound
+        hromValid hcells hptr hbtvr
+  have hDepthLe : 8 * Ix.Cert.ProgramBridge.depthCallBound cert rows.length + (15 * u32D + 22) ≤
+      c.maxDepth := by
+    have hgr := depthCallBound_le_groupedCallDepth cert hrowsLen
+    unfold IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound at hDepthCap
+    omega
+  have hdBigCap : dBig ≤ c.maxDepth := hdBig.trans hDepthLe
+  have hFuelFull :=
+    inlineFuseClockBoundVal_le_of_checkStaticHfuelParametric_constFold_traceROM cert hHfuel hromLen hrowsLen
+  have hFuelBig :
+      (c.bindSlope + 1) * dBig +
+        Nat.max c.bindSlack
+          (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
+            ptrSlack) ≤
+        c.firMinFuel - IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFoldFlag := by
+    have hmul : (c.bindSlope + 1) * dBig ≤
+        (c.bindSlope + 1) *
+          (8 * Ix.Cert.ProgramBridge.depthCallBound cert rows.length + (15 * u32D + 22)) :=
+      Nat.mul_le_mul_left (c.bindSlope + 1) hdBig
+    omega
+  have hSlackSub :
+      (c.firMinFuel - IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFoldFlag) +
+        IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack constFoldFlag ≤ c.firMinFuel := by
+    omega
+  have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
+  obtain ⟨p, d, _, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
+    paramsEntry_backward_big_bound_constFold_firChain_below c.firChain c.deadJpStep
+      c.constFoldStep hSlackSub fieldCompatible64_goldilocks c.hLow c.hBigCore c.hIxIO
+      c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean c.hParamsEntry c.hReaders
+      hExt hbud c.hBound c.hEmpty hdBigCap hcap evBig hFuelBig
+  have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
+  subst hdEq
+  have hv := frontend_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
+    hKeys hHints hdLt hrun0
+  exact ⟨toPureVerifyParams p, byteListOk_toPureVerifyParams_all p, hv⟩
+
+/-- **Zero-`hDepth` `CertifiedFrontendLinkedBelow`-Discharged Single-Run Soundness for ALL 4
+Frontend Circuits (`parse`, `elab`, `elab_stx`, `elab_ixon_lite`):**
+eliminates open `hDepth` from Sections 1–4 across all four `VerifyParams`-ABI frontend verifiers
+using `CertifiedFrontendLinkedBelow` + static `groupedCallDepth` / `checkStaticHfuelParametric`. -/
+theorem compiled_frontend_parse_certified_soundness_below_withCap
+    {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedFrontendLinkedBelow verifyParsePure front idx (fun d => (List.ofFn d).map .field))
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip c.linked.prepared.environment.source c.publicEntry groups pCfg =
+      .ok ⟨id, pc⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hDepthCap :
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap c.minFuel
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums ptrSlope rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ CompiledParseConclusion d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
+  compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip
+    (fun p _ hOk hv => ⟨p, hOk, hv, verifyParsePure_sound hv⟩)
+    (verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow c pc.cert hbud hDepthCap hHfuel)
+    hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+
+/-- Zero-`hDepth` `CertifiedFrontendLinkedBelow`-discharged single-run soundness for `verifyElabPure`. -/
+theorem compiled_frontend_elab_certified_soundness_below_withCap
+    {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedFrontendLinkedBelow verifyElabPure front idx (fun d => (List.ofFn d).map .field))
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip c.linked.prepared.environment.source c.publicEntry groups pCfg =
+      .ok ⟨id, pc⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hDepthCap :
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap c.minFuel
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums ptrSlope rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ CompiledElabConclusion d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
+  compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip
+    (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabPure_sound hv⟩)
+    (verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow c pc.cert hbud hDepthCap hHfuel)
+    hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+
+/-- Zero-`hDepth` `CertifiedFrontendLinkedBelow`-discharged single-run soundness for `verifyElabStxPure`. -/
+theorem compiled_frontend_elab_stx_certified_soundness_below_withCap
+    {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedFrontendLinkedBelow verifyElabStxPure front idx (fun d => (List.ofFn d).map .field))
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip c.linked.prepared.environment.source c.publicEntry groups pCfg =
+      .ok ⟨id, pc⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hDepthCap :
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCap c.minFuel
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums ptrSlope rowCap)
+        0 = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ CompiledElabStxConclusion d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
+  compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip
+    (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabStxPure_sound hv⟩)
+    (verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow c pc.cert hbud hDepthCap hHfuel)
+    hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+
+/-- **Fused Per-Chip 124-Bit `verifyElabIxonLitePure` Soundness (`checkStaticHfuelParametric true`):**
+discharges `VerifiedFrontendProgramBoundedArgsWithCap rowCap` under certified `InlineFuse` +
+`DeadJpStep` + `--const-fold` via `verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused`. -/
+theorem compiled_frontend_elab_ixon_lite_certified_bits_124_withCap_fused_perChip
+    {rowCap u32D : Nat} {constFoldFlag : Bool}
+    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedFrontendLinkedBelowFused verifyElabIxonLitePure front idx
+      (fun d => (List.ofFn d).map .field) u32D constFoldFlag)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip c.linked.prepared.environment.source c.publicEntry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOfPerChip c.linked.prepared.environment.source c.publicEntry groups pCfg =
+      .ok ⟨id, pc⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution [c.publicEntry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert
+      (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound u32D
+        (IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
+          pc.cert.compiled.inlined.program.functions.length
+          pc.cert.compiled.inlined.maxExpandDepth) ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true rowCap c.firMinFuel
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums ptrSlope rowCap)
+        u32D constFoldFlag = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ CompiledElabIxonLiteConclusion d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
+  obtain ⟨hpinF, hcl, himp, verifyM, hv, hbound⟩ :=
+    compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip
+      (Concl := CompiledElabIxonLiteConclusion)
+      (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabIxonLitePure_sound hv⟩)
+      (verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused c pc.cert hbud hDepthCap hHfuel)
+      hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hpinF, hcl, himp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
+  have h124 := (hbound A adv Q W hQ hW out).trans (fe_single_run_tight_le_bits_124 hsys hkey hT Q W)
+  exact ⟨h124,
+    fe_budget_of_bits (k := 60) (lam := 124) (by omega) h124,
+    fe_budget_of_bits (k := 80) (lam := 124) (by omega) h124⟩
+
+/-- **Pure Protocol `v7` + Fused `checkStaticHfuelParametric true` Vectorized Frontend Soundness
+(`compiled_frontend_v7_vectorized_fused_soundness`):**
+combines `V7PureVerifier.decodeV7Key` + `Ix.Cert.V7.meetsCdhz25Floor` (`lb=3, mla=4, lfp=8, q≥187, qpow=28,
+maxLogDegree=25`), `CertifiedFrontendLinkedBelowFused` (`checkStaticHfuelParametric true`),
+and `Aiur.MultiStarkBridgeV7` horizontally vectorized Stage-2 soundness directly into any frontend
+semantic conclusion `Concl d8` (instantiable for `parse`, `elab`, `elab_stx`, and `elab_ixon_lite`). -/
+theorem compiled_frontend_v7_vectorized_fused_soundness
+    {rowCap u32D : Nat} {constFoldFlag : Bool}
+    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
+    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
+      let d := digestWordsOfDigest8 d8
+      ParamsByteListOk p → verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 → Concl d8)
+    {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedFrontendLinkedBelowFused verFn front idx
+      (fun d => (List.ofFn d).map .field) u32D constFoldFlag)
+    {ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
+      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
+    {id : String → Except String Nat}
+    (vcert : CompiledVectorizedCertOf c.linked.prepared.environment.source c.publicEntry id)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound u32D
+        (IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCap
+          vcert.base.compiled.inlined.program.functions.length
+          vcert.base.compiled.inlined.maxExpandDepth) ≤ c.maxDepth)
+    (hHfuel :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true rowCap c.firMinFuel
+        vcert.base.compiled.inlined.program.functions.length
+        vcert.base.compiled.inlined.maxExpandDepth
+        c.bindSlope c.bindSlack ptrSlope ptrSlack
+        (effectiveRomDepthBound vcert.base.compiled.system vcert.base.specialized.program.enums ptrSlope rowCap)
+        u32D constFoldFlag = true)
+    {vkV7Bytes : ByteArray} {k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key}
+    (hV7Key : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k)
+    (hFri : k.sys.fri.logBlowup = 3 ∧ k.sys.fri.maxLogArity = 4 ∧
+      k.sys.fri.logFinalPolyLen = 8 ∧ 187 ≤ k.sys.fri.numQueries ∧
+      k.sys.fri.queryPowBits = 28 ∧ k.sys.fri.commitPowBits = 0)
+    (hPinV7 : MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true)
+    (hMaxDeg25 : k.sys.maxLogDegree = 25)
+    (hrowCap : rowCap ≤ 2 ^ 39)
+    {d8 : Digest8}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Aiur.Circuit.Erasure.Signed vcert.base.compiled.system ⟨c.publicEntry, wires, output⟩)
+    {root : Aiur.Circuit.Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase vcert.base.cfg root =
+      Aiur.Circuit.Erasure.message vcert.base.compiled.system ⟨c.publicEntry, wires, output⟩)
+    (outside : root.channel ∉ vcert.base.cfg.names)
+    (arguments : Aiur.DecodesValues vcert.base.specialized.program.enums wires
+      (Aiur.entryValues ((List.ofFn d8).map .field)))
+    (decoded : output.decode vcert.base.specialized.program.enums = some (.tuple []))
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames vcert.vplan.base).Nodup)
+    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta)
+    (romWidths : List Nat) (hndRom : romWidths.Nodup)
+    (romLayout : Aiur.MultiStarkSpec.RomLayout) (isZk : Bool)
+    (ivlsOf : Nat → List (Nat × Nat))
+    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
+    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
+    (hsat : Aiur.MultiStarkBridgeV7.LoweredVectorizedSystemSatisfiedWithPolicy callableId vcert.vplan
+      fixedMaps romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout
+      isZk k.sys.fri.numQueries .friAware root
+      (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces)
+    (hrowsBound : Aiur.MultiStarkBridge.totalWeightedRows callableId vcert.vplan traces ≤ rowCap)
+    (hromLen : (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).entries.length ≤ rowCap)
+    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
+      (Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy callableId vcert.vplan fixedMaps
+        romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware)
+      traces < Aiur.Library.U32.Goldilocks.modulus)
+    (hromCnt : List.Forall₂ (fun w tr =>
+      (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 < Aiur.Library.U32.Goldilocks.modulus)
+      romWidths (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces))
+    (hromWidths : ∀ w ∈ romWidths, w < Aiur.Library.U32.Goldilocks.modulus)
+    (hmemWidth : ∀ ch ∈ Aiur.Tiling.Grouped.allChips vcert.vplan.base,
+      ∀ m ∈ ch.memory, m.value.words.length < Aiur.Library.U32.Goldilocks.modulus)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system)
+      (Aiur.Tiling.Grouped.allChips vcert.vplan.base) callableId root Aiur.Library.U32.Goldilocks.modulus = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ()) :
+    Ix.Cert.V7.meetsCdhz25Floor
+      { logBlowup := k.sys.fri.logBlowup, numQueries := k.sys.fri.numQueries,
+        commitPowBits := k.sys.fri.commitPowBits, queryPowBits := k.sys.fri.queryPowBits,
+        maxLogArity := k.sys.fri.maxLogArity, logFinalPolyLen := k.sys.fri.logFinalPolyLen,
+        capHeight := 0 } = true ∧
+    MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+    k.sys.maxLogDegree = 25 ∧
+    MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+    (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).Valid ∧
+    Concl d8 := by
+  let _ := hV7Key
+  obtain ⟨hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0⟩ := hFri
+  have hCdhz : Ix.Cert.V7.meetsCdhz25Floor
+      { logBlowup := k.sys.fri.logBlowup, numQueries := k.sys.fri.numQueries,
+        commitPowBits := k.sys.fri.commitPowBits, queryPowBits := k.sys.fri.queryPowBits,
+        maxLogArity := k.sys.fri.maxLogArity, logFinalPolyLen := k.sys.fri.logFinalPolyLen,
+        capHeight := 0 } = true := by
+    unfold Ix.Cert.V7.meetsCdhz25Floor
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hCdhzFri : MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true := by
+    unfold MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hProg := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused
+    c vcert.base hbud hDepthCap hHfuel
+  set rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+    (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)
+  have hromValid : rom.Valid :=
+    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod
+      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus callableId idOk vcert.vplan vcert.valid
+      vcert.base.wellFormedActivation names fixedMaps romWidths hndRom hromWidths
+      3 Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
+      root ivlsOf hdisj traces hsat hromCnt
+  have hctx : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM rom) root = .ok () := by
+    obtain ⟨hformed, hpub, _, hwf⟩ := Aiur.Circuit.System.checkContext_iff.mp hctxEmpty
+    exact Aiur.Circuit.System.checkContext_iff.mpr
+      ⟨hformed, hpub, Aiur.Circuit.Erasure.rawROM_valid hromValid, hwf⟩
+  obtain ⟨vrows, hwtLe, hchecked⟩ :=
+    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo
+      callableId idOk vcert.vplan vcert.valid vcert.base.wellFormedActivation names fixedMaps romWidths
+      3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
+      root (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces hsat
+      Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
+      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus hbudget hromWidths hmemWidth hshaped hctx
+  obtain ⟨rows, value, heap, hrowsLen, _, hevalB, hrep, hcells, hromDecValid⟩ :=
+    evalFnBoundedCells_of_vectorizedCheckMemo vcert hromValid signed rooted outside
+      (hwtLe.trans hrowsBound) hrowCap hchecked arguments decoded
+  cases hrep
+  rename_i hnil
+  cases hnil
+  obtain ⟨p, hOkP, hv⟩ := hProg d8 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
+  exact ⟨hCdhz, hCdhzFri, hMaxDeg25, hPinV7, hromValid, hSem p d8 hOkP hv⟩
+
+/-- **IX-19 Content-Fidelity Composed Frontend + `IxVM` Conclusion (`FrontendIxVMComposedFidelityConclusion`):**
+extends `FrontendIxVMComposedConclusion hΩ dF dV` with `IxVMCompiledSelfContainedFidelityVSet hΩ dV`
+(establishing `OwnedPublicFidelity` and all-declaration `no-False` across mutual defs & uniform
+inductive blocks on the kernel proof `dV`). -/
+def FrontendIxVMComposedFidelityConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (dF dV : Digest8) : Prop :=
+  FrontendIxVMComposedConclusion hΩ dF dV ∧
+  IxVMCompiledSelfContainedFidelityVSet hΩ dV
+
+theorem frontendIxVMComposedFidelityConclusion_of_conclusions
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {dF dV : Digest8}
+    (hF : CompiledElabIxonLiteConclusion dF)
+    (hV : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dV) :
+    FrontendIxVMComposedFidelityConclusion hΩ dF dV :=
+  ⟨frontendIxVMComposedConclusion_of_conclusions hΩ hF hV,
+   ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion hΩ hV⟩
+
+/-- **Per-Chip End-to-End Frontend (`verifyElabIxonLitePure`) + Compiled `IxVM` 123-Bit Two-Key
+Soundness with IX-19 Content Fidelity (`FrontendIxVMComposedFidelityConclusion`):**
+upgrades `compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip` to include
+`IxVMCompiledSelfContainedFidelityVSet hΩ dV` (`OwnedPublicFidelity`, mutual defs & inductive
+blocks fidelity, and all-declaration `no-False`). -/
+theorem compiled_frontend_ixon_lite_ixvm_e2e_fidelity_VSet_bits_123_withCap_perChip
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCapF rowCapV : Nat}
+    {frontF : IxCC.AiurBackend.Driver.Front} {idxF : Nat}
+    (cF : CertifiedFrontendLinkedBelow verifyElabIxonLitePure frontF idxF
+      (fun d => (List.ofFn d).map .field))
+    {ptrSlopeF ptrSlackF : Nat}
+    (hbudF : BigPtrEqClockBudgetRelative (functionsOnly cF.P4)
+      cF.shape cF.sched cF.linked.bigNatPlan ptrSlopeF ptrSlackF)
+    {groupsF : List (String × List String)} {pCfgF : PerChipConfig}
+    {idF : String → Except String Nat}
+    {pcF : CompiledCertOfPerChip cF.linked.prepared.environment.source cF.publicEntry idF}
+    {exF : Aiur.Execution.Export Fp} {entryIdxF : Nat}
+    {keyF : Key} {sysF : System Goldilocks Digest}
+    {packageBytesF vkBytesF sourceBytesF pinnedPkgDigestF pinnedVkDigestF : ByteArray}
+    (hbF : buildExportedOfPerChip cF.linked.prepared.environment.source cF.publicEntry groupsF pCfgF =
+      .ok ⟨idF, pcF⟩)
+    (hexF : cF.linked.prepared.environment.source.exportExecution [cF.publicEntry] = .ok exF)
+    (hkF : formalKeyOfCertPerChip pcF exF entryIdxF = .ok keyF)
+    (hsysF : keyF.toPinnedSystem = some sysF)
+    (hdecF : decodeKey vkBytesF = some keyF)
+    (hkeyF : Pinned.keyOk keyF = true)
+    (hbaseF : Pinned.keyedBaseOk keyF = true)
+    (hplainF : Pinned.keyedPlainOk keyF = true)
+    (hfixedF : Pinned.noFixedOk keyF = false)
+    (hrootF : rootChecksFields8B pcF.cert
+      (callableIndexFast (certBytecodeOf pcF.cert exF)) entryIdxF = true)
+    (hpinF : checkCompiledIxVMKeyPinPerChip pcF exF packageBytesF vkBytesF sourceBytesF
+      pinnedPkgDigestF pinnedVkDigestF = true)
+    (hTF : fixedTraceOk sysF
+      (FixedTables.fixedTrace sysF
+        (fixedSourceOf ZMod.val (certBytecodeOf pcF.cert exF)).fixedTables) = true)
+    (hDepthCapF :
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCapF
+        pcF.cert.compiled.inlined.program.functions.length
+        pcF.cert.compiled.inlined.maxExpandDepth ≤ cF.maxDepth)
+    (hHfuelF :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCapF cF.minFuel
+        pcF.cert.compiled.inlined.program.functions.length
+        pcF.cert.compiled.inlined.maxExpandDepth
+        cF.bindSlope cF.bindSlack ptrSlopeF ptrSlackF
+        (effectiveRomDepthBound pcF.cert.compiled.system pcF.cert.specialized.program.enums ptrSlopeF rowCapF)
+        0 = true)
+    (hblF : keyF.params.logBlowup = 2) (hqnF : 128 ≤ keyF.params.numQueries)
+    (hqpowF : keyF.params.queryPowBits = 20)
+    {frontV : IxCC.AiurBackend.Driver.Front} {idxV : Nat}
+    (cV : CertifiedIxVMLinkedBelow frontV idxV (fun d => (List.ofFn d).map .field))
+    {ptrSlopeV ptrSlackV : Nat}
+    (hbudV : BigPtrEqClockBudgetRelative (functionsOnly cV.P4)
+      cV.shape cV.sched cV.linked.bigNatPlan ptrSlopeV ptrSlackV)
+    {groupsV : List (String × List String)} {pCfgV : PerChipConfig}
+    {idV : String → Except String Nat}
+    {pcV : CompiledCertOfPerChip cV.linked.prepared.environment.source cV.publicEntry idV}
+    {exV : Aiur.Execution.Export Fp} {entryIdxV : Nat}
+    {keyV : Key} {sysV : System Goldilocks Digest}
+    {packageBytesV vkBytesV sourceBytesV pinnedPkgDigestV pinnedVkDigestV : ByteArray}
+    (hbV : buildExportedOfPerChip cV.linked.prepared.environment.source cV.publicEntry groupsV pCfgV =
+      .ok ⟨idV, pcV⟩)
+    (hexV : cV.linked.prepared.environment.source.exportExecution [cV.publicEntry] = .ok exV)
+    (hkV : formalKeyOfCertPerChip pcV exV entryIdxV = .ok keyV)
+    (hsysV : keyV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkBytesV = some keyV)
+    (hkeyV : Pinned.keyOk keyV = true)
+    (hbaseV : Pinned.keyedBaseOk keyV = true)
+    (hplainV : Pinned.keyedPlainOk keyV = true)
+    (hfixedV : Pinned.noFixedOk keyV = false)
+    (hrootV : rootChecksFields8B pcV.cert
+      (callableIndexFast (certBytecodeOf pcV.cert exV)) entryIdxV = true)
+    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV packageBytesV vkBytesV sourceBytesV
+      pinnedPkgDigestV pinnedVkDigestV = true)
+    (hTV : fixedTraceOk sysV
+      (FixedTables.fixedTrace sysV
+        (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables) = true)
+    (hDepthCapV :
+      IxCC.AiurBackend.BoundHookBelow.groupedCallDepth rowCapV
+        pcV.cert.compiled.inlined.program.functions.length
+        pcV.cert.compiled.inlined.maxExpandDepth ≤ cV.maxDepth)
+    (hHfuelV :
+      IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric false rowCapV cV.minFuel
+        pcV.cert.compiled.inlined.program.functions.length
+        pcV.cert.compiled.inlined.maxExpandDepth
+        cV.bindSlope cV.bindSlack ptrSlopeV ptrSlackV
+        (effectiveRomDepthBound pcV.cert.compiled.system pcV.cert.specialized.program.enums ptrSlopeV rowCapV)
+        0 = true)
+    (hblV : keyV.params.logBlowup = 2) (hqnV : 128 ≤ keyV.params.numQueries)
+    (hqpowV : keyV.params.queryPowBits = 20)
+    (s₀ : Digest) :
+    let TF := FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf pcF.cert exF)).fixedTables
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    IxVMKeyPinFactsPerChip pcF exF packageBytesF vkBytesF sourceBytesF pinnedPkgDigestF pinnedVkDigestF ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
+    IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV pinnedPkgDigestV pinnedVkDigestV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
+    let profF := Pinned.aiurProfile keyF
+    let NF := ByteQueries.pinnedBatchQueries sysF.fri.numQueries profF.bounds.shards
+    let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
+    let SQF := profF.bounds.shards * shardQueriesPinnedSponge sysF profF.bounds.toBounds 32
+    let profV := Pinned.aiurProfile keyV
+    let NV := ByteQueries.pinnedBatchQueries sysV.fri.numQueries profV.bounds.shards
+    let NTV := fixedRootQueries GoldilocksExt3.starkModel sysV TV
+    let SQV := profV.bounds.shards * shardQueriesPinnedSponge sysV profV.bounds.toBounds 32
+    ∃ verifyMF verifyMV,
+      ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF ∧
+      ComputesByteVerifier (fixedCheckOf profV keyV sysV TV) (NTV + NV) verifyMV ∧
+      ∀ (A : Type) (adv : ByteArray × ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vks, (adv vks).QueryBound Q) →
+        (∀ vks, (adv vks).QueryCost
+          (transcriptLoad .v6Batch (max profF.bounds.shards profV.bounds.shards + 1)) W) →
+        ∀ outF outV : A → ByteArray × ByteArray × ByteArray,
+          let NS := NTF + NTV
+          let work2 : ℝ := (((NS + (Q + (NTF + NF))) + (NTV + NV) +
+            (W + (NTF + NF) * (profV.bounds.shards + 1)) : ℕ) : ℝ)
+          let p := prob (fun out l =>
+              AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
+              AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
+              ∃ dF dV : Digest8,
+                ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
+                ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
+                ¬ FrontendIxVMComposedFidelityConclusion hΩ dF dV)
+            (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) []
+          p ≤
+            min 1 (simBound NTF SQF ((NS + Q) + (NTF + NF))
+              (NS * (profF.bounds.shards + 1) + W + (NTF + NF) * (profF.bounds.shards + 1))) +
+            min 1 (simBound NTV SQV ((NS + (Q + (NTF + NF))) + (NTV + NV))
+              (NS * (profV.bounds.shards + 1) + (W + (NTF + NF) * (profV.bounds.shards + 1)) +
+                (NTV + NV) * (profV.bounds.shards + 1))) ∧
+          p ≤ work2 / 2 ^ 123 ∧
+          (work2 ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 63) ∧
+          (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43) := by
+  intro TF TV
+  obtain ⟨hF1, hF2, hF3, hV1, hV2, hV3, verifyMF, verifyMV, hvF, hvV, hBound⟩ :=
+    compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip hΩ
+      cF hbudF hbF hexF hkF hsysF hdecF hkeyF hbaseF hplainF hfixedF hrootF hpinF hTF
+      hDepthCapF hHfuelF hblF hqnF hqpowF
+      cV hbudV hbV hexV hkV hsysV hdecV hkeyV hbaseV hplainV hfixedV hrootV hpinV hTV
+      hDepthCapV hHfuelV hblV hqnV hqpowV s₀
+  refine ⟨hF1, hF2, hF3, hV1, hV2, hV3, verifyMF, verifyMV, hvF, hvV,
+    fun A adv Q W hQ hW outF outV => ?_⟩
+  obtain ⟨hSim, h123, h60, h80⟩ := hBound A adv Q W hQ hW outF outV
+  have hmono :
+      prob (fun out l =>
+          AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
+          AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
+          ∃ dF dV : Digest8,
+            ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
+            ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
+            ¬ FrontendIxVMComposedFidelityConclusion hΩ dF dV)
+        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] ≤
+      prob (fun out l =>
+          AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
+          AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
+          ∃ dF dV : Digest8,
+            ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
+            ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
+            ¬ FrontendIxVMComposedConclusion hΩ dF dV)
+        (twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV) [] :=
+    prob_mono (fun _ _ ⟨hAccF, hAccV, dF, dV, hClF, hClV, hNot⟩ =>
+      ⟨hAccF, hAccV, dF, dV, hClF, hClV, fun hComp =>
+        hNot ⟨hComp, ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion hΩ hComp.2.1⟩⟩) _ _
+  exact ⟨hmono.trans hSim, hmono.trans h123, fun hw => hmono.trans (h60 hw),
+    fun hw => hmono.trans (h80 hw)⟩
+
 end SharedByteROM
 
 /-! ## Section 9: Axiom Locks for Sections 5–8 Theorems -/
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_parse_certified_soundness_below_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_parse_certified_soundness_below_withCap
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_certified_soundness_below_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_elab_certified_soundness_below_withCap
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_stx_certified_soundness_below_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_elab_stx_certified_soundness_below_withCap
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124_withCap_fused_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_elab_ixon_lite_certified_bits_124_withCap_fused_perChip
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_v7_vectorized_fused_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_v7_vectorized_fused_soundness
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.frontendIxVMComposedFidelityConclusion_of_conclusions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontendIxVMComposedFidelityConclusion_of_conclusions
+
+/-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_ixon_lite_ixvm_e2e_fidelity_VSet_bits_123_withCap_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_frontend_ixon_lite_ixvm_e2e_fidelity_VSet_bits_123_withCap_perChip
 
 /-- info: 'IxCCAiur.Frontend.CompiledEndToEnd.CertifiedFrontendLinked.toBelow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

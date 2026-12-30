@@ -8,16 +8,17 @@ import CryptixProofs.CertiFRI.Qrom.CompressedOracle
 import CryptixProofs.CertiFRI.P3.DigestCard
 import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinned
 import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedMulti
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedInnerMulti
 
 set_option autoImplicit false
-set_option exponentiation.threshold 300
+set_option exponentiation.threshold 600
 set_option linter.constructorNameAsVariable false
 
-/-! # Unconditional Compressed-Oracle QROM-Q1 Multi-Hop Engine (`Ix.Cert.Aggr.RelativizedQrom`)
+/-! # Compressed-Oracle QROM-Q1 Multi-Hop Lifting Engine (`Ix.Cert.Aggr.RelativizedQrom`)
 
-Connects Protocol `v7-128` (`F9 00`) / `v7-128-zk` (`F9 02`) / `OuterV7` verifier acceptance
-directly to `CryptixProofs.CertiFRI.Qrom.CompressedOracle` (`compressed_oracle_bcs_lift`,
-`C1 = 16, C2 = 16`, Decision 2 Tier-2 `LOCKED`):
+Connects Protocol `v7-128` (`F9 00`) / `v7-128-zk` (`F9 02`) / `OuterV7` contractive multi-arity
+(`mla ∈ {3, 4}, lfp = 8`) RBR soundness to `CryptixProofs.CertiFRI.Qrom.CompressedOracle`
+(`compressed_oracle_bcs_lift`, `C1 = 16, C2 = 16`):
 
 1. **Protocol `v7` keyed oracle domain & polymorphic `CDHZ25` query-floor lemmas:**
    - `V7KeyedInput` pairing `Ix.Cert.V7.V7Domain` (14 pairwise-distinct 16-byte RFC 7693
@@ -25,8 +26,9 @@ directly to `CryptixProofs.CertiFRI.Qrom.CompressedOracle` (`compressed_oracle_b
      `v7Digest64Equiv : Ix.Crypto.Blake2b512.Digest64 ≃ Cryptix.CertiFRI.P3.Digest64` and
      `card_v7Digest64 : Fintype.card Ix.Crypto.Blake2b512.Digest64 = 2 ^ 512`.
    - Polymorphic `CDHZ25` bounds (`cdhz25_query_floor_cases`, `cdhz25_inner_lb3_query_floor`,
-     `cdhz25_ep1_lb4_query_floor`, `validBatchShards_pos_le`) that depend strictly on
-     `meetsCdhz25Floor` / `validBatchShards` — never hardcoding `185`, `140`, or `1000`.
+     `cdhz25_lb4_query_floor`, `validBatchShards_pos_le`) derived strictly from
+     `meetsCdhz25Floor` / `validBatchShards`, enforcing contractive `mla ∈ {3, 4}, lfp = 8`
+     and rejecting retired binary `mla = 1`.
 2. **Straight-line witness extraction over Zhandry's compressed database (`extract_from_db`):**
    - `TreePreimagesInDb D n₀ d` asserts every hash query along the extracted tree up to depth `d`
      is recorded in Zhandry's compressed database register `D : V7KeyedInput → Option Digest64`
@@ -39,22 +41,23 @@ directly to `CryptixProofs.CertiFRI.Qrom.CompressedOracle` (`compressed_oracle_b
      `targets : Finset D_dig`,
      `measProb (DbHasTargetHit targets obs ·.2) (runAlg alg N) ≤ 16 * targets.card * N ^ 2 / |D_dig|`.
    - `v7_unrecorded_preimage_bound_qrom`: over `Digest64` (`|Digest64| = 2 ^ 512`) with
-     `targets.card ≤ m_hops`, yields `16 * m_hops * (Q + Nv) ^ 2 / 2 ^ 512`
-     (`≤ 16 * m_hops / 2 ^ 256` at `Q + Nv ≤ 2 ^ 128`, and `≤ 1 / 2 ^ 256` whenever
-     `16 * m_hops * (Q + Nv) ^ 2 ≤ 2 ^ 256`).
+     `targets.card ≤ m_hops`, yields `16 * m_hops * (Q + Nv) ^ 2 / 2 ^ 512`.
    - `prob_unrecorded_preimages_v7_le`: post-measurement classical bound via
-     `RelativizedRom.prob_unlogged_pairs_le_inv_card` (`≤ 1 / 2 ^ 512 ≤ 1 / 2 ^ 256` per single
-     chosen unrecorded pair; union bound `≤ m_hops / 2 ^ 512 ≤ 1 / 2 ^ 256` for `m_hops ≤ 2 ^ 256`).
-4. **Discharging `hForge` & multi-hop 128-bit QROM-Q1 soundness:**
-   - `OuterV7Accepts` connects directly to `V7Header.decode` (`outerV7Accepts_of_header_decode`).
-   - `V7BcsForge` discharges `hForge` via `doomed_of_dbSupports` and constructs an unconditional
-     `QromBcsLiftingModel Digest64` with `C1 = 16, C2 = 16` via `compressed_oracle_bcs_lift`.
-   - `v7_multihop_qrom_128_generic`, `v7_inner_multihop_qrom_128`, and `v7_ep1_multihop_qrom_128`
-     combine RBR flip (`≤ (3/8) * (N/2^128)^2`), `Digest64` collision
-     (`≤ (1/2^124) * (N/2^128)^2`), and multi-hop unrecorded preimage hit
-     (`≤ (1/4) * (N/2^128)^2` for `m_hops ≤ 2^250`) into
-     `measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv) / 2 ^ 128) ^ 2`, strictly `< 1` at
-     `Q + Nv ≤ 2 ^ 128`, and `≤ 1 / 2 ^ (2 * s)` at `Q + Nv ≤ 2 ^ (128 - s)`.
+     `RelativizedRom.prob_unlogged_pairs_le_inv_card` (`≤ 1 / 2 ^ 512`).
+4. **Conditional multi-hop 128-bit QROM-Q1 lifting theorems (honest scope):**
+   - `v7_inner_multihop_qrom_128` (`lb = 3`) & `v7_inner_lb4_multihop_qrom_128` (`lb = 4`):
+     explicitly bind `sys.fri.{logBlowup, numQueries, commitPowBits, queryPowBits, maxLogArity,
+     logFinalPolyLen}` to `hdr.params` (`mla ∈ {3, 4}, lfp = 8`) and instantiate contractive
+     `rbrSound_sdoomedPinnedMulti_v7_inner_lb3` / `rbrSound_sdoomedPinnedMulti_v7_inner_lb4`,
+     parameterized by `hForge`.
+   - `v7_ep1_multihop_qrom_128`: instantiates locked `q = 136`
+     `rbrSound_sdoomedPinnedMulti_v7_ep1_q136`, parameterized by `hForge`.
+   - **`v7_adaptive_multihop_qrom_128`** (and `_decay`, `_with_unrecorded_post_le`): **abstract
+     conditional QROM tree-lifting lemma** parameterized by explicit
+     `DynamicTreeResolveAccounted` (Zhandry DB preimage accounting) and per-node soundness
+     reduction `hval` (`Accepts s → extractNode s.2 n = some w → ¬ ValidW w → ∃ i t, ... ∧ ¬ doomed i t`),
+     using strictly `compressed_oracle_rbr_bound` with zero dead/unused collision/target
+     hypotheses. It is **NOT** an unconditional concrete `v7` verifier soundness theorem.
 
 All declarations depend strictly on `[propext, Classical.choice, Quot.sound]`.
 -/
@@ -332,8 +335,11 @@ def DynamicTreeResolveAccounted {X Y : Type*} {Node : Type}
   treeQueryCount childrenOf queriesOf D n₀ d ≤ b.nvTreeResolve ∧
   TreePreimagesInDbGen childrenOf queriesOf D n₀ d
 
-/-- Straight-line extraction delivers `AllValid` whenever `D` satisfies no-flip and every extracted
-node witness is valid under `doomed` (contradicting any accepting witness-invalid node). -/
+/-- Straight-line extraction delivers `AllValid` whenever `D` has no RBR flip (`¬ DbHasFlip`)
+and every invalid extracted node witness (`¬ ValidW w`) produces a DB-supported transcript `t`
+that escaped the `RbrSound` invariant (`¬ doomed i t`, matching `FiatShamir.prob_accept_le`:
+under `Cryptix.CertiFRI.Oracle.RbrSound`, `doomed 0 .nil` holds initially, `DbFlip` transitions
+`doomed → ¬ doomed`, and `¬ doomed i t` marks a cheating escape). -/
 theorem extractFromDbGen_allValid_of_no_flip
     {Msg : Type*} {Chal : ℕ → Type*} {X Y : Type*} {Node Witness : Type}
     {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
@@ -345,9 +351,9 @@ theorem extractFromDbGen_allValid_of_no_flip
     (D : X → Option Y)
     (hno : ¬ DbHasFlip r doomed decodeChal extractChal D)
     (hnil : doomed 0 .nil)
-    (hval : ∀ n w, extractNode D n = some w →
-      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal D t ∧
-        (doomed i t → ValidW w))) :
+    (hval : ∀ n w, extractNode D n = some w → ¬ ValidW w →
+      ∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal D t ∧
+        ¬ doomed i t) :
     ∀ (d : ℕ) (n₀ : Node) (t : ExtractedTree Witness),
       extractFromDbGen extractNode childrenOf D n₀ d = some t → t.AllValid ValidW
   | 0, n₀, t, ht => by
@@ -356,9 +362,11 @@ theorem extractFromDbGen_allValid_of_no_flip
     | some w =>
       simp [extractFromDbGen, he] at ht
       subst ht
-      obtain ⟨i, tr, hir, hts, himp⟩ := hval n₀ w he
       rw [ExtractedTree.AllValid]
-      exact ⟨himp (doomed_of_dbSupports hno hnil tr hir hts), fun _ h => by cases h⟩
+      refine ⟨?_, fun _ h => by cases h⟩
+      by_contra hnv
+      obtain ⟨i, tr, hir, hts, hnd⟩ := hval n₀ w he hnv
+      exact hnd (doomed_of_dbSupports hno hnil tr hir hts)
   | d + 1, n₀, t, ht => by
     cases he : extractNode D n₀ with
     | none => simp [extractFromDbGen, he] at ht
@@ -369,39 +377,42 @@ theorem extractFromDbGen_allValid_of_no_flip
       | some ts =>
         simp [extractFromDbGen, he, hm] at ht
         subst ht
-        obtain ⟨i, tr, hir, hts, himp⟩ := hval n₀ w he
         rw [ExtractedTree.AllValid]
-        refine ⟨himp (doomed_of_dbSupports hno hnil tr hir hts), ?_⟩
-        have hmem : ∀ (cs : List Node) (res : List (ExtractedTree Witness)),
-            mapMOption (fun c => extractFromDbGen extractNode childrenOf D c d) cs = some res →
-            ∀ tc ∈ res, tc.AllValid ValidW := by
-          intro cs
-          induction cs with
-          | nil =>
-            intro res hmr tc htc
-            simp [mapMOption] at hmr
-            subst hmr
-            cases htc
-          | cons c rest ih =>
-            intro res hmr tc htc
-            cases hc : extractFromDbGen extractNode childrenOf D c d with
-            | none => simp [mapMOption, hc] at hmr
-            | some tc0 =>
-              cases hr : mapMOption (fun c => extractFromDbGen extractNode childrenOf D c d) rest with
-              | none => simp [mapMOption, hc, hr] at hmr
-              | some tcs =>
-                simp [mapMOption, hc, hr] at hmr
-                subst hmr
-                rcases List.mem_cons.mp htc with rfl | hrest
-                · exact extractFromDbGen_allValid_of_no_flip extractNode childrenOf ValidW
-                    D hno hnil hval d c tc hc
-                · exact ih tcs hr tc hrest
-        exact hmem (childrenOf D n₀) ts hm
+        refine ⟨?_, ?_⟩
+        · by_contra hnv
+          obtain ⟨i, tr, hir, hts, hnd⟩ := hval n₀ w he hnv
+          exact hnd (doomed_of_dbSupports hno hnil tr hir hts)
+        · have hmem : ∀ (cs : List Node) (res : List (ExtractedTree Witness)),
+              mapMOption (fun c => extractFromDbGen extractNode childrenOf D c d) cs = some res →
+              ∀ tc ∈ res, tc.AllValid ValidW := by
+            intro cs
+            induction cs with
+            | nil =>
+              intro res hmr tc htc
+              simp [mapMOption] at hmr
+              subst hmr
+              cases htc
+            | cons c rest ih =>
+              intro res hmr tc htc
+              cases hc : extractFromDbGen extractNode childrenOf D c d with
+              | none => simp [mapMOption, hc] at hmr
+              | some tc0 =>
+                cases hr : mapMOption (fun c => extractFromDbGen extractNode childrenOf D c d) rest with
+                | none => simp [mapMOption, hc, hr] at hmr
+                | some tcs =>
+                  simp [mapMOption, hc, hr] at hmr
+                  subst hmr
+                  rcases List.mem_cons.mp htc with rfl | hrest
+                  · exact extractFromDbGen_allValid_of_no_flip extractNode childrenOf ValidW
+                      D hno hnil hval d c tc hc
+                  · exact ih tcs hr tc hrest
+          exact hmem (childrenOf D n₀) ts hm
 
 /-- Combined straight-line extraction completeness + validity under `DynamicTreeResolveAccounted`:
-whenever `D` is flip-free and records all `≤ b.nvTreeResolve` queries of the adaptive tree rooted
-at `n₀` up to depth `d`, `extractFromDbGen` succeeds straight-line and every extracted node witness
-satisfies `ValidW`. -/
+whenever `D` is flip-free, records all `≤ b.nvTreeResolve` queries of the adaptive tree rooted
+at `n₀` up to depth `d`, and any invalid extracted witness (`¬ ValidW w`) yields a DB-supported
+non-doomed transcript (`¬ doomed i t`), `extractFromDbGen` succeeds straight-line and every
+extracted node witness satisfies `ValidW`. -/
 theorem extractFromDbGen_allValid_of_dynamicTreeResolve
     {Msg : Type*} {Chal : ℕ → Type*} {X Y : Type*} {Node Witness : Type}
     {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
@@ -416,9 +427,9 @@ theorem extractFromDbGen_allValid_of_dynamicTreeResolve
     (hex : ∀ D' n, (∀ p ∈ queriesOf n, D' p.1 = some p.2) → (extractNode D' n).isSome = true)
     (hno : ¬ DbHasFlip r doomed decodeChal extractChal D)
     (hnil : doomed 0 .nil)
-    (hval : ∀ n w, extractNode D n = some w →
-      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal D t ∧
-        (doomed i t → ValidW w))) :
+    (hval : ∀ n w, extractNode D n = some w → ¬ ValidW w →
+      ∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal D t ∧
+        ¬ doomed i t) :
     ∃ t : ExtractedTree Witness,
       extractFromDbGen extractNode childrenOf D n₀ d = some t ∧ t.AllValid ValidW := by
   obtain ⟨t, ht⟩ := extractFromDbGen_some_of_treePreimagesInDbGen
@@ -983,12 +994,14 @@ theorem v7_multihop_qrom_128_generic_decay
           rw [← pow_add, Nat.sub_add_cancel hs]
         rw [hsplit, div_mul_eq_div_div, div_self (by positivity), one_div_pow, ← pow_mul, mul_comm s 2]
 
-/-- **Protocol `v7` inner / `OuterV7` multi-hop 128-bit QROM-Q1 soundness theorem.**
-Derives `174 ≤ hdr.params.numQueries` polymorphically from `OuterV7Accepts hdr numShards` (via
-`cdhz25_inner_lb3_query_floor` — compatible with both `185` and `187` and any shard cap
-`maxBatchShardsFp5`), connects directly to `rbrSound_v7_inner_261` and `compressed_oracle_bcs_lift`
-(`C1 = 16, C2 = 16`), discharges `hForge` via `doomed_of_dbSupports`, and proves
-`measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv) / 2 ^ 128) ^ 2`. -/
+/-- **Protocol `v7` contractive inner `lb = 3` / `OuterV7` multi-hop 128-bit QROM-Q1 lifting
+theorem.** Explicitly binds ALL FRI parameters of `sys.fri` (`logBlowup = 3`, `numQueries ≥ 187`,
+`commitPowBits = 0`, `queryPowBits = 28`, `maxLogArity ∈ {3, 4}`, `logFinalPolyLen = 8`) directly
+from `OuterV7Accepts hdr numShards` (via `cdhz25_inner_lb3_query_floor` — never discarding
+`maxLogArity` or `logFinalPolyLen`!), instantiates contractive
+`rbrSound_sdoomedPinnedMulti_v7_inner_lb3` (instead of retired binary `rbrSound_v7_inner_261`),
+and proves `measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv) / 2 ^ 128) ^ 2` conditional on
+`hForge`. -/
 theorem v7_inner_multihop_qrom_128
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
@@ -999,7 +1012,10 @@ theorem v7_inner_multihop_qrom_128
     (B : Bounds) (r : ℕ)
     (hsys_bl : sys.fri.logBlowup = hdr.params.logBlowup)
     (hsys_qn : hdr.params.numQueries ≤ sys.fri.numQueries)
+    (hsys_cpow : sys.fri.commitPowBits = hdr.params.commitPowBits)
     (hsys_qpow : sys.fri.queryPowBits = hdr.params.queryPowBits)
+    (hsys_mla : sys.fri.maxLogArity = hdr.params.maxLogArity)
+    (hsys_lfp : sys.fri.logFinalPolyLen = hdr.params.logFinalPolyLen)
     (hdeg : sys.maxLogDegree ≤ 25)
     (hC : 4 * 2 ^ 261 * (10 * (constraintBound sys 5 - 1)) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hZ : 4 * 2 ^ 261 * (10 * zetaBound sys + cosetBound sys) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
@@ -1007,14 +1023,13 @@ theorem v7_inner_multihop_qrom_128
     (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hpin : 4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
-    (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
     (hwidth : 32 ≤ width)
     (decodeChal : X → Option (Σ i,
       Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
-        (UTensorChal Fp5Model fslots slots width) i ×
+        (fun _ => UTensorAns Fp5Model fslots slots width) i ×
       IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model))
-    (extractChal : ∀ i, Y → UTensorChal Fp5Model fslots slots width i)
-    (hExtract : ∀ i (p : UTensorChal Fp5Model fslots slots width i → Prop) (e : ℝ),
+    (extractChal : ∀ _ : ℕ, Y → UTensorAns Fp5Model fslots slots width)
+    (hExtract : ∀ i (p : UTensorAns Fp5Model fslots slots width → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
     (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
     (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
@@ -1030,33 +1045,116 @@ theorem v7_inner_multihop_qrom_128
       DbHasCollision obs s.2 ∨
       DbHasTargetHit targets obs s.2 ∨
       ∃ i, ∃ t : Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
-        (UTensorChal Fp5Model fslots slots width) i,
+        (fun _ => UTensorAns Fp5Model fslots slots width) i,
         i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
-        ¬ sdoomedPinnedV7 (fslots := fslots) (slots := slots) (width := width) sys V_var B i t) :
+        ¬ sdoomedPinnedMultiV7InnerLb3 (fslots := fslots) (slots := slots) (width := width)
+          sys V_var B i t) :
+    (sys.fri.maxLogArity = 3 ∨ sys.fri.maxLogArity = 4) ∧
+    sys.fri.logFinalPolyLen = 8 ∧
     measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
-  obtain ⟨hq174, hqpow28, -, -, -⟩ := cdhz25_inner_lb3_query_floor houter.1 hlb3
-  have hrbr := rbrSound_v7_inner_261 sys V_var B r
-    (hsys_bl.trans hlb3) (hq174.trans hsys_qn) (hsys_qpow.trans hqpow28) hdeg
-    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth
-  exact v7_multihop_qrom_128_generic hrbr (fun _ _ => le_rfl) (by positivity) le_rfl
-    (sdoomedPinnedV7_nil sys V_var B) decodeChal extractChal hExtract obs hObs
-    targets htarg hm_cap hV alg hO hN Forge hForge
+  obtain ⟨hq174, hqpow28, hcpow0, -, ⟨hmla, hlfp⟩⟩ := cdhz25_inner_lb3_query_floor houter.1 hlb3
+  have hsys_mla34 : sys.fri.maxLogArity = 3 ∨ sys.fri.maxLogArity = 4 := by
+    rw [hsys_mla]; exact hmla
+  have hsys_lfp8 : sys.fri.logFinalPolyLen = 8 := hsys_lfp.trans hlfp
+  have hcap : 0 < sys.fri.maxLogArity := by rcases hsys_mla34 with h3 | h4 <;> omega
+  have hcommit : sys.fri.commitPowBits ≤ width := by rw [hsys_cpow, hcpow0]; omega
+  have hquery : sys.fri.queryPowBits ≤ width := by rw [hsys_qpow, hqpow28]; omega
+  have hrbr := rbrSound_sdoomedPinnedMulti_v7_inner_lb3 sys V_var B
+    (hsys_bl.trans hlb3) (hq174.trans hsys_qn) (hsys_qpow.trans hqpow28) hdeg hcap
+    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth r
+  exact ⟨hsys_mla34, hsys_lfp8,
+    v7_multihop_qrom_128_generic hrbr (fun _ _ => le_rfl) (by positivity) le_rfl
+      (sdoomedPinnedMultiV7InnerLb3_nil sys V_var B) decodeChal extractChal hExtract obs hObs
+      targets htarg hm_cap hV alg hO hN Forge hForge⟩
 
-/-- **Protocol `v7` Endpoint 1 multi-hop 128-bit QROM-Q1 soundness theorem** over
-`rbrSound_sdoomedPinnedMulti_v7_ep1` and Zhandry's compressed oracle (`C1 = 16, C2 = 16`). -/
+/-- **Protocol `v7` contractive inner `lb = 4` / `OuterV7` multi-hop 128-bit QROM-Q1 lifting
+theorem.** Explicitly binds ALL FRI parameters of `sys.fri` (`logBlowup = 4`, `numQueries ≥ 136`,
+`commitPowBits = 0`, `queryPowBits = 28`, `maxLogArity ∈ {3, 4}`, `logFinalPolyLen = 8`) directly
+from `OuterV7Accepts hdr numShards` (via `cdhz25_lb4_query_floor`) and instantiates contractive
+`rbrSound_sdoomedPinnedMulti_v7_inner_lb4`, conditional on `hForge`. -/
+theorem v7_inner_lb4_multihop_qrom_128
+    {fslots slots width : ℕ}
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    (hdr : V7Header) (numShards : Nat)
+    (houter : OuterV7Accepts hdr numShards) (hlb4 : hdr.params.logBlowup = 4)
+    (sys : System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest64)
+    (V_var : Variant Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64)
+    (B : Bounds) (r : ℕ)
+    (hsys_bl : sys.fri.logBlowup = hdr.params.logBlowup)
+    (hsys_qn : hdr.params.numQueries ≤ sys.fri.numQueries)
+    (hsys_cpow : sys.fri.commitPowBits = hdr.params.commitPowBits)
+    (hsys_qpow : sys.fri.queryPowBits = hdr.params.queryPowBits)
+    (hsys_mla : sys.fri.maxLogArity = hdr.params.maxLogArity)
+    (hsys_lfp : sys.fri.logFinalPolyLen = hdr.params.logFinalPolyLen)
+    (hdeg : sys.maxLogDegree ≤ 23)
+    (hC : 4 * 2 ^ 261 * (14 * (constraintBound sys 5 - 1)) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hZ : 4 * 2 ^ 261 * (14 * zetaBound sys + cosetBound sys) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hβ : 4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hpin : 4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width)
+    (decodeChal : X → Option (Σ i,
+      Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
+        (fun _ => UTensorAns Fp5Model fslots slots width) i ×
+      IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model))
+    (extractChal : ∀ _ : ℕ, Y → UTensorAns Fp5Model fslots slots width)
+    (hExtract : ∀ i (p : UTensorAns Fp5Model fslots slots width → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
+    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
+    (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
+    (hForge : ∀ s, Forge s →
+      DbHasCollision obs s.2 ∨
+      DbHasTargetHit targets obs s.2 ∨
+      ∃ i, ∃ t : Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
+        (fun _ => UTensorAns Fp5Model fslots slots width) i,
+        i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
+        ¬ sdoomedPinnedMultiV7Lb4 (fslots := fslots) (slots := slots) (width := width)
+          sys V_var B i t) :
+    (sys.fri.maxLogArity = 3 ∨ sys.fri.maxLogArity = 4) ∧
+    sys.fri.logFinalPolyLen = 8 ∧
+    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
+  obtain ⟨hq136, hqpow28, hcpow0, -, ⟨hmla, hlfp⟩⟩ := cdhz25_lb4_query_floor houter.1 hlb4
+  have hsys_mla34 : sys.fri.maxLogArity = 3 ∨ sys.fri.maxLogArity = 4 := by
+    rw [hsys_mla]; exact hmla
+  have hsys_lfp8 : sys.fri.logFinalPolyLen = 8 := hsys_lfp.trans hlfp
+  have hcap : 0 < sys.fri.maxLogArity := by rcases hsys_mla34 with h3 | h4 <;> omega
+  have hcommit : sys.fri.commitPowBits ≤ width := by rw [hsys_cpow, hcpow0]; omega
+  have hquery : sys.fri.queryPowBits ≤ width := by rw [hsys_qpow, hqpow28]; omega
+  have hrbr := rbrSound_sdoomedPinnedMulti_v7_inner_lb4 sys V_var B
+    (hsys_bl.trans hlb4) (by rw [hsys_lfp8]) (by have := hsys_qn; omega)
+    (hsys_qpow.trans hqpow28) hdeg hcap
+    hC hZ hβ hγ hpin hfslots hslots hcommit hquery hwidth r
+  exact ⟨hsys_mla34, hsys_lfp8,
+    v7_multihop_qrom_128_generic hrbr (fun _ _ => le_rfl) (by positivity) le_rfl
+      (sdoomedPinnedMultiV7Lb4_nil sys V_var B) decodeChal extractChal hExtract obs hObs
+      targets htarg hm_cap hV alg hO hN Forge hForge⟩
+
+/-- **Protocol `v7` Endpoint 1 (`q = 136`) multi-hop 128-bit QROM-Q1 lifting theorem** over
+`rbrSound_sdoomedPinnedMulti_v7_ep1_q136` (`v7Ep1Q136MultiFriParams`: `lb = 4, lfp = 8, mla = 3,
+q = 136, cpow = 0, qpow = 28`) and Zhandry's compressed oracle (`C1 = 16, C2 = 16`), conditional
+on `hForge`. -/
 theorem v7_ep1_multihop_qrom_128
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (sys : System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest64)
     (V_var : Variant Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64)
     (B : Bounds) (r : ℕ)
-    (hfri : sys.fri = v7Ep1FriParams) (hdeg : sys.maxLogDegree ≤ 23)
+    (hfri : sys.fri = v7Ep1Q136MultiFriParams) (hdeg : sys.maxLogDegree ≤ 23)
     (hC : 4 * 2 ^ 261 * (14 * (constraintBound sys 5 - 1)) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hZ : 4 * 2 ^ 261 * (14 * zetaBound sys + cosetBound sys) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hβ : 4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hpin : 4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
-    (hfslots : 32 ≤ fslots) (hslots : 131 ≤ slots) (hwidth : 32 ≤ width)
+    (hfslots : 32 ≤ fslots) (hslots : 137 ≤ slots) (hwidth : 32 ≤ width)
     (decodeChal : X → Option (Σ i,
       Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
         (fun _ => UTensorAns Fp5Model fslots slots width) i ×
@@ -1083,19 +1181,27 @@ theorem v7_ep1_multihop_qrom_128
         ¬ sdoomedPinnedMultiV7Ep1 (fslots := fslots) (slots := slots) (width := width)
           sys V_var B i t) :
     measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
-  have hrbr := rbrSound_sdoomedPinnedMulti_v7_ep1 sys V_var B hfri hdeg hC hZ hβ hγ hpin
+  have hrbr := rbrSound_sdoomedPinnedMulti_v7_ep1_q136 sys V_var B hfri hdeg hC hZ hβ hγ hpin
     hfslots hslots hwidth r
   exact v7_multihop_qrom_128_generic hrbr (fun _ _ => le_rfl) (by positivity) le_rfl
     sdoomedPinnedL_nil decodeChal extractChal hExtract obs hObs
     targets htarg hm_cap hV alg hO hN Forge hForge
 
-/-- **Adaptive Multi-Hop 128-Bit QROM-Q1 Soundness with Dynamic Tree-Resolve Query Accounting.**
-Instead of relying solely on a static pre-fixed `targets : Finset Digest64`, the verifier query
-budget `bq : V7VerifierQueryBudget` explicitly charges `bq.nvTreeResolve` dynamic tree-resolution
-queries into `Q + bq.total = Q + (bq.nvVerify + bq.nvTreeResolve)`. On every accepting state `s`
-satisfying `DynamicTreeResolveAccounted childrenOf queriesOf bq s.2 (rootOf s) d`, straight-line
-DB extraction `extractFromDbGen` succeeds and yields an `AllValid` tree unless `DbHasFlip` holds —
-discharging `hForge` completely with zero quantum rewinding and zero external extraction witness. -/
+/-- **Abstract Conditional QROM Tree-Lifting Lemma (`v7_adaptive_multihop_qrom_128`):**
+Parameterized by:
+- an abstract round-by-round sound state function `doomed` (`RbrSound r doomed ε`, `ε i ≤ ε_rbr ≤ (3/4)/2^261`, `doomed 0 .nil`),
+- explicit Zhandry DB preimage & query-budget accounting `hTreeAcc` (`DynamicTreeResolveAccounted`),
+- straight-line node extraction completeness `hex`, and
+- per-node soundness reduction `hval`: whenever `Accepts s` and node `n` extracts an invalid
+  witness (`¬ ValidW w`), there exists a DB-supported transcript `t` (`i ≤ r ∧ DbSupports ... s.2 t`)
+  that escaped the RBR invariant (`¬ doomed i t`, following `Cryptix.CertiFRI.Oracle.RbrSound`
+  where `doomed 0 .nil` holds initially and `DbFlip` transitions `doomed → ¬ doomed`).
+
+Uses `compressed_oracle_rbr_bound` directly (`≤ (3 / 8) * ((Q + bq.total) / 2 ^ 128) ^ 2 ≤ ((Q + bq.total) / 2 ^ 128) ^ 2`
+and `< 1`), with **zero dead/unused collision or target-hit hypotheses**.
+
+**Honest scope:** this is an abstract conditional QROM tree-lifting lemma, NOT an unconditional
+concrete Protocol `v7` byte-verifier soundness theorem. -/
 theorem v7_adaptive_multihop_qrom_128
     {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
@@ -1109,11 +1215,6 @@ theorem v7_adaptive_multihop_qrom_128
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
-    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
-    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
-    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -1127,9 +1228,9 @@ theorem v7_adaptive_multihop_qrom_128
     (hTreeAcc : ∀ s, Accepts s →
       DynamicTreeResolveAccounted childrenOf queriesOf bq s.2 (rootOf s) d)
     (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
-    (hval : ∀ s, Accepts s → ∀ n w, extractNode s.2 n = some w →
-      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
-        (doomed i t → ValidW w)))
+    (hval : ∀ s, Accepts s → ∀ n w, extractNode s.2 n = some w → ¬ ValidW w →
+      ∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
+        ¬ doomed i t)
     [DecidablePred (fun s : COState (X × W) X Y =>
       Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
         extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW)] :
@@ -1141,27 +1242,49 @@ theorem v7_adaptive_multihop_qrom_128
         Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
           extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW)
         (runAlg alg (Q + bq.total)) < 1 := by
-  let _ : DecidablePred (V7MultiHopBad (W := W) r doomed decodeChal extractChal obs targets) :=
-    Classical.decPred _
+  let _ : DecidablePred (DbHasFlip r doomed decodeChal extractChal) := Classical.decPred _
   have himp : ∀ s : COState (X × W) X Y,
       (Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
         extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW) →
-      V7MultiHopBad (W := W) r doomed decodeChal extractChal obs targets s := by
+      DbHasFlip r doomed decodeChal extractChal s.2 := by
     rintro s ⟨hAcc, hFail⟩
-    by_contra hNotBad
-    have hNoFlip : ¬ DbHasFlip r doomed decodeChal extractChal s.2 :=
-      fun hf => hNotBad (Or.inl hf)
+    by_contra hNoFlip
     exact hFail (extractFromDbGen_allValid_of_dynamicTreeResolve
       extractNode childrenOf queriesOf ValidW bq s.2 (rootOf s) d
       (hTreeAcc s hAcc) hex hNoFlip hnil (hval s hAcc))
   have hmono := measProb_mono himp (runAlg alg (Q + bq.total))
-  obtain ⟨hbnd, hlt1⟩ := v7_multiHopBad_bound_and_sub_one
-    hsound hε hε0 hε_v7 decodeChal extractChal hExtract obs hObs
-    targets htarg hm_cap hV alg hO hN
-  exact ⟨hmono.trans hbnd, lt_of_le_of_lt hmono hlt1⟩
+  have hrbr := compressed_oracle_rbr_bound hsound hε hε0 decodeChal extractChal hExtract
+    hV alg hO (Q + bq.total)
+  rw [Nat.cast_add] at hrbr
+  have hRbr : 16 * (Q + bq.total : ℝ) ^ 2 * ε_rbr ≤
+      (3 / 8 : ℝ) * ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 := by
+    have h1 : 16 * (Q + bq.total : ℝ) ^ 2 * ε_rbr ≤
+        16 * (Q + bq.total : ℝ) ^ 2 * ((3 / 4 : ℝ) / 2 ^ 261) :=
+      mul_le_mul_of_nonneg_left hε_v7 (by positivity)
+    have h261 : (2 : ℝ) ^ 261 = 32 * ((2 : ℝ) ^ 128) ^ 2 := by
+      rw [← pow_mul, show (32 : ℝ) = (2 : ℝ) ^ 5 by norm_num, ← pow_add]
+    have h2 : 16 * (Q + bq.total : ℝ) ^ 2 * ((3 / 4 : ℝ) / 2 ^ 261) =
+        (3 / 8 : ℝ) * ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 := by
+      rw [h261, div_pow]; field_simp; ring
+    exact h1.trans_eq h2
+  have hNreal : (Q + bq.total : ℝ) ≤ (2 : ℝ) ^ 128 := by exact_mod_cast hN
+  have hdiv_nonneg : (0 : ℝ) ≤ (Q + bq.total : ℝ) / 2 ^ 128 := by positivity
+  have hdiv_le_one : (Q + bq.total : ℝ) / 2 ^ 128 ≤ 1 :=
+    (div_le_one (by positivity)).mpr hNreal
+  have hsq_nonneg : (0 : ℝ) ≤ ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 := sq_nonneg _
+  have hsq1 : ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 ≤ 1 := by
+    rw [sq]
+    simpa using mul_le_mul hdiv_le_one hdiv_le_one hdiv_nonneg (by norm_num : (0 : ℝ) ≤ 1)
+  have htot : measProb (fun s : COState (X × W) X Y =>
+      Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+        extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW)
+      (runAlg alg (Q + bq.total)) ≤ (3 / 8 : ℝ) * ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 :=
+    hmono.trans (hrbr.trans hRbr)
+  exact ⟨by linarith, by linarith⟩
 
-/-- **Quadratic decay for adaptive multi-hop QROM-Q1 soundness** with dynamic tree-resolve
-query accounting (`Q + (nvVerify + nvTreeResolve) ≤ 2 ^ (128 - s)`). -/
+/-- **Quadratic decay for the abstract conditional QROM tree-lifting lemma**
+`v7_adaptive_multihop_qrom_128` (`Q + (nvVerify + nvTreeResolve) ≤ 2 ^ (128 - s)`),
+with zero dead collision/target hypotheses. -/
 theorem v7_adaptive_multihop_qrom_128_decay
     {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
@@ -1175,11 +1298,6 @@ theorem v7_adaptive_multihop_qrom_128_decay
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
-    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
-    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
-    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -1193,9 +1311,9 @@ theorem v7_adaptive_multihop_qrom_128_decay
     (hTreeAcc : ∀ st, Accepts st →
       DynamicTreeResolveAccounted childrenOf queriesOf bq st.2 (rootOf st) d)
     (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
-    (hval : ∀ st, Accepts st → ∀ n w, extractNode st.2 n = some w →
-      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal st.2 t ∧
-        (doomed i t → ValidW w)))
+    (hval : ∀ st, Accepts st → ∀ n w, extractNode st.2 n = some w → ¬ ValidW w →
+      ∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal st.2 t ∧
+        ¬ doomed i t)
     [DecidablePred (fun st : COState (X × W) X Y =>
       Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
         extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)] :
@@ -1206,7 +1324,7 @@ theorem v7_adaptive_multihop_qrom_128_decay
   have hN128 : Q + bq.total ≤ 2 ^ 128 :=
     hN.trans (Nat.pow_le_pow_right (by norm_num) (Nat.sub_le _ _))
   have hbase := (v7_adaptive_multihop_qrom_128 hsound hε hε0 hε_v7 hnil decodeChal extractChal
-    hExtract obs hObs targets htarg hm_cap hV alg hO bq hN128 extractNode childrenOf queriesOf
+    hExtract hV alg hO bq hN128 extractNode childrenOf queriesOf
     ValidW rootOf d Accepts hTreeAcc hex hval).1
   refine hbase.trans ?_
   have hNr : (Q + bq.total : ℝ) ≤ (2 : ℝ) ^ (128 - s) := by exact_mod_cast hN
@@ -1218,10 +1336,8 @@ theorem v7_adaptive_multihop_qrom_128_decay
           rw [← pow_add, Nat.sub_add_cancel hs]
         rw [hsplit, div_mul_eq_div_div, div_self (by positivity), one_div_pow, ← pow_mul, mul_comm s 2]
 
-/-- Combined adaptive QROM + post-measurement classical unrecorded-preimage bound:
-even if an adversary chooses intermediate child digests adaptively post-measurement without
-fixing them in `targets`, resolving them lazily contributes at most `1 / 2 ^ 512`, while all
-budgeted tree-resolution queries `bq.nvTreeResolve` are charged into `Q + bq.total`. -/
+/-- Combined abstract conditional QROM tree-lifting + post-measurement classical unrecorded-preimage
+bound (`≤ ((Q + bq.total) / 2^128)^2 + 1 / 2^512`), with zero dead collision/target hypotheses. -/
 theorem v7_adaptive_multihop_with_unrecorded_post_le
     {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
@@ -1236,11 +1352,6 @@ theorem v7_adaptive_multihop_with_unrecorded_post_le
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
-    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
-    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
-    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -1254,9 +1365,9 @@ theorem v7_adaptive_multihop_with_unrecorded_post_le
     (hTreeAcc : ∀ st, Accepts st →
       DynamicTreeResolveAccounted childrenOf queriesOf bq st.2 (rootOf st) d)
     (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
-    (hval : ∀ st, Accepts st → ∀ n w, extractNode st.2 n = some w →
-      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal st.2 t ∧
-        (doomed i t → ValidW w)))
+    (hval : ∀ st, Accepts st → ∀ n w, extractNode st.2 n = some w → ¬ ValidW w →
+      ∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal st.2 t ∧
+        ¬ doomed i t)
     [DecidablePred (fun st : COState (X × W) X Y =>
       Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
         extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)]
@@ -1275,7 +1386,7 @@ theorem v7_adaptive_multihop_with_unrecorded_post_le
       ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 + 1 / (2 : ℝ) ^ 512 :=
   add_le_add
     (v7_adaptive_multihop_qrom_128 hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract
-      obs hObs targets htarg hm_cap hV alg hO bq hN extractNode childrenOf queriesOf ValidW
+      hV alg hO bq hN extractNode childrenOf queriesOf ValidW
       rootOf d Accepts hTreeAcc hex hval).1
     (prob_unrecorded_preimages_v7_le E₀ post P)
 
@@ -1292,14 +1403,21 @@ theorem not_dynamicTreeResolveAccounted_of_underbudget
     ¬ DynamicTreeResolveAccounted childrenOf queriesOf b D n₀ d :=
   fun h => Nat.not_le_of_gt hunder h.1
 
-/-- Polymorphic sanity check: `cdhz25_inner_lb3_query_floor` accepts any `lb = 3` preset with
-`numQueries ≥ 185` (including bumped `187`) and rejects `numQueries = 174`. -/
+/-- Polymorphic sanity check: `cdhz25_inner_lb3_query_floor` accepts contractive `lb = 3` presets
+with `numQueries ≥ 187`, `mla ∈ {3, 4}`, `lfp = 8`, and rejects `numQueries = 174` as well as
+retired binary `maxLogArity = 1, logFinalPolyLen = 0`. -/
 theorem outerV7_cdhz25_polymorphic_check :
-    (∀ q, 185 ≤ q → 174 ≤ ({ innerLb3Params with numQueries := q } : V7Params).numQueries) ∧
+    (∀ q, 187 ≤ q → 174 ≤ ({ innerLb3Params with numQueries := q } : V7Params).numQueries) ∧
     (meetsCdhz25Floor { innerLb3Params with numQueries := 174 } = false) ∧
+    (meetsCdhz25Floor { innerLb3Params with maxLogArity := 1, logFinalPolyLen := 0 } = false) ∧
     (∀ hdr : V7Header, ∀ n : Nat,
-      OuterV7Accepts hdr n → hdr.params.logBlowup = 3 → 174 ≤ hdr.params.numQueries) :=
-  ⟨fun _ hq => by dsimp only; omega, rfl, fun _ _ ho hlb => (cdhz25_inner_lb3_query_floor ho.1 hlb).1⟩
+      OuterV7Accepts hdr n → hdr.params.logBlowup = 3 →
+        174 ≤ hdr.params.numQueries ∧
+        (hdr.params.maxLogArity = 3 ∨ hdr.params.maxLogArity = 4) ∧
+        hdr.params.logFinalPolyLen = 8) :=
+  ⟨fun _ hq => by dsimp only; omega, rfl, rfl, fun _ _ ho hlb =>
+    let ⟨hq, _, _, _, hml⟩ := cdhz25_inner_lb3_query_floor ho.1 hlb
+    ⟨hq, hml.1, hml.2⟩⟩
 
 /-- Negative control: an unrecorded preimage query cannot pass `TreePreimagesInDb` on `emptyDB`. -/
 theorem not_treePreimagesInDb_emptyDB_of_nonempty {Node : Type}
@@ -1319,5 +1437,31 @@ theorem not_treePreimagesInDb_emptyDB_of_nonempty {Node : Type}
       intro ⟨h, _⟩
       have hp := h p (by simp [hq])
       simp at hp
+
+/-! ## Strict Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_inner_multihop_qrom_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7_inner_multihop_qrom_128
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_inner_lb4_multihop_qrom_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7_inner_lb4_multihop_qrom_128
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_ep1_multihop_qrom_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7_ep1_multihop_qrom_128
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128_decay' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128_decay
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_with_unrecorded_post_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_with_unrecorded_post_le
 
 end Ix.Cert.Aggr.RelativizedQrom

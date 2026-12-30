@@ -1,10 +1,14 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
 import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversalRooted
 import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
@@ -47,30 +51,37 @@ import Ix.Cert.MultiStark.OuterCompiledSound
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
+import Ix.Cert.Aggr.AggregationV7Sound
+import Ix.HostAdmission.VerifyHostSound
+import Ix.Cert.CompileWritten
 
 /-! # Kernel-Checked Non-Vacuity & Live-Pin Inhabitation Witnesses (`Refine.EndToEnd.NonVacuityWitnesses`)
 
 Provides concrete, kernel-checked `Nonempty` inhabitation witnesses and tamper-sensitivity controls
 covering all closure-manifest headline families in `Refine.EndToEnd.CompiledIxVMClosureManifest`
-together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin.json`,
-`tools/ixvm-c.certified-bindings.json` (31 entries, no `blake3.hash`), and `tools/formal-aiur.keys`:
+together with live rotated v0.6 (`B2M16`, Pure Protocol `v7`) artifact pin parity against
+`tools/ixvm-c.pin.json`, `tools/ixvm-c.certified-bindings.json` (29 `B2M16` entries, zero
+`blake3.*`), and `tools/formal-aiur.keys`:
 
-1. **Section 1 — Live Rotated Stage 2 Pin Constants & Parity (`liveIxvmCPinConstants`):**
-   Pins all 23 live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
-   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9357831`,
-   `package_bytes = 21159304`, `certified_bindings_allowlist_count = 31`) plus
-   `s6ReferenceVkDigest` (`ixvm-c` VK, strictly distinct from handwritten `ixvm` VK) and
-   `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with kernel-checked `decide` parity against
-   `Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
+1. **Section 1 — Live Rotated v0.6 Pin Constants & Parity (`liveIxvmCPinConstants`):**
+   Pins all live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
+   `byte_list_elim = true`, `params_stream_entry = true`, `vectorized = true`,
+   `vectorized_count = 40`, `inlined_fn_count = 1710`, `rom_depth = 29295387810463744`,
+   `rom_depth_per_row = 53288`, `program_bytes = 8472255`, `package_bytes = 17957131`,
+   `certified_bindings_allowlist_count = 29`, and 128-hex 64-byte `B2M16` `root_address` and
+   `certified_bindings_allowlist_blake3`) plus `s6ReferenceVkDigest` (`ixvm-c` VK, strictly
+   distinct from handwritten `ixvm-a` VK) and `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with
+   kernel-checked `decide` parity against `Translate.s6PureVerifyCertManifest`,
+   `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
    `ConcreteArtifactWitness.s6ConcretePin_fusedPreset`, `matchesRawPinJson`, `matchesKeysPin`,
    and `CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok` / `shipped_ixvm_c_driver_fused_ok`.
-2. **Section 2 — Concrete `Nonempty` Inhabitation & Anti-Vacuity Witnesses (All Manifest Families):**
-   - Stream driver dimensions, claim uniqueness, missing-child rejection and the eight-hop query budget;
-   - Live pin, `ConcreteArtifactWitness`, and `IxVMCert` (zero `ptrSlope = 0` requirement);
-   - Shipped 22-binding (`shipped22CertifiedBindings`) and Stage B 31-binding
-     (`shipped31CertifiedBindings`, no `blake3.hash`) `CertifiedBindings23Cert.of22NoBlake3Hash`
-     subset interface, concrete inner binary key (`Pinned.keyOk`, `keyHasUnsegmentedRom = false`,
-     `WireBridge.keyRowWeightsMirrorOk`), and `CompiledIxVM128`;
+2. **Section 2 — Genuine Premise-Instantiating `Nonempty` Inhabitation & Anti-Vacuity Witnesses:**
+   Every family is exercised via concrete inhabitation, fail-closed negative controls, or
+   direct theorem application (zero `let _ := @` placeholders):
+   - Live pin, `ConcreteArtifactWitness`, `IxVMCert`, `ShippedLinkGate.shippedV7LinkGate`,
+     `AggregationV7Sound`, `CompileWritten`, and `VerifyHostSound`;
+   - Core 22-entry, Stage B 31-entry, and live 29-entry `B2M16` (`StreamBindings.checkLinkedB2M16_29`)
+     allowlists, concrete inner binary key `nonvacuousInnerBinaryKey`, and `CompiledIxVM128`;
    - Finding 48 root-linked extraction controls (`not_pcd*RootFails_empty_claims`),
      `CompiledIxVMAggrE2E`, and `MultiStarkAggrPcd`;
    - `CompiledIxVMOuterE2E`, `Refine.Outer` (`NarrowFixedHop.tablesChecked`), `OuterCompiled`, and
@@ -86,8 +97,13 @@ together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin
      `InnerAggrKeyBound` / `ShippedHopsBindPins` / `MultiHopExtractedChainValid` tamper controls;
    - Post-quantum standard-QRO stack (`CompiledIxVMQrom`, `CompiledIxVMOuterQrom`,
      `CompiledIxVMFullQrom`, `CompiledIxVMShippedOuterQrom`, `BatchLogDeg23`);
-   - `PartitionCoherence` (`topoExecDAG_one_shard_witness`), `BidirectionalClaim`, and
-     `WireBridge.Row11` (+ `WireBridge.keyRowWeightsMirrorOk_empty_rfl`).
+   - `PartitionCoherence` (`topoExecDAG_one_shard_witness`), `BidirectionalClaim` (concrete
+     Goldilocks `fib(5) = 5`), and `WireBridge.Row11` (+ `WireBridge.keyRowWeightsMirrorOk_empty_rfl`);
+   - Stream bindings (`Implementations`, `Linked`, `ScalarEncoder`, `GuardedImplementations`,
+     `GuardedLinked`), `ChildKnowledge`, `UniformChain`, `OuterAggrExtract.Result`, fixed child/
+     loader (`Refine.Aggr.FixedLoader.load_sys_one`), shard, parent, range, and both unrooted &
+     rooted fixed-aggregation E2E (`FixedTraversalRooted`, `CompiledIxVMFixedAggrRootedE2E`,
+     `StreamDriverFixedRootedE2E`).
 3. **Section 3 — Mechanical Axiom Hygiene Locks (`#guard_msgs in #print axioms`):**
    Locks every public witness theorem strictly `⊆ [propext, Classical.choice, Quot.sound]`.
 -/
@@ -117,10 +133,10 @@ def s6ReferencePinJsonDigest : String :=
 /-- Handwritten `ixvm-a` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
 def handwrittenIxvmVkDigest : String :=
-  "28f7cced210527a4b967e258531cff43016ede82674201f9b6fe9636515f0a51"
+  "272744fef9aec7e4e8fbec100061e77a159fbde86c95f665a93c0bfac6618c7b"
 
-/-- Structured record mirroring all 23 pinned fields (plus artifact byte sizes) of
-`tools/ixvm-c.pin.json`. -/
+/-- Structured record mirroring all live pinned fields (including horizontal vectorization and
+artifact byte sizes) of `tools/ixvm-c.pin.json`. -/
 structure LiveIxvmCPinConstants where
   rootAddress : String
   closureBlake3 : String
@@ -131,6 +147,8 @@ structure LiveIxvmCPinConstants where
   constFold : Bool
   byteListElim : Bool
   paramsStreamEntry : Bool
+  vectorized : Bool
+  vectorizedCount : Nat
   u32D : Nat
   inlinedFnCount : Nat
   maxExpandDepth : Nat
@@ -160,6 +178,8 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   constFold := true
   byteListElim := true
   paramsStreamEntry := true
+  vectorized := true
+  vectorizedCount := 40
   u32D := 16
   inlinedFnCount := 1710
   maxExpandDepth := 5
@@ -180,13 +200,13 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
 }
 
 /-- Raw JSON representation of `liveIxvmCPinConstants` mirroring `tools/ixvm-c.pin.json`
-verbatim (including `"vk_blake3": null`, `"inline_fuse": true`, `"u32_d": 16`,
-`"byte_list_elim": true`, `"params_stream_entry": true`). -/
+verbatim (including `"vk_blake3": null`, `"vectorized": true`, `"vectorized_count": 40`,
+`"inline_fuse": true`, `"u32_d": 16`, `"byte_list_elim": true`, `"params_stream_entry": true`). -/
 def liveRawPinJson : Lean.Json :=
   Lean.Json.mkObj [
     ("vk_blake3", .null),
-    ("vectorized_count", Lean.Json.num 40),
-    ("vectorized", .bool true),
+    ("vectorized_count", Lean.Json.num liveIxvmCPinConstants.vectorizedCount),
+    ("vectorized", .bool liveIxvmCPinConstants.vectorized),
     ("u32_d", Lean.Json.num liveIxvmCPinConstants.u32D),
     ("static_hfuel_ok", .bool true),
     ("shape_ok", .bool false),
@@ -230,9 +250,9 @@ def liveRawPinJson : Lean.Json :=
     ("args", .arr #[])
   ]
 
-/-- Kernel-checked parity of all live rotated Stage 2 `tools/ixvm-c.pin.json` fields and both
-`tools/formal-aiur.keys` digests against `Translate.s6PureVerifyCertManifest`,
-`ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`, and
+/-- Kernel-checked parity of all live rotated v0.6 (`B2M16`, vectorized 40-chip)
+`tools/ixvm-c.pin.json` fields and both `tools/formal-aiur.keys` digests against
+`Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`, and
 `ConcreteArtifactWitness.s6ConcretePin_fusedPreset`. -/
 theorem liveIxvmCPinConstants_parity_ok :
     Translate.s6PureVerifyCertManifest.rootAddrHex = some liveIxvmCPinConstants.rootAddress ∧
@@ -242,6 +262,7 @@ theorem liveIxvmCPinConstants_parity_ok :
     Translate.s6PureVerifyCertManifest.packageDigestHex = liveIxvmCPinConstants.packageBlake3 ∧
     Translate.s6PureVerifyCertManifest.inlineFuse = liveIxvmCPinConstants.inlineFuse ∧
     Translate.s6PureVerifyCertManifest.constFold = liveIxvmCPinConstants.constFold ∧
+    Translate.s6PureVerifyCertManifest.vectorized? = some liveIxvmCPinConstants.vectorized ∧
     Translate.s6PureVerifyCertManifest.u32D? = some liveIxvmCPinConstants.u32D ∧
     Translate.s6PureVerifyCertManifest.inlinedFnCount = liveIxvmCPinConstants.inlinedFnCount ∧
     Translate.s6PureVerifyCertManifest.maxExpandDepth = liveIxvmCPinConstants.maxExpandDepth ∧
@@ -266,6 +287,8 @@ theorem liveIxvmCPinConstants_parity_ok :
     s6ConcretePin_blake3Slope63 = s6ConcretePin_fusedPreset ∧
     s6ConcretePin_blake3Slope63.inlineFuse = true ∧
     s6ConcretePin_blake3Slope63.u32D = 16 ∧
+    s6ConcretePin_blake3Slope63.vectorized = liveIxvmCPinConstants.vectorized ∧
+    s6ConcretePin_blake3Slope63.vectorizedCount = liveIxvmCPinConstants.vectorizedCount ∧
     s6ConcretePin_blake3Slope63.matchesRawPinJson liveRawPinJson = true ∧
     s6ConcretePin_blake3Slope63.matchesPinJson liveRawPinJson = false ∧
     s6ConcretePin_fusedPreset.matchesRawPinJson liveRawPinJson = true ∧
@@ -279,49 +302,97 @@ theorem liveIxvmCPinConstants_parity_ok :
 
 /-! ## Section 2: Concrete `Nonempty` Inhabitation Witnesses Across All Manifest Families -/
 
-/-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`):**
-Inhabits the live rotated Stage 2 concrete artifact pin (`inlineFuse = true`, `u32D = 16`,
-`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`, `romDepthPerRow = 66924`,
-`constFold = true`, `inlinedFnCount = 2391`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
-`"vk_blake3": null` bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm` VK separation)
-alongside fail-closed negative controls and live `IxVMCert` / `ConcreteArtifactWitness`
-capstones. -/
+set_option maxRecDepth 8192 in
+/-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`,
+`IxCC.AiurBackend.ShippedLinkGate`, `Ix.Cert.Aggr.AggregationV7Sound`, `Ix.Cert.CompileWritten`,
+`Ix.HostAdmission.VerifyHostSound`):**
+Inhabits the live rotated v0.6 (`B2M16`, vectorized 40-chip) concrete artifact pin
+(`inlineFuse = true`, `u32D = 16`, `vectorized = true`, `vectorizedCount = 40`, `ptrSlope = 1`,
+`ptrSlack = 54`, `romDepth = 29295387810463744`, `romDepthPerRow = 53288`, `constFold = true`,
+`inlinedFnCount = 1710`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 29`, `"vk_blake3": null`
+bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm-a` VK separation), the
+`IxVMCert` parametric `hFuel` pins, `ShippedLinkGate.shippedV7LinkGate` positive & fail-closed
+controls, `AggregationV7Sound` 21-shape QuadJoin non-vacuity, `CompileWritten` §7 framing, and
+`VerifyHostSound.replayPure_zero_sound`. -/
 theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
     Nonempty
-      (checkConcreteIxvmArtifactPin s6ConcretePin_blake3Slope63 = true ∧
-       checkConcreteIxvmArtifactPinStrictFuelCap s6ConcretePin_blake3Slope63 = true ∧
-       checkConcreteIxvmArtifactPin s6ConcretePin_blake3Linear = true ∧
-       checkConcreteIxvmArtifactPin s6ConcretePin_fusedPreset = true ∧
+      (IxCC.AiurBackend.ConcreteArtifactWitness.checkConcreteIxvmArtifactPin
+          IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63 = true ∧
+       IxCC.AiurBackend.ConcreteArtifactWitness.checkConcreteIxvmArtifactPinStrictFuelCap
+          IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63 = true ∧
+       IxCC.AiurBackend.ConcreteArtifactWitness.checkConcreteIxvmArtifactPin
+          IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Linear = true ∧
+       IxCC.AiurBackend.ConcreteArtifactWitness.checkConcreteIxvmArtifactPin
+          IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_fusedPreset = true ∧
+       IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63.vectorized = true ∧
+       IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63.vectorizedCount = 40 ∧
        s6ConcretePin_blake3Slope63.matchesRawPinJson liveRawPinJson = true ∧
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 s6ReferenceVkDigest s6ReferencePinJsonDigest = true ∧
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 handwrittenIxvmVkDigest s6ReferencePinJsonDigest = false ∧
+       IxCC.AiurBackend.IxVMCert.ixvmParametricHfuelPin_blake3.isValid = true ∧
+       IxCC.AiurBackend.IxVMCert.ixvmParametricHfuelPin_headroom500.isValid = true ∧
        2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
+       InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
+         (BoundHookBelow.groupedCallDepth (2 ^ 39) 1710 5) ≤ 2 ^ 56 ∧
        CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1710 5 true 16 = true ∧
        CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29295387810463744 (some 53288) = true ∧
        CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54
-         29295387810463744 16 true = true) := by
-  let _ := @IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet.{0}
-  let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63.{0}
-  let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear.{0}
-  let _ := IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_fused_ok
-  have hDrv := IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    hRawOk, _, _, hKeysOk, hKeysHandwrittenFalse⟩ := liveIxvmCPinConstants_parity_ok
-  exact ⟨⟨s6ConcretePin_blake3Slope63_ok, s6ConcretePin_blake3Slope63_strictFuelCap_ok,
+         29295387810463744 16 true = true ∧
+       CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54
+         29295387810463744 0 true = true ∧
+       (IxCC.AiurBackend.ShippedLinkGate.isLowerHex128 liveIxvmCPinConstants.rootAddress = true ∧
+        IxCC.AiurBackend.ShippedLinkGate.isLowerHex128
+          liveIxvmCPinConstants.certifiedBindingsAllowlistBlake3 = true ∧
+        IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams
+          { logBlowup := 3, numQueries := 187, commitPowBits := 0,
+            queryPowBits := 28, maxLogArity := 4, logFinalPolyLen := 8 } = true) ∧
+       (∀ ci fr l id
+          (vcert : Ix.Cert.ProgramBridge.CompiledVectorizedCertOf
+            l.prepared.environment.source l.entry id) ex pins,
+          IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex
+            ByteArray.empty pins = false) ∧
+       (Ix.Cert.Aggr.AggrShapeV7.all.length = 21 ∧
+        Ix.Cert.Aggr.AggrShapeV7.all.map Ix.Cert.Aggr.AggrShapeV7.code = List.range 21 ∧
+        Ix.Cert.Aggr.AggrShapeV7.quadFlat.code = 19 ∧
+        Ix.Cert.Aggr.AggrShapeV7.quadStructural.code = 20 ∧
+        (∀ n : Nat, 21 ≤ n → Ix.Cert.Aggr.AggrShapeV7.ofCode? n = none)) ∧
+       ((∀ env : Ixon.Env, Ixon.serEnvWithCircuitMeta env none = Ixon.serEnv env) ∧
+        ∀ lc, Ix.CompileM.lazyConstantPreserved lc lc = true) ∧
+       (∀ (V : Type) [Ix.Kernel.SetTheory V] address bytes raw settings allowCustom checker?,
+          (Ix.Cli.VerifyHostCmd.replayPure address bytes raw settings allowCustom checker?).exitCode = 0 →
+          ∃ stdout tier?,
+            Ix.Cli.VerifyHostCmd.replayPure address bytes raw settings allowCustom checker? =
+              .ok stdout tier?)) := by
+  have hDrvFused := IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_fused_ok
+  have hIxvmPin := IxCC.AiurBackend.IxVMCert.ixvm_parametric_hfuel_nonvacuous
+  have hAggrDisp := Ix.Cert.Aggr.aggregationV7_ast_shape_dispatch_ok
+  have hEmptyV7 : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key ByteArray.empty = none := by decide
+  refine ⟨⟨s6ConcretePin_blake3Slope63_ok, s6ConcretePin_blake3Slope63_strictFuelCap_ok,
     s6ConcretePin_blake3Linear_ok, s6ConcretePin_fusedPreset_ok,
-    hRawOk, hKeysOk, hKeysHandwrittenFalse,
-    hDrv.1, hDrv.2.2.1, hDrv.2.2.2.1, hDrv.2.2.2.2⟩⟩
+    by decide, by decide, by decide, by decide, by decide,
+    hIxvmPin.2.2.1, hIxvmPin.2.2.2.1,
+    hDrvFused.1, hDrvFused.2.1, hDrvFused.2.2.1, hDrvFused.2.2.2.1,
+    hDrvFused.2.2.2.2.1, hDrvFused.2.2.2.2.2,
+    ⟨by decide, by decide, by decide⟩, ?_,
+    ⟨Ix.Cert.Aggr.AggrShapeV7.all_length, Ix.Cert.Aggr.AggrShapeV7.all_codes,
+      rfl, rfl, fun n hn => (hAggrDisp.2.2.2.1 n hn).2⟩,
+    ⟨Ix.Cert.serEnvWithCircuitMeta_none, Ix.Cert.lazyConstantPreserved_refl⟩,
+    fun V _ a b r s ac ck h =>
+      (Ix.HostAdmission.VerifyHostSound.replayPure_zero_sound V a b r s ac ck h).1⟩⟩
+  intro ci fr l id vcert ex pins
+  simp [IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate,
+    IxCC.AiurBackend.ShippedLinkGate.allHold,
+    IxCC.AiurBackend.ShippedLinkGate.v7Checks, hEmptyV7]
 
-/-- **Witness 2 (`Refine.EndToEnd.CompiledIxVM128`):**
-Inhabits both the core 22-entry (`shipped22CertifiedBindings`) and Stage B 31-entry
-(`shipped31CertifiedBindings`) shipped certified-bindings allowlists (both `Nodup` and without
-`blake3.hash`), subset `hBindFids` via `CertifiedBindings23Cert.of22NoBlake3Hash` &
-`certifiedBindings23_bigBoundHookBelow_of_subset`, live rotated driver clock bounds
-(`shipped_ixvm_c_driver_opt_ok`), and concrete inner binary key `nonvacuousInnerBinaryKey`
-passing `Pinned.keyOk`, `keyHasUnsegmentedRom = false`, `WireBridge.keyRowWeightsMirrorOk`, and
-`FixedTables.programKeyBoundsOk` for `CompiledIxVM128`. -/
+/-- **Witness 2 (`Refine.EndToEnd.CompiledIxVM128`, `IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29`):**
+Inhabits the core 22-entry (`shipped22CertifiedBindings`), Stage B 31-entry
+(`shipped31CertifiedBindings`), and live v0.6 29-entry `B2M16` (`shipped29B2M16Bindings`,
+zero `blake3.*`, plus fail-closed length-mismatch control for `checkLinkedB2M16_29`) allowlists,
+concrete inner binary key `nonvacuousInnerBinaryKey` discharging `CompiledIxVM128.wireOk_of_pinnedKeyOk`
+and `CompiledIxVM128.aiurProfile_shards_le`, and the concrete 124-bit/123-bit query-budget bounds
+`CompiledIxVM128.budget_60_of_bits_124` / `CompiledIxVM128.budget_80_of_bits_123`. -/
 theorem nonempty_certifiedBindings22_subset_and_compiledIxVM128 :
     Nonempty
       (shipped22CertifiedBindings.length = 22 ∧
@@ -330,32 +401,49 @@ theorem nonempty_certifiedBindings22_subset_and_compiledIxVM128 :
        shipped31CertifiedBindings.length = 31 ∧
        shipped31CertifiedBindings.Nodup ∧
        CertifiedBindingKind.blake3Hash ∉ shipped31CertifiedBindings ∧
+       IxCC.AiurBackend.StreamBindings.shipped29B2M16Bindings.length = 29 ∧
+       IxCC.AiurBackend.StreamBindings.shipped29B2M16Symbols.length = 29 ∧
+       (∀ sym ∈ IxCC.AiurBackend.StreamBindings.shipped29B2M16Symbols,
+          List.take 7 sym.toList ≠ "blake3.".toList) ∧
+       (∀ src l, l.boundFunIds.length ≠ 29 →
+          IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29 src l = false) ∧
        Pinned.keyOk Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey = true ∧
+       Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey.wireOk = true ∧
+       (Pinned.aiurProfile Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey).bounds.shards ≤ 2 ^ 16 ∧
+       ((2 : ℝ) ^ 60) / 2 ^ 124 ≤ 1 / (2 : ℝ) ^ 64 ∧
+       ((2 : ℝ) ^ 80) / 2 ^ 123 ≤ 1 / (2 : ℝ) ^ 43 ∧
        Pinned.keyHasUnsegmentedRom Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey = false ∧
        WireBridge.keyRowWeightsMirrorOk Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey = true ∧
        FixedTables.programKeyBoundsOk
          (Cryptix.CertiFRI.P3.Wire.encodeKey Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey) = true) := by
-  let _ := @CertifiedBindings23Cert.of22NoBlake3Hash
-  let _ := @CertifiedBindings23Cert.bindings23_length
-  let _ := @certifiedBindings23_bigBoundHookBelow_of_subset
-  let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_bits_123.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bits_123.{0}
-  exact ⟨⟨by decide, shipped22CertifiedBindings_nodup,
+  refine ⟨⟨by decide, shipped22CertifiedBindings_nodup,
     fun h => ((mem_shipped22CertifiedBindings_iff .blake3Hash).mp h).2 rfl,
     by decide, shipped31CertifiedBindings_nodup,
     fun h => ((mem_shipped31CertifiedBindings_iff .blake3Hash).mp h).2 rfl,
+    IxCC.AiurBackend.StreamBindings.shipped29B2M16Bindings_length,
+    IxCC.AiurBackend.StreamBindings.shipped29B2M16Symbols_length,
+    IxCC.AiurBackend.StreamBindings.shipped29B2M16Symbols_no_blake3,
+    ?_,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyOk,
+    Refine.EndToEnd.CompiledIxVM128.wireOk_of_pinnedKeyOk
+      Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyOk,
+    Refine.EndToEnd.CompiledIxVM128.aiurProfile_shards_le
+      Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey,
+    Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124 le_rfl le_rfl,
+    Refine.EndToEnd.CompiledIxVM128.budget_80_of_bits_123 le_rfl le_rfl,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_hasNoUnsegmentedRom,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk,
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_programKeyBoundsOk⟩⟩
+  intro src l hne
+  cases h : IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29 src l
+  · rfl
+  · exact absurd (IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29_sound h).1 hne
 
 /-- **Witness 3 (`Refine.EndToEnd.CompiledIxVMAggrE2E`, `Ix.Cert.Aggr.MultiStarkAggrPcd`):**
 Inhabits Finding 48's root-linked extraction empty-claim controls across the PCD root failure
-predicates (`PcdRootAggrClaims`, `PcdDynamicLinkRootFails`, `PcdLinkedCheckEnvRootFails`),
-proving root-linked extraction is genuinely tied to `n₀.2.1` and free of vacuous disjuncts,
-alongside `CompiledIxVMAggrE2E` and `MultiStarkAggrPcd` capstones. -/
+predicates (`PcdRootAggrClaims`, `PcdDynamicLinkRootFails`, `PcdLinkedCheckEnvRootFails`,
+`PcdCatalogRootFails`), proving root-linked extraction is genuinely tied to `n₀.2.1`, alongside
+`MultiStarkAggrPcd.familyGateWeak_eq_true_iff` and `MultiStarkAggrPcd.not_genericNodeConsumerFails_of_valid`. -/
 theorem nonempty_compiledIxVMAggrE2E_rootLinked_and_handwrittenAggrPcd :
     Nonempty
       ((∀ (n₀ : Ix.Cert.Aggr.Recursion.ByteNode) (a o : StarkWire.Digest32Words),
@@ -392,83 +480,177 @@ theorem nonempty_compiledIxVMAggrE2E_rootLinked_and_handwrittenAggrPcd :
           (l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns),
           n₀.2.1 = ByteArray.empty →
           ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.PcdLinkedCheckEnvRootFails hΩ sem batchClaim ValidLinked
-              kA kV idxV ch n₀ d l)) := by
-  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdCompiledLeafShardedCoherentRootFails_empty_claims.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdCompiledLeafShardedTopoRootFails_empty_claims.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdCatalogRootFails_empty_claims.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_withCap.{0}
-  let _ := @Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
-  let _ := @Ix.Cert.Aggr.MultiStarkAggrPcd.handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
-  let _ := @Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
+              kA kV idxV ch n₀ d l) ∧
+       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
+          (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+            _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+            Ix.DynamicLink.LinkedCircuitEntry)
+          (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+            (_root_.Address → Prop) → (_root_.Address → Prop) →
+            (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
+          (ValidElem : _root_.Address → (_root_.Address → Prop) → _root_.Address → Prop)
+          (kA kV : Key) (idxV : ℕ)
+          (ch : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns →
+            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
+          (n₀ : Ix.Cert.Aggr.Recursion.ByteNode) (d : ℕ)
+          (l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns),
+          n₀.2.1 = ByteArray.empty →
+          ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.PcdCatalogRootFails hΩ sem batchClaim ValidElem
+              kA kV idxV ch n₀ d l) ∧
+       (∀ (P : Cryptix.CertiFRI.Stark.Profile) (k₀ : Key) (msgsOf : ByteArray → ByteArray)
+          (n : Ix.Cert.Aggr.Recursion.ByteNode),
+          Ix.Cert.Aggr.MultiStarkAggrPcd.familyGateWeak P k₀ msgsOf n = true →
+          (∃ d, n.1 = Cryptix.CertiFRI.P3.Wire.encodeKey
+            (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k₀ d)) ∧
+          Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true) ∧
+       (∀ (ch : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns →
+            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode)
+          (n₀ : Ix.Cert.Aggr.Recursion.ByteNode) (d : ℕ)
+          (l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns),
+          ¬ Ix.Cert.Aggr.MultiStarkAggrPcd.GenericNodeConsumerFails
+              (fun _ => True) (fun _ => True) (fun _ _ => True) ch n₀ d l)) := by
   exact ⟨⟨fun _ _ _ h => Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdRootAggrClaims_empty h,
     fun hΩ _ _ _ _ _ _ _ _ _ _ h =>
       Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdDynamicLinkRootFails_empty_claims hΩ h,
     fun hΩ _ _ _ _ _ _ _ _ _ _ h =>
-      Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdLinkedCheckEnvRootFails_empty_claims hΩ h⟩⟩
+      Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdLinkedCheckEnvRootFails_empty_claims hΩ h,
+    fun hΩ _ _ _ _ _ _ _ _ _ _ h =>
+      Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdCatalogRootFails_empty_claims hΩ h,
+    fun _ _ _ _ h =>
+      let ⟨h1, _, h3⟩ := Ix.Cert.Aggr.MultiStarkAggrPcd.familyGateWeak_eq_true_iff.mp h
+      ⟨h1, h3⟩,
+    fun _ _ _ _ =>
+      Ix.Cert.Aggr.MultiStarkAggrPcd.not_genericNodeConsumerFails_of_valid
+        (Valid := fun _ _ => True)
+        (fun _ _ _ _ _ _ => trivial) (fun _ _ _ _ => trivial) (fun _ _ _ _ => trivial)⟩⟩
 
 /-- **Witness 4 (`Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.Outer`, `Ix.Cert.MultiStark.OuterCompiled`,
 `Ix.Cert.ProgramBridge`):**
-Inhabits kernel-checked narrow fixed-hop table typing (`NarrowFixedHop.tablesChecked`), together
-with concrete inner-key `keyOk`/`keyHasUnsegmentedRom`/`keyRowWeightsMirrorOk` obligations for
-`CompiledIxVMOuterE2E.verifyMultiStarkProofPureF_to_pinnedWeak` and the narrow outer refinement
-and program-bridge capstones. -/
+Inhabits kernel-checked narrow fixed-hop table typing (`NarrowFixedHop.tablesChecked`), concrete
+inner-key obligations, `CompiledIxVMOuterE2E.outer124_add_aggr123_le` / `LookupEq.refl`,
+fail-closed empty-frame rejection on `OuterCompiled.verifyEp1BalancedCompiled`, and the
+`ProgramBridge` single/mixed tiling2 source observation bridges. -/
 theorem nonempty_compiledIxVMOuterE2E_and_outerRefinements :
     Nonempty
       (Aiur.typecheck (Refine.Outer.NarrowFixedHop.coreTables ByteArray.empty) = .ok () ∧
        Pinned.keyOk Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey = true ∧
-       WireBridge.keyRowWeightsMirrorOk Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey = true) := by
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterE2E.verifyMultiStarkProofPureF_to_pinnedWeak
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_vset_e2e_bits_123_strict.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.Outer.verify_multi_stark_proof_narrow_prepared_lenient
-  let _ := @Refine.Outer.verify_root_compressWrap_narrow_prepared_strict64
-  let _ := @Refine.Outer.verify_pinned_fixedHop_narrow_prepared_strict64
-  let _ := @Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1
-  let _ := @Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify
-  let _ := @Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict
-  exact ⟨⟨Refine.Outer.NarrowFixedHop.tablesChecked ByteArray.empty (by decide),
+       WireBridge.keyRowWeightsMirrorOk Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey = true ∧
+       (2 : ℝ) ^ 60 / 2 ^ 124 + (2 : ℝ) ^ 60 / 2 ^ 123 ≤ ((2 : ℝ) ^ 60 + (2 : ℝ) ^ 60) / 2 ^ 123 ∧
+       Refine.EndToEnd.CompiledIxVMOuterE2E.LookupEq (Y := fun _ : Unit => Unit) [] [] ∧
+       Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled ByteArray.empty = false ∧
+       (∀ {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+          {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+          {L : Ix.Cert.ProgramBridge.OuterTiling2SingleLink sys T} {pre},
+          Ix.Cert.ProgramBridge.OuterTiling2SingleSourceObsHolds L pre →
+          Ix.Cert.ProgramBridge.OuterTiling2SingleSourceHolds L pre) ∧
+       (∀ {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+          {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+          {L : Ix.Cert.ProgramBridge.OuterTiling2MixedLink sys T} {pre},
+          Ix.Cert.ProgramBridge.OuterTiling2MixedSourceObsHolds L pre →
+          Ix.Cert.ProgramBridge.OuterTiling2MixedSourceHolds L pre)) := by
+  refine ⟨⟨Refine.Outer.NarrowFixedHop.tablesChecked ByteArray.empty (by decide),
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyOk,
-    Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk⟩⟩
+    Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey_keyRowWeightsMirrorOk,
+    (Refine.EndToEnd.CompiledIxVMOuterE2E.outer124_add_aggr123_le
+      (wO := (2 : ℝ) ^ 60) (wA := (2 : ℝ) ^ 60) (by positivity) (by positivity)).1,
+    Refine.EndToEnd.CompiledIxVMOuterE2E.LookupEq.refl (Y := fun _ : Unit => Unit) [],
+    ?_,
+    fun h => Ix.Cert.ProgramBridge.OuterTiling2SingleSourceObsHolds.toSourceHolds h,
+    fun h => Ix.Cert.ProgramBridge.OuterTiling2MixedSourceObsHolds.toSourceHolds h⟩⟩
+  cases h : Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled ByteArray.empty
+  · rfl
+  · obtain ⟨_, _, _, hdec, _⟩ :=
+      Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124_ep1 ByteArray.empty h
+    have hnone : Ix.Cert.MultiStark.OuterCompiled.decodeEp1Frame ByteArray.empty = none := rfl
+    cases hnone.symm.trans hdec
 
 /-- **Witness 5 (`IxCCAiur.Frontend.CompiledEndToEnd`, `Refine.EndToEnd.FrontendOuterE2E`,
 `Refine.EndToEnd.FrontendTiling2E2E`, `Refine.EndToEnd.FrontendMultiHopE2E`):**
-Inhabits the live rotated driver bounds and concrete 2-hop pinned-to-unpinned VK chain backing
-the 4-stage Frontend → IxonLite → Compiled IxVM → Aggregation → Outer STARK E2E stack across all
-single-hop, narrow `LeanTiling2V1`, and 8-hop multi-hop frontend capstones. -/
+Inhabits the live rotated driver bounds, concrete 2-hop pinned-to-unpinned VK chain,
+`VerifiedFrontendProgram.toBounded`, concrete 3-term query-budget composition
+`FrontendOuterE2E.front124_outer124_aggr123_le`, `FrontendTiling2E2E.outerVerify_tiling2Single_narrow_lenient_bits_124`,
+and the concrete `k = 0` `FrontendMultiHopE2E.frontendMultiHopFrontAdv_queryBound` instantiation. -/
 theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
          true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54 29295387810463744 16 true = true ∧
-       ∃ (P0 : Cryptix.CertiFRI.Stark.Profile) (pre0 : Cryptix.CertiFRI.Stark.Preset)
-         (kb0 kb1 : ByteArray) (k0 k1 : Key)
-         (T0 : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks)
-         (pins : Fin 1 → Ix.Cert.MultiStark.OuterCompact.OuterHopPin)
-         (vkDig : Fin 2 → ByteArray),
-         Cryptix.CertiFRI.P3.Wire.decodeKey kb0 = some k0 ∧
-         Cryptix.CertiFRI.P3.Wire.decodeKey kb1 = some k1 ∧
-         P0.keyChecksPinnedImported pre0 kb0 T0 false true = true ∧
-         (_root_.AddressV05.blake3Pure kb0).hash = vkDig 1 ∧
-         (pins 0).vkDigest = vkDig 1) := by
-  let _ := @IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_elab_ixon_lite_certified_bits_124
-  let _ := @IxCCAiur.Frontend.CompiledEndToEnd.compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap.{0}
-  let _ := @Refine.EndToEnd.FrontendOuterE2E.compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bits_122_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.FrontendTiling2E2E.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.FrontendMultiHopE2E.compiled_frontend_8hop_heterogeneous_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap.{0}
+       (∃ (P0 : Cryptix.CertiFRI.Stark.Profile) (pre0 : Cryptix.CertiFRI.Stark.Preset)
+          (kb0 kb1 : ByteArray) (k0 k1 : Key)
+          (T0 : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks)
+          (pins : Fin 1 → Ix.Cert.MultiStark.OuterCompact.OuterHopPin)
+          (vkDig : Fin 2 → ByteArray),
+          Cryptix.CertiFRI.P3.Wire.decodeKey kb0 = some k0 ∧
+          Cryptix.CertiFRI.P3.Wire.decodeKey kb1 = some k1 ∧
+          P0.keyChecksPinnedImported pre0 kb0 T0 false true = true ∧
+          (_root_.AddressV05.blake3Pure kb0).hash = vkDig 1 ∧
+          (pins 0).vkDigest = vkDig 1) ∧
+       (∀ {verFn source entry id} (cert : Ix.Cert.ProgramBridge.CompiledCertOf source entry id),
+          IxCCAiur.Frontend.CompiledEndToEnd.VerifiedFrontendProgram verFn source entry →
+          IxCCAiur.Frontend.CompiledEndToEnd.VerifiedFrontendProgramBoundedArgs verFn source entry
+            (fun d => [Ix.Cert.ProgramBridge.digest8Value d]) cert) ∧
+       ((2 : ℝ) ^ 60 / 2 ^ 124 + (2 : ℝ) ^ 60 / 2 ^ 124 + (2 : ℝ) ^ 60 / 2 ^ 123 ≤
+          max (max ((2 : ℝ) ^ 60) ((2 : ℝ) ^ 60)) ((2 : ℝ) ^ 60) / 2 ^ 122) ∧
+       (∀ {balance rejectInactive : Bool} {profile : String}
+          {Pf : Cryptix.CertiFRI.Stark.Profile} {pre : Cryptix.CertiFRI.Stark.Preset}
+          {vkBytesO : ByteArray} {keyO : Key}
+          {sysO : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+          {TO : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+          (prepO : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram)
+          {selO : Aiur.Modules.Selection _root_.MultiStark.StarkShrinkNarrow.recursionProgram
+            prepO.environment.assembly.instances},
+          Ix.Cert.ProgramBridge.outerTiling2Profile balance rejectInactive profile = some Pf →
+          Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre →
+          ∀ (LO : Ix.Cert.ProgramBridge.OuterTiling2SingleLink sysO TO),
+          Refine.Outer.NarrowRec.Matches prepO →
+          LO.base.source = prepO.environment.source →
+          prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO →
+          selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry →
+          Ix.Cert.ProgramBridge.tiling2RetainedOkB Ix.Cert.ProgramBridge.retainedNamesRec LO.base = true →
+          Cryptix.CertiFRI.P3.Wire.decodeKey vkBytesO = some keyO →
+          keyO.toSystem = some sysO →
+          Ix.Cert.ProgramBridge.outerTiling2KeyCheckPinnedVk balance rejectInactive profile vkBytesO = true →
+          Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sysO TO = true →
+          keyO.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sysO TO] →
+          ∃ vO, Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
+            (Cryptix.CertiFRI.P3.VerifyBytesCompactSingle.fixedSingleCheckOf Pf keyO sysO TO)
+            (Cryptix.CertiFRI.Exec.Stark.fixedRootQueries Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sysO TO +
+              Cryptix.CertiFRI.P3.ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards)
+            vO) ∧
+       (Refine.EndToEnd.FrontendMultiHopE2E.frontendMultiHopFrontAdv
+         (k := 0) (KAV := Unit) (A := Unit) (AttO := Fin.elim0)
+         (pure ()) (fun i => Fin.elim0 i) (fun _ => pure ()) ByteArray.empty).QueryBound 0) := by
   obtain ⟨P0, _, pre0, _, kb0, kb1, k0, k1, _, _, T0, _, pins, vkDig,
     _, _, _, _, _, hdec0, _, _, _, _, hchk0, _, _, _, _, hdec1, _, _, _, _, _, hdig, _, hpin⟩ :=
     Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain
+  have hAdv0 :
+      (Refine.EndToEnd.FrontendMultiHopE2E.frontendMultiHopFrontAdv
+        (k := 0) (KAV := Unit) (A := Unit) (AttO := Fin.elim0)
+        (pure ()) (fun i => Fin.elim0 i) (fun _ => pure ()) ByteArray.empty).QueryBound 0 := by
+    simpa using Refine.EndToEnd.FrontendMultiHopE2E.frontendMultiHopFrontAdv_queryBound
+      (k := 0) (KAV := Unit) (A := Unit) (AttO := Fin.elim0)
+      (setupAV := pure ()) (NSAV := 0) trivial
+      (fun i => Fin.elim0 i) (adv := fun _ => pure ()) (Q := 0)
+      (fun _ => trivial) ByteArray.empty
   exact ⟨⟨IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok.1,
     IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok.2.2.2.2,
     ⟨P0, pre0, kb0, kb1, k0, k1, T0, pins, vkDig,
-      hdec0, hdec1, hchk0, hdig, hpin⟩⟩⟩
+      hdec0, hdec1, hchk0, hdig, hpin⟩,
+    fun cert h => IxCCAiur.Frontend.CompiledEndToEnd.VerifiedFrontendProgram.toBounded cert h,
+    (Refine.EndToEnd.FrontendOuterE2E.front124_outer124_aggr123_le
+      (wF := (2 : ℝ) ^ 60) (wO := (2 : ℝ) ^ 60) (wI := (2 : ℝ) ^ 60)
+      (by positivity) (by positivity) (by positivity)).2,
+    fun prepO _ hP hpre LO hmO hsrcO hfindO hresO hretO hdecO hsysO hkO hTO hRootO =>
+      let ⟨vO, hvO, _⟩ :=
+        Refine.EndToEnd.FrontendTiling2E2E.outerVerify_tiling2Single_narrow_lenient_bits_124
+          hP hpre LO prepO hmO hsrcO hfindO hresO hretO hdecO hsysO hkO hTO hRootO
+      ⟨vO, hvO⟩,
+    hAdv0⟩⟩
 
 /-- **Witness 6 (`Refine.EndToEnd.ConstructiveMultiHopE2E`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`):**
 Inhabits both concrete balanced (`L = 8`) and `ultraZk` (`L = 10`) 2-hop multi-arity key
 non-vacuity witnesses (`demoPinnedBalanced_2hop_key_nonvacuity`, `demoPinnedUltraZk_key_nonvacuity`)
-backing the arbitrary `k`-hop, 4-hop, and 8-hop bridge-free `LeanTiling2V1` all-shapes capstones. -/
+alongside `ConstructiveMultiHopAllShapesE2E.multiHop_transparent_outer_pcd_compose`. -/
 theorem nonempty_constructiveMultiHop_and_allShapes :
     Nonempty
       ((∃ (P0 : Cryptix.CertiFRI.Stark.Profile) (vk0 : ByteArray) (k0 : Key)
@@ -490,22 +672,41 @@ theorem nonempty_constructiveMultiHop_and_allShapes :
           Pinned.keyOk k0 = false ∧
           Pinned.keyHasUnsegmentedRom k0 = true ∧
           P0.keyChecksPinnedImported .ultraZk vk0
-            Refine.EndToEnd.ConstructiveMultiHopE2E.demoUnsegRomTrace false true = true)) := by
-  let _ := @Refine.EndToEnd.ConstructiveMultiHopE2E.constructive_2hop_chained_inhabitation_witness
-  let _ := @Refine.EndToEnd.ConstructiveMultiHopE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.compiled_ixvm_8hop_heterogeneous_narrow_constructive_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap.{0}
+            Refine.EndToEnd.ConstructiveMultiHopE2E.demoUnsegRomTrace false true = true) ∧
+       (∀ {m : ℕ} {progA : Aiur.Modules.Program Ix.Cert.MultiStark.Fp}
+          {kA : Key} {TA : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+          {sysA : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+          {kV : Key} {TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+          {sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+          {idxV rowCap : Nat}
+          {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)) →
+            (List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → List Ix.Cert.Aggr.Recursion.ByteNode → Prop) →
+            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode → Prop}
+          {InnerFails : (Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns →
+            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode) →
+            Ix.Cert.Aggr.Recursion.ByteNode → ℕ →
+            Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns → Prop}
+          (hops : Fin (m + 1) → Refine.EndToEnd.ConstructiveMultiHopE2E.ConstructiveNarrowHop),
+          Refine.EndToEnd.ConstructiveMultiHopE2E.ValidMultiHopSchedule hops →
+          (∀ i, (hops i).isTransparent = true) →
+          Refine.EndToEnd.CompiledIxVMDlcOuterE2E.InnerPcd123Bound
+            kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails →
+          Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.MultiHopTransparentOuterPcdConclusion
+            hops kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails)) := by
   obtain ⟨P0, vk0, k0, sys0, vk1, k1, sys1, _, _, hdec0, hpin0, _, hnk0, hunseg0, _, _, _, _, _,
     hchk0, hdec1, hsys1, _, _, _, _⟩ :=
     Refine.EndToEnd.ConstructiveMultiHopE2E.demoPinnedBalanced_2hop_key_nonvacuity
   obtain ⟨P0u, vk0u, k0u, sys0u, _, hdec0u, hpin0u, _, hnk0u, hunseg0u, _, _, hchk0u⟩ :=
     Refine.EndToEnd.ConstructiveMultiHopE2E.demoPinnedUltraZk_key_nonvacuity
   exact ⟨⟨⟨P0, vk0, k0, sys0, vk1, k1, sys1, hdec0, hpin0, hnk0, hunseg0, hchk0, hdec1, hsys1⟩,
-    ⟨P0u, vk0u, k0u, sys0u, hdec0u, hpin0u, hnk0u, hunseg0u, hchk0u⟩⟩⟩
+    ⟨P0u, vk0u, k0u, sys0u, hdec0u, hpin0u, hnk0u, hunseg0u, hchk0u⟩,
+    fun hops hSched hTrans hInner =>
+      Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E.multiHop_transparent_outer_pcd_compose
+        hops hSched hTrans hInner⟩⟩
 
 /-- **Witness 7 (`Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`):**
 Inhabits both `k = 2` `CompressWrap` `hClose` key witnesses (`balanced` and `ultraZk`, explicitly
-discharging `WireBridge.keyRowWeightsMirrorOk key0 = true` via `keyRowWeightsMirrorOk_of_lookups_empty`)
+discharging `WireBridge.keyRowWeightsMirrorOk` via `keyRowWeightsMirrorOk_of_lookups_empty`)
 and the shipped 2-hop pinned-to-unpinned VK chain witness. -/
 theorem nonempty_compressWrap_and_shippedMultiHop_with_keyRowWeightsMirrorOk :
     Nonempty
@@ -530,28 +731,34 @@ theorem nonempty_compressWrap_and_shippedMultiHop_with_keyRowWeightsMirrorOk :
           WireBridge.keyRowWeightsMirrorOk key0 = true ∧
           FixedTables.programKeyBoundsOk (kb 0) = true ∧
           pre1 = .ultraZk ∧
-          P1.keyChecksPinnedImported pre1 (kb 1) T1 false true = true)) := by
-  let _ := @WireBridge.keyRowWeightsMirrorOk_of_lookups_empty
-  let _ := @Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64
-  let _ := @Refine.EndToEnd.CompressWrapMultiHopE2E.compiled_frontend_shipped_compressWrap_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_outerClaimOkTiling2Checked_multihop_chain_sound
-  let _ := @Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.shipped_compiled_ixvm_8hop_heterogeneous_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e.{0}
+          P1.keyChecksPinnedImported pre1 (kb 1) T1 false true = true) ∧
+       (∃ (kb0 kb1 : ByteArray) (k0 k1 : Key),
+          Cryptix.CertiFRI.P3.Wire.decodeKey kb0 = some k0 ∧
+          Cryptix.CertiFRI.P3.Wire.decodeKey kb1 = some k1) ∧
+       WireBridge.keyRowWeightsMirrorOk
+         { WireBridge.emptyLookupWitnessKey with circuits := #[] } = true) := by
   obtain ⟨kbB, vkB, k0B, P1B, pre1B, _, _, T1B, hBdig, hBdec0, hBkey0, hBunseg0, hBwt0,
     hBbnd0, hBpre, _, _, _, _, _, _, _, _, _, _, hBchk1⟩ :=
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuous_compressWrap_k2_hClose_keys_balanced
   obtain ⟨kbU, vkU, k0U, P1U, pre1U, _, _, T1U, hUdig, hUdec0, hUkey0, hUunseg0, hUwt0,
     hUbnd0, hUpre, _, _, _, _, _, _, _, _, _, _, hUchk1⟩ :=
     Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuous_compressWrap_k2_hClose_keys_ultraZk
+  obtain ⟨_, _, _, _, kb0, kb1, k0, k1, _, _, _, _, _, _,
+    _, _, _, _, _, hdec0, _, _, _, _, _, _, _, _, _, hdec1, _, _, _, _, _, _, _, _⟩ :=
+    Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain
   exact ⟨⟨⟨kbB, vkB, k0B, P1B, pre1B, T1B,
       hBdig, hBdec0, hBkey0, hBunseg0, hBwt0, hBbnd0, hBpre, hBchk1⟩,
     ⟨kbU, vkU, k0U, P1U, pre1U, T1U,
-      hUdig, hUdec0, hUkey0, hUunseg0, hUwt0, hUbnd0, hUpre, hUchk1⟩⟩⟩
+      hUdig, hUdec0, hUkey0, hUunseg0, hUwt0, hUbnd0, hUpre, hUchk1⟩,
+    ⟨kb0, kb1, k0, k1, hdec0, hdec1⟩,
+    WireBridge.keyRowWeightsMirrorOk_of_lookups_empty
+      (k := { WireBridge.emptyLookupWitnessKey with circuits := #[] }) (by simp)⟩⟩
 
 /-- **Witness 8 (`Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`):**
 Inhabits the concrete `FibCert` / `K1.fib` Shape-17 DLC witness suite (`fib(0) = 0`,
-`fib(1) = 1`, `fib(5) = 5`, `fib(10) = 55`, plus negative control `fibDlc_no_pinnedTree_5_6`) and
-Finding 48's root-linked empty-claim control `not_pcdFibDlcRootFails_empty_claims`, backing both
-`CompiledIxVMDlcOuterE2E` and `CompiledIxVMDlcWitness`. -/
+`fib(1) = 1`, `fib(5) = 5`, `fib(10) = 55`, plus negative control `fibDlc_no_pinnedTree_5_6`),
+Finding 48's root-linked empty-claim control `not_pcdFibDlcRootFails_empty_claims`, and
+`CompiledIxVMDlcOuterE2E.OuterTransparent124Bound.mono`. -/
 theorem nonempty_dlcOuterE2E_and_fibDlcWitness :
     Nonempty
       (Refine.EndToEnd.CompiledIxVMDlcWitness.FibDlcWitnessFacts
@@ -569,23 +776,25 @@ theorem nonempty_dlcOuterE2E_and_fibDlcWitness :
           (n₀ : Ix.Cert.Aggr.Recursion.ByteNode) (d : ℕ)
           (l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns),
           n₀.2.1 = ByteArray.empty →
-          ¬ Refine.EndToEnd.CompiledIxVMDlcWitness.PcdFibDlcRootFails hΩ vkFib kA kV idxV ch n₀ d l)) := by
-  let _ := @Refine.EndToEnd.CompiledIxVMDlcWitness.pcdFibDlcRootFails_of_forged_fib_5_6.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMDlcOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_dynamicLink_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMDlcOuterE2E.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMDlcWitness.compiled_ixvm_8hop_heterogeneous_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMDlcWitness.compiled_frontend_zk_tiling2_mixed_pinnedVkStrict_narrow_constructive_fixed_ixvm_aggr_fibDlc_vset_e2e_bits_123_strict_withCap.{0}
+          ¬ Refine.EndToEnd.CompiledIxVMDlcWitness.PcdFibDlcRootFails hΩ vkFib kA kV idxV ch n₀ d l) ∧
+       (∀ {Pf : Cryptix.CertiFRI.Stark.Profile} {keyO : Key}
+          {sysO : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+          {TO : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+          {S₁ S₂ : Cryptix.CertiFRI.Stark.BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest → Prop},
+          Refine.EndToEnd.CompiledIxVMDlcOuterE2E.OuterTransparent124Bound Pf keyO sysO TO S₁ →
+          (∀ pre, S₁ pre → S₂ pre) →
+          Refine.EndToEnd.CompiledIxVMDlcOuterE2E.OuterTransparent124Bound Pf keyO sysO TO S₂)) := by
   have hSum := Refine.EndToEnd.CompiledIxVMDlcWitness.fibDlc_concrete_nonvacuity_summary
   exact ⟨⟨hSum.1, hSum.2.2.2.2.1,
     fun hΩ vkFib _ _ _ _ _ _ _ h =>
-      Refine.EndToEnd.CompiledIxVMDlcWitness.not_pcdFibDlcRootFails_empty_claims hΩ vkFib h⟩⟩
+      Refine.EndToEnd.CompiledIxVMDlcWitness.not_pcdFibDlcRootFails_empty_claims hΩ vkFib h,
+    fun h himp => Refine.EndToEnd.CompiledIxVMDlcOuterE2E.OuterTransparent124Bound.mono h himp⟩⟩
 
 /-- **Witness 9 (`Refine.EndToEnd.CompiledIxVMOuterExtract` — Finding 49 Tamper Sensitivity):**
-Inhabits Finding 49's key- and pin-binding anti-vacuity controls for `InnerAggrKeyBound` (rejects
-empty `progA`), `ShippedHopsBindPins` (rejects tampered pin VK digest, tampered wide entry
-metadata, tampered hop-0 and hop-`i.succ` `FixedHop` predecessor keys), and
-`MultiHopExtractedChainValid` (rejects tampered inner aggregator key `kA`), backing all 6
-single-final-proof outer-to-inner recursive extraction capstones. -/
+Inhabits all 6 Finding 49 key- and pin-binding anti-vacuity controls for `InnerAggrKeyBound`
+(rejects empty `progA`), `ShippedHopsBindPins` (rejects tampered pin VK digest, tampered wide
+entry metadata, tampered hop-0 and hop-`i.succ` `FixedHop` predecessor keys), and
+`MultiHopExtractedChainValid` (rejects tampered inner aggregator key `kA`). -/
 theorem nonempty_outerExtract_finding49_keyAndPinBinding :
     Nonempty
       ((∀ kA : Key, ¬ Refine.EndToEnd.CompiledIxVMOuterExtract.InnerAggrKeyBound ⟨[], []⟩ kA) ∧
@@ -602,24 +811,63 @@ theorem nonempty_outerExtract_finding49_keyAndPinBinding :
           Refine.EndToEnd.CompiledIxVMOuterExtract.shippedNarrowHopOuterProg (hops 0) =
             .fixedHop predKey hsz →
           predKey ≠ Cryptix.CertiFRI.P3.Wire.encodeKey kA →
-          ¬ Refine.EndToEnd.CompiledIxVMOuterExtract.ShippedHopsBindPins kA hops pins)) := by
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_wideEntry
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_fixedHopSucc
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.not_multiHopExtractedChainValid_of_tampered_kA
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_pinned_perChip.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_dynamicLink_vset_e2e_pinned_perChip.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_perChip.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_pinned_perChip.{0}
+          ¬ Refine.EndToEnd.CompiledIxVMOuterExtract.ShippedHopsBindPins kA hops pins) ∧
+       (∀ {m : ℕ} {kA : Key}
+          {hops : Fin (m + 1) → Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.ShippedNarrowHop}
+          {pins : Fin m → Ix.Cert.MultiStark.OuterCompact.OuterHopPin}
+          (i : Fin m),
+          (pins i).tiling2Spec? = none →
+          ((pins i).entryCallChannel ≠ 1 ∨
+            (pins i).entryFnIndex ≠
+              (hops i.castSucc).toCompressWrapNarrowHop.base.idOf
+                (hops i.castSucc).toCompressWrapNarrowHop.extName) →
+          ¬ Refine.EndToEnd.CompiledIxVMOuterExtract.ShippedHopsBindPins kA hops pins) ∧
+       (∀ {m : ℕ} {kA : Key}
+          {hops : Fin (m + 1) → Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.ShippedNarrowHop}
+          {pins : Fin m → Ix.Cert.MultiStark.OuterCompact.OuterHopPin}
+          {predKey : ByteArray} {hsz : predKey.size < 2 ^ 64} (i : Fin m),
+          Refine.EndToEnd.CompiledIxVMOuterExtract.shippedNarrowHopOuterProg (hops i.succ) =
+            .fixedHop predKey hsz →
+          predKey ≠ (hops i.castSucc).vkBytes →
+          ¬ Refine.EndToEnd.CompiledIxVMOuterExtract.ShippedHopsBindPins kA hops pins) ∧
+       (∀ {m : ℕ} {progA : Aiur.Modules.Program Ix.Cert.MultiStark.Fp}
+          {hops : Fin (m + 1) → Refine.EndToEnd.ShippedCompressWrapMultiHopE2E.ShippedNarrowHop}
+          {pins : Fin m → Ix.Cert.MultiStark.OuterCompact.OuterHopPin}
+          {preparedA : Aiur.Modules.Prepared progA}
+          {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
+          {execChildren : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
+            List Ix.Cert.Aggr.Recursion.ByteNode → Prop}
+          {kA kV : Key} {vkDig cb : Fin (m + 1) → ByteArray}
+          {InnerFails : (Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns →
+            Ix.Cert.Aggr.Recursion.ByteNode → List Ix.Cert.Aggr.Recursion.ByteNode) →
+            Ix.Cert.Aggr.Recursion.ByteNode → ℕ →
+            Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns → Prop}
+          {Valid : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns →
+            Refine.EndToEnd.CompiledIxVMOuterExtract.MultiHopExtractNode m → Prop}
+          {ch : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns →
+            Refine.EndToEnd.CompiledIxVMOuterExtract.MultiHopExtractNode m →
+            List (Refine.EndToEnd.CompiledIxVMOuterExtract.MultiHopExtractNode m)}
+          {n₀ : Refine.EndToEnd.CompiledIxVMOuterExtract.MultiHopExtractNode m} {d : ℕ}
+          {l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns},
+          vkDig 0 ≠ (_root_.AddressV05.blake3Pure (Cryptix.CertiFRI.P3.Wire.encodeKey kA)).hash →
+          ¬ Refine.EndToEnd.CompiledIxVMOuterExtract.MultiHopExtractedChainValid
+              hops pins preparedA argsOf execChildren kA kV vkDig cb InnerFails Valid ch n₀ d l)) := by
   exact ⟨⟨Refine.EndToEnd.CompiledIxVMOuterExtract.not_innerAggrKeyBound_empty_progA,
     fun i hne => Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_pinDigest i hne,
-    fun h0 hne => Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_fixedHop0 h0 hne⟩⟩
+    fun h0 hne => Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_fixedHop0 h0 hne,
+    fun i hnone hne =>
+      Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_wideEntry i hnone hne,
+    fun i hprogS hne =>
+      Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_fixedHopSucc i hprogS hne,
+    fun hne => Refine.EndToEnd.CompiledIxVMOuterExtract.not_multiHopExtractedChainValid_of_tampered_kA hne⟩⟩
 
 /-- **Witness 10 (`Refine.EndToEnd.CompiledIxVMQrom`, `Refine.EndToEnd.CompiledIxVMOuterQrom`,
 `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`,
 `Ix.Cert.MultiStark.BatchLogDeg23`):**
 Inhabits both shipped 2-hop QROM (`61.5b` and `64.0b`) pinned-to-unpinned VK chain non-vacuity
-witnesses together with live rotated Stage 2 `shipped_ixvm_c_driver_opt_ok` bounds, backing the
-entire post-quantum standard-QRO compiled IxVM & `BatchLogDegLE 23` stack. -/
+witnesses, concrete `BatchLogDeg23.outerCompact64MaxLogDegree` & `logDegreesLeB_iff`, concrete
+`twoCircuitStepMax` / `threeCircuitStepMax` / `fourCircuitStepMax` sponge step bounds on the
+pinned inner binary key, and live rotated v0.6 `shipped_ixvm_c_driver_opt_ok` bounds. -/
 theorem nonempty_qrom_stack_and_batchLogDeg23 :
     Nonempty
       ((∃ (P0 P1 : Cryptix.CertiFRI.Stark.Profile) (kb0 kb1 : ByteArray) (k0 : Key)
@@ -637,16 +885,21 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
           k1.toSystem = some sys1 ∧
           (_root_.AddressV05.blake3Pure (Cryptix.CertiFRI.P3.Wire.encodeKey k0)).hash = vkDig 1 ∧
           (vkDig 1).size = 32) ∧
+       (Ix.Cert.MultiStark.BatchLogDeg23.outerCompact64MaxLogDegree false "balanced" = some 22 ∧
+        Ix.Cert.MultiStark.BatchLogDeg23.outerCompact64MaxLogDegree true "balanced" = some 21 ∧
+        Ix.Cert.MultiStark.BatchLogDeg23.outerCompact64MaxLogDegree false "unknown" = none ∧
+        ∀ cap logDegrees,
+          Ix.Cert.MultiStark.BatchLogDeg23.logDegreesLeB cap logDegrees = true ↔
+            ∀ k ∈ logDegrees, k ≤ cap) ∧
+       (let B := (Pinned.aiurProfile Refine.EndToEnd.CompressWrapMultiHopE2E.nonvacuousInnerBinaryKey).bounds
+        Refine.EndToEnd.CompiledIxVMQrom.twoCircuitStepMax B B =
+          Cryptix.CertiFRI.Exec.Stark.pinnedSpongeMaxSteps B.toBounds 32 ∧
+        Refine.EndToEnd.CompiledIxVMOuterQrom.threeCircuitStepMax B B B =
+          Cryptix.CertiFRI.Exec.Stark.pinnedSpongeMaxSteps B.toBounds 32 ∧
+        Refine.EndToEnd.CompiledIxVMFullQrom.fourCircuitStepMax B B B B =
+          Cryptix.CertiFRI.Exec.Stark.pinnedSpongeMaxSteps B.toBounds 32) ∧
        CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54
          29295387810463744 16 true = true) := by
-  let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_8hop_ep1_tiling2_single_qrom64_strict_withCap.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_strict_withCap.{0}
-  let _ := @Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23_sound
-  let _ := @Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond
   obtain ⟨P0, P1, kb0, kb1, k0, _, _, _, T0, T1, vkDig,
     hdec0, _, _, _, _, hchk0, _, _, _, hchk1, hdig, hsz⟩ :=
     Refine.EndToEnd.CompiledIxVMShippedOuterQrom.nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain
@@ -655,14 +908,18 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
     Refine.EndToEnd.CompiledIxVMShippedOuterQrom.nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain
   exact ⟨⟨⟨P0, P1, kb0, kb1, k0, T0, T1, vkDig, hdec0, hchk0, hchk1, hdig, hsz⟩,
     ⟨k0', k1', sys0', sys1', vkDig', hpin0', hsys1', hdig', hsz'⟩,
+    ⟨by decide, by decide, by decide, Ix.Cert.MultiStark.BatchLogDeg23.logDegreesLeB_iff⟩,
+    ⟨max_self _, by simp [Refine.EndToEnd.CompiledIxVMOuterQrom.threeCircuitStepMax],
+      by simp [Refine.EndToEnd.CompiledIxVMFullQrom.fourCircuitStepMax]⟩,
     IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok.2.2.2.2⟩⟩
 
 /-- **Witness 11 (`IxCC.AiurBackend.PartitionCoherence`, `IxCC.AiurBackend.BidirectionalClaim`,
 `WireBridge.Row11`):**
-Inhabits the concrete 1-shard topological execution DAG witness (`topoExecDAG_one_shard_witness`)
-and the kernel-reducible `WireBridge.keyRowWeightsMirrorOk` witness
-(`keyRowWeightsMirrorOk_empty_rfl`, `keyRowWeightsMirrorOk_with_commit`), backing
-`PartitionCoherence`, `BidirectionalClaim`, and `WireBridge.Row11`. -/
+Inhabits the concrete 1-shard topological execution DAG witness (`topoExecDAG_one_shard_witness`),
+the concrete unconditional Goldilocks `fib(5) = 5` bidirectional witness
+(`BidirectionalClaim.fib_5_unconditional_forward_and_backward`), concrete `WireBridge.Row11`
+wire-cap & `finalPoly_bytes_le_wire` bounds, and `WireBridge.keyRowWeightsMirrorOk`
+(`keyRowWeightsMirrorOk_empty_rfl`, `keyRowWeightsMirrorOk_with_commit`). -/
 theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
     Nonempty
       ((∀ (W : Type) [Ix.Kernel.SetTheory W],
@@ -673,24 +930,34 @@ theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
             IxCC.AiurBackend.PartitionCoherence.TopoExecDAG default Ix.Kernel.Env.empty
               [(st, [a], res1)] ⟨[ci]⟩ ∧
             Ix.Kernel.Consistent ⟨[ci]⟩) ∧
-       WireBridge.keyRowWeightsMirrorOk WireBridge.emptyLookupWitnessKey = true) := by
-  let _ := @IxCC.AiurBackend.PartitionCoherence.partitionOrderedCoherent_of_topoOrdered.{0}
-  let _ := @IxCC.AiurBackend.BidirectionalClaim.ix_to_aiur_bidirectional_typedCert_package_VSet.{0}
-  let _ := @WireBridge.Row11.row11_and_restDerivedBQ_weak_of_root_wireSizes
-  let _ := @WireBridge.Row11.verifyBatchBytesPinnedWeak_of_childAccepted_rowBound
-  let _ := @WireBridge.keyRowWeightsMirrorOk_with_commit
+       (∀ y < IxCC.AiurBackend.Lower.natLimit,
+          IxCC.AiurBackend.BidirectionalClaim.CheckMemoAcceptsFibSource 5 y → y = 5) ∧
+       (WireBridge.Row11.wireSizeCap = 2 ^ 64 ∧
+        WireBridge.Row11.blake3BufferLimit = 1024 * 2 ^ 64 ∧
+        8 * Ix.Cert.MultiStark.MAX_BATCH_ROWS + 7 ≤ WireBridge.Row11.wireSizeCap ∧
+        ∀ {pb : ByteArray} {a : Cryptix.CertiFRI.P3.Wire.PinnedBatch}
+          {P : Cryptix.CertiFRI.P3.Wire.ShardProof},
+          Cryptix.CertiFRI.P3.Wire.decodeBatchPinned pb = some a →
+          P ∈ a.batch.proofs →
+          24 * P.openingProof.finalPoly.size ≤ pb.size) ∧
+       WireBridge.keyRowWeightsMirrorOk WireBridge.emptyLookupWitnessKey = true ∧
+       WireBridge.keyRowWeightsMirrorOk
+         { WireBridge.emptyLookupWitnessKey with preprocessedCommit := none } = true) := by
   exact ⟨⟨fun W _ => by
       obtain ⟨res1, hDAG, _, _, hCons, _⟩ :=
         IxCC.AiurBackend.PartitionCoherence.topoExecDAG_one_shard_witness W
       exact ⟨_, _, _, res1, hDAG, hCons⟩,
-    WireBridge.keyRowWeightsMirrorOk_empty_rfl⟩⟩
+    IxCC.AiurBackend.BidirectionalClaim.fib_5_unconditional_forward_and_backward.2,
+    ⟨rfl, rfl, by decide, fun ha hP => WireBridge.Row11.finalPoly_bytes_le_wire ha hP⟩,
+    WireBridge.keyRowWeightsMirrorOk_empty_rfl,
+    (WireBridge.keyRowWeightsMirrorOk_with_commit WireBridge.emptyLookupWitnessKey none).trans
+      WireBridge.keyRowWeightsMirrorOk_empty_rfl⟩⟩
 
 set_option maxRecDepth 4096 in
-/-- Local controls for the new conditional results. Use the pinned driver
-dimensions, reject a missing primitive library, forbid a second claim at the
-same index and a missing outer child, reject empty child claims even under a
-pinned key, and check the decoder loss and a concrete eight-hop budget.
-These controls do not instantiate a linked artifact or a knowledge extractor. -/
+/-- Local controls for stream-binding soundness (`Implementations`, `Linked`, `ScalarEncoder`,
+`GuardedImplementations`, `GuardedLinked`), claim uniqueness, missing-child rejection,
+`OuterAggrExtract.Result.known_target`, `ChildKnowledge` / `UniformChain`, and the eight-hop
+QROM query budget. -/
 theorem nonempty_stream_and_extraction_controls :
     Nonempty
       (InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
@@ -701,6 +968,67 @@ theorem nonempty_stream_and_extraction_controls :
          ¬ IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
        (∀ l, IxCC.AiurBackend.StreamBindings.checkLinked l = true →
          IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
+       (∀ l, IxCC.AiurBackend.StreamBindings.Linked l →
+         IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
+       (∀ P cert plan s skip lp fns d ids spec? codecs closed extSet sub ret slope slack cap,
+         IxCC.AiurBackend.StreamBindings.Implementations (F := Driver.F)
+           P cert plan s skip lp fns d ids spec? codecs →
+         TypedGadgets.FieldCompatible64 Driver.F →
+         InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true →
+         KernelPrimSpec.checkKernelPrimWorld s = true →
+         BytesPrimSpec.checkBytesPrimWorld s = true →
+         Blake3Spec.checkBlake3World s = true →
+         StreamElimStageB.checkStreamElimStageABBridge s skip lp fns d
+           (ids.map Lower.funName) closed extSet sub ret spec? codecs = true →
+         63 ≤ slope → 139 ≤ slack → cap ≤ Lower.natLimit →
+         CodecBytesBoundSound.BigBoundHookBelow P cert plan
+           (StreamElimStageB.virtualOrigWorldAB
+             (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fns)
+             lp d (ids.map Lower.funName) spec? codecs) ids (some (slope, slack)) cap) ∧
+       (∀ encoder P cert plan s skip lp fns d ids spec? codecs closed extSet sub ret slope slack cap,
+         IxCC.AiurBackend.StreamBindings.GuardedImplementations (F := Driver.F)
+           encoder P cert plan s skip lp fns d ids spec? codecs →
+         TypedGadgets.FieldCompatible64 Driver.F →
+         InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s = true →
+         KernelPrimSpec.checkKernelPrimWorld s = true →
+         BytesPrimSpec.checkBytesPrimWorld s = true →
+         Blake3Spec.checkBlake3World s = true →
+         StreamElimStageB.checkStreamElimStageABBridge s skip lp fns d
+           (ids.map Lower.funName) closed extSet sub ret spec? codecs = true →
+         63 ≤ slope → 139 ≤ slack → cap ≤ Lower.natLimit →
+         IxCC.AiurBackend.StreamBindings.ScalarHook encoder P cert plan
+           (StreamElimStageB.virtualOrigWorldAB
+             (InlineFuseDriverBridge.unfusedWorldExcept skip s.world fns)
+             lp d (ids.map Lower.funName) spec? codecs) ids (some (slope, slack)) cap) ∧
+       (∀ l fuel idx slope slack cap front fold,
+         IxCC.AiurBackend.StreamBindings.GuardedLinked l →
+         CertifiedBuild.CertifiedCutoverFusedStreamHyps l fuel idx front fold →
+         63 ≤ slope → 139 ≤ slack → cap ≤ Lower.natLimit →
+         ∀ lp run desc, l.loweredRaw? = some lp → l.loweredPreFuse? = some run →
+           l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+           let w := StreamElimStageB.computeStageABWitnesses l.prepared.environment.source
+             lp run.program.functions desc.byteListDesc (l.boundFunIds.map Lower.funName)
+           BigNatWholeProof.GuardedHookBelow (StructuredEntry.functionsOnly l.firWork)
+             l.lowered.cert l.bigNatPlan
+             (StreamElimStageB.virtualOrigWorldAB
+               (InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+                 l.prepared.environment.source.world run.program.functions)
+               lp desc.byteListDesc (l.boundFunIds.map Lower.funName) w.2.2.2.2.1 w.2.2.2.2.2)
+             l.boundFunIds (some (slope, slack)) cap) ∧
+       (∀ P cert plan w g fd n slope slack vs ws h h' r,
+         IxCC.AiurBackend.StreamBindings.ScalarEncoder (F := Driver.F) P cert plan w g →
+         Gadgets.FieldCompatible Driver.F →
+         KernelPrimSpec.KernelPrimWorld w →
+         P.fun? g = some fd →
+         BigNatWholeProof.BTVRs P cert plan (BigNatWholeProof.bigFast P cert) h
+           (BigNatWholeProof.paramBigReps cert plan (BigNatWholeProof.bigFast P cert) g fd) vs ws →
+         Backward.EvalFnN w n
+           (Lower.qualified (Lower.funName g)) ws h r h' →
+         IxCC.AiurBackend.ScalarGuard.Allowed g g vs →
+         ∃ k v, BigNatWholeProof.RelClockBound (some (slope, slack)) (n + 1) k ∧
+           IxCC.Fir.evalCall P k g vs = .ok v ∧
+           BigNatWholeProof.BTVR P cert plan (BigNatWholeProof.bigFast P cert) h'
+             (BigNatWholeProof.retBigRep cert plan (BigNatWholeProof.bigFast P cert) g) v r) ∧
        (∀ P cert plan w g, IxCC.AiurBackend.StreamBindings.ScalarEncoder
           (F := Driver.F) P cert plan w g → (P.fun? g).isSome = true) ∧
        (∀ g P cert plan s skip lp fns d ids spec codecs,
@@ -716,6 +1044,24 @@ theorem nonempty_stream_and_extraction_controls :
        (∀ hΩ pre kA kV i j valid ko cp d l,
          ¬ Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV i j valid
            (fun _ _ => []) ko cp d l) ∧
+       (∀ {hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}} {pre kA kV idxA idxV Valid ch ko cp d l rA cb},
+         Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV idxA idxV Valid ch ko cp d l →
+         kA.preprocessedCommit = some #[rA] →
+         cb.size < 2 ^ 35 →
+         Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
+           [(1 : Ix.Cert.MultiStark.Fp) :: (Ix.Cert.ProgramBridge.recursionEntryIndex : Ix.Cert.MultiStark.Fp) ::
+             (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure (Cryptix.CertiFRI.P3.Wire.encodeKey kA))) ++
+              List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))] →
+         (∃ m, ch l (.outer ko cp) = [.inner m] ∧ m.1 = Cryptix.CertiFRI.P3.Wire.encodeKey kA ∧ m.2.1 = cb ∧
+           Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV m ∧
+           (∃ ad od, Refine.EndToEnd.CompiledIxVMAggrExtract.BoundClaim idxA m ad od) ∧
+           (Refine.EndToEnd.CompiledIxVMAggrExtract.Complete kA kV
+             (Refine.EndToEnd.CompiledIxVMOuterExtract.projectInnerCh ch) l m d →
+             Refine.EndToEnd.CompiledIxVMAggrExtract.Extracted hΩ kA kV idxA idxV
+               (Refine.EndToEnd.CompiledIxVMOuterExtract.projectInnerCh ch) l m d)) ∨
+         (∃ x, x ≠ Cryptix.CertiFRI.P3.Wire.encodeKey kA ∧
+           _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (Cryptix.CertiFRI.P3.Wire.encodeKey kA)) ∨
+         (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb)) ∧
        (∀ ap ad vk proof, ¬ Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult ap ad
          (vk, ByteArray.empty, proof)) ∧
        (∀ ap ad n (k : Key) root, Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult ap ad n →
@@ -725,6 +1071,30 @@ theorem nonempty_stream_and_extraction_controls :
            (Refine.EndToEnd.CompiledIxVMAggrExecution.checkChildKey n.1
              (Refine.EndToEnd.CompiledIxVMAggrExecution.childWidth kind) = true →
              kind = 1 → Refine.EndToEnd.CompiledIxVMAggrExecution.checkEntry ap.aggrIdx n = true)) ∧
+       (∀ (G : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Domain)
+          (parent child : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Statement G)
+          (q q' : ℕ) (δ : ℝ),
+          Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge parent child q q' δ →
+          ∀ A : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine G q,
+            A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.NoChild parent child) ≤ δ) ∧
+       (∀ (G : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Domain)
+          (n budget k q : ℕ) (κ δ ε : ℝ)
+          (start child : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Statement G)
+          (c : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Circuit G),
+          Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain n κ start budget child q k →
+          ∀ (hop : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Hop c)
+          (rows : G.D → Refine.EndToEnd.CompiledIxVMRecursiveQrom.Rows),
+          (∀ ds, Refine.EndToEnd.CompiledIxVMRecursiveQrom.Edge hop.link.base (child.vk ds) (child.rows ds) (rows ds)) →
+          c.total q ≤ n →
+          (∀ A : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine G q,
+            A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.NoChild
+              (Refine.EndToEnd.CompiledIxVMRecursiveQrom.wrap c hop.key rows) child) ≤ δ) →
+          (∀ A : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine G q,
+            A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.Ambiguous
+              (Refine.EndToEnd.CompiledIxVMRecursiveQrom.wrap c hop.key rows) child) ≤ ε) →
+          δ + ε ≤ κ →
+          Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain n κ start budget
+            (Refine.EndToEnd.CompiledIxVMRecursiveQrom.wrap c hop.key rows) q (k + 1)) ∧
        (∀ (G : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Domain) (q : ℕ)
             (A : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine G q) parent child,
           ∃ read, A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.DecodeMiss parent child read) ≤
@@ -732,19 +1102,26 @@ theorem nonempty_stream_and_extraction_controls :
             Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor parent child *
               A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.Conflict parent child)) ∧
        (63 / 64 : ℝ) * (((2 ^ 62 : ℕ) : ℝ) ^ 2 / 2 ^ 125) + 8 * (1 / 1024) < 1) := by
-  let _ := @IxCC.AiurBackend.StreamBindings.Implementations.sound
-  let _ := @IxCC.AiurBackend.StreamBindings.Linked.sound
-  let _ := @IxCC.AiurBackend.StreamBindings.GuardedLinked.sound
-  let _ := @IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound
-  let _ := @IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound
-  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le
-  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_public
-  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target.{0}
   refine ⟨⟨by decide, by decide, ?_, fun _ => IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
+    fun _ h => IxCC.AiurBackend.StreamBindings.Linked.guarded h,
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ impl fc lib hk hb h3 stage hs ht hc =>
+      IxCC.AiurBackend.StreamBindings.Implementations.sound impl fc lib hk hb h3 stage hs ht hc,
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ impl fc lib hk hb h3 stage hs ht hc =>
+      IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound impl fc lib hk hb h3 stage hs ht hc,
+    fun _ _ _ _ _ _ _ _ impl cut hs ht hc =>
+      IxCC.AiurBackend.StreamBindings.GuardedLinked.sound impl cut hs ht hc,
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ enc fc kw hf args ev valid =>
+      IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound enc fc kw hf args ev valid,
     ?_, fun _ _ _ _ _ _ _ _ _ _ _ _ h => h.1, fun _ _ _ _ _ _ h h' => h.unique h', ?_,
     fun _ _ _ _ _ _ => Refine.EndToEnd.CompiledIxVMAggrChecks.absent_root _ _ _ _ _ _ _ _ rfl,
-    Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_, ?_, ?_,
+    Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_,
+    fun h hkey hlen hcl =>
+      Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target h hkey hlen hcl,
+    ?_, ?_,
+    fun _ _ _ _ _ _ h A => Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le h A,
+    fun _ _ _ _ _ _ _ _ _ _ _ prev hop rows edge cost blocked amb loss =>
+      Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public
+        prev hop rows edge cost blocked amb loss,
     fun _ _ A => Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.minimum_cover A,
     Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one (n := 2 ^ 62)
       (by norm_num) (by norm_num)⟩⟩
@@ -914,6 +1291,14 @@ theorem nonempty_fixed_child_controls :
         ∃ cb : ByteArray, RepU64ListList h (readClaimsLax (ofBytes cb.data.toList)).val r ∧
           ∀ c, (readClaimsLax (ofBytes cb.data.toList)).val = .cons c .nil →
             u64ListLen c = 18 → cb.size = 160) ∧
+      (∀ (aA : Refine.Aggr.B2M16.Addr64) (dv da r : SourceValue _root_.MultiStark.F) h h' cs,
+        Refine.Aggr.B2M16.RepAddr64 h aA da →
+        ObsFn MultiStarkSource.Aggregate.W "Aggregation::aggr_load_sys" [.field 1, dv, da] h r h' cs →
+        FieldArgsBounded cs callBound →
+        ∃ kb : ByteArray,
+          kb.size ≤ 8 * callBound + 7 ∧
+          (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
+          Refine.Aggr.B2M16.b2m16Addr kb.data.toList = aA) ∧
       (∀ (s : Source _root_.MultiStark.F) (da : Refine.Aggr.B2M16.Addr64)
           (dv dav sys key r : SourceValue _root_.MultiStark.F)
           h mid h' cs₁ cs₂ c,
@@ -928,7 +1313,7 @@ theorem nonempty_fixed_child_controls :
     fun _ _ _ _ ok => Refine.EndToEnd.CompiledIxVMGuarded.capRows ok, fun _ _ => rfl,
     WireBridge.FixedChild.reject_empty_claims, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
     rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
-    by decide +kernel, by decide +kernel, ?_, ?_, ?_, ?_, ?_⟩
+    by decide +kernel, by decide +kernel, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro dv r h h' cs _ ob
     rcases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_load_sys».obs ob with
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, _, _, hseg, _, _, _, _, _⟩
@@ -1000,6 +1385,9 @@ theorem nonempty_fixed_child_controls :
     obtain ⟨cb, _, _, _, rep, single⟩ := Refine.Aggr.ChildObserved.single observed
     refine ⟨cb, rep, fun c one width => ?_⟩
     rw [(single c one width.le).1, width]
+  · intro aA dv da r h h' cs hda ob hb
+    obtain ⟨_, kb, hsz, hok, _, haddr⟩ := Refine.Aggr.FixedLoader.load_sys_one hda ob hb
+    exact ⟨kb, hsz, hok, haddr⟩
   · intro s da dv dav sys key r h mid h' cs₁ cs₂ c shared hrep load verify loads calls rep width
     obtain ⟨_, kb, cb, pin, size, _, batch⟩ :=
       Refine.Aggr.FixedRecursive.extract_lenient shared hrep load verify loads calls rep width
@@ -1189,8 +1577,8 @@ theorem nonempty_fixed_range_controls :
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_fixed_range_controls
 
-/-- Controls for the 19-shape fixed traversal, child bridge, dynamic link
-isolation, adaptive bounds, `checkLinked`-driven E2E routes, and QROM
+/-- Controls for the 19-shape unrooted & rooted fixed traversal, child bridge, dynamic link
+isolation, adaptive bounds, `checkLinked`-driven E2E routes (both unrooted and rooted), and QROM
 single-outer barriers. -/
 theorem nonempty_wave4_fixed_traversal_and_stream_controls :
     Nonempty (
@@ -1200,33 +1588,262 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
          (blob : List UInt8) (n : Ix.Cert.Aggr.Recursion.ByteNode)
          (od : StarkWire.Digest32Words),
         ¬ Refine.Aggr.FixedTraversal.TreeClosed (kb := kb) read vkA blob 0 n od) ∧
+      (∀ (s : Source _root_.MultiStark.F) (kb vkA : ByteArray)
+         (tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA : Nat)
+         (read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA)
+         (blob : List UInt8) (d : Nat) (n : Ix.Cert.Aggr.Recursion.ByteNode)
+         (od : StarkWire.Digest32Words),
+        ¬ Refine.Aggr.FixedTraversalRooted.TreeCovered (kb := kb) read vkA blob
+            ⟨[], [], [], [], []⟩ d n od) ∧
       (∀ (j : Refine.Range.JoinNode) (l r : StarkWire.ByteList),
         Refine.Range.rangeHi64 (Refine.Aggr.B2M16.parseRange64 j.leftBytes) ≠
           Refine.Range.rangeLo64 (Refine.Aggr.B2M16.parseRange64 j.rightBytes) →
         ¬ Refine.Range.JoinOk64 j l r) ∧
+      (∀ {kA kV : Key} {idxA : Nat} {vkA : ByteArray}
+         {ad od : StarkWire.Digest32Words} {node : Ix.Cert.Aggr.Recursion.ByteNode},
+        Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV node →
+        ¬ Refine.Aggr.FixedChildBridge.RecursiveChildGates kA kV idxA vkA ad od node) ∧
       (∃ l r o : List UInt8,
         Refine.Aggr.FixedDynamicBridge.PairContextBaseAgreed l r o ∧
         (Refine.Aggr.FixedPair.context l).ctx.axioms ≠
-          (Refine.Aggr.FixedPair.context o).ctx.axioms)) := by
-  let _ := @Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain
-  let _ := @Refine.Aggr.FixedChildBridge.not_accepts_of_oracle_root_mismatch
-  let _ := @Refine.Aggr.FixedTraversal.checkStaticPolicy_spec
-  let _ := @Refine.Aggr.FixedTraversal.extract_tree
-  let _ := @Refine.Aggr.FixedDynamicBridge.dynamicLink_isolate_of_policy
-  let _ := @Refine.Aggr.FixedDynamicBridge.externalLink_does_not_establish_statement
-  let _ := @Refine.Aggr.FixedTraversalControls.not_treeClosed_of_rangeInterior_shape
-  let _ := @Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_isVmNode
-  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision
-  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed.{0}
-  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned
-  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_concrete.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier
+          (Refine.Aggr.FixedPair.context o).ctx.axioms) ∧
+      (∀ {s : Source _root_.MultiStark.F} {od : StarkWire.Digest32Words}
+         {cs : List (Aiur.Generic.SourceSemantics.Call _root_.MultiStark.F)}
+         {ExtStmt : StarkWire.Digest32Words → Prop},
+        Refine.Aggr.FixedDynamicBridge.ExternalLinkEvidence s od cs
+          Refine.Aggr.FixedDynamicBridge.noBridgeVal →
+        ¬ ExtStmt od →
+        ∃ (kb : ByteArray) (ap : Refine.Aggr.B2M16.AllowedParams64) (ad : StarkWire.Digest32Words),
+          Refine.Aggr.FixedParent.Linked s kb ap ad od cs ∧
+          Refine.Aggr.FixedTraversal.ExternalCall s od ∧
+          ¬ ExtStmt od ∧
+          ∀ (kind : Bool) (d : StarkWire.Digest32Words),
+            ¬ Refine.Aggr.FixedParent.Child kb ap ad kind d) ∧
+      (∀ {kA kV : Key}
+         {sysA sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+         {TA TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+         {NA NV : Nat}
+         {vA vV : Cryptix.CertiFRI.P3.Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch →
+           Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns Bool}
+         {vkA : ByteArray} {d₀ dA : Cryptix.CertiFRI.P3.Digest}
+         {l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns}
+         {node : Ix.Cert.Aggr.Recursion.ByteNode}
+         (hvA : Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
+           (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf (Pinned.aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+           NA vA)
+         (hvV : Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
+           (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf (Pinned.aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+           NV vV),
+        Cryptix.CertiFRI.P3.Wire.decodeKey vkA = some kA →
+        kA.preprocessedCommit = some #[d₀] →
+        kA.wireOk = true →
+        (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check = true →
+        node.1 = vkA →
+        Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV node →
+        (∀ G : Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest,
+          (∀ x y, l.dlookup x = some y → G x = y) →
+          Cryptix.CertiFRI.Merkle.root
+            (Cryptix.CertiFRI.P3.ByteOracle.baseHasherOf .v6Batch G)
+            (Cryptix.CertiFRI.Exec.Stark.fixedMatsF Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel
+              (sysA.withFixedCommit default) TA) = dA) →
+        dA ≠ d₀ →
+        ¬ Ix.Cert.Aggr.Recursion.Accepts
+            (Ix.Cert.Aggr.RecursionPinned.twoKeyVerifier (Pinned.aiurProfile kA) (Pinned.aiurProfile kV)
+              kA kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes hvA hvV) l node) ∧
+      Refine.EndToEnd.CompiledIxVMFixedAggrE2E.HashCoveredPlain
+        [⟨Cryptix.CertiFRI.P3.DomainSep.plainInput ByteArray.empty,
+          Cryptix.CertiFRI.P3.Encoding.keyedDigest (Cryptix.CertiFRI.P3.DomainSep.plainInput ByteArray.empty)⟩]
+        [.nil] ∧
+      (∀ {l : Cryptix.CertiFRI.Oracle.Log Cryptix.CertiFRI.P3.ByteOracle.ByteAns}
+         {xs : List StarkWire.ByteList},
+        Refine.EndToEnd.CompiledIxVMFixedAggrE2E.HashCovered l xs →
+        Refine.Range.Collision64 xs →
+        Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l) ∧
+      (∀ {s : Source _root_.MultiStark.F} {kb vkA : ByteArray}
+         {tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables}
+         {kA kV : Key}
+         {sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+         {idxA idxV rowCap : Nat} {blob : List UInt8}
+         {sourceV : Source Ix.Cert.MultiStark.Fp} {entryV : String}
+         {exV : Aiur.Execution.Export Ix.Cert.MultiStark.Fp} {idV : String → Except String Nat}
+         {pcV : Ix.Cert.ProgramBridge.CompiledCertOfPerChip sourceV entryV idV}
+         {read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA}
+         {d : Nat} {n : Ix.Cert.Aggr.Recursion.ByteNode} {od : StarkWire.Digest32Words}
+         (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}),
+        (∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
+          (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+          (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
+          (Refine.Range.Collision64 sum.hashed ∨
+            (Refine.Aggr.FixedTraversal.TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+             Refine.Aggr.FixedTraversalRooted.TreeCovered (kb := kb) read vkA blob sum d n od ∧
+             ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+               Refine.EndToEnd.CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
+                 (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
+                   (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                     (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
+                 idxV lf.2 →
+               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
+                 lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
+                 Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) →
+        ∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
+          (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+          (Refine.Range.Collision64 sum.hashed ∨
+            (Refine.Aggr.FixedTraversal.TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+             ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+               Refine.EndToEnd.CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
+                 (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
+                   (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                     (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
+                 idxV lf.2 →
+               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
+                 lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
+                 Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) ∧
+      (∀ {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+         {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+         {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
+         {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
+         {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+         {deadFieldErase constFold partialEvalTargeted : Bool}
+         {profileRows : Std.HashMap String Nat} {l : Driver.TypedLinked}
+         {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
+         {idV : String → Except String Nat},
+        Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr →
+        Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+          true false false compression fuelErase fuelEraseMin deadFieldErase
+          constFold partialEvalTargeted true true true profileRows = .ok l →
+        (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+          none CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
+        Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+          ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+            [Translate.encVerifyParams transCIds p,
+             .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+        IxCC.AiurBackend.StreamBindings.checkLinked l = true →
+        ∀ (pcV : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry idV),
+        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.maxExpandDepth = 5 →
+        fuelEraseMin = 4611686018427387903 →
+        constFold = true →
+        CertifiedBuild.activePtrEqSlope (StructuredEntry.functionsOnly l.firWork)
+          l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
+        CertifiedBuild.activePtrEqSlack (StructuredEntry.functionsOnly l.firWork)
+          l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
+        IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound pcV.cert.compiled.system
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+        Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+        IxCCAiur.IxVM.CompiledChain.VerifiedIxVMProgramFields8BoundedWithCap
+          (2 ^ 39) l.prepared.environment.source l.entry pcV.cert) ∧
+      (∀ {s : Source _root_.MultiStark.F} {kb vkA : ByteArray}
+         {tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables}
+         {kA kV : Key}
+         {sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+         {rootA rootV : Cryptix.CertiFRI.P3.Digest} {idxA idxV : Nat} {blob : List UInt8}
+         {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+         {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+         {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
+         {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
+         {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+         {deadFieldErase constFold partialEvalTargeted : Bool}
+         {profileRows : Std.HashMap String Nat} {l : Driver.TypedLinked}
+         {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
+         {groupsV : List (String × List String)} {pCfg : Ix.Cert.ProgramBridge.PerChipConfig}
+         {idV : String → Except String Nat}
+         {pcV : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
+         {exV : Aiur.Execution.Export Ix.Cert.MultiStark.Fp}
+         {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+         {read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA}
+         {d : Nat} {n : Ix.Cert.Aggr.Recursion.ByteNode} {od : StarkWire.Digest32Words}
+         (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}),
+        Refine.Aggr.FixedTraversal.StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob →
+        Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr →
+        Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+          true false false compression fuelErase fuelEraseMin deadFieldErase
+          constFold partialEvalTargeted true true true profileRows = .ok l →
+        (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+          none CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
+        Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+          ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+            [Translate.encVerifyParams transCIds p,
+             .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+        IxCC.AiurBackend.StreamBindings.checkLinked l = true →
+        Ix.Cert.ProgramBridge.buildExportedOfPerChip l.prepared.environment.source l.entry groupsV pCfg =
+          .ok ⟨idV, pcV⟩ →
+        l.prepared.environment.source.exportExecution [l.entry] = .ok exV →
+        Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pcV exV idxV = .ok kV →
+        kV.toPinnedSystem = some sysV →
+        Pinned.noFixedOk kV = false →
+        IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pcV.cert
+          (Ix.Cert.IxVMBridge.callableIndexFast (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)) idxV = true →
+        Ix.Cert.ProgramBridge.checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true →
+        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.maxExpandDepth = 5 →
+        fuelEraseMin = 4611686018427387903 →
+        constFold = true →
+        CertifiedBuild.activePtrEqSlope (StructuredEntry.functionsOnly l.firWork)
+          l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
+        CertifiedBuild.activePtrEqSlack (StructuredEntry.functionsOnly l.firWork)
+          l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
+        IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound pcV.cert.compiled.system
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+        Refine.Aggr.FixedTraversal.TreeClosed (kb := kb) read vkA blob d n od →
+        Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+        ∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
+          (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+          (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
+          (Refine.Range.Collision64 sum.hashed ∨
+            (Refine.Aggr.FixedTraversal.TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+             Refine.Aggr.FixedTraversalRooted.TreeCovered (kb := kb) read vkA blob sum d n od ∧
+             ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+               Refine.EndToEnd.CompiledIxVMAggrE2E.VmChildStatementWithCap (2 ^ 39) kA kV sysV
+                 (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
+                   (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                     (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
+                 idxV lf.2 →
+               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
+                 lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
+                 Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ dd))) ∧
+      (∀ (vk₀ : Key) (rows₀ : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Rows),
+        Refine.Outer.RecursionEntryMirrorLenient
+          (Refine.EndToEnd.CompiledIxVMRecursiveQrom.keyDigest vk₀)
+          (Refine.EndToEnd.CompiledIxVMRecursiveQrom.rowsDigest rows₀) →
+        ∃ (parent child : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Statement
+            Refine.EndToEnd.CompiledIxVMRecursiveQrom.toyDomain)
+          (A₀ : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine
+            Refine.EndToEnd.CompiledIxVMRecursiveQrom.toyDomain 0),
+          A₀.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.NoChild parent child) = 0 ∧
+          A₀.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.Conflict parent child) = 1 ∧
+          Refine.EndToEnd.CompiledIxVMRecursiveQrom.menuSize parent child = 2 ∧
+          Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor parent child = 1 / 2)) := by
   obtain ⟨l, r, o, hagree, hax, _, _⟩ :=
     Refine.Aggr.FixedDynamicBridge.pairContextBase_does_not_determine_body
   exact ⟨⟨fun _ _ _ _ _ read blob n od => Refine.Aggr.FixedTraversal.not_treeClosed_zero read _ blob n od,
+    fun _ _ _ _ _ _ _ d n od =>
+      Refine.Aggr.FixedTraversalRooted.not_treeCovered_of_traces_nil rfl d n od,
     fun j l r hne => Refine.Aggr.FixedTraversalControls.not_joinOk_of_nonAdjacent hne,
-    ⟨l, r, o, hagree, hax⟩⟩⟩
+    fun hvm => Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_isVmNode hvm,
+    ⟨l, r, o, hagree, hax⟩,
+    fun hev hfalse => Refine.Aggr.FixedDynamicBridge.externalLink_does_not_establish_statement hev hfalse,
+    fun hvA hvV hdecA hrA hwA hckA hkey haggr hroot hne =>
+      Refine.Aggr.FixedChildBridge.not_accepts_of_oracle_root_mismatch
+        (hvA := hvA) (hvV := hvV) hdecA hrA hwA hckA hkey haggr hroot hne,
+    Refine.EndToEnd.CompiledIxVMFixedAggrE2E.hashCoveredPlain_nonvacuous_nil,
+    fun hcov hcol => Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision hcov hcol,
+    fun hΩ h => Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_conclusion_of_rooted hΩ h,
+    fun hFront hLink hStrict hBind hRun hLinked pcV hC hE hF hFold hS hSl hRom =>
+      Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned
+        hFront hLink hStrict hBind hRun hLinked pcV hC hE hF hFold hS hSl hRom,
+    fun hΩ P hFront hLink hStrict hBind hRun hLinked hbV hexV hkV hsV hfixedV hrootV hpinV
+        hC hE hF hFold hS hSl hRom hclosed =>
+      Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_full_fidelity_of_treeClosed_pinned_of_checkLinked_rooted
+        hΩ P hFront hLink hStrict hBind hRun hLinked hbV hexV hkV hsV hfixedV hrootV hpinV
+        hC hE hF hFold hS hSl hRom hclosed,
+    fun vk₀ rows₀ hMir =>
+      let ⟨parent, child, A₀, h0, h1, h2, h3, _⟩ :=
+        Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier vk₀ rows₀ hMir
+      ⟨parent, child, A₀, h0, h1, h2, h3⟩⟩⟩
 
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1235,8 +1852,7 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
 /-- **Concrete `CertifiedBindings23Cert` evaluation witness (`W7` / F20):** kernel-checked
 evaluation of `checkDepthTable` and `checkStructRecFun` across all 19 primitive/string/bytes
 bindings (`concretePrimBytesFirProg`) and all 4 linear BLAKE3 bindings
-(`concreteBlake3LinearFirProg`), paired with the `StreamBindings.checkLinked` / 31-binding
-allowlist bridge used by the shipped `_fused_stream_` capstones. -/
+(`concreteBlake3LinearFirProg`). -/
 theorem certifiedBindings23_concrete_evaluated :
     IxCC.Fir.checkDepthTable
       IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrimBytesFirProg
@@ -1264,9 +1880,6 @@ theorem certifiedBindings23_concrete_evaluated :
       IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg
       IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3DagTable
       13 2 IxCC.AiurBackend.CertifiedBindings23Concrete.concreteCCons.key 1 4 = true := by
-  let _ := @IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_frontFir_all19_hBody
-  let _ := @IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_frontFir_all4_hBody
-  let _ := @IxCC.AiurBackend.StreamBindings.guardedLinked_of_check
   exact ⟨IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkDepthTable_15,
     IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strByteSize,
     IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strAppend,
@@ -1275,7 +1888,7 @@ theorem certifiedBindings23_concrete_evaluated :
     IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_mergeLoop,
     IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_finalizeStack⟩
 
-/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.certifiedBindings23_concrete_evaluated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.certifiedBindings23_concrete_evaluated' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedBindings23_concrete_evaluated
 

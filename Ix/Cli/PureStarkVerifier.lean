@@ -121,9 +121,10 @@ def verifyProtocolV6 (vkBytes claimsBytes rawProofBytes : ByteArray)
     throw (IO.userError "Protocol v6 STARK batch proof verification failed")
 
 /-- Pure-Lean Protocol `v7` (`F9 00`) envelope verification: validates the 141-byte
-`Ix.Cert.V7.V7Header` (`CDHZ25` floor, transparent `F9 00`, `saltBytes = 0`), binds
-`hdr.shrinkerVkDigest64`, `hdr.claimDigest64`, and `hdr.params` strictly to `(vkBytes, claimsBytes)`,
-and verifies the STARK batch body via `backend?` (failing closed when `none`). -/
+`Ix.Cert.V7.V7Header` (`CDHZ25` floor, transparent `F9 00`, `saltBytes = 0`), validates `vkBytes`
+with `Ix.Cert.MultiStark.StarkKey.validateV7`, binds `hdr.shrinkerVkDigest64`,
+`hdr.claimDigest64`, and `hdr.params` strictly to `(vkBytes, claimsBytes)`, and verifies the
+STARK batch body via `backend?` (failing closed when `none`). -/
 def verifyProtocolV7Envelope (vkBytes claimsBytes envelope : ByteArray)
     (backend? : Option V7Backend := none) : IO Ix.Cert.V7.V7Header := do
   let hdr ← IO.ofExcept <|
@@ -134,6 +135,8 @@ def verifyProtocolV7Envelope (vkBytes claimsBytes envelope : ByteArray)
   if hdr.params.maxLogArity == 1 then
     throw (IO.userError "legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; \
       Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)")
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV7 vkBytes (allowZk := false) then
+    throw (IO.userError s!"Protocol v7 verifying key validation failed: {err}")
   let some backend := backend?
     | throw (IO.userError "pure-Lean Protocol v7 STARK verifier backend is not provided")
   IO.ofExcept (backend.verifyV7Envelope false vkBytes claimsBytes envelope)
@@ -141,7 +144,8 @@ def verifyProtocolV7Envelope (vkBytes claimsBytes envelope : ByteArray)
 
 /-- Pure-Lean Protocol `v7-zk` (`F9 02`) envelope verification: validates the 141-byte
 `Ix.Cert.V7.V7Header` (`CDHZ25` floor, hiding `F9 02`, `fixedOuterShape = true`, `saltBytes = 64`),
-binds `hdr.shrinkerVkDigest64`, `hdr.claimDigest64`, and `hdr.params` strictly to
+validates layout-9 `vkBytes` with `Ix.Cert.MultiStark.StarkKey.validateV7`, binds
+`hdr.shrinkerVkDigest64`, `hdr.claimDigest64`, and `hdr.params` strictly to
 `(vkBytes, claimsBytes)`, and verifies the STARK batch body via `backend?` (failing closed when
 `none`). -/
 def verifyProtocolV7ZkEnvelope (vkBytes claimsBytes envelope : ByteArray)
@@ -154,6 +158,10 @@ def verifyProtocolV7ZkEnvelope (vkBytes claimsBytes envelope : ByteArray)
   if hdr.params.maxLogArity == 1 then
     throw (IO.userError "legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; \
       Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)")
+  unless vkBytes.size ≥ 2 && vkBytes.get! 0 == 9 && vkBytes.get! 1 == 0 do
+    throw (IO.userError "Protocol v7-zk verifying key validation failed: expected layout 9")
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV7 vkBytes (allowZk := true) then
+    throw (IO.userError s!"Protocol v7-zk verifying key validation failed: {err}")
   let some backend := backend?
     | throw (IO.userError "pure-Lean Protocol v7-zk STARK verifier backend is not provided")
   IO.ofExcept (backend.verifyV7Envelope true vkBytes claimsBytes envelope)
@@ -164,6 +172,8 @@ Protocol `v7` `V7BatchProof` against dense layout-8 `vkBytes` and serialized `cl
 def verifyProtocolV7Raw (vkBytes claimsBytes rawProofBytes : ByteArray)
     (backend? : Option V7Backend := none) : IO Unit := do
   IO.ofExcept (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes (allowZk := false))
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV7 vkBytes (allowZk := false) then
+    throw (IO.userError s!"Protocol v7 verifying key validation failed: {err}")
   let some backend := backend?
     | throw (IO.userError "pure-Lean Protocol v7 STARK verifier backend is not provided")
   unless backend.verifyV7Bytes vkBytes claimsBytes rawProofBytes do

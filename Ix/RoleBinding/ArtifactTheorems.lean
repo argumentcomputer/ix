@@ -76,7 +76,7 @@ theorem OrderedReceipt.preludePinned {artifact : Ixon.Env} {limits : Ix.Kernel.A
       receipt.prepared.table.PinnedRoles Ix.Kernel.preludeShape.flatten committedTable :=
   prepareFor_preludePinned receipt.preparedFrom
 
-private theorem admitPins_ok {p : Prepared} {pins : Ix.Kernel.Admission.RolePins}
+theorem admitPins_ok {p : Prepared} {pins : Ix.Kernel.Admission.RolePins}
     (h : p.admitPins pins = .ok ()) :
     Ix.Kernel.Admission.admitPinnedRoles pins p.table = .ok () := by
   unfold Prepared.admitPins at h
@@ -84,7 +84,7 @@ private theorem admitPins_ok {p : Prepared} {pins : Ix.Kernel.Admission.RolePins
   | error e => rw [ha] at h; cases h
   | ok u => rfl
 
-private theorem checkFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+theorem checkFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     {input : PreparedRecords} {hinput : prepareRecords artifact limits = .ok input}
     {pins : Ix.Kernel.Admission.RolePins} {receipt : Receipt artifact limits}
     (h : checkFromInput artifact limits input hinput pins = .ok receipt) :
@@ -103,7 +103,7 @@ private theorem checkFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.K
         rw [← hEq]
         exact admitPins_ok hpins
 
-private theorem check_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+theorem check_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     {pins : Ix.Kernel.Admission.RolePins} {receipt : Receipt artifact limits}
     (h : check artifact limits pins = .ok receipt) :
     Ix.Kernel.Admission.admitPinnedRoles pins receipt.prepared.table = .ok () := by
@@ -112,7 +112,7 @@ private theorem check_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Adm
   · cases h
   · exact checkFromInput_admitPins_ok h
 
-private theorem checkAtFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+theorem checkAtFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     {order : Array Address} {input : PreparedRecords}
     {hinput : prepareRecordsAt artifact limits order = .ok input}
     {pins : Ix.Kernel.Admission.RolePins} {receipt : OrderedReceipt artifact limits order}
@@ -132,7 +132,7 @@ private theorem checkAtFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix
         rw [← hEq]
         exact admitPins_ok hpins
 
-private theorem checkAt_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+theorem checkAt_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     {order : Array Address} {pins : Ix.Kernel.Admission.RolePins}
     {receipt : OrderedReceipt artifact limits order}
     (h : checkAt artifact limits order pins = .ok receipt) :

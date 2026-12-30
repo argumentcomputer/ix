@@ -1,4 +1,5 @@
 import IxCC.Exe.Cert.CellsGrounded
+import IxCC.CompileClaim.Proof
 import IxCC.Recheck.Proof.DefAssertsNoRc
 import IxCCCorrect.CellsShipped
 import IxCCCorrect.GroundShapeT
@@ -54,10 +55,16 @@ open IxCC.Recheck.RcReplay (CellsCert CellsOptCert CellsFront CellsArtifact
   runCells runOptCells runCells_roots_eq runOptCells_roots_eq
   cellsArtifact_exeInput_parts)
 open IxCC.Exe.Cert (VerifiedCellsExeGrounded CellsGroundedWitness
+  VerifiedCellsExeGroundedV4 CellsGroundedWitnessV4
+  CellsGroundedPayload CellsGroundedPayloadV4
   CellsGroundedCert cellsGroundedPolicy checkCellsGroundedAsserts
+  resolveCellsEnvBytes requiredIsaOf
   verifyCellsExeBytesGrounded verifyCellsExeBytesGrounded_parts
+  verifyCellsExeBytesGroundedWithExterns verifyCellsExeBytesGroundedWithExterns_refines
+  verifyCellsExeBytesGroundedV4 verifyCellsExeBytesGroundedV4_parts
+  verifyCellsExeBytesGroundedV4WithExterns verifyCellsExeBytesGroundedV4WithExterns_refines
   cellsBoolEnumOkB cellsEntriesDeclaredArityB cellsEntriesShapeOkB
-  cellsEntriesRootsOkB cellsNotLib0B)
+  cellsEntriesRootsOkB cellsExtraUserRootsOkB cellsNotLib0B)
 open IxCC.X86
 open IxCC.X86.Exe
 open IxCC.X86.Exe.Process
@@ -496,13 +503,208 @@ theorem checkCellsGroundedAsserts_writtenHonoured_spec {rd : Src.KernelFront.Rea
   intro F f hf fd hfd
   exact Own.Plain.writtenHonoured_spec (checkCellsGroundedAsserts_writtenHonoured h) hf hfd
 
-/-- Derive `CellsGroundedParityFacts` directly from `CellsGroundedWitness`, consuming all five
-Mode `0x03` verifier parity fields (`claimPolicy`, `seedClosure`, `seedClosureOk`, `canonRel`,
-`defAssertsOk`). -/
-theorem cellsGroundedParityFacts_of_witness
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+/-- Whenever `resolveCellsEnvBytes p extEnv? = .ok envBytes`, supplying an external closure
+`extEnv? = some b` forces `envBytes = b`. -/
+private theorem envBytes_eq_of_resolveCellsEnvBytes {p : CellsGroundedPayload}
+    {extEnv? : Option ByteArray} {envBytes : ByteArray}
+    (h : resolveCellsEnvBytes p extEnv? = .ok envBytes) :
+    ∀ b, extEnv? = some b → envBytes = b := by
+  intro b hb
+  rw [hb] at h
+  unfold resolveCellsEnvBytes at h
+  dsimp only at h
+  split at h <;> cases h
+  rfl
+
+/-- Mode-independent structural witness shared by Mode `0x03` (`CellsGroundedWitness`) and
+Mode `0x04` (`CellsGroundedWitnessV4`, projected via `VerifiedCellsExeGroundedV4.toV3`), allowing
+every parity, replay, grounding, safety, Tier 1, and Tier 2 helper to apply uniformly without
+duplication. -/
+private structure PlainWitnessCore (exeBytes : ByteArray) (extEnv? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
+    (vg : VerifiedCellsExeGrounded) where
+  coreSz : Nat
+  payloadBytes : ByteArray
+  rootNames : List String
+  certBytes : ByteArray
+  envBytes : ByteArray
+  eqRaw : ByteArray
+  hints : Src.Hints
+  inp0 : Recheck.Input
+  lib : Recheck.NatLib.Prepared
+  cfg : Recheck.Config
+  ce : X86.Exe.Cells.Certified vg.input
+  root0 : Recheck.Root
+  rootAddr : Ixon.Address
+  rootCId : Src.CId
+  res : IxCC.Grounding.FoTy
+  extract : X86.Exe.Cert.extractTrailer exeBytes = .ok (coreSz, payloadBytes)
+  claimPolicy : vg.claim.policy = cellsGroundedPolicy
+  claimRoleSome : vg.claim.roleTable.isSome = true
+  envPin : ∀ b, extEnv? = some b → envBytes = b
+  ingress : Recheck.ingressHints envBytes hints
+    (CompileClaim.selectTargetRootsH { names := rootNames } hints vg.claim.target)
+    limits = .ok inp0
+  envRoot : inp0.env.root = vg.claim.env
+  roleTable : inp0.env.bindingAddress = vg.claim.roleTable
+  prepare : Recheck.NatLib.prepare inp0 = .ok lib
+  replay :
+    (vg.isOpt = false ∧ ∃ c : CellsCert, vg.cert = .unopt c ∧
+      Recheck.RcReplay.decodeCells certBytes = .ok c ∧
+      Recheck.RcReplay.encodeCells c = certBytes ∧
+      runCells cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art) ∨
+    (vg.isOpt = true ∧ ∃ c : CellsOptCert, vg.cert = .opt c ∧
+      Recheck.RcReplay.decodeCellsOpt certBytes = .ok c ∧
+      Recheck.RcReplay.encodeCellsOpt c = certBytes ∧
+      runOptCells cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art)
+  seedClosure : CompileClaim.ClosureAccepted lib.input vg.claim.target vg.cert.base.table limits
+  seedClosureOk :
+    CompileClaim.checkSeedClosure lib.input vg.claim.target vg.cert.base.table limits =
+      .ok seedClosure
+  canonRel :
+    Recheck.checkCanonicalRelevance cfg lib.input vg.cert.base.table vg.cert.base.relevance = true
+  defAssertsOk :
+    checkCellsGroundedAsserts lib.input.kernel.rd vg.cert vg.art ll = .ok ()
+  exeInput : vg.art.exeInput vg.layout = .ok vg.input
+  writeChecked : X86.Exe.Cells.writeChecked vg.input = .ok ce
+  trailerOk : X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true
+  rootHead : vg.art.roots.head? = some root0
+  shapeOkT : SrcShape.certOkT vg.art.src vg.shapeCert = true
+  shapeOkScalar : vg.isScalarShape = true → SrcShape.certOk vg.art.src vg.shapeCert = true
+  groundScalar : vg.isScalarShape = true →
+    groundCheck lib.input.kernel vg.art.src vg.art.checked
+      vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0)
+      vg.claim.target = .ok vg.abi
+  groundArray : vg.isScalarShape = false →
+    ∃ k', groundShapeCheckSrcATB lib.input.kernel k' vg.art.src vg.art.checked
+      vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0) vg.shapeCert
+      (arrayLtThmFor lib.input.program) vg.claim.target = .ok vg.abi ∧
+    groundNatEntriesTB lib.input.kernel k' vg.art.src vg.cert.base.relevance
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) (arrayLtThmFor lib.input.program) = .ok ()
+  srcRootHead : vg.art.src.roots.head? = some (rootAddr, rootCId)
+  resTyEq : resTy vg.art.src rootCId = some res
+  shapeRoot : shapeRootB vg.art.src vg.shapeCert rootCId
+    (arityOf vg.art.src rootCId) res = true
+  groundNat : groundNatEntries lib.input.kernel vg.art.src vg.cert.base.relevance
+    (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok ()
+  boolEnumOk : cellsBoolEnumOkB vg.art.src vg.shapeCert = true
+  entriesArityOk : cellsEntriesDeclaredArityB vg.art.src lib.entries = true
+  entriesShapeOk : cellsEntriesShapeOkB vg.art.src vg.shapeCert lib.entries = true
+  entriesRootsOk : cellsEntriesRootsOkB vg.art.src lib.nUser lib.entries = true
+  extraUserRootsOk : cellsExtraUserRootsOkB vg.art.src vg.shapeCert lib.nUser = true
+  notLib0 : cellsNotLib0B vg.art.fir vg.art.slow = true
+
+private def PlainWitnessCore.ofV3 {exeBytes : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded}
+    (w : CellsGroundedWitness exeBytes extEnv? limits ll vg) :
+    PlainWitnessCore exeBytes extEnv? limits ll vg := {
+  coreSz := w.coreSz
+  payloadBytes := w.payloadBytes
+  rootNames := w.payload.rootNames
+  certBytes := w.payload.certBytes
+  envBytes := w.envBytes
+  eqRaw := w.eqRaw
+  hints := w.hints
+  inp0 := w.inp0
+  lib := w.lib
+  cfg := w.cfg
+  ce := w.ce
+  root0 := w.root0
+  rootAddr := w.rootAddr
+  rootCId := w.rootCId
+  res := w.res
+  extract := w.extract
+  claimPolicy := w.claimPolicy
+  claimRoleSome := w.claimRoleSome
+  envPin := envBytes_eq_of_resolveCellsEnvBytes w.resolveEnv
+  ingress := w.ingress
+  envRoot := w.envRoot
+  roleTable := w.roleTable
+  prepare := w.prepare
+  replay := w.replay
+  seedClosure := w.seedClosure
+  seedClosureOk := w.seedClosureOk
+  canonRel := w.canonRel
+  defAssertsOk := w.defAssertsOk
+  exeInput := w.exeInput
+  writeChecked := w.writeChecked
+  trailerOk := w.trailerOk
+  rootHead := w.rootHead
+  shapeOkT := w.shapeOkT
+  shapeOkScalar := w.shapeOkScalar
+  groundScalar := w.groundScalar
+  groundArray := w.groundArray
+  srcRootHead := w.srcRootHead
+  resTyEq := w.resTyEq
+  shapeRoot := w.shapeRoot
+  groundNat := w.groundNat
+  boolEnumOk := w.boolEnumOk
+  entriesArityOk := w.entriesArityOk
+  entriesShapeOk := w.entriesShapeOk
+  entriesRootsOk := w.entriesRootsOk
+  extraUserRootsOk := w.extraUserRootsOk
+  notLib0 := w.notLib0
+}
+
+private def PlainWitnessCore.ofV4 {exeBytes : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGroundedV4}
+    (w : CellsGroundedWitnessV4 exeBytes extEnv? limits ll vg) :
+    PlainWitnessCore exeBytes extEnv? limits ll vg.toV3 := {
+  coreSz := w.coreSz
+  payloadBytes := w.payloadBytes
+  rootNames := w.payload.rootNames
+  certBytes := w.payload.certBytes
+  envBytes := w.envBytes
+  eqRaw := w.eqRaw
+  hints := w.hints
+  inp0 := w.inp0
+  lib := w.lib
+  cfg := w.cfg
+  ce := w.ce
+  root0 := w.root0
+  rootAddr := w.rootAddr
+  rootCId := w.rootCId
+  res := w.res
+  extract := w.extract
+  claimPolicy := w.claimPolicy
+  claimRoleSome := w.claimRoleSome
+  envPin := envBytes_eq_of_resolveCellsEnvBytes w.resolveEnv
+  ingress := w.ingress
+  envRoot := w.envRoot
+  roleTable := w.roleTable
+  prepare := w.prepare
+  replay := w.replay
+  seedClosure := w.seedClosure
+  seedClosureOk := w.seedClosureOk
+  canonRel := w.canonRel
+  defAssertsOk := w.defAssertsOk
+  exeInput := w.exeInput
+  writeChecked := w.writeChecked
+  trailerOk := w.trailerOk
+  rootHead := w.rootHead
+  shapeOkT := w.shapeOkT
+  shapeOkScalar := w.shapeOkScalar
+  groundScalar := w.groundScalar
+  groundArray := w.groundArray
+  srcRootHead := w.srcRootHead
+  resTyEq := w.resTyEq
+  shapeRoot := w.shapeRoot
+  groundNat := w.groundNat
+  boolEnumOk := w.boolEnumOk
+  entriesArityOk := w.entriesArityOk
+  entriesShapeOk := w.entriesShapeOk
+  entriesRootsOk := w.entriesRootsOk
+  extraUserRootsOk := w.extraUserRootsOk
+  notLib0 := w.notLib0
+}
+
+private theorem cellsGroundedParityFacts_of_core
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
-    (w : CellsGroundedWitness exe limits ll vg) :
+    (w : PlainWitnessCore exe extEnv? limits ll vg) :
     CellsGroundedParityFacts.{u} (cellsGroundedClaim vg roleTable limits)
       w.lib.input.kernel.acc vg limits ll := by
   refine ⟨w.claimPolicy, checkCellsGroundedAsserts_writtenHonoured w.defAssertsOk,
@@ -510,9 +712,21 @@ theorem cellsGroundedParityFacts_of_witness
     fun V _ => Ix.Kernel.Admission.checkBytes_has_model V w.seedClosure.accepted,
     w.canonRel, w.defAssertsOk⟩
 
-private theorem cellsGrounded_witness_rootsEq {exe : ByteArray}
+/-- Derive `CellsGroundedParityFacts` directly from `CellsGroundedWitness`, consuming all five
+Mode `0x03` verifier parity fields (`claimPolicy`, `seedClosure`, `seedClosureOk`, `canonRel`,
+`defAssertsOk`). -/
+theorem cellsGroundedParityFacts_of_witness
+    {exe : ByteArray} {extEnv? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    {vg : VerifiedCellsExeGrounded} (w : CellsGroundedWitness exe limits ll vg) :
+    {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
+    (w : CellsGroundedWitness exe extEnv? limits ll vg) :
+    CellsGroundedParityFacts.{u} (cellsGroundedClaim vg roleTable limits)
+      w.lib.input.kernel.acc vg limits ll :=
+  cellsGroundedParityFacts_of_core (.ofV3 w)
+
+private theorem cellsGrounded_witness_rootsEq {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} (w : PlainWitnessCore exe extEnv? limits ll vg) :
     vg.art.roots = Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base
       vg.art.lowered.runtime ((List.range vg.art.src.roots.length).zip
         (vg.art.src.roots.zip (vg.art.cfg.base.exports.zip vg.art.lowered.runtime.roots))) := by
@@ -521,8 +735,9 @@ private theorem cellsGrounded_witness_rootsEq {exe : ByteArray}
   · exact runOptCells_roots_eq hrun
 
 private theorem cellsGrounded_witness_outcome {V : Type u} [Ix.Kernel.SetTheory V]
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    {vg : VerifiedCellsExeGrounded} (w : CellsGroundedWitness exe limits ll vg)
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} (w : PlainWitnessCore exe extEnv? limits ll vg)
     (hshape : SrcShape.certOk vg.art.src vg.shapeCert = true)
     (M : Model V w.lib.input.kernel.acc.env)
     (hrootsEq : vg.art.roots = Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base
@@ -570,8 +785,9 @@ private theorem cellsGrounded_witness_outcome {V : Type u} [Ix.Kernel.SetTheory 
     exact plainExeOutcomeBig_noWrong hout hsafe
 
 private theorem cellsGrounded_witness_outcome_shapeT {V : Type u} [Ix.Kernel.SetTheory V]
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    {vg : VerifiedCellsExeGrounded} (w : CellsGroundedWitness exe limits ll vg)
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} (w : PlainWitnessCore exe extEnv? limits ll vg)
     (M : Model V w.lib.input.kernel.acc.env)
     (hrootsEq : vg.art.roots = Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base
       vg.art.lowered.runtime ((List.range vg.art.src.roots.length).zip
@@ -621,8 +837,9 @@ private theorem cellsGrounded_witness_outcome_shapeT {V : Type u} [Ix.Kernel.Set
     exact plainExeOutcomeBig_noWrong hout hsafe
 
 private theorem cellsGrounded_witness_trailer_kept {V : Type u} [Ix.Kernel.SetTheory V]
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    {vg : VerifiedCellsExeGrounded} (w : CellsGroundedWitness exe limits ll vg)
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} (w : PlainWitnessCore exe extEnv? limits ll vg)
     (M : Model V w.lib.input.kernel.acc.env)
     (hOk : NatLibEntriesOk vg.art.src w.lib.entries)
     (hrootsEq : vg.art.roots = Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base
@@ -682,9 +899,10 @@ private theorem cellsGrounded_witness_trailer_kept {V : Type u} [Ix.Kernel.SetTh
       (cellsReplayEntriesCover_of_natLibEqns heqLib) (cellsNotLib0_spec w.notLib0) hcov hag
 
 private theorem cellsGrounded_witness_outcomes (V : Type u) [Ix.Kernel.SetTheory V]
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
-    (w : CellsGroundedWitness exe limits ll vg)
+    (w : PlainWitnessCore exe extEnv? limits ll vg)
     (hscalar : vg.isScalarShape = true)
     (hroleSome : vg.claim.roleTable = some roleTable) :
     let claim := cellsGroundedClaim vg roleTable limits
@@ -809,9 +1027,10 @@ private theorem cellsGrounded_witness_outcomes (V : Type u) [Ix.Kernel.SetTheory
   exact ⟨hadm, htr, hlay, hok, harity, hcanon, hOut, hTransfer, hKept⟩
 
 private theorem cellsGrounded_witness_outcomes_unconditional (V : Type u) [Ix.Kernel.SetTheory V]
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
-    (w : CellsGroundedWitness exe limits ll vg)
+    (w : PlainWitnessCore exe extEnv? limits ll vg)
     (hroleSome : vg.claim.roleTable = some roleTable) :
     let claim := cellsGroundedClaim vg roleTable limits
     Admits.{u} claim w.envBytes w.lib.input.kernel.acc ∧
@@ -956,9 +1175,10 @@ private theorem cellsGrounded_witness_outcomes_unconditional (V : Type u) [Ix.Ke
     exact ⟨hadm, htr, hlay, hok0, harity, hcanon, hOut, hTransfer, hKept⟩
 
 private theorem cellsGrounded_witness_outcomes_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
-    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
-    (w : CellsGroundedWitness exe limits ll vg)
+    (w : PlainWitnessCore exe extEnv? limits ll vg)
     (hroleSome : vg.claim.roleTable = some roleTable)
     (_hnoTrap : ∀ addr c, (addr, c) ∈ vg.art.src.roots →
       ∀ ns : List Nat, ns.length = arityOf vg.art.src c →
@@ -1037,7 +1257,7 @@ theorem cellsGrounded_core_sound (V : Type u) [Ix.Kernel.SetTheory V]
           ce.checked.bytes := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut, -, -⟩ :=
-    cellsGrounded_witness_outcomes V w hscalar hroleSome
+    cellsGrounded_witness_outcomes V (.ofV3 w) hscalar hroleSome
   let claim := cellsGroundedClaim vg roleTable limits
   have hexec : execImage w.ce.checked.bytes = w.ce.checked.bytes :=
     execImage_checked w.ce.checked
@@ -1094,7 +1314,7 @@ theorem cellsGrounded_core_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
           ce.checked.bytes := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut, -, -⟩ :=
-    cellsGrounded_witness_outcomes_shapeT V w hroleSome hnoTrap
+    cellsGrounded_witness_outcomes_shapeT V (.ofV3 w) hroleSome hnoTrap
   let claim := cellsGroundedClaim vg roleTable limits
   have hexec : execImage w.ce.checked.bytes = w.ce.checked.bytes :=
     execImage_checked w.ce.checked
@@ -1173,7 +1393,7 @@ theorem cellsGrounded_shipped_sound_of_trailer_kept (V : Type u) [Ix.Kernel.SetT
       Tier2 claim exe := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut, -, -⟩ :=
-    cellsGrounded_witness_outcomes V w hscalar hroleSome
+    cellsGrounded_witness_outcomes V (.ofV3 w) hscalar hroleSome
   have hTransfer : ∀ {img : ByteArray}, ExecAgree w.ce.checked.bytes img →
       ∀ {args : List (List Nat)}, ArgsOk args →
       ∀ {s_core s_img : ByteEval.State},
@@ -1248,7 +1468,7 @@ theorem cellsGrounded_shipped_sound_shapeT_of_trailer_kept (V : Type u) [Ix.Kern
       Tier2 claim exe := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut, -, -⟩ :=
-    cellsGrounded_witness_outcomes_shapeT V w hroleSome hnoTrap
+    cellsGrounded_witness_outcomes_shapeT V (.ofV3 w) hroleSome hnoTrap
   have hTransfer : ∀ {img : ByteArray}, ExecAgree w.ce.checked.bytes img →
       ∀ {args : List (List Nat)}, ArgsOk args →
       ∀ {s_core s_img : ByteEval.State},
@@ -1298,7 +1518,7 @@ theorem cellsGrounded_shipped_sound (V : Type u) [Ix.Kernel.SetTheory V]
       Tier2 claim exe := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, -, hTransfer, hKept⟩ :=
-    cellsGrounded_witness_outcomes V w hscalar hroleSome
+    cellsGrounded_witness_outcomes V (.ofV3 w) hscalar hroleSome
   obtain ⟨hTier1, hSafety⟩ := cells_shipped_tier1_of_trailer_transfer w.ce w.trailerOk hok harity
     hcanon hTransfer
   have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
@@ -1333,7 +1553,7 @@ theorem cellsGrounded_shipped_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
       Tier2 claim exe := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, -, hTransfer, hKept⟩ :=
-    cellsGrounded_witness_outcomes_shapeT V w hroleSome hnoTrap
+    cellsGrounded_witness_outcomes_shapeT V (.ofV3 w) hroleSome hnoTrap
   obtain ⟨hTier1, hSafety⟩ := cells_shipped_tier1_of_trailer_transferS w.ce w.trailerOk hok harity
     hcanon hTransfer
   have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
@@ -1341,12 +1561,71 @@ theorem cellsGrounded_shipped_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
   exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm, cellsGroundedParityFacts_of_witness w,
     layoutIs_cells_trailer hlay w.ce w.trailerOk, htr, hSafety, hTier1, hTier2⟩
 
+/-- Shared Mode-`0x03`/Mode-`0x04` unconditional shipped-ELF soundness core over
+`PlainWitnessCore`. -/
+private theorem cellsGrounded_shipped_of_core (V : Type u) [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {extEnv? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded}
+    (w : PlainWitnessCore exe extEnv? limits ll vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (acc : Src.KernelFront.Accepted)
+      (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      let claim := cellsGroundedClaim vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+      LayoutIs claim exe ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      CellsCoreSafety claim exe ∧
+      CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
+      Tier2 claim exe := by
+  obtain ⟨roleTable, hroleSome⟩ := Option.isSome_iff_exists.mp w.claimRoleSome
+  obtain ⟨hadm, htr, hlay, hok, harity, hcanon, -, hTransfer, hKept⟩ :=
+    cellsGrounded_witness_outcomes_unconditional V w hroleSome
+  obtain ⟨hTier1, hSafety⟩ := cells_shipped_tier1_of_trailer_transferS w.ce w.trailerOk hok harity
+    hcanon hTransfer
+  have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
+    cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer hKept
+  exact ⟨roleTable, w.envBytes, w.lib.input.kernel.acc, w.ce, hroleSome, w.envPin, hadm,
+    cellsGroundedParityFacts_of_core w, layoutIs_cells_trailer hlay w.ce w.trailerOk, htr,
+    hSafety, hTier1, hTier2⟩
+
+/-- **Unconditional Mode `0x03` shipped-ELF soundness with external-closure pinning (`R72`)**:
+directly from `verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg`, extracts the
+verified `roleTable`, pins `envBytes = b` whenever an external closure `extEnv? = some b` is
+supplied, and delivers `Admits`, `CellsGroundedParityFacts`, `LayoutIs claim exe`,
+`CellsTrailedFacts`, `CellsCoreSafety claim exe`, arbitrary-size `CellsFileTier1`, and full
+`Tier2 claim exe` (`SysAllowed ∧ ¬ Unspecified ∧ Kept`) on the shipped `.ix.cert` file `exe`. -/
+theorem cellsGrounded_shipped_sound_unconditional_extEnv (V : Type u) [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded}
+    (h : verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (acc : Src.KernelFront.Accepted)
+      (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      let claim := cellsGroundedClaim vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+      LayoutIs claim exe ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      CellsCoreSafety claim exe ∧
+      CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
+      Tier2 claim exe := by
+  obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
+  exact cellsGrounded_shipped_of_core V (.ofV3 w)
+
 /-- **Unconditional Mode `0x03` shipped-ELF soundness (scalar OR array-using, ZERO `hscalar`,
 ZERO `hnoTrap`, ZERO `hroleSome`)**: directly from `verifyCellsExeBytesGrounded exe extEnv? extEq?
 limits ll = .ok vg`, extracts the verified `roleTable` and delivers `Admits`,
 `CellsGroundedParityFacts`, `LayoutIs claim exe`, `CellsTrailedFacts`, `CellsCoreSafety claim exe`,
 arbitrary-size `CellsFileTier1`, and full `Tier2 claim exe` (`SysAllowed ∧ ¬ Unspecified ∧ Kept`)
-on the shipped `.ix.cert` file `exe`. Closes `R7-ixcc-deep-2` and `R16`. -/
+on the shipped `.ix.cert` file `exe` (preserving the pinned return tuple consumed by
+`IxCCArgument.V10ExeArgument`; see `cellsGrounded_shipped_sound_unconditional_extEnv` for the
+explicit `∀ b, extEnv? = some b → envBytes = b` pinning conjunct). Closes `R7-ixcc-deep-2` and
+`R16`. -/
 theorem cellsGrounded_shipped_sound_unconditional (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -1363,16 +1642,375 @@ theorem cellsGrounded_shipped_sound_unconditional (V : Type u) [Ix.Kernel.SetThe
       CellsCoreSafety claim exe ∧
       CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
       Tier2 claim exe := by
-  obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
-  obtain ⟨roleTable, hroleSome⟩ := Option.isSome_iff_exists.mp w.claimRoleSome
-  obtain ⟨hadm, htr, hlay, hok, harity, hcanon, -, hTransfer, hKept⟩ :=
-    cellsGrounded_witness_outcomes_unconditional V w hroleSome
-  obtain ⟨hTier1, hSafety⟩ := cells_shipped_tier1_of_trailer_transferS w.ce w.trailerOk hok harity
-    hcanon hTransfer
-  have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
-    cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer hKept
-  exact ⟨roleTable, w.envBytes, w.lib.input.kernel.acc, w.ce, hroleSome, hadm,
-    cellsGroundedParityFacts_of_witness w, layoutIs_cells_trailer hlay w.ce w.trailerOk, htr,
-    hSafety, hTier1, hTier2⟩
+  obtain ⟨roleTable, envBytes, acc, ce, hrt, -, hrest⟩ :=
+    cellsGrounded_shipped_sound_unconditional_extEnv V h
+  exact ⟨roleTable, envBytes, acc, ce, hrt, hrest⟩
+
+/-- **Unconditional Mode `0x03` shipped-ELF soundness with open extern table**: direct
+refinement corollary on `verifyCellsExeBytesGroundedWithExterns` (with explicit `extEnv?` pinning). -/
+theorem cellsGroundedWithExterns_shipped_sound_unconditional (V : Type u) [Ix.Kernel.SetTheory V]
+    {externTable : X86.ExternTable}
+    {extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String)}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded}
+    (h : verifyCellsExeBytesGroundedWithExterns externTable extractAddrNames
+      exe extEnv? extEq? limits ll = .ok vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (acc : Src.KernelFront.Accepted)
+      (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      let claim := cellsGroundedClaim vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+      LayoutIs claim exe ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      CellsCoreSafety claim exe ∧
+      CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
+      Tier2 claim exe :=
+  cellsGrounded_shipped_sound_unconditional_extEnv V
+    (verifyCellsExeBytesGroundedWithExterns_refines h)
+
+/-! ## Section 3: Mode `0x04` (`IsaTarget` + Feature Mask) Plain-Argv End-to-End Soundness -/
+
+/-- Canonical public `Claim` assembled from an accepted `VerifiedCellsExeGroundedV4`, role table,
+and kernel limits (definitionally equal to `cellsGroundedClaim vg.toV3 roleTable limits`). -/
+def cellsGroundedClaimV4 (vg : VerifiedCellsExeGroundedV4) (roleTable : Ixon.Address)
+    (limits : Ix.Kernel.Admission.Limits) : Claim :=
+  cellsGroundedClaim vg.toV3 roleTable limits
+
+/-- **Mode `0x04` verifier parity, policy, seed-closure, canonical-relevance, and `DefAsserts`
+facts** discharged directly by `verifyCellsExeBytesGroundedV4` (definitionally equal to
+`CellsGroundedParityFacts` on `vg.toV3`). -/
+def CellsGroundedParityFactsV4 (claim : Claim) (acc : Src.KernelFront.Accepted)
+    (vg : VerifiedCellsExeGroundedV4) (limits : Ix.Kernel.Admission.Limits)
+    (ll : Rt.Rc.Array.ListLayout) : Prop :=
+  CellsGroundedParityFacts.{u} claim acc vg.toV3 limits ll
+
+/-- **Unconditional Mode `0x04` plain-argv shipped-ELF soundness (`verifyCellsExeBytesGroundedV4`,
+scalar OR array-using, ZERO `hscalar`, ZERO `hnoTrap`, ZERO `hroleSome`)**: directly from
+`verifyCellsExeBytesGroundedV4 exe extEnv? extEq? limits ll = .ok vg`, extracts the verified
+`roleTable`, pins `envBytes = b` whenever an external closure `extEnv? = some b` is supplied,
+certifies all three Mode `0x04` ISA gates (`vg.isaTarget.allowsFeatures vg.requiredFeatures`,
+exact `programFeatures` match, and `(requiredIsaOf vg.art.backend.program).within vg.isaTarget`),
+and delivers `Admits`, `CellsGroundedParityFactsV4`, `LayoutIs claim exe`, `CellsTrailedFacts`,
+`CellsCoreSafety claim exe`, arbitrary-size `CellsFileTier1`, and full `Tier2 claim exe`
+(`SysAllowed ∧ ¬ Unspecified ∧ Kept`) on the shipped `.ix.cert` file `exe`. -/
+theorem cellsGroundedV4_shipped_sound_unconditional (V : Type u) [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGroundedV4}
+    (h : verifyCellsExeBytesGroundedV4 exe extEnv? extEq? limits ll = .ok vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (acc : Src.KernelFront.Accepted)
+      (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      vg.isaTarget.allowsFeatures vg.requiredFeatures = true ∧
+      Xv.Select.IsaTarget.programFeatures vg.art.backend.program = vg.requiredFeatures ∧
+      (requiredIsaOf vg.art.backend.program).within vg.isaTarget = true ∧
+      let claim := cellsGroundedClaimV4 vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFactsV4.{u} claim acc vg limits ll ∧
+      LayoutIs claim exe ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      CellsCoreSafety claim exe ∧
+      CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
+      Tier2 claim exe := by
+  obtain ⟨w⟩ := verifyCellsExeBytesGroundedV4_parts h
+  obtain ⟨roleTable, envBytes, acc, ce, hrt, hpin, hadm, hpar, hlay, htr, hsafe, h1, h2⟩ :=
+    cellsGrounded_shipped_of_core V (.ofV4 w)
+  exact ⟨roleTable, envBytes, acc, ce, hrt, hpin, w.isaAllowsFeats, w.actualFeatsEq,
+    w.requiredIsaWithin, hadm, hpar, hlay, htr, hsafe, h1, h2⟩
+
+/-- **Unconditional Mode `0x04` plain-argv shipped-ELF soundness with open extern table**:
+direct refinement corollary on `verifyCellsExeBytesGroundedV4WithExterns`. -/
+theorem cellsGroundedV4WithExterns_shipped_sound_unconditional (V : Type u) [Ix.Kernel.SetTheory V]
+    {externTable : X86.ExternTable}
+    {extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String)}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGroundedV4}
+    (h : verifyCellsExeBytesGroundedV4WithExterns externTable extractAddrNames
+      exe extEnv? extEq? limits ll = .ok vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (acc : Src.KernelFront.Accepted)
+      (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      vg.isaTarget.allowsFeatures vg.requiredFeatures = true ∧
+      Xv.Select.IsaTarget.programFeatures vg.art.backend.program = vg.requiredFeatures ∧
+      (requiredIsaOf vg.art.backend.program).within vg.isaTarget = true ∧
+      let claim := cellsGroundedClaimV4 vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFactsV4.{u} claim acc vg limits ll ∧
+      LayoutIs claim exe ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      CellsCoreSafety claim exe ∧
+      CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
+      Tier2 claim exe :=
+  cellsGroundedV4_shipped_sound_unconditional V
+    (verifyCellsExeBytesGroundedV4WithExterns_refines h)
+
+/-! ## Section 4: Formal Non-Vacuity Witnesses (Mode `0x03` & Mode `0x04`) -/
+
+section NonVacuity
+
+private def nvRoleTable : Ixon.Address := Ixon.Address.replicate 0x11
+
+private def nvClaim : CompileClaim := {
+  env := Ixon.Address.replicate 0x22
+  roleTable := some nvRoleTable
+  target := Ixon.Address.replicate 0x33
+  policy := cellsGroundedPolicy
+  abiArity := 1
+  elfHash := Ixon.Address.replicate 0x44
+}
+
+private def nvEnvBytes : ByteArray := ByteArray.mk #[0xE5, 0x01, 0x02]
+
+private def nvPayloadV3 : CellsGroundedPayload := {
+  isOpt := true
+  isaV3 := false
+  isStdin := false
+  stack := 65536
+  region := 1048576
+  rootNames := ["main"]
+  claimBytes := nvClaim.toClaimBytes
+  certBytes := ByteArray.mk #[0x04]
+  envBytes := nvEnvBytes
+  eqBytes := ByteArray.mk #[0x01]
+  shapeBytes := ByteArray.mk #[0x02]
+}
+
+private def nvAvx512Blob : X86.ExternBlob := {
+  symbolName := "nv_avx512_leaf"
+  codeHead := 0xC3
+  codeTail := []
+  retOffset := 0
+  abi := {
+    regArity := 1
+    argRegMask := 1
+    stackParamWords := 0
+    retRegs := 1
+    maxStackBytes := 0
+    isaFeatureMask := X86.isaMaskAvx512Ntt
+    ctRequired := false
+  }
+  codeHash64 := List.replicate 64 0xAA
+}
+
+private def nvAvx512Program : X86.Program := {
+  blocks := #[{ instructions := #[], terminator := .externBlob nvAvx512Blob }]
+  entry := 0
+}
+
+private def nvPayloadV4 : CellsGroundedPayloadV4 := {
+  isOpt := true
+  isaTarget := .avx512
+  requiredFeatures := Xv.Select.IsaTarget.programFeatures nvAvx512Program
+  isStdin := false
+  stack := 65536
+  region := 1048576
+  rootNames := ["main"]
+  claimBytes := nvClaim.toClaimBytes
+  certBytes := ByteArray.mk #[0x04]
+  envBytes := nvEnvBytes
+  eqBytes := ByteArray.mk #[0x01]
+  shapeBytes := ByteArray.mk #[0x02]
+}
+
+private def nvUnverifiedExternTable : X86.ExternTable :=
+  ⟨#[{ blob := nvAvx512Blob, specConstAddr := none, declNames := [], adapterTag := "direct" }]⟩
+
+private theorem nvBuiltIn_isCertified :
+    X86.IxMP.CertBlobs.isCertifiedBuiltInTable X86.IxMP.CertBlobs.ixmpBuiltInExternTable = true := by
+  unfold X86.IxMP.CertBlobs.isCertifiedBuiltInTable X86.IxMP.CertBlobs.isCertifiedBuiltInEntry
+  exact Array.all_eq_true.mpr fun i hi => Array.any_eq_true.mpr ⟨i, hi, decide_eq_true rfl⟩
+
+private theorem nvUnverified_notCertified :
+    X86.IxMP.CertBlobs.isCertifiedBuiltInTable nvUnverifiedExternTable = false := by
+  have hsym : ∀ x ∈ X86.IxMP.CertBlobs.ixmpBuiltInExternTable.entries.toList,
+      x.blob.symbolName ≠ nvAvx512Blob.symbolName := by
+    decide
+  have hnotEntry :
+      X86.IxMP.CertBlobs.isCertifiedBuiltInEntry
+        { blob := nvAvx512Blob, specConstAddr := none, declNames := [], adapterTag := "direct" } =
+        false := by
+    unfold X86.IxMP.CertBlobs.isCertifiedBuiltInEntry
+    cases h : X86.IxMP.CertBlobs.ixmpBuiltInExternTable.entries.any (fun x =>
+        decide (x = { blob := nvAvx512Blob, specConstAddr := none, declNames := [], adapterTag := "direct" })) with
+    | false => rfl
+    | true =>
+      obtain ⟨i, hi, heq⟩ := Array.any_eq_true.mp h
+      have hxe := of_decide_eq_true heq
+      have hne := hsym X86.IxMP.CertBlobs.ixmpBuiltInExternTable.entries[i]
+        (Array.getElem_mem_toList hi)
+      exact absurd (congrArg (fun e => e.blob.symbolName) hxe) hne
+  unfold X86.IxMP.CertBlobs.isCertifiedBuiltInTable nvUnverifiedExternTable
+  simp [hnotEntry]
+
+private theorem nvClaim_wf : nvClaim.WellFormed := by
+  unfold CompileClaim.WellFormed nvClaim
+  decide
+
+private theorem nvClaim_bytes_lt : nvClaim.toClaimBytes.size < Recheck.Codec.natBound := by
+  have h1 : nvClaim.env.hash.size = 64 := nvClaim.env.hash_size
+  have h2 : nvRoleTable.hash.size = 64 := nvRoleTable.hash_size
+  have h3 : nvClaim.target.hash.size = 64 := nvClaim.target.hash_size
+  have h4 : nvClaim.elfHash.hash.size = 64 := nvClaim.elfHash.hash_size
+  have h5 : CompileClaim.validatorHeader.size = 4 := rfl
+  have h6 : (CompileClaim.n0Bytes 1).size = 1 := rfl
+  have h7 : (Ixon.u8Bytes 1).size = 1 := rfl
+  have h8 : (Ixon.u8Bytes CompilePolicy.plainRc.toUInt8).size = 1 := rfl
+  have hsz : nvClaim.toClaimBytes.size = 263 := by
+    unfold CompileClaim.toClaimBytes CompileClaim.toPayloadBytes CompileClaim.optAddrBytes
+    change (CompileClaim.validatorHeader ++
+        (nvClaim.env.hash ++ (Ixon.u8Bytes 1 ++ nvRoleTable.hash) ++
+          nvClaim.target.hash ++ Ixon.u8Bytes CompilePolicy.plainRc.toUInt8 ++
+          CompileClaim.n0Bytes 1 ++ nvClaim.elfHash.hash)).size = 263
+    simp only [ByteArray.size_append, h1, h2, h3, h4, h5, h6, h7, h8]
+  rw [hsz]
+  decide
+
+private theorem nvPayloadV3_wf : nvPayloadV3.WellFormed := by
+  refine ⟨by decide, by decide, by decide, ?_, nvClaim_bytes_lt, by decide, by decide,
+    by decide, by decide⟩
+  intro s hs
+  simp only [nvPayloadV3, List.mem_singleton] at hs
+  subst hs
+  decide
+
+private theorem nvPayloadV4_wf : nvPayloadV4.WellFormed := by
+  refine ⟨by decide, by decide, by decide, ?_, nvClaim_bytes_lt, by decide, by decide,
+    by decide, by decide⟩
+  intro s hs
+  simp only [nvPayloadV4, List.mem_singleton] at hs
+  subst hs
+  decide
+
+private theorem nvDisjoint_v3_v4 :
+    (CellsGroundedPayloadV4.decode nvPayloadV3.encode).isOk = false := by
+  have hne : List.take CellsGroundedPayloadV4.headerBytes.length nvPayloadV3.encode.data.toList ≠
+      CellsGroundedPayloadV4.headerBytes := by
+    intro h
+    have h8 := congrArg (fun l => l[8]?) h
+    simp [nvPayloadV3, CellsGroundedPayload.encode, CellsGroundedPayload.headerBytes,
+      CellsGroundedPayloadV4.headerBytes, X86.Exe.Cert.certMagic,
+      IxCC.Exe.Cert.modeCellsGrounded, IxCC.Exe.Cert.modeCellsGroundedV4] at h8
+  have hstrip : CellsGroundedPayloadV4.stripHeader? nvPayloadV3.encode = none := by
+    unfold CellsGroundedPayloadV4.stripHeader?
+    exact ite_eq_right (fun h => (hne h).elim)
+  unfold CellsGroundedPayloadV4.decode
+  rw [hstrip]
+  rfl
+
+private theorem nvDisjoint_v4_v3 :
+    (CellsGroundedPayload.decode nvPayloadV4.encode).isOk = false := by
+  have hne : List.take CellsGroundedPayload.headerBytes.length nvPayloadV4.encode.data.toList ≠
+      CellsGroundedPayload.headerBytes := by
+    intro h
+    have h8 := congrArg (fun l => l[8]?) h
+    simp [nvPayloadV4, CellsGroundedPayloadV4.encode, CellsGroundedPayloadV4.headerBytes,
+      CellsGroundedPayload.headerBytes, X86.Exe.Cert.certMagic,
+      IxCC.Exe.Cert.modeCellsGrounded, IxCC.Exe.Cert.modeCellsGroundedV4] at h8
+  have hstrip : CellsGroundedPayload.stripHeader? nvPayloadV4.encode = none := by
+    unfold CellsGroundedPayload.stripHeader?
+    exact ite_eq_right (fun h => (hne h).elim)
+  unfold CellsGroundedPayload.decode
+  rw [hstrip]
+  rfl
+
+/-- **Formal Mode `0x03` verifier non-vacuity witness**: concretely inhabits the Mode `0x03`
+plain-argv payload codec (`decode`/`encode`), `CompileClaim` round-trip / well-formedness /
+`plainRc` / `roleTable.isSome`, `resolveCellsEnvBytes` pinning (and mismatch rejection), Mode
+`0x03`/`0x04` wire disjointness, built-in `ExternTable` refinement equivalence on
+`verifyCellsExeBytesGroundedWithExterns`, and fail-closed rejection of empty ELF bytes and
+unverified external `.ixffi` tables. -/
+theorem cellsGroundedV3_nonvacuity_witness :
+    CellsGroundedPayload.decode nvPayloadV3.encode = .ok nvPayloadV3 ∧
+    nvPayloadV3.isStdin = false ∧
+    CompileClaim.ofClaimBytes nvPayloadV3.claimBytes = some nvClaim ∧
+    nvClaim.checkWellFormed = true ∧
+    nvClaim.policy = cellsGroundedPolicy ∧
+    nvClaim.roleTable = some nvRoleTable ∧
+    resolveCellsEnvBytes nvPayloadV3 (some nvEnvBytes) = .ok nvEnvBytes ∧
+    resolveCellsEnvBytes nvPayloadV3 none = .ok nvEnvBytes ∧
+    (resolveCellsEnvBytes nvPayloadV3 (some (ByteArray.mk #[0x00]))).isOk = false ∧
+    (CellsGroundedPayloadV4.decode nvPayloadV3.encode).isOk = false ∧
+    (∀ (f : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+        (exe : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout),
+      verifyCellsExeBytesGroundedWithExterns X86.IxMP.CertBlobs.ixmpBuiltInExternTable f
+        exe extEnv? extEq? limits ll =
+        verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll) ∧
+    (verifyCellsExeBytesGrounded ByteArray.empty none none
+      Src.KernelFront.defaultLimits {}).isOk = false ∧
+    (∀ (f : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+        (exe : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout),
+      (verifyCellsExeBytesGroundedWithExterns nvUnverifiedExternTable f
+        exe extEnv? extEq? limits ll).isOk = false) := by
+  refine ⟨CellsGroundedPayload.decode_encode nvPayloadV3 nvPayloadV3_wf, rfl,
+    CompileClaim.ofClaimBytes_toClaimBytes nvClaim_wf, by decide, rfl, rfl,
+    rfl, rfl, by decide, nvDisjoint_v3_v4,
+    fun f exe extEnv? extEq? limits ll =>
+      IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_eq_of_builtIn
+        nvBuiltIn_isCertified f exe extEnv? extEq? limits ll,
+    by decide,
+    fun f exe extEnv? extEq? limits ll =>
+      IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_err_of_unverified
+        rfl nvUnverified_notCertified f exe extEnv? extEq? limits ll⟩
+
+/-- **Formal Mode `0x04` verifier non-vacuity witness**: concretely inhabits the Mode `0x04`
+plain-argv payload codec (`decode`/`encode`), non-trivial AVX-512 feature bitmask and all three
+ISA gates (`isaTarget.allowsFeatures`, exact `programFeatures`, `requiredIsaOf.within`) alongside
+negative ISA-escalation controls (`.modern` rejects the AVX-512 feature mask and program),
+`CompileClaim` + `roleTable` + `resolveCellsEnvBytes` pinning via `toV3View`, Mode `0x04`/`0x03`
+wire disjointness, built-in `ExternTable` refinement equivalence on
+`verifyCellsExeBytesGroundedV4WithExterns`, and fail-closed rejection of empty ELF bytes and
+unverified external `.ixffi` tables. -/
+theorem cellsGroundedV4_nonvacuity_witness :
+    CellsGroundedPayloadV4.decode nvPayloadV4.encode = .ok nvPayloadV4 ∧
+    nvPayloadV4.isStdin = false ∧
+    nvPayloadV4.isaTarget = .avx512 ∧
+    nvPayloadV4.requiredFeatures ≠ 0 ∧
+    nvPayloadV4.isaTarget.allowsFeatures nvPayloadV4.requiredFeatures = true ∧
+    Xv.Select.IsaTarget.programFeatures nvAvx512Program = nvPayloadV4.requiredFeatures ∧
+    (requiredIsaOf nvAvx512Program).within nvPayloadV4.isaTarget = true ∧
+    Xv.Select.IsaTarget.modern.allowsFeatures nvPayloadV4.requiredFeatures = false ∧
+    (requiredIsaOf nvAvx512Program).within .modern = false ∧
+    CompileClaim.ofClaimBytes nvPayloadV4.claimBytes = some nvClaim ∧
+    nvClaim.checkWellFormed = true ∧
+    nvClaim.policy = cellsGroundedPolicy ∧
+    nvClaim.roleTable = some nvRoleTable ∧
+    resolveCellsEnvBytes nvPayloadV4.toV3View (some nvEnvBytes) = .ok nvEnvBytes ∧
+    resolveCellsEnvBytes nvPayloadV4.toV3View none = .ok nvEnvBytes ∧
+    (resolveCellsEnvBytes nvPayloadV4.toV3View (some (ByteArray.mk #[0x00]))).isOk = false ∧
+    (CellsGroundedPayload.decode nvPayloadV4.encode).isOk = false ∧
+    (∀ (f : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+        (exe : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout),
+      verifyCellsExeBytesGroundedV4WithExterns X86.IxMP.CertBlobs.ixmpBuiltInExternTable f
+        exe extEnv? extEq? limits ll =
+        verifyCellsExeBytesGroundedV4 exe extEnv? extEq? limits ll) ∧
+    (verifyCellsExeBytesGroundedV4 ByteArray.empty none none
+      Src.KernelFront.defaultLimits {}).isOk = false ∧
+    (∀ (f : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+        (exe : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout),
+      (verifyCellsExeBytesGroundedV4WithExterns nvUnverifiedExternTable f
+        exe extEnv? extEq? limits ll).isOk = false) := by
+  refine ⟨CellsGroundedPayloadV4.decode_encode nvPayloadV4 nvPayloadV4_wf, rfl, rfl,
+    by decide, by decide, rfl, by decide, by decide, by decide,
+    CompileClaim.ofClaimBytes_toClaimBytes nvClaim_wf, by decide, rfl, rfl,
+    rfl, rfl, by decide, nvDisjoint_v4_v3,
+    fun f exe extEnv? extEq? limits ll =>
+      IxCC.Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns_eq_of_builtIn
+        nvBuiltIn_isCertified f exe extEnv? extEq? limits ll,
+    by decide,
+    fun f exe extEnv? extEq? limits ll =>
+      IxCC.Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns_err_of_unverified
+        rfl nvUnverified_notCertified f exe extEnv? extEq? limits ll⟩
+
+end NonVacuity
 
 end IxCC.Correct

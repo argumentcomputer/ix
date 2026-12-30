@@ -576,8 +576,8 @@ def minV7RbrBits : Nat := 261
 /-- Canonical Protocol `v7` inner-layer commitment parameters (`logBlowup = 3, capHeight = 0`). -/
 def defaultV7InnerCommitmentParameters : CommitmentParameters := ⟨3, 0⟩
 
-/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=187, qpow=28`, binary, `≤ 4,096` shards). -/
-def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 187, 0, 28⟩
+/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, mla=4, lfp=8, q=187, qpow=28`, contractive 16-ary, `≤ 4,096` shards). -/
+def defaultV7InnerFriParameters : FriParameters := ⟨8, 4, 187, 0, 28⟩
 
 /-- Canonical Protocol `v7` inner-layer contractive 8-ary FRI parameters (`lb=3, mla=3, lfp=8, q=187, qpow=28`, `≤ 4,096` shards). -/
 def defaultV7InnerHighArityFriParameters : FriParameters := ⟨8, 3, 187, 0, 28⟩
@@ -591,48 +591,43 @@ def defaultV7Ep1CommitmentParameters : CommitmentParameters := ⟨4, 0⟩
 /-- Canonical Protocol `v7` Endpoint 1 FRI parameters (`lb=4, q=136, qpow=28`, 8-ary, `lfp=8`, 1-shard). -/
 def defaultV7Ep1FriParameters : FriParameters := ⟨8, 3, 136, 0, 28⟩
 
-/-- Canonical Protocol `v7` inner-layer `lb=4` FRI parameters (`lb=4, q=142, qpow=28`, binary, `≤ 4,096` shards). -/
-def defaultV7InnerLb4FriParameters : FriParameters := ⟨0, 1, 142, 0, 28⟩
+/-- Canonical Protocol `v7` inner-layer `lb=4` FRI parameters (`lb=4, mla=4, lfp=8, q=142, qpow=28`, contractive 16-ary, `≤ 4,096` shards). -/
+def defaultV7InnerLb4FriParameters : FriParameters := ⟨8, 4, 142, 0, 28⟩
 
 /-- Explicit per-`logBlowup` minimum FRI query count for CertiFRI's proved Protocol `v7` / `v7-zk`
 128-bit QROM-Q1 `CDHZ25` presets (`stark_key::security::min_queries_for_log_blowup_v7_pq`):
-- `logBlowup = 3` (inner binary or high-arity `mla ∈ {3, 4}, lfp = 8`, `qpow = 28`, `≤ 4,096` shards): `187` queries;
-- `logBlowup = 4` (Endpoint 1 8-ary, `qpow = 28`, 1-shard): `136` queries (inner binary `lb=4`, `≤ 4,096` shards: `142`). -/
+- `logBlowup = 3` (inner contractive `mla ∈ {3, 4}, lfp = 8`, `qpow = 28`, `≤ 4,096` shards): `187` queries;
+- `logBlowup = 4` (Endpoint 1 8-ary `mla = 3, lfp = 8`, `qpow = 28`, 1-shard): `136` queries (inner contractive `lb=4`, `mla ∈ {3, 4}, lfp = 8`, `≤ 4,096` shards: `142`). -/
 def minQueriesForLogBlowupV7Pq : Nat → Option Nat
   | 3 => some 187
   | 4 => some 136
   | _ => none
 
-/-- Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1 `CDHZ25` presets
-(`stark_key::security::check_v7_proved_preset`, strict `P1-2.3` Lean↔Rust parity):
-- **Inner (`logBlowup = 3`, `≤ 4,096` shards):** `capHeight = 0`, `numQueries ≥ 187`,
-  `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`, with either binary
-  (`logFinalPolyLen = 0, maxLogArity = 1`) or contractive high-arity
-  (`logFinalPolyLen = 8, maxLogArity ∈ {3, 4}`).
-- **Inner (`logBlowup = 4`, `≤ 4,096` shards):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
-  `numQueries ≥ 142`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`.
-- **Endpoint 1 (`logBlowup = 4`, 1-shard):** `capHeight = 0`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
-  `numQueries = 136`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`. -/
+/-- Accept exactly CertiFRI's proved contractive Protocol `v7` / `v7-zk` 128-bit QROM-Q1 `CDHZ25`
+presets (`stark_key::security::check_v7_proved_preset` and `Ix.Cert.V7.meetsCdhz25Floor`, rejecting
+retired non-contractive binary `maxLogArity = 1` fail-closed):
+- **Inner (`logBlowup = 3`, `≤ 4,096` shards):** `capHeight = 0`, `logFinalPolyLen = 8`,
+  `maxLogArity ∈ {3, 4}`, `numQueries ≥ 187`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`.
+- **Inner (`logBlowup = 4`, `≤ 4,096` shards):** `capHeight = 0`, `logFinalPolyLen = 8`,
+  `maxLogArity ∈ {3, 4}`, `numQueries ≥ 142`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`.
+- **Endpoint 1 (`logBlowup = 4`, 1-shard):** `capHeight = 0`, `logFinalPolyLen = 8`,
+  `maxLogArity = 3`, `numQueries = 136`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`. -/
 def meetsV7ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   commitment.capHeight == 0 &&
+    fri.commitProofOfWorkBits == 0 &&
+    fri.queryProofOfWorkBits == 28 &&
     match commitment.logBlowup with
     | 3 =>
-      ((fri.logFinalPolyLen == 0 && fri.maxLogArity == 1) ||
-       (fri.logFinalPolyLen == 8 && (fri.maxLogArity == 3 || fri.maxLogArity == 4))) &&
-        187 ≤ fri.numQueries &&
-        fri.commitProofOfWorkBits == 0 &&
-        fri.queryProofOfWorkBits == 28
+      fri.logFinalPolyLen == 8 &&
+        (fri.maxLogArity == 3 || fri.maxLogArity == 4) &&
+        187 ≤ fri.numQueries
     | 4 =>
-      (fri.logFinalPolyLen == 0 &&
-        fri.maxLogArity == 1 &&
-        142 ≤ fri.numQueries &&
-        fri.commitProofOfWorkBits == 0 &&
-        fri.queryProofOfWorkBits == 28) ||
+      (fri.logFinalPolyLen == 8 &&
+        (fri.maxLogArity == 3 || fri.maxLogArity == 4) &&
+        142 ≤ fri.numQueries) ||
       (fri.logFinalPolyLen == 8 &&
         fri.maxLogArity == 3 &&
-        fri.numQueries == 136 &&
-        fri.commitProofOfWorkBits == 0 &&
-        fri.queryProofOfWorkBits == 28)
+        fri.numQueries == 136)
     | _ => false
 
 /-- Whether `(extensionDegree, protocolVersion, digestBytes, stage1Pinning, commitment, fri)`
@@ -659,7 +654,7 @@ def meetsSecurityFloorV7Pq128 (extensionDegree protocolVersion digestBytes : Nat
 
 theorem v7_inner_meets_128_pq :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = true := by
+      true 4 8 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = true := by
   decide
 
 theorem v7_inner_high_arity_meets_128_pq :
@@ -679,29 +674,39 @@ theorem v7_ep1_meets_128_pq :
 
 theorem v7_pq_rejects_v6_fp3 :
     meetsSecurityFloorV7Pq128 extensionDegreeV6 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
+      true 4 8 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
   decide
 
 theorem v7_pq_rejects_blake3_32b :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 32
-      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
+      true 4 8 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
   decide
 
 theorem v7_pq_rejects_unpinned :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      false 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
+      false 4 8 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
   decide
 
 theorem v7_inner_lb4_meets_128_pq :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 defaultV7Ep1CommitmentParameters defaultV7InnerLb4FriParameters = true := by
+      true 4 8 defaultV7Ep1CommitmentParameters defaultV7InnerLb4FriParameters = true := by
+  decide
+
+/-- Retired binary `mla = 1, lfp = 0` presets are rejected fail-closed (matching `Ix.Cert.V7.meetsCdhz25Floor`). -/
+theorem v7_pq_rejects_retired_mla1 :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 4 8 ⟨3, 0⟩ ⟨0, 1, 187, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 4 8 ⟨4, 0⟩ ⟨0, 1, 142, 0, 28⟩ = false ∧
+    meetsV7ProvedPreset ⟨3, 0⟩ ⟨0, 1, 187, 0, 28⟩ = false ∧
+    meetsV7ProvedPreset ⟨4, 0⟩ ⟨0, 1, 142, 0, 28⟩ = false := by
   decide
 
 /-- Finding 15C & CDHZ25 negative controls: off-preset, pre-CDHZ25, and pre-union-bound
 (`185`/`140`) tuples are rejected. -/
 theorem v7_pq_rejects_off_preset_bypasses :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨3, 0⟩ ⟨0, 1, 158, 0, 32⟩ = false ∧
+      true 4 8 ⟨3, 0⟩ ⟨8, 4, 158, 0, 32⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
@@ -709,11 +714,11 @@ theorem v7_pq_rejects_off_preset_bypasses :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 3 8 ⟨4, 0⟩ ⟨0, 3, 136, 0, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨3, 0⟩ ⟨0, 1, 174, 0, 28⟩ = false ∧
+      true 4 8 ⟨3, 0⟩ ⟨8, 4, 174, 0, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨3, 0⟩ ⟨0, 1, 185, 0, 28⟩ = false ∧
+      true 4 8 ⟨3, 0⟩ ⟨8, 4, 185, 0, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨4, 0⟩ ⟨0, 1, 140, 0, 28⟩ = false ∧
+      true 4 8 ⟨4, 0⟩ ⟨8, 4, 140, 0, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 3 8 ⟨4, 0⟩ ⟨8, 3, 130, 0, 28⟩ = false := by
   decide
@@ -722,13 +727,13 @@ theorem v7_pq_rejects_off_preset_bypasses :
 nonzero `commitProofOfWorkBits` on inner `lb = 3`/`lb = 4`, and EP-1 `q ≠ 136`. -/
 theorem v7_pq_rejects_cpow_and_fp6 :
     meetsSecurityFloorV7Pq128 6 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false ∧
+      true 4 8 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨3, 0⟩ ⟨0, 1, 187, 1, 28⟩ = false ∧
+      true 4 8 ⟨3, 0⟩ ⟨8, 4, 187, 1, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨3, 0⟩ ⟨0, 1, 190, 16, 28⟩ = false ∧
+      true 4 8 ⟨3, 0⟩ ⟨8, 4, 190, 16, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 1 0 ⟨4, 0⟩ ⟨0, 1, 142, 1, 28⟩ = false ∧
+      true 4 8 ⟨4, 0⟩ ⟨8, 4, 142, 1, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 3 8 ⟨4, 0⟩ ⟨8, 3, 137, 0, 28⟩ = false := by
   decide

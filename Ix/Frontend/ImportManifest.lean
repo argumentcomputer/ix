@@ -1294,7 +1294,7 @@ def checkDefense1NoAutoImplicit (source : String) (manifest : ImportManifestV1)
     throw "Pollack Defense 1: autoImplicit/relaxedAutoImplicit must be false"
   checkNoBannedAutoImplicitOptionStrict source
   match buildModuleIndex modStx with
-  | .error _ => pure ()
+  | .error e => throw s!"Pollack Defense 1: failed indexing module syntax: {e}"
   | .ok modIdx =>
     let baseEnv : IxElabEnv := knownNames.foldl (fun env nm =>
       env.addConst (.axiomInfo { cnst := { name := nm, levelParams := #[], type := Expr.mkProp }, isUnsafe := false }))

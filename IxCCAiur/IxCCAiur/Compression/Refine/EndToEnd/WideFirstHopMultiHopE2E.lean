@@ -1,5 +1,8 @@
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedCompressWrapMultiHopE2E
 import Ix.Cert.ProgramBridge.OuterPinnedSourceSound
+import Ix.Cert.ProgramBridge.SegOuterPinnedSourceSound
+import Ix.Cert.ProgramBridge.SegOuterLinkKey
+import Ix.Cert.MultiStark.Ep1Claim
 
 /-!
 # Multi-hop composition with a wide pinned first hop (`Refine.EndToEnd.WideFirstHopMultiHopE2E`)
@@ -29,12 +32,27 @@ file adds hops with that claim and the combinator over ladders that contain them
   its circuits.
 * `WideStatedHop`: a hop with the same 18-word claim and mirror statement, given by its outer
   specification and its per-hop soundness. This is the slot for the segmented hop 1.
+* `CompressWrapWideSegmentedPinnedHop`: the segmented counterpart of `CompressWrapWidePinnedHop`,
+  replacing `OuterLink`, `hS1`, and `hM0` with `SegOuterLink` and `hS16 : Pf.bounds.shards ≤ 2 ^ 16`
+  (allowing `Pf.bounds.messages > 0` with segmented ROM boundary messages), discharged at 124 bits
+  by `Ix.Cert.ProgramBridge.segOuterVerify_pinned_source_sound_bits_124` and instantiated from the
+  shipped hop-1 digest-pinned checks via `CompressWrapWideSegmentedPinnedHop.ofShippedHop1Checks`
+  (`OuterTiling2ShippedLink.shippedHop1_segOuterLink_of_checks`).
+* `WideStatedHopSegmented`: packages a `WideStatedHop` with its segmented multi-arity profile,
+  key, and acceptance equivalence (`Pinned.proofMessagesBytes` + `segPreamblePolicyOk`), coercing
+  to `LadderHop.stated` without modifying `LadderHop`'s constructors.
 * `LadderHop`: a wide pinned hop, a stated hop or any `CompressWrapNarrowHop`, with
   `LadderHop.toBound`.
 * `ladder_threeStage_multihop_heterogeneous_pcd_compose`: the heterogeneous three-stage
   combinator of `compressWrap_threeStage_multihop_heterogeneous_pcd_compose` over any
   `Fin (m + 1) → LadderHop`, with the same adversary model, the same `ChildKnowledgeAfter`
   assumption and the same bound shape (`workO / 2 ^ 123.7 + workI / 2 ^ 123 + ∑ κ`).
+* `ladder_threeStage_multihop_heterogeneous_pcd_compose_segmented`,
+  `shipped_wideSegmentedFirst_threeStage_multihop_heterogeneous_pcd_compose`,
+  `shipped_wideSegmentedFirst_threeStage_4hop_heterogeneous_pcd_compose`, and
+  `shipped_hop1_segmented_4hop_pcd_compose_of_checks`: the segmented Hop-1 multi-hop combinators
+  composing a `WideStatedHopSegmented` / `CompressWrapWideSegmentedPinnedHop` (including the
+  `836727cf...` digest-pinned hop-1 check bridge) with arbitrary or shipped tiling2 tails.
 * `firstLadder h0 tail`: any first hop followed by shipped hops; the combinator applies to it
   as it stands.
 * `shipped_wideFirst_threeStage_multihop_heterogeneous_pcd_compose` and its four-hop instance:
@@ -872,6 +890,422 @@ theorem shipped_wideFirst_threeStage_4hop_heterogeneous_pcd_compose
 theorem shippedFourHopLadder_zero (h1 : CompressWrapWidePinnedHop) (h2 h3 : ShippedPinnedHop)
     (h4 : ShippedNarrowHop) : shippedFourHopLadder h1 h2 h3 h4 0 = .wide h1 := rfl
 
+/-! ## Segmented Hop-1 variants (`CompressWrapWideSegmentedPinnedHop` / `WideStatedHopSegmented`) -/
+
+/-- Outer specification of a segmented pinned multi-arity batch hop (`stage1Pinning = true`,
+`key.toPinnedSystem = some sysO`, any shard bound `≤ 2 ^ 16`, unrestricted `P.bounds.messages`
+admitting segmented ROM boundary messages): runs `P.verifyBytesPinnedOf` on the proof's embedded
+messages (`Ix.Cert.MultiStark.Pinned.proofMessagesBytes`) and checks Ix's message and row policies
+(`segPreamblePolicyOk`). -/
+noncomputable def wideSegmentedOuterPinnedSpec (P : Profile) (kO : Key)
+    (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
+    {verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvO : ComputesByteVerifier (fixedCheckOf P kO sysO TO)
+      (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+        ByteQueries.pinnedBatchQueries sysO.fri.numQueries P.bounds.shards) verifyM) :
+    ThreeStageOuterSpec Digest (Digest × PinnedBatch) where
+  setupO := keygenRoot sysO TO
+  queryBoundSetupO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
+  setupO_queryBound := queryBound_keygenRootComp .v6Batch sysO TO
+  vkBytesO := fun dO => encodeKey (keyWith kO dO)
+  attemptO := fun dO cp => (dO, pinnedBatchOf cp.2)
+  verifyO := verifyM
+  queryBoundVerifyO :=
+    fixedRootQueries GoldilocksExt3.starkModel sysO TO +
+      ByteQueries.pinnedBatchQueries sysO.fri.numQueries P.bounds.shards
+  verifyO_queryBound := hvO.queryBound
+  OuterAccepts := fun dO cp l =>
+    (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+      P.verifyBytesPinnedOf G (encodeKey (keyWith kO dO)) cp.1
+        (Ix.Cert.MultiStark.Pinned.proofMessagesBytes cp.2) cp.2 = true) ∧
+    segPreamblePolicyOk kO (pinnedBatchOf cp.2).batch.preamble = true
+  outerAccepts_dlookup := fun dO cp _ l₁ l₂ hl => by
+    constructor <;> rintro ⟨⟨G, hG, hacc⟩, hpol⟩
+    · exact ⟨⟨G, fun x y hxy => hG x y ((hl x).trans hxy), hacc⟩, hpol⟩
+    · exact ⟨⟨G, fun x y hxy => hG x y ((hl x).symm.trans hxy), hacc⟩, hpol⟩
+  outerAccepts_prefix_anti := fun {dO cp l₁ l₂} hpre ⟨⟨G, hG, hacc⟩, hpol⟩ =>
+    ⟨⟨G, fun x y hxy => hG x y (dlookup_of_prefix hxy hpre), hacc⟩, hpol⟩
+  OuterStmt := fun _ cp =>
+    BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysO TO Goldilocks.toZMod
+      P.bounds (pinnedBatchOf cp.2).batch.preamble
+
+/-- Lift `SegOuterSourceHolds` and a `WideStatementRootMirrorProvider` to the wide mirror statement
+`OuterWideCompressWrapMirrorLenientHolds`. -/
+theorem wideSegmentedSourceHolds_to_compressWrap_wide_lenient
+    {source : Aiur.Generic.Source Fp} {entry : String} {key : Key}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
+    (L : SegOuterLink source entry key sys T idx (tupleArgs (widths := [8, 8]))
+      (tupleWords (widths := [8, 8])))
+    (prov : WideStatementRootMirrorProvider source entry L.cert.compiled.Retained)
+    {pre : BatchPreamble Goldilocks Digest} (h : SegOuterSourceHolds L pre) :
+    OuterWideCompressWrapMirrorLenientHolds idx pre := by
+  intro reserved stmtDig hclaims
+  obtain ⟨value, heap, calls, hobs, -, hfb⟩ := h reserved stmtDig hclaims
+  exact prov.refines hobs hfb
+
+/-- **A segmented pinned multi-arity batch hop with a wide `SegOuterLink`** (`stage1Pinning = true`,
+`key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`, `Pf.bounds.shards ≤ 2 ^ 16`, with
+NO `Pf.bounds.messages = 0` restriction so proofs carrying segmented ROM boundary messages are
+admitted). Matches the segmented batch circuits of shipped Hop 1 (`836727cf...`). -/
+structure CompressWrapWideSegmentedPinnedHop where
+  source : Aiur.Generic.Source Fp
+  entry : String
+  idx : ℕ
+  balance : Bool
+  Pf : Profile
+  pre : Preset
+  hpre : pre = .balanced ∨ pre = .ultraZk
+  hS16 : Pf.bounds.shards ≤ 2 ^ 16
+  vkBytes : ByteArray
+  key : Key
+  sys : System Goldilocks Digest
+  T : FixedTrace Goldilocks
+  LO : SegOuterLink source entry key sys T idx (tupleArgs (widths := [8, 8]))
+    (tupleWords (widths := [8, 8]))
+  prov : WideStatementRootMirrorProvider source entry LO.cert.compiled.Retained
+  hdec : decodeKey vkBytes = some key
+  hsys : key.toPinnedSystem = some sys
+  hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
+
+/-- **A segmented statement-root hop with the wide 18-word claim**: packages a `WideStatedHop`
+together with its segmented multi-arity profile `Pf` (`Pf.bounds.shards ≤ 2 ^ 16`, unrestricted
+`Pf.bounds.messages` allowing segmented ROM boundary messages), key `key`, and explicit acceptance
+characterization (`Pinned.proofMessagesBytes` + `segPreamblePolicyOk`). Embeds into `LadderHop` via
+`LadderHop.stated` without modifying `LadderHop`'s constructors. -/
+structure WideStatedHopSegmented where
+  Pf : Profile
+  hS16 : Pf.bounds.shards ≤ 2 ^ 16
+  key : Key
+  hop : WideStatedHop
+  load_eq : hop.load = transcriptLoad .v6Batch (Pf.bounds.shards + 1)
+  loadCap_eq : hop.loadCap = Pf.bounds.shards + 1
+  isTransparent_eq : hop.isTransparent = true
+  outerAccepts_iff : ∀ (dO : Digest) (cp : ByteArray × ByteArray) (l : Log ByteAns),
+    hop.spec.OuterAccepts dO cp l ↔
+      (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+        Pf.verifyBytesPinnedOf G (encodeKey (keyWith key dO)) cp.1
+          (Ix.Cert.MultiStark.Pinned.proofMessagesBytes cp.2) cp.2 = true) ∧
+      segPreamblePolicyOk key (pinnedBatchOf cp.2).batch.preamble = true
+
+namespace WideStatedHopSegmented
+
+/-- Underlying `WideStatedHop`. -/
+def toWideStatedHop (h : WideStatedHopSegmented) : WideStatedHop := h.hop
+
+/-- Embed as a `LadderHop` (`LadderHop.stated h.hop`). -/
+def toLadderHop (h : WideStatedHopSegmented) : LadderHop := .stated h.hop
+
+theorem toLadderHop_wideIdx (h : WideStatedHopSegmented) :
+    h.toLadderHop.wideIdx? = some h.hop.idx := rfl
+
+theorem toLadderHop_vkBytes (h : WideStatedHopSegmented) :
+    h.toLadderHop.vkBytes = h.hop.vkBytes := rfl
+
+theorem toLadderHop_isTransparent (h : WideStatedHopSegmented) :
+    h.toLadderHop.isTransparent = true := h.isTransparent_eq
+
+end WideStatedHopSegmented
+
+namespace CompressWrapWideSegmentedPinnedHop
+
+noncomputable def setupQueries (h : CompressWrapWideSegmentedPinnedHop) : ℕ :=
+  fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
+
+noncomputable def verifyQueries (h : CompressWrapWideSegmentedPinnedHop) : ℕ :=
+  fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+    ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
+
+def load (h : CompressWrapWideSegmentedPinnedHop) : DomainSep.KeyedInput → ℕ :=
+  transcriptLoad .v6Batch (h.Pf.bounds.shards + 1)
+
+theorem load_le (h : CompressWrapWideSegmentedPinnedHop) (x : DomainSep.KeyedInput) :
+    h.load x ≤ h.Pf.bounds.shards + 1 :=
+  transcriptLoad_le .v6Batch _ x
+
+noncomputable def specOf (h : CompressWrapWideSegmentedPinnedHop)
+    {verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvO : ComputesByteVerifier (fixedCheckOf h.Pf h.key h.sys h.T)
+      (fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+        ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards) verifyM) :
+    ThreeStageOuterSpec Digest (Digest × PinnedBatch) :=
+  (wideSegmentedOuterPinnedSpec h.Pf h.key h.sys h.T hvO).withStmt
+    (fun _ cp => OuterWideCompressWrapMirrorLenientHolds h.idx
+      (pinnedBatchOf cp.2).batch.preamble)
+
+def Sound124 (h : CompressWrapWideSegmentedPinnedHop)
+    (spec : ThreeStageOuterSpec Digest (Digest × PinnedBatch)) : Prop :=
+  ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+    (∀ vk, (adv vk).QueryBound Q) →
+    (∀ vk, (adv vk).QueryCost h.load W) →
+    ∀ output : A → ByteArray × ByteArray,
+      prob (fun out l =>
+          spec.OuterAccepts out.1.1 (output out.1.2) l ∧
+          ¬ spec.OuterStmt out.1.1 (output out.1.2))
+        (byteExperiment spec.verifyO
+          (spec.setupO.bind fun ko => (adv (spec.vkBytesO ko)).bind fun a => .pure (ko, a))
+          (fun p => spec.attemptO p.1 (output p.2))) [] ≤
+        (((h.setupQueries + Q) + h.verifyQueries + W : ℕ) : ℝ) / 2 ^ 124
+
+/-- **124-bit per-hop discharge for a segmented wide pinned hop** via
+`Ix.Cert.ProgramBridge.segOuterVerify_pinned_source_sound_bits_124`. -/
+theorem exists_sound (h : CompressWrapWideSegmentedPinnedHop) :
+    ∃ (verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvO : ComputesByteVerifier (fixedCheckOf h.Pf h.key h.sys h.T)
+        (fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+          ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards) verifyM),
+      h.Sound124 (h.specOf hvO) := by
+  obtain ⟨vO, hvO, hObs⟩ :=
+    segOuterVerify_pinned_source_sound_bits_124 h.hpre h.hS16 h.LO h.hdec h.hsys h.hkc
+  refine ⟨vO, hvO, ?_⟩
+  intro A adv Q W hQ hW output
+  dsimp only [specOf, wideSegmentedOuterPinnedSpec, ThreeStageOuterSpec.withStmt,
+    setupQueries, verifyQueries]
+  refine le_trans ?_ (hObs A adv Q W hQ hW
+    (fun a => ((output a).1, Ix.Cert.MultiStark.Pinned.proofMessagesBytes (output a).2,
+      (output a).2)))
+  exact prob_mono (fun out l hE =>
+    ⟨hE.1, fun hsrc => hE.2
+      (wideSegmentedSourceHolds_to_compressWrap_wide_lenient h.LO h.prov hsrc)⟩) _ _
+
+noncomputable def verifyM (h : CompressWrapWideSegmentedPinnedHop) :
+    Digest × PinnedBatch → OracleComp ByteAns Bool :=
+  Classical.choose h.exists_sound
+
+theorem verifyM_computes (h : CompressWrapWideSegmentedPinnedHop) :
+    ComputesByteVerifier (fixedCheckOf h.Pf h.key h.sys h.T)
+      (fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
+        ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards) h.verifyM :=
+  Classical.choose (Classical.choose_spec h.exists_sound)
+
+noncomputable def spec (h : CompressWrapWideSegmentedPinnedHop) :
+    ThreeStageOuterSpec Digest (Digest × PinnedBatch) :=
+  h.specOf h.verifyM_computes
+
+theorem sound_124 (h : CompressWrapWideSegmentedPinnedHop) : h.Sound124 h.spec :=
+  Classical.choose_spec (Classical.choose_spec h.exists_sound)
+
+/-- Convert a `CompressWrapWideSegmentedPinnedHop` to a `WideStatedHopSegmented` (with 124-bit
+per-hop soundness and segmented ROM boundary-message acceptance). -/
+noncomputable def toWideStatedHopSegmented (h : CompressWrapWideSegmentedPinnedHop) :
+    WideStatedHopSegmented where
+  Pf := h.Pf
+  hS16 := h.hS16
+  key := h.key
+  hop := WideStatedHop.ofSound124 h.idx h.vkBytes h.setupQueries h.verifyQueries h.load
+    (h.Pf.bounds.shards + 1) h.load_le h.spec rfl rfl rfl h.sound_124
+  load_eq := rfl
+  loadCap_eq := rfl
+  isTransparent_eq := rfl
+  outerAccepts_iff := fun _ _ _ => Iff.rfl
+
+/-- Convert directly to a `WideStatedHop`. -/
+noncomputable def toWideStatedHop (h : CompressWrapWideSegmentedPinnedHop) : WideStatedHop :=
+  h.toWideStatedHopSegmented.hop
+
+/-- Convert directly to a `LadderHop` (`LadderHop.stated`). -/
+noncomputable def toLadderHop (h : CompressWrapWideSegmentedPinnedHop) : LadderHop :=
+  h.toWideStatedHopSegmented.toLadderHop
+
+/-- **Shipped wide Hop-1 (`836727cf...`) constructor from runnable checks**, matching
+`OuterTiling2ShippedLink.shippedHop1_segOuterLink_of_checks` (via
+`segOuterLink_formalKey_of_checks_cert` and `Ep1Claim.pinnedTiling2Hop1VkDigest`, avoiding the
+unrelated `OuterTiling2PinnedVkBridge` import) for any multi-arity profile `Pf` with
+`Pf.bounds.shards ≤ 2 ^ 16` (and unrestricted `Pf.bounds.messages`, admitting segmented ROM
+boundary messages). -/
+theorem ofShippedHop1Checks
+    {src : Aiur.Generic.Source Fp} {groups : List (String × List String)}
+    {id : String → Except String ℕ}
+    {cert : CompiledCertOf src _root_.MultiStark.compressWrapEntry id}
+    {ex : Aiur.Execution.Export Fp} {key1 : Key} {sys1 : System Goldilocks Digest}
+    {balance : Bool} {Pf : Profile} {pre : Preset}
+    (hb : buildExportedOf src _root_.MultiStark.compressWrapEntry groups = .ok ⟨id, cert⟩)
+    (hex : src.exportExecution [_root_.MultiStark.compressWrapEntry] = .ok ex)
+    (hk : segOuterKeyOfCertOf OuterProfile.compact.fri cert ex
+      (callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry) = .ok key1)
+    (hsys : key1.toPinnedSystem = some sys1)
+    (hlink : segOuterLinkChecksB OuterProfile.compact.fri (certBytecodeOf cert ex)
+      (callableIndexFast (certBytecodeOf cert ex)) cert.plan key1 = true)
+    (hchk : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex))
+      (callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry) = true)
+    (hdig : Blake3.hash (encodeKey key1) = Ix.Cert.MultiStark.Ep1Claim.pinnedTiling2Hop1VkDigest)
+    (hpre : pre = .balanced ∨ pre = .ultraZk)
+    (hS16 : Pf.bounds.shards ≤ 2 ^ 16)
+    (hkc : Pf.keyChecksPinnedImported pre (encodeKey key1)
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys1
+        (outerTables OuterProfile.compact.fri (certBytecodeOf cert ex))) balance true = true)
+    (prov : WideStatementRootMirrorProvider src _root_.MultiStark.compressWrapEntry
+      cert.compiled.Retained) :
+    Blake3.hash (encodeKey key1) = Ix.Cert.MultiStark.Ep1Claim.pinnedTiling2Hop1VkDigest ∧
+    ∃ h : CompressWrapWideSegmentedPinnedHop,
+      h.source = src ∧
+      h.entry = _root_.MultiStark.compressWrapEntry ∧
+      h.idx = callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry ∧
+      h.vkBytes = encodeKey key1 ∧
+      h.key = key1 ∧
+      h.sys = sys1 ∧
+      h.Pf = Pf ∧
+      h.pre = pre := by
+  have hlink' := hlink
+  rw [Ix.Cert.IxVMBridge.callableIndexFast_eq] at hlink'
+  obtain ⟨L, hL⟩ := segOuterLink_formalKey_of_checks_cert (widths := [8, 8]) hb hex hk hsys
+    hlink' hchk
+  have hprovL : WideStatementRootMirrorProvider src _root_.MultiStark.compressWrapEntry
+      L.cert.compiled.Retained := by
+    have hEq :
+        WideStatementRootMirrorProvider src _root_.MultiStark.compressWrapEntry
+          L.cert.compiled.Retained =
+        WideStatementRootMirrorProvider src _root_.MultiStark.compressWrapEntry
+          cert.compiled.Retained :=
+      congrArg (fun p : (Σ i : String → Except String ℕ,
+          CompiledCertOf src _root_.MultiStark.compressWrapEntry i) =>
+        WideStatementRootMirrorProvider src _root_.MultiStark.compressWrapEntry
+          p.2.compiled.Retained) hL
+    exact hEq ▸ prov
+  refine ⟨hdig, {
+    source := src
+    entry := _root_.MultiStark.compressWrapEntry
+    idx := callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry
+    balance := balance
+    Pf := Pf
+    pre := pre
+    hpre := hpre
+    hS16 := hS16
+    vkBytes := encodeKey key1
+    key := key1
+    sys := sys1
+    T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys1
+      (outerTables OuterProfile.compact.fri (certBytecodeOf cert ex))
+    LO := L
+    prov := hprovL
+    hdec := segOuterKeyOfCertOf_decode hk
+    hsys := hsys
+    hkc := hkc
+  }, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+end CompressWrapWideSegmentedPinnedHop
+
+/-- **The heterogeneous three-stage combinator with a segmented wide first hop**
+(`WideStatedHopSegmented`, admitting `Pf.bounds.messages > 0` with segmented ROM boundary messages)
+followed by any `m + 1` ladder hops. -/
+theorem ladder_threeStage_multihop_heterogeneous_pcd_compose_segmented
+    {m : ℕ} (h0 : WideStatedHopSegmented) (tail : Fin (m + 1) → LadderHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    LadderHeterogeneousPcdConclusion (Fin.cons h0.toLadderHop tail) kA TA sysA kV TV sysV idxV
+      rowCap AggrRel InnerFails :=
+  ladder_threeStage_multihop_heterogeneous_pcd_compose (Fin.cons h0.toLadderHop tail) hInner
+
+/-- **A ladder with a segmented wide first hop followed by shipped tiling2 hops.** -/
+def wideSegmentedFirstLadder {m : ℕ} (h0 : WideStatedHopSegmented)
+    (tail : Fin (m + 1) → ShippedMultiHop) : Fin (m + 1 + 1) → LadderHop :=
+  firstLadder h0.toLadderHop tail
+
+/-- **The combinator on a ladder with a segmented wide first hop and `m + 1` shipped hops.** -/
+theorem shipped_wideSegmentedFirst_threeStage_multihop_heterogeneous_pcd_compose
+    {m : ℕ} (h0 : WideStatedHopSegmented) (tail : Fin (m + 1) → ShippedMultiHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    LadderHeterogeneousPcdConclusion (wideSegmentedFirstLadder h0 tail) kA TA sysA kV TV sysV idxV
+      rowCap AggrRel InnerFails :=
+  ladder_threeStage_multihop_heterogeneous_pcd_compose_segmented h0
+    (fun i => .narrow (tail i).toCompressWrapNarrowHop) hInner
+
+/-- **The shipped 4-hop ladder with a segmented wide Hop 1** (segmented `CompressWrap`, two pinned
+tiling2 hops, and the terminal tiling2 outer hop). -/
+def shippedFourHopLadderSegmented (h1 : WideStatedHopSegmented) (h2 h3 : ShippedPinnedHop)
+    (h4 : ShippedNarrowHop) : Fin 4 → LadderHop :=
+  wideSegmentedFirstLadder (m := 2) h1
+    ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4]
+
+theorem shippedFourHopLadderSegmented_zero (h1 : WideStatedHopSegmented) (h2 h3 : ShippedPinnedHop)
+    (h4 : ShippedNarrowHop) :
+    shippedFourHopLadderSegmented h1 h2 h3 h4 0 = h1.toLadderHop := rfl
+
+/-- **The combinator on the 4-hop shipped ladder with segmented Hop 1.** -/
+theorem shipped_wideSegmentedFirst_threeStage_4hop_heterogeneous_pcd_compose
+    (h1 : WideStatedHopSegmented) (h2 h3 : ShippedPinnedHop) (h4 : ShippedNarrowHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    LadderHeterogeneousPcdConclusion (shippedFourHopLadderSegmented h1 h2 h3 h4) kA TA sysA kV TV
+      sysV idxV rowCap AggrRel InnerFails :=
+  shipped_wideSegmentedFirst_threeStage_multihop_heterogeneous_pcd_compose h1
+    ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4] hInner
+
+/-- **End-to-end 4-hop shipped-checks segmented composition**: plugs
+`OuterTiling2ShippedLink.shippedHop1_segOuterLink_of_checks` (via
+`CompressWrapWideSegmentedPinnedHop.ofShippedHop1Checks`) directly into
+`shipped_wideSegmentedFirst_threeStage_4hop_heterogeneous_pcd_compose`, pinning the segmented Hop-1
+verifying key digest to `pinnedTiling2Hop1VkDigest` (`836727cf...`) with unrestricted
+`Pf.bounds.messages` (admitting segmented ROM boundary messages). -/
+theorem shipped_hop1_segmented_4hop_pcd_compose_of_checks
+    {src : Aiur.Generic.Source Fp} {groups : List (String × List String)}
+    {id : String → Except String ℕ}
+    {cert : CompiledCertOf src _root_.MultiStark.compressWrapEntry id}
+    {ex : Aiur.Execution.Export Fp} {key1 : Key} {sys1 : System Goldilocks Digest}
+    {balance : Bool} {Pf : Profile} {pre : Preset}
+    (hb : buildExportedOf src _root_.MultiStark.compressWrapEntry groups = .ok ⟨id, cert⟩)
+    (hex : src.exportExecution [_root_.MultiStark.compressWrapEntry] = .ok ex)
+    (hk : segOuterKeyOfCertOf OuterProfile.compact.fri cert ex
+      (callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry) = .ok key1)
+    (hsys : key1.toPinnedSystem = some sys1)
+    (hlink : segOuterLinkChecksB OuterProfile.compact.fri (certBytecodeOf cert ex)
+      (callableIndexFast (certBytecodeOf cert ex)) cert.plan key1 = true)
+    (hchk : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex))
+      (callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry) = true)
+    (hdig : Blake3.hash (encodeKey key1) = Ix.Cert.MultiStark.Ep1Claim.pinnedTiling2Hop1VkDigest)
+    (hpre : pre = .balanced ∨ pre = .ultraZk)
+    (hS16 : Pf.bounds.shards ≤ 2 ^ 16)
+    (hkc : Pf.keyChecksPinnedImported pre (encodeKey key1)
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys1
+        (outerTables OuterProfile.compact.fri (certBytecodeOf cert ex))) balance true = true)
+    (prov : WideStatementRootMirrorProvider src _root_.MultiStark.compressWrapEntry
+      cert.compiled.Retained)
+    (h2 h3 : ShippedPinnedHop) (h4 : ShippedNarrowHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    Blake3.hash (encodeKey key1) = Ix.Cert.MultiStark.Ep1Claim.pinnedTiling2Hop1VkDigest ∧
+    ∃ h1 : WideStatedHopSegmented,
+      h1.Pf = Pf ∧
+      h1.key = key1 ∧
+      h1.hop.vkBytes = encodeKey key1 ∧
+      h1.hop.idx = callableIndexFast (certBytecodeOf cert ex) _root_.MultiStark.compressWrapEntry ∧
+      LadderHeterogeneousPcdConclusion (shippedFourHopLadderSegmented h1 h2 h3 h4) kA TA sysA kV TV
+        sysV idxV rowCap AggrRel InnerFails := by
+  obtain ⟨hpin, hseg, -, -, hidx, hvk, hkey, -, hPf, -⟩ :=
+    CompressWrapWideSegmentedPinnedHop.ofShippedHop1Checks hb hex hk hsys hlink hchk hdig
+      hpre hS16 hkc prov
+  exact ⟨hpin, hseg.toWideStatedHopSegmented, hPf, hkey, hvk, hidx,
+    shipped_wideSegmentedFirst_threeStage_4hop_heterogeneous_pcd_compose
+      hseg.toWideStatedHopSegmented h2 h3 h4 hInner⟩
+
 /-! ## Axiom fences -/
 
 /-- info: 'Refine.EndToEnd.WideFirstHopMultiHopE2E.LadderHop.toBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -885,5 +1319,21 @@ theorem shippedFourHopLadder_zero (h1 : CompressWrapWidePinnedHop) (h2 h3 : Ship
 /-- info: 'Refine.EndToEnd.WideFirstHopMultiHopE2E.shipped_wideFirst_threeStage_4hop_heterogeneous_pcd_compose' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms shipped_wideFirst_threeStage_4hop_heterogeneous_pcd_compose
+
+/-- info: 'Refine.EndToEnd.WideFirstHopMultiHopE2E.CompressWrapWideSegmentedPinnedHop.sound_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapWideSegmentedPinnedHop.sound_124
+
+/-- info: 'Refine.EndToEnd.WideFirstHopMultiHopE2E.CompressWrapWideSegmentedPinnedHop.ofShippedHop1Checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapWideSegmentedPinnedHop.ofShippedHop1Checks
+
+/-- info: 'Refine.EndToEnd.WideFirstHopMultiHopE2E.ladder_threeStage_multihop_heterogeneous_pcd_compose_segmented' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ladder_threeStage_multihop_heterogeneous_pcd_compose_segmented
+
+/-- info: 'Refine.EndToEnd.WideFirstHopMultiHopE2E.shipped_hop1_segmented_4hop_pcd_compose_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shipped_hop1_segmented_4hop_pcd_compose_of_checks
 
 end Refine.EndToEnd.WideFirstHopMultiHopE2E

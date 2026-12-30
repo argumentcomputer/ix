@@ -2,8 +2,9 @@ import Ix.Cert.MultiStark.Ep1ProfileSpec
 import Ix.Cert.MultiStark.OuterZkCompiled
 import Ix.Cert.MultiStark.Ep1WhirTerminal
 import Ix.Cert.MultiStarkRefinement.ProgramPin
+import Ix.Cert.Aggr.V7OuterQromCapstone
 
-/-! # Mode `0x03` 5-Profile + `CertiWHIR` `<500 KiB` Terminal + Sharded `KernelReplay` Test Suite (`Tests.Ix.Ep1ProfilesTests`)
+/-! # Mode `0x03` 5-Profile + `CertiWHIR` `<500 KiB` Terminal + 0.6 Executed Capstones Test Suite (`Tests.Ix.Ep1ProfilesTests`)
 
 Executable & compile-time (`#guard` / `#print axioms`) regression suite covering:
 1. All **5** Mode `0x03` Endpoint-1 profiles (`fast`, `fastLb5`, `compact`, `balanced`, `zk`)
@@ -11,13 +12,17 @@ Executable & compile-time (`#guard` / `#print axioms`) regression suite covering
 2. Exact `4,096`-shard `CDHZ25` parameters (`187` / `142` / `136` / `112`), `v7J .zk [84,61,49,41]`
    (`479 KiB`) & `cdhz25 .zk [86,63,50,41]` (`489 KiB`), `OuterProfileWire` 138 B round-trip
    and negative controls;
-3. `OuterZkCompiled` 5-profile dispatch (`verifyEp1ClaimTiling2Profile`) + negative controls +
-   `verifyEp1ClaimTiling2_profile_closed_ep1` + `V7ZkRomHvzkGuarantee`;
-4. `Ep1WhirTerminal` real pure-Lean `CertiWHIR` ZOOK MSB proof acceptance + bad mode / bad
+3. `OuterZkCompiled` key-pinned Mode `0x03` dispatch (`verifyEp1ClaimTiling2Profile`) + fail-closed
+   `.fast` rejection (`verifyEp1ClaimTiling2Profile_rejects_fast`) +
+   `verifyEp1ClaimTiling2_profile_closed_ep1` + genuine `V7ZkRomHvzkGuarantee` (`Fp5Model + Salt64`);
+4. `V7OuterQromCapstone` 0.6.0 executed-verifier capstones (`verifyV7Envelope_qrom128_capstone`,
+   `verifyV7ZkEnvelope_hvzk_capstone`, `verifyBoundWhirV2_transparent_qrom128_capstone`,
+   `verifyBoundWhirV2_zk_qrom128_hvzk_capstone`) and abstract conditional QROM lift;
+5. `Ep1WhirTerminal` real pure-Lean `CertiWHIR` ZOOK MSB proof acceptance + bad mode / bad
    version / trailing byte / oversized / 1-bit flip / `P0-1.1` forgery rejection;
-5. `ProgramPin` `64 B` `B2M16` `Address` & `packDigest16` migration sanity checks;
-6. Live execution of `Scripts/KernelReplay.lean --self-test` and `Scripts/Ep1/Accept.lean --self-test`;
-7. Strict `#guard_msgs in #print axioms` fences (`⊆ [propext, Classical.choice, Quot.sound]`).
+6. `ProgramPin` `64 B` `B2M16` `Address` & `packDigest16` migration sanity checks;
+7. Live execution of `Scripts/KernelReplay.lean --self-test` and `Scripts/Ep1/Accept.lean --self-test`;
+8. Strict `#guard_msgs in #print axioms` fences (`⊆ [propext, Classical.choice, Quot.sound]`).
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`.
 -/
@@ -78,10 +83,12 @@ open Cryptix.CertiWHIR
     (OuterProfileWire.decode (bs.set! 9 (if p.isZk then 32 else 64))).isOk == false
   | .error _ => false
 
--- `OuterZkCompiled` 5-profile malformed frame & wrong-VK negative controls
+-- `OuterZkCompiled` 5-profile malformed frame, wrong-VK & fail-closed `.fast` negative controls
 #guard Ep1Mode03Profile.all.all fun p =>
   !verifyEp1ClaimTiling2Profile p ByteArray.empty &&
   !verifyEp1ClaimTiling2Profile p (encodeEp1Frame "wrong-vk".toUTF8 "claim".toUTF8 "proof".toUTF8)
+#guard Ep1Mode03Profile.fast.pinnedVkDigest?.isNone
+#guard !verifyEp1ClaimTiling2Profile .fast (encodeEp1Frame "any-vk".toUTF8 "any-claim".toUTF8 "any-proof".toUTF8)
 
 -- `Ep1WhirTerminal` real proof + bad mode / version / trailing / P0-1.1 forgery rejection
 #guard match smallValidZkOutput with
@@ -111,9 +118,45 @@ open Cryptix.CertiWHIR
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2_profile_closed_ep1
 
+/-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_fast' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_fast
+
 /-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds
+
+/-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.v6Fp3RomHvzkLegacyBundle_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.OuterZkCompiled.v6Fp3RomHvzkLegacyBundle_holds
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_conditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_conditional
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.legacyV6_verifyEp1ClaimTiling2_terminalSound_transparent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.legacyV6_verifyEp1ClaimTiling2_terminalSound_transparent
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.legacyV6_verifyEp1ClaimTiling2_terminalSound_zk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.legacyV6_verifyEp1ClaimTiling2_terminalSound_zk
 
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.verifyEp1WhirZkTerminal_guards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -183,6 +226,16 @@ def runAll : IO UInt32 := do
     else
       failed := failed + 1
       IO.eprintln s!"[FAIL] profile={p.cliName} meets128BitPq={spec.meets128BitPq} wireOk={wireOk}"
+
+  -- Check 1b: Fail-closed unpinned `.fast` rejection on `verifyEp1ClaimTiling2Profile`
+  let fastRej := !verifyEp1ClaimTiling2Profile .fast ByteArray.empty &&
+    !verifyEp1ClaimTiling2Profile .fast (encodeEp1Frame "vk".toUTF8 "claim".toUTF8 "proof".toUTF8)
+  if fastRej then
+    passed := passed + 1
+    IO.println "[PASS] OuterZkCompiled.verifyEp1ClaimTiling2Profile rejects unpinned .fast fail-closed"
+  else
+    failed := failed + 1
+    IO.eprintln "[FAIL] OuterZkCompiled.verifyEp1ClaimTiling2Profile failed to reject unpinned .fast"
 
   -- Check 2: Real WHIR ZOOK MSB prove + verify + negative controls + P0-1.1 forgery rejection
   match smallValidZkOutput with

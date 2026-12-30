@@ -73,14 +73,16 @@ open Refine.LenientG
 open Refine (Canon natV natCast_inj p FieldArgsBounded callBound
   RepBytes RepU64List RepU64ListList repU64ListList_mono)
 open Refine.Aggr
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 AllowedParams64 allowedV64 allowedA64 b2m16Addr
+  b2m16KeyDigest addr64V addr64Word addr64Word_eq addr64Word_lt addr64Words16
+  addr64_eq_of_words16 projectValue_addr64V)
 open Refine.StarkVerifier (SysOk OodKeyOk ClaimsTotalOk ClaimsShort readSystem_extra_ok
   pinsInputOk_of_pinsOk validBytes_encodeBatchProof
   batchClaims_toL circuitsL_toL extssL_toL closurePairsBoundsLeaf_closed
   fixedRowWeightsWithRom_of_cover)
 open Refine.ProofDes (headersL proofsL messagesL roundL extsL countBound)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
-open Refine.EndToEnd.CompiledIxVMAggrExecution (ChildClaim childWidth checkChildKey)
-open Ix.Cert.ProgramBridge (claimFpOf_digestPair)
+open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq)
@@ -91,15 +93,14 @@ open WireBridgeG.MirrorStrict (verifyRootBytesStrictDerivedWeakG
   fixedChild_pinnedWeak_of_acceptsG)
 open RefineG.AggrSlice (TracePred TracePredMono VerifyBatchAtLeafG VerifyBatchFixedLeafG
   ChildObservedGF BatchObsG obsFnG_of_sharedCalls
-  verify_child_observedGF verify_child_fixedG fixed_batch_entryG verify_child_fixed_observedGF
-  aggrVerifyChildBytesGWithLog_snd_subset)
+  verify_child_observedGF verify_child_fixedG fixed_batch_entryG verify_child_fixed_observedGF)
 
 open private Refine.StarkVerifier.ofBytes_byteListToUInt8List
   Refine.StarkVerifier.shardRowsCheck_bounds
   from IxCCAiur.Compression.Refine.StarkVerifier.BatchBoundsProof
 
-open private Refine.Aggr.FixedKeyDigest.assertion Refine.Aggr.FixedKeyDigest.code
-  Refine.Aggr.FixedKeyDigest.word
+open private Refine.Aggr.FixedKeyDigest.packLe4Code Refine.Aggr.FixedKeyDigest.assertion
+  Refine.Aggr.FixedKeyDigest.code Refine.Aggr.FixedKeyDigest.word
   from IxCCAiur.Compression.Refine.Aggr.FixedKeyDigest
 
 open private Refine.Aggr.FixedShardLoop.roots
@@ -195,12 +196,12 @@ private def allSafeSyms : List String :=
     "Aggregation::aggr_claim_digest",
     "Aggregation::aggr_assert_digest",
     "StarkIO::read_byte_stream",
-    "Blake3::hash",
-    "Blake3::pack_digest",
+    "B2M16::hash",
+    "B2M16::pack_digest",
     "Aggregation::aggr_read_address",
     "ProofDeserialize::read_u64",
-    "Aggregation::aggr_pack_address",
-    "UInt64::to_field" ]
+    "UInt64::to_field",
+    "UInt8::to_field" ]
 
 private theorem allSafeSyms_ok :
     allSafeSyms.all RefineG.StarkVerifier.isSafeSym = true := by
@@ -231,55 +232,168 @@ private theorem drop_policyG {s : Source F} {G : ByteOracleFn}
     ObsFn s.world name args h r h' cs :=
   (obsFnG_toObsFn_of_staticFree_batch hfree hmem ob).1
 
-private theorem keyDigest_stepG {s : Source F} {G : ByteOracleFn} {i n : Nat}
-    {name msg : String} {rest : Aiur.Generic.Expr F} {v r : SourceValue F}
+private theorem toField_idG {s : Source F} {G : ByteOracleFn}
+    (htf : sharedCalls s MultiStarkSource.Aggregate.source ["UInt8::to_field"] = true)
+    {x y : SourceValue F} {m m' : Heap F} {cs : List (Call F)} {lg : List V6Entry}
+    (ev : ObsFnV6 s.world G "UInt8::to_field" [x] m y m' cs lg) :
+    y = x ∧ m' = m := by
+  have obW := dropW (obsFnG_of_sharedCalls htf (by simp) ev) (by decide +kernel)
+  obtain ⟨rfl, rfl, -⟩ := MultiStarkSource.Aggregate.Obs.«UInt8::to_field».obs obW
+  exact ⟨rfl, rfl⟩
+
+private theorem packLe4_specG {s : Source F} {G : ByteOracleFn}
+    (hp : FixedDispatch.matchesFunction s "FixedIxvmKey::pack_le4"
+      Refine.Aggr.FixedKeyDigest.packLe4Code = true)
+    (htf : sharedCalls s MultiStarkSource.Aggregate.source ["UInt8::to_field"] = true)
+    {b0 b1 b2 b3 : UInt8} {y : SourceValue F} {m m' : Heap F}
+    {cs : List (Call F)} {lg : List V6Entry}
+    (ev : ObsFnV6 s.world G "FixedIxvmKey::pack_le4"
+      [IxVM.Refinement.Ingress.bv b0, IxVM.Refinement.Ingress.bv b1,
+       IxVM.Refinement.Ingress.bv b2, IxVM.Refinement.Ingress.bv b3] m y m' cs lg) :
+    y = natV (b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat) ∧ m' = m := by
+  have d := ObsFnG.function_inv (s := s) (FixedDispatch.lookup_of_match hp)
+    (by simp [FixedDispatch.closureOf, Refine.Aggr.FixedKeyDigest.packLe4Code,
+      ControlLower.hasControl]) (by decide) ev
+  simp only [FixedDispatch.closureOf, Refine.Aggr.FixedKeyDigest.packLe4Code,
+    List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_left] at d
+  have evalVarToField : ∀ {nm : String} {u : UInt8} {z : SourceValue F} {m0 m1 : Heap F}
+      {c0 : List (Call F)} {l0 : List V6Entry},
+      ([("b0", IxVM.Refinement.Ingress.bv b0), ("b1", IxVM.Refinement.Ingress.bv b1),
+        ("b2", IxVM.Refinement.Ingress.bv b2), ("b3", IxVM.Refinement.Ingress.bv b3)] :
+          Environment F Nat).find? (·.1 == nm) = some (nm, IxVM.Refinement.Ingress.bv u) →
+      ObsExprG s.world v6IsOracle (V6OracleRel G) []
+        [("b0", IxVM.Refinement.Ingress.bv b0), ("b1", IxVM.Refinement.Ingress.bv b1),
+         ("b2", IxVM.Refinement.Ingress.bv b2), ("b3", IxVM.Refinement.Ingress.bv b3)]
+        (.call "UInt8::to_field" (some []) [.var nm]) m0 z m1 c0 l0 →
+      z = .field (u.toNat : F) ∧ m1 = m0 := by
+    intro nm u z m0 m1 c0 l0 hlook dc
+    obtain ⟨vs, mh, _, _, _, _, args, call, _, _⟩ := dc.call_inv
+    rw [instanceName_plain_some] at call
+    obtain ⟨u0, us0, m0', _, _, _, _, rfl, dv, anil, _, _⟩ := args.cons_inv
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := anil.nil_inv
+    obtain ⟨hl, rfl, rfl, rfl⟩ := dv.var_inv
+    have hvu := (Prod.mk.inj (Option.some.inj (hl.symm.trans hlook))).2
+    subst hvu
+    exact toField_idG htf call
+  obtain ⟨lhs3, rhs3, m3, _, _, _, _, d2, d3, op3, _, _⟩ := d.binary_inv
+  obtain ⟨lhs2, rhs2, m2, _, _, _, _, d1, d2r, op2, _, _⟩ := d2.binary_inv
+  obtain ⟨lhs1, rhs1, m1, _, _, _, _, d0, d1r, op1, _, _⟩ := d1.binary_inv
+  obtain ⟨rfl, rfl⟩ := evalVarToField (u := b0) rfl d0
+  obtain ⟨c1l, c1r, m1', _, _, _, _, dl1, dr1, om1, _, _⟩ := d1r.binary_inv
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := dl1.literal_inv
+  obtain ⟨rfl, rfl⟩ := evalVarToField (u := b1) rfl dr1
+  obtain rfl := IxVM.Refinement.Ingress.binop_mul om1
+  obtain rfl := IxVM.Refinement.Ingress.binop_add op1
+  obtain ⟨c2l, c2r, m2', _, _, _, _, dl2, dr2, om2, _, _⟩ := d2r.binary_inv
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := dl2.literal_inv
+  obtain ⟨rfl, rfl⟩ := evalVarToField (u := b2) rfl dr2
+  obtain rfl := IxVM.Refinement.Ingress.binop_mul om2
+  obtain rfl := IxVM.Refinement.Ingress.binop_add op2
+  obtain ⟨c3l, c3r, m3', _, _, _, _, dl3, dr3, om3, _, _⟩ := d3.binary_inv
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := dl3.literal_inv
+  obtain ⟨rfl, rfl⟩ := evalVarToField (u := b3) rfl dr3
+  obtain rfl := IxVM.Refinement.Ingress.binop_mul om3
+  obtain rfl := IxVM.Refinement.Ingress.binop_add op3
+  refine ⟨?_, rfl⟩
+  simp only [natV, Value.field.injEq]
+  push_cast
+  ring
+
+private theorem keyDigest_stepG {s : Source F} {G : ByteOracleFn} {a : Addr64} {k n : Nat}
+    (hk : k < 16) {name msg : String} {rest : Aiur.Generic.Expr F} {v r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)} {log : List V6Entry}
+    (hp : FixedDispatch.matchesFunction s "FixedIxvmKey::pack_le4"
+      Refine.Aggr.FixedKeyDigest.packLe4Code = true)
+    (htf : sharedCalls s MultiStarkSource.Aggregate.source ["UInt8::to_field"] = true)
     (ok : Refine.Aggr.FixedKeyDigest.word s name n = true)
-    (ev : ObsExprG s.world v6IsOracle (V6OracleRel G) [] [("actual", v)]
-      (Refine.Aggr.FixedKeyDigest.assertion i name msg rest) h r h' calls log) :
-    Canon n ∧ projectValue v i = .ok (natV n) ∧
-      ObsExprG s.world v6IsOracle (V6OracleRel G) [] [("actual", v)] rest h r h' calls log := by
+    (ev : ObsExprG s.world v6IsOracle (V6OracleRel G) [] [("a", addr64V a), ("actual", v)]
+      (Refine.Aggr.FixedKeyDigest.assertion k name msg rest) h r h' calls log) :
+    addr64Word a k = n ∧
+      ∃ calls' log', ObsExprG s.world v6IsOracle (V6OracleRel G) []
+        [("a", addr64V a), ("actual", v)] rest h r h' calls' log' := by
   obtain ⟨bound, lit⟩ := Bool.and_eq_true_iff.mp ok
-  obtain ⟨_, _, _, _, _, _, _, eq, pat, tail, rfl, rfl⟩ := ev.letValue_inv
+  obtain ⟨_, _, _, _, _, _, _, eq, pat, tail, _, _⟩ := ev.letValue_inv
   obtain ⟨_, args, app⟩ := eq.builtin_inv
-  obtain ⟨_, _, _, _, _, _, _, rfl, idx, restArgs, rfl, rfl⟩ := args.cons_inv
-  obtain ⟨_, varObs, proj⟩ := idx.index_inv
-  obtain ⟨lookup, rfl, rfl, rfl⟩ := varObs.var_inv
-  cases lookup
-  obtain ⟨_, _, _, _, _, _, _, rfl, constObs, last, rfl, rfl⟩ := restArgs.cons_inv
+  obtain ⟨_, _, _, _, _, _, _, rfl, callExpr, restArgs, _, _⟩ := args.cons_inv
+  obtain ⟨vs, mh, _, _, _, _, cargs, call, _, _⟩ := callExpr.call_inv
+  rw [instanceName_plain_some] at call
+  have evalIdx : ∀ {i : Nat} (hi : i < 64) {z : SourceValue F} {m0 m1 : Heap F}
+      {c0 : List (Call F)} {l0 : List V6Entry},
+      ObsExprG s.world v6IsOracle (V6OracleRel G) [] [("a", addr64V a), ("actual", v)]
+        (.index (.var "a") i) m0 z m1 c0 l0 →
+      z = IxVM.Refinement.Ingress.bv a[i] ∧ m1 = m0 := by
+    intro i hi z m0 m1 c0 l0 di
+    obtain ⟨va, dv, pr⟩ := di.index_inv
+    obtain ⟨hl, rfl, rfl, rfl⟩ := dv.var_inv
+    cases hl
+    rw [projectValue_addr64V a i hi] at pr
+    exact ⟨(Except.ok.inj pr).symm, rfl⟩
+  obtain ⟨u0, us0, m0, _, _, _, _, rfl, di0, a1, _, _⟩ := cargs.cons_inv
+  obtain ⟨u1, us1, m1, _, _, _, _, rfl, di1, a2, _, _⟩ := a1.cons_inv
+  obtain ⟨u2, us2, m2, _, _, _, _, rfl, di2, a3, _, _⟩ := a2.cons_inv
+  obtain ⟨u3, us3, m3, _, _, _, _, rfl, di3, a4, _, _⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := a4.nil_inv
+  obtain ⟨rfl, rfl⟩ := evalIdx (by omega) di0
+  obtain ⟨rfl, rfl⟩ := evalIdx (by omega) di1
+  obtain ⟨rfl, rfl⟩ := evalIdx (by omega) di2
+  obtain ⟨rfl, rfl⟩ := evalIdx (by omega) di3
+  obtain ⟨rfl, rfl⟩ := packLe4_specG hp htf call
+  obtain ⟨_, _, _, _, _, _, _, rfl, constObs, last, _, _⟩ := restArgs.cons_inv
   obtain ⟨rfl, rfl, rfl, rfl⟩ := constObs.global_literal_inv (eq_of_isLiteral lit)
   obtain ⟨rfl, rfl, rfl, rfl⟩ := last.nil_inv
-  obtain ⟨rfl, rfl⟩ := Builtin.assertEq_inv app
+  obtain ⟨heq, rfl⟩ := Builtin.assertEq_inv app
   obtain rfl := matchPattern_wildcard_inv pat
-  exact ⟨lt_p_of_lt32 (of_decide_eq_true bound), proj, tail⟩
+  have hwd : addr64Word a k =
+      (a[4 * k]'(by omega)).toNat + 256 * (a[4 * k + 1]'(by omega)).toNat +
+      65536 * (a[4 * k + 2]'(by omega)).toNat + 16777216 * (a[4 * k + 3]'(by omega)).toNat := by
+    rw [addr64Word_eq a ⟨k, hk⟩]; simp [addr64Words16]
+  rw [← hwd] at heq
+  simp only [List.nil_append] at tail
+  exact ⟨natCast_inj (lt_p_of_lt32 (addr64Word_lt a k))
+    (lt_p_of_lt32 (of_decide_eq_true bound)) (Value.field.inj heq), _, _, tail⟩
 
-/-- Oracle-parametric twin of `Refine.Aggr.FixedKeyDigest.eq_of_obs`. The body of
-`FixedIxvmKey::assert_vk_digest` performs eight constant assertions and makes no function calls. -/
+/-- Oracle-parametric twin of `Refine.Aggr.FixedKeyDigest.eq_of_obs`. An accepting invocation of
+`FixedIxvmKey::assert_vk_digest` on a represented 64-byte `B2M16` address forces full 64-byte
+equality with `expected`. -/
 theorem fixedKeyDigest_eq_of_obsG {s : Source F} {G : ByteOracleFn}
-    {d expected : Digest32Words} {r : SourceValue F} {h h' : Heap F}
+    {a expected : Addr64} {v r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)} {log : List V6Entry}
-    (ok : FixedKeyDigest.check s expected = true) (hd : WordsCanon d)
-    (ev : ObsFnV6 s.world G "FixedIxvmKey::assert_vk_digest" [wordsV d] h r h' calls log) :
-    d = expected := by
+    (ok : FixedKeyDigest.check s expected = true) (ha : RepAddr64 h a v)
+    (ev : ObsFnV6 s.world G "FixedIxvmKey::assert_vk_digest" [v] h r h' calls log) :
+    a = expected := by
   simp only [FixedKeyDigest.check, Bool.and_eq_true, and_assoc] at ok
-  obtain ⟨hfn, w0, w1, w2, w3, w4, w5, w6, w7⟩ := ok
-  have a0 := ObsFnG.function_inv (s := s) (FixedDispatch.lookup_of_match hfn)
+  obtain ⟨hfn, hp, htf, w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15⟩ := ok
+  have d0 := ObsFnG.function_inv (s := s) (FixedDispatch.lookup_of_match hfn)
     (by simp [FixedDispatch.closureOf, Refine.Aggr.FixedKeyDigest.code,
       Refine.Aggr.FixedKeyDigest.assertion, ControlLower.hasControl]) (by decide) ev
   simp only [FixedDispatch.closureOf, Refine.Aggr.FixedKeyDigest.code, List.map_cons,
-    List.map_nil, List.zip_cons_cons, List.zip_nil_left] at a0
-  obtain ⟨b0, p0, a1⟩ := keyDigest_stepG w0 a0
-  obtain ⟨b1, p1, a2⟩ := keyDigest_stepG w1 a1
-  obtain ⟨b2, p2, a3⟩ := keyDigest_stepG w2 a2
-  obtain ⟨b3, p3, a4⟩ := keyDigest_stepG w3 a3
-  obtain ⟨b4, p4, a5⟩ := keyDigest_stepG w4 a4
-  obtain ⟨b5, p5, a6⟩ := keyDigest_stepG w5 a5
-  obtain ⟨b6, p6, a7⟩ := keyDigest_stepG w6 a6
-  obtain ⟨b7, p7, _⟩ := keyDigest_stepG w7 a7
-  apply Eq.symm
-  apply proj8_wordsV ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩ hd
-  intro i hi
-  interval_cases i <;> assumption
+    List.map_nil, List.zip_cons_cons, List.zip_nil_left] at d0
+  obtain ⟨va, m0, bs0, _, _, _, _, dload, mt0, a0, _, _⟩ := d0.letValue_inv
+  obtain ⟨pv, dvar, hld⟩ := dload.load_inv
+  obtain ⟨hl, rfl, rfl, rfl⟩ := dvar.var_inv
+  cases hl
+  rw [ha.load] at hld
+  cases hld
+  obtain rfl := matchPattern_bind_inv mt0
+  obtain ⟨e0,  _, _, a1⟩  := keyDigest_stepG (by omega) hp htf w0  a0
+  obtain ⟨e1,  _, _, a2⟩  := keyDigest_stepG (by omega) hp htf w1  a1
+  obtain ⟨e2,  _, _, a3⟩  := keyDigest_stepG (by omega) hp htf w2  a2
+  obtain ⟨e3,  _, _, a4⟩  := keyDigest_stepG (by omega) hp htf w3  a3
+  obtain ⟨e4,  _, _, a5⟩  := keyDigest_stepG (by omega) hp htf w4  a4
+  obtain ⟨e5,  _, _, a6⟩  := keyDigest_stepG (by omega) hp htf w5  a5
+  obtain ⟨e6,  _, _, a7⟩  := keyDigest_stepG (by omega) hp htf w6  a6
+  obtain ⟨e7,  _, _, a8⟩  := keyDigest_stepG (by omega) hp htf w7  a7
+  obtain ⟨e8,  _, _, a9⟩  := keyDigest_stepG (by omega) hp htf w8  a8
+  obtain ⟨e9,  _, _, a10⟩ := keyDigest_stepG (by omega) hp htf w9  a9
+  obtain ⟨e10, _, _, a11⟩ := keyDigest_stepG (by omega) hp htf w10 a10
+  obtain ⟨e11, _, _, a12⟩ := keyDigest_stepG (by omega) hp htf w11 a11
+  obtain ⟨e12, _, _, a13⟩ := keyDigest_stepG (by omega) hp htf w12 a12
+  obtain ⟨e13, _, _, a14⟩ := keyDigest_stepG (by omega) hp htf w13 a13
+  obtain ⟨e14, _, _, a15⟩ := keyDigest_stepG (by omega) hp htf w14 a14
+  obtain ⟨e15, _, _, _⟩   := keyDigest_stepG (by omega) hp htf w15 a15
+  apply addr64_eq_of_words16
+  intro k
+  fin_cases k <;> assumption
 
 /-! ## Section 2: Fixed-Key Oracle-Reaching Callee Interface (`FixedCalleesG`) -/
 
@@ -1333,41 +1447,25 @@ theorem verifyBatchBytesPinnedWeakOf_of_childAcceptedG_sizeLt (G : ByteOracleFn)
       restDerivedBQG, hrest, beq_self_eq_true, Bool.and_self]
   exact verifyBatchBytesPinnedWeakOf_of_strictDerivedG G h hk hkey hunseg hwt hbounds
 
-/-- Oracle-parametric twin of `Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult`, recording
-query-log inclusion of `aggrVerifyChildBytesGWithLog` into `log`. -/
-def ChildResultG (G : ByteOracleFn) (ap : AllowedParams) (ad : Digest32Words)
-    (c : ByteArray × ByteArray × ByteArray) (log : List V6Entry) : Prop :=
-  ∃ kind dig, ChildClaim ap ad c kind dig ∧
-    aggrVerifyChildBytesG G kind ap.ixvmVkDigest ap.selfVkDigest
-      (CompressWrapSpec.ofUInt8List c.1.data.toList)
-      (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
-      (CompressWrapSpec.ofUInt8List c.2.2.data.toList) = 1 ∧
-    (∀ e ∈ (aggrVerifyChildBytesGWithLog G kind ap.ixvmVkDigest ap.selfVkDigest
-      (CompressWrapSpec.ofUInt8List c.1.data.toList)
-      (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
-      (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2, e ∈ log) ∧
-    (checkChildKey c.1 (childWidth kind) = true →
-      WireBridgeG.FixedChild.verifyBatchBytesPinnedWeakOf G c.1 c.2.1 c.2.2 = true)
-
 /-- Oracle-parametric twin of `Refine.Aggr.FixedParent.Child`, tracking exact query-log inclusion
-into `log` for both recursive and fixed-key leaf children. -/
-def ChildG (G : ByteOracleFn) (kb : ByteArray) (ap : AllowedParams) (ad : Digest32Words)
+into `log` for both recursive and fixed-key leaf children (64-byte `B2M16`). -/
+def ChildG (G : ByteOracleFn) (kb : ByteArray) (ap : AllowedParams64) (ad : Digest32Words)
     (recursive : Bool) (od : Digest32Words) (log : List V6Entry) : Prop :=
   if recursive then
-    ∃ k c p : ByteArray, keyDigest k.data.toList = ap.selfVkDigest ∧ c.size = 160 ∧
+    ∃ k c p : ByteArray, b2m16Addr k.data.toList = ap.selfVkAddr ∧ c.size = 160 ∧
       BoundClaim ap.aggrIdx (k, c, p) ad od ∧
-      aggrVerifyChildBytesG G 1 ap.ixvmVkDigest ap.selfVkDigest
+      verifyBatchBytesCoreG G 1
         (CompressWrapSpec.ofUInt8List k.data.toList)
         (CompressWrapSpec.ofUInt8List c.data.toList)
         (CompressWrapSpec.ofUInt8List p.data.toList) = 1 ∧
-      (∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 ap.ixvmVkDigest ap.selfVkDigest
+      (∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
         (CompressWrapSpec.ofUInt8List k.data.toList)
         (CompressWrapSpec.ofUInt8List c.data.toList)
         (CompressWrapSpec.ofUInt8List p.data.toList)).2, e ∈ log) ∧
       (k.size < 2 ^ 40 → p.size < 2 ^ 40 → checkChildKey k 18 = true →
         WireBridgeG.FixedChild.verifyBatchBytesPinnedWeakOf G k c p = true)
   else
-    ap.ixvmVkDigest = keyDigest kb.data.toList ∧
+    ap.ixvmVkAddr = b2m16Addr kb.data.toList ∧
     ∃ (c : ByteArray) (B : BatchProof), FixedBatch.ReadFacts c B ∧
       (FixedBatch.encoded B).size = Refine.ProofDes.szBatch 1 B ∧
       (∀ e ∈ (batchChallengesGWithLog G (sys kb) B.headers B.messages B.pinned).2, e ∈ log) ∧
@@ -1384,59 +1482,33 @@ def ChildG (G : ByteOracleFn) (kb : ByteArray) (ap : AllowedParams) (ad : Digest
         ∃ d : Digest8, ClaimsFor ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
           batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp ap.verifyIdx d])
 
-private theorem recursive_childResultG {G : ByteOracleFn} {ap : AllowedParams} {ad : Digest32Words}
-    {kb cb pb : ByteArray} {c : U64List} {log : List V6Entry}
-    (oneStrict : (readClaims (ofBytes cb.data.toList)).val = .cons c .nil)
-    (width : u64ListLen c = 18)
-    (hcBound : BoundClaim ap.aggrIdx (kb, cb, pb) ad (aggrClaimDigest c 10))
-    (mirror : aggrVerifyChildBytesG G 1 ap.ixvmVkDigest ap.selfVkDigest
-      (CompressWrapSpec.ofUInt8List kb.data.toList)
-      (CompressWrapSpec.ofUInt8List cb.data.toList)
-      (CompressWrapSpec.ofUInt8List pb.data.toList) = 1)
-    (hlogAggr : ∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 ap.ixvmVkDigest ap.selfVkDigest
-      (CompressWrapSpec.ofUInt8List kb.data.toList)
-      (CompressWrapSpec.ofUInt8List cb.data.toList)
-      (CompressWrapSpec.ofUInt8List pb.data.toList)).2, e ∈ log)
-    (hkb : kb.size < 2 ^ 40) (hpb : pb.size < 2 ^ 40) :
-    ChildResultG G ap ad (kb, cb, pb) log := by
-  refine ⟨1, aggrClaimDigest c 10, .inr ⟨rfl, hcBound⟩, mirror, hlogAggr, fun hchk => ?_⟩
-  unfold checkChildKey at hchk
-  cases hkDec : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
-  | none => simp [hkDec] at hchk
-  | some k =>
-    simp only [hkDec, childWidth, Bool.and_eq_true, Bool.not_eq_true'] at hchk
-    obtain ⟨⟨⟨⟨policy, segOk⟩, weights⟩, boundsOk⟩, lenOk⟩ := hchk
-    exact verifyBatchBytesPinnedWeakOf_of_childAcceptedG_sizeLt G ⟨1, mirror⟩ hkb hpb
-      (by simp [aggrOnlyClaim, oneStrict]) (by simp [aggrOnlyClaim, oneStrict, width])
-      hkDec policy segOk weights boundsOk lenOk
-
-/-- Oracle-parametric twin of `Refine.Aggr.FixedDispatch.recursive`, yielding both the raw
-recursive-child witness (with `aggrVerifyChildBytesG`, query-log inclusion, and `ChildResultG`)
-and `ChildG`. -/
+/-- Oracle-parametric twin of `Refine.Aggr.FixedDispatch.recursive`, yielding the 64-byte `B2M16`
+recursive-child witness with `verifyBatchBytesCoreG`, query-log inclusion, and weak pinned
+verification. -/
 theorem dispatch_recursive_resultG {s : Source F} {G : ByteOracleFn} {fuel : Nat}
-    {P : TracePred} {ap : AllowedParams} {ad : Digest32Words}
-    {key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
+    {P : TracePred} {ap : AllowedParams64} {ad : Digest32Words}
+    {dv da key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (code : FixedDispatch.check s = true)
     (shared : Refine.StarkVerifier.FixedSource.check s = true)
     (claims : FixedClaims.check s = true)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+    (hda : RepAddr64 h ap.selfVkAddr da) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (V : VerifyBatchAtLeafG G fuel P) (hmono : TracePredMono P) (hfuel : fuel ≤ 64)
     (obs : ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-      [.field 1, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
+      [.field 1, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
     (args : FieldArgsBounded cs callBound) (hsamp : P cs log) :
     ∃ digest, out = wordsV digest ∧ WordsCanon digest ∧
-      ∃ kb cb pb : ByteArray, keyDigest kb.data.toList = ap.selfVkDigest ∧ cb.size = 160 ∧
+      ∃ kb cb pb : ByteArray, b2m16Addr kb.data.toList = ap.selfVkAddr ∧ cb.size = 160 ∧
         BoundClaim ap.aggrIdx (kb, cb, pb) ad digest ∧
-        aggrVerifyChildBytesG G 1 ap.ixvmVkDigest ap.selfVkDigest
+        verifyBatchBytesCoreG G 1
           (CompressWrapSpec.ofUInt8List kb.data.toList)
           (CompressWrapSpec.ofUInt8List cb.data.toList)
           (CompressWrapSpec.ofUInt8List pb.data.toList) = 1 ∧
-        (∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 ap.ixvmVkDigest ap.selfVkDigest
+        (∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
           (CompressWrapSpec.ofUInt8List kb.data.toList)
           (CompressWrapSpec.ofUInt8List cb.data.toList)
           (CompressWrapSpec.ofUInt8List pb.data.toList)).2, e ∈ log) ∧
-        (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → ChildResultG G ap ad (kb, cb, pb) log) := by
+        (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → checkChildKey kb 18 = true →
+          WireBridgeG.FixedChild.verifyBatchBytesPinnedWeakOf G kb cb pb = true) := by
   have nonzero : (Value.field 1 : SourceValue F) ≠ .field 0 :=
     fun eq => one_ne_zero (Value.field.inj eq)
   cases Refine.Aggr.FixedDispatchG.Paths.«Aggregation::aggr_child_check_env_digest».obsG
@@ -1453,10 +1525,9 @@ theorem dispatch_recursive_resultG {s : Source F} {G : ByteOracleFn} {fuel : Nat
       have loads : loadCalls ⊆ cs := fun x hx => by rw [trace, segTrace]; simp [hx]
       have csub : childCalls ⊆ cs := fun x hx => by rw [trace, segTrace]; simp [hx]
       have hinfChild : childLog <:+: log := by rw [hlog, segLogEq]; solve_log_infix
-      have load0 : ObsFn W "Aggregation::aggr_load_sys"
-          [.field 1, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest] h sys mid loadCalls :=
+      have load0 : ObsFn W "Aggregation::aggr_load_sys" [.field 1, dv, da] h sys mid loadCalls :=
         drop_sharedG shared (by decide) (by decide) load
-      obtain ⟨_, kb, _, ok, rep, pin⟩ := FixedLoader.load_sys_one load0 (args.mono loads)
+      obtain ⟨_, kb, _, ok, rep, pin⟩ := FixedLoader.load_sys_one hda load0 (args.mono loads)
       have verifyW : ObsFnV6 W G "Aggregation::aggr_verify_child"
           [sys, key] mid r child childCalls childLog :=
         obsFnG_of_sharedCalls shared (List.mem_append_left _ (by decide)) verify
@@ -1491,61 +1562,57 @@ theorem dispatch_recursive_resultG {s : Source F} {G : ByteOracleFn} {fuel : Nat
           simpa only [Array.length_toList, ByteArray.size] using
             (show cb.size < 2 ^ 35 by rw [size]; decide))]
         exact same
-      have hpin : keyDigest kb.data.toList = ap.selfVkDigest :=
-        proj8_wordsV (keyDigest_canon _) canon pin
       have hcBound := recursive_claim (kb := kb) (pb := pb) rok oneStrict width
         (natCast_inj cch (by unfold Canon; decide) (Value.field.inj hch.symm))
         (natCast_inj cent idx (Value.field.inj hent.symm))
         (proj8_wordsV can adOk eq)
-      have mirror : aggrVerifyChildBytesG G 1 ap.ixvmVkDigest ap.selfVkDigest
+      have core' : verifyBatchBytesCoreG G 1
           (CompressWrapSpec.ofUInt8List kb.data.toList)
           (CompressWrapSpec.ofUInt8List cb.data.toList)
           (CompressWrapSpec.ofUInt8List pb.data.toList) = 1 := by
-        unfold keyDigest at hpin
-        simp only [← ofBytes_eq_ofUInt8List, aggrVerifyChildBytesG, hpin]
-        rw [show (if (1 : Nat) == 0 then ap.ixvmVkDigest else ap.selfVkDigest) = ap.selfVkDigest
-          from rfl, Refine.Aggr.digestWordsEqNat_self]
-        exact core
-      have hlogAggr : ∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 ap.ixvmVkDigest ap.selfVkDigest
+        simpa only [← ofBytes_eq_ofUInt8List] using core
+      have hlogCore' : ∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
           (CompressWrapSpec.ofUInt8List kb.data.toList)
           (CompressWrapSpec.ofUInt8List cb.data.toList)
           (CompressWrapSpec.ofUInt8List pb.data.toList)).2, e ∈ log := by
         intro e he
-        have he' := aggrVerifyChildBytesGWithLog_snd_subset 1 ap.ixvmVkDigest ap.selfVkDigest _ _ _ he
-        simp only [← ofBytes_eq_ofUInt8List] at he'
-        exact hinfChild.subset (hlogCore hfuel e he')
-      exact ⟨aggrClaimDigest c 10, hout, co, kb, cb, pb, hpin, size, hcBound, mirror, hlogAggr,
-        fun hkb hpb => recursive_childResultG oneStrict width hcBound mirror hlogAggr hkb hpb⟩
+        simp only [← ofBytes_eq_ofUInt8List] at he
+        exact hinfChild.subset (hlogCore hfuel e he)
+      refine ⟨aggrClaimDigest c 10, hout, co, kb, cb, pb, pin, size, hcBound, core', hlogCore',
+        fun hkb hpb hchk => ?_⟩
+      unfold checkChildKey at hchk
+      cases hkDec : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
+      | none => simp [hkDec] at hchk
+      | some k =>
+        simp only [hkDec, Bool.and_eq_true, Bool.not_eq_true'] at hchk
+        obtain ⟨⟨⟨⟨policy, segOk⟩, weights⟩, boundsOk⟩, lenOk⟩ := hchk
+        have mirror : aggrVerifyChildBytesG G 1 (keyDigest kb.data.toList)
+            (keyDigest kb.data.toList)
+            (CompressWrapSpec.ofUInt8List kb.data.toList)
+            (CompressWrapSpec.ofUInt8List cb.data.toList)
+            (CompressWrapSpec.ofUInt8List pb.data.toList) = 1 := by
+          unfold keyDigest
+          simp only [← ofBytes_eq_ofUInt8List, aggrVerifyChildBytesG, ite_self,
+            Refine.Aggr.digestWordsEqNat_self]
+          exact core
+        exact verifyBatchBytesPinnedWeakOf_of_childAcceptedG_sizeLt G ⟨1, mirror⟩ hkb hpb
+          (by simp [aggrOnlyClaim, oneStrict]) (by simp [aggrOnlyClaim, oneStrict, width])
+          hkDec policy segOk weights boundsOk lenOk
 
 /-- Recursive-slot dispatch returning `ChildG G kb ap ad true digest log`. -/
 theorem dispatch_recursiveG {s : Source F} {G : ByteOracleFn} {fuel : Nat}
-    {P : TracePred} {kb : ByteArray} {ap : AllowedParams} {ad : Digest32Words}
-    {key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
+    {P : TracePred} {kb : ByteArray} {ap : AllowedParams64} {ad : Digest32Words}
+    {dv da key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (code : FixedDispatch.check s = true)
     (shared : Refine.StarkVerifier.FixedSource.check s = true)
     (claims : FixedClaims.check s = true)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+    (hda : RepAddr64 h ap.selfVkAddr da) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (V : VerifyBatchAtLeafG G fuel P) (hmono : TracePredMono P) (hfuel : fuel ≤ 64)
     (obs : ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-      [.field 1, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
+      [.field 1, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
     (args : FieldArgsBounded cs callBound) (hsamp : P cs log) :
-    ∃ digest, out = wordsV digest ∧ WordsCanon digest ∧ ChildG G kb ap ad true digest log := by
-  obtain ⟨od, eq, can, k, c, p, pin, size, claim, mirror, hlog, res⟩ :=
-    dispatch_recursive_resultG code shared claims canon idx adOk V hmono hfuel obs args hsamp
-  refine ⟨od, eq, can, k, c, p, pin, size, claim, mirror, hlog, fun hk hp hchk => ?_⟩
-  obtain ⟨kind, _, tag, _, _, weak⟩ := res hk hp
-  rcases tag with ⟨_, d, ⟨u, hu, eu⟩, _⟩ | ⟨rfl, _⟩
-  · obtain ⟨a, b, ⟨v, hv, ev⟩, _, _⟩ := claim
-    have huv : u = v := by
-      have h1 : (#[u] : Array _) = #[v] := Option.some.inj (hu.symm.trans hv)
-      simpa using congrArg Array.toList h1
-    subst huv
-    have bad := congrArg List.length (eu.symm.trans ev)
-    simp only [claimFp, claimFpOf_digestPair, List.length_cons, List.length_ofFn,
-      List.length_append] at bad
-    omega
-  · exact weak hchk
+    ∃ digest, out = wordsV digest ∧ WordsCanon digest ∧ ChildG G kb ap ad true digest log :=
+  dispatch_recursive_resultG code shared claims hda idx adOk V hmono hfuel obs args hsamp
 
 /-- Oracle-parametric twin of `Refine.Aggr.FixedDispatch.leaf`, extracting the public claim check
 and `BatchObsG` observation with sub-log infix `clog <:+: log`. -/
@@ -1609,28 +1676,27 @@ theorem dispatch_leaf_obsG {s : Source F} {G : ByteOracleFn}
 `Oracle.CallsLog.runGTrace` (no generic-mirror compatibility check required). -/
 theorem dispatch_leafG {s : Source F} {G : ByteOracleFn} {fuel : Nat}
     {P : TracePred} {kb : ByteArray} {tbl : FlatIxvmTables}
-    {ap : AllowedParams} {ad : Digest32Words}
-    {key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
+    {ap : AllowedParams64} {ad : Digest32Words}
+    {dv da key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (checks : FixedExecution.programChecks s kb tbl = true)
     (policyFree : fnsFreeOfV6 s fixedPolicyFns = true)
     (valid : checkKey kb = true) (table : tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (dv : WordsCanon ap.ixvmVkDigest) (vi : Canon ap.verifyIdx)
+    (hdv : RepAddr64 h ap.ixvmVkAddr dv) (vi : Canon ap.verifyIdx)
     (callees : FixedCalleesG s G fuel (sys kb) P) (hmono : TracePredMono P) (hfuel : fuel ≤ 64)
     (ob : ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-      [.field 0, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
+      [.field 0, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
     (bound : FieldArgsBounded cs callBound) (hsamp : P cs log) :
     ∃ od, out = wordsV od ∧ WordsCanon od ∧ ChildG G kb ap ad false od log := by
   simp only [FixedExecution.programChecks, FixedExecution.check, FixedPolicy.programChecks,
     FixedBatch.sourceChecks, Bool.and_eq_true, beq_iff_eq] at checks
   obtain ⟨⟨⟨hk, budgetOk⟩, ⟨⟨⟨⟨⟨⟨⟨code, readers⟩, claims⟩, shared⟩, batchOk⟩, lengths⟩, dig⟩,
     policy⟩⟩, ⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, shardLoopOk⟩⟩ := checks
-  rw [FixedBatch.tableDigest_eq table (by omega)] at dig
+  rw [FixedBatch.tableDigest_eq table] at dig
   obtain ⟨cb, c, r, z, child, clog, size, claimOk, one, width, digest, can, read, row, _,
     subChild, infChild, batch⟩ := dispatch_leaf_obsG code readers claims vi ob bound
-  have pin : ap.ixvmVkDigest = keyDigest kb.data.toList := by
+  have pin : ap.ixvmVkAddr = b2m16Addr kb.data.toList := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, assertion, _⟩ := batch
-    exact fixedKeyDigest_eq_of_obsG dig dv assertion
+    exact fixedKeyDigest_eq_of_obsG dig hdv assertion
   obtain ⟨B, bv, found, m, t, vc, sc, lv, wf, rep, verify, fields, incl, infV, _, _, _, rows,
     hsameOf⟩ := fixed_batch_entryG batchOk shared batch
   have subVC : vc ⊆ cs := fun x hx => subChild (incl hx)
@@ -1686,56 +1752,54 @@ theorem dispatch_leafG {s : Source F} {G : ByteOracleFn} {fuel : Nat}
 slots (`recursive = false`) and recursive aggregation slots (`recursive = true`). -/
 theorem fixed_parent_observedGF {s : Source F} {G : ByteOracleFn} {fuel : Nat}
     {P : TracePred} {kb : ByteArray} {tbl : FlatIxvmTables}
-    {ap : AllowedParams} {ad : Digest32Words}
-    {key out : SourceValue F} {h t : Heap F} {cs : List (Call F)} {log : List V6Entry}
+    {ap : AllowedParams64} {ad : Digest32Words}
+    {dv da key out : SourceValue F} {h t : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (checks : FixedExecution.programChecks s kb tbl = true)
     (policyFree : fnsFreeOfV6 s fixedPolicyFns = true)
     (valid : checkKey kb = true) (table : tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (dv : WordsCanon ap.ixvmVkDigest) (da : WordsCanon ap.selfVkDigest)
+    (hdv : RepAddr64 h ap.ixvmVkAddr dv) (hda : RepAddr64 h ap.selfVkAddr da)
     (vi : Canon ap.verifyIdx) (ai : Canon ap.aggrIdx) (auth : WordsCanon ad)
     (callees : FixedCalleesG s G fuel (sys kb) P) (hmono : TracePredMono P) (hfuel : fuel ≤ 64)
     (recursive : Bool)
     (ob : ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-      [FixedParent.tag recursive, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out t cs log)
+      [FixedParent.tag recursive, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad]
+      h out t cs log)
     (bound : FieldArgsBounded cs callBound) (hsamp : P cs log) :
     ∃ od, out = wordsV od ∧ WordsCanon od ∧ ChildG G kb ap ad recursive od log := by
   cases recursive with
   | false =>
-    exact dispatch_leafG checks policyFree valid table klen dv vi callees hmono hfuel ob bound hsamp
+    exact dispatch_leafG checks policyFree valid table klen hdv vi callees hmono hfuel ob bound hsamp
   | true =>
     simp only [FixedExecution.programChecks, FixedPolicy.programChecks, FixedBatch.sourceChecks,
       Bool.and_eq_true] at checks
     obtain ⟨⟨_, ⟨⟨⟨⟨⟨⟨⟨code, _⟩, claims⟩, shared⟩, _⟩, _⟩, _⟩, _⟩⟩, _⟩ := checks
-    exact dispatch_recursiveG code shared claims da ai auth callees.verify_batch_atG hmono hfuel
+    exact dispatch_recursiveG code shared claims hda ai auth callees.verify_batch_atG hmono hfuel
       ob bound hsamp
 
 /-! ## Section 6: Fixed-Key Aggregator Entry (`FixedEntry` Lift) -/
 
 private theorem entry_blobG {s : Source F} {G : ByteOracleFn} {extra : List String}
-    {vi ai aidx vb dh vpd addr1 as1 w1 as2 addr2 as3 w2 astop vP sP : SourceValue F}
-    {mV mA h m1 mh mpd m2 m3 m4 m5 mP mS : Heap F}
-    {cV cA cs1 csh cspd c2 c3 c4 c5 cP cS : List (Call F)}
-    {lV lA ls1 lsh lspd l2 l3 l4 l5 lP lS : List V6Entry}
+    {vi ai aidx vb dh vpd addr1 as1 w1 as2 addr2 as3 w2 astop : SourceValue F}
+    {mV mA h m1 mh mpd m2 m3 m4 m5 : Heap F}
+    {cV cA cs1 csh cspd c2 c3 c4 c5 : List (Call F)}
+    {lV lA ls1 lsh lspd l2 l3 l4 l5 : List V6Entry}
     (hsh : sharedCalls s MultiStarkSource.Aggregate.source
       (Refine.Aggr.FixedEntry.helpers ++ extra) = true)
-    (ev1 : ObsFnV6 s.world G "StarkIO::read_byte_stream" [.field 3, aidx, .field 80] h vb m1 cs1 ls1)
-    (evh : ObsFnV6 s.world G "Blake3::hash" [vb] m1 dh mh csh lsh)
-    (evp : ObsFnV6 s.world G "Blake3::pack_digest" [dh] mh vpd mpd cspd lspd)
+    (ev1 : ObsFnV6 s.world G "StarkIO::read_byte_stream" [.field 3, aidx, .field 144] h vb m1 cs1 ls1)
+    (evh : ObsFnV6 s.world G "B2M16::hash" [vb] m1 dh mh csh lsh)
+    (evp : ObsFnV6 s.world G "B2M16::pack_digest" [dh] mh vpd mpd cspd lspd)
     (era1 : ObsFnV6 s.world G "Aggregation::aggr_read_address"
       [vb] mpd (.tuple [addr1, as1]) m2 c2 l2)
     (eu1 : ObsFnV6 s.world G "ProofDeserialize::read_u64" [as1] m2 (.tuple [w1, as2]) m3 c3 l3)
     (era2 : ObsFnV6 s.world G "Aggregation::aggr_read_address"
       [as2] m3 (.tuple [addr2, as3]) m4 c4 l4)
     (eu2 : ObsFnV6 s.world G "ProofDeserialize::read_u64" [as3] m4 (.tuple [w2, astop]) m5 c5 l5)
-    (epa1 : ObsFnV6 s.world G "Aggregation::aggr_pack_address" [addr1] m5 vP mP cP lP)
-    (epa2 : ObsFnV6 s.world G "Aggregation::aggr_pack_address" [addr2] mP sP mS cS lS)
-    (evi : ObsFnV6 s.world G "UInt64::to_field" [w1] mS vi mV cV lV)
+    (evi : ObsFnV6 s.world G "UInt64::to_field" [w1] m5 vi mV cV lV)
     (eai : ObsFnV6 s.world G "UInt64::to_field" [w2] mV ai mA cA lA) :
-    ∃ blob : List UInt8, blob.length = 80 ∧ vpd = wordsV (keyDigest blob) ∧
-      vP = wordsV (allowedV blob) ∧ sP = wordsV (allowedA blob) ∧
-      vi = natV (FixedAllowed.indexAt blob 32) ∧ ai = natV (FixedAllowed.indexAt blob 72) ∧
-      Canon (FixedAllowed.indexAt blob 32) ∧ Canon (FixedAllowed.indexAt blob 72) :=
+    ∃ blob : List UInt8, blob.length = 144 ∧ vpd = wordsV (b2m16KeyDigest blob) ∧
+      RepAddr64 mA (allowedV64 blob) addr1 ∧ RepAddr64 mA (allowedA64 blob) addr2 ∧
+      vi = natV (FixedAllowed.indexAt blob 64) ∧ ai = natV (FixedAllowed.indexAt blob 136) ∧
+      Canon (FixedAllowed.indexAt blob 64) ∧ Canon (FixedAllowed.indexAt blob 136) :=
   FixedAllowed.entry_blob
     (drop_sharedG hsh (by decide) (by decide) ev1)
     (drop_sharedG hsh (by decide) (by decide) evh)
@@ -1744,58 +1808,61 @@ private theorem entry_blobG {s : Source F} {G : ByteOracleFn} {extra : List Stri
     (drop_sharedG hsh (by decide) (by decide) eu1)
     (drop_sharedG hsh (by decide) (by decide) era2)
     (drop_sharedG hsh (by decide) (by decide) eu2)
-    (drop_sharedG hsh (by decide) (by decide) epa1)
-    (drop_sharedG hsh (by decide) (by decide) epa2)
     (drop_sharedG hsh (by decide) (by decide) evi)
     (drop_sharedG hsh (by decide) (by decide) eai)
 
-/-- Oracle-parametric twin of `Refine.Aggr.FixedEntry.result`. Authenticates the 80-byte allowed-key
-identity blob via `FixedAllowed.entry_blob` (all 7 helper functions are `v6IsOracle`-free and
-transferred via `obsFnG_of_sharedCalls`) and extracts the selected shape controller (`shape < 19`)
-with `calls ⊆ cs` and sub-log infix `slog <:+: log`. -/
+/-- Oracle-parametric twin of `Refine.Aggr.FixedEntry.result`. Authenticates the 144-byte
+`B2M16` allowed-key identity blob via `FixedAllowed.entry_blob` (all 6 helper functions are
+`v6IsOracle`-free and transferred via `obsFnG_of_sharedCalls`) and extracts the selected shape
+controller (`shape < 19`) with `RepAddr64` pointers, `calls ⊆ cs`, and sub-log infix `slog <:+: log`. -/
 theorem fixed_entry_observedGF {s : Source F} {G : ByteOracleFn}
     {ad od r : SourceValue F} {h t : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (ok : FixedEntry.check s = true)
     (ob : ObsFnV6 s.world G "MultiStark::ix_aggr" [ad, od] h r t cs log) :
-    ∃ blob : List UInt8, blob.length = 80 ∧ ad = wordsV (keyDigest blob) ∧
-      Canon (FixedAllowed.indexAt blob 32) ∧ Canon (FixedAllowed.indexAt blob 72) ∧
-      ∃ (shape : Nat) (m : Heap F) (calls : List (Call F)) (slog : List V6Entry),
+    ∃ blob : List UInt8, blob.length = 144 ∧ ad = wordsV (b2m16KeyDigest blob) ∧
+      Canon (FixedAllowed.indexAt blob 64) ∧ Canon (FixedAllowed.indexAt blob 136) ∧
+      ∃ (shape : Nat) (vAddr aAddr : SourceValue F) (m : Heap F) (calls : List (Call F))
+        (slog : List V6Entry),
         shape < 19 ∧ calls ⊆ cs ∧ slog <:+: log ∧
-        (⟨FixedEntry.name shape, FixedEntry.args shape blob od, m⟩ : Call F) ∈ cs ∧
-        ObsFnV6 s.world G (FixedEntry.name shape) (FixedEntry.args shape blob od)
+        RepAddr64 m (allowedV64 blob) vAddr ∧ RepAddr64 m (allowedA64 blob) aAddr ∧
+        (⟨FixedEntry.name shape, FixedEntry.args shape vAddr aAddr blob od, m⟩ : Call F) ∈ cs ∧
+        ObsFnV6 s.world G (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob od)
           m r t calls slog := by
   obtain ⟨hfn, hsh⟩ := Bool.and_eq_true_iff.mp ok
   have code := FixedDispatch.lookup_of_match hfn
   cases Refine.Aggr.FixedDispatchG.Paths.«MultiStark::ix_aggr».obsG code rfl ob
   all_goals
-    rename_i m _ _ calls slog _ _ alen stream hash pack digest addr1 idx1 addr2 idx2 _ pv pa vi ai
-      _ _ _ _ _ _ _ shape trace hlog
+    rename_i m _ _ calls slog _ _ alen stream hash pack digest addr1 idx1 addr2 idx2 _ vi ai
+      _ _ _ hintStream hintRead _ hintToField shape trace hlog
     subst alen
-    obtain ⟨blob, size, pinned, vKey, aKey, vIdx, aIdx, cv, ca⟩ :=
-      entry_blobG hsh stream hash pack addr1 idx1 addr2 idx2 pv pa vi ai
+    obtain ⟨blob, size, pinned, vRep, aRep, vIdx, aIdx, cv, ca⟩ :=
+      entry_blobG hsh stream hash pack addr1 idx1 addr2 idx2 vi ai
     have adEq := digest.symm.trans pinned
-    rw [vKey, aKey] at shape trace
+    have extHint := (obsFnG_v6_heap_extends hintStream).trans
+      ((obsFnG_v6_heap_extends hintRead).trans (obsFnG_v6_heap_extends hintToField))
+    have vRepM := vRep.mono extHint
+    have aRepM := aRep.mono extHint
     try rw [vIdx, aIdx, adEq] at shape trace
     refine ⟨blob, size, adEq, cv, ca, ?_⟩
-  case' n0 => refine ⟨0, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n1 => refine ⟨1, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n2 => refine ⟨2, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n3 => refine ⟨3, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n4 => refine ⟨4, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n5 => refine ⟨5, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n6 => refine ⟨6, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n7 => refine ⟨7, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n8 => refine ⟨8, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n9 => refine ⟨9, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n10 => refine ⟨10, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n11 => refine ⟨11, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n12 => refine ⟨12, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n13 => refine ⟨13, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n14 => refine ⟨14, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n15 => refine ⟨15, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n16 => refine ⟨16, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n17 => refine ⟨17, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
-  case' n18 => refine ⟨18, m, calls, slog, by decide, ?_, ?_, ?_, shape⟩
+  case' n0 => refine ⟨0, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n1 => refine ⟨1, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n2 => refine ⟨2, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n3 => refine ⟨3, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n4 => refine ⟨4, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n5 => refine ⟨5, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n6 => refine ⟨6, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n7 => refine ⟨7, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n8 => refine ⟨8, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n9 => refine ⟨9, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n10 => refine ⟨10, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n11 => refine ⟨11, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n12 => refine ⟨12, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n13 => refine ⟨13, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n14 => refine ⟨14, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n15 => refine ⟨15, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n16 => refine ⟨16, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n17 => refine ⟨17, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
+  case' n18 => refine ⟨18, _, _, m, calls, slog, by decide, ?_, ?_, vRepM, aRepM, ?_, shape⟩
   all_goals
     first
     | (rw [hlog]; solve_log_infix)

@@ -146,7 +146,7 @@ pub const MIN_V7_RBR_BITS: usize = 261;
 
 /// Canonical Protocol `v7` inner-layer FRI parameters (IxVM, Recursion, Aggregation):
 /// `log_blowup = 3`, `num_queries = 187`, `query_proof_of_work_bits = 28`,
-/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`),
+/// contractive folding (`max_log_arity ∈ {3, 4}`, default `4`), `log_final_poly_len = 8`,
 /// harmonized for `<= 4,096` shards (`+2`-bit multi-target union bound).
 pub const V7_INNER_LOG_BLOWUP: usize = 3;
 pub const V7_INNER_NUM_QUERIES: usize = 187;
@@ -154,7 +154,7 @@ pub const V7_INNER_QUERY_POW_BITS: usize = 28;
 
 /// Canonical Protocol `v7` inner-layer `log_blowup = 4` `CDHZ25` FRI parameters:
 /// `log_blowup = 4`, `num_queries = 142`, `query_proof_of_work_bits = 28`,
-/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`),
+/// contractive folding (`max_log_arity ∈ {3, 4}`, default `4`), `log_final_poly_len = 8`,
 /// harmonized for `<= 4,096` shards (`+2`-bit multi-target union bound).
 pub const V7_INNER_LB4_NUM_QUERIES: usize = 142;
 
@@ -1001,17 +1001,18 @@ pub const fn v7_linear_tensor_cap(log_blowup: usize) -> Option<u128> {
   }
 }
 
-/// Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1
-/// `CDHZ25` parameter presets (strict `P1-2.3` Lean↔Rust parity):
-/// - **Inner (`log_blowup = 3`, `<= 4,096` shards):** `cap_height = 0`, `log_final_poly_len = 0`,
-///   `max_log_arity = 1`, `num_queries >= 187`, `commit_proof_of_work_bits = 0`,
-///   `query_proof_of_work_bits = 28`.
-/// - **Inner (`log_blowup = 4`, `<= 4,096` shards):** `cap_height = 0`, `log_final_poly_len = 0`,
-///   `max_log_arity = 1`, `num_queries >= 142`, `commit_proof_of_work_bits = 0`,
-///   `query_proof_of_work_bits = 28`.
-/// - **Endpoint 1 (`log_blowup = 4`, 1-shard):** `cap_height = 0`, `log_final_poly_len = 8`,
-///   `max_log_arity = 3`, `num_queries = 136`, `commit_proof_of_work_bits = 0`,
-///   `query_proof_of_work_bits = 28`.
+/// Accept exactly CertiFRI's proved contractive Protocol `v7` / `v7-zk` 128-bit
+/// QROM-Q1 `CDHZ25` parameter presets (matching `Ix.Cert.V7.meetsCdhz25Floor`
+/// 1:1 and rejecting retired non-contractive binary `max_log_arity = 1` fail-closed):
+/// - **Inner (`log_blowup = 3`, `<= 4,096` shards):** `cap_height = 0`,
+///   `log_final_poly_len = 8`, `max_log_arity in {3, 4}`, `num_queries >= 187`,
+///   `commit_proof_of_work_bits = 0`, `query_proof_of_work_bits = 28`.
+/// - **Inner (`log_blowup = 4`, `<= 4,096` shards):** `cap_height = 0`,
+///   `log_final_poly_len = 8`, `max_log_arity in {3, 4}`, `num_queries >= 142`,
+///   `commit_proof_of_work_bits = 0`, `query_proof_of_work_bits = 28`.
+/// - **Endpoint 1 (`log_blowup = 4`, 1-shard):** `cap_height = 0`,
+///   `log_final_poly_len = 8`, `max_log_arity = 3`, `num_queries = 136`,
+///   `commit_proof_of_work_bits = 0`, `query_proof_of_work_bits = 28`.
 pub fn check_v7_proved_preset(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
@@ -1024,9 +1025,8 @@ pub fn check_v7_proved_preset(
   }
   match commitment.log_blowup {
     V7_INNER_LOG_BLOWUP => {
-      let valid_shape = (fri.max_log_arity == 1 && fri.log_final_poly_len == 0)
-        || ((fri.max_log_arity == 3 || fri.max_log_arity == 4)
-          && fri.log_final_poly_len == 8);
+      let valid_shape = matches!(fri.max_log_arity, 3 | 4)
+        && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN;
       if valid_shape
         && fri.num_queries >= V7_INNER_NUM_QUERIES
         && fri.commit_proof_of_work_bits == 0
@@ -1035,9 +1035,9 @@ pub fn check_v7_proved_preset(
         return Ok(());
       }
       Err(format!(
-        "Protocol v7 inner parameters outside proved preset (lb={V7_INNER_LOG_BLOWUP}): \
+        "Protocol v7 inner parameters outside proved preset (lb={V7_INNER_LOG_BLOWUP}; legacy binary mla=1 retired): \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
-         ((lfp=0, mla=1) or (lfp=8, mla in 3..=4), q>={V7_INNER_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS})",
+         (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla in 3..=4, q>={V7_INNER_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
         fri.num_queries,
@@ -1046,8 +1046,8 @@ pub fn check_v7_proved_preset(
       ))
     },
     V7_EP1_LOG_BLOWUP => {
-      let valid_lb4_inner = (fri.max_log_arity == 1 && fri.log_final_poly_len == 0)
-        || (matches!(fri.max_log_arity, 3 | 4) && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN);
+      let valid_lb4_inner = matches!(fri.max_log_arity, 3 | 4)
+        && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN;
       if valid_lb4_inner
         && fri.num_queries >= V7_INNER_LB4_NUM_QUERIES
         && fri.commit_proof_of_work_bits == 0
@@ -1064,9 +1064,9 @@ pub fn check_v7_proved_preset(
         return Ok(());
       }
       Err(format!(
-        "Protocol v7 lb={V7_EP1_LOG_BLOWUP} parameters outside proved CDHZ25 presets: \
+        "Protocol v7 lb={V7_EP1_LOG_BLOWUP} parameters outside proved CDHZ25 presets (legacy binary mla=1 retired): \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected inner \
-         ((lfp=0, mla=1) or (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla in 3..=4), q>={V7_INNER_LB4_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS}) \
+         (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla in 3..=4, q>={V7_INNER_LB4_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS}) \
          or EP1 (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla={V7_EP1_MAX_LOG_ARITY}, q={V7_EP1_NUM_QUERIES}, cpow=0, qpow={V7_EP1_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
@@ -2070,11 +2070,12 @@ mod tests {
   #[test]
   fn v7_pq_128_admits_proved_presets_and_rejects_off_preset_bypasses() {
     let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    let wide4 = ShapeLimits { max_log_arity: 4, max_log_final_poly_len: 8 };
     let inner_cp =
       CommitmentParameters { log_blowup: V7_INNER_LOG_BLOWUP, cap_height: 0 };
     let inner_fp = FriParameters {
-      log_final_poly_len: 0,
-      max_log_arity: 1,
+      log_final_poly_len: 8,
+      max_log_arity: 4,
       num_queries: V7_INNER_NUM_QUERIES,
       commit_proof_of_work_bits: 0,
       query_proof_of_work_bits: V7_INNER_QUERY_POW_BITS,
@@ -2089,7 +2090,8 @@ mod tests {
       query_proof_of_work_bits: V7_EP1_QUERY_POW_BITS,
     };
 
-    // Proved CDHZ25 presets pass (inner lb=3 q>=187, inner lb=4 q>=142, EP1 lb=4 q=136).
+    // Proved contractive CDHZ25 presets pass (inner lb=3 mla in {3,4} q>=187,
+    // inner lb=4 mla in {3,4} q>=142, EP1 lb=4 mla=3 q=136).
     check_v7_pq_128(
       EXTENSION_DEGREE_V7,
       PROTOCOL_VERSION_V7,
@@ -2097,7 +2099,7 @@ mod tests {
       true,
       &inner_cp,
       &inner_fp,
-      ShapeLimits::BINARY,
+      wide4,
     )
     .unwrap();
     check_v7_pq_128(
@@ -2111,7 +2113,7 @@ mod tests {
         commit_proof_of_work_bits: 0,
         ..inner_fp
       },
-      wide,
+      wide4,
     )
     .unwrap();
     check_v7_pq_128(
@@ -2121,7 +2123,21 @@ mod tests {
       true,
       &ep1_cp,
       &FriParameters { num_queries: V7_INNER_LB4_NUM_QUERIES, ..inner_fp },
-      ShapeLimits::BINARY,
+      wide4,
+    )
+    .unwrap();
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &ep1_cp,
+      &FriParameters {
+        max_log_arity: 3,
+        num_queries: V7_INNER_LB4_NUM_QUERIES,
+        ..inner_fp
+      },
+      wide,
     )
     .unwrap();
     check_v7_pq_128(
@@ -2134,42 +2150,61 @@ mod tests {
       wide,
     )
     .unwrap();
-    // Contractive high-arity lb=3 CDHZ25 presets (mla in {3, 4}, lfp=8, q>=187).
-    let wide4 = ShapeLimits { max_log_arity: 4, max_log_final_poly_len: 8 };
     check_v7_pq_128(
       EXTENSION_DEGREE_V7,
       PROTOCOL_VERSION_V7,
       DIGEST_BYTES_BLAKE2B512,
       true,
       &inner_cp,
-      &FriParameters {
-        log_final_poly_len: 8,
-        max_log_arity: 3,
-        ..inner_fp
-      },
+      &FriParameters { max_log_arity: 3, ..inner_fp },
       wide,
-    )
-    .unwrap();
-    check_v7_pq_128(
-      EXTENSION_DEGREE_V7,
-      PROTOCOL_VERSION_V7,
-      DIGEST_BYTES_BLAKE2B512,
-      true,
-      &inner_cp,
-      &FriParameters {
-        log_final_poly_len: 8,
-        max_log_arity: 4,
-        ..inner_fp
-      },
-      wide4,
     )
     .unwrap();
     assert_eq!(min_queries_for_log_blowup_v7_pq(3), Some(187));
     assert_eq!(min_queries_for_log_blowup_v7_pq(4), Some(136));
     assert_eq!(min_queries_for_log_blowup_v7_pq(2), None);
 
-    // Finding 15C & P1-2.3 regression: all off-preset, pre-CDHZ25, and nonzero-cpow bypasses must be REJECTED.
-    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 18] = [
+    // Retired non-contractive binary mla=1, lfp=0 presets are rejected fail-closed.
+    let retired_mla1_lb3 = FriParameters {
+      log_final_poly_len: 0,
+      max_log_arity: 1,
+      ..inner_fp
+    };
+    let retired_mla1_lb4 = FriParameters {
+      log_final_poly_len: 0,
+      max_log_arity: 1,
+      num_queries: V7_INNER_LB4_NUM_QUERIES,
+      ..inner_fp
+    };
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &inner_cp,
+        &retired_mla1_lb3,
+        ShapeLimits::BINARY,
+      )
+      .is_err()
+    );
+    assert!(
+      check_v7_pq_128(
+        EXTENSION_DEGREE_V7,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &ep1_cp,
+        &retired_mla1_lb4,
+        ShapeLimits::BINARY,
+      )
+      .is_err()
+    );
+
+    // Finding 15C & P1-2.3 regression: all off-preset, pre-CDHZ25, retired mla=1, and nonzero-cpow bypasses must be REJECTED.
+    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 20] = [
+      ("(lb=3, retired mla=1, lfp=0)", inner_cp, retired_mla1_lb3),
+      ("(lb=4, retired mla=1, lfp=0)", ep1_cp, retired_mla1_lb4),
       (
         "(lb=3, q=187, cpow=1)",
         inner_cp,
@@ -2212,9 +2247,13 @@ mod tests {
         },
       ),
       (
-        "(lb=3, max_log_arity=3)",
+        "(lb=3, max_log_arity=3, lfp=0)",
         inner_cp,
-        FriParameters { max_log_arity: 3, ..inner_fp },
+        FriParameters {
+          max_log_arity: 3,
+          log_final_poly_len: 0,
+          ..inner_fp
+        },
       ),
       (
         "(lb=4, log_final_poly_len=0)",
@@ -2285,7 +2324,7 @@ mod tests {
         true,
         &cp,
         &fp,
-        wide,
+        wide4,
       ) {
         Err(err) => err,
         Ok(()) => panic!("off-preset {label} must be rejected"),
@@ -2318,7 +2357,7 @@ mod tests {
         true,
         &inner_cp,
         &inner_fp,
-        wide,
+        wide4,
       )
       .is_err()
     );
@@ -2331,7 +2370,7 @@ mod tests {
         true,
         &inner_cp,
         &inner_fp,
-        wide,
+        wide4,
       )
       .is_err()
     );
@@ -2343,7 +2382,7 @@ mod tests {
         true,
         &inner_cp,
         &inner_fp,
-        wide,
+        wide4,
       )
       .is_err()
     );
@@ -2355,7 +2394,7 @@ mod tests {
         true,
         &inner_cp,
         &inner_fp,
-        wide,
+        wide4,
       )
       .is_err()
     );
@@ -2367,7 +2406,7 @@ mod tests {
         false,
         &inner_cp,
         &inner_fp,
-        wide,
+        wide4,
       )
       .is_err()
     );

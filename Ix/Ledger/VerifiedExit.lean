@@ -113,9 +113,11 @@ commands (eliminating mutable global `IO.Ref` `.install` hooks).
 All signatures use core `ByteArray`/`Bool` types so `Ix.Ledger.VerifiedExit` imports only
 `Ix.Ledger.AcceptPaths` and remains free of Mathlib, `Ixon`, and `CertiFri` dependencies. -/
 structure VerifierBundle where
-  /-- Pure-Lean Protocol `v6` STARK batch verifier (`vkBytes → claimsBytes → rawProofBytes`). -/
+  /-- Pure-Lean STARK batch verifier (Pure Protocol `v7` / Option D2 `CertiWHIR v2` alongside
+  historical `v6`; `vkBytes → claimsBytes → rawProofBytes`). -/
   verifyPureStark : ByteArray → ByteArray → ByteArray → Bool
-  /-- Lean Protocol `v6` batch verifier (`keyBytes → claimsBytes → rawProofBytes`). -/
+  /-- Lean STARK batch verifier (Pure Protocol `v7` / Option D2 `CertiWHIR v2` alongside
+  historical `v6`; `keyBytes → claimsBytes → rawProofBytes`). -/
   verifyBatch : ByteArray → ByteArray → ByteArray → Bool
   /-- Kernel role-table admission check (`bindingAddr → bindingBytes → envIxeBytes`). -/
   admitRoleTable : ByteArray → ByteArray → ByteArray → Bool
@@ -135,10 +137,10 @@ pure-Lean, QROM-64, partition-only, dev, and legacy verification paths are tagge
 exact `AcceptPathId` rather than collapsing every non-aggregate path to `.R01`. -/
 inductive VerifyPathRoute where
   | directCompiled            -- R01
-  | directPureLean            -- R02
-  | directIxvmA               -- R03
-  | directQrom64              -- R06
-  | directPartitionOnly       -- R07
+  | directPureLean            -- R05
+  | directIxvmA               -- R06
+  | directQrom64              -- R12
+  | directPartitionOnly       -- R13
   | devRustVerifier           -- R09
   | devKeys                   -- R10
   | standaloneElab            -- R24
@@ -147,7 +149,7 @@ inductive VerifyPathRoute where
   | aggregateShrunk           -- R28
   | shrunkZkInProgress        -- R30
   | aggregateIxe              -- R35
-  | aggregateRootOnly         -- R36
+  | aggregateRootOnly         -- R33
   | dynamicClaim              -- R40
   | catalogAggregate          -- R42
   | legacyL3                  -- R43
@@ -157,10 +159,10 @@ inductive VerifyPathRoute where
 /-- Exact `AcceptPathId` mapping for every `VerifyPathRoute` (zero collapse to `.R01`). -/
 @[expose] def AcceptPathId.ofVerifyRoute : VerifyPathRoute → AcceptPathId
   | .directCompiled          => .R01
-  | .directPureLean          => .R02
-  | .directIxvmA             => .R03
-  | .directQrom64            => .R06
-  | .directPartitionOnly     => .R07
+  | .directPureLean          => .R05
+  | .directIxvmA             => .R06
+  | .directQrom64            => .R12
+  | .directPartitionOnly     => .R13
   | .devRustVerifier         => .R09
   | .devKeys                 => .R10
   | .standaloneElab          => .R24
@@ -169,7 +171,7 @@ inductive VerifyPathRoute where
   | .aggregateShrunk         => .R28
   | .shrunkZkInProgress      => .R30
   | .aggregateIxe            => .R35
-  | .aggregateRootOnly       => .R36
+  | .aggregateRootOnly       => .R33
   | .dynamicClaim            => .R40
   | .catalogAggregate        => .R42
   | .legacyL3                => .R43
@@ -187,10 +189,10 @@ QROM-64, partition-only, or dev routes to `.R01`). -/
   else if devMode && isRustVerifier then .R09
   else if devMode && isDevKeys then .R10
   else if isPairedElab then .R26
-  else if isPartitionOnly then .R07
-  else if isQrom64 then .R06
-  else if isPureLean then .R02
-  else if isIxvmA then .R03
+  else if isPartitionOnly then .R13
+  else if isQrom64 then .R12
+  else if isPureLean then .R05
+  else if isIxvmA then .R06
   else .R01
 
 /-- Classify an `--aggregate` verification invocation into its exact `AcceptPathId`. -/
@@ -200,7 +202,7 @@ QROM-64, partition-only, or dev routes to `.R01`). -/
   else if isCatalog then .R42
   else if isZk then .R30
   else if isShrunk then .R28
-  else if isRootOnly then .R36
+  else if isRootOnly then .R33
   else .R35
 
 /-- Exit code with a private constructor so exit `0` can only be produced through

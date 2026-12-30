@@ -1,21 +1,24 @@
 import IxCCAiur.Compression.Refine.Aggr.Seg
 import IxCCAiur.Compression.Refine.Aggr.InnerSeg
+import IxCCAiur.Compression.Refine.Aggr.B2M16Refines
 import Ix.Cert.MultiStarkSource.Obs.MAggrHint1
 import Ix.Cert.MultiStarkSource.Obs.MAggregation1
 import Ix.Cert.MultiStarkSource.Obs.MAggregation2
 import Ix.Cert.MultiStarkSource.Obs.MAggregation3
 
-/-! # The child check and the system it uses (`Refine.Aggr.ChildCheck`)
+/-! # The child check and the 64-byte `B2M16`-pinned system it uses (`Refine.Aggr.ChildCheck`)
 
 * `verify_child_seg`: `Aggregation::aggr_verify_child(sys, key)` on a system the key bytes
   decode to. Its first `read_claims` call reads claims bytes `cb` that `readClaims` accepts
   with nothing left over, and it returns those claims. Its first `verify_batch` call verifies a
   batch `B` that the reader returns at the key's pinning flag; `verifyBatchWithFloor 1` accepts
   `B`, and `B`'s claims are the decoded claims. None of its calls is a child check.
-* `load_sys_seg`: `Aggregation::aggr_load_sys(kind, dV, dA)`. The last `read_system` call among
-  its calls reads key bytes `kb` that `readSystem` accepts. The result represents the decoded
-  system, the packed BLAKE3 digest of `kb` agrees with `dV` or `dA` (`Proj8`), and its calls are
-  `read_system` calls or calls of leaf functions. -/
+* `load_sys_seg`: `Aggregation::aggr_load_sys(kind, ixvm_vk_addr, self_vk_addr)`. The last
+  `read_system` call among its calls reads key bytes `kb` that `readSystem` accepts. The result
+  represents the decoded system, the 64-byte `B2M16` address `b2m16Addr kb` equals the pinned
+  address `aV` or `aA`, and its calls are `read_system` calls or calls of leaf functions.
+* `CheckOk64`, `Good64`: 64-byte `B2M16` check and trace goodness predicates with locality
+  lemmas under call-list concatenation. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -24,9 +27,94 @@ namespace Refine.Aggr
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
-open StarkWire CompressWrapPure
+open StarkWire CompressWrapPure RecursionEntryPure
 open MultiStarkSource.Aggregate (W)
 open MultiStarkSource.Aggregate.Leaf (Stream)
+open MultiStarkSource.Aggregate.Sample (stream_mono)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr bytes_to_addr_b2m16_refines
+  address64_eq_refines)
+
+/-! ## 64-byte `B2M16` child-check goodness and locality -/
+
+/-- **The check at position `j` accepts its child (64-byte `B2M16`)**: the key, claims and
+batch calls exist and decode; the decode/verify core of the mirror accepts `(key, claims,
+canonical proof)`; and the key's 64-byte `B2M16` address is one of the two addresses `aV`, `aA`
+the aggregator pins, or the check is the external one of `aggr_dynamic_link`. -/
+def CheckOk64 (R : RepIface) (aV aA : Addr64) (cs : List (Call F)) (j : Nat) : Prop :=
+  ∃ (cK cC cB : Call F) (kb cb : List UInt8) (B : BatchProof),
+    lastCall (·.name == readSystemName) cs j = some cK ∧ streamArg cK = some kb ∧
+    nextCall readClaimsName cs j = some cC ∧ streamArg cC = some cb ∧
+    nextCall verifyBatchName cs j = some cB ∧ batchArg R cB = some B ∧
+    ChildFacts R kb cb B cB ∧
+    (b2m16Addr kb = aV ∨ b2m16Addr kb = aA ∨
+      ∃ cE, lastCall (fun c => c.name == loadSysName || c.name == dynLinkName) cs j = some cE ∧
+        cE.name = dynLinkName)
+
+/-- **Every child check in `cs` accepts its child (64-byte `B2M16`).** -/
+def Good64 (R : RepIface) (aV aA : Addr64) (cs : List (Call F)) : Prop :=
+  ∀ j c, cs[j]? = some c → c.name = avcName → CheckOk64 R aV aA cs j
+
+theorem CheckOk64.childAt {R : RepIface} {aV aA : Addr64} {cs : List (Call F)} {j : Nat}
+    (h : CheckOk64 R aV aA cs j) :
+    ∃ (kb cb : List UInt8) (B : BatchProof),
+      childAt R cs j = (kb, cb, R.encodeProof (pinOf kb) B) ∧
+      verifyBatchBytesCore 1 (WireBridge.ofBytes kb) (WireBridge.ofBytes cb)
+        (WireBridge.ofBytes (R.encodeProof (pinOf kb) B)) = 1 ∧
+      (b2m16Addr kb = aV ∨ b2m16Addr kb = aA ∨
+        ∃ cE, lastCall (fun c => c.name == loadSysName || c.name == dynLinkName) cs j = some cE ∧
+          cE.name = dynLinkName) := by
+  obtain ⟨cK, cC, cB, kb, cb, B, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  exact ⟨kb, cb, B, by simp [Refine.Aggr.childAt, h1, h2, h3, h4, h5, h6], h7.1, h8⟩
+
+theorem CheckOk64.append_left {R : RepIface} {aV aA : Addr64} {l r : List (Call F)}
+    {j : Nat} (hj : j < l.length) (h : CheckOk64 R aV aA l j) : CheckOk64 R aV aA (l ++ r) j := by
+  obtain ⟨cK, cC, cB, kb, cb, B, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  refine ⟨cK, cC, cB, kb, cb, B, ?_, h2, nextCall_append_left hj h3, h4,
+    nextCall_append_left hj h5, h6, h7, ?_⟩
+  · rw [lastCall_append_left hj.le]; exact h1
+  · rcases h8 with h8 | h8 | ⟨cE, hE, hn⟩
+    · exact Or.inl h8
+    · exact Or.inr (Or.inl h8)
+    · exact Or.inr (Or.inr ⟨cE, by rw [lastCall_append_left hj.le]; exact hE, hn⟩)
+
+theorem CheckOk64.append_right {R : RepIface} {aV aA : Addr64} {l r : List (Call F)}
+    {j : Nat} (h : CheckOk64 R aV aA r j) : CheckOk64 R aV aA (l ++ r) (l.length + j) := by
+  obtain ⟨cK, cC, cB, kb, cb, B, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  refine ⟨cK, cC, cB, kb, cb, B, lastCall_append_right h1, h2,
+    by rw [nextCall_append_right]; exact h3, h4, by rw [nextCall_append_right]; exact h5, h6, h7, ?_⟩
+  rcases h8 with h8 | h8 | ⟨cE, hE, hn⟩
+  · exact Or.inl h8
+  · exact Or.inr (Or.inl h8)
+  · exact Or.inr (Or.inr ⟨cE, lastCall_append_right hE, hn⟩)
+
+theorem Good64.append {R : RepIface} {aV aA : Addr64} {l r : List (Call F)}
+    (hl : Good64 R aV aA l) (hr : Good64 R aV aA r) : Good64 R aV aA (l ++ r) := by
+  intro j c hc hn
+  by_cases hj : j < l.length
+  · rw [List.getElem?_append_left hj] at hc
+    exact (hl j c hc hn).append_left hj
+  · obtain ⟨k, rfl⟩ : ∃ k, j = l.length + k := ⟨j - l.length, by omega⟩
+    rw [List.getElem?_append_right (by omega), show l.length + k - l.length = k by omega] at hc
+    exact (hr k c hc hn).append_right
+
+theorem Good64.nil (R : RepIface) (aV aA : Addr64) : Good64 R aV aA [] :=
+  fun _ _ hc _ => by simp at hc
+
+theorem Good64.of_forall {R : RepIface} {aV aA : Addr64} {cs : List (Call F)}
+    (h : ∀ c ∈ cs, c.name ≠ avcName) : Good64 R aV aA cs :=
+  fun _ c hc hn => absurd hn (h c (List.mem_of_getElem? hc))
+
+theorem Good64.cons {R : RepIface} {aV aA : Addr64} {c : Call F} {cs : List (Call F)}
+    (hc : c.name ≠ avcName) (h : Good64 R aV aA cs) : Good64 R aV aA (c :: cs) := by
+  have : c :: cs = [c] ++ cs := rfl
+  rw [this]
+  exact Good64.append (Good64.of_forall (by simpa using hc)) h
+
+theorem InnerSeg.good64 {R : RepIface} {aV aA : Addr64} {cs : List (Call F)}
+    (h : InnerSeg cs) : Good64 R aV aA cs :=
+  Good64.of_forall fun c hc he => avcName_not_inner (he ▸ h c hc)
+
+/-! ## Child verification and system loading -/
 
 theorem readClaims_body (args : List (SourceValue F)) :
     ∀ types locals expr, W.prepare "StarkVerifier::read_claims" args = .ok (types, locals, expr) →
@@ -124,16 +212,18 @@ theorem assert_digest_proj {d : Digest32Words} {e r : SourceValue F} {h h' : Hea
   · rw [pe6, pa6, q6]
   · rw [pe7, pa7, q7]
 
-/-- **`Aggregation::aggr_load_sys(kind, dV, dA)`**. -/
-theorem load_sys_seg {R : RepIface} (L : SliceLeaves R)
+/-- **`Aggregation::aggr_load_sys(kind, ixvm_vk_addr, self_vk_addr)`** with 64-byte `B2M16`
+pinned key addresses. -/
+theorem load_sys_seg {R : RepIface} (L : SliceLeaves R) {aV aA : Addr64}
     {kindV dv da r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFn W "Aggregation::aggr_load_sys" [kindV, dv, da] h r h' cs)
     (hb : FieldArgsBounded cs callBound) :
     Heap.Extends h h' ∧ ∃ (cK : Call F) (kb : List UInt8),
       cs.reverse.find? (·.name == readSystemName) = some cK ∧ streamArg cK = some kb ∧
       (readSystem (WireBridge.ofBytes kb)).ok = 1 ∧
       R.RepSys h' (readSystem (WireBridge.ofBytes kb)).val r ∧
-      (Proj8 (keyDigest kb) dv ∨ Proj8 (keyDigest kb) da) ∧
+      (b2m16Addr kb = aV ∨ b2m16Addr kb = aA) ∧
       ∀ c ∈ cs, c.name ∈ leafNames ∨ c.name = readSystemName := by
   have hall : ∀ c ∈ cs, c.name ∈ leafNames ∨ c.name = readSystemName :=
     obs_calls_mem_of_body closed_leaf_readSystem ob fun _ _ _ hp =>
@@ -141,21 +231,25 @@ theorem load_sys_seg {R : RepIface} (L : SliceLeaves R)
         MultiStarkSource.Aggregate.Aggregation.aggr_load_sys.lookup (by decide +kernel) _ _ _ _
         hp).mono fun _ h => (List.mem_cons.1 h).elim Or.inr Or.inl
   rcases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_load_sys».obs ob with
-    ⟨k, sidx, slen, vb, m1, cs1, vd, mp, csP, vh, mh, csH, vseg, mseg, csSeg, m7, cs7, sys,
-      srest, -, -, ev1, evh, evp, hseg, evs, ld, rfl, rfl, hcalls⟩
+    ⟨k, sidx, slen, vb, m1, cs1, vd, mp, csP, vseg, mseg, csSeg, m7, cs7, sys,
+      srest, -, -, ev1, evh, hseg, evs, ld, rfl, rfl, hcalls⟩
   subst hcalls
   obtain ⟨e1, l, hll, hs⟩ := L.read_byte_stream ev1 (hb.mono fun x hx => by simp [hx])
-  obtain ⟨ep, rfl⟩ := L.pack_hash hs (lt_of_le_of_lt hll (by decide)) evh.erase evp.erase
-  obtain ⟨hpin, rfl, ed, rfl⟩ : (Proj8 (keyDigest l) dv ∨ Proj8 (keyDigest l) da) ∧ mseg = mp ∧
-      ∃ ed, csSeg = [⟨"Aggregation::aggr_assert_digest", [wordsV (keyDigest l), ed], mp⟩] := by
+  obtain ⟨ep, hvd⟩ := bytes_to_addr_b2m16_refines (lt_of_le_of_lt hll (by decide)) hs evh
+  obtain ⟨hpin, rfl⟩ :
+      (b2m16Addr l = aV ∨ b2m16Addr l = aA) ∧ mseg = mp := by
     cases hseg with
-    | n0 cs' _ ev hc =>
-      obtain ⟨hp, rfl, rfl⟩ := assert_digest_proj ev
-      exact ⟨Or.inl hp, rfl, _, hc⟩
-    | other cs' _ ev hc =>
-      obtain ⟨hp, rfl, rfl⟩ := assert_digest_proj ev
-      exact ⟨Or.inr hp, rfl, _, hc⟩
-  have hs' := Aiur.Library.Bytes.repByteStream_heapMono₂ _ ep hs
+    | n0 vq m2 cs' _ ev hq _ hm2 _ =>
+      obtain ⟨hr, rfl⟩ := address64_eq_refines hvd (hdv.mono (e1.trans ep)) ev
+      have heq : b2m16Addr l = aV := by
+        by_contra hne; rw [hr] at hq; simp [hne] at hq
+      exact ⟨Or.inl heq, hm2⟩
+    | other vq m2 cs' _ ev hq _ hm2 _ =>
+      obtain ⟨hr, rfl⟩ := address64_eq_refines hvd (hda.mono (e1.trans ep)) ev
+      have heq : b2m16Addr l = aA := by
+        by_contra hne; rw [hr] at hq; simp [hne] at hq
+      exact ⟨Or.inr heq, hm2⟩
+  have hs' := stream_mono ep hs
   obtain ⟨e7, sysV', restV, rb, hv, hrb, himp⟩ := L.read_system evs.erase ⟨l, rfl, hs'⟩
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hv
   obtain ⟨rfl, rfl⟩ := hv
@@ -169,5 +263,9 @@ theorem load_sys_seg {R : RepIface} (L : SliceLeaves R)
     by simp [streamArg, streamBytes_of_stream hs'], hok, hrep, hpin, hall⟩
   simp only [readSystemName] at hn7 ⊢
   simp [List.reverse_append, List.find?_append, hn7]
+
+/-- info: 'Refine.Aggr.load_sys_seg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms load_sys_seg
 
 end Refine.Aggr

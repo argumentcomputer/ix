@@ -225,11 +225,17 @@ private def checkFailClosedMetaParser : IO Unit := do
 
 private def checkBannersAndFlags : IO Unit := do
   assertTrue "ixonFlag name is ixon" (Options.ixonFlag.longName == "ixon")
-  assertTrue "outerLeanNotice cites R24 without --1hop"
+  assertTrue "outerLeanNotice cites R24 with open Relativized R hypothesis and without --1hop"
     (hasSub BatchVerifier.outerLeanNotice "multiHopShrink_relativized_pcd" &&
+     hasSub BatchVerifier.outerLeanNotice "open Relativized R hypothesis" &&
+     hasSub BatchVerifier.outerLeanNotice "ixAggr_oracleGate_pcd_bits_123_rom_charged_closed" &&
+     !hasSub BatchVerifier.outerLeanNotice "discharge recursion unconditionally" &&
      !hasSub BatchVerifier.outerLeanNotice "--1hop")
-  assertTrue "outerZkNotice cites R24 without --1hop"
+  assertTrue "outerZkNotice cites R24 with open Relativized R hypothesis and without --1hop"
     (hasSub BatchVerifier.outerZkNotice "multiHopShrink_relativized_pcd" &&
+     hasSub BatchVerifier.outerZkNotice "open Relativized R hypothesis" &&
+     hasSub BatchVerifier.outerZkNotice "ixAggr_oracleGate_pcd_bits_123_rom_charged_closed" &&
+     !hasSub BatchVerifier.outerZkNotice "discharge recursion unconditionally" &&
      !hasSub BatchVerifier.outerZkNotice "--1hop")
   assertTrue "outerDevKeysNotice withholds production claims"
     (!hasSub BatchVerifier.outerDevKeysNotice "124" &&

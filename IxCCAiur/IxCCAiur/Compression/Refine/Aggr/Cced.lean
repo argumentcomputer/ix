@@ -1,12 +1,13 @@
 import IxCCAiur.Compression.Refine.Aggr.ChildCheck
 import IxCCAiur.Compression.Refine.Aggr.InnerSeg
 
-/-! # The pinned child check: `aggr_child_check_env_digest` (`Refine.Aggr.Cced`)
+/-! # The 64-byte `B2M16` pinned child check: `aggr_child_check_env_digest` (`Refine.Aggr.Cced`)
 
-`Aggregation::aggr_child_check_env_digest(kind, key, dV, dA, …)` loads the child's system with
-`aggr_load_sys(kind, dV, dA)`, runs the child check `aggr_verify_child(sys, key)` and takes its
-one claim (`aggr_only_claim`). `cced_good`: the child check among its calls accepts its child,
-with the key digest one of `dV`, `dA` (`Good R dV dA`). -/
+`Aggregation::aggr_child_check_env_digest(kind, key, ixvm_vk_addr, self_vk_addr, …)` loads the
+child's system with `aggr_load_sys(kind, ixvm_vk_addr, self_vk_addr)`, runs the child check
+`aggr_verify_child(sys, key)` and takes its one claim (`aggr_only_claim`). `cced_good`: the
+child check among its calls accepts its child, with the key's 64-byte `B2M16` address equal to
+one of `aV`, `aA` (`Good64 R aV aA`). -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -17,11 +18,26 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open StarkWire CompressWrapPure
 open MultiStarkSource.Aggregate (W)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64)
 
 /-- A list with one child check, at position `pre.length`, is good when that check is. -/
 theorem good_of_split {R : RepIface} {dV dA : SourceValue F} {pre post : List (Call F)}
     {c : Call F} (hpre : ∀ x ∈ pre, x.name ≠ avcName) (hpost : ∀ x ∈ post, x.name ≠ avcName)
     (hok : CheckOk R dV dA (pre ++ c :: post) pre.length) : Good R dV dA (pre ++ c :: post) := by
+  intro j x hx hn
+  rcases Nat.lt_trichotomy j pre.length with hj | rfl | hj
+  · rw [List.getElem?_append_left hj] at hx
+    exact absurd hn (hpre x (List.mem_of_getElem? hx))
+  · exact hok
+  · rw [List.getElem?_append_right (by omega)] at hx
+    obtain ⟨k, hk⟩ : ∃ k, j - pre.length = k + 1 := ⟨j - pre.length - 1, by omega⟩
+    rw [hk, List.getElem?_cons_succ] at hx
+    exact absurd hn (hpost x (List.mem_of_getElem? hx))
+
+/-- A list with one child check, at position `pre.length`, is 64-byte good when that check is. -/
+theorem good64_of_split {R : RepIface} {aV aA : Addr64} {pre post : List (Call F)}
+    {c : Call F} (hpre : ∀ x ∈ pre, x.name ≠ avcName) (hpost : ∀ x ∈ post, x.name ≠ avcName)
+    (hok : CheckOk64 R aV aA (pre ++ c :: post) pre.length) : Good64 R aV aA (pre ++ c :: post) := by
   intro j x hx hn
   rcases Nat.lt_trichotomy j pre.length with hj | rfl | hj
   · rw [List.getElem?_append_left hj] at hx
@@ -74,26 +90,27 @@ theorem only_claim_ok {cv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)
       rfl
     · simp at h1
 
-/-- **Load, check, take the one claim**: the calls of `aggr_load_sys(kind, dV, dA)`, then
+/-- **Load, check, take the one claim**: the calls of `aggr_load_sys(kind, dv, da)`, then
 `aggr_verify_child(sys, key)` on its result, then `aggr_only_claim` on the claims, followed by
-calls without child checks, are good for `dV`, `dA`. -/
-theorem check_good {R : RepIface} (L : SliceLeaves R)
+calls without child checks, are 64-byte good for `aV`, `aA`. -/
+theorem check_good {R : RepIface} (L : SliceLeaves R) {aV aA : Addr64}
     {kindV keyV dv da sysV vc voc : SourceValue F} {h mls mvc moc : Heap F}
     {csL csV csO rest : List (Call F)}
+    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (evL : ObsFn W "Aggregation::aggr_load_sys" [kindV, dv, da] h sysV mls csL)
     (evV : ObsFn W "Aggregation::aggr_verify_child" [sysV, keyV] mls vc mvc csV)
     (evO : ObsFn W "Aggregation::aggr_only_claim" [vc] mvc voc moc csO)
     (hbL : FieldArgsBounded csL callBound) (hbV : FieldArgsBounded csV callBound)
     (hrest : InnerSeg rest) :
-    Good R dv da (⟨"Aggregation::aggr_load_sys", [kindV, dv, da], h⟩ :: (csL ++
+    Good64 R aV aA (⟨"Aggregation::aggr_load_sys", [kindV, dv, da], h⟩ :: (csL ++
       ⟨"Aggregation::aggr_verify_child", [sysV, keyV], mls⟩ :: (csV ++
         ⟨"Aggregation::aggr_only_claim", [vc], mvc⟩ :: (csO ++ rest)))) := by
-  obtain ⟨-, cK, kb, hK, hkb, hsys, hrs, hpin, hallL⟩ := load_sys_seg L evL hbL
+  obtain ⟨-, cK, kb, hK, hkb, hsys, hrs, hpin, hallL⟩ := load_sys_seg L hdv hda evL hbL
   obtain ⟨-, cC, cB, cb, B, hC, hcb, hB, hbatch, hcok, hcrep, hbok, hvok, hasc, hvb, hinV⟩ :=
     verify_child_seg L evV hbV hsys hrs
   have hone := only_claim_ok evO hcrep
   have hinO : InnerSeg csO := InnerSeg.of_obs evO (by decide +kernel)
-  refine good_of_split (pre := ⟨"Aggregation::aggr_load_sys", [kindV, dv, da], h⟩ :: csL)
+  refine good64_of_split (pre := ⟨"Aggregation::aggr_load_sys", [kindV, dv, da], h⟩ :: csL)
     ?_ ?_ ?_
   · intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
@@ -119,16 +136,17 @@ theorem check_good {R : RepIface} (L : SliceLeaves R)
       · exact Or.inl hp
       · exact Or.inr (Or.inl hp)
 
-/-- **`Aggregation::aggr_child_check_env_digest(kind, key, dV, dA, …)`**: its calls are good for
-`dV`, `dA`. -/
-theorem cced_good {R : RepIface} (L : SliceLeaves R)
+/-- **`Aggregation::aggr_child_check_env_digest(kind, key, dv, da, …)`**: its calls are 64-byte
+good for `aV`, `aA`. -/
+theorem cced_good {R : RepIface} (L : SliceLeaves R) {aV aA : Addr64}
     {kindV keyV dv da vi ai ad r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFn W "Aggregation::aggr_child_check_env_digest" [kindV, keyV, dv, da, vi, ai, ad] h r
       h' cs)
-    (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
+    (hb : FieldArgsBounded cs callBound) : Good64 R aV aA cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_child_check_env_digest».obs ob <;>
     subst_vars <;>
-    exact check_good L (by assumption) (by assumption) (by assumption)
+    exact check_good L hdv hda (by assumption) (by assumption) (by assumption)
       (hb.mono fun x hx => by simp [hx]) (hb.mono fun x hx => by simp [hx]) (by inner_seg)
 
 end Refine.Aggr

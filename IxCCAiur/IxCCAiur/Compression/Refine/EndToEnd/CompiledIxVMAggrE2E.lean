@@ -1595,6 +1595,77 @@ theorem compiledIxVMVSetConsumerFails_imp_full (hΩ : Ix.Kernel.VSet.OmegaUniver
   · exact Or.inr ⟨pB, pA, nB, nA, dB, dA, hpB, hnB, hVB, hclB, hpA, hnA, hVA, hclA,
       fun hFull => hnot hFull.1⟩
 
+/-- **Full concrete `VSet.{u}` leaf conclusion with IX-19 content fidelity
+(`IxVMVSetFullFidelityLeafConclusion`):** extends `IxVMVSetFullLeafConclusion hΩ d8` with
+`IxCCAiur.IxVM.CompiledChain.IxVMCompiledSelfContainedFidelityVSet hΩ d8` (`OwnedPublicFidelity`,
+`verify_leaf_fidelity_selfContained_VSet`, and all-declaration `no-False`/`no-Empty`/`no-alias-False`
+across mutual defs and single/mutual/nested uniform inductive blocks). -/
+def IxVMVSetFullFidelityLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (d8 : Digest8) : Prop :=
+  IxVMVSetFullLeafConclusion hΩ d8 ∧
+  IxCCAiur.IxVM.CompiledChain.IxVMCompiledSelfContainedFidelityVSet hΩ d8
+
+/-- Upgrade `IxVMCompiledConclusion VSet.{u} d8` directly to
+`IxVMVSetFullFidelityLeafConclusion hΩ d8`. -/
+theorem ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d8 : Digest8}
+    (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8) :
+    IxVMVSetFullFidelityLeafConclusion hΩ d8 :=
+  ⟨ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ hConc,
+   IxCCAiur.IxVM.CompiledChain.ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion hΩ hConc⟩
+
+/-- **Full concrete `VSet.{u}` + IX-19 fidelity depth-`d` failure event
+(`CompiledIxVMVSetFullFidelityConsumerFails`):** extends `CompiledIxVMVSetFullConsumerFails` so
+every reached kind-0 leaf enforces `IxVMVSetFullFidelityLeafConclusion hΩ dd` (including
+`OwnedPublicFidelity` and all-declaration `no-False` across mutual defs & inductive blocks) and
+every pair enforces `IxVMVSetFullTwoRunConclusion hΩ dA dB`. -/
+def CompiledIxVMVSetFullFidelityConsumerFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (kA kV : Key) (idxV : ℕ) (children : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
+  (∃ (p : List ℕ) (n : ByteNode) (dd : Digest8), p.length ≤ d ∧
+      nodeAt children l n₀ p = some n ∧ IsVmNode kA kV n ∧ ClaimsFor idxV dd n.2.1 ∧
+      ¬ IxVMVSetFullFidelityLeafConclusion hΩ dd) ∨
+    (∃ (pB pA : List ℕ) (nB nA : ByteNode) (dB dA : Digest8),
+      pB.length ≤ d ∧ nodeAt children l n₀ pB = some nB ∧ IsVmNode kA kV nB ∧
+      ClaimsFor idxV dB nB.2.1 ∧
+      pA.length ≤ d ∧ nodeAt children l n₀ pA = some nA ∧ IsVmNode kA kV nA ∧
+      ClaimsFor idxV dA nA.2.1 ∧
+      ¬ IxVMVSetFullTwoRunConclusion hΩ dA dB)
+
+/-- Any `CompiledIxVMVSetFullFidelityConsumerFails` event reduces deterministically to
+`CompiledIxVMConsumerFails VSet.{u}`. -/
+theorem compiledIxVMConsumerFails_of_fullFidelityVSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {kA kV : Key} {idxV : ℕ} {children : Log ByteAns → ByteNode → List ByteNode}
+    {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
+    (h : CompiledIxVMVSetFullFidelityConsumerFails hΩ kA kV idxV children n₀ d l) :
+    @CompiledIxVMConsumerFails.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) kA kV idxV children n₀ d l := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  rcases h with ⟨p, n, dd, hp, hn, hV, hcl, hnot⟩ |
+    ⟨pB, pA, nB, nA, dB, dA, hpB, hnB, hVB, hclB, hpA, hnA, hVA, hclA, hnot⟩
+  · exact Or.inl ⟨p, n, dd, hp, hn, hV, hcl, fun hConc =>
+      hnot (ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion hΩ hConc)⟩
+  · exact Or.inr ⟨pB, pA, nB, nA, dB, dA, hpB, hnB, hVB, hclB, hpA, hnA, hVA, hclA, fun hTwo =>
+      hnot (ixvmVSetFullTwoRunConclusion_of_conclusions hΩ hTwo.1 hTwo.2.1)⟩
+
+/-- Deterministic tree soundness for `CompiledIxVMVSetFullFidelityConsumerFails`. -/
+theorem not_compiledIxVMVSetFullFidelityConsumerFails_of_valid
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {kA kV : Key} {idxV : ℕ}
+    {Valid : Log ByteAns → ByteNode → Prop} {ch : Log ByteAns → ByteNode → List ByteNode}
+    {l : Log ByteAns} {n₀ : ByteNode} {d : ℕ}
+    (hall : ∀ p n, p.length ≤ d → nodeAt ch l n₀ p = some n → Valid l n)
+    (hleaf : ∀ l' n, Valid l' n → IsVmNode kA kV n → CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n) :
+    ¬ CompiledIxVMVSetFullFidelityConsumerFails hΩ kA kV idxV ch n₀ d l := by
+  rintro (⟨p, n, dd, hp, hn, hV, hcl, hnot⟩ |
+    ⟨pB, pA, nB, nA, dB, dA, hpB, hnB, hVB, hclB, hpA, hnA, hVA, hclA, hnot⟩)
+  · exact hnot (ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion hΩ
+      (hleaf l n (hall p n hp hn) hV hV dd hcl).1.1)
+  · have hB := hleaf l nB (hall pB nB hpB hnB) hVB hVB dB hclB
+    have hA := hleaf l nA (hall pA nA hpA hnA) hVA hVA dA hclA
+    exact hnot (ixvmVSetFullTwoRunConclusion_of_conclusions hΩ hB.1.1 hA.1.1)
+
 /-! ## Section 2b: Wire/Claim Extraction, Concrete `CompiledLeaf`, & `PartitionGlue` Deterministic Bridges -/
 
 section Track6PartB
@@ -11257,9 +11328,82 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fus
       · exact hNotFails hFull
       · exact hNotGlue (shardedPartitionGluedOutcome_of_not_fullFails_topoOrdered hΩ hNotFails hPart hTopo))
 
+include hprog in
+/-- **Shipped Per-Chip Fused + Stream-Eliminated `IxVM-C` × Shipped Fixed-Leaf-VK Aggregator (`aggregation-c`, `FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) Full Single + Two-Run + IX-19 Content-Fidelity `VSet.{u}` 123-Bit Depth-`d` PCD Capstone (`CompiledIxVMVSetFullFidelityConsumerFails`).** -/
+theorem compiled_ixvm_driver_fixed_ixvm_aggr_full_fidelity_VSet_bits_123_withCap_fused_stream_fromExport_perChip :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
+    Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
+    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
+      Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
+          claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
+    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
+      Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
+          claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
+    ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (preparedA : Aiur.Modules.Prepared progA)
+        (argsOf : ByteArray → List (Aiur.SourceValue Fp))
+        (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
+          (Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
+        ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
+          (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
+          Class A adv root →
+          ∀ W : Bool → ℕ, LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let work : ℝ := (((NS + Q) + R.verifier.queries + max (W true) (W false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              Ix.Cert.Aggr.MultiStarkAggrPcd.AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            prob (fun r l => r.2 = true ∧
+                CompiledIxVMVSetFullFidelityConsumerFails hΩ kA kV idxV ch (root r.1) d l)
+              (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
+                (sysV.withFixedCommit default) TV) adv) root) [] ≤
+              work / 2 ^ 123 + ∑ k : Fin d, κ k Q :=
+  fixed_ixvm_aggr_fullVSet_of_fails_perChip hΩ hdecA hchkA hsA hprog hdecV hsV s₀
+    (leaf_fullVSet_setup_of_prog_perChip hΩ
+      (driver_strict_fused_stream_to_certified_and_artifact_perChip
+        hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel)
+      hbV hkV hsV hdecV hfixedV hrootV hpinV)
+    (fun _ _ _ _ _ hall hleaf =>
+      not_compiledIxVMVSetFullFidelityConsumerFails_of_valid hΩ hall hleaf)
+
 end ShippedPerChipCapstones
 
 section ShippedPerChipAxiomFences
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_full_fidelity_VSet_bits_123_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_driver_fixed_ixvm_aggr_full_fidelity_VSet_bits_123_withCap_fused_stream_fromExport_perChip
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_leaf_sound_withCap_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

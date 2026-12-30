@@ -752,6 +752,8 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
       aggregation proofs (inner hop trace log-degree caps are not certified in-circuit yet)")
   if isV7EnvelopeHeader raw then
     let pin ← FormalKeys.checkAggregationV7Vk ctx.aggr.key aggrProg
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+      ctx.aggr.key ctx.vcfg
     let hdr ← PureStarkVerifier.verifyProtocolV7Envelope ctx.aggr.key claimsBytes raw
       ctx.vcfg.hooks.pureV7Stark?
     let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
@@ -771,6 +773,8 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
             --aggr-vk or a loaded Pure v7 aggregation system")
     let pin ← FormalKeys.checkAggregationV7ZkVk zkVkBytes aggrProg
       (trustedFromSystem := trustedFromSystem)
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+      zkVkBytes ctx.vcfg
     let hdr ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkVkBytes claimsBytes raw
       ctx.vcfg.hooks.pureV7Stark?
     let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)

@@ -120,7 +120,21 @@ private def _guard_29 (_ : Unit) : Bool :=
   expectOk ["verify-exe", "a.out", "--grounded", "--expect-target", sampleAddr,
       "--expect-env", sampleAddr] fun o =>
     o.effectiveCertLevel == .grounded && o.expectTarget == some (Ixon.Address.replicate 7) &&
-    o.expectEnv == some (Ixon.Address.replicate 7)
+    o.expectEnv == some (Ixon.Address.replicate 7) && !o.allowUnpinned
+
+private def _guard_66 (_ : Unit) : Bool :=
+  expectOk ["verify-exe", "a.out", "--allow-unpinned"] fun o =>
+    o.command == "verify-exe" && o.allowUnpinned && o.effectiveCertLevel == .grounded
+
+private def _guard_67 (_ : Unit) : Bool :=
+  expectErr (base ++ ["--allow-unpinned"])
+
+private def _guard_68 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--replay-only", "--closure", "c.ixe", "--allow-unpinned"]
+
+private def _guard_69 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--replay-only", "--closure", "c.ixe", "--cert", "c.cert",
+    "--allow-unpinned"]
 
 /-! ## Negative controls: misplaced `--opt`/`--no-opt` and removed legacy flags -/
 
@@ -282,6 +296,10 @@ def runChecks : IO (Nat × Nat) := do
   r.check "L144" (_guard_63 ())
   r.check "L145" (_guard_64 ())
   r.check "L146" (_guard_65 ())
+  r.check "allow-unpinned-ok" (_guard_66 ())
+  r.check "allow-unpinned-compile-err" (_guard_67 ())
+  r.check "allow-unpinned-replay-err" (_guard_68 ())
+  r.check "allow-unpinned-cert-err" (_guard_69 ())
   r.finish
 
 end IxCCTests.Cli.DefaultsTests

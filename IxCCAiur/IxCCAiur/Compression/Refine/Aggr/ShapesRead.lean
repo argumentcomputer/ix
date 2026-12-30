@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.Refine.Aggr.ShapesHash
+import IxCCAiur.Compression.Refine.Aggr.B2M16Refines
 import Ix.Cert.MultiStarkSource.Obs.MAggregation1
 import Ix.Cert.MultiStarkSource.Obs.MAggregation2
 import Ix.Cert.MultiStarkSource.Obs.MLib
@@ -9,15 +10,15 @@ import IxVM_A_Refinement.Lib.Words
 
 The leaf functions the shapes are built from, against the mirror:
 
-* `address_eq_refines`: `Bytes::address_eq` on two represented addresses is `digestBytesEq`;
+* `address_eq_refines`: `Bytes::address_eq` on two represented 32-byte addresses is `digestBytesEq`;
 * `less_than_fields_refines`: `UInt32::less_than_fields` (moved from IxVM's world, the two
   programs share the `UInt32` library);
 * `read_byte_refines`: `Aggregation::aggr_read_byte` takes the first byte of a stream (the
   mirror's `readU8`);
 * `assert_digest_refines`: `Aggregation::aggr_assert_digest` on two packed digests of canonical
   words is `digest32WordsEq … = 1`;
-* `opt_address_eq_refines`, `assert_same_context_base_refines`: equality of optional addresses
-  and of claim contexts (`optAddrEq`, `aggrAssertSameContextBase`). -/
+* `opt_address_eq_refines`, `assert_same_context_base_refines`: equality of 64-byte optional
+  `B2M16` addresses (`Option Addr64`) and 64-byte claim contexts (`assertSameContextBase64`). -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -29,6 +30,9 @@ open StarkWire AggregatePure
 open MultiStark (F)
 open MultiStarkSource.Transfer
 open MultiStarkSource.Aggregate.Obs
+open Refine.Aggr.B2M16 (Addr64 optAddr64Enum RepOptAddr64 CheckEnvCtx64 RepCtx64
+  assertSameContextBase64 optAddr64Enum_eq opt_address64_eq_refines
+  assert_same_context_base64_refines)
 open WireBridge (ofBytes)
 
 /-! ## Moving library derivations to IxVM's world -/
@@ -161,74 +165,25 @@ theorem assert_digest_refines {a b : Digest32Words} {r : SourceValue F} {h h' : 
   subst hab
   exact ⟨by simp [digest32WordsEq], rfl, rfl, rfl, rfl⟩
 
-/-! ## Optional addresses and contexts -/
+/-! ## 64-byte optional `B2M16` addresses and contexts -/
 
-theorem optNames_eq : Names.«Options::Option<&[Field; 32]>» = optAddrEnum := by decide +kernel
+theorem optNames_eq : Names.«Options::Option<&[Field; 64]>» = optAddr64Enum :=
+  optAddr64Enum_eq
 
-/-- **`Aggregation::aggr_opt_address_eq`** is the mirror's `optAddrEq`; no allocation. -/
+/-- **`Aggregation::aggr_opt_address_eq`** compares optional 64-byte `B2M16` addresses; no
+allocation. -/
 theorem opt_address_eq_refines {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {o p : OptAddr} (hx : RepOptAddr h o x) (hy : RepOptAddr h p y)
+    {o p : Option Addr64} (hx : RepOptAddr64 h o x) (hy : RepOptAddr64 h p y)
     (ob : ObsFn W "Aggregation::aggr_opt_address_eq" [x, y] h r h' cs) :
-    r = natV (optAddrEq o p) ∧ h' = h := by
-  rcases «Aggregation::aggr_opt_address_eq».obs ob with
-    ⟨ex, ey, rfl, rfl, -⟩ | ⟨w, ex, -, ey, rfl, rfl, -⟩ | ⟨w, -, ex, ey, rfl, rfl, -⟩ |
-    ⟨vx, vy, cs', -, ex, -, ey, ev, -⟩
-  · subst ex ey
-    cases o with
-    | none =>
-      cases p with
-      | none => simp [optAddrEq]
-      | some e => obtain ⟨_, he, _⟩ := hy; simp at he
-    | some d => obtain ⟨_, he, _⟩ := hx; simp at he
-  · subst ex ey
-    cases o with
-    | none =>
-      cases p with
-      | none => simp [RepOptAddr] at hy
-      | some e => simp [optAddrEq]
-    | some d => obtain ⟨_, he, _⟩ := hx; simp at he
-  · subst ex ey
-    cases o with
-    | none => simp [RepOptAddr] at hx
-    | some d =>
-      cases p with
-      | none => simp [optAddrEq]
-      | some e => obtain ⟨_, he, _⟩ := hy; simp at he
-  · subst ex ey
-    cases o with
-    | none => simp [RepOptAddr] at hx
-    | some d =>
-      cases p with
-      | none => simp [RepOptAddr] at hy
-      | some e =>
-        obtain ⟨px, hex, hpx⟩ := hx
-        obtain ⟨py, hey, hpy⟩ := hy
-        rw [← optNames_eq] at hex hey
-        simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hex hey
-        subst hex hey
-        exact address_eq_refines hpx hpy ev
+    r = .field (if o = p then 1 else 0) ∧ h' = h :=
+  opt_address64_eq_refines hx hy ob
 
-/-- **`Aggregation::aggr_assert_same_context_base`**: the contexts agree in specification,
-binding and validator (`aggrAssertSameContextBase = 1`); no allocation. -/
+/-- **`Aggregation::aggr_assert_same_context_base`**: the 64-byte `B2M16` contexts agree in
+specification, binding and validator (`assertSameContextBase64 = 1`); no allocation. -/
 theorem assert_same_context_base_refines {x y r : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {c d : CheckEnvCtx} (hx : RepCtx h c x) (hy : RepCtx h d y)
+    {cs : List (Call F)} {c d : CheckEnvCtx64} (hx : RepCtx64 h c x) (hy : RepCtx64 h d y)
     (ob : ObsFn W "Aggregation::aggr_assert_same_context_base" [x, y] h r h' cs) :
-    aggrAssertSameContextBase c d = 1 ∧ h' = h := by
-  obtain ⟨sa, ba, oa, va, sb, bb, ob', vb, v1, m1, cs1, v2, m2, cs2, ex, ey, ev1, e1, ev2, e2, ev,
-    -, rfl, -⟩ := «Aggregation::aggr_assert_same_context_base».obs ob
-  obtain ⟨s, b, o, rfl, hs, hb, -, hcv⟩ := hx
-  obtain ⟨s', b', o', rfl, hs', hb', -, hdv⟩ := hy
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ex ey
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := ex
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := ey
-  obtain ⟨r1, rfl⟩ := address_eq_refines hs hs' ev1
-  obtain ⟨r2, rfl⟩ := address_eq_refines (hb.mono (Heap.Extends.refl _))
-    (hb'.mono (Heap.Extends.refl _)) ev2
-  subst r1 r2
-  have q1 := eq_one_of_natV (digestBytesEq_01 _ _) e1
-  have q2 := eq_one_of_natV (digestBytesEq_01 _ _) e2
-  have q3 : c.validator = d.validator := natV_inj hcv hdv ev
-  refine ⟨?_, rfl⟩
-  simp [aggrAssertSameContextBase, q1, q2, q3]
+    assertSameContextBase64 c d = 1 ∧ h' = h :=
+  assert_same_context_base64_refines hx hy ob
 
 end Refine.Aggregation

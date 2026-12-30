@@ -361,6 +361,16 @@ def spec : LSpec.Spec :=
       (AcceptPathId.all.all fun id => AcceptPathId.ofString? id.toString == some id)
     itBool "AcceptPaths.expectedIds.map ofString? == AcceptPathId.all.map some"
       (AcceptPaths.expectedIds.map AcceptPathId.ofString? == AcceptPathId.all.map some)
+    itBool "ofVerifyRoute .directPureLean == .R05"
+      (AcceptPathId.ofVerifyRoute .directPureLean == .R05)
+    itBool "ofVerifyRoute .directIxvmA == .R06"
+      (AcceptPathId.ofVerifyRoute .directIxvmA == .R06)
+    itBool "ofVerifyRoute .directQrom64 == .R12"
+      (AcceptPathId.ofVerifyRoute .directQrom64 == .R12)
+    itBool "ofVerifyRoute .directPartitionOnly == .R13"
+      (AcceptPathId.ofVerifyRoute .directPartitionOnly == .R13)
+    itBool "ofVerifyRoute .aggregateRootOnly == .R33"
+      (AcceptPathId.ofVerifyRoute .aggregateRootOnly == .R33)
     itBool "ofVerifyRoute .legacyL3 == .R43"
       (AcceptPathId.ofVerifyRoute .legacyL3 == .R43)
     itBool "ofVerifyRoute .legacyAiurCompression == .R44"
@@ -373,14 +383,16 @@ def spec : LSpec.Spec :=
       (AcceptPathId.forNonAggregateVerify false false true true false false false false false false false == .R30)
     itBool "forNonAggregateVerify isShrunk -> R27"
       (AcceptPathId.forNonAggregateVerify false false false true false false false false false false false == .R27)
-    itBool "forNonAggregateVerify isPureLean -> R02"
-      (AcceptPathId.forNonAggregateVerify false false false false true false false false false false false == .R02)
-    itBool "forNonAggregateVerify isQrom64 -> R06"
-      (AcceptPathId.forNonAggregateVerify false false false false false true false false false false false == .R06)
-    itBool "forNonAggregateVerify isPartitionOnly -> R07"
-      (AcceptPathId.forNonAggregateVerify false false false false false false true false false false false == .R07)
-    itBool "forNonAggregateVerify isIxvmA -> R03"
-      (AcceptPathId.forNonAggregateVerify false false false false false false false true false false false == .R03)
+    itBool "forNonAggregateVerify isPairedElab -> R26"
+      (AcceptPathId.forNonAggregateVerify false false false false false false false false false false true == .R26)
+    itBool "forNonAggregateVerify isPureLean -> R05"
+      (AcceptPathId.forNonAggregateVerify false false false false true false false false false false false == .R05)
+    itBool "forNonAggregateVerify isQrom64 -> R12"
+      (AcceptPathId.forNonAggregateVerify false false false false false true false false false false false == .R12)
+    itBool "forNonAggregateVerify isPartitionOnly -> R13"
+      (AcceptPathId.forNonAggregateVerify false false false false false false true false false false false == .R13)
+    itBool "forNonAggregateVerify isIxvmA -> R06"
+      (AcceptPathId.forNonAggregateVerify false false false false false false false true false false false == .R06)
     itBool "forNonAggregateVerify default -> R01"
       (AcceptPathId.forNonAggregateVerify false false false false false false false false false false false == .R01)
     itBool "forAggregateVerify isCatalog -> R42"
@@ -389,8 +401,8 @@ def spec : LSpec.Spec :=
       (AcceptPathId.forAggregateVerify false false true true false == .R30)
     itBool "forAggregateVerify isShrunk -> R28"
       (AcceptPathId.forAggregateVerify false false false true false == .R28)
-    itBool "forAggregateVerify isRootOnly -> R36"
-      (AcceptPathId.forAggregateVerify false false false false true == .R36)
+    itBool "forAggregateVerify isRootOnly -> R33"
+      (AcceptPathId.forAggregateVerify false false false false true == .R33)
     itBool "forAggregateVerify default -> R35"
       (AcceptPathId.forAggregateVerify false false false false false == .R35)
     itBool "VerifiedExitCode.nonZero 0 -> 1"

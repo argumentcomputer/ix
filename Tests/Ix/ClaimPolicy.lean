@@ -1,21 +1,21 @@
-module
-
-public import LSpec
-public import Ix.Cli.ClaimPolicy
-public import Ix.Cli.FormalKeys
-public import Ix.Cli.FormalAiur
-public import Ix.Cli.FormalAggregate
-public import Ix.Cli.ProveCmd
-public import Ix.Cli.VerifyCmd
-public import Ix.Cli.AggregateCmd
-public import Ix.Cli.CompressCmd
-public import Ix.Cli.CatalogAggregate
-public import Ix.Cli.CheckCmd
-public import Ix.Cli.ProveBindingCmd
-public import Ix.Cli.RefineCmd
-public import Ix.Cli.CodegenCmd
-public import Ix.Cli.StarkShrinker
-public import IxCK.Kernel.Ixon.Prelude
+import LSpec
+import Ix.Cli.ClaimPolicy
+import Ix.Cli.FormalKeys
+import Ix.Cli.FormalAiur
+import Ix.Cli.FormalAggregate
+import Ix.Cli.ProveCmd
+import Ix.Cli.VerifyCmd
+import Ix.Cli.AggregateCmd
+import Ix.Cli.CompressCmd
+import Ix.Cli.CatalogAggregate
+import Ix.Cli.CheckCmd
+import Ix.Cli.ProveBindingCmd
+import Ix.Cli.RefineCmd
+import Ix.Cli.CodegenCmd
+import Ix.Cli.StarkShrinker
+import IxCK.Kernel.Ixon.Prelude
+import Ix.Aiur.Parameters
+import Ix.Cert.MultiStark.V7PureVerifier
 
 /-! # The claims `ix verify` and `ix compress` refuse by default
 
@@ -38,8 +38,6 @@ specification set, a missing environment, a build with no admission run and a
 table the run refuses are not admitted; a table the run admits is recorded, and
 the record answers the next claim without reading an environment or running
 the admission again. -/
-
-public section
 
 namespace Tests.ClaimPolicy
 
@@ -338,7 +336,8 @@ def statementTests : LSpec.Spec := do
        "Refine.EndToEnd.CompiledIxVMAggrE2E + Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7",
        "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
        "outerVerify_zk_sound_bits_123", "outerVerify_zk_sound_pinnedVk_bits_123",
-       "hiding Protocol v6-zk"] &&
+       "hiding Option D2 CertiWHIR v2 F9 05",
+       "historical retired Protocol v6-zk OuterCompact"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true)
       ["theorem: none", "outerVerify_sound"])
   itBool "an uncertified compiled-IxVM aggregate root reports theorem: none with WARNING"
@@ -1142,13 +1141,13 @@ def compiledAggrTests : IO Spec := do
        !statementSays cleanMember (route := compDevRoute) ["123-bit classical byte-ROM"] &&
        statementSays cleanMember (route := compZkRoute)
          ["CompiledIxVMOuterE2E", "outerVerify_zk_sound_bits_123_7"]
-     -- P1-1: CertiWHIR (F9 04 / F9 05) catalog roots must ALWAYS report `theorem: none` with
+     -- P1-1: CertiWHIR v1 (F9 04 / F9 05) catalog roots must ALWAYS report `theorem: none` with
      -- ZERO attribution to retired v6 `OuterCompact` or `CompiledIxVMOuterE2E` theorems.
      let certiWhirWithheld := ctxs.all fun (vc, _, zk) =>
        let s := Ix.Cli.CatalogAggregate.catalogTheoremLine vc true zk false
          (expected? := some catRootClaim) (memberClaims := #[cleanMember]) (certiWhir := true)
        contains s "theorem: none" &&
-       contains s "CertiWHIR (F9 04 / F9 05)" &&
+       contains s "CertiWHIR v1 (F9 04 / F9 05)" &&
        contains s "PCS proximity" &&
        !contains s "OuterCompact" &&
        !contains s "outerVerify_" &&
@@ -1870,6 +1869,245 @@ def elabPolicyTests : Spec :=
     itBool "ElabClaim statement on compiledFrontend cites FrontendLinkGateSound honestly" stmtOk
     itBool "ElabClaim flags confined strictly to devVerifyCmd (rejected by release verifyCmd)" flagsOk
 
+private def pushU64LE (buf : ByteArray) (n : Nat) : ByteArray :=
+  Id.run do
+    let mut out := buf
+    for i in [0:8] do
+      out := out.push ((n >>> (8 * i)) &&& 0xFF).toUInt8
+    return out
+
+private def encodeMinimalV7ProofBytes (active : Array Bool) (logDegrees : Array Nat)
+    (messages : Array (Array Nat × Nat)) (shards : Nat := 1) : ByteArray := Id.run do
+  let zeroCap64 : ByteArray := pushU64LE ByteArray.empty 1 ++ ⟨Array.replicate 64 0⟩
+  let encHeader (buf : ByteArray) : ByteArray := Id.run do
+    let mut b := pushU64LE buf active.size
+    for a in active do b := b.push (if a then 1 else 0)
+    b := b ++ zeroCap64
+    b := pushU64LE b logDegrees.size
+    for ld in logDegrees do b := b.push ld.toUInt8
+    b := pushU64LE b 0 -- empty claims
+    return b
+  let encProof (buf : ByteArray) : ByteArray := Id.run do
+    let mut b := pushU64LE buf active.size
+    for a in active do b := b.push (if a then 1 else 0)
+    b := b ++ zeroCap64 ++ zeroCap64 ++ zeroCap64 -- stage1/stage2/quotient commits
+    b := pushU64LE b 0 -- intermediateAccumulators
+    b := pushU64LE b logDegrees.size
+    for ld in logDegrees do b := b.push ld.toUInt8
+    -- FriProof: commits, commitPow, inputOpenings, commitOpenings, finalPoly, queryPow
+    b := pushU64LE b 0; b := pushU64LE b 0; b := pushU64LE b 0
+    b := pushU64LE b 0; b := pushU64LE b 0; b := pushU64LE b 0
+    b := pushU64LE b 0 -- quotientOpened
+    b := b.push 0      -- preprocessedOpened = none
+    b := pushU64LE b 0 -- stage1Opened
+    b := pushU64LE b 0 -- stage2Opened
+    return b
+  let mut buf := pushU64LE ByteArray.empty shards
+  for _ in [0:shards] do buf := encHeader buf
+  buf := pushU64LE buf messages.size
+  for (args, mult) in messages do
+    buf := pushU64LE buf args.size
+    for a in args do buf := pushU64LE buf a
+    buf := pushU64LE buf mult
+  buf := pushU64LE buf shards
+  for _ in [0:shards] do buf := encProof buf
+  buf := pushU64LE buf 0 -- pinned
+  return buf
+
+/-- Adversarial & positive-control tests for Pure Protocol `v7` key admission,
+`V7PureVerifier` runtime guards, and contractive `CDHZ25` parameter floor. -/
+private def v7AdversarialTests : Spec :=
+  let validVk := Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk
+  let emptyClaimsBytes : ByteArray := pushU64LE ByteArray.empty 0
+  let decodedValid? := Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key validVk
+
+  -- 1. Honest positive control + Forged `BatchMessage` injection on a no-ROM VK.
+  let honestProofBytes := encodeMinimalV7ProofBytes #[true, true] #[2, 2] #[]
+  let forgedMemsegProofBytes :=
+    encodeMinimalV7ProofBytes #[true, true] #[2, 2]
+      #[(#[16, 1, 0], (0xFFFFFFFF00000001 - 1)), (#[16, 1, 1], 1)]
+  let forgedSingleMsgProofBytes :=
+    encodeMinimalV7ProofBytes #[true, true] #[2, 2] #[(#[1, 2], 1)]
+  let honestPreambleOk := match decodedValid?, Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes honestProofBytes with
+    | some k, some pb => Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pb
+    | _, _ => false
+  let forgedMemsegRejected :=
+    match decodedValid?, Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes forgedMemsegProofBytes with
+    | some k, some pb =>
+      !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pb &&
+      !Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes validVk emptyClaimsBytes forgedMemsegProofBytes
+    | _, _ => false
+  let forgedSingleMsgRejected :=
+    match decodedValid?, Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes forgedSingleMsgProofBytes with
+    | some k, some pb =>
+      !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pb &&
+      !Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes validVk emptyClaimsBytes forgedSingleMsgProofBytes
+    | _, _ => false
+
+  -- 2. Inactive preprocessed circuit (`fixedActiveOk`) + mismatched preprocessed height.
+  let inactivePrepProofBytes := encodeMinimalV7ProofBytes #[true, false] #[2] #[]
+  let wrongPrepHeightProofBytes := encodeMinimalV7ProofBytes #[true, true] #[2, 3] #[]
+  let inactivePrepRejected :=
+    match decodedValid?, Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes inactivePrepProofBytes with
+    | some k, some pb =>
+      !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pb &&
+      !Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes validVk emptyClaimsBytes inactivePrepProofBytes
+    | _, _ => false
+  let wrongPrepHeightRejected :=
+    match decodedValid?, Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes wrongPrepHeightProofBytes with
+    | some k, some pb =>
+      !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pb &&
+      !Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes validVk emptyClaimsBytes wrongPrepHeightProofBytes
+    | _, _ => false
+
+  -- 3. `isTransition^(2^64)` graph in `decodeV7Key` AND `StarkKey.validateV7`.
+  let trans64Vk : ByteArray := Id.run do
+    let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.isTransition]
+    for i in [0:64] do
+      nodes := nodes.push (.mul i i)
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes, zeros := #[64], lookups := #[]
+    }
+  let trans64Rejected :=
+    (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key trans64Vk).isNone &&
+    (match Ix.Cert.MultiStark.StarkKey.validateV7 trans64Vk with
+      | .error e => (e.splitOn "quotientFits").length > 1
+      | .ok _ => false)
+
+  -- 4. `preprocessedHeight > 0 && preprocessedWidth == 0` (plus positive control `preprocessedWidth == 1`).
+  let prepZeroWidthVk : ByteArray :=
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 4,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[], zeros := #[], lookups := #[]
+    }
+  let prepValidWidthVk : ByteArray :=
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+      mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 4,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[], zeros := #[], lookups := #[]
+    }
+  let prepZeroWidthRejected :=
+    (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key prepZeroWidthVk).isNone &&
+    !(Ix.Cert.MultiStark.StarkKey.validateV7 prepZeroWidthVk).isOk &&
+    (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key prepValidWidthVk).isSome &&
+    (Ix.Cert.MultiStark.StarkKey.validateV7 prepValidWidthVk).isOk
+
+  -- 5. `V7_ROUND_BUDGET` overflow:
+  --    (a) Key-level: 30-node `var^(2^29)` graph passes v6 `ROUND_BUDGET` (L=5) but overflows
+  --        `V7_ROUND_BUDGET` (14 * 2^55 > 432_345_563_724_251_136); 29-node `var^(2^28)` passes.
+  --    (b) Key-level height cap: `preprocessedHeight = 2^26` exceeds `v7MaxLogDegree 3 false = 25`.
+  --    (c) Batch-level:
+  --        - `sampleValidV7FullVk`: 1 shard at `logDegrees = #[25, 2]` passes `v7BatchPreambleOk`,
+  --          whereas `#[26, 2]` (exceeds `v7MaxLogDegree 3 false = 25`) and 4097 shards (exceeds
+  --          `V7_MAX_BATCH_SHARDS = 4096`) are rejected.
+  --        - `V7_ROUND_BUDGET` item-len cap: a valid 2000-lookup VK passes on 1 shard (`ld = 24`,
+  --          1 claim of length 2000) and fails on 4096 shards (`2 * actualItems * maxLen > V7_ROUND_BUDGET`,
+  --          while still `< MAX_BATCH_ROWS = 2^39` and `≤ V7_MAX_BATCH_SHARDS = 4096`).
+  let mkSquaringVk (squarings : Nat) : ByteArray := Id.run do
+    let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.var .main .current 0]
+    for i in [0:squarings] do
+      nodes := nodes.push (.mul i i)
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes, zeros := #[], lookups := #[]
+    }
+  let v7BudgetOkVk := mkSquaringVk 28
+  let v7BudgetOverflowVk := mkSquaringVk 29
+  let prepHeight26Vk : ByteArray :=
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+      mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 2 ^ 26,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
+      nodes := #[], zeros := #[], lookups := #[]
+    } 3
+  let v7KeyBudgetRejected :=
+    (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key v7BudgetOkVk).isSome &&
+    (Ix.Cert.MultiStark.StarkKey.validateV7 v7BudgetOkVk).isOk &&
+    (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key v7BudgetOverflowVk).isNone &&
+    (match Ix.Cert.MultiStark.StarkKey.validateV7 v7BudgetOverflowVk with
+      | .error e => (e.splitOn "Admissible.pinningOk").length > 1
+      | .ok _ => false)
+  let v7Height26Rejected :=
+    (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key prepHeight26Vk).isNone &&
+    (match Ix.Cert.MultiStark.StarkKey.validateV7 prepHeight26Vk with
+      | .error e => (e.splitOn "preprocessed_height exceeds").length > 1
+      | .ok _ => false)
+  let oneMaxShardBytes := encodeMinimalV7ProofBytes #[true, true] #[25, 2] #[] 1
+  let overMaxDegShardBytes := encodeMinimalV7ProofBytes #[true, true] #[26, 2] #[] 1
+  let v7ShardCapRejected :=
+    match decodedValid?,
+          Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes oneMaxShardBytes,
+          Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes overMaxDegShardBytes with
+    | some k, some pbOk, some pbOverDeg =>
+      match pbOk.batch.preamble.headers[0]?, pbOk.batch.proofs[0]? with
+      | some h0, some p0 =>
+        let manyShardsPb := { pbOk with
+          batch := {
+            preamble := { pbOk.batch.preamble with headers := Array.replicate 4097 h0 }
+            proofs := Array.replicate 4097 p0
+          }
+        }
+        Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pbOk &&
+        !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pbOverDeg &&
+        !Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes validVk emptyClaimsBytes overMaxDegShardBytes &&
+        !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys manyShardsPb
+      | _, _ => false
+    | _, _, _ => false
+  let highLookupVk : ByteArray :=
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 4, lookupPrefixLen := 1,
+      nodes := #[.const 1], zeros := #[],
+      lookups := Array.replicate 2000 { multiplicity := 0, args := #[0] }
+    } 3
+  let highLookupOneBytes := encodeMinimalV7ProofBytes #[true] #[24] #[] 1
+  let v7BatchBudgetRejected :=
+    match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key highLookupVk,
+          Ix.Cert.MultiStark.V7PureVerifier.decodeV7ProofBytes highLookupOneBytes with
+    | some k, some pbBase =>
+      match pbBase.batch.preamble.headers[0]?, pbBase.batch.proofs[0]? with
+      | some h0, some p0 =>
+        let hWithLongClaim := { h0 with claims := #[Array.replicate 2000 0] }
+        let pbOk := { pbBase with
+          batch := { pbBase.batch with
+            preamble := { pbBase.batch.preamble with headers := #[hWithLongClaim] } }
+        }
+        let pbOverflow := { pbBase with
+          batch := {
+            preamble := { pbBase.batch.preamble with
+              headers := (#[hWithLongClaim] ++ Array.replicate 4095 h0) }
+            proofs := Array.replicate 4096 p0
+          }
+        }
+        Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pbOk &&
+        !Ix.Cert.MultiStark.V7PureVerifier.v7BatchPreambleOk false 0 0 k.sys pbOverflow
+      | _, _ => false
+    | _, _ => false
+
+  -- 6. Harmonized `Aiur.meetsV7ProvedPreset` rejects retired `mla=1, lfp=0` and admits contractive defaults.
+  let mlaHarmonizedOk :=
+    Aiur.meetsV7ProvedPreset Aiur.defaultV7InnerCommitmentParameters Aiur.defaultV7InnerFriParameters &&
+    Aiur.meetsV7ProvedPreset Aiur.defaultV7Ep1CommitmentParameters Aiur.defaultV7InnerLb4FriParameters &&
+    !Aiur.meetsV7ProvedPreset { logBlowup := 3, capHeight := 0 } ⟨0, 1, 187, 0, 28⟩ &&
+    !Aiur.meetsV7ProvedPreset { logBlowup := 4, capHeight := 0 } ⟨0, 1, 142, 0, 28⟩
+
+  do
+    itBool "V7 honest sampleValidV7FullVk preamble passes v7BatchPreambleOk" honestPreambleOk
+    itBool "V7 forged MEMSEG closure BatchMessage on no-ROM VK rejected" forgedMemsegRejected
+    itBool "V7 forged arbitrary BatchMessage on no-ROM VK rejected" forgedSingleMsgRejected
+    itBool "V7 inactive preprocessed circuit rejected (fixedActiveOk)" inactivePrepRejected
+    itBool "V7 mismatched preprocessed circuit height rejected" wrongPrepHeightRejected
+    itBool "V7 isTransition^(2^64) graph rejected by decodeV7Key and StarkKey.validateV7" trans64Rejected
+    itBool "V7 preprocessedHeight > 0 && preprocessedWidth == 0 rejected (with width=1 control)" prepZeroWidthRejected
+    itBool "V7 key-level V7_ROUND_BUDGET overflow rejected by decodeV7Key and StarkKey.validateV7" v7KeyBudgetRejected
+    itBool "V7 preprocessedHeight = 2^26 at lb=3 exceeds v7MaxLogDegree=25" v7Height26Rejected
+    itBool "V7 shard logDegree > 25 and shards > 4096 rejected (with 1-shard ld=25 control)" v7ShardCapRejected
+    itBool "V7 batch-level V7_ROUND_BUDGET item-len overflow rejected (with 1-shard control)" v7BatchBudgetRejected
+    itBool "V7 meetsV7ProvedPreset rejects retired mla=1, lfp=0 and admits contractive defaults" mlaHarmonizedOk
+
 def suite : IO Spec := do
   let standing ← standingTests
   let compiledAggr ← compiledAggrTests
@@ -1879,10 +2117,9 @@ def suite : IO Spec := do
     kindTests
     statementTests
     elabPolicyTests
+    v7AdversarialTests
     standing
     compiledAggr
     pinnedLiteral
 
 end Tests.ClaimPolicy
-
-end

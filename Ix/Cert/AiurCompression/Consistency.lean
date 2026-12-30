@@ -2888,7 +2888,7 @@ private theorem allocateColumns_eq (s : FlatAssertSpec F) :
   erw [h1]
   have hPreAlloc :
       (minimalConfig.shareAuxiliaries && minimalConfig.mergeLookups &&
-        !s.scopedChipNorm.choices.isEmpty && decide (s.scopedChipNorm.calls.size ≥ 2)) = false :=
+        !s.scopedChipNorm.choices.isEmpty) = false :=
     rfl
   simp only [hPreAlloc, Bool.false_eq_true, ↓reduceIte]
   rw [h2]

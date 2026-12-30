@@ -534,8 +534,8 @@ def selectGroupingCandidates {F : Type} [Field F] [DecidableEq F]
 
 /-- Serialize the population plans, activated depth chips, and checked function
 groups into the format-v3 trace section byte array. Shared by pure
-`exportTraceSection` and `exportPreparedPlanTimedIO` so output is byte-identical. -/
-private def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
+`exportTraceCore` and `exportTraceSectionWithVectorize`. -/
+def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (original : Execution.Bytecode F) (cfg : Depth.Config)
@@ -563,16 +563,19 @@ private def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEnc
 
 /-- True when single-chip `C2` lookup-slot compaction strictly reduces the
 lookup count of `c` without increasing quotient degree `q` and strictly reduces
-total base-field FFT width `W1 + W2 + 5 * q` under MultiSTARK v7 `ExtVal5`. -/
+total base-field FFT width `W1 + W2 + extDegree * q` at the given STARK
+`(blowup, extDegree)` parameters (defaults `(4, 5)`; pass `blowup := 8, extDegree := 5`
+for Protocol v7 `logBlowup = 3`, `ExtVal5`). -/
 private def singletonC2Profitable [Field F] [DecidableEq F]
-    (c : Circuit.Chip F) (layout : Grouping.Layout F) : Bool :=
+    (c : Circuit.Chip F) (layout : Grouping.Layout F)
+    (blowup : Nat := 4) (extDegree : Nat := 5) : Bool :=
   let origLookups := c.sends.length + c.memory.length
   if !(layout.sends.length < origLookups) then false
   else
-    let (s2Orig, qOrig) := Grouping.chipRetuneShape c 4 5
-    let (s2New, qNew) := Grouping.layoutRetuneShape layout 4 5
+    let (s2Orig, qOrig) := Grouping.chipRetuneShape c blowup extDegree
+    let (s2New, qNew) := Grouping.layoutRetuneShape layout blowup extDegree
     qNew ≤ qOrig &&
-      (layout.width + s2New + 5 * qNew) < (c.numVars + s2Orig + 5 * qOrig)
+      (layout.width + s2New + extDegree * qNew) < (c.numVars + s2Orig + extDegree * qOrig)
 
 /-- Serialize the supplied depth and grouping plan with the population replay and all
 exporter safety checks. The untrusted group selection has already finished at this point. -/
@@ -624,7 +627,8 @@ compaction groups (`chips.length == 1` with `singletonC2Profitable`). -/
     (original : Execution.Bytecode F) (cfg : Depth.Config) (measures : Depth.Structural.Plan)
     (bytecode : Execution.Bytecode F)
     (groups : List (String × List String) := [])
-    (replays : Option (List (Except String (Replay F))) := none) : Except String ByteArray := do
+    (replays : Option (List (Except String (Replay F))) := none)
+    (c2Blowup : Nat := 4) (c2ExtDegree : Nat := 5) : Except String ByteArray := do
   let system := Depth.system cfg physical.system
   let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
   let callableMap : Std.HashMap String Nat :=
@@ -652,7 +656,7 @@ compaction groups (`chips.length == 1` with `singletonC2Profitable`). -/
     let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
     | [c] =>
-      if singletonC2Profitable c res.layout then
+      if singletonC2Profitable c res.layout c2Blowup c2ExtDegree then
         return some (⟨[c], res⟩ : Grouping.Packed F id)
       else
         return none
@@ -691,7 +695,8 @@ def exportTraceCore [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (physical : Physical.Prepared artifact)
     (exported : Execution.Export F)
     (groups : List (String × List String) := [])
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (c2Blowup : Nat := 4) (c2ExtDegree : Nat := 5) :
     Except String (ExportTraceCoreResult F modulus program physical) := do
   let (cfg, measures, bytecode) ← exportBytecode modulus program artifact physical exported replays
   let system := Depth.system cfg physical.system
@@ -701,7 +706,7 @@ def exportTraceCore [Field F] [DecidableEq F] (encoding : FieldEncoding)
     let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
     | [c] =>
-      if singletonC2Profitable c res.layout then
+      if singletonC2Profitable c res.layout c2Blowup c2ExtDegree then
         return some (⟨[c], res⟩ : Grouping.Packed F id)
       else
         return none
@@ -718,115 +723,26 @@ def exportTraceCore [Field F] [DecidableEq F] (encoding : FieldEncoding)
   else
     throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
 
-/-- Timed `IO` mirror of `exportPreparedPlanWithEncoding` that shares the exact
-same pure helpers (`exportBytecode`, `buildCallableLookup`, `selectGroupingCandidates`,
-`singletonC2Profitable`, `Grouping.preparePlan`, `Grouping.checkPlanCertificate`,
-`exportCoreSafetyOk`, `Tiling.Bridge.checkChipEnables`, `exportSafetyError`,
-`serializeTraceSection`), emits byte-identical output, and reports per-substep
-millisecond timings (`depth`, `depthSys`, `group`, `preparePlan`, `planCert`,
-`enables`, `depthPlan`, `serialize`). -/
+/-- Timed `IO` wrapper delegating directly to the certified pure core `exportTraceCore`
+(which runs grouping and enable verification in parallel via `parMapM` and `parAllChunked`
+and bundles kernel-checked `planCert` and `safetyOk` proofs), guaranteeing byte-identical
+output with zero duplicated safety or serialization logic. -/
 @[nospecialize] def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
     (replays : Option (List (Except String (Replay F))) := none)
-    (quiet : Bool := false) :
+    (quiet : Bool := false)
+    (c2Blowup : Nat := 4) (c2ExtDegree : Nat := 5) :
     IO (Execution.Export F × ByteArray) := do
   let t0 ← IO.monoMsNow
-  let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
+  let res ← IO.ofExcept (exportTraceCore encoding modulus encode program artifact physical
+    exported groups replays c2Blowup c2ExtDegree)
   let t1 ← IO.monoMsNow
-  let system := Depth.system cfg physical.system
-  let (callableNames, _, id) := buildCallableLookup bytecode
-  let selected := selectGroupingCandidates physical system groups
-  let t2 ← IO.monoMsNow
-  let groupTasks ← selected.mapM fun (name, chips) =>
-    IO.asTask (prio := .default) do
-      let gs ← IO.monoMsNow
-      let res ← IO.ofExcept (Grouping.compile name id chips (maxDegree := artifact.config.maxDegree))
-      let ge ← IO.monoMsNow
-      let kept : Option (Grouping.Packed F id) := match chips with
-        | [c] =>
-          if singletonC2Profitable c res.layout then some ⟨[c], res⟩
-          else none
-        | cs => some ⟨cs, res⟩
-      pure (kept, name, chips.length, ge - gs)
-  let mut packed : List (Grouping.Packed F id) := []
-  let mut keptSingles : Nat := 0
-  let mut maxGrpMs : Nat := 0
-  let mut maxGrpDesc : String := "none"
-  for task in groupTasks do
-    let (p?, gname, gsz, gms) ← match ← IO.wait task with
-      | .ok v => pure v
-      | .error err => throw err
-    if let some p := p? then
-      packed := packed ++ [p]
-      if gsz == 1 then keptSingles := keptSingles + 1
-    if gms > maxGrpMs then
-      maxGrpMs := gms
-      maxGrpDesc := s!"{gname}({gsz}m,{gms}ms)"
-  let t3 ← IO.monoMsNow
   unless quiet do
-    IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
-      c2Singles={keptSingles}, slowest={maxGrpDesc})"
-  let plan ← IO.ofExcept (Grouping.preparePlan system id packed)
-  let t4 ← IO.monoMsNow
-  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
-    throw (IO.userError "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)")
-  let t5 ← IO.monoMsNow
-  let enableOrder := system.chips.toArray.qsort fun a b => a.constraints.length > b.constraints.length
-  let mut enableTasks : Array (Task (Except IO.Error (String × Bool × Nat))) :=
-    Array.emptyWithCapacity enableOrder.size
-  for c in enableOrder do
-    let t ← IO.asTask (prio := .default) do
-      let es ← IO.monoMsNow
-      let ok ← IO.lazyPure fun _ => Tiling.Bridge.checkChipEnables c
-      let ee ← IO.monoMsNow
-      let dt := ee - es
-      if !quiet && dt ≥ 5000 then
-        IO.println s!"[slow-enables] {c.name}: {dt}ms \
-          (cs={c.constraints.length} sends={c.sends.length} mem={c.memory.length} ok={ok})"
-      pure (c.name, ok, dt)
-    enableTasks := enableTasks.push t
-  let mut enablesChecked : List (String × Bool) := []
-  let mut maxEnMs : Nat := 0
-  let mut maxEnDesc : String := "none"
-  for task in enableTasks do
-    let (cname, ok, ems) ← match ← IO.wait task with
-      | .ok v => pure v
-      | .error err => throw err
-    enablesChecked := (cname, ok) :: enablesChecked
-    if ems > maxEnMs then
-      maxEnMs := ems
-      maxEnDesc := s!"{cname}({ems}ms)"
-  let t6 ← IO.monoMsNow
-  unless quiet do
-    IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
-  let coreOk :=
-    exportCoreSafetyOk modulus program physical cfg measures callableNames system.chips plan
-  let safetyOk := coreOk && enablesChecked.all (·.2)
-  unless safetyOk do
-    if !coreOk then
-      throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
-    let badList := enablesChecked.filter (!·.2)
-    match badList with
-    | (badName, _) :: _ =>
-        IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
-        for (nm, _) in badList.take 3 do
-          if let some badChip := system.chips.find? (·.name == nm) then
-            IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
-        throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
-    | [] =>
-        throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
-  let t7 ← IO.monoMsNow
-  let trace ← IO.ofExcept (serializeTraceSection encoding modulus encode program artifact physical
-    exported.bytecode cfg system plan replays)
-  let t8 ← IO.monoMsNow
-  unless quiet do
-    IO.println s!"export-plan: depth={t1 - t0}ms, depthSys={t2 - t1}ms, \
-      group={t3 - t2}ms (n={selected.length}, kept={packed.length}, c2Singles={keptSingles}, slowest={maxGrpDesc}), \
-      preparePlan={t4 - t3}ms, planCert={t5 - t4}ms, enables={t6 - t5}ms, \
-      depthPlan={t7 - t6}ms, serialize={t8 - t7}ms"
-  return ({ exported with bytecode }, trace)
+    IO.println s!"export-plan: total={t1 - t0}ms (groups={res.plan.groups.length}, \
+      singles={res.plan.singles.length}, bytes={res.traceBytes.size})"
+  return ({ exported with bytecode := res.bytecode }, res.traceBytes)
 
 /-- The trace section of an artifact (`exportTraceSection`), with `exported`
 carrying the range maps (`exportBytecode`), which the package must carry. -/
@@ -834,11 +750,12 @@ carrying the range maps (`exportBytecode`), which the package must carry. -/
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (c2Blowup : Nat := 4) (c2ExtDegree : Nat := 5) :
     Except String (Execution.Export F × ByteArray) := do
   let (cfg, measures, bytecode) ← exportBytecode modulus program artifact physical exported replays
   let trace ← exportTraceSection encoding modulus encode program artifact physical exported.bytecode cfg
-    measures bytecode groups replays
+    measures bytecode groups replays c2Blowup c2ExtDegree
   return ({ exported with bytecode }, trace)
 
 /-- The version-two trace section with UInt64 field values. -/
@@ -1405,9 +1322,10 @@ theorem compileAndReplayPar_valid [Field F] [DecidableEq F]
         ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
       return (⟨specialized, ga⟩, cp.replays, cp.maxChosenDegree)
 
-/-- Timed IO wrapper around `compileAndReplayPar` reporting exact per-stage
-milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
-`checkChips`). -/
+/-- Timed IO wrapper delegating directly to `Generic.specialize`, `Inlining.prepareChecked`,
+and the certified pure `compileAndReplayParProgram` (proven valid by
+`compileAndReplayParProgram_valid`), eliminating any unverified copy of compilation,
+LPT layout/replay, deduplication, or degree-bound checking. -/
 @[nospecialize] def compileAndReplayParTimedIO [Field F] [DecidableEq F]
     (source : Generic.Source F) (entries : List String)
     (config : Config := {})
@@ -1422,80 +1340,12 @@ milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
   let inlined ← IO.ofExcept (Inlining.prepareChecked specialized.program specialized.valid.1
     specialized.inlineNames entries)
   let t2 ← IO.monoMsNow
-  let program := inlined.program
-  let effectiveMaxDeg :=
-    if perChipDegreeBudget then DegreeBudget.effectiveMaxDegree logBlowup isZk
-    else config.maxDegree
-  if effectiveMaxDeg < 3 then
-    throw (IO.userError "the optimized compiler requires a degree cap of at least three")
-  for entry in entries do
-    if (program.findFunction? entry).isNone then throw (IO.userError s!"unknown entrypoint {entry}")
-    let _ ← IO.ofExcept ((checkEntry program entry).mapError reprStr)
-  for declaration in program.enums do
-    let _ ← IO.ofExcept ((Circuit.checkEnumTags F declaration).mapError reprStr)
-  let ctx := Optimized.Compiler.Ctx.ofProgram program
-  let compileCfg : Config :=
-    if perChipDegreeBudget then { config with maxDegree := 3 } else config
-  let indexed := program.functions.zipIdx.toArray
-  let order := indexed.qsort fun a b => exprWeight a.1.body > exprWeight b.1.body
-  let mut tasks : Array (Nat × String × Task (Except IO.Error (LaidOutChip F × Replay F × Nat × Nat))) :=
-    Array.emptyWithCapacity order.size
-  for (func, i) in order do
-    let t ← IO.asTask (prio := .default) do
-      let s0 ← IO.monoMsNow
-      let src ← IO.ofExcept (Compiler.functionFast ctx compileCfg func (entries.contains func.name))
-      let s1 ← IO.monoMsNow
-      let res ← IO.ofExcept (layoutAndReplayFromSrc config perChipDegreeBudget
-        logBlowup extDegree isZk src)
-      let s2 ← IO.monoMsNow
-      if s2 - s0 ≥ 10000 then
-        IO.println s!"[slow-chip] {func.name}: src={s1 - s0}ms layout={s2 - s1}ms \
-          (eqs={src.chip.equations.size} roles={src.chip.roles.size} choices={src.chip.choices.size})"
-      return (res.1, res.2.1, res.2.2, s2 - s0)
-    tasks := tasks.push (i, func.name, t)
-  let mut out : Array (Option (LaidOutChip F × Replay F × Nat)) := Array.replicate indexed.size none
-  let mut slowestName := "none"
-  let mut slowestMs : Nat := 0
-  for (i, fname, t) in tasks do
-    let (laid, replay, deg, dt) ← IO.ofExcept t.get
-    if dt > slowestMs then
-      slowestMs := dt
-      slowestName := fname
-    out := out.set! i (some (laid, replay, deg))
-  let pairs ← IO.ofExcept (out.toList.mapM fun
-    | some v => .ok v
-    | none => .error "internal LPT task ordering error")
+  let cp ← IO.ofExcept (compileAndReplayParProgram inlined.program inlined.valid.1 entries
+    config perChipDegreeBudget logBlowup extDegree isZk)
   let t3 ← IO.monoMsNow
-  let layouts := pairs.map (·.1)
-  let replays := pairs.map (fun p => Except.ok p.2.1)
-  let maxChosenDeg := pairs.foldl (fun acc p => max acc p.2.2) 3
-  let artifactConfig : Config :=
-    { config with maxDegree := if perChipDegreeBudget then maxChosenDeg else config.maxDegree }
-  let initial : Circuit.System F := ⟨layouts.map (·.chip), program.enums, program.tables, program.maps⟩
-  let result ← IO.ofExcept (
-    if config.deduplicate then Dedup.run initial entries
-    else Dedup.certify initial entries (Dedup.identity initial))
-  let t4 ← IO.monoMsNow
-  -- `result.certificate` already certifies `Circuit.checkChips [] result.system.chips = .ok ()`.
-  if h : Dedup.parAllChunked 64 (fun chip => decide
-      (chip.stats.maxConstraintDegree ≤ artifactConfig.maxDegree ∧
-       chip.stats.maxLookupDegree ≤ 2 ∧
-       chip.maxLookupGuardDegree ≤ 1)) result.system.chips = true then
-    let t5 ← IO.monoMsNow
-    IO.println s!"compile-par: specialize={t1 - t0}ms, inline={t2 - t1}ms, \
-      parLayoutReplay={t3 - t2}ms (n={indexed.size}, slowest={slowestName}({slowestMs}ms)), \
-      dedup={t4 - t3}ms, degCheck={t5 - t4}ms"
-    let artifact : Artifact F := {
-      config := artifactConfig, entries, layouts, system := result.system
-      representatives := result.representatives, unmerged := initial
-      deduplication := result.certificate
-      degreeBound := by
-        intro chip member
-        rw [Dedup.parAllChunked_eq_all] at h
-        exact of_decide_eq_true (List.all_eq_true.mp h chip member)
-    }
-    return { program, typechecked := inlined.valid.1, artifact, replays, maxChosenDegree := maxChosenDeg }
-  else throw (IO.userError "optimized degree bound failed")
+  IO.println s!"compile-par: specialize={t1 - t0}ms, inline={t2 - t1}ms, \
+    compileAndReplay={t3 - t2}ms (n={inlined.program.functions.length}, maxDeg={cp.maxChosenDegree})"
+  return cp
 
 /-! ## Opt-in Certified Horizontal Vectorization Export (Trace Plan v4 & `IXAIURV\0` Sidecar) -/
 
@@ -1551,7 +1401,7 @@ def exportVectorization [Field F] [DecidableEq F] {source : Circuit.System F}
 
 /-- Serialize a format-v4 trace section carrying certified horizontal vectorization entries
 immediately after `list(group)`. -/
-private def serializeVectorizedTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
+def serializeVectorizedTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (original : Execution.Bytecode F) (cfg : Depth.Config)
@@ -1624,8 +1474,9 @@ private def singletonVecBeatsC2 [Field F] [DecidableEq F]
                 (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
               decide (dec.vecFft < c2Fft)
 
-/-- Protocol v6 verifying-key `u16` wire-limit check for a vectorized entry
-`(orig, lanes)` at Multi-STARK blowup `4` and cubic extension degree `3`:
+/-- Verifying-key `u16` wire-limit check for a vectorized entry `(orig, lanes)` at
+explicit STARK `(blowup, extDegree)` parameters (defaults `(4, 3)` for Protocol v6;
+pass `blowup := 8, extDegree := 5` for Protocol v7 `logBlowup = 3`, `ExtVal5`):
 enforces `mainWidth < 65536`, `nodes < 65536`, `constraints.length < 65536`,
 `lookups.length < 65536`, and `lookupGroupSize ≤ 255`. -/
 def vectorizedEntryWireLimitsOk [Field F] [DecidableEq F]
@@ -1649,11 +1500,32 @@ def vectorizedEntryWireLimitsOk [Field F] [DecidableEq F]
     decide (cc.lookups.length < 65536) &&
     decide (cc.lookupGroupSize ≤ 255)
 
-/-- Check Protocol v6 `u16` wire limits across all vectorized entries in `vplan`. -/
+/-- Check `u16` wire limits across all vectorized entries in `vplan` at explicit STARK
+`(blowup, extDegree)` parameters (defaults `(4, 3)` for Protocol v6; pass `(8, 5)` for v7). -/
 def vectorizedPlanWireLimitsOk [Field F] [DecidableEq F]
     {source : Circuit.System F} {id : String → Except String Nat}
-    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id) : Bool :=
-  vplan.entries.all fun e => vectorizedEntryWireLimitsOk callableId e.orig e.lanes
+    (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
+    (blowup : Nat := 4) (extDegree : Nat := 3) : Bool :=
+  vplan.entries.all fun e => vectorizedEntryWireLimitsOk callableId e.orig e.lanes blowup extDegree
+
+/-- Effective `(blowup, extDegree)` for single-chip `C2` profitability checks: uses explicit
+overrides when supplied, otherwise `autoVectorize`'s `(2^logBlowup, extDegree)`, otherwise `(4, 5)`. -/
+def effectiveC2Params (autoVectorize : Option Vectorize.VectorizeConfig)
+    (blowup? extDegree? : Option Nat) : Nat × Nat :=
+  let b := blowup?.getD (match autoVectorize with | some vcfg => 1 <<< vcfg.logBlowup | none => 4)
+  let d := extDegree?.getD (match autoVectorize with | some vcfg => vcfg.extDegree | none => 5)
+  (b, d)
+
+/-- Effective `(blowup, extDegree)` for vectorized verifying-key `u16` wire-limit checks: uses
+explicit overrides when supplied, otherwise `autoVectorize`'s `(2^logBlowup, extDegree)`,
+otherwise Protocol v6 defaults `(4, 3)`. Supplying Protocol v7 `autoVectorize` (`logBlowup = 3`,
+`extDegree = 5`) or explicit `blowup? := some 8, extDegree? := some 5` checks wire limits at
+`(8, 5)` without silent v6 `(4, 3)` truncation. -/
+def effectiveWireParams (autoVectorize : Option Vectorize.VectorizeConfig)
+    (blowup? extDegree? : Option Nat) : Nat × Nat :=
+  let b := blowup?.getD (match autoVectorize with | some vcfg => 1 <<< vcfg.logBlowup | none => 4)
+  let d := extDegree?.getD (match autoVectorize with | some vcfg => vcfg.extDegree | none => 3)
+  (b, d)
 
 /-- Resolve the requested explicit or auto-selected horizontal vectorization specs. -/
 def selectVectorizeSpecs [Field F] [DecidableEq F]
@@ -1675,7 +1547,7 @@ def selectVectorizeSpecs [Field F] [DecidableEq F]
 /-- Certified output of the pure vectorized trace export core
 (`exportTraceCoreWithVectorize`), mirroring `ExportTraceCoreResult` and additionally
 bundling the optional certified `VectorizedPlan`, `VectorizedPlan.checkValidLanesCapped`,
-and Protocol v6 `u16` wire-limit proofs (`vectorizedPlanWireLimitsOk`). -/
+and `u16` wire-limit proofs (`vectorizedPlanWireLimitsOk`) at `(wireBlowup, wireExtDegree)`. -/
 structure ExportTraceCoreVectorizedResult (F : Type) [Field F] [DecidableEq F]
     (modulus : Nat) (program : Program F) {artifact : Optimized.Artifact F}
     (physical : Physical.Prepared artifact) where
@@ -1689,16 +1561,19 @@ structure ExportTraceCoreVectorizedResult (F : Type) [Field F] [DecidableEq F]
   vplan : Option (Vectorize.VectorizedPlan (Depth.system cfg physical.system) id)
   decisions : List Vectorize.VectorizeDecision
   traceBytes : ByteArray
+  wireBlowup : Nat
+  wireExtDegree : Nat
   planCert : Grouping.checkPlanCertificate (Depth.system cfg physical.system)
     plan.singles plan.groups = true
   safetyOk : exportSafetyOk modulus program physical cfg measures
     callableNames (Depth.system cfg physical.system).chips plan = true
   vplanValid : ∀ vp, vplan = some vp → vp.checkValidLanesCapped = true
-  vplanWireOk : ∀ vp, vplan = some vp → vectorizedPlanWireLimitsOk callableId vp = true
+  vplanWireOk : ∀ vp, vplan = some vp →
+    vectorizedPlanWireLimitsOk callableId vp wireBlowup wireExtDegree = true
 
 /-- Pure certified vectorized trace-export core mirroring `exportTraceCore`: enforces
 `Grouping.checkPlanCertificate`, `exportSafetyOk`, `VectorizedPlan.checkValidLanesCapped`,
-and Protocol v6 `u16` wire limits (`vectorizedPlanWireLimitsOk`). -/
+and `u16` wire limits (`vectorizedPlanWireLimitsOk`) at `effectiveWireParams`. -/
 def exportTraceCoreWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F)
@@ -1708,12 +1583,15 @@ def exportTraceCoreWithVectorize [Field F] [DecidableEq F] (encoding : FieldEnco
     (vectorize : List (String × Nat) := [])
     (autoVectorize : Option Vectorize.VectorizeConfig := none)
     (rowCounts : String → Option Nat := fun _ => none)
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (blowup? : Option Nat := none) (extDegree? : Option Nat := none) :
     Except String (ExportTraceCoreVectorizedResult F modulus program physical) := do
   let (cfg, measures, bytecode) ← exportBytecode modulus program artifact physical exported replays
   let system := Depth.system cfg physical.system
   let (callableNames, callableMap, id) := buildCallableLookup bytecode
   let callableId (name : String) : Nat := callableMap[name]?.getD 0
+  let (c2Blowup, c2ExtDegree) := effectiveC2Params autoVectorize blowup? extDegree?
+  let (wireBlowup, wireExtDegree) := effectiveWireParams autoVectorize blowup? extDegree?
   let explicitVecNames : Std.HashSet String :=
     vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
   let selected := selectGroupingCandidates physical system groups
@@ -1721,7 +1599,7 @@ def exportTraceCoreWithVectorize [Field F] [DecidableEq F] (encoding : FieldEnco
     let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
     | [c] =>
-      if singletonC2Profitable c res.layout &&
+      if singletonC2Profitable c res.layout c2Blowup c2ExtDegree &&
           !singletonVecBeatsC2 c res.layout artifact.entries callableId
             explicitVecNames autoVectorize rowCounts false then
         return some (⟨[c], res⟩ : Grouping.Packed F id)
@@ -1736,19 +1614,20 @@ def exportTraceCoreWithVectorize [Field F] [DecidableEq F] (encoding : FieldEnco
         let traceBytes ← serializeTraceSection encoding modulus encode program artifact physical
           exported.bytecode cfg system plan replays
         return ExportTraceCoreVectorizedResult.mk cfg measures bytecode callableNames callableId id
-          plan none decisions traceBytes hcert hsafety (fun _ h => nomatch h) (fun _ h => nomatch h)
+          plan none decisions traceBytes wireBlowup wireExtDegree hcert hsafety
+          (fun _ h => nomatch h) (fun _ h => nomatch h)
       else
         let vplan ← Vectorize.VectorizedPlan.build plan specs
         if hvvalid : vplan.checkValidLanesCapped = true then
-          if hvwire : vectorizedPlanWireLimitsOk callableId vplan = true then
+          if hvwire : vectorizedPlanWireLimitsOk callableId vplan wireBlowup wireExtDegree = true then
             let traceBytes ← serializeVectorizedTraceSection encoding modulus encode program artifact
               physical exported.bytecode cfg system vplan replays
             return ExportTraceCoreVectorizedResult.mk cfg measures bytecode callableNames callableId id
-              plan (some vplan) decisions traceBytes hcert hsafety
+              plan (some vplan) decisions traceBytes wireBlowup wireExtDegree hcert hsafety
               (fun vp h => by cases h; exact hvvalid)
               (fun vp h => by cases h; exact hvwire)
           else
-            throw "vectorized circuit exceeds Protocol v6 u16 wire limits (main_width/nodes/zeros/lookups < 65536, lookupGroupSize <= 255)"
+            throw s!"vectorized circuit exceeds u16 wire limits at blowup={wireBlowup}, extDegree={wireExtDegree} (main_width/nodes/zeros/lookups < 65536, lookupGroupSize <= 255)"
         else
           throw s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})"
     else
@@ -1760,11 +1639,11 @@ def exportTraceCoreWithVectorize [Field F] [DecidableEq F] (encoding : FieldEnco
 * When `vectorize` is non-empty, certifies the explicit `(chipName, lanes)` overlay.
 * Otherwise, when `autoVectorize = some vcfg`, runs `Vectorize.selectVectorizePlan` over
   ungrouped single chips (enforcing `main_width ≤ vcfg.maxNarrowMainWidth`, GPU quotient slot
-  cap `< 195`, quotient-degree safety, Protocol v6 wire limits, and strict FFT reduction),
+  cap `< 195`, quotient-degree safety, `u16` wire limits, and strict FFT reduction),
   yielding 1-member `C2` lookup-compaction groups whenever vectorization wins on FFT cost.
 * When no chips are vectorized, emits the exact byte-identical `planVersion = 3` trace section.
 * Otherwise, emits `planVersionVectorized = 4` after checking `VectorizedPlan.checkValidLanesCapped`,
-  `Grouping.checkPlanCertificate`, `exportSafetyOk`, and Protocol v6 `u16` wire limits. -/
+  `Grouping.checkPlanCertificate`, `exportSafetyOk`, and `u16` wire limits at `effectiveWireParams`. -/
 def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
@@ -1774,11 +1653,14 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     (vectorize : List (String × Nat) := [])
     (autoVectorize : Option Vectorize.VectorizeConfig := none)
     (rowCounts : String → Option Nat := fun _ => none)
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (blowup? : Option Nat := none) (extDegree? : Option Nat := none) :
     Except String (ByteArray × List Vectorize.VectorizeDecision) := do
   let system := Depth.system cfg physical.system
   let (callableNames, callableMap, id) := buildCallableLookup bytecode
   let callableId (name : String) : Nat := callableMap[name]?.getD 0
+  let (c2Blowup, c2ExtDegree) := effectiveC2Params autoVectorize blowup? extDegree?
+  let (wireBlowup, wireExtDegree) := effectiveWireParams autoVectorize blowup? extDegree?
   let explicitVecNames : Std.HashSet String :=
     vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
   let selected := selectGroupingCandidates physical system groups
@@ -1786,7 +1668,7 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
     | [c] =>
-      if singletonC2Profitable c res.layout &&
+      if singletonC2Profitable c res.layout c2Blowup c2ExtDegree &&
           !singletonVecBeatsC2 c res.layout artifact.entries callableId
             explicitVecNames autoVectorize rowCounts false then
         return some (⟨[c], res⟩ : Grouping.Packed F id)
@@ -1807,8 +1689,8 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     let vplan ← Vectorize.VectorizedPlan.build plan specs
     unless vplan.checkValidLanesCapped do
       throw s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})"
-    unless vectorizedPlanWireLimitsOk callableId vplan do
-      throw "vectorized circuit exceeds Protocol v6 u16 wire limits (main_width/nodes/zeros/lookups < 65536, lookupGroupSize <= 255)"
+    unless vectorizedPlanWireLimitsOk callableId vplan wireBlowup wireExtDegree do
+      throw s!"vectorized circuit exceeds u16 wire limits at blowup={wireBlowup}, extDegree={wireExtDegree} (main_width/nodes/zeros/lookups < 65536, lookupGroupSize <= 255)"
     let trace ← serializeVectorizedTraceSection encoding modulus encode program artifact physical
       original cfg system vplan replays
     return (trace, decisions)
@@ -1822,19 +1704,20 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     (vectorize : List (String × Nat) := [])
     (autoVectorize : Option Vectorize.VectorizeConfig := none)
     (rowCounts : String → Option Nat := fun _ => none)
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (blowup? : Option Nat := none) (extDegree? : Option Nat := none) :
     Except String (Execution.Export F × ByteArray × List Vectorize.VectorizeDecision) := do
   let (cfg, measures, bytecode) ← exportBytecode modulus program artifact physical exported replays
   let (trace, decisions) ← exportTraceSectionWithVectorize encoding modulus encode program artifact
     physical exported.bytecode cfg measures bytecode groups vectorize autoVectorize rowCounts replays
+    blowup? extDegree?
   return ({ exported with bytecode }, trace, decisions)
 
-/-- Timed parallel `IO` twin of `exportPreparedPlanWithVectorize`, combining
-`exportPreparedPlanTimedIO`'s parallel grouping and enable checks with parallel
-`Vectorize.selectChipLanes` (skipping redundant `checkChipEnables` once `enablesChecked`
-passes across all `system.chips`). Emits exact `planVersion = 3` when no chip is vectorized,
-and `planVersionVectorized = 4` after `VectorizedPlan.checkValid` + Protocol v6 `u16` width
-checks otherwise. Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
+/-- Timed `IO` wrapper delegating directly to the certified pure core
+`exportTraceCoreWithVectorize` (which enforces `Grouping.checkPlanCertificate`,
+`exportSafetyOk`, `VectorizedPlan.checkValidLanesCapped`, and `vectorizedPlanWireLimitsOk`
+at `effectiveWireParams`), eliminating any duplicated verification or serialization logic.
+Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
 @[nospecialize] def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
@@ -1843,142 +1726,17 @@ checks otherwise. Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
     (vectorize : List (String × Nat) := [])
     (autoVectorize : Option Vectorize.VectorizeConfig := none)
     (rowCounts : String → Option Nat := fun _ => none)
-    (replays : Option (List (Except String (Replay F))) := none) :
+    (replays : Option (List (Except String (Replay F))) := none)
+    (blowup? : Option Nat := none) (extDegree? : Option Nat := none) :
     IO (Execution.Export F × ByteArray × List Vectorize.VectorizeDecision × List (String × Nat)) := do
   let t0 ← IO.monoMsNow
-  let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
+  let res ← IO.ofExcept (exportTraceCoreWithVectorize encoding modulus encode program artifact
+    physical exported groups vectorize autoVectorize rowCounts replays blowup? extDegree?)
   let t1 ← IO.monoMsNow
-  let system := Depth.system cfg physical.system
-  let (callableNames, callableMap, id) := buildCallableLookup bytecode
-  let callableId (name : String) : Nat := callableMap[name]?.getD 0
-  let explicitVecNames : Std.HashSet String :=
-    vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
-  let selected := selectGroupingCandidates physical system groups
-  let t2 ← IO.monoMsNow
-  let groupTasks ← selected.mapM fun (name, chips) =>
-    IO.asTask (prio := .default) do
-      let gs ← IO.monoMsNow
-      let res ← IO.ofExcept (Grouping.compile name id chips (maxDegree := artifact.config.maxDegree))
-      let ge ← IO.monoMsNow
-      let (kept, yieldedToVec) : Option (Grouping.Packed F id) × Bool := match chips with
-        | [c] =>
-          if singletonC2Profitable c res.layout then
-            if singletonVecBeatsC2 c res.layout artifact.entries callableId
-                explicitVecNames autoVectorize rowCounts false then
-              (none, true)
-            else
-              (some ⟨[c], res⟩, false)
-          else (none, false)
-        | cs => (some ⟨cs, res⟩, false)
-      pure (kept, yieldedToVec, name, chips.length, ge - gs)
-  let mut packed : List (Grouping.Packed F id) := []
-  let mut keptSingles : Nat := 0
-  let mut c2Yielded : Nat := 0
-  let mut maxGrpMs : Nat := 0
-  let mut maxGrpDesc : String := "none"
-  for task in groupTasks do
-    let (p?, yielded, gname, gsz, gms) ← match ← IO.wait task with
-      | .ok v => pure v
-      | .error err => throw err
-    if let some p := p? then
-      packed := packed ++ [p]
-      if gsz == 1 then keptSingles := keptSingles + 1
-    else if yielded then
-      c2Yielded := c2Yielded + 1
-    if gms > maxGrpMs then
-      maxGrpMs := gms
-      maxGrpDesc := s!"{gname}({gsz}m,{gms}ms)"
-  let t3 ← IO.monoMsNow
-  IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
-    c2Singles={keptSingles}, c2YieldedToVec={c2Yielded}, slowest={maxGrpDesc})"
-  let plan ← IO.ofExcept (Grouping.preparePlan system id packed)
-  let t4 ← IO.monoMsNow
-  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
-    throw (IO.userError "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)")
-  let t5 ← IO.monoMsNow
-  let enableOrder := system.chips.toArray.qsort fun a b => a.constraints.length > b.constraints.length
-  let mut enableTasks : Array (Task (Except IO.Error (String × Bool × Nat))) :=
-    Array.emptyWithCapacity enableOrder.size
-  for c in enableOrder do
-    let t ← IO.asTask (prio := .default) do
-      let es ← IO.monoMsNow
-      let ok ← IO.lazyPure fun _ => Tiling.Bridge.checkChipEnables c
-      let ee ← IO.monoMsNow
-      let dt := ee - es
-      if dt ≥ 5000 then
-        IO.println s!"[slow-enables] {c.name}: {dt}ms \
-          (cs={c.constraints.length} sends={c.sends.length} mem={c.memory.length} ok={ok})"
-      pure (c.name, ok, dt)
-    enableTasks := enableTasks.push t
-  let mut enablesChecked : List (String × Bool) := []
-  let mut maxEnMs : Nat := 0
-  let mut maxEnDesc : String := "none"
-  for task in enableTasks do
-    let (cname, ok, ems) ← match ← IO.wait task with
-      | .ok v => pure v
-      | .error err => throw err
-    enablesChecked := (cname, ok) :: enablesChecked
-    if ems > maxEnMs then
-      maxEnMs := ems
-      maxEnDesc := s!"{cname}({ems}ms)"
-  let t6 ← IO.monoMsNow
-  IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
-  let coreOk :=
-    exportCoreSafetyOk modulus program physical cfg measures callableNames system.chips plan
-  let safetyOk := coreOk && enablesChecked.all (·.2)
-  unless safetyOk do
-    if !coreOk then
-      throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
-    let badList := enablesChecked.filter (!·.2)
-    match badList with
-    | (badName, _) :: _ =>
-        IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
-        for (nm, _) in badList.take 3 do
-          if let some badChip := system.chips.find? (·.name == nm) then
-            IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
-        throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
-    | [] =>
-        throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
-  let t7 ← IO.monoMsNow
-  let (specs, decisions) ←
-    if !vectorize.isEmpty then
-      pure (vectorize.map fun (nm, k) => (physical.representative nm, k), [])
-    else
-      match autoVectorize with
-      | some vcfg => do
-          let vecTasks ← plan.singles.mapM fun src =>
-            IO.asTask (prio := .default) do
-              IO.lazyPure fun _ =>
-                Vectorize.selectChipLanes vcfg callableId src
-                  (artifact.entries.contains src.name) (rowCounts src.name)
-                  (enablesAlreadyChecked := true)
-          let mut decsRev : List Vectorize.VectorizeDecision := []
-          for task in vecTasks do
-            let dec ← match ← IO.wait task with
-              | .ok v => pure v
-              | .error err => throw err
-            decsRev := dec :: decsRev
-          let decs := decsRev.reverse
-          let sp := decs.filterMap fun d =>
-            if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
-          pure (sp, decs)
-      | none => pure ([], [])
-  let t7b ← IO.monoMsNow
-  let (trace, appliedSpecs) ←
-    if specs.isEmpty then
-      let tr ← IO.ofExcept (serializeTraceSection encoding modulus encode program artifact physical
-        exported.bytecode cfg system plan replays)
-      pure (tr, [])
-    else
-      let vplan ← IO.ofExcept (Vectorize.VectorizedPlan.build plan specs)
-      unless vplan.checkValidLanesCapped do
-        throw (IO.userError s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})")
-      unless vectorizedPlanWireLimitsOk callableId vplan do
-        throw (IO.userError "vectorized circuit exceeds Protocol v6 u16 wire limits (main_width/nodes/zeros/lookups < 65536, lookupGroupSize <= 255)")
-      let tr ← IO.ofExcept (serializeVectorizedTraceSection encoding modulus encode program artifact physical
-        exported.bytecode cfg system vplan replays)
-      pure (tr, vplan.entries.map fun e => (e.orig.name, e.lanes))
-  let t8 ← IO.monoMsNow
+  let appliedSpecs : List (String × Nat) :=
+    match res.vplan with
+    | some vp => vp.entries.map fun e => (e.orig.name, e.lanes)
+    | none => []
   let k16Count := (appliedSpecs.filter fun (_, k) => k == 16).length
   let k8Count := (appliedSpecs.filter fun (_, k) => k == 8).length
   let k4Count := (appliedSpecs.filter fun (_, k) => k == 4).length
@@ -1994,19 +1752,16 @@ checks otherwise. Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
             | .streamed => "streamed"
           s!"auto({slotStr},maxK={maxK},maxW={vcfg.maxNarrowMainWidth},maxTotW={vcfg.maxTotalMainWidth},maxSlots={vcfg.maxSlotCount})"
       | none => "off"
-  IO.println s!"export-plan[vectorize]: {t7b - t7}ms ({modeLabel}, selected={appliedSpecs.length}/{plan.singles.length} \
-    [K16={k16Count}, K8={k8Count}, K4={k4Count}, K2={k2Count}], c2Yielded={c2Yielded}, \
+  IO.println s!"export-plan[vectorize]: {t1 - t0}ms ({modeLabel}, selected={appliedSpecs.length}/{res.plan.singles.length} \
+    [K16={k16Count}, K8={k8Count}, K4={k4Count}, K2={k2Count}], \
+    wire=({res.wireBlowup},{res.wireExtDegree}), \
     planVersion={if appliedSpecs.isEmpty then planVersion else planVersionVectorized})"
-  let chosenDecs := decisions.filter fun d => decide (d.chosenLanes ≥ 2)
+  let chosenDecs := res.decisions.filter fun d => decide (d.chosenLanes ≥ 2)
   unless chosenDecs.isEmpty do
     let sample := (chosenDecs.take 8).map fun d =>
       s!"{d.name}(K={d.chosenLanes},W1={d.origMainWidth}->{d.vecMainWidth},S2={d.origStage2}->{d.vecStage2},Q={d.vecQuotient},slots={d.estSlots})"
     IO.println s!"export-plan[vectorize-sample]: {", ".intercalate sample}"
-  IO.println s!"export-plan: depth={t1 - t0}ms, depthSys={t2 - t1}ms, \
-    group={t3 - t2}ms (n={selected.length}, kept={packed.length}, c2Singles={keptSingles}, slowest={maxGrpDesc}), \
-    preparePlan={t4 - t3}ms, planCert={t5 - t4}ms, enables={t6 - t5}ms, \
-    depthPlan={t7 - t6}ms, vectorize={t7b - t7}ms, serialize={t8 - t7b}ms"
-  return ({ exported with bytecode }, trace, decisions, appliedSpecs)
+  return ({ exported with bytecode := res.bytecode }, res.traceBytes, res.decisions, appliedSpecs)
 
 /-! ## Pure Exporter Safety Theorems (`S7-07`, `S7-09`) -/
 
@@ -2023,9 +1778,10 @@ theorem exportTraceSection_safety [Field F] [DecidableEq F]
     {bytecode : Execution.Bytecode F}
     {groups : List (String × List String)}
     {replays : Option (List (Except String (Replay F)))}
+    {c2Blowup c2ExtDegree : Nat}
     {trace : ByteArray}
     (h : exportTraceSection encoding modulus encode program artifact physical original cfg measures
-      bytecode groups replays = .ok trace) :
+      bytecode groups replays c2Blowup c2ExtDegree = .ok trace) :
     ∃ plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2,
       Grouping.checkPlanCertificate (Depth.system cfg physical.system) plan.singles plan.groups = true ∧
       exportSafetyOk modulus program physical cfg measures (buildCallableLookup bytecode).1
@@ -2058,9 +1814,10 @@ theorem exportPreparedPlanWithEncoding_safety [Field F] [DecidableEq F]
     {exported exp : Execution.Export F}
     {groups : List (String × List String)}
     {replays : Option (List (Except String (Replay F)))}
+    {c2Blowup c2ExtDegree : Nat}
     {trace : ByteArray}
     (h : exportPreparedPlanWithEncoding encoding modulus encode program artifact physical exported
-      groups replays = .ok (exp, trace)) :
+      groups replays c2Blowup c2ExtDegree = .ok (exp, trace)) :
     ∃ (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
       (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2),
       exp = { exported with bytecode } ∧
@@ -2097,9 +1854,10 @@ theorem exportPreparedPlanWithEncoding_depthCertified [Field F] [DecidableEq F]
     {exported exp : Execution.Export F}
     {groups : List (String × List String)}
     {replays : Option (List (Except String (Replay F)))}
+    {c2Blowup c2ExtDegree : Nat}
     {trace : ByteArray}
     (h : exportPreparedPlanWithEncoding encoding modulus encode compiled.inlined.program
-      compiled.artifact physical exported groups replays = .ok (exp, trace)) :
+      compiled.artifact physical exported groups replays c2Blowup c2ExtDegree = .ok (exp, trace)) :
     ∃ (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
       (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2),
       exp = { exported with bytecode } ∧
@@ -2119,8 +1877,8 @@ theorem exportPreparedPlanWithEncoding_depthCertified [Field F] [DecidableEq F]
 
 /-- Every trace section accepted by `exportTraceSectionWithVectorize` satisfies
 `Grouping.checkPlanCertificate`, `exportSafetyOk`, and—whenever any chip is
-vectorized—`VectorizedPlan.checkValidLanesCapped` and Protocol v6 `u16` wire limits
-(`vectorizedPlanWireLimitsOk`). -/
+vectorized—`VectorizedPlan.checkValidLanesCapped` and `u16` wire limits
+(`vectorizedPlanWireLimitsOk`) at `effectiveWireParams autoVectorize blowup? extDegree?`. -/
 theorem exportTraceSectionWithVectorize_safety [Field F] [DecidableEq F]
     {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
     {program : Program F} {artifact : Optimized.Artifact F}
@@ -2132,22 +1890,25 @@ theorem exportTraceSectionWithVectorize_safety [Field F] [DecidableEq F]
     {autoVectorize : Option Vectorize.VectorizeConfig}
     {rowCounts : String → Option Nat}
     {replays : Option (List (Except String (Replay F)))}
+    {blowup? extDegree? : Option Nat}
     {trace : ByteArray} {decisions : List Vectorize.VectorizeDecision}
     (h : exportTraceSectionWithVectorize encoding modulus encode program artifact physical
-      original cfg measures bytecode groups vectorize autoVectorize rowCounts replays =
-      .ok (trace, decisions)) :
+      original cfg measures bytecode groups vectorize autoVectorize rowCounts replays
+      blowup? extDegree? = .ok (trace, decisions)) :
     ∃ plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2,
       Grouping.checkPlanCertificate (Depth.system cfg physical.system) plan.singles plan.groups = true ∧
       exportSafetyOk modulus program physical cfg measures (buildCallableLookup bytecode).1
         (Depth.system cfg physical.system).chips plan = true ∧
       (let specs := (selectVectorizeSpecs physical plan
           (fun nm => (buildCallableLookup bytecode).2.1[nm]?.getD 0) vectorize autoVectorize rowCounts).1
+       let wp := effectiveWireParams autoVectorize blowup? extDegree?
        specs.isEmpty = true ∨
        ∃ vp : Vectorize.VectorizedPlan (Depth.system cfg physical.system)
            (buildCallableLookup bytecode).2.2,
          Vectorize.VectorizedPlan.build plan specs = .ok vp ∧
          vp.checkValidLanesCapped = true ∧
-         vectorizedPlanWireLimitsOk (fun nm => (buildCallableLookup bytecode).2.1[nm]?.getD 0) vp = true) := by
+         vectorizedPlanWireLimitsOk (fun nm => (buildCallableLookup bytecode).2.1[nm]?.getD 0) vp
+           wp.1 wp.2 = true) := by
   unfold exportTraceSectionWithVectorize at h
   dsimp only at h
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
@@ -2176,8 +1937,8 @@ theorem exportTraceSectionWithVectorize_safety [Field F] [DecidableEq F]
 /-- Specialized exporter safety corollary for `exportPreparedPlanWithVectorize` over a
 certified `GenericArtifact`: delivers `Physical.Prepared.DepthCertified`, `cfg.bits ≤ 24`,
 `plan.WellFormedActivation`, distinct names, memory width bounds, boolean lookup enables,
-and (whenever vectorized) `VectorizedPlan.checkValidLanesCapped` and Protocol v6 `u16`
-wire limits (`vectorizedPlanWireLimitsOk`). -/
+and (whenever vectorized) `VectorizedPlan.checkValidLanesCapped` and `u16` wire limits
+(`vectorizedPlanWireLimitsOk`) at `effectiveWireParams autoVectorize blowup? extDegree?`. -/
 theorem exportPreparedPlanWithVectorize_depthCertified [Field F] [DecidableEq F]
     {source : Generic.Source F} {entries : List String}
     {specialized : Generic.Specialized source entries}
@@ -2190,10 +1951,11 @@ theorem exportPreparedPlanWithVectorize_depthCertified [Field F] [DecidableEq F]
     {autoVectorize : Option Vectorize.VectorizeConfig}
     {rowCounts : String → Option Nat}
     {replays : Option (List (Except String (Replay F)))}
+    {blowup? extDegree? : Option Nat}
     {trace : ByteArray} {decisions : List Vectorize.VectorizeDecision}
     (h : exportPreparedPlanWithVectorize encoding modulus encode compiled.inlined.program
-      compiled.artifact physical exported groups vectorize autoVectorize rowCounts replays =
-      .ok (exp, trace, decisions)) :
+      compiled.artifact physical exported groups vectorize autoVectorize rowCounts replays
+      blowup? extDegree? = .ok (exp, trace, decisions)) :
     ∃ (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
       (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2),
       exp = { exported with bytecode } ∧
@@ -2208,12 +1970,14 @@ theorem exportPreparedPlanWithVectorize_depthCertified [Field F] [DecidableEq F]
       (∀ c ∈ (Depth.system cfg physical.system).chips, Tiling.Bridge.checkChipEnables c = true) ∧
       (let specs := (selectVectorizeSpecs physical plan
           (fun nm => (buildCallableLookup bytecode).2.1[nm]?.getD 0) vectorize autoVectorize rowCounts).1
+       let wp := effectiveWireParams autoVectorize blowup? extDegree?
        specs.isEmpty = true ∨
        ∃ vp : Vectorize.VectorizedPlan (Depth.system cfg physical.system)
            (buildCallableLookup bytecode).2.2,
          Vectorize.VectorizedPlan.build plan specs = .ok vp ∧
          vp.checkValidLanesCapped = true ∧
-         vectorizedPlanWireLimitsOk (fun nm => (buildCallableLookup bytecode).2.1[nm]?.getD 0) vp = true) := by
+         vectorizedPlanWireLimitsOk (fun nm => (buildCallableLookup bytecode).2.1[nm]?.getD 0) vp
+           wp.1 wp.2 = true) := by
   unfold exportPreparedPlanWithVectorize at h
   obtain ⟨⟨cfg, measures, bytecode⟩, _, h⟩ := except_bind_ok.mp h
   obtain ⟨⟨tr, decs⟩, ht, h⟩ := except_bind_ok.mp h
@@ -2223,6 +1987,178 @@ theorem exportPreparedPlanWithVectorize_depthCertified [Field F] [DecidableEq F]
   obtain ⟨hdp, hdc, hdg, hmem, hmemLt, hen⟩ := exportSafetyOk_sound hsafety
   obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
   exact ⟨cfg, measures, bytecode, plan, rfl, hcert, hbits, hact, hdc, hdg, hmem, hmemLt, hen, hvec⟩
+
+private theorem forIn_except_eq_id {α σ : Type} {xs : List α} {init : σ}
+    {fE : α → σ → Except String (ForInStep σ)}
+    (fI : α → σ → Id (ForInStep σ))
+    (hf : ∀ a s, fE a s = .ok (fI a s)) :
+    forIn (m := Except String) xs init fE = .ok (Id.run (forIn xs init fI)) := by
+  induction xs generalizing init with
+  | nil => rfl
+  | cons x xs ih =>
+      simp only [List.forIn_cons, hf, bind, Except.bind, Id.run]
+      cases fI x init with
+      | done s' => rfl
+      | yield s' => exact ih
+
+/-- **Exact Pure Output Agreement (`exportTraceCore` ↔ `exportPreparedPlanWithEncoding`):**
+Whenever `exportTraceCore` succeeds with `.ok res` (which is also the exact value returned by
+`exportPreparedPlanTimedIO`), `exportPreparedPlanWithEncoding` returns the exact same bytecode
+and byte-identical trace section. -/
+theorem exportTraceCore_eq_exportPreparedPlanWithEncoding [Field F] [DecidableEq F]
+    {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    {program : Program F} {artifact : Optimized.Artifact F}
+    {physical : Physical.Prepared artifact}
+    {exported : Execution.Export F}
+    {groups : List (String × List String)}
+    {replays : Option (List (Except String (Replay F)))}
+    {c2Blowup c2ExtDegree : Nat}
+    {res : ExportTraceCoreResult F modulus program physical}
+    (h : exportTraceCore encoding modulus encode program artifact physical exported
+      groups replays c2Blowup c2ExtDegree = .ok res) :
+    exportPreparedPlanWithEncoding encoding modulus encode program artifact physical exported
+      groups replays c2Blowup c2ExtDegree =
+      .ok ({ exported with bytecode := res.bytecode }, res.traceBytes) := by
+  unfold exportTraceCore at h
+  obtain ⟨⟨cfg, measures, bytecode⟩, hbc, h⟩ := except_bind_ok.mp h
+  dsimp only [buildCallableLookup] at h
+  obtain ⟨packedOpt, hpack, h⟩ := except_bind_ok.mp h
+  obtain ⟨plan, hplan, h⟩ := except_bind_ok.mp h
+  unfold exportPreparedPlanWithEncoding exportTraceSection
+  rw [hbc]
+  simp only [bind, Except.bind] at hpack hplan h ⊢
+  rw [forIn_except_eq_id (fI := fun (x : String × List String)
+      (r : MProd (List (String × List (Circuit.Chip F))) (List String)) =>
+    let names := (x.2.map physical.representative).dedup
+    let chips := (Depth.system cfg physical.system).chips.filter fun c =>
+      names.contains c.name && !r.snd.contains c.name && !artifact.entries.contains c.name
+    match chips with
+    | [] => pure (ForInStep.yield ⟨r.fst, r.snd⟩)
+    | [c] =>
+      if (x.1 == c.name || decide (c.sends.length + c.memory.length < 2)) = true then
+        pure (ForInStep.yield ⟨r.fst, r.snd⟩)
+      else
+        pure (ForInStep.yield ⟨r.fst ++ [(x.1, [c])], r.snd ++ [c.name]⟩)
+    | _ =>
+      pure (ForInStep.yield ⟨r.fst ++ [(x.1, chips)], r.snd ++ chips.map (·.name)⟩))]
+  · dsimp only
+    have hsel :
+        (Id.run (forIn groups
+          (MProd.mk ([] : List (String × List (Circuit.Chip F))) ([] : List String))
+          fun (x : String × List String)
+              (r : MProd (List (String × List (Circuit.Chip F))) (List String)) =>
+            let names := (x.2.map physical.representative).dedup
+            let chips := (Depth.system cfg physical.system).chips.filter fun c =>
+              names.contains c.name && !r.snd.contains c.name && !artifact.entries.contains c.name
+            match chips with
+            | [] => pure (ForInStep.yield ⟨r.fst, r.snd⟩)
+            | [c] =>
+              if (x.1 == c.name || decide (c.sends.length + c.memory.length < 2)) = true then
+                pure (ForInStep.yield ⟨r.fst, r.snd⟩)
+              else
+                pure (ForInStep.yield ⟨r.fst ++ [(x.1, [c])], r.snd ++ [c.name]⟩)
+            | _ =>
+              pure (ForInStep.yield ⟨r.fst ++ [(x.1, chips)], r.snd ++ chips.map (·.name)⟩))).fst =
+        selectGroupingCandidates physical (Depth.system cfg physical.system) groups := by
+      unfold selectGroupingCandidates
+      dsimp only [Id.run]
+      rfl
+    rw [hsel, hpack]
+    dsimp only
+    rw [hplan]
+    dsimp only
+    unfold exportSelectedTrace
+    dsimp only
+    by_cases hcert : Grouping.checkPlanCertificate (Depth.system cfg physical.system) plan.singles plan.groups = true
+    · rw [dite_cond_eq_true (eq_true hcert)] at h
+      rw [ite_cond_eq_true _ _ (eq_true hcert), pure_bind]
+      by_cases hsafety : exportSafetyOk modulus program physical cfg measures
+          (bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name))
+          (Depth.system cfg physical.system).chips plan = true
+      · rw [dite_cond_eq_true (eq_true hsafety)] at h
+        rw [ite_cond_eq_true _ _ (eq_true hsafety), pure_bind]
+        obtain ⟨tr, htr, hret⟩ := except_bind_ok.mp h
+        have hmk := except_pure_ok.mp hret
+        subst hmk
+        unfold serializeTraceSection at htr
+        dsimp only at htr ⊢
+        rw [htr]
+        simp only [bind, Except.bind, pure, Except.pure]
+      · rw [dite_cond_eq_false (eq_false hsafety)] at h; cases h
+    · rw [dite_cond_eq_false (eq_false hcert)] at h; cases h
+  · rintro ⟨name, names⟩ ⟨sel, used⟩
+    dsimp only
+    split
+    · rfl
+    · split <;> rfl
+    · rfl
+
+/-- **Exact Pure Output Agreement (`exportTraceCoreWithVectorize` ↔ `exportPreparedPlanWithVectorize`):**
+Whenever `exportTraceCoreWithVectorize` succeeds with `.ok res` (which is also the exact value
+returned by `exportPreparedPlanTimedWithVectorizeIO`), `exportPreparedPlanWithVectorize`
+produces the exact same bytecode, byte-identical trace section, and decisions. -/
+theorem exportTraceCoreWithVectorize_eq_exportPreparedPlanWithVectorize [Field F] [DecidableEq F]
+    {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    {program : Program F} {artifact : Optimized.Artifact F}
+    {physical : Physical.Prepared artifact}
+    {exported : Execution.Export F}
+    {groups : List (String × List String)}
+    {vectorize : List (String × Nat)}
+    {autoVectorize : Option Vectorize.VectorizeConfig}
+    {rowCounts : String → Option Nat}
+    {replays : Option (List (Except String (Replay F)))}
+    {blowup? extDegree? : Option Nat}
+    {res : ExportTraceCoreVectorizedResult F modulus program physical}
+    (h : exportTraceCoreWithVectorize encoding modulus encode program artifact physical exported
+      groups vectorize autoVectorize rowCounts replays blowup? extDegree? = .ok res) :
+    exportPreparedPlanWithVectorize encoding modulus encode program artifact physical exported
+      groups vectorize autoVectorize rowCounts replays blowup? extDegree? =
+      .ok ({ exported with bytecode := res.bytecode }, res.traceBytes, res.decisions) := by
+  unfold exportTraceCoreWithVectorize at h
+  obtain ⟨⟨cfg, measures, bytecode⟩, hbc, h⟩ := except_bind_ok.mp h
+  dsimp only at h
+  obtain ⟨packedOpt, hpack, h⟩ := except_bind_ok.mp h
+  obtain ⟨plan, hplan, h⟩ := except_bind_ok.mp h
+  unfold exportPreparedPlanWithVectorize exportTraceSectionWithVectorize
+  rw [hbc]
+  simp only [bind, Except.bind] at hpack hplan h ⊢
+  rw [hpack]
+  dsimp only
+  rw [hplan]
+  dsimp only
+  split at h
+  case isFalse => cases h
+  rename_i hcert
+  rw [ite_cond_eq_true _ _ (eq_true hcert)]
+  simp only [pure, Except.pure]
+  split at h
+  case isFalse => cases h
+  rename_i hsafety
+  rw [ite_cond_eq_true _ _ (eq_true hsafety)]
+  split at h
+  · rename_i hempty
+    rw [ite_cond_eq_true _ _ (eq_true hempty)]
+    obtain ⟨tr, htr, hret⟩ := except_bind_ok.mp h
+    have hmk := except_pure_ok.mp hret
+    subst hmk
+    rw [htr]
+  · rename_i hne
+    rw [ite_cond_eq_false _ _ (eq_false hne)]
+    obtain ⟨vp, hvp, h⟩ := except_bind_ok.mp h
+    rw [hvp]
+    dsimp only
+    split at h
+    case isFalse => cases h
+    rename_i hvvalid
+    rw [ite_cond_eq_true _ _ (eq_true hvvalid)]
+    split at h
+    case isFalse => cases h
+    rename_i hvwire
+    rw [ite_cond_eq_true _ _ (eq_true hvwire)]
+    obtain ⟨tr, htr, hret⟩ := except_bind_ok.mp h
+    have hmk := except_pure_ok.mp hret
+    subst hmk
+    rw [htr]
 
 end ExportSafetyTheorems
 
@@ -2251,6 +2187,18 @@ section SelfTests
 /-- info: 'Aiur.Trace.exportPreparedPlanWithVectorize_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms exportPreparedPlanWithVectorize_depthCertified
+
+/-- info: 'Aiur.Trace.exportTraceCore_eq_exportPreparedPlanWithEncoding' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportTraceCore_eq_exportPreparedPlanWithEncoding
+
+/-- info: 'Aiur.Trace.exportTraceCoreWithVectorize_eq_exportPreparedPlanWithVectorize' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportTraceCoreWithVectorize_eq_exportPreparedPlanWithVectorize
 
 end SelfTests
 

@@ -35,7 +35,7 @@ non-vacuity witness theorems paired with all 16 audited `.release` capstones:
    - `ep1BridgeCells_companion_witness` (`IxCC.Correct.Ep1Bridge.Cells.verify`),
    - `compileWritten_companion_witness` (`Ix.CompileM.compileAndFinalize`, R56),
    - `verifyElabProof_companion_witness` (`Ix.Frontend.VerifyElabV1.verifyPairedElabV1`, R26),
-   - `v7_outer_qrom128_companion_witness` (`Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile`, R28/R30),
+   - `v7_outer_qrom128_companion_witness` (`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`, R27/R28/R30),
    - `ixnn_batchThreadChunkInvariant_nonvacuous` (`IxNN.Cert.batchThreadChunkInvariant_e909_capstone`),
    - `ixnn_wholeNetFiniteNoNaN_nonvacuous` (`IxNN.Cert.wholeNetFiniteNoNaN_e909_capstone`),
    - `ixnn_machineRefinesSpec_nonvacuous` (`IxNN.Cert.machineRefinesSpec_e909_capstone`).
@@ -271,8 +271,10 @@ theorem compileWritten_companion_witness (V : Type) [Ix.Kernel.SetTheory V]
       Ixon.deEnvWithCircuitMeta bytes = .ok (decoded, cm?') ∧
       Ix.CompileM.LiveChecks.envWireEqB artifact decoded = true ∧
       cm?' = cm?) := by
-  obtain ⟨_, hfail, _, _, hrt⟩ := Ix.Cert.compileWritten_sound_live V hdone
-  exact ⟨hfail, hrt⟩
+  obtain ⟨_, hfail, _, _, _, cm?, decoded,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    hspecAt, hde, hwire, _⟩ := Ix.Cert.compileWritten_sound_live V hdone
+  exact ⟨hfail, cm?, decoded, cm?, hspecAt.2.2.2.2.2.2.1, hde, hwire, rfl⟩
 
 /-- Companion non-vacuity & fail-closed separation witness for
 `Ix.Frontend.VerifyElabV1.verifyPairedElabV1` (`W5B2-R26-elab_proof_e2e`):
@@ -301,23 +303,21 @@ theorem verifyElabProof_companion_witness
   · exact h1.trans h2.symm
 
 /-- Companion non-vacuity & pin-isolation witness for
-`Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile`
-(`W5B2-R28-R30-v7_outer_qrom128`): wrong outer VK digest is rejected on every key-pinned
-Mode `0x03` profile, all 4 pinned digests are pairwise distinct, and `FixedRootCircuit`
-`fixedRootVkOk = true`. -/
+`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`
+(`W5B2-R28-R30-v7_outer_qrom128`): any accepted Option D2 `CertiWHIR v2` (`F9 04`/`F9 05`)
+envelope satisfies the strict mode-aware byte cap (`< 512,000 B` transparent / `< 560,000 B` ZK),
+binds one of the 5 frozen Option 1A pinned inner VK digests (`isPinnedAggrV7Vk64 = true`), and
+composes with `FixedRootCircuit` `fixedRootVkOk = true`. -/
 theorem v7_outer_qrom128_companion_witness
-    (p : Ix.Cert.MultiStark.OuterZkCompiled.Ep1Mode03Profile)
-    {wantVk : Cryptix.CertiFRI.P3.Digest}
-    (hpin : p.pinnedVkDigest? = some wantVk)
-    {bs vkBytes claimBytes compactBytes : ByteArray}
-    (hdec : Ix.Cert.MultiStark.OuterCompiled.decodeEp1Frame bs =
-      some (vkBytes, claimBytes, compactBytes))
-    (hne : Cryptix.CertiFRI.P3.Blake3.hash vkBytes ≠ wantVk) :
-    Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile p bs = false ∧
+    {expectedInnerVkDigest64 claimsBytes envelope : ByteArray}
+    {hdr : Ix.Cert.Whir.WhirEnvelopeHeaderV2}
+    (hacc : Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+      expectedInnerVkDigest64 claimsBytes envelope = .ok hdr) :
+    envelope.size < Ix.Cert.Whir.whirMaxEnvelopeBytesForMode hdr.zk ∧
+    Ix.Cert.Whir.isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true ∧
     Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk = true :=
-  ⟨Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_wrong_vk
-      p hpin hdec hne,
-   Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk_true⟩
+  let ⟨hcap, hpin⟩ := Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned hacc
+  ⟨hcap, hpin, Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk_true⟩
 
 /-- Companion non-vacuity witness for `IxNN.Cert.batchThreadChunkInvariant_e909_capstone`:
 combines `v10_exe_argument_bundle_nonvacuous` with concrete 2-config constructive witness

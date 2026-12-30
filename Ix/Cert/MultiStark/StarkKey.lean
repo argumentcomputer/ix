@@ -190,7 +190,7 @@ theorem deriveKeyBytes_size (ctx : String) (bytes : ByteArray) : (deriveKeyBytes
 
 /-! ## 2. Self-Contained Protocol `v6` Verifying-Key AST -/
 
-/-- Protocol parameters from the v6 verifying-key global header. -/
+/-- Protocol parameters from the v6 / v7 verifying-key global header. -/
 structure StarkParams where
   logBlowup : Nat
   capHeight : Nat
@@ -200,6 +200,7 @@ structure StarkParams where
   commitPowBits : Nat
   queryPowBits : Nat
   stage1Pinning : Nat := 1
+  minLogDegree : Nat := 0
   deriving DecidableEq, Repr, Inhabited
 
 def StarkParams.toCommitment (p : StarkParams) : Aiur.CommitmentParameters :=
@@ -811,11 +812,12 @@ def sweepDegCapped (cap dcol dsel : Nat) (nodes : Array GraphNode) : Array Nat :
     degs := degs.push d
   return degs
 
-/-- Check `Graph.quotientFits` at trace height `n = 2^k` (`k ∈ 0..=32`):
-every zero and every lookup group polynomial fits strictly below `(quotientDegree + 1) * n`. -/
-def quotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
+/-- Check `Graph.quotientFits` for an explicit quotient chunk count `qd` at trace height
+`n = 2^k` (`k ∈ 0..=32`): every zero and every lookup group polynomial fits strictly below
+`(qd + 1) * n`. -/
+def quotientFitsAtWithQd (qd : Nat) (c : SysCircuit) (k : Nat) : Bool := Id.run do
   let n := 2 ^ k
-  let cap := (c.quotientDegree + 1) * n
+  let cap := (qd + 1) * n
   let degs := sweepDegCapped cap (n - 1) (n - 1) c.nodes
   for z in c.zeros do
     if !(degs.getD z 0 < cap) then
@@ -841,11 +843,21 @@ def quotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
         return false
   return true
 
+/-- `Graph.quotientFits` for an explicit quotient chunk count `qd` over all Goldilocks trace
+heights `2^k` (`k ∈ 0..=32`). -/
+def quotientFitsWithQd (qd : Nat) (c : SysCircuit) : Bool :=
+  allRange 0 (TWO_ADICITY + 1) (quotientFitsAtWithQd qd c)
+
+/-- Check `Graph.quotientFits` at trace height `n = 2^k` (`k ∈ 0..=32`):
+every zero and every lookup group polynomial fits strictly below `(quotientDegree + 1) * n`. -/
+def quotientFitsAt (c : SysCircuit) (k : Nat) : Bool :=
+  quotientFitsAtWithQd c.quotientDegree c k
+
 /-- `Graph.quotientFits` over all Goldilocks trace heights `2^k` (`k ∈ 0..=32`), matching
 `Cryptix.CertiFRI.P3/Wire.lean`, `OuterCompiled.quotientFitsLoop32`, and
 `crates/stark-key/src/lib.rs::check_quotient_fits`. -/
 def quotientFits (c : SysCircuit) : Bool :=
-  allRange 0 (TWO_ADICITY + 1) (quotientFitsAt c)
+  quotientFitsWithQd c.quotientDegree c
 
 /-- Whether a node is plain in the `Cryptix.CertiFRI.Stark.Admissible.nodeIsPlain` sense
 (reads neither a `Stage2` column nor a public input). -/
@@ -2149,6 +2161,46 @@ theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
 /-- Public-input width in base coordinates for Protocol `v7` `Fp^5` (`4 * 5`). -/
 def LOOKUP_NUM_PUBLICS_V7 : Nat := 20
 
+/-- `⌊3 * p^5 / (4 * 2^261)⌋` for Goldilocks `p`: a round of `x` points out of `p^5` stays
+within the Protocol `v7` / `v7-zk` 128-bit QROM-Q1 RBR budget `(3/4) / 2^261` iff
+`x ≤ V7_ROUND_BUDGET` (`crates/aiur/src/trace/stark/v7.rs::V7_ROUND_BUDGET`). -/
+def V7_ROUND_BUDGET : Nat := 432345563724251136
+
+/-- Conservative Protocol `v7` / `v7-zk` Johnson list size (`L = 14`, `C(14, 2) = 91`),
+matching `crates/aiur/src/trace/stark/v7.rs`, `MultiStark/FixedIxvmKey.lean`, and
+`MultiStark/Modules/V7/{SystemDeserializeV7,BatchVerifierV7}.lean` 1:1. -/
+def V7_MAX_LIST_SIZE : Nat := 14
+def V7_MAX_PINNED_PAIRS : Nat := 91
+
+/-- Maximum per-circuit lookup count (`2^24`). -/
+def MAX_CIRCUIT_LOOKUPS_V7 : Nat := 1 <<< 24
+
+/-- Sharp QROM-Q1 `max_log_degree` cap for Protocol `v7` / `v7-zk`, matching
+`stark_key::security::v7_max_log_degree`:
+- `logBlowup = 3`: `25` transparent, `24` ZK;
+- `logBlowup = 4`: `23` transparent, `22` ZK;
+- any other `logBlowup`: `0` (unsupported). -/
+def v7MaxLogDegree (logBlowup : Nat) (isZk : Bool) : Nat :=
+  match logBlowup with
+  | 3 => if isZk then 24 else 25
+  | 4 => if isZk then 22 else 23
+  | _ => 0
+
+/-- Protocol `v7` / `v7-zk` Johnson list size `L` (`14` for admitted `logBlowup ∈ {3, 4}`,
+`0` otherwise), matching Rust `V7_MAX_LIST_SIZE`. -/
+def v7ListSize (logBlowup : Nat) : Nat :=
+  if logBlowup == 3 || logBlowup == 4 then V7_MAX_LIST_SIZE else 0
+
+/-- Protocol `v7` / `v7-zk` pinned Johnson pair count `C(L, 2)` (`91` for admitted
+`logBlowup ∈ {3, 4}`, `0` otherwise), matching Rust `V7_MAX_PINNED_PAIRS`. -/
+def v7Pairs (logBlowup : Nat) : Nat :=
+  if logBlowup == 3 || logBlowup == 4 then V7_MAX_PINNED_PAIRS else 0
+
+/-- Next power of two `≥ max(maxConstraintDegree, 1)`, matching `Circuit::quotient_degree_for(true)`. -/
+def SysCircuit.zkQuotientDegree (c : SysCircuit) : Nat :=
+  let n := max c.maxConstraintDegree 1
+  if n ≤ 1 then 1 else 1 <<< (Nat.log2 (n - 1) + 1)
+
 /-- Stage-2 lookup trace width in base coordinates for Protocol `v7` `Fp^5`. -/
 def SysCircuit.stage2WidthV7 (c : SysCircuit) : Nat :=
   max c.logupGroupCount 1 * 5
@@ -2156,6 +2208,102 @@ def SysCircuit.stage2WidthV7 (c : SysCircuit) : Nat :=
 /-- Total folded constraint count for Protocol `v7` `Fp^5`. -/
 def SysCircuit.constraintCountV7 (c : SysCircuit) : Nat :=
   c.zeros.size + max c.logupGroupCount 1 * 5
+
+/-- Out-of-domain polynomial degree bound at `ζ` for Protocol `v7` (`isZk = false`) or
+`v7-zk` (`isZk = true`), matching `Admissible.zetaDegree` / `AdmissibleZk.zetaDegreeMasked`
+and Rust `crates/aiur/src/trace/stark/v7.rs::v7_zeta_degree`. -/
+def zetaDegreeV7 (isZk : Bool) (c : SysCircuit) (n : Nat) : Nat :=
+  let dcol := if isZk then 2 * n else n
+  let dmask := if isZk then 2 * n else 0
+  let dsel := n - 1
+  let factors := max c.lookupGroupSize 1 + 1
+  let maxNode := (sweepDegCapped (V7_ROUND_BUDGET + 1) dcol dsel c.nodes).foldl max 0
+  let boundary := max dcol (dsel + dmask)
+  let folded := factors * max maxNode boundary
+  let qdEff := if isZk then 2 * c.zkQuotientDegree else c.quotientDegree
+  max folded (n * qdEff + dcol)
+
+/-- Protocol `v7` / `v7-zk` `zetaBound` at `maxLogDeg = v7MaxLogDegree logBlowup isZk`. -/
+def zetaBoundV7 (isZk : Bool) (sys : StarkSystem) : Nat := Id.run do
+  let maxLogDeg := v7MaxLogDegree sys.params.logBlowup isZk
+  let n := 2 ^ maxLogDeg
+  let mut best := 0
+  for c in sys.circuits do
+    best := max best (zetaDegreeV7 isZk c n)
+  return best
+
+/-- Protocol `v7` / `v7-zk` excluded coset point bound, matching `Admissible.cosetBound`
+(`isZk = false`), `AdmissibleZk.cosetBoundZk` (`isZk = true`), and Rust `v7_coset_bound`. -/
+def cosetBoundV7 (isZk : Bool) (sys : StarkSystem) : Nat :=
+  let maxLogDeg := v7MaxLogDegree sys.params.logBlowup isZk
+  if isZk then
+    8 * (sys.circuits.size + 1) * 2 ^ (maxLogDeg + 1 + sys.params.logBlowup)
+  else
+    8 * sys.circuits.size * 2 ^ (maxLogDeg + sys.params.logBlowup)
+
+/-- Protocol `v7` / `v7-zk` height admissibility: `v7MaxLogDegree > 0`, every circuit has
+`Nat.log2 preprocessedHeight ≤ v7MaxLogDegree`, and when `isZk = true`,
+`minLogDegree ≤ v7MaxLogDegree` and every nonzero `preprocessedHeight ≥ 2 ^ minLogDegree`. -/
+def admissibleHeightOkV7 (isZk : Bool) (sys : StarkSystem) : Bool :=
+  let maxLogDeg := v7MaxLogDegree sys.params.logBlowup isZk
+  decide (0 < maxLogDeg) &&
+    (!isZk || decide (sys.params.minLogDegree ≤ maxLogDeg)) &&
+    sys.circuits.all fun c =>
+      decide (Nat.log2 c.preprocessedHeight ≤ maxLogDeg) &&
+      (!isZk || c.preprocessedHeight == 0 ||
+        decide (2 ^ sys.params.minLogDegree ≤ c.preprocessedHeight))
+
+/-- Protocol `v7` / `v7-zk` `System.admissible`: `fixedOk && heightOkV7 && lookupsPlainOk`. -/
+def systemAdmissibleV7 (isZk : Bool) (sys : StarkSystem) : Bool :=
+  admissibleFixedOk sys && admissibleHeightOkV7 isZk sys && admissibleLookupsPlainOk sys
+
+/-- Protocol `v7` / `v7-zk` QROM-Q1 `Admissible.pinningOk` over `Goldilocks^5` (`d = 5`),
+using `V7_ROUND_BUDGET`, `v7ListSize`/`v7Pairs`, `constraintCountV7` (`* 5`), and ZK
+`zetaBoundV7`/`cosetBoundV7` (matching `crates/aiur/src/trace/stark/v7.rs::check_v7_admission` 1:1). -/
+def pinningOkV7 (isZk : Bool) (sys : StarkSystem) : Bool :=
+  let listSize := v7ListSize sys.params.logBlowup
+  let pairs := v7Pairs sys.params.logBlowup
+  let maxLogDeg := v7MaxLogDegree sys.params.logBlowup isZk
+  if listSize < 2 || pairs == 0 || maxLogDeg == 0 then false
+  else
+    let maxLookupLen := sys.circuits.foldl (fun acc c =>
+      c.lookups.foldl (fun a l => max a l.args.size) acc) 0
+    let lenBound := max MIN_MESSAGE_LEN maxLookupLen
+    let rowsBudget := min (V7_ROUND_BUDGET / pairs) AdmissionSpec.MAX_BATCH_ROWS
+    let maxItems := min (V7_ROUND_BUDGET / (2 * lenBound)) (GOLDILOCKS_P.toNat - 1)
+    let lookupRowsBudget := maxItems - FIXED_ITEMS
+    let rowItemBound := FIXED_ITEMS + lookupRowsBudget
+    let constraintBound := sys.circuits.foldl (fun acc c => max acc c.constraintCountV7) 0
+    let zb := zetaBoundV7 isZk sys
+    let cb := cosetBoundV7 isZk sys
+    let boundsMax :=
+      max (max (max sys.circuits.size maxLogDeg) (max MAX_BATCH_SHARDS SHARD_CLAIMS))
+        (max BATCH_MESSAGES lenBound)
+    decide (0 < lookupRowsBudget) &&
+    decide (listSize * (constraintBound - 1) ≤ V7_ROUND_BUDGET) &&
+    decide (listSize * zb + cb ≤ V7_ROUND_BUDGET) &&
+    decide (pairs * rowsBudget ≤ V7_ROUND_BUDGET) &&
+    decide (2 * rowItemBound ≤ V7_ROUND_BUDGET) &&
+    decide (2 * rowItemBound * lenBound ≤ V7_ROUND_BUDGET) &&
+    decide (rowItemBound < GOLDILOCKS_P.toNat) &&
+    decide (boundsMax < GOLDILOCKS_P.toNat)
+
+/-- Full Protocol `v7` / `v7-zk` pinned key-admission predicate:
+`systemAdmissibleV7 && pinningOkV7 && mainWidthOk`. -/
+def keyAdmissionOkV7 (isZk : Bool) (sys : StarkSystem) : Bool :=
+  systemAdmissibleV7 isZk sys && pinningOkV7 isZk sys && mainWidthOk sys
+
+/-- Enforce Protocol `v7` / `v7-zk` key admission (`mainWidthOk`, `admissibleHeightOkV7`,
+`systemAdmissibleV7`, and `pinningOkV7` against `V7_ROUND_BUDGET`). -/
+def checkKeyAdmissionV7 (isZk : Bool) (sys : StarkSystem) : Except String Unit := do
+  unless mainWidthOk sys do
+    throw "vk: key admission refused: circuit has main_width == 0 (violates Admissible.mainWidthOk)"
+  unless admissibleHeightOkV7 isZk sys do
+    throw s!"vk: key admission refused: preprocessed_height exceeds 2^{v7MaxLogDegree sys.params.logBlowup isZk} (violates System.admissible heightOk)"
+  unless systemAdmissibleV7 isZk sys do
+    throw "vk: key admission refused: system fails System.admissible (fixedOk / heightOk / lookupsPlainOk)"
+  unless pinningOkV7 isZk sys do
+    throw s!"vk: key admission refused: system fails Admissible.pinningOk at L={v7ListSize sys.params.logBlowup} (exceeds Protocol v7 V7_ROUND_BUDGET)"
 
 /-- Canonical byte preimage hashed by Protocol `v7` / `v7-zk` (`Fp^5`, binomial `w = 3`)
 matching `Ix.Cert.MultiStark.V7PureVerifier.v7VkDigestPreimage` and Rust `multi-stark`. -/
@@ -2250,19 +2398,24 @@ def readStarkSystemRawV7 (allowZk : Bool := false) : DecodeM (Bool × StarkSyste
   let stage1Pinning ← readU16LE
   unless stage1Pinning == 1 do
     throw s!"vk: Protocol v7 requires stage_1_pinning=1, got {stage1Pinning}"
-  if isZk then
-    let fixedOuterShape ← readU16LE
-    let randomizerWidth ← readU16LE
-    let minLogDegree ← readU16LE
-    unless fixedOuterShape == 1 do
-      throw s!"vk: Protocol v7-zk requires fixed_outer_shape=1, got {fixedOuterShape}"
-    unless randomizerWidth ≥ 8 do
-      throw s!"vk: Protocol v7-zk requires randomizer_width>=8, got {randomizerWidth}"
-    unless logBlowup < TWO_ADICITY && minLogDegree ≤ TWO_ADICITY - logBlowup - 1 do
-      throw s!"vk: Protocol v7-zk minLogDegree {minLogDegree} out of range for logBlowup {logBlowup}"
+  let minLogDegree ←
+    if isZk then
+      let fixedOuterShape ← readU16LE
+      let randomizerWidth ← readU16LE
+      let mld ← readU16LE
+      unless fixedOuterShape == 1 do
+        throw s!"vk: Protocol v7-zk requires fixed_outer_shape=1, got {fixedOuterShape}"
+      unless randomizerWidth ≥ 8 do
+        throw s!"vk: Protocol v7-zk requires randomizer_width>=8, got {randomizerWidth}"
+      let maxV7LogDeg := v7MaxLogDegree logBlowup true
+      unless maxV7LogDeg > 0 && mld ≤ maxV7LogDeg do
+        throw s!"vk: Protocol v7-zk minLogDegree {mld} out of range for logBlowup {logBlowup} (max {maxV7LogDeg})"
+      pure mld
+    else
+      pure 0
   let params : StarkParams := {
     logBlowup, capHeight, logFinalPolyLen, maxLogArity,
-    numQueries, commitPowBits, queryPowBits, stage1Pinning
+    numQueries, commitPowBits, queryPowBits, stage1Pinning, minLogDegree
   }
   let circuitCount ← readU16LE
   unless circuitCount > 0 do
@@ -2306,9 +2459,11 @@ def checkCircuitNodeBoundsV7 (c : SysCircuit) : Except String Unit := do
     | _ => pure ()
 
 /-- Validate a single Protocol `v7` / `v7-zk` (`Fp^5`) circuit's structural, DAG,
-lookup-prefix, `Stage2`-isolation, degree, blowup, and `quotientFits` invariants. -/
+lookup-prefix, `Stage2`-isolation, degree, blowup, and `quotientFitsWithQd` invariants. -/
 def validateCircuitV7 (logBlowup : Nat) (isZk : Bool) (c : SysCircuit) : Except String Unit := do
   checkCircuitMeta c
+  unless c.lookups.size < MAX_CIRCUIT_LOOKUPS_V7 do
+    throw s!"vk: circuit lookup count {c.lookups.size} exceeds {MAX_CIRCUIT_LOOKUPS_V7}"
   unless checkTopological c.nodes do
     throw "vk: circuit graph is not in topological order"
   let degrees ← recomputeDegrees? c.nodes
@@ -2321,36 +2476,34 @@ def validateCircuitV7 (logBlowup : Nat) (isZk : Bool) (c : SysCircuit) : Except 
   let expectedMaxDeg := max userMaxDeg lookupDeg
   unless expectedMaxDeg == c.maxConstraintDegree do
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} does not match derived {expectedMaxDeg}"
-  let qd := if isZk then
-    let n := max c.maxConstraintDegree 1
-    if n ≤ 1 then 1 else 1 <<< (Nat.log2 (n - 1) + 1)
-  else c.quotientDegree
+  let qd := if isZk then c.zkQuotientDegree else c.quotientDegree
   unless qd ≤ 2 ^ logBlowup do
     throw s!"vk: max_constraint_degree {c.maxConstraintDegree} (quotient degree {qd}) exceeds blowup budget 2^{logBlowup}"
-  unless quotientFits c do
-    throw s!"vk: circuit constraints or lookups do not fit {c.quotientDegree} quotient chunks (quotientFits failed)"
+  unless quotientFitsWithQd qd c do
+    throw s!"vk: circuit constraints or lookups do not fit {qd} quotient chunks (quotientFits failed)"
+
+/-- Canonical `Ix.Cert.V7.V7Params` projection of a `StarkParams`. -/
+def StarkParams.toV7Params (p : StarkParams) : Ix.Cert.V7.V7Params where
+  logBlowup := p.logBlowup
+  numQueries := p.numQueries
+  commitPowBits := p.commitPowBits
+  queryPowBits := p.queryPowBits
+  maxLogArity := p.maxLogArity
+  logFinalPolyLen := p.logFinalPolyLen
+  capHeight := p.capHeight
 
 /-- Validate strict contractive `CDHZ25` 128-bit PQ floor on Protocol `v7` parameters. -/
 def checkSecurityFloorV7 (p : StarkParams) : Except String Unit := do
   if p.maxLogArity == 1 then
     throw "vk: legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)"
-  let vp : Ix.Cert.V7.V7Params := {
-    logBlowup := p.logBlowup
-    numQueries := p.numQueries
-    commitPowBits := p.commitPowBits
-    queryPowBits := p.queryPowBits
-    maxLogArity := p.maxLogArity
-    logFinalPolyLen := p.logFinalPolyLen
-    capHeight := p.capHeight
-  }
-  unless Ix.Cert.V7.meetsCdhz25Floor vp do
+  unless Ix.Cert.V7.meetsCdhz25Floor p.toV7Params do
     throw s!"vk: FRI parameters fail Protocol v7 CDHZ25 128-bit PQ floor \
       (log_blowup={p.logBlowup}, cap_height={p.capHeight}, \
        log_final_poly_len={p.logFinalPolyLen}, max_log_arity={p.maxLogArity}, \
        num_queries={p.numQueries}, commit_pow={p.commitPowBits}, query_pow={p.queryPowBits})"
 
 /-- Validate all structural, `CDHZ25` floor, `vkDigest64`, preprocessed trailer,
-`constraintsPlainOk`, `keyAdmissionOk`, and forbidden-`MEMSEG` invariants of a decoded
+`constraintsPlainOk`, `keyAdmissionOkV7`, and forbidden-`MEMSEG` invariants of a decoded
 Pure Protocol `v7` / `v7-zk` `StarkSystem`. -/
 def validateSystemV7 (isZk : Bool) (sys : StarkSystem) : Except String Unit := do
   unless sys.params.stage1Pinning == 1 do
@@ -2367,7 +2520,7 @@ def validateSystemV7 (isZk : Bool) (sys : StarkSystem) : Except String Unit := d
   checkPreprocessedTrailer sys
   unless constraintsPlainOk sys do
     throw "vk: constraint zeros fail Admissible.constraintsPlainOk (read stage-2 column or public input)"
-  checkKeyAdmission sys
+  checkKeyAdmissionV7 isZk sys
   if systemHasForbiddenMemseg sys then
     throw "vk: non-canonical circuit contains forbidden MEMSEG = 16 lookup"
 
@@ -2522,6 +2675,235 @@ def sampleValidV7FullVk (numQueries : Nat := 187) (stage1Pinning : Nat := 1) : B
   buf := buf ++ ⟨Array.replicate 64 0x11⟩
   buf := pushU16LE buf NO_PREP_INDEX; buf := pushU16LE buf 0
   return buf
+
+private theorem checkCircuitMeta_preprocessedWidth_pos {c : SysCircuit}
+    (h : checkCircuitMeta c = .ok ()) :
+    c.preprocessedHeight > 0 → c.preprocessedWidth > 0 := by
+  intro hpos
+  unfold checkCircuitMeta at h
+  have hne : (c.preprocessedHeight == 0) = false := beq_false_of_ne (Nat.ne_of_gt hpos)
+  simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+  by_cases hw : c.preprocessedWidth > 0
+  · exact hw
+  · simp only [hw, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    cases h
+
+private theorem checkKeyAdmissionV7_sound {isZk : Bool} {sys : StarkSystem}
+    (h : checkKeyAdmissionV7 isZk sys = .ok ()) :
+    keyAdmissionOkV7 isZk sys = true := by
+  unfold checkKeyAdmissionV7 at h
+  have hmw : mainWidthOk sys = true := by
+    cases hm : mainWidthOk sys with
+    | true => rfl
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hmw, ↓reduceIte] at h
+  have hht : admissibleHeightOkV7 isZk sys = true := by
+    cases hh : admissibleHeightOkV7 isZk sys with
+    | true => rfl
+    | false =>
+      simp only [hh, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hht, ↓reduceIte] at h
+  have hadm : systemAdmissibleV7 isZk sys = true := by
+    cases ha : systemAdmissibleV7 isZk sys with
+    | true => rfl
+    | false =>
+      simp only [ha, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hadm, ↓reduceIte] at h
+  have hpin : pinningOkV7 isZk sys = true := by
+    cases hp : pinningOkV7 isZk sys with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+      cases h
+  simp [keyAdmissionOkV7, hadm, hpin, hmw]
+
+/-- Every circuit accepted by `validateCircuitV7` satisfies `Topological`, `LookupsPlain`,
+`preprocessedHeight > 0 → preprocessedWidth > 0`, lookup count `< 2^24`, the PCS blowup degree
+budget `qd ≤ 2 ^ logBlowup`, and `quotientFitsWithQd qd c = true` for `qd = if isZk then
+c.zkQuotientDegree else c.quotientDegree`. -/
+theorem validateCircuitV7_sound {logBlowup : Nat} {isZk : Bool} {c : SysCircuit}
+    (h : validateCircuitV7 logBlowup isZk c = .ok ()) :
+    c.Topological ∧ c.LookupsPlain ∧
+    (c.preprocessedHeight > 0 → c.preprocessedWidth > 0) ∧
+    c.lookups.size < MAX_CIRCUIT_LOOKUPS_V7 ∧
+    (if isZk then c.zkQuotientDegree else c.quotientDegree) ≤ 2 ^ logBlowup ∧
+    quotientFitsWithQd (if isZk then c.zkQuotientDegree else c.quotientDegree) c = true := by
+  unfold validateCircuitV7 at h
+  obtain ⟨_, hmeta, h0⟩ := except_bind_ok h
+  have hlk : c.lookups.size < MAX_CIRCUIT_LOOKUPS_V7 := by
+    by_cases hl : c.lookups.size < MAX_CIRCUIT_LOOKUPS_V7
+    · exact hl
+    · simp only [hl, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h0
+      cases h0
+  simp only [hlk, ↓reduceIte] at h0
+  have htopo : checkTopological c.nodes = true := by
+    cases ht : checkTopological c.nodes with
+    | true => rfl
+    | false =>
+      simp only [ht, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h0
+      cases h0
+  simp only [htopo, ↓reduceIte] at h0
+  obtain ⟨degs, _, h2⟩ := except_bind_ok h0
+  obtain ⟨_, _, h3⟩ := except_bind_ok h2
+  obtain ⟨umd, _, h4⟩ := except_bind_ok h3
+  have hlp : checkLookupsPlain c = true := by
+    cases hl : checkLookupsPlain c with
+    | true => rfl
+    | false =>
+      simp only [hl, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h4
+      cases h4
+  simp only [hlp, ↓reduceIte] at h4
+  obtain ⟨_, _, h5⟩ := except_bind_ok h4
+  have hdegEq : (max umd (deriveLookupDegree degs c.lookups c.lookupGroupSize) == c.maxConstraintDegree) = true := by
+    cases hd : (max umd (deriveLookupDegree degs c.lookups c.lookupGroupSize) == c.maxConstraintDegree) with
+    | true => rfl
+    | false =>
+      simp only [hd, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h5
+      cases h5
+  simp only [hdegEq, ↓reduceIte] at h5
+  have hbb : (if isZk then c.zkQuotientDegree else c.quotientDegree) ≤ 2 ^ logBlowup := by
+    by_cases hb : (if isZk then c.zkQuotientDegree else c.quotientDegree) ≤ 2 ^ logBlowup
+    · exact hb
+    · simp only [hb, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h5
+      cases h5
+  simp only [hbb, ↓reduceIte] at h5
+  have hqf : quotientFitsWithQd (if isZk then c.zkQuotientDegree else c.quotientDegree) c = true := by
+    cases hq : quotientFitsWithQd (if isZk then c.zkQuotientDegree else c.quotientDegree) c with
+    | true => rfl
+    | false =>
+      simp only [hq, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h5
+      cases h5
+  exact ⟨checkTopological_sound htopo, checkLookupsPlain_sound hlp,
+    checkCircuitMeta_preprocessedWidth_pos hmeta, hlk, hbb, hqf⟩
+
+/-- Every `StarkSystem` accepted by `validateSystemV7` has `stage1Pinning = 1`, clears the
+contractive `CDHZ25` 128-bit PQ floor (`Ix.Cert.V7.meetsCdhz25Floor`), matches its canonical
+64-byte `BLAKE2b-512` `vkDigest64`, satisfies `constraintsPlainOk`, `keyAdmissionOkV7` (under
+`V7_ROUND_BUDGET`), has no forbidden `MEMSEG = 16` lookup, and every circuit satisfies
+`validateCircuitV7_sound`. -/
+theorem validateSystemV7_sound {isZk : Bool} {sys : StarkSystem}
+    (h : validateSystemV7 isZk sys = .ok ()) :
+    sys.params.stage1Pinning = 1 ∧
+    Ix.Cert.V7.meetsCdhz25Floor sys.params.toV7Params = true ∧
+    sys.vkDigest = computeVkDigestV7 isZk sys.circuits ∧
+    constraintsPlainOk sys = true ∧
+    keyAdmissionOkV7 isZk sys = true ∧
+    systemHasForbiddenMemseg sys = false ∧
+    ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧
+      (c.preprocessedHeight > 0 → c.preprocessedWidth > 0) ∧
+      c.lookups.size < MAX_CIRCUIT_LOOKUPS_V7 ∧
+      (if isZk then c.zkQuotientDegree else c.quotientDegree) ≤ 2 ^ sys.params.logBlowup ∧
+      quotientFitsWithQd (if isZk then c.zkQuotientDegree else c.quotientDegree) c = true := by
+  unfold validateSystemV7 at h
+  have hpin : (sys.params.stage1Pinning == 1) = true := by
+    cases hp : (sys.params.stage1Pinning == 1) with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hpin, ↓reduceIte] at h
+  obtain ⟨_, hfloor, h1⟩ := except_bind_ok h
+  have hfl : Ix.Cert.V7.meetsCdhz25Floor sys.params.toV7Params = true := by
+    unfold checkSecurityFloorV7 at hfloor
+    cases hmla : (sys.params.maxLogArity == 1) with
+    | true =>
+      simp only [hmla, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hfloor
+      cases hfloor
+    | false =>
+      simp only [hmla, Bool.false_eq_true, ↓reduceIte] at hfloor
+      cases hf : Ix.Cert.V7.meetsCdhz25Floor sys.params.toV7Params with
+      | true => rfl
+      | false =>
+        simp only [hf, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at hfloor
+        cases hfloor
+  have hcp : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hc : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hc
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h1
+      cases h1
+  simp only [hcp, ↓reduceIte] at h1
+  have hqp : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hq : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hq
+    · simp only [hq, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h1
+      cases h1
+  simp only [hqp, ↓reduceIte] at h1
+  obtain ⟨_, hcs, h2⟩ := except_bind_ok h1
+  have hvk : (sys.vkDigest == computeVkDigestV7 isZk sys.circuits) = true := by
+    cases hv : (sys.vkDigest == computeVkDigestV7 isZk sys.circuits) with
+    | true => rfl
+    | false =>
+      simp only [hv, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h2
+      cases h2
+  simp only [hvk, ↓reduceIte] at h2
+  obtain ⟨_, _, h3⟩ := except_bind_ok h2
+  have hplain : constraintsPlainOk sys = true := by
+    cases hpl : constraintsPlainOk sys with
+    | true => rfl
+    | false =>
+      simp only [hpl, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h3
+      cases h3
+  simp only [hplain, ↓reduceIte] at h3
+  obtain ⟨_, hka, h4⟩ := except_bind_ok h3
+  have hnomem : systemHasForbiddenMemseg sys = false := by
+    cases hm : systemHasForbiddenMemseg sys with
+    | false => rfl
+    | true =>
+      simp only [hm, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h4
+      cases h4
+  refine ⟨beq_iff_eq.mp hpin, hfl, byteArray_eq_of_beq hvk, hplain,
+    checkKeyAdmissionV7_sound hka, hnomem, fun c hc => ?_⟩
+  have hmem : c ∈ sys.circuits.toList := Array.mem_toList_iff.mpr hc
+  exact validateCircuitV7_sound (forM_except_ok_forall hcs c hmem)
+
+/-- **End-to-end soundness of `StarkKey.validateV7`:**
+whenever `validateV7 bytes allowZk = .ok digest`, `digest` is the exact 64-byte pure-Lean
+`B2M16` content digest of `bytes`, and `bytes` decodes cleanly to a Pure Protocol `v7` / `v7-zk`
+`StarkSystem` satisfying `stage1Pinning = 1`, the contractive `CDHZ25` 128-bit PQ floor,
+canonical 64-byte `vkDigest64`, `constraintsPlainOk`, `keyAdmissionOkV7` (under
+`V7_ROUND_BUDGET`), no forbidden `MEMSEG = 16` lookup, and every circuit's topological,
+lookup-plain, preprocessed-width, lookup-count, blowup-budget, and `quotientFitsWithQd`
+invariants. -/
+theorem validateV7_sound {bytes digest : ByteArray} {allowZk : Bool}
+    (h : validateV7 bytes allowZk = .ok digest) :
+    digest.size = 64 ∧
+    digest = (Address.b2m16Pure bytes).hash ∧
+    ∃ isZk sys rest, (readStarkSystemRawV7 allowZk).run { bytes, pos := 0 } = .ok ((isZk, sys), rest) ∧
+      sys.params.stage1Pinning = 1 ∧
+      Ix.Cert.V7.meetsCdhz25Floor sys.params.toV7Params = true ∧
+      sys.vkDigest = computeVkDigestV7 isZk sys.circuits ∧
+      constraintsPlainOk sys = true ∧
+      keyAdmissionOkV7 isZk sys = true ∧
+      systemHasForbiddenMemseg sys = false ∧
+      ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧
+        (c.preprocessedHeight > 0 → c.preprocessedWidth > 0) ∧
+        c.lookups.size < MAX_CIRCUIT_LOOKUPS_V7 ∧
+        (if isZk then c.zkQuotientDegree else c.quotientDegree) ≤ 2 ^ sys.params.logBlowup ∧
+        quotientFitsWithQd (if isZk then c.zkQuotientDegree else c.quotientDegree) c = true := by
+  unfold validateV7 validateV7WithSystem at h
+  obtain ⟨⟨sys, d⟩, hsysd, hret⟩ := except_bind_ok h
+  simp only [pure, Except.pure, Except.ok.injEq] at hret
+  subst hret
+  obtain ⟨⟨⟨isZk, s⟩, rest⟩, hdec, h1⟩ := except_bind_ok hsysd
+  obtain ⟨_, hval, h2⟩ := except_bind_ok h1
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  obtain ⟨hpin, hfl, hvk, hpl, hka, hnomem, hcircs⟩ := validateSystemV7_sound hval
+  exact ⟨Address.b2m16Pure_size bytes, rfl, isZk, s, rest, hdec, hpin, hfl, hvk, hpl, hka,
+    hnomem, hcircs⟩
 
 /-- Soundness of `validateExternalDynamicVkV7`: any accepted external dynamic `v7` VK passes
 `validateV7` and satisfies `systemHasUnsegmentedRom sys = false` and

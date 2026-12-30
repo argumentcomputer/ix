@@ -4,6 +4,9 @@ import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
 -- below uses them; the import is what makes the `IxCCAiurRefine` build check that file.
 import IxCCAiur.CertifiedBuildGateLemmas
 import CryptixProofs.CertiFRI.P3.WireRoundTrip
+import Ix.Cert.MultiStark.V7PureVerifier
+import Ix.Cert.V7.Params
+import Aiur.MultiStarkBridgeV7
 
 /-! # The shipped-link gate's verdict gives the pinned headlines
 
@@ -380,9 +383,362 @@ theorem shipped_link_gate_two_run
       hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hb hex hk hsys hdec hkey hbase hplain
       hfixed hroot hpin hT hCount hExpand hFuel rfl hPtrSlope hPtrSlack hRom hbl hqn hqpow s₀⟩
 
+/-! ## Section 4b: IX-19 Content-Fidelity Upgrade & Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 40-Chip Vectorized Gate Soundness -/
+
+/-- **IX-19 Content-Fidelity Upgrade of `shipped_link_gate_single_run`:**
+upgrades `IxVMVSetFullLeafConclusion hΩ d` to `IxVMVSetFullFidelityLeafConclusion hΩ d`
+(wiring `OwnedPublicFidelity`, `verify_leaf_fidelity_selfContained_VSet`, and all-declaration
+`no-False` across mutual defs and single/mutual/nested uniform inductive blocks). -/
+theorem shipped_link_gate_single_run_fidelity
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.ShippedLinkGate.front bytes ci = .ok fr)
+    (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.ShippedLinkGate.ok ci fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+    (Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex pins.packageBytes (encodeKey key)
+      (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (aiurProfile key).keyChecksPinnedImported .binary (encodeKey key) T false true = true ∧
+    let prof := aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+                ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44)) := by
+  obtain ⟨sys, hsys, hMod, hPin, hCl, hImp, verifyM, hv, hBound⟩ :=
+    shipped_link_gate_single_run hΩ hFront hLink hBind hRunTrans hb hex hk hOk s₀
+  let T := FixedTables.fixedTrace sys
+    (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+  refine ⟨sys, hsys, hMod, hPin, hCl, hImp, verifyM, hv, fun A adv Q W hQ hW out => ?_⟩
+  obtain ⟨h124, h60, h80⟩ := hBound A adv Q W hQ hW out
+  have hmono :
+      prob (fun r l =>
+          AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
+          ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+            ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+      prob (fun r l =>
+          AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
+          ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+            ¬ IxVMVSetFullLeafConclusion hΩ d)
+        (byteExperiment verifyM (keyedAdversary key sys T adv)
+          fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] :=
+    prob_mono (fun _ _ ⟨hacc, d, hcl, hnot⟩ =>
+      ⟨hacc, d, hcl, fun hFull =>
+        hnot (Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
+          hΩ hFull.1.1)⟩) _ _
+  exact ⟨hmono.trans h124, fun hw => hmono.trans (h60 hw), fun hw => hmono.trans (h80 hw)⟩
+
+/-- Any `FriParams` passing `ShippedLinkGate.checkV7FriParams` satisfies `Ix.Cert.V7.meetsCdhz25Floor`
+and `MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0` at `lb=3, mla=4, lfp=8, q≥187, qpow=28, cpow=0`. -/
+theorem meetsCdhz25Floor_of_checkV7FriParams {fri : Cryptix.CertiFRI.FriParams}
+    (h : IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams fri = true) :
+    Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.ShippedLinkGate.friToV7Params fri) = true ∧
+    MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 fri = true ∧
+    fri.logBlowup = 3 ∧ fri.maxLogArity = 4 ∧ fri.logFinalPolyLen = 8 ∧
+    187 ≤ fri.numQueries ∧ fri.queryPowBits = 28 ∧ fri.commitPowBits = 0 := by
+  unfold IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams
+    IxCC.AiurBackend.ShippedLinkGate.v7LogBlowup
+    IxCC.AiurBackend.ShippedLinkGate.v7MaxLogArity
+    IxCC.AiurBackend.ShippedLinkGate.v7LogFinalPolyLen
+    IxCC.AiurBackend.ShippedLinkGate.v7NumQueries
+    IxCC.AiurBackend.ShippedLinkGate.v7QueryPowBits at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩, hqpow⟩, hcpow⟩ := h
+  have hcdhz : Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.ShippedLinkGate.friToV7Params fri) = true := by
+    unfold Ix.Cert.V7.meetsCdhz25Floor IxCC.AiurBackend.ShippedLinkGate.friToV7Params
+    simp [hlb, hmla, hlfp, hq, hqpow, hcpow]
+  have hfri : MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 fri = true := by
+    unfold MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri
+    simp [hlb, hmla, hlfp, hq, hqpow, hcpow]
+  exact ⟨hcdhz, hfri, hlb, hmla, hlfp, hq, hqpow, hcpow⟩
+
+/-- **Unpack every live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip horizontally
+vectorized guard from `ShippedLinkGate.shippedV7LinkGate = true`.** -/
+theorem v7Hyps_of_shippedV7LinkGate
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {vkV7Bytes : ByteArray}
+    {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (hOk : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vkV7Bytes pins = true) :
+    fr.origRootCount = none ∧
+    pins.allowlist.length = 29 ∧
+    (evaluateCertifiedCutoverChecks l IxCC.AiurBackend.ShippedLinkGate.fuelEraseMin true 0
+      (some fr) none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName
+      true true true true).strictOk = true ∧
+    IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29 fr.levels.src l = true ∧
+    l.boundFunIds.length = 29 ∧
+    vcert.vplan.checkValidLanesCapped = true ∧
+    vcert.vplan.checkValid = true ∧
+    vcert.entries.length = 40 ∧
+    IxCC.AiurBackend.ShippedLinkGate.checkPinV7B2M16Metadata pins.pin pins.keysText = true ∧
+    rootChecksFields8B vcert.base (callableIndexFast (certBytecodeOf vcert.base ex)) 0 = true ∧
+    vcert.base.compiled.inlined.program.functions.length = 1710 ∧
+    vcert.base.compiled.inlined.maxExpandDepth = 5 ∧
+    activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
+    activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
+    effectiveRomDepthBound vcert.base.compiled.system
+      vcert.base.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 ∧
+    ∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
+      IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams k.sys.fri = true ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.ShippedLinkGate.friToV7Params k.sys.fri) = true ∧
+      k.sys.fri.logBlowup = 3 ∧
+      k.sys.fri.maxLogArity = 4 ∧
+      k.sys.fri.logFinalPolyLen = 8 ∧
+      187 ≤ k.sys.fri.numQueries ∧
+      k.sys.fri.queryPowBits = 28 ∧
+      k.sys.maxLogDegree = 25 ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+      Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false := by
+  obtain ⟨hNoTmp, _hAlDigest, hAlCount, _hAlSched, _hAlFront, _hFuelErase, hStrict, _hStrictDrv,
+    hLinked29, hVec, hPinMeta, hSlope, hSlack, _hPkgHex, _hEntry, _hPinHex, hroot,
+    hCount, hExpand, hRom, hV7Key, _⟩ := allTrue_of_allHold hOk
+  have hNoTmpEq : fr.origRootCount = none := Option.isNone_iff_eq_none.mp hNoTmp
+  have hBound29 := (IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29_sound hLinked29).1
+  rw [Bool.and_eq_true] at hVec
+  have hV40 : vcert.entries.length = 40 := eq_of_beq hVec.2
+  cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | none => rw [hdk] at hV7Key; exact nomatch hV7Key
+  | some k =>
+    rw [hdk] at hV7Key
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hV7Key
+    obtain ⟨⟨⟨⟨hFri, hPinV7⟩, hNoMemseg⟩, hMaxDeg25⟩, _hVkDigest⟩ := hV7Key
+    obtain ⟨hCdhzV7, _, hlb3, hmla4, hlfp8, hq187, hqpow28, _⟩ :=
+      meetsCdhz25Floor_of_checkV7FriParams hFri
+    exact ⟨hNoTmpEq, eq_of_beq hAlCount, hStrict, hLinked29, hBound29,
+      vcert.validLanesCapped, vcert.valid, hV40, hPinMeta, hroot,
+      eq_of_beq hCount, eq_of_beq hExpand, eq_of_beq hSlope, eq_of_beq hSlack, eq_of_beq hRom,
+      k, rfl, hFri, hCdhzV7, hlb3, hmla4, hlfp8, hq187, hqpow28, hMaxDeg25, hPinV7, hNoMemseg⟩
+
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 40-Chip Horizontally Vectorized Gate
+Soundness Capstone (`shippedV7LinkGate_sound`):**
+Wires `ShippedLinkGate.shippedV7LinkGate = true` directly to:
+1. `V7PureVerifier.decodeV7Key` + `Ix.Cert.V7.meetsCdhz25Floor` (`CDHZ25` floor at `lb=3, mla=4, lfp=8, q≥187, qpow=28, maxLogDegree=25`, `pinningOkV7`, zero forbidden `MEMSEG`),
+2. `StreamBindings.checkLinkedB2M16_29_sound` (29 live `B2M16` bindings including `b2m16.compress64` & `ixvm.bytes.pack16_mod`, zero `blake3.*`, `BytesPrimWorld`/`KernelPrimWorld`/`CodecPrimWorld`),
+3. `Aiur.Trace.exportTraceSectionWithVectorize_safety` (certified vectorized trace export at 40 horizontally vectorized chips, `VectorizedPlan.checkValidLanesCapped`), and
+4. `Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo` +
+   `lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod` +
+   `CompiledChain.evalFnBoundedCells_of_vectorizedCheckMemo` → `IxVMVSetFullFidelityLeafConclusion hΩ d8`
+   (concrete `VSet.{u}` `Model`, `Consistent`, `no-False`, and IX-19 `OwnedPublicFidelity` across
+   singletons, mutual defs, and uniform inductive blocks). -/
+theorem shippedV7LinkGate_sound
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {vkV7Bytes : ByteArray}
+    {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (hOk : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vkV7Bytes pins = true)
+    {rowCap : Nat} (hrowCap : rowCap ≤ 2 ^ 39)
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap
+      l.prepared.environment.source l.entry vcert.base)
+    {d8 : Digest8}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Aiur.Circuit.Erasure.Signed vcert.base.compiled.system ⟨l.entry, wires, output⟩)
+    {root : Aiur.Circuit.Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase vcert.base.cfg root =
+      Aiur.Circuit.Erasure.message vcert.base.compiled.system ⟨l.entry, wires, output⟩)
+    (outside : root.channel ∉ vcert.base.cfg.names)
+    (arguments : Aiur.DecodesValues vcert.base.specialized.program.enums wires
+      (Aiur.entryValues ((List.ofFn d8).map .field)))
+    (decoded : output.decode vcert.base.specialized.program.enums = some (.tuple []))
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames vcert.vplan.base).Nodup)
+    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta)
+    (romWidths : List Nat) (hndRom : romWidths.Nodup)
+    (romLayout : Aiur.MultiStarkSpec.RomLayout)
+    (isZk : Bool) (numQueries : Nat)
+    (ivlsOf : Nat → List (Nat × Nat))
+    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
+    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
+    (hsat : Aiur.MultiStarkBridgeV7.LoweredVectorizedSystemSatisfiedWithPolicy callableId vcert.vplan
+      fixedMaps romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout
+      isZk numQueries .friAware root (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces)
+    (hrowsBound : Aiur.MultiStarkBridge.totalWeightedRows callableId vcert.vplan traces ≤ rowCap)
+    (hromLen : (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).entries.length ≤ rowCap)
+    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
+      (Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy callableId vcert.vplan fixedMaps
+        romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk numQueries .friAware)
+      traces < Aiur.Library.U32.Goldilocks.modulus)
+    (hromCnt : List.Forall₂ (fun w tr =>
+      (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 < Aiur.Library.U32.Goldilocks.modulus)
+      romWidths (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces))
+    (hromWidths : ∀ w ∈ romWidths, w < Aiur.Library.U32.Goldilocks.modulus)
+    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips vcert.vplan.base,
+      ∀ m ∈ c.memory, m.value.words.length < Aiur.Library.U32.Goldilocks.modulus)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system)
+      (Aiur.Tiling.Grouped.allChips vcert.vplan.base) callableId root Aiur.Library.U32.Goldilocks.modulus = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ()) :
+    l.boundFunIds.length = 29 ∧
+    vcert.entries.length = 40 ∧
+    vcert.vplan.checkValidLanesCapped = true ∧
+    (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.ShippedLinkGate.friToV7Params k.sys.fri) = true ∧
+      k.sys.fri.logBlowup = 3 ∧ k.sys.fri.maxLogArity = 4 ∧ k.sys.fri.logFinalPolyLen = 8 ∧
+      187 ≤ k.sys.fri.numQueries ∧ k.sys.fri.queryPowBits = 28 ∧ k.sys.maxLogDegree = 25 ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true) ∧
+    (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).Valid ∧
+    Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d8 := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨_, _, _, _, hBound29, hLanes, hValid, hV40, _, _, _, _, _, _, _,
+    k, hdk, _, hCdhz, hlb3, hmla4, hlfp8, hq187, hqpow28, hMaxDeg25, hPinV7, _⟩ :=
+    v7Hyps_of_shippedV7LinkGate hOk
+  set rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+    (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)
+  have hromValid : rom.Valid :=
+    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod
+      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus callableId idOk vcert.vplan hValid
+      vcert.base.wellFormedActivation names fixedMaps romWidths hndRom hromWidths
+      3 Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk numQueries .friAware
+      root ivlsOf hdisj traces hsat hromCnt
+  have hctx : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM rom) root = .ok () := by
+    obtain ⟨hformed, hpub, _, hwf⟩ := Aiur.Circuit.System.checkContext_iff.mp hctxEmpty
+    exact Aiur.Circuit.System.checkContext_iff.mpr
+      ⟨hformed, hpub, Aiur.Circuit.Erasure.rawROM_valid hromValid, hwf⟩
+  obtain ⟨vrows, hwtLe, hchecked⟩ :=
+    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo
+      callableId idOk vcert.vplan hValid vcert.base.wellFormedActivation names fixedMaps romWidths
+      3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk numQueries .friAware
+      root (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces hsat
+      Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
+      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus hbudget hromWidths hmemWidth hshaped hctx
+  obtain ⟨rows, value, heap, hrowsLen, _, hevalB, hrep, hcells, hromDecValid⟩ :=
+    evalFnBoundedCells_of_vectorizedCheckMemo vcert hromValid signed rooted outside
+      (hwtLe.trans hrowsBound) hrowCap hchecked arguments decoded
+  cases hrep
+  rename_i hnil
+  cases hnil
+  obtain ⟨p, hOkP, hv⟩ := hProg d8 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
+  have hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8 :=
+    ixvmCompiledConclusion_of_verify_eq_one Ix.Kernel.VSet.{u} hOkP hv
+  exact ⟨hBound29, hV40, hLanes,
+    ⟨k, hdk, hCdhz, hlb3, hmla4, hlfp8, hq187, hqpow28, hMaxDeg25, hPinV7⟩,
+    hromValid,
+    Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion hΩ hConc⟩
+
+/-- **Vectorized Trace-Export Safety Composition for `shippedV7LinkGate`:**
+Composes `v7Hyps_of_shippedV7LinkGate` with `Aiur.Trace.exportTraceSectionWithVectorize_safety`
+so any exported vectorized trace section accompanying a passing `shippedV7LinkGate` verdict yields
+both the live 29-binding `B2M16` / 40-vectorized-chip / Pure `v7` key facts and the certified
+`Grouping.checkPlanCertificate`, `exportSafetyOk`, and `VectorizedPlan.checkValidLanesCapped` +
+`vectorizedPlanWireLimitsOk` safety witness. -/
+theorem shippedV7LinkGate_exportTraceSectionWithVectorize_sound
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {vkV7Bytes : ByteArray}
+    {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (hOk : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vkV7Bytes pins = true)
+    {encoding : Aiur.Ixon.FieldEncoding} {modulus : Nat} {encode : Fp → Nat}
+    {program : Aiur.Program Fp} {artifact : Aiur.Optimized.Artifact Fp}
+    {physical : Aiur.Optimized.Physical.Prepared artifact}
+    {original : Aiur.Execution.Bytecode Fp} {cfg : Aiur.Optimized.Depth.Config}
+    {measures : Aiur.Optimized.Depth.Structural.Plan}
+    {bytecode : Aiur.Execution.Bytecode Fp}
+    {groups : List (String × List String)}
+    {vectorize : List (String × Nat)}
+    {autoVectorize : Option Aiur.Optimized.Vectorize.VectorizeConfig}
+    {rowCounts : String → Option Nat}
+    {replays : Option (List (Except String (Aiur.Trace.Replay Fp)))}
+    {blowup? extDegree? : Option Nat}
+    {trace : ByteArray} {decisions : List Aiur.Optimized.Vectorize.VectorizeDecision}
+    (hExport : Aiur.Trace.exportTraceSectionWithVectorize encoding modulus encode program artifact
+      physical original cfg measures bytecode groups vectorize autoVectorize rowCounts replays
+      blowup? extDegree? = .ok (trace, decisions)) :
+    l.boundFunIds.length = 29 ∧
+    vcert.entries.length = 40 ∧
+    vcert.vplan.checkValidLanesCapped = true ∧
+    (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.ShippedLinkGate.friToV7Params k.sys.fri) = true ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true) ∧
+    (∃ plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system)
+        (Aiur.Trace.buildCallableLookup bytecode).2.2,
+      Aiur.Optimized.Grouping.checkPlanCertificate (Aiur.Optimized.Depth.system cfg physical.system)
+        plan.singles plan.groups = true ∧
+      Aiur.Trace.exportSafetyOk modulus program physical cfg measures
+        (Aiur.Trace.buildCallableLookup bytecode).1
+        (Aiur.Optimized.Depth.system cfg physical.system).chips plan = true ∧
+      (let specs := (Aiur.Trace.selectVectorizeSpecs physical plan
+          (fun nm => (Aiur.Trace.buildCallableLookup bytecode).2.1[nm]?.getD 0)
+          vectorize autoVectorize rowCounts).1
+       let wp := Aiur.Trace.effectiveWireParams autoVectorize blowup? extDegree?
+       specs.isEmpty = true ∨
+       ∃ vp : Aiur.Optimized.Vectorize.VectorizedPlan (Aiur.Optimized.Depth.system cfg physical.system)
+           (Aiur.Trace.buildCallableLookup bytecode).2.2,
+         Aiur.Optimized.Vectorize.VectorizedPlan.build plan specs = .ok vp ∧
+         vp.checkValidLanesCapped = true ∧
+         Aiur.Trace.vectorizedPlanWireLimitsOk
+           (fun nm => (Aiur.Trace.buildCallableLookup bytecode).2.1[nm]?.getD 0) vp
+           wp.1 wp.2 = true)) := by
+  obtain ⟨_, _, _, _, hBound29, hLanes, _, hV40, _, _, _, _, _, _, _,
+    k, hdk, _, hCdhz, _, _, _, _, _, _, hPinV7, _⟩ :=
+    v7Hyps_of_shippedV7LinkGate hOk
+  exact ⟨hBound29, hV40, hLanes, ⟨k, hdk, hCdhz, hPinV7⟩,
+    Aiur.Trace.exportTraceSectionWithVectorize_safety hExport⟩
+
 /-! ## Section 5: Axiom fences -/
 
 section AxiomFences
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_single_run_fidelity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shipped_link_gate_single_run_fidelity
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.v7Hyps_of_shippedV7LinkGate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v7Hyps_of_shippedV7LinkGate
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.shippedV7LinkGate_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shippedV7LinkGate_sound
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.shippedV7LinkGate_exportTraceSectionWithVectorize_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shippedV7LinkGate_exportTraceSectionWithVectorize_sound
 
 /-- info: 'Refine.EndToEnd.ShippedLinkGateSound.hyps_of_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

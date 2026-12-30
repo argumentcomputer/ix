@@ -272,12 +272,14 @@ def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a cNoOpt 0 s!"IN3P --no-opt NAME=HEX: exit code ({oNoOpt})"
   expect a ((← IO.FS.readBinFile noOptObj) == (← IO.FS.readBinFile (t.work / "in3p-noopt.o")))
     "IN3P --no-opt NAME=HEX: object differs from in3p-noopt.o"
-  -- 4. Mode 0x03 --exe --embed-cert + verify-exe
+  -- 4. Mode 0x03 --exe --embed-cert + verify-exe (pinned grounded + unpinned fail-closed)
+  let in3pEnvRoot := (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv in3pBytes)).root
   let in3pExe := t.work / "in3p.auto.exe"
   let (cExe, oExe) ← cliCapture t ["compile", in3pIxe,
     "--root", s!"entry={in3pAddr}", "--exe", in3pExe.toString, "--embed-cert"]
   expectEq a cExe 0 s!"IN3P auto-hints --exe --embed-cert: exit code ({oExe})"
-  let (cVer, oVer) ← cliCapture t ["verify-exe", in3pExe.toString]
+  let (cVer, oVer) ← cliCapture t ["verify-exe", in3pExe.toString,
+    "--expect-target", toString in3pAddr, "--expect-env", toString in3pEnvRoot]
   expectEq a cVer 0 s!"IN3P auto-hints verify-exe: exit code ({oVer})"
   -- 5. Negative tests (anonymous fib.ixe + malformed/absent root specs -> exit 2)
   let absentHex := toString (IxCC.Ixon.Address.replicate 0)
@@ -708,6 +710,10 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
   let in3Path : FilePath := "fixtures/annotations/IN3P.ixe"
   let in3Ixe := in3Path.toString
   let in3Inp ← ingressFile in3Path []
+  let some (in3Addr, _) := in3Inp.program.roots.head?
+    | throw (IO.userError "IN3P: no recorded root")
+  let in3EnvRoot := (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile in3Path))).root
+  let in3PinFlags := ["--expect-target", toString in3Addr, "--expect-env", toString in3EnvRoot]
   -- `--isa avx512 --exe` emits and self-verifies a Mode `0x04` `.ix.cert` carrying `IsaTarget` + `requiredFeatures`.
   let m04Exe := w / "in3.avx512.m04.exe"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "--isa", "avx512",
@@ -716,6 +722,14 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
   expect a (has msg "mode 0x04" && has msg "certification: grounded" && !has msg "trap-allowing")
     s!"IN3 --nat-cells --isa avx512 Mode 0x04 compile output: {msg}"
   let (code, msg) ← cliCapture t ["verify-exe", m04Exe.toString]
+  expect a (code == 3 && has msg "exe.cert.unpinned")
+    s!"IN3 Mode 0x04 unpinned verify-exe must fail closed (exit 3): {code}: {msg}"
+  let (code, msg) ← cliCapture t ["verify-exe", m04Exe.toString, "--allow-unpinned"]
+  expectEq a code 0 s!"IN3 Mode 0x04 verify-exe --allow-unpinned: exit code ({msg})"
+  expect a (has msg "mode 0x04" && has msg "certification: self-contained-unpinned" &&
+      !has msg "certification: grounded")
+    s!"IN3 Mode 0x04 verify-exe --allow-unpinned output: {msg}"
+  let (code, msg) ← cliCapture t (["verify-exe", m04Exe.toString] ++ in3PinFlags)
   expectEq a code 0 s!"IN3 Mode 0x04 verify-exe: exit code ({msg})"
   expect a (has msg "mode 0x04" && has msg "isa x86_64-avx512" && has msg "features 0x" &&
       has msg "certification: grounded")
@@ -767,13 +781,13 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
     s!"IN3 --nat-cells Mode 0x03 compile output: {msg}"
   let m03Bytes ← IO.FS.readBinFile m03Exe
   let m03ElfHash := Ixon.Address.blake3Pure m03Bytes
-  let (code, msg) ← cliCapture t ["verify-exe", m03Exe.toString, "--nat-cells"]
+  let (code, msg) ← cliCapture t (["verify-exe", m03Exe.toString, "--nat-cells"] ++ in3PinFlags)
   expectEq a code 0 s!"IN3 --nat-cells Mode 0x03 verify-exe: exit code ({msg})"
   expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing" &&
       has msg "object-hash" && has msg s!"elf-blake3 {m03ElfHash}")
     s!"IN3 --nat-cells Mode 0x03 verify-exe output: {msg}"
   -- Auto-dispatch without `--nat-cells` also verifies Mode `0x03` executables seamlessly.
-  let (code, msg) ← cliCapture t ["verify-exe", m03Exe.toString]
+  let (code, msg) ← cliCapture t (["verify-exe", m03Exe.toString] ++ in3PinFlags)
   expectEq a code 0 s!"IN3 auto-dispatch Mode 0x03 verify-exe: exit code ({msg})"
   expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing" &&
       has msg "object-hash" && has msg s!"elf-blake3 {m03ElfHash}")
@@ -1011,6 +1025,12 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let has := fun (s needle : String) => (s.splitOn needle).length > 1
   let in3pPath : FilePath := "fixtures/annotations/IN3P.ixe"
   let in3pIxe := in3pPath.toString
+  let in3pInpTop ← ingressFile in3pPath []
+  let some (in3pAddrTop, _) := in3pInpTop.program.roots.head?
+    | throw (IO.userError "IN3P: no recorded root")
+  let in3pEnvRootTop :=
+    (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile in3pPath))).root
+  let in3pPinFlags := ["--expect-target", toString in3pAddrTop, "--expect-env", toString in3pEnvRootTop]
   let in3Path : FilePath := "fixtures/annotations/IN3.ixe"
   let in3Ixe := in3Path.toString
   let in3p := [in3pIxe]
@@ -1051,7 +1071,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 0 s!"IN3P {flags} ({label}): exit code ({msg})"
     expect a (has msg "certification: grounded" && has msg "mode 0x03")
       s!"IN3P {flags}: status line must state grounded Mode 0x03: {msg}"
-    let (code, msg) ← cliCapture t ["verify-exe", gOptExe.toString, "--grounded"]
+    let (code, msg) ← cliCapture t (["verify-exe", gOptExe.toString, "--grounded"] ++ in3pPinFlags)
     expectEq a code 0 s!"IN3P {flags} verify-exe --grounded: exit code ({msg})"
   let certObj := w / "in3p.noopt.o"
   let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["--no-opt", "-o", certObj.toString])
@@ -1071,11 +1091,11 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     s!"IN3P (default opt): status line must state grounded Mode 0x03: {msg}"
   let (chkCode, chkMsg) ← cliCapture t (["check-cert"] ++ in3p ++ ["--cert", optCert.toString])
   expectEq a chkCode 0 s!"IN3P (default opt) check-cert: exit code ({chkMsg})"
-  let (verCode, verMsg) ← cliCapture t ["verify-exe", optExe.toString]
+  let (verCode, verMsg) ← cliCapture t (["verify-exe", optExe.toString] ++ in3pPinFlags)
   expectEq a verCode 0 s!"IN3P (default opt) verify-exe: exit code ({verMsg})"
   expect a (has verMsg "certification: grounded" && has verMsg "mode 0x03")
     s!"IN3P (default opt) verify-exe status: {verMsg}"
-  let (verGCode, verGMsg) ← cliCapture t ["verify-exe", optExe.toString, "--grounded"]
+  let (verGCode, verGMsg) ← cliCapture t (["verify-exe", optExe.toString, "--grounded"] ++ in3pPinFlags)
   expectEq a verGCode 0 s!"IN3P (default opt) verify-exe --grounded: exit code ({verGMsg})"
   let repExe := w / "in3p.opt.replay.exe"
   let (code, msg) ← cliCapture t (["compile"] ++ in3p ++ ["--replay-only", "--exe", repExe.toString, "--embed-cert"])
@@ -1188,13 +1208,22 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let in3pExeBytes ← IO.FS.readBinFile in3pExe
   let in3pExeHash := Ixon.Address.blake3Pure in3pExeBytes
   let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString]
-  expectEq a code 0 s!"verify-exe: exit code ({msg})"
+  expect a (code == 3 && has msg "exe.cert.unpinned")
+    s!"verify-exe without pins must fail closed (exit 3): {code}: {msg}"
+  let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString, "--expect-target", toString in3pAddr]
+  expect a (code == 3 && has msg "exe.cert.unpinned")
+    s!"verify-exe with only --expect-target must fail closed (exit 3): {code}: {msg}"
+  let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString, "--allow-unpinned"]
+  expectEq a code 0 s!"verify-exe --allow-unpinned: exit code ({msg})"
   expect a (has msg s!"target {in3pAddr}" && has msg s!"environment: root {envRoot}" &&
-      has msg "object-hash" && has msg s!"elf-blake3 {in3pExeHash}")
-    s!"verify-exe does not state the target, environment, and distinct digests: {msg}"
+      has msg "object-hash" && has msg s!"elf-blake3 {in3pExeHash}" &&
+      has msg "certification: self-contained-unpinned" && !has msg "certification: grounded")
+    s!"verify-exe --allow-unpinned does not report self-contained-unpinned and digests: {msg}"
   let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString, "--expect-target", toString in3pAddr,
     "--expect-env", toString envRoot]
   expectEq a code 0 s!"verify-exe with the claim's own target and environment: exit code ({msg})"
+  expect a (has msg "certification: grounded")
+    s!"verify-exe with both pins must report grounded: {msg}"
   for (flag, needle) in [("--expect-target", "not " ++ other ++ " (--expect-target)"),
       ("--expect-env", "not " ++ other ++ " (--expect-env)")] do
     let (code, msg) ← cliCapture t ["verify-exe", in3pExe.toString, flag, other]

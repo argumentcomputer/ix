@@ -46,40 +46,57 @@ This module proves the soundness foundation for the output produced by
    (`finalizedExtends`), `Published artifact sub` and exact published address
    preservation hold as well.
 5. **Link to `compileAndFinalize` (`compileAndFinalize_done`,
+   `WrittenBytesSpecAt`, `WrittenBytesSpec`, `EnvWireEq`, `envWireEqB_sound`,
    `compileWritten_sound_anon`, `compileWritten_sound`,
-   `compileWritten_sound_checked`).** Unfolds `compileAndFinalize` directly on
-   the `.done artifact bytes` outcome, extracting the `compileReport` witness
-   from `Ix.Compile.ReadyCompile.reportIO`, `validateFinalized`,
-   `checkCircuitMetaAnon`, and `Ixon.serEnvWithCircuitMeta artifact cm? = .ok
-   bytes` (with the canonical §7 suffix decomposition when `cm? = some cm`).
+   `compileWritten_sound_checked`, `compileWritten_sound_live`).** Unfolds
+   `compileAndFinalize` directly on the `.done artifact bytes` outcome,
+   extracting the `compileReport` witness from `Ix.Compile.ReadyCompile.reportIO`,
+   all live R56 checks (`defaultTable`, `roleEvidenceCheck`, `artifactCheck`,
+   `checkSourceCollapsedBundledAt`, optional `aliasFiberAuditCheck`,
+   `finalizeExtendsCheck`, `finalizedExtends`), post-`strip`
+   `finalizedExtendsAnon`, `validateFinalized`, `checkCircuitMetaAnon`,
+   `Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes` (with the canonical §7
+   suffix decomposition and post-`strip` `CircuitMetaValid artifact cm` when
+   `cm? = some cm`), and live decoded round-trip equality unpacked by
+   `envWireEqB_sound` into structural `EnvWireEq artifact decoded`. In
+   `compileWritten_sound_live`, a single existential `(t, envQ, preStrip, cm?,
+   decoded)` ties every post-compile, post-`strip` (`PreservesPublishedClosure`
+   on both `preStrip` and `artifact`, closing the `--anon` gap), serialization
+   (`WrittenBytesSpecAt`), and wire-decoding (`EnvWireEq`) conclusion together.
 
 ## Remaining gaps
 
-- **Checks not yet executed inside `compileAndFinalize`.** `compileAndFinalize`
-  does not currently run `artifactCheck`, `checkSourceCollapsedBundledAt`,
-  `RoleClosure.roleEvidenceCheck`, or `finalizedExtends` itself (and
-  `binderData := .post` re-addresses records via `Ix.Compile.BinderData.apply`).
-  Those checks remain explicit hypotheses of `compileWritten_sound` and
-  `compileWritten_sound_checked`.
-- **Closure and reading anchoring after extension.** `IxonAcceptsRef`,
-  `admissionContext`, and `readingAt` remain anchored at `ixe`'s `ClosureOrder`,
-  `blobsOf`, `hintsOf`, `sourceAddrs`, and `defaultBinding`: `finalize` may add
-  new support, certificate, and evidence records (which can extend
-  `CompiledReach`, change `HashMap.toList` permutation order of `blobsOf`, add
-  `.dPrj` records inspected by `hintsOf`, or add names sharing an address with a
-  compiled constant in `sourceAddrs`/`fiberAliasAt`), `--anon` stripping empties
-  `named`, and a selected closure's `artifact.roleBinding` may bind a strict
-  subset of `defaultTable`. What is transferred unconditionally is exact
-  equality `recordsOf artifact order = recordsOf ixe order`, preservation of
-  every constant's address, `rawBytes`, `recordAt`, and `Address.blake3Pure`
-  authenticity, preservation of every blob and hint of `ixe`, and (when
-  unstripped) `Published artifact sub` and every published `(name, addr)` entry.
-- **Full §1–§6 `serEnv` / `deEnv` round-trip.** `Ix.Cert` does not yet prove
-  `Ixon.deEnvWithCircuitMeta (Ixon.serEnvWithCircuitMeta artifact cm?) = .ok
-  (artifact, cm?)` (sections §1–§6 use `Address.blake3` FFI and `partial`
-  helpers `topologicalSortNames` and `Ix.Merkle.buildTree`). Only the §7 suffix
-  framing (`serEnvWithCircuitMeta_some_iff`) and the exact-EOF §7 section
-  round-trip (`validateCircuitMeta_ok`) are proved here.
+- **CLI pre-stage and non-default modes.** CLI seed selection, equation
+  closure, role-support pre-closure, atomic file publication (`writeAtomic`),
+  and non-default `compileAndFinalize` configurations (`allowPartial = true`,
+  `defaultRoles = false`, `binderData = .off` / `.post`) are outside
+  `compileWritten_sound_live` (which covers `allowPartial = false`,
+  `defaultRoles = true`, `binderData = .inline`).
+- **`prepareCertified` and `canonInput` front-end translation.**
+  `compileWritten_sound_live` records `prepareCertified source constants = .ok
+  (out.prepared, out.annotated)` and anchors `sub := closure (canonInput
+  out.prepared.toArray workers) (logicalRoots out.prepared)`, without proving
+  semantic refinement of Lean's kernel `Environment` through `prepareCertified`
+  or `canonInput`.
+- **`partial`/`unsafe` exclusion from `logicalRoots`.**
+  `Ix.CompileM.LiveChecks.logicalRoots` restricts `sub` to safe logical roots,
+  so `partial` and `unsafe` declarations outside `sub` are excluded from
+  `checkSourceCollapsedBundledAt` and `IxonCommutesCovering`.
+- **Existential admission fuel and `out.env` anchoring.** `IxonAcceptsRef`
+  carries an existential admission-limits witness `limits'`. While
+  `IxonCommutesCovering` and `Published` hold directly on `preStrip`,
+  `PreservesPublishedClosure` anchors `IxonAcceptsRef`, `admissionContext`, and
+  `readingAt` at `out.env` while transferring exact `recordsOf`, `rawBytes`,
+  `recordAt`, `Address.blake3Pure` authenticity, blobs, and hints to both
+  `preStrip` and post-`strip` `artifact` (even under `--anon`), and `EnvWireEq`
+  transfers them identically to wire-decoded `decoded`.
+- **Post-hoc wire round-trip rather than universal §1–§6 codec inversion.**
+  `Ix.Cert` does not prove universal `deEnvWithCircuitMeta
+  (serEnvWithCircuitMeta artifact cm?) = .ok (artifact, cm?)` for arbitrary
+  inputs (sections §1–§6 use `Address.blake3` FFI and `partial` helpers);
+  instead `compileAndFinalize` validates the actual serialized `bytes` live via
+  `checkDecodedRoundTrip`, and `envWireEqB_sound` unpacks acceptance into
+  structural `EnvWireEq artifact decoded` and exact `cm?' = cm?`.
 -/
 
 namespace Ix.Cert
@@ -969,6 +986,414 @@ theorem finalizedExtends_sound {ixe artifact : Ixon.Env}
   rw [Std.HashMap.get?_eq_getElem?]
   exact ⟨d', hget, haddr⟩
 
+/-- `finalizedExtendsAnon` is transitive. -/
+theorem finalizedExtendsAnon_trans {a b c : Ixon.Env}
+    (hab : Ix.CompileM.finalizedExtendsAnon a b = true)
+    (hbc : Ix.CompileM.finalizedExtendsAnon b c = true) :
+    Ix.CompileM.finalizedExtendsAnon a c = true := by
+  have h12 := (finalizedExtendsAnon_sound hab).trans (finalizedExtendsAnon_sound hbc)
+  unfold Ix.CompileM.finalizedExtendsAnon
+  simp only [Bool.and_eq_true, List.all_eq_true]
+  refine ⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, beq_iff_eq.mpr h12.main⟩, ?_⟩, ?_⟩, ?_⟩
+  · intro ⟨addr, lc⟩ hmem
+    have hget : a.consts.get? addr = some lc := by
+      rw [Std.HashMap.get?_eq_getElem?]
+      exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem
+    obtain ⟨lc'', hget'', hraw, hdec⟩ := h12.consts addr lc hget
+    dsimp only
+    rw [hget'']
+    dsimp only
+    unfold Ix.CompileM.lazyConstantPreserved
+    split
+    · rfl
+    · simp only [Bool.and_eq_true, beq_iff_eq]
+      exact ⟨hraw.symm, hdec.symm⟩
+  · intro ⟨addr, bs⟩ hmem
+    have hget : a.blobs.get? addr = some bs := by
+      rw [Std.HashMap.get?_eq_getElem?]
+      exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem
+    exact beq_iff_eq.mpr (h12.blobs addr bs hget)
+  · intro ⟨addr, hint⟩ hmem
+    have hget : a.anonHints.get? addr = some hint := by
+      rw [Std.HashMap.get?_eq_getElem?]
+      exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem
+    exact beq_iff_eq.mpr (h12.anonHints addr hint hget)
+  · intro addr hmem
+    have ha : a.assumptions.contains addr = true :=
+      Std.HashSet.mem_iff_contains.mp (Std.HashSet.mem_toList.mp hmem)
+    rw [h12.assumptions addr, ha]
+  · intro addr hmem
+    have hc : c.assumptions.contains addr = true :=
+      Std.HashSet.mem_iff_contains.mp (Std.HashSet.mem_toList.mp hmem)
+    rw [← h12.assumptions addr, hc]
+  · cases hrb : a.roleBinding with
+    | none => rfl
+    | some rb => exact beq_iff_eq.mpr (h12.roleBinding rb hrb)
+
+/-! ## `envWireEqB` soundness (`EnvWireEq`) -/
+
+private local instance : LawfulBEq Ixon.Comm where
+  eq_of_beq {a b} h := by
+    cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqComm.beq] at h; simp_all
+  rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqComm.beq]; simp
+
+private local instance : LawfulBEq Ixon.DataValue where
+  eq_of_beq {a b} h := by
+    cases a <;> cases b <;> first | cases h | (rename_i x y; exact congrArg _ (beq_iff_eq.mp (show (x == y) = true from h)))
+  rfl {a} := by cases a <;> (rename_i x; exact beq_self_eq_true x)
+
+private local instance : LawfulBEq Lean.BinderInfo where
+  eq_of_beq {a b} h := by cases a <;> cases b <;> first | rfl | cases h
+  rfl {a} := by cases a <;> rfl
+
+private local instance : LawfulBEq Ixon.ExprMetaData where
+  eq_of_beq {a b} h := by
+    cases a <;> cases b <;> first
+      | rfl
+      | cases h
+      | (dsimp only [BEq.beq] at h; rw [Ixon.instBEqExprMetaData.beq] at h; simp_all)
+  rfl {a} := by
+    cases a <;> first | rfl | (dsimp only [BEq.beq]; rw [Ixon.instBEqExprMetaData.beq]; simp)
+
+private local instance : LawfulBEq Ixon.ExprMetaArena where
+  eq_of_beq {a b} h := by
+    cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqExprMetaArena.beq] at h; simp_all
+  rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqExprMetaArena.beq]; simp
+
+private local instance : LawfulBEq Ixon.AuxLayout where
+  eq_of_beq {a b} h := by
+    cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqAuxLayout.beq] at h; simp_all
+  rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqAuxLayout.beq]; simp
+
+private local instance : LawfulBEq Ixon.ConstantMetaInfo where
+  eq_of_beq {a b} h := by
+    cases a <;> cases b <;> first
+      | rfl
+      | cases h
+      | (dsimp only [BEq.beq] at h; rw [Ixon.instBEqConstantMetaInfo.beq] at h; simp_all)
+  rfl {a} := by
+    cases a <;> first | rfl | (dsimp only [BEq.beq]; rw [Ixon.instBEqConstantMetaInfo.beq]; simp)
+
+private local instance : LawfulBEq Ixon.UnivPatch where
+  eq_of_beq {a b} h := by
+    cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqUnivPatch.beq] at h; simp_all
+  rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqUnivPatch.beq]; simp
+
+private local instance : LawfulBEq Ixon.ConstantMeta where
+  eq_of_beq {a b} h := by
+    cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqConstantMeta.beq] at h; simp_all
+  rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqConstantMeta.beq]; simp
+
+private local instance : LawfulBEq Ixon.Named where
+  eq_of_beq {a b} h := by
+    cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqNamed.beq] at h; simp_all
+  rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqNamed.beq]; simp
+
+private theorem nodup_subset_perm_of_eq_length {α : Type} :
+    ∀ {l₁ l₂ : List α}, l₁.Nodup → (∀ x ∈ l₁, x ∈ l₂) → l₁.length = l₂.length → l₁.Perm l₂ := by
+  intro l₁
+  induction l₁ with
+  | nil =>
+    intro l₂ _ _ hlen
+    cases l₂ with
+    | nil => exact .nil
+    | cons _ _ => simp at hlen
+  | cons x xs ih =>
+    intro l₂ hnd hsub hlen
+    have ⟨hxnot, hxs⟩ := List.nodup_cons.mp hnd
+    obtain ⟨pre, post, rfl⟩ := List.append_of_mem (hsub x List.mem_cons_self)
+    have hsub' : ∀ z ∈ xs, z ∈ pre ++ post := by
+      intro z hz
+      have hmem := hsub z (List.mem_cons_of_mem _ hz)
+      simp only [List.mem_append, List.mem_cons] at hmem ⊢
+      rcases hmem with hp | rfl | hq
+      · exact .inl hp
+      · exact absurd hz hxnot
+      · exact .inr hq
+    have hlen' : xs.length = (pre ++ post).length := by
+      simp only [List.length_cons, List.length_append] at hlen ⊢
+      omega
+    exact (List.Perm.cons x (ih hxs hsub' hlen')).trans List.perm_middle.symm
+
+private theorem pairwise_bne_nodup {α : Type} [BEq α] [ReflBEq α] {l : List α}
+    (hp : l.Pairwise (fun a b => (a == b) = false)) : l.Nodup := by
+  induction hp with
+  | nil => exact .nil
+  | @cons a l hrel _ ih =>
+    refine List.nodup_cons.mpr ⟨?_, ih⟩
+    intro hmem
+    have hne := hrel a hmem
+    rw [beq_self_eq_true] at hne
+    cases hne
+
+private theorem pairwise_fst_bne_nodup {K V : Type} [BEq K] [ReflBEq K] {l : List (K × V)}
+    (hp : l.Pairwise (fun a b => (a.1 == b.1) = false)) : l.Nodup := by
+  induction hp with
+  | nil => exact .nil
+  | @cons a l hrel _ ih =>
+    refine List.nodup_cons.mpr ⟨?_, ih⟩
+    intro hmem
+    have hne := hrel a hmem
+    rw [beq_self_eq_true] at hne
+    cases hne
+
+private theorem hashMap_toList_nodup {K V : Type} [BEq K] [Hashable K] [EquivBEq K]
+    [LawfulHashable K] (m : Std.HashMap K V) : m.toList.Nodup :=
+  pairwise_fst_bne_nodup (by simpa [bne] using m.distinct_keys_toList)
+
+private theorem hashMap_addr_ext {V : Type} {m₁ m₂ : Std.HashMap Address V}
+    (hsize : m₁.size = m₂.size)
+    (hsub : ∀ k v, (k, v) ∈ m₁.toList → m₂.get? k = some v) :
+    ∀ k, m₂.get? k = m₁.get? k := by
+  have hmem : ∀ p ∈ m₁.toList, p ∈ m₂.toList := by
+    intro ⟨k, v⟩ hp
+    have hget := hsub k v hp
+    rw [Std.HashMap.get?_eq_getElem?] at hget
+    exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hget
+  have hlen : m₁.toList.length = m₂.toList.length := by
+    rw [Std.HashMap.length_toList, Std.HashMap.length_toList, hsize]
+  have hperm : m₁.toList.Perm m₂.toList :=
+    nodup_subset_perm_of_eq_length (hashMap_toList_nodup m₁) hmem hlen
+  intro k
+  cases h1 : m₁.get? k with
+  | some v =>
+    have hp : (k, v) ∈ m₁.toList :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+    exact hsub k v hp
+  | none =>
+    cases h2 : m₂.get? k with
+    | none => rfl
+    | some v =>
+      have hp2 : (k, v) ∈ m₂.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      have hp1 : (k, v) ∈ m₁.toList := hperm.mem_iff.mpr hp2
+      have h1' : m₁.get? k = some v := by
+        rw [Std.HashMap.get?_eq_getElem?]
+        exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hp1
+      rw [h1] at h1'; cases h1'
+
+/-- Exact structural equality of every wire-serialized field of two `Ixon.Env`s:
+constants (`rawBytes` and decoded `get?`), `blobs`, `anonHints`, `names`,
+`named` (keys and entries), `comms`, `main`, `assumptions`, `roleBinding`, and
+`envelopeVersion`. Unpacked from `Ix.CompileM.LiveChecks.envWireEqB` by
+`envWireEqB_sound`. -/
+structure EnvWireEq (a b : Ixon.Env) : Prop where
+  constsRaw : ∀ addr,
+    (b.consts.get? addr).map Ixon.LazyConstant.rawBytes =
+      (a.consts.get? addr).map Ixon.LazyConstant.rawBytes
+  constsGet : ∀ addr,
+    (b.consts.get? addr).map Ixon.LazyConstant.get? =
+      (a.consts.get? addr).map Ixon.LazyConstant.get?
+  blobs : ∀ addr, b.blobs.get? addr = a.blobs.get? addr
+  anonHints : ∀ addr, b.anonHints.get? addr = a.anonHints.get? addr
+  names : ∀ addr, b.names.get? addr = a.names.get? addr
+  namedKey : ∀ n, b.named.getKey? n = a.named.getKey? n
+  named : ∀ n, b.named.get? n = a.named.get? n
+  comms : ∀ addr, b.comms.get? addr = a.comms.get? addr
+  main : b.main = a.main
+  assumptions : ∀ addr, b.assumptions.contains addr = a.assumptions.contains addr
+  roleBinding : b.roleBinding = a.roleBinding
+  envelopeVersion : b.envelopeVersion = a.envelopeVersion
+
+theorem EnvWireEq.recordAt_eq {a b : Ixon.Env} (h : EnvWireEq a b) (addr : Address) :
+    recordAt b addr = recordAt a addr := by
+  unfold recordAt
+  have hg := h.constsGet addr
+  cases ha : a.consts.get? addr <;> cases hb : b.consts.get? addr <;> simp_all
+
+theorem EnvWireEq.toExtendsAnon {a b : Ixon.Env} (h : EnvWireEq a b) : ExtendsAnon a b where
+  consts addr lc hlc := by
+    have hr := h.constsRaw addr
+    have hg := h.constsGet addr
+    rw [hlc] at hr hg
+    cases hb : b.consts.get? addr with
+    | none => rw [hb] at hr; cases hr
+    | some lc' =>
+      rw [hb] at hr hg
+      exact ⟨lc', rfl, Option.some.inj hr, Option.some.inj hg⟩
+  blobs addr bs hbs := (h.blobs addr).trans hbs
+  anonHints addr hint hh := (h.anonHints addr).trans hh
+  main := h.main
+  assumptions addr := h.assumptions addr
+  roleBinding rb hrb := h.roleBinding.trans hrb
+
+/-- **Soundness of `Ix.CompileM.LiveChecks.envWireEqB`**: unpacks the live
+round-trip boolean check into exact structural `EnvWireEq a b`. -/
+theorem envWireEqB_sound {a b : Ixon.Env}
+    (h : Ix.CompileM.LiveChecks.envWireEqB a b = true) : EnvWireEq a b := by
+  unfold Ix.CompileM.LiveChecks.envWireEqB at h
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
+  rcases h with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hConstSz, hConsts⟩, hBlobSz⟩, hBlobs⟩, hHintSz⟩, hHints⟩,
+    hNameSz⟩, hNames⟩, hNamedSz⟩, hNamed⟩, hCommSz⟩, hComms⟩, hMain⟩, hAssSz⟩, hAss⟩, hRB⟩, hEnvVer⟩
+  -- 1. `consts`: equal key sets via cardinality + per-key `lazyConstantPreserved_sound`.
+  have hConstKeysPerm : (a.consts.toList.map Prod.fst).Perm (b.consts.toList.map Prod.fst) := by
+    have hnd : (a.consts.toList.map Prod.fst).Nodup :=
+      pairwise_bne_nodup (List.pairwise_map.mpr (by simpa [bne] using a.consts.distinct_keys_toList))
+    have hlen : (a.consts.toList.map Prod.fst).length = (b.consts.toList.map Prod.fst).length := by
+      simp only [List.length_map, Std.HashMap.length_toList, hConstSz]
+    refine nodup_subset_perm_of_eq_length hnd ?_ hlen
+    intro k hk
+    obtain ⟨⟨k', lc⟩, hp, rfl⟩ := List.mem_map.mp hk
+    have hc := hConsts (k', lc) hp
+    cases hb : b.consts.get? k' with
+    | none => rw [hb] at hc; cases hc
+    | some lc' =>
+      have hp' : (k', lc') ∈ b.consts.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      exact List.mem_map.mpr ⟨(k', lc'), hp', rfl⟩
+  have hConstNone : ∀ addr, a.consts.get? addr = none → b.consts.get? addr = none := by
+    intro addr ha
+    cases hb : b.consts.get? addr with
+    | none => rfl
+    | some lc' =>
+      have hmemB : addr ∈ b.consts.toList.map Prod.fst :=
+        List.mem_map.mpr ⟨(addr, lc'),
+          Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?]), rfl⟩
+      have hmemA : addr ∈ a.consts.toList.map Prod.fst := hConstKeysPerm.mem_iff.mpr hmemB
+      obtain ⟨⟨k', lc⟩, hp, hkeq⟩ := List.mem_map.mp hmemA
+      dsimp only at hkeq; subst hkeq
+      have ha' : a.consts.get? k' = some lc := by
+        rw [Std.HashMap.get?_eq_getElem?]
+        exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hp
+      rw [ha] at ha'; cases ha'
+  have hConstsBoth : ∀ addr,
+      (b.consts.get? addr).map Ixon.LazyConstant.rawBytes =
+        (a.consts.get? addr).map Ixon.LazyConstant.rawBytes ∧
+      (b.consts.get? addr).map Ixon.LazyConstant.get? =
+        (a.consts.get? addr).map Ixon.LazyConstant.get? := by
+    intro addr
+    cases ha : a.consts.get? addr with
+    | none => rw [hConstNone addr ha]; exact ⟨rfl, rfl⟩
+    | some lc =>
+      have hp : (addr, lc) ∈ a.consts.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      have hc := hConsts (addr, lc) hp
+      cases hb : b.consts.get? addr with
+      | none => rw [hb] at hc; cases hc
+      | some lc' =>
+        rw [hb] at hc
+        obtain ⟨hraw, hdec⟩ := lazyConstantPreserved_sound hc
+        exact ⟨congrArg some hraw, congrArg some hdec⟩
+  -- 2. `blobs`, `anonHints`, `names`, `comms` via `hashMap_addr_ext`.
+  have hBlobsEq : ∀ addr, b.blobs.get? addr = a.blobs.get? addr :=
+    hashMap_addr_ext hBlobSz fun k v hp => hBlobs (k, v) hp
+  have hHintsEq : ∀ addr, b.anonHints.get? addr = a.anonHints.get? addr :=
+    hashMap_addr_ext hHintSz fun k v hp => hHints (k, v) hp
+  have hNamesEq : ∀ addr, b.names.get? addr = a.names.get? addr :=
+    hashMap_addr_ext hNameSz fun k n hp => by
+      have hc := hNames (k, n) hp
+      cases hb : b.names.get? k with
+      | none => rw [hb] at hc; cases hc
+      | some n' => rw [hb] at hc; exact congrArg some (Ix.Name.beqRaw_iff.mp hc).symm
+  have hCommsEq : ∀ addr, b.comms.get? addr = a.comms.get? addr :=
+    hashMap_addr_ext hCommSz fun k v hp => hComms (k, v) hp
+  -- 3. `named`: exact `toList` permutation (using `Ix.Name.beqRaw` + `LawfulBEq Ixon.Named`),
+  -- yielding both `getKey?` and `get?` equality on every `Ix.Name`.
+  have hNamedPerm : a.named.toList.Perm b.named.toList := by
+    have hlen : a.named.toList.length = b.named.toList.length := by
+      rw [Std.HashMap.length_toList, Std.HashMap.length_toList, hNamedSz]
+    refine nodup_subset_perm_of_eq_length (hashMap_toList_nodup a.named) ?_ hlen
+    intro ⟨k, d⟩ hp
+    have hc := hNamed (k, d) hp
+    rw [Std.HashMap.get?_eq_getElem?] at hc
+    cases hk : b.named.getKey? k with
+    | none => rw [hk] at hc; cases hc
+    | some k' =>
+      cases hd : b.named[k]? with
+      | none => rw [hk, hd] at hc; cases hc
+      | some d' =>
+        rw [hk, hd] at hc
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        have hkk : k' = k := Ix.Name.beqRaw_iff.mp hc.1
+        have hdd : d' = d := hc.2
+        subst hkk hdd
+        exact Std.HashMap.mem_toList_iff_getKey?_eq_some_and_getElem?_eq_some.mpr ⟨hk, hd⟩
+  have hNamedGetEq : ∀ n, b.named.get? n = a.named.get? n := by
+    intro n
+    rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.get?_eq_getElem?]
+    cases ha : a.named[n]? with
+    | some d =>
+      obtain ⟨k, hkn, hmem⟩ := Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mp ha
+      exact Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mpr
+        ⟨k, hkn, hNamedPerm.mem_iff.mp hmem⟩
+    | none =>
+      cases hb : b.named[n]? with
+      | none => rfl
+      | some d =>
+        obtain ⟨k, hkn, hmem⟩ := Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mp hb
+        have ha' : a.named[n]? = some d :=
+          Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mpr
+            ⟨k, hkn, hNamedPerm.mem_iff.mpr hmem⟩
+        rw [ha] at ha'; cases ha'
+  have hNamedKeyEq : ∀ n, b.named.getKey? n = a.named.getKey? n := by
+    intro n
+    have hkey_of_get : ∀ {m₁ m₂ : Std.HashMap Ix.Name Ixon.Named},
+        (∀ p, p ∈ m₁.toList → p ∈ m₂.toList) →
+        ∀ k, m₁.getKey? n = some k → m₂.getKey? n = some k := by
+      intro m₁ m₂ hsub k hk
+      have hcont : m₁.contains n = true := by
+        rw [← Std.HashMap.isSome_getKey?_eq_contains, hk]; rfl
+      have hisSome : m₁[n]?.isSome = true := by
+        rwa [Std.HashMap.contains_eq_isSome_getElem?] at hcont
+      obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hisSome
+      obtain ⟨k', hk'n, hmem⟩ := Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mp hd
+      have hk1 : m₁.getKey? k' = some k' :=
+        (Std.HashMap.mem_toList_iff_getKey?_eq_some_and_getElem?_eq_some.mp hmem).1
+      have hkeq : m₁.getKey? n = some k' := (Std.HashMap.getKey?_congr hk'n).trans hk1
+      rw [hk] at hkeq
+      have hkk' : k = k' := Option.some.inj hkeq
+      subst hkk'
+      have hk2 : m₂.getKey? k = some k :=
+        (Std.HashMap.mem_toList_iff_getKey?_eq_some_and_getElem?_eq_some.mp (hsub (k, d) hmem)).1
+      exact (Std.HashMap.getKey?_congr hk'n).trans hk2
+    cases ha : a.named.getKey? n with
+    | some k => exact hkey_of_get (fun _ hp => hNamedPerm.mem_iff.mp hp) k ha
+    | none =>
+      cases hb : b.named.getKey? n with
+      | none => rfl
+      | some k =>
+        have ha' := hkey_of_get (fun _ hp => hNamedPerm.mem_iff.mpr hp) k hb
+        rw [ha] at ha'; cases ha'
+  -- 4. `assumptions`: equal membership via cardinality + subset.
+  have hAssPerm : a.assumptions.toList.Perm b.assumptions.toList := by
+    have hnd : a.assumptions.toList.Nodup :=
+      pairwise_bne_nodup (by simpa [bne] using Std.HashSet.distinct_toList (m := a.assumptions))
+    have hlen : a.assumptions.toList.length = b.assumptions.toList.length := by
+      rw [Std.HashSet.length_toList, Std.HashSet.length_toList, hAssSz]
+    refine nodup_subset_perm_of_eq_length hnd ?_ hlen
+    intro x hx
+    exact Std.HashSet.mem_toList.mpr (Std.HashSet.mem_iff_contains.mpr (hAss x hx))
+  have hAssEq : ∀ addr, b.assumptions.contains addr = a.assumptions.contains addr := by
+    intro addr
+    cases ha : a.assumptions.contains addr with
+    | true =>
+      have hx : addr ∈ a.assumptions.toList :=
+        Std.HashSet.mem_toList.mpr (Std.HashSet.mem_iff_contains.mp ha)
+      exact Std.HashSet.mem_iff_contains.mp (Std.HashSet.mem_toList.mp (hAssPerm.mem_iff.mp hx))
+    | false =>
+      cases hb : b.assumptions.contains addr with
+      | false => rfl
+      | true =>
+        have hx : addr ∈ b.assumptions.toList :=
+          Std.HashSet.mem_toList.mpr (Std.HashSet.mem_iff_contains.mp hb)
+        have ha' : a.assumptions.contains addr = true :=
+          Std.HashSet.mem_iff_contains.mp (Std.HashSet.mem_toList.mp (hAssPerm.mem_iff.mpr hx))
+        rw [ha] at ha'; cases ha'
+  exact {
+    constsRaw := fun addr => (hConstsBoth addr).1
+    constsGet := fun addr => (hConstsBoth addr).2
+    blobs := hBlobsEq
+    anonHints := hHintsEq
+    names := hNamesEq
+    namedKey := hNamedKeyEq
+    named := hNamedGetEq
+    comms := hCommsEq
+    main := hMain.symm
+    assumptions := hAssEq
+    roleBinding := hRB.symm
+    envelopeVersion := hEnvVer.symm
+  }
+
 end LocalLawfulBEq
 
 /-! ## Compiler-correctness transfer across `finalizedExtends` -/
@@ -1656,6 +2081,7 @@ theorem compileAndFinalize_done
       circuitMeta out preStrip = .ok cm? ∧
       Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
       artifact = strip preStrip ∧
+      Ix.CompileM.finalizedExtendsAnon preStrip artifact = true ∧
       Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
       Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
       Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
@@ -1695,6 +2121,7 @@ theorem compileAndFinalize_done
             circuitMeta out preStrip = .ok cm? ∧
             Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
             artifact = strip preStrip ∧
+            Ix.CompileM.finalizedExtendsAnon preStrip artifact = true ∧
             Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
             Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
             Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
@@ -1717,6 +2144,8 @@ theorem compileAndFinalize_done
                 IO.ofExcept (Ix.CompileM.validateFinalized out₀.annotated modeCheck preStrip cm?)
                 let t1 ← liftM IO.monoMsNow
                 have a := strip preStrip
+                unless Ix.CompileM.finalizedExtendsAnon preStrip a do
+                  throw (IO.userError "live cert check: strip violated finalizedExtendsAnon")
                 IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon a cm?)
                 let bs ← IO.ofExcept (Ixon.serEnvWithCircuitMeta a cm?)
                 IO.ofExcept (Ix.CompileM.LiveChecks.checkDecodedRoundTrip a cm? bs)
@@ -1730,6 +2159,7 @@ theorem compileAndFinalize_done
                 circuitMeta out preStrip = .ok cm? ∧
                 Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
                 artifact = strip preStrip ∧
+                Ix.CompileM.finalizedExtendsAnon preStrip artifact = true ∧
                 Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
                 Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
                 Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () := by
@@ -1737,17 +2167,19 @@ theorem compileAndFinalize_done
             obtain ⟨cm?, _, hCm, hjt⟩ := io_bind_ok hjt
             obtain ⟨uVal, _, hVal, hjt⟩ := io_bind_ok hjt; cases uVal
             obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
-            obtain ⟨uAnon, _, hAnon, hjt⟩ := io_bind_ok hjt; cases uAnon
-            obtain ⟨bs, _, hSer, hjt⟩ := io_bind_ok hjt
-            obtain ⟨uRt, _, hRt, hjt⟩ := io_bind_ok hjt; cases uRt
-            obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
-            obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
-            have herVal := io_pure_ok hjt
-            rcases herEq with h1 | h1
-            · rw [h1] at herVal; cases herVal
-              exact ⟨cm?, rfl, io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl,
-                io_ofExcept_ok hAnon, io_ofExcept_ok hSer, io_ofExcept_ok hRt⟩
-            · rw [h1] at herVal; cases herVal
+            rcases io_ite_ok hjt with ⟨hStripExt, hjt⟩ | ⟨_, hjt⟩
+            · obtain ⟨uAnon, _, hAnon, hjt⟩ := io_bind_ok hjt; cases uAnon
+              obtain ⟨bs, _, hSer, hjt⟩ := io_bind_ok hjt
+              obtain ⟨uRt, _, hRt, hjt⟩ := io_bind_ok hjt; cases uRt
+              obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
+              obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
+              have herVal := io_pure_ok hjt
+              rcases herEq with h1 | h1
+              · rw [h1] at herVal; cases herVal
+                exact ⟨cm?, rfl, io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl, hStripExt,
+                  io_ofExcept_ok hAnon, io_ofExcept_ok hSer, io_ofExcept_ok hRt⟩
+              · rw [h1] at herVal; cases herVal
+            · exact (io_bind_throw_ne_ok hjt).elim
           cases binderData with
           | off =>
             dsimp only at hbody
@@ -1762,8 +2194,8 @@ theorem compileAndFinalize_done
             · have hcond : (!allowPartial && defaultRoles && (Ix.CompileM.BinderDataMode.off != Ix.CompileM.BinderDataMode.off)) = false := by
                 cases allowPartial <;> cases defaultRoles <;> decide
               simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hbody
-              obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
-              exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+              obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt⟩ := hTail art hbody
+              exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
             · exact (io_bind_throw_ne_ok hbody).elim
           | inline =>
             dsimp only at hbody
@@ -1847,6 +2279,8 @@ theorem compileAndFinalize_done
                   let cm? ← IO.ofExcept (circuitMeta out₀ art)
                   IO.ofExcept (Ix.CompileM.validateFinalized out₀.annotated modeCheck art cm?)
                   let t1 ← liftM IO.monoMsNow
+                  unless Ix.CompileM.finalizedExtendsAnon art (strip art) do
+                    throw (IO.userError "live cert check: strip violated finalizedExtendsAnon")
                   IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon (strip art) cm?)
                   let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta (strip art) cm?)
                   IO.ofExcept (Ix.CompileM.LiveChecks.checkDecodedRoundTrip (strip art) cm? bytes)
@@ -1860,6 +2294,7 @@ theorem compileAndFinalize_done
                   circuitMeta out preStrip = .ok cm? ∧
                   Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
                   artifact = strip preStrip ∧
+                  Ix.CompileM.finalizedExtendsAnon preStrip artifact = true ∧
                   Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
                   Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
                   Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
@@ -1877,9 +2312,9 @@ theorem compileAndFinalize_done
                         Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowed = .ok ()) ∧
                       Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
               intro _ _ hfe hlive ht
-              obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art ht
+              obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt⟩ := hTail art ht
               subst houtEq
-              exact ⟨art, cm?, rfl, hCm, hVal, hStrip, hAnon, hSer, hRt, fun ha hd _ =>
+              exact ⟨art, cm?, rfl, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, fun ha hd _ =>
                 ⟨hfe, hlive (by rw [ha, hd]; decide)⟩⟩
             rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
             · cases hrb : art.roleBinding with
@@ -2070,18 +2505,18 @@ theorem compileAndFinalize_done
                     | none =>
                       simp only [hAlOpt] at hbody
                       obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-                      obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
-                      exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+                      obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt⟩ := hTail art hbody
+                      exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
                     | some _ =>
                       simp only [hAlOpt] at hbody
                       obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
                       obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-                      obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
-                      exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
-              · obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
-                exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+                      obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt⟩ := hTail art hbody
+                      exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+              · obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt⟩ := hTail art hbody
+                exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
             · exact (io_bind_throw_ne_ok hbody).elim
-        obtain ⟨preStrip, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, hlive⟩ := hPost
+        obtain ⟨preStrip, cm?, houtEq, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, hlive⟩ := hPost
         subst houtEq
         unfold Ix.CompileM.compileCertified at hCert
         obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
@@ -2102,11 +2537,38 @@ theorem compileAndFinalize_done
               cases hfe' : out₀.failures.isEmpty with
               | true => exact .inr rfl
               | false => rw [hfe'] at href; cases href
-          exact ⟨rfl, hap, henv, hann, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer, hRt, hlive⟩
+          exact ⟨rfl, hap, henv, hann, preStrip, cm?, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, hlive⟩
       · cases hcatch
         rcases herEq with h1 | h1 <;> cases h1
 
 /-! ## Written-artifact serialization specification and `compileWritten_sound` -/
+
+/-- What `compileAndFinalize` establishes about the serialized `bytes` and
+optional §7 circuit metadata on a `.done artifact bytes` result, anchored at an
+explicit pre-`strip` artifact `preStrip` and metadata payload `cm?`. -/
+def WrittenBytesSpecAt (preStrip : Ixon.Env) (cm? : Option Ixon.CircuitMeta)
+    (out : Ix.CompileM.CertifiedOut) (modeCheck : Ix.CompileM.ModeChecker)
+    (strip : Ixon.Env → Ixon.Env)
+    (circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta))
+    (artifact : Ixon.Env) (bytes : ByteArray) : Prop :=
+  circuitMeta out preStrip = .ok cm? ∧
+  Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
+  (out.annotated = true → ∃ msg, modeCheck preStrip = .ok msg) ∧
+  artifact = strip preStrip ∧
+  Ix.CompileM.finalizedExtendsAnon preStrip artifact = true ∧
+  Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
+  Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+  match cm? with
+  | none => Ixon.serEnv artifact = .ok bytes
+  | some cm =>
+    CircuitMetaValid preStrip cm ∧
+    CircuitMetaValid artifact cm ∧
+    (artifact.named.isEmpty = true → ∀ g ∈ cm.guesses, g.name = none) ∧
+    ∃ envBytes sec,
+      Ixon.serEnv artifact = .ok envBytes ∧
+      Ixon.CircuitMeta.serSection cm = .ok sec ∧
+      Ixon.runGetExact Ixon.CircuitMeta.getSection sec = .ok cm ∧
+      bytes = envBytes ++ sec
 
 /-- What `compileAndFinalize` establishes about the serialized `bytes` and
 optional §7 circuit metadata on a `.done artifact bytes` result. -/
@@ -2115,22 +2577,34 @@ def WrittenBytesSpec (out : Ix.CompileM.CertifiedOut) (modeCheck : Ix.CompileM.M
     (circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta))
     (artifact : Ixon.Env) (bytes : ByteArray) : Prop :=
   ∃ preStrip cm?,
-    circuitMeta out preStrip = .ok cm? ∧
-    Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
-    (out.annotated = true → ∃ msg, modeCheck preStrip = .ok msg) ∧
-    artifact = strip preStrip ∧
-    Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
-    Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
-    match cm? with
-    | none => Ixon.serEnv artifact = .ok bytes
-    | some cm =>
-      CircuitMetaValid preStrip cm ∧
-      (artifact.named.isEmpty = true → ∀ g ∈ cm.guesses, g.name = none) ∧
-      ∃ envBytes sec,
-        Ixon.serEnv artifact = .ok envBytes ∧
-        Ixon.CircuitMeta.serSection cm = .ok sec ∧
-        Ixon.runGetExact Ixon.CircuitMeta.getSection sec = .ok cm ∧
-        bytes = envBytes ++ sec
+    WrittenBytesSpecAt preStrip cm? out modeCheck strip circuitMeta artifact bytes
+
+private theorem writtenBytesSpecAt_of_done
+    {out : Ix.CompileM.CertifiedOut} {modeCheck : Ix.CompileM.ModeChecker}
+    {strip : Ixon.Env → Ixon.Env}
+    {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {preStrip artifact : Ixon.Env} {cm? : Option Ixon.CircuitMeta} {bytes : ByteArray}
+    (hCm : circuitMeta out preStrip = .ok cm?)
+    (hVal : Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok ())
+    (hStrip : artifact = strip preStrip)
+    (hStripExt : Ix.CompileM.finalizedExtendsAnon preStrip artifact = true)
+    (hAnon : Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok ())
+    (hSer : Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes) :
+    WrittenBytesSpecAt preStrip cm? out modeCheck strip circuitMeta artifact bytes := by
+  obtain ⟨hMode, hMeta⟩ := validateFinalized_ok hVal
+  refine ⟨hCm, hVal, hMode, hStrip, hStripExt, hAnon, hSer, ?_⟩
+  cases cm? with
+  | none => exact hSer
+  | some cm =>
+    have hcv := hMeta cm rfl
+    have hcvArt : CircuitMetaValid artifact cm :=
+      hcv.mono (fun _ hc => (finalizedExtendsAnon_sound hStripExt).contains_const hc)
+    obtain ⟨envBytes, sec, hEnv, hSec, hBytes⟩ :=
+      (serEnvWithCircuitMeta_some_iff artifact cm bytes).mp hSer
+    obtain ⟨sec', hSec', hGet', -⟩ := hcv.roundTrip
+    rw [hSec] at hSec'
+    cases hSec'
+    exact ⟨hcv, hcvArt, checkCircuitMetaAnon_ok hAnon, envBytes, sec, hEnv, hSec, hGet', hBytes⟩
 
 private theorem writtenBytesSpec_of_done
     {out : Ix.CompileM.CertifiedOut} {modeCheck : Ix.CompileM.ModeChecker}
@@ -2140,21 +2614,11 @@ private theorem writtenBytesSpec_of_done
     (hCm : circuitMeta out preStrip = .ok cm?)
     (hVal : Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok ())
     (hStrip : artifact = strip preStrip)
+    (hStripExt : Ix.CompileM.finalizedExtendsAnon preStrip artifact = true)
     (hAnon : Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok ())
     (hSer : Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes) :
-    WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes := by
-  obtain ⟨hMode, hMeta⟩ := validateFinalized_ok hVal
-  refine ⟨preStrip, cm?, hCm, hVal, hMode, hStrip, hAnon, hSer, ?_⟩
-  cases cm? with
-  | none => exact hSer
-  | some cm =>
-    have hcv := hMeta cm rfl
-    obtain ⟨envBytes, sec, hEnv, hSec, hBytes⟩ :=
-      (serEnvWithCircuitMeta_some_iff artifact cm bytes).mp hSer
-    obtain ⟨sec', hSec', hGet', -⟩ := hcv.roundTrip
-    rw [hSec] at hSec'
-    cases hSec'
-    exact ⟨hcv, checkCircuitMetaAnon_ok hAnon, envBytes, sec, hEnv, hSec, hGet', hBytes⟩
+    WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes :=
+  ⟨preStrip, cm?, writtenBytesSpecAt_of_done hCm hVal hStrip hStripExt hAnon hSer⟩
 
 /-- **Anonymous written-artifact soundness** (covers both finalized and
 `--anon`-stripped outputs of `compileAndFinalize`). -/
@@ -2185,12 +2649,12 @@ theorem compileWritten_sound_anon
     (allowPartial = true ∨ out.failures.isEmpty = true) ∧
     PreservesPublishedClosure.{w} out.env artifact sub t envQ ∧
     WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes := by
-  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer, -, -⟩ :=
+  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hStripExt, hAnon, hSer, -, -⟩ :=
     compileAndFinalize_done hdone
   obtain ⟨hbound, hagree, hev⟩ := artifactCheck_sound hart
   have hsrc := sourceAcceptsQ_of_consts_eq hconsts.symm sourceQ
   have hpres := compileCorrect_transfer_anon.{w} table hsrc hrep hnone hbound hagree hev evChecks hfe
-  exact ⟨hprep, hap, hpres, writtenBytesSpec_of_done hCm hVal hStrip hAnon hSer⟩
+  exact ⟨hprep, hap, hpres, writtenBytesSpec_of_done hCm hVal hStrip hStripExt hAnon hSer⟩
 
 /-- **Written-artifact soundness for `Ix.CompileM.compileAndFinalize`** (unstripped
 finalized artifacts): ties `compileAndFinalize`'s exact `.done artifact bytes`
@@ -2834,8 +3298,11 @@ theorem liveChecks_finalizeExtendsCheck_sound {t : Ix.Kernel.RoleTable} {ixe ixe
 derives EVERY `CompileCorrect.finalizedCheckedFull` premise (`defaultTable`,
 `roleEvidenceCheck`, `artifactCheck`, `checkSourceCollapsedBundledAt`,
 `NoFailure`, `FinalizedExtends`, optional `aliasFiberAuditCheck`, `finalizedExtends`,
-and `deEnvWithCircuitMeta` round-trip equality) directly from
-`hdone : Ix.CompileM.compileAndFinalize ... false ... true ... .inline ... = .ok (out, .done artifact bytes)`. -/
+post-`strip` `finalizedExtendsAnon`, `WrittenBytesSpecAt`, and structural
+`EnvWireEq` across `deEnvWithCircuitMeta`) directly from
+`hdone : Ix.CompileM.compileAndFinalize ... false ... true ... .inline ... = .ok (out, .done artifact bytes)`,
+sharing a single `(t, envQ, preStrip, cm?, decoded)` existential across all
+post-compile, post-`strip`, serialization, and round-trip conclusions. -/
 theorem compileWritten_sound_live (V : Type w) [SetTheory V]
     {source : Lean.Environment} {constants : List (Lean.Name × Lean.ConstantInfo)}
     {workers : Nat} {log : String → IO Unit}
@@ -2855,7 +3322,7 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
     let sub := closure canon roots
     Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
     out.failures.isEmpty = true ∧
-    (∃ t envQ preStrip,
+    ∃ t envQ preStrip cm? decoded,
       Ix.Kernel.Reader.defaultTable = .ok t ∧
       RoleClosure.roleEvidenceCheck = true ∧
       artifactCheck t out.env = .ok () ∧
@@ -2865,22 +3332,23 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
         AliasFiberAuditContract preStrip sub allowed) ∧
       FinalizedExtends t out.env preStrip ∧
       Ix.CompileM.finalizedExtends out.env preStrip = true ∧
+      artifact = strip preStrip ∧
+      Ix.CompileM.finalizedExtendsAnon preStrip artifact = true ∧
       Published preStrip sub ∧
       IxonCommutesCovering.{w} preStrip sub t envQ ∧
       PreservesPublishedClosure.{w} out.env preStrip sub t envQ ∧
+      PreservesPublishedClosure.{w} out.env artifact sub t envQ ∧
       (∀ members : List (Ix.Name × Ix.ConstantInfo),
         ∃ binding, Ix.Kernel.Admission.defaultBinding = .ok binding ∧
           ∃ limits' order envA cx,
             IxonAcceptsRef binding limits' preStrip (Seed preStrip sub) order envA ∧
             admissionContext binding limits' preStrip order = some cx ∧
-            MutualBlockAligned preStrip sub t cx envQ envA members)) ∧
-    WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes ∧
-    (∃ cm? decoded cm?',
-      Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
-      Ixon.deEnvWithCircuitMeta bytes = .ok (decoded, cm?') ∧
+            MutualBlockAligned preStrip sub t cx envQ envA members) ∧
+      WrittenBytesSpecAt preStrip cm? out modeCheck strip circuitMeta artifact bytes ∧
+      Ixon.deEnvWithCircuitMeta bytes = .ok (decoded, cm?) ∧
       Ix.CompileM.LiveChecks.envWireEqB artifact decoded = true ∧
-      cm?' = cm?) := by
-  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer, hRt, hlive⟩ :=
+      EnvWireEq artifact decoded := by
+  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hStripExt, hAnon, hSer, hRt, hlive⟩ :=
     compileAndFinalize_done hdone
   have hemp : out.failures.isEmpty = true := hap.resolve_left Bool.false_ne_true
   obtain ⟨hfe, t, envQ, ht, hrev, hart, hq, hal, hfin⟩ := hlive rfl rfl rfl
@@ -2920,13 +3388,28 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
     ReaderStreamsTrace.compileCorrect.artifactChecked.{w} ht hsrc hcompiled hnone hevChecks
   obtain ⟨hpubFinal, hcovFinal⟩ := hcov0.finalized ht hpub0 (sourceAcceptsQ_consts_good hsrc) hfinExt
   have hmutFinal := fun members => hcovFinal.mutualBlockAligned members
-  have hpres := compileCorrect_transfer_anon.{w} ht hsrc hrep hnone hbound hagree hevAgrees hevChecks
-    (by unfold Ix.CompileM.finalizedExtends at hfe; exact ((Bool.and_eq_true _ _).mp hfe).1)
+  have hfeAnonPre : Ix.CompileM.finalizedExtendsAnon out.env preStrip = true := by
+    unfold Ix.CompileM.finalizedExtends at hfe
+    exact ((Bool.and_eq_true _ _).mp hfe).1
+  have hpresPre := compileCorrect_transfer_anon.{w} ht hsrc hrep hnone hbound hagree hevAgrees
+    hevChecks hfeAnonPre
+  have hpresArt := compileCorrect_transfer_anon.{w} ht hsrc hrep hnone hbound hagree hevAgrees
+    hevChecks (finalizedExtendsAnon_trans hfeAnonPre hStripExt)
+  have hspecAt := writtenBytesSpecAt_of_done hCm hVal hStrip hStripExt hAnon hSer
   obtain ⟨decoded, cm?', hde, hwire, hcmEq⟩ := checkDecodedRoundTrip_ok hRt
+  subst hcmEq
   exact ⟨hprep, hemp,
-    ⟨t, envQ, preStrip, ht, hrev', hart', hq', hal', hfinExt, hfe,
-      hpubFinal, hcovFinal, hpres, hmutFinal⟩,
-    writtenBytesSpec_of_done hCm hVal hStrip hAnon hSer,
-    ⟨cm?, decoded, cm?', hSer, hde, hwire, hcmEq⟩⟩
+    t, envQ, preStrip, cm?', decoded,
+    ht, hrev', hart', hq', hal', hfinExt, hfe, hStrip, hStripExt,
+    hpubFinal, hcovFinal, hpresPre, hpresArt, hmutFinal,
+    hspecAt, hde, hwire, envWireEqB_sound hwire⟩
+
+/-- info: 'Ix.Cert.envWireEqB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.envWireEqB_sound
+
+/-- info: 'Ix.Cert.compileWritten_sound_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.compileWritten_sound_live
 
 end Ix.Cert

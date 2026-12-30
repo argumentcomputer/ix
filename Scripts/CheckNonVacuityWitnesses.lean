@@ -20,9 +20,10 @@ capstones:
      `IxCCAiur/IxCCAiur/ConcreteArtifactWitness.lean`, and
      `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/NonVacuityWitnesses.lean`.
 2. **Live `tools/ixvm-c.certified-bindings.json` allowlist integrity:**
-   - Pure-Lean BLAKE3 of the raw file bytes matches `certified_bindings_allowlist_blake3`.
-   - Exactly 31 unique bindings (matching `certified_bindings_allowlist_count`) and zero
-     `blake3.hash` intrinsic entry.
+   - Pure-Lean 64-byte `B2M16` digest of the raw file bytes matches
+     `certified_bindings_allowlist_blake3` (128 lowercase hex).
+   - Exactly 29 unique bindings (matching `certified_bindings_allowlist_count`) with 128-hex
+     `B2M16` addresses and zero `blake3.hash` intrinsic entry.
 3. **Live `tools/formal-aiur.keys` key separation & pin-JSON digest:**
    - `ixvm-c` artifact digest matches `package_blake3` and `entry_index == 0`.
    - `ixvm-c` VK matches `s6ReferenceVkDigest` in `ConcreteArtifactWitness.lean` /
@@ -34,7 +35,8 @@ capstones:
    `CompiledIxVMAggrE2E.lean`, `CompiledIxVMDlcWitness.lean`, `CompiledIxVMOuterExtract.lean`,
    the 14 H3 capstone files, and `CompiledIxVMClosureManifest.lean`:**
    - `NonVacuityWitnesses.lean` exists, has zero `sorry`/`admit`/`axiom`/`native_decide`/
-     `bv_decide`/`unsafe`/`implemented_by`/`sorryAx`, provides kernel-checked `Nonempty`
+     `bv_decide`/`unsafe`/`implemented_by`/`sorryAx`, has zero `let _ := @` / `let _ : _ :=` /
+     `have _ := @` placeholder-theater bindings, provides kernel-checked `Nonempty`
      inhabitation witness theorems covering every headline capstone family in
      `CompiledIxVMClosureManifest.lean`, fences every witness theorem with
      `#guard_msgs ... in #print axioms` strictly `⊆ [propext, Classical.choice, Quot.sound]`,
@@ -65,7 +67,8 @@ def maxCompiledRowCap : Nat := 2 ^ 39
 def maxCompiledCallDepth : Nat := 2 ^ 56
 def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
-def expectedAllowlistCount : Nat := 31
+def expectedAllowlistCount : Nat := 29
+def expectedVectorizedCount : Nat := 40
 
 def allowedStandardAxioms : List String :=
   ["propext", "Classical.choice", "Quot.sound"]
@@ -206,6 +209,243 @@ decreasing_by
 def blake3Hex (bs : ByteArray) : String :=
   (b3Subtree 0 bs 0 bs.size).rootHex
 
+/-! ### Self-Contained Total Pure-Lean RFC 7693 `BLAKE2b-512` & 64-Byte `B2M16` -/
+
+private structure B2Digest64 where
+  w0 : UInt64
+  w1 : UInt64
+  w2 : UInt64
+  w3 : UInt64
+  w4 : UInt64
+  w5 : UInt64
+  w6 : UInt64
+  w7 : UInt64
+
+private structure B2Block where
+  m0 : UInt64
+  m1 : UInt64
+  m2 : UInt64
+  m3 : UInt64
+  m4 : UInt64
+  m5 : UInt64
+  m6 : UInt64
+  m7 : UInt64
+  m8 : UInt64
+  m9 : UInt64
+  m10 : UInt64
+  m11 : UInt64
+  m12 : UInt64
+  m13 : UInt64
+  m14 : UInt64
+  m15 : UInt64
+
+private structure B2State where
+  v0 : UInt64
+  v1 : UInt64
+  v2 : UInt64
+  v3 : UInt64
+  v4 : UInt64
+  v5 : UInt64
+  v6 : UInt64
+  v7 : UInt64
+  v8 : UInt64
+  v9 : UInt64
+  v10 : UInt64
+  v11 : UInt64
+  v12 : UInt64
+  v13 : UInt64
+  v14 : UInt64
+  v15 : UInt64
+
+private def b2Iv : B2Digest64 :=
+  ⟨0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+   0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179⟩
+
+private def b2ByteOrZero (bs : ByteArray) (i : Nat) : UInt8 :=
+  if h : i < bs.size then bs[i]'h else 0
+
+private def b2Word64 (bs : ByteArray) (i : Nat) : UInt64 :=
+  (b2ByteOrZero bs i).toUInt64
+    ||| ((b2ByteOrZero bs (i + 1)).toUInt64 <<< 8)
+    ||| ((b2ByteOrZero bs (i + 2)).toUInt64 <<< 16)
+    ||| ((b2ByteOrZero bs (i + 3)).toUInt64 <<< 24)
+    ||| ((b2ByteOrZero bs (i + 4)).toUInt64 <<< 32)
+    ||| ((b2ByteOrZero bs (i + 5)).toUInt64 <<< 40)
+    ||| ((b2ByteOrZero bs (i + 6)).toUInt64 <<< 48)
+    ||| ((b2ByteOrZero bs (i + 7)).toUInt64 <<< 56)
+
+private def b2PushWord64 (bs : ByteArray) (w : UInt64) : ByteArray :=
+  (((((((bs.push w.toUInt8).push (w >>> 8).toUInt8).push (w >>> 16).toUInt8).push
+    (w >>> 24).toUInt8).push (w >>> 32).toUInt8).push (w >>> 40).toUInt8).push
+    (w >>> 48).toUInt8).push (w >>> 56).toUInt8
+
+private def b2PushWord32 (bs : ByteArray) (w : UInt32) : ByteArray :=
+  (((bs.push w.toUInt8).push (w >>> 8).toUInt8).push (w >>> 16).toUInt8).push (w >>> 24).toUInt8
+
+private def b2RotR64 (x n : UInt64) : UInt64 :=
+  (x >>> n) ||| (x <<< (64 - n))
+
+private def b2Mix (a b c d x y : UInt64) : UInt64 × UInt64 × UInt64 × UInt64 :=
+  let a := a + b + x
+  let d := b2RotR64 (d ^^^ a) 32
+  let c := c + d
+  let b := b2RotR64 (b ^^^ c) 24
+  let a := a + b + y
+  let d := b2RotR64 (d ^^^ a) 16
+  let c := c + d
+  let b := b2RotR64 (b ^^^ c) 63
+  (a, b, c, d)
+
+private def b2SigmaBlock (r : Nat) (m : B2Block) : B2Block :=
+  match r with
+  | 0 | 10 => m
+  | 1 | 11 => ⟨m.m14, m.m10, m.m4, m.m8, m.m9, m.m15, m.m13, m.m6,
+               m.m1, m.m12, m.m0, m.m2, m.m11, m.m7, m.m5, m.m3⟩
+  | 2 => ⟨m.m11, m.m8, m.m12, m.m0, m.m5, m.m2, m.m15, m.m13,
+          m.m10, m.m14, m.m3, m.m6, m.m7, m.m1, m.m9, m.m4⟩
+  | 3 => ⟨m.m7, m.m9, m.m3, m.m1, m.m13, m.m12, m.m11, m.m14,
+          m.m2, m.m6, m.m5, m.m10, m.m4, m.m0, m.m15, m.m8⟩
+  | 4 => ⟨m.m9, m.m0, m.m5, m.m7, m.m2, m.m4, m.m10, m.m15,
+          m.m14, m.m1, m.m11, m.m12, m.m6, m.m8, m.m3, m.m13⟩
+  | 5 => ⟨m.m2, m.m12, m.m6, m.m10, m.m0, m.m11, m.m8, m.m3,
+          m.m4, m.m13, m.m7, m.m5, m.m15, m.m14, m.m1, m.m9⟩
+  | 6 => ⟨m.m12, m.m5, m.m1, m.m15, m.m14, m.m13, m.m4, m.m10,
+          m.m0, m.m7, m.m6, m.m3, m.m9, m.m2, m.m8, m.m11⟩
+  | 7 => ⟨m.m13, m.m11, m.m7, m.m14, m.m12, m.m1, m.m3, m.m9,
+          m.m5, m.m0, m.m15, m.m4, m.m8, m.m6, m.m2, m.m10⟩
+  | 8 => ⟨m.m6, m.m15, m.m14, m.m9, m.m11, m.m3, m.m0, m.m8,
+          m.m12, m.m2, m.m13, m.m7, m.m1, m.m4, m.m10, m.m5⟩
+  | _ => ⟨m.m10, m.m2, m.m8, m.m4, m.m7, m.m6, m.m1, m.m5,
+          m.m15, m.m11, m.m9, m.m14, m.m3, m.m12, m.m13, m.m0⟩
+
+private def b2Round (r : Nat) (s : B2State) (m : B2Block) : B2State :=
+  let pm := b2SigmaBlock r m
+  let (v0, v4, v8, v12) := b2Mix s.v0 s.v4 s.v8 s.v12 pm.m0 pm.m1
+  let (v1, v5, v9, v13) := b2Mix s.v1 s.v5 s.v9 s.v13 pm.m2 pm.m3
+  let (v2, v6, v10, v14) := b2Mix s.v2 s.v6 s.v10 s.v14 pm.m4 pm.m5
+  let (v3, v7, v11, v15) := b2Mix s.v3 s.v7 s.v11 s.v15 pm.m6 pm.m7
+  let (v0, v5, v10, v15) := b2Mix v0 v5 v10 v15 pm.m8 pm.m9
+  let (v1, v6, v11, v12) := b2Mix v1 v6 v11 v12 pm.m10 pm.m11
+  let (v2, v7, v8, v13) := b2Mix v2 v7 v8 v13 pm.m12 pm.m13
+  let (v3, v4, v9, v14) := b2Mix v3 v4 v9 v14 pm.m14 pm.m15
+  ⟨v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15⟩
+
+private def b2Compress (h : B2Digest64) (m : B2Block) (tLo tHi : UInt64) (isLast : Bool) :
+    B2Digest64 := Id.run do
+  let f0 : UInt64 := if isLast then 0xffffffffffffffff else 0
+  let mut v : B2State :=
+    ⟨h.w0, h.w1, h.w2, h.w3, h.w4, h.w5, h.w6, h.w7,
+     b2Iv.w0, b2Iv.w1, b2Iv.w2, b2Iv.w3,
+     b2Iv.w4 ^^^ tLo, b2Iv.w5 ^^^ tHi, b2Iv.w6 ^^^ f0, b2Iv.w7⟩
+  for r in [:12] do
+    v := b2Round r v m
+  return ⟨h.w0 ^^^ v.v0 ^^^ v.v8, h.w1 ^^^ v.v1 ^^^ v.v9,
+    h.w2 ^^^ v.v2 ^^^ v.v10, h.w3 ^^^ v.v3 ^^^ v.v11,
+    h.w4 ^^^ v.v4 ^^^ v.v12, h.w5 ^^^ v.v5 ^^^ v.v13,
+    h.w6 ^^^ v.v6 ^^^ v.v14, h.w7 ^^^ v.v7 ^^^ v.v15⟩
+
+private def b2BytesBlock (bs : ByteArray) (off : Nat) : B2Block :=
+  ⟨b2Word64 bs off, b2Word64 bs (off + 8), b2Word64 bs (off + 16), b2Word64 bs (off + 24),
+   b2Word64 bs (off + 32), b2Word64 bs (off + 40), b2Word64 bs (off + 48), b2Word64 bs (off + 56),
+   b2Word64 bs (off + 64), b2Word64 bs (off + 72), b2Word64 bs (off + 80), b2Word64 bs (off + 88),
+   b2Word64 bs (off + 96), b2Word64 bs (off + 104), b2Word64 bs (off + 112), b2Word64 bs (off + 120)⟩
+
+private def b2InitState512 (salt personal : ByteArray) : B2Digest64 :=
+  let p0 : UInt64 := (0x01010040 : UInt64)
+  let p4 : UInt64 := b2Word64 salt 0
+  let p5 : UInt64 := b2Word64 salt 8
+  let p6 : UInt64 := b2Word64 personal 0
+  let p7 : UInt64 := b2Word64 personal 8
+  ⟨b2Iv.w0 ^^^ p0, b2Iv.w1, b2Iv.w2, b2Iv.w3,
+   b2Iv.w4 ^^^ p4, b2Iv.w5 ^^^ p5, b2Iv.w6 ^^^ p6, b2Iv.w7 ^^^ p7⟩
+
+private def b2HashWithSaltPersonal (salt personal bs : ByteArray) : B2Digest64 := Id.run do
+  let mut h := b2InitState512 salt personal
+  if bs.size == 0 then
+    return b2Compress h ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩ 0 0 true
+  let numFull := (bs.size - 1) / 128
+  let mut tLo : UInt64 := 0
+  let mut tHi : UInt64 := 0
+  for i in [:numFull] do
+    let nextLo := tLo + 128
+    if nextLo < tLo then tHi := tHi + 1
+    tLo := nextLo
+    h := b2Compress h (b2BytesBlock bs (128 * i)) tLo tHi false
+  let finalLen := bs.size - 128 * numFull
+  let nextLo := tLo + finalLen.toUInt64
+  if nextLo < tLo then tHi := tHi + 1
+  tLo := nextLo
+  return b2Compress h (b2BytesBlock bs (128 * numFull)) tLo tHi true
+
+private def b2m16LeafPersonal : ByteArray :=
+  ByteArray.mk #[0x69, 0x78, 0x2f, 0x62, 0x32, 0x6d, 0x2f, 0x6c,
+                 0x65, 0x61, 0x66, 0x2f, 0x76, 0x31, 0x00, 0x00]
+
+private def b2m16NodePersonal : ByteArray :=
+  ByteArray.mk #[0x69, 0x78, 0x2f, 0x62, 0x32, 0x6d, 0x2f, 0x6e,
+                 0x6f, 0x64, 0x65, 0x2f, 0x76, 0x31, 0x00, 0x00]
+
+private def b2m16LeafSalt (idx : UInt64) (len : UInt32) (isRoot : Bool) : ByteArray :=
+  let b := b2PushWord64 (ByteArray.emptyWithCapacity 16) idx
+  let b := b2PushWord32 b len
+  b2PushWord32 b (if isRoot then 1 else 0)
+
+private def b2m16NodeSalt (isRoot : Bool) : ByteArray :=
+  let b := b2PushWord32 (ByteArray.emptyWithCapacity 16) (if isRoot then 1 else 0)
+  let b := b2PushWord32 b 0
+  b2PushWord64 b 0
+
+private def b2m16ChunkCount (byteLen : Nat) : Nat :=
+  if byteLen == 0 then 1 else (byteLen + 16383) / 16384
+
+private def b2m16LeftSplit (n : Nat) : Nat :=
+  if n ≤ 1 then 0 else 2 ^ (n - 1).log2
+
+private theorem b2m16LeftSplit_pos {n : Nat} (h : 1 < n) : 0 < b2m16LeftSplit n := by
+  unfold b2m16LeftSplit
+  simp only [show ¬ (n ≤ 1) by omega, ↓reduceIte]
+  exact Nat.two_pow_pos _
+
+private theorem b2m16LeftSplit_lt {n : Nat} (h : 1 < n) : b2m16LeftSplit n < n := by
+  unfold b2m16LeftSplit
+  simp only [show ¬ (n ≤ 1) by omega, ↓reduceIte]
+  have := Nat.log2_self_le (n := n - 1) (by omega)
+  omega
+
+private def b2m16Subtree (bs : ByteArray) (startChunk count : Nat) (isRoot : Bool) : B2Digest64 :=
+  if _h : count ≤ 1 then
+    let start := startChunk * 16384
+    let len := if start + 16384 ≤ bs.size then 16384
+               else if start < bs.size then bs.size - start else 0
+    let chunk := bs.extract start (start + len)
+    b2HashWithSaltPersonal (b2m16LeafSalt startChunk.toUInt64 chunk.size.toUInt32 isRoot)
+      b2m16LeafPersonal chunk
+  else
+    let split := b2m16LeftSplit count
+    let l := b2m16Subtree bs startChunk split false
+    let r := b2m16Subtree bs (startChunk + split) (count - split) false
+    let blk : B2Block := ⟨l.w0, l.w1, l.w2, l.w3, l.w4, l.w5, l.w6, l.w7,
+                          r.w0, r.w1, r.w2, r.w3, r.w4, r.w5, r.w6, r.w7⟩
+    b2Compress (b2InitState512 (b2m16NodeSalt isRoot) b2m16NodePersonal) blk 128 0 true
+termination_by count
+decreasing_by
+  · exact b2m16LeftSplit_lt (by omega)
+  · have := b2m16LeftSplit_pos (n := count) (by omega); omega
+
+private def b2Digest64ToHex (d : B2Digest64) : String := Id.run do
+  let ws : Array UInt64 := #[d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7]
+  let mut cs : Array Char := Array.mkEmpty 128
+  for w in ws do
+    for shift in #[0, 8, 16, 24, 32, 40, 48, 56] do
+      let byte : UInt8 := ((w >>> shift.toUInt64) &&& 0xFF).toUInt8
+      cs := cs.push (hexDigitLower (byte >>> 4))
+      cs := cs.push (hexDigitLower (byte &&& 0x0F))
+  return String.ofList cs.toList
+
+/-- Compute the 64-byte `B2M16` content-address digest of `bs` as 128 lowercase hex chars. -/
+def b2m16Hex (bs : ByteArray) : String :=
+  b2Digest64ToHex (b2m16Subtree bs 0 (b2m16ChunkCount bs.size) true)
+
 /-! ## Section 2: Lexical, Comment-Stripping, and Nat Expression Utilities -/
 
 def hasSubstr (haystack needle : String) : Bool :=
@@ -216,6 +456,9 @@ def isLowerHexChar (c : Char) : Bool :=
 
 def isLowerHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all isLowerHexChar
+
+def isLowerHex128 (s : String) : Bool :=
+  s.length == 128 && s.toList.all isLowerHexChar
 
 /-- Strip Lean `--` line comments, nested `/- ... -/` block comments, and `"..."` string literals
 (preserving newlines) for structural hygiene & syntax checks. -/
@@ -536,6 +779,8 @@ structure LivePinJson where
   constFold : Bool
   byteListElim : Bool
   paramsStreamEntry : Bool
+  vectorized : Bool
+  vectorizedCount : Nat
   inlinedFnCount : Nat
   maxExpandDepth : Nat
   chosenMaxDegree : Nat
@@ -596,6 +841,11 @@ def parseLivePinJson (pinText : String) : Except String LivePinJson := do
     unless isLowerHex64 v do
       throw s!"tools/ixvm-c.pin.json: malformed 64-hex '{k}': '{v}'"
     return v
+  let reqHex128 (k : String) : Except String String := do
+    let v ← reqStr k
+    unless isLowerHex128 v do
+      throw s!"tools/ixvm-c.pin.json: malformed 128-hex '{k}': '{v}'"
+    return v
   let reqBool (k : String) : Except String Bool :=
     (j.getObjValAs? Bool k).mapError fun _ =>
       s!"tools/ixvm-c.pin.json: missing or invalid bool '{k}'"
@@ -630,12 +880,13 @@ def parseLivePinJson (pinText : String) : Except String LivePinJson := do
   reqExactBool "params_stream_entry" true
   reqExactBool "byte_list_elim" true
   reqExactBool "static_hfuel_ok" true
-  reqExactBool "vectorized" false
-  let vecCount ← reqNat "vectorized_count"
-  unless vecCount == 0 do
-    throw s!"tools/ixvm-c.pin.json: vectorized_count={vecCount} (required 0)"
+  reqExactBool "vectorized" true
+  let vectorized := true
+  let vectorizedCount ← reqNat "vectorized_count"
+  unless vectorizedCount == expectedVectorizedCount do
+    throw s!"tools/ixvm-c.pin.json: vectorized_count={vectorizedCount} (required {expectedVectorizedCount})"
 
-  let rootAddress ← reqHex64 "root_address"
+  let rootAddress ← reqHex128 "root_address"
   let closureBlake3 ← reqHex64 "closure_blake3"
   let equationsBlake3 : Option String ← match j.getObjVal? "equations_blake3" with
     | .ok .null => pure none
@@ -668,7 +919,7 @@ def parseLivePinJson (pinText : String) : Except String LivePinJson := do
   let programBytes? := (j.getObjValAs? Nat "program_bytes").toOption
   let packageBytes? := (j.getObjValAs? Nat "package_bytes").toOption
   let certifiedBindingsAllowlistCount ← reqNat "certified_bindings_allowlist_count"
-  let certifiedBindingsAllowlistBlake3 ← reqHex64 "certified_bindings_allowlist_blake3"
+  let certifiedBindingsAllowlistBlake3 ← reqHex128 "certified_bindings_allowlist_blake3"
 
   unless entryIndex == 0 do
     throw s!"tools/ixvm-c.pin.json: entry_index={entryIndex} (expected 0)"
@@ -693,21 +944,22 @@ def parseLivePinJson (pinText : String) : Except String LivePinJson := do
   return {
     rootAddress, closureBlake3, equationsBlake3, programBlake3, packageBlake3,
     inlineFuse, constFold, byteListElim, paramsStreamEntry,
+    vectorized, vectorizedCount,
     inlinedFnCount, maxExpandDepth, chosenMaxDegree, entryIndex,
     rowCap, fuelEraseMin, bindSlope, bindSlack, ptrSlope, ptrSlack,
     romDepthPerRow, romDepth, u32D, programBytes?, packageBytes?,
     certifiedBindingsAllowlistCount, certifiedBindingsAllowlistBlake3
   }
 
-/-- Validate `tools/ixvm-c.certified-bindings.json` against `pin`: exact raw BLAKE3 match,
-exact 31 unique bindings, and zero `blake3.hash` entry. -/
+/-- Validate `tools/ixvm-c.certified-bindings.json` against `pin`: exact raw 64-byte `B2M16` match,
+exact 29 unique bindings with 128-hex addresses, and zero `blake3.hash` entry. -/
 def checkAllowlist (pin : LivePinJson) (allowlistRaw : ByteArray) (allowlistText : String) :
     List String := Id.run do
   let mut errs : List String := []
-  let actualDigest := blake3Hex allowlistRaw
+  let actualDigest := b2m16Hex allowlistRaw
   if actualDigest != pin.certifiedBindingsAllowlistBlake3 then
     errs := errs ++ [
-      s!"allowlist: blake3(tools/ixvm-c.certified-bindings.json)={actualDigest} != pin certified_bindings_allowlist_blake3={pin.certifiedBindingsAllowlistBlake3}"]
+      s!"allowlist: b2m16(tools/ixvm-c.certified-bindings.json)={actualDigest} != pin certified_bindings_allowlist_blake3={pin.certifiedBindingsAllowlistBlake3}"]
   match Lean.Json.parse allowlistText with
   | .error e =>
     return errs ++ [s!"allowlist: invalid JSON in tools/ixvm-c.certified-bindings.json: {e}"]
@@ -736,8 +988,8 @@ def checkAllowlist (pin : LivePinJson) (allowlistRaw : ByteArray) (allowlistText
               entry.getObjValAs? String "intrinsic",
               entry.getObjValAs? String "lean_name" with
         | .ok addr, .ok intr, .ok lname =>
-          if !isLowerHex64 addr then
-            errs := errs ++ [s!"allowlist[{idx}]: malformed 64-hex address '{addr}'"]
+          if !isLowerHex128 addr then
+            errs := errs ++ [s!"allowlist[{idx}]: malformed 128-hex address '{addr}'"]
           if intr.isEmpty || lname.isEmpty then
             errs := errs ++ [s!"allowlist[{idx}]: empty intrinsic or lean_name"]
           if intr == "blake3.hash" then
@@ -1121,13 +1373,14 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
         ["certifiedBindingsAllowlistDigestHex?", "certifiedBindingsAllowlistBlake3?",
          "certifiedBindingsAllowlistBlake3", "allowlistDigestHex?"]
         (some pin.certifiedBindingsAllowlistBlake3)
+      let (_, eVec) := checkFirstPresentBool ctx f ["vectorized?", "vectorized"] pin.vectorized
       let (_, e7) := checkFirstPresentOptStr ctx f ["vkBlake3?", "vkDigestHex?"] none
       sawPtrSlope := sawPtrSlope || p1
       sawPtrSlack := sawPtrSlack || p2
       sawRomDepthPerRow := sawRomDepthPerRow || p3
       sawRomDepth := sawRomDepth || p4
       sawU32D := sawU32D || pU32
-      errs := errs ++ e1 ++ e2 ++ e3 ++ e4 ++ eU32 ++ eBle ++ ePse ++ eProgB ++ ePkgB ++ e5 ++ e6 ++ e7
+      errs := errs ++ e1 ++ e2 ++ e3 ++ e4 ++ eU32 ++ eBle ++ ePse ++ eProgB ++ ePkgB ++ e5 ++ e6 ++ eVec ++ e7
 
   -- Optional VK / pin-JSON digest defs in PureVerifyBridge.lean (if present, must match!)
   let mut resolvedVkInBridge := false
@@ -1218,13 +1471,15 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
     let (pU32, eU32) := checkFirstPresentNat ctx merged ["u32D?", "u32D"] pin.u32D
     let (_, eFuse) := checkFirstPresentBool ctx merged ["inlineFuse"] pin.inlineFuse
     let (_, eCf) := checkFirstPresentBool ctx merged ["constFold"] pin.constFold
+    let (_, eVec) := checkFirstPresentBool ctx merged ["vectorized"] pin.vectorized
+    let (_, eVecC) := checkFirstPresentNat ctx merged ["vectorizedCount"] pin.vectorizedCount
     let (_, e5) := checkFirstPresentNat ctx merged ["entryIndex"] pin.entryIndex
     sawPtrSlope := sawPtrSlope || p1
     sawPtrSlack := sawPtrSlack || p2
     sawRomDepthPerRow := sawRomDepthPerRow || p3
     sawRomDepth := sawRomDepth || p4
     sawU32D := sawU32D || pU32
-    errs := errs ++ eRc ++ eBs ++ eBsl ++ e1 ++ e2 ++ e3 ++ e4 ++ eU32 ++ eFuse ++ eCf ++ e5
+    errs := errs ++ eRc ++ eBs ++ eBsl ++ e1 ++ e2 ++ e3 ++ e4 ++ eU32 ++ eFuse ++ eCf ++ eVec ++ eVecC ++ e5
 
   unless sawPtrSlope do
     errs := errs ++ [s!"PureVerifyBridge/ConcreteArtifactWitness: missing pinned ptrSlope={pin.ptrSlope}"]
@@ -1322,6 +1577,8 @@ def checkNonVacuityPinnedConstants (pin : LivePinJson) (keys : FormalKeysSummary
       errs := errs ++ checkBoolField ctx f "constFold" pin.constFold
       errs := errs ++ checkBoolField ctx f "byteListElim" pin.byteListElim
       errs := errs ++ checkBoolField ctx f "paramsStreamEntry" pin.paramsStreamEntry
+      errs := errs ++ (checkFirstPresentBool ctx f ["vectorized", "vectorized?"] pin.vectorized).2
+      errs := errs ++ (checkFirstPresentNat ctx f ["vectorizedCount", "vectorizedCount?"] pin.vectorizedCount).2
       errs := errs ++ checkNatField ctx f "u32D" pin.u32D
       errs := errs ++ checkNatField ctx f "inlinedFnCount" pin.inlinedFnCount
       errs := errs ++ checkNatField ctx f "maxExpandDepth" pin.maxExpandDepth
@@ -1507,6 +1764,35 @@ def checkAxiomFences (label rawText : String) : Array String × List String := I
 
   return (fenced, errs)
 
+/-- Detect syntactic placeholder-theater bindings (`let _ := @Thm`, `let _ : _ := @Thm`,
+`have _ := @Thm`, or any discarded `let _` / `have _` binding) in comment-and-string-stripped
+Lean source. Fails closed so non-vacuity witnesses cannot rely on uninstantiated theorem references. -/
+def checkNoPlaceholderTheater (label stripped : String) : List String := Id.run do
+  let mut errs : List String := []
+  let norm := normalizeSpaces stripped
+  if hasSubstr norm "let _ :=" then
+    errs := errs ++ [
+      s!"{label}: forbidden placeholder theater `let _ :=` found (use genuine premise-instantiating witnesses)"]
+  if hasSubstr norm "let _ : " then
+    errs := errs ++ [
+      s!"{label}: forbidden placeholder theater `let _ : ...` found (use genuine premise-instantiating witnesses)"]
+  if hasSubstr norm "have _ :=" then
+    errs := errs ++ [
+      s!"{label}: forbidden placeholder theater `have _ :=` found (use genuine premise-instantiating witnesses)"]
+  if hasSubstr norm "have _ : " then
+    errs := errs ++ [
+      s!"{label}: forbidden placeholder theater `have _ : ...` found (use genuine premise-instantiating witnesses)"]
+  let toks := splitWhitespace norm
+  for i in [:toks.size] do
+    let t := toks[i]!
+    if t == "let" || t == "have" then
+      if let some nm := toks[i + 1]? then
+        if nm.startsWith "_" && nm != "_" then
+          if toks[i + 2]? == some ":=" && (toks[i + 3]?.map (·.startsWith "@") |>.getD false) then
+            errs := errs ++ [
+              s!"{label}: forbidden placeholder theater `{t} {nm} := @...` found"]
+  return errs
+
 /-- Validate `NonVacuityWitnesses.lean` hygiene, `Nonempty` inhabitation coverage of every
 headline capstone family in `CompiledIxVMClosureManifest.lean`, `#guard_msgs in #print axioms`
 fences, and bidirectional manifest registration. -/
@@ -1527,6 +1813,7 @@ def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : Stri
       errs := errs ++ [s!"NonVacuityWitnesses.lean: forbidden token '{tok}' found outside comments"]
   if hasSubstr stripped "debug.skipKernelTC" then
     errs := errs ++ ["NonVacuityWitnesses.lean: forbidden 'debug.skipKernelTC' found"]
+  errs := errs ++ checkNoPlaceholderTheater "NonVacuityWitnesses.lean" stripped
 
   let theorems := extractTopLevelTheorems stripped
   let nonemptyTheorems := theorems.filter fun t => t.hasNonempty && !t.isPrivate
@@ -1755,13 +2042,13 @@ def validateSnapshot (snap : RepoSnapshot) : List String := Id.run do
     snap.aggrE2EText snap.dlcWitnessText snap.outerExtractText snap.extraH3Files
   return errs
 
-/-! ## Section 7: Isolated In-Memory Self-Tests (Positive + 18 Negative Tamper Controls) -/
+/-! ## Section 7: Isolated In-Memory Self-Tests (Positive + 23 Negative Tamper Controls) -/
 
 private def syntheticAllowlistJson (count : Nat) (includeBlake3Hash : Bool) : String := Id.run do
   let mut entries : Array String := #[]
   for i in [:count] do
     let hexTail := String.ofList (Nat.toDigits 16 (0x1000 + i))
-    let addr := String.ofList (List.replicate (64 - hexTail.length) 'a') ++ hexTail
+    let addr := String.ofList (List.replicate (128 - hexTail.length) 'a') ++ hexTail
     let intr :=
       if includeBlake3Hash && i + 1 == count then "blake3.hash"
       else s!"ixvm.prim.synth_{i}"
@@ -1771,18 +2058,23 @@ private def syntheticAllowlistJson (count : Nat) (includeBlake3Hash : Bool) : St
   let body := ",\n".intercalate entries.toList
   return s!"\{\n  \"format\": \"ixcc-aiur-certified-bindings/1\",\n  \"bindings\": [\n{body}\n  ]\n}\n"
 
-private def syntheticPinJson (allowlistDigest : String) (allowlistCount : Nat := 31)
+private def syntheticRootAddr128 : String :=
+  "e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ade13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad"
+
+private def syntheticPinJson (allowlistDigest : String) (allowlistCount : Nat := 29)
     (pkgDigest : String := "034f939251ffd8c08b9b9e4f3c1eca7fe318eb851ec3ab7e0979538c533bb6ce")
     (inlinedFnCount : Nat := 2696) (romDepth : Nat := 51495627086888960)
     (vkFieldJson : String := "null") (inlineFuse : Bool := true) (u32D : Nat := 16)
-    (byteListElim : Bool := true) (paramsStreamEntry : Bool := true) : String :=
+    (byteListElim : Bool := true) (paramsStreamEntry : Bool := true)
+    (vectorized : Bool := true) (vectorizedCount : Nat := 40)
+    (rootAddr : String := syntheticRootAddr128) : String :=
   "{" ++
   s!"\"vk_blake3\": {vkFieldJson}, " ++
-  s!"\"vectorized_count\": 0, \"vectorized\": false, \"u32_d\": {u32D}, " ++
+  s!"\"vectorized_count\": {vectorizedCount}, \"vectorized\": {vectorized}, \"u32_d\": {u32D}, " ++
   "\"static_hfuel_ok\": true, \"shape_ok\": false, \"shape_canon_ok\": false, " ++
   "\"row_cap\": 549755813888, " ++
   "\"roots\": [\"IxCCAiur.IxVM.verify\"], " ++
-  "\"root_address\": \"e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad\", " ++
+  s!"\"root_address\": \"{rootAddr}\", " ++
   "\"rom_depth_per_row\": 93670, " ++
   s!"\"rom_depth\": {romDepth}, " ++
   "\"ptr_slope\": 1, \"ptr_slack\": 45, " ++
@@ -1805,9 +2097,9 @@ private def syntheticPinJson (allowlistDigest : String) (allowlistCount : Nat :=
   "\"bind_slope\": 63, \"bind_slack\": 256, \"artifact_format_version\": 2, \"args\": []}"
 
 private def mkCleanSyntheticSnapshot : RepoSnapshot :=
-  let alText := syntheticAllowlistJson 31 false
+  let alText := syntheticAllowlistJson 29 false
   let alRaw := alText.toUTF8
-  let alDigest := blake3Hex alRaw
+  let alDigest := b2m16Hex alRaw
   let pinText := syntheticPinJson alDigest
   let pinRaw := pinText.toUTF8
   let pinDigest := blake3Hex pinRaw
@@ -1823,7 +2115,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "def s6PureVerifyCertManifest : PinnedArtifactManifest := {\n" ++
     "  entry := \"IxVM::verify_claim\"\n" ++
     "  roots := [\"IxCCAiur.IxVM.verify\"]\n" ++
-    "  rootAddrHex := some \"e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad\"\n" ++
+    s!"  rootAddrHex := some \"{syntheticRootAddr128}\"\n" ++
     "  closureDigestHex := \"5160a14ae640738f6cf93b641fbd5e86b09d1e9217518ef9c1aba32eb63d5ae9\"\n" ++
     "  equationsDigestHex := none\n" ++
     "  programDigestHex := \"22ed4d9592e9e61705d959838201f691316e2215e8e127d58ba7845379e4c52e\"\n" ++
@@ -1846,11 +2138,11 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  romDepth? := some 51495627086888960\n" ++
     "  romDepthPerRow? := some 93670\n" ++
     "  u32D? := some 16\n" ++
-    "  certifiedBindingsAllowlistCount? := some 31\n" ++
+    "  certifiedBindingsAllowlistCount? := some 29\n" ++
     s!"  certifiedBindingsAllowlistDigestHex? := some \"{alDigest}\"\n" ++
     "  programBytes? := some 10797924\n" ++
     "  packageBytes? := some 29474837\n" ++
-    "  vectorized? := some false\n" ++
+    "  vectorized? := some true\n" ++
     "  vkDigestHex? := none\n" ++
     "}\n"
   let sq8Text :=
@@ -1862,6 +2154,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "    (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)\n" ++
     "    (ptrSlope := 1) (ptrSlack := 45) (romDepth := 51495627086888960)\n" ++
     "    (u32D := 16) (inlineFuse := true) (constFold := true)\n" ++
+    "    (vectorized := true) (vectorizedCount := 40)\n" ++
     "    (romDepthPerRow? := some 93670)\n\n" ++
     "theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63\n" ++
     "    (hFnCount : c.circuit.inlined.program.functions.length = 2696)\n" ++
@@ -1872,7 +2165,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     s!"def s6ReferencePinJsonDigest : String := \"{pinDigest}\"\n\n" ++
     s!"def handwrittenIxvmVkDigest : String := \"{vkA}\"\n\n" ++
     "def liveIxvmCPinConstants : LiveIxvmCPinConstants := {\n" ++
-    "  rootAddress := \"e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad\"\n" ++
+    s!"  rootAddress := \"{syntheticRootAddr128}\"\n" ++
     "  closureBlake3 := \"5160a14ae640738f6cf93b641fbd5e86b09d1e9217518ef9c1aba32eb63d5ae9\"\n" ++
     "  equationsBlake3 := none\n" ++
     "  programBlake3 := \"22ed4d9592e9e61705d959838201f691316e2215e8e127d58ba7845379e4c52e\"\n" ++
@@ -1881,6 +2174,8 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  constFold := true\n" ++
     "  byteListElim := true\n" ++
     "  paramsStreamEntry := true\n" ++
+    "  vectorized := true\n" ++
+    "  vectorizedCount := 40\n" ++
     "  u32D := 16\n" ++
     "  inlinedFnCount := 2696\n" ++
     "  maxExpandDepth := 5\n" ++
@@ -1894,16 +2189,14 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  romDepth := 51495627086888960\n" ++
     "  programBytes := 10797924\n" ++
     "  packageBytes := 29474837\n" ++
-    "  certifiedBindingsAllowlistCount := 31\n" ++
+    "  certifiedBindingsAllowlistCount := 29\n" ++
     s!"  certifiedBindingsAllowlistBlake3 := \"{alDigest}\"\n" ++
     "  vkBlake3? := none\n" ++
     "}\n\n" ++
-    "theorem witness_compiledIxVM128_nonempty : Nonempty (Unit) :=\n" ++
-    "  let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124\n" ++
-    "  ⟨()⟩\n\n" ++
-    "theorem witness_aggrE2E_nonempty : Nonempty (Unit) :=\n" ++
-    "  let _ := @Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_aggr_e2e_bits_123_strict\n" ++
-    "  ⟨()⟩\n\n" ++
+    "theorem witness_compiledIxVM128_nonempty : Nonempty (Refine.EndToEnd.CompiledIxVM128.BudgetOk) :=\n" ++
+    "  ⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩\n\n" ++
+    "theorem witness_aggrE2E_nonempty : Nonempty (Refine.EndToEnd.CompiledIxVMAggrE2E.EmptyControl) :=\n" ++
+    "  ⟨Refine.EndToEnd.CompiledIxVMAggrE2E.not_pcdRootAggrClaims_empty⟩\n\n" ++
     "/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.witness_compiledIxVM128_nonempty' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n" ++
     "#guard_msgs (whitespace := lax) in\n" ++
     "#print axioms witness_compiledIxVM128_nonempty\n\n" ++
@@ -1953,13 +2246,22 @@ private def expectFailure (label : String) (errs : List String) (expectedNeedle 
       s!"self-test FAILED ({label}): expected error containing '{expectedNeedle}', got: {errs}"
 
 def selfCheck : IO Unit := do
-  -- 0. Pure-Lean BLAKE3 and Nat-expression parser unit checks
+  -- 0. Pure-Lean BLAKE3, 64-byte B2M16, and Nat-expression parser unit checks
   let emptyHash := blake3Hex ByteArray.empty
   unless emptyHash == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" do
     throw <| IO.userError s!"self-test failed: BLAKE3(\"\") = {emptyHash}"
   let multiChunk := ByteArray.mk (Array.replicate 1500 0x42)
   unless isLowerHex64 (blake3Hex multiChunk) do
     throw <| IO.userError "self-test failed: multi-chunk BLAKE3 digest malformed"
+  let b2Empty := b2m16Hex ByteArray.empty
+  unless b2Empty == "8f1eb52066beab0cb504f2c802d05b87fe40c6e5d0044e6a2b5ece7fabc59a81f1015c6d0a90afce8329d98c14944ee5609f035e160d485d333b2a8b5afd8d8b" do
+    throw <| IO.userError s!"self-test failed: B2M16(\"\") = {b2Empty}"
+  let b2Abc := b2m16Hex "abc".toUTF8
+  unless b2Abc == "c8e0c29e35c71a838bf054955cd2420d46d540c4575bfb7568adba21f94fec0a0beb43f3a847ec41a1f8a4e6176a2b3811503fe14fad9170d6c6c577d9bb2974" do
+    throw <| IO.userError s!"self-test failed: B2M16(\"abc\") = {b2Abc}"
+  let b2Multi := b2m16Hex (ByteArray.mk (Array.replicate 20000 0x42))
+  unless b2Multi == "af16cb12048bdf46d8bec940cf9d9d00072842af52b449d3e775e76a83a876488d2f09d8751d1643435a463b522c35835ae4484715ca80f904f9ef158a8f3fb8" do
+    throw <| IO.userError s!"self-test failed: multi-chunk B2M16(20000x0x42) = {b2Multi}"
   unless (evalNatExpr "2 ^ 39").toOption == some 549755813888 do
     throw <| IO.userError "self-test failed: evalNatExpr (2 ^ 39)"
   unless (evalNatExpr "2 ^ 39 * 93670").toOption == some 51495627086888960 do
@@ -2024,8 +2326,8 @@ def selfCheck : IO Unit := do
     "anti-F48"
 
   -- Negative control 6a: tampered `certified_bindings_allowlist_blake3`
-  let badAlDigest := "2222222222222222222222222222222222222222222222222222222222222222"
-  let cleanAlDigest := blake3Hex clean.allowlistRaw
+  let badAlDigest := String.ofList (List.replicate 128 '2')
+  let cleanAlDigest := b2m16Hex clean.allowlistRaw
   let mutAlPin := clean.pinJsonText.replace cleanAlDigest badAlDigest
   let mutAlPinRaw := mutAlPin.toUTF8
   let mutAlKeys := clean.formalKeysText.replace (blake3Hex clean.pinJsonRaw) (blake3Hex mutAlPinRaw)
@@ -2040,21 +2342,21 @@ def selfCheck : IO Unit := do
       sq8ConcreteWitnessText := mutAlSq8, nonVacuityWitnessesText := mutAlNv })
     "certified_bindings_allowlist_blake3"
 
-  -- Negative control 6b: 32-entry allowlist containing `blake3.hash`
-  let al32Text := syntheticAllowlistJson 32 true
-  let al32Raw := al32Text.toUTF8
-  let al32Digest := blake3Hex al32Raw
-  let pin32Text := syntheticPinJson al32Digest (allowlistCount := 32)
-  expectFailure "32-entry allowlist with blake3.hash"
+  -- Negative control 6b: 30-entry allowlist containing `blake3.hash`
+  let al30Text := syntheticAllowlistJson 30 true
+  let al30Raw := al30Text.toUTF8
+  let al30Digest := b2m16Hex al30Raw
+  let pin30Text := syntheticPinJson al30Digest (allowlistCount := 30)
+  expectFailure "30-entry allowlist with blake3.hash"
     (validateSnapshot { clean with
-      pinJsonRaw := pin32Text.toUTF8, pinJsonText := pin32Text,
-      allowlistRaw := al32Raw, allowlistText := al32Text })
-    "certified_bindings_allowlist_count=32"
+      pinJsonRaw := pin30Text.toUTF8, pinJsonText := pin30Text,
+      allowlistRaw := al30Raw, allowlistText := al30Text })
+    "certified_bindings_allowlist_count=30"
 
   -- Negative control 6c: stale 22-entry allowlist
   let al22Text := syntheticAllowlistJson 22 false
   let al22Raw := al22Text.toUTF8
-  let al22Digest := blake3Hex al22Raw
+  let al22Digest := b2m16Hex al22Raw
   let pin22Text := syntheticPinJson al22Digest (allowlistCount := 22)
   expectFailure "stale 22-entry allowlist"
     (validateSnapshot { clean with
@@ -2062,15 +2364,15 @@ def selfCheck : IO Unit := do
       allowlistRaw := al22Raw, allowlistText := al22Text })
     "certified_bindings_allowlist_count=22"
 
-  -- Negative control 6d: 31-entry allowlist smuggling `blake3.hash`
-  let al31BadText := syntheticAllowlistJson 31 true
-  let al31BadRaw := al31BadText.toUTF8
-  let al31BadDigest := blake3Hex al31BadRaw
-  let pin31BadText := syntheticPinJson al31BadDigest (allowlistCount := 31)
-  expectFailure "31-entry allowlist smuggling blake3.hash"
+  -- Negative control 6d: 29-entry allowlist smuggling `blake3.hash`
+  let al29BadText := syntheticAllowlistJson 29 true
+  let al29BadRaw := al29BadText.toUTF8
+  let al29BadDigest := b2m16Hex al29BadRaw
+  let pin29BadText := syntheticPinJson al29BadDigest (allowlistCount := 29)
+  expectFailure "29-entry allowlist smuggling blake3.hash"
     (validateSnapshot { clean with
-      pinJsonRaw := pin31BadText.toUTF8, pinJsonText := pin31BadText,
-      allowlistRaw := al31BadRaw, allowlistText := al31BadText })
+      pinJsonRaw := pin29BadText.toUTF8, pinJsonText := pin29BadText,
+      allowlistRaw := al29BadRaw, allowlistText := al29BadText })
     "forbidden 'blake3.hash' entry"
 
   -- Negative control 7: non-null `vk_blake3` in `ixvm-c.pin.json`
@@ -2125,6 +2427,43 @@ def selfCheck : IO Unit := do
   expectFailure "params_stream_entry=false in pin.json"
     (validateSnapshot { clean with pinJsonRaw := noPsePin.toUTF8, pinJsonText := noPsePin })
     "'params_stream_entry'=false"
+
+  -- Negative control 11e: disabled `vectorized = false` / `vectorized_count = 0` in `ixvm-c.pin.json`
+  let noVecPin := syntheticPinJson cleanAlDigest (vectorized := false) (vectorizedCount := 0)
+  expectFailure "vectorized=false in pin.json"
+    (validateSnapshot { clean with pinJsonRaw := noVecPin.toUTF8, pinJsonText := noVecPin })
+    "'vectorized'=false"
+
+  -- Negative control 12a: `let _ := @Thm` placeholder theater in `NonVacuityWitnesses.lean`
+  let mutTheater1 := clean.nonVacuityWitnessesText.replace
+    "⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩"
+    "let _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124\n  ⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩"
+  expectFailure "let _ := @ placeholder theater"
+    (validateSnapshot { clean with nonVacuityWitnessesText := mutTheater1 })
+    "forbidden placeholder theater `let _ :=`"
+
+  -- Negative control 12b: `let _ : _ := @Thm` placeholder theater in `NonVacuityWitnesses.lean`
+  let mutTheater2 := clean.nonVacuityWitnessesText.replace
+    "⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩"
+    "let _ : _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124\n  ⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩"
+  expectFailure "let _ : _ := @ placeholder theater"
+    (validateSnapshot { clean with nonVacuityWitnessesText := mutTheater2 })
+    "forbidden placeholder theater `let _ : ...`"
+
+  -- Negative control 12c: `have _ := @Thm` placeholder theater in `NonVacuityWitnesses.lean`
+  let mutTheater3 := clean.nonVacuityWitnessesText.replace
+    "⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩"
+    "have _ := @Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124\n  ⟨Refine.EndToEnd.CompiledIxVM128.budget_60_of_bits_124⟩"
+  expectFailure "have _ := @ placeholder theater"
+    (validateSnapshot { clean with nonVacuityWitnessesText := mutTheater3 })
+    "forbidden placeholder theater `have _ :=`"
+
+  -- Negative control 12d: truncated 64-hex `root_address` in `ixvm-c.pin.json` (must be 128-hex B2M16)
+  let shortRootPin := syntheticPinJson cleanAlDigest
+    (rootAddr := "e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad")
+  expectFailure "64-hex root_address instead of 128-hex B2M16"
+    (validateSnapshot { clean with pinJsonRaw := shortRootPin.toUTF8, pinJsonText := shortRootPin })
+    "malformed 128-hex 'root_address'"
 
 /-! ## Section 8: Live Repository Loader & CLI Entry Point -/
 
@@ -2258,12 +2597,12 @@ def main (args : List String) : IO UInt32 := do
     return 0
   selfCheck
   if cfg.selfTestOnly then
-    IO.println "Non-vacuity witness & live pin hygiene self-tests passed (positive + 18 negative controls)."
+    IO.println "Non-vacuity witness & live pin hygiene self-tests passed (positive + 23 negative controls)."
     return 0
   let repo ← findRepoRoot (← IO.currentDir)
   let errs ← checkLiveRepo repo
   if errs.isEmpty then
-    IO.println "Non-vacuity witness & live pin hygiene gate passed: all 23 ixvm-c.pin.json fields, 31-entry allowlist BLAKE3, formal-aiur.keys VK separation, Nonempty manifest coverage, axiom fences, and anti-F48/F54/F56 checks clean."
+    IO.println "Non-vacuity witness & live pin hygiene gate passed: all ixvm-c.pin.json fields (vectorized=true/40, 128-hex B2M16), 29-entry allowlist B2M16, formal-aiur.keys VK separation, zero let _ := @ placeholder theater, Nonempty manifest coverage, axiom fences, and anti-F48/F54/F56 checks clean."
     return 0
   else
     for e in errs do

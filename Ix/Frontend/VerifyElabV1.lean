@@ -108,65 +108,42 @@ def validateImportBundleV1 (bundle : ImportBundleV1) (expectedImportsAddr : Addr
     importedTcNames
   }
 
-/-- Pure `R24` (`--allow-elab-claim`) verification entrypoint for `Ix 0.6.0` `ElabClaimV1`.
-    Enforces `P0-2.3` (deterministic reconstruction from verified proofs, fail-closed on
-    `importsAddr = none` + `some bundle`), `P0-2.4` (every elaborated external TC/coercion
-    query bound to a contiguous higher-priority prefix witness), `P0-2.5` (non-bypassable
-    Defense 4 on parsed syntax + explicit authenticated `targetConstName?` for `singleConst`),
-    and `P1-2.2` (comment-aware `set_option` ban + `inductive`/`structure` autoImplicit ban). -/
-def verifyStandaloneElabV1
-    (claimBytes : ByteArray)
-    (srcBytes : ByteArray)
-    (importBundle? : Option ImportBundleV1 := none)
-    (targetConstName? : Option Ix.Name := none)
-    (surfaceMatches : Array (Ix.Name × Array SurfaceMatchArm) := #[])
-    (adviceMap : List (Ixon.Univ × Ixon.Univ) := [])
-    (maxMinor? : Option UInt8 := none) : Except String VerifiedElabV1 := do
-  let decoded ← Ix.ClaimV1.de claimBytes maxMinor?
-  let .elab ec := decoded
-    | throw "VerifyElabV1: claim is not an ElabClaimV1 (0xE8 0x0B)"
-  let actualSrcAddr := AddressV1.b2m16Pure srcBytes
-  unless actualSrcAddr == ec.sourceAddr do
-    throw s!"VerifyElabV1: sourceAddr B2M16 mismatch (got {actualSrcAddr}, expected {ec.sourceAddr})"
-  let srcSym := Sym.ofUInt8List srcBytes.data.toList
-  unless Sym.validateUtf8SourceSafe srcSym do
-    throw "Pollack Defense 2: invalid UTF-8 or banned bidi/invisible/control character in source"
-  let srcText := Sym.toString srcSym
-  checkNoBannedAutoImplicitOptionStrict srcText
+/-- Canonical empty manifest used for Defense 1 checks when `ElabClaimV1.importsAddr = none`. -/
+def standaloneNoImportsManifest : ImportManifestV1 := {
+  dirRoot := AddressV1.zero
+  entryCount := 0
+  parserEnvRoot := AddressV1.zero
+  tcRoot := AddressV1.zero
+  tcEntryCount := 0
+  roleTableDigest := AddressV1.zero
+  autoImplicitAllowed := false
+  relaxedAutoImplicitAllowed := false
+}
 
-  -- Authenticate `importsAddr` bundle + `RoleTableV6` (`0xE8 0x0C`); fail closed on mismatch!
-  let (roleTable?, roleTableDigest?, parserEnv, baseEnv, knownNames, importedTcNames) ←
-    match ec.importsAddr, importBundle? with
-    | some expImp, some bundle =>
-      let v ← validateImportBundleV1 bundle expImp
-      pure (some v.roleTable, some v.roleTableDigest, v.parserEnv, v.baseEnv, v.knownNames, v.importedTcNames)
-    | some _, none =>
-      throw "VerifyElabV1: ElabClaimV1 specifies importsAddr but no ImportBundleV1 was provided"
-    | none, some _ =>
-      throw "VerifyElabV1 (P0-2.3): ElabClaimV1 has importsAddr = none, so supplying an ImportBundleV1 is forbidden"
-    | none, none =>
-      pure (none, none, defaultParserEnv, IxElabEnv.empty, NameSet.empty, NameSet.empty)
-
+/-- Post-import stage of `verifyStandaloneElabV1`: strict parsing, Defense 1, optional
+    `syntaxAddr` check, post-elaboration Defenses 3–5, and per-`kind` output verification. -/
+def verifyStandaloneElabStage
+    (ec : ElabClaimV1)
+    (srcSym : Sym)
+    (srcText : String)
+    (importBundle? : Option ImportBundleV1)
+    (targetConstName? : Option Ix.Name)
+    (surfaceMatches : Array (Ix.Name × Array SurfaceMatchArm))
+    (adviceMap : List (Ixon.Univ × Ixon.Univ))
+    (roleTable? : Option RoleTableV6)
+    (roleTableDigest? : Option AddressV1)
+    (parserEnv : IxParserEnv)
+    (baseEnv : IxElabEnv)
+    (knownNames : NameSet)
+    (importedTcNames : NameSet)
+    (manifest : ImportManifestV1) : Except String VerifiedElabV1 := do
   -- Parse strictly (Defense 2 UTF-8/bidi ban + Defense 1 `set_option` ban) using ONLY
   -- the deterministically reconstructed `parserEnv`.
   let (modStx, _) ← parseModuleBytesStrict srcSym parserEnv
 
   -- Check Defense 1 (no unbound auto-implicit variables across ALL decl kinds including
   -- `inductive`, `structure`, `class`, `instance`) against parsed syntax.
-  if let some bundle := importBundle? then
-    checkDefense1NoAutoImplicit srcText bundle.manifest modStx knownNames
-  else
-    let dummyManifest : ImportManifestV1 := {
-      dirRoot := AddressV1.zero
-      entryCount := 0
-      parserEnvRoot := AddressV1.zero
-      tcRoot := AddressV1.zero
-      tcEntryCount := 0
-      roleTableDigest := AddressV1.zero
-      autoImplicitAllowed := false
-      relaxedAutoImplicitAllowed := false
-    }
-    checkDefense1NoAutoImplicit srcText dummyManifest modStx knownNames
+  checkDefense1NoAutoImplicit srcText manifest modStx knownNames
 
   -- Verify optional `syntaxAddr`.
   let actualStxAddr := syntaxAddrV1 modStx
@@ -203,6 +180,8 @@ def verifyStandaloneElabV1
       constantCount := 0
     }
   | .alphaEnv =>
+    if ec.exportsAddr.isSome then
+      throw "VerifyElabV1: alphaEnv ElabClaimV1 forbids unverified exportsAddr"
     let elabEnv ← elabModuleSyntaxCorePure modStx baseEnv ec.seedPrelude
     checkPostElabDefenses elabEnv
     let actualOut ← alphaEnvAddrV1 elabEnv
@@ -217,6 +196,8 @@ def verifyStandaloneElabV1
       constantCount := elabEnv.constOrder.length
     }
   | .ixonEnv =>
+    if ec.exportsAddr.isSome then
+      throw "VerifyElabV1: ixonEnv ElabClaimV1 forbids unverified exportsAddr"
     let elabEnv ← elabModuleSyntaxCorePure modStx baseEnv ec.seedPrelude
     checkPostElabDefenses elabEnv
     let liteV6 ← compileClosedEnvV6 elabEnv roleTable? adviceMap
@@ -260,6 +241,49 @@ def verifyStandaloneElabV1
       constantCount := liteV6.consts.size
     }
 
+/-- Pure `R24` (`--allow-elab-claim`) verification entrypoint for `Ix 0.6.0` `ElabClaimV1`.
+    Enforces `P0-2.3` (deterministic reconstruction from verified proofs, fail-closed on
+    `importsAddr = none` + `some bundle`), `P0-2.4` (every elaborated external TC/coercion
+    query bound to a contiguous higher-priority prefix witness), `P0-2.5` (non-bypassable
+    Defense 4 on parsed syntax + explicit authenticated `targetConstName?` for `singleConst`),
+    and `P1-2.2` (comment-aware `set_option` ban + `inductive`/`structure` autoImplicit ban). -/
+def verifyStandaloneElabV1
+    (claimBytes : ByteArray)
+    (srcBytes : ByteArray)
+    (importBundle? : Option ImportBundleV1 := none)
+    (targetConstName? : Option Ix.Name := none)
+    (surfaceMatches : Array (Ix.Name × Array SurfaceMatchArm) := #[])
+    (adviceMap : List (Ixon.Univ × Ixon.Univ) := [])
+    (maxMinor? : Option UInt8 := none) : Except String VerifiedElabV1 := do
+  let decoded ← Ix.ClaimV1.de claimBytes maxMinor?
+  let .elab ec := decoded
+    | throw "VerifyElabV1: claim is not an ElabClaimV1 (0xE8 0x0B)"
+  let actualSrcAddr := AddressV1.b2m16Pure srcBytes
+  unless actualSrcAddr == ec.sourceAddr do
+    throw s!"VerifyElabV1: sourceAddr B2M16 mismatch (got {actualSrcAddr}, expected {ec.sourceAddr})"
+  let srcSym := Sym.ofUInt8List srcBytes.data.toList
+  unless Sym.validateUtf8SourceSafe srcSym do
+    throw "Pollack Defense 2: invalid UTF-8 or banned bidi/invisible/control character in source"
+  let srcText := Sym.toString srcSym
+  checkNoBannedAutoImplicitOptionStrict srcText
+
+  -- Authenticate `importsAddr` bundle + `RoleTableV6` (`0xE8 0x0C`); fail closed on mismatch!
+  let (roleTable?, roleTableDigest?, parserEnv, baseEnv, knownNames, importedTcNames, manifest) ←
+    match ec.importsAddr, importBundle? with
+    | some expImp, some bundle =>
+      let v ← validateImportBundleV1 bundle expImp
+      pure (some v.roleTable, some v.roleTableDigest, v.parserEnv, v.baseEnv, v.knownNames, v.importedTcNames, bundle.manifest)
+    | some _, none =>
+      throw "VerifyElabV1: ElabClaimV1 specifies importsAddr but no ImportBundleV1 was provided"
+    | none, some _ =>
+      throw "VerifyElabV1 (P0-2.3): ElabClaimV1 has importsAddr = none, so supplying an ImportBundleV1 is forbidden"
+    | none, none =>
+      pure (none, none, defaultParserEnv, IxElabEnv.empty, NameSet.empty, NameSet.empty, standaloneNoImportsManifest)
+
+  verifyStandaloneElabStage ec srcSym srcText importBundle? targetConstName?
+    surfaceMatches adviceMap roleTable? roleTableDigest? parserEnv baseEnv
+    knownNames importedTcNames manifest
+
 /-- Strict `P0-2.5` context & assumption gate for paired `R26` `--elab-proof` verification:
     - `assumptions = none` (forbids self-assuming `A ⊢ A` and conditional claims),
     - `ctx.bindingAssumed = false`, `ctx.literalClass = false`,
@@ -287,6 +311,8 @@ def validatePairedContextV1 (ctx : ClaimContextV1) (assumptions : Option Address
       throw s!"VerifyElabV1 (R26 / P0-2.5): target claim spec {ctx.spec} != expected {expSpec}"
   if ctx.binding == AddressV1.zero then
     throw "VerifyElabV1 (R26 / P0-2.5): target claim has zero role-table binding digest"
+  if elabRes.roleTableDigest?.isNone && (expectedBinding?.isNone || expectedSpec?.isNone) then
+    throw "VerifyElabV1 (R26 / P0-2.5): importsAddr = none requires pinned expectedSpec? and expectedBinding?"
   if let some rtDig := elabRes.roleTableDigest? then
     unless ctx.binding == rtDig do
       throw s!"VerifyElabV1 (R26 / P0-2.5): target claim role-table binding {ctx.binding} != authenticated RoleTableV6 digest {rtDig}"
@@ -295,9 +321,15 @@ def validatePairedContextV1 (ctx : ClaimContextV1) (assumptions : Option Address
       throw s!"VerifyElabV1 (R26 / P0-2.5): target claim role-table binding {ctx.binding} != expected {expBind}"
   pure ()
 
-/-- Pure `R26` (`--elab-proof`) paired verification entrypoint: validates `ElabClaimV1`
-    and verifies strict context, unconditional assumptions, role-table binding, and exact
-    output linkage to a `ClaimV1.checkEnv` root or `ClaimV1.check` constant address. -/
+/-- Pure `R26` (`--elab-proof`) paired verification entrypoint: certifies source-to-claim
+    elaboration linkage (`verifyStandaloneElabV1` + exact output linkage to a
+    `ClaimV1.checkEnv` root or `ClaimV1.check` constant address) and strict target-claim
+    context, unconditional assumption, and role-table binding gates (`validatePairedContextV1`).
+
+    This function does NOT perform STARK proof verification or kernel typing verification
+    of `targetClaimBytes`; callers must separately verify the target typing proof.
+    Prefer `verifyPairedElabV1Pinned` whenever both `expectedSpec` and `expectedBinding`
+    are known. -/
 def verifyPairedElabV1
     (elabClaimBytes : ByteArray)
     (targetClaimBytes : ByteArray)
@@ -334,5 +366,26 @@ def verifyPairedElabV1
     | other =>
       throw s!"VerifyElabV1 (R26): cannot link ElabClaimV1 against non-typing claim {repr other}"
   pure { elabResult := elabRes, targetClaim, linkedAddr }
+
+/-- Strict pinned `R26` (`--elab-proof`) verification entrypoint requiring non-optional
+    `expectedSpec` and `expectedBinding` digests. Certifies source-to-claim elaboration
+    linkage and strict context, unconditional assumption, and role-table binding gates
+    against those pinned digests (it does NOT perform STARK or kernel typing verification
+    of `targetClaimBytes`; callers must verify the target typing proof independently). -/
+def verifyPairedElabV1Pinned
+    (elabClaimBytes : ByteArray)
+    (targetClaimBytes : ByteArray)
+    (srcBytes : ByteArray)
+    (expectedSpec : AddressV1)
+    (expectedBinding : AddressV1)
+    (importBundle? : Option ImportBundleV1 := none)
+    (targetConstName? : Option Ix.Name := none)
+    (surfaceMatches : Array (Ix.Name × Array SurfaceMatchArm) := #[])
+    (adviceMap : List (Ixon.Univ × Ixon.Univ) := [])
+    (maxMinor? : Option UInt8 := none)
+    (allowedAxiomSets : Array AddressV1 := #[]) : Except String PairedElabLinkV1 :=
+  verifyPairedElabV1 elabClaimBytes targetClaimBytes srcBytes importBundle?
+    targetConstName? surfaceMatches adviceMap maxMinor?
+    (some expectedBinding) (some expectedSpec) allowedAxiomSets
 
 end Ix.Frontend.VerifyElabV1

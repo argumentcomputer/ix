@@ -451,7 +451,8 @@ theorem ofVkDigest64_sound {d : Digest64} {prog : PinnedAggrV7Program}
 
 end PinnedAggrV7Program
 
-/-- Convenience alias: true iff `d` matches one of the 3 frozen `aggregation-v7{,-a,-c}-vk64` pins. -/
+/-- Convenience alias: true iff `d` matches one of the 5 frozen Option 1A pinned inner VK digests
+(`aggregation-v7{,-a,-c}-vk-auth64` and `hop25-tiling2-v7-{a,c}-vk64`). -/
 def isPinnedAggrV7Vk64 (d : Digest64) : Bool :=
   PinnedAggrV7Program.isPinnedVk64 d
 

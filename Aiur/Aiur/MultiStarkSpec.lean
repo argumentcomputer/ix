@@ -80,6 +80,10 @@ def maxLookupGroup : Nat := 8
 (`crates/aiur/src/trace/stark.rs`, `GoldilocksBlake3V6Config`). -/
 def goldilocksExtDegree : Nat := 3
 
+/-- Goldilocks extension degree of the Protocol v7 adapter: the quintic extension `Fp^5`
+(`ExtVal5`, 128-bit extension-field soundness). -/
+def goldilocksV7ExtDegree : Nat := 5
+
 /-- Symbolic AIR expression matching `multi_stark::expr::Expr<Val>`. -/
 inductive AirExpr (F : Type) where
   | const (value : F)
@@ -95,13 +99,37 @@ inductive AirExpr (F : Type) where
   | neg (a : AirExpr F)
   deriving Repr, BEq, DecidableEq, Inhabited
 
-/-- Raw syntactic degree matching `crates/aiur/src/trace/stark.rs:218-226`. -/
-def AirExpr.degree : AirExpr F → Nat
+/-- Quotient-effective syntactic degree matching `crates/aiur/src/trace/stark.rs:218-226`:
+`isTransition` carries degree `0` because the transition selector `(x - g^{H-1})` divides
+out of the vanishing polynomial `x^H - 1` when forming the quotient polynomial. -/
+@[simp] def AirExpr.quotientDegree : AirExpr F → Nat
   | .const _ | .isTransition => 0
   | .main _ | .mainNext _ | .preprocessed _ | .isFirstRow | .isLastRow => 1
-  | .add a b | .sub a b => max a.degree b.degree
-  | .mul a b => a.degree + b.degree
-  | .neg a => a.degree
+  | .add a b | .sub a b => max a.quotientDegree b.quotientDegree
+  | .mul a b => a.quotientDegree + b.quotientDegree
+  | .neg a => a.quotientDegree
+
+/-- Raw algebraic polynomial degree treating `isTransition` as degree `1`, used for Protocol v7
+admission checks where `isTransition` is evaluated as an explicit degree-1 selector. -/
+@[simp] def AirExpr.rawDegree : AirExpr F → Nat
+  | .const _ => 0
+  | .main _ | .mainNext _ | .preprocessed _ | .isFirstRow | .isLastRow | .isTransition => 1
+  | .add a b | .sub a b => max a.rawDegree b.rawDegree
+  | .mul a b => a.rawDegree + b.rawDegree
+  | .neg a => a.rawDegree
+
+/-- Backwards-compatible alias for `AirExpr.quotientDegree`. -/
+abbrev AirExpr.degree : AirExpr F → Nat := AirExpr.quotientDegree
+
+/-- Quotient degree never exceeds raw algebraic degree (`isTransition` drops from `1` to `0`). -/
+theorem AirExpr.quotientDegree_le_rawDegree : ∀ (e : AirExpr F), e.quotientDegree ≤ e.rawDegree
+  | .const _ | .main _ | .mainNext _ | .preprocessed _ | .isFirstRow | .isLastRow => le_rfl
+  | .isTransition => Nat.zero_le 1
+  | .add a b | .sub a b =>
+      max_le_max (AirExpr.quotientDegree_le_rawDegree a) (AirExpr.quotientDegree_le_rawDegree b)
+  | .mul a b =>
+      Nat.add_le_add (AirExpr.quotientDegree_le_rawDegree a) (AirExpr.quotientDegree_le_rawDegree b)
+  | .neg a => AirExpr.quotientDegree_le_rawDegree a
 
 /-- Constant-folding pass matching `multi_stark::graph::Interner` (`graph.rs:267-326`). -/
 def AirExpr.fold [Ring F] [DecidableEq F] : AirExpr F → AirExpr F
@@ -149,9 +177,17 @@ def AirExpr.fold [Ring F] [DecidableEq F] : AirExpr F → AirExpr F
       | .neg inner => inner
       | a' => .neg a'
 
-/-- Degree after `multi-stark` graph constant folding. -/
+/-- Quotient-effective degree after `multi-stark` graph constant folding. -/
 def AirExpr.foldedDegree [Ring F] [DecidableEq F] (e : AirExpr F) : Nat :=
-  e.fold.degree
+  e.fold.quotientDegree
+
+/-- Raw algebraic degree after `multi-stark` graph constant folding (Protocol v7 admission). -/
+def AirExpr.foldedRawDegree [Ring F] [DecidableEq F] (e : AirExpr F) : Nat :=
+  e.fold.rawDegree
+
+theorem AirExpr.foldedDegree_le_foldedRawDegree [Ring F] [DecidableEq F] (e : AirExpr F) :
+    e.foldedDegree ≤ e.foldedRawDegree :=
+  AirExpr.quotientDegree_le_rawDegree e.fold
 
 /-- Evaluate an AIR expression at a single row context in any ring `F`. -/
 def AirExpr.eval [Ring F] (mainRow nextRow prepRow : Nat → F)
@@ -225,6 +261,26 @@ theorem eval_lowerPoly [Field F] (mainRow nextRow prepRow : Nat → F)
   | add a b iha ihb => simp [lowerPoly, AirExpr.eval, Scalar.Circuit.ArithExpr.denote, iha, ihb]
   | sub a b iha ihb => simp [lowerPoly, AirExpr.eval, Scalar.Circuit.ArithExpr.denote, iha, ihb]
   | mul a b iha ihb => simp [lowerPoly, AirExpr.eval, Scalar.Circuit.ArithExpr.denote, iha, ihb]
+
+/-- Row-local lowered Aiur polynomials contain no `isTransition`, so their quotient degree
+equals `p.degree`. -/
+theorem AirExpr.quotientDegree_lowerPoly (p : Circuit.ArithExpr F) :
+    (lowerPoly p).quotientDegree = p.degree := by
+  induction p with
+  | const _ | var _ => rfl
+  | add a b iha ihb => simp [lowerPoly, Scalar.Circuit.ArithExpr.degree, iha, ihb]
+  | sub a b iha ihb => simp [lowerPoly, Scalar.Circuit.ArithExpr.degree, iha, ihb]
+  | mul a b iha ihb => simp [lowerPoly, Scalar.Circuit.ArithExpr.degree, iha, ihb]
+
+/-- Row-local lowered Aiur polynomials contain no `isTransition`, so their raw algebraic degree
+agrees identically with `p.degree` and with `quotientDegree`. -/
+theorem AirExpr.rawDegree_lowerPoly (p : Circuit.ArithExpr F) :
+    (lowerPoly p).rawDegree = p.degree := by
+  induction p with
+  | const _ | var _ => rfl
+  | add a b iha ihb => simp [lowerPoly, Scalar.Circuit.ArithExpr.degree, iha, ihb]
+  | sub a b iha ihb => simp [lowerPoly, Scalar.Circuit.ArithExpr.degree, iha, ihb]
+  | mul a b iha ihb => simp [lowerPoly, Scalar.Circuit.ArithExpr.degree, iha, ihb]
 
 /-- A Multi-STARK LogUp interaction matching `multi_stark::lookup::Lookup<Expr<Val>>`.
 `push` carries positive multiplicity `+m`; `pull` carries negated multiplicity `-m`. -/
@@ -991,6 +1047,11 @@ structure CompiledCircuit (F : Type) where
 def CompiledCircuit.quotientDegree (c : CompiledCircuit F) : Nat :=
   quotientDegreeFromMax c.maxConstraintDegree
 
+/-- Raw algebraic maximum degree across `c.constraints` (treating `isTransition` as degree `1`),
+used for Protocol v7 admission checks alongside `c.userMaxDegree` (which uses `quotientDegree`). -/
+def CompiledCircuit.rawUserMaxDegree (c : CompiledCircuit F) : Nat :=
+  c.constraints.foldl (fun acc e => max acc e.rawDegree) 0
+
 /-- Compile a `CircuitInput` into its initial `CompiledCircuit` (mirroring
 `System::new` + `graph::compile`: constant-folds constraints, drops zero
 constraints, deduplicates surviving constraints). -/
@@ -1013,6 +1074,22 @@ def compileCircuit [Ring F] [DecidableEq F] (input : CircuitInput F)
     constraintCount := zeros.length + logupConstraintCount input.lookups.length group extDegree
     userMaxDegree := userMax
     maxConstraintDegree := maxDeg }
+
+private theorem foldl_max_le_of_le {α : Type} (f g : α → Nat) (hfg : ∀ x, f x ≤ g x) :
+    ∀ (xs : List α) (a b : Nat), a ≤ b →
+      xs.foldl (fun acc x => max acc (f x)) a ≤ xs.foldl (fun acc x => max acc (g x)) b
+  | [], _, _, hab => hab
+  | x :: xs, a, b, hab =>
+      foldl_max_le_of_le f g hfg xs (max a (f x)) (max b (g x)) (max_le_max hab (hfg x))
+
+theorem compileCircuit_userMaxDegree_le_rawUserMaxDegree [Ring F] [DecidableEq F]
+    (input : CircuitInput F) (extDegree : Nat := goldilocksExtDegree) :
+    (compileCircuit input extDegree).userMaxDegree ≤
+      (compileCircuit input extDegree).rawUserMaxDegree := by
+  unfold compileCircuit CompiledCircuit.rawUserMaxDegree
+  dsimp only
+  exact foldl_max_le_of_le AirExpr.quotientDegree AirExpr.rawDegree
+    AirExpr.quotientDegree_le_rawDegree _ 0 0 le_rfl
 
 private abbrev RetuneCandidate := Nat × FftCost × Nat × Option (List Nat)
 
@@ -3769,5 +3846,64 @@ theorem lowerFullSystemWithPolicy_forall₂_lowerFullSystem {F : Type} [Field F]
   Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_forall₂_lowerFullSystem
+
+/-- ZK-aware quotient degree of a compiled circuit (`quotientDegreeFromMaxWithZk`). -/
+def CompiledCircuit.quotientDegreeWithZk {F : Type} (c : CompiledCircuit F) (isZk : Bool) : Nat :=
+  quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk
+
+/-- Protocol v7 admission predicate for a compiled circuit at blowup `2 ^ logBlowup`:
+checks both ZK-aware quotient degree `≤ 2 ^ logBlowup` and raw algebraic user constraint
+degree `≤ 2 ^ logBlowup + 1` (accounting for degree-1 `isTransition` selectors). -/
+def CompiledCircuit.v7Admitted {F : Type} (c : CompiledCircuit F)
+    (logBlowup : Nat) (isZk : Bool := true) : Bool :=
+  decide (c.quotientDegreeWithZk isZk ≤ 2 ^ logBlowup) &&
+    decide (c.rawUserMaxDegree ≤ 2 ^ logBlowup + 1)
+
+/-- Protocol v7 full-system lowering specialization: quintic extension `goldilocksV7ExtDegree = 5`,
+zero-knowledge quotient degree (`isZk = true`), and FRI-aware lookup grouping (`.friAware`). -/
+def lowerFullSystemV7 {F : Type} [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat := 3) (segmented : Bool := true)
+    (romLayout : RomLayout := .vectorized) (numQueries : Nat := 128) :
+    List (CompiledCircuit F) :=
+  lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
+    goldilocksV7ExtDegree romLayout true numQueries .friAware
+
+/-- Pointwise metadata & lookup-permutation equivalence between `lowerFullSystemV7`
+and `lowerFullSystem` at `goldilocksV7ExtDegree`. -/
+theorem lowerFullSystemV7_forall₂_lowerFullSystem {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (romLayout : RomLayout) (numQueries : Nat) :
+    List.Forall₂
+      (fun c₁ c₂ =>
+        c₁.name = c₂.name ∧
+        c₁.mainWidth = c₂.mainWidth ∧
+        c₁.preprocessed = c₂.preprocessed ∧
+        c₁.constraints = c₂.constraints ∧
+        c₁.userMaxDegree = c₂.userMaxDegree ∧
+        c₁.lookups.Perm c₂.lookups)
+      (lowerFullSystemV7 callableId plan fixedMaps romWidths logBlowup segmented romLayout numQueries)
+      (lowerFullSystem callableId plan fixedMaps romWidths logBlowup segmented
+        goldilocksV7ExtDegree romLayout) :=
+  lowerFullSystemWithPolicy_forall₂_lowerFullSystem callableId plan fixedMaps romWidths
+    logBlowup segmented goldilocksV7ExtDegree romLayout true numQueries .friAware
+
+/-- info: 'Aiur.MultiStarkSpec.AirExpr.quotientDegree_le_rawDegree' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AirExpr.quotientDegree_le_rawDegree
+
+/-- info: 'Aiur.MultiStarkSpec.AirExpr.rawDegree_lowerPoly' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AirExpr.rawDegree_lowerPoly
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemV7_forall₂_lowerFullSystem' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemV7_forall₂_lowerFullSystem
 
 end Aiur.MultiStarkSpec

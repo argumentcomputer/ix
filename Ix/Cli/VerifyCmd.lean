@@ -511,10 +511,38 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     if p.hasFlag "ixc" then
       throw (IO.userError "Aiur compression currently accepts CheckEnv proofs, not --ixc catalog proofs")
     let _ ← AiurCompression.options p
+  let inspectProofShape : IO (Bool × Bool) := do
+    let mut anyShrunk := false
+    let mut anyZk := false
+    for input in p.variableArgsAs! String do
+      let payload? : Option ByteArray ←
+        if let .ok (_, wrapper) ← (Compression.readProofInput input).toBaseIO then
+          pure (some wrapper.proof)
+        else if let .ok raw ← (readBytesInput input).toBaseIO then
+          pure (some raw)
+        else
+          pure none
+      if let some bs := payload? then
+        let isWhir := StarkShrinker.isCertiWhir bs
+        let isShrunk := StarkShrinker.isShrunk bs || isWhir
+        if isShrunk then anyShrunk := true
+        let isZk :=
+          if isWhir then StarkShrinker.isCertiWhirZk bs
+          else if FormalAggregate.isV7ZkEnvelopeHeader bs then true
+          else isShrunk && (StarkShrinker.aiurEnvelopeIsZk bs == some true)
+        if isZk then anyZk := true
+    return (anyShrunk, anyZk)
   if p.hasFlag "aggregate" then
+    let (anyShrunk, anyZk) ← inspectProofShape
     if let some ixc := (p.flag? "ixc").map (·.as! String) then
-      return ← reportPairedElab .R42 (← CatalogAggregate.verifyCatalog p ixc vcfg devMode)
-    return ← reportPairedElab .R35 (← FormalAggregate.verify p legacyMode vcfg devMode)
+      let catPathId :=
+        if pairedElab?.isSome && !legacyMode then AcceptPathId.R26
+        else AcceptPathId.forAggregateVerify legacyMode true anyZk anyShrunk (p.hasFlag "root-only")
+      return ← reportPairedElab catPathId (← CatalogAggregate.verifyCatalog p ixc vcfg devMode)
+    let aggrPathId :=
+      if pairedElab?.isSome && !legacyMode && !anyZk && !anyShrunk then AcceptPathId.R26
+      else AcceptPathId.forAggregateVerify legacyMode false anyZk anyShrunk (p.hasFlag "root-only")
+    return ← reportPairedElab aggrPathId (← FormalAggregate.verify p legacyMode vcfg devMode)
   let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
@@ -573,6 +601,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if StarkShrinker.isCertiWhir wrapper.proof then StarkShrinker.isCertiWhirZk wrapper.proof
       else (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
     pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
+  let shrunkPathIdRef ← IO.mkRef (none : Option AcceptPathId)
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
     if Ix.Cert.Whir.isWhirV2EnvelopePrefix wrapper.proof then
@@ -591,14 +620,36 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
         (Address.blake3 (Ix.Claim.ser wrapper.claim)))
       IO.println stmt
       let pathId := if hdr.zk then AcceptPathId.R30 else AcceptPathId.R27
+      shrunkPathIdRef.set (some pathId)
       return routeExit pathId exitOk
     else if StarkShrinker.isCertiWhir wrapper.proof then
+      let isZk := StarkShrinker.isCertiWhirZk wrapper.proof
+      shrunkPathIdRef.set (some (if isZk then AcceptPathId.R30 else AcceptPathId.R27))
       FormalAggregate.verifyCertiWhirProofWith addr wrapper stmt vctx
         (diagnosticPcsOnly := diagPcsOnly)
     else
+      let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+      shrunkPathIdRef.set (some (if isZk then AcceptPathId.R30 else AcceptPathId.R27))
       FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
-  reportPairedElab .R01 (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute)
-    (vcfg := vcfg))
+  let (anyShrunk, anyZk) ← inspectProofShape
+  let rc ← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute) (vcfg := vcfg)
+  let nonAggrPathId :=
+    match ← shrunkPathIdRef.get with
+    | some pid => pid
+    | none =>
+      AcceptPathId.forNonAggregateVerify
+        (legacyMode := legacyMode)
+        (devMode := devMode)
+        (isZk := anyZk)
+        (isShrunk := anyShrunk)
+        (isPureLean := p.hasFlag "ixvm-vk")
+        (isQrom64 := p.hasFlag BatchVerifier.qrom64Flag)
+        (isPartitionOnly := p.hasFlag "partition-only")
+        (isIxvmA := !FormalAiur.compiledIxvmSelected p)
+        (isRustVerifier := p.hasFlag BatchVerifier.rustFlag)
+        (isDevKeys := p.hasFlag "dev-keys")
+        (isPairedElab := pairedElab?.isSome)
+  reportPairedElab nonAggrPathId rc
 
 def runVerifyCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
   runVerifyCore p false false hooks

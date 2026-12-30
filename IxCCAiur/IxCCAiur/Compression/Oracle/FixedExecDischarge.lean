@@ -44,7 +44,7 @@ open Aiur.Generic.Derive MultiStarkSource.Derive Lean Elab Command in
 run_cmd do
   let targetNs := "RefineG.FixedShapesG.Paths"
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let .ok nt := ObsG.nameTable MultiStark.F | throwError "bad name table"
   let env ← getEnv
@@ -128,8 +128,9 @@ open CallsLogBase
 open Oracle.ObsFnGBridge
 open Oracle.RelativizedAggrCore
 open Refine (Canon natV FieldArgsBounded callBound)
-open Refine.Aggr (WordsCanon wordsV keyDigest allowedV allowedA addrWords_canon
-  keyDigest_canon wordsV_inj proj8_wordsV ofUInt8List_eq_ofBytes)
+open Refine.Aggr (WordsCanon wordsV keyDigest wordsV_inj proj8_wordsV ofUInt8List_eq_ofBytes)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 AllowedParams64 allowedV64 allowedA64 b2m16Addr
+  b2m16KeyDigest b2m16KeyDigest_canon)
 open Refine.Aggr.FixedBatch (encoded)
 open Refine.Aggr.FixedAllowed (params indexAt)
 open Refine.Aggr.FixedDispatch (lookup_of_match)
@@ -286,11 +287,15 @@ run_cmd do
               if isZeroEq fieldTys[ei]! y then
                 return some (si, mi, ei)
     return none
-  let mkPat (n : Nat) (named : List (Nat × String)) : String :=
-    let parts := (List.range n).map fun i =>
+  let isHeapEdge (ty : Lean.Expr) : Bool :=
+    ty.isAppOfArity ``Aiur.Generic.SourceSemantics.ObsFnG 14 ||
+    ty.isAppOfArity ``Aiur.Heap.Extends 3 ||
+    (ty.isAppOfArity ``Eq 3 && ty.getAppArgs[0]!.isAppOf ``Aiur.Heap)
+  let mkPat (fTys : Array Lean.Expr) (named : List (Nat × String)) : String :=
+    let parts := (List.range fTys.size).map fun i =>
       match named.lookup i with
       | some s => s
-      | none => "_"
+      | none => if isHeapEdge fTys[i]! then s!"he{i}" else "_"
     " ".intercalate parts
   let baseNs := `RefineG.FixedShapesG.Paths
   let mut code := ""
@@ -362,36 +367,36 @@ run_cmd do
         | "wrap" =>
           let c0 := childIdxs[0]!; let cmp0 := cmpIdxs[0]!
           named := (c0, "c0") :: (cmp0, "cmp0") :: named
-          pure s!"exact ⟨_, _, _, _, _, _, _, _, _, _, _, c0, cmp0, by rw [hcs]; solve_call_sub, {pLogStr c0}⟩"
+          pure s!"exact ⟨_, _, _, _, _, _, _, _, _, _, _, c0, cmp0, by rw [hcs]; solve_call_sub, {pLogStr c0}, by solve_heap_extendsG⟩"
         | "two_child" =>
           let c0 := childIdxs[0]!; let c1 := childIdxs[1]!
           named := (c0, "c0") :: (c1, "c1") :: named
-          pure s!"exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, c0, c1, by rw [hcs]; solve_call_sub, {pLogStr c0}, by rw [hcs]; solve_call_sub, {pLogStr c1}⟩"
+          pure s!"exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, c0, c1, by rw [hcs]; solve_call_sub, {pLogStr c0}, by rw [hcs]; solve_call_sub, {pLogStr c1}, by solve_heap_extendsG, by solve_heap_extendsG⟩"
         | "one_child" =>
           let c0 := childIdxs[0]!
           named := (c0, "c0") :: named
-          pure s!"exact ⟨_, _, _, _, _, _, c0, by rw [hcs]; solve_call_sub, {pLogStr c0}⟩"
+          pure s!"exact ⟨_, _, _, _, _, _, c0, by rw [hcs]; solve_call_sub, {pLogStr c0}, by solve_heap_extendsG⟩"
         | "two_range" =>
           let c0 := rangeIdxs[0]!; let c1 := rangeIdxs[1]!
           named := (c0, "c0") :: (c1, "c1") :: named
-          pure s!"exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, c0, c1, by rw [hcs]; solve_call_sub, {pLogStr c0}, by rw [hcs]; solve_call_sub, {pLogStr c1}⟩"
+          pure s!"exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, c0, c1, by rw [hcs]; solve_call_sub, {pLogStr c0}, by rw [hcs]; solve_call_sub, {pLogStr c1}, by solve_heap_extendsG, by solve_heap_extendsG⟩"
         | "one_range" =>
           let c0 := rangeIdxs[0]!
           named := (c0, "c0") :: named
-          pure s!"exact ⟨_, _, _, _, _, _, c0, by rw [hcs]; solve_call_sub, {pLogStr c0}⟩"
+          pure s!"exact ⟨_, _, _, _, _, _, c0, by rw [hcs]; solve_call_sub, {pLogStr c0}, by solve_heap_extendsG⟩"
         | "bridge" =>
           let c0 := childIdxs[0]!
           let some k0 := obsArg0 fTys[c0]! | throwError "no arg0 in {cName}"
           let some (si, mi, ei) := findBitTriple fTys k0 | throwError "no bit triple in {cName}"
           named := (c0, "c0") :: (si, "sb") :: (mi, "mb") :: (ei, "eb") :: named
-          pure s!"have ⟨b, hb⟩ := bit_of_sub_mul sb mb eb; rw [hb] at c0; exact ⟨b, _, _, _, _, _, _, c0, by rw [hcs]; solve_call_sub, {pLogStr c0}⟩"
+          pure s!"have ⟨b, hb⟩ := bit_of_sub_mul sb mb eb; rw [hb] at c0; exact ⟨b, _, _, _, _, _, _, c0, by rw [hcs]; solve_call_sub, {pLogStr c0}, by solve_heap_extendsG⟩"
         | "dyn" =>
           if brIdxs.isEmpty then
             pure "exact Or.inl trivial"
           else
             let b0 := brIdxs[0]!
             named := (b0, "br0") :: named
-            pure s!"exact Or.inr ⟨_, _, _, _, _, _, _, _, br0, by rw [hcs]; solve_call_sub, {pLogStr b0}⟩"
+            pure s!"exact Or.inr ⟨_, _, _, _, _, _, _, _, br0, by rw [hcs]; solve_call_sub, {pLogStr b0}, by solve_heap_extendsG⟩"
         | "eval" =>
           let c0 := childIdxs[0]!; let c1 := childIdxs[1]!
           let some k0 := obsArg0 fTys[c0]! | throwError "no arg0 L in {cName}"
@@ -400,9 +405,9 @@ run_cmd do
           let some (si1, mi1, ei1) := findBitTriple fTys k1 | throwError "no bit triple R in {cName}"
           named := (c0, "c0") :: (c1, "c1") :: (si0, "sb0") :: (mi0, "mb0") :: (ei0, "eb0") ::
             (si1, "sb1") :: (mi1, "mb1") :: (ei1, "eb1") :: named
-          pure s!"have ⟨lb, hlb⟩ := bit_of_sub_mul sb0 mb0 eb0; have ⟨rb, hrb⟩ := bit_of_sub_mul sb1 mb1 eb1; rw [hlb] at c0; rw [hrb] at c1; exact ⟨lb, rb, _, _, _, _, _, _, _, _, _, _, _, _, c0, c1, by rw [hcs]; solve_call_sub, {pLogStr c0}, by rw [hcs]; solve_call_sub, {pLogStr c1}⟩"
+          pure s!"have ⟨lb, hlb⟩ := bit_of_sub_mul sb0 mb0 eb0; have ⟨rb, hrb⟩ := bit_of_sub_mul sb1 mb1 eb1; rw [hlb] at c0; rw [hrb] at c1; exact ⟨lb, rb, _, _, _, _, _, _, _, _, _, _, _, _, c0, c1, by rw [hcs]; solve_call_sub, {pLogStr c0}, by rw [hcs]; solve_call_sub, {pLogStr c1}, by solve_heap_extendsG, by solve_heap_extendsG⟩"
         | _ => throwError "bad kind"
-        pure s!"    | {ctorShort} {mkPat fields.size named} => {body}\n"
+        pure s!"    | {ctorShort} {mkPat fTys named} => {body}\n"
       arms := arms ++ arm
     let oneArg := if hasOne then
       "(oneOk : Refine.Aggr.FixedBinding.one s = some (.tuple [.field 1,.field 0,.field 0,.field 0,.field 0,.field 0,.field 0,.field 0])) "
@@ -415,7 +420,7 @@ run_cmd do
         "(u2 v2 : Heap F) (r2 : SourceValue F) (ds2 : List (Call F)) (lg2 : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [kind, k1, dv, da, vi, ai, ad] u1 ch1 v1 ds1 lg1 ∧ " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_assert_digest\" [ch1, od] u2 r2 v2 ds2 lg2 ∧ " ++
-        "ds1 ⊆ cs ∧ lg1 <:+: log"
+        "ds1 ⊆ cs ∧ lg1 <:+: log ∧ Heap.Extends h u1"
       | "two_child" =>
         let (lkR, rkR) :=
           if shortName == "aggr_pair" || shortName == "aggr_pair_structural" then ("lk", "rk")
@@ -425,35 +430,35 @@ run_cmd do
         "(uR vR : Heap F) (oR : SourceValue F) (dsR : List (Call F)) (lgR : List V6Entry), " ++
         s!"ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [{lkR}, kL, dv, da, vi, ai, ad] uL oL vL dsL lgL ∧ " ++
         s!"ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [{rkR}, kR, dv, da, vi, ai, ad] uR oR vR dsR lgR ∧ " ++
-        "dsL ⊆ cs ∧ lgL <:+: log ∧ dsR ⊆ cs ∧ lgR <:+: log"
+        "dsL ⊆ cs ∧ lgL <:+: log ∧ dsR ⊆ cs ∧ lgR <:+: log ∧ Heap.Extends h uL ∧ Heap.Extends h uR"
       | "one_child" =>
         "∃ (k0 : SourceValue F) (u0 v0 : Heap F) (o0 : SourceValue F) (ds0 : List (Call F)) (lg0 : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [(.field 1), k0, dv, da, vi, ai, ad] u0 o0 v0 ds0 lg0 ∧ " ++
-        "ds0 ⊆ cs ∧ lg0 <:+: log"
+        "ds0 ⊆ cs ∧ lg0 <:+: log ∧ Heap.Extends h u0"
       | "two_range" =>
         "∃ (kL kR : SourceValue F) (uL vL : Heap F) (oL : SourceValue F) (dsL : List (Call F)) (lgL : List V6Entry) " ++
         "(uR vR : Heap F) (oR : SourceValue F) (dsR : List (Call F)) (lgR : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_range\" [kL, dv, da, vi, ai, ad] uL oL vL dsL lgL ∧ " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_range\" [kR, dv, da, vi, ai, ad] uR oR vR dsR lgR ∧ " ++
-        "dsL ⊆ cs ∧ lgL <:+: log ∧ dsR ⊆ cs ∧ lgR <:+: log"
+        "dsL ⊆ cs ∧ lgL <:+: log ∧ dsR ⊆ cs ∧ lgR <:+: log ∧ Heap.Extends h uL ∧ Heap.Extends h uR"
       | "one_range" =>
         "∃ (k0 : SourceValue F) (u0 v0 : Heap F) (o0 : SourceValue F) (ds0 : List (Call F)) (lg0 : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_range\" [k0, dv, da, vi, ai, ad] u0 o0 v0 ds0 lg0 ∧ " ++
-        "ds0 ⊆ cs ∧ lg0 <:+: log"
+        "ds0 ⊆ cs ∧ lg0 <:+: log ∧ Heap.Extends h u0"
       | "bridge" =>
         "∃ (b : Bool) (k0 : SourceValue F) (u0 v0 : Heap F) (o0 : SourceValue F) (ds0 : List (Call F)) (lg0 : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [Refine.Aggr.FixedParent.tag b, k0, dv, da, vi, ai, ad] u0 o0 v0 ds0 lg0 ∧ " ++
-        "ds0 ⊆ cs ∧ lg0 <:+: log"
+        "ds0 ⊆ cs ∧ lg0 <:+: log ∧ Heap.Extends h u0"
       | "dyn" =>
         "True ∨ ∃ (sp bd ct : SourceValue F) (u0 v0 : Heap F) (o0 : SourceValue F) (ds0 : List (Call F)) (lg0 : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_verify_bridge_cert\" [sp, bd, ct, dv, da, vi, ai, ad] u0 o0 v0 ds0 lg0 ∧ " ++
-        "ds0 ⊆ cs ∧ lg0 <:+: log"
+        "ds0 ⊆ cs ∧ lg0 <:+: log ∧ Heap.Extends h u0"
       | "eval" =>
         "∃ (lb rb : Bool) (kL kR : SourceValue F) (uL vL : Heap F) (oL : SourceValue F) (dsL : List (Call F)) (lgL : List V6Entry) " ++
         "(uR vR : Heap F) (oR : SourceValue F) (dsR : List (Call F)) (lgR : List V6Entry), " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [Refine.Aggr.FixedParent.tag lb, kL, dv, da, vi, ai, ad] uL oL vL dsL lgL ∧ " ++
         "ObsFnV6 s.world G \"Aggregation::aggr_child_check_env_digest\" [Refine.Aggr.FixedParent.tag rb, kR, dv, da, vi, ai, ad] uR oR vR dsR lgR ∧ " ++
-        "dsL ⊆ cs ∧ lgL <:+: log ∧ dsR ⊆ cs ∧ lgR <:+: log"
+        "dsL ⊆ cs ∧ lgL <:+: log ∧ dsR ⊆ cs ∧ lgR <:+: log ∧ Heap.Extends h uL ∧ Heap.Extends h uR"
       | _ => "False"
     code := code ++
       s!"private theorem extract_{shortName} \{s : Source F} \{G : ByteOracleFn} " ++
@@ -481,16 +486,16 @@ def FixedSlotSideConds (kA : Key) (idxA : ℕ) (k : Digest × Digest) (c : ByteN
 containment inside the parent's `ObsFnV6` oracle trace `log`. -/
 theorem recover_fixedChildExec_of_childG {G : ByteOracleFn}
     {kA kV : Key} {idxA : ℕ} {k : Digest × Digest}
-    {kb : ByteArray} {ap : AllowedParams} {ad cd : Digest32Words}
+    {kb : ByteArray} {ap : AllowedParams64} {ad cd : Digest32Words}
     {recursive : Bool} {log : List V6Entry}
-    (hpinA : ap.selfVkDigest = keyDigest (setupVkA kA k).data.toList)
+    (hpinA : ap.selfVkAddr = b2m16Addr (setupVkA kA k).data.toList)
     (hkbV : kb = setupVkV kV k)
     (hvm : ∀ (cb pb : ByteArray), IsVmNode kA kV (kb, cb, pb))
     (hck : WireBridge.FixedChild.checkKey kb = true)
     (hcon : TraceConsistent G log)
     (hc : ChildG G kb ap ad recursive cd log)
     (hrecSide : recursive = true →
-      ∀ (ck cb pb : ByteArray), keyDigest ck.data.toList = ap.selfVkDigest →
+      ∀ (ck cb pb : ByteArray), b2m16Addr ck.data.toList = ap.selfVkAddr →
         BoundClaim ap.aggrIdx (ck, cb, pb) ad cd →
         FixedSlotSideConds kA idxA k (ck, cb, pb))
     (hleafSize : recursive = false →
@@ -501,19 +506,25 @@ theorem recover_fixedChildExec_of_childG {G : ByteOracleFn}
       (∀ e ∈ childTr, e ∈ log) := by
   cases recursive with
   | true =>
-    obtain ⟨ck, cb, pb, hdk, -, hbc, hacc, hlog, -⟩ := hc
+    obtain ⟨ck, cb, pb, hdk, -, hbc, hcore, hlog, -⟩ := hc
     obtain ⟨hszK, hszP, hnocolA, haggrOk⟩ := hrecSide rfl ck cb pb hdk hbc
     have hvk : ck = setupVkA kA k := hnocolA (hdk.trans hpinA)
     obtain ⟨hentry, hcl, hone⟩ := haggrOk hvk
-    have hacc' : aggrVerifyChildBytesG G 1 ap.ixvmVkDigest ap.selfVkDigest
+    have hcore' : verifyBatchBytesCoreG G 1
         (ofBytes ck.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 := by
-      simpa only [ofUInt8List_eq_ofBytes] using hacc
-    have hsub : ∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 ap.ixvmVkDigest ap.selfVkDigest
+      simpa only [ofUInt8List_eq_ofBytes] using hcore
+    have hacc' : aggrVerifyChildBytesG G 1 (keyDigest ck.data.toList) (keyDigest ck.data.toList)
+        (ofBytes ck.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 :=
+      aggrVerifyChildBytesG_self_of_core (c := (ck, cb, pb)) hcore'
+    have hsub : ∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 (keyDigest ck.data.toList)
+        (keyDigest ck.data.toList)
         (ofBytes ck.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList)).2,
         e ∈ log := by
-      simpa only [ofUInt8List_eq_ofBytes] using hlog
+      rw [aggrVerifyChildBytesGWithLog_self_snd_eq G 1 (ck, cb, pb)]
+      simpa only [childTraceCore, ofUInt8List_eq_ofBytes] using hlog
     refine ⟨(ck, cb, pb), log,
-      .aggr 1 ap.ixvmVkDigest ap.selfVkDigest hvk hszK hszP hacc' hone hcl hentry hcon hsub,
+      .aggr 1 (keyDigest ck.data.toList) (keyDigest ck.data.toList) hvk hszK hszP hacc' hone hcl
+        hentry hcon hsub,
       fun _ h => h⟩
   | false =>
     obtain ⟨-, cb, B, -, hsz, -, -, hfit⟩ := hc
@@ -526,7 +537,7 @@ theorem recover_fixedChildExec_of_childG {G : ByteOracleFn}
 
 /-- A recovered child slot from an `ObsFnV6 s.world G` parent execution, carrying `ChildG` with
 query-log inclusion inside the parent's trace `log`. -/
-def ChildSlotG (G : ByteOracleFn) (kb : ByteArray) (ap : AllowedParams) (ad : Digest32Words)
+def ChildSlotG (G : ByteOracleFn) (kb : ByteArray) (ap : AllowedParams64) (ad : Digest32Words)
     (log : List V6Entry) : Type :=
   { sl : Bool × Digest32Words // ChildG G kb ap ad sl.1 sl.2 log }
 
@@ -549,34 +560,35 @@ theorem fixedChildSlots_of_parent_observedG
     (hBound : FieldArgsBounded cs callBound)
     (hSamp : SampleBoundG G 64 cs) :
     ∃ (blob : List UInt8) (shape : Nat) (slots : List (Bool × Digest32Words)),
-      blob.length = 80 ∧ ad = keyDigest blob ∧ shape < 19 ∧ slots.length ≤ 2 ∧
+      blob.length = 144 ∧ ad = b2m16KeyDigest blob ∧ shape < 19 ∧ slots.length ≤ 2 ∧
       ∀ sl ∈ slots, ChildG G kb (params blob) ad sl.1 sl.2 log := by
   simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true] at hShapes
   obtain ⟨⟨⟨hEntry, hPair⟩, hBind⟩, hRange⟩ := hShapes
-  obtain ⟨blob, hblen, hadEq, hvi, hai, shape, m, calls, slog, hlt, hsub, hinf, -, hObs⟩ :=
-    fixed_entry_observedGF hEntry hOb
-  have had : ad = keyDigest blob := wordsV_inj hAuth (keyDigest_canon blob) hadEq
+  obtain ⟨blob, hblen, hadEq, hvi, hai, shape, vAddr, aAddr, m, calls, slog, hlt, hsub, hinf,
+    hvRep, haRep, -, hObs⟩ := fixed_entry_observedGF hEntry hOb
+  have had : ad = b2m16KeyDigest blob := wordsV_inj hAuth (b2m16KeyDigest_canon blob) hadEq
   subst had
   let ap := params blob
   have hArgs := hBound.mono hsub
   have hSamp' : SampleBoundG G 64 calls := hSamp.mono fun c hc => hsub hc
   have hStep : ∀ (rec : Bool) {key out : SourceValue F} {u v : Heap F}
       {ds : List (Call F)} {lg : List V6Entry},
+      Heap.Extends m u →
       ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-        [Refine.Aggr.FixedParent.tag rec, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-          natV ap.verifyIdx, natV ap.aggrIdx, wordsV (keyDigest blob)] u out v ds lg →
+        [Refine.Aggr.FixedParent.tag rec, key, vAddr, aAddr,
+          natV ap.verifyIdx, natV ap.aggrIdx, wordsV (b2m16KeyDigest blob)] u out v ds lg →
       ds ⊆ calls → lg <:+: slog →
-      ∃ d, out = wordsV d ∧ WordsCanon d ∧ ChildG G kb ap (keyDigest blob) rec d log := by
-    intro rec key out u v ds lg hcall hds hlg
+      ∃ d, out = wordsV d ∧ WordsCanon d ∧ ChildG G kb ap (b2m16KeyDigest blob) rec d log := by
+    intro rec key out u v ds lg hExt hcall hds hlg
     obtain ⟨d, hd, hcd, hcg⟩ := fixed_parent_observedGF_closed hChecks hPolFree hChFree hShardFree
-      hValid hTable hKlen (addrWords_canon _) (addrWords_canon _) hvi hai hAuth (Nat.le_refl 64)
+      hValid hTable hKlen (hvRep.mono hExt) (haRep.mono hExt) hvi hai hAuth (Nat.le_refl 64)
       rec hcall (hArgs.mono hds) (hSamp'.mono fun c hc => hds hc)
     refine ⟨d, hd, hcd, ?_⟩
     have hlgAll : lg <:+: log := hlg.trans hinf
     cases rec with
     | true =>
-      obtain ⟨ck, cb, pb, hdk, hcsz, hbc, hacc, hl, hw⟩ := hcg
-      exact ⟨ck, cb, pb, hdk, hcsz, hbc, hacc, fun e he => hlgAll.subset (hl e he), hw⟩
+      obtain ⟨ck, cb, pb, hdk, hcsz, hbc, hcore, hl, hw⟩ := hcg
+      exact ⟨ck, cb, pb, hdk, hcsz, hbc, hcore, fun e he => hlgAll.subset (hl e he), hw⟩
     | false =>
       obtain ⟨hp, cb, B, hrf, hsz, hl1, hl2, hfit⟩ := hcg
       exact ⟨hp, cb, B, hrf, hsz, fun e he => hlgAll.subset (hl1 e he),
@@ -585,16 +597,16 @@ theorem fixedChildSlots_of_parent_observedG
           ⟨h1, h2, h3, fun e he => hlgAll.subset (h4 e he), h5⟩⟩
   have hWrap : ∀ (rec : Bool),
       ObsFnV6 s.world G "Aggregation::aggr_wrap"
-        [Refine.Aggr.FixedParent.tag rec, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-          natV ap.verifyIdx, natV ap.aggrIdx, wordsV (keyDigest blob), wordsV od]
+        [Refine.Aggr.FixedParent.tag rec, vAddr, aAddr,
+          natV ap.verifyIdx, natV ap.aggrIdx, wordsV (b2m16KeyDigest blob), wordsV od]
         m r t calls slog →
-      ChildG G kb ap (keyDigest blob) rec od log := by
+      ChildG G kb ap (b2m16KeyDigest blob) rec od log := by
     intro rec hrun
     have hcode := hPair
     simp only [Refine.Aggr.FixedPair.check, Bool.and_eq_true] at hcode
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, dispatch, compare, hds, hlg⟩ :=
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, dispatch, compare, hds, hlg, hExt⟩ :=
       extract_aggr_wrap (lookup_of_match hcode.1.1.1) hrun
-    obtain ⟨d, hd, hcd, hcg⟩ := hStep rec dispatch hds hlg
+    obtain ⟨d, hd, hcd, hcg⟩ := hStep rec hExt dispatch hds hlg
     have hcmp := drop_assert_digest hPair compare
     rw [hd] at hcmp
     have heq : d = od := proj8_wordsV hcd hOut (digest_proj hcmp).1
@@ -602,41 +614,42 @@ theorem fixedChildSlots_of_parent_observedG
   have hPairRun : ∀ (lb rb : Bool),
       (ObsFnV6 s.world G "Aggregation::aggr_pair"
           [Refine.Aggr.FixedParent.tag lb, Refine.Aggr.FixedParent.tag rb,
-            wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-            natV ap.aggrIdx, wordsV (keyDigest blob), wordsV od] m r t calls slog ∨
+            vAddr, aAddr, natV ap.verifyIdx,
+            natV ap.aggrIdx, wordsV (b2m16KeyDigest blob), wordsV od] m r t calls slog ∨
        ObsFnV6 s.world G "Aggregation::aggr_pair_structural"
           [Refine.Aggr.FixedParent.tag lb, Refine.Aggr.FixedParent.tag rb,
-            wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-            natV ap.aggrIdx, wordsV (keyDigest blob), wordsV od] m r t calls slog) →
-      ∃ dL dR, ChildG G kb ap (keyDigest blob) lb dL log ∧
-        ChildG G kb ap (keyDigest blob) rb dR log := by
+            vAddr, aAddr, natV ap.verifyIdx,
+            natV ap.aggrIdx, wordsV (b2m16KeyDigest blob), wordsV od] m r t calls slog) →
+      ∃ dL dR, ChildG G kb ap (b2m16KeyDigest blob) lb dL log ∧
+        ChildG G kb ap (b2m16KeyDigest blob) rb dR log := by
     intro lb rb hrun
     have hcode := hPair
     simp only [Refine.Aggr.FixedPair.check, Bool.and_eq_true] at hcode
     rcases hrun with hP | hS
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, dLc, dRc, hsL, hlL, hsR, hlR⟩ :=
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, dLc, dRc, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
         extract_aggr_pair (lookup_of_match hcode.1.1.2) hP
-      obtain ⟨dL, -, -, hL⟩ := hStep lb dLc hsL hlL
-      obtain ⟨dR, -, -, hR⟩ := hStep rb dRc hsR hlR
+      obtain ⟨dL, -, -, hL⟩ := hStep lb hExtL dLc hsL hlL
+      obtain ⟨dR, -, -, hR⟩ := hStep rb hExtR dRc hsR hlR
       exact ⟨dL, dR, hL, hR⟩
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, dLc, dRc, hsL, hlL, hsR, hlR⟩ :=
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, dLc, dRc, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
         extract_aggr_pair_structural (lookup_of_match hcode.1.2) hS
-      obtain ⟨dL, -, -, hL⟩ := hStep lb dLc hsL hlL
-      obtain ⟨dR, -, -, hR⟩ := hStep rb dRc hsR hlR
+      obtain ⟨dL, -, -, hL⟩ := hStep lb hExtL dLc hsL hlL
+      obtain ⟨dR, -, -, hR⟩ := hStep rb hExtR dRc hsR hlR
       exact ⟨dL, dR, hL, hR⟩
   have hRangeChild : ∀ {key : SourceValue F} {u v : Heap F} {res : SourceValue F}
       {ds : List (Call F)} {lg : List V6Entry},
+      Heap.Extends m u →
       ObsFnV6 s.world G "Aggregation::aggr_child_range"
-        [key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-          natV ap.aggrIdx, wordsV (keyDigest blob)] u res v ds lg →
+        [key, vAddr, aAddr, natV ap.verifyIdx,
+          natV ap.aggrIdx, wordsV (b2m16KeyDigest blob)] u res v ds lg →
       ds ⊆ calls → lg <:+: slog →
-      ∃ d, ChildG G kb ap (keyDigest blob) true d log := by
-    intro key u v res ds lg hcr hds hlg
+      ∃ d, ChildG G kb ap (b2m16KeyDigest blob) true d log := by
+    intro key u v res ds lg hExt hcr hds hlg
     have hrc := hRange
     simp only [Refine.Aggr.FixedRangeEntry.check, Bool.and_eq_true] at hrc
-    obtain ⟨_, _, _, _, _, _, dc, hs0, hl0⟩ :=
+    obtain ⟨_, _, _, _, _, _, dc, hs0, hl0, hExt0⟩ :=
       extract_aggr_child_range (lookup_of_match hrc.1.1.1.1.1.1.1.1) hcr
-    obtain ⟨d, -, -, hcg⟩ := hStep true dc (List.Subset.trans hs0 hds) (hl0.trans hlg)
+    obtain ⟨d, -, -, hcg⟩ := hStep true (hExt.trans hExt0) dc (List.Subset.trans hs0 hds) (hl0.trans hlg)
     exact ⟨d, hcg⟩
   have hcodeBind := hBind
   simp only [Refine.Aggr.FixedBinding.check, Bool.and_eq_true, decide_eq_true_eq] at hcodeBind
@@ -680,58 +693,59 @@ theorem fixedChildSlots_of_parent_observedG
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
   · exact ⟨blob, 10, [], hblen, rfl, by omega, by simp, fun _ h => nomatch h⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR⟩ :=
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
       extract_aggr_range_join (lookup_of_match hcodeRange.1.1.1.1.1.2) hObs
-    obtain ⟨dL, hL⟩ := hRangeChild cL hsL hlL
-    obtain ⟨dR, hR⟩ := hRangeChild cR hsR hlR
+    obtain ⟨dL, hL⟩ := hRangeChild hExtL cL hsL hlL
+    obtain ⟨dR, hR⟩ := hRangeChild hExtR cR hsR hlR
     exact ⟨blob, 11, [(true, dL), (true, dR)], hblen, rfl, by omega, by simp,
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
-  · obtain ⟨_, _, _, _, _, _, cL, hsL, hlL⟩ :=
+  · obtain ⟨_, _, _, _, _, _, cL, hsL, hlL, hExtL⟩ :=
       extract_aggr_range_root (lookup_of_match hcodeRange.1.1.1.1.2) hObs
-    obtain ⟨dL, hL⟩ := hRangeChild cL hsL hlL
+    obtain ⟨dL, hL⟩ := hRangeChild hExtL cL hsL hlL
     exact ⟨blob, 12, [(true, dL)], hblen, rfl, by omega, by simp,
       fun sl hsl => by cases List.mem_singleton.mp hsl; exact hL⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR⟩ :=
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
       extract_aggr_discharge_binding (lookup_of_match hcodeBind.1.1.1.1.1.1.1) hObs
-    obtain ⟨dL, -, -, hL⟩ := hStep false cL hsL hlL
-    obtain ⟨dR, -, -, hR⟩ := hStep false cR hsR hlR
+    obtain ⟨dL, -, -, hL⟩ := hStep false hExtL cL hsL hlL
+    obtain ⟨dR, -, -, hR⟩ := hStep false hExtR cR hsR hlR
     exact ⟨blob, 13, [(false, dL), (false, dR)], hblen, rfl, by omega, by simp,
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR⟩ :=
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
       extract_aggr_discharge_binding (lookup_of_match hcodeBind.1.1.1.1.1.1.1) hObs
-    obtain ⟨dL, -, -, hL⟩ := hStep true cL hsL hlL
-    obtain ⟨dR, -, -, hR⟩ := hStep false cR hsR hlR
+    obtain ⟨dL, -, -, hL⟩ := hStep true hExtL cL hsL hlL
+    obtain ⟨dR, -, -, hR⟩ := hStep false hExtR cR hsR hlR
     exact ⟨blob, 14, [(true, dL), (false, dR)], hblen, rfl, by omega, by simp,
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR⟩ :=
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
       extract_aggr_cross_binding (lookup_of_match hcodeBind.1.1.1.1.1.1.2) hObs
-    obtain ⟨dL, -, -, hL⟩ := hStep true cL hsL hlL
-    obtain ⟨dR, -, -, hR⟩ := hStep true cR hsR hlR
+    obtain ⟨dL, -, -, hL⟩ := hStep true hExtL cL hsL hlL
+    obtain ⟨dR, -, -, hR⟩ := hStep true hExtR cR hsR hlR
     exact ⟨blob, 15, [(true, dL), (true, dR)], hblen, rfl, by omega, by simp,
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR⟩ :=
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
       extract_aggr_catalog_join (lookup_of_match hcodeBind.1.1.1.1.1.2) hObs
-    obtain ⟨dL, -, -, hL⟩ := hStep true cL hsL hlL
-    obtain ⟨dR, -, -, hR⟩ := hStep true cR hsR hlR
+    obtain ⟨dL, -, -, hL⟩ := hStep true hExtL cL hsL hlL
+    obtain ⟨dR, -, -, hR⟩ := hStep true hExtR cR hsR hlR
     exact ⟨blob, 16, [(true, dL), (true, dR)], hblen, rfl, by omega, by simp,
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
   · rcases extract_aggr_dynamic_link hcodeBind.1.2 (lookup_of_match hcodeBind.1.1.1.1.2) hObs with
-      _ | ⟨_, _, _, _, _, _, _, _, br0, hsB, hlB⟩
+      _ | ⟨_, _, _, _, _, _, _, _, br0, hsB, hlB, hExtB⟩
     · exact ⟨blob, 17, [], hblen, rfl, by omega, by simp, fun _ h => nomatch h⟩
-    · obtain ⟨b, _, _, _, _, _, _, c0, hs0, hl0⟩ :=
+    · obtain ⟨b, _, _, _, _, _, _, c0, hs0, hl0, hExt0⟩ :=
         extract_aggr_verify_bridge_cert (lookup_of_match hcodeBind.1.1.1.2) br0
-      obtain ⟨d, -, -, hcg⟩ := hStep b c0 (List.Subset.trans hs0 hsB) (hl0.trans hlB)
+      obtain ⟨d, -, -, hcg⟩ :=
+        hStep b (hExtB.trans hExt0) c0 (List.Subset.trans hs0 hsB) (hl0.trans hlB)
       exact ⟨blob, 17, [(b, d)], hblen, rfl, by omega, by simp,
         fun sl hsl => by cases List.mem_singleton.mp hsl; exact hcg⟩
-  · obtain ⟨lb, rb, _, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR⟩ :=
+  · obtain ⟨lb, rb, _, _, _, _, _, _, _, _, _, _, _, _, cL, cR, hsL, hlL, hsR, hlR, hExtL, hExtR⟩ :=
       extract_aggr_discharge_eval hcodeBind.1.2 (lookup_of_match hcodeBind.1.1.2) hObs
-    obtain ⟨dL, -, -, hL⟩ := hStep lb cL hsL hlL
-    obtain ⟨dR, -, -, hR⟩ := hStep rb cR hsR hlR
+    obtain ⟨dL, -, -, hL⟩ := hStep lb hExtL cL hsL hlL
+    obtain ⟨dR, -, -, hR⟩ := hStep rb hExtR cR hsR hlR
     exact ⟨blob, 18, [(lb, dL), (rb, dR)], hblen, rfl, by omega, by simp,
       fun sl hsl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
                        rcases hsl with rfl | rfl <;> assumption⟩
@@ -760,16 +774,16 @@ theorem fixedChildExec_of_parent_observedG
     (hBound : FieldArgsBounded cs callBound)
     (hSamp : SampleBoundG G 64 cs)
     (hPins : AllowedBlobPins kA kV k ad)
-    (hIdxA : ∀ blob : List UInt8, blob.length = 80 → ad = keyDigest blob →
+    (hIdxA : ∀ blob : List UInt8, blob.length = 144 → ad = b2m16KeyDigest blob →
       (params blob).aggrIdx = idxA)
     (hRecSide : ∀ (ck cb pb : ByteArray) (cd : Digest32Words),
-      keyDigest ck.data.toList = keyDigest (setupVkA kA k).data.toList →
+      b2m16Addr ck.data.toList = b2m16Addr (setupVkA kA k).data.toList →
       BoundClaim idxA (ck, cb, pb) ad cd →
       FixedSlotSideConds kA idxA k (ck, cb, pb))
     (hLeafSize : ∀ (B : BatchProof), (encoded B).size = Refine.ProofDes.szBatch 1 B →
       Refine.ProofDes.szBatch 1 B < 2 ^ 40) :
     ∃ (blob : List UInt8) (shape : Nat) (children : List ByteNode),
-      blob.length = 80 ∧ ad = keyDigest blob ∧ shape < 19 ∧ children.length ≤ 2 ∧
+      blob.length = 144 ∧ ad = b2m16KeyDigest blob ∧ shape < 19 ∧ children.length ≤ 2 ∧
       ∀ c ∈ children, ∃ childTr : OracleTrace,
         FixedAggrChildExec kA kV idxA k G c childTr ∧
         (∀ e ∈ childTr, e ∈ log) := by

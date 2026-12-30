@@ -189,7 +189,7 @@ run_cmd do
   ]
   let allNames := (dispatchEntries ++ shardLoopEntries ++ entryEntries).map (·.1)
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let _ : Target MultiStark.F := extTarget allNames
   let .ok nt := ObsG.nameTable MultiStark.F | throwError "bad name table"

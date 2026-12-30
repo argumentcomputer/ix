@@ -779,6 +779,89 @@ private def testCarbonAuditExploitRegressions : IO Unit := do
   let (goodStructStx, _) ← assertOk "parse goodStructSrc" (parseModuleBytesWithEnv (Sym.ofString goodStructSrc) defaultParserEnv)
   assertOk "P1-2.2 well-scoped structure passes Defense 1"
     (checkDefense1NoAutoImplicit goodStructSrc m goodStructStx NameSet.empty)
+
+  -- =========================================================================
+  -- 7. Fail-closed Defense 1 indexing, forged `exportsAddr` rejection on
+  --    `.alphaEnv` and `.ixonEnv`, and pinned `verifyPairedElabV1Pinned` gates.
+  -- =========================================================================
+  -- 7a. Defense 1 fails closed when `buildModuleIndex` errors (e.g. unmatched `end`).
+  let badIdxSrc := "def polyId (x : α) : α := x\nend Foo"
+  let (badIdxStx, _) ← assertOk "parse badIdxSrc" (parseModuleBytesWithEnv (Sym.ofString badIdxSrc) defaultParserEnv)
+  assertErr "D1 fails closed on buildModuleIndex error"
+    (checkDefense1NoAutoImplicit badIdxSrc m badIdxStx NameSet.empty)
+
+  -- 7b. Forged `exportsAddr = some _` rejected on `.alphaEnv` and `.ixonEnv` (plus `.parseOnly` / `.singleConst`).
+  let fltAlpha ← assertOk "alphaEnvAddrV1 flt" (alphaEnvAddrV1 fltElabEnv)
+  let validAlphaClaim : ElabClaimV1 := {
+    kind := .alphaEnv, seedPrelude := true
+    sourceAddr := AddressV1.b2m16Pure fltBytes, outputAddr := fltAlpha
+    importsAddr := some impAddr, exportsAddr := none
+  }
+  let _ ← assertOk "alphaEnv with exportsAddr = none accepted"
+    (verifyStandaloneElabV1 (Ix.ClaimV1.ser (.elab validAlphaClaim)) fltBytes (some bundle))
+  let forgedAlphaExportsClaim : ElabClaimV1 := {
+    validAlphaClaim with exportsAddr := some (a64 "forged/alpha/exports")
+  }
+  assertErr "forged exportsAddr on .alphaEnv rejected"
+    (verifyStandaloneElabV1 (Ix.ClaimV1.ser (.elab forgedAlphaExportsClaim)) fltBytes (some bundle))
+
+  let forgedIxonExportsClaim : ElabClaimV1 := {
+    kind := .ixonEnv, seedPrelude := true
+    sourceAddr := AddressV1.b2m16Pure fltBytes, outputAddr := fltRoot
+    importsAddr := some impAddr, exportsAddr := some (a64 "forged/ixon/exports")
+  }
+  assertErr "forged exportsAddr on .ixonEnv rejected"
+    (verifyStandaloneElabV1 (Ix.ClaimV1.ser (.elab forgedIxonExportsClaim)) fltBytes (some bundle))
+
+  let forgedParseExportsClaim : ElabClaimV1 := {
+    kind := .parseOnly, seedPrelude := false
+    sourceAddr := AddressV1.b2m16Pure fltBytes, outputAddr := syntaxAddrV1 fltStx
+    importsAddr := none, exportsAddr := some (a64 "forged/parse/exports")
+  }
+  assertErr "forged exportsAddr on .parseOnly rejected"
+    (verifyStandaloneElabV1 (Ix.ClaimV1.ser (.elab forgedParseExportsClaim)) fltBytes none)
+
+  let forgedSingleExportsClaim : ElabClaimV1 := {
+    kind := .singleConst, seedPrelude := true
+    sourceAddr := AddressV1.b2m16Pure fltBytes, outputAddr := addrV1Of64 fltConst64
+    importsAddr := some impAddr, exportsAddr := some (a64 "forged/single/exports")
+  }
+  assertErr "forged exportsAddr on .singleConst rejected"
+    (verifyStandaloneElabV1 (Ix.ClaimV1.ser (.elab forgedSingleExportsClaim)) fltBytes
+      (some bundle) (some (Name.simple "FermatLastTheorem")))
+
+  -- 7c. Strict pinned `verifyPairedElabV1Pinned` positive & negative controls,
+  --     plus rejection of unpinned `importsAddr = none` paired verification.
+  let pinnedSpec := a64 "spec/v6"
+  let validPairedTarget : ClaimV1 := .checkEnv
+    { spec := pinnedSpec, binding := rtDigest, axioms := none, bindingAssumed := false, literalClass := false }
+    fltRoot none
+  let pinnedLink ← assertOk "verifyPairedElabV1Pinned with importsAddr=some accepted"
+    (verifyPairedElabV1Pinned ecFltBytes (Ix.ClaimV1.ser validPairedTarget) fltBytes
+      pinnedSpec rtDigest (some bundle))
+  assertTrue "verifyPairedElabV1Pinned linkedAddr matches fltRoot" (pinnedLink.linkedAddr == fltRoot)
+  assertErr "verifyPairedElabV1Pinned wrong expectedSpec rejected"
+    (verifyPairedElabV1Pinned ecFltBytes (Ix.ClaimV1.ser validPairedTarget) fltBytes
+      (a64 "spec/wrong") rtDigest (some bundle))
+  assertErr "verifyPairedElabV1Pinned wrong expectedBinding rejected"
+    (verifyPairedElabV1Pinned ecFltBytes (Ix.ClaimV1.ser validPairedTarget) fltBytes
+      pinnedSpec (a64 "binding/wrong") (some bundle))
+
+  let noImpTarget : ClaimV1 := .checkEnv
+    { spec := pinnedSpec, binding := rtDigest, axioms := none, bindingAssumed := false, literalClass := false }
+    simpleRoot none
+  let ecNoImpBytes := Ix.ClaimV1.ser (.elab ecNoImports)
+  assertErr "verifyPairedElabV1 rejects importsAddr=none with unpinned spec & binding"
+    (verifyPairedElabV1 ecNoImpBytes (Ix.ClaimV1.ser noImpTarget) simpleBytes none)
+  assertErr "verifyPairedElabV1 rejects importsAddr=none with only expectedBinding? set"
+    (verifyPairedElabV1 ecNoImpBytes (Ix.ClaimV1.ser noImpTarget) simpleBytes none none #[] [] none (some rtDigest) none)
+  assertErr "verifyPairedElabV1 rejects importsAddr=none with only expectedSpec? set"
+    (verifyPairedElabV1 ecNoImpBytes (Ix.ClaimV1.ser noImpTarget) simpleBytes none none #[] [] none none (some pinnedSpec))
+  let pinnedNoImp ← assertOk "verifyPairedElabV1Pinned accepts importsAddr=none when both spec and binding are pinned"
+    (verifyPairedElabV1Pinned ecNoImpBytes (Ix.ClaimV1.ser noImpTarget) simpleBytes
+      pinnedSpec rtDigest none)
+  assertTrue "verifyPairedElabV1Pinned (no imports) linkedAddr matches simpleRoot"
+    (pinnedNoImp.linkedAddr == simpleRoot)
   let _ := rtBytes
 
 def runAll : IO Unit := do

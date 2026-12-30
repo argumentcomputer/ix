@@ -628,7 +628,7 @@ def cmdCheck (manifest : Manifest) (root out : FilePath) (o : Options) : IO Unit
       let bin ← verifyManifestArtifact rec
       if rec.embedCert then
         let cmd := ixccCmd.headD "ixcc"
-        let args := ixccCmd.drop 1 ++ ["verify-exe", bin.toString]
+        let args := ixccCmd.drop 1 ++ ["verify-exe", bin.toString, "--allow-unpinned"]
         let vout ← IO.Process.output { cmd, args := args.toArray }
         if vout.exitCode != 0 then
           throw (IO.userError s!"ixcc verify-exe FAILED for {rec.row}/{f.name} ({bin}):\n{vout.stderr}")

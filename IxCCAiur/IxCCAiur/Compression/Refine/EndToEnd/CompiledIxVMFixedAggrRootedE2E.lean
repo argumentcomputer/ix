@@ -37,7 +37,7 @@ open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open IxCCAiur.IxVM.CompiledChain (VerifiedIxVMProgramFields8BoundedWithCap rootChecksFields8B)
 open StarkWire CompressWrapPure CompressWrapSpec AggregatePure WireBridge Refine.Lenient
-open Refine.Range (Collision)
+open Refine.Range (Collision64)
 open Refine.EndToEnd.CompiledIxVMAggrE2E
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (VerifiedNode)
@@ -86,7 +86,7 @@ theorem observations_of_deployed_fixed_rooted
         ∃ sum : TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
           (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
-          (Collision sum.hashed ∨
+          (Collision64 sum.hashed ∨
             (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
              TreeCovered (kb := kb) read vkA blob sum d n od))) := by
   obtain ⟨read, traceOf, h1, h2, -⟩ := observations_of_deployed_fixed hvA hvV P hchkA hsA linkA l
@@ -117,7 +117,7 @@ theorem fixed_aggr_vset_of_treeClosed_rooted
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
       (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
@@ -157,15 +157,15 @@ theorem fixed_outer_aggr_of_known_target_rooted
     (hlen : cb.size < 2 ^ 35)
     (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure vkA)) ++
-         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure cb)))])
+        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
+         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
     {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
     (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
     (m.1 = vkA ∧ m.2.1 = cb ∧
       ∃ sum : TreeSummary s,
         (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
         (∃ step, read m = some step ∧ step.cs ∈ sum.traces) ∧
-        (Collision sum.hashed ∨
+        (Collision64 sum.hashed ∨
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            TreeCovered (kb := kb) read vkA blob sum d m od ∧
            ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
@@ -174,8 +174,8 @@ theorem fixed_outer_aggr_of_known_target_rooted
                  (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
                idxV lf.2 →
              ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
-    (∃ x, x ≠ vkA ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure vkA) ∨
-    (∃ x, x ≠ cb ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb) := by
+    (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
+    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
   rcases Refine.EndToEnd.CompiledIxVMOuterExtract.outerCompactStepWitnessed_knownTarget
       hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
   · exact .inl ⟨hk, hc, fixed_aggr_vset_of_treeClosed_rooted hΩ P hProg hbV hkV hsV hfixedV hrootV
@@ -192,7 +192,7 @@ theorem fixed_aggr_vset_conclusion_of_rooted
     (h : ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
       (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
@@ -203,7 +203,7 @@ theorem fixed_aggr_vset_conclusion_of_rooted
            ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
            CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV

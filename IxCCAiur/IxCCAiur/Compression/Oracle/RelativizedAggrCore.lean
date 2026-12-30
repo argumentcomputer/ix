@@ -4,17 +4,26 @@ import IxCCAiur.Compression.Oracle.ObsFnGBridge
 import IxCCAiur.Compression.Oracle.RefG.AggrSliceG
 import IxCCAiur.Compression.Oracle.RefG.TranscriptG
 import IxCCAiur.Compression.WireBridge.ChildPolicy
+import IxCCAiur.Compression.WireBridge.StrictGap
 import IxCCAiur.Compression.Refine.EndToEnd.RelativizedAggrCapstone
 import Ix.Cert.Aggr.RelativizedRomSetup
+import CryptixProofs.CertiFRI.P3.ByteTranscript
 
 /-! # Core Post-Setup Relativized-ROM Soundness for Oracle-Gated `ix_aggr^O` (`Oracle.RelativizedAggrCore`)
 
 Proves `Ix.Cert.Aggr.RelativizedRomSetup.RelativizedAfter` against `twoKeySetup` and constructs
 `Refine.EndToEnd.RelativizedAggrCapstone.RelativizedAggrObligation` together with 123-bit,
 arbitrary-depth, depth-independent PCD soundness (with zero `ChildKnowledgeAfter` and zero
-existential verifier witness) for the oracle-gated aggregation recursion system `MultiStark::ix_aggr^O`
-(`ObsFnGBridge.toOracleGateWorld` / `ObsFnV6 W G`), over the concrete sequential verifier
-`Ix.Cert.Aggr.FixedCheckM.twoKeyEntryRecSystemWeakM`.
+existential verifier witness) for the **oracle-gated Protocol `v6` (`Fp^3 + BLAKE3`)** aggregation
+recursion system `MultiStark::ix_aggr^O` (`ObsFnGBridge.toOracleGateWorld` / `ObsFnV6 W G`), over
+the concrete sequential verifier `Ix.Cert.Aggr.FixedCheckM.twoKeyEntryRecSystemWeakM`.
+
+> **Scope boundary (oracle-gated `v6` circuits vs. concrete fixed-hash circuits):**
+> This module covers oracle-gated Protocol `v6` (`Fp^3 + BLAKE3`) circuits whose in-circuit
+> transcript, leaf-hash, and MMCS compression gates query the shared byte oracle `G`. It does
+> **not** cover concrete fixed-hash (BLAKE3-instantiated) circuits: by
+> `Ix.Cert.Aggr.Recursion.not_inCircuitHashesAreOracleQueries`, no concrete fixed-hash circuit can
+> unconditionally satisfy `InCircuitHashesAreOracleQueries` against a fresh random oracle.
 
 The generic `ix_aggr^O` path is parameterized only by the static key-family checks and two
 oracle-parametric callbacks (discharged externally for all `G : ByteOracleFn`):
@@ -30,14 +39,29 @@ The fixed-key `aggregation-c^O` path reuses `WireBridgeG.MirrorStrict.fixedChild
 leaf children (needing neither `hChildWeak` nor `keyRowWeightsMirrorOk` on the IxVM key), and
 `Oracle.CallsLog.twoKeyEntryRecSystemWeakM_accepts_aggr_of_trace` for recursive aggregation children.
 
-## Explicit side conditions and remaining heuristic
+## Honest Bad-Event Accounting & Remaining Heuristic
 
 * **Sole remaining cryptographic heuristic:** replacing the three in-circuit Protocol `v6` oracle
   gates (`Transcript::ch_sample8`, `Pcs::leaf_hash_at`, `Mmcs::mmcs_compress`) of the oracle-gated
   program `kA^O` (`toOracleGateWorld MultiStarkSource.Aggregate.source`) with concrete keyed BLAKE3
-  (`Cryptix.CertiFRI.P3.Encoding.keyedDigest`) in the shipped aggregation circuit `kA`. The full PCD
-  theorems (`ixAggr_oracleGate_pcd_bits_123` and `ixAggr_oracleGate_pcd_logged_bits_123`) also make
-  the `kA^O` AIR-to-`ObsFnV6` extraction contract explicit as `OracleGateExtract`.
+  (`Cryptix.CertiFRI.P3.Encoding.keyedDigest`) in the shipped aggregation circuit `kA`.
+* **Honest split of `OracleGateExtract` into deterministic extraction vs. probabilistic escape
+  events:** the legacy `OracleGateExtract` bundles probabilistic escape conditions
+  (`NoKeyCollision`, `AllowedBlobPins`, and `RefineG.Transcript.SampleBoundG G 64 cs`) inside a
+  single deterministic hypothesis. To prevent probabilistic escape events from being hidden with
+  zero failure probability charged, this module separates:
+  - `OracleGateStructExtract`: purely deterministic AIR-to-`ObsFnV6` extraction + structural
+    `FieldArgsBounded` + deterministic `< 2^40` / `entryClaimOk` / `claimLenOk` / `¬ ExternalCheck`
+    bounds (`OracleGatedChildStructSideConds`);
+  - `OracleGateBadEvents` / `OracleGateTraceBadEvents`: explicit probabilistic escape events
+    (`¬ NoKeyCollision ∨ ¬ AllowedBlobPins ∨ ¬ SampleBoundG G 64 cs`);
+  - `ixAggr_oracleGate_pcd_bits_123_explicit_badEvents` (and `_logged`): exposes
+    `OracleGateBadEvents` explicitly in the event under `OracleGateStructExtract` alone; and
+  - `ixAggr_oracleGate_pcd_bits_123_rom_charged` (and `_logged`): eliminates `OracleGateBadEvents`
+    under explicit log coverage (`OracleGateBadEventsRomCovered`) and charges the adaptive byte-ROM
+    rejection-sampling (`Q_tot^2 / 2^257`, via `sampleBoundG_not_of_covered_implies_hasTwoAllNonCan`
+    and `prob_hasTwoAllNonCan_le_pow257`) and collision (`1 / 2^256 * Q_tot * (Q_tot - 1) / 2`, via
+    `prob_digestCollision_le`) bounds directly on the right-hand side.
 * **Explicit side conditions:** `RefineG.Transcript.SampleBoundG G 64 cs` (rejection-sampling fuel
   bound), the two-element plain-BLAKE3 collision escape `NoKeyCollision` on child key bytes against
   the setup-generated keys `setupVkA kA k` and `setupVkV kV k` (plus `AllowedBlobPins` binding the
@@ -93,6 +117,8 @@ set_option exponentiation.threshold 300
 
 namespace Oracle.RelativizedAggrCore
 
+open private two_le_countAllNonCan_of_two_entries from IxCCAiur.Compression.WireBridge.StrictGap
+
 open Aiur (Value SourceValue Heap)
 open Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
@@ -105,10 +131,12 @@ open CallsLogBase
 open Oracle.CallsLog
 open Oracle.ObsFnGBridge
 open Refine (FieldArgsBounded callBound)
-open Refine.Aggr (RepIface childDec keyDigest allowedV allowedA ExternalCheck avcName
+open Refine.Aggr (RepIface childDec keyDigest ExternalCheck avcName
   readSystemName readClaimsName verifyBatchName loadSysName dynLinkName nextCall lastCall
-  streamArg batchArg pinOf childAt checkIdx idxOf_spec wordsV Proj8 wordsV_inj proj8_wordsV
-  keyDigest_canon addrWords_canon ofUInt8List_eq_ofBytes digestWordsEqNat_self WordsCanon)
+  streamArg batchArg pinOf childAt checkIdx idxOf_spec wordsV wordsV_inj
+  ofUInt8List_eq_ofBytes digestWordsEqNat_self WordsCanon)
+open Refine.Aggr.B2M16 (allowedV64 allowedA64 b2m16Addr b2m16Prefix32 b2m16KeyDigest
+  b2m16KeyDigest_canon b2m16Prefix32_of_addr_eq)
 open RefineG.AggrSlice (ChildWeakBridgeG IxAggrGoodGOn GoodG CheckOkG ChildFactsG)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys)
@@ -470,30 +498,16 @@ theorem verifyBatchWithFloorG_congr_logged {G : ByteOracleFn} {tr : OracleTrace}
   refine ⟨heq, ?_⟩
   rw [← htv.val_eq (l.toFun G), ← htv.val_eq G, heq]
 
-/-- Two-element plain-BLAKE3 collision-freeness predicate between two verifying-key byte arrays. -/
+/-- Two-element 64-byte `B2M16` collision-freeness predicate between two verifying-key byte
+arrays. -/
 def NoKeyCollision (x y : ByteArray) : Prop :=
-  keyDigest x.data.toList = keyDigest y.data.toList → x = y
+  b2m16Addr x.data.toList = b2m16Addr y.data.toList → x = y
 
-private theorem ofBytes_inj : ∀ {xs ys : List UInt8}, ofBytes xs = ofBytes ys → xs = ys
-  | [], [], _ => rfl
-  | [], _ :: _, h => by cases h
-  | _ :: _, [], h => by cases h
-  | x :: xs, y :: ys, h => by
-    simp only [ofBytes, ByteList.cons.injEq] at h
-    exact congrArg₂ List.cons
-      (by have hx := @UInt8.ofNat_toNat x; have hy := @UInt8.ofNat_toNat y; rw [← hx, ← hy, h.1])
-      (ofBytes_inj h.2)
-
-/-- Absence of a two-element `Refine.Range.Collision` gives `NoKeyCollision`. -/
-theorem noKeyCollision_of_not_collision {x y : ByteArray}
-    (h : ¬ Refine.Range.Collision [ofBytes x.data.toList, ofBytes y.data.toList]) :
-    NoKeyCollision x y := by
-  intro hd
-  have hbh := Refine.Range.packDigest_inj hd
-  have hbl := Refine.Range.eq_of_noCollision h (by simp) (by simp) hbh
-  have hl := ofBytes_inj hbl
-  cases x with | mk xd => cases y with | mk yd =>
-    exact congrArg ByteArray.mk (Array.ext' hl)
+/-- Absence of a two-element 32-byte `B2M16` prefix collision gives `NoKeyCollision`. -/
+theorem noKeyCollision_of_prefix32 {x y : ByteArray}
+    (h : b2m16Prefix32 x.data.toList = b2m16Prefix32 y.data.toList → x = y) :
+    NoKeyCollision x y :=
+  fun ha => h (b2m16Prefix32_of_addr_eq ha)
 
 /-- Word length of the single claim extracted from `cb` by `AggregatePure.aggrOnlyClaim`. -/
 def childClaimLen (cb : ByteArray) : ℕ :=
@@ -827,25 +841,25 @@ inductive FixedAggrChildExec (kA kV : Key) (idxA : ℕ) (k : Digest × Digest)
           (WireBridge.FixedChild.proof c.2.2)).2, e ∈ childTr) →
       FixedAggrChildExec kA kV idxA k G c childTr
 
-/-- Construct `FixedAggrChildExec.aggr` from `aggrVerifyChildBytesG G 1` and the explicit
-plain-BLAKE3 collision escape against `setupVkA kA k`. -/
+/-- Construct `FixedAggrChildExec.aggr` from `verifyBatchBytesCoreG G 1`, a 64-byte `B2M16`
+address match against `setupVkA kA k`, and the explicit `NoKeyCollision` escape. -/
 theorem FixedAggrChildExec.aggr_of_noCollision {kA kV : Key} {idxA : ℕ} {k : Digest × Digest}
-    {G : ByteOracleFn} {c : ByteNode} {childTr : OracleTrace} {dV : Digest32Words}
+    {G : ByteOracleFn} {c : ByteNode} {childTr : OracleTrace}
     (hnocol : NoKeyCollision c.1 (setupVkA kA k))
+    (hpin : b2m16Addr c.1.data.toList = b2m16Addr (setupVkA kA k).data.toList)
     (hkb : c.1.size < 2 ^ 40) (hpb : c.2.2.size < 2 ^ 40)
-    (hacc : aggrVerifyChildBytesG G 1 dV (keyDigest (setupVkA kA k).data.toList)
+    (hcore : verifyBatchBytesCoreG G 1
       (ofBytes c.1.data.toList) (ofBytes c.2.1.data.toList) (ofBytes c.2.2.data.toList) = 1)
     (hone : (AggregatePure.aggrOnlyClaim (readClaims (ofBytes c.2.1.data.toList)).val).ok = 1)
     (hcl : claimLenOk kA (childClaimLen c.2.1) = true)
     (hentry : entryClaimOk idxA c = true)
     (hcon : TraceConsistent G childTr)
-    (hsub : ∀ e ∈ (aggrVerifyChildBytesGWithLog G 1 dV (keyDigest (setupVkA kA k).data.toList)
-      (ofBytes c.1.data.toList) (ofBytes c.2.1.data.toList) (ofBytes c.2.2.data.toList)).2,
-      e ∈ childTr) :
+    (hsub : ∀ e ∈ childTraceCore G c, e ∈ childTr) :
     FixedAggrChildExec kA kV idxA k G c childTr := by
-  have hpin := ((WireBridgeG.EntryBuffers.aggrVerifyChildBytesG_eq_one_iff G).mp hacc).1
-  simp only [WireBridge.childVkDigest, Nat.reduceBEq, Bool.false_eq_true, ↓reduceIte] at hpin
-  exact .aggr 1 dV _ (hnocol hpin) hkb hpb hacc hone hcl hentry hcon hsub
+  refine .aggr 1 (keyDigest c.1.data.toList) (keyDigest c.1.data.toList)
+    (hnocol hpin) hkb hpb (aggrVerifyChildBytesG_self_of_core hcore) hone hcl hentry hcon ?_
+  rw [aggrVerifyChildBytesGWithLog_self_snd_eq]
+  exact hsub
 
 /-- Unified oracle-gated child verification step covering both fixed-key `aggregation-c^O` and
 generic (dynamic-key) `ix_aggr^O` children against an arbitrary byte oracle `G`. -/
@@ -969,27 +983,118 @@ theorem OracleGatedChildSideConds.ofLengths {R : RepIface} {kA kV : Key} {idxA :
   aggrOk h := ⟨(hrec h).1, by rw [(hrec h).2]; exact hclA18⟩
   vmOk h := ⟨isVmNode_of_encodeKey_keyWith hdecA hdecV hne h, by rw [hleaf h]; exact hclV10⟩
 
-/-- Every 80-byte allowed blob hashing to `ad` pins `allowedV` to `setupVkV kV k` and `allowedA` to
-`setupVkA kA k`. -/
+/-- Every 144-byte allowed blob hashing to `ad` under `B2M16` pins `allowedV64` to `setupVkV kV k`
+and `allowedA64` to `setupVkA kA k`. -/
 def AllowedBlobPins (kA kV : Key) (k : Digest × Digest) (ad : Digest32Words) : Prop :=
-  ∀ blob : List UInt8, blob.length = 80 → ad = keyDigest blob →
-    allowedV blob = keyDigest (setupVkV kV k).data.toList ∧
-      allowedA blob = keyDigest (setupVkA kA k).data.toList
+  ∀ blob : List UInt8, blob.length = 144 → ad = b2m16KeyDigest blob →
+    allowedV64 blob = b2m16Addr (setupVkV kV k).data.toList ∧
+      allowedA64 blob = b2m16Addr (setupVkA kA k).data.toList
 
-/-- Derive `AllowedBlobPins` from a canonical 80-byte `allowBlob` and absence of a plain-BLAKE3
-collision against `allowBlob`. -/
+/-- Derive `AllowedBlobPins` from a canonical 144-byte `allowBlob` and absence of a `B2M16`
+packed-digest collision against `allowBlob`. -/
 theorem allowedBlobPins_of_noCollision {kA kV : Key} {k : Digest × Digest}
     {ad : Digest32Words} (allowBlob : List UInt8)
-    (had : ad = keyDigest allowBlob)
-    (hV : allowedV allowBlob = keyDigest (setupVkV kV k).data.toList)
-    (hA : allowedA allowBlob = keyDigest (setupVkA kA k).data.toList)
-    (hnocol : ∀ blob : List UInt8, blob.length = 80 →
-      keyDigest blob = keyDigest allowBlob → blob = allowBlob) :
+    (had : ad = b2m16KeyDigest allowBlob)
+    (hV : allowedV64 allowBlob = b2m16Addr (setupVkV kV k).data.toList)
+    (hA : allowedA64 allowBlob = b2m16Addr (setupVkA kA k).data.toList)
+    (hnocol : ∀ blob : List UInt8, blob.length = 144 →
+      b2m16KeyDigest blob = b2m16KeyDigest allowBlob → blob = allowBlob) :
     AllowedBlobPins kA kV k ad := by
   intro blob hlen hdb
   have heq : blob = allowBlob := hnocol blob hlen (hdb.symm.trans had)
   subst heq
   exact ⟨hV, hA⟩
+
+/-- Purely deterministic per-child structural side conditions for the `i`-th decoded child
+`c := childDec R cs i` of a generic `MultiStark::ix_aggr^O` call trace `cs`, stripped of the
+probabilistic collision-escape predicates `noColA` and `noColV` (which live in
+`OracleGateTraceBadEvents` / `OracleGateBadEvents`). -/
+structure OracleGatedChildStructSideConds (R : RepIface) (kA kV : Key) (idxA : ℕ)
+    (k : Digest × Digest) (cs : List (Call F)) (i : ℕ) : Prop where
+  /-- Excludes external `aggr_dynamic_link` checks whose keys lie outside `{setupVkA, setupVkV}`. -/
+  notExternal : ¬ ExternalCheck cs i
+  /-- 40-bit key byte-length bound (challenger-buffer bound). -/
+  keySizeLt : (childDec R cs i).1.size < 2 ^ 40
+  /-- 40-bit proof byte-length bound (challenger-buffer bound). -/
+  proofSizeLt : (childDec R cs i).2.2.size < 2 ^ 40
+  /-- Recursive aggregation children pass `entryClaimOk idxA` and `claimLenOk kA`. -/
+  aggrOk : (childDec R cs i).1 = setupVkA kA k →
+    entryClaimOk idxA (childDec R cs i) = true ∧
+      claimLenOk kA (childClaimLen (childDec R cs i).2.1) = true
+  /-- IxVM leaf children are `IsVmNode kA kV` and pass `claimLenOk kV`. -/
+  vmOk : (childDec R cs i).1 = setupVkV kV k →
+    IsVmNode kA kV (childDec R cs i) ∧
+      claimLenOk kV (childClaimLen (childDec R cs i).2.1) = true
+
+/-- Combine deterministic `OracleGatedChildStructSideConds` with explicit collision escapes
+`noColA` and `noColV` to build `OracleGatedChildSideConds`. -/
+def OracleGatedChildStructSideConds.toSideConds {R : RepIface} {kA kV : Key} {idxA : ℕ}
+    {k : Digest × Digest} {cs : List (Call F)} {i : ℕ}
+    (hs : OracleGatedChildStructSideConds R kA kV idxA k cs i)
+    (hcolA : NoKeyCollision (childDec R cs i).1 (setupVkA kA k))
+    (hcolV : NoKeyCollision (childDec R cs i).1 (setupVkV kV k)) :
+    OracleGatedChildSideConds R kA kV idxA k cs i where
+  notExternal := hs.notExternal
+  keySizeLt := hs.keySizeLt
+  proofSizeLt := hs.proofSizeLt
+  noColA := hcolA
+  noColV := hcolV
+  aggrOk := hs.aggrOk
+  vmOk := hs.vmOk
+
+/-- Purely deterministic structural witness for an accepting `ObsFnV6 W G` execution of
+`MultiStark::ix_aggr` on node `n` with public allowed digest `ad`, call trace `cs`, and oracle
+trace `tr`: carries `BoundClaim`, `ObsFnV6`, `FieldArgsBounded`, and deterministic
+`OracleGatedChildStructSideConds`, with **zero** probabilistic escape assumptions
+(`NoKeyCollision`, `AllowedBlobPins`, `SampleBoundG`). -/
+def OracleGatedStructWitness (R : RepIface) (kA kV : Key) (idxA : ℕ)
+    (k : Digest × Digest) (n : ByteNode) (G : ByteOracleFn) (ad : Digest32Words)
+    (cs : List (Call F)) (tr : OracleTrace) : Prop :=
+  ∃ (od : Digest32Words) (ret : SourceValue F) (heap : Heap F),
+    BoundClaim idxA n ad od ∧
+    ObsFnV6 W G "MultiStark::ix_aggr" [wordsV ad, wordsV od] [] ret heap cs tr ∧
+    FieldArgsBounded cs callBound ∧
+    ∀ i < (childChecks cs).length, OracleGatedChildStructSideConds R kA kV idxA k cs i
+
+/-- Explicit probabilistic escape events for a single extracted `ObsFnV6 W G` execution of
+`MultiStark::ix_aggr` on public allowed digest `ad` and call trace `cs`:
+1. a plain-BLAKE3 child-key collision against `setupVkA kA k` or `setupVkV kV k`,
+2. a plain-BLAKE3 allowed-blob collision violating `AllowedBlobPins kA kV k ad`, or
+3. a Goldilocks rejection-sampling fuel exceedance violating `RefineG.Transcript.SampleBoundG G 64 cs`. -/
+def OracleGateTraceBadEvents (R : RepIface) (kA kV : Key)
+    (k : Digest × Digest) (G : ByteOracleFn) (ad : Digest32Words) (cs : List (Call F)) : Prop :=
+  (∃ i < (childChecks cs).length,
+    ¬ NoKeyCollision (childDec R cs i).1 (setupVkA kA k) ∨
+    ¬ NoKeyCollision (childDec R cs i).1 (setupVkV kV k)) ∨
+  ¬ AllowedBlobPins kA kV k ad ∨
+  ¬ RefineG.Transcript.SampleBoundG G 64 cs
+
+/-- A deterministic structural witness whose trace avoids `OracleGateTraceBadEvents` induces a full
+`OracleGatedAggrWitness`. -/
+theorem oracleGatedAggrWitness_of_struct_noBadEvents {R : RepIface} {kA kV : Key} {idxA : ℕ}
+    {k : Digest × Digest} {n : ByteNode} {G : ByteOracleFn} {ad : Digest32Words}
+    {cs : List (Call F)} {tr : OracleTrace}
+    (hs : OracleGatedStructWitness R kA kV idxA k n G ad cs tr)
+    (hnb : ¬ OracleGateTraceBadEvents R kA kV k G ad cs) :
+    OracleGatedAggrWitness R kA kV idxA k n G cs tr := by
+  obtain ⟨od, ret, heap, hbc, hob, hfb, hch⟩ := hs
+  have hnoCol : ∀ i < (childChecks cs).length,
+      NoKeyCollision (childDec R cs i).1 (setupVkA kA k) ∧
+      NoKeyCollision (childDec R cs i).1 (setupVkV kV k) := by
+    intro i hi
+    constructor
+    · by_contra hbad
+      exact hnb (Or.inl ⟨i, hi, Or.inl hbad⟩)
+    · by_contra hbad
+      exact hnb (Or.inl ⟨i, hi, Or.inr hbad⟩)
+  have hpins : AllowedBlobPins kA kV k ad := by
+    by_contra hbad
+    exact hnb (Or.inr (Or.inl hbad))
+  have hsb : RefineG.Transcript.SampleBoundG G 64 cs := by
+    by_contra hbad
+    exact hnb (Or.inr (Or.inr hbad))
+  exact ⟨ad, od, ret, heap, hbc, hob, hfb, hsb, hpins,
+    fun i hi => (hch i hi).toSideConds (hnoCol i hi).1 (hnoCol i hi).2⟩
 
 /-- An accepting `ObsFnV6 W G` execution of `MultiStark::ix_aggr` on node `n` with call trace `cs`
 and oracle trace `tr`, meeting the bound, sampler-fuel, allowed-blob, and child side conditions. -/
@@ -1025,8 +1130,8 @@ theorem childExec_of_aggrWitness {R : RepIface} {kA kV : Key} {idxA : ℕ}
       OracleGatedChildExec kA kV idxA k G c (childTraceCore G c) := by
   obtain ⟨ad, od, ret, heap, hbc, hob, hfb, hsb, hpins, hchOk⟩ := hw
   obtain ⟨blob, hlen, hadV, hgood⟩ := hAccepted hob hfb hsb
-  have had : ad = keyDigest blob :=
-    wordsV_inj (wordsCanon_of_boundClaim hbc) (keyDigest_canon blob) hadV
+  have had : ad = b2m16KeyDigest blob :=
+    wordsV_inj (wordsCanon_of_boundClaim hbc) (b2m16KeyDigest_canon blob) hadV
   obtain ⟨hpinV, hpinA⟩ := hpins blob hlen had
   obtain ⟨j, callJ, hidx, hgetJ, hnameJ⟩ :=
     idxOf_spec (fun x : Call F => x.name == avcName) cs i hi
@@ -1052,9 +1157,8 @@ theorem childExec_of_aggrWitness {R : RepIface} {kA kV : Key} {idxA : ℕ}
     rw [hdecEq]; exact hsubCore
   refine ⟨childLog, hinf, hclCon, hsub', ?_⟩
   rcases hpin with hV | hA | hExt
-  · have hkd : keyDigest (childDec R cs i).1.data.toList = allowedV blob := by
-      rw [hdecEq]
-      exact proj8_wordsV (keyDigest_canon kb) (addrWords_canon _) hV
+  · have hkd : b2m16Addr (childDec R cs i).1.data.toList = allowedV64 blob := by
+      rw [hdecEq]; exact hV
     have hvk : (childDec R cs i).1 = setupVkV kV k := hside.noColV (hkd.trans hpinV)
     obtain ⟨hvm, hcl⟩ := hside.vmOk hvk
     have hacc := aggrVerifyChildBytesG_self_of_core (kind := 0) hcore'
@@ -1063,9 +1167,8 @@ theorem childExec_of_aggrWitness {R : RepIface} {kA kV : Key} {idxA : ℕ}
       hacc hone' hcl (traceConsistent_childTraceCore G _) ?_
     rw [aggrVerifyChildBytesGWithLog_self_snd_eq]
     exact fun _ h => h
-  · have hkd : keyDigest (childDec R cs i).1.data.toList = allowedA blob := by
-      rw [hdecEq]
-      exact proj8_wordsV (keyDigest_canon kb) (addrWords_canon _) hA
+  · have hkd : b2m16Addr (childDec R cs i).1.data.toList = allowedA64 blob := by
+      rw [hdecEq]; exact hA
     have hvk : (childDec R cs i).1 = setupVkA kA k := hside.noColA (hkd.trans hpinA)
     obtain ⟨hentry, hcl⟩ := hside.aggrOk hvk
     have hacc := aggrVerifyChildBytesG_self_of_core (kind := 1) hcore'
@@ -1584,8 +1687,11 @@ theorem oracleGatedAggr_acceptedSound (R : RepIface) (kA kV : Key)
   simp only [oracleGatedChildren, hch]
 
 /-- Explicit AIR-to-`ObsFnV6` gate-extraction contract for the oracle-gated aggregation circuit
-`kA^O`: every post-setup accepted aggregation node with a valid extracted base-field witness
-(`twoKeyGood`) and matching `entryClaimOk idxA` induces a log-consistent `OracleGatedAggrWitness`. -/
+`kA^O` (legacy bundled form): every post-setup accepted aggregation node with a valid extracted
+base-field witness (`twoKeyGood`) and matching `entryClaimOk idxA` induces a log-consistent
+`OracleGatedAggrWitness`. Note that this bundled form hides probabilistic escape events
+(`NoKeyCollision`, `AllowedBlobPins`, `SampleBoundG`); prefer the honest split
+`OracleGateStructExtract` + `OracleGateBadEvents` below. -/
 def OracleGateExtract (R : RepIface) (kA kV : Key)
     (sysA sysV : System Goldilocks Digest) (TA TV : FixedTrace Goldilocks) (idxA : ℕ) : Prop :=
   ∀ (k : Digest × Digest) (l₀ l : Log ByteAns) (n : ByteNode),
@@ -1594,6 +1700,59 @@ def OracleGateExtract (R : RepIface) (kA kV : Key)
     twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
       (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n →
     oracleGatedAggrGood R kA kV idxA k l n
+
+/-- **Purely deterministic structural AIR-to-`ObsFnV6` extraction interface** for the oracle-gated
+aggregation circuit `kA^O`: every post-setup accepted aggregation node with a valid extracted
+base-field witness (`twoKeyGood`), matching `setupVkA kA k`, and `entryClaimOk idxA` induces a
+log-consistent `OracleGatedStructWitness` (AIR-to-`ObsFnV6` derivation, `BoundClaim`,
+`FieldArgsBounded`, and deterministic `< 2^40` / `entryClaimOk` / `claimLenOk` / `¬ ExternalCheck`
+child bounds), with **zero** probabilistic escape assumptions (`NoKeyCollision`,
+`AllowedBlobPins`, or `SampleBoundG`). -/
+def OracleGateStructExtract (R : RepIface) (kA kV : Key)
+    (sysA sysV : System Goldilocks Digest) (TA TV : FixedTrace Goldilocks) (idxA : ℕ) : Prop :=
+  ∀ (k : Digest × Digest) (l₀ l : Log ByteAns) (n : ByteNode),
+    Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+    Accepts (templateVerifier kA kV sysA sysV TA TV idxA) l n →
+    twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n →
+    n.1 = setupVkA kA k → entryClaimOk idxA n = true →
+    ∃ (G : ByteOracleFn) (ad : Digest32Words) (cs : List (Call F)) (tr : OracleTrace),
+      (∀ x y, l.dlookup x = some y → G x = y) ∧
+      OracleGatedStructWitness R kA kV idxA k n G ad cs tr
+
+/-- **Log-level probabilistic escape event for `oracleGatedAggrRecSystem`**: some node `n` accepted
+from `l` without fresh queries admits a log-consistent structural `ObsFnV6 W G` execution of
+`MultiStark::ix_aggr` whose trace triggers `OracleGateTraceBadEvents` (`¬ NoKeyCollision`,
+`¬ AllowedBlobPins`, or `¬ SampleBoundG G 64 cs`). -/
+def OracleGateBadEvents (R : RepIface) (kA kV : Key)
+    (sysA sysV : System Goldilocks Digest) (TA TV : FixedTrace Goldilocks) (idxA : ℕ)
+    (k : Digest × Digest) (l : Log ByteAns) : Prop :=
+  ∃ (n : ByteNode) (G : ByteOracleFn) (ad : Digest32Words)
+    (cs : List (Call F)) (tr : OracleTrace),
+    Outcome ((templateVerifier kA kV sysA sysV TA TV idxA).verifyM n) l true l ∧
+    n.1 = setupVkA kA k ∧ entryClaimOk idxA n = true ∧
+    (∀ x y, l.dlookup x = some y → G x = y) ∧
+    OracleGatedStructWitness R kA kV idxA k n G ad cs tr ∧
+    OracleGateTraceBadEvents R kA kV k G ad cs
+
+/-- Absence of `OracleGateBadEvents` upgrades deterministic `OracleGateStructExtract` to
+`oracleGatedAggrGood` on any node accepted from `l` without fresh queries. -/
+theorem oracleGatedAggrGood_of_structExtract_noBadEvents {R : RepIface} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (hStruct : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    {k : Digest × Digest} {l₀ l : Log ByteAns} {n : ByteNode}
+    (hsetup : Outcome (templateSetup sysA TA sysV TV) [] k l₀) (hpre : l₀ <+: l)
+    (hst : Outcome ((templateVerifier kA kV sysA sysV TA TV idxA).verifyM n) l true l)
+    (htg : twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n)
+    (hnoBad : ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA k l) :
+    oracleGatedAggrGood R kA kV idxA k l n := by
+  intro hvk hentry
+  obtain ⟨G, ad, cs, tr, hG, hsw⟩ :=
+    hStruct k l₀ l n hsetup hpre (accepts_of_outcome hst) htg hvk hentry
+  have hnb : ¬ OracleGateTraceBadEvents R kA kV k G ad cs := fun hbad =>
+    hnoBad ⟨n, G, ad, cs, tr, hst, hvk, hentry, hG, hsw, hbad⟩
+  exact ⟨G, cs, tr, hG, oracleGatedAggrWitness_of_struct_noBadEvents hsw hnb⟩
 
 /-- Direct 123-bit post-setup relativized-ROM PCD soundness for `oracleGatedAggrRecSystem`
 (oracle-consistent form in `resolveTreeAfter`), discharging `RelativizedAfter`, `AcceptedSound`,
@@ -1808,6 +1967,904 @@ theorem ixAggr_oracleGate_pcd_logged_bits_123 (R : RepIface)
     (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
     (oracleGatedChildren R kA kV idxA (default, default))
     (oracleGatedCalls R kA kV idxA (default, default)) Q W)
+
+/-! ### Honest Bad-Event Accounting: Explicit-Disjunct & Adaptive Byte-ROM-Charged PCD -/
+
+/-- Helper factoring `ixAggr_oracleGate_pcd_bits_123_explicit_badEvents` over any `RelativizedAfter`
+proof for `oracleGatedAggrRecSystem` (shared between `RelativizedAggrCore` and callback-free
+`RelativizedAggr`). -/
+theorem ixAggr_oracleGate_pcd_bits_123_explicit_badEvents_of_rel (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hkV : KeyFamilyOk vkV kV sysV TV)
+    (hRel : RelativizedAfter (templateSetup sysA TA sysV TV)
+      (oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+        TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+      (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1)
+        (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root)) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 := by
+  obtain ⟨sysA', hsA', -, -, -, -, -, hchkA', htsA⟩ := deployed_family hkA.dec hkA.chk
+  obtain ⟨sysV', hsV', -, -, -, -, -, hchkV', htsV⟩ := deployed_family hkV.dec hkV.chk
+  cases Option.some.inj (hsA'.symm.trans hkA.sys_eq)
+  cases Option.some.inj (hsV'.symm.trans hkV.sys_eq)
+  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA,
+    hplainCA⟩ := checked_hyps hchkA' htsA
+  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV,
+    hplainCV⟩ := checked_hyps hchkV' htsV
+  intro V RS NS
+  have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
+    queryBound_pairSetup
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+  have hSim0 := twoKeyWeakM_simKnowledgeSoundLoad proofMessagesBytes
+    hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
+    hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
+  have hSimDep0 := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
+    (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (hSim0.gate (aggrEntryGate kA kV idxA))
+  have hAcc := oracleGatedAggr_acceptedSound R kA kV sysA sysV TA TV idxA
+  let E₀ := experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root
+  have hsplit :
+      prob (fun rl l' => rl.1.2 = true ∧
+          (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+            ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+          ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+          TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+        (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) [] ≤
+      prob (fun rl _ => BadLog V (twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+          (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV) rl.2)
+        (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) [] +
+      prob (fun rl l' =>
+          (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+            ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+          ¬ ValidTreeCallsLogged (RS rl.1.1.1) rl.2 (root rl.1.1) d)
+        (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) [] := by
+    refine prob_le_add_of_outcome fun ⟨r, l⟩ l' hout ⟨hacc, hcon, hnoBad, hfail⟩ => ?_
+    obtain ⟨hr, -⟩ := Ix.Cert.Aggr.RelativizedRom.outcome_resolveWith hout
+    by_cases hlog : ValidTreeCallsLogged (RS r.1.1) l (root r.1) d
+    · refine Or.inl ?_
+      rw [← experimentAfter_const] at hr
+      obtain ⟨l₀, _, hsetup, _, hv, hpre⟩ := outcome_experimentAfter hr
+      have hroot : Outcome ((RS r.1.1).verifier.verifyM (root r.1)) l true l :=
+        (hacc ▸ hv).replay (List.prefix_refl _)
+      by_contra hnb2
+      have hnbRS : ¬ BadLog (RS r.1.1).verifier (RS r.1.1).Good l := by
+        rintro ⟨n, hst, hng⟩
+        have htg : twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+            (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n :=
+          Classical.byContradiction fun hntg => hnb2 ⟨n, hst, hntg⟩
+        exact hng ⟨htg,
+          fun hA => aggrNode_key_eq_setupVkA hkA.decode_keyWith hsetup hpre
+            (accepts_of_outcome hst) hA,
+          oracleGatedAggrGood_of_structExtract_noBadEvents hStructExtract hsetup hpre hst htg
+            hnoBad⟩
+      have hall := Ix.Cert.Aggr.RelativizedRomSetup.all_relativizedValid_after_of_not_badLog
+        hRel hsetup hpre hroot hnbRS hlog
+      exact hNotFails r.1.1 l (root r.1) hall
+        (fun l' n hv' hvm => (hAcc r.1.1).leaf l' n (accepts_of_outcome hv'.1) hv'.2 hvm)
+        (fun l' n hv' hnv => (hAcc r.1.1).inner l' n (accepts_of_outcome hv'.1) hv'.2 hnv)
+        hfail
+    · exact Or.inr ⟨hcon, hlog⟩
+  have h1 :
+      prob (fun rl _ => BadLog V (twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+          (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV) rl.2)
+        (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 := by
+    rw [resolveTreeAfter, Ix.Cert.Aggr.RelativizedRom.prob_resolveWith_fst
+      (E := fun (_ : ((Digest × Digest) × A) × Bool) l =>
+        BadLog V (twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+          (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV) l)]
+    have hsim := hSimDep0 A adv Q W hQ root hW
+    rw [experimentAfter_const] at hsim
+    have h123 := twoKeyTightErr_sum_bits_123_weak hkA.dec hkA.chk hkA.sys_eq
+      hkV.dec hkV.chk hkV.sys_eq
+      (computesByteVerifier_fixedCheckWeakM (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+      (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+      (oracleGatedChildren R kA kV idxA (default, default))
+      (oracleGatedCalls R kA kV idxA (default, default)) Q W
+    exact (le_min (prob_le_one _ _ _) hsim).trans h123
+  have h2 :
+      prob (fun rl l' =>
+          (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+            ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+          ¬ ValidTreeCallsLogged (RS rl.1.1.1) rl.2 (root rl.1.1) d)
+        (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) [] ≤
+      1 / (2 : ℝ) ^ 256 := by
+    have hcardCast : (1 : ℝ) / ((2 ^ 256 : ℕ) : ℝ) = 1 / (2 : ℝ) ^ 256 := by
+      rw [Nat.cast_pow, Nat.cast_ofNat]
+    rw [← hcardCast]
+    exact Ix.Cert.Aggr.RelativizedRomSetup.prob_unlogged_after_le_inv_card
+      E₀ RS (fun r => r.1.1) (fun r => root r.1) d (M := 2 ^ 256) (by positivity)
+      (fun _ => Cryptix.CertiFRI.P3.card_digest.ge)
+  exact hsplit.trans (add_le_add h1 h2)
+
+/-- Logged helper factoring `ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents` over any
+`RelativizedAfter` proof for `oracleGatedAggrRecSystem` (no `+ 1 / 2 ^ 256` term). -/
+theorem ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents_of_rel (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hkV : KeyFamilyOk vkV kV sysV TV)
+    (hRel : RelativizedAfter (templateSetup sysA TA sysV TV)
+      (oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+        ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+        TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+      (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 := by
+  obtain ⟨sysA', hsA', -, -, -, -, -, hchkA', htsA⟩ := deployed_family hkA.dec hkA.chk
+  obtain ⟨sysV', hsV', -, -, -, -, -, hchkV', htsV⟩ := deployed_family hkV.dec hkV.chk
+  cases Option.some.inj (hsA'.symm.trans hkA.sys_eq)
+  cases Option.some.inj (hsV'.symm.trans hkV.sys_eq)
+  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA,
+    hplainCA⟩ := checked_hyps hchkA' htsA
+  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV,
+    hplainCV⟩ := checked_hyps hchkV' htsV
+  intro V RS NS
+  have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
+    queryBound_pairSetup
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+  have hSim0 := twoKeyWeakM_simKnowledgeSoundLoad proofMessagesBytes
+    hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
+    hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
+  have hSimDep0 := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
+    (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (hSim0.gate (aggrEntryGate kA kV idxA))
+  have hAcc := oracleGatedAggr_acceptedSound R kA kV sysA sysV TA TV idxA
+  have hmono :
+      prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+          ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+          TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+        (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root) [] ≤
+      prob (fun _ l => BadLog V (twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+          (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV) l)
+        (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root) [] := by
+    refine prob_mono_of_outcome fun r l hr ⟨hacc, hlog, hnoBad, hfail⟩ => ?_
+    rw [← experimentAfter_const] at hr
+    obtain ⟨l₀, _, hsetup, _, hv, hpre⟩ := outcome_experimentAfter hr
+    have hroot : Outcome ((RS r.1.1).verifier.verifyM (root r.1)) l true l :=
+      (hacc ▸ hv).replay (List.prefix_refl _)
+    by_contra hnb2
+    have hnbRS : ¬ BadLog (RS r.1.1).verifier (RS r.1.1).Good l := by
+      rintro ⟨n, hst, hng⟩
+      have htg : twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+          (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n :=
+        Classical.byContradiction fun hntg => hnb2 ⟨n, hst, hntg⟩
+      exact hng ⟨htg,
+        fun hA => aggrNode_key_eq_setupVkA hkA.decode_keyWith hsetup hpre
+          (accepts_of_outcome hst) hA,
+        oracleGatedAggrGood_of_structExtract_noBadEvents hStructExtract hsetup hpre hst htg
+          hnoBad⟩
+    have hall := Ix.Cert.Aggr.RelativizedRomSetup.all_relativizedValid_after_of_not_badLog
+      hRel hsetup hpre hroot hnbRS hlog
+    exact hNotFails r.1.1 l (root r.1) hall
+      (fun l' n hv' hvm => (hAcc r.1.1).leaf l' n (accepts_of_outcome hv'.1) hv'.2 hvm)
+      (fun l' n hv' hnv => (hAcc r.1.1).inner l' n (accepts_of_outcome hv'.1) hv'.2 hnv)
+      hfail
+  have hsim := hSimDep0 A adv Q W hQ root hW
+  rw [experimentAfter_const] at hsim
+  have h123 := twoKeyTightErr_sum_bits_123_weak hkA.dec hkA.chk hkA.sys_eq
+    hkV.dec hkV.chk hkV.sys_eq
+    (computesByteVerifier_fixedCheckWeakM (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+    (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+    (oracleGatedChildren R kA kV idxA (default, default))
+    (oracleGatedCalls R kA kV idxA (default, default)) Q W
+  exact hmono.trans ((le_min (prob_le_one _ _ _) hsim).trans h123)
+
+/-- **123-bit post-setup relativized-ROM PCD soundness with explicit bad-event separation
+(`ixAggr_oracleGate_pcd_bits_123_explicit_badEvents`):**
+Replaces the bundled `OracleGateExtract` of `ixAggr_oracleGate_pcd_bits_123` with purely
+deterministic structural extraction (`OracleGateStructExtract`), exposing the probabilistic escape
+events (`OracleGateBadEvents`: `¬ NoKeyCollision ∨ ¬ AllowedBlobPins ∨ ¬ SampleBoundG G 64 cs`)
+explicitly in the event (equivalently: except with probability `≤ work / 2 ^ 123 + 1 / 2 ^ 256`,
+acceptance + oracle consistency implies `¬ TreeFails ∨ OracleGateBadEvents`). -/
+theorem ixAggr_oracleGate_pcd_bits_123_explicit_badEvents (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV) (hwtV : keyRowWeightsMirrorOk kV = true)
+    (hChildWeak : ∀ G, ChildWeakBridgeG G)
+    (hAccepted : ∀ G, IxAggrGoodGOn R G (fun cs _ => RefineG.Transcript.SampleBoundG G 64 cs))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+        TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+      (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1)
+        (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root)) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 :=
+  ixAggr_oracleGate_pcd_bits_123_explicit_badEvents_of_rel R s₀ hkA hkV
+    (relativizedAfter_ixAggr_generic R (idxA := idxA) hkA hwtA hkV hwtV hChildWeak hAccepted)
+    hStructExtract TreeFails d hNotFails adv hQ root hW
+
+/-- Logged twin of `ixAggr_oracleGate_pcd_bits_123_explicit_badEvents` (no `+ 1 / 2 ^ 256`). -/
+theorem ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV) (hwtV : keyRowWeightsMirrorOk kV = true)
+    (hChildWeak : ∀ G, ChildWeakBridgeG G)
+    (hAccepted : ∀ G, IxAggrGoodGOn R G (fun cs _ => RefineG.Transcript.SampleBoundG G 64 cs))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+        ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+        TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+      (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 :=
+  ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents_of_rel R s₀ hkA hkV
+    (relativizedAfter_ixAggr_generic R (idxA := idxA) hkA hwtA hkV hwtV hChildWeak hAccepted)
+    hStructExtract TreeFails d hNotFails adv hQ root hW
+
+/-! ### Adaptive Byte-ROM Failure Charging for `OracleGateBadEvents` -/
+
+/-- Oracle-parametric challenger-query log coverage for `SampleBoundG G 64 cs`: every represented
+field draw `SampleCall st c` in `cs` has at most `56` buffered words (`8 * 56` bytes), and when
+its output buffer is empty, the corresponding `v6Batch` transcript query `tq (gadgetState st).input`
+is logged in `l`. Unlike `FixedSamples.Covered`, this requires **no** BLAKE3-to-oracle equality
+because `G` already agrees with `l` on every logged query. -/
+def SampleQueriesCoveredG (l : Log ByteAns) (cs : List (Call F)) : Prop :=
+  ∀ {st : ChallengerState} {c : Call F}, c ∈ cs → Refine.Lenient.SampleCall st c →
+    byteListLen st.output ≤ 8 * 56 ∧
+      (st.output = .nil → ∃ d : Digest,
+        l.dlookup (Cryptix.CertiFRI.P3.HonestRunOracle.tq (WireBridge.gadgetState st).input) =
+          some d)
+
+/-- Explicit byte-ROM coverage for a `B2M16`-hashed key/blob byte array `b`: its 32-byte `B2M16`
+prefix `digest32ToP3 (b2m16Prefix32 b.data.toList)` is recorded in `l` at
+`Cryptix.CertiFRI.P3.ByteTranscript.tInput .v6Batch b`. -/
+def KeyHashCovered (l : Log ByteAns) (b : ByteArray) : Prop :=
+  l.dlookup (Cryptix.CertiFRI.P3.ByteTranscript.tInput .v6Batch b) =
+    some (digest32ToP3 (b2m16Prefix32 b.data.toList))
+
+private theorem read_len_og (bs : ByteList) :
+    byteListLen (readU8 bs).rest ≤ byteListLen bs - 1 := by
+  cases bs with
+  | nil => simp [readU8, byteListLen]
+  | cons b t =>
+    rw [readU8]
+    split <;> simp [byteListLen]
+
+private theorem pop_len_og (bs : ByteList) :
+    byteListLen (pop8Bytes bs).state.output ≤ byteListLen bs - 8 := by
+  unfold pop8Bytes
+  dsimp only
+  repeat' first | apply le_trans (read_len_og _) | apply Nat.sub_le_sub_right
+  omega
+
+private theorem rev_len_og (bs acc : ByteList) :
+    byteListLen (byteListRevOnto bs acc) = byteListLen bs + byteListLen acc := by
+  induction bs generalizing acc with
+  | nil => simp [byteListRevOnto, byteListLen]
+  | cons x xs ih => rw [byteListRevOnto, ih, byteListLen, byteListLen]; omega
+
+private theorem drainG_og (G : ByteOracleFn) :
+    ∀ (n : Nat) (st : ChallengerState), byteListLen st.output ≤ 8 * n →
+      ∃ j ≤ n, (RefineG.Transcript.drawnG G st j).output = .nil
+  | 0, st, len => by
+    refine ⟨0, le_rfl, ?_⟩
+    cases e : st.output <;> simp [RefineG.Transcript.drawnG, e]
+    simp [e, byteListLen] at len
+  | n + 1, st, len => by
+    cases e : st.output with
+    | nil => exact ⟨0, Nat.zero_le _, e⟩
+    | cons b t =>
+      have next : byteListLen (chSample8G G st).state.output ≤ 8 * n := by
+        simp only [chSample8G, e]
+        exact le_trans (pop_len_og _) (by rw [e] at len; omega)
+      obtain ⟨j, hj, emp⟩ := drainG_og G n _ next
+      exact ⟨j + 1, by omega, emp⟩
+
+private theorem stateRel_og {st : ChallengerState} {c : Call F}
+    (call : Refine.Lenient.SampleCall st c) (emp : st.output = .nil) :
+    ChallengerRel st (WireBridge.gadgetState st) := by
+  obtain ⟨_, _, _, _, ⟨i, hi, _⟩, _, small⟩ := call
+  refine ⟨?_, ?_, by omega, ?_, rfl, rfl, rfl⟩
+  · rw [hi]
+    exact Refine.Transcript.validBytes_ofBytes i
+  · rw [emp]; trivial
+  · rw [emp]; rfl
+
+private theorem sampleState_eq_of_tq_eq {s t : ChallengerState} {c d : Call F}
+    (cs : Refine.Lenient.SampleCall s c) (ct : Refine.Lenient.SampleCall t d)
+    (es : s.output = .nil) (et : t.output = .nil)
+    (eq : Cryptix.CertiFRI.P3.HonestRunOracle.tq (WireBridge.gadgetState s).input =
+      Cryptix.CertiFRI.P3.HonestRunOracle.tq (WireBridge.gadgetState t).input) : s = t := by
+  have bytes := congrArg (fun b : ByteArray => ofBytes b.data.toList)
+    (Cryptix.CertiFRI.P3.HonestRunOracle.tq_injective eq)
+  simp only [WireBridge.gadgetState_input] at bytes
+  rw [Refine.Transcript.ofBytes_toUInt8List _ (stateRel_og cs es).validInput,
+      Refine.Transcript.ofBytes_toUInt8List _ (stateRel_og ct et).validInput] at bytes
+  cases s; cases t
+  congr
+  exact es.trans et.symm
+
+/-- Oracle-parametric twin of `Refine.Lenient.chSampleGlF_of_sampleBaseWith`: `chSampleGlGF G fuel`
+accepts whenever CertiFRI's `sampleBaseWith (transcriptOf .v6Batch G) fuel` accepts. -/
+theorem chSampleGlGF_of_sampleBaseWithG (G : ByteOracleFn) :
+    ∀ (fuel : Nat) {st : ChallengerState}
+      {s : Cryptix.CertiFRI.P3.ChallengerState} {a : Goldilocks}
+      {s' : Cryptix.CertiFRI.P3.ChallengerState},
+      ChallengerRel st s →
+      Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith
+        (Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G) fuel s = some (a, s') →
+      (Refine.LenientG.chSampleGlGF G fuel st).ok = 1
+  | 0, _, _, _, _, _, hs => by simp [Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith] at hs
+  | fuel + 1, st, s, a, s', hrel, hs => by
+    obtain ⟨hvW, hwEq, hrel'⟩ := CompressWrapCoreSpecG.chSample8G_eq_sampleWord G hrel
+    have hlt64 : u64BytesToNat (chSample8G G st).word < 2 ^ 64 :=
+      CompressWrapSpec.u64BytesToNat_lt _ hvW
+    have hp3_toNat :
+        (Cryptix.CertiFRI.P3.ChallengerState.sampleWord
+          (Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G) s).1.toNat =
+          u64BytesToNat (chSample8G G st).word := by
+      rw [← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt64]
+    unfold Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith at hs
+    simp only [hrel.notExhausted, Bool.false_eq_true, ↓reduceIte] at hs
+    unfold Refine.LenientG.chSampleGlGF chSampleGlFuelG
+    by_cases hltP : glLtPBytes (chSample8G G st).word = 1
+    · simp only [hltP, beq_self_eq_true, ↓reduceIte]
+    · have hbf : (glLtPBytes (chSample8G G st).word == 1) = false := beq_false_of_ne hltP
+      simp only [hbf, Bool.false_eq_true, ↓reduceIte]
+      have hgeP : ¬ u64BytesToNat (chSample8G G st).word < glPrime :=
+        fun h => hltP ((CompressWrapSpec.glLtPBytes_eq_one_iff hvW).mpr h)
+      have hgeU64 : ¬ (Cryptix.CertiFRI.P3.ChallengerState.sampleWord
+          (Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G) s).1 <
+            (18446744069414584321 : UInt64) := by
+        rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
+        exact hgeP
+      have hofCan :
+          Cryptix.CertiFRI.P3.Goldilocks.ofCanonical?
+            (Cryptix.CertiFRI.P3.ChallengerState.sampleWord
+              (Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G) s).1 = none := by
+        unfold Cryptix.CertiFRI.P3.Goldilocks.ofCanonical?
+        rw [dite_eq_right hgeU64]
+      rw [hofCan] at hs
+      exact chSampleGlGF_of_sampleBaseWithG G fuel hrel' hs
+
+/-- Failure of `SampleBoundG G 64 cs` isolates a represented field draw in `cs` that rejects at
+least `64` consecutive words before accepting. -/
+theorem sampleBoundG_failure {G : ByteOracleFn} {cs : List (Call F)}
+    (failed : ¬ RefineG.Transcript.SampleBoundG G 64 cs) :
+    ∃ (c : Call F) (st : ChallengerState) (k : Nat),
+      c ∈ cs ∧ Refine.Lenient.SampleCall st c ∧
+      64 ≤ k ∧
+      (∀ j, j < k → RefineG.Transcript.RejectsG G (RefineG.Transcript.drawnG G st j)) ∧
+      ¬ RefineG.Transcript.RejectsG G (RefineG.Transcript.drawnG G st k) ∧
+      (∀ j, j ≤ k → ∃ c' ∈ cs, Refine.Lenient.SampleCall (RefineG.Transcript.drawnG G st j) c') := by
+  by_contra hnone
+  apply failed
+  apply RefineG.Transcript.sampleBoundG_of_fields
+  intro st ip op r h h' cs' log' hmem hsub hs ob
+  by_contra hrej64
+  obtain ⟨k, hrej, hacc, hcalls, -, -, -⟩ :=
+    RefineG.Transcript.ch_sample_field_runG cs'.length le_rfl hs ob
+  have hlate : 64 ≤ k := by
+    by_contra hsmall
+    have hlt : k + 1 ≤ 64 := by omega
+    have hok := RefineG.Transcript.chSampleGlGF_acceptsG hrej hacc
+    exact hrej64 (by
+      rw [Refine.LenientG.chSampleGlGF_mono hlt (by rw [hok]; exact Nat.one_ne_zero)]
+      exact hok)
+  apply hnone
+  refine ⟨⟨"Transcript::ch_sample_field", [ip, op], h⟩, st, k, hmem, ⟨rfl, ip, op, rfl, hs⟩,
+    hlate, hrej, hacc, fun j hj => ?_⟩
+  cases j with
+  | zero => exact ⟨_, hmem, rfl, ip, op, rfl, hs⟩
+  | succ j' =>
+    obtain ⟨c', hc', hsc'⟩ := hcalls (j' + 1) (by omega) hj
+    exact ⟨c', hsub c' hc', hsc'⟩
+
+/-- **Oracle-parametric adaptive sampling reduction (`sampleBoundG_not_of_covered_implies_hasTwoAllNonCan`):**
+Whenever `G` agrees with the ROM log `l` and `cs` satisfies `SampleQueriesCoveredG l cs`, failure
+of `SampleBoundG G 64 cs` forces two distinct logged digests with all four sampled words
+non-canonical (`WireBridge.StrictGap.HasTwoAllNonCan l`), charging at most `Q^2 / 2^257` in the
+byte ROM via `WireBridge.StrictGap.prob_hasTwoAllNonCan_le_pow257`. -/
+theorem sampleBoundG_not_of_covered_implies_hasTwoAllNonCan {G : ByteOracleFn} {l : Log ByteAns}
+    {cs : List (Call F)}
+    (hG : ∀ x y, l.dlookup x = some y → G x = y)
+    (hcov : SampleQueriesCoveredG l cs)
+    (hfail : ¬ RefineG.Transcript.SampleBoundG G 64 cs) :
+    WireBridge.StrictGap.HasTwoAllNonCan l := by
+  have rejected_digest : ∀ {st : ChallengerState} {c : Call F},
+      c ∈ cs → Refine.Lenient.SampleCall st c → st.output = .nil →
+      (∀ a, a < 4 → RefineG.Transcript.RejectsG G (RefineG.Transcript.drawnG G st a)) →
+      ∃ d : Digest,
+        l.dlookup (Cryptix.CertiFRI.P3.HonestRunOracle.tq (WireBridge.gadgetState st).input) =
+          some d ∧
+        WireBridge.StrictGap.allFourNonCanonical d := by
+    intro st c hmem hcall hemp hrej4
+    obtain ⟨d, hhit⟩ := (hcov hmem hcall).2 hemp
+    refine ⟨d, hhit, ?_⟩
+    by_contra hnotAll
+    have hhash : Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G
+        (WireBridge.gadgetState st).input = d.toBytes := by
+      unfold Cryptix.CertiFRI.P3.ByteOracle.transcriptOf
+      exact congrArg Digest.toBytes (hG _ _ hhit)
+    have hsome := WireBridge.StrictGap.sampleBaseWith_4_isSome_of_not_allFourNonCanonical
+      (Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G)
+      (s := WireBridge.gadgetState st) rfl
+      (by simp [WireBridge.gadgetState, hemp, byteListToUInt8List]) hhash hnotAll
+    obtain ⟨⟨a, t⟩, ht⟩ := Option.isSome_iff_exists.mp hsome
+    have hok := chSampleGlGF_of_sampleBaseWithG G 4 (stateRel_og hcall hemp) ht
+    have h0 : Refine.LenientG.chSampleGlGF G (4 + 0) st =
+        Refine.LenientG.chSampleGlGF G 0 (RefineG.Transcript.drawnG G st 4) :=
+      RefineG.Transcript.chSampleGlGF_drawnG G 4 0 st hrej4
+    simp only [Nat.add_zero] at h0
+    rw [h0] at hok
+    simp [Refine.LenientG.chSampleGlGF, chSampleGlFuelG] at hok
+  obtain ⟨c, st, k, hmem, hcall, hlate, hrej, hacc, hcalls⟩ := sampleBoundG_failure hfail
+  obtain ⟨i, hi, ei⟩ := drainG_og G 56 st (hcov hmem hcall).1
+  have hnext : byteListLen (RefineG.Transcript.drawnG G st (i + 1)).output ≤ 8 * 3 := by
+    rw [RefineG.Transcript.drawnG_add]
+    change byteListLen (chSample8G G (RefineG.Transcript.drawnG G st i)).state.output ≤ 8 * 3
+    simp only [chSample8G, ei]
+    refine le_trans (pop_len_og _) ?_
+    rw [rev_len_og, CompressWrapSpec.byteListLen_digest32Onto, byteListLen]
+  obtain ⟨n, hn, en⟩ := drainG_og G 3 _ hnext
+  let j := i + 1 + n
+  have ej : (RefineG.Transcript.drawnG G st j).output = .nil := by
+    rw [RefineG.Transcript.drawnG_add]; exact en
+  have hj : j ≤ 60 := by unfold j; omega
+  obtain ⟨c₁, m₁, h₁⟩ := hcalls i (by omega)
+  obtain ⟨c₂, m₂, h₂⟩ := hcalls j (by omega)
+  obtain ⟨d₁, hit₁, bad₁⟩ := rejected_digest m₁ h₁ ei fun a ha => by
+    rw [← RefineG.Transcript.drawnG_add]
+    exact hrej _ (by omega)
+  obtain ⟨d₂, hit₂, bad₂⟩ := rejected_digest m₂ h₂ ej fun a ha => by
+    rw [← RefineG.Transcript.drawnG_add]
+    exact hrej _ (by omega)
+  refine two_le_countAllNonCan_of_two_entries ?_ hit₁ hit₂ bad₁ bad₂
+  intro eq
+  have ij := RefineG.Transcript.drawnG_injective hrej hacc (by omega : i ≤ k) (by omega : j ≤ k)
+    (sampleState_eq_of_tq_eq h₁ h₂ ei ej eq)
+  unfold j at ij
+  omega
+
+/-- A violated `NoKeyCollision x y` whose inputs are `KeyHashCovered` in `l` implies
+`Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l`. -/
+theorem digestCollision_of_not_noKeyCollision {l : Log ByteAns} {x y : ByteArray}
+    (hx : KeyHashCovered l x) (hy : KeyHashCovered l y) (hbad : ¬ NoKeyCollision x y) :
+    Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l := by
+  have ⟨haddr, hne⟩ : b2m16Addr x.data.toList = b2m16Addr y.data.toList ∧ x ≠ y := by
+    by_contra h
+    exact hbad fun haddr => Classical.byContradiction fun hne => h ⟨haddr, hne⟩
+  have hbh : b2m16Prefix32 x.data.toList = b2m16Prefix32 y.data.toList :=
+    b2m16Prefix32_of_addr_eq haddr
+  by_contra hnc
+  have hmemX := List.of_mem_dlookup hx
+  have hmemY := List.of_mem_dlookup hy
+  have hq := Cryptix.CertiFRI.Oracle.eq_of_not_logCollision hnc hmemX hmemY
+    (z := digest32ToP3 (b2m16Prefix32 x.data.toList)) rfl (by rw [hbh])
+  exact hne (Cryptix.CertiFRI.P3.ByteTranscript.tInput_inj hq)
+
+/-- A violated `AllowedBlobPins kA kV k ad` anchored at a canonical 144-byte `allowBlob` whose
+`B2M16` packed digest matches `ad`, with `KeyHashCovered` for `allowBlob` and every colliding
+144-byte blob, implies `Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l`. -/
+theorem digestCollision_of_not_allowedBlobPins {l : Log ByteAns} {kA kV : Key}
+    {k : Digest × Digest} {ad : Digest32Words} (allowBlob : List UInt8)
+    (had : ad = b2m16KeyDigest allowBlob)
+    (hV : allowedV64 allowBlob = b2m16Addr (setupVkV kV k).data.toList)
+    (hA : allowedA64 allowBlob = b2m16Addr (setupVkA kA k).data.toList)
+    (hcovAllow : KeyHashCovered l ⟨allowBlob.toArray⟩)
+    (hcovCol : ∀ blob : List UInt8, blob.length = 144 →
+      b2m16KeyDigest blob = b2m16KeyDigest allowBlob → blob ≠ allowBlob →
+      KeyHashCovered l ⟨blob.toArray⟩)
+    (hbad : ¬ AllowedBlobPins kA kV k ad) :
+    Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l := by
+  have ⟨blob, hlen, hkd, hne⟩ :
+      ∃ blob : List UInt8, blob.length = 144 ∧ b2m16KeyDigest blob = b2m16KeyDigest allowBlob ∧
+        blob ≠ allowBlob := by
+    by_contra hnone
+    apply hbad
+    refine allowedBlobPins_of_noCollision allowBlob had hV hA fun blob hlen hkd => ?_
+    by_contra hne
+    exact hnone ⟨blob, hlen, hkd, hne⟩
+  have hbh : b2m16Prefix32 blob = b2m16Prefix32 allowBlob :=
+    Refine.Range.packDigest_inj hkd
+  have hneArr : (⟨blob.toArray⟩ : ByteArray) ≠ ⟨allowBlob.toArray⟩ := by
+    intro h
+    have hdata : blob.toArray = allowBlob.toArray := congrArg ByteArray.data h
+    exact hne (by simpa using congrArg Array.toList hdata)
+  by_contra hnc
+  have hmemX := List.of_mem_dlookup (hcovCol blob hlen hkd hne)
+  have hmemY := List.of_mem_dlookup hcovAllow
+  have hx' : (⟨blob.toArray⟩ : ByteArray).data.toList = blob := Array.toList_toArray blob
+  have hy' : (⟨allowBlob.toArray⟩ : ByteArray).data.toList = allowBlob :=
+    Array.toList_toArray allowBlob
+  have hq := Cryptix.CertiFRI.Oracle.eq_of_not_logCollision hnc hmemX hmemY
+    (z := digest32ToP3 (b2m16Prefix32 blob))
+    (by simp [hx']) (by simp [hy', hbh])
+  exact hneArr (Cryptix.CertiFRI.P3.ByteTranscript.tInput_inj hq)
+
+/-- Explicit byte-ROM coverage of all probabilistic escape events in `OracleGateBadEvents`:
+on every accepted structural `ObsFnV6` witness triggering `OracleGateTraceBadEvents`,
+1. any colliding child key and its target setup key (`setupVkA` / `setupVkV`) are `KeyHashCovered`,
+2. any `¬ AllowedBlobPins` witness is anchored at a canonical `allowBlob` whose `KeyHashCovered`
+   holds alongside any colliding 144-byte preimage, and
+3. any `¬ SampleBoundG G 64 cs` trace has `SampleQueriesCoveredG l cs`. -/
+def OracleGateBadEventsRomCovered (R : RepIface) (kA kV : Key)
+    (sysA sysV : System Goldilocks Digest) (TA TV : FixedTrace Goldilocks) (idxA : ℕ)
+    (k : Digest × Digest) (l : Log ByteAns) : Prop :=
+  ∀ (n : ByteNode) (G : ByteOracleFn) (ad : Digest32Words)
+    (cs : List (Call F)) (tr : OracleTrace),
+    Outcome ((templateVerifier kA kV sysA sysV TA TV idxA).verifyM n) l true l →
+    n.1 = setupVkA kA k → entryClaimOk idxA n = true →
+    (∀ x y, l.dlookup x = some y → G x = y) →
+    OracleGatedStructWitness R kA kV idxA k n G ad cs tr →
+    (∀ i < (childChecks cs).length,
+      (¬ NoKeyCollision (childDec R cs i).1 (setupVkA kA k) →
+        KeyHashCovered l (childDec R cs i).1 ∧ KeyHashCovered l (setupVkA kA k)) ∧
+      (¬ NoKeyCollision (childDec R cs i).1 (setupVkV kV k) →
+        KeyHashCovered l (childDec R cs i).1 ∧ KeyHashCovered l (setupVkV kV k))) ∧
+    (¬ AllowedBlobPins kA kV k ad →
+      ∃ allowBlob : List UInt8,
+        ad = b2m16KeyDigest allowBlob ∧
+        allowedV64 allowBlob = b2m16Addr (setupVkV kV k).data.toList ∧
+        allowedA64 allowBlob = b2m16Addr (setupVkA kA k).data.toList ∧
+        KeyHashCovered l ⟨allowBlob.toArray⟩ ∧
+        (∀ blob : List UInt8, blob.length = 144 →
+          b2m16KeyDigest blob = b2m16KeyDigest allowBlob → blob ≠ allowBlob →
+          KeyHashCovered l ⟨blob.toArray⟩)) ∧
+    (¬ RefineG.Transcript.SampleBoundG G 64 cs → SampleQueriesCoveredG l cs)
+
+/-- Any ROM-covered `OracleGateBadEvents` reduces directly to `HasTwoAllNonCan l ∨ DigestCollision l`. -/
+theorem oracleGateBadEvents_romCovered_implies_bad {R : RepIface} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    {k : Digest × Digest} {l : Log ByteAns}
+    (hbad : OracleGateBadEvents R kA kV sysA sysV TA TV idxA k l)
+    (hcov : OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA k l) :
+    WireBridge.StrictGap.HasTwoAllNonCan l ∨
+      Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l := by
+  obtain ⟨n, G, ad, cs, tr, hst, hvk, hentry, hG, hsw, htrBad⟩ := hbad
+  obtain ⟨hcovCol, hcovBlob, hcovSamp⟩ := hcov n G ad cs tr hst hvk hentry hG hsw
+  rcases htrBad with ⟨i, hi, hcolA | hcolV⟩ | hblob | hsamp
+  · obtain ⟨hx, hy⟩ := (hcovCol i hi).1 hcolA
+    exact Or.inr (digestCollision_of_not_noKeyCollision hx hy hcolA)
+  · obtain ⟨hx, hy⟩ := (hcovCol i hi).2 hcolV
+    exact Or.inr (digestCollision_of_not_noKeyCollision hx hy hcolV)
+  · obtain ⟨allowBlob, had, hV, hA, hca, hcc⟩ := hcovBlob hblob
+    exact Or.inr (digestCollision_of_not_allowedBlobPins allowBlob had hV hA hca hcc hblob)
+  · exact Or.inl (sampleBoundG_not_of_covered_implies_hasTwoAllNonCan hG (hcovSamp hsamp) hsamp)
+
+/-- Helper factoring `ixAggr_oracleGate_pcd_bits_123_rom_charged` over any `RelativizedAfter` proof
+for `oracleGatedAggrRecSystem`. -/
+theorem ixAggr_oracleGate_pcd_bits_123_rom_charged_of_rel (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hkV : KeyFamilyOk vkV kV sysV TV)
+    (hRel : RelativizedAfter (templateSetup sysA TA sysV TV)
+      (oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    let Qtot := NS + Q + V.queries
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+        TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+      (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1)
+        (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root)) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 +
+        ((Qtot : ℝ) ^ 2 / 2 ^ 257 + 1 / (2 : ℝ) ^ 256 * (Qtot : ℝ) * ((Qtot : ℝ) - 1) / 2) := by
+  intro V RS NS Qtot
+  let E₀ := experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root
+  have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
+    queryBound_pairSetup
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+  have hA : (afterSetup (templateSetup sysA TA sysV TV) adv).QueryBound (NS + Q) :=
+    hS.bind fun k => by
+      simpa using (hQ k).bind (m := 0) fun a => queryBound_pure (k, a) 0
+  have hE₀ : E₀.QueryBound Qtot :=
+    Ix.Cert.Aggr.Recursion.queryBound_experiment V hA root
+  have hsplit := prob_le_add_of_outcome
+    (E := fun rl l' => rl.1.2 = true ∧
+      (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+        ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+      OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+      TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+    (E₁ := fun rl l' => rl.1.2 = true ∧
+      (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+        ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+      ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+      TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+    (E₂ := fun rl _ =>
+      WireBridge.StrictGap.HasTwoAllNonCan rl.2 ∨
+      Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision rl.2)
+    (c := resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) (l := [])
+    (fun rl l' _ ⟨hacc, hcon, hcov, hfail⟩ => by
+      by_cases hbad : OracleGateBadEvents R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2
+      · exact Or.inr (oracleGateBadEvents_romCovered_implies_bad hbad hcov)
+      · exact Or.inl ⟨hacc, hcon, hbad, hfail⟩)
+  have h1 := ixAggr_oracleGate_pcd_bits_123_explicit_badEvents_of_rel R s₀ hkA hkV hRel
+    hStructExtract TreeFails d hNotFails adv hQ root hW
+  have h2 :
+      prob (fun rl _ =>
+          WireBridge.StrictGap.HasTwoAllNonCan rl.2 ∨
+          Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision rl.2)
+        (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1) E₀) [] ≤
+      (Qtot : ℝ) ^ 2 / 2 ^ 257 + 1 / (2 : ℝ) ^ 256 * (Qtot : ℝ) * ((Qtot : ℝ) - 1) / 2 := by
+    rw [resolveTreeAfter, Ix.Cert.Aggr.RelativizedRom.prob_resolveWith_fst
+      (E := fun (_ : ((Digest × Digest) × A) × Bool) l =>
+        WireBridge.StrictGap.HasTwoAllNonCan l ∨
+        Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l)]
+    exact (prob_le_add_of_outcome fun _ _ _ h => h).trans
+      (add_le_add (WireBridge.StrictGap.prob_hasTwoAllNonCan_le_pow257 hE₀)
+        (Cryptix.CertiFRI.P3.ByteTranscript.prob_digestCollision_le hE₀))
+  exact hsplit.trans (add_le_add h1 h2)
+
+/-- Logged helper factoring `ixAggr_oracleGate_pcd_logged_bits_123_rom_charged` over any
+`RelativizedAfter` proof for `oracleGatedAggrRecSystem` (no `+ 1 / 2 ^ 256` term). -/
+theorem ixAggr_oracleGate_pcd_logged_bits_123_rom_charged_of_rel (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hkV : KeyFamilyOk vkV kV sysV TV)
+    (hRel : RelativizedAfter (templateSetup sysA TA sysV TV)
+      (oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    let Qtot := NS + Q + V.queries
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+        OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+        TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+      (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        ((Qtot : ℝ) ^ 2 / 2 ^ 257 + 1 / (2 : ℝ) ^ 256 * (Qtot : ℝ) * ((Qtot : ℝ) - 1) / 2) := by
+  intro V RS NS Qtot
+  let E₀ := experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root
+  have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
+    queryBound_pairSetup
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+  have hA : (afterSetup (templateSetup sysA TA sysV TV) adv).QueryBound (NS + Q) :=
+    hS.bind fun k => by
+      simpa using (hQ k).bind (m := 0) fun a => queryBound_pure (k, a) 0
+  have hE₀ : E₀.QueryBound Qtot :=
+    Ix.Cert.Aggr.Recursion.queryBound_experiment V hA root
+  have hsplit := prob_le_add_of_outcome
+    (E := fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+      OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+      TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+    (E₁ := fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+      ¬ OracleGateBadEvents R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+      TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+    (E₂ := fun _ l =>
+      WireBridge.StrictGap.HasTwoAllNonCan l ∨
+      Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l)
+    (c := E₀) (l := [])
+    (fun r l _ ⟨hacc, hlog, hcov, hfail⟩ => by
+      by_cases hbad : OracleGateBadEvents R kA kV sysA sysV TA TV idxA r.1.1 l
+      · exact Or.inr (oracleGateBadEvents_romCovered_implies_bad hbad hcov)
+      · exact Or.inl ⟨hacc, hlog, hbad, hfail⟩)
+  have h1 := ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents_of_rel R s₀ hkA hkV hRel
+    hStructExtract TreeFails d hNotFails adv hQ root hW
+  have h2 :
+      prob (fun _ l =>
+          WireBridge.StrictGap.HasTwoAllNonCan l ∨
+          Cryptix.CertiFRI.P3.ByteTranscript.DigestCollision l) E₀ [] ≤
+      (Qtot : ℝ) ^ 2 / 2 ^ 257 + 1 / (2 : ℝ) ^ 256 * (Qtot : ℝ) * ((Qtot : ℝ) - 1) / 2 :=
+    (prob_le_add_of_outcome fun _ _ _ h => h).trans
+      (add_le_add (WireBridge.StrictGap.prob_hasTwoAllNonCan_le_pow257 hE₀)
+        (Cryptix.CertiFRI.P3.ByteTranscript.prob_digestCollision_le hE₀))
+  exact hsplit.trans (add_le_add h1 h2)
+
+/-- **ROM-charged 123-bit post-setup relativized-ROM PCD soundness
+(`ixAggr_oracleGate_pcd_bits_123_rom_charged`):**
+Takes purely deterministic `OracleGateStructExtract` (zero probabilistic escape hypotheses hidden
+inside extraction!) and explicitly charges the adaptive byte-ROM rejection-sampling failure bound
+`Qtot^2 / 2^257` and collision bound `1 / 2^256 * Qtot * (Qtot - 1) / 2` on the right-hand side. -/
+theorem ixAggr_oracleGate_pcd_bits_123_rom_charged (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV) (hwtV : keyRowWeightsMirrorOk kV = true)
+    (hChildWeak : ∀ G, ChildWeakBridgeG G)
+    (hAccepted : ∀ G, IxAggrGoodGOn R G (fun cs _ => RefineG.Transcript.SampleBoundG G 64 cs))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    let Qtot := NS + Q + V.queries
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (RS rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA rl.1.1.1 rl.2 ∧
+        TreeFails rl.1.1.1 (RS rl.1.1.1).children (root rl.1.1) d rl.2)
+      (resolveTreeAfter RS d (fun r => r.1.1) (fun r => root r.1)
+        (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root)) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 +
+        ((Qtot : ℝ) ^ 2 / 2 ^ 257 + 1 / (2 : ℝ) ^ 256 * (Qtot : ℝ) * ((Qtot : ℝ) - 1) / 2) :=
+  ixAggr_oracleGate_pcd_bits_123_rom_charged_of_rel R s₀ hkA hkV
+    (relativizedAfter_ixAggr_generic R (idxA := idxA) hkA hwtA hkV hwtV hChildWeak hAccepted)
+    hStructExtract TreeFails d hNotFails adv hQ root hW
+
+/-- Logged twin of `ixAggr_oracleGate_pcd_bits_123_rom_charged` (no `+ 1 / 2 ^ 256` term). -/
+theorem ixAggr_oracleGate_pcd_logged_bits_123_rom_charged (R : RepIface)
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV) (hwtV : keyRowWeightsMirrorOk kV = true)
+    (hChildWeak : ∀ G, ChildWeakBridgeG G)
+    (hAccepted : ∀ G, IxAggrGoodGOn R G (fun cs _ => RefineG.Transcript.SampleBoundG G 64 cs))
+    (hStructExtract : OracleGateStructExtract R kA kV sysA sysV TA TV idxA)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA k
+      (∀ p n, p.length ≤ d → nodeAt RS.children l n₀ p = some n → RelativizedValid RS l n) →
+      (∀ l' n, RelativizedValid RS l' n → IsVmNode kA kV n →
+        LeafHolds kV (sysV.withFixedCommit default) TV n) →
+      (∀ l' n, RelativizedValid RS l' n → ¬ IsVmNode kA kV n →
+        OracleGatedInnerWitnessed R kA kV idxA k n (RS.children l' n)) →
+      ¬ TreeFails k RS.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let V := templateVerifier kA kV sysA sysV TA TV idxA
+    let RS := oracleGatedAggrRecSystem R kA kV sysA sysV TA TV idxA
+    let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+      fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+    let Qtot := NS + Q + V.queries
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (RS r.1.1) l (root r.1) d ∧
+        OracleGateBadEventsRomCovered R kA kV sysA sysV TA TV idxA r.1.1 l ∧
+        TreeFails r.1.1 (RS r.1.1).children (root r.1) d l)
+      (experiment V (afterSetup (templateSetup sysA TA sysV TV) adv) root) [] ≤
+      (((NS + Q) + V.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        ((Qtot : ℝ) ^ 2 / 2 ^ 257 + 1 / (2 : ℝ) ^ 256 * (Qtot : ℝ) * ((Qtot : ℝ) - 1) / 2) :=
+  ixAggr_oracleGate_pcd_logged_bits_123_rom_charged_of_rel R s₀ hkA hkV
+    (relativizedAfter_ixAggr_generic R (idxA := idxA) hkA hwtA hkV hwtV hChildWeak hAccepted)
+    hStructExtract TreeFails d hNotFails adv hQ root hW
 
 /-- Direct plugging of `relativizedAfter_ixAggr_obligation` into
 `twoKeyEntryWeakM_relativized_pcd_afterSetup_bits_123` (with `RelativizedAfter` fully discharged
@@ -2700,6 +3757,26 @@ theorem not_relativized_v6GateChain (d₀ : Digest) : ¬ Relativized (v6GateChai
 /-- info: 'Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_bits_123
+
+/-- info: 'Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_bits_123_explicit_badEvents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_bits_123_explicit_badEvents
+
+/-- info: 'Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents
+
+/-- info: 'Oracle.RelativizedAggrCore.sampleBoundG_not_of_covered_implies_hasTwoAllNonCan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggrCore.sampleBoundG_not_of_covered_implies_hasTwoAllNonCan
+
+/-- info: 'Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_bits_123_rom_charged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_bits_123_rom_charged
+
+/-- info: 'Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_logged_bits_123_rom_charged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggrCore.ixAggr_oracleGate_pcd_logged_bits_123_rom_charged
 
 /-- info: 'Oracle.RelativizedAggrCore.oracleGate_aggr_realizable_forall_G' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

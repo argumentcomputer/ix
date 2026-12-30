@@ -38,7 +38,7 @@ run_cmd do
   let fields := params.map (fun p => "S.params." ++ p) ++ ["(StarkWire.sysCircuitListLen S.circuits)"]
   let tags := (List.range 7).map (fun i => ("PARAMS_" ++ toString i, 88001 + i)) ++ [("CIRCUITS", 88008)]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries (patchFixedIxvmModule [] tags aggregateSourceFixedTemplate))
+      (MultiStark.withAggregateLibraries (patchFixedIxvmModule [] tags aggregateSourceFixedTemplate))
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let _ : Target MultiStark.F := extTarget [name]
   let .ok nt := ObsG.nameTable MultiStark.F | throwError "bad name table"

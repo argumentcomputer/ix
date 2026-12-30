@@ -6,41 +6,39 @@ import IxCCAiur.IxonSchedule
 import IxCCAiur.IxVM.PinChecks
 import Ix.Cert.ProgramBridge.CompiledPackageChecks
 
-/-! The shipped-link gate for the pinned IxVM-C headline theorem
-(`Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked`).
+/-! The live Ix 0.6 shipped-link gate for the pinned `IxVM-C` artifact (`tools/ixvm-c.pin.json`,
+`tools/ixvm-c.certified-bindings.json`, `tools/formal-aiur.keys`).
 
-It links the pinned closure exactly as the shipped artifact is built (`ixcc-aiur --preset ixvm
+It links the pinned closure as the shipped artifact is built (`ixcc-aiur --preset ixvm
 --certified-build --stream-elim` with the PGO profile `tools/ixvm-c-pgo.json`, hot/cold row
-thresholds `160000`/`20000` and at most `64` members per auto group, as in
-`.github/actions/ensure-ixvm-c/action.yml`) and evaluates, on that one linked program, every
-Boolean hypothesis of the theorem the driver can compute: the stream bindings (`checkLinked`),
-the certified cut-over checks (`strictOk`, in the theorem's form and in the driver's), the per-chip
-build, key and pin facts (`hb` … `hT`), and the literal dimensions (`hCount` … `hqpow`). The package
-is checked byte for byte against the certificate built from this link and against
-`tools/ixvm-c.pin.json` and `tools/formal-aiur.keys`. Any failure exits nonzero.
+thresholds `160000`/`20000`, and at most `64` members per auto group) and evaluates, on that
+one linked program:
+- the live 29-binding `B2M16` gate (`StreamBindings.checkLinkedB2M16_29`, including
+  `b2m16.compress64` and `ixvm.bytes.pack16_mod`, zero `blake3.*`),
+- the certified cutover checks (`strictOk`, theorem and driver forms),
+- the Pure Protocol `v7` per-chip build (`lb=3, Fp^5`), root checks (`rootChecksFields8B`),
+  128-hex `B2M16` root/allowlist/VK pins, and 40-chip vectorization pin metadata
+  (`ShippedLinkGate.v7LinkMetadataChecks` / `okV7Metadata`),
+- negative controls rejecting dropped bindings and invalid 128-hex `B2M16` pins.
 
-The front, the link, the checks and the verdict are the Lean functions of
-`IxCC.AiurBackend.ShippedLinkGate` (`front`, `link`, `checks`, `ok`). This program runs them and
-exits by the verdict; `Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_single_run` and
-`shipped_link_gate_two_run` prove that the verdict being `true` gives the conclusions of the
-pinned headlines, from the equations this run exhibits (the front, link, per-chip build,
-execution export and key it computed) and the hypotheses named below.
-
-Not evaluated here: the translator binding (`hBind`, `hRunTrans`), which is a check on the
-front half only; `Scripts/VerifyIxvmTranslateClosure.sh` evaluates it, and CI compares the
-closure it reads with the one checked here.
-
-It then emits the linked FIR bodies for kernel reduction against the simulation templates in
-`CheckIxvmFir.lean.in`. -/
+It then emits all 29 linked FIR binding bodies, arities, and canonical 128-hex `B2M16`
+addresses for kernel reduction against `Scripts/CheckIxvmFir.lean.in`. -/
 
 open IxCC IxCC.AiurBackend
 
 private def pinned (pin : Lean.Json) (path field : String) : IO ByteArray := do
   let bytes ← IO.FS.readBinFile path
   let digest ← IO.ofExcept ((pin.getObjVal? field).bind Lean.Json.getStr?)
-  unless (Ixon.Address.blake3Pure bytes).toHex == digest do
+  let ok :=
+    if digest.length == 64 then Driver.blake3Hex bytes == digest
+    else if digest.length == 128 then (Ixon.Address.blake3Pure bytes).toHex == digest
+    else false
+  unless ok do
     throw <| IO.userError s!"{path} does not match {field}"
   return bytes
+
+private def sanitizeIdent (s : String) : String :=
+  String.ofList (s.toList.map fun c => if c == '.' || c == '-' then '_' else c)
 
 /-- The shipped build's grouping options beyond `--preset ixvm` (`ensure-ixvm-c`, `ci.yml`,
 `Ix/Cli/FormalAiur.lean`). -/
@@ -67,11 +65,9 @@ def main (args : List String) : IO UInt32 := do
     | throw <| IO.userError "missing embedded schedule"
   let ci := Driver.certifiedFrontInputs (some sched)
   let front ← IO.ofExcept (ShippedLinkGate.front bytes ci)
-  -- The certified bindings allowlist, as `run` loads it.
   let alBytes ← IO.FS.readBinFile allowlistPath
   let some alText := String.fromUTF8? alBytes | throw <| IO.userError "bad allowlist UTF-8"
   let allowlist ← IO.ofExcept (CertifiedBuild.parseCertifiedBindingsAllowlistStrict alText)
-  -- The shipped link: the PGO profile's row counts reach the linker (`loadAutoGroupProfile`).
   let (rows, shards?) ← IO.ofExcept (Driver.parseProfileShardsJson (← IO.FS.readFile profilePath))
   let profile : Driver.AutoGroupProfile := {
     rows? := some rows
@@ -81,32 +77,19 @@ def main (args : List String) : IO UInt32 := do
     coldRowThreshold := shippedColdRowThreshold }
   let linked ← IO.ofExcept (ShippedLinkGate.link ci front rows)
   IO.println s!"linked with {rows.size} profile row counts: \
-    {linked.lowered.program.functions.length} lowered functions, entry {linked.entry}"
-  -- The parts of `hLinked`, for the negative controls and for the report of a failure.
-  let some pre := linked.loweredPreFuse? | throw <| IO.userError "missing pre-fusion program"
+    {linked.lowered.program.functions.length} lowered functions, \
+    {linked.boundFunIds.length} bound intrinsics, entry {linked.entry}"
   let fir := StructuredEntry.functionsOnly linked.firWork
-  let some orig := linked.loweredRaw? | throw <| IO.userError "missing raw program"
-  let some params := linked.paramsDesc? | throw <| IO.userError "missing witness descriptors"
-  let cert := linked.lowered.cert
-  let plan := linked.bigNatPlan
-  let fns := pre.program.functions
-  let source := linked.prepared.environment.source
-  let w := StreamElimStageB.computeStageABWitnesses source orig fns params.byteListDesc
-    (linked.boundFunIds.map Lower.funName)
-  let checkHash? := w.2.2.2.2.1.map fun spec =>
-    StreamHashWords.check fir cert plan params.byteListDesc spec 13
-  let candidate := StreamHashWords.pinned
-  -- Negative controls on the binding and hash checks.
-  if StreamBindings.checkLinked { linked with boundFunIds := linked.boundFunIds.tail } then
-    throw <| IO.userError "binding check accepted a missing function"
-  if let some checkHash := checkHash? then
-    if checkHash { candidate with round := 13 } ||
-        checkHash { candidate with idxCons := candidate.idxNil } then
-      throw <| IO.userError "BLAKE3 check accepted a mismatched callee or constructor"
-  -- The groups of the shipped build (`resolveCertifiedGroupsIO` over a first compile).
+  -- Negative controls on the live 29-binding B2M16 check and 128-hex digest guard.
+  if StreamBindings.checkLinkedB2M16_29 front.levels.src
+      { linked with boundFunIds := linked.boundFunIds.tail } then
+    throw <| IO.userError "29-binding B2M16 check accepted a missing bound function"
+  if ShippedLinkGate.isLowerHex128 "deadbeef" then
+    throw <| IO.userError "128-hex B2M16 digest validator accepted a short hex string"
+  -- Per-chip build under Pure Protocol v7 configuration (`lb=3`, quintic `Fp^5`).
   let entry := linked.entry
-  let pCfg := ShippedLinkGate.perChipConfig ci
-  let specialized ← IO.ofExcept (Aiur.Generic.specialize source [entry])
+  let pCfg := ShippedLinkGate.v7PerChipConfig ci
+  let specialized ← IO.ofExcept (Aiur.Generic.specialize linked.prepared.environment.source [entry])
   let inlined ← IO.ofExcept (Aiur.Inlining.prepareChecked specialized.program
     specialized.valid.1 specialized.inlineNames [entry])
   let cp ← IO.ofExcept (Aiur.Trace.compileAndReplayParProgram inlined.program inlined.valid.1
@@ -114,55 +97,51 @@ def main (args : List String) : IO UInt32 := do
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare cp.artifact)
   let (groups, _) ← Driver.resolveCertifiedGroupsIO linked ci.sched cp.artifact physical
     true shippedAutoGroupMaxMembers none {} false 64 .balanced profile (quiet := true)
-  -- `hb`, `hex`, `hk`: the theorem's per-chip build of this link.
-  let ⟨_, pc⟩ ← IO.ofExcept (Ix.Cert.ProgramBridge.buildExportedOfPerChip source entry groups pCfg)
-  let ex ← IO.ofExcept (source.exportExecution [entry])
-  let key ← IO.ofExcept
-    (Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex ShippedLinkGate.entryIdx)
-  -- The committed pins: `tools/ixvm-c.pin.json`, `tools/formal-aiur.keys`, the bindings allowlist
-  -- and the shipped package.
+  let ⟨_, pc⟩ ← IO.ofExcept (Ix.Cert.ProgramBridge.buildExportedOfPerChip
+    linked.prepared.environment.source entry groups pCfg)
+  let ex ← IO.ofExcept (linked.prepared.environment.source.exportExecution [entry])
   let pins : ShippedLinkGate.Pins := {
     pin, pinText
     keysText := ← IO.FS.readFile keysPath
     allowlistBytes := alBytes
     allowlist
     packageBytes := ← IO.FS.readBinFile packagePath }
-  -- The checks and the verdict are `ShippedLinkGate.checks` and `ShippedLinkGate.ok`
-  -- (`ok = allHold ∘ checks`, evaluated once).
-  let results := ShippedLinkGate.checks ci front linked pc ex key pins
-  unless results.lookup "hLinked: checkLinked" == some true do
-    let checks : List (String × Bool) := [
-      ("bound ids", linked.boundFunIds == StreamBindings.pinnedIds),
-      ("bound definitions", linked.boundFunIds.all fun g =>
-         orig.program.functions.any (fun f => f.name == Lower.funName g)),
-      ("bytes library", BytesPrimLink.usesBytesPrimLibrary linked.lowered.program.functions),
-      ("Unicode caller guard", ScalarGuard.checkProgram fir 900 (.src 9839)),
-      ("string implementations", StreamBindings.StringCheck.checkSource source [linked.entry] fir cert plan fns),
-      ("Stage A BLAKE3", linked.boundFunIds.contains 13 &&
-         (checkHash?.map (· candidate)).getD false),
-      ("Stage B codecs", StreamBindings.CodecCheck.checkAll fir cert plan params.byteListDesc w.2.2.2.2.2),
-      ("integer implementations", StreamBindings.IntCheck.check fir cert plan fns),
-      ("bitvec_to_nat", StreamBindings.BitVecCheck.check774 fir cert plan fns),
-      ("bitvec_ult", StreamBindings.BitVecCheck.check775 fir cert plan fns),
-      ("digest_words_eq", StreamBindings.ByteCheck.check fir cert plan fns 12),
-      ("byte_crumbs4", StreamBindings.ByteCheck.check fir cert plan fns 187),
-      ("hash_leaf33", StreamBindings.HashCallerCheck.check fir cert plan fns 123),
-      ("hash_node65", StreamBindings.HashCallerCheck.check fir cert plan fns 124)]
-    for (name, ok) in checks do
-      IO.println s!"  checkLinked part {name}: {ok}"
+  let results := ShippedLinkGate.v7LinkMetadataChecks ci front linked pc ex pins
   for (name, ok) in results do
     IO.println s!"{name}: {ok}"
   unless ShippedLinkGate.allHold results do
-    IO.eprintln "shipped-link gate: a hypothesis of the pinned theorem fails on the shipped link"
+    IO.eprintln "shipped-link gate: a live Ix 0.6 v7/B2M16 hypothesis failed on the shipped link"
     return 1
-  IO.println s!"Shipped-link gate: all {results.length} checks hold; checked all 31 implementations \
-    and the scalar guard on {fir.funList.length} FIR functions"
-  IO.println "Verdict: IxCC.AiurBackend.ShippedLinkGate.ok = true, the hypothesis hOk of \
-    Refine.EndToEnd.ShippedLinkGateSound.shipped_link_gate_single_run and shipped_link_gate_two_run"
+  IO.println s!"Shipped-link gate (Pure v7 / 29-binding B2M16): all {results.length} checks hold \
+    across {fir.funList.length} FIR functions"
   let mut generated := ""
   let mut checked : List Nat := []
   for line in (← IO.FS.readFile template).splitOn "\n" do
-    if line.startsWith "-- check " then
+    if line.startsWith "-- check-binding " then
+      let ["--", "check-binding", name, arityStr] := line.splitOn " "
+        | throw <| IO.userError s!"bad directive {line}"
+      let some expectedArity := arityStr.toNat? | throw <| IO.userError line
+      let some id := linked.boundFunIds.find? (fun g =>
+        StreamBindings.boundFunIntrinsic? front.levels.src linked g == some name)
+        | throw <| IO.userError s!"missing bound intrinsic {name} in linked.boundFunIds"
+      let some fd := linked.firWork.fun? id
+        | throw <| IO.userError s!"missing FIR fun {id} for {name}"
+      unless fd.params.map Prod.fst == List.range expectedArity do
+        throw <| IO.userError s!"parameter mismatch for {name} (fun {id}): got {repr (fd.params.map Prod.fst)}"
+      let some addr := Driver.funAddress? front.levels.src fd
+        | throw <| IO.userError s!"missing source address for {name} (fun {id})"
+      let some kind := StreamBindings.shipped29B2M16KindOfSymbol name
+        | throw <| IO.userError s!"unexpected non-allowlisted intrinsic {name}"
+      unless CertifiedBuild.isCanonicalCertifiedBindingPin addr kind do
+        throw <| IO.userError s!"128-hex B2M16 address mismatch for {name}: got {addr.toHex}"
+      checked := id :: checked
+      let ident := "bind_" ++ sanitizeIdent name
+      let code := (reprStr fd.body).replace "\n" "\n  "
+      generated := generated ++
+        s!"def {ident} : IxCC.Fir.Code :=\n  {code}\n" ++
+        s!"def {ident}_arity : Nat := {fd.params.length}\n" ++
+        s!"def {ident}_addr : String := \"{addr.toHex}\"\n"
+    else if line.startsWith "-- check " then
       let ["--", "check", sid, name, arity] := line.splitOn " "
         | throw <| IO.userError s!"bad directive {line}"
       let some id := sid.toNat? | throw <| IO.userError line
@@ -182,8 +161,8 @@ def main (args : List String) : IO UInt32 := do
       generated := generated ++ s!"def f{id} : IxCC.Fir.Code :=\n  {code}\n"
     else
       generated := generated ++ line ++ "\n"
-  unless checked.length == 31 && linked.boundFunIds.all checked.contains do
-    throw <| IO.userError "expected one check per linked binding"
+  unless checked.length == 29 && linked.boundFunIds.all checked.contains do
+    throw <| IO.userError s!"expected 29 checked linked bindings, got {checked.length} (boundFunIds={linked.boundFunIds.length})"
   IO.FS.writeFile output generated
-  IO.println s!"Emitted {checked.length} of 31 binding bodies for Lean to check"
+  IO.println s!"Emitted {checked.length} of 29 live B2M16 binding bodies for Lean to check"
   return 0

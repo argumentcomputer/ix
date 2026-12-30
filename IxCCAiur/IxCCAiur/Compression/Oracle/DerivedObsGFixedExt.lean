@@ -33,7 +33,7 @@ run_cmd do
   let range := "Aggregation::aggr_verify_range_fixed"
   let targetNs := "Refine.Aggr.FixedExtG.Paths"
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let _ : Target MultiStark.F := extTarget [batch, range]
   let .ok nt := ObsG.nameTable MultiStark.F | throwError "bad name table"

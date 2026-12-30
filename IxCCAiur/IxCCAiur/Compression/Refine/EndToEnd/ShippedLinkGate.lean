@@ -4,6 +4,8 @@ import IxCCAiur.CertifiedBuild
 import IxCCAiur.IxonSchedule
 import IxCCAiur.IxVM.PinChecks
 import Ix.Cert.ProgramBridge.CompiledPackageChecks
+import Ix.Cert.V7.Params
+import Ix.Cert.MultiStark.V7PureVerifier
 
 /-! # The shipped-link gate, as Lean functions
 
@@ -261,5 +263,298 @@ def ok (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedL
     (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : Cryptix.CertiFRI.P3.Wire.Key)
     (pins : Pins) : Bool :=
   allHold (checks ci fr l pc ex key pins)
+
+/-! ## Live Ix 0.6 Pure Protocol `v7` + 128-Hex `B2M16` + 40-Chip Vectorized Link Gate -/
+
+/-- Lowercase hexadecimal character predicate. -/
+def isLowerHexChar (c : Char) : Bool :=
+  ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+
+/-- True iff `s` is a canonical lowercase 64-hex (32-byte BLAKE3) digest. -/
+def isLowerHex64 (s : String) : Bool :=
+  s.length == 64 && s.toList.all isLowerHexChar
+
+/-- True iff `s` is a canonical lowercase 128-hex (64-byte `B2M16`) digest. -/
+def isLowerHex128 (s : String) : Bool :=
+  s.length == 128 && s.toList.all isLowerHexChar
+
+/-- Decode a strict 128-hex (64-byte `B2M16`) digest string into raw bytes, or `ByteArray.empty`
+if absent or malformed. -/
+def digest64Of (hex? : Option String) : ByteArray :=
+  let hexNibble (c : Char) : Option Nat :=
+    if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+    else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+    else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+    else none
+  match hex? with
+  | none => ByteArray.empty
+  | some h =>
+    if h.length != 128 then ByteArray.empty
+    else
+      let cs := h.toList.toArray
+      Id.run do
+        let mut out := ByteArray.emptyWithCapacity 64
+        for i in [:64] do
+          match hexNibble cs[2 * i]!, hexNibble cs[2 * i + 1]! with
+          | some hi, some lo => out := out.push (UInt8.ofNat (hi * 16 + lo))
+          | _, _ => return ByteArray.empty
+        return out
+
+/-- Pure Protocol `v7` FRI parameter constants matching `tools/formal-aiur.keys` and
+`Ix.Cert.V7.innerLb3Arity16Params`. -/
+def v7LogBlowup : Nat := 3
+def v7MaxLogArity : Nat := 4
+def v7LogFinalPolyLen : Nat := 8
+def v7NumQueries : Nat := 187
+def v7QueryPowBits : Nat := 28
+def v7ExtDegree : Nat := Ix.Cert.V7.ExtDegree.fp5.degree
+
+/-- Live Ix 0.6 `ixvm-c` pin dimensions matching `tools/ixvm-c.pin.json`. -/
+def v7InlinedFnCount : Nat := 1710
+def v7MaxExpandDepth : Nat := 5
+def v7VectorizedCount : Nat := 40
+def v7AllowlistCount : Nat := 29
+
+/-- Exact `parameters` header line pinned in `tools/formal-aiur.keys`. -/
+def v7ParametersLine : String :=
+  "parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28"
+
+/-- Pure Protocol `v7` per-chip build configuration (`lb=3`, quintic `Fp^5`, transparent). -/
+def v7PerChipConfig (ci : Driver.CertifiedFrontInputs) : Ix.Cert.ProgramBridge.PerChipConfig :=
+  { config := ci.sched.aiurConfig
+    perChipDegreeBudget := true
+    logBlowup := v7LogBlowup
+    extDegree := v7ExtDegree
+    isZk := false }
+
+/-- Pure Protocol `v7-zk` per-chip build configuration (`lb=3`, quintic `Fp^5`, hiding). -/
+def v7ZkPerChipConfig (ci : Driver.CertifiedFrontInputs) : Ix.Cert.ProgramBridge.PerChipConfig :=
+  { config := ci.sched.aiurConfig
+    perChipDegreeBudget := true
+    logBlowup := v7LogBlowup
+    extDegree := v7ExtDegree
+    isZk := true }
+
+/-- Check that `tools/formal-aiur.keys` carries the exact locked Pure Protocol `v7` parameters
+line (`lb=3, mla=4, lfp=8, q=187, qpow=28`). -/
+def checkV7ParametersLine (keysText : String) : Bool :=
+  (keysText.splitOn "\n" |>.map (·.trimAscii.toString)).any (· == v7ParametersLine)
+
+/-- Extract the 128-hex `B2M16` verifying-key digest from the unique `vk-b2m16 <name> <digest>`
+line of `tools/formal-aiur.keys`. -/
+def keysVkB2m16 (keysText : String) (name : String) : Option String :=
+  let keysLines := keysText.splitOn "\n" |>.map (·.trimAscii.toString)
+  match keysLines.filter (·.startsWith s!"vk-b2m16 {name} ") with
+  | [line] => (line.splitOn " ")[2]?
+  | _ => none
+
+/-- Convert `Cryptix.CertiFRI.FriParams` (at `capHeight = 0`) into `Ix.Cert.V7.V7Params`. -/
+def friToV7Params (fri : Cryptix.CertiFRI.FriParams) : Ix.Cert.V7.V7Params where
+  logBlowup := fri.logBlowup
+  numQueries := fri.numQueries
+  commitPowBits := fri.commitPowBits
+  queryPowBits := fri.queryPowBits
+  maxLogArity := fri.maxLogArity
+  logFinalPolyLen := fri.logFinalPolyLen
+  capHeight := 0
+
+/-- Check that decoded Pure Protocol `v7` `FriParams` satisfy the shipped `ixvm-c` parameters
+(`lb=3, mla=4, lfp=8, q ≥ 187, qpow=28, cpow=0`). -/
+def checkV7FriParams (fri : Cryptix.CertiFRI.FriParams) : Bool :=
+  fri.logBlowup == v7LogBlowup &&
+  fri.maxLogArity == v7MaxLogArity &&
+  fri.logFinalPolyLen == v7LogFinalPolyLen &&
+  decide (v7NumQueries ≤ fri.numQueries) &&
+  fri.queryPowBits == v7QueryPowBits &&
+  fri.commitPowBits == 0
+
+/-- Check all live Ix 0.6 Pure Protocol `v7`, 128-hex `B2M16`, and 40-chip vectorization pin
+metadata fields against `tools/ixvm-c.pin.json` and `tools/formal-aiur.keys`. -/
+def checkPinV7B2M16Metadata (pin : Lean.Json) (keysText : String) : Bool :=
+  let rootHex? := (pin.getObjValAs? String "root_address").toOption
+  let alHex? := (pin.getObjValAs? String "certified_bindings_allowlist_blake3").toOption
+  let vkB2m16Hex? := keysVkB2m16 keysText "ixvm-c"
+  rootHex?.any isLowerHex128 &&
+  alHex?.any isLowerHex128 &&
+  vkB2m16Hex?.any isLowerHex128 &&
+  checkV7ParametersLine keysText &&
+  (pin.getObjValAs? Bool "vectorized").toOption == some true &&
+  (pin.getObjValAs? Nat "vectorized_count").toOption == some v7VectorizedCount &&
+  (pin.getObjValAs? Nat "certified_bindings_allowlist_count").toOption == some v7AllowlistCount &&
+  (pin.getObjValAs? Nat "inlined_fn_count").toOption == some v7InlinedFnCount &&
+  (pin.getObjValAs? Nat "max_expand_depth").toOption == some v7MaxExpandDepth &&
+  (pin.getObjValAs? Nat "ptr_slope").toOption == some 1 &&
+  (pin.getObjValAs? Nat "ptr_slack").toOption == some 54 &&
+  (pin.getObjValAs? Nat "rom_depth").toOption == some 29295387810463744 &&
+  (pin.getObjValAs? Nat "fuel_erase_min").toOption == some fuelEraseMin &&
+  (pin.getObjValAs? Bool "const_fold").toOption == some true &&
+  (pin.getObjValAs? Bool "inline_fuse").toOption == some true &&
+  (pin.getObjValAs? Bool "byte_list_elim").toOption == some true &&
+  (pin.getObjValAs? Bool "params_stream_entry").toOption == some true
+
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip horizontally vectorized
+link-gate checks:** validates every compiler, allowlist, 29-binding `B2M16`, `VectorizedPlan`,
+pin-metadata, 128-hex digest, and Pure `v7` `decodeV7Key` (`lb=3, mla=4, lfp=8, q≥187, qpow=28`)
+guard on a certified horizontally vectorized `ixvm-c` build. -/
+def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
+    {id : String → Except String Nat}
+    (vcert : Ix.Cert.ProgramBridge.CompiledVectorizedCertOf l.prepared.environment.source l.entry id)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp)
+    (vkV7Bytes : ByteArray)
+    (pins : Pins) : List (String × Bool) :=
+  let pin := pins.pin
+  let alDigest? := ((pin.getObjValAs? String "certified_bindings_allowlist_blake3").toOption.bind
+    fun h => (CertifiedBuild.parseHexDigest64 "certified_bindings_allowlist_blake3" h).toOption)
+  let rootAddr? := ((pin.getObjValAs? String "root_address").toOption.bind
+    fun h => (CertifiedBuild.parseHexDigest64 "root_address" h).toOption)
+  let strictThm := (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true 0
+    (some fr) none CertifiedBuild.expectedCertifiedRootName true true true true).strictOk
+  let strictDrv := (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true 0
+    (some fr) (some pins.allowlist) CertifiedBuild.expectedCertifiedRootName true true true true
+    rootAddr?).strictOk
+  let fir := StructuredEntry.functionsOnly l.firWork
+  let cert := l.lowered.cert
+  let plan := l.bigNatPlan
+  let ptrSlope := CertifiedBuild.activePtrEqSlope fir cert l.resolvedSched plan
+  let ptrSlack := CertifiedBuild.activePtrEqSlack fir cert l.resolvedSched plan
+  let bc := Ix.Cert.ProgramBridge.certBytecodeOf vcert.base ex
+  let pkgHex := Driver.blake3Hex pins.packageBytes
+  let pinPkgHex := (pin.getObjValAs? String "package_blake3").toOption
+  let keysPkgHex := keysField pins.keysText "ixvm-c" 1
+  let keysEntry := (keysField pins.keysText "ixvm-c" 3).bind String.toNat?
+  let keysPinHex := keysField pins.keysText "ixvm-c-pin" 1
+  let vkB2m16Hex? := keysVkB2m16 pins.keysText "ixvm-c"
+  let fnCount := vcert.base.compiled.inlined.program.functions.length
+  let maxExpand := vcert.base.compiled.inlined.maxExpandDepth
+  let rom := IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound vcert.base.compiled.system
+    vcert.base.specialized.program.enums 1 (2 ^ 39)
+  [ ("front: no temporary roots (userFir = levels.fir)", fr.origRootCount.isNone),
+    ("allowlist: 128-hex B2M16 digest equals pin",
+      alDigest?.isSome &&
+        (CertifiedBuild.checkAllowlistDigest pins.allowlistBytes alDigest?).toBool),
+    (s!"allowlist: count = 29 (got {pins.allowlist.length})",
+      pins.allowlist.length == v7AllowlistCount),
+    ("allowlist: schedule bindings authenticated",
+      CertifiedBindings23.checkScheduleBindingsAllowlist ci.sched pins.allowlist),
+    ("allowlist: validated against the front",
+      (CertifiedBuild.validateAllowlistAgainstFront pins.allowlist fr.input.env fr.levels.src
+        fr.userFir).toBool),
+    ("fuel-erase: no rejects (--preset ixvm)", CertifiedBuild.checkFuelEraseNoExtRejects l),
+    ("hStrict: strictOk (theorem form)", strictThm),
+    ("strictOk (driver form: 29-binding allowlist, 128-hex B2M16 root_address)",
+      rootAddr?.isSome && strictDrv),
+    ("hLinked29: checkLinkedB2M16_29 (29 live B2M16 bindings, zero blake3.*)",
+      StreamBindings.checkLinkedB2M16_29 fr.levels.src l),
+    (s!"hVectorized: VectorizedPlan.checkValidLanesCapped & 40 vectorized chips (got {vcert.entries.length})",
+      vcert.vplan.checkValidLanesCapped && vcert.entries.length == v7VectorizedCount),
+    ("hPinV7Meta: pin Pure v7 + 128-hex B2M16 + vectorized=true/40 + 1710 fns + keys parameters v7",
+      checkPinV7B2M16Metadata pin pins.keysText),
+    (s!"hPtrSlope: activePtrEqSlope = 1 (got {ptrSlope})", ptrSlope == 1),
+    (s!"hPtrSlack: activePtrEqSlack = 54 (got {ptrSlack})", ptrSlack == 54),
+    (s!"package BLAKE3 {pkgHex} = pin package_blake3 = keys ixvm-c",
+      pinPkgHex == some pkgHex && keysPkgHex == some pkgHex),
+    ("keys ixvm-c entry = pin entry_index = 0",
+      keysEntry == some entryIdx &&
+        (pin.getObjValAs? Nat "entry_index").toOption == some entryIdx),
+    ("keys ixvm-c-pin = BLAKE3 of the pin file",
+      keysPinHex == some (Driver.blake3Hex pins.pinText.toUTF8)),
+    ("hroot: rootChecksFields8B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B vcert.base
+        (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
+    (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
+    (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),
+    (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
+      rom == 29295387810463744),
+    ("hV7Key: decodeV7Key + CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + 128-hex vk-b2m16 match",
+      match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+      | some k =>
+        checkV7FriParams k.sys.fri &&
+        MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys &&
+        !Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits &&
+        k.sys.maxLogDegree == 25 &&
+        vkB2m16Hex?.any (fun h => isLowerHex128 h && digest64Of (some h) == k.vkDigest64.toBytes)
+      | none => false) ]
+
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip vectorized gate verdict.** -/
+def shippedV7LinkGate (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
+    {id : String → Except String Nat}
+    (vcert : Ix.Cert.ProgramBridge.CompiledVectorizedCertOf l.prepared.environment.source l.entry id)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp)
+    (vkV7Bytes : ByteArray)
+    (pins : Pins) : Bool :=
+  allHold (v7Checks ci fr l vcert ex vkV7Bytes pins)
+
+/-- Live Ix 0.6 link + pin + 29-binding `B2M16` + Pure `v7` metadata checks (runnable directly
+from the per-chip build without requiring a pre-encoded `vkV7Bytes` blob). -/
+def v7LinkMetadataChecks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front)
+    (l : Driver.TypedLinked) {id : String → Except String Nat}
+    (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (pins : Pins) : List (String × Bool) :=
+  let pin := pins.pin
+  let alDigest? := ((pin.getObjValAs? String "certified_bindings_allowlist_blake3").toOption.bind
+    fun h => (CertifiedBuild.parseHexDigest64 "certified_bindings_allowlist_blake3" h).toOption)
+  let rootAddr? := ((pin.getObjValAs? String "root_address").toOption.bind
+    fun h => (CertifiedBuild.parseHexDigest64 "root_address" h).toOption)
+  let strictThm := (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true 0
+    (some fr) none CertifiedBuild.expectedCertifiedRootName true true true true).strictOk
+  let strictDrv := (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true 0
+    (some fr) (some pins.allowlist) CertifiedBuild.expectedCertifiedRootName true true true true
+    rootAddr?).strictOk
+  let fir := StructuredEntry.functionsOnly l.firWork
+  let cert := l.lowered.cert
+  let plan := l.bigNatPlan
+  let ptrSlope := CertifiedBuild.activePtrEqSlope fir cert l.resolvedSched plan
+  let ptrSlack := CertifiedBuild.activePtrEqSlack fir cert l.resolvedSched plan
+  let bc := Ix.Cert.ProgramBridge.certBytecodeOf pc.cert ex
+  let pkgHex := Driver.blake3Hex pins.packageBytes
+  let pinPkgHex := (pin.getObjValAs? String "package_blake3").toOption
+  let keysPkgHex := keysField pins.keysText "ixvm-c" 1
+  let keysEntry := (keysField pins.keysText "ixvm-c" 3).bind String.toNat?
+  let keysPinHex := keysField pins.keysText "ixvm-c-pin" 1
+  let fnCount := pc.cert.compiled.inlined.program.functions.length
+  let maxExpand := pc.cert.compiled.inlined.maxExpandDepth
+  let rom := IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
+    pc.cert.specialized.program.enums 1 (2 ^ 39)
+  [ ("front: no temporary roots (userFir = levels.fir)", fr.origRootCount.isNone),
+    ("allowlist: 128-hex B2M16 digest equals pin",
+      alDigest?.isSome &&
+        (CertifiedBuild.checkAllowlistDigest pins.allowlistBytes alDigest?).toBool),
+    (s!"allowlist: count = 29 (got {pins.allowlist.length})",
+      pins.allowlist.length == v7AllowlistCount),
+    ("allowlist: schedule bindings authenticated",
+      CertifiedBindings23.checkScheduleBindingsAllowlist ci.sched pins.allowlist),
+    ("allowlist: validated against the front",
+      (CertifiedBuild.validateAllowlistAgainstFront pins.allowlist fr.input.env fr.levels.src
+        fr.userFir).toBool),
+    ("fuel-erase: no rejects (--preset ixvm)", CertifiedBuild.checkFuelEraseNoExtRejects l),
+    ("hStrict: strictOk (theorem form)", strictThm),
+    ("strictOk (driver form: 29-binding allowlist, 128-hex B2M16 root_address)",
+      rootAddr?.isSome && strictDrv),
+    ("hLinked29: checkLinkedB2M16_29 (29 live B2M16 bindings, zero blake3.*)",
+      StreamBindings.checkLinkedB2M16_29 fr.levels.src l),
+    ("hPinV7Meta: pin Pure v7 + 128-hex B2M16 + vectorized=true/40 + 1710 fns + keys parameters v7",
+      checkPinV7B2M16Metadata pin pins.keysText),
+    (s!"hPtrSlope: activePtrEqSlope = 1 (got {ptrSlope})", ptrSlope == 1),
+    (s!"hPtrSlack: activePtrEqSlack = 54 (got {ptrSlack})", ptrSlack == 54),
+    (s!"package BLAKE3 {pkgHex} = pin package_blake3 = keys ixvm-c",
+      pinPkgHex == some pkgHex && keysPkgHex == some pkgHex),
+    ("keys ixvm-c entry = pin entry_index = 0",
+      keysEntry == some entryIdx &&
+        (pin.getObjValAs? Nat "entry_index").toOption == some entryIdx),
+    ("keys ixvm-c-pin = BLAKE3 of the pin file",
+      keysPinHex == some (Driver.blake3Hex pins.pinText.toUTF8)),
+    ("hroot: rootChecksFields8B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+        (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
+    (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
+    (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),
+    (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
+      rom == 29295387810463744) ]
+
+def okV7Metadata (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
+    {id : String → Except String Nat}
+    (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (pins : Pins) : Bool :=
+  allHold (v7LinkMetadataChecks ci fr l pc ex pins)
 
 end IxCC.AiurBackend.ShippedLinkGate

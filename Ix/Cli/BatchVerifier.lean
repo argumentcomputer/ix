@@ -360,23 +360,29 @@ def checkFixed (label : String) (claimLength : Nat) (key : ByteArray) (source : 
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a transparent
 outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
-  "  note: the strict Lean outer verifier accepted the outer proof. \
+  "  note: the strict Lean outer verifier accepted the outer proof (historical Protocol v6 \
+  OuterCompact; active 0.6.0 outer compression uses Option D2 CertiWHIR v2 F9 04 / F9 05 via WhirD2). \
   OuterCompact.outerVerify_sound bounds this verifier at about 124 bits of hashing work \
   (under the unevaluated fixed-root hypothesis when fixed traces are omitted and only the \
   pinned verifying-key check runs). \
   Relativized R24 PCD theorems (MultiStarkAggrPcd.outerShrink_relativized_pcd / \
-  multiHopShrink_relativized_pcd) discharge recursion in the relativized-ROM model; \
+  multiHopShrink_relativized_pcd) take an open Relativized R hypothesis in the \
+  relativized-ROM model (while Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed \
+  covers oracle-gated v6 circuits under OracleGateStructExtract); \
   Refine.EndToEnd.CompiledIxVMOuterE2E additionally requires checkLinked, clock checks, \
   an accepted inner witness tree, and dependency acyclicity. No inner tree was extracted."
 
 /-- Scope of strict hiding outer verification (includes the canonical ZK in-progress notice). -/
 def outerZkNotice : String :=
   s!"{zkInProgressNotice}\n\
-  note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof. \
+  note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof (historical Protocol \
+  v6-zk OuterCompact; active 0.6.0 hiding compression uses Option D2 CertiWHIR v2 F9 05 / Pure v7-zk F9 02). \
   OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7 bounds the pinned verifier at \
   123.7 bits of hashing work under the fixed-root hypothesis. \
   Relativized R24 PCD theorems (MultiStarkAggrPcd.outerShrink_relativized_pcd / \
-  multiHopShrink_relativized_pcd) discharge recursion in the relativized-ROM model; \
+  multiHopShrink_relativized_pcd) take an open Relativized R hypothesis in the \
+  relativized-ROM model (while Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed \
+  covers oracle-gated v6 circuits under OracleGateStructExtract); \
   Refine.EndToEnd.CompiledIxVMOuterE2E additionally requires checkLinked, clock checks, \
   an accepted inner witness tree, and dependency acyclicity. No inner tree was extracted. \
   The Rust prover has no proved hiding guarantee."

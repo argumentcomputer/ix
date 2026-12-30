@@ -1,6 +1,6 @@
 module
 
-/-! # Release 0.5 Exhaustive 84-Accept-Path Theorem Ledger (`Ix.Ledger.AcceptPaths`)
+/-! # Release 0.6.0 Exhaustive 84-Accept-Path Theorem Ledger (`Ix.Ledger.AcceptPaths`)
 
 Machine-checked inventory of all 84 accept paths (`R01`–`R84`) across shipped binaries
 (`ix`, `ixck`, `ixcc`, EP1 ELFs, `verify-multistark`), corresponding 1-to-1 with the
@@ -207,7 +207,7 @@ structure LedgerSummary where
 /-- Complete 84-accept-path ledger (`R01`–`R84`, synchronized with R20). -/
 @[expose] def acceptPaths : Array AcceptPathEntry := #[
   -- =========================================================================
-  -- Section 3.1: `ix verify`, direct IXAIUR2 (`R01`–`R14`)
+  -- Section 3.1: `ix verify`, direct Pure Protocol v7 (`R01`–`R14`)
   -- =========================================================================
   { id := "R01"
     group := .ixVerifyDirect
@@ -216,9 +216,10 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
-       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
-      "Open translator-equivalence hypothesis `hRunTrans`, 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`, and `FixedRootProofWitness` in `hRoot_of_fixedRootProof`."
+      "Pure Protocol v7 (`F9 00`/`F9 02`) executed verifier guards and contractive multi-arity QROM-128 capstone hold; open translator-equivalence hypothesis `hRunTrans`, 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`, and byte-to-IOP QROM bridge."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and IX_IXVM_COMPILED_PIN* env overrides (L4)." },
   { id := "R02"
     group := .ixVerifyDirect
@@ -227,9 +228,10 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
-       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
-      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and byte-to-IOP QROM bridge." },
   { id := "R03"
     group := .ixVerifyDirect
     command := "ix verify P --ixe E --ixes M --shard K (single shard, conditional)"
@@ -237,9 +239,10 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
-       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
-      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and byte-to-IOP QROM bridge." },
   { id := "R04"
     group := .ixVerifyDirect
     command := "ix verify P --binding-proof B (non-default role table)"
@@ -247,9 +250,10 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
-       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
-      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and byte-to-IOP QROM bridge." },
   { id := "R05"
     group := .ixVerifyDirect
     command := "ix verify --ixvm-vk VK P (compiled IxVM-C, pure-Lean zero-FFI)"
@@ -257,9 +261,10 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
-       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
-      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and `FixedRootProofWitness`." },
+      "Open translator-equivalence hypothesis `hRunTrans`, artifact-build/pinned-key premises, and byte-to-IOP QROM bridge." },
   { id := "R06"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a P (default binding, no --binding-proof)"
@@ -411,19 +416,18 @@ structure LedgerSummary where
     disposition := .release
     theoremStatus := .partialProof
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
-       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards",
        "Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .openPolicyBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Release STARK path (`ix verify --allow-custom-literal-support --binding-proof B P`): kernel role-table admission (`checkBytesStrict_no_empty_type`) holds, but the STARK proof carries the same open `hRunTrans` translator-equivalence and pinned-key/`FixedRootProofWitness` gaps as `R04`/`R16`–`R22`, and `ClaimPolicy.lean` marks `theoremApplies := false` because no theorem bridges custom literal-support role tables to `IxVM.consistent`."
+      "Release STARK path (`ix verify --allow-custom-literal-support --binding-proof B P`): kernel role-table admission (`checkBytesStrict_no_empty_type`) holds, but the STARK proof carries the same open `hRunTrans` translator-equivalence and pinned-key/QROM-bridge gaps as `R04`/`R16`–`R22`, and `ClaimPolicy.lean` marks `theoremApplies := false` because no theorem bridges custom literal-support role tables to `IxVM.consistent`."
     exitZeroBug := .fixedInTrackB "R23b fixed: missing role-table bytes under --allow-custom-literal-support now throws instead of skipping trust-anchor pins." },
   { id := "R24"
     group := .ixVerifyPolicy
-    command := "ix verify --allow-elab-claim P (standalone frontend ElabClaimV1 via VerifyElabV1)"
-    verdictSite := "Ix/Frontend/VerifyElabV1.lean:verifyStandaloneElabV1"
-    disposition := .release
-    theoremStatus := .proved
-      ["Ix.Cert.Frontend.verifyStandaloneElabV1_sound"]
-      [.cryptoAssumptions, .hostCompilerRuntime] },
+    command := "ix dev verify --allow-elab-claim P (standalone frontend ElabClaim; rejected on release ix verify)"
+    verdictSite := "Ix/Cli/VerifyCmd.lean:verifyStandaloneElabInputs"
+    disposition := .dev
+    theoremStatus := .nonRelease "Confined to `ix dev verify` (`VerifyCmd.lean` rejects `--allow-elab-claim` and standalone `ElabClaim` proofs on release `ix verify`, matching `docs/claims.md`). Pure-Lean library entrypoint `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1` is proved (`Ix.Cert.Frontend.verifyStandaloneElabV1_sound`), but is not wired into release `ix verify`." },
   { id := "R25"
     group := .ixVerifyPolicy
     command := "ix dev verify --allow-elab-claim --frontend-vk VK P (pure-Lean frontend)"
@@ -432,31 +436,30 @@ structure LedgerSummary where
     theoremStatus := .nonRelease "Pure-Lean frontend ElabClaim variant; stays under `ix dev verify`, refused without --allow-elab-claim and requires explicit --frontend-vk under --dev-keys (L3)." },
   { id := "R26"
     group := .ixVerifyPolicy
-    command := "ix verify --elab-proof E P (paired elab + typing via VerifyElabV1)"
-    verdictSite := "Ix/Frontend/VerifyElabV1.lean:verifyPairedElabV1"
-    disposition := .release
-    theoremStatus := .proved
-      ["Ix.Cert.Frontend.verifyElabProof_e2e_sound"]
-      [.cryptoAssumptions, .hostCompilerRuntime] },
+    command := "ix dev verify --elab-proof E P (paired elab + typing; rejected on release ix verify)"
+    verdictSite := "Ix/Cli/VerifyCmd.lean:verifyPairedElabProof"
+    disposition := .dev
+    theoremStatus := .nonRelease "Confined to `ix dev verify` (`VerifyCmd.lean` rejects `--elab-proof` on release `ix verify`, matching `docs/claims.md`). Pure-Lean library entrypoint `Ix.Frontend.VerifyElabV1.verifyPairedElabV1` is proved (`Ix.Cert.Frontend.verifyElabProof_e2e_sound`, `Ix.Cert.Frontend.verifyPairedElabV1Pinned_sound`), but is not wired into release `ix verify`." },
 
   -- =========================================================================
-  -- Section 3.3: `ix verify`, shrunk IXSTARK6 v3 (`R27`–`R32`)
+  -- Section 3.3: `ix verify`, Option D2 CertiWHIR v2 (`F9 04`/`F9 05`) & shrunk outer (`R27`–`R32`)
   -- =========================================================================
   { id := "R27"
     group := .ixVerifyShrunk
-    command := "ix verify [--aggregate] P (1-hop compiled-trace-v1, transparent)"
-    verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
+    command := "ix verify [--aggregate] P (Option D2 CertiWHIR v2 F9 04 transparent, pure-Lean zero-FFI < 512,000 B)"
+    verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
-       "Ix.Cert.MultiStark.OuterCompact.outerVerify_strict_sound",
-       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
+       "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_transparent_128",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Outer theorems take open `outerKeyCheck`/fixed-root premises (`hRoot`), and multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional` / `OuterTiling2MixedLink`) remains conditional."
-    exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only." },
+      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction (all 9 production schedules, zero `NoLeafAlias`) and 128-bit PQ QROM-Q1 forgery bound; Hop-3 -> inner `aggregation-v7*` DAG/root extraction and fixed-trace commitment root remain open."
+    exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
-    command := "ix verify [--aggregate] P (4-hop lean-tiling2-v1, bundled pins)"
+    command := "ix verify [--aggregate] P (4-hop lean-tiling2-v1 / Option D2 Hop 2.5 narrow-tiling, bundled pins)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
     theoremStatus := .partialProof
@@ -469,9 +472,10 @@ structure LedgerSummary where
        "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedTiling2Balanced_discharged",
        "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedTiling2FastLb5_discharged",
        "Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged",
-       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "In-kernel proofs discharge `Blake3.hash`, `Blake3.Pure.hash`, `vkDigestOf`, `decodeKey`, `toSystem`, and `outerKeyCheckPinnedVk = true` on all 3 committed 4-hop transparent `tools/ep1-tiling2/outer-stark-{compact,balanced,fast}-lb5.vk` files; only fixed-trace commitment root `hT`/`hRoot` (`2^29` LDE leaves at `lb=5`) and multi-hop QROM extraction remain open."
+      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -482,21 +486,19 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Removed --outer-vk/--outer-meta* from release `ix verify` (rejected at parse time with exit 2)." },
   { id := "R30"
     group := .ixVerifyShrunk
-    command := "ix verify [--aggregate] P (stark-zk hiding outer envelope, v7-128-zk HVZK)"
-    verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
+    command := "ix verify [--aggregate] P (Option D2 CertiWHIR v2 F9 05 ZOOK MSB ZK < 560,000 B & Pure v7-zk F9 02, HVZK)"
+    verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
-       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkCompactVkBytes_outerZkKeyCheckPinnedVk",
-       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkBalancedVkBytes_outerZkKeyCheckPinnedVk",
-       "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkFastLb5VkBytes_outerZkKeyCheckPinnedVk",
-       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_zk_strict_sound_pinnedTiling2Compact_discharged",
-       "Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged",
-       "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds",
-       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
+       "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_zk_128",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_hvzk_hop4_v7J",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
+       "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "In-kernel proofs discharge `Blake3.hash`, `Blake3.Pure.hash`, `vkDigestOfZk`, `decodeZkKey`, `toSystem`, and `outerZkKeyCheckPinnedVk = true` on all 3 committed 4-hop hiding `tools/ep1-tiling2/outer-stark-zk-{compact,balanced,fast}-lb5.vk` files, paired with `V7ZkRomHvzkGuarantee`; only `hT`/`hRoot` (`fixedRootZk` on `2^29` LDE leaves), multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`), and Hop-4 WHIR multi-round soundness (`P0-1`) remain open."
-    exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and paired ZK outer verification with proved V7ZkRomHvzkGuarantee." },
+      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have 128-bit PQ QROM-Q1 forgery bounds, Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction (all 9 schedules, zero `NoLeafAlias`), and genuine `Fp5Model + Salt64` ROM HVZK (`V7ZkRomHvzkGuarantee`); Hop-3 -> inner `aggregation-v7*` DAG/root extraction, fixed-trace commitment root, and Rust prover hiding remain open."
+    exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
     command := "ix dev verify --dev-keys P (unpinned outer / 2-hop wide)"
@@ -512,55 +514,63 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Removed --rust-verifier from release `ix verify` (rejected at parse time with exit 2)." },
 
   -- =========================================================================
-  -- Section 3.4: `ix verify --aggregate`, IXAGGR2 (`R33`–`R42`)
+  -- Section 3.4: `ix verify --aggregate`, Pure v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20`) (`R33`–`R42`)
   -- =========================================================================
   { id := "R33"
     group := .ixVerifyAggregate
-    command := "ix verify --aggregate --root-only P (fixed mode, unanchored root)"
+    command := "ix verify --aggregate --root-only P (Pure v7 F9 00/F9 02/IXV7AG0 fixed mode, unanchored root)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .relabel
     theoremStatus := .nonRelease "Default `ix verify --aggregate P` without --ixe now fails closed; explicit --root-only opts into root-only check naming no constant set."
     exitZeroBug := .fixedInTrackB "Strictest default enforced: `ix verify --aggregate P` without --ixe refuses unless --root-only is explicitly passed." },
   { id := "R34"
     group := .ixVerifyAggregate
-    command := "ix verify --aggregate --aggr-mode dynamic --ixe E [--ixes M] P"
+    command := "ix verify --aggregate --aggr-mode dynamic --ixe E [--ixes M] P (Pure v7 F9 00/F9 02/IXV7AG0, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+       "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R35"
     group := .ixVerifyAggregate
-    command := "ix verify --aggregate --ixe E P (canonical environment root)"
+    command := "ix verify --aggregate --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 canonical environment root, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+       "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R36"
     group := .ixVerifyAggregate
-    command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P"
+    command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P (Pure v7 F9 00/F9 02/IXV7AG0, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+       "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R37"
     group := .ixVerifyAggregate
-    command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (pure-Lean)"
+    command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 pure-Lean, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+       "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "`fixed_aggr_vset_of_treeClosed` takes abstract `TreeClosed` on `StepMap` and leaves per-leaf STARK knowledge `VmChildStatementWithCap` as an open implication; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
   { id := "R38"
     group := .ixVerifyAggregate
     command := "IX_AGGR_FIXED_IXVM_VK env var key-family switch"
@@ -594,14 +604,16 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Removed --linked-entry/--allow-linked-circuit from release `ix verify` (rejected at parse time with exit 2)." },
   { id := "R42"
     group := .ixVerifyAggregate
-    command := "ix verify --aggregate --ixc CAT P (raw or shrunk catalog root)"
+    command := "ix verify --aggregate --ixc CAT P (Pure v7 F9 00/F9 02/IXV7AG0 or Option D2 CertiWHIR v2 F9 04/F9 05 catalog root)"
     verdictSite := "Ix/Cli/CatalogAggregate.lean:verifyCatalog"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.aggregated_root_catalog_sound",
+      ["Ix.Cert.Aggr.acceptedAggrTreeV7_catalog_sound",
+       "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards",
+       "Ix.Cert.Aggr.aggregated_root_catalog_sound",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .traceLevelOnly, .openRecursiveLeafExtract, .openQromExtractorBridge, .hostCompilerRuntime]
-      "`aggregated_root_catalog_sound` assumes abstract `sem : AggrSemantics`, `hWf`, `hStep`, and an already-extracted `AcceptedAggrTree` with zero STARK or `IxVM` bridge." },
+      "Runtime `verifyCatalog` verifies Pure `v7` (`F9 00`/`F9 02`/`IXV7AG0`) or Option D2 `CertiWHIR v2` (`F9 04`/`F9 05` via `WhirD2.verifyBoundWhirV2WithKey`) catalog roots (`verifyV7EnvelopeBytes_sound_guards`); `acceptedAggrTreeV7_catalog_sound` and `aggregated_root_catalog_sound` cover 21-shape Pure `v7` / 19-shape tree semantics assuming abstract `sem : AggrSemantics`, `hWf`, `hStep`, and an already-extracted tree without recursive STARK child extraction." },
 
   -- =========================================================================
   -- Section 3.5: Legacy, other `ix`, `ixck`, `ixcc`, EP1, other exes (`R43`–`R84`)
@@ -697,7 +709,7 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Flipped BatchVerifier default mode (now Config.mode) from .internal (Rust-only) to .lean." },
   { id := "R56"
     group := .ixOther
-    command := "ix compile F.lean [-o OUT] (and ix-compile; compileWritten_sound_live covers default flags: allowPartial = false, defaultRoles = true, binderData = .inline; --binder-data off/post and --allow-partial are outside compileWritten_sound_live)"
+    command := "ix compile F.lean [-o OUT] (and ix-compile; compileWritten_sound_live covers default flags: allowPartial = false, defaultRoles = true, binderData = .inline, proving unified post-compile/post-strip/WrittenBytesSpecAt/EnvWireEq closure; CLI pre-stage/writeAtomic, --binder-data off/post, --allow-partial, prepareCertified/canonInput Lean-kernel refinement, partial/unsafe outside logicalRoots, allowedAliases := none, and existential IxonAcceptsRef limits remain outside scope)"
     verdictSite := "Ix/Cli/CompileCmd.lean:compileWith"
     disposition := .release
     theoremStatus := .proved
@@ -757,7 +769,11 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/CheckLeanCmd.lean:runOptions"
     disposition := .release
     theoremStatus := .proved
-      ["Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
+      ["Ix.HostAdmission.certify_pinned_trustAnchors",
+       "Ix.HostAdmission.Checked.no_empty_type",
+       "Ix.HostAdmission.Checked.tierTyped_readTier",
+       "Ix.HostAdmission.Checked.preludePinned",
+       "Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
       [.setTheory, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .notApplicable },
   { id := "R64"
@@ -793,7 +809,12 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/VerifyHostCmd.lean:replay"
     disposition := .release
     theoremStatus := .proved
-      ["Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
+      ["Ix.HostAdmission.V2.verifyAddressed_trustAnchors_sound",
+       "Ix.HostAdmission.VerifyHostSound.replayPure_zero_sound",
+       "Ix.HostAdmission.Checked.no_empty_type",
+       "Ix.HostAdmission.Checked.tierTyped_readTier",
+       "Ix.HostAdmission.Checked.preludePinned",
+       "Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
       [.setTheory, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .notApplicable },
   { id := "R68"
@@ -825,36 +846,44 @@ structure LedgerSummary where
     theoremStatus := .nonRelease "Explicit opt-in replay-only diagnostic; prints `replay-only (shape and grounding NOT enforced)`." },
   { id := "R72"
     group := .ixcc
-    command := "ixcc verify-exe X (Mode 0x03 grounded counted-cells, plain argv, scalar or array shape)"
+    command := "ixcc verify-exe X --expect-target T --expect-env E (Mode 0x03/0x04 grounded counted-cells, plain argv, scalar or array shape; fail-closed pinning unless --allow-unpinned which prints self-contained-unpinned)"
     verdictSite := "IxCC/IxCC/Exe/Cert/CellsGrounded.lean:verifyCellsExeBytesGrounded"
     disposition := .release
     theoremStatus := .proved
-      ["IxCC.Correct.cellsGrounded_shipped_sound_unconditional"]
+      ["IxCC.Correct.cellsGrounded_shipped_sound_unconditional",
+       "IxCC.Correct.cellsGrounded_shipped_sound_unconditional_extEnv",
+       "IxCC.Correct.cellsGroundedV4_shipped_sound_unconditional",
+       "IxCC.Correct.cellsGroundedV4WithExterns_shipped_sound_unconditional"]
       [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
-    exitZeroBug := .fixedInTrackB "R16: Mode 0x03 with claim.roleTable = none is refused inside verifyCellsExeBytesGrounded before any banner; CheckClaimTheorems enforces the guard." },
+    exitZeroBug := .fixedInTrackB "R16 + Mode 0x04 fail-closed pinning: Mode 0x03/0x04 refuses roleTable = none inside verifyCellsExeBytesGrounded*, and verify-exe requires --expect-target + --expect-env unless --allow-unpinned (which prints self-contained-unpinned)." },
   { id := "R73"
     group := .ixcc
-    command := "ixcc verify-exe X (Mode 0x03 grounded counted-cells, --stdin executable)"
+    command := "ixcc verify-exe X --expect-target T --expect-env E (Mode 0x03/0x04 grounded counted-cells, --stdin executable; fail-closed pinning unless --allow-unpinned which prints self-contained-unpinned)"
     verdictSite := "IxCC/IxCC/Exe/Cert/CellsGrounded.lean:verifyCellsExeBytesGroundedBytes"
     disposition := .release
     theoremStatus := .proved
-      ["IxCC.Correct.correctCellsGroundedShippedStdin_unconditional"]
+      ["IxCC.Correct.correctCellsGroundedShippedStdin_unconditional",
+       "IxCC.Correct.correctCellsGroundedShippedStdinV4_unconditional"]
       [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
-    exitZeroBug := .fixedInTrackB "R16: the --stdin Mode 0x03 verifier shares the roleTable = none refusal; the retired trap-allowing banner no longer exists." },
+    exitZeroBug := .fixedInTrackB "R16 + Mode 0x04 fail-closed pinning: --stdin Mode 0x03/0x04 verifiers share roleTable = none refusal and mandatory --expect-target + --expect-env pinning unless --allow-unpinned (prints self-contained-unpinned)." },
   { id := "R74"
     group := .ixcc
     command := "ixcc verify-exe --nat-cells --replay-only --closure E [--cert F] X"
     verdictSite := "IxCC/IxCC/Cli.lean:runVerifyExe"
     disposition := .dev
-    theoremStatus := .nonRelease "Explicit opt-in replay-only counted-cells mode; non-0x03 refused at default grounded level (L8)." },
+    theoremStatus := .nonRelease "Explicit opt-in replay-only counted-cells mode; non-0x03/0x04 refused at default grounded level (L8)." },
   { id := "R75"
     group := .ixcc
-    command := "ixcc compile ... --exe X [--embed-cert]"
+    command := "ixcc compile ... --exe X [--embed-cert] (Mode 0x03/0x04 grounded counted-cells self-check)"
     verdictSite := "IxCC/IxCC/Cli.lean:compileCellsCertifiedCore"
     disposition := .release
     theoremStatus := .proved
       ["IxCC.Correct.cellsGrounded_shipped_sound_unconditional",
-       "IxCC.Correct.correctCellsGroundedShippedStdin_unconditional"]
+       "IxCC.Correct.cellsGrounded_shipped_sound_unconditional_extEnv",
+       "IxCC.Correct.cellsGroundedV4_shipped_sound_unconditional",
+       "IxCC.Correct.cellsGroundedV4WithExterns_shipped_sound_unconditional",
+       "IxCC.Correct.correctCellsGroundedShippedStdin_unconditional",
+       "IxCC.Correct.correctCellsGroundedShippedStdinV4_unconditional"]
       [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .notApplicable },
   { id := "R76"
@@ -884,9 +913,10 @@ structure LedgerSummary where
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1",
-       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .x86Model, .openPinnedKeyCheck, .openQromExtractorBridge]
-      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional, but outer STARK soundness takes open `outerKeyCheck`/fixed-root premises and leaves the QROM/STARK-extraction bridge (`v10_exe_argument_capstone_qrom` / `verifyEp1ClaimTiling2_v7_qrom128_conditional`) conditional." },
+      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional; outer historical `v6` STARK soundness takes open `outerKeyCheck`/fixed-root premises and active 0.6.0 Pure `v7` / Option D2 QROM-128 capstones (`verifyV7Envelope_qrom128_capstone`, `verifyBoundWhirV2_transparent_qrom128_capstone`) leave Hop-3 -> inner `aggregation-v7*` extraction and fixed-trace commitment root open." },
   { id := "R80"
     group := .ep1Elf
     command := "EP1 claim-tiling2-compact/claim-tiling2-balanced Mode 0x03 ELF via MakeEp1Tiling2Frame + Accept --expected-claim-digest"
@@ -898,9 +928,10 @@ structure LedgerSummary where
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_pinnedVk_discharged",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_pinnedVk_discharged",
-       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone"]
       [.cryptoAssumptions, .setTheory, .x86Model, .openPinnedKeyCheck, .openQromExtractorBridge]
-      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional and `outerKeyCheckPinnedVk`, `decodeKey`, `toSystem`, and `Blake3.hash` are proved in-kernel on the committed 4-hop `compact-lb5` and `balanced-lb5` `outer-*.vk` bytes; only `hT`/`hRoot` (`2^29` LDE leaves), multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`), and Hop-4 WHIR multi-round soundness (`P0-1`) remain open." },
+      "ELF grounding (`Ep1Bridge.Cells.verify_sound`) is unconditional and `outerKeyCheckPinnedVk`, `decodeKey`, `toSystem`, and `Blake3.hash` are proved in-kernel on the committed 4-hop `compact-lb5` and `balanced-lb5` `outer-*.vk` bytes, alongside active 0.6.0 Option D2 `CertiWHIR v2` capstones (`verifyBoundWhirV2_{transparent_qrom128,zk_qrom128_hvzk}_capstone`); fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction (`verifyEp1ClaimTiling2_v7_qrom128_conditional`) remain open." },
   { id := "R81"
     group := .ep1Elf
     command := "raw EP1 ELF executed directly (stdout #1/#0, wrapped by Scripts/Ep1/Accept.lean)"

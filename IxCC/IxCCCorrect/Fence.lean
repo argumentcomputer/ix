@@ -1122,6 +1122,30 @@ caps at the default limits, and caps within the ceilings at any limits. -/
 /-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_unconditional
 
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_unconditional_extEnv' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_unconditional_extEnv
+
+/-- info: 'IxCC.Correct.cellsGroundedWithExterns_shipped_sound_unconditional' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGroundedWithExterns_shipped_sound_unconditional
+
+/-- info: 'IxCC.Correct.cellsGroundedV4_shipped_sound_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGroundedV4_shipped_sound_unconditional
+
+/-- info: 'IxCC.Correct.cellsGroundedV4WithExterns_shipped_sound_unconditional' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGroundedV4WithExterns_shipped_sound_unconditional
+
+/-- info: 'IxCC.Correct.cellsGroundedV3_nonvacuity_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGroundedV3_nonvacuity_witness
+
+/-- info: 'IxCC.Correct.cellsGroundedV4_nonvacuity_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGroundedV4_nonvacuity_witness
+
 /-- info: 'IxCC.Correct.verifyCellsExeBytesGroundedBytes_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifyCellsExeBytesGroundedBytes_noTrap
 

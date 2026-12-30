@@ -737,7 +737,8 @@ theorem replayCellsGrounded_parts {isOpt : Bool} {cfg : Recheck.Config}
     exact .inr ⟨rfl, c, rfl, hdec, CellsOptCert.ofBytes_eq hdec, hrun⟩
 
 /-- Full structural witness unpacked from an accepted `verifyCellsExeBytesGrounded` run. -/
-structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
+structure CellsGroundedWitness (exeBytes : ByteArray) (extEnv? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits)
     (ll : ListLayout) (vg : VerifiedCellsExeGrounded) where
   coreSz : Nat
   payloadBytes : ByteArray
@@ -755,10 +756,12 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   res : IxCC.Grounding.FoTy
   extract : X86.Exe.Cert.extractTrailer exeBytes = .ok (coreSz, payloadBytes)
   decodePayload : CellsGroundedPayload.decode payloadBytes = .ok payload
+  isStdinFalse : payload.isStdin = false
   claimDecode : CompileClaim.ofClaimBytes payload.claimBytes = some vg.claim
   claimWf : vg.claim.checkWellFormed = true
   claimPolicy : vg.claim.policy = cellsGroundedPolicy
   claimRoleSome : vg.claim.roleTable.isSome = true
+  resolveEnv : resolveCellsEnvBytes payload extEnv? = .ok envBytes
   ingress : Recheck.ingressHints envBytes hints
     (CompileClaim.selectTargetRootsH { names := payload.rootNames } hints vg.claim.target)
     limits = .ok inp0
@@ -857,13 +860,16 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {ll : ListLayout} {vg : VerifiedCellsExeGrounded}
     (h : verifyCellsExeBytesGrounded exeBytes extEnv? extEq? limits ll = .ok vg) :
-    Nonempty (CellsGroundedWitness exeBytes limits ll vg) := by
+    Nonempty (CellsGroundedWitness exeBytes extEnv? limits ll vg) := by
   unfold verifyCellsExeBytesGrounded at h
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := cellsGrounded_bind_ok h
   have hext := extractTrailerStrict_extractTrailer (cellsGrounded_mapError_ok hextM)
   obtain ⟨payload, hdec, h⟩ := cellsGrounded_bind_ok h
-  obtain ⟨u, _, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hstdinM, h⟩ := cellsGrounded_bind_ok h
   cases u
+  have hstdin : payload.isStdin = false := by
+    have hnot := requireB_ok hstdinM
+    simpa using hnot
   obtain ⟨claim, hclM, h⟩ := cellsGrounded_bind_ok h
   have hcl := requireSome_ok hclM
   obtain ⟨u, hwfM, h⟩ := cellsGrounded_bind_ok h
@@ -871,7 +877,7 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
   have hwfPol := requireB_ok hwfM
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hwfPol
   obtain ⟨⟨hwf, hpol⟩, hroleSome⟩ := hwfPol
-  obtain ⟨envBytes, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨envBytes, hresEnv, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨eqRaw, -, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨hints, -, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨inp0, hing, h⟩ := cellsGrounded_bind_ok h
@@ -942,10 +948,12 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
     ce, root0, rootAddr, rootCId, res
     extract := hext
     decodePayload := hdec
+    isStdinFalse := hstdin
     claimDecode := hcl
     claimWf := hwf
     claimPolicy := hpol
     claimRoleSome := hroleSome
+    resolveEnv := hresEnv
     ingress := hing
     envRoot := henv
     roleTable := hrole
@@ -1699,6 +1707,27 @@ structure VerifiedCellsExeGroundedV4 where
   payloadSize : Nat
   objectSize : Nat
 
+/-- Forget Mode `0x04`-specific `isaTarget`/`requiredFeatures` to the Mode `0x03` summary
+(`isaV3 := vg.isaTarget != .base`), preserving every claim, ABI, layout, artifact, input, and
+shape-certificate field verbatim. -/
+def VerifiedCellsExeGroundedV4.toV3 (vg : VerifiedCellsExeGroundedV4) :
+    VerifiedCellsExeGrounded := {
+  claim := vg.claim
+  abi := vg.abi
+  layout := vg.layout
+  rootNames := vg.rootNames
+  isOpt := vg.isOpt
+  isaV3 := vg.isaTarget != .base
+  cert := vg.cert
+  art := vg.art
+  input := vg.input
+  shapeCert := vg.shapeCert
+  isScalarShape := vg.isScalarShape
+  coreSize := vg.coreSize
+  payloadSize := vg.payloadSize
+  objectSize := vg.objectSize
+}
+
 /-- Summary returned by an accepted `verifyCellsExeBytesGroundedBytesV4` run. -/
 structure VerifiedCellsExeGroundedBytesV4 where
   claim : CompileClaim
@@ -1840,6 +1869,228 @@ def verifyCellsExeBytesGroundedV4 (exeBytes : ByteArray)
     payloadSize := payloadBytes.size
     objectSize := art.object.size
   }
+
+/-- Full structural witness unpacked from an accepted `verifyCellsExeBytesGroundedV4` run. -/
+structure CellsGroundedWitnessV4 (exeBytes : ByteArray) (extEnv? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : ListLayout)
+    (vg : VerifiedCellsExeGroundedV4) where
+  coreSz : Nat
+  payloadBytes : ByteArray
+  payload : CellsGroundedPayloadV4
+  envBytes : ByteArray
+  eqRaw : ByteArray
+  hints : Src.Hints
+  inp0 : Recheck.Input
+  lib : Recheck.NatLib.Prepared
+  cfg : Recheck.Config
+  ce : X86.Exe.Cells.Certified vg.input
+  root0 : Recheck.Root
+  rootAddr : Ixon.Address
+  rootCId : Src.CId
+  res : IxCC.Grounding.FoTy
+  extract : X86.Exe.Cert.extractTrailer exeBytes = .ok (coreSz, payloadBytes)
+  decodePayload : CellsGroundedPayloadV4.decode payloadBytes = .ok payload
+  isStdinFalse : payload.isStdin = false
+  isaAllowsFeats : vg.isaTarget.allowsFeatures vg.requiredFeatures = true
+  claimDecode : CompileClaim.ofClaimBytes payload.claimBytes = some vg.claim
+  claimWf : vg.claim.checkWellFormed = true
+  claimPolicy : vg.claim.policy = cellsGroundedPolicy
+  claimRoleSome : vg.claim.roleTable.isSome = true
+  resolveEnv : resolveCellsEnvBytes payload.toV3View extEnv? = .ok envBytes
+  ingress : Recheck.ingressHints envBytes hints
+    (CompileClaim.selectTargetRootsH { names := payload.rootNames } hints vg.claim.target)
+    limits = .ok inp0
+  envRoot : inp0.env.root = vg.claim.env
+  roleTable : inp0.env.bindingAddress = vg.claim.roleTable
+  prepare : Recheck.NatLib.prepare inp0 = .ok lib
+  replay :
+    (vg.isOpt = false ∧ ∃ c : CellsCert, vg.cert = .unopt c ∧
+      decodeCells payload.certBytes = .ok c ∧ encodeCells c = payload.certBytes ∧
+      runCells cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art) ∨
+    (vg.isOpt = true ∧ ∃ c : CellsOptCert, vg.cert = .opt c ∧
+      decodeCellsOpt payload.certBytes = .ok c ∧ encodeCellsOpt c = payload.certBytes ∧
+      runOptCells cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art)
+  actualFeatsEq : Xv.Select.IsaTarget.programFeatures vg.art.backend.program = vg.requiredFeatures
+  requiredIsaWithin : (requiredIsaOf vg.art.backend.program).within vg.isaTarget = true
+  seedClosure : CompileClaim.ClosureAccepted lib.input vg.claim.target vg.cert.base.table limits
+  seedClosureOk :
+    CompileClaim.checkSeedClosure lib.input vg.claim.target vg.cert.base.table limits =
+      .ok seedClosure
+  canonRel :
+    Recheck.checkCanonicalRelevance cfg lib.input vg.cert.base.table vg.cert.base.relevance = true
+  defAssertsOk :
+    checkCellsGroundedAsserts lib.input.kernel.rd vg.cert vg.art ll = .ok ()
+  exeInput : vg.art.exeInput vg.layout = .ok vg.input
+  writeChecked : X86.Exe.Cells.writeChecked vg.input = .ok ce
+  trailerOk : X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true
+  rootHead : vg.art.roots.head? = some root0
+  shapeOkT : SrcShape.certOkT vg.art.src vg.shapeCert = true
+  shapeOkScalar : vg.isScalarShape = true → SrcShape.certOk vg.art.src vg.shapeCert = true
+  groundScalar : vg.isScalarShape = true →
+    IxCC.Correct.groundCheck lib.input.kernel vg.art.src vg.art.checked
+      vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0)
+      vg.claim.target = .ok vg.abi
+  groundArray : vg.isScalarShape = false →
+    ∃ k', IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' vg.art.src vg.art.checked
+      vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0) vg.shapeCert
+      (IxCC.Correct.arrayLtThmFor lib.input.program) vg.claim.target = .ok vg.abi ∧
+    IxCC.Correct.groundNatEntriesTB lib.input.kernel k' vg.art.src vg.cert.base.relevance
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program) = .ok ()
+  srcRootHead : vg.art.src.roots.head? = some (rootAddr, rootCId)
+  resTyEq : IxCC.Correct.resTy vg.art.src rootCId = some res
+  shapeRoot : IxCC.Correct.shapeRootB vg.art.src vg.shapeCert rootCId
+    (IxCC.Correct.arityOf vg.art.src rootCId) res = true
+  groundNat : IxCC.Correct.groundNatEntries lib.input.kernel vg.art.src vg.cert.base.relevance
+    (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok ()
+  boolEnumOk : cellsBoolEnumOkB vg.art.src vg.shapeCert = true
+  entriesArityOk : cellsEntriesDeclaredArityB vg.art.src lib.entries = true
+  entriesShapeOk : cellsEntriesShapeOkB vg.art.src vg.shapeCert lib.entries = true
+  entriesRootsOk : cellsEntriesRootsOkB vg.art.src lib.nUser lib.entries = true
+  extraUserRootsOk : cellsExtraUserRootsOkB vg.art.src vg.shapeCert lib.nUser = true
+  notLib0 : cellsNotLib0B vg.art.fir vg.art.slow = true
+
+/-- **Unpack an accepted `verifyCellsExeBytesGroundedV4` run** into every verified certificate,
+ISA profile/feature-mask gate, ingress, replay, ELF re-assembly, trailer, grounding, and shape
+witness. -/
+theorem verifyCellsExeBytesGroundedV4_parts {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {ll : ListLayout} {vg : VerifiedCellsExeGroundedV4}
+    (h : verifyCellsExeBytesGroundedV4 exeBytes extEnv? extEq? limits ll = .ok vg) :
+    Nonempty (CellsGroundedWitnessV4 exeBytes extEnv? limits ll vg) := by
+  unfold verifyCellsExeBytesGroundedV4 at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := cellsGrounded_bind_ok h
+  have hext := extractTrailerStrict_extractTrailer (cellsGrounded_mapError_ok hextM)
+  obtain ⟨payload, hdec, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hstdinM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hstdin : payload.isStdin = false := by
+    have hnot := requireB_ok hstdinM
+    simpa using hnot
+  obtain ⟨u, hallowM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hallow := requireB_ok hallowM
+  obtain ⟨claim, hclM, h⟩ := cellsGrounded_bind_ok h
+  have hcl := requireSome_ok hclM
+  obtain ⟨u, hwfM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hwfPol := requireB_ok hwfM
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hwfPol
+  obtain ⟨⟨hwf, hpol⟩, hroleSome⟩ := hwfPol
+  obtain ⟨envBytes, hresEnv, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨eqRaw, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨hints, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨inp0, hing, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, henvRoleM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have henvRole := requireB_ok henvRoleM
+  simp only [Bool.and_eq_true, beq_iff_eq] at henvRole
+  obtain ⟨henv, hrole⟩ := henvRole
+  obtain ⟨lib, hprep, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨⟨cert, art⟩, hrep, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hfeatsM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hfeats := requireB_ok hfeatsM
+  simp only [Bool.and_eq_true, beq_iff_eq] at hfeats
+  obtain ⟨hfeatsEq, hwithin⟩ := hfeats
+  obtain ⟨cl, hclSeedM, h⟩ := cellsGrounded_bind_ok h
+  have hclSeed := cellsGrounded_mapError_ok hclSeedM
+  obtain ⟨u, hrelM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hrel := requireB_ok hrelM
+  obtain ⟨u, hda, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  obtain ⟨input, hinp, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨ce, hceM, h⟩ := cellsGrounded_bind_ok h
+  have hce := cellsGrounded_mapError_ok hceM
+  obtain ⟨u, htrM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have htr := requireB_ok htrM
+  simp only [Bool.and_eq_true, beq_iff_eq] at htr
+  obtain ⟨-, hchk⟩ := htr
+  obtain ⟨root0, hr0M, h⟩ := cellsGrounded_bind_ok h
+  have hr0 := requireSome_ok hr0M
+  obtain ⟨u, -, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  obtain ⟨sc, -, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨u, hcertOkM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hcertOk := requireB_ok hcertOkM
+  obtain ⟨abi, hgp, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨hgrScalar, hgrArray, hgn⟩ := groundCellsPlain_parts hgp
+  obtain ⟨⟨rootAddr, rootCId⟩, hsrM, h⟩ := cellsGrounded_bind_ok h
+  have hsr := requireSome_ok hsrM
+  obtain ⟨res, hresM, h⟩ := cellsGrounded_bind_ok h
+  have hres := requireSome_ok hresM
+  obtain ⟨u, hsrBM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hsrB := requireB_ok hsrBM
+  obtain ⟨u, hboolM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hbool := requireB_ok hboolM
+  obtain ⟨u, harEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have harE := requireB_ok harEM
+  obtain ⟨u, hshEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hshE := requireB_ok hshEM
+  obtain ⟨u, hrEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hrE := requireB_ok hrEM
+  obtain ⟨u, hxrtEM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hxrtE := requireB_ok hxrtEM
+  obtain ⟨u, hnl0M, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hnl0 := requireB_ok hnl0M
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst vg
+  exact ⟨{
+    coreSz, payloadBytes, payload, envBytes, eqRaw, hints, inp0, lib
+    cfg := { Recheck.Config.forInput { names := payload.rootNames } lib.input with
+      isa := some payload.isaTarget
+      requireIsa := some payload.isaTarget }
+    ce, root0, rootAddr, rootCId, res
+    extract := hext
+    decodePayload := hdec
+    isStdinFalse := hstdin
+    isaAllowsFeats := hallow
+    claimDecode := hcl
+    claimWf := hwf
+    claimPolicy := hpol
+    claimRoleSome := hroleSome
+    resolveEnv := hresEnv
+    ingress := hing
+    envRoot := henv
+    roleTable := hrole
+    prepare := hprep
+    replay := replayCellsGrounded_parts hrep
+    actualFeatsEq := hfeatsEq
+    requiredIsaWithin := hwithin
+    seedClosure := cl
+    seedClosureOk := hclSeed
+    canonRel := hrel
+    defAssertsOk := hda
+    exeInput := hinp
+    writeChecked := hce
+    trailerOk := hchk
+    rootHead := hr0
+    shapeOkT := match Bool.or_eq_true_iff.mp hcertOk with
+      | .inl hs => SrcShape.certOkT_of_certOk hs
+      | .inr ht => ht
+    shapeOkScalar := fun hsc => hsc
+    groundScalar := hgrScalar
+    groundArray := hgrArray
+    srcRootHead := hsr
+    resTyEq := hres
+    shapeRoot := hsrB
+    groundNat := hgn
+    boolEnumOk := hbool
+    entriesArityOk := harE
+    entriesShapeOk := hshE
+    entriesRootsOk := hrE
+    extraUserRootsOk := hxrtE
+    notLib0 := hnl0
+  }⟩
 
 /-- Self-contained grounded verifier for a shipped `.ix.cert` Mode `0x04` (`isStdin := true`)
 standard-input counted-cells ELF image. -/
@@ -2716,7 +2967,7 @@ theorem verifyCellsExeBytesGroundedWithExterns_parts
     {vg : VerifiedCellsExeGrounded}
     (h : verifyCellsExeBytesGroundedWithExterns externTable extractAddrNames
       exeBytes extEnv? extEq? limits ll = .ok vg) :
-    Nonempty (CellsGroundedWitness exeBytes limits ll vg) :=
+    Nonempty (CellsGroundedWitness exeBytes extEnv? limits ll vg) :=
   verifyCellsExeBytesGrounded_parts (verifyCellsExeBytesGroundedWithExterns_refines h)
 
 /-- Soundness refinement (`P0-1`): whenever `verifyCellsExeBytesGroundedBytesWithExterns` accepts,
@@ -2782,6 +3033,78 @@ theorem verifyCellsExeBytesGroundedV4WithExterns_refines
       have hgEmpty : externTable.groundedOnly.isEmpty = true :=
         X86.IxMP.CertBlobs.isCertifiedBuiltInTable_groundedOnly_empty hbuilt
       simpa [hgEmpty] using h
+
+/-- Full `CellsGroundedWitnessV4` extraction for `verifyCellsExeBytesGroundedV4WithExterns`. -/
+theorem verifyCellsExeBytesGroundedV4WithExterns_parts
+    {externTable : X86.ExternTable}
+    {extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String)}
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : ListLayout}
+    {vg : VerifiedCellsExeGroundedV4}
+    (h : verifyCellsExeBytesGroundedV4WithExterns externTable extractAddrNames
+      exeBytes extEnv? extEq? limits ll = .ok vg) :
+    Nonempty (CellsGroundedWitnessV4 exeBytes extEnv? limits ll vg) :=
+  verifyCellsExeBytesGroundedV4_parts (verifyCellsExeBytesGroundedV4WithExterns_refines h)
+
+/-- Exact equivalence for Mode `0x03` on any certified built-in `ExternTable`. -/
+theorem verifyCellsExeBytesGroundedWithExterns_eq_of_builtIn
+    {externTable : X86.ExternTable}
+    (hbuilt : X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable = true)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : ListLayout) :
+    verifyCellsExeBytesGroundedWithExterns externTable extractAddrNames
+      exeBytes extEnv? extEq? limits ll =
+    verifyCellsExeBytesGrounded exeBytes extEnv? extEq? limits ll := by
+  unfold verifyCellsExeBytesGroundedWithExterns
+  cases hemp : externTable.isEmpty with
+  | true => simp
+  | false =>
+    have hgEmpty := X86.IxMP.CertBlobs.isCertifiedBuiltInTable_groundedOnly_empty hbuilt
+    simp [hbuilt, hgEmpty, requireB, bind, Except.bind]
+
+/-- Fail-closed rejection for Mode `0x03` on any non-empty unverified `ExternTable`. -/
+theorem verifyCellsExeBytesGroundedWithExterns_err_of_unverified
+    {externTable : X86.ExternTable}
+    (hne : externTable.isEmpty = false)
+    (hunv : X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable = false)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : ListLayout) :
+    (verifyCellsExeBytesGroundedWithExterns externTable extractAddrNames
+      exeBytes extEnv? extEq? limits ll).isOk = false := by
+  unfold verifyCellsExeBytesGroundedWithExterns
+  simp [hne, hunv, requireB, bind, Except.bind, Except.isOk, Except.toBool]
+
+/-- Exact equivalence for Mode `0x04` on any certified built-in `ExternTable`. -/
+theorem verifyCellsExeBytesGroundedV4WithExterns_eq_of_builtIn
+    {externTable : X86.ExternTable}
+    (hbuilt : X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable = true)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : ListLayout) :
+    verifyCellsExeBytesGroundedV4WithExterns externTable extractAddrNames
+      exeBytes extEnv? extEq? limits ll =
+    verifyCellsExeBytesGroundedV4 exeBytes extEnv? extEq? limits ll := by
+  unfold verifyCellsExeBytesGroundedV4WithExterns
+  cases hemp : externTable.isEmpty with
+  | true => simp
+  | false =>
+    have hgEmpty := X86.IxMP.CertBlobs.isCertifiedBuiltInTable_groundedOnly_empty hbuilt
+    simp [hbuilt, hgEmpty, requireB, bind, Except.bind]
+
+/-- Fail-closed rejection for Mode `0x04` on any non-empty unverified `ExternTable`. -/
+theorem verifyCellsExeBytesGroundedV4WithExterns_err_of_unverified
+    {externTable : X86.ExternTable}
+    (hne : externTable.isEmpty = false)
+    (hunv : X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable = false)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : ListLayout) :
+    (verifyCellsExeBytesGroundedV4WithExterns externTable extractAddrNames
+      exeBytes extEnv? extEq? limits ll).isOk = false := by
+  unfold verifyCellsExeBytesGroundedV4WithExterns
+  simp [hne, hunv, requireB, bind, Except.bind, Except.isOk, Except.toBool]
 
 /-- Soundness refinement (`P0-1`): whenever `verifyCellsExeBytesGroundedBytesV4WithExterns` accepts,
 `verifyCellsExeBytesGroundedBytesV4` accepts the exact same witness `vg`. -/

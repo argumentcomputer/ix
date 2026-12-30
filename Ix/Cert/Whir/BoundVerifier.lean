@@ -8,8 +8,9 @@ import Cryptix.CertiFRI.P3.V7Transcript
 
 Mathlib-free, zero-FFI pure-Lean Option D2 / Option A (`m_4 = 23`, `< 512,000 B` Transparent /
 `< 560,000 B` ZK) bound verifier connecting:
-1. `Ix.Cert.Whir.EnvelopeV2` (`141 B` `WhirEnvelopeHeaderV2`, strict mode-aware caps, pinned
-   `aggregation-v7{,-a,-c}-vk64`, `Hop3Tier ∈ {s8, s1, s5}`, `Hop4Preset ∈ {v7J, cdhz25}`,
+1. `Ix.Cert.Whir.EnvelopeV2` (`141 B` `WhirEnvelopeHeaderV2`, strict mode-aware caps, 5 frozen
+   Option 1A pinned inner VK digests `aggregation-v7{,-a,-c}-vk-auth64` and
+   `hop25-tiling2-v7-{a,c}-vk64`, `Hop3Tier ∈ {s8, s1, s5}`, `Hop4Preset ∈ {v7J, cdhz25}`,
    `hop3VkDigest64`, `hop4aVkDigest64?`, `pack_hop4_envelope` framing),
 2. W1/W3's kernel-certified `Cryptix.CertiWHIR.Params` (`hop4V7JM23ZkCert`, `hop4Cdhz25M23ZkCert`,
    `hop4V7JM23TransCert`, `hop4Cdhz25M23TransCert`, `hop4V7JM24TransCert`, `hop4Cdhz25M24TransCert`,
@@ -299,7 +300,8 @@ def whirV2UnlinkedBackendErrorMessage : String :=
    `flags` reserved bits = `0`, `hop3Tier ∈ {s8, s1, s5}`, `envelopeVersion = 2`,
    and locked Option A / Path I Hop-4 production geometry.
 4. Verifies `expectedInnerVkDigest64` is 64 bytes, matches `hdr.innerVkDigest64`, and
-   (when `requirePinnedVk = true`) equals one of the 3 frozen `aggregation-v7{,-a,-c}-vk64` pins.
+   (when `requirePinnedVk = true`) equals one of the 5 frozen Option 1A pinned inner VK digests
+   (`aggregation-v7{,-a,-c}-vk-auth64` and `hop25-tiling2-v7-{a,c}-vk64`).
 5. Recomputes `v7ClaimDigest64OfBytes claimsBytes` and asserts equality with `hdr.claimDigest64`.
 6. Unpacks and validates the `pack_hop4_envelope` inner framing (`airSection` + non-empty `whirBody`,
    exact matching 4-byte mode header).
@@ -462,7 +464,7 @@ def hop25NarrowClaimsBytes (busCode : UInt64 := 1) (innerClaimsBytes : ByteArray
 
 /-- Production pure-Lean zero-FFI `V7Backend.verifyWhirV2Envelope` entrypoint using live
 `defaultBoundHop4Backend` (`prodWhirVerHop4Backend`, compiled `WhirVerTables`) and mandatory
-pinned `aggregation-v7{,-a,-c}-vk64` enforcement. -/
+5 frozen Option 1A pinned inner VK digest enforcement. -/
 def verifyBoundWhirEnvelopeV2Bytes (expectedInnerVkDigest64 claimsBytes envelope : ByteArray) :
     Except String WhirEnvelopeHeaderV2 := do
   let res ← verifyBoundWhirEnvelopeV2With defaultBoundHop4Backend
@@ -471,23 +473,55 @@ def verifyBoundWhirEnvelopeV2Bytes (expectedInnerVkDigest64 claimsBytes envelope
 
 /-! ## 4. Formal Security & Binding Theorems (Zero `sorry`, Standard 3 Axioms) -/
 
-/-- Helper extracting every checked invariant from an accepting `verifyBoundWhirEnvelopeV2With` call. -/
+/-- Helper extracting every checked invariant from an accepting `verifyBoundWhirEnvelopeV2With` call:
+strict mode-aware byte cap, decoded `WhirEnvelopeHeaderV2`, expected & pinned inner VK binding,
+canonical `v7ClaimDigest64OfBytes` claim binding, `unpackHop4InnerEnvelope` framing success, locked
+`WhirParams` geometry parity, `backend.isLinked = true`, AND `backend.verify{Zk,Transparent} = true`. -/
 theorem verifyBoundWhirEnvelopeV2With_invariants {backend : BoundHop4Backend}
     {expectedInnerVkDigest64 claimsBytes envelope : ByteArray}
     {requirePinnedVk : Bool} {res : VerifiedWhirV2Envelope}
     (hacc : verifyBoundWhirEnvelopeV2With backend expectedInnerVkDigest64 claimsBytes envelope
       requirePinnedVk = .ok res) :
+    let innerBody := envelope.extract whirHeaderV2Len envelope.size
     envelope.size < whirMaxEnvelopeBytesForMode res.header.zk ∧
     whirHeaderV2Len ≤ envelope.size ∧
     res.envelopeBytes = envelope.size ∧
+    WhirEnvelopeHeaderV2.decode envelope true true = .ok res.header ∧
     (∃ expectedVk, Digest64.ofBytes? expectedInnerVkDigest64 = some expectedVk ∧
       res.header.innerVkDigest64 = expectedVk ∧
       res.hop3VkDigest64 = deriveHop3VkDigest64 res.header.hop3Tier expectedVk ∧
+      res.hop4aVkDigest64? =
+        (if res.header.viaM24Bridge then
+           some (deriveHop4aVkDigest64 res.header.preset expectedVk res.hop3VkDigest64)
+         else none) ∧
       res.boundPrevVkDigest64 = res.header.effectivePrevVkDigest64 ∧
       (requirePinnedVk = true →
         ∃ prog : PinnedAggrV7Program,
           res.pinnedProgram? = some prog ∧ expectedVk = prog.vkDigest64)) ∧
-    backend.isLinked = true := by
+    (∃ clBytes expectedCl,
+      Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes = .ok clBytes ∧
+      Digest64.ofBytes? clBytes = some expectedCl ∧
+      res.header.claimDigest64 = expectedCl) ∧
+    (∃ innerPair, unpackHop4InnerEnvelope innerBody res.header.zk (some innerBody.size) = .ok innerPair) ∧
+    (res.hop3Params = hop3TierWhirParams res.header.hop3Tier ∧
+      res.hop4Params = hop4WhirParamsForHeader res.header ∧
+      res.header.logN = res.hop4Params.logNumRows ∧
+      res.header.numCols = res.hop4Params.numCols ∧
+      res.header.queryPowBits = res.hop4Params.queryPowBits ∧
+      res.header.saltBytes.toNat = res.hop4Params.zkSaltBytes) ∧
+    backend.isLinked = true ∧
+    (if res.header.zk then
+       backend.verifyZk res.header.hop3Tier res.header.preset res.hop4Params
+         (toCryptixDigest64 res.header.innerVkDigest64)
+         (toCryptixDigest64 res.header.claimDigest64)
+         (toCryptixDigest64 res.hop3VkDigest64)
+         innerBody (res.hop4aVkDigest64?.map toCryptixDigest64) = true
+     else
+       backend.verifyTransparent res.header.hop3Tier res.header.preset res.hop4Params
+         (toCryptixDigest64 res.header.innerVkDigest64)
+         (toCryptixDigest64 res.header.claimDigest64)
+         (toCryptixDigest64 res.hop3VkDigest64)
+         innerBody (res.hop4aVkDigest64?.map toCryptixDigest64) = true) := by
   unfold verifyBoundWhirEnvelopeV2With at hacc
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hacc
   split at hacc; · cases hacc
@@ -498,14 +532,16 @@ theorem verifyBoundWhirEnvelopeV2With_invariants {backend : BoundHop4Backend}
   | ok pair =>
     rcases pair with ⟨hdr, innerBody⟩
     simp only [hdec] at hacc
-    have hdecOk : WhirEnvelopeHeaderV2.decode envelope true true = .ok hdr := by
+    have hdecBoth : WhirEnvelopeHeaderV2.decode envelope true true = .ok hdr ∧
+        innerBody = envelope.extract whirHeaderV2Len envelope.size := by
       unfold WhirEnvelopeHeaderV2.decodeEnvelope Except.mapError at hdec
       cases h0 : WhirEnvelopeHeaderV2.decode envelope true true with
       | error e => simp [h0] at hdec
       | ok h' =>
         simp [h0] at hdec
-        cases hdec.1
-        rfl
+        rcases hdec with ⟨rfl, rfl⟩
+        exact ⟨rfl, rfl⟩
+    obtain ⟨hdecOk, hbodyEq⟩ := hdecBoth
     have hltCap : envelope.size < whirMaxEnvelopeBytesForMode hdr.zk :=
       WhirEnvelopeHeaderV2.decode_strict_mode_cap hdecOk
     have hgeHdr : whirHeaderV2Len ≤ envelope.size := by
@@ -536,35 +572,69 @@ theorem verifyBoundWhirEnvelopeV2With_invariants {backend : BoundHop4Backend}
             simp only [hclDec] at hacc
             split at hacc
             · cases hacc
-            · cases hunpack : (unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size)).mapError
+            · rename_i hclNe
+              have hclEq' : hdr.claimDigest64 = expectedCl :=
+                Decidable.of_not_not hclNe
+              cases hunpack : (unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size)).mapError
                   (fun e => s!"CertiWHIR v2 inner Hop-4 envelope framing invalid: {reprStr e}") with
               | error e => simp [hunpack] at hacc
-              | ok _ =>
+              | ok innerPair =>
                 simp only [hunpack] at hacc
+                have hunpackOk : unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size) = .ok innerPair := by
+                  unfold Except.mapError at hunpack
+                  cases hu0 : unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size) with
+                  | error e => simp [hu0] at hunpack
+                  | ok p => simp [hu0] at hunpack; cases hunpack; rfl
                 split at hacc
-                · split at hacc
+                · rename_i hgeom
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hgeom
+                  split at hacc
                   · rename_i hlinked
-                    have hokBody : res = {
-                        header := hdr
-                        pinnedProgram? := PinnedAggrV7Program.ofVkDigest64? expectedVk
-                        hop3VkDigest64 := deriveHop3VkDigest64 hdr.hop3Tier expectedVk
-                        hop4aVkDigest64? :=
-                          if hdr.viaM24Bridge then
-                            some (deriveHop4aVkDigest64 hdr.preset expectedVk
-                              (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
-                          else none
-                        boundPrevVkDigest64 :=
-                          (if hdr.viaM24Bridge then
-                            some (deriveHop4aVkDigest64 hdr.preset expectedVk
-                              (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
-                           else none).getD (deriveHop3VkDigest64 hdr.hop3Tier expectedVk)
-                        hop3Params := hop3TierWhirParams hdr.hop3Tier
-                        hop4Params := hop4WhirParamsForHeader hdr
-                        envelopeBytes := envelope.size } := by
+                    have hokAndVer :
+                        res = {
+                          header := hdr
+                          pinnedProgram? := PinnedAggrV7Program.ofVkDigest64? expectedVk
+                          hop3VkDigest64 := deriveHop3VkDigest64 hdr.hop3Tier expectedVk
+                          hop4aVkDigest64? :=
+                            if hdr.viaM24Bridge then
+                              some (deriveHop4aVkDigest64 hdr.preset expectedVk
+                                (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
+                            else none
+                          boundPrevVkDigest64 :=
+                            (if hdr.viaM24Bridge then
+                              some (deriveHop4aVkDigest64 hdr.preset expectedVk
+                                (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
+                             else none).getD (deriveHop3VkDigest64 hdr.hop3Tier expectedVk)
+                          hop3Params := hop3TierWhirParams hdr.hop3Tier
+                          hop4Params := hop4WhirParamsForHeader hdr
+                          envelopeBytes := envelope.size } ∧
+                        (if hdr.zk then
+                           backend.verifyZk hdr.hop3Tier hdr.preset (hop4WhirParamsForHeader hdr)
+                             (toCryptixDigest64 expectedVk)
+                             (toCryptixDigest64 expectedCl)
+                             (toCryptixDigest64 (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
+                             innerBody
+                             ((if hdr.viaM24Bridge then
+                                 some (deriveHop4aVkDigest64 hdr.preset expectedVk
+                                   (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
+                               else none).map toCryptixDigest64) = true
+                         else
+                           backend.verifyTransparent hdr.hop3Tier hdr.preset (hop4WhirParamsForHeader hdr)
+                             (toCryptixDigest64 expectedVk)
+                             (toCryptixDigest64 expectedCl)
+                             (toCryptixDigest64 (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
+                             innerBody
+                             ((if hdr.viaM24Bridge then
+                                 some (deriveHop4aVkDigest64 hdr.preset expectedVk
+                                   (deriveHop3VkDigest64 hdr.hop3Tier expectedVk))
+                               else none).map toCryptixDigest64) = true) := by
                       cases hbr : hdr.viaM24Bridge <;>
                         cases hzk : hdr.zk <;>
                         simp only [hbr, hzk, Bool.false_eq_true, ↓reduceIte] at hacc ⊢ <;>
-                        split at hacc <;> cases hacc <;> rfl
+                        split at hacc <;>
+                        cases hacc <;>
+                        exact ⟨rfl, ‹_›⟩
+                    obtain ⟨hokBody, hbackendVer⟩ := hokAndVer
                     rw [hokBody]
                     have hprevEq :
                         (if hdr.viaM24Bridge then
@@ -575,13 +645,20 @@ theorem verifyBoundWhirEnvelopeV2With_invariants {backend : BoundHop4Backend}
                       unfold WhirEnvelopeHeaderV2.effectivePrevVkDigest64
                       rw [hvkEq']
                       cases hdr.viaM24Bridge <;> rfl
-                    refine ⟨hltCap, hgeHdr, rfl, ⟨expectedVk, rfl, hvkEq', rfl, hprevEq, ?_⟩, hlinked⟩
-                    intro hreq
-                    cases hp : PinnedAggrV7Program.ofVkDigest64? expectedVk with
-                    | none =>
-                      simp [hreq, hp] at hpinNotBad
-                    | some prog =>
-                      exact ⟨prog, rfl, PinnedAggrV7Program.ofVkDigest64_sound hp⟩
+                    refine ⟨hltCap, hgeHdr, rfl, hdecOk,
+                      ⟨expectedVk, rfl, hvkEq', rfl, rfl, hprevEq, ?_⟩,
+                      ⟨clBytes, expectedCl, rfl, hclDec, hclEq'⟩,
+                      ⟨innerPair, hbodyEq ▸ hunpackOk⟩,
+                      ⟨rfl, rfl, hgeom.1.1.1, hgeom.1.1.2, hgeom.1.2, hgeom.2⟩,
+                      hlinked, ?_⟩
+                    · intro hreq
+                      cases hp : PinnedAggrV7Program.ofVkDigest64? expectedVk with
+                      | none =>
+                        simp [hreq, hp] at hpinNotBad
+                      | some prog =>
+                        exact ⟨prog, rfl, PinnedAggrV7Program.ofVkDigest64_sound hp⟩
+                    · rw [hvkEq', hclEq', ← hbodyEq]
+                      exact hbackendVer
                   · cases hacc
                 · cases hacc
 
@@ -596,9 +673,9 @@ theorem verifyBoundWhirEnvelopeV2With_strict_cap {backend : BoundHop4Backend}
   (verifyBoundWhirEnvelopeV2With_invariants hacc).1
 
 /-- Kernel-checked: ANY envelope accepted with `requirePinnedVk = true` is cryptographically
-bound to one of the 3 frozen `aggregation-v7{,-a,-c}-vk64` digests AND derives its exact
-canonical `hop3VkDigest64` and `boundPrevVkDigest64` (`hop4aVkDigest64` when `viaM24Bridge = true`,
-else `hop3VkDigest64`). -/
+bound to one of the 5 frozen Option 1A pinned inner VK digests (`aggregation-v7{,-a,-c}-vk-auth64`,
+`hop25-tiling2-v7-{a,c}-vk64`) AND derives its exact canonical `hop3VkDigest64` and
+`boundPrevVkDigest64` (`hop4aVkDigest64` when `viaM24Bridge = true`, else `hop3VkDigest64`). -/
 theorem verifyBoundWhirEnvelopeV2With_binds_pinned_vk {backend : BoundHop4Backend}
     {expectedInnerVkDigest64 claimsBytes envelope : ByteArray}
     {res : VerifiedWhirV2Envelope}
@@ -611,7 +688,7 @@ theorem verifyBoundWhirEnvelopeV2With_binds_pinned_vk {backend : BoundHop4Backen
         if res.header.viaM24Bridge then
           deriveHop4aVkDigest64 res.header.preset prog.vkDigest64 res.hop3VkDigest64
         else res.hop3VkDigest64) := by
-  obtain ⟨_, _, _, ⟨expectedVk, _, hvkEq, hh3, hprev, hpin⟩, _⟩ :=
+  obtain ⟨_, _, _, _, ⟨expectedVk, _, hvkEq, hh3, _, hprev, hpin⟩, _, _, _, _, _⟩ :=
     verifyBoundWhirEnvelopeV2With_invariants hacc
   obtain ⟨prog, _, hprog⟩ := hpin rfl
   have hh3' : res.hop3VkDigest64 = deriveHop3VkDigest64 res.header.hop3Tier prog.vkDigest64 := by
@@ -656,7 +733,7 @@ theorem verifyBoundWhirEnvelopeV2With_rejects_unpinned_vk (backend : BoundHop4Ba
   cases h : verifyBoundWhirEnvelopeV2With backend expectedInnerVkDigest64 claimsBytes envelope true with
   | error _ => rfl
   | ok res =>
-    obtain ⟨_, _, _, ⟨expectedVk, hopt, hvkEq, _, _, _⟩, _⟩ :=
+    obtain ⟨_, _, _, _, ⟨expectedVk, hopt, hvkEq, _, _, _, _⟩, _, _, _, _, _⟩ :=
       verifyBoundWhirEnvelopeV2With_invariants h
     have hpin := (verifyBoundWhirEnvelopeV2With_binds_pinned_vk h).1
     rw [hvkEq] at hpin
@@ -674,13 +751,13 @@ theorem verifyBoundWhirEnvelopeV2With_fail_closed_unlinked (backend : BoundHop4B
       expectedInnerVkDigest64 claimsBytes envelope requirePinnedVk with
   | error _ => rfl
   | ok res =>
-    have hl := (verifyBoundWhirEnvelopeV2With_invariants h).2.2.2.2
+    have hl := (verifyBoundWhirEnvelopeV2With_invariants h).2.2.2.2.2.2.2.2.1
     rw [hunlinked] at hl
     cases hl
 
 /-- Kernel-checked: production `verifyBoundWhirEnvelopeV2Bytes` strictly enforces the mode-aware
-byte cap (`< 512,000 B` Transparent / `< 560,000 B` ZK) and binds a frozen pinned
-`aggregation-v7{,-a,-c}-vk64` digest. -/
+byte cap (`< 512,000 B` Transparent / `< 560,000 B` ZK) and binds one of the 5 frozen Option 1A
+pinned inner VK digests. -/
 theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
     {expectedInnerVkDigest64 claimsBytes envelope : ByteArray} {hdr : WhirEnvelopeHeaderV2}
     (hacc : verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope = .ok hdr) :
@@ -697,6 +774,123 @@ theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
     exact ⟨verifyBoundWhirEnvelopeV2With_strict_cap h0,
       (verifyBoundWhirEnvelopeV2With_binds_pinned_vk h0).1⟩
 
+/-- **Executed Production Guard Extraction (`verifyBoundWhirEnvelopeV2Bytes_accept_guards`):**
+From ANY accepting call to the shipped pure-Lean zero-FFI Option D2 verifier
+`verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope = .ok hdr`,
+extracts EVERY runtime guard enforced by the executed binary:
+1. Strict mode-aware envelope size bounds (`141 ≤ envelope.size < 512_000` for `F9 04` Transparent,
+   `< 560_000` for `F9 05` ZK) and canonical `WhirEnvelopeHeaderV2.decode envelope true true = .ok hdr`.
+2. Cryptographic inner-VK binding to one of the 5 frozen Option 1A pins (`PinnedAggrV7Program`).
+3. Cryptographic claim binding (`v7ClaimDigest64OfBytes claimsBytes = .ok clBytes` → `hdr.claimDigest64`).
+4. Valid `pack_hop4_envelope` inner framing (`unpackHop4InnerEnvelope`).
+5. Locked Option A (`m_4 = 23`) / Path I (`m = 24`) geometry parity with `hop4WhirParamsForHeader hdr`
+   (including `hdr.zk = false → hdr.viaM24Bridge = false`).
+6. Valid compiled production `WhirVerTables.prodWhirVerConfigFor` schedule (`cfg.isValid = true`).
+7. Exact accepting call to `Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4{Transparent,Zk}ForWhirVerWith`
+   with `Cryptix.CertiWHIR.blake2bWhirOracle`, `cfg`, `hop4WhirParamsForHeader hdr`,
+   `(innerVk, claimDigest, hop3Vk, hop4aVk?)`, and `innerBody`! -/
+theorem verifyBoundWhirEnvelopeV2Bytes_accept_guards
+    {expectedInnerVkDigest64 claimsBytes envelope : ByteArray} {hdr : WhirEnvelopeHeaderV2}
+    (hacc : verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope = .ok hdr) :
+    let innerBody := envelope.extract whirHeaderV2Len envelope.size
+    let hop3Vk := deriveHop3VkDigest64 hdr.hop3Tier hdr.innerVkDigest64
+    let hop4aVk? :=
+      if hdr.viaM24Bridge then some (deriveHop4aVkDigest64 hdr.preset hdr.innerVkDigest64 hop3Vk)
+      else none
+    let hop4Params := hop4WhirParamsForHeader hdr
+    let cfg := Cryptix.CertiWHIR.WhirVerTables.prodWhirVerConfigFor
+      hdr.viaM24Bridge (toCryptixHop3Tier hdr.hop3Tier) (toCryptixHop4Preset hdr.preset)
+    whirHeaderV2Len ≤ envelope.size ∧
+    envelope.size < whirMaxEnvelopeBytesForMode hdr.zk ∧
+    WhirEnvelopeHeaderV2.decode envelope true true = .ok hdr ∧
+    Digest64.ofBytes? expectedInnerVkDigest64 = some hdr.innerVkDigest64 ∧
+    (∃ prog : PinnedAggrV7Program,
+      hdr.innerVkDigest64 = prog.vkDigest64 ∧ isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true) ∧
+    (∃ clBytes,
+      Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes = .ok clBytes ∧
+      Digest64.ofBytes? clBytes = some hdr.claimDigest64) ∧
+    (∃ innerPair, unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size) = .ok innerPair) ∧
+    (hdr.logN = hop4Params.logNumRows ∧
+      hdr.numCols = hop4Params.numCols ∧
+      hdr.queryPowBits = hop4Params.queryPowBits ∧
+      hdr.saltBytes.toNat = hop4Params.zkSaltBytes) ∧
+    (hdr.zk = false → hdr.viaM24Bridge = false) ∧
+    cfg.isValid = true ∧
+    (hdr.zk = false →
+      Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4TransparentForWhirVerWith
+        Cryptix.CertiWHIR.blake2bWhirOracle cfg hop4Params
+        (toCryptixDigest64 hdr.innerVkDigest64)
+        (toCryptixDigest64 hdr.claimDigest64)
+        (toCryptixDigest64 hop3Vk)
+        innerBody none = true) ∧
+    (hdr.zk = true →
+      Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4ZkForWhirVerWith
+        Cryptix.CertiWHIR.blake2bWhirOracle cfg hop4Params
+        (toCryptixDigest64 hdr.innerVkDigest64)
+        (toCryptixDigest64 hdr.claimDigest64)
+        (toCryptixDigest64 hop3Vk)
+        innerBody (hop4aVk?.map toCryptixDigest64) = true) := by
+  unfold verifyBoundWhirEnvelopeV2Bytes at hacc
+  simp only [bind, Except.bind, pure, Except.pure] at hacc
+  cases h0 : verifyBoundWhirEnvelopeV2With defaultBoundHop4Backend
+      expectedInnerVkDigest64 claimsBytes envelope true with
+  | error e => simp [h0] at hacc
+  | ok res =>
+    simp only [h0, Except.ok.injEq] at hacc
+    subst hacc
+    obtain ⟨hltCap, hgeHdr, _, hdecOk, ⟨expectedVk, hvkOpt, hvkEq, hh3Eq, hh4aEq, _, hpinFn⟩,
+      ⟨clBytes, expectedCl, hclOk, hclOpt, hclEq⟩, hunpack,
+      ⟨_, hh4ParamsEq, hlogN, hnumCols, hqpow, hsalt⟩, _, hver⟩ :=
+      verifyBoundWhirEnvelopeV2With_invariants h0
+    have hpinAll := verifyBoundWhirEnvelopeV2With_binds_pinned_vk h0
+    obtain ⟨prog, _, hprogEq⟩ := hpinFn rfl
+    have hnoTrBridge : res.header.zk = false → res.header.viaM24Bridge = false :=
+      WhirEnvelopeHeaderV2.decode_rejects_transparent_bridge hdecOk
+    have hh3' : res.hop3VkDigest64 = deriveHop3VkDigest64 res.header.hop3Tier res.header.innerVkDigest64 := by
+      rw [hvkEq]; exact hh3Eq
+    have hh4a' : res.hop4aVkDigest64? =
+        (if res.header.viaM24Bridge then
+           some (deriveHop4aVkDigest64 res.header.preset res.header.innerVkDigest64
+             (deriveHop3VkDigest64 res.header.hop3Tier res.header.innerVkDigest64))
+         else none) := by
+      rw [hh4aEq, hvkEq, hh3Eq]
+    have hcfgValid :
+        (Cryptix.CertiWHIR.WhirVerTables.prodWhirVerConfigFor
+          res.header.viaM24Bridge (toCryptixHop3Tier res.header.hop3Tier)
+          (toCryptixHop4Preset res.header.preset)).isValid = true :=
+      all_prodWhirVerConfigs_valid res.header.viaM24Bridge res.header.hop3Tier res.header.preset
+    refine ⟨hgeHdr, hltCap, hdecOk, hvkEq.symm ▸ hvkOpt,
+      ⟨prog, hvkEq.trans hprogEq, hpinAll.1⟩,
+      ⟨clBytes, hclOk, hclEq.symm ▸ hclOpt⟩,
+      hunpack,
+      ⟨hh4ParamsEq ▸ hlogN, hh4ParamsEq ▸ hnumCols, hh4ParamsEq ▸ hqpow, hh4ParamsEq ▸ hsalt⟩,
+      hnoTrBridge, hcfgValid, ?_, ?_⟩
+    · intro hzkF
+      have hbrF : res.header.viaM24Bridge = false := hnoTrBridge hzkF
+      simp only [hzkF, Bool.false_eq_true, ↓reduceIte] at hver
+      rw [hh4ParamsEq, hh3', hh4a'] at hver
+      simp only [hbrF, Bool.false_eq_true, ↓reduceIte, Option.map_none] at hver ⊢
+      exact hver
+    · intro hzkT
+      simp only [hzkT, ↓reduceIte] at hver
+      rw [hh4ParamsEq, hh3', hh4a'] at hver
+      have hisSome :
+          ((if res.header.viaM24Bridge then
+              some (deriveHop4aVkDigest64 res.header.preset res.header.innerVkDigest64
+                (deriveHop3VkDigest64 res.header.hop3Tier res.header.innerVkDigest64))
+            else none).map toCryptixDigest64).isSome = res.header.viaM24Bridge := by
+        cases res.header.viaM24Bridge <;> rfl
+      change Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4ZkForWhirVerWith
+        Cryptix.CertiWHIR.blake2bWhirOracle
+        (Cryptix.CertiWHIR.WhirVerTables.prodWhirVerConfigFor _
+          (toCryptixHop3Tier res.header.hop3Tier) (toCryptixHop4Preset res.header.preset))
+        (hop4WhirParamsForHeader res.header)
+        (toCryptixDigest64 res.header.innerVkDigest64)
+        (toCryptixDigest64 res.header.claimDigest64)
+        (toCryptixDigest64 (deriveHop3VkDigest64 res.header.hop3Tier res.header.innerVkDigest64))
+        (envelope.extract whirHeaderV2Len envelope.size) _ = true at hver
+      rwa [hisSome] at hver
+
 /-! ## Axiom Audit Fences -/
 
 /-- info: 'Ix.Cert.Whir.BoundVerifier.all_optionD2_certs_ok' depends on axioms: [propext, Classical.choice] -/
@@ -711,6 +905,10 @@ theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Whir.BoundVerifier.hop3TierSeedHeader_eq_cryptix
 
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_invariants' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_invariants
+
 /-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_strict_cap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_strict_cap
@@ -722,5 +920,9 @@ theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
 /-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
+
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_accept_guards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_accept_guards
 
 end Ix.Cert.Whir.BoundVerifier

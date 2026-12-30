@@ -1,19 +1,27 @@
 import Ix.Cert.MultiStark.Ep1ProfileSpec
+import Ix.Cert.Whir.BoundVerifierSound
 import Cryptix.CertiWHIR.VerifyZk
 import Cryptix.CertiWHIR.Prover
 import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
-/-! # Standalone `m=20` `Cryptix.CertiWHIR` ZOOK MSB PCS Terminal (`Ix.Cert.MultiStark.Ep1WhirTerminal`)
+/-! # Standalone `m=20` PCS & Bound Option D2 (`m=23`/`m=24`) WHIR Terminal Bridges (`Ix.Cert.MultiStark.Ep1WhirTerminal`)
 
-Bridges standalone `m=20` PCS verification directly to `Cryptix.CertiWHIR.VerifyZk.verifyZkMulti`
-(`[0xF9, 0x05, 0x00, 0x06]`, `v7JParams .zk` `479 KiB` / `cdhz25Params .zk` `489 KiB`, strictly
-`< 512,000 B` / `< 500 KiB` for standalone `m=20` PCS) and
-`CryptixProofs.CertiWHIR.P3.WhirExt5Sound` soundness & full-view HVZK theorems.
+Provides TWO clearly separated layers of `Cryptix.CertiWHIR` terminal verification & soundness:
 
-> **Production Option D2 `WHIR-in-WHIR` (`m=23`) Envelope Caps:** Full bound Hop-4 Option D2
-> envelopes (`Ix.Cert.Whir.EnvelopeV2` / `Ix.Cert.Whir.BoundVerifier` / `Cryptix.CertiWHIR.Hop4Air`)
-> enforce `< 512,000 B` (`< 500 KiB`) for Transparent (`F9 04`) and `< 560,000 B` (`< 550 KiB`,
-> Option D2 `m=23`, `~526–530 KiB`) for ZOOK MSB ZK (`F9 05`).
+1. **Standalone `m=20` PCS Entry Points (`verifyEp1WhirZkTerminal`, `verifyEp1WhirTransparentTerminal`) — NOT shipped Option D2 `v2`:**
+   Directly invoke `Cryptix.CertiWHIR.VerifyZk.verifyZkMulti` / `verifyTransparentMulti` on standalone
+   `m=20` PCS proofs (`[0xF9, 0x05, 0x00, 0x06]` / `[0xF9, 0x04, 0x00, 0x06]`, `v7JParams .zk` `479 KiB` /
+   `cdhz25Params .zk` `489 KiB`, strictly `< 512,000 B` / `< 500 KiB`). These standalone PCS entry points
+   do NOT verify the `141`-byte Option D2 `v2` envelope header (`WhirEnvelopeHeaderV2`), Option 1A pinned
+   inner VK, claim digest binding, or outer `WhirVerAir` recursion; they cover the standalone `m=20` PCS layer
+   and `P0-1.1` / `P0-1.2` / `P1-1.A` / `P1-1.B` regression witnesses (`CryptixProofs.CertiWHIR.P3.WhirExt5Sound`).
+2. **Shipped Production Bound Option D2 `WHIR-in-WHIR` `v2` (`m=23`/`m=24`, `F9 04`/`F9 05`) Corollaries (Section 5):**
+   For the shipped production bound Option D2 `v2` verifier (`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`
+   over `Ix.Cert.Whir.EnvelopeV2` and `Cryptix.CertiWHIR.Hop4Air`, enforcing `< 512,000 B` for Transparent `F9 04`
+   and `< 560,000 B` / `< 550 KiB` at Option A `m_4 = 23` for ZOOK MSB ZK `F9 05`), Section 5 re-exports the
+   executed end-to-end soundness, `safe256` 9-config schedule soundness, Boundary 1 + Boundary 2A `Hop 4 → Hop 3`
+   composition, 128-bit PQ QROM-Q1 forgery bounds, and Option A `m_4 = 23` full-view HVZK theorems directly from
+   `Ix.Cert.Whir.BoundVerifierSound`.
 
 1. **Standalone `m=20` PCS Verifier Entry Points (`verifyEp1WhirZkTerminal`, `verifyEp1WhirTransparentTerminal`):**
    Enforces exact `Ix 0.6.0` framing (`[0xF9, 0x05, 0x00, 0x06]` / `[0xF9, 0x04, 0x00, 0x06]`),
@@ -108,27 +116,32 @@ theorem expectedZkProofKiB_lt_500 :
 
 end WhirTerminalPreset
 
-/-! ## 2. Executable Hop-4 Endpoint-1 WHIR Terminal Verifiers -/
+/-! ## 2. Executable Standalone `m=20` PCS WHIR Terminal Verifiers (Not Shipped Option D2 `v2`) -/
 
-/-- Generic size-capped hiding `v7-whir-128-zk` (`[0xF9, 0x05, 0x00, 0x06]`) terminal verifier
-wrapping `Cryptix.CertiWHIR.verifyZkMulti`. Enforces `proof.size ≤ maxBytes` (strict `< 500 KiB`
-at `maxBytes = ep1WhirMaxProofBytes`) before invoking `verifyZkMulti`. -/
+/-- Generic size-capped standalone `m=20` PCS hiding `v7-whir-128-zk` (`[0xF9, 0x05, 0x00, 0x06]`)
+verifier wrapping `Cryptix.CertiWHIR.verifyZkMulti` (standalone PCS only — NOT the shipped bound
+Option D2 `v2` verifier `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`). Enforces
+`proof.size ≤ maxBytes` (strict `< 500 KiB` at `maxBytes = ep1WhirMaxProofBytes`) before invoking `verifyZkMulti`. -/
 def verifyEp1WhirZkWithParams (p : WhirParams) (maxBytes : Nat)
     (evalPoint targets : Array GoldilocksExt5) (proof : ByteArray) : Bool :=
   decide (proof.size ≤ maxBytes) &&
     Cryptix.CertiWHIR.verifyZkMulti p evalPoint targets proof
 
-/-- **Standalone `m=20` PCS hiding ZOOK MSB verifier** (`[0xF9, 0x05, 0x00, 0x06]`):
-runs `Cryptix.CertiWHIR.verifyZkMulti` at `preset.zkParams` (`v7JParams .zk` `479 KiB` or
-`cdhz25Params .zk` `489 KiB` standalone `m=20` PCS) with the `≤ 512,000 B` (`500 KiB`) PCS cap
-(production bound Option D2 `m=23` `F9 05` envelopes enforce `< 560,000 B` in `Ix.Cert.Whir.EnvelopeV2`). -/
+/-- **Standalone `m=20` PCS hiding ZOOK MSB verifier** (`[0xF9, 0x05, 0x00, 0x06]`) — covers
+standalone `m=20` PCS only, **NOT** the shipped bound Option D2 `v2` (`m=23`, `F9 05`) verifier
+(`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`, covered by `ep1WhirOptionD2_zk_sound`
+and `ep1WhirOptionD2_zk_hvzk` in Section 5 below). Runs `Cryptix.CertiWHIR.verifyZkMulti` at
+`preset.zkParams` (`v7JParams .zk` `479 KiB` or `cdhz25Params .zk` `489 KiB`) with the `≤ 512,000 B`
+(`500 KiB`) standalone PCS cap. -/
 def verifyEp1WhirZkTerminal (preset : WhirTerminalPreset)
     (evalPoint targets : Array GoldilocksExt5) (proof : ByteArray) : Bool :=
   verifyEp1WhirZkWithParams preset.zkParams ep1WhirMaxProofBytes evalPoint targets proof
 
-/-- **Standalone `m=20` PCS transparent WHIR verifier** (`[0xF9, 0x04, 0x00, 0x06]`):
-runs `Cryptix.CertiWHIR.verifyTransparentMulti` at `preset.transparentParams` (`425 KiB`) with
-the `≤ 512,000 B` (`500 KiB`) cap (bound Option D2 `F9 04` also enforces `< 512,000 B`). -/
+/-- **Standalone `m=20` PCS transparent WHIR verifier** (`[0xF9, 0x04, 0x00, 0x06]`) — covers
+standalone `m=20` PCS only, **NOT** the shipped bound Option D2 `v2` (`m=23`/`m=24`, `F9 04`) verifier
+(`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`, covered by `ep1WhirOptionD2_transparent_sound`
+in Section 5 below). Runs `Cryptix.CertiWHIR.verifyTransparentMulti` at `preset.transparentParams`
+(`425 KiB`) with the `≤ 512,000 B` (`500 KiB`) standalone PCS cap. -/
 def verifyEp1WhirTransparentTerminal (preset : WhirTerminalPreset)
     (evalPoint targets : Array GoldilocksExt5) (proof : ByteArray) : Bool :=
   decide (proof.size ≤ ep1WhirMaxProofBytes) &&
@@ -547,6 +560,55 @@ def forgeP011Attack (p : WhirParams) (evalPoint targets : Array GoldilocksExt5)
 
 -- Executable checks migrated to `Tests/Ix/FormalProdGuards.lean` (`Ep1WhirTerminalChecks`).
 
+/-! ## 5. Shipped Bound Option D2 (`m=23`/`m=24`, `F9 04`/`F9 05`) Verifier Corollaries (`BoundVerifierSound`)
+
+Theorems below cover the **shipped production Option D2 `v2` (`WHIR-in-WHIR`)** verifier
+`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`m_4 = 23` Option A transparent & ZK,
+and Path I `m = 24` transparent; `< 512,000 B` `F9 04`, `< 560,000 B` `F9 05`), composing
+directly with `Ix.Cert.Whir.BoundVerifierSound`! -/
+
+/-- **Option D2 `safe256` 9-Config Production Schedule Soundness Corollary:**
+Every `(viaM24Bridge, Hop3Tier, Hop4Preset)` production schedule in
+`Cryptix.CertiWHIR.WhirVerTables.prodWhirVerConfigFor` is valid, well-formed, and sound with
+ZERO `NoLeafAlias` hypothesis (`Ix.Cert.Whir.BoundVerifierSound.all_prodWhirVerConfigs_safe256_schedule_sound`). -/
+abbrev ep1WhirOptionD2_safe256_schedule_sound :=
+  Ix.Cert.Whir.BoundVerifierSound.all_prodWhirVerConfigs_safe256_schedule_sound
+
+/-- **Option D2 Transparent (`F9 04`, `m=23`/`m=24`, `< 512,000 B`) Executed Soundness Corollary:**
+Composes shipped `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`hdr.zk = false`)
+with pinned Option 1A VK + canonical claim binding, `WhirVerConfig.isValid`, `phaseTableWellFormed`,
+`Hop4Air.verifyBoundHop4TransparentForWhirVerWith = true`, non-WHIR `< 2^-256` dominance,
+Boundary 1/2A `Hop 4 → Hop 3` reduction, and 128-bit PQ QROM-Q1 bound `≤ ((Q + Nv) / 2^128)^2 < 1`. -/
+abbrev ep1WhirOptionD2_transparent_sound :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound
+
+/-- **Option D2 Direct QROM Transparent `Hop 4 → Hop 3` Composition Corollary:**
+Composes `BoundVerifier.verifyBoundWhirEnvelopeV2With (qromWhirVerHop4Backend D 5)` directly with
+`TraceExtract.hop4_transparent_qrom_implies_verifyBoundHop3Transparent` across all 3 `Hop3Tier` tables. -/
+abbrev ep1WhirOptionD2_qrom_transparent_implies_hop3 :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2With_qrom_transparent_implies_hop3
+
+/-- **Option D2 Hiding ZK (`F9 05`, Option A `m=23`, `< 560,000 B`, `64 B` Salt) Executed Soundness Corollary:**
+Composes shipped `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`hdr.zk = true`)
+with pinned Option 1A VK + canonical claim binding, `WhirVerConfig.isValid`, `phaseTableWellFormed`,
+`Hop4Air.verifyBoundHop4ZkForWhirVerWith = true`, non-WHIR `< 2^-256` dominance, Boundary 1/2A
+direct (`Hop 4 → Hop 3`) & bridged (`Hop 4b → Hop 4a`) reduction, and 128-bit PQ QROM-Q1 bound
+`≤ ((Q + Nv) / 2^128)^2 < 1`. -/
+abbrev ep1WhirOptionD2_zk_sound :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound
+
+/-- **Option D2 Hiding ZK (`F9 05`, Option A `m=23`, `64 B` Salt) Full-View HVZK Corollary:**
+Composes accepted `F9 05` `verifyBoundWhirEnvelopeV2Bytes` directly with exact `tvDist = 0`,
+`1/|Fp^5| ≤ 1/2^319`, `41/|Fp^5| ≤ 1/2^314`, and `64 B`-salt Merkle hiding `≤ 1/2^355` on `L_0 = 2^29`. -/
+abbrev ep1WhirOptionD2_zk_hvzk :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_hvzk
+
+/-- **Option D2 Bridged QROM ZK (`Hop 4b ZK → Hop 4a m=24 Trans → Hop 3`) Composition Corollary:**
+Composes `BoundVerifier.verifyBoundWhirEnvelopeV2With (qromWhirVerHop4Backend D 5)` (`viaM24Bridge = true`)
+directly with `TraceExtract.hop4_bridge_zk_qrom_implies_verifyTransparentMulti` across all 6 bridged schedules. -/
+abbrev ep1WhirOptionD2_qrom_bridge_zk_implies_hop3 :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2With_qrom_bridge_zk_implies_hop3
+
 /-! ## Strict Axiom Fences -/
 
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_presets_under_500KiB' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -600,5 +662,29 @@ def forgeP011Attack (p : WhirParams) (evalPoint targets : Array GoldilocksExt5)
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_p11a_rejects_short_seed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ep1WhirTerminal_p11a_rejects_short_seed
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_safe256_schedule_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_safe256_schedule_sound
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_transparent_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_transparent_sound
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_qrom_transparent_implies_hop3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_qrom_transparent_implies_hop3
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_zk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_zk_sound
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_zk_hvzk
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_qrom_bridge_zk_implies_hop3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_qrom_bridge_zk_implies_hop3
 
 end Ix.Cert.MultiStark.Ep1WhirTerminal

@@ -1068,6 +1068,55 @@ theorem evalFnBoundedCells_of_fieldPlainBase
   exact ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, hmemo, heval, hrep, hcells,
     Aiur.WireROM.decode_valid hwireValid⟩
 
+/-- **Bounded Cells Extraction directly from a `CompiledVectorizedCertOf` `VectorizedPlan.checkMemo`:**
+lifts any certified horizontally vectorized plan check `vcert.vplan.checkMemo` (at
+`weightedRowCount ≤ rowCap ≤ 2^39`) directly into `EvalFnBounded` at
+`depthCallBound vcert.base rows.length`, `Represents`, `Aiur.HeapInROM`, and
+`(vcert.base.compiled.traceROM rom).Valid`, enabling zero-`hDepth` Protocol `v7` vectorized
+soundness across both `IxVM` and `Frontend` circuits. -/
+theorem evalFnBoundedCells_of_vectorizedCheckMemo
+    {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
+    (vcert : CompiledVectorizedCertOf source entry id)
+    {rom : Aiur.WidthROM Fp} (hvalid : rom.Valid)
+    {args : List (SourceValue Fp)} {result : Aiur.Value Fp}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Aiur.Circuit.Erasure.Signed vcert.base.compiled.system ⟨entry, wires, output⟩)
+    {root : Aiur.Circuit.Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase vcert.base.cfg root =
+      Aiur.Circuit.Erasure.message vcert.base.compiled.system ⟨entry, wires, output⟩)
+    (outside : root.channel ∉ vcert.base.cfg.names)
+    {vrows : List (Aiur.Optimized.Vectorize.VecPlanRow Fp)}
+    (hwt : vcert.vplan.weightedRowCount vrows ≤ rowCap)
+    (hcap : rowCap ≤ 2 ^ 39)
+    (hchecked : vcert.vplan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root vrows = .ok ())
+    (arguments : Aiur.DecodesValues vcert.base.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode vcert.base.specialized.program.enums = some result) :
+    ∃ (rows : List (Aiur.Circuit.WeightedRow Fp)) (value : SourceValue Fp) (heap : Heap Fp),
+      rows.length ≤ rowCap ∧
+      vcert.base.plan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok () ∧
+      Generic.OpenSource.EvalFnBounded source.world
+        (depthCallBound vcert.base rows.length) entry args [] value heap ∧
+      Aiur.Represents (vcert.base.compiled.traceROM rom) heap value result ∧
+      Aiur.HeapInROM (vcert.base.compiled.traceROM rom) heap ∧
+      (vcert.base.compiled.traceROM rom).Valid := by
+  let rows := vcert.vplan.liftWeightedRows vrows
+  have hrowsLen : rows.length ≤ rowCap :=
+    (vcert.vplan.liftWeightedRows_length_le vrows).trans hwt
+  have hmemo : vcert.base.plan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok () :=
+    vcert.vplan.checkMemo_sound vcert.valid hchecked
+  have hwireValid : (Aiur.Circuit.Erasure.typedROM vcert.base.compiled.system rom).Valid :=
+    rom.toWireROM_valid hvalid _ _
+  have hromEval := vcert.base.prepared.depth_checkMemo_sound_bounded vcert.base.compiled
+    vcert.base.depthCertified vcert.base.bitsLe24 vcert.base.plan vcert.base.wellFormedActivation
+    (List.mem_singleton.mpr rfl) hvalid signed rooted outside
+    (hrowsLen.trans hcap) Aiur.Optimized.Depth.goldilocks_characteristic hmemo arguments decoded
+  obtain ⟨value, heap, heval, hrep, hcells⟩ :=
+    genericArtifact_heap_sound_of_romEvalCallN_cells_c vcert.base.compiled
+      (List.mem_singleton.mpr rfl) hwireValid hromEval
+  exact ⟨rows, value, heap, hrowsLen, hmemo, heval, hrep, hcells,
+    Aiur.WireROM.decode_valid hwireValid⟩
+
 end BoundedCellsExtraction
 
 section Fields8RootChecks
@@ -4721,6 +4770,237 @@ theorem ixvmCompiledFidelityConclusion_of_compiledConclusion (V : Type w) [Ix.Ke
   obtain ⟨p, hok, hver, _⟩ := h
   exact ixvmCompiledFidelityConclusion_of_verify_eq_one V hok hver
 
+/-- **Concrete `VSet.{u}` self-contained content-fidelity conclusion (IX-19):**
+upgrades `IxVMCompiledFidelityConclusion` with `Fidelity.verify_leaf_fidelity_selfContained_VSet`
+and `Fidelity.verify_leaf_fidelity_no_False_VSet`, establishing `OwnedPublicFidelity r` (exact
+plain-decoded installation fidelity across singletons, mutual defs, and single/mutual/nested
+uniform inductive blocks), `Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} r.env)`, and
+`no-False` / `no-Empty` / `no-alias-False` across all declarations in `r.env` with zero advice
+hypotheses. -/
+def IxVMCompiledSelfContainedFidelityVSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (d8 : Digest8) : Prop :=
+  letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  let d := digestWordsOfDigest8 d8
+  IxVMCompiledFidelityConclusion Ix.Kernel.VSet.{u} d8 ∧
+  ∃ p : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk p ∧
+    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
+    (b2m16PureAddr64 p.claim).lo = d ∧
+    ∀ (r : IxCCAiur.IxVM.ConditionalSound.LeafRunSpec),
+      IxCCAiur.IxVM.Fidelity.leafRun? p.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = some r →
+      (∀ cis, IxCCAiur.IxVM.ClaimVerify.InterleavedStep.assumed cis ∉ r.steps) →
+      r.fin.prim = Ix.Kernel.PrimEnable.none →
+      (∀ k, Ix.Kernel.finalFind? r.fin.trie k = r.env.find? k) ∧
+      (∀ a ∈ r.seeds, IxCCAiur.IxVM.Fidelity.LeafSeedStored r a) ∧
+      IxCCAiur.IxVM.Fidelity.OwnedPublicFidelity r ∧
+      Ix.Kernel.Model.EnvModelTU Ix.Kernel.VSet.{u} .verified r.env ∧
+      Ix.Kernel.Model.EnvModelT Ix.Kernel.VSet.{u} .verified r.env ∧
+      Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} r.env) ∧
+      ((∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const Ix.Kernel.falseName [] → False) ∧
+       (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+       (∀ pName cvP hint ciT,
+         r.env.find? pName = some (.defnInfo cvP (.const Ix.Kernel.falseName []) hint) →
+         cvP.levelParams = [] →
+         ciT ∈ r.env.consts →
+         ciT.toConstantVal.type = .const pName [] → False)) ∧
+      Ix.Kernel.Semantics.NoProjFnNames r.env ∧
+      IxCCAiur.IxVM.PartitionGlue.AuxOwnedByInd r.env ∧
+      IxCCAiur.IxVM.PartitionGlue.BasisClosed r.env ∧
+      (r.kind = .eval → IxCCAiur.IxVM.Fidelity.LeafEvalMeaning Ix.Kernel.VSet.{u} r) ∧
+      (r.kind = .binding → IxCCAiur.IxVM.Fidelity.LeafBindingMeaning Ix.Kernel.VSet.{u} r)
+
+/-- **Concrete `VSet.{u}` all-declaration `no-False` / `no-Empty` / `no-alias-False` fidelity
+conclusion (IX-19):** covers every constant in every accepted self-contained leaf environment
+(including mutual defs and single/mutual/nested uniform inductive blocks) together with
+`OwnedPublicFidelity r`. -/
+def IxVMNoFalseAllDeclsVSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (d8 : Digest8) : Prop :=
+  letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  let d := digestWordsOfDigest8 d8
+  ∃ p : IxCCAiur.IxVM.VerifyParams,
+    ParamsByteListOk p ∧
+    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
+    (b2m16PureAddr64 p.claim).lo = d ∧
+    ∀ (r : IxCCAiur.IxVM.ConditionalSound.LeafRunSpec),
+      IxCCAiur.IxVM.Fidelity.leafRun? p.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = some r →
+      (∀ cis, IxCCAiur.IxVM.ClaimVerify.InterleavedStep.assumed cis ∉ r.steps) →
+      r.fin.prim = Ix.Kernel.PrimEnable.none →
+      IxCCAiur.IxVM.Fidelity.OwnedPublicFidelity r ∧
+      Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} r.env) ∧
+      (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const Ix.Kernel.falseName [] → False) ∧
+      (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+      (∀ pName cvP hint ciT,
+        r.env.find? pName = some (.defnInfo cvP (.const Ix.Kernel.falseName []) hint) →
+        cvP.levelParams = [] →
+        ciT ∈ r.env.consts →
+        ciT.toConstantVal.type = .const pName [] → False)
+
+theorem ixvmCompiledSelfContainedFidelityVSet_of_verify_eq_one
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {d8 : Digest8} {p : IxCCAiur.IxVM.VerifyParams}
+    (hok : ParamsByteListOk p)
+    (hver : let d := digestWordsOfDigest8 d8
+      IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    IxVMCompiledSelfContainedFidelityVSet hΩ d8 := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  have hFid := ixvmCompiledFidelityConclusion_of_verify_eq_one Ix.Kernel.VSet.{u} hok hver
+  let d := digestWordsOfDigest8 d8
+  have hHash : (b2m16PureAddr64 p.claim).lo = d := by
+    have hv := hver
+    dsimp only at hv
+    unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv
+    cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+    | none => rw [hrc] at hv; exact nomatch hv
+    | some _ =>
+      obtain ⟨rfl, hH⟩ := IxCCAiur.IxVM.readClaim_sound hrc
+      have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : DigestWords) = d := by
+        cases d; rfl
+      exact hH.trans hdEq
+  refine ⟨hFid, p, hok, hver, hHash, fun r hRun hNoAsm hPrim => ?_⟩
+  obtain ⟨_, hFindEq, hSeeds, hOwned, hMU, hMT, hMod, _, hnpf, hAux, hBas, hEval, hBind⟩ :=
+    IxCCAiur.IxVM.Fidelity.verify_leaf_fidelity_selfContained_VSet hΩ hver hRun hNoAsm hPrim
+  obtain ⟨hNoFalse, hNoEmpty, hNoAlias⟩ :=
+    IxCCAiur.IxVM.Fidelity.verify_leaf_fidelity_no_False_VSet hΩ hver hRun hNoAsm hPrim
+  exact ⟨hFindEq, hSeeds, hOwned, hMU, hMT, hMod, ⟨hNoFalse, hNoEmpty, hNoAlias⟩,
+    hnpf, hAux, hBas, hEval, hBind⟩
+
+theorem ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d8 : Digest8}
+    (h : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8) :
+    IxVMCompiledSelfContainedFidelityVSet hΩ d8 := by
+  obtain ⟨p, hok, hver, _⟩ := h
+  exact ixvmCompiledSelfContainedFidelityVSet_of_verify_eq_one hΩ hok hver
+
+theorem ixvmNoFalseAllDeclsVSet_of_compiledConclusion
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d8 : Digest8}
+    (h : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8) :
+    IxVMNoFalseAllDeclsVSet hΩ d8 := by
+  obtain ⟨_, p, hok, hver, hHash, hAll⟩ :=
+    ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion hΩ h
+  refine ⟨p, hok, hver, hHash, fun r hRun hNoAsm hPrim => ?_⟩
+  obtain ⟨_, _, hOwned, _, _, hMod, ⟨hNF, hNE, hNA⟩, _, _, _, _, _⟩ := hAll r hRun hNoAsm hPrim
+  exact ⟨hOwned, hMod, hNF, hNE, hNA⟩
+
+/-- **Per-Chip Parametric `rowCap` Probabilistic Single-Run Self-Contained Fidelity Capstone
+(`VSet.{u}`, IX-19, 8-Scalar-Field ABI, `buildFromExportPerChip`).** -/
+theorem compiled_ixvm_fields8_single_run_fidelity_VSet_prob_withCap_fromExport_perChip
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip source entry id}
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry pc.cert)
+    {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ IxVMCompiledSelfContainedFidelityVSet hΩ d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hProg hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
+  refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
+  obtain ⟨hAcc, d, hClm, hNot⟩ := hE
+  exact ⟨hAcc, d, hClm, fun hConc =>
+    hNot (ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion hΩ hConc)⟩
+
+/-- **Per-Chip Parametric `rowCap` Probabilistic Single-Run All-Declaration `no-False` Fidelity
+Capstone (`VSet.{u}`, IX-19, 8-Scalar-Field ABI, `buildFromExportPerChip`).** -/
+theorem compiled_ixvm_fields8_single_run_no_False_allDecls_VSet_prob_withCap_fromExport_perChip
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {rowCap : Nat}
+    {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip source entry id}
+    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry pc.cert)
+    {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩)
+    (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hkey : Pinned.keyOk key = true)
+    (hbase : Pinned.keyedBaseOk key = true)
+    (hplain : Pinned.keyedPlainOk key = true)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true)
+    (hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          prob (fun r l =>
+              AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+                ¬ IxVMNoFalseAllDeclsVSet hΩ d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
+            min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hfacts, hcl, himp, verifyM, hcomp, hbound⟩ :=
+    compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap_fromExport_perChip.{u + 1}
+      Ix.Kernel.VSet.{u} hProg hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
+  refine ⟨hfacts, hcl, himp, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
+  refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
+  obtain ⟨hAcc, d, hClm, hNot⟩ := hE
+  exact ⟨hAcc, d, hClm, fun hConc =>
+    hNot (ixvmNoFalseAllDeclsVSet_of_compiledConclusion hΩ hConc)⟩
+
 /-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmCompiledFidelityConclusion_of_verify_eq_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmCompiledFidelityConclusion_of_verify_eq_one
@@ -4728,5 +5008,25 @@ theorem ixvmCompiledFidelityConclusion_of_compiledConclusion (V : Type w) [Ix.Ke
 /-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmCompiledFidelityConclusion_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmCompiledFidelityConclusion_of_compiledConclusion
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmCompiledSelfContainedFidelityVSet_of_verify_eq_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmCompiledSelfContainedFidelityVSet_of_verify_eq_one
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.ixvmNoFalseAllDeclsVSet_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmNoFalseAllDeclsVSet_of_compiledConclusion
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_single_run_fidelity_VSet_prob_withCap_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_single_run_fidelity_VSet_prob_withCap_fromExport_perChip
+
+/-- info: 'IxCCAiur.IxVM.CompiledChain.compiled_ixvm_fields8_single_run_no_False_allDecls_VSet_prob_withCap_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_ixvm_fields8_single_run_no_False_allDecls_VSet_prob_withCap_fromExport_perChip
 
 end IxCCAiur.IxVM.CompiledChain

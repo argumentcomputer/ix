@@ -114,6 +114,7 @@ structure Options where
   optExplicit : Bool := false
   expectTarget : Option Ixon.Address := none
   expectEnv : Option Ixon.Address := none
+  allowUnpinned : Bool := false
   exe : Option FilePath := none
   embedCert : Bool := false
   noEmbedCert : Bool := false
@@ -147,7 +148,7 @@ def usage : String :=
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--root NAME|ADDR|NAME=ADDR]...",
     "      [--cert FILE] [--certified|--grounded|--uncertified|--replay-only]",
     "      [--stack BYTES] [--region BYTES] [--expect-target ADDR] [--expect-env ADDR]",
-    "      [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--stats] [--ixon]",
+    "      [--allow-unpinned] [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--stats] [--ixon]",
     "backend: trap-free arbitrary-precision counted-cells (--nat-cells is an idempotent alias);",
     "      certified validated LIR SSA optimization is enabled by default (--no-opt to disable).",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
@@ -220,6 +221,7 @@ def parseRest (o : Options) : List String → Except String Options
     match Ixon.Address.fromString a with
     | some e => parseRest { o with expectEnv := some e } rest
     | none => throw s!"--expect-env takes an address of 64 hexadecimal digits, not {a}"
+  | "--allow-unpinned" :: rest => parseRest { o with allowUnpinned := true } rest
   | "--cert" :: f :: rest => parseRest { o with cert := some f } rest
   | "--emit-cert" :: f :: rest => parseRest { o with emitCert := some f } rest
   | "--signatures" :: f :: rest => parseRest { o with signatures := some f } rest
@@ -370,6 +372,8 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
       throw "--unsafe-unverified-extern-ffi cannot be combined with --cert"
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
+  if o.allowUnpinned then
+    throw "--allow-unpinned applies only to verify-exe"
   if (o.ixosFuel || o.ixosSlab) && (cmd != .compile || o.out.isNone) then
     throw "--ixos-fuel/--ixos-slab/--ixos apply only to compile -o OUT.o"
   if o.cert.isSome && o.rcExplicit then throw "cannot combine --rc with --cert"
@@ -387,6 +391,9 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.cert.isSome && (o.expectTarget.isSome || o.expectEnv.isSome) then
     throw "--expect-target and --expect-env apply only to grounded .ix.cert \
       executables (omit --cert)"
+  if o.allowUnpinned && (o.effectiveCertLevel == .replayOnly || o.cert.isSome) then
+    throw "--allow-unpinned applies only to grounded Mode 0x03 or Mode 0x04 verify-exe \
+      (omit --replay-only and --cert)"
   if o.unsafeUnverifiedExternFfi then
     throw "--unsafe-unverified-extern-ffi is refused by verify-exe; verify arbitrary external \
       .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction"
@@ -398,8 +405,8 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
       o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
     throw "verify-exe accepts only FILE [--closure FILE] \
       [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|modern|avx512] \
-      [--grounded|--replay-only] [--expect-target ADDR] [--expect-env ADDR] [--stats] \
-      and kernel limits"
+      [--grounded|--replay-only] [--expect-target ADDR] [--expect-env ADDR] [--allow-unpinned] \
+      [--stats] and kernel limits"
   pure o
 
 def parse : List String → Except String Options
@@ -1052,25 +1059,13 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let ((isStdin, isOpt, claim, abi, layout, rootNames, art, coreSize, payloadSize, objectSize),
       tVerify) ← phase .rejected (timed (lift fun _ => do
     if payloadHdr.isStdin then
-      let res := Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns effExterns
+      let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns effExterns
         extractAddrNamesOfEnv exeBytes extEnv? none limits
-      let vg ← match res with
-        | .ok v => pure v
-        | .error e =>
-            if payloadHdr.isaV3 && extraExterns.isEmpty then
-              Exe.Cert.verifyCellsExeBytesGroundedBytes exeBytes extEnv? none limits
-            else throw e
       pure (true, vg.isOpt, vg.claim, vg.abi, vg.layout, vg.rootNames, vg.art,
         vg.coreSize, vg.payloadSize, vg.objectSize)
     else
-      let res := Exe.Cert.verifyCellsExeBytesGroundedWithExterns effExterns
+      let vg ← Exe.Cert.verifyCellsExeBytesGroundedWithExterns effExterns
         extractAddrNamesOfEnv exeBytes extEnv? none limits
-      let vg ← match res with
-        | .ok v => pure v
-        | .error e =>
-            if payloadHdr.isaV3 && extraExterns.isEmpty then
-              Exe.Cert.verifyCellsExeBytesGrounded exeBytes extEnv? none limits
-            else throw e
       pure (false, vg.isOpt, vg.claim, vg.abi, vg.layout, vg.rootNames, vg.art,
         vg.coreSize, vg.payloadSize, vg.objectSize)))
   let req := Exe.Cert.requiredIsaOf art.backend.program
@@ -1086,6 +1081,12 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     unless claim.env == e do
       failure .rejected (Exe.err "exe.cert.expect"
         s!"the executable's claim names environment root {claim.env}, not {e} (--expect-env)")
+  let fullyPinned := o.expectTarget.isSome && o.expectEnv.isSome
+  if !fullyPinned && !o.allowUnpinned then
+    failure .rejected (Exe.err "exe.cert.unpinned"
+      "verify-exe refuses unpinned Mode 0x03 or Mode 0x04 executables by default: supply both \
+        --expect-target ADDR and --expect-env ADDR against independent pins (or pass \
+        --allow-unpinned to verify self-consistency without pinning)")
   let routeName := if isOpt then "cells-opt" else "cells"
   let kindTag := if isStdin then " stdin" else ""
   let roleTable := match claim.roleTable with
@@ -1106,8 +1107,12 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     out := out.push "warning: no expected environment supplied. Check --expect-env \
       against an independent pin."
   out := out ++ abiLines abi
-  out := out.push s!"certification: grounded (counted-cells {routeName}{kindTag}; mode 0x03 .ix.cert \
-    self-contained executable verified)"
+  if fullyPinned then
+    out := out.push s!"certification: grounded (counted-cells {routeName}{kindTag}; mode 0x03 .ix.cert \
+      self-contained executable verified)"
+  else
+    out := out.push s!"certification: self-contained-unpinned (counted-cells {routeName}{kindTag}; \
+      mode 0x03 .ix.cert self-consistency verified without independent --expect-target/--expect-env pin)"
   out := out.push s!"requires: {req.render}"
   if o.stats then
     out := out.push s!"layout: stack {layout.stack} bytes, region {layout.region} \
@@ -1133,25 +1138,13 @@ private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       coreSize, payloadSize, objectSize),
       tVerify) ← phase .rejected (timed (lift fun _ => do
     if payloadHdr.isStdin then
-      let res := Exe.Cert.verifyCellsExeBytesGroundedBytesV4WithExterns effExterns
+      let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesV4WithExterns effExterns
         extractAddrNamesOfEnv exeBytes extEnv? none limits
-      let vg ← match res with
-        | .ok v => pure v
-        | .error e =>
-            if payloadHdr.isaTarget != .base && extraExterns.isEmpty then
-              Exe.Cert.verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? none limits
-            else throw e
       pure (true, vg.isOpt, vg.isaTarget, vg.requiredFeatures, vg.claim, vg.abi, vg.layout,
         vg.rootNames, vg.art, vg.coreSize, vg.payloadSize, vg.objectSize)
     else
-      let res := Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns effExterns
+      let vg ← Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns effExterns
         extractAddrNamesOfEnv exeBytes extEnv? none limits
-      let vg ← match res with
-        | .ok v => pure v
-        | .error e =>
-            if payloadHdr.isaTarget != .base && extraExterns.isEmpty then
-              Exe.Cert.verifyCellsExeBytesGroundedV4 exeBytes extEnv? none limits
-            else throw e
       pure (false, vg.isOpt, vg.isaTarget, vg.requiredFeatures, vg.claim, vg.abi, vg.layout,
         vg.rootNames, vg.art, vg.coreSize, vg.payloadSize, vg.objectSize)))
   let req := Exe.Cert.requiredIsaOf art.backend.program
@@ -1168,6 +1161,12 @@ private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     unless claim.env == e do
       failure .rejected (Exe.err "exe.cert.expect"
         s!"the executable's claim names environment root {claim.env}, not {e} (--expect-env)")
+  let fullyPinned := o.expectTarget.isSome && o.expectEnv.isSome
+  if !fullyPinned && !o.allowUnpinned then
+    failure .rejected (Exe.err "exe.cert.unpinned"
+      "verify-exe refuses unpinned Mode 0x03 or Mode 0x04 executables by default: supply both \
+        --expect-target ADDR and --expect-env ADDR against independent pins (or pass \
+        --allow-unpinned to verify self-consistency without pinning)")
   let routeName := if isOpt then "cells-opt" else "cells"
   let kindTag := if isStdin then " stdin" else ""
   let roleTable := match claim.roleTable with
@@ -1189,8 +1188,12 @@ private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     out := out.push "warning: no expected environment supplied. Check --expect-env \
       against an independent pin."
   out := out ++ abiLines abi
-  out := out.push s!"certification: grounded (counted-cells {routeName}{kindTag}; mode 0x04 .ix.cert \
-    self-contained executable verified)"
+  if fullyPinned then
+    out := out.push s!"certification: grounded (counted-cells {routeName}{kindTag}; mode 0x04 .ix.cert \
+      self-contained executable verified)"
+  else
+    out := out.push s!"certification: self-contained-unpinned (counted-cells {routeName}{kindTag}; \
+      mode 0x04 .ix.cert self-consistency verified without independent --expect-target/--expect-env pin)"
   out := out.push s!"requires: {req.render}"
   if o.stats then
     out := out.push s!"layout: stack {layout.stack} bytes, region {layout.region} \
@@ -1222,10 +1225,10 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
         (pass --replay-only to verify a replay-only counted-cells executable)")
   if o.closure.isNone then
     failure .usage (cliErr "cli.args"
-      "verify-exe requires --closure FILE for non-Mode-0x03 executables")
+      "verify-exe requires --closure FILE for executables that are not Mode 0x03 or Mode 0x04")
   if o.expectTarget.isSome || o.expectEnv.isSome then
     failure .usage (cliErr "cli.args"
-      "--expect-target and --expect-env apply only to grounded Mode 0x03 .ix.cert executables")
+      "--expect-target and --expect-env apply only to grounded Mode 0x03 or Mode 0x04 .ix.cert executables")
   if !o.externFfi.isEmpty then
     failure .usage (cliErr "cli.args"
       "--extern-ffi is not supported on verify-exe --replay-only")

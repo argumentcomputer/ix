@@ -4,7 +4,7 @@ import Aiur.Modules.Frontend
 
 Full recursive aggregation of Ix claims over Protocol `v7` (`F9 00`, `Fp^5` + `BLAKE2b-512`
 + Stage-1 pinning) and `B2M16` (144-byte `allowed_blob`, 64-byte `B2M16` addresses & Merkle
-trees, 8-word `B2M16[..32]` public inputs) across all 19 aggregation shapes `0..18`:
+trees, 8-word `B2M16[..32]` public inputs) across all 21 aggregation shapes `0..20`:
 - ZERO `Fp^3`, ZERO `BLAKE3`!
 - Shapes `0..1`: leaf wrap / aggregate wrap (`aggr_wrap`)
 - Shapes `2..5`: flat pair joins (`aggr_pair`)
@@ -17,7 +17,9 @@ trees, 8-word `B2M16[..32]` public inputs) across all 19 aggregation shapes `0..
 - Shape `17`: dynamic link (`aggr_dynamic_link`, Protocol `v7` `CDHZ25` envelope, fail-closed codec arity,
   strict `cert_claim_addr == cert_const`)
 - Shape `18`: Tier-2 eval-assumption discharge (`aggr_discharge_eval`, tightened `flags < 16`,
-  `9 <= count <= 128` full role-table walk to `Nil`, Mode 2 & Mode 3a). -/
+  `9 <= count <= 128` full role-table walk to `Nil`, Mode 2 & Mode 3a)
+- Shape `19`: flat 4-child quad join (`aggr_quad_v7`, arbitrary `(k0, k1, k2, k3) ∈ {0, 1}^4`)
+- Shape `20`: structural 4-child quad join with 64-byte `B2M16` Merkle paths (`aggr_quad_structural_v7`). -/
 
 namespace MultiStark.V7
 

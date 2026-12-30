@@ -42,7 +42,8 @@ open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open StarkWire CompressWrapPure AggregatePure WireBridge
 open FixedAllowed (params)
-open Refine.Range (Collision packDigest_inj stmtDigest)
+open Refine.Aggr.B2M16 (RepAddr64 allowedV64 allowedA64 b2m16KeyDigest assertSameContextBase64)
+open Refine.Range (Collision64)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
@@ -61,46 +62,46 @@ def ShapeBranch (s : Source F) (Slot : Bool → Digest32Words → Prop)
   | 0 => Slot false od
   | 1 => Slot true od
   | 2 | 6 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot false (keyDigest l) ∧ Slot false (keyDigest r) ∧
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot false (b2m16KeyDigest l) ∧ Slot false (b2m16KeyDigest r) ∧
       (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
       (FixedPair.context o).ok = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
   | 3 | 7 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot false (keyDigest l) ∧ Slot true (keyDigest r) ∧
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot false (b2m16KeyDigest l) ∧ Slot true (b2m16KeyDigest r) ∧
       (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
       (FixedPair.context o).ok = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
   | 4 | 8 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot true (keyDigest l) ∧ Slot false (keyDigest r) ∧
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot true (b2m16KeyDigest l) ∧ Slot false (b2m16KeyDigest r) ∧
       (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
       (FixedPair.context o).ok = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
   | 5 | 9 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot true (keyDigest l) ∧ Slot true (keyDigest r) ∧
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot true (b2m16KeyDigest l) ∧ Slot true (b2m16KeyDigest r) ∧
       (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
       (FixedPair.context o).ok = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-      aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+      assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
   | 12 => Range12 od
   | 13 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot false (keyDigest l) ∧ Slot false (keyDigest r)
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot false (b2m16KeyDigest l) ∧ Slot false (b2m16KeyDigest r)
   | 14 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot true (keyDigest l) ∧ Slot false (keyDigest r)
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot true (b2m16KeyDigest l) ∧ Slot false (b2m16KeyDigest r)
   | 15 | 16 =>
-    ∃ l r o : List UInt8, od = keyDigest o ∧
-      Slot true (keyDigest l) ∧ Slot true (keyDigest r)
+    ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+      Slot true (b2m16KeyDigest l) ∧ Slot true (b2m16KeyDigest r)
   | 17 =>
     ∃ (o : List UInt8) (sys claim : SourceValue F) (m' n' : Heap F) (ext : List (Call F)),
-      od = keyDigest o ∧
+      od = b2m16KeyDigest o ∧
       ObsFn s.world "Aggregation::aggr_verify_child" [sys, .field 0] m' claim n' ext ∧
       ∃ (u v : Heap F) (b vk entry ins outs opt : SourceValue F) (cs' : List (Call F)),
         MultiStarkSource.Aggregate.Leaf.Stream u o b ∧
@@ -111,10 +112,10 @@ def ShapeBranch (s : Source F) (Slot : Bool → Digest32Words → Prop)
           ((∃ spec binding target codec cert,
             opt = .construct "Aggregation::AggrOptBridge" "SomeBridge"
               [spec, binding, target, codec, cert]) ∧
-            ∃ (kind : Bool) (bytes : List UInt8), Slot kind (keyDigest bytes)))
+            ∃ (kind : Bool) (bytes : List UInt8), Slot kind (b2m16KeyDigest bytes)))
   | 18 =>
-    ∃ (lb rb : Bool) (l r o : List UInt8), od = keyDigest o ∧
-      Slot lb (keyDigest l) ∧ Slot rb (keyDigest r)
+    ∃ (lb rb : Bool) (l r o : List UInt8), od = b2m16KeyDigest o ∧
+      Slot lb (b2m16KeyDigest l) ∧ Slot rb (b2m16KeyDigest r)
   | _ => False
 
 section Rooted
@@ -128,11 +129,13 @@ digest), with `ShapeBranch` for the node's shape. This is the body of `TreeClose
 def NodeShape (read : StepMap s kb tbl idxA) (blob : List UInt8)
     (Slot : Bool → Digest32Words → Prop) (Range12 Ext17 : Digest32Words → Prop)
     (n : ByteNode) (od : Digest32Words) : Prop :=
-  ∃ step, read n = some step ∧ step.ad = keyDigest blob ∧ step.od = od ∧
-  ∃ (blob' : List UInt8) (shape : Nat) (m : Heap F) (calls : List (Call F)),
-    blob'.length = 80 ∧ keyDigest blob = keyDigest blob' ∧
+  ∃ step, read n = some step ∧ step.ad = b2m16KeyDigest blob ∧ step.od = od ∧
+  ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue F)
+    (m : Heap F) (calls : List (Call F)),
+    blob'.length = 144 ∧ b2m16KeyDigest blob = b2m16KeyDigest blob' ∧
     shape < 19 ∧ calls ⊆ step.cs ∧
-    ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape blob' (wordsV od))
+    RepAddr64 m (allowedV64 blob') vAddr ∧ RepAddr64 m (allowedA64 blob') aAddr ∧
+    ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob' (wordsV od))
       m step.r step.t calls ∧
     (blob' = blob → ShapeBranch s Slot Range12 Ext17 shape od)
 
@@ -143,17 +146,17 @@ def NodeShape (read : StepMap s kb tbl idxA) (blob : List UInt8)
 def SlotCovered (kb : ByteArray) (idxA : Nat) (vkA : ByteArray) (blob : List UInt8)
     (sum : TreeSummary s) (RecTarget : ByteNode → Digest32Words → Prop)
     (recursive : Bool) (cd : Digest32Words) : Prop :=
-  FixedParent.Child kb (params blob) (keyDigest blob) recursive cd ∧
+  FixedParent.Child kb (params blob) (b2m16KeyDigest blob) recursive cd ∧
   (recursive = false → ∃ leafNode : ByteNode, (cd, leafNode) ∈ sum.leaves) ∧
   (recursive = true →
-    ∃ c : ByteNode, c ∈ sum.recNodes ∧ BoundClaim idxA c (keyDigest blob) cd ∧ c.1 = vkA ∧
+    ∃ c : ByteNode, c ∈ sum.recNodes ∧ BoundClaim idxA c (b2m16KeyDigest blob) cd ∧ c.1 = vkA ∧
       RecTarget c cd)
 
 /-- A Shape-12 range root recorded in `sum`: the range result at `od`, and the whole-batch leaf the
 range tree assembles recorded under `od` in `sum.leaves`. -/
 def RangeRootCovered (kb : ByteArray) (tbl : FlatIxvmTables) (blob : List UInt8)
     (sum : TreeSummary s) (od : Digest32Words) : Prop :=
-  FixedRangeExecution.Result kb tbl (params blob) (keyDigest blob) od 12 ∧
+  FixedRangeExecution.Result kb tbl (params blob) (b2m16KeyDigest blob) od 12 ∧
   ∃ leafNode : ByteNode, (od, leafNode) ∈ sum.leaves
 
 /-- A Shape-17 external link recorded in `sum`. -/
@@ -198,30 +201,31 @@ theorem nodeShape_mono {read : StepMap s kb tbl idxA}
     (h : NodeShape read blob Slot R E n od)
     (hS : ∀ b cd, Slot b cd → Slot' b cd) (hR : ∀ x, R x → R' x) (hE : ∀ x, E x → E' x) :
     NodeShape read blob Slot' R' E' n od := by
-  obtain ⟨step, hread, had, hod, blob', shape, m, calls, hlen, hdig, hlt, hsub, hobs, hbranch⟩ := h
-  refine ⟨step, hread, had, hod, blob', shape, m, calls, hlen, hdig, hlt, hsub, hobs,
-    fun hEq => ?_⟩
+  obtain ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
+    hv, ha, hobs, hbranch⟩ := h
+  refine ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
+    hv, ha, hobs, fun hEq => ?_⟩
   have hb := hbranch hEq
   have pairCtx : ∀ {lb rb : Bool},
-      (∃ l r o : List UInt8, od = keyDigest o ∧
-        Slot lb (keyDigest l) ∧ Slot rb (keyDigest r) ∧
+      (∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+        Slot lb (b2m16KeyDigest l) ∧ Slot rb (b2m16KeyDigest r) ∧
         (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
         (FixedPair.context o).ok = 1 ∧
-        aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-        aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1) →
-      (∃ l r o : List UInt8, od = keyDigest o ∧
-        Slot' lb (keyDigest l) ∧ Slot' rb (keyDigest r) ∧
+        assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+        assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1) →
+      (∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+        Slot' lb (b2m16KeyDigest l) ∧ Slot' rb (b2m16KeyDigest r) ∧
         (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
         (FixedPair.context o).ok = 1 ∧
-        aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-        aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1) := by
+        assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+        assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1) := by
     rintro lb rb ⟨l, r, o, ho, hl, hr, hrest⟩
     exact ⟨l, r, o, ho, hS _ _ hl, hS _ _ hr, hrest⟩
   have pair : ∀ {lb rb : Bool},
-      (∃ l r o : List UInt8, od = keyDigest o ∧
-        Slot lb (keyDigest l) ∧ Slot rb (keyDigest r)) →
-      (∃ l r o : List UInt8, od = keyDigest o ∧
-        Slot' lb (keyDigest l) ∧ Slot' rb (keyDigest r)) := by
+      (∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+        Slot lb (b2m16KeyDigest l) ∧ Slot rb (b2m16KeyDigest r)) →
+      (∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+        Slot' lb (b2m16KeyDigest l) ∧ Slot' rb (b2m16KeyDigest r)) := by
     rintro lb rb ⟨l, r, o, ho, hl, hr⟩
     exact ⟨l, r, o, ho, hS _ _ hl, hS _ _ hr⟩
   interval_cases shape
@@ -313,15 +317,15 @@ theorem slotCovered_rec_gates {sum : TreeSummary s}
     {Rec : ByteNode → Digest32Words → Prop} {cd : Digest32Words}
     (hv : TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)
     (h : SlotCovered kb idxA vkA blob sum Rec true cd) :
-    ∃ c : ByteNode, BoundClaim idxA c (keyDigest blob) cd ∧ c.1 = vkA ∧
-      (∃ od', RecursiveChildGates kA kV idxA vkA (keyDigest blob) od' c) ∧ Rec c cd := by
+    ∃ c : ByteNode, BoundClaim idxA c (b2m16KeyDigest blob) cd ∧ c.1 = vkA ∧
+      (∃ od', RecursiveChildGates kA kV idxA vkA (b2m16KeyDigest blob) od' c) ∧ Rec c cd := by
   obtain ⟨c, hmem, hclaim, hk, hr⟩ := h.2.2 rfl
   exact ⟨c, hclaim, hk, hv.2.1 c hmem, hr⟩
 
 /-! ## Rooted extraction -/
 
 private theorem collision_mono' {xs ys : List ByteList} (hsub : xs ⊆ ys)
-    (hc : Collision xs) : Collision ys := by
+    (hc : Collision64 xs) : Collision64 ys := by
   obtain ⟨a, ha, b, hb, hne, hhash⟩ := hc
   exact ⟨a, hsub ha, b, hsub hb, hne, hhash⟩
 
@@ -377,13 +381,13 @@ private theorem extract_slot_rooted
       ∃ sum : TreeSummary s,
         (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
         (∃ st, read n' = some st ∧ st.cs ∈ sum.traces) ∧
-        (Collision sum.hashed ∨
+        (Collision64 sum.hashed ∨
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            TreeCovered (kb := kb) read vkA blob sum d n' od')))
     (hslot : SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) recB cd) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          SlotCovered kb idxA vkA blob sum (TreeCovered (kb := kb) read vkA blob sum d) recB cd)) := by
   obtain ⟨hchild, hrec⟩ := hslot
@@ -414,9 +418,9 @@ private theorem extract_slot_rooted
 /-- **Rooted 19-shape fixed extraction.**
 From `StaticPolicy` and a depth-bounded `TreeClosed` witness on `read` at the root `(n, od)`, recover
 a `TreeSummary` whose call traces all come from `read`, that contains the root's own trace, and
-such that either there is an explicit BLAKE3 `Collision` among `sum.hashed`, or the summary is valid
-(`TreeSummaryValid`) **and covers the tree under the root** (`TreeCovered … sum d n od`): every
-reached node's trace and every child slot of every reached node is recorded in `sum`.
+such that either there is an explicit `B2M16` `Collision64` among `sum.hashed`, or the summary is
+valid (`TreeSummaryValid`) **and covers the tree under the root** (`TreeCovered … sum d n od`):
+every reached node's trace and every child slot of every reached node is recorded in `sum`.
 
 Unlike `FixedTraversal.extract_tree`, the conclusion is not satisfied by the empty summary
 (`not_treeCovered_of_traces_nil`). `extract_tree`'s conclusion follows from this one
@@ -428,14 +432,14 @@ theorem extract_tree_rooted
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
       (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od)) := by
   induction d generalizing n od with
   | zero => exact False.elim hclosed
   | succ d ih =>
-    obtain ⟨step, hread, had, hod, blob', shape, m, calls, hlen, hdig, hlt, hsub, hobs,
-      hbranch⟩ := hclosed
+    obtain ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
+      hv, ha, hobs, hbranch⟩ := hclosed
     have hSelf : ∃ m st, read m = some st ∧ st.cs = step.cs := ⟨n, step, hread, rfl⟩
     rcases align_bytes hdig with hcol | hEq
     · exact ⟨⟨[ofBytes blob, ofBytes blob'], [], [], [], [step.cs]⟩,
@@ -449,8 +453,8 @@ theorem extract_tree_rooted
             (SlotCovered kb idxA vkA blob sum (TreeCovered (kb := kb) read vkA blob sum d))
             (RangeRootCovered kb tbl blob sum) (ExternalCovered sum) shape od →
           TreeCovered (kb := kb) read vkA blob sum (d + 1) n od :=
-        fun sum hmem hbr => ⟨⟨step, hread, hmem⟩, step, hread, had, hod, blob, shape, m, calls,
-          hlen, rfl, hlt, hsub, hobs, fun _ => hbr⟩
+        fun sum hmem hbr => ⟨⟨step, hread, hmem⟩, step, hread, had, hod, blob, shape, vAddr, aAddr,
+          m, calls, hlen, rfl, hlt, hsub, hv, ha, hobs, fun _ => hbr⟩
       -- A node with one child slot.
       have one : ∀ {recB : Bool} {cd : Digest32Words},
           SlotClosed kb idxA vkA blob (TreeClosed (kb := kb) read vkA blob d) recB cd →
@@ -463,7 +467,7 @@ theorem extract_tree_rooted
           ∃ sum : TreeSummary s,
             (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
             (∃ st, read n = some st ∧ st.cs ∈ sum.traces) ∧
-            (Collision sum.hashed ∨
+            (Collision64 sum.hashed ∨
               (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
                TreeCovered (kb := kb) read vkA blob sum (d + 1) n od)) := by
         intro recB cd hslot hbr
@@ -494,7 +498,7 @@ theorem extract_tree_rooted
           ∃ sum : TreeSummary s,
             (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
             (∃ st, read n = some st ∧ st.cs ∈ sum.traces) ∧
-            (Collision sum.hashed ∨
+            (Collision64 sum.hashed ∨
               (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
                TreeCovered (kb := kb) read vkA blob sum (d + 1) n od)) := by
         intro lb rb cl cr hl hr hbr
@@ -633,12 +637,12 @@ theorem extract_tree_of_rooted
     (h : ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
       (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od))) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
+      (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
   obtain ⟨sum, htr, _, hres⟩ := h
   exact ⟨sum, htr, hres.imp id (fun hv => hv.1)⟩
 

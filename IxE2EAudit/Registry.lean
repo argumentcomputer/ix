@@ -74,24 +74,24 @@ def verifyCellsCoreGroundedPin : SpecHashPin :=
 
 def compileAndFinalizePin : SpecHashPin :=
   { declName := `Ix.CompileM.compileAndFinalize
-    expectedSha256 := "cdd5035537d84f2d7161bf18fac1d3f449c917e7e26cdd9704d21d50bd954d5c" }
+    expectedSha256 := "62f4dd8f9511b041b84ddd323e07fe52bb68edebb56623f741eae4cf3f841c14" }
 
 def verifyElabV1SpecPins : Array SpecHashPin := #[
   { declName := `Ix.Frontend.VerifyElabV1.verifyPairedElabV1
-    expectedSha256 := "aaee55557cdd6f2c366c07c5aa03a069efac0b2459715c62035995d20dd4e47b" },
+    expectedSha256 := "4ffc6663a0abe1de14c4d302b482df006329116e3c1fa1adbea216bdbfcef007" },
   { declName := `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1
-    expectedSha256 := "8050fd92bf6b9a6a1f4a74acd3090d0246409138f1a2cbaf6d6846a988036534" },
+    expectedSha256 := "de8a7fc3c48b03190f94e1b80b06cab4cfd1edc72621881f7ecde06c001cff3b" },
   { declName := `Ix.Frontend.VerifyElabV1.validatePairedContextV1
-    expectedSha256 := "24948aaa331b100445fee266e7d408b96cf8a45655f0d4f156781dad69832bfe" }
+    expectedSha256 := "0c72234d4212106732b90d7ef6561c25116de9c8e5e24548bee9ca467a2e0c35" }
 ]
 
 def v7OuterQromSpecPins : Array SpecHashPin := #[
-  { declName := `Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile
-    expectedSha256 := "dfa47d18c16e9923e831e415d89a953b4ebdae205e80ba294ff405d51698a952" },
+  { declName := `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+    expectedSha256 := "40402ac61cd333c629f36d9443191b88c247b179b08fad38f8f70b6226104383" },
   { declName := `Ix.Cert.MultiStark.OuterZkCompiled.V7ZkRomHvzkGuarantee
-    expectedSha256 := "06100de90c8e4af411199ed1ed5ac0417316799f700209750a0b98da4d2eeb65" },
+    expectedSha256 := "9aef521f970bcf5025275d6c80c8bdbe35c8b13e89ae718acf087e5d4d1ccd54" },
   { declName := `Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk
-    expectedSha256 := "b7ab87a24993faaab25a48d14d9d791646afe3683d241c6229cd3ae915750d5e" }
+    expectedSha256 := "5a5ae0fd8127b5ab4a94c360ecacf1555aa212dd956df6ea3085141948c6333a" }
 ]
 
 def ixnnE909SpecPins : Array SpecHashPin := #[
@@ -485,7 +485,7 @@ def releasePolicies : Array PremisePolicy := #[
       `Ix.CompileM.CertifiedOut.annotated,
       `Ixon.CircuitGuessMeta.compAddr
     ]
-    requiredAnchors := #[`Ix.Cert.WrittenBytesSpec, `Ix.Cert.IxonCommutesCovering]
+    requiredAnchors := #[`Ix.Cert.WrittenBytesSpecAt, `Ix.Cert.EnvWireEq, `Ix.Cert.IxonCommutesCovering]
     requireNonVac := `IxE2EAudit.NonVacuity.compileWritten_companion_witness
     nonVacKind := .pendingPositiveWitness "live compileAndFinalize execution verified by PC06; IO/Lean.Environment primitives are opaque to pure-kernel reduction"
     specHashPins := kernelCoreSpecPins.push compileAndFinalizePin
@@ -521,7 +521,9 @@ def releasePolicies : Array PremisePolicy := #[
       `Ix.ClaimV1.ElabClaimV1.importsAddr,
       `Ix.ClaimV1.ElabClaimV1.syntaxAddr,
       `Ix.ClaimV1.ClaimContextV1.axioms,
-      `Ix.Frontend.VerifyElabV1.VerifiedElabV1.roleTableDigest?
+      `Ix.Frontend.VerifyElabV1.VerifiedElabV1.roleTableDigest?,
+      `Option.none,
+      `Option.some
     ]
     requiredAnchors := #[`Ix.Cert.Frontend.StandaloneElabSpec, `Ix.Cert.Frontend.PairedContextValid]
     requireNonVac := `IxE2EAudit.NonVacuity.verifyElabProof_companion_witness
@@ -531,33 +533,35 @@ def releasePolicies : Array PremisePolicy := #[
 
   { id := "W5B2-R28-R30-v7_outer_qrom128"
     ledgerIds := #["R27", "R28", "R30", "R79", "R80"]
-    thmName := `Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound
-    verifyFn := `Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile
-    returnShape := .boolTrue
+    thmName := `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_accept_guards
+    verifyFn := `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+    returnShape := .exceptOk
     pinnedBodyConsts := #[
-      `Ix.Cert.MultiStark.OuterZkCompiled.pinnedTiling2FastLb5VkDigest,
-      `Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2CompactVkDigest,
-      `Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2BalancedVkDigest,
-      `Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkCompactVkDigest,
-      `Ix.Cert.MultiStark.Ep1Claim.pinnedAggrCVkDigest
+      `Ix.Cert.Whir.BoundVerifier.defaultBoundHop4Backend,
+      `Ix.Cert.Whir.PinnedAggrV7Program.ofVkDigest64?,
+      `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes,
+      `Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4Transparent,
+      `Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4Zk
     ]
     allowTypeCarrier := false
     allowedDataTypes := #[
-      `Ix.Cert.MultiStark.OuterZkCompiled.Ep1Mode03Profile,
-      `ByteArray
+      `ByteArray,
+      `Ix.Cert.Whir.WhirEnvelopeHeaderV2
     ]
     allowedInsts := #[]
     allowedHyps := #[]
     allowedConclHyps := #[
-      `Ix.Cert.MultiStark.OuterZkCompiled.Ep1Mode03Profile.pinnedVkDigest?
+      `Ix.Cert.Whir.WhirEnvelopeHeaderV2.zk
     ]
     requiredAnchors := #[
-      `Ix.Cert.MultiStark.OuterCompiled.decodeEp1Frame,
-      `Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked,
-      `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+      `Ix.Cert.Whir.WhirEnvelopeHeaderV2.decode,
+      `Ix.Cert.Whir.isPinnedAggrV7Vk64,
+      `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes,
+      `Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4TransparentForWhirVerWith,
+      `Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4ZkForWhirVerWith
     ]
     requireNonVac := `IxE2EAudit.NonVacuity.v7_outer_qrom128_companion_witness
-    nonVacKind := .pendingPositiveWitness "in-kernel accepting 4-hop lean-tiling2-v1 Multi-STARK proof witness for verifyEp1ClaimTiling2Profile not yet constructed (wrong-VK rejection + fixedRootVkOk verified in-kernel)"
+    nonVacKind := .pendingPositiveWitness "in-kernel accepting Option D2 CertiWHIR v2 (F9 04 / F9 05) proof witness for verifyBoundWhirEnvelopeV2Bytes not yet constructed (strict cap, pinned-VK binding, and fixedRootVkOk verified in-kernel)"
     specHashPins := v7OuterQromSpecPins
     phase := .strictProved },
 
@@ -720,7 +724,7 @@ def trackedSpecDecls : Array Name := #[
   `Ix.Frontend.VerifyElabV1.verifyPairedElabV1,
   `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1,
   `Ix.Frontend.VerifyElabV1.validatePairedContextV1,
-  `Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile,
+  `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes,
   `Ix.Cert.MultiStark.OuterZkCompiled.V7ZkRomHvzkGuarantee,
   `Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk,
   `IxCC.Recheck.BinaryCert.FpContract,

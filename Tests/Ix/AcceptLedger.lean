@@ -55,8 +55,8 @@ def suite : IO Spec := do
   let ledgerOk := match ledgerRes with
     | .ok s =>
       s.total == 84 &&
-      s.releaseCount == 41 &&
-      s.provedReleaseCount == 12 &&
+      s.releaseCount == 39 &&
+      s.provedReleaseCount == 10 &&
       s.partialProofReleaseCount == 29 &&
       s.pendingReleaseCount == 0 &&
       s.zkInProgressCount == 0 &&
@@ -365,7 +365,7 @@ def suite : IO Spec := do
     pure (v2Def && v1Opt && conflictRefused && verifyHostFlags)
 
   return do
-    itBool "84-accept-path theorem ledger validates cleanly (R01..R84 bijection, 12 proved / 29 partialProof, R23 honest)"
+    itBool "84-accept-path theorem ledger validates cleanly (R01..R84 bijection, 10 proved / 29 partialProof, R23 honest)"
       (ledgerOk && r23PartialOk && allIdsFound && noProverInputOnProved && citedNonEmpty)
     itBool "ZK in-progress disclosure appears on every hiding outer notice variant"
       zkNoticesOk

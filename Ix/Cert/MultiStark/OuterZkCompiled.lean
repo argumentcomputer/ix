@@ -3,38 +3,42 @@ import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
 import Ix.Cert.MultiStark.Ep1WhirTerminal
 import Ix.Cert.ProverV7Zk.Bridge
 import CryptixProofs.CertiFRI.Exec.Zk.V6ZkHvzk
+import CryptixProofs.CertiFRI.Exec.Zk.V7ZkFp5Hvzk
 import CryptixProofs.CertiFRI.P3.V7TranscriptSound
+import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
-/-! # 5-Profile Mode `0x03` Compiled & ZK Outer Verifiers (`Ix.Cert.MultiStark.OuterZkCompiled`)
+/-! # Legacy `v6` Mode `0x03` Compiled Outer Verifiers & Genuine Protocol `v7-zk` ROM HVZK (`Ix.Cert.MultiStark.OuterZkCompiled`)
 
-Extends `Ix.Cert.MultiStark.OuterClaimTiling2Pinned` and `OuterClaimTiling2PinnedSound` across
-ALL **5** shipped Mode `0x03` Endpoint-1 profiles (`fast`, `fastLb5`, `compact`, `balanced`, `zk`),
-pairing ZK profiles directly with `V7Zk` ROM HVZK (ready to promote `R30` from `.zkInProgress` →
-`.proved` in Stage 3!):
+This module separates two distinct layers honestly:
 
-1. **Monomorphized `fast` & `fast-lb5` Strict Compiled Twins:**
-   - `fastKeyParams`, `fastLb5KeyParams`
-   - `verifyCompactFast32Strict`, `verifyCompactFastLb532Strict` (reusing `verifyCompactWithParams32Strict`,
-     first-order & IxCC-compilable!) with exact semantic equality theorems
-     `verifyCompactFast32Strict_eq` and `verifyCompactFastLb532Strict_eq`.
-   - Pinned 4-hop `lean-tiling2-v1` VK digests from `tools/ep1-tiling2/manifest.json`
-     (`pinnedTiling2FastLb5VkDigest`, `pinnedTiling2ZkFastLb5VkDigest`).
-2. **Unified 5-Profile Mode `0x03` Claim-Binding 4-Hop Verifier (`verifyEp1ClaimTiling2Profile`):**
-   - Dispatches without stringly-typed routing across `Ep1Mode03Profile` (`fast`, `fastLb5`,
-     `compact`, `balanced`, `zk`), enforcing strict preprocessed activation (`fixedActiveOk`)
-     and exact claim-chain derivation `ep1Tiling2OuterClaims32 claimBytes` on every profile.
-3. **`V7Zk` ROM HVZK Guarantee (`V7ZkRomHvzkBundle`):**
+1. **Historical / Retired Protocol `v6` (`Fp^3 + BLAKE3`) 4-Hop `lean-tiling2-v1` Verifiers:**
+   - `fastKeyParams`, `fastLb5KeyParams`, `verifyCompactFast32Strict`, `verifyCompactFastLb532Strict`,
+     `verifyEp1ClaimTiling2FastLb5Compiled`, `verifyEp1ClaimTiling2ZkCompiled`, and the unified
+     key-pinned dispatcher `verifyEp1ClaimTiling2Profile`.
+   - These verifiers check **retired Protocol `v6` (`Fp^3 + 32 B BLAKE3`)** compact STARK proofs
+     (`OuterCompact.outerAcceptsStrict`), carrying classical `124`-bit / `123.7`-bit ROM soundness
+     (`TerminalOuterSoundBits124` / `TerminalOuterZkSoundBits123_7`) and historical `v6` `Fp^3 + Salt32`
+     ROM HVZK (`V6Fp3RomHvzkLegacyBundle`).
+   - **Fail-closed unpinned rejection:** `tools/ep1-tiling2/manifest.json` commits only `lb = 5`
+     4-hop outer keys (no committed 4-hop `lb = 4` `fast` VK pin exists). Accordingly,
+     `Ep1Mode03Profile.pinnedVkDigest? .fast = none`, and `verifyEp1ClaimTiling2Profile` **explicitly
+     rejects** `.fast` (`false`, fail-closed) — never vacuously accepting an unpinned VK.
+   - None of these retired `v6` theorems tack on unrelated Protocol `v7` `meets128BitPq` assertions.
+
+2. **Genuine Protocol `v7-zk` (`Fp5Model + Salt64 (2^512) + Digest64`) & Option D2 `WHIR-ZK` (`F9 05`)
+   ROM HVZK Guarantee (`V7ZkRomHvzkGuarantee`, `v7ZkRomHvzkGuarantee_holds`):**
+   - Completely free of retired `v6` `Fp^3 + Salt32` theorems.
    - Bundles:
      1. `F9 02 [0x00, 0x06]` tag binding to `SecurityLevel.qrom128HashOnly` (`ProverV7Zk.Bridge.f902_tag_binding`),
      2. `v7` ↔ `v7-zk` `BLAKE2b-512` 16-byte domain separation (`v7_absorb_squeeze_domains_disjoint`),
-     3. 512-bit (`64 B`) salt union-bound floor (`hvzk_security_floor_320_bits`),
-     4. Full ROM witness-free simulator indistinguishability for compact 8-ary hiding proofs
-        (`Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32`), and
-     5. Hop-4 `< 500 KiB` `CertiWHIR` ZOOK MSB (`[0xF9, 0x05, 0x00, 0x06]`) certification readiness
-        (`Ep1WhirTerminal.ep1WhirTerminal_presets_under_500KiB`).
-4. **Headline Parametric Soundness & HVZK Theorem (`verifyEp1ClaimTiling2_profile_closed_ep1`):**
-   Covers ALL 5 Mode `0x03` profiles uniformly in Route D `Ep1Bridge` shape
-   (`∀ (p : Ep1Mode03Profile) (bs : ByteArray), verifyEp1ClaimTiling2Profile p bs = true → ...`).
+     3. Exact `64 B` (`Salt64`, `Fintype.card Salt64 = 2^512`) salt cardinality (`v7Zk_salt64_card`)
+        and 512-bit union-bound floor (`hvzk_security_floor_320_bits`),
+     4. Genuine generic & contractive `CDHZ25` Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`)
+        ROM HVZK (`goldilocksExt5_v7Zk_hvzk_salt64`, `goldilocksExt5_v7Zk_lb3_hvzk_salt64`,
+        `goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64` — `tvDist = 0` algebraic + `≤ 1 / 2^355` 64B-salt hiding),
+     5. Option D2 `Hop 4` `v7-J` & `CDHZ25` `CertiWHIR` ZOOK MSB (`F9 05`, `m = 22`, `Salt64`)
+        HVZK (`exec_whir_zk_hvzk_hop4_v7J`, `exec_whir_zk_hvzk_hop4_cdhz25` — `tvDist = 0` + `≤ 1 / 2^356`),
+     6. `(Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true`.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, axioms strictly `⊆ [propext, Classical.choice, Quot.sound]`.
 -/
@@ -46,13 +50,15 @@ namespace Ix.Cert.MultiStark.OuterZkCompiled
 open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3
 open Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.V7 Cryptix.CertiFRI.P3.Exec
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Zk
+open Cryptix.Merkle.Blake2b8Way (Salt64)
+open Cryptix.CertiWHIR.P3.WhirExt5Sound
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.OuterCompiled
 open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.ProverV7Zk.Bridge
 
-/-! ## 1. `fast` & `fast-lb5` `KeyParams` & Pinned 4-Hop Digests (`tools/ep1-tiling2/manifest.json`) -/
+/-! ## 1. Historical Protocol `v6` (`Fp^3 + BLAKE3`) `fast` & `fast-lb5` `KeyParams` & Pinned 4-Hop Digests -/
 
 /-- Exact key parameters admitted by `OuterCompact.outerAcceptsStrict false "fast"`
 (`FriParams.compact400KBFast`: `lb=4, q=62, qpow=24, mla=3, lfp=8, stage1Pinning=false`). -/
@@ -94,15 +100,16 @@ def pinnedTiling2ZkFastLb5VkDigest : Digest :=
 
 -- Pinned-digest hex checks migrated to `Tests/Ix/FormalProdGuards.lean`.
 
-/-! ## 2. Monomorphized Strict Compiled Twins for `"fast"` & `"fast-lb5"` -/
+/-! ## 2. Monomorphized Historical Protocol `v6` (`Fp^3 + BLAKE3`) Strict Compiled Twins for `"fast"` & `"fast-lb5"` -/
 
-/-- Strict transparent Endpoint-1 compact outer verifier for `"fast"` (`COMPACT_400KB_FAST`),
-enforcing `rejectInactivePreprocessed := true` (`fixedActiveOk32`). -/
+/-- Historical/retired Protocol `v6` (`Fp^3 + BLAKE3`) strict transparent Endpoint-1 compact outer
+verifier for `"fast"` (`COMPACT_400KB_FAST`), enforcing `rejectInactivePreprocessed := true`.
+Unpinned helper only (not admitted by the key-pinned `verifyEp1ClaimTiling2Profile`). -/
 def verifyCompactFast32Strict (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
   verifyCompactWithParams32Strict fastKeyParams vkBytes claimsBytes compactBytes
 
-/-- Strict transparent Endpoint-1 compact outer verifier for `"fast-lb5"`
-(`COMPACT_400KB_FAST_LB5`), enforcing `rejectInactivePreprocessed := true` (`fixedActiveOk32`). -/
+/-- Historical/retired Protocol `v6` (`Fp^3 + BLAKE3`) strict transparent Endpoint-1 compact outer
+verifier for `"fast-lb5"` (`COMPACT_400KB_FAST_LB5`), enforcing `rejectInactivePreprocessed := true`. -/
 def verifyCompactFastLb532Strict (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
   verifyCompactWithParams32Strict fastLb5KeyParams vkBytes claimsBytes compactBytes
 
@@ -234,8 +241,8 @@ private theorem verifyCompactWithParams32Strict_eq_local
           · rfl
           · contradiction
 
-/-- Exact semantic equality of `verifyCompactFast32Strict` against
-`OuterCompact.outerAcceptsStrict false "fast"`. -/
+/-- Exact semantic equality of historical Protocol `v6` (`Fp^3 + BLAKE3`)
+`verifyCompactFast32Strict` against `OuterCompact.outerAcceptsStrict false "fast"`. -/
 theorem verifyCompactFast32Strict_eq (vkBytes claimsBytes compactBytes : ByteArray) :
     verifyCompactFast32Strict vkBytes claimsBytes compactBytes =
       OuterCompact.outerAcceptsStrict false "fast" vkBytes claimsBytes compactBytes := by
@@ -246,8 +253,8 @@ theorem verifyCompactFast32Strict_eq (vkBytes claimsBytes compactBytes : ByteArr
     Preset.fast.listBound rfl rfl (by decide) (by decide) rfl (by decide) (by decide) rfl
     vkBytes claimsBytes compactBytes
 
-/-- Exact semantic equality of `verifyCompactFastLb532Strict` against
-`OuterCompact.outerAcceptsStrict false "fast-lb5"`. -/
+/-- Exact semantic equality of historical Protocol `v6` (`Fp^3 + BLAKE3`)
+`verifyCompactFastLb532Strict` against `OuterCompact.outerAcceptsStrict false "fast-lb5"`. -/
 theorem verifyCompactFastLb532Strict_eq (vkBytes claimsBytes compactBytes : ByteArray) :
     verifyCompactFastLb532Strict vkBytes claimsBytes compactBytes =
       OuterCompact.outerAcceptsStrict false "fast-lb5" vkBytes claimsBytes compactBytes := by
@@ -258,7 +265,7 @@ theorem verifyCompactFastLb532Strict_eq (vkBytes claimsBytes compactBytes : Byte
     Preset.fastLb5.listBound rfl rfl (by decide) (by decide) rfl (by decide) (by decide) rfl
     vkBytes claimsBytes compactBytes
 
-/-! ## 3. 5-Profile Mode `0x03` Claim-Binding 4-Hop Verifiers (`fast`, `fastLb5`, `compact`, `balanced`, `zk`) -/
+/-! ## 3. Historical Protocol `v6` (`Fp^3 + BLAKE3`) Mode `0x03` Key-Pinned 4-Hop Verifiers -/
 
 /-- Closed 5-variant subtype of `Ep1Profile` for Mode `0x03` 4-hop `lean-tiling2-v1` frames
 (`fast`, `fastLb5`, `compact`, `balanced`, `zk`). The Hop-4 `CertiWHIR` ZOOK MSB terminal
@@ -287,8 +294,9 @@ def isZk (p : Ep1Mode03Profile) : Bool := p.toEp1Profile.isZk
 def tiling2PresetName (p : Ep1Mode03Profile) : String := p.toEp1Profile.tiling2PresetName
 
 /-- Pinned 4-hop `lean-tiling2-v1` outer VK digest for each Mode `0x03` profile.
-(`fast` accepts any key passing `outerKeyCheck` / `outerKeyCheckPinnedVk "fast"` because
-`tools/ep1-tiling2/manifest.json` commits `lb=5` 4-hop keys.) -/
+`tools/ep1-tiling2/manifest.json` commits only `lb = 5` 4-hop outer keys, so `.fast` (`lb = 4`)
+has `pinnedVkDigest? = none` and is **rejected fail-closed** by `verifyEp1ClaimTiling2Profile`
+(never vacuously accepted without a pinned VK digest). -/
 def pinnedVkDigest? : Ep1Mode03Profile → Option Digest
   | .fast     => none
   | .fastLb5  => some pinnedTiling2FastLb5VkDigest
@@ -298,16 +306,18 @@ def pinnedVkDigest? : Ep1Mode03Profile → Option Digest
 
 end Ep1Mode03Profile
 
-/-- Compiled claim-binding 4-hop `"fast"` strict verifier (`verifyCompactFast32Strict` +
-`ep1Tiling2OuterClaims32`). -/
+/-- Unpinned historical Protocol `v6` (`Fp^3 + BLAKE3`) helper for `"fast"` (`lb = 4`).
+Not dispatched by the key-pinned `verifyEp1ClaimTiling2Profile` because no 4-hop `lb = 4`
+`fast` VK digest is pinned in `tools/ep1-tiling2/manifest.json`. -/
 def verifyEp1ClaimTiling2FastCompiled (bs : ByteArray) : Bool :=
   match decodeEp1Frame bs with
   | none => false
   | some (vkBytes, claimBytes, compactBytes) =>
     verifyCompactFast32Strict vkBytes (ep1Tiling2OuterClaims32 claimBytes) compactBytes
 
-/-- Compiled claim- and key-binding 4-hop `"fast-lb5"` strict verifier
-(`pinnedTiling2FastLb5VkDigest` + `verifyCompactFastLb532Strict` + `ep1Tiling2OuterClaims32`). -/
+/-- Historical Protocol `v6` (`Fp^3 + BLAKE3`) compiled claim- and key-binding 4-hop `"fast-lb5"`
+strict verifier (`pinnedTiling2FastLb5VkDigest` + `verifyCompactFastLb532Strict` +
+`ep1Tiling2OuterClaims32`). -/
 def verifyEp1ClaimTiling2FastLb5Compiled (bs : ByteArray) : Bool :=
   match decodeEp1Frame bs with
   | none => false
@@ -315,8 +325,9 @@ def verifyEp1ClaimTiling2FastLb5Compiled (bs : ByteArray) : Bool :=
     if !digestBeq (blake3KeyDigest32 vkBytes) pinnedTiling2FastLb5VkDigest then false
     else verifyCompactFastLb532Strict vkBytes (ep1Tiling2OuterClaims32 claimBytes) compactBytes
 
-/-- Claim- and key-binding 4-hop hiding (`zk`) strict verifier (`pinnedTiling2ZkCompactVkDigest` +
-`ep1Tiling2OuterClaims32` + `outerAcceptsStrict true "compact-lb5"`). -/
+/-- Historical Protocol `v6` (`Fp^3 + BLAKE3`) claim- and key-binding 4-hop hiding (`zk`) strict
+verifier (`pinnedTiling2ZkCompactVkDigest` + `ep1Tiling2OuterClaims32` +
+`outerAcceptsStrict true "compact-lb5"`). -/
 def verifyEp1ClaimTiling2ZkCompiled (bs : ByteArray) : Bool :=
   match decodeEp1Frame bs with
   | none => false
@@ -325,7 +336,7 @@ def verifyEp1ClaimTiling2ZkCompiled (bs : ByteArray) : Bool :=
     else OuterCompact.outerAcceptsStrict true "compact-lb5"
       vkBytes (ep1Tiling2OuterClaims32 claimBytes) compactBytes
 
-/-- Exact semantic equality of `verifyEp1ClaimTiling2ZkCompiled` with
+/-- Exact semantic equality of historical Protocol `v6` `verifyEp1ClaimTiling2ZkCompiled` with
 `verifyEp1ClaimTiling2ZkCompactPinnedSpec`. -/
 theorem verifyEp1ClaimTiling2ZkCompiled_eq :
     ∀ bs : ByteArray,
@@ -340,34 +351,25 @@ theorem verifyEp1ClaimTiling2ZkCompiled_eq :
     rw [digestBeq_eq, blake3KeyDigest32_eq, ep1Tiling2OuterClaims32_eq]
     cases (Blake3.hash vkBytes == pinnedTiling2ZkCompactVkDigest) <;> rfl
 
-/-- **Unified 5-profile Mode `0x03` 4-hop claim-binding Endpoint-1 verifier**
-covering `.fast`, `.fastLb5`, `.compact`, `.balanced`, and `.zk`. -/
+/-- **Key-pinned historical Protocol `v6` (`Fp^3 + BLAKE3`) Mode `0x03` 4-hop claim-binding
+Endpoint-1 verifier** dispatching across `Ep1Mode03Profile`.
+Explicitly fails closed (`false`) on `.fast` because `pinnedVkDigest? .fast = none` (no committed
+4-hop `lb = 4` `fast` VK pin exists in `tools/ep1-tiling2/manifest.json`), ensuring every accepted
+frame is bound to an explicit committed VK digest. -/
 def verifyEp1ClaimTiling2Profile : Ep1Mode03Profile → ByteArray → Bool
-  | .fast,     bs => verifyEp1ClaimTiling2FastCompiled bs
+  | .fast,     _  => false
   | .fastLb5,  bs => verifyEp1ClaimTiling2FastLb5Compiled bs
   | .compact,  bs => verifyEp1ClaimTiling2CompactPinned bs
   | .balanced, bs => verifyEp1ClaimTiling2BalancedPinned bs
   | .zk,       bs => verifyEp1ClaimTiling2ZkCompiled bs
 
-/-! ## 4. `V7Zk` ROM HVZK Guarantee Bundle (Stage-3 `R30` Promotion Surface) -/
+/-! ## 4. Genuine Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) & Option D2 `WHIR-ZK` ROM HVZK Guarantee -/
 
-/-- **Bundled `V7Zk` ROM HVZK Guarantee** paired directly with `.zk` acceptance in
-`verifyEp1ClaimTiling2_profile_closed_ep1` (ready to promote `R30` from `.zkInProgress` → `.proved`
-in Stage 3 once the single `v7` key rotation lands):
-1. Canonical `F9 02 [0x00, 0x06]` tag binding to `SecurityLevel.qrom128HashOnly`;
-2. `BLAKE2b-512` `v7` ↔ `v7-zk` 16-byte domain separation (`d1.initState ≠ d2.initState`);
-3. `64 B` (`512`-bit) salt union-bound floor (`∀ nRo ≤ 2^128, unopened ≤ 2^64, nRo * unopened * 2^320 ≤ 2^512`);
-4. Full ROM witness-free simulator indistinguishability for compact 8-ary hiding proofs
-   (`Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32`);
-5. `< 500 KiB` Hop-4 `CertiWHIR` ZOOK MSB (`[0xF9, 0x05, 0x00, 0x06]`) certification lock. -/
-def V7ZkRomHvzkGuarantee : Prop :=
-  (Ix.TagRegistry.ObjectTag.certifriV7_128Zk.wireBytes = [0xF9, 0x02] ∧
-   Ix.TagRegistry.ObjectTag.certifriV7_128Zk.securityLevel? = some .qrom128HashOnly) ∧
-  (∀ d1 d2 : Blake2bDomain, d1.isV7 = true → d2.isV7Zk = true →
-    d1.initState ≠ d2.initState) ∧
-  (∀ {nRo unopened : Nat}, nRo ≤ 2 ^ 128 → unopened ≤ 2 ^ 64 →
-    nRo * unopened * 2 ^ 320 ≤ zkSaltSpace) ∧
-  (∀ (logTraceHeight : ℕ) (_hlogN : 10 ≤ logTraceHeight) (arities : List ℕ)
+/-- **Historical/retired Protocol `v6` (`Fp^3 + Salt32`) ROM HVZK Legacy Bundle** for compact
+8-ary hiding proofs (`Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32`).
+Kept strictly separated from `V7ZkRomHvzkGuarantee` and NEVER labeled as Protocol `v7-zk`. -/
+def V6Fp3RomHvzkLegacyBundle : Prop :=
+  ∀ (logTraceHeight : ℕ) (_hlogN : 10 ≤ logTraceHeight) (arities : List ℕ)
       (numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth : ℕ)
       (hq1 : 1 ≤ halfQuotientSlices)
       {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
@@ -399,60 +401,269 @@ def V7ZkRomHvzkGuarantee : Prop :=
       (_hD : ∀ v, (D v).QueryBound N_RO),
       |v6ZkRealGame pub ch w depth opened leafRows D -
         v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
-        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 256) ∧
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 256
+
+/-- Kernel-proved historical Protocol `v6` (`Fp^3 + Salt32`) ROM HVZK witness. -/
+theorem v6Fp3RomHvzkLegacyBundle_holds : V6Fp3RomHvzkLegacyBundle :=
+  fun logTraceHeight hlogN arities numMainCols numLogupCols numCircuits halfQuotientSlices
+      randomizerWidth hq1 _ _ _ _ pub ch hopen hch w depth opened leafRows openedRowsOf
+      hOpenedMatch D hD =>
+    goldilocksExt3_ultraCompact400KBZk_hvzk_salt32 logTraceHeight hlogN arities numMainCols
+      numLogupCols numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth
+      opened leafRows openedRowsOf hOpenedMatch D hD
+
+/-- **Genuine Protocol `v7-zk` (`Fp5Model + Salt64 (2^512) + Digest64`) & Option D2 `WHIR-ZK`
+(`F9 05`) ROM HVZK Guarantee** (zero retired `v6` `Fp^3 + Salt32` theorems):
+1. Canonical `F9 02 [0x00, 0x06]` tag binding to `SecurityLevel.qrom128HashOnly`;
+2. `BLAKE2b-512` `v7` ↔ `v7-zk` 16-byte domain separation (`d1.initState ≠ d2.initState`);
+3. Exact `64 B` (`Salt64`, `Fintype.card Salt64 = 2^512`) salt cardinality and 512-bit
+   union-bound floor (`∀ nRo ≤ 2^128, unopened ≤ 2^64, nRo * unopened * 2^320 ≤ 2^512`);
+4. Generic Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) ROM HVZK
+   (`goldilocksExt5_v7Zk_hvzk_salt64`: `tvDist = 0` algebraic + `≤ N_RO * L_unopened / 2^512`);
+5. Contractive `CDHZ25` Protocol `v7-zk` inner `lb = 3` (`mla = 4, lfp = 8, q = 187`, `logN ≥ 13`)
+   ROM HVZK (`goldilocksExt5_v7Zk_lb3_hvzk_salt64`: `tvDist = 0` + `≤ 1 / 2^355` 64B-salt hiding);
+6. Contractive `CDHZ25` Protocol `v7-zk` Endpoint-1 `lb = 4` (`mla = 3, lfp = 8, q = 136`,
+   `logN ≥ 12`) ROM HVZK (`goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64`: `tvDist = 0` + `≤ 1 / 2^355`);
+7. Option D2 `Hop 4` `v7-J` `WHIR-ZK` (`F9 05`, `m = 22`, `Salt64`) base-field + full-`2N` HVZK
+   (`exec_whir_zk_hvzk_hop4_v7J`: `tvDist = 0` + `≤ 1 / 2^356` 64B-salt Merkle hiding);
+8. Option D2 `Hop 4` `CDHZ25` `WHIR-ZK` (`F9 05`, `m = 22`, `Salt64`) base-field + full-`2N` HVZK
+   (`exec_whir_zk_hvzk_hop4_cdhz25`: `tvDist = 0` + `≤ 1 / 2^356` 64B-salt Merkle hiding);
+9. `(Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true`. -/
+def V7ZkRomHvzkGuarantee : Prop :=
+  (Ix.TagRegistry.ObjectTag.certifriV7_128Zk.wireBytes = [0xF9, 0x02] ∧
+   Ix.TagRegistry.ObjectTag.certifriV7_128Zk.securityLevel? = some .qrom128HashOnly) ∧
+  (∀ d1 d2 : Blake2bDomain, d1.isV7 = true → d2.isV7Zk = true →
+    d1.initState ≠ d2.initState) ∧
+  (Fintype.card Salt64 = 2 ^ 512 ∧
+   ∀ {nRo unopened : Nat}, nRo ≤ 2 ^ 128 → unopened ≤ 2 ^ 64 →
+    nRo * unopened * 2 ^ 320 ≤ zkSaltSpace) ∧
+  -- (4) Generic Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) ROM HVZK
+  (∀ {P : V6ZkParams} {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
+      (pub : V6ZkPublic Fp5Model P) (ch : V6ZkChallenges Fp5Model P)
+      (hB : P.BlindingOk ch.traceEvalSet.card ch.quotEvalSet.card) (_hch : ch.Ok)
+      (w : V6ZkWitness Fp5Model P pub ch) (depth : ℕ) (opened : Finset (Fin L_total))
+      (leafRows : V6ZkProverRand Fp5Model P → Fin L_total → Row)
+      (openedRowsOf : V6ZkAlgView Fp5Model P ch → {i : Fin L_total // i ∈ opened} → Row)
+      (_hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model P) (i : {i : Fin L_total // i ∈ opened}),
+        leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
+      (D : V6ZkView Fp5Model P ch L_total Row Salt64 Digest64 opened →
+        OracleComp (SaltedMerkleAns L_total Row Salt64 Digest64) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hB.1) = 0 ∧
+      |v6ZkRealGame pub ch w depth opened leafRows D -
+        v6ZkSimulator pub ch hB.1 depth opened openedRowsOf D| ≤
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512) ∧
+  -- (5) Contractive `v7-zk` inner `lb = 3` (`mla = 4, lfp = 8, q = 187`, `Salt64`) ROM HVZK
+  (∀ (logTraceHeight : ℕ) (_hlogN : 13 ≤ logTraceHeight) (arities : List ℕ)
+      (numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth : ℕ)
+      (hq1 : 1 ≤ halfQuotientSlices)
+      {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
+      (pub : V6ZkPublic Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth))
+      (ch : V6ZkChallenges Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth))
+      (_hopen : ch.numOpenings ≤ (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth).numQueries *
+        (v7ZkLb3Params logTraceHeight arities
+          numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth).maxArity)
+      (_hch : ch.Ok)
+      (w : V6ZkWitness Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) pub ch)
+      (depth : ℕ) (opened : Finset (Fin L_total))
+      (leafRows : V6ZkProverRand Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) → Fin L_total → Row)
+      (openedRowsOf : V6ZkAlgView Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) ch →
+        {i : Fin L_total // i ∈ opened} → Row)
+      (_hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth))
+        (i : {i : Fin L_total // i ∈ opened}),
+        leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
+      (D : V6ZkView Fp5Model (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) ch
+        L_total Row Salt64 Digest64 opened →
+        OracleComp (SaltedMerkleAns L_total Row Salt64 Digest64) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hq1) = 0 ∧
+      |v6ZkRealGame pub ch w depth opened leafRows D -
+        v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 ∧
+      (N_RO ≤ 2 ^ 128 → (Finset.univ \ opened).card ≤ 2 ^ 29 →
+        |v6ZkRealGame pub ch w depth opened leafRows D -
+          v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
+          1 / (2 : ℝ) ^ 355)) ∧
+  -- (6) Contractive `v7-zk` Endpoint-1 `lb = 4` (`mla = 3, lfp = 8, q = 136`, `Salt64`) ROM HVZK
+  (∀ (logTraceHeight : ℕ) (_hlogN : 12 ≤ logTraceHeight) (arities : List ℕ)
+      (numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth : ℕ)
+      (hq1 : 1 ≤ halfQuotientSlices)
+      {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
+      (pub : V6ZkPublic Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth))
+      (ch : V6ZkChallenges Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth))
+      (_hopen : ch.numOpenings ≤ (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth).numQueries *
+        (v7ZkLb4Ep1Params logTraceHeight arities
+          numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth).maxArity)
+      (_hch : ch.Ok)
+      (w : V6ZkWitness Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) pub ch)
+      (depth : ℕ) (opened : Finset (Fin L_total))
+      (leafRows : V6ZkProverRand Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) → Fin L_total → Row)
+      (openedRowsOf : V6ZkAlgView Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) ch →
+        {i : Fin L_total // i ∈ opened} → Row)
+      (_hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth))
+        (i : {i : Fin L_total // i ∈ opened}),
+        leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
+      (D : V6ZkView Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) ch
+        L_total Row Salt64 Digest64 opened →
+        OracleComp (SaltedMerkleAns L_total Row Salt64 Digest64) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hq1) = 0 ∧
+      |v6ZkRealGame pub ch w depth opened leafRows D -
+        v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 ∧
+      (N_RO ≤ 2 ^ 128 → (Finset.univ \ opened).card ≤ 2 ^ 29 →
+        |v6ZkRealGame pub ch w depth opened leafRows D -
+          v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
+          1 / (2 : ℝ) ^ 355)) ∧
+  -- (7) Option D2 `Hop 4` `v7-J` `WHIR-ZK` (`F9 05`, `Salt64`) HVZK (`tvDist = 0` + `≤ 1 / 2^356`)
+  (∀ {RestView : Type} [Fintype RestView]
+      {N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 22) → GoldilocksField)
+      {xs : Fin 505 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 505, xs i ≠ 0)
+      {xsHalf : Fin 252 → GoldilocksField} (_hxsH : Function.Injective xsHalf)
+      (_hnzH : ∀ i : Fin 252, xsHalf i ≠ 0) (_hanti : ∀ i j : Fin 252, xsHalf i ≠ -xsHalf j)
+      (wTarget : Fin (2 * 2 ^ 22) → Fp5Model)
+      (_hwLo : ∀ j : Fin (2 * 2 ^ 22), 2 ^ 22 ≤ j.val → wTarget j = 0)
+      (tW γ : Fp5Model)
+      (_htW : tW = ∑ c : Fin 20, γ ^ c.val *
+        ∑ a : Fin (2 ^ 22), wTarget ⟨a.val, by omega⟩ * Fp5Model.embedHom (fs c a))
+      {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 22) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (SaltedMerkleAns (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      tvDist
+        (Cryptix.CertiWHIR.WhirZk.realZkAlgebraicView Fp5Model.embedHom fs xs wTarget γ ρ round1ToR)
+        (Cryptix.CertiWHIR.WhirZk.fullZkAlgebraicView Fp5Model.embedHom xs wTarget tW γ ρ round1ToR) = 0 ∧
+      |realSaltedMerkleGame depth rows opened D -
+        idealSaltedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 356) ∧
+  -- (8) Option D2 `Hop 4` `CDHZ25` `WHIR-ZK` (`F9 05`, `Salt64`) HVZK (`tvDist = 0` + `≤ 1 / 2^356`)
+  (∀ {RestView : Type} [Fintype RestView]
+      {N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 22) → GoldilocksField)
+      {xs : Fin 513 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 513, xs i ≠ 0)
+      {xsHalf : Fin 256 → GoldilocksField} (_hxsH : Function.Injective xsHalf)
+      (_hnzH : ∀ i : Fin 256, xsHalf i ≠ 0) (_hanti : ∀ i j : Fin 256, xsHalf i ≠ -xsHalf j)
+      (wTarget : Fin (2 * 2 ^ 22) → Fp5Model)
+      (_hwLo : ∀ j : Fin (2 * 2 ^ 22), 2 ^ 22 ≤ j.val → wTarget j = 0)
+      (tW γ : Fp5Model)
+      (_htW : tW = ∑ c : Fin 20, γ ^ c.val *
+        ∑ a : Fin (2 ^ 22), wTarget ⟨a.val, by omega⟩ * Fp5Model.embedHom (fs c a))
+      {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 22) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (SaltedMerkleAns (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      tvDist
+        (Cryptix.CertiWHIR.WhirZk.realZkAlgebraicView Fp5Model.embedHom fs xs wTarget γ ρ round1ToR)
+        (Cryptix.CertiWHIR.WhirZk.fullZkAlgebraicView Fp5Model.embedHom xs wTarget tW γ ρ round1ToR) = 0 ∧
+      |realSaltedMerkleGame depth rows opened D -
+        idealSaltedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 356) ∧
   (Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true
 
-/-- Kernel-proved `V7ZkRomHvzkGuarantee` combining `F9 02` tag binding, `v7` ↔ `v7-zk` domain
-separation, `512`-bit salt floor, full ROM HVZK simulator indistinguishability, and `< 500 KiB`
-`CertiWHIR` ZOOK MSB readiness. -/
+/-- Kernel-proved genuine Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) & Option D2
+`WHIR-ZK` (`F9 05`) ROM HVZK guarantee. -/
 theorem v7ZkRomHvzkGuarantee_holds : V7ZkRomHvzkGuarantee :=
   ⟨f902_tag_binding,
    v7_absorb_squeeze_domains_disjoint.2.1,
-   fun hq hu => hvzk_security_floor_320_bits hq hu,
+   ⟨v7Zk_salt64_card, fun hq hu => hvzk_security_floor_320_bits hq hu⟩,
+   fun pub ch hB hch w depth opened leafRows openedRowsOf hOpenedMatch D hD =>
+     goldilocksExt5_v7Zk_hvzk_salt64 pub ch hB hch w depth opened leafRows openedRowsOf
+       hOpenedMatch D hD,
    fun logTraceHeight hlogN arities numMainCols numLogupCols numCircuits halfQuotientSlices
        randomizerWidth hq1 _ _ _ _ pub ch hopen hch w depth opened leafRows openedRowsOf
        hOpenedMatch D hD =>
-     goldilocksExt3_ultraCompact400KBZk_hvzk_salt32 logTraceHeight hlogN arities numMainCols
-       numLogupCols numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth
-       opened leafRows openedRowsOf hOpenedMatch D hD,
+     goldilocksExt5_v7Zk_lb3_hvzk_salt64 logTraceHeight hlogN arities numMainCols numLogupCols
+       numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth opened
+       leafRows openedRowsOf hOpenedMatch D hD,
+   fun logTraceHeight hlogN arities numMainCols numLogupCols numCircuits halfQuotientSlices
+       randomizerWidth hq1 _ _ _ _ pub ch hopen hch w depth opened leafRows openedRowsOf
+       hOpenedMatch D hD =>
+     goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64 logTraceHeight hlogN arities numMainCols numLogupCols
+       numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth opened
+       leafRows openedRowsOf hOpenedMatch D hD,
+   by
+     intro _ _ _ _ _ _ _ _ _ hN fs _ hxs hnz _ hxsH hnzH hanti wTarget hwLo tW γ htW _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_hvzk_hop4_v7J hN fs hxs hnz hxsH hnzH hanti wTarget hwLo tW γ htW hρ
+       round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ hN fs _ hxs hnz _ hxsH hnzH hanti wTarget hwLo tW γ htW _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_hvzk_hop4_cdhz25 hN fs hxs hnz hxsH hnzH hanti wTarget hwLo tW γ htW
+       hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2⟩,
    Ep1ProfileSpec.ep1Profile_all_meet_128pq .zkWhir⟩
 
-/-! ## 5. Parametric 5-Profile Closed EP-1 Soundness + `V7Zk` ROM HVZK Theorem -/
+/-! ## 5. Parametric Historical Protocol `v6` (`Fp^3 + BLAKE3`) Closed EP-1 Soundness Theorem -/
 
-/-- Profile-indexed terminal soundness + HVZK conclusion for `verifyEp1ClaimTiling2_profile_closed_ep1`:
-- Transparent profiles (`fast`, `fastLb5`, `compact`, `balanced`): 124-bit ROM soundness
-  (`TerminalOuterSoundBits124`);
-- Hiding ZK profile (`zk`): 123.7-bit ROM soundness (`TerminalOuterZkSoundBits123_7`) **paired**
-  with `V7ZkRomHvzkGuarantee`. -/
+/-- Profile-indexed terminal soundness + legacy `v6` HVZK conclusion for
+`verifyEp1ClaimTiling2_profile_closed_ep1` (historical/retired Protocol `v6` `Fp^3 + BLAKE3`):
+- Transparent key-pinned profiles (`fastLb5`, `compact`, `balanced`): 124-bit classical ROM
+  soundness (`TerminalOuterSoundBits124`);
+- Hiding key-pinned profile (`zk`): 123.7-bit classical ROM soundness
+  (`TerminalOuterZkSoundBits123_7`) paired with `V6Fp3RomHvzkLegacyBundle` (the historical `v6`
+  `Fp^3 + Salt32` HVZK matching `OuterCompact`, NOT mislabeled as `v7-zk`). -/
 def Ep1ProfileTerminalConclusion (p : Ep1Mode03Profile)
     (vkBytes claimsBytes compactBytes : ByteArray) : Prop :=
   match p with
   | .zk =>
       TerminalOuterZkSoundBits123_7 p.tiling2PresetName vkBytes claimsBytes compactBytes ∧
-      V7ZkRomHvzkGuarantee
+      V6Fp3RomHvzkLegacyBundle
   | .fast | .fastLb5 | .compact | .balanced =>
       TerminalOuterSoundBits124 p.tiling2PresetName vkBytes claimsBytes compactBytes
 
-/-- **Headline Parametric 5-Profile Closed EP-1 Soundness & `V7Zk` ROM HVZK Theorem**
-(`verifyEp1ClaimTiling2_profile_closed_ep1`):
-for EVERY Mode `0x03` profile `p ∈ {fast, fastLb5, compact, balanced, zk}` and EVERY frame
-`bs : ByteArray` accepted by `verifyEp1ClaimTiling2Profile p bs = true`:
-1. `(Ep1ProfileSpec.ofProfile p.toEp1Profile).meets128BitPq = true` (128-bit PQ `CDHZ25` floor);
-2. `bs` decodes to `(vkBytes, claimBytes, compactBytes)` with exact outer VK digest pinning
-   whenever `p.pinnedVkDigest? = some wantVk`;
+/-- **Parametric Historical Protocol `v6` (`Fp^3 + BLAKE3`) Key-Pinned Mode `0x03` Closed EP-1
+Soundness Theorem (`verifyEp1ClaimTiling2_profile_closed_ep1`):**
+for EVERY `p : Ep1Mode03Profile` and EVERY frame `bs : ByteArray` accepted by
+`verifyEp1ClaimTiling2Profile p bs = true` (which explicitly rejects unpinned `.fast` fail-closed!):
+1. `bs` decodes to `(vkBytes, claimBytes, compactBytes)`;
+2. **Non-vacuous outer VK digest pinning:** `∃ wantVk, p.pinnedVkDigest? = some wantVk ∧
+   Blake3.hash vkBytes = wantVk`;
 3. `ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes)` and
    `outerClaimOkTiling2Checked` holds against `pinnedAggrCVkDigest` and `ep1Tiling2HopPins`;
 4. `outerAcceptsStrict p.isZk p.tiling2PresetName` accepts `vkBytes`, `ep1Tiling2OuterClaims claimBytes`,
    and `compactBytes`;
-5. `Ep1ProfileTerminalConclusion p` holds (124-bit soundness for transparent profiles; 123.7-bit
-   soundness **+ `V7ZkRomHvzkGuarantee`** for `.zk`). -/
+5. `Ep1ProfileTerminalConclusion p` holds (historical `v6` 124-bit classical ROM soundness for
+   transparent profiles; historical `v6` 123.7-bit soundness + `V6Fp3RomHvzkLegacyBundle` for `.zk`).
+
+Note: this theorem covers the **retired Protocol `v6` (`Fp^3 + BLAKE3`)** compact verifier and
+intentionally does NOT tack on unrelated Protocol `v7` `meets128BitPq` assertions. -/
 theorem verifyEp1ClaimTiling2_profile_closed_ep1
     (p : Ep1Mode03Profile) (bs : ByteArray)
     (h : verifyEp1ClaimTiling2Profile p bs = true) :
-    (Ep1ProfileSpec.ofProfile p.toEp1Profile).meets128BitPq = true ∧
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
-      (∀ wantVk, p.pinnedVkDigest? = some wantVk → Blake3.hash vkBytes = wantVk) ∧
+      (∃ wantVk, p.pinnedVkDigest? = some wantVk ∧ Blake3.hash vkBytes = wantVk) ∧
       ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
@@ -461,20 +672,9 @@ theorem verifyEp1ClaimTiling2_profile_closed_ep1
       outerAcceptsStrict p.isZk p.tiling2PresetName
         vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
       Ep1ProfileTerminalConclusion p vkBytes (ep1Tiling2OuterClaims claimBytes) compactBytes := by
-  refine ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq p.toEp1Profile, ?_⟩
   cases p with
   | fast =>
-    unfold verifyEp1ClaimTiling2Profile verifyEp1ClaimTiling2FastCompiled at h
-    cases hdec : decodeEp1Frame bs with
-    | none => simp [hdec] at h
-    | some triple =>
-      rcases triple with ⟨vkBytes, claimBytes, compactBytes⟩
-      simp only [hdec] at h
-      rw [ep1Tiling2OuterClaims32_eq, verifyCompactFast32Strict_eq] at h
-      refine ⟨vkBytes, claimBytes, compactBytes, rfl, ?_, ?_, ep1Tiling2OuterClaims_ok claimBytes,
-        h, terminalOuterSoundBits124_of_accepts h⟩
-      · intro wantVk hnone; simp [Ep1Mode03Profile.pinnedVkDigest?] at hnone
-      · rw [← ep1Tiling2OuterClaims32_eq]; exact ep1Tiling2OuterClaims?_eq_some claimBytes
+    simp [verifyEp1ClaimTiling2Profile] at h
   | fastLb5 =>
     unfold verifyEp1ClaimTiling2Profile verifyEp1ClaimTiling2FastLb5Compiled at h
     cases hdec : decodeEp1Frame bs with
@@ -489,47 +689,55 @@ theorem verifyEp1ClaimTiling2_profile_closed_ep1
       | true =>
         simp only [hpin, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
         have hdig : Blake3.hash vkBytes = pinnedTiling2FastLb5VkDigest := beq_iff_eq.mp hpin
-        refine ⟨vkBytes, claimBytes, compactBytes, rfl, ?_, ?_, ep1Tiling2OuterClaims_ok claimBytes,
+        refine ⟨vkBytes, claimBytes, compactBytes, rfl,
+          ⟨pinnedTiling2FastLb5VkDigest, rfl, hdig⟩,
+          ?_, ep1Tiling2OuterClaims_ok claimBytes,
           h, terminalOuterSoundBits124_of_accepts h⟩
-        · intro wantVk hsome
-          simp only [Ep1Mode03Profile.pinnedVkDigest?, Option.some.injEq] at hsome
-          exact hdig.trans hsome
-        · rw [← ep1Tiling2OuterClaims32_eq]; exact ep1Tiling2OuterClaims?_eq_some claimBytes
+        rw [← ep1Tiling2OuterClaims32_eq]; exact ep1Tiling2OuterClaims?_eq_some claimBytes
   | compact =>
     obtain ⟨vkBytes, claimBytes, compactBytes, hdec, -, hdig, hcl, hacc, hsound⟩ :=
       verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1 bs h
-    refine ⟨vkBytes, claimBytes, compactBytes, hdec, ?_, hcl, ep1Tiling2OuterClaims_ok claimBytes,
-      hacc, hsound⟩
-    intro wantVk hsome
-    simp only [Ep1Mode03Profile.pinnedVkDigest?, Option.some.injEq] at hsome
-    exact hdig.trans hsome
+    exact ⟨vkBytes, claimBytes, compactBytes, hdec,
+      ⟨pinnedTiling2CompactVkDigest, rfl, hdig⟩,
+      hcl, ep1Tiling2OuterClaims_ok claimBytes, hacc, hsound⟩
   | balanced =>
     obtain ⟨vkBytes, claimBytes, compactBytes, hdec, -, hdig, hcl, hacc, hsound⟩ :=
       verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1 bs h
-    refine ⟨vkBytes, claimBytes, compactBytes, hdec, ?_, hcl, ep1Tiling2OuterClaims_ok claimBytes,
-      hacc, hsound⟩
-    intro wantVk hsome
-    simp only [Ep1Mode03Profile.pinnedVkDigest?, Option.some.injEq] at hsome
-    exact hdig.trans hsome
+    exact ⟨vkBytes, claimBytes, compactBytes, hdec,
+      ⟨pinnedTiling2BalancedVkDigest, rfl, hdig⟩,
+      hcl, ep1Tiling2OuterClaims_ok claimBytes, hacc, hsound⟩
   | zk =>
     change verifyEp1ClaimTiling2ZkCompiled bs = true at h
     rw [verifyEp1ClaimTiling2ZkCompiled_eq] at h
     obtain ⟨vkBytes, claimBytes, compactBytes, hdec, -, hdig, hcl, hacc, hsound⟩ :=
       verifyEp1ClaimTiling2ZkCompactPinnedSpec_sound_bits_123_7_ep1 bs h
-    refine ⟨vkBytes, claimBytes, compactBytes, hdec, ?_, hcl, ep1Tiling2OuterClaims_ok claimBytes,
-      hacc, ⟨hsound, v7ZkRomHvzkGuarantee_holds⟩⟩
-    intro wantVk hsome
-    simp only [Ep1Mode03Profile.pinnedVkDigest?, Option.some.injEq] at hsome
-    exact hdig.trans hsome
+    exact ⟨vkBytes, claimBytes, compactBytes, hdec,
+      ⟨pinnedTiling2ZkCompactVkDigest, rfl, hdig⟩,
+      hcl, ep1Tiling2OuterClaims_ok claimBytes, hacc,
+      ⟨hsound, v6Fp3RomHvzkLegacyBundle_holds⟩⟩
 
 /-! ## 6. Negative Controls & Pin Isolation -/
 
-/-- Malformed frames are unconditionally rejected across all 5 Mode `0x03` profiles. -/
+/-- Unpinned profiles (`pinnedVkDigest? = none`, specifically `.fast`) are unconditionally
+rejected fail-closed by `verifyEp1ClaimTiling2Profile` (never vacuously accepted). -/
+theorem verifyEp1ClaimTiling2Profile_rejects_unpinned (p : Ep1Mode03Profile)
+    (hnone : p.pinnedVkDigest? = none) (bs : ByteArray) :
+    verifyEp1ClaimTiling2Profile p bs = false := by
+  cases p with
+  | fast => rfl
+  | fastLb5 | compact | balanced | zk => simp [Ep1Mode03Profile.pinnedVkDigest?] at hnone
+
+/-- Explicit negative control: `.fast` (which has no committed 4-hop `lb = 4` VK pin in
+`tools/ep1-tiling2/manifest.json`) is unconditionally rejected by `verifyEp1ClaimTiling2Profile`. -/
+theorem verifyEp1ClaimTiling2Profile_rejects_fast (bs : ByteArray) :
+    verifyEp1ClaimTiling2Profile .fast bs = false := rfl
+
+/-- Malformed frames are unconditionally rejected across all Mode `0x03` profiles. -/
 theorem verifyEp1ClaimTiling2Profile_rejects_malformed (p : Ep1Mode03Profile) {bs : ByteArray}
     (hdec : decodeEp1Frame bs = none) :
     verifyEp1ClaimTiling2Profile p bs = false := by
   cases p with
-  | fast => simp [verifyEp1ClaimTiling2Profile, verifyEp1ClaimTiling2FastCompiled, hdec]
+  | fast => rfl
   | fastLb5 => simp [verifyEp1ClaimTiling2Profile, verifyEp1ClaimTiling2FastLb5Compiled, hdec]
   | compact => exact verifyEp1ClaimTiling2CompactPinned_rejects_malformed hdec
   | balanced => exact verifyEp1ClaimTiling2BalancedPinned_rejects_malformed hdec
@@ -544,11 +752,14 @@ theorem verifyEp1ClaimTiling2Profile_rejects_wrong_vk (p : Ep1Mode03Profile) {wa
     verifyEp1ClaimTiling2Profile p bs = false := by
   by_cases hacc : verifyEp1ClaimTiling2Profile p bs = true
   · exfalso
-    obtain ⟨_, vk', cl', cp', hdec', hvk, -⟩ := verifyEp1ClaimTiling2_profile_closed_ep1 p bs hacc
+    obtain ⟨vk', cl', cp', hdec', ⟨wantVk', hpin', hvk⟩, -⟩ :=
+      verifyEp1ClaimTiling2_profile_closed_ep1 p bs hacc
     rw [hdec] at hdec'
     injection hdec' with hpair
     cases hpair
-    exact hne (hvk wantVk hpin)
+    rw [hpin] at hpin'
+    injection hpin' with hw
+    exact hne (hvk.trans hw.symm)
   · exact Bool.eq_false_iff.mpr hacc
 
 /-- All 4 key-pinned 4-hop Mode `0x03` outer VK digests (`fastLb5`, `compact`, `balanced`, `zk`)
@@ -562,9 +773,10 @@ theorem pinnedMode03VkDigests_distinct :
     pinnedTiling2BalancedVkDigest ≠ pinnedTiling2ZkCompactVkDigest := by
   decide
 
-/-! ## 7. Pinned-VK-Discharged 4-Hop Soundness & `V7Zk` ROM HVZK Theorems (Only `hT` + `hRoot` Remain) -/
+/-! ## 7. Pinned-VK-Discharged Historical Protocol `v6` (`Fp^3 + BLAKE3`) 4-Hop Soundness (Only `hT` + `hRoot` Remain) -/
 
-/-- **Pinned-VK-discharged 124-bit soundness of `verifyEp1ClaimTiling2FastLb5Compiled`** (`R28`):
+/-- **Pinned-VK-discharged historical Protocol `v6` (`Fp^3 + BLAKE3`) 124-bit classical ROM
+soundness of `verifyEp1ClaimTiling2FastLb5Compiled`** (`R28`):
 discharges `outerKeyCheckPinnedVk "fast-lb5"`, `decodeKey`, `toSystem`, and `Blake3.hash`
 in-kernel on the committed `tools/ep1-tiling2/outer-stark-fast-lb5.vk` bytes, leaving ONLY
 `(T, hT, hRoot)` and the BLAKE3 collision disjunct. -/
@@ -575,7 +787,6 @@ theorem verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged
     (hT : KeyChecks.fixedTraceOk pinnedTiling2FastLb5Sys T = true)
     (hRoot : pinnedTiling2FastLb5Key.preprocessedCommit =
       some #[FixedKeygen.fixedRoot pinnedTiling2FastLb5Sys T]) :
-    (Ep1ProfileSpec.ofProfile .fastLb5).meets128BitPq = true ∧
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
@@ -591,17 +802,19 @@ theorem verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged
             pinnedTiling2FastLb5Key pinnedTiling2FastLb5Sys T) ∨
         (vkBytes ≠ pinnedTiling2FastLb5VkBytes ∧
           Blake3.hash vkBytes = Blake3.hash pinnedTiling2FastLb5VkBytes)) := by
-  obtain ⟨hpq, vkBytes, claimBytes, compactBytes, hdec, hpin, hcl, hclOk, hacc, -⟩ :=
+  obtain ⟨vkBytes, claimBytes, compactBytes, hdec, ⟨wantVk, hpin, hdig⟩, hcl, hclOk, hacc, -⟩ :=
     verifyEp1ClaimTiling2_profile_closed_ep1 .fastLb5 bs h
-  have hdig : Blake3.hash vkBytes = pinnedTiling2FastLb5Digest := hpin pinnedTiling2FastLb5VkDigest rfl
-  exact ⟨hpq, vkBytes, claimBytes, compactBytes, hdec, hcl, hclOk,
+  simp only [Ep1Mode03Profile.pinnedVkDigest?, Option.some.injEq] at hpin
+  subst hpin
+  exact ⟨vkBytes, claimBytes, compactBytes, hdec, hcl, hclOk,
     outerVerify_strict_sound_pinnedTiling2FastLb5_discharged hacc hdig T hT hRoot⟩
 
-/-- **Pinned-VK-discharged 123.7-bit soundness + `V7Zk` ROM HVZK of
-`verifyEp1ClaimTiling2ZkCompiled`** (`R30`): discharges `outerZkKeyCheckPinnedVk "compact-lb5"`,
-`decodeZkKey`, `toSystem`, and `Blake3.hash` in-kernel on the committed
-`tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk` bytes, paired directly with
-`V7ZkRomHvzkGuarantee`, leaving ONLY `(T, hT, hRoot)` and the BLAKE3 collision disjunct. -/
+/-- **Pinned-VK-discharged historical Protocol `v6` (`Fp^3 + BLAKE3`) 123.7-bit classical ROM
+soundness + legacy `v6` `Fp^3 + Salt32` HVZK of `verifyEp1ClaimTiling2ZkCompiled`** (`R30`):
+discharges `outerZkKeyCheckPinnedVk "compact-lb5"`, `decodeZkKey`, `toSystem`, and `Blake3.hash`
+in-kernel on the committed `tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk` bytes, leaving ONLY
+`(T, hT, hRoot)` and the BLAKE3 collision disjunct. (Genuine Protocol `v7-zk` `Fp^5 + Salt64`
+& Option D2 WHIR-ZK ROM HVZK is proved separately in `v7ZkRomHvzkGuarantee_holds`.) -/
 theorem verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
     (bs : ByteArray)
     (h : verifyEp1ClaimTiling2ZkCompiled bs = true)
@@ -609,8 +822,7 @@ theorem verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
     (hT : Cryptix.CertiFRI.Exec.Stark.fixedTraceOkZk pinnedTiling2ZkCompactSys T = true)
     (hRoot : pinnedTiling2ZkCompactKey.key.preprocessedCommit =
       some #[KeygenZk.fixedRootZk pinnedTiling2ZkCompactSys T]) :
-    (Ep1ProfileSpec.ofProfile .zk).meets128BitPq = true ∧
-    V7ZkRomHvzkGuarantee ∧
+    V6Fp3RomHvzkLegacyBundle ∧
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
@@ -627,7 +839,7 @@ theorem verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
         (vkBytes ≠ pinnedTiling2ZkCompactVkBytes ∧
           Blake3.hash vkBytes = Blake3.hash pinnedTiling2ZkCompactVkBytes)) := by
   rw [verifyEp1ClaimTiling2ZkCompiled_eq] at h
-  exact ⟨Ep1ProfileSpec.ep1Profile_all_meet_128pq .zk, v7ZkRomHvzkGuarantee_holds,
+  exact ⟨v6Fp3RomHvzkLegacyBundle_holds,
     verifyEp1ClaimTiling2ZkCompactPinnedSpec_sound_pinnedVk_discharged bs h T hT hRoot⟩
 
 /-! ## Strict Axiom Fences -/
@@ -644,6 +856,10 @@ theorem verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1ClaimTiling2ZkCompiled_eq
 
+/-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.v6Fp3RomHvzkLegacyBundle_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v6Fp3RomHvzkLegacyBundle_holds
+
 /-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms v7ZkRomHvzkGuarantee_holds
@@ -651,6 +867,10 @@ theorem verifyEp1ClaimTiling2ZkCompiled_sound_pinnedVk_discharged
 /-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2_profile_closed_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1ClaimTiling2_profile_closed_ep1
+
+/-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_unpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2Profile_rejects_unpinned
 
 /-- info: 'Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_wrong_vk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

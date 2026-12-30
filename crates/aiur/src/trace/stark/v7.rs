@@ -5901,7 +5901,10 @@ mod tests {
 
   #[test]
   fn v7_default_parameters_clear_128bit_pq_floor() {
-    V7Parameters::INNER_DEFAULT.check().unwrap();
+    // Retired non-contractive binary mla=1, lfp=0 presets are rejected fail-closed.
+    assert!(V7Parameters::INNER_DEFAULT.check().is_err());
+    assert!(V7Parameters::INNER_LB4_DEFAULT.check().is_err());
+    V7Parameters::default().check().unwrap();
     V7Parameters::INNER_HIGH_ARITY_DEFAULT.check().unwrap();
     V7Parameters::INNER_ARITY16_DEFAULT.check().unwrap();
     V7Parameters::EP1_DEFAULT.check().unwrap();
@@ -5919,7 +5922,7 @@ mod tests {
       V7Parameters { max_log_arity: 4, ..V7Parameters::EP1_DEFAULT };
     assert!(bad_arity.check().is_err());
     let zero_arity =
-      V7Parameters { max_log_arity: 0, ..V7Parameters::INNER_DEFAULT };
+      V7Parameters { max_log_arity: 0, ..V7Parameters::INNER_ARITY16_DEFAULT };
     assert!(zero_arity.check().is_err());
     let bad_final_poly =
       V7Parameters { log_final_poly_len: 9, ..V7Parameters::EP1_DEFAULT };
@@ -5932,7 +5935,7 @@ mod tests {
     assert!(
       V7Parameters {
         commit_proof_of_work_bits: 1,
-        ..V7Parameters::INNER_DEFAULT
+        ..V7Parameters::INNER_ARITY16_DEFAULT
       }
       .check()
       .is_err()
@@ -5940,7 +5943,7 @@ mod tests {
     assert!(
       V7Parameters {
         commit_proof_of_work_bits: 16,
-        ..V7Parameters::INNER_DEFAULT
+        ..V7Parameters::INNER_ARITY16_DEFAULT
       }
       .check()
       .is_err()
@@ -5948,7 +5951,7 @@ mod tests {
     let inner_lb4 = V7Parameters {
       log_blowup: 4,
       num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
-      ..V7Parameters::INNER_DEFAULT
+      ..V7Parameters::INNER_ARITY16_DEFAULT
     };
     inner_lb4.check().unwrap();
     assert!(
@@ -7713,7 +7716,14 @@ mod tests {
 
   #[test]
   fn v7_device_guards_and_zk_seed_floor_and_canonical_decode() {
-    V7Parameters::INNER_LB4_DEFAULT.check().unwrap();
+    assert!(V7Parameters::INNER_LB4_DEFAULT.check().is_err());
+    V7Parameters {
+      log_blowup: 4,
+      num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
+      ..V7Parameters::INNER_ARITY16_DEFAULT
+    }
+    .check()
+    .unwrap();
     let (program, artifact) = fixture();
     let plan =
       TracePlan::new(&program, crate::trace::tests::activate(artifact))
@@ -7722,32 +7732,48 @@ mod tests {
 
     // Negative CUDA device rejected on both V7 and V7Zk.
     assert!(
-      V7Backend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(-1))
-        .is_err()
+      V7Backend::new_on_device(
+        &plan,
+        V7Parameters::INNER_ARITY16_DEFAULT,
+        Some(-1),
+      )
+      .is_err()
     );
     assert!(
-      V7ZkBackend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(-1))
-        .is_err()
+      V7ZkBackend::new_on_device(
+        &plan,
+        V7Parameters::INNER_ARITY16_DEFAULT,
+        Some(-1),
+      )
+      .is_err()
     );
     #[cfg(not(feature = "cuda"))]
     {
       assert!(
-        V7Backend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(0))
-          .is_err()
+        V7Backend::new_on_device(
+          &plan,
+          V7Parameters::INNER_ARITY16_DEFAULT,
+          Some(0),
+        )
+        .is_err()
       );
       assert!(
-        V7ZkBackend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(0))
-          .is_err()
+        V7ZkBackend::new_on_device(
+          &plan,
+          V7Parameters::INNER_ARITY16_DEFAULT,
+          Some(0),
+        )
+        .is_err()
       );
     }
 
     // Verification constructors default to CPU (`device() == None`).
     let v7_ver =
-      V7Backend::for_verification(&plan, V7Parameters::INNER_DEFAULT)
+      V7Backend::for_verification(&plan, V7Parameters::INNER_ARITY16_DEFAULT)
         .expect("v7 for_verification");
     assert_eq!(v7_ver.device(), None);
     let v7zk_ver =
-      V7ZkBackend::for_verification(&plan, V7Parameters::INNER_DEFAULT)
+      V7ZkBackend::for_verification(&plan, V7Parameters::INNER_ARITY16_DEFAULT)
         .expect("v7-zk for_verification");
     assert_eq!(v7zk_ver.device(), None);
 
