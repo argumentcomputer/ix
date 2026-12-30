@@ -1517,8 +1517,8 @@ so Lean's kernel checks mutual `Nat.brecOn` `.eq_def`s without reducing `Nat.bre
 theorem Ix.ConIx.brec_succ_gen_any {motive : Nat → Type}
     (F : (n : Nat) → Nat.below (motive := motive) n → motive n) (n : Nat) :
     ∃ rest : Nat.below (motive := motive) n,
-      @Nat.brecOn motive (n + 1) F =
-        F (n + 1) ⟨@Nat.brecOn motive n F, rest⟩ :=
+      @Nat.brecOn motive (Nat.succ n) F =
+        F (Nat.succ n) ⟨@Nat.brecOn motive n F, rest⟩ :=
   ⟨_, rfl⟩
 
 section RegisterHandWrittenEqDefs
@@ -1740,15 +1740,38 @@ private def registerNatBrecEqDef (fNames : Array Name) (targetIdx : Nat)
         return (hCongr, lhsCur, rhsCur)
       match succThmOpt with
       | none =>
+        let exPf := mkAppN (mkConst ``Ix.ConIx.brec_succ_gen_any) #[motive, F, fuel']
+        let restTy := mkApp2 (mkConst ``Nat.below [1]) motive fuel'
         let brecPrev := mkApp3 (mkConst ``Nat.brecOn [1]) motive fuel' F
-        let pArgs := used.map (mkPProdProj N brecPrev ·)
-        let cArgs := used.map (fun idx => prev[idx]!)
-        let (hCongr, lhsCur, rhsCur) ← buildCongr pArgs cArgs
-        let h1 := mkAppN (mkConst ``Eq.trans [resLvl]) #[resTy, lhsFull, lhsCur, rhsCur,
-          mkApp2 (mkConst ``Eq.refl [resLvl]) resTy lhsCur, hCongr]
-        let h2 := mkAppN (mkConst ``Eq.trans [resLvl]) #[resTy, lhsFull, rhsCur, bClean,
-          h1, mkApp2 (mkConst ``Eq.refl [resLvl]) resTy bClean]
-        mkLambdaFVars #[fuel'] h2
+        let brecSucc := mkApp3 (mkConst ``Nat.brecOn [1]) motive fSucc F
+        let targetProp ← mkEq lhsFull bClean
+        let pred ← withLocalDeclD `rest restTy fun rest => do
+          let belowVal := mkAppN (mkConst ``PProd.mk [1, 1]) #[motive.beta #[fuel'], restTy, brecPrev, rest]
+          let fApp := mkApp2 F fSucc belowVal
+          mkLambdaFVars #[rest] (← mkEq brecSucc fApp)
+        let inner ← withLocalDeclD `rest restTy fun rest => do
+          let belowVal := mkAppN (mkConst ``PProd.mk [1, 1]) #[motive.beta #[fuel'], restTy, brecPrev, rest]
+          let fApp := mkApp2 F fSucc belowVal
+          let hTy ← mkEq brecSucc fApp
+          withLocalDeclD `h hTy fun h => do
+            let tupTy := motive.beta #[fSucc]
+            let tupLvl ← getLevel tupTy
+            let projFn ← withLocalDeclD `tup tupTy fun tup => do
+              let p := if N == 1 then tup else mkPProdProj N tup targetIdx
+              mkLambdaFVars #[tup] (mkAppN p extraArgs)
+            let curH := mkAppN (mkConst ``congrArg [tupLvl, resLvl]) #[tupTy, resTy, brecSucc, fApp, projFn, h]
+            let midLhs := mkApp projFn fApp
+            let pArgs := used.map (mkPProdProj N brecPrev ·)
+            let cArgs := used.map (fun idx => prev[idx]!)
+            let (hCongr, lhsCur, rhsCur) ← buildCongr pArgs cArgs
+            let h1 := mkAppN (mkConst ``Eq.trans [resLvl]) #[resTy, lhsFull, midLhs, lhsCur, curH,
+              mkApp2 (mkConst ``Eq.refl [resLvl]) resTy lhsCur]
+            let h2 := mkAppN (mkConst ``Eq.trans [resLvl]) #[resTy, lhsFull, lhsCur, rhsCur, h1, hCongr]
+            let h3 := mkAppN (mkConst ``Eq.trans [resLvl]) #[resTy, lhsFull, rhsCur, bClean, h2,
+              mkApp2 (mkConst ``Eq.refl [resLvl]) resTy bClean]
+            mkLambdaFVars #[rest, h] h3
+        let elim := mkAppN (mkConst ``Exists.elim [1]) #[restTy, pred, targetProp, exPf, inner]
+        mkLambdaFVars #[fuel'] elim
       | some succThmName =>
         let some (.thmInfo sInfo) := env.find? succThmName | throwError "missing {succThmName}"
         let exPf := mkApp (mkConst succThmName) fuel'
@@ -1830,10 +1853,57 @@ run_cmd do
       `Ix.ConIx.oleanParseIndRecsLoop,
       `Ix.ConIx.cfkTranslateToScratchGo, `Ix.ConIx.cfkAnnotateScratchGoParam,
       `Ix.ConIx.cfkEnvExprMaxDeclLim, `Ix.ConIx.cfkRecRulesMaxDeclLim,
-      `Ix.ConIx.checkCfkBatchLoop, `Ix.ConIx.checkCfkOneTaskGo
+      `Ix.ConIx.checkNbECfkBatchLoop, `Ix.ConIx.checkNbECfkOneTaskGo,
+      `Ix.ConIx.hDomUsesOnlyNonProofGo, `Ix.ConIx.hComputeConstMaskLoop,
+      `Ix.ConIx.hRefineCallSiteMaskLoop, `Ix.ConIx.hEqCloGo,
+      `Ix.ConIx.hHasBVarAtGo, `Ix.ConIx.nbeExpandLetsDeep,
+      `Ix.ConIx.nbeLamPwFuel, `Ix.ConIx.nbeIsEquivLvlList,
+      `Ix.ConIx.nbeCheckPreAnnAppSpine
     ]
     for n in singles do
-      registerNatBrecEqDef #[n] 0
+      -- Only register if the compiled definition actually uses `Nat.brecOn` (simple recursions use `Nat.rec`).
+      let env ← getEnv
+      if let some (.defnInfo di) := env.find? n then
+        let hasBrec := Option.isSome <| di.value.find? (·.isConstOf ``Nat.brecOn)
+        if hasBrec then
+          registerNatBrecEqDef #[n] 0
+    -- Direct zero-translation NbE + Proof-Blanking mutual blocks (in exact Lean SCC `PProd` order):
+    let mutNbERed : Array Name := #[
+      `Ix.ConIx.nbeReduceNat, `Ix.ConIx.nbeWhnf, `Ix.ConIx.nbeWhnfCore,
+      `Ix.ConIx.nbeWhnfCoreStep, `Ix.ConIx.nbeIotaCertsSpine, `Ix.ConIx.nbeDefEq,
+      `Ix.ConIx.nbeDefEqCore, `Ix.ConIx.nbeDefEqStuck, `Ix.ConIx.nbeEtaCert,
+      `Ix.ConIx.nbeInferIO, `Ix.ConIx.nbeInferIOStep, `Ix.ConIx.nbeInferIOAppSpine,
+      `Ix.ConIx.nbeInferIOLamTele, `Ix.ConIx.nbeInferIOForallTele, `Ix.ConIx.nbeDefEqList,
+      `Ix.ConIx.nbeDefEqConstSpineMasked, `Ix.ConIx.nbeDefEqMaskedProofs,
+      `Ix.ConIx.nbeProofIrrel, `Ix.ConIx.nbeDefEqMaskedNonProof, `Ix.ConIx.nbeDefEqTele,
+      `Ix.ConIx.nbeStuckIrrel, `Ix.ConIx.nbeStructUnitCert, `Ix.ConIx.nbeStructEtaCertWith,
+      `Ix.ConIx.nbeStructEtaProjCerts, `Ix.ConIx.nbePropIrrel, `Ix.ConIx.nbeIotaRec,
+      `Ix.ConIx.nbeMajorToCtor, `Ix.ConIx.nbeWhnfBetaSpine, `Ix.ConIx.nbeWhnfLoop
+    ]
+    for idx in [0:mutNbERed.size] do
+      registerNatBrecEqDef mutNbERed idx
+    let mutNbEPreAnnCheck : Array Name := #[
+      `Ix.ConIx.nbeCheckPreAnn, `Ix.ConIx.nbeCheckPreAnnLamTele
+    ]
+    for idx in [0:mutNbEPreAnnCheck.size] do
+      registerNatBrecEqDef mutNbEPreAnnCheck idx
+    let mutNbEPreAnnInfer : Array Name := #[
+      `Ix.ConIx.nbeInferPreAnn, `Ix.ConIx.nbeInferPreAnnStep,
+      `Ix.ConIx.nbeInferPreAnnAppSpine, `Ix.ConIx.nbeInferPreAnnLamTele,
+      `Ix.ConIx.nbeInferPreAnnForallTele
+    ]
+    for idx in [0:mutNbEPreAnnInfer.size] do
+      registerNatBrecEqDef mutNbEPreAnnInfer idx
+    let mutNbEUnann : Array Name := #[
+      `Ix.ConIx.nbeCheckUnann, `Ix.ConIx.nbeCheckUnannAppSpine,
+      `Ix.ConIx.nbeAnnotInferUnann, `Ix.ConIx.nbeAnnotInferUnannStep,
+      `Ix.ConIx.nbeAnnotInferAppSpine, `Ix.ConIx.nbeInferUnann,
+      `Ix.ConIx.nbeInferUnannStep, `Ix.ConIx.nbeInferUnannLamTele,
+      `Ix.ConIx.nbeInferUnannForallTele, `Ix.ConIx.nbeInferUnannAppSpine,
+      `Ix.ConIx.nbeCheckUnannLamTele
+    ]
+    for idx in [0:mutNbEUnann.size] do
+      registerNatBrecEqDef mutNbEUnann idx
     registerNatBrecEqDef #[`Ix.ConIx.lvlLeqSplitParam, `Ix.ConIx.lvlLeqCore] 0
       (some `Ix.ConIx.lvlLeqSplitParam_succ_exp)
     registerNatBrecEqDef #[`Ix.ConIx.wmNatLit, `Ix.ConIx.wmRunLoop, `Ix.ConIx.wmFinishStuck, `Ix.ConIx.wmIota] 0

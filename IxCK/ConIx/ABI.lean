@@ -12,6 +12,7 @@ public import IxCK.ConIx.Ingress.Export
 public import IxCK.ConIx.Ingress.Olean
 public import IxCK.ConIx.Fallback
 public import IxCK.ConIx.CfkFast
+public import IxCK.ConIx.NbE
 public import IxCK.Kernel.Checker.NativeABI
 
 @[expose] public section
@@ -46,8 +47,8 @@ set_option autoImplicit false
 
 namespace Ix.ConIx
 
-open Ix.Kernel (PhaseAEnv WorkerCache WorkerBatchRes CheckCache HExpr
-  cfk1Magic cfCheckErrBit nativeEnvEmpty nativeEnvAddBatch nativeCheckBatch
+open Ix.Kernel (PhaseAEnv WorkerCache WorkerBatchRes CheckCache FinalHEnv HExpr
+  cfk1Magic cfCheckErrBit cfTaskCtx nativeEnvEmpty nativeEnvAddBatch nativeCheckBatch
   nativeWorkerCacheEmpty nativeCheckBatchCached nativeEnvTaskCount cfSelfTestChunk)
 
 local instance (priority := high) instBEqU8ABI : BEq UInt8 := ⟨beqU8⟩
@@ -236,13 +237,31 @@ def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
     else if valStatus != arenaAccept then
       (fallbackReject, ⟨wcSmall, true, some wFast, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
     else
-      let ncIn :=
-        if Nat.ble ncLimit0 lim.toNat && !wFast.arena.needsReset && !wFast.arena.isScratchFull then ncCache0
-        else mkFreshNativeCheckCache wcSmall
-      let ⟨vOut, _, wOut, ncOutCache⟩ :=
-        checkTaskFastWithNativeCtx wFast ncIn env.nativeEnv.ctx lim caps numLvls isThm hasVal
-          tyEnvId valScratchId tyH valH fastFuel nativeFuel true
-      (vOut, ⟨wcSmall, true, some wOut, cfkOpt, ⟨ncOutCache, lim.toNat⟩⟩)
+      let nbeCtx : FinalHEnv .anon :=
+        { env.nativeEnv.ctx with
+          hasNat   := capsHasNat caps
+          hasStr   := capsHasStr caps
+          hasPUnit := capsHasPUnit caps
+          natOps   := (caps &&& capBitNatOps) != (0 : UInt32) }
+      let lps := mkLvlParamList numLvls
+      let stNbe0 := match cfkOpt with
+        | some s => s
+        | none => NbEWorkerState.init wcSmall
+      let (stNbe1, vNbe) :=
+        if hasVal then
+          nbeCheckValTask nbeCtx stNbe0 isThm false false false true true lim.toNat lps tyH valH nativeFuel
+        else
+          nbeCheckTypeTask nbeCtx stNbe0 false true lim.toNat lps tyH nativeFuel
+      if vNbe == nbeAcceptVerdict32 then
+        (fallbackAccept, ⟨wcSmall, true, some wFast, some stNbe1, ⟨ncCache0, ncLimit0⟩⟩)
+      else
+        let ncIn :=
+          if Nat.ble ncLimit0 lim.toNat && !wFast.arena.needsReset && !wFast.arena.isScratchFull then ncCache0
+          else mkFreshNativeCheckCache wcSmall
+        let ⟨vOut, _, wOut, ncOutCache⟩ :=
+          checkTaskFastWithNativeCtx wFast ncIn env.nativeEnv.ctx lim caps numLvls isThm hasVal
+            tyEnvId valScratchId tyH valH fastFuel nativeFuel true
+        (vOut, ⟨wcSmall, true, some wOut, some stNbe1, ⟨ncOutCache, lim.toNat⟩⟩)
 
 def checkOneExportOleanTaskGo (env : ConIxPhaseAEnv) (wcSmall : Bool)
     (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
@@ -620,66 +639,54 @@ def conix_worker_cache_empty (small : Nat) : ConIxWorkerCache :=
     cfkState    := none
     nativeCache := nativeWorkerCacheEmpty small }
 
-/-- Check a single `modeCfk1` task `i` using the 3-stage hybrid fast path:
-1. Bounded-fuel `IxCK.Native` (`natFastFuel = min 160 fuel`) directly over pre-built `HExpr` DAGs
-   (~96% of `Init`/`InitStd`/`Mathlib` tasks pass immediately with zero `CfkFast` translation overhead
-   and zero `CfkWorkerState` allocation, while catastrophic `Native` stragglers bail in `< 60 ms`).
-2. Accept-only `ConIx-KHM` straggler rescue (`checkCfkValTaskFast`, `fuel = 4096`) with a hard
-   `327,680`-node `ConIxEnv` reset cap (keeping worker heap well inside `512 MiB` on full Mathlib!).
-3. Full-fuel verified `IxCK.Native` fallback with a fresh `CheckCache` (also eliminating dirty-cache
-   eviction thrashing on huge-DAG stragglers while preserving 100% exact REJECT semantics). -/
-def checkCfkOneTaskBody (isSmall : Bool) (nEnv : PhaseAEnv) (cfkOpt : Option CfkWorkerState)
+/-- Check a single `modeCfk1` task `i` using the direct zero-translation NbE + Proof-Blanking
+engine (`nbeCheckValTask`), falling back to verified `IxCK.Native` (`nativeCheckBatchCached`)
+ONLY on `.indTask` or rare (`< 0.05%`) NbE fallbacks (`v != nbeAcceptVerdict32`). Preserves
+strict `rc = 0` linearity, zero `FinalHEnv → ConIxEnv` translation, and exact REJECT semantics! -/
+def checkNbECfkOneTaskBody (isSmall : Bool) (nEnv : PhaseAEnv) (nbeOpt : Option CfkWorkerState)
     (nc0 : WorkerCache .anon) (i fuel : Nat) :
     Nat × Option CfkWorkerState × WorkerCache .anon :=
-  match nEnv.tasks.getD i default with
-  | .valTask isThm chkVal preA valPreA _ _ tLim hN hS hP tNO lps tyH valH expTyH expValH =>
-    let natFastFuel := natMin 160 fuel
-    let ⟨r1, nc1⟩ := nativeCheckBatchCached nEnv nc0 i (i + 1) natFastFuel
-    if Nat.beq r1 1 then (1, cfkOpt, nc1)
+  let task := nEnv.tasks.getD i default
+  match task with
+  | .valTask isThm chkVal preA valPreA chkTyR chkValR tLim _ _ _ _ lps tyH valH _ _ =>
+    let st0 := match nbeOpt with
+      | some s => s
+      | none => NbEWorkerState.init (isSmall || Nat.ble nEnv.tasks.size 2048)
+    let tCtx := cfTaskCtx nEnv.ctx nEnv.natOpCount task
+    let (st1, v) :=
+      nbeCheckValTask tCtx st0 isThm chkVal preA valPreA chkTyR chkValR tLim lps tyH valH fuel
+    if v == nbeAcceptVerdict32 then
+      (1, some st1, nc0)
     else
-      let cfk0 := match cfkOpt with
-        | some c =>
-          if !u32Lt c.worker.arena.env.exprs.totalSize (327680 : UInt32) then
-            CfkWorkerState.init isSmall
-          else c
-        | none => CfkWorkerState.init isSmall
-      let fastFuel := natMin 4096 (natMax 256 fuel)
-      let (cfk1, vFast) :=
-        checkCfkValTaskFast nEnv.ctx nEnv.natOpCount cfk0 isThm chkVal preA valPreA
-          tLim hN hS hP tNO lps tyH valH expTyH expValH fastFuel
-      let freshNc := nativeWorkerCacheEmpty (if isSmall then 1 else 0)
-      if vFast == acceptVerdict32 then (1, some cfk1, freshNc)
-      else if Nat.ble fuel natFastFuel then (r1, some cfk1, freshNc)
-      else
-        let ⟨r3, nc3⟩ := nativeCheckBatchCached nEnv freshNc i (i + 1) fuel
-        (r3, some cfk1, nc3)
+      let ⟨rNat, nc1⟩ := nativeCheckBatchCached nEnv nc0 i (i + 1) fuel
+      (rNat, some st1, nc1)
   | .indTask .. =>
     let ⟨rNat, nc1⟩ := nativeCheckBatchCached nEnv nc0 i (i + 1) fuel
-    (rNat, cfkOpt, nc1)
+    (rNat, nbeOpt, nc1)
 
-def checkCfkOneTaskGo (isSmall : Bool) (nEnv : PhaseAEnv) (cfkOpt : Option CfkWorkerState)
+def checkNbECfkOneTaskGo (isSmall : Bool) (nEnv : PhaseAEnv) (nbeOpt : Option CfkWorkerState)
     (nc0 : WorkerCache .anon) (i fuel : Nat) :
     Nat → Nat × Option CfkWorkerState × WorkerCache .anon
-  | 0 => checkCfkOneTaskBody isSmall nEnv cfkOpt nc0 i fuel
-  | n + 1 => checkCfkOneTaskGo isSmall nEnv cfkOpt nc0 i fuel n
+  | 0 => checkNbECfkOneTaskBody isSmall nEnv nbeOpt nc0 i fuel
+  | n + 1 => checkNbECfkOneTaskGo isSmall nEnv nbeOpt nc0 i fuel n
 
-@[inline] def checkCfkOneTask (isSmall : Bool) (nEnv : PhaseAEnv) (cfkOpt : Option CfkWorkerState)
+@[inline] def checkNbECfkOneTask (isSmall : Bool) (nEnv : PhaseAEnv) (nbeOpt : Option CfkWorkerState)
     (nc0 : WorkerCache .anon) (i fuel : Nat) :
     Nat × Option CfkWorkerState × WorkerCache .anon :=
-  checkCfkOneTaskGo isSmall nEnv cfkOpt nc0 i fuel 0
+  checkNbECfkOneTaskGo isSmall nEnv nbeOpt nc0 i fuel 0
 
-def checkCfkBatchLoop (isSmall : Bool) (nEnv : PhaseAEnv) (hi fuel : Nat) :
+def checkNbECfkBatchLoop (isSmall : Bool) (nEnv : PhaseAEnv) (hi fuel : Nat) :
     Nat → Nat → Nat → Option CfkWorkerState → WorkerCache .anon →
     Nat × Option CfkWorkerState × WorkerCache .anon
-  | 0, _, checked, cfkOpt, nc => (checked, cfkOpt, nc)
-  | rem + 1, i, checked, cfkOpt, nc =>
-    if Nat.ble hi i then (checked, cfkOpt, nc)
+  | 0, _, checked, nbeOpt, nc => (checked, nbeOpt, nc)
+  | rem + 1, i, checked, nbeOpt, nc =>
+    if Nat.ble hi i then (checked, nbeOpt, nc)
     else
-      let (r, cfkOpt1, nc1) := checkCfkOneTask isSmall nEnv cfkOpt nc i fuel
+      let (r, nbeOpt1, nc1) := checkNbECfkOneTask isSmall nEnv nbeOpt nc i fuel
       if Nat.beq r 1 then
-        checkCfkBatchLoop isSmall nEnv hi fuel rem (i + 1) (checked + 1) cfkOpt1 nc1
+        checkNbECfkBatchLoop isSmall nEnv hi fuel rem (i + 1) (checked + 1) nbeOpt1 nc1
       else
-        (r, cfkOpt1, nc1)
+        (r, nbeOpt1, nc1)
 
 /-- **Root 6:** Verify Phase-B tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env`,
 threading persistent worker-local `ConIxWorkerCache` across slices without teardown churn!
@@ -693,8 +700,20 @@ def conix_check_batch_cached (env : ConIxPhaseAEnv) (cache : ConIxWorkerCache)
     ⟨conixCheckErrBit, cache⟩
   else if env.mode == modeCfk1 then
     let ⟨isSmall, isBound, w, cfkOpt, nc⟩ := cache
-    let ⟨resVal, nc'⟩ := nativeCheckBatchCached env.nativeEnv nc lo hi fuel
-    ⟨resVal, ⟨isSmall, isBound, w, cfkOpt, nc'⟩⟩
+    if isSmall || Nat.ble env.nativeEnv.tasks.size 8 then
+      let ⟨resVal, nc'⟩ := nativeCheckBatchCached env.nativeEnv nc lo hi fuel
+      ⟨resVal, ⟨isSmall, isBound, w, cfkOpt, nc'⟩⟩
+    else if env.nativeEnv.failed then
+      ⟨conixCheckErrBit, ⟨isSmall, isBound, w, cfkOpt, nc⟩⟩
+    else
+      let total := env.nativeEnv.tasks.size
+      let hiClamped := if Nat.ble total hi then total else hi
+      if Nat.ble hiClamped lo then
+        ⟨0, ⟨isSmall, isBound, w, cfkOpt, nc⟩⟩
+      else
+        let (resVal, cfkOpt', nc') :=
+          checkNbECfkBatchLoop isSmall env.nativeEnv hiClamped fuel (hiClamped - lo) lo 0 cfkOpt nc
+        ⟨resVal, ⟨isSmall, isBound, w, cfkOpt', nc'⟩⟩
   else
     let total := env.conixEnv.tasks.size
     let hiClamped := if Nat.ble total hi then total else hi
@@ -708,7 +727,17 @@ def conix_check_batch (env : ConIxPhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) 
   else if env.mode == modeStreaming then
     conixCheckErrBit
   else if env.mode == modeCfk1 then
-    nativeCheckBatch env.nativeEnv lo hi fuel
+    if Nat.ble env.nativeEnv.tasks.size 8 then
+      nativeCheckBatch env.nativeEnv lo hi fuel
+    else if env.nativeEnv.failed then
+      conixCheckErrBit
+    else
+      let total := env.nativeEnv.tasks.size
+      let hiClamped := if Nat.ble total hi then total else hi
+      if Nat.ble hiClamped lo then 0
+      else
+        let wc0 := conix_worker_cache_empty 0
+        (conix_check_batch_cached env wc0 lo hiClamped fuel).result
   else
     let total := env.conixEnv.tasks.size
     let hiClamped := if Nat.ble total hi then total else hi

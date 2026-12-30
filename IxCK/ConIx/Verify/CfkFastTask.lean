@@ -3179,7 +3179,7 @@ theorem cfkAnnotateScratchGo_sound {envAt : UInt32 → Env .anon}
 
 /-- Persistent worker-local invariant for `CfkWorkerState` against `(ctx, envAt)`. -/
 structure CfkWorkerStateInv (ctx : FinalHEnv .anon) (envAt : UInt32 → Env .anon)
-    (st : CfkWorkerState) : Prop where
+    (st : CfkArenaState) : Prop where
   workerInv  : WorkerInv envAt st.worker
   mirrorInv  : CfkMirrorInv ctx envAt st.worker.arena.env st.keyMap st.nextUserCid st.envMemo
   emSizes    : st.exprMemo.hashesLo.size = st.exprMemo.stamps.size ∧
@@ -3197,13 +3197,13 @@ private theorem preInternParamsLoop_spec {ctx : FinalHEnv .anon} {envAt : UInt32
     (hctx : CfkCtxSpec ctx envAt) :
     ∀ (rem i : Nat) (ce : ConIxEnv) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo),
       CfkMirrorInv ctx envAt ce km nuc enm →
-      let ce' : ConIxEnv := ⟨CfkWorkerState.preInternParamsLoop rem i ce.levels,
+      let ce' : ConIxEnv := ⟨CfkArenaState.preInternParamsLoop rem i ce.levels,
         ce.exprs, ce.consts, ce.recRules, ce.projTbls, ce.tasks, ce.constKeys, ce.failed⟩
       CfkMirrorInv ctx envAt ce' km nuc enm
   | 0, _, ce, km, nuc, enm, hinv => by
-    cases ce; unfold CfkWorkerState.preInternParamsLoop; exact hinv
+    cases ce; unfold CfkArenaState.preInternParamsLoop; exact hinv
   | rem + 1, i, ce, km, nuc, enm, hinv => by
-    unfold CfkWorkerState.preInternParamsLoop; dsimp only
+    unfold CfkArenaState.preInternParamsLoop; dsimp only
     have hmp := EnvLevelSoA.mkParam_spec hinv.envInv (UInt32.ofNat i)
     rcases hr : ce.levels.mkParam (UInt32.ofNat i) with ⟨el1, uid⟩
     rw [hr] at hmp; dsimp only at hmp ⊢
@@ -3324,10 +3324,10 @@ private theorem conIxEnv_empty_cfkMirrorInv {ctx : FinalHEnv .anon} {envAt : UIn
       rw [hkey0 c, cidToRole?_none_of_ge_64 hge]; exact isConIxEmptyKey_conIxEmptyKey c.toNat⟩
     enmInv := hExprScratchMemo_empty_inv enmCap 8 (EnvMemoPred ce0) (1 : UInt32) }
 
-theorem CfkWorkerState.init_inv {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .anon}
+theorem CfkArenaState.init_inv {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .anon}
     (hctx : CfkCtxSpec ctx envAt) (isSmall : Bool) :
-    CfkWorkerStateInv ctx envAt (CfkWorkerState.init isSmall) := by
-  unfold CfkWorkerState.init; dsimp only
+    CfkWorkerStateInv ctx envAt (CfkArenaState.init isSmall) := by
+  unfold CfkArenaState.init; dsimp only
   have hmir0 := conIxEnv_empty_cfkMirrorInv hctx (if isSmall then 128 else 1024)
     (if isSmall then 256 else 4096) (if isSmall then 256 else 2048) (if isSmall then 512 else 16384)
   have hmir1 := preInternParamsLoop_spec hctx 8 0 _ _ _ _ hmir0
@@ -3456,7 +3456,7 @@ private theorem checkValTaskFast_ext_post {envAt : UInt32 → Env .anon}
 
 private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .anon}
     {envNatOpCount tLim tNatOpCount fastFuel fuelNS fuelT fuelA : Nat}
-    {st : CfkWorkerState} {isThm checkValEq preAnn valPreAnn hN hS hP : Bool}
+    {st : CfkArenaState} {isThm checkValEq preAnn valPreAnn hN hS hP : Bool}
     {lps : List LevelParam} {tyH valH expectedTyH expectedValH : HExpr .anon}
     (hctx : CfkCtxSpec ctx envAt)
     (hst : CfkWorkerStateInv ctx envAt st)
@@ -3515,7 +3515,7 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
               (QA : UInt32 → UInt32 → UInt32 → UInt32 → Prop),
               HExprScratchMemoInv em0 Q mEp ∧ HExprScratchMemoBounded em0 mEp ∧ am0.Inv QA mEp := by
           rcases st with ⟨w0, km0a, nuc0a, em0a, enm0a, am0a, ep0a⟩
-          unfold CfkWorkerState.bumpMemoEpoch; dsimp only at hst ⊢
+          unfold CfkArenaState.bumpMemoEpoch; dsimp only at hst ⊢
           have hneSpec := nextEpoch_spec ep0a
           rcases hneEq : nextEpoch ep0a with ⟨mEp, wrapped⟩
           rw [hneEq] at hneSpec; dsimp only at hneSpec ⊢
@@ -3983,7 +3983,7 @@ Preserves `CfkWorkerStateInv ctx envAt` on EVERY call (accept OR fallback), and 
 `envAt (UInt32.ofNat tLim)`! -/
 theorem checkCfkValTaskFast_sound {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .anon}
     {envNatOpCount tLim tNatOpCount fastFuel : Nat}
-    {st : CfkWorkerState} {isThm checkValEq preAnn valPreAnn hN hS hP : Bool}
+    {st : CfkArenaState} {isThm checkValEq preAnn valPreAnn hN hS hP : Bool}
     {lps : List LevelParam} {tyH valH expectedTyH expectedValH : HExpr .anon}
     (hctx : CfkCtxSpec ctx envAt)
     (hst : CfkWorkerStateInv ctx envAt st)

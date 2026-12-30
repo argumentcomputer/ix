@@ -4,6 +4,10 @@ public import IxCK.ConIx.Table
 public import IxCK.ConIx.Arena
 public import IxCK.ConIx.Mask
 public import IxCK.ConIx.ProofBlank
+public import IxCK.ConIx.ProofBlankHExpr
+public import IxCK.ConIx.NbECache
+public import IxCK.ConIx.NbERed
+public import IxCK.ConIx.NbE
 public import IxCK.ConIx.ScopedFVar
 public import IxCK.ConIx.Machine
 public import IxCK.ConIx.LazySpine

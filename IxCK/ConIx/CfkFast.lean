@@ -7,6 +7,7 @@ public import IxCK.ConIx.ScopedFVar
 public import IxCK.ConIx.Machine
 public import IxCK.ConIx.Fast
 public import IxCK.ConIx.Fallback
+public import IxCK.ConIx.NbECache
 public import IxCK.Kernel.Checker.NativeABI
 
 @[expose] public section
@@ -354,7 +355,7 @@ end HExprScratchMemo
 
 /-! ## Persistent Per-Worker `CFK1` Fast-Path State -/
 
-structure CfkWorkerState where
+structure CfkArenaState where
   worker      : ConIxWorker
   keyMap      : CfkKeyMap
   nextUserCid : ConstId
@@ -364,7 +365,7 @@ structure CfkWorkerState where
   memoEpoch   : UInt32
   deriving Inhabited
 
-namespace CfkWorkerState
+namespace CfkArenaState
 
 def preInternParamsLoop : Nat → Nat → EnvLevelSoA → EnvLevelSoA
   | 0, _, el => el
@@ -372,7 +373,7 @@ def preInternParamsLoop : Nat → Nat → EnvLevelSoA → EnvLevelSoA
     let (el1, _) := el.mkParam (UInt32.ofNat i)
     preInternParamsLoop rem (i + 1) el1
 
-def init (isSmall : Bool) : CfkWorkerState :=
+def init (isSmall : Bool) : CfkArenaState :=
   let env0 := ConIxEnv.empty (if isSmall then 128 else 1024) (if isSmall then 256 else 4096)
   let ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩ := env0
   let env1 : ConIxEnv := ⟨preInternParamsLoop 8 0 el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩
@@ -387,13 +388,17 @@ def init (isSmall : Bool) : CfkWorkerState :=
     annotMemo   := EpochMap32.empty (if isSmall then 512 else 4096) 8
     memoEpoch   := initEpoch32 }
 
-@[inline] def bumpMemoEpoch (st : CfkWorkerState) : CfkWorkerState :=
+@[inline] def bumpMemoEpoch (st : CfkArenaState) : CfkArenaState :=
   let ⟨w, km, nuc, em, enm, am, ep⟩ := st
   let (ep', wrapped) := nextEpoch ep
   if wrapped then ⟨w, km, nuc, em.clearStamps, enm, am.clearStamps, ep'⟩
   else ⟨w, km, nuc, em, enm, am, ep'⟩
 
-end CfkWorkerState
+end CfkArenaState
+
+/-- Live per-worker `CFK1` state stored in `ConIxWorkerCache.cfkState`:
+direct zero-translation `NbEWorkerState` (preserving `ConIxWorkerCache` ABI compatibility). -/
+abbrev CfkWorkerState := NbEWorkerState
 
 /-! ## Step-Exact `capsSnap` Construction for `modeCfk1` -/
 
@@ -1473,10 +1478,10 @@ Purely produces an untrusted candidate `valId'` which `checkValTaskFast` then ce
 
 /-- Parameterized core of `checkCfkValTaskFast` (inlined identically at `63 / 4096 / 512`). -/
 @[inline] def checkCfkValTaskFastParam (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
-    (st : CfkWorkerState) (isThm checkValEq preAnn valPreAnn : Bool)
+    (st : CfkArenaState) (isThm checkValEq preAnn valPreAnn : Bool)
     (tLim : Nat) (hN hS hP : Bool) (tNatOpCount : Nat)
     (lps : List LevelParam) (tyH valH expectedTyH expectedValH : HExpr .anon)
-    (fastFuel fuelNS fuelT fuelA : Nat) : CfkWorkerState × UInt32 :=
+    (fastFuel fuelNS fuelT fuelA : Nat) : CfkArenaState × UInt32 :=
   if !natListNodupFO lps || !Nat.blt lps.length 65536 || !preAnn || !hexprEqFO tyH expectedTyH || !Nat.blt tLim 0x100000000 then
     (st, fallbackVerdict32)
   else if checkValEq && (!valPreAnn || !hexprEqFO valH expectedValH) then
@@ -1529,10 +1534,10 @@ Purely produces an untrusted candidate `valId'` which `checkValTaskFast` then ce
 Returns `(st', acceptVerdict32)` ONLY on 100% sound verification, else `(st', fallbackVerdict32)`
 so `ABI.lean` delegates cleanly to verified `checkHDeclPairCachedExpected`! -/
 def checkCfkValTaskFast (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
-    (st : CfkWorkerState) (isThm checkValEq preAnn valPreAnn : Bool)
+    (st : CfkArenaState) (isThm checkValEq preAnn valPreAnn : Bool)
     (tLim : Nat) (hN hS hP : Bool) (tNatOpCount : Nat)
     (lps : List LevelParam) (tyH valH expectedTyH expectedValH : HExpr .anon)
-    (fastFuel : Nat) : CfkWorkerState × UInt32 :=
+    (fastFuel : Nat) : CfkArenaState × UInt32 :=
   checkCfkValTaskFastParam ctx envNatOpCount st isThm checkValEq preAnn valPreAnn
     tLim hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel 63 4096 512
 

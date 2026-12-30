@@ -1,6 +1,7 @@
 module
 
 public import IxCK.ConIx.Verify.CfkFastTask
+public import IxCK.ConIx.Verify.NbESound
 public import IxCK.ConIx.ABI
 public import IxCK.Kernel.Verify.Cached.NativeABIRef
 import IxCK.Kernel.Model.Inductives.WrapModel
@@ -15,22 +16,23 @@ import all IxCK.Kernel.Checker.NativeABI
 public section
 
 /-!
-# End-to-End ZFC+ω Soundness of `CFK1` `ConIx-KHM` Fast Path (`IxCK.ConIx.Verify.CfkFastSound`)
+# End-to-End ZFC+ω Soundness of `CFK1` Direct NbE + Proof-Blanking Fast Path (`IxCK.ConIx.Verify.CfkFastSound`)
 
 Completes the machine-checked ZFC+ω soundness proof for the live `modeCfk1` fast path in
-`IxCK.ConIx.ABI` (`conix_check_batch` / `conix_check_batch_cached` → `checkCfkBatchLoop` →
-`checkCfkValTaskFast` + `IxCK.Native` fallback) covering **ALL** task counts
+`IxCK.ConIx.ABI` (`conix_check_batch` / `conix_check_batch_cached` → `checkNbECfkBatchLoop` →
+`nbeCheckValTask` + `IxCK.Native` fallback) covering **ALL** task counts
 (`tasks.size < cfCheckErrBit`, both `≤ 8` and `> 8`!):
-* **Section 6 (`cfkMirrorConst_prefix_eq` & `checkCfkBatchLoop_sound`):** Exact
-  `FinalHEnvPrefix` invariance of `cfkMirrorConst`, `cfkTranslateToScratchGo`,
-  `computeCfkCapsSnap`, `cfkEagerNatSuccStep`, and `checkCfkValTaskFast`, plus non-circular
-  task-index provenance `CfkStateProv` and full `checkCfkBatchLoop` soundness.
-* **Section 7 (`cfkEnvAtOfCtx` & `phaseATrace_replay_cfk_envModelT`):** Zero-circularity
-  prefix timeline `cfkEnvAtOfCtx gFinal.ctx` + forward `PhaseATrace` replay accepting BOTH
-  `ConIx-KHM` fast-path (`CfkFastTaskAccepted`) AND verified `IxCK.Native` (`TaskAccepted`)
-  tasks into `EnvModelT V .verified envMod`.
+* **Section 6 (`NbEStateProv`, `NbEFastTaskAccepted`, & `checkNbECfkBatchLoop_sound`):**
+  Non-circular task-index provenance for persistent cross-task `NbEWorkerState` + hybrid
+  `CfkCacheProv` and full `checkNbECfkBatchLoop` soundness.
+* **Section 7 (`cfkEnvAtOfCtx`, `nbETimeline_of_cfkEnvAtOfCtx`, `nbETaskCtx_of_cfkEnvAtOfCtx`,
+  & `phaseATrace_replay_cfk_envModelT`):** Zero-circularity prefix timeline
+  `cfkEnvAtOfCtx gFinal.ctx` + forward `PhaseATrace` replay accepting BOTH direct zero-translation
+  NbE (`NbEFastTaskAccepted`) AND verified `IxCK.Native` (`CfkNativeTaskAccepted`) tasks directly
+  into `EnvModelT V .verified envMod` via `rulesJ` (ZERO arena translation, ZERO `cfkRenJ`!).
 * **Section 8 (Headline All-Task-Count Capstones & Axiom Fences):**
   `cfkFastABI_of_tasksAccepted`, `cfkFastABI_batchLoop_has_model`,
+  `conIxABI_cfk1_cached_has_model_direct`, `conIxABI_cfk1_has_model_direct`,
   `conIxABI_cfk1_has_model_all`, `conIxABI_cfk1_cached_has_model_all`,
   `conIxABI_cfk1_no_proof_of_False_all`, and `conIxABI_cfk1_no_proof_of_Empty_all`,
   fenced strictly to `⊆ [propext, Classical.choice, Quot.sound]`.
@@ -99,14 +101,6 @@ private theorem cfkS_if_neg {α : Sort _} {c : Prop} [Decidable c] {a b : α} (h
   · exact absurd hc h
   · simp only [hc, ↓reduceIte]
 
-private theorem ite_congr_else {α : Type _} (c : Bool) (t e₁ e₂ : α) (h : e₁ = e₂) :
-    (if c = true then t else e₁) = (if c = true then t else e₂) := by
-  cases c <;> simp only [Bool.false_eq_true, ↓reduceIte, h]
-
-private theorem ite_congr_then {α : Type _} (c : Bool) (t₁ t₂ e : α) (h : t₁ = t₂) :
-    (if c = true then t₁ else e) = (if c = true then t₂ else e) := by
-  cases c <;> simp only [Bool.false_eq_true, ↓reduceIte, h]
-
 private theorem cfkS_ble_false_of_gt {a b : Nat} (h : b < a) : Nat.ble a b = false := by
   cases hb : Nat.ble a b with
   | false => rfl
@@ -125,552 +119,52 @@ private theorem cfkS_beqU32_eq_true (a b : UInt32) : (a == b) = true ↔ a = b :
   · intro h; exact cfkS_u32_eq_of_toNat (Nat.eq_of_beq_eq_true h)
   · intro h; subst h; exact Nat.beq_refl _
 
-/-! ## Section 6: `FinalHEnvPrefix` Invariance & `checkCfkBatchLoop_sound` -/
+/-! ## Section 6: Direct NbE Provenance & `checkNbECfkBatchLoop_sound` -/
 
 private theorem hConstInfo_toConstInfo_name (hci : HConstInfo .anon) :
     hci.toConstInfo.name = hci.name := by
   cases hci <;> rfl
 
-theorem finalHEnv_hasAt_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ ceilLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : ceilLim ≤ lim₁) (k : Key .anon) :
-    ctx₂.hasAt ceilLim k = ctx₁.hasAt ceilLim k := by
-  have hfsEq : ∀ (ctx : FinalHEnv .anon),
-      ctx.hasAt ceilLim k = match ctx.findSlot? k with | some p => Nat.ble p.1.toNat ceilLim | none => false := by
-    intro ctx; unfold FinalHEnv.hasAt FinalHEnv.findSlot?
-    cases k with
-    | role r => dsimp only; cases ctx.roles.getD r.toIdx none <;> rfl
-    | id i => dsimp only; rw [Ix.Kernel.KeyTable.hasWithin_eq]; cases ctx.table.findSlot? (.id i) <;> rfl
-    | aux b d => dsimp only; rw [Ix.Kernel.KeyTable.hasWithin_eq]; cases ctx.table.findSlot? (.aux b d) <;> rfl
-  rw [hfsEq ctx₁, hfsEq ctx₂]
-  cases hf1 : ctx₁.findSlot? k with
-  | some p => rw [hpref.findSlot_eq k p hf1]
-  | none =>
-    cases hf2 : ctx₂.findSlot? k with
-    | none => rfl
-    | some p =>
-      have hgt := hpref.findSlot_new_gt k p hf1 hf2
-      exact cfkS_ble_false_of_gt (by omega)
-
-/-- Four-way mutual `FinalHEnvPrefix` invariance for `cfkMirrorConst`, `cfkInternProjBodies`,
-`cfkInternRecRules`, and `cfkInternEnvExpr` at ANY `ceilLim ≤ lim₁`! -/
-theorem cfkMirror_prefix_mutual {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) :
-    ∀ (fuel : Nat),
-      (∀ (ceilLim : Nat), ceilLim ≤ lim₁ → ∀ k env km nuc enm,
-        cfkMirrorConst ctx₂ ceilLim fuel k env km nuc enm =
-        cfkMirrorConst ctx₁ ceilLim fuel k env km nuc enm) ∧
-      (∀ (ceilLim : Nat), ceilLim ≤ lim₁ → ∀ lps lpsTag bodies i env km nuc enm acc,
-        cfkInternProjBodies ctx₂ ceilLim lps lpsTag bodies fuel i env km nuc enm acc =
-        cfkInternProjBodies ctx₁ ceilLim lps lpsTag bodies fuel i env km nuc enm acc) ∧
-      (∀ (ceilLim : Nat), ceilLim ≤ lim₁ → ∀ lps lpsTag rP rules env km nuc enm buf,
-        cfkInternRecRules ctx₂ ceilLim lps lpsTag rP fuel rules env km nuc enm buf =
-        cfkInternRecRules ctx₁ ceilLim lps lpsTag rP fuel rules env km nuc enm buf) ∧
-      (∀ (ceilLim : Nat), ceilLim ≤ lim₁ → ∀ lps lpsTag e env km nuc enm budget,
-        cfkInternEnvExpr ctx₂ ceilLim lps lpsTag fuel e env km nuc enm budget =
-        cfkInternEnvExpr ctx₁ ceilLim lps lpsTag fuel e env km nuc enm budget)
-  | 0 => ⟨fun _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ => rfl,
-          fun _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ => rfl⟩
-  | fuel' + 1 => by
-    obtain ⟨ihM, ihP, ihR, ihE⟩ := cfkMirror_prefix_mutual hpref fuel'
-    refine ⟨?_, ?_, ?_, ?_⟩
-    · intro ceilLim hle k env km nuc enm
-      unfold cfkMirrorConst; dsimp only
-      apply ite_congr_else; apply ite_congr_else
-      cases hf1 : ctx₁.findSlot? k with
-      | none =>
-        cases hf2 : ctx₂.findSlot? k with
-        | none => rfl
-        | some p =>
-          rcases p with ⟨slot, hci⟩
-          have hgt := hpref.findSlot_new_gt k (slot, hci) hf1 hf2
-          have hbf : Nat.ble slot.toNat ceilLim = false := cfkS_ble_false_of_gt (by dsimp only at hgt; omega)
-          simp only [hbf, Bool.not_false, Bool.true_or, ↓reduceIte]
-      | some p =>
-        rcases p with ⟨slot, hci⟩
-        rw [hpref.findSlot_eq k (slot, hci) hf1]
-        dsimp only
-        cases hbd : (!Nat.ble slot.toNat ceilLim || slot == (0 : UInt32) ||
-            isReservedCfkEmptyKey k || !u32Lt nuc (0x10000000 : UInt32)) with
-        | true => simp only [↓reduceIte]
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          have hSlotLe : slot.toNat ≤ ceilLim := by
-            obtain ⟨h123, _⟩ := Bool.or_eq_false_iff.mp hbd
-            obtain ⟨h12, _⟩ := Bool.or_eq_false_iff.mp h123
-            obtain ⟨h1, _⟩ := Bool.or_eq_false_iff.mp h12
-            cases hb : Nat.ble slot.toNat ceilLim with
-            | true => exact Nat.le_of_ble_eq_true hb
-            | false => rw [hb] at h1; exact Bool.noConfusion h1
-          cases hci with
-          | projInfo _ => rfl
-          | axiomInfo cv =>
-            dsimp only; apply ite_congr_else
-            rw [ihE ceilLim hle]
-          | thmInfo cv _ =>
-            dsimp only; apply ite_congr_else
-            rw [ihE ceilLim hle]
-          | defnInfo cv valH hint =>
-            simp only [Ix.Kernel.HConstInfo.toConstantVal]
-            apply ite_congr_else
-            obtain ⟨okT, env1, km2, nuc2, enm1, tyId, bT, hT1⟩ :
-                ∃ a b c d e u v, cfkInternEnvExpr ctx₁ ceilLim cv.levelParams (cfkPackLpsTag cv.levelParams) fuel' cv.type
-                  (reserveCfkCid env km nuc k).1 (reserveCfkCid env km nuc k).2.1
-                  (reserveCfkCid env km nuc k).2.2.1 enm cfkEnvInternBudget = (a, b, c, d, e, u, v) :=
-              ⟨_, _, _, _, _, _, _, rfl⟩
-            simp only [ihE ceilLim hle, hT1]
-          | ctorInfo cv nP nF _ _ =>
-            simp only [Ix.Kernel.HConstInfo.toConstantVal]
-            apply ite_congr_else
-            simp only [ihE ceilLim hle]; rfl
-          | indInfo cv caps =>
-            simp only [Ix.Kernel.HConstInfo.toConstantVal]
-            apply ite_congr_else
-            obtain ⟨okT, env1, km2, nuc2, enm1, tyId, bT, hT1⟩ :
-                ∃ a b c d e u v, cfkInternEnvExpr ctx₁ ceilLim cv.levelParams (cfkPackLpsTag cv.levelParams) fuel' cv.type
-                  (reserveCfkCid env km nuc k).1 (reserveCfkCid env km nuc k).2.1
-                  (reserveCfkCid env km nuc k).2.2.1 enm cfkEnvInternBudget = (a, b, c, d, e, u, v) :=
-              ⟨_, _, _, _, _, _, _, rfl⟩
-            simp only [ihE ceilLim hle, hT1]
-            apply ite_congr_else
-            cases hpf1 : ctx₁.findSlot? (projTableName cv.name) with
-            | none =>
-              cases hpf2 : ctx₂.findSlot? (projTableName cv.name) with
-              | none => rfl
-              | some q =>
-                rcases q with ⟨pSlot, hciP⟩
-                have hgtP := hpref.findSlot_new_gt _ (pSlot, hciP) hpf1 hpf2
-                cases hciP with
-                | projInfo tbl =>
-                  have hbf : Nat.ble pSlot.toNat ceilLim = false := cfkS_ble_false_of_gt (by dsimp only at hgtP; omega)
-                  simp only [hbf, Bool.not_false, Bool.true_or, ↓reduceIte]
-                | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ => rfl
-            | some q =>
-              rcases q with ⟨pSlot, hciP⟩
-              rw [hpref.findSlot_eq _ (pSlot, hciP) hpf1]
-              cases hciP with
-              | projInfo tbl =>
-                dsimp only
-                cases hcf1 : ctx₁.findSlot? tbl.ctor with
-                | some rc =>
-                  rw [hpref.findSlot_eq _ rc hcf1]
-                  apply ite_congr_else
-                  rw [ihM ceilLim hle]
-                  rcases cfkMirrorConst ctx₁ ceilLim fuel' tbl.ctor _ km2 nuc2 enm1 with ⟨okC, env2, km3, nuc3, enm2, cCid⟩
-                  dsimp only; apply ite_congr_else
-                  rcases env2 with ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩
-                  dsimp only; apply ite_congr_else
-                  rw [ihP ceilLim hle]
-                | none =>
-                  cases hcf2 : ctx₂.findSlot? tbl.ctor with
-                  | none => simp only [Bool.not_false, Bool.or_true, Bool.true_or, ↓reduceIte]
-                  | some rc =>
-                    rcases rc with ⟨cs, hciC⟩
-                    have hgtC := hpref.findSlot_new_gt _ (cs, hciC) hcf1 hcf2
-                    cases hciC with
-                    | ctorInfo cvC _ _ _ _ =>
-                      dsimp only
-                      have hbf : Nat.ble cs.toNat ceilLim = false := cfkS_ble_false_of_gt (by dsimp only at hgtC; omega)
-                      simp only [hbf, Bool.false_and, Bool.not_false, Bool.or_true, Bool.true_or, ↓reduceIte]
-                    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ _ | projInfo _ =>
-                      simp only [Bool.not_false, Bool.or_true, Bool.true_or, ↓reduceIte]
-              | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ => rfl
-          | recInfo cv mI rP rules isK =>
-            simp only [Ix.Kernel.HConstInfo.toConstantVal]
-            apply ite_congr_else
-            obtain ⟨okT, env1, km2, nuc2, enm1, tyId, bT, hT1⟩ :
-                ∃ a b c d e u v, cfkInternEnvExpr ctx₁ ceilLim cv.levelParams (cfkPackLpsTag cv.levelParams) fuel' cv.type
-                  (reserveCfkCid env km nuc k).1 (reserveCfkCid env km nuc k).2.1
-                  (reserveCfkCid env km nuc k).2.2.1 enm cfkEnvInternBudget = (a, b, c, d, e, u, v) :=
-              ⟨_, _, _, _, _, _, _, rfl⟩
-            simp only [ihE ceilLim hle, hT1]
-            apply ite_congr_else
-            apply ite_congr_else
-            have hRecEq :
-                (if Nat.ble rP mI && cfkRecRulesUniqueCtors rules then
-                  cfkInternRecRules ctx₂ slot.toNat cv.levelParams (cfkPackLpsTag cv.levelParams) rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
-                 else (false, env1, km2, nuc2, enm1, RecRuleSoA.empty 0)) =
-                (if Nat.ble rP mI && cfkRecRulesUniqueCtors rules then
-                  cfkInternRecRules ctx₁ slot.toNat cv.levelParams (cfkPackLpsTag cv.levelParams) rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
-                 else (false, env1, km2, nuc2, enm1, RecRuleSoA.empty 0)) :=
-              ite_congr_then _ _ _ _ (ihR slot.toNat (by omega) _ _ _ _ _ _ _ _ _)
-            rw [hRecEq]
-    · intro ceilLim hle lps lpsTag bodies i env km nuc enm acc
-      unfold cfkInternProjBodies; dsimp only
-      apply ite_congr_else
-      rw [ihE ceilLim hle]
-      rcases cfkInternEnvExpr ctx₁ ceilLim lps lpsTag fuel' (bodies.getD i HExpr.dummy) env km nuc enm cfkEnvInternBudget with
-        ⟨okB, env1, km1, nuc1, enm1, bid, _⟩
-      dsimp only; apply ite_congr_else
-      exact ihP ceilLim hle _ _ _ _ _ _ _ _ _
-    · intro ceilLim hle lps lpsTag rP rules env km nuc enm buf
-      unfold cfkInternRecRules; dsimp only
-      cases rules with
-      | nil => rfl
-      | cons rl rest =>
-        dsimp only
-        cases hf1 : ctx₁.findSlot? rl.ctor with
-        | some p =>
-          rw [hpref.findSlot_eq _ p hf1]
-          apply ite_congr_else
-          rw [ihM ceilLim hle]
-          rcases cfkMirrorConst ctx₁ ceilLim fuel' rl.ctor env km nuc enm with ⟨okC, env1, km1, nuc1, enm1, cCid⟩
-          dsimp only; apply ite_congr_else
-          rw [ihE ceilLim hle]
-          rcases cfkInternEnvExpr ctx₁ ceilLim lps lpsTag fuel' rl.rhs env1 km1 nuc1 enm1 cfkEnvInternBudget with
-            ⟨okR, env2, km2, nuc2, enm2, rhsId, _⟩
-          dsimp only; apply ite_congr_else
-          exact ihR ceilLim hle _ _ _ _ _ _ _ _ _
-        | none =>
-          cases hf2 : ctx₂.findSlot? rl.ctor with
-          | none => simp only [Bool.not_false, Bool.or_true, ↓reduceIte]
-          | some p =>
-            rcases p with ⟨cSlot, hciC⟩
-            have hgt := hpref.findSlot_new_gt _ (cSlot, hciC) hf1 hf2
-            cases hciC with
-            | ctorInfo cvC _ _ _ _ =>
-              dsimp only
-              have hbf : Nat.ble cSlot.toNat ceilLim = false := cfkS_ble_false_of_gt (by dsimp only at hgt; omega)
-              simp only [hbf, Bool.false_and, Bool.not_false, Bool.or_true, ↓reduceIte]
-            | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ _ | projInfo _ =>
-              simp only [Bool.not_false, Bool.or_true, ↓reduceIte]
-    · intro ceilLim hle lps lpsTag e env km nuc enm budget
-      unfold cfkInternEnvExpr; dsimp only
-      apply ite_congr_else; apply ite_congr_else
-      cases e with
-      | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | letE _ _ _ _ _ _ => rfl
-      | lit _ _ lv => cases lv <;> rfl
-      | const _ _ k us =>
-        dsimp only; rw [ihM ceilLim hle]
-      | app _ _ f a =>
-        dsimp only; rw [ihE ceilLim hle]
-        rcases cfkInternEnvExpr ctx₁ ceilLim lps lpsTag fuel' f env km nuc enm (budget - 1) with
-          ⟨ok1, e1, km1, nuc1, enm1, fid, b1⟩
-        dsimp only; apply ite_congr_else
-        rw [ihE ceilLim hle]
-      | lam _ _ ty bd bm =>
-        dsimp only; apply ite_congr_else
-        rw [ihE ceilLim hle]
-        rcases cfkInternEnvExpr ctx₁ ceilLim lps lpsTag fuel' ty env km nuc enm (budget - 1) with
-          ⟨ok1, e1, km1, nuc1, enm1, tid, b1⟩
-        dsimp only; apply ite_congr_else
-        rw [ihE ceilLim hle]
-      | forallE _ _ ty bd bm =>
-        dsimp only; apply ite_congr_else
-        rw [ihE ceilLim hle]
-        rcases cfkInternEnvExpr ctx₁ ceilLim lps lpsTag fuel' ty env km nuc enm (budget - 1) with
-          ⟨ok1, e1, km1, nuc1, enm1, tid, b1⟩
-        dsimp only; apply ite_congr_else
-        rw [ihE ceilLim hle]
-      | proj _ _ sn i sub =>
-        dsimp only; apply ite_congr_else
-        rw [ihM ceilLim hle]
-        rcases cfkMirrorConst ctx₁ ceilLim fuel' sn env km nuc enm with ⟨okC, e1, km1, nuc1, enm1, scid⟩
-        dsimp only; apply ite_congr_else
-        rw [ihE ceilLim hle]
-
-theorem cfkMirrorConst_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ ceilLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : ceilLim ≤ lim₁)
-    (fuel : Nat) (k : Key .anon) (env : ConIxEnv) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo) :
-    cfkMirrorConst ctx₂ ceilLim fuel k env km nuc enm =
-    cfkMirrorConst ctx₁ ceilLim fuel k env km nuc enm :=
-  (cfkMirror_prefix_mutual hpref fuel).1 ceilLim hle k env km nuc enm
-
-theorem cfkLookupMirrorConst_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ taskLimit : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : taskLimit ≤ lim₁)
-    (fuelM : Nat) (a : ConIxArena) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo) (k : Key .anon) :
-    cfkLookupMirrorConst ctx₂ taskLimit fuelM a km nuc enm k =
-    cfkLookupMirrorConst ctx₁ taskLimit fuelM a km nuc enm k := by
-  unfold cfkLookupMirrorConst; dsimp only
-  apply ite_congr_else; apply ite_congr_else
-  rcases a with ⟨eb0, sl0, se0⟩
-  dsimp only
-  rw [cfkMirrorConst_prefix_eq hpref hle fuelM k eb0.get km nuc enm]
-
-theorem cfkTranslateToScratchGo_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ taskLimit : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : taskLimit ≤ lim₁)
-    (lps : List Nat) (synthPw trustHash : Bool) (arEpoch memoEpoch : UInt32) :
-    ∀ (fuel : Nat) (e : HExpr .anon) (expectProp : Bool) (bvMask predMask : UInt64)
-      (a : ConIxArena) (km : CfkKeyMap) (nuc : ConstId) (memo enm : HExprScratchMemo),
-      cfkTranslateToScratchGo ctx₂ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel
-        e expectProp bvMask predMask a km nuc memo enm =
-      cfkTranslateToScratchGo ctx₁ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel
-        e expectProp bvMask predMask a km nuc memo enm
-  | 0, _, _, _, _, _, _, _, _, _ => rfl
-  | fuel + 1, e, expectProp, bvMask, predMask, a, km, nuc, memo, enm => by
-    have ih := cfkTranslateToScratchGo_prefix_eq hpref hle lps synthPw trustHash arEpoch memoEpoch fuel
-    cases e with
-    | fvar _ _ _ _ => rw [cfkTranslateToScratchGo_succ_fvar, cfkTranslateToScratchGo_succ_fvar]
-    | bvar _ _ _ => rw [cfkTranslateToScratchGo_succ_bvar, cfkTranslateToScratchGo_succ_bvar]
-    | sort _ _ _ => rw [cfkTranslateToScratchGo_succ_sort, cfkTranslateToScratchGo_succ_sort]
-    | const _ _ k us =>
-      rw [cfkTranslateToScratchGo_succ_const, cfkTranslateToScratchGo_succ_const]
-      dsimp only; apply ite_congr_else
-      rw [cfkLookupMirrorConst_prefix_eq hpref hle 256 a km nuc enm k]
-    | app _ _ f arg =>
-      rw [cfkTranslateToScratchGo_succ_app, cfkTranslateToScratchGo_succ_app]
-      dsimp only; apply ite_congr_else
-      rw [ih f expectProp bvMask predMask a km nuc memo enm]
-      rcases cfkTranslateToScratchGo ctx₁ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel f expectProp bvMask predMask a km nuc memo enm with
-        ⟨ok1, a1, km1, nuc1, m1, enm1, fid⟩
-      dsimp only; apply ite_congr_else
-      rw [ih arg (synthPw && appArgIsProofSlot a1 fid) bvMask predMask a1 km1 nuc1 m1 enm1]
-    | lam _ _ ty bd bm =>
-      rw [cfkTranslateToScratchGo_succ_lam, cfkTranslateToScratchGo_succ_lam]
-      dsimp only; apply ite_congr_else
-      rw [ih ty false bvMask predMask a km nuc memo enm]
-      rcases cfkTranslateToScratchGo ctx₁ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel ty false bvMask predMask a km nuc memo enm with
-        ⟨ok1, a1, km1, nuc1, m1, enm1, tid⟩
-      dsimp only; apply ite_congr_else
-      rw [ih bd expectProp _ _ a1 km1 nuc1 m1 enm1]
-    | forallE _ _ ty bd bm =>
-      rw [cfkTranslateToScratchGo_succ_forallE, cfkTranslateToScratchGo_succ_forallE]
-      dsimp only; apply ite_congr_else
-      rw [ih ty false bvMask predMask a km nuc memo enm]
-      rcases cfkTranslateToScratchGo ctx₁ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel ty false bvMask predMask a km nuc memo enm with
-        ⟨ok1, a1, km1, nuc1, m1, enm1, tid⟩
-      dsimp only; apply ite_congr_else
-      rw [ih bd false _ _ a1 km1 nuc1 m1 enm1]
-    | letE _ _ ty vl bd lm =>
-      rw [cfkTranslateToScratchGo_succ_letE, cfkTranslateToScratchGo_succ_letE]
-      dsimp only; apply ite_congr_else
-      rw [ih ty false bvMask predMask a km nuc memo enm]
-      rcases cfkTranslateToScratchGo ctx₁ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel ty false bvMask predMask a km nuc memo enm with
-        ⟨ok1, a1, km1, nuc1, m1, enm1, tid⟩
-      dsimp only; apply ite_congr_else
-      rw [ih vl _ bvMask predMask a1 km1 nuc1 m1 enm1]
-      rcases cfkTranslateToScratchGo ctx₁ taskLimit lps synthPw trustHash arEpoch memoEpoch fuel vl _ bvMask predMask a1 km1 nuc1 m1 enm1 with
-        ⟨ok2, a2, km2, nuc2, m2, enm2, vid⟩
-      dsimp only; apply ite_congr_else
-      rw [ih bd expectProp _ _ a2 km2 nuc2 m2 enm2]
-    | lit _ _ lv =>
-      cases lv with
-      | natVal _ => rw [cfkTranslateToScratchGo_succ_natLit, cfkTranslateToScratchGo_succ_natLit]
-      | strVal _ => rw [cfkTranslateToScratchGo_succ_strLit, cfkTranslateToScratchGo_succ_strLit]
-    | proj _ _ sn i sub =>
-      rw [cfkTranslateToScratchGo_succ_proj, cfkTranslateToScratchGo_succ_proj]
-      dsimp only; apply ite_congr_else; apply ite_congr_else
-      rw [cfkLookupMirrorConst_prefix_eq hpref hle 256 a km nuc enm sn]
-      rcases cfkLookupMirrorConst ctx₁ taskLimit 256 a km nuc enm sn with ⟨okC, a1, km1, nuc1, enm1, scid⟩
-      dsimp only; apply ite_congr_else
-      rw [ih sub false bvMask predMask a1 km1 nuc1 memo enm1]
-
-private theorem computeCfkNatOpBitsLoop_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ tLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : tLim ≤ lim₁) :
-    ∀ (rem : Nat) (acc : UInt32),
-      computeCfkNatOpBitsLoop ctx₂ tLim rem acc = computeCfkNatOpBitsLoop ctx₁ tLim rem acc
-  | 0, _ => rfl
-  | rem + 1, acc => by
-    unfold computeCfkNatOpBitsLoop; dsimp only
-    cases hcr : cidToRole? (cidNatPred + UInt32.ofNat rem) with
-    | none => exact computeCfkNatOpBitsLoop_prefix_eq hpref hle rem acc
-    | some r =>
-      dsimp only
-      cases hf1 : ctx₁.findSlot? (.role r) with
-      | some p =>
-        rw [hpref.findSlot_eq _ p hf1]
-        exact computeCfkNatOpBitsLoop_prefix_eq hpref hle rem _
-      | none =>
-        cases hf2 : ctx₂.findSlot? (.role r) with
-        | none => exact computeCfkNatOpBitsLoop_prefix_eq hpref hle rem acc
-        | some p =>
-          rcases p with ⟨slot, hci⟩
-          have hgt := hpref.findSlot_new_gt _ (slot, hci) hf1 hf2
-          cases hci with
-          | defnInfo _ _ _ =>
-            dsimp only
-            have hbf : Nat.ble slot.toNat tLim = false := cfkS_ble_false_of_gt (by dsimp only at hgt; omega)
-            simp only [hbf, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
-            exact computeCfkNatOpBitsLoop_prefix_eq hpref hle rem acc
-          | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ | projInfo _ =>
-            exact computeCfkNatOpBitsLoop_prefix_eq hpref hle rem acc
-
-theorem computeCfkCapsSnap_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ tLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : tLim ≤ lim₁)
-    (envNatOpCount : Nat) (hN hS hP : Bool) (tNatOpCount : Nat) :
-    computeCfkCapsSnap ctx₂ envNatOpCount tLim hN hS hP tNatOpCount =
-    computeCfkCapsSnap ctx₁ envNatOpCount tLim hN hS hP tNatOpCount := by
-  unfold computeCfkCapsSnap
-  rw [finalHEnv_hasAt_prefix_eq hpref hle, finalHEnv_hasAt_prefix_eq hpref hle,
-      finalHEnv_hasAt_prefix_eq hpref hle, hpref.natOps_eq,
-      computeCfkNatOpBitsLoop_prefix_eq hpref hle 15 0]
-
-theorem cfkEagerNatSuccStep_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ tLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : tLim ≤ lim₁)
-    (fuelNS : Nat) (w0 : ConIxWorker) (km0a : CfkKeyMap) (nuc0a : ConstId) (enm0a : HExprScratchMemo) :
-    cfkEagerNatSuccStep ctx₂ tLim fuelNS w0 km0a nuc0a enm0a =
-    cfkEagerNatSuccStep ctx₁ tLim fuelNS w0 km0a nuc0a enm0a := by
-  unfold cfkEagerNatSuccStep; dsimp only
-  rw [finalHEnv_hasAt_prefix_eq hpref hle]
-  apply ite_congr_then
-  rw [cfkMirrorConst_prefix_eq hpref hle (fuelNS + 1) (.role .natSucc) w0.arena.envBox.get km0a nuc0a enm0a]
-
-private theorem checkCfkValTaskFastParam_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ tLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : tLim ≤ lim₁)
-    (envNatOpCount : Nat) (st : CfkWorkerState) (isThm checkValEq preAnn valPreAnn : Bool)
-    (hN hS hP : Bool) (tNatOpCount : Nat)
-    (lps : List LevelParam) (tyH valH expectedTyH expectedValH : HExpr .anon)
-    (fastFuel fuelNS fuelT fuelA : Nat) :
-    checkCfkValTaskFastParam ctx₂ envNatOpCount st isThm checkValEq preAnn valPreAnn
-      tLim hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel fuelNS fuelT fuelA =
-    checkCfkValTaskFastParam ctx₁ envNatOpCount st isThm checkValEq preAnn valPreAnn
-      tLim hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel fuelNS fuelT fuelA := by
-  unfold checkCfkValTaskFastParam; dsimp -zeta only
-  apply ite_congr_else; apply ite_congr_else; apply ite_congr_else
-  rcases st.bumpMemoEpoch with ⟨w0, km0a, nuc0a, em0, enm0a, am0, mEp⟩
-  dsimp only
-  rw [cfkEagerNatSuccStep_prefix_eq hpref hle fuelNS w0 km0a nuc0a enm0a]
-  rcases cfkEagerNatSuccStep ctx₁ tLim fuelNS w0 km0a nuc0a enm0a with ⟨w0a, km0, nuc0, enm0⟩
-  dsimp only
-  rw [computeCfkCapsSnap_prefix_eq hpref hle]
-  rcases cfkBeginWithReset w0a (UInt32.ofNat tLim)
-      (computeCfkCapsSnap ctx₁ envNatOpCount tLim (hN && w0a.arena.env.consts.isVisibleAt cidNatSucc (UInt32.ofNat tLim)) hS hP tNatOpCount) with
-    ⟨ar1, wm1, fv1, wcc1, wc1, rwc1, dc1, ic1, inf1, iio1, deq1, dfc1, ll1, ep1, te1, tl1, tc1, mrl1⟩
-  dsimp only
-  rw [cfkTranslateToScratchGo_prefix_eq hpref hle]
-  rcases cfkTranslateToScratchGo ctx₁ tLim lps false false ep1 mEp fuelT tyH false 0 0 ar1 km0 nuc0 em0 enm0 with
-    ⟨okTy, ar2, km2, nuc2, em2, enm2, tyId⟩
-  dsimp only; apply ite_congr_else
-  rcases cfkBumpValMemo em2 am0 mEp with ⟨em2', am2', mEp2⟩
-  dsimp only
-  rw [cfkTranslateToScratchGo_prefix_eq hpref hle]
-
-/-- Exact `FinalHEnvPrefix` invariance of `checkCfkValTaskFast` at any `tLim ≤ lim₁`. -/
-theorem checkCfkValTaskFast_prefix_eq {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ tLim : Nat}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hle : tLim ≤ lim₁)
-    (envNatOpCount : Nat) (st : CfkWorkerState) (isThm checkValEq preAnn valPreAnn : Bool)
-    (hN hS hP : Bool) (tNatOpCount : Nat)
-    (lps : List LevelParam) (tyH valH expectedTyH expectedValH : HExpr .anon)
-    (fastFuel : Nat) :
-    checkCfkValTaskFast ctx₂ envNatOpCount st isThm checkValEq preAnn valPreAnn
-      tLim hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel =
-    checkCfkValTaskFast ctx₁ envNatOpCount st isThm checkValEq preAnn valPreAnn
-      tLim hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel := by
-  unfold checkCfkValTaskFast
-  exact checkCfkValTaskFastParam_prefix_eq hpref hle envNatOpCount st isThm checkValEq preAnn valPreAnn
-    hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel 63 4096 512
-
-private theorem cfkS_checkValTaskFast_eq_sound {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .anon}
-    {envNatOpCount tLim tNatOpCount fastFuel : Nat}
-    {st st' : CfkWorkerState} {v : UInt32} {isThm checkValEq preAnn valPreAnn hN hS hP : Bool}
-    {lps : List LevelParam} {tyH valH expectedTyH expectedValH : HExpr .anon}
-    (hctx : CfkCtxSpec ctx envAt) (hst : CfkWorkerStateInv ctx envAt st)
-    (hN_ok : tLim < 2 ^ 32 → hN = true → natLitSupported (envAt (UInt32.ofNat tLim)) = true)
-    (hS_ok : tLim < 2 ^ 32 → hS = true → strLitSupported (envAt (UInt32.ofNat tLim)) = true)
-    (hP_ok : tLim < 2 ^ 32 → hP = true → punitReady (envAt (UInt32.ofNat tLim)) = true)
-    (hrun : checkCfkValTaskFast ctx envNatOpCount st isThm checkValEq preAnn valPreAnn
-      tLim hN hS hP tNatOpCount lps tyH valH expectedTyH expectedValH fastFuel = (st', v)) :
-    CfkWorkerStateInv ctx envAt st' ∧
-    (v = acceptVerdict32 →
-      CfkFastValAccepted envAt isThm checkValEq preAnn valPreAnn tLim lps tyH valH expectedTyH expectedValH) := by
-  have h := checkCfkValTaskFast_sound (envNatOpCount := envNatOpCount) (tNatOpCount := tNatOpCount)
-    (fastFuel := fastFuel) (isThm := isThm) (checkValEq := checkValEq) (preAnn := preAnn)
-    (valPreAnn := valPreAnn) (lps := lps) (tyH := tyH) (valH := valH)
-    (expectedTyH := expectedTyH) (expectedValH := expectedValH) hctx hst hN_ok hS_ok hP_ok
-  rw [hrun] at h; exact h
-
-/-- `CfkWorkerStateInv` is covariant in `FinalHEnvPrefix` (since ONLY `ProjCtorSpec` and
-`RecRuleEntrySpec` mention `ctx`, both positive in `ctx.findSlot?`). -/
-theorem cfkWorkerStateInv_prefix_mono {ctx₁ ctx₂ : FinalHEnv .anon} {lim₁ : Nat}
-    {envAt : UInt32 → Env .anon} {st : CfkWorkerState}
-    (hpref : FinalHEnvPrefix ctx₁ lim₁ ctx₂) (hst : CfkWorkerStateInv ctx₁ envAt st) :
-    CfkWorkerStateInv ctx₂ envAt st where
-  workerInv := hst.workerInv
-  mirrorInv := { hst.mirrorInv with
-    projCtorSp := fun ti h1 h2 =>
-      let ⟨slotC, cvC, nP, nF, indO, slO, hfs, hne, hnl⟩ := hst.mirrorInv.projCtorSp ti h1 h2
-      ⟨slotC, cvC, nP, nF, indO, slO, hpref.findSlot_eq _ _ hfs, hne, hnl⟩
-    recRuleSp := fun hrec hlo hhi hni hpl =>
-      let ⟨cv, rules, rl, slotC, cvC, cnP, cnF, indO, slO, RecTyRaw, RhsRaw,
-           hvis, hnl, hfsC, hneC, hrf, hcp, hnf, hle1, hle2, hlt32, hfire, hpb, hsub,
-           hnlT, hneT, hTD, hTI, hnlR, hneR, hRD, hRI⟩ :=
-        hst.mirrorInv.recRuleSp hrec hlo hhi hni hpl
-      ⟨cv, rules, rl, slotC, cvC, cnP, cnF, indO, slO, RecTyRaw, RhsRaw,
-       hvis, hnl, hpref.findSlot_eq _ _ hfsC, hneC, hrf, hcp, hnf, hle1, hle2, hlt32, hfire, hpb, hsub,
-       hnlT, hneT, hTD, hTI, hnlR, hneR, hRD, hRI⟩
-    indEtaSp := fun hkind heta =>
-      let ⟨h1, hlt, slotI, cvT, caps, slotC, cvC, indO, slO, hfsI, hEta, hEtaC, hEtaP, hEtaF, hNR1, hNR2, hfsC, hLps⟩ :=
-        hst.mirrorInv.indEtaSp hkind heta
-      ⟨h1, hlt, slotI, cvT, caps, slotC, cvC, indO, slO, hpref.findSlot_eq _ _ hfsI,
-       hEta, hEtaC, hEtaP, hEtaF, hNR1, hNR2, hpref.findSlot_eq _ _ hfsC, hLps⟩ }
-  emSizes := hst.emSizes
-  emBounded := hst.emBounded
-  amWF := hst.amWF
-  amBounded := hst.amBounded
-  epNe0 := hst.epNe0
-
-/-- `CfkWorkerStateInv` is invariant under `FinalHEnv.refreshCaps`. -/
-theorem cfkWorkerStateInv_refreshCaps {ctx : FinalHEnv .anon} {lim : Nat}
-    {envAt : UInt32 → Env .anon} {st : CfkWorkerState}
-    (hst : CfkWorkerStateInv ctx envAt st) :
-    CfkWorkerStateInv (ctx.refreshCaps lim) envAt st where
-  workerInv := hst.workerInv
-  mirrorInv := { hst.mirrorInv with
-    projCtorSp := fun ti h1 h2 =>
-      let ⟨slotC, cvC, nP, nF, indO, slO, hfs, hne, hnl⟩ := hst.mirrorInv.projCtorSp ti h1 h2
-      ⟨slotC, cvC, nP, nF, indO, slO, by rw [FinalHEnv.refreshCaps_findSlot?]; exact hfs, hne, hnl⟩
-    recRuleSp := fun hrec hlo hhi hni hpl =>
-      let ⟨cv, rules, rl, slotC, cvC, cnP, cnF, indO, slO, RecTyRaw, RhsRaw,
-           hvis, hnl, hfsC, hneC, hrf, hcp, hnf, hle1, hle2, hlt32, hfire, hpb, hsub,
-           hnlT, hneT, hTD, hTI, hnlR, hneR, hRD, hRI⟩ :=
-        hst.mirrorInv.recRuleSp hrec hlo hhi hni hpl
-      ⟨cv, rules, rl, slotC, cvC, cnP, cnF, indO, slO, RecTyRaw, RhsRaw,
-       hvis, hnl, by rw [FinalHEnv.refreshCaps_findSlot?]; exact hfsC,
-       hneC, hrf, hcp, hnf, hle1, hle2, hlt32, hfire, hpb, hsub,
-       hnlT, hneT, hTD, hTI, hnlR, hneR, hRD, hRI⟩
-    indEtaSp := fun hkind heta =>
-      let ⟨h1, hlt, slotI, cvT, caps, slotC, cvC, indO, slO, hfsI, hEta, hEtaC, hEtaP, hEtaF, hNR1, hNR2, hfsC, hLps⟩ :=
-        hst.mirrorInv.indEtaSp hkind heta
-      ⟨h1, hlt, slotI, cvT, caps, slotC, cvC, indO, slO,
-       by rw [FinalHEnv.refreshCaps_findSlot?]; exact hfsI,
-       hEta, hEtaC, hEtaP, hEtaF, hNR1, hNR2,
-       by rw [FinalHEnv.refreshCaps_findSlot?]; exact hfsC, hLps⟩ }
-  emSizes := hst.emSizes
-  emBounded := hst.emBounded
-  amWF := hst.amWF
-  amBounded := hst.amBounded
-  epNe0 := hst.epNe0
-
-/-- Finite non-circular provenance of a `CfkWorkerState` over task indices `< bound`. -/
-inductive CfkStateProv (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
-    (tasks : Array (HDeclTask .anon)) (fuel : Nat) : Nat → CfkWorkerState → Prop where
+/-- Finite non-circular provenance of a persistent cross-task `NbEWorkerState`
+over task indices `< bound`. -/
+inductive NbEStateProv (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
+    (tasks : Array (HDeclTask .anon)) (fuel : Nat) : Nat → NbEWorkerState → Prop where
   | init (bound : Nat) (isSmall : Bool) :
-      CfkStateProv ctx envNatOpCount tasks fuel bound (CfkWorkerState.init isSmall)
-  | stepVal {bound j : Nat} {cfkIn cfkOut : CfkWorkerState} {v : UInt32}
+      NbEStateProv ctx envNatOpCount tasks fuel bound (NbEWorkerState.init isSmall)
+  | stepVal {bound j : Nat} {stIn stOut : NbEWorkerState} {v : UInt32}
       {isThm chkVal preA valPreA cT cV : Bool} {tLim : Nat} {hN hS hP : Bool} {tNO : Nat}
       {lps : List LevelParam} {tyH valH expTyH expValH : HExpr .anon}
       (hj : j < tasks.size)
       (ht : tasks.getD j default =
         .valTask isThm chkVal preA valPreA cT cV tLim hN hS hP tNO lps tyH valH expTyH expValH)
       (hlim : j < bound)
-      (hprev : CfkStateProv ctx envNatOpCount tasks fuel j cfkIn)
-      (hrun : checkCfkValTaskFast ctx envNatOpCount cfkIn isThm chkVal preA valPreA
-        tLim hN hS hP tNO lps tyH valH expTyH expValH (natMin 4096 (natMax 256 fuel)) = (cfkOut, v)) :
-      CfkStateProv ctx envNatOpCount tasks fuel bound cfkOut
+      (hprev : NbEStateProv ctx envNatOpCount tasks fuel j stIn)
+      (hrun : nbeCheckValTask (cfTaskCtx ctx envNatOpCount (tasks.getD j default)) stIn
+        isThm chkVal preA valPreA cT cV tLim lps tyH valH fuel = (stOut, v)) :
+      NbEStateProv ctx envNatOpCount tasks fuel bound stOut
 
-theorem CfkStateProv.mono {ctx : FinalHEnv .anon} {envNatOpCount : Nat}
-    {tasks : Array (HDeclTask .anon)} {fuel b₁ b₂ : Nat} {cfk : CfkWorkerState}
-    (h : CfkStateProv ctx envNatOpCount tasks fuel b₁ cfk) (hle : b₁ ≤ b₂) :
-    CfkStateProv ctx envNatOpCount tasks fuel b₂ cfk := by
+theorem NbEStateProv.mono {ctx : FinalHEnv .anon} {envNatOpCount : Nat}
+    {tasks : Array (HDeclTask .anon)} {fuel b₁ b₂ : Nat} {st : NbEWorkerState}
+    (h : NbEStateProv ctx envNatOpCount tasks fuel b₁ st) (hle : b₁ ≤ b₂) :
+    NbEStateProv ctx envNatOpCount tasks fuel b₂ st := by
   cases h with
   | init _ isSmall => exact .init b₂ isSmall
   | stepVal hj ht hlt hp hr => exact .stepVal hj ht (Nat.lt_of_lt_of_le hlt hle) hp hr
 
-/-- Acceptance of task `i` by the `ConIx-KHM` fast path (`checkCfkValTaskFast = acceptVerdict32`)
-starting from a valid `CfkStateProv` state over earlier tasks `< i`. -/
-def CfkFastTaskAccepted (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
+/-- Acceptance of task `i` by the direct zero-translation NbE + Proof-Blanking engine
+(`nbeCheckValTask = nbeAcceptVerdict32`) starting from a valid `NbEStateProv` over tasks `< i`. -/
+def NbEFastTaskAccepted (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     (tasks : Array (HDeclTask .anon)) (fuel i : Nat) : Prop :=
   ∃ (isThm chkVal preA valPreA cT cV : Bool) (tLim : Nat) (hN hS hP : Bool) (tNO : Nat)
     (lps : List LevelParam) (tyH valH expTyH expValH : HExpr .anon)
-    (cfkIn cfkOut : CfkWorkerState),
+    (stIn stOut : NbEWorkerState),
     tasks.getD i default =
       .valTask isThm chkVal preA valPreA cT cV tLim hN hS hP tNO lps tyH valH expTyH expValH ∧
-    CfkStateProv ctx envNatOpCount tasks fuel i cfkIn ∧
-    checkCfkValTaskFast ctx envNatOpCount cfkIn isThm chkVal preA valPreA
-      tLim hN hS hP tNO lps tyH valH expTyH expValH (natMin 4096 (natMax 256 fuel)) =
-      (cfkOut, acceptVerdict32)
+    NbEStateProv ctx envNatOpCount tasks fuel i stIn ∧
+    nbeCheckValTask (cfTaskCtx ctx envNatOpCount (tasks.getD i default)) stIn
+      isThm chkVal preA valPreA cT cV tLim lps tyH valH fuel = (stOut, nbeAcceptVerdict32)
 
-/-- Fuel-polymorphic provenance of a `CheckCache .anon` for the 3-stage `modeCfk1` hybrid loop
-(allowing both bounded fast-fuel `Native` probes and full-fuel `Native` fallbacks). -/
+/-- Fuel-polymorphic provenance of a `CheckCache .anon` for the `modeCfk1` hybrid loop. -/
 inductive CfkCacheProv (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     (tasks : Array (HDeclTask .anon)) : Nat → CheckCache .anon → Prop where
   | emptySmall (bound : Nat) : CfkCacheProv ctx envNatOpCount tasks bound (CheckCache.empty 256 512 512 128)
@@ -761,25 +255,25 @@ theorem CfkNativeTaskAccepted.ofTaskAccepted {ctx : FinalHEnv .anon} {envNatOpCo
     rcases h with ⟨cIn, c1, hcp, hrun⟩
     exact ⟨cIn, c1, CfkCacheProv.ofCacheProv hcp, hrun⟩
 
-/-- Optional `CfkStateProv` invariant for lazy `Option CfkWorkerState`. -/
-def CfkOptStateProv (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
+/-- Optional `NbEStateProv` invariant for lazy `Option CfkWorkerState` (`= Option NbEWorkerState`). -/
+def NbEOptStateProv (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     (tasks : Array (HDeclTask .anon)) (fuel bound : Nat) : Option CfkWorkerState → Prop
   | none => True
-  | some cfk => CfkStateProv ctx envNatOpCount tasks fuel bound cfk
+  | some st => NbEStateProv ctx envNatOpCount tasks fuel bound st
 
-theorem CfkOptStateProv.mono {ctx : FinalHEnv .anon} {envNatOpCount : Nat}
-    {tasks : Array (HDeclTask .anon)} {fuel b₁ b₂ : Nat} {cfkOpt : Option CfkWorkerState}
-    (h : CfkOptStateProv ctx envNatOpCount tasks fuel b₁ cfkOpt) (hle : b₁ ≤ b₂) :
-    CfkOptStateProv ctx envNatOpCount tasks fuel b₂ cfkOpt := by
-  cases cfkOpt with
+theorem NbEOptStateProv.mono {ctx : FinalHEnv .anon} {envNatOpCount : Nat}
+    {tasks : Array (HDeclTask .anon)} {fuel b₁ b₂ : Nat} {nbeOpt : Option CfkWorkerState}
+    (h : NbEOptStateProv ctx envNatOpCount tasks fuel b₁ nbeOpt) (hle : b₁ ≤ b₂) :
+    NbEOptStateProv ctx envNatOpCount tasks fuel b₂ nbeOpt := by
+  cases nbeOpt with
   | none => trivial
-  | some cfk => exact CfkStateProv.mono h hle
+  | some st => exact NbEStateProv.mono h hle
 
 /-- Hybrid acceptance of task `i`: either verified `IxCK.Native` (`CfkNativeTaskAccepted`) OR
-`ConIx-KHM` fast path (`CfkFastTaskAccepted`). -/
+direct zero-translation NbE + Proof-Blanking (`NbEFastTaskAccepted`). -/
 def CfkTaskAccepted (ctx : FinalHEnv .anon) (envNatOpCount : Nat)
     (tasks : Array (HDeclTask .anon)) (fuel i : Nat) : Prop :=
-  CfkNativeTaskAccepted ctx envNatOpCount tasks i ∨ CfkFastTaskAccepted ctx envNatOpCount tasks fuel i
+  CfkNativeTaskAccepted ctx envNatOpCount tasks i ∨ NbEFastTaskAccepted ctx envNatOpCount tasks fuel i
 
 private theorem nativeCheckBatchCached_one_cases (nEnv : PhaseAEnv) (nc : WorkerCache .anon)
     {i : Nat} (hi : i < nEnv.tasks.size) (fuel : Nat) :
@@ -904,132 +398,105 @@ private theorem nativeCheckBatchCached_one_cfkSound {nEnv : PhaseAEnv} {nc nc1 :
         have h1 : cfCheckErrBit + i = 1 := (Ix.Kernel.WorkerBatchRes.mk.inj hrun).1
         unfold cfCheckErrBit at h1; omega
 
-/-- **Soundness of `checkCfkBatchLoop`:** whenever `checkCfkBatchLoop` returns
+/-- **Soundness of `checkNbECfkBatchLoop`:** whenever `checkNbECfkBatchLoop` returns
 `checked + rem < cfCheckErrBit`, every task `k ∈ [i, i + rem)` is accepted via
-`CfkTaskAccepted` (either 3-stage `IxCK.Native` OR `ConIx-KHM` fast-path), and both
-`CfkOptStateProv` and `CfkCacheProv` advance cleanly! -/
-theorem checkCfkBatchLoop_sound (isSmall : Bool) (nEnv : PhaseAEnv) (hi fuel : Nat) :
-    ∀ (rem i checked : Nat) (cfkOpt cfkOpt' : Option CfkWorkerState) (nc nc' : WorkerCache .anon),
-      CfkOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel i cfkOpt →
+`CfkTaskAccepted` (either direct zero-translation NbE `NbEFastTaskAccepted` OR verified
+`IxCK.Native` `CfkNativeTaskAccepted`), and both `NbEOptStateProv` and `CfkCacheProv` advance! -/
+theorem checkNbECfkBatchLoop_sound (isSmall : Bool) (nEnv : PhaseAEnv) (hi fuel : Nat) :
+    ∀ (rem i checked : Nat) (nbeOpt nbeOpt' : Option CfkWorkerState) (nc nc' : WorkerCache .anon),
+      NbEOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel i nbeOpt →
       CfkCacheProv nEnv.ctx nEnv.natOpCount nEnv.tasks nc.limit nc.cache →
       checked + rem < cfCheckErrBit →
       i + rem ≤ nEnv.tasks.size →
       i + rem ≤ hi →
-      checkCfkBatchLoop isSmall nEnv hi fuel rem i checked cfkOpt nc = (checked + rem, cfkOpt', nc') →
-      CfkOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel (i + rem) cfkOpt' ∧
+      checkNbECfkBatchLoop isSmall nEnv hi fuel rem i checked nbeOpt nc = (checked + rem, nbeOpt', nc') →
+      NbEOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel (i + rem) nbeOpt' ∧
       CfkCacheProv nEnv.ctx nEnv.natOpCount nEnv.tasks nc'.limit nc'.cache ∧
       ∀ k, i ≤ k → k < i + rem → CfkTaskAccepted nEnv.ctx nEnv.natOpCount nEnv.tasks fuel k
-  | 0, i, checked, cfkOpt, cfkOpt', nc, nc', hcfk, hnc, _, _, _, h => by
-    unfold checkCfkBatchLoop at h; cases h
-    exact ⟨hcfk, hnc, fun _ h1 h2 => by omega⟩
-  | rem + 1, i, checked, cfkOpt, cfkOpt', nc, nc', hcfk, hnc, hltE, hsz, hhi, h => by
-    unfold checkCfkBatchLoop at h
+  | 0, i, checked, nbeOpt, nbeOpt', nc, nc', hnbe, hnc, _, _, _, h => by
+    unfold checkNbECfkBatchLoop at h; cases h
+    exact ⟨hnbe, hnc, fun _ h1 h2 => by omega⟩
+  | rem + 1, i, checked, nbeOpt, nbeOpt', nc, nc', hnbe, hnc, hltE, hsz, hhi, h => by
+    unfold checkNbECfkBatchLoop at h
     rw [cfkS_ble_false_of_gt (by omega)] at h
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     have hiLt : i < nEnv.tasks.size := by omega
-    have hOneEq : checkCfkOneTask isSmall nEnv cfkOpt nc i fuel =
-        checkCfkOneTaskBody isSmall nEnv cfkOpt nc i fuel := rfl
+    have hOneEq : checkNbECfkOneTask isSmall nEnv nbeOpt nc i fuel =
+        checkNbECfkOneTaskBody isSmall nEnv nbeOpt nc i fuel := rfl
     rw [hOneEq] at h
-    unfold checkCfkOneTaskBody at h
+    unfold checkNbECfkOneTaskBody at h
     cases ht : nEnv.tasks.getD i default with
     | valTask isThm chkVal preA valPreA cT cV tLim hN hS hP tNO lps tyH valH expTyH expValH =>
       simp only [ht] at h
-      have hCases1 := nativeCheckBatchCached_one_cases nEnv nc hiLt (natMin 160 fuel)
-      rcases hNat1 : nativeCheckBatchCached nEnv nc i (i + 1) (natMin 160 fuel) with ⟨r1, nc1⟩
-      simp only [hNat1] at h hCases1
-      cases hEq1 : Nat.beq r1 1 with
-      | true =>
-        simp only [hEq1, ↓reduceIte, Nat.beq_refl] at h
-        have hr1 : r1 = 1 := Nat.eq_of_beq_eq_true hEq1
-        obtain ⟨hnc1, hAcc1⟩ := nativeCheckBatchCached_one_cfkSound hiLt hnc (hr1 ▸ hNat1)
-        obtain ⟨hcfk', hnc', hrest⟩ :=
-          checkCfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) cfkOpt cfkOpt' nc1 nc'
-            (hcfk.mono (Nat.le_succ i)) hnc1 (by omega) (by omega) (by omega)
-            (by rw [show checked + 1 + rem = checked + (rem + 1) by omega]; exact h)
-        refine ⟨by rwa [show i + (rem + 1) = i + 1 + rem by omega], hnc', fun k hk1 hk2 => ?_⟩
-        by_cases heq : k = i
-        · exact heq ▸ Or.inl hAcc1
-        · exact hrest k (by omega) (by omega)
-      | false =>
-        simp only [hEq1, Bool.false_eq_true, ↓reduceIte] at h
-        let cfk0 :=
-          match cfkOpt with
-          | some c =>
-            if !u32Lt c.worker.arena.env.exprs.totalSize (327680 : UInt32) then
-              CfkWorkerState.init isSmall
-            else c
-          | none => CfkWorkerState.init isSmall
-        have hcfk0 : CfkStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel i cfk0 := by
-          cases cfkOpt with
-          | none => exact .init i isSmall
-          | some c =>
-            dsimp only [cfk0]
-            split
-            · exact .init i isSmall
-            · exact hcfk
-        rcases hFast : checkCfkValTaskFast nEnv.ctx nEnv.natOpCount cfk0 isThm chkVal preA valPreA
-            tLim hN hS hP tNO lps tyH valH expTyH expValH (natMin 4096 (natMax 256 fuel)) with ⟨cfk1, vFast⟩
-        have hFast' := hFast
-        dsimp only [cfk0] at hFast'
-        erw [hFast'] at h
-        dsimp only at h
-        have hcfk1 : CfkOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel (i + 1) (some cfk1) :=
-          .stepVal hiLt ht (Nat.lt_succ_self i) hcfk0 hFast
-        have hFreshProv : CfkCacheProv nEnv.ctx nEnv.natOpCount nEnv.tasks
-            (nativeWorkerCacheEmpty (if isSmall then 1 else 0)).limit
-            (nativeWorkerCacheEmpty (if isSmall then 1 else 0)).cache :=
-          cfkNativeWorkerCacheEmpty_prov nEnv.ctx nEnv.natOpCount nEnv.tasks (if isSmall then 1 else 0)
-        cases hv : (vFast == acceptVerdict32) with
+      have hValCase : ∀ (st0 : NbEWorkerState),
+          NbEStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel i st0 →
+          (let (st1, vNbe) := nbeCheckValTask (cfTaskCtx nEnv.ctx nEnv.natOpCount
+              (.valTask isThm chkVal preA valPreA cT cV tLim hN hS hP tNO lps tyH valH expTyH expValH))
+              st0 isThm chkVal preA valPreA cT cV tLim lps tyH valH fuel
+           let (r1, nbe1, nc1) :=
+             if vNbe == nbeAcceptVerdict32 then (1, some st1, nc)
+             else
+               let res := nativeCheckBatchCached nEnv nc i (i + 1) fuel
+               (res.result, some st1, res.cache)
+           if Nat.beq r1 1 then
+             checkNbECfkBatchLoop isSmall nEnv hi fuel rem (i + 1) (checked + 1) nbe1 nc1
+           else (r1, nbe1, nc1)) = (checked + (rem + 1), nbeOpt', nc') →
+          NbEOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel (i + (rem + 1)) nbeOpt' ∧
+          CfkCacheProv nEnv.ctx nEnv.natOpCount nEnv.tasks nc'.limit nc'.cache ∧
+          ∀ k, i ≤ k → k < i + (rem + 1) → CfkTaskAccepted nEnv.ctx nEnv.natOpCount nEnv.tasks fuel k := by
+        intro st0 hst0 hV
+        rcases hNbe : nbeCheckValTask
+            (cfTaskCtx nEnv.ctx nEnv.natOpCount
+              (.valTask isThm chkVal preA valPreA cT cV tLim hN hS hP tNO lps tyH valH expTyH expValH))
+            st0 isThm chkVal preA valPreA cT cV tLim lps tyH valH fuel with ⟨st1, vNbe⟩
+        have hNbe' : nbeCheckValTask (cfTaskCtx nEnv.ctx nEnv.natOpCount (nEnv.tasks.getD i default)) st0
+            isThm chkVal preA valPreA cT cV tLim lps tyH valH fuel = (st1, vNbe) := by
+          rw [ht]; exact hNbe
+        rw [hNbe] at hV; dsimp only at hV
+        have hst1 : NbEOptStateProv nEnv.ctx nEnv.natOpCount nEnv.tasks fuel (i + 1) (some st1) :=
+          .stepVal hiLt ht (Nat.lt_succ_self i) hst0 hNbe'
+        cases hv : (vNbe == nbeAcceptVerdict32) with
         | true =>
-          simp only [hv, ↓reduceIte, Nat.beq_refl] at h
-          have hvEq : vFast = acceptVerdict32 := (cfkS_beqU32_eq_true _ _).mp hv
+          simp only [hv, ↓reduceIte, Nat.beq_refl] at hV
+          have hvEq : vNbe = nbeAcceptVerdict32 := (cfkS_beqU32_eq_true _ _).mp hv
           have hiAcc : CfkTaskAccepted nEnv.ctx nEnv.natOpCount nEnv.tasks fuel i :=
             Or.inr ⟨isThm, chkVal, preA, valPreA, cT, cV, tLim, hN, hS, hP, tNO,
-              lps, tyH, valH, expTyH, expValH, cfk0, cfk1, ht, hcfk0, hvEq ▸ hFast⟩
-          obtain ⟨hcfk', hnc', hrest⟩ :=
-            checkCfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) (some cfk1) cfkOpt'
-              (nativeWorkerCacheEmpty (if isSmall then 1 else 0)) nc'
-              hcfk1 hFreshProv (by omega) (by omega) (by omega)
-              (by rw [show checked + 1 + rem = checked + (rem + 1) by omega]; exact h)
+              lps, tyH, valH, expTyH, expValH, st0, st1, ht, hst0, hvEq ▸ hNbe'⟩
+          obtain ⟨hnbe', hnc', hrest⟩ :=
+            checkNbECfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) (some st1) nbeOpt' nc nc'
+              hst1 hnc (by omega) (by omega) (by omega)
+              (by rw [show checked + 1 + rem = checked + (rem + 1) by omega]; exact hV)
           refine ⟨by rwa [show i + (rem + 1) = i + 1 + rem by omega], hnc', fun k hk1 hk2 => ?_⟩
           by_cases heq : k = i
           · exact heq ▸ hiAcc
           · exact hrest k (by omega) (by omega)
         | false =>
-          simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
-          cases hSmallFuel : Nat.ble fuel (natMin 160 fuel) with
-          | true =>
-            simp only [hSmallFuel, ↓reduceIte, hEq1, Bool.false_eq_true] at h
-            have hrEq : r1 = checked + (rem + 1) := congrArg Prod.fst h
-            rcases hCases1 with h1 | hge
+          simp only [hv, Bool.false_eq_true, ↓reduceIte] at hV
+          have hCases := nativeCheckBatchCached_one_cases nEnv nc hiLt fuel
+          rcases hNat : nativeCheckBatchCached nEnv nc i (i + 1) fuel with ⟨rNat, nc1⟩
+          simp only [hNat] at hV hCases
+          cases hEq1 : Nat.beq rNat 1 with
+          | false =>
+            simp only [hEq1, Bool.false_eq_true, ↓reduceIte] at hV
+            have hrEq : rNat = checked + (rem + 1) := congrArg Prod.fst hV
+            rcases hCases with h1 | hge
             · rw [h1] at hEq1; exact absurd hEq1 (by decide)
             · omega
-          | false =>
-            simp only [hSmallFuel, Bool.false_eq_true, ↓reduceIte] at h
-            have hCases3 := nativeCheckBatchCached_one_cases nEnv
-              (nativeWorkerCacheEmpty (if isSmall then 1 else 0)) hiLt fuel
-            rcases hNat3 : nativeCheckBatchCached nEnv
-                (nativeWorkerCacheEmpty (if isSmall then 1 else 0)) i (i + 1) fuel with ⟨r3, nc3⟩
-            simp only [hNat3] at h hCases3
-            cases hEq3 : Nat.beq r3 1 with
-            | false =>
-              simp only [hEq3, Bool.false_eq_true, ↓reduceIte] at h
-              have hrEq : r3 = checked + (rem + 1) := congrArg Prod.fst h
-              rcases hCases3 with h1 | hge
-              · rw [h1] at hEq3; exact absurd hEq3 (by decide)
-              · omega
-            | true =>
-              simp only [hEq3, ↓reduceIte] at h
-              have hr3 : r3 = 1 := Nat.eq_of_beq_eq_true hEq3
-              obtain ⟨hnc3, hAcc3⟩ := nativeCheckBatchCached_one_cfkSound hiLt hFreshProv (hr3 ▸ hNat3)
-              obtain ⟨hcfk', hnc', hrest⟩ :=
-                checkCfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) (some cfk1) cfkOpt' nc3 nc'
-                  hcfk1 hnc3 (by omega) (by omega) (by omega)
-                  (by rw [show checked + 1 + rem = checked + (rem + 1) by omega]; exact h)
-              refine ⟨by rwa [show i + (rem + 1) = i + 1 + rem by omega], hnc', fun k hk1 hk2 => ?_⟩
-              by_cases heq : k = i
-              · exact heq ▸ Or.inl hAcc3
-              · exact hrest k (by omega) (by omega)
+          | true =>
+            simp only [hEq1, ↓reduceIte] at hV
+            have hr1 : rNat = 1 := Nat.eq_of_beq_eq_true hEq1
+            obtain ⟨hnc1, hAcc1⟩ := nativeCheckBatchCached_one_cfkSound hiLt hnc (hr1 ▸ hNat)
+            obtain ⟨hnbe', hnc', hrest⟩ :=
+              checkNbECfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) (some st1) nbeOpt' nc1 nc'
+                hst1 hnc1 (by omega) (by omega) (by omega)
+                (by rw [show checked + 1 + rem = checked + (rem + 1) by omega]; exact hV)
+            refine ⟨by rwa [show i + (rem + 1) = i + 1 + rem by omega], hnc', fun k hk1 hk2 => ?_⟩
+            by_cases heq : k = i
+            · exact heq ▸ Or.inl hAcc1
+            · exact hrest k (by omega) (by omega)
+      cases nbeOpt with
+      | none => exact hValCase (NbEWorkerState.init (isSmall || Nat.ble nEnv.tasks.size 2048)) (.init i _) h
+      | some s => exact hValCase s hnbe h
     | indTask _ _ _ _ _ _ _ _ _ =>
       simp only [ht] at h
       have hCases := nativeCheckBatchCached_one_cases nEnv nc hiLt fuel
@@ -1046,9 +513,9 @@ theorem checkCfkBatchLoop_sound (isSmall : Bool) (nEnv : PhaseAEnv) (hi fuel : N
         simp only [hEq1, ↓reduceIte] at h
         have hr1 : rNat = 1 := Nat.eq_of_beq_eq_true hEq1
         obtain ⟨hnc1, hAcc1⟩ := nativeCheckBatchCached_one_cfkSound hiLt hnc (hr1 ▸ hNat)
-        obtain ⟨hcfk', hnc', hrest⟩ :=
-          checkCfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) cfkOpt cfkOpt' nc1 nc'
-            (hcfk.mono (Nat.le_succ i)) hnc1 (by omega) (by omega) (by omega)
+        obtain ⟨hnbe', hnc', hrest⟩ :=
+          checkNbECfkBatchLoop_sound isSmall nEnv hi fuel rem (i + 1) (checked + 1) nbeOpt nbeOpt' nc1 nc'
+            (hnbe.mono (Nat.le_succ i)) hnc1 (by omega) (by omega) (by omega)
             (by rw [show checked + 1 + rem = checked + (rem + 1) by omega]; exact h)
         refine ⟨by rwa [show i + (rem + 1) = i + 1 + rem by omega], hnc', fun k hk1 hk2 => ?_⟩
         by_cases heq : k = i
@@ -2075,145 +1542,86 @@ private theorem cfkEnvAtOfCtx_thmSub {ctx ctxF : FinalHEnv .anon} {limG : Nat} {
     find_thm := fun {k cv v} hf hvb => hsub.find_thm (by rwa [← hfe k]) hvb
   }
 
-/-- Factor out `mode2Defn` fast-accept `EnvModelTU` step (keeps `phaseATrace_replay_cfk_envModelT` tiny!). -/
-private theorem cfkFast_mode2Defn_step {V : Type w} [SetTheory V]
-    {envAt : UInt32 → Env .anon} {envCtx1 envMod1 : Env .anon}
-    {lim1 : Nat} {cv : ConstantVal .anon} {val : Expr .anon} {hint : ReducibilityHint}
-    {tyA valA : HExpr .anon}
-    (u1 : EnvModelU V .verified envMod1) (hT1 : ThmValOk u1.mp) (hE1 : EtaFamiliesClosed envMod1)
-    (hsub1 : EnvThmSub envCtx1 envMod1)
-    (hsubAt : EnvThmSub (envAt (UInt32.ofNat lim1)) envMod1)
-    (hnoneE : (envCtx1.find? cv.name).isNone = true)
-    (hres : reservedBasisNames.contains cv.name = false)
-    (hproj : cv.name.isProjFnShape = false)
-    (hnat : natOpNames.contains cv.name = false ∧ natDivModNames.contains cv.name = false)
-    (hnd : LevelParam.nodup cv.levelParams = true)
-    (htyB : cv.type.looseBVarsBounded 0 = true) (htyF : cv.type.hasFvar = false)
-    (hAnnT : Annot 0 cv.type tyA.toExpr) (htyAL : tyA.toExpr.allLevelParamsDefined cv.levelParams = true)
-    (hvalB : val.looseBVarsBounded 0 = true) (hvalF : val.hasFvar = false)
-    (hAnnV : Annot 0 val valA.toExpr) (hvalAL : valA.toExpr.allLevelParamsDefined cv.levelParams = true)
-    (hAcc : CfkFastValAccepted envAt false false true true lim1 cv.levelParams tyA valA tyA valA) :
-    EnvModelTU V .verified ⟨.defnInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valA.toExpr hint :: envMod1.consts⟩ := by
-  have hnoneM : (envMod1.find? cv.name).isNone = true := by
-    rw [← hsub1.equiv.find?_isNone cv.name]; exact hnoneE
-  have hProjRes : ∀ sn i entry, envMod1.findProj? sn i = some entry → (envMod1.find? sn).isSome = true := by
-    intro sn i entry hfp
-    obtain ⟨_, _, _, ⟨cvT, capsT, hfT, _⟩, _⟩ := u1.mp.tower_ok (fun _ => 0) sn i entry hfp
-    rw [hfT]; rfl
-  obtain ⟨Ty, stype, u, hTyEq, _, hTyFV, _, hInfT, hSortT, _,
-    Val, vtype, _, _, hValFV, _, hInfV, hDefV, hValEx, _⟩ := hAcc.tyCert
-  have hTyNL : NoLetE tyA.toExpr := annot_zero_noLetE hAnnT
-  have hValNL : NoLetE valA.toExpr := annot_zero_noLetE hAnnV
-  have hTyE : Ty = cfkRenExpr cv.levelParams tyA.toExpr := hTyEq hTyNL
-  have hValE : Val = cfkRenExpr cv.levelParams valA.toExpr := (hValEx ⟨rfl, Or.inl rfl⟩).2 hValNL
-  have hZTy : zeta Ty = Ty := zeta_eq_of_noLetE (hTyE ▸ cfkRenExpr_noLetE hTyNL)
-  have hZVal : zeta Val = Val := zeta_eq_of_noLetE (hValE ▸ cfkRenExpr_noLetE hValNL)
-  have hUnTy : cfkUnrenExpr cv.levelParams Ty = tyA.toExpr := hTyE ▸ cfkUnrenExpr_cfkRenExpr hnd htyAL
-  have hUnVal : cfkUnrenExpr cv.levelParams Val = valA.toExpr := hValE ▸ cfkUnrenExpr_cfkRenExpr hnd hvalAL
-  rw [hZTy] at hInfT hDefV; rw [hZVal] at hInfV
-  have hInfTm := infer_of_thmSub hsubAt hInfT
-  have hSortTm := red_of_thmSub hsubAt hSortT
-  have hInfVm := infer_of_thmSub hsubAt hInfV
-  have hDefVm := defEq_of_thmSub hsubAt hDefV
-  have hTyRes : tyA.toExpr.constsResolve envMod1 = true :=
-    hUnTy ▸ cfkUnren_constsResolve_of_infer hProjRes hInfTm hTyFV
-  have hValRes : valA.toExpr.constsResolve envMod1 = true :=
-    hUnVal ▸ cfkUnren_constsResolve_of_infer hProjRes hInfVm hValFV
-  have hcvJ : ConstantValRunJ (cfkRenJ cv.levelParams) envMod1 cv tyA.toExpr :=
-    ⟨hnoneM, hres, hproj, hnd, htyB, htyF, Or.inl hAnnT, htyAL, hTyRes,
-     cfkUnrenExpr cv.levelParams stype, cfkUnrenLvl cv.levelParams u,
-     ⟨Ty, stype, hUnTy, rfl, hInfTm⟩, ⟨stype, u, rfl, rfl, hSortTm⟩⟩
-  have hvfJ : ValueFrontRunJ (cfkRenJ cv.levelParams) envMod1 cv val tyA.toExpr valA.toExpr :=
-    ⟨hvalB, hvalF, Or.inl hAnnV, hvalAL, hValRes,
-     cfkUnrenExpr cv.levelParams vtype,
-     ⟨Val, vtype, hUnVal, rfl, hInfVm⟩, ⟨vtype, Ty, rfl, hUnTy, hDefVm⟩⟩
-  have hrunM : DeclRunJ (cfkRenJ cv.levelParams) (fun _ _ _ => False) envMod1 (.defnDecl cv val hint)
-      ⟨.defnInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valA.toExpr hint :: envMod1.consts⟩ :=
-    ⟨tyA.toExpr, valA.toExpr, hcvJ, hvfJ, rfl,
-     (fun hc => by rw [hnat.1] at hc; exact nomatch hc),
-     (fun hc => by rw [hnat.2] at hc; exact nomatch hc)⟩
-  exact (declStep_val_preservesTU (cfkRenJ_thmValue cv.levelParams) u1 hT1
-    (judgeSound_cfkRenJ u1.mp cv.levelParams) hE1).1 hrunM
+/-- Direct `NbETimeline` for the fixed prefix timeline `cfkEnvAtOfCtx gFinal.ctx`! -/
+private theorem nbETimeline_of_cfkEnvAtOfCtx {ctxF : FinalHEnv .anon}
+    (hshapeF : FinalHEnvShapeInv ctxF) :
+    NbETimeline ctxF (cfkEnvAtOfCtx ctxF) where
+  slotUnique := fun k₁ k₂ p₁ p₂ h1 h2 hp => hshapeF.unique k₁ k₂ p₁ p₂ h1 h2 hp
+  mono := fun hle => cfkEnvAtOfCtx_envExt hshapeF hle
+  storeClosed := fun lim => cfkEnvAtOfCtx_storeClosed ctxF lim
 
-/-- Factor out `mode2NonDefn` fast-accept `EnvModelTU` step (for BOTH `thm` and `opaque`). -/
-private theorem cfkFast_mode2NonDefn_step {V : Type w} [SetTheory V]
-    {envAt : UInt32 → Env .anon} {envCtx1 envMod1 : Env .anon}
-    {lim1 : Nat} {isThm : Bool} {cv : ConstantVal .anon}
-    {tyA valH : HExpr .anon}
-    (u1 : EnvModelU V .verified envMod1) (hT1 : ThmValOk u1.mp) (hE1 : EtaFamiliesClosed envMod1)
-    (hsub1 : EnvThmSub envCtx1 envMod1)
-    (hsubAt : EnvThmSub (envAt (UInt32.ofNat lim1)) envMod1)
-    (hnoneE : (envCtx1.find? cv.name).isNone = true)
-    (hres : reservedBasisNames.contains cv.name = false)
-    (hproj : cv.name.isProjFnShape = false)
-    (hnd : LevelParam.nodup cv.levelParams = true)
-    (htyB : cv.type.looseBVarsBounded 0 = true) (htyF : cv.type.hasFvar = false)
-    (hAnnT : Annot 0 cv.type tyA.toExpr) (htyAL : tyA.toExpr.allLevelParamsDefined cv.levelParams = true)
-    (hAcc : CfkFastValAccepted envAt isThm false true false lim1 cv.levelParams tyA valH tyA valH) :
-    ∃ valStored : Expr .anon,
-      let ciMod : ConstantInfo .anon :=
-        if isThm then .thmInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valStored
-        else .axiomInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩
-      EnvModelTU V .verified ⟨ciMod :: envMod1.consts⟩ := by
-  have hnoneM : (envMod1.find? cv.name).isNone = true := by
-    rw [← hsub1.equiv.find?_isNone cv.name]; exact hnoneE
-  have hProjRes : ∀ sn i entry, envMod1.findProj? sn i = some entry → (envMod1.find? sn).isSome = true := by
-    intro sn i entry hfp
-    obtain ⟨_, _, _, ⟨cvT, capsT, hfT, _⟩, _⟩ := u1.mp.tower_ok (fun _ => 0) sn i entry hfp
-    rw [hfT]; rfl
-  obtain ⟨Ty, stype, u, hTyEq, _, hTyFV, _, hInfT, hSortT, hThmZ,
-    Val, vtype, hValLP, hValB, hValFV, hAnnV, hInfV, hDefV, _, _⟩ := hAcc.tyCert
-  have hTyNL : NoLetE tyA.toExpr := annot_zero_noLetE hAnnT
-  have hTyE : Ty = cfkRenExpr cv.levelParams tyA.toExpr := hTyEq hTyNL
-  have hZTy : zeta Ty = Ty := zeta_eq_of_noLetE (hTyE ▸ cfkRenExpr_noLetE hTyNL)
-  have hUnTy : cfkUnrenExpr cv.levelParams Ty = tyA.toExpr := hTyE ▸ cfkUnrenExpr_cfkRenExpr hnd htyAL
-  rw [hZTy] at hInfT hDefV
-  have hInfTm := infer_of_thmSub hsubAt hInfT
-  have hSortTm := red_of_thmSub hsubAt hSortT
-  have hInfVm := infer_of_thmSub hsubAt hInfV
-  have hDefVm := defEq_of_thmSub hsubAt hDefV
-  have hTyRes : tyA.toExpr.constsResolve envMod1 = true :=
-    hUnTy ▸ cfkUnren_constsResolve_of_infer hProjRes hInfTm hTyFV
-  have hZValFV : (zeta Val).hasFvar = false :=
-    Expr.not_hasFvar_of_fvarsBelow_zero ((annot_wscoped hAnnV (Expr.WScoped.of_not_hasFvar hValFV)).fvarsBelow)
-  let valDummy := cfkUnrenExpr cv.levelParams Val
-  let valStored := cfkUnrenExpr cv.levelParams (zeta Val)
-  have hcvJ : ConstantValRunJ (cfkRenJ cv.levelParams) envMod1 cv tyA.toExpr :=
-    ⟨hnoneM, hres, hproj, hnd, htyB, htyF, Or.inl hAnnT, htyAL, hTyRes,
-     cfkUnrenExpr cv.levelParams stype, cfkUnrenLvl cv.levelParams u,
-     ⟨Ty, stype, hUnTy, rfl, hInfTm⟩, ⟨stype, u, rfl, rfl, hSortTm⟩⟩
-  have hvfJ : ValueFrontRunJ (cfkRenJ cv.levelParams) envMod1 cv valDummy tyA.toExpr valStored :=
-    ⟨by unfold valDummy cfkUnrenExpr; rw [instLevels_looseBVarsBounded]; exact hValB,
-     by unfold valDummy cfkUnrenExpr; rw [instLevels_hasFvar]; exact hValFV,
-     Or.inr ⟨Val, zeta Val, rfl, rfl, hAnnV⟩,
-     cfkUnrenExpr_allLevelParamsDefined (zeta Val) (zeta_allLevelParamsDefined _ Val hValLP),
-     cfkUnren_constsResolve_of_infer hProjRes hInfVm hZValFV,
-     cfkUnrenExpr cv.levelParams vtype,
-     ⟨zeta Val, vtype, rfl, rfl, hInfVm⟩, ⟨vtype, Ty, rfl, hUnTy, hDefVm⟩⟩
-  refine ⟨valStored, ?_⟩
-  cases isThm with
-  | true =>
-    have hZUn : ∀ φ : LevelParam → Nat, Level.eval φ (cfkUnrenLvl cv.levelParams u) = 0 := by
-      intro φ; unfold cfkUnrenLvl; rw [Level.eval_subst]; exact hThmZ rfl _
-    have hrunM : DeclRunJ (cfkRenJ cv.levelParams) (fun _ _ _ => False) envMod1 (.thmDecl cv valDummy)
-        ⟨.thmInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valStored :: envMod1.consts⟩ :=
-      ⟨tyA.toExpr, valStored, hcvJ,
-       ⟨cfkUnrenExpr cv.levelParams stype, cfkUnrenLvl cv.levelParams u,
-        ⟨Ty, stype, hUnTy, rfl, hInfTm⟩, ⟨stype, u, rfl, rfl, hSortTm⟩, hZUn⟩,
-       hvfJ, rfl⟩
-    exact (declStep_val_preservesTU (cfkRenJ_thmValue cv.levelParams) u1 hT1
-      (judgeSound_cfkRenJ u1.mp cv.levelParams) hE1).2.1 hrunM
-  | false =>
-    have hrunM : DeclRunJ (cfkRenJ cv.levelParams) (fun _ _ _ => False) envMod1 (.opaqueDecl cv valDummy)
-        ⟨.axiomInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ :: envMod1.consts⟩ :=
-      ⟨tyA.toExpr, valStored, hcvJ, hvfJ, rfl⟩
-    exact (declStep_val_preservesTU (cfkRenJ_thmValue cv.levelParams) u1 hT1
-      (judgeSound_cfkRenJ u1.mp cv.levelParams) hE1).2.2 hrunM
+/-- Direct `NbETaskCtx` bridge connecting `cfTaskCtx gFinal.ctx gFinal.natOpCount t` to
+`cfkEnvAtOfCtx gFinal.ctx (UInt32.ofNat g1.limit)` via `cfkEnvAtOfCtx_find?_eq`! -/
+private theorem nbETaskCtx_of_cfkEnvAtOfCtx {ctx ctxF : FinalHEnv .anon} {envNatOpCount limG : Nat}
+    {envCtx envMod : Env .anon} {t : HDeclTask .anon}
+    (hshapeF : FinalHEnvShapeInv ctxF)
+    (hinv : FinalHEnvInv ctx)
+    (hbd : ∀ k p, ctx.findSlot? k = some p → p.1.toNat ≤ limG)
+    (hag : HEnvAgree ctx limG envCtx)
+    (hpref : FinalHEnvPrefix ctx limG ctxF)
+    (hok : ∀ k ci, envCtx.find? k = some ci → ConstOkCfk ci)
+    (hlim32 : limG < 2 ^ 32)
+    (hsub : EnvThmSub envCtx envMod)
+    (hwfMod : EnvWF envMod)
+    (hrcCtx : RecCtorsResolved envCtx)
+    (hnopMod : NatOpGuardInv envMod)
+    (hfaT : FinalHEnvAgree envCtx (cfTaskCtx ctxF envNatOpCount t))
+    (hidxT : ∀ k, (cfTaskCtx ctxF envNatOpCount t).indexedFind? limG k = ctx.indexedFind? limG k) :
+    NbETaskCtx ctxF (cfTaskCtx ctxF envNatOpCount t)
+      (cfkEnvAtOfCtx ctxF (UInt32.ofNat limG)) limG := by
+  let envA := cfkEnvAtOfCtx ctxF (UInt32.ofNat limG)
+  have hfe : ∀ k, envA.find? k = envCtx.find? k :=
+    cfkEnvAtOfCtx_find?_eq hshapeF hinv hbd hag hpref hok hlim32
+  have hsubAt : EnvThmSub envA envMod :=
+    cfkEnvAtOfCtx_thmSub hshapeF hinv hbd hag hpref hok hlim32 hsub
+  have hsubAtCtx : EnvThmSub envA envCtx :=
+    cfkEnvAtOfCtx_thmSub hshapeF hinv hbd hag hpref hok hlim32 (EnvThmSub.refl envCtx)
+  have hfpEq : ∀ T i, envA.findProj? T i = envCtx.findProj? T i := by
+    intro T i; unfold Env.findProj?; rw [hfe (projTableName T)]
+  refine {
+    slotEq := fun k => by unfold cfTaskCtx; dsimp only; split <;> rfl
+    agree := {
+      find_of_isSome := fun {k} hk => by
+        rw [hfe k] at hk ⊢; exact hfaT.find_of_isSome hk
+      find_wf := fun {k hci} hk hf => hfaT.find_wf (by rw [← hfe k]; exact hk) hf
+      findProj_of_isSome := fun {T} i hk => by
+        rw [hfpEq T i]; exact hfaT.findProj_of_isSome i (by rw [← hfe T]; exact hk)
+      findProj_wf := fun {T i e} hk hf => hfaT.findProj_wf (by rw [← hfe T]; exact hk) hf
+      projFn_of_isSome := fun {T} j hk => by
+        rw [hfe (projFnName T j)]; exact hfaT.projFn_of_isSome j (by rw [← hfe T]; exact hk)
+      caps := ⟨by change (cfTaskCtx ctxF envNatOpCount t).hasNat = natLitSupported envA
+                  rw [← hsubAtCtx.natLitSupported_eq]; exact hfaT.caps.1,
+               by change (cfTaskCtx ctxF envNatOpCount t).hasStr = strLitSupported envA
+                  rw [← hsubAtCtx.strLitSupported_eq]; exact hfaT.caps.2.1,
+               by change (cfTaskCtx ctxF envNatOpCount t).hasPUnit = punitReady envA
+                  rw [← hsubAtCtx.punitReady_eq]; exact hfaT.caps.2.2⟩
+    }
+    idxAgree := fun k => by rw [hfe k, hidxT k]; exact hag.1 k
+    envWF := hsubAt.envWF hwfMod
+    recCtors := fun c hc cv mI rP rules hci rl hrl => by
+      have hfA : envA.find? c.name = some c := by
+        obtain ⟨_, _, hci0, hfsF, rfl, _⟩ := cfkEnvAtOfCtx_mem_spec hc
+        unfold Env.find?
+        cases hf : envA.consts.find? (·.name == hci0.toConstInfo.name) with
+        | none =>
+          have hnone := List.find?_eq_none.mp hf hci0.toConstInfo hc
+          simp at hnone
+        | some c' =>
+          have hc'Mem := List.mem_of_find?_eq_some hf
+          have hc'Nm : c'.name = hci0.toConstInfo.name := by simpa using List.find?_some hf
+          obtain ⟨_, _, hci', hfs', rfl, _⟩ := cfkEnvAtOfCtx_mem_spec hc'Mem
+          rw [hc'Nm, hfsF] at hfs'
+          rw [(Prod.mk.inj (Option.some.inj hfs')).2]
+      rw [hfe c.name] at hfA
+      rw [hfe rl.ctor]
+      exact hrcCtx c (List.mem_of_find?_eq_some hfA) cv mI rP rules hci rl hrl
+    natOpGuard := fun _ => hsubAt.natOpGuardInv hnopMod
+  }
 
 /-- **Main Hybrid Forward Replay over `PhaseATrace`:**
 Given Phase-B acceptance of every task `i < gFinal.tasks.size` via EITHER `IxCK.Native`
-(`TaskAccepted`) OR `ConIx-KHM` fast-path (`CfkFastTaskAccepted`), produces certified
-`envCtx envMod : Env .anon` with `EnvThmSub envCtx envMod` and `EnvModelT V .verified envMod`! -/
+(`CfkNativeTaskAccepted`) OR direct zero-translation NbE (`NbEFastTaskAccepted`), produces
+certified `envCtx envMod : Env .anon` with `EnvThmSub envCtx envMod` and `EnvModelT V .verified envMod`! -/
 theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
     {g₀ gFinal : PhaseAGhost} {ds : List (Declaration .anon)} {fuel : Nat}
     (htr : PhaseATrace g₀ ds gFinal)
@@ -2239,6 +1647,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
   have hshapeF : FinalHEnvShapeInv gFinal.ctx :=
     (phaseATrace_prefix_props htr hinv₀.toShape hbd₀ hlen₀).1
   let envAt := cfkEnvAtOfCtx gFinal.ctx
+  have htlAt : NbETimeline gFinal.ctx envAt := nbETimeline_of_cfkEnvAtOfCtx hshapeF
   have hgo : ∀ {g : PhaseAGhost} {ds' : List (Declaration .anon)},
       PhaseATrace g₀ ds' g →
       FinalHEnvPrefix g.ctx g.limit gFinal.ctx →
@@ -2260,25 +1669,23 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
         (∀ i, i < g.tasks.size → (g.tasks.getD i default).limit < g.limit) ∧
         (∀ b c, b < g.limit →
           CfkCacheProv gFinal.ctx gFinal.natOpCount gFinal.tasks b c → c.Ok envCtx) ∧
-        (∀ cfk, CfkStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel g.tasks.size cfk →
-          CfkWorkerStateInv g.ctx envAt cfk) := by
+        (∀ st, NbEStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel g.tasks.size st →
+          NbECrossOnlyInv gFinal.ctx envAt st) := by
     intro g ds' htr'
     induction htr' with
     | nil =>
-      intro hpref₀ _ _ _
+      intro _ _ _ _
       have hag₀ : HEnvAgree g₀.ctx g₀.limit Env.empty :=
         ⟨fun k => by unfold FinalHEnv.indexedFind?; rw [hnone₀ k]; rfl,
          fun k _ hf => by rw [FinalHEnv.find?_eq, hnone₀ k] at hf; exact nomatch hf⟩
-      have hctx₀ : CfkCtxSpec g₀.ctx envAt :=
-        cfkEnvAtOfCtx_ctxSpec hshapeF hinv₀ hbd₀ hag₀ hpref₀ (fun _ _ h => nomatch h)
       refine ⟨Env.empty, Env.empty, hinv₀, hbd₀, hlen₀, hag₀, htrie₀,
         ⟨hcaps₀.1, hcaps₀.2.1, hcaps₀.2.2⟩, Ix.Kernel.RecCtorsResolved.empty,
         (fun _ h => nomatch h), EnvThmSub.refl _, EnvModelTU.empty, hc₀, hlc₀, huc₀,
         (by intro i hi; rw [htasks₀] at hi; exact nomatch hi),
         (by intro b c hb _; omega), ?_⟩
-      intro cfk hcfk
-      cases hcfk with
-      | init _ isSmall => exact CfkWorkerState.init_inv hctx₀ isSmall
+      intro st hst
+      cases hst with
+      | init _ isSmall => exact NbECrossOnlyInv.init gFinal.ctx envAt isSmall
       | stepVal _ _ hlt _ _ => rw [htasks₀] at hlt; exact nomatch hlt
     | @refresh g1 ds1 htr1 ih =>
       intro hpref htle hteq htge
@@ -2289,7 +1696,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
          by rw [hpref.natOps_eq, FinalHEnv.refreshCaps_natOps],
          fun T hT => hpref.noLateAux T hT⟩
       obtain ⟨envCtx, envMod, hinv1, hbd1, hlen1, hag1, htrie1, hcaps1, hrc1, hex1, hsub1, hm1,
-        hc1, hlc1, huc1, htlim1, hcp1, hcfk1⟩ := ih hpref1 htle hteq htge
+        hc1, hlc1, huc1, htlim1, hcp1, hnbe1⟩ := ih hpref1 htle hteq htge
       have hag1' : HEnvAgree (g1.ctx.refreshCaps g1.limit) g1.limit envCtx := hag1.refreshCaps g1.limit
       have hcaps1' : FinalHCapsMatch (g1.ctx.refreshCaps g1.limit) envCtx := by
         refine ⟨?_, ?_, ?_⟩
@@ -2311,8 +1718,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
       exact ⟨envCtx, envMod, FinalHEnv.refreshCaps_inv hinv1 _,
         fun k p hp => hbd1 k p (by rwa [FinalHEnv.refreshCaps_findSlot?] at hp),
         by rw [FinalHEnv.refreshCaps_table]; exact hlen1,
-        hag1', htrie1, hcaps1', hrc1, hex1, hsub1, hm1, hc1, hlc1, huc1, htlim1, hcp1,
-        fun cfk hcfk => cfkWorkerStateInv_refreshCaps (hcfk1 cfk hcfk)⟩
+        hag1', htrie1, hcaps1', hrc1, hex1, hsub1, hm1, hc1, hlc1, huc1, htlim1, hcp1, hnbe1⟩
     | @snoc g1 g2 ds1 d htr1 hs ih =>
       intro hpref2 htle2 hteq2 htge2
       have hpr1 := phaseATrace_prefix_props htr1 hinv₀.toShape hbd₀ hlen₀
@@ -2330,7 +1736,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
         · rw [hteq2 i hlt, hlim12 i h1 hlt]; exact Nat.le_refl _
         · exact Nat.le_trans hle12 (htge2 i (by omega) h2)
       obtain ⟨envCtx1, envMod1, hinv1, hbd1, hlen1, hag1, htrie1, hcaps1, hrc1, hex1, hsub1, hm1,
-        hc1, hlc1, huc1, htlim1, hcp1, hcfk1⟩ := ih hpref1 htle1 hteq1 htge1
+        hc1, hlc1, huc1, htlim1, hcp1, hnbe1⟩ := ih hpref1 htle1 hteq1 htge1
       obtain ⟨⟨u1, hT1⟩, hE1⟩ := hm1
       have hwf1 : EnvWF envCtx1 := hsub1.envWF u1.mp.base2.wf
       have hnop1 : NatOpGuardInv envCtx1 := hsub1.natOpGuardInv u1.mp.toEnvFacts.nat_op_guard
@@ -2338,8 +1744,6 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
       have hfa1 : FinalHEnvAgree envCtx1 g1.ctx := FinalHEnvAgree.of_caps hag1 hnoLate1 hcaps1
       have hok1 : ∀ k ci, envCtx1.find? k = some ci → ConstOkCfk ci :=
         fun _ _ hf => constOkCfk_of_envModel u1.mp hsub1 hrc1 hex1 hf
-      have hctx1 : CfkCtxSpec g1.ctx envAt :=
-        cfkEnvAtOfCtx_ctxSpec hshapeF hinv1 hbd1 hag1 hpref1 hok1
       cases hs with
       | sync ev d _ st' hrun =>
         dsimp only at *
@@ -2372,13 +1776,10 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
             exact hcp1 _ c hlimj (.stepInd hj ht (Nat.le_refl _) hprev hrunJ)
         have htlim_sync : ∀ i, i < g1.tasks.size → (g1.tasks.getD i default).limit < st'.limit :=
           fun i hi => Nat.lt_of_lt_of_le (htlim1 i hi) hle'
-        have hcfk_sync : ∀ cfk, CfkStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel g1.tasks.size cfk →
-            CfkWorkerStateInv st'.ctx envAt cfk :=
-          fun cfk hc => cfkWorkerStateInv_prefix_mono hp12 (hcfk1 cfk hc)
         rcases hstep with heq | hrunJ
         · rw [heq] at hag' htrie' hcaps' hrc' hc'
           exact ⟨envCtx1, envMod1, hinv', hbd', hlen', hag', htrie', hcaps',
-            hrc', hex1, hsub1, ⟨⟨u1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync, hcfk_sync⟩
+            hrc', hex1, hsub1, ⟨⟨u1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync, hnbe1⟩
         · have hU_nd : ∀ {block nP}, d = .indDecl block nP → Ix.Kernel.basisPinHit block = none →
               ∃ added', ({ consts := added ++ envCtx1.consts } : Env .anon) = ⟨added' ++ envCtx1.consts⟩ ∧
                 DeclUniformRunJ Ix.Kernel.Semantics.rulesJND Ix.Kernel.Rules.RedND envCtx1 block nP ⟨added' ++ envCtx1.consts⟩ := by
@@ -2389,7 +1790,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
           rcases declRunJ_rulesJ_of_thmSub hsub1 hrunJ hU_nd with ⟨heq0, _⟩ | ⟨added', haddEq, hrunMod⟩
           · rw [heq0] at hag' htrie' hcaps' hrc' hc'
             exact ⟨envCtx1, envMod1, hinv', hbd', hlen', hag', htrie', hcaps',
-              hrc', hex1, hsub1, ⟨⟨u1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync, hcfk_sync⟩
+              hrc', hex1, hsub1, ⟨⟨u1, hT1⟩, hE1⟩, hc', hlc', huc', htlim_sync, hcp_sync, hnbe1⟩
           · have hsub2 : EnvThmSub ⟨added' ++ envCtx1.consts⟩ ⟨added' ++ envMod1.consts⟩ :=
               hsub1.append_same added'
             have hm2 : EnvModelTU V .verified ⟨added' ++ envMod1.consts⟩ :=
@@ -2403,7 +1804,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
             rw [haddEq] at hag' htrie' hcaps' hrc' hc' hex'
             exact ⟨⟨added' ++ envCtx1.consts⟩, ⟨added' ++ envMod1.consts⟩,
               hinv', hbd', hlen', hag', htrie', hcaps', hrc', hex', hsub2, hm2, hc', hlc', huc',
-              htlim_sync, fun b c hb hcp => (hcp_sync b c hb hcp).weaken hext, hcfk_sync⟩
+              htlim_sync, fun b c hb hcp => (hcp_sync b c hb hcp).weaken hext, hnbe1⟩
       | mode1 _ isDefn isThm cv val hint tyH valH pTyH pValH hlim hnotBoth hanc hct hnat
           hfresh hres hproj hnd htyW hvalW hpTyW hpValW htyE hvalE hpTyB hpTyF hpValB hpValF =>
         dsimp only at *
@@ -2416,42 +1817,34 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
         have hteq_t : gFinal.tasks.getD tidx default = tVal := by
           rw [hteq2 tidx (by simp [tidx]), array_getD_push_spec g1.tasks _ default tidx (by simp [tidx]),
               cfkS_if_neg (Nat.lt_irrefl _)]
-        have hlim32 : g1.limit < 2 ^ 32 := by omega
-        have hsubAt : EnvThmSub (envAt (UInt32.ofNat g1.limit)) envMod1 :=
-          cfkEnvAtOfCtx_thmSub hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 hsub1
-        have hfeAt := cfkEnvAtOfCtx_find?_eq hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32
-        have hsubAtCtx : EnvThmSub (envAt (UInt32.ofNat g1.limit)) envCtx1 :=
-          cfkEnvAtOfCtx_thmSub hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 (EnvThmSub.refl envCtx1)
-        have hN_ok : g1.limit < 2 ^ 32 → g1.ctx.hasNat = true → natLitSupported (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.natLitSupported_eq, ← hcaps1.1]; exact h
-        have hS_ok : g1.limit < 2 ^ 32 → g1.ctx.hasStr = true → strLitSupported (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.strLitSupported_eq, ← hcaps1.2.1]; exact h
-        have hP_ok : g1.limit < 2 ^ 32 → g1.ctx.hasPUnit = true → punitReady (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.punitReady_eq, ← hcaps1.2.2]; exact h
-        have hcfk_next : ∀ cfk, CfkStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) cfk →
-            CfkWorkerStateInv g1.ctx envAt cfk := by
-          intro cfk hcfk
-          cases hcfk with
-          | init _ isSmall => exact CfkWorkerState.init_inv hctx1 isSmall
+        have hmode1Fall : ∀ (ctx' : FinalHEnv .anon) (stIn : NbEWorkerState),
+            nbeCheckValTask ctx' stIn isThm isDefn false false false false g1.limit cv.levelParams tyH valH fuel =
+              (stIn, nbeFallbackVerdict32) := by
+          intro ctx' stIn; unfold nbeCheckValTask
+          simp only [Bool.not_false, Bool.or_true, Bool.true_or, ↓reduceIte]
+        have hnbe_next : ∀ st, NbEStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) st →
+            NbECrossOnlyInv gFinal.ctx envAt st := by
+          intro st hst
+          cases hst with
+          | init _ isSmall => exact NbECrossOnlyInv.init gFinal.ctx envAt isSmall
           | @stepVal _ j _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hj ht hlt hprev hrun =>
             by_cases hjlt : j < tidx
-            · exact hcfk1 cfk (.stepVal hj ht hjlt hprev hrun)
+            · exact hnbe1 st (.stepVal hj ht hjlt hprev hrun)
             · have hjeq : j = tidx := by omega
-              subst hjeq
-              rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
-              rw [checkCfkValTaskFast_prefix_eq hpref1 (Nat.le_refl _)] at hrun
-              have hst := cfkS_checkValTaskFast_eq_sound hctx1 (hcfk1 _ hprev) hN_ok hS_ok hP_ok hrun
-              exact hst.1
+              subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
+              rw [hmode1Fall] at hrun
+              obtain ⟨rfl, _⟩ := Prod.mk.inj hrun
+              exact hnbe1 _ hprev
         have haccI := htasks_acc tidx htidx_lt
         have hNatAcc : CfkNativeTaskAccepted gFinal.ctx gFinal.natOpCount gFinal.tasks tidx := by
           rcases haccI with hNat | hFast
           · exact hNat
           · exfalso
-            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cfkIn, cfkOut, ht, hprev, hrun⟩ := hFast
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, stIn, stOut, ht, _, hrun⟩ := hFast
             rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
-            rw [checkCfkValTaskFast_prefix_eq hpref1 (Nat.le_refl _)] at hrun
-            have hst := cfkS_checkValTaskFast_eq_sound hctx1 (hcfk1 _ hprev) hN_ok hS_ok hP_ok hrun
-            exact Bool.noConfusion (hst.2 rfl).preAnnT
+            rw [hmode1Fall] at hrun
+            have hv : nbeFallbackVerdict32 = nbeAcceptVerdict32 := (Prod.mk.inj hrun).2
+            exact absurd hv (by decide)
         dsimp only [CfkNativeTaskAccepted] at hNatAcc
         rw [hteq_t] at hNatAcc
         obtain ⟨fuelV, cIn, cOut, hprovIn, hrunT⟩ := hNatAcc
@@ -2593,7 +1986,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               subst heqi; rw [array_getD_push_spec g1.tasks _ default _ (Nat.lt_succ_self _), cfkS_if_neg (Nat.lt_irrefl _)]
               exact Nat.lt_succ_self _,
           fun b c hb hcp => (hcp_le b c (Nat.le_of_lt_succ hb) hcp).weaken hextCtx,
-          fun cfk hc => cfkWorkerStateInv_prefix_mono hp12 (hcfk_next cfk (by simpa [Array.size_push, tidx] using hc))⟩
+          fun st hst => hnbe_next st (by simpa [Array.size_push, tidx] using hst)⟩
       | mode2Defn _ cv val hint tyH valH tyA valA tyRawA valRawA chkTyRes chkValRes
           c1' c2 uc1 uc2 hlim hanc hct hnat hfresh hres hproj hnd htyW hvalW htyE hvalE
           htyB htyF htyL hvalB hvalF hvalL hTyStep hValStep =>
@@ -2616,27 +2009,30 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
           cfkEnvAtOfCtx_thmSub hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 hsub1
         have hsubAtCtx : EnvThmSub (envAt (UInt32.ofNat g1.limit)) envCtx1 :=
           cfkEnvAtOfCtx_thmSub hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 (EnvThmSub.refl envCtx1)
-        have hN_ok : g1.limit < 2 ^ 32 → g1.ctx.hasNat = true → natLitSupported (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.natLitSupported_eq, ← hcaps1.1]; exact h
-        have hS_ok : g1.limit < 2 ^ 32 → g1.ctx.hasStr = true → strLitSupported (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.strLitSupported_eq, ← hcaps1.2.1]; exact h
-        have hP_ok : g1.limit < 2 ^ 32 → g1.ctx.hasPUnit = true → punitReady (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.punitReady_eq, ← hcaps1.2.2]; exact h
-        have hcfk_next : ∀ cfk, CfkStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) cfk →
-            CfkWorkerStateInv g1.ctx envAt cfk := by
-          intro cfk hcfk
-          cases hcfk with
-          | init _ isSmall => exact CfkWorkerState.init_inv hctx1 isSmall
-          | @stepVal _ j _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hj ht hlt hprev hrun =>
-            by_cases hjlt : j < tidx
-            · exact hcfk1 cfk (.stepVal hj ht hjlt hprev hrun)
-            · have hjeq : j = tidx := by omega
-              subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
-              rw [checkCfkValTaskFast_prefix_eq hpref1 (Nat.le_refl _)] at hrun
-              have hst := cfkS_checkValTaskFast_eq_sound hctx1 (hcfk1 _ hprev) hN_ok hS_ok hP_ok hrun
-              exact hst.1
         obtain ⟨hfaT, hidxT⟩ := finalHEnvAgree_of_prefix (envNatOpCount := gFinal.natOpCount) hag1 hbd1 hcaps1 hpref1
           tVal rfl rfl rfl
+        have htcAt : NbETaskCtx gFinal.ctx (cfTaskCtx gFinal.ctx gFinal.natOpCount tVal)
+            (envAt (UInt32.ofNat g1.limit)) g1.limit :=
+          nbETaskCtx_of_cfkEnvAtOfCtx hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 hsub1
+            u1.mp.base2.wf hrc1 u1.mp.toEnvFacts.nat_op_guard hfaT hidxT
+        have hnbe_next : ∀ st, NbEStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) st →
+            NbECrossOnlyInv gFinal.ctx envAt st := by
+          intro st hst
+          cases hst with
+          | init _ isSmall => exact NbECrossOnlyInv.init gFinal.ctx envAt isSmall
+          | @stepVal _ j _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hj ht hlt hprev hrun =>
+            by_cases hjlt : j < tidx
+            · exact hnbe1 st (.stepVal hj ht hjlt hprev hrun)
+            · have hjeq : j = tidx := by omega
+              subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
+              rw [hteq_t] at hrun
+              have hsd := nbeCheckValTask_sound (isThm := false) (checkValEq := false)
+                (preAnn := true) (valPreAnn := true) (chkTyRes := chkTyRes) (chkValRes := chkValRes)
+                (fuel := fuel) htlAt (fun _ h => h ▸ htcAt)
+                (hnbe1 _ hprev) htyAW hvalAW
+                (fun h => by rw [hsubAtCtx.equiv.constsResolve_eq]; exact htyResPre h)
+                (fun _ h => by rw [hsubAtCtx.equiv.constsResolve_eq]; exact hvalResPre h) htyAL
+              rw [hrun] at hsd; exact hsd.1
         have hcp_le : ∀ b c, b ≤ g1.limit →
             CfkCacheProv gFinal.ctx gFinal.natOpCount gFinal.tasks b c → c.Ok envCtx1 := by
           intro b c hb hcp
@@ -2671,6 +2067,8 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
         have hnoneE : (envCtx1.find? cv.name).isNone = true := by
           have := hag1.1 cv.name; rw [Option.isNone_iff_eq_none.mp hfresh] at this; rw [← this]; rfl
+        have hnoneM : (envMod1.find? cv.name).isNone = true := by
+          rw [← hsub1.equiv.find?_isNone cv.name]; exact hnoneE
         let ci : ConstantInfo .anon := .defnInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valA.toExpr hint
         let hci : HConstInfo .anon := .defnInfo ⟨cv.name, cv.levelParams, tyA⟩ valA hint
         have hm' : EnvModelTU V .verified ⟨ci :: envMod1.consts⟩ := by
@@ -2685,8 +2083,6 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
             have htyA'eq : tyA' = tyA := htyEq rfl
             have hvalA'eq : valA' = valA := hvalEq rfl
             subst tyA' valA'
-            have hnoneM : (envMod1.find? cv.name).isNone = true := by
-              rw [← hsub1.equiv.find?_isNone cv.name]; exact hnoneE
             have hcvJ : ConstantValRunJ rulesJ envMod1 cv tyA.toExpr :=
               ⟨hnoneM, by rw [keyListContainsFO_eq] at hres; exact hres,
                by rw [keyIsProjFnShapeFO_eq] at hproj; exact hproj,
@@ -2704,16 +2100,37 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
                (fun hc0 => by have h2 := hnat.2; rw [keyListContainsFO_eq] at h2; rw [h2] at hc0; exact nomatch hc0)⟩
             exact declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
               (axiomBits_rulesJ envMod1) hE1 (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI) hrunM
-          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cfkIn, cfkOut, ht, hprev, hrun⟩ := hFast
+          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, stIn, stOut, ht, hprev, hrun⟩ := hFast
             rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
-            rw [checkCfkValTaskFast_prefix_eq hpref1 (Nat.le_refl _)] at hrun
-            have hst := cfkS_checkValTaskFast_eq_sound hctx1 (hcfk1 _ hprev) hN_ok hS_ok hP_ok hrun
-            exact cfkFast_mode2Defn_step u1 hT1 hE1 hsub1 hsubAt hnoneE
-              (by rw [keyListContainsFO_eq] at hres; exact hres)
-              (by rw [keyIsProjFnShapeFO_eq] at hproj; exact hproj)
-              ⟨by rw [← keyListContainsFO_eq]; exact hnat.1, by rw [← keyListContainsFO_eq]; exact hnat.2⟩
-              hnd (htyE ▸ htyB) (htyE ▸ htyF) (htyE ▸ hAnnT) htyAL
-              (hvalE ▸ hvalB) (hvalE ▸ hvalF) (hvalE ▸ hAnnV) hvalAL (hst.2 rfl)
+            rw [hteq_t] at hrun
+            have hsd := nbeCheckValTask_sound (isThm := false) (checkValEq := false)
+              (preAnn := true) (valPreAnn := true) (chkTyRes := chkTyRes) (chkValRes := chkValRes)
+              (fuel := fuel) htlAt (fun _ h => h ▸ htcAt)
+              (hnbe1 _ hprev) htyAW hvalAW
+              (fun h => by rw [hsubAtCtx.equiv.constsResolve_eq]; exact htyResPre h)
+              (fun _ h => by rw [hsubAtCtx.equiv.constsResolve_eq]; exact hvalResPre h) htyAL
+            rw [hrun] at hsd
+            obtain ⟨_, _, _, _, _, _, _, _, htyARes, ⟨stype, u, hInfT, hSortT, _⟩,
+              ⟨valA', vtype, _, hvalARes, hvalEq, _, hInfV, hDefV⟩⟩ := hsd.2 rfl
+            have hvalA'eq : valA' = valA.toExpr := hvalEq rfl
+            subst valA'
+            have hcvJ : ConstantValRunJ rulesJ envMod1 cv tyA.toExpr :=
+              ⟨hnoneM, by rw [keyListContainsFO_eq] at hres; exact hres,
+               by rw [keyIsProjFnShapeFO_eq] at hproj; exact hproj,
+               hnd, htyE ▸ htyB, htyE ▸ htyF, htyE ▸ hAnnT, htyAL,
+               hsubAt.equiv.constsResolve_eq _ |>.symm ▸ htyARes,
+               stype, u, infer_of_thmSub hsubAt hInfT, red_of_thmSub hsubAt hSortT⟩
+            have hvfJ : ValueFrontRunJ rulesJ envMod1 cv val tyA.toExpr valA.toExpr :=
+              ⟨hvalE ▸ hvalB, hvalE ▸ hvalF, hvalE ▸ hAnnV, hvalAL,
+               hsubAt.equiv.constsResolve_eq _ |>.symm ▸ hvalARes,
+               vtype, infer_of_thmSub hsubAt hInfV, defEq_of_thmSub hsubAt hDefV⟩
+            have hrunM : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Red envMod1)
+                envMod1 (.defnDecl cv val hint) ⟨ci :: envMod1.consts⟩ :=
+              ⟨tyA.toExpr, valA.toExpr, hcvJ, hvfJ, rfl,
+               (fun hc0 => by have h1 := hnat.1; rw [keyListContainsFO_eq] at h1; rw [h1] at hc0; exact nomatch hc0),
+               (fun hc0 => by have h2 := hnat.2; rw [keyListContainsFO_eq] at h2; rw [h2] at hc0; exact nomatch hc0)⟩
+            exact declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
+              (axiomBits_rulesJ envMod1) hE1 (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI) hrunM
         have hextCtx : EnvExt envCtx1 ⟨ci :: envCtx1.consts⟩ :=
           EnvExt.cons (Option.isNone_iff_eq_none.mp hnoneE)
             (fun _ => ne_projTableName_of_shape (by rw [← keyIsProjFnShapeFO_eq]; exact hproj) _)
@@ -2737,7 +2154,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               subst heqi; rw [array_getD_push_spec g1.tasks _ default _ (Nat.lt_succ_self _), cfkS_if_neg (Nat.lt_irrefl _)]
               exact Nat.lt_succ_self _,
           fun b c hb hcp => (hcp_le b c (Nat.le_of_lt_succ hb) hcp).weaken hextCtx,
-          fun cfk hc => cfkWorkerStateInv_prefix_mono hp12 (hcfk_next cfk (by simpa [Array.size_push, tidx] using hc))⟩
+          fun st hst => hnbe_next st (by simpa [Array.size_push, tidx] using hst)⟩
         rw [htrie1]
         change (Ix.Kernel.mkTrieOfEnv envCtx1).overlay (.defnInfo ⟨cv.name, cv.levelParams, tyRawA⟩ valRawA hint) =
           Ix.Kernel.mkTrieOfEnv ⟨.defnInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valA.toExpr hint :: envCtx1.consts⟩
@@ -2761,27 +2178,30 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
           cfkEnvAtOfCtx_thmSub hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 hsub1
         have hsubAtCtx : EnvThmSub (envAt (UInt32.ofNat g1.limit)) envCtx1 :=
           cfkEnvAtOfCtx_thmSub hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 (EnvThmSub.refl envCtx1)
-        have hN_ok : g1.limit < 2 ^ 32 → g1.ctx.hasNat = true → natLitSupported (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.natLitSupported_eq, ← hcaps1.1]; exact h
-        have hS_ok : g1.limit < 2 ^ 32 → g1.ctx.hasStr = true → strLitSupported (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.strLitSupported_eq, ← hcaps1.2.1]; exact h
-        have hP_ok : g1.limit < 2 ^ 32 → g1.ctx.hasPUnit = true → punitReady (envAt (UInt32.ofNat g1.limit)) = true :=
-          fun _ h => by rw [← hsubAtCtx.punitReady_eq, ← hcaps1.2.2]; exact h
-        have hcfk_next : ∀ cfk, CfkStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) cfk →
-            CfkWorkerStateInv g1.ctx envAt cfk := by
-          intro cfk hcfk
-          cases hcfk with
-          | init _ isSmall => exact CfkWorkerState.init_inv hctx1 isSmall
-          | @stepVal _ j _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hj ht hlt hprev hrun =>
-            by_cases hjlt : j < tidx
-            · exact hcfk1 cfk (.stepVal hj ht hjlt hprev hrun)
-            · have hjeq : j = tidx := by omega
-              subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
-              rw [checkCfkValTaskFast_prefix_eq hpref1 (Nat.le_refl _)] at hrun
-              have hst := cfkS_checkValTaskFast_eq_sound hctx1 (hcfk1 _ hprev) hN_ok hS_ok hP_ok hrun
-              exact hst.1
         obtain ⟨hfaT, hidxT⟩ := finalHEnvAgree_of_prefix (envNatOpCount := gFinal.natOpCount) hag1 hbd1 hcaps1 hpref1
           tVal rfl rfl rfl
+        have htcAt : NbETaskCtx gFinal.ctx (cfTaskCtx gFinal.ctx gFinal.natOpCount tVal)
+            (envAt (UInt32.ofNat g1.limit)) g1.limit :=
+          nbETaskCtx_of_cfkEnvAtOfCtx hshapeF hinv1 hbd1 hag1 hpref1 hok1 hlim32 hsub1
+            u1.mp.base2.wf hrc1 u1.mp.toEnvFacts.nat_op_guard hfaT hidxT
+        have hnbe_next : ∀ st, NbEStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) st →
+            NbECrossOnlyInv gFinal.ctx envAt st := by
+          intro st hst
+          cases hst with
+          | init _ isSmall => exact NbECrossOnlyInv.init gFinal.ctx envAt isSmall
+          | @stepVal _ j _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hj ht hlt hprev hrun =>
+            by_cases hjlt : j < tidx
+            · exact hnbe1 st (.stepVal hj ht hjlt hprev hrun)
+            · have hjeq : j = tidx := by omega
+              subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
+              rw [hteq_t] at hrun
+              have hsd := nbeCheckValTask_sound (isThm := isThm) (checkValEq := false)
+                (preAnn := true) (valPreAnn := false) (chkTyRes := chkTyRes) (chkValRes := false)
+                (fuel := fuel) htlAt (fun _ h => h ▸ htcAt)
+                (hnbe1 _ hprev) htyAW hvalW
+                (fun h => by rw [hsubAtCtx.equiv.constsResolve_eq]; exact htyResPre h)
+                (fun hf _ => nomatch hf) htyAL
+              rw [hrun] at hsd; exact hsd.1
         have hcp_le : ∀ b c, b ≤ g1.limit →
             CfkCacheProv gFinal.ctx gFinal.natOpCount gFinal.tasks b c → c.Ok envCtx1 := by
           intro b c hb hcp
@@ -2817,6 +2237,8 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               subst hjeq; rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
         have hnoneE : (envCtx1.find? cv.name).isNone = true := by
           have := hag1.1 cv.name; rw [Option.isNone_iff_eq_none.mp hfresh] at this; rw [← this]; rfl
+        have hnoneM : (envMod1.find? cv.name).isNone = true := by
+          rw [← hsub1.equiv.find?_isNone cv.name]; exact hnoneE
         have hModStep : ∃ valStored : Expr .anon,
             let ciMod : ConstantInfo .anon :=
               if isThm then .thmInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valStored
@@ -2834,8 +2256,6 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
             have htyA'eq : tyA' = tyA := htyEq rfl
             subst tyA'
             obtain ⟨hlbV, hfvV, _, _, hlpVA, hAnnV, _⟩ := hvalPre rfl
-            have hnoneM : (envMod1.find? cv.name).isNone = true := by
-              rw [← hsub1.equiv.find?_isNone cv.name]; exact hnoneE
             have hcvJ : ConstantValRunJ rulesJ envMod1 cv tyA.toExpr :=
               ⟨hnoneM, by rw [keyListContainsFO_eq] at hres; exact hres,
                by rw [keyIsProjFnShapeFO_eq] at hproj; exact hproj,
@@ -2859,14 +2279,41 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               | false => exact ⟨tyA.toExpr, valA.toExpr, hcvJ, hvfJ, rfl⟩
             exact declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
               (axiomBits_rulesJ envMod1) hE1 (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI) hrunM
-          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cfkIn, cfkOut, ht, hprev, hrun⟩ := hFast
+          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, stIn, stOut, ht, hprev, hrun⟩ := hFast
             rw [hteq_t] at ht; dsimp only [tVal] at ht; cases ht
-            rw [checkCfkValTaskFast_prefix_eq hpref1 (Nat.le_refl _)] at hrun
-            have hst := cfkS_checkValTaskFast_eq_sound hctx1 (hcfk1 _ hprev) hN_ok hS_ok hP_ok hrun
-            exact cfkFast_mode2NonDefn_step u1 hT1 hE1 hsub1 hsubAt hnoneE
-              (by rw [keyListContainsFO_eq] at hres; exact hres)
-              (by rw [keyIsProjFnShapeFO_eq] at hproj; exact hproj)
-              hnd (htyE ▸ htyB) (htyE ▸ htyF) (htyE ▸ hAnnT) htyAL (hst.2 rfl)
+            rw [hteq_t] at hrun
+            have hsd := nbeCheckValTask_sound (isThm := isThm) (checkValEq := false)
+              (preAnn := true) (valPreAnn := false) (chkTyRes := chkTyRes) (chkValRes := false)
+              (fuel := fuel) htlAt (fun _ h => h ▸ htcAt)
+              (hnbe1 _ hprev) htyAW hvalW
+              (fun h => by rw [hsubAtCtx.equiv.constsResolve_eq]; exact htyResPre h)
+              (fun hf _ => nomatch hf) htyAL
+            rw [hrun] at hsd
+            obtain ⟨_, _, _, _, _, _, hlbV, hfvV, htyARes, ⟨stype, u, hInfT, hSortT, hthmZ⟩,
+              ⟨valA, vtype, hAnnV, hvalARes, _, hlpVA, hInfV, hDefV⟩⟩ := hsd.2 rfl
+            have hcvJ : ConstantValRunJ rulesJ envMod1 cv tyA.toExpr :=
+              ⟨hnoneM, by rw [keyListContainsFO_eq] at hres; exact hres,
+               by rw [keyIsProjFnShapeFO_eq] at hproj; exact hproj,
+               hnd, htyE ▸ htyB, htyE ▸ htyF, htyE ▸ hAnnT, htyAL,
+               hsubAt.equiv.constsResolve_eq _ |>.symm ▸ htyARes,
+               stype, u, infer_of_thmSub hsubAt hInfT, red_of_thmSub hsubAt hSortT⟩
+            have hvfJ : ValueFrontRunJ rulesJ envMod1 cv val tyA.toExpr valA :=
+              ⟨hvalE ▸ hlbV, hvalE ▸ hfvV, hvalE ▸ hAnnV, hlpVA rfl,
+               hsubAt.equiv.constsResolve_eq _ |>.symm ▸ hvalARes,
+               vtype, infer_of_thmSub hsubAt hInfV, defEq_of_thmSub hsubAt hDefV⟩
+            refine ⟨valA, ?_⟩
+            have hrunM : DeclRunJ rulesJ (DeclUniformRunJ rulesJ Red envMod1) envMod1
+                (if isThm then .thmDecl cv val else .opaqueDecl cv val)
+                ⟨(if isThm then .thmInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩ valA
+                  else .axiomInfo ⟨cv.name, cv.levelParams, tyA.toExpr⟩) :: envMod1.consts⟩ := by
+              cases isThm with
+              | true =>
+                exact ⟨tyA.toExpr, valA, hcvJ,
+                  ⟨stype, u, infer_of_thmSub hsubAt hInfT, red_of_thmSub hsubAt hSortT, hthmZ rfl⟩,
+                  hvfJ, by simp [rulesJ_thmValue]⟩
+              | false => exact ⟨tyA.toExpr, valA, hcvJ, hvfJ, rfl⟩
+            exact declStep_preservesTU rulesJ_thmValue u1 hT1 (judgeSound_rulesJ_of u1.mp)
+              (axiomBits_rulesJ envMod1) hE1 (fun hI => uniformStepOk V .anon u1 hT1 hE1 hI) hrunM
         obtain ⟨valStored, hm'⟩ := hModStep
         let hci : HConstInfo .anon :=
           if isThm then .thmInfo ⟨cv.name, cv.levelParams, tyA⟩ (HExpr.mkBVar 0)
@@ -2912,7 +2359,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               subst heqi; rw [array_getD_push_spec g1.tasks _ default _ (Nat.lt_succ_self _), cfkS_if_neg (Nat.lt_irrefl _)]
               exact Nat.lt_succ_self _,
           fun b c hb hcp => (hcp_le b c (Nat.le_of_lt_succ hb) hcp).weaken hextCtx,
-          fun cfk hc => cfkWorkerStateInv_prefix_mono hp12 (hcfk_next cfk (by simpa [Array.size_push, tidx] using hc))⟩
+          fun st hst => hnbe_next st (by simpa [Array.size_push, tidx] using hst)⟩
         rw [htrie1]
         cases isThm <;> simp only [ciCtx, ↓reduceIte, Bool.false_eq_true] <;> rw [← htyRawE] <;> rfl
       | indPar _ block nP plannedAdded ctx' limit' env' indTrie' lc'
@@ -2947,11 +2394,11 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
           induction hcp with
           | emptySmall _ => exact Ix.Kernel.CheckCache.Ok.empty _
           | emptyFull _ => exact Ix.Kernel.CheckCache.Ok.empty _
-          | @stepVal _ j _ cPrev cNext _ _ _ _ _ _ tLim _ _ _ _ _ _ _ _ _ hj ht hjl hprev hrunJ _ =>
+          | @stepVal _ j _ cPrev _ _ _ _ _ _ _ tLim _ _ _ _ _ _ _ _ _ hj ht hjl hprev hrunJ _ =>
             by_cases hjlt : j < tidx
             · have hlimj : tLim < g1.limit := by
                 have h0 := htlim1 j hjlt; rw [← hteq1 j hjlt, ht] at h0; exact h0
-              exact hcp1 _ cNext hlimj (.stepVal hj ht (Nat.le_refl _) hprev hrunJ)
+              exact hcp1 _ _ hlimj (.stepVal hj ht (Nat.le_refl _) hprev hrunJ)
             · have hjeq : j = tidx := by
                 by_cases h : j = tidx
                 · exact h
@@ -3033,14 +2480,14 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               · have hjeq : j = tidx := by omega
                 subst hjeq; rw [hteq_t] at ht; dsimp only [tInd] at ht; cases ht; exact Nat.le_refl _
             exact hcp_le g1.limit _ (Nat.le_refl _) (.stepInd hj ht htLimLe hprev hrunJ)
-        have hcfk_ind : ∀ cfk, CfkStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) cfk →
-            CfkWorkerStateInv g1.ctx envAt cfk := by
-          intro cfk hcfk
-          cases hcfk with
-          | init _ isSmall => exact CfkWorkerState.init_inv hctx1 isSmall
+        have hnbe_ind : ∀ st, NbEStateProv gFinal.ctx gFinal.natOpCount gFinal.tasks fuel (tidx + 1) st →
+            NbECrossOnlyInv gFinal.ctx envAt st := by
+          intro st hst
+          cases hst with
+          | init _ isSmall => exact NbECrossOnlyInv.init gFinal.ctx envAt isSmall
           | @stepVal _ j _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hj ht hlt hprev hrun =>
             by_cases hjlt : j < tidx
-            · exact hcfk1 cfk (.stepVal hj ht hjlt hprev hrun)
+            · exact hnbe1 st (.stepVal hj ht hjlt hprev hrun)
             · have hjeq : j = tidx := by omega
               subst hjeq; rw [hteq_t] at ht; dsimp only [tInd] at ht; cases ht
         exact ⟨⟨plannedAdded ++ envCtx1.consts⟩, ⟨plannedAdded ++ envMod1.consts⟩,
@@ -3054,7 +2501,7 @@ theorem phaseATrace_replay_cfk_envModelT {V : Type w} [SetTheory V]
               subst heqi; rw [array_getD_push_spec g1.tasks _ default _ (Nat.lt_succ_self _), cfkS_if_neg (Nat.lt_irrefl _)]
               exact hlimGt,
           fun b c hb hcp => (hcp_lt b c hb hcp).weaken hextCtx,
-          fun cfk hc => cfkWorkerStateInv_prefix_mono hp12 (hcfk_ind cfk (by simpa [Array.size_push, tidx] using hc))⟩
+          fun st hst => hnbe_ind st (by simpa [Array.size_push, tidx] using hst)⟩
   obtain ⟨envCtx, envMod, _, hbd, _, hag, htrie, hcaps, _, _, hsub, hm, _, _, _, _, _, _⟩ :=
     hgo htr (FinalHEnvPrefix.refl (phaseATrace_prefix_props htr hinv₀.toShape hbd₀ hlen₀).2.2.2.1)
       (Nat.le_refl _) (fun _ _ => rfl) (fun _ h1 h2 => by omega)
@@ -3082,7 +2529,7 @@ private theorem find?_same_cv_of_thmEquiv_cfk {envCtx envMod : Env .anon}
     cases c <;> cases c' <;> simp_all [ConstantInfo.eraseThmVal, ConstantInfo.toConstantVal]
 
 /-- **End-to-End `EnvModelT` for ANY `CFK1` chunk load whose tasks all pass
-via EITHER `ConIx-KHM` fast-path OR verified `IxCK.Native`!** -/
+via EITHER direct zero-translation NbE OR verified `IxCK.Native`!** -/
 theorem cfkFastABI_of_tasksAccepted (V : Type w) [SetTheory V]
     {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
     (hcap : capHint ≤ 1073741816)
@@ -3108,17 +2555,17 @@ theorem cfkFastABI_of_tasksAccepted (V : Type w) [SetTheory V]
       (Ix.Kernel.LiftCache.empty_sound _) (Ix.Kernel.UnliftCache.empty_sound _) hacc
   exact ⟨hf, envCtx, envMod, hfind_eq, hag, hcaps, hsub.equiv, hmod⟩
 
-/-- **Direct ZFC Model Existence for `checkCfkBatchLoop` (ALL task counts `< cfCheckErrBit`)!** -/
+/-- **Direct ZFC Model Existence for `checkNbECfkBatchLoop` (ALL task counts `< cfCheckErrBit`)!** -/
 theorem cfkFastABI_batchLoop_has_model (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
-    {cfkOpt' : Option CfkWorkerState} {nc' : WorkerCache .anon}
+    {nbeOpt' : Option CfkWorkerState} {nc' : WorkerCache .anon}
     (hcap : capHint ≤ 1073741816)
     (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hf : env.failed = false)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : checkCfkBatchLoop (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
+    (hpass : checkNbECfkBatchLoop (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
       none (nativeWorkerCacheEmpty small) =
-      (env.tasks.size, cfkOpt', nc')) :
+      (env.tasks.size, nbeOpt', nc')) :
     env.failed = false ∧
     ∃ envCtx envMod : Env .anon,
       (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
@@ -3126,24 +2573,24 @@ theorem cfkFastABI_batchLoop_has_model (V : Type w) [SetTheory V]
       FinalHCapsMatch env.ctx envCtx ∧
       EnvThmEquiv envCtx envMod ∧
       EnvModelT V .verified envMod := by
-  obtain ⟨_, _, hacc⟩ := checkCfkBatchLoop_sound (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
-    none cfkOpt' (nativeWorkerCacheEmpty small) nc'
+  obtain ⟨_, _, hacc⟩ := checkNbECfkBatchLoop_sound (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
+    none nbeOpt' (nativeWorkerCacheEmpty small) nc'
     trivial
     (cfkNativeWorkerCacheEmpty_prov env.ctx env.natOpCount env.tasks small)
     (by omega) (by omega) (by omega) (by rw [Nat.zero_add]; exact hpass)
   exact cfkFastABI_of_tasksAccepted V hcap hload hf (fun i hi => hacc i (Nat.zero_le _) (by omega))
 
-/-- **Direct Consistency (`False`) for `checkCfkBatchLoop`!** -/
+/-- **Direct Consistency (`False`) for `checkNbECfkBatchLoop`!** -/
 theorem cfkFastABI_batchLoop_no_proof_of_False (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
-    {cfkOpt' : Option CfkWorkerState} {nc' : WorkerCache .anon}
+    {nbeOpt' : Option CfkWorkerState} {nc' : WorkerCache .anon}
     (hcap : capHint ≤ 1073741816)
     (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hf : env.failed = false)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : checkCfkBatchLoop (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
+    (hpass : checkNbECfkBatchLoop (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
       none (nativeWorkerCacheEmpty small) =
-      (env.tasks.size, cfkOpt', nc')) :
+      (env.tasks.size, nbeOpt', nc')) :
     env.failed = false ∧
     ∀ (k : Key .anon) (hci : HConstInfo .anon),
       env.ctx.find? k = some hci →
@@ -3155,17 +2602,17 @@ theorem cfkFastABI_batchLoop_no_proof_of_False (V : Type w) [SetTheory V]
   obtain ⟨c', hc', hcv⟩ := find?_same_cv_of_thmEquiv_cfk heq hfc
   exact no_constant_of_False mp c' (List.mem_of_find?_eq_some hc') (by rw [hcv]; exact hty)
 
-/-- **Direct Consistency (`Empty`) for `checkCfkBatchLoop`!** -/
+/-- **Direct Consistency (`Empty`) for `checkNbECfkBatchLoop`!** -/
 theorem cfkFastABI_batchLoop_no_proof_of_Empty (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : PhaseAEnv}
-    {cfkOpt' : Option CfkWorkerState} {nc' : WorkerCache .anon}
+    {nbeOpt' : Option CfkWorkerState} {nc' : WorkerCache .anon}
     (hcap : capHint ≤ 1073741816)
     (hload : nativeLoadChunks (nativeEnvEmpty capHint) chunks = env)
     (hf : env.failed = false)
     (hchk : env.tasks.size < cfCheckErrBit)
-    (hpass : checkCfkBatchLoop (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
+    (hpass : checkNbECfkBatchLoop (!Nat.beq small 0) env env.tasks.size fuel env.tasks.size 0 0
       none (nativeWorkerCacheEmpty small) =
-      (env.tasks.size, cfkOpt', nc')) :
+      (env.tasks.size, nbeOpt', nc')) :
     env.failed = false ∧
     ∀ (k : Key .anon) (hci : HConstInfo .anon),
       env.ctx.find? k = some hci →
@@ -3282,7 +2729,8 @@ private theorem cfkConixLoadChunks_cfk1_eq :
       | nil => exact hMC1
       | cons _ _ => exact hRestMode (by intro h; cases h)
 
-/-- **Direct Root-6 `conix_check_batch_cached` ZFC Model Existence (ALL task counts, composable with any `CFK1` loader)!** -/
+/-- **Direct Root-6 `conix_check_batch_cached` ZFC Model Existence (ALL task counts,
+covering BOTH `≤ 8`/`isSmall` `IxCK.Native` AND `> 8`/`!isSmall` LIVE `checkNbECfkBatchLoop`!)** -/
 theorem conIxABI_cfk1_cached_has_model_direct (V : Type w) [SetTheory V]
     {capHint fuel small : Nat} {chunks : List (Array UInt32 × Nat)} {env : ConIxPhaseAEnv}
     {wc' : ConIxWorkerCache}
@@ -3305,19 +2753,40 @@ theorem conIxABI_cfk1_cached_has_model_direct (V : Type w) [SetTheory V]
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
   have hEqCfk : (modeCfk1 == modeCfk1) = true := by decide
   simp only [hNotFail, hMode, hNotStr, hEqCfk, Bool.false_eq_true, ↓reduceIte] at hpass
-  rcases hRun : nativeCheckBatchCached env.nativeEnv (nativeWorkerCacheEmpty small) 0
-      env.nativeEnv.tasks.size fuel with ⟨r, nc1⟩
-  rw [hRun] at hpass; dsimp only at hpass
-  have hr : r = env.nativeEnv.tasks.size := (ConIxBatchRes.mk.inj hpass).1
-  subst hr
-  obtain ⟨_, _, hacc⟩ := nativeCheckBatchCached_sound
-    (nativeWorkerCacheEmpty_prov env.nativeEnv.ctx env.nativeEnv.natOpCount env.nativeEnv.tasks fuel small)
-    (Nat.zero_le _) (Nat.le_refl _) (by rw [Nat.sub_zero]; exact hchk)
-    (by rw [Nat.sub_zero]; exact hRun)
-  exact cfkFastABI_of_tasksAccepted V (fuel := fuel) hcap hNatLoad hNatNotFail
-    (fun i hi => Or.inl (CfkNativeTaskAccepted.ofTaskAccepted (hacc i (Nat.zero_le _) hi)))
+  by_cases hSm : ((!Nat.beq small 0) || Nat.ble env.nativeEnv.tasks.size 8) = true
+  · rw [cfkS_if_pos hSm] at hpass
+    rcases hRun : nativeCheckBatchCached env.nativeEnv (nativeWorkerCacheEmpty small) 0
+        env.nativeEnv.tasks.size fuel with ⟨r, nc1⟩
+    rw [hRun] at hpass; dsimp only at hpass
+    have hr : r = env.nativeEnv.tasks.size := (ConIxBatchRes.mk.inj hpass).1
+    subst hr
+    obtain ⟨_, _, hacc⟩ := nativeCheckBatchCached_sound
+      (nativeWorkerCacheEmpty_prov env.nativeEnv.ctx env.nativeEnv.natOpCount env.nativeEnv.tasks fuel small)
+      (Nat.zero_le _) (Nat.le_refl _) (by rw [Nat.sub_zero]; exact hchk)
+      (by rw [Nat.sub_zero]; exact hRun)
+    exact cfkFastABI_of_tasksAccepted V (fuel := fuel) hcap hNatLoad hNatNotFail
+      (fun i hi => Or.inl (CfkNativeTaskAccepted.ofTaskAccepted (hacc i (Nat.zero_le _) hi)))
+  · rw [cfkS_if_neg hSm] at hpass
+    have hSmF : ((!Nat.beq small 0) || Nat.ble env.nativeEnv.tasks.size 8) = false :=
+      Bool.eq_false_iff.mpr hSm
+    simp only [Bool.or_eq_false_iff] at hSmF
+    have hGt8 : 8 < env.nativeEnv.tasks.size :=
+      Nat.lt_of_not_le fun hle => by
+        have := Nat.ble_eq_true_of_le hle
+        rw [this] at hSmF
+        exact Bool.noConfusion hSmF.2
+    simp only [hNatNotFail, Bool.false_eq_true, ↓reduceIte,
+      Nat.ble_eq_true_of_le (Nat.le_refl _),
+      cfkS_ble_false_of_gt (show 0 < env.nativeEnv.tasks.size by omega), Nat.sub_zero] at hpass
+    rcases hRun : checkNbECfkBatchLoop (!Nat.beq small 0) env.nativeEnv env.nativeEnv.tasks.size fuel
+        env.nativeEnv.tasks.size 0 0 none (nativeWorkerCacheEmpty small) with ⟨r, nbeOpt', nc'⟩
+    rw [hRun] at hpass; dsimp only at hpass
+    have hr : r = env.nativeEnv.tasks.size := (ConIxBatchRes.mk.inj hpass).1
+    subst hr
+    exact cfkFastABI_batchLoop_has_model V hcap hNatLoad hNatNotFail hchk hRun
 
-/-- **Direct Root-3 `conix_check_batch` ZFC Model Existence (ALL task counts, composable with any `CFK1` loader)!** -/
+/-- **Direct Root-3 `conix_check_batch` ZFC Model Existence (ALL task counts,
+covering BOTH `≤ 8` `IxCK.Native` AND `> 8` LIVE `checkNbECfkBatchLoop`!)** -/
 theorem conIxABI_cfk1_has_model_direct (V : Type w) [SetTheory V]
     {capHint fuel : Nat} {chunks : List (Array UInt32 × Nat)} {env : ConIxPhaseAEnv}
     (hcap : capHint ≤ 1073741816)
@@ -3338,10 +2807,21 @@ theorem conIxABI_cfk1_has_model_direct (V : Type w) [SetTheory V]
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
   have hEqCfk : (modeCfk1 == modeCfk1) = true := by decide
   simp only [hNotFail, hMode, hNotStr, hEqCfk, Bool.false_eq_true, ↓reduceIte] at hpass
-  obtain ⟨_, hacc⟩ := nativeCheckBatch_sound (Nat.zero_le _) (Nat.le_refl _)
-    (by rw [Nat.sub_zero]; exact hchk) (by rw [Nat.sub_zero]; exact hpass)
-  exact cfkFastABI_of_tasksAccepted V (fuel := fuel) hcap hNatLoad hNatNotFail
-    (fun i hi => Or.inl (CfkNativeTaskAccepted.ofTaskAccepted (hacc i (Nat.zero_le _) hi)))
+  by_cases hLe8 : Nat.ble env.nativeEnv.tasks.size 8 = true
+  · rw [cfkS_if_pos hLe8] at hpass
+    obtain ⟨_, hacc⟩ := nativeCheckBatch_sound (Nat.zero_le _) (Nat.le_refl _)
+      (by rw [Nat.sub_zero]; exact hchk) (by rw [Nat.sub_zero]; exact hpass)
+    exact cfkFastABI_of_tasksAccepted V (fuel := fuel) hcap hNatLoad hNatNotFail
+      (fun i hi => Or.inl (CfkNativeTaskAccepted.ofTaskAccepted (hacc i (Nat.zero_le _) hi)))
+  · rw [cfkS_if_neg hLe8] at hpass
+    have hGt8 : 8 < env.nativeEnv.tasks.size :=
+      Nat.lt_of_not_le fun hle => hLe8 (Nat.ble_eq_true_of_le hle)
+    simp only [hNatNotFail, Bool.false_eq_true, ↓reduceIte,
+      Nat.ble_eq_true_of_le (Nat.le_refl _),
+      cfkS_ble_false_of_gt (show 0 < env.nativeEnv.tasks.size by omega)] at hpass
+    rcases hRun : conix_check_batch_cached env (conix_worker_cache_empty 0) 0 env.nativeEnv.tasks.size fuel with ⟨r, wc'⟩
+    rw [hRun] at hpass; dsimp only at hpass; subst hpass
+    exact conIxABI_cfk1_cached_has_model_direct V hcap hNatLoad hMode hNotFail hNatNotFail hchk hRun
 
 /-- **HEADLINE ALL-TASK-COUNT CAPSTONE (Root 6 `conix_check_batch_cached`):**
 For ANY non-empty `CFK1` chunk stream and **ANY** task count (`tasks.size < cfCheckErrBit`,
@@ -3460,8 +2940,14 @@ theorem conIxABI_cfk1_no_proof_of_Empty_all (V : Type w) [SetTheory V]
 /-- info: 'Ix.ConIx.Verify.checkCfkValTaskFast_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms checkCfkValTaskFast_sound
 
-/-- info: 'Ix.ConIx.Verify.checkCfkBatchLoop_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms checkCfkBatchLoop_sound
+/-- info: 'Ix.ConIx.Verify.nbeCheckValTask_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms nbeCheckValTask_sound
+
+/-- info: 'Ix.ConIx.Verify.nbeCheckTypeTask_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms nbeCheckTypeTask_sound
+
+/-- info: 'Ix.ConIx.Verify.checkNbECfkBatchLoop_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms checkNbECfkBatchLoop_sound
 
 /-- info: 'Ix.ConIx.Verify.phaseATrace_replay_cfk_envModelT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms phaseATrace_replay_cfk_envModelT

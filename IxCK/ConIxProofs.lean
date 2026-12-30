@@ -6,6 +6,18 @@ import IxCK.ConIx.Verify.RenameFVar
 import IxCK.ConIx.Verify.MachineRed
 import IxCK.ConIx.Verify.LazySpineSound
 import IxCK.ConIx.Verify.FastSound
+import IxCK.ConIx.Verify.NbELets
+import IxCK.ConIx.Verify.NbEBase
+import IxCK.ConIx.Verify.NbERedHelpers
+import IxCK.ConIx.Verify.NbERedSound1
+import IxCK.ConIx.Verify.NbERedSound2a
+import IxCK.ConIx.Verify.NbERedSound2b
+import IxCK.ConIx.Verify.NbERedSound
+import IxCK.ConIx.Verify.NbEPreAnnSound
+import IxCK.ConIx.Verify.NbEUnannBase
+import IxCK.ConIx.Verify.NbEUnannSound1
+import IxCK.ConIx.Verify.NbESound
+import IxCK.ConIx.Verify.CfkFastSound
 import IxCK.ConIx.Verify.IngressSound
 import IxCK.ConIx.Verify.AnonIxeSound
 import IxCK.ConIx.Audit.CoreCapstone
@@ -31,6 +43,18 @@ depends strictly on Lean's standard logical axioms `[propext, Classical.choice, 
   IxCK.ConIx.Verify.MachineRed
   IxCK.ConIx.Verify.LazySpineSound
   IxCK.ConIx.Verify.FastSound
+  IxCK.ConIx.Verify.NbELets
+  IxCK.ConIx.Verify.NbEBase
+  IxCK.ConIx.Verify.NbERedHelpers
+  IxCK.ConIx.Verify.NbERedSound1
+  IxCK.ConIx.Verify.NbERedSound2a
+  IxCK.ConIx.Verify.NbERedSound2b
+  IxCK.ConIx.Verify.NbERedSound
+  IxCK.ConIx.Verify.NbEPreAnnSound
+  IxCK.ConIx.Verify.NbEUnannBase
+  IxCK.ConIx.Verify.NbEUnannSound1
+  IxCK.ConIx.Verify.NbESound
+  IxCK.ConIx.Verify.CfkFastSound
   IxCK.ConIx.Verify.IngressSound
   IxCK.ConIx.Verify.AnonIxeSound
   IxCK.ConIx.Audit.CoreCapstone

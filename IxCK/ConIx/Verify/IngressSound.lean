@@ -1084,28 +1084,30 @@ theorem conixLoadChunks_cfk1_eq :
 /-- Exact equality between `conix_check_batch` and `Ix.Kernel.nativeCheckBatch` on `modeCfk1` batches. -/
 theorem conix_check_batch_cfk1_eq {env : ConIxPhaseAEnv}
     (hf : env.failed = false) (hm : env.mode = modeCfk1)
-    (_hSmall : env.nativeEnv.tasks.size ≤ 8) (lo hi fuel : Nat) :
+    (hSmall : env.nativeEnv.tasks.size ≤ 8) (lo hi fuel : Nat) :
     conix_check_batch env lo hi fuel = nativeCheckBatch env.nativeEnv lo hi fuel := by
   unfold conix_check_batch
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
   have hEqCfk : (modeCfk1 == modeCfk1) = true := by decide
-  simp only [hf, hm, hNotStr, hEqCfk, Bool.false_eq_true, ↓reduceIte]
+  have hBle : Nat.ble env.nativeEnv.tasks.size 8 = true := Nat.ble_eq_true_of_le hSmall
+  simp only [hf, hm, hNotStr, hEqCfk, hBle, Bool.false_eq_true, ↓reduceIte]
 
 /-- Exact equality between `conix_check_batch_cached` and `Ix.Kernel.nativeCheckBatchCached`
 on `modeCfk1` batches (preserving both `result` and `nativeCache`). -/
 theorem conix_check_batch_cached_cfk1_full_eq {env : ConIxPhaseAEnv}
     (hf : env.failed = false) (hm : env.mode = modeCfk1)
-    (wc : ConIxWorkerCache) (_hWcSmall : wc.small = true) (_hSmall : env.nativeEnv.tasks.size ≤ 8)
+    (wc : ConIxWorkerCache) (hWcSmall : wc.small = true) (hSmall : env.nativeEnv.tasks.size ≤ 8)
     (lo hi fuel : Nat) :
     conix_check_batch_cached env wc lo hi fuel =
       let r := nativeCheckBatchCached env.nativeEnv wc.nativeCache lo hi fuel
       ⟨r.result, { wc with nativeCache := r.cache }⟩ := by
   rcases wc with ⟨isSmall, isBound, w, cfkOpt, nc⟩
-  dsimp only
+  dsimp only at hWcSmall ⊢
   unfold conix_check_batch_cached
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
   have hEqCfk : (modeCfk1 == modeCfk1) = true := by decide
-  simp only [hf, hm, hNotStr, hEqCfk, Bool.false_eq_true, ↓reduceIte]
+  have hBle : Nat.ble env.nativeEnv.tasks.size 8 = true := Nat.ble_eq_true_of_le hSmall
+  simp only [hf, hm, hNotStr, hEqCfk, hWcSmall, hBle, Bool.true_or, Bool.false_eq_true, ↓reduceIte]
 
 theorem conix_check_batch_cached_cfk1_eq {env : ConIxPhaseAEnv}
     (hf : env.failed = false) (hm : env.mode = modeCfk1)
