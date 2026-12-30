@@ -64,7 +64,7 @@ flowchart TD
 
   VK1["Stage 3A: Certified Native VK & Fixed-Root Derivators\nCertified ixcc-gen1 compiles pure-Lean FixedRootStream.B2b512,\nEp1ProfileSpec, cryptix-fri-prover, cryptix-whir-prover, Verifiers/*"]
   VK2["Stage 3B: Kernel-Checked Circuit, Link & Fixed-Root Certs\nCertified con-ix / KernelReplay replays:\n• .lake/fixed-root-certs/ (2^28-row hRoot via FixedRootCircuit)\n• .lake/ix-link-certs/  • .lake/ixvmc-chain-certs/  • .lake/frontend-chain-certs/\n• IxE2EAudit --strict-release (16/16) & AcceptPaths (41/41, 0 ceilings)"]
-  VK3["Stage 3C: Authenticated IxVM & Compression Verifying Keys\nAll pinned digests in tools/formal-aiur.keys, tools/ixvm-c.pin.json,\nEp1ClaimKeys, and Ep1WhirTerminal (<500 KiB ZK) are mathematically\nbound to ZFC SetModel & 128-bit PQ QROM soundness!"]
+  VK3["Stage 3C: Authenticated IxVM & Compression Verifying Keys\nAll pinned digests in tools/formal-aiur.keys, tools/ixvm-c.pin.json,\nEp1ClaimKeys, and Option D2 CertiWHIR (F9 04 <512 KB Trans / F9 05 <560 KB ZK) are mathematically\nbound to ZFC SetModel & 128-bit PQ QROM soundness!"]
 
   S0 --> R1
   R1 --> R2
@@ -187,7 +187,7 @@ Closing the codegen trust loop and defeating compiler quines requires combining 
 
 ## 5. Stage 3: Gaining Trust in All `IxVM` & Compression Verifying Keys
 
-Once **`con-ix` / `IxCK`** (Stage 1) and **`IxCC`** (Stage 2) are trusted under our `1-of-N` assumption, **every verifying key in `Ix`** — `IxVM-C`, `IxVM-A`, `ix_aggr` (`AggregationV10`), `FixedRootCircuit`, the 4 `Frontend` circuits (`ElabClaimV1`), `Cryptix.CertiFRI` (`v7` / `v7-zk`), and terminal `Cryptix.CertiWHIR` (`<500 KiB` ZK) — is derived and authenticated **without trusting `rustc`, `cargo`, `multi-stark`, `whir-prover`, or `stark-key`**:
+Once **`con-ix` / `IxCK`** (Stage 1) and **`IxCC`** (Stage 2) are trusted under our `1-of-N` assumption, **every verifying key in `Ix`** — `IxVM-C`, `IxVM-A`, `ix_aggr` (`AggregationV10`), `FixedRootCircuit`, the 4 `Frontend` circuits (`ElabClaimV1`), `Cryptix.CertiFRI` (`v7` / `v7-zk`), and terminal `Cryptix.CertiWHIR` (Option D2 `F9 04` `< 512,000 B` / `< 500 KiB` Transparent & `F9 05` `< 560,000 B` / `< 550 KiB` `m=23` ZK) — is derived and authenticated **without trusting `rustc`, `cargo`, `multi-stark`, `whir-prover`, or `stark-key`**:
 
 ### 5.1 Four Mathematical Pillars Binding Every Verifying Key to `1-of-N`
 Every pinned entry in [tools/formal-aiur.keys](tools/formal-aiur.keys), [tools/ixvm-c.pin.json](tools/ixvm-c.pin.json), `Ix/Cert/MultiStark/Ep1ClaimKeys.lean`, and `Ix/Cert/MultiStark/Ep1WhirTerminal.lean` is established by four chained, machine-checked steps:
@@ -197,7 +197,7 @@ Every pinned entry in [tools/formal-aiur.keys](tools/formal-aiur.keys), [tools/i
    - **Multi-Hop Recursion & Aggregation (`AggregationV10` + `RelativizedQrom`):** `Ix/Cert/Aggr/V7OuterQromCapstone.lean` + `IxCCAiur/Compression/Oracle/{RefG,V7,KeyedDigestGateExtract,FixedExecDischarge}` prove 128-bit post-quantum Zhandry QROM soundness (`O(m_hops · (Q + N_V)^2 / 2^512)`) across all 19 shapes (+ Shapes `10–12` and Shape 18 Mode 2 `EvalAssumption`) up to `4,096` shards.
    - **Cryptographic PCS (`Cryptix` @ `jcb/cryptix-0.6`):** `CryptixProofs` (`36,878` theorems, `scripts/CheckAxioms.lean` passed strictly inside `[propext, Classical.choice, Quot.sound]`, `2,254` pinned locks) proves:
      - `CertiFRI` `v7` / `v7-zk` (`Fp^5 = Fp[X]/(X^5 - 3)`, 14 `V7Domain` tags, `128 B` `MerkleV1`, `64 B` keyed `BLAKE2b-512` salts, `CDHZ25` 4,096-shard floors, ROM HVZK `≤ 2^-320`), and
-     - `CertiWHIR` terminal Hop-4 (`exec_qrom_soundness_verify{Transparent,Zk}Multi_{v7J,cdhz25}_128`, `exec_whir_zk_hvzk_{v7J,cdhz25}`, constructive non-vacuity `whirForgeTransparent_nonvacuous`, `P0-1.A` zero plaintext witness leakage, `P1-1.A` mandatory `zkSeed.size ≥ 32`, `<500 KiB` ZK).
+     - `CertiWHIR` terminal Hop-4 (`exec_qrom_soundness_verify{Transparent,Zk}Multi_{v7J,cdhz25}_128`, `exec_whir_zk_hvzk_{v7J,cdhz25}`, constructive non-vacuity `whirForgeTransparent_nonvacuous`, `P0-1.A` zero plaintext witness leakage, `P1-1.A` mandatory `zkSeed.size ≥ 32`, standalone `m=20` PCS `479–489 KiB < 512,000 B` and bound Option D2 `m=23` `F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` ZK).
    - **Surface Elaboration (`ElabClaimV1`):** `Ix/Cert/Frontend/VerifyElabSound.lean` (`verifyElabProof_e2e_sound`) binds the 4 pure-Lean frontend circuits (`frontend-parse`, `frontend-elab-stx`, `frontend-elab`, `frontend-ixon-lite`) to `ConstantV6` `MerkleV1` roots.
 
 2. **Eliminating Rust `stark-key` From Preprocessed Root (`hRoot`) Derivation:**
@@ -230,7 +230,7 @@ Every pinned entry in [tools/formal-aiur.keys](tools/formal-aiur.keys), [tools/i
    ```
 
 4. **Independent Runtime Proof Verification (Zero-Rust Static `ELF64 || E9 09` Verifiers):**
-   Finally, any third party verifying an `Ix` proof (e.g., an EP1 `<500 KiB` `CertiWHIR` proof of `Mathlib` or an `IxNN` deterministic neural-network `E9 09` executable) does **not** need `rustc`, `lean`, or `glibc` at all: they run the **Stage-2 `ixcc-gen1`-compiled, Stage-3 VK-pinned standalone static `ELF64 || E9 09` verifier** (`~11–78 KiB`, `seccomp`-confined, `~3 ms` `CertiWHIR` verification), whose exact binary bytes are themselves certified back to the `1-of-N` kernels!
+   Finally, any third party verifying an `Ix` proof (e.g., an Option D2 `CertiWHIR` `F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` ZK proof of `Mathlib` or an `IxNN` deterministic neural-network `E9 09` executable) does **not** need `rustc`, `lean`, or `glibc` at all: they run the **Stage-2 `ixcc-gen1`-compiled, Stage-3 VK-pinned standalone static `ELF64 || E9 09` verifier** (`~11–78 KiB`, `seccomp`-confined, `~3–4 ms` `CertiWHIR` verification), whose exact binary bytes are themselves certified back to the `1-of-N` kernels!
 
 ---
 
@@ -250,8 +250,8 @@ Every pinned entry in [tools/formal-aiur.keys](tools/formal-aiur.keys), [tools/i
 | --- | :---: | --- |
 | **Ladder 3 Rung-1 `a1.elf` (`3,235 B`, pure `Eq.refl`, `∅` axioms)** | **Landed & Live-Verified** | [IxCC/IxCC/Bootstrap/Capstone.lean](IxCC/IxCC/Bootstrap/Capstone.lean), [scripts/extract_rung1.py](scripts/extract_rung1.py) (`290 ms` Lean / `651.5 ms` `IxCK`) |
 | **Zero-C Dual-Ingress `ConIxNativeElf` + Stage-2 Structural (`2,875 B`) & `B2M16` Pinned-Root (`18,614 B`) Verifiers** | **Landed & Live-Verified** | [IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean](IxCC/IxCC/X86/Exe/Thread/ConIxNativeElf.lean), [IxCC/IxCC/Bootstrap/VerifyExeMiniLir.lean](IxCC/IxCC/Bootstrap/VerifyExeMiniLir.lean), [IxCC/IxCC/Verifiers/ConIxVerify.lean](IxCC/IxCC/Verifiers/ConIxVerify.lean), [scripts/bootstrap-con-ix.sh](scripts/bootstrap-con-ix.sh) (envelope + `PT_NOTE == 1` + pinned `coreB2m16Root` checks; full `.text` replay via `VerifyExeGrounded`) |
-| **`ConIx-KHM` Core Engine + Dual Ingress + ZFC Proofs** | **In Flight (`0.6.0`)** | Track 1 [IxCK/ConIx.lean](IxCK/ConIx.lean) landed (`6,703` LOC, `10/10` self-tests); Tracks 2 & 3 (`Ingress/ABI` & `ConIxProofs`) completing now |
-| **Full `IxCC` Self-Hosting (`ixcc-gen1 == ixcc-gen2`, DR3 `StreamShell`, Mode-`0x03` `V*`)** | **In Flight (`0.6.0`)** | DR3 `StreamShell` & `NatCells` unboxing landed (`12.4×` `B2M16`, `16.5×` lower RSS); `B1`–`B10` & `gen1==gen2` completing now |
+| **`ConIx-KHM` Core Engine + Dual Ingress + ZFC Proofs (`con-ix-final-v5`)** | **Landed & Live-Verified (`43576d0c84`)** | [IxCK/ConIx.lean](IxCK/ConIx.lean), [IxCK/ConIxProofs.lean](IxCK/ConIxProofs.lean) (`10.31 MiB` static zero-C ELF64, `verify-con-ix PASS`, Ladder-3 `bootstrap-con-ix.sh PASS`, `Mathlib.cfka` `705,621/705,621 RC=0`) |
+| **Full `IxCC` 32-Stage Self-Hosting (`ixcc-gen2 == ixcc-gen3`, DR3 `StreamShell`, Mode-`0x03`/`0x04`)** | **Landed & Live-Verified** | `IxCC/scripts/selfhost-ixcc.sh`: `32/32` stage `.o`s + `104,427,808 B` static zero-libc ELF64 bit-exact fixpoint (`ixcc-gen2 == ixcc-gen3`, SHA-256 `351b4ab3...11af`, `0` diff) |
 | **Zero-Rust Static `cryptix-fri-prover` (`37 KiB`) & `cryptix-whir-prover` (`78 KiB`)** | **Landed & Live-Verified** | [IxCC/IxCC/X86/Exe/Thread/FriProverElf.lean](IxCC/IxCC/X86/Exe/Thread/FriProverElf.lean), [IxCC/IxCC/X86/Exe/Thread/WhirProverElf.lean](IxCC/IxCC/X86/Exe/Thread/WhirProverElf.lean) |
 | **Gate 4 VK Pinning, `Cryptix` `36,878` Axiom-Checked Theorems & `16/16` Strict Lock** | **Landed & Verified** | `IxE2EAudit --strict-release` (`16/16`), `AcceptPaths` (`41/41`, `0` ceilings), `Cryptix` `CheckAxioms` PASS |
 | **Non-x86 Pure-`Eq.refl` Seed Compilers (`a1_arm64`, `a1_riscv64`, `a1_wasm`) & Full Cross-ISA `IxCC` Backends** | **Planned (`0.7.0` "Gauss")** | Extends the ISA-neutral [MiniLir.lean](IxCC/IxCC/Bootstrap/MiniLir.lean) pipeline to ARM64/RISC-V/WASM/BSD/macOS for multi-ISA `1-of-N` execution |

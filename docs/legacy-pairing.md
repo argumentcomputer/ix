@@ -13,13 +13,14 @@
 > `ix compress`.
 >
 > **Production replacement:** Use the post-quantum hash-based Endpoint 1 Pure
-> Protocol `v7` + `< 500 KiB` `CertiWHIR` ZK (`F9 05`) pipeline
-> (`ix-prover e2e-prove --protocol v7 --v7-arity 16 --whir-terminal zk` and
-> `ix-prover whir-check --qpow 28` / `stark-export verify-v7 --tamper-test` in
-> Ix 0.6.0, pending full `ix compress` CLI wiring) and, for margin-sized
-> per-theorem proofs, `ix margin` (**513-byte `B2M16` (`BLAKE2b-512`) Merkle
-> inclusion proofs**, `≤ 524 B` wire budget, over a curated 256-constant table
-> bound to a shared STARK).
+> Protocol `v7` + bound Option D2 `CertiWHIR` `v2` (`WHIR-in-WHIR`) pipeline
+> (`F9 04` `< 512,000 B` / `< 500 KiB` Transparent or `F9 05` `< 560,000 B` /
+> `< 550 KiB` `m=23` `~526–530 KiB` ZK via `ix compress` / zero-FFI pure-Lean
+> `ix verify` or `ix-prover whir-d2-compress` / `ix-prover whir-d2-verify`;
+> standalone `m=20` PCS `482–493 KiB` via `ix-prover whir-check`) and, for
+> margin-sized per-theorem proofs, `ix margin` (**513-byte `B2M16` (`BLAKE2b-512`)
+> Merkle inclusion proofs**, `≤ 524 B` wire budget, over a curated 256-constant
+> table bound to a shared STARK).
 
 ---
 
@@ -37,7 +38,7 @@ For comparison, the **supported production endpoint** (and retired `v6` STARK en
 
 | Endpoint / Envelope | Magic / Format | Cryptography | Classical Security | Post-Quantum (QROM) | Status |
 |---|---|---|---|---|---|
-| **Active Endpoint 1: Pure Protocol `v7` / `CertiWHIR` ZK (`--mode stark` / `--mode stark-zk`)** | `IXV7VM0\0` / `IXV7AG0\0` / `F9 00 00 06` (`v7`), `F9 02 00 06` (`v7-zk`) + `< 500 KiB` `CertiWHIR` ZK | Goldilocks `Fp^5` + `BLAKE2b-512` (`B2M16`) + `mla=4, lfp=8` contractive `CDHZ25` FRI / `CertiWHIR` (no trusted setup) | **> 128 bits** | **128-bit PQ QROM** (`Fp^5` + `BLAKE2b-512`) | **Sole active production STARK protocol (Ix 0.6.0)** |
+| **Active Endpoint 1: Pure Protocol `v7` + Bound Option D2 `CertiWHIR` `v2` (`--mode stark` / `--mode stark-zk`)** | `IXV7VM0\0` / `IXV7AG0\0` / `F9 00 00 06` (`v7`), `F9 02 00 06` (`v7-zk`), `F9 04 00 06` (`< 512,000 B` Trans), `F9 05 00 06` (`< 560,000 B` `m=23` ZK) | Goldilocks `Fp^5` + `BLAKE2b-512` (`B2M16`) + `mla=4, lfp=8` contractive `CDHZ25` FRI / bound `CertiWHIR` `v2` (no trusted setup) | **> 128 bits** | **128-bit PQ QROM** (`Fp^5` + `BLAKE2b-512`) | **Sole active production STARK protocol (Ix 0.6.0)** |
 | **Retired Protocol `v6` / `v6-zk` (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)** | `IXSTARK6\0` v3, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06` | Goldilocks `Fp^3` + 32-byte BLAKE3-256 (historical Ix 0.5.0) | 124 bits byte-ROM (historical) | 61.5–64.0 bits ideal-sponge QRO (historical) | **Retired in Ix 0.6.0 & rejected fail-closed everywhere** |
 
 ---
@@ -98,12 +99,13 @@ All legacy BLS12-381 pairing setup and retired command stubs are grouped under `
 - `ix legacy verify`
 
 ### Migrating to production post-quantum proofs (Ix 0.6.0)
-1. **Whole-environment Pure `v7` + `< 500 KiB` `CertiWHIR` ZK (`F9 05`, no trusted setup, 128-bit PQ QROM):**
+1. **Whole-environment Pure `v7` + bound Option D2 `CertiWHIR` `v2` (`F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` `m=23` ZK, no trusted setup, 128-bit PQ QROM):**
    ```sh
-   ix-prover e2e-prove --ixe <env.ixe> --ixes <manifest.ixes> \
-     --ixvm <ixvm.ixa> --aggr <aggr-v7.ixa> --out-dir ./out \
-     --protocol v7 --v7-arity 16 --whir-terminal zk --whir-preset both --whir-qpow 28
-   ix-prover whir-check cdhz25 zk ./out/whir_cdhz25_zk.bin --qpow 28
+   ix compress --mode stark-zk <root.f900> --out <bound.f905>
+   ix verify <bound.f905>
+   # Or directly via ix-prover (Hop 3->4a->4b):
+   ix-prover whir-d2-compress --mode zk <root.f900> --out <bound.f905>
+   ix-prover whir-d2-verify <bound.f905>
    ```
 2. **Margin-sized per-theorem proofs (513 B `B2M16` for 256 curated constants, `≤ 524 B` wire budget):**
    ```sh
