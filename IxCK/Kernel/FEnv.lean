@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Core
+import all Init.Util
 import all Std.Data.HashMap.Basic
 import all Std.Data.DHashMap.Basic
 import all Std.Data.DHashMap.Internal.Defs
@@ -166,6 +167,26 @@ private theorem roleVis32_ne_zero {c : Nat} (hc : c < 2147483646) :
   rw [nat_toUInt32_toNat (by omega), UInt32.toNat_zero] at h
   omega
 
+/-- Non-inline structural fallback for `.anon` key equality, keeping the hot
+`FEnv.find?Anon` / `probeAnon` / `FEnv.withFind?` L1i footprint compact while
+preserving 1-instruction `withPtrEq` hits inline. -/
+@[noinline] def keyBeqAnonSlow (k n : @& Key .anon) : Bool :=
+  Key.beqPtr k n
+
+theorem keyBeqAnonSlow_eq (k n : Key .anon) :
+    keyBeqAnonSlow k n = decide (k = n) :=
+  Key.beqPtr_eq k n
+
+/-- Pointer-first `.anon` key equality: inlines only a single pointer compare
+and delegates non-pointer-equal hash hits to `@[noinline] keyBeqAnonSlow`. -/
+@[inline] def keyBeqAnonPtr (k n : @& Key .anon) : Bool :=
+  withPtrEq k n (fun _ => keyBeqAnonSlow k n) (fun h => by
+    subst h; rw [keyBeqAnonSlow_eq]; exact decide_eq_true rfl)
+
+theorem keyBeqAnonPtr_eq (k n : Key .anon) :
+    keyBeqAnonPtr k n = decide (k = n) :=
+  Key.beqPtr_eq k n
+
 /-- Linear-probing collision loop in a frozen `.anon` table.
 Takes exactly 6 runtime register arguments (`slots`, `mask`, `fhVis`, `n`,
 `slot`, `fuel` — zero stack spills on x86-64). Each occupied slot is a single
@@ -182,7 +203,7 @@ def probeAnon (slots : @& Array FlatSlot)
     match slots.uget slot hslot with
     | .empty => none
     | .entry k v sh sv =>
-      if sh == (fhVis >>> 32).toUInt32 && Key.beqPtr k n then
+      if sh == (fhVis >>> 32).toUInt32 && keyBeqAnonPtr k n then
         if sv < fhVis.toUInt32 then some v else none
       else
         let next := (slot + 1) &&& mask
@@ -211,13 +232,47 @@ structure FlatFEnvTable where
   hTabSz   : (∃ k, slots.size = 2 ^ k) ∧ slots.size < USize.size ∧
              mask = (slots.size - 1).toUSize
 
+/-- Cold 5-register collision entry from probe 0 into 6-register `probeAnon`,
+keeping `FlatFEnvTable.findAnon`, `FEnv.find?Anon`, and every inlined
+`FEnv.withFind?` call site free of `next`/`fhVis` packing code and live
+registers on the hot probe-0 path. -/
+@[noinline] def probeAnonFrom (tbl : @& FlatFEnvTable) (vis32 fh : UInt32)
+    (n : @& Key .anon) (slot : USize) : Option (ConstantInfo .anon) :=
+  let next := (slot + 1) &&& tbl.mask
+  have hnext : next.toNat < tbl.slots.size := by
+    dsimp only [next]; rw [tbl.hTabSz.2.2]
+    exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 (slot + 1)
+  let fhVis := (fh.toUInt64 <<< 32) ||| vis32.toUInt64
+  probeAnon tbl.slots tbl.hTabSz.1 tbl.hTabSz.2.1 tbl.mask tbl.hTabSz.2.2
+    fhVis n next hnext tbl.mask
+
+/-- Probe-0 inline helper for non-role (`.id`/`.aux`) keys in a frozen `.anon`
+table, taking the pre-read `h = n.hashData` so `findAnon` executes only a single
+3-way switch on `n`. Defers `visBoundToUInt32` until after `.empty` is rejected. -/
+@[inline] def FlatFEnvTable.findAnonNonRole (tbl : @& FlatFEnvTable) (visBound : @& Nat)
+    (n : @& Key .anon) (h : UInt64) : Option (ConstantInfo .anon) :=
+  let fh := flatKeyHash h
+  let slot := (fh >>> 1).toUSize &&& tbl.mask
+  have hslot : slot.toNat < tbl.slots.size := by
+    dsimp only [slot]; rw [tbl.hTabSz.2.2]
+    exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 _
+  match tbl.slots.uget slot hslot with
+  | .empty => none
+  | .entry k v sh sv =>
+    let vis32 := visBoundToUInt32 visBound
+    if sh == fh && keyBeqAnonPtr k n then
+      if sv < vis32 then some v else none
+    else
+      probeAnonFrom tbl vis32 fh n slot
+
 /-- Lookup in a frozen `.anon` table bounded by `visBound`:
 `.role` keys hit the 128-slot unboxed `UInt32` direct array in L1; `.id`/`.aux`
-keys unroll probe 0 inline (2 cache lines, zero function call on ~68% of hits
-and ~62% of misses) and dispatch collisions to 6-register `probeAnon`. -/
+keys unroll probe 0 inline (2 cache lines, single 3-way switch on `n`, zero
+function call on ~68% of hits and ~62% of misses), defer `visBoundToUInt32`
+until after `.empty`/`rv == 0` misses are rejected, and dispatch collisions to
+6-register `probeAnon`. -/
 @[inline] def FlatFEnvTable.findAnon (tbl : @& FlatFEnvTable) (visBound : @& Nat)
     (n : @& Key .anon) : Option (ConstantInfo .anon) :=
-  let vis32 := visBoundToUInt32 visBound
   match n with
   | .role r =>
     let i := r.toIdx
@@ -227,28 +282,11 @@ and ~62% of misses) and dispatch collisions to 6-register `probeAnon`. -/
       exact hi
     let rv := tbl.roleVis.uget i.toUSize (by rw [tbl.hRoleSz.1]; exact hiU)
     if rv == 0 then none
-    else if rv ≤ vis32 then
+    else if rv ≤ visBoundToUInt32 visBound then
       some (tbl.roleVals.uget i.toUSize (by rw [tbl.hRoleSz.2]; exact hiU))
     else none
-  | _ =>
-    let fh := flatKeyHash n.hashData
-    let slot := (fh >>> 1).toUSize &&& tbl.mask
-    have hslot : slot.toNat < tbl.slots.size := by
-      dsimp only [slot]; rw [tbl.hTabSz.2.2]
-      exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 _
-    match tbl.slots.uget slot hslot with
-    | .empty => none
-    | .entry k v sh sv =>
-      if sh == fh && Key.beqPtr k n then
-        if sv < vis32 then some v else none
-      else
-        let next := (slot + 1) &&& tbl.mask
-        have hnext : next.toNat < tbl.slots.size := by
-          dsimp only [next]; rw [tbl.hTabSz.2.2]
-          exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 (slot + 1)
-        let fhVis := (fh.toUInt64 <<< 32) ||| vis32.toUInt64
-        probeAnon tbl.slots tbl.hTabSz.1 tbl.hTabSz.2.1 tbl.mask tbl.hTabSz.2.2
-          fhVis n next hnext tbl.mask
+  | .id _ => tbl.findAnonNonRole visBound n n.hashData
+  | .aux _ _ => tbl.findAnonNonRole visBound n n.hashData
 
 /-- Mode-indexed frozen table: `FlatFEnvTable` in `.anon`, `Empty` elsewhere. -/
 abbrev FrozenTable : Mode → Type
@@ -621,50 +659,67 @@ private theorem findBucketOvSource_eq (vis : Nat) (n : Key .source)
     rw [hbeq]
     cases decide (k = n) <;> simp [ih]
 
-/-- Unboxed monomorphic `FEnv.find?` fast path: dispatches on `md` explicitly,
-reads `n.hashData` unboxed, checks `fe.overlay` (1 predicted-not-taken scalar
-check when `none`), indexes the bucket array directly without closure
-allocation, and compares keys with borrowed `Key.beqPtr`. Swapped in for
+/-- Outlined cold `.anon` lookup path (`overlay = some` or unfrozen `frozen = none`),
+keeping `find?Anon` and `withFind?` compact and L1i-resident. -/
+@[noinline] def find?AnonCold (fe : @& FEnv .anon) (n : @& Key .anon) :
+    Option (ConstantInfo .anon) :=
+  match fe.overlay with
+  | none =>
+    let h := n.hashData
+    let buckets := fe.idx.inner.inner.buckets
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size fe.idx.inner.wf.size_buckets_pos h
+    findBucketAnon fe.visibleBelow n buckets[idx.1]
+  | some ov =>
+    let h := n.hashData
+    let ovBuckets := ov.inner.inner.buckets
+    let ovIdx := Std.DHashMap.Internal.mkIdx ovBuckets.size ov.inner.wf.size_buckets_pos h
+    findBucketOvAnon fe.visibleBelow n h fe.idx ovBuckets[ovIdx.1]
+
+/-- Outlined `.meta` lookup path. -/
+@[noinline] def find?Meta (fe : @& FEnv .meta) (n : @& Key .meta) :
+    Option (ConstantInfo .meta) :=
+  let h := n.hashData
+  match fe.overlay with
+  | none =>
+    let buckets := fe.idx.inner.inner.buckets
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size fe.idx.inner.wf.size_buckets_pos h
+    findBucketMeta fe.visibleBelow n buckets[idx.1]
+  | some ov =>
+    let ovBuckets := ov.inner.inner.buckets
+    let ovIdx := Std.DHashMap.Internal.mkIdx ovBuckets.size ov.inner.wf.size_buckets_pos h
+    findBucketOvMeta fe.visibleBelow n h fe.idx ovBuckets[ovIdx.1]
+
+/-- Outlined `.source` lookup path. -/
+@[noinline] def find?Source (fe : @& FEnv .source) (n : @& Key .source) :
+    Option (ConstantInfo .source) :=
+  let h := n.hashData
+  match fe.overlay with
+  | none =>
+    let buckets := fe.idx.inner.inner.buckets
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size fe.idx.inner.wf.size_buckets_pos h
+    findBucketSource fe.visibleBelow n buckets[idx.1]
+  | some ov =>
+    let ovBuckets := ov.inner.inner.buckets
+    let ovIdx := Std.DHashMap.Internal.mkIdx ovBuckets.size ov.inner.wf.size_buckets_pos h
+    findBucketOvSource fe.visibleBelow n h fe.idx ovBuckets[ovIdx.1]
+
+/-- Compact L1i-resident `.anon` lookup: fast-paths `overlay = none` +
+`frozen = some tbl` via `FlatFEnvTable.findAnon` and outlines cold paths to
+`@[noinline] find?AnonCold`. -/
+def find?Anon (fe : @& FEnv .anon) (n : @& Key .anon) :
+    Option (ConstantInfo .anon) :=
+  match fe.overlay, fe.frozen with
+  | none, some tbl => tbl.findAnon fe.visibleBelow n
+  | _, _ => find?AnonCold fe n
+
+/-- Unboxed monomorphic `FEnv.find?` fast path: dispatches on `md` explicitly
+to compact `find?Anon` or outlined `find?Meta`/`find?Source`. Swapped in for
 `FEnv.find?` by `@[csimp]`. -/
 @[specialize md] def find?Fast : {md : Mode} → (fe : @& FEnv md) → (n : @& Key md) →
     Option (ConstantInfo md)
-  | .anon, fe, n =>
-    match fe.overlay with
-    | none =>
-      match fe.frozen with
-      | some tbl => tbl.findAnon fe.visibleBelow n
-      | none =>
-        let h := n.hashData
-        let buckets := fe.idx.inner.inner.buckets
-        let idx := Std.DHashMap.Internal.mkIdx buckets.size fe.idx.inner.wf.size_buckets_pos h
-        findBucketAnon fe.visibleBelow n buckets[idx.1]
-    | some ov =>
-      let h := n.hashData
-      let ovBuckets := ov.inner.inner.buckets
-      let ovIdx := Std.DHashMap.Internal.mkIdx ovBuckets.size ov.inner.wf.size_buckets_pos h
-      findBucketOvAnon fe.visibleBelow n h fe.idx ovBuckets[ovIdx.1]
-  | .meta, fe, n =>
-    let h := n.hashData
-    match fe.overlay with
-    | none =>
-      let buckets := fe.idx.inner.inner.buckets
-      let idx := Std.DHashMap.Internal.mkIdx buckets.size fe.idx.inner.wf.size_buckets_pos h
-      findBucketMeta fe.visibleBelow n buckets[idx.1]
-    | some ov =>
-      let ovBuckets := ov.inner.inner.buckets
-      let ovIdx := Std.DHashMap.Internal.mkIdx ovBuckets.size ov.inner.wf.size_buckets_pos h
-      findBucketOvMeta fe.visibleBelow n h fe.idx ovBuckets[ovIdx.1]
-  | .source, fe, n =>
-    let h := n.hashData
-    match fe.overlay with
-    | none =>
-      let buckets := fe.idx.inner.inner.buckets
-      let idx := Std.DHashMap.Internal.mkIdx buckets.size fe.idx.inner.wf.size_buckets_pos h
-      findBucketSource fe.visibleBelow n buckets[idx.1]
-    | some ov =>
-      let ovBuckets := ov.inner.inner.buckets
-      let ovIdx := Std.DHashMap.Internal.mkIdx ovBuckets.size ov.inner.wf.size_buckets_pos h
-      findBucketOvSource fe.visibleBelow n h fe.idx ovBuckets[ovIdx.1]
+  | .anon, fe, n => find?Anon fe n
+  | .meta, fe, n => find?Meta fe n
+  | .source, fe, n => find?Source fe n
 
 @[csimp] theorem find?_eq_fast : @FEnv.find? = @FEnv.find?Fast := by
   funext md fe n
@@ -675,36 +730,153 @@ allocation, and compares keys with borrowed `Key.beqPtr`. Swapped in for
     | none =>
       cases froz with
       | some tbl =>
-        dsimp only [FEnv.find?, FEnv.find?Fast]
+        dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Anon]
         have ha := (hfroz vis n).symm
         cases hget : baseIdx[n]? with
         | none => simpa [hget] using ha
         | some p => rcases p with ⟨c, ci⟩; simpa [hget] using ha
       | none =>
-        dsimp only [FEnv.find?, FEnv.find?Fast]
+        dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Anon, FEnv.find?AnonCold]
         rw [findIdxAnon_eq]; cases baseIdx[n]? <;> rfl
     | some ovMap =>
-      dsimp only [FEnv.find?, FEnv.find?Fast]
+      dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Anon, FEnv.find?AnonCold]
       rw [findBucketOvAnon_eq, ← getElem?_eq_assocList_anon]
       cases ovMap[n]? <;> cases baseIdx[n]? <;> rfl
   | «meta» =>
     cases ov with
     | none =>
-      dsimp only [FEnv.find?, FEnv.find?Fast]
+      dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Meta]
       rw [findIdxMeta_eq]; cases baseIdx[n]? <;> rfl
     | some ovMap =>
-      dsimp only [FEnv.find?, FEnv.find?Fast]
+      dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Meta]
       rw [findBucketOvMeta_eq, ← getElem?_eq_assocList_meta]
       cases ovMap[n]? <;> cases baseIdx[n]? <;> rfl
   | source =>
     cases ov with
     | none =>
-      dsimp only [FEnv.find?, FEnv.find?Fast]
+      dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Source]
       rw [findIdxSource_eq]; cases baseIdx[n]? <;> rfl
     | some ovMap =>
-      dsimp only [FEnv.find?, FEnv.find?Fast]
+      dsimp only [FEnv.find?, FEnv.find?Fast, FEnv.find?Source]
       rw [findBucketOvSource_eq, ← getElem?_eq_assocList_source]
       cases ovMap[n]? <;> cases baseIdx[n]? <;> rfl
+
+/-- Probe-0 inline CPS helper for non-role (`.id`/`.aux`) keys, taking pre-read
+`h = n.hashData` so `withFind?` executes a single 3-way switch on `n`. -/
+@[inline] def withFindNonRoleAnon {α : Type} (tbl : @& FlatFEnvTable) (visBound : @& Nat)
+    (n : @& Key .anon) (h : UInt64)
+    (onNone : Unit → α) (onSome : (@& ConstantInfo .anon) → α) : α :=
+  let fh := flatKeyHash h
+  let slot := (fh >>> 1).toUSize &&& tbl.mask
+  have hslot : slot.toNat < tbl.slots.size := by
+    dsimp only [slot]; rw [tbl.hTabSz.2.2]
+    exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 _
+  match tbl.slots.uget slot hslot with
+  | .empty => onNone ()
+  | .entry k v sh sv =>
+    let vis32 := visBoundToUInt32 visBound
+    if sh == fh && keyBeqAnonPtr k n then
+      if sv < vis32 then onSome v else onNone ()
+    else
+      match probeAnonFrom tbl vis32 fh n slot with
+      | none => onNone ()
+      | some ci => onSome ci
+
+/-- Zero-`Option` CPS lookup on `FEnv`: semantically identical to
+`match fe.find? n with | none => onNone () | some ci => onSome ci`
+(`FEnv.withFind?_eq`). When inlined into callers at `.anon`, `overlay = none`,
+`frozen = some tbl`, `.role` hits and probe-0 `.id`/`.aux` hits pass the
+borrowed `ConstantInfo` directly to `onSome` with zero `Option.some` heap
+allocation, while probe-0 collisions and cold paths delegate to non-inline
+helpers (`probeAnon`, `find?AnonCold`, `find?Meta`, `find?Source`). -/
+@[inline, specialize md] def withFind? {md : Mode} {α : Type}
+    (fe : @& FEnv md) (n : @& Key md)
+    (onNone : Unit → α) (onSome : (@& ConstantInfo md) → α) : α :=
+  match md, fe, n with
+  | .anon, fe, n =>
+    match fe.overlay, fe.frozen with
+    | none, some tbl =>
+      match n with
+      | .role r =>
+        let i := r.toIdx
+        have hi : i < 128 := r.toIdx_lt
+        have hiU : i.toUSize.toNat < 128 := by
+          rw [USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans hi fenv_cap128_lt_usize)]
+          exact hi
+        let rv := tbl.roleVis.uget i.toUSize (by rw [tbl.hRoleSz.1]; exact hiU)
+        if rv == 0 then onNone ()
+        else if rv ≤ visBoundToUInt32 fe.visibleBelow then
+          onSome (tbl.roleVals.uget i.toUSize (by rw [tbl.hRoleSz.2]; exact hiU))
+        else onNone ()
+      | .id _ => withFindNonRoleAnon tbl fe.visibleBelow n n.hashData onNone onSome
+      | .aux _ _ => withFindNonRoleAnon tbl fe.visibleBelow n n.hashData onNone onSome
+    | _, _ =>
+      match find?AnonCold fe n with
+      | none => onNone ()
+      | some ci => onSome ci
+  | .meta, fe, n =>
+    match find?Meta fe n with
+    | none => onNone ()
+    | some ci => onSome ci
+  | .source, fe, n =>
+    match find?Source fe n with
+    | none => onNone ()
+    | some ci => onSome ci
+
+theorem withFind?_eq {md : Mode} {α : Type} (fe : FEnv md) (n : Key md)
+    (onNone : Unit → α) (onSome : ConstantInfo md → α) :
+    fe.withFind? n onNone onSome =
+      match fe.find? n with
+      | none => onNone ()
+      | some ci => onSome ci := by
+  have hfast : fe.find? n = fe.find?Fast n :=
+    congrFun (congrFun (congrFun find?_eq_fast md) fe) n
+  rw [hfast]
+  rcases fe with ⟨env, idx, vis, ov, froz, hfroz⟩
+  cases md with
+  | «meta» =>
+    dsimp only [withFind?, find?Fast]
+    cases find?Meta _ n <;> rfl
+  | source =>
+    dsimp only [withFind?, find?Fast]
+    cases find?Source _ n <;> rfl
+  | anon =>
+    cases ov with
+    | some ovMap =>
+      dsimp only [withFind?, find?Fast, find?Anon]
+      cases find?AnonCold _ n <;> rfl
+    | none =>
+      cases froz with
+      | none =>
+        dsimp only [withFind?, find?Fast, find?Anon]
+        cases find?AnonCold _ n <;> rfl
+      | some tbl =>
+        cases n with
+        | role r =>
+          dsimp only [withFind?, find?Fast, find?Anon, FlatFEnvTable.findAnon]
+          split
+          · rfl
+          · split <;> rfl
+        | id addr =>
+          dsimp only [withFind?, withFindNonRoleAnon, find?Fast, find?Anon,
+            FlatFEnvTable.findAnon, FlatFEnvTable.findAnonNonRole]
+          cases tbl.slots.uget _ _ with
+          | empty => rfl
+          | entry k v sh sv =>
+            dsimp only
+            split
+            · split <;> rfl
+            · cases probeAnonFrom _ _ _ _ _ <;> rfl
+        | aux base drv =>
+          dsimp only [withFind?, withFindNonRoleAnon, find?Fast, find?Anon,
+            FlatFEnvTable.findAnon, FlatFEnvTable.findAnonNonRole]
+          cases tbl.slots.uget _ _ with
+          | empty => rfl
+          | entry k v sh sv =>
+            dsimp only
+            split
+            · split <;> rfl
+            · cases probeAnonFrom _ _ _ _ _ <;> rfl
 
 /-- Restrict the view to the first `k` installed constants (task #108).
 `O(1)`: a field update on the single linearly-threaded index, preserving any
@@ -1493,8 +1665,8 @@ private theorem probeAnon_none_of_absent {cap : Nat} {b : FlatBuild cap}
       dsimp only
       have hslotCap : slot.toNat < cap := by rw [← b.hTab.1]; exact hslot
       have hne : k ≠ n := habs slot.toNat hslotCap k v sh sv hs
-      have hbeqKey : Key.beqPtr k n = false := by
-        rw [Key.beqPtr_eq]; exact decide_eq_false hne
+      have hbeqKey : keyBeqAnonPtr k n = false := by
+        rw [keyBeqAnonPtr_eq]; exact decide_eq_false hne
       simp only [hbeqKey, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
       exact probeAnon_none_of_absent hpow hlt fh vis32 n habs fuelN (fuel - 1) _ _
         (by rw [fenv_usize_toNat_sub_one hfne, hfn]; omega)
@@ -1530,7 +1702,7 @@ private theorem probeAnon_hit_of_dist {cap : Nat} {b : FlatBuild cap}
       simpa only [hsj] using hjEnt
     rw [hsEnt]
     dsimp only
-    rw [fhVis_hi, fhVis_lo, Key.beqPtr_eq]
+    rw [fhVis_hi, fhVis_lo, keyBeqAnonPtr_eq]
     simp
   | d + 1, slot, fuel, hslot, hd, hltf, hnzAll => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hltf; simp at hltf
@@ -1547,8 +1719,8 @@ private theorem probeAnon_hit_of_dist {cap : Nat} {b : FlatBuild cap}
       dsimp only
       have hkeyNe : k' ≠ n := fun heq =>
         hne (hUnique slot.toNat j hslotCap hj k' n v' v sh' (flatKeyHash n.hashData) sv' sv hs hjEnt heq)
-      have hbeqK : Key.beqPtr k' n = false := by
-        rw [Key.beqPtr_eq]; exact decide_eq_false hkeyNe
+      have hbeqK : keyBeqAnonPtr k' n = false := by
+        rw [keyBeqAnonPtr_eq]; exact decide_eq_false hkeyNe
       simp only [hbeqK, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
       let next := (slot + 1) &&& b.mask
       have hnextNat : next.toNat = (slot.toNat + 1) % cap := by
@@ -1594,7 +1766,7 @@ private theorem findAnon_nonRole_eq_probeAnon (tbl : FlatFEnvTable) (visBound : 
     unfold probeAnon
     rw [dite_eq_right hszNe0]
     dsimp only
-    unfold FlatFEnvTable.findAnon
+    unfold FlatFEnvTable.findAnon FlatFEnvTable.findAnonNonRole probeAnonFrom
     dsimp only
     cases tbl.slots.uget slot hslot with
     | empty => rfl
@@ -1606,7 +1778,7 @@ private theorem findAnon_nonRole_eq_probeAnon (tbl : FlatFEnvTable) (visBound : 
     unfold probeAnon
     rw [dite_eq_right hszNe0]
     dsimp only
-    unfold FlatFEnvTable.findAnon
+    unfold FlatFEnvTable.findAnon FlatFEnvTable.findAnonNonRole probeAnonFrom
     dsimp only
     cases tbl.slots.uget slot hslot with
     | empty => rfl

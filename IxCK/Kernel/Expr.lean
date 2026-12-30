@@ -572,7 +572,7 @@ the level-param flag.  Sums, not `|||`: the fields are disjoint, so
 addition *is* the bitwise join, and the arithmetic form makes the
 roundtrip lemmas `omega`-provable. -/
 @[inline] def packData (h b f : UInt64) (lp : Bool) : UInt64 :=
-  h * 4294967296 + b * 65536 + f * 2 + (if lp then 1 else 0)
+  h * 4294967296 + b * 65536 + f * 2 + lp.toUInt64
 
 /-- Hash field of a packed word (bits 63…32). -/
 @[inline] def hashOfData (w : UInt64) : UInt64 := w / 4294967296
@@ -650,7 +650,7 @@ theorem hashOfData_pack (h b f : UInt64) (lp : Bool)
     hashOfData (packData h b f lp) = h := by
   apply UInt64.toNat_inj.mp
   cases lp <;>
-  · simp [hashOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
+  · simp [hashOfData, packData, Bool.toUInt64, UInt64.toNat_add, UInt64.toNat_mul,
       UInt64.toNat_div]
     omega
 
@@ -659,7 +659,7 @@ theorem bvarOfData_pack (h b f : UInt64) (lp : Bool)
     bvarOfData (packData h b f lp) = b := by
   apply UInt64.toNat_inj.mp
   cases lp <;>
-  · simp [bvarOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
+  · simp [bvarOfData, packData, Bool.toUInt64, UInt64.toNat_add, UInt64.toNat_mul,
       UInt64.toNat_div, UInt64.toNat_mod]
     omega
 
@@ -668,7 +668,7 @@ theorem fvarOfData_pack (h b f : UInt64) (lp : Bool)
     fvarOfData (packData h b f lp) = f := by
   apply UInt64.toNat_inj.mp
   cases lp <;>
-  · simp [fvarOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
+  · simp [fvarOfData, packData, Bool.toUInt64, UInt64.toNat_add, UInt64.toNat_mul,
       UInt64.toNat_div, UInt64.toNat_mod]
     omega
 
@@ -676,9 +676,619 @@ theorem lpOfData_pack (h b f : UInt64) (lp : Bool)
     (_hb : b.toNat < 32768) (_hf : f.toNat < 32768) :
     lpOfData (packData h b f lp) = lp := by
   cases lp <;>
-  · simp [lpOfData, packData, ← UInt64.toNat_inj, UInt64.toNat_add,
+  · simp [lpOfData, packData, Bool.toUInt64, ← UInt64.toNat_inj, UInt64.toNat_add,
       UInt64.toNat_mul, UInt64.toNat_mod]
     omega
+
+/-! ### Fast branchless + closed-term data combiners for recursive constructors -/
+
+private theorem nat_mul_two_pow_add_eq_or (a c k : Nat) (hc : c < 2 ^ k) :
+    a * 2 ^ k + c = (a * 2 ^ k) ||| c := by
+  apply Nat.eq_of_testBit_eq; intro i
+  rw [Nat.testBit_or, Nat.mul_comm a (2 ^ k), Nat.testBit_two_pow_mul_add _ hc,
+    Nat.testBit_two_pow_mul]
+  by_cases hi : i < k
+  · have hge : ¬ k ≤ i := Nat.not_le_of_lt hi
+    simp [hi, hge]
+  · have hge : k ≤ i := Nat.le_of_not_lt hi
+    have hc0 : c.testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hc (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+    simp [hi, hge, hc0]
+
+private theorem packData_eq_lor (h b f : UInt64) (lp : Bool)
+    (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
+    packData h b f lp =
+      (h <<< 32) ||| (b * 65536) ||| (f * 2) ||| lp.toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  have hlp : lp.toUInt64.toNat < 2 := by cases lp <;> decide
+  have hf2 : f.toNat * 2 + lp.toUInt64.toNat < 2 ^ 16 := by omega
+  have hb16 : b.toNat * 65536 + (f.toNat * 2 + lp.toUInt64.toNat) < 2 ^ 32 := by omega
+  have h1 : f.toNat * 2 + lp.toUInt64.toNat = (f.toNat * 2) ||| lp.toUInt64.toNat :=
+    nat_mul_two_pow_add_eq_or f.toNat lp.toUInt64.toNat 1 hlp
+  have h2 : b.toNat * 65536 + (f.toNat * 2 + lp.toUInt64.toNat) =
+      (b.toNat * 65536) ||| ((f.toNat * 2) ||| lp.toUInt64.toNat) := by
+    rw [nat_mul_two_pow_add_eq_or b.toNat (f.toNat * 2 + lp.toUInt64.toNat) 16 hf2, h1]
+  have h3 : h.toNat * 4294967296 + (b.toNat * 65536 + (f.toNat * 2 + lp.toUInt64.toNat)) =
+      (h.toNat * 4294967296) ||| ((b.toNat * 65536) ||| ((f.toNat * 2) ||| lp.toUInt64.toNat)) := by
+    rw [nat_mul_two_pow_add_eq_or h.toNat _ 32 hb16, h2]
+  have hsh : (h <<< 32).toNat = (h.toNat * 4294967296) % 2 ^ 64 := by
+    rw [UInt64.toNat_shiftLeft, show (32 : UInt64).toNat % 64 = 32 by decide,
+      Nat.shiftLeft_eq]
+  have hbm : (b * 65536).toNat = b.toNat * 65536 := by
+    rw [UInt64.toNat_mul, show (65536 : UInt64).toNat = 65536 by decide]; omega
+  have hfm : (f * 2).toNat = f.toNat * 2 := by
+    rw [UInt64.toNat_mul, show (2 : UInt64).toNat = 2 by decide]; omega
+  have hlhs : (packData h b f lp).toNat =
+      (h.toNat * 4294967296 + (b.toNat * 65536 + (f.toNat * 2 + lp.toUInt64.toNat))) % 2 ^ 64 := by
+    simp only [packData, UInt64.toNat_add, UInt64.toNat_mul,
+      show (4294967296 : UInt64).toNat = 4294967296 by decide,
+      show (65536 : UInt64).toNat = 65536 by decide,
+      show (2 : UInt64).toNat = 2 by decide]
+    omega
+  rw [hlhs, h3]
+  simp only [UInt64.toNat_or, hsh, hbm, hfm]
+  apply Nat.eq_of_testBit_eq; intro i
+  rw [Nat.testBit_mod_two_pow, Nat.testBit_or, Nat.testBit_or, Nat.testBit_or,
+    Nat.testBit_or, Nat.testBit_or, Nat.testBit_or, Nat.testBit_mod_two_pow]
+  by_cases hi : i < 64
+  · simp [hi, Bool.or_assoc]
+  · have hge : 31 ≤ i := Nat.le_trans (by decide : 31 ≤ 64) (Nat.le_of_not_lt hi)
+    have hb0 : (b.toNat * 65536).testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le
+        (Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right hb (by decide : 0 < 65536)) (by decide : 32768 * 65536 ≤ 2 ^ 31))
+        (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+    have hf0 : (f.toNat * 2).testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le
+        (Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right hf (by decide : 0 < 2)) (by decide : 32768 * 2 ≤ 2 ^ 31))
+        (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+    have hl0 : lp.toUInt64.toNat.testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le
+        (Nat.lt_trans hlp (by decide : 2 < 2 ^ 31))
+        (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+    simp [hi, hb0, hf0, hl0]
+
+private theorem packData_hash32 (w b f : UInt64) (lp : Bool) :
+    packData (hash32 w) b f lp = packData w b f lp := by
+  apply UInt64.toNat_inj.mp
+  simp only [packData, hash32, UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod,
+    show (4294967296 : UInt64).toNat = 4294967296 by decide]
+  omega
+
+private theorem toUInt32_hash32 (w : UInt64) : (hash32 w).toUInt32 = w.toUInt32 := by
+  apply UInt32.toNat_inj.mp
+  simp only [hash32, UInt64.toNat_toUInt32, UInt64.toNat_mod,
+    show (4294967296 : UInt64).toNat = 4294967296 by decide]
+  omega
+
+private theorem toUInt32_toUInt64 (x : UInt32) : x.toUInt64.toUInt32 = x := by
+  apply UInt32.toNat_inj.mp
+  have hx := UInt32.toNat_lt_size x
+  simp only [UInt32.size] at hx
+  simp only [UInt64.toNat_toUInt32, UInt32.toNat_toUInt64]
+  exact Nat.mod_eq_of_lt hx
+
+private theorem hashOfData_eq_shr (w : UInt64) : hashOfData w = w >>> 32 := by
+  apply UInt64.toNat_inj.mp
+  rw [hashOfData, UInt64.toNat_div, UInt64.toNat_shiftRight,
+    show (32 : UInt64).toNat % 64 = 32 by decide, Nat.shiftRight_eq_div_pow]
+  rfl
+
+private theorem land_bvar_eq (w : UInt64) :
+    (w &&& 0x7FFF0000) = bvarOfData w * 65536 := by
+  apply UInt64.toNat_inj.mp
+  have hbm : (bvarOfData w * 65536).toNat = (bvarOfData w).toNat * 65536 := by
+    have hlt := bvarOfData_lt w
+    rw [UInt64.toNat_mul, show (65536 : UInt64).toNat = 65536 by decide]; omega
+  rw [UInt64.toNat_and, hbm]
+  apply Nat.eq_of_testBit_eq; intro i
+  rw [Nat.testBit_and, show (0x7FFF0000 : UInt64).toNat = (2 ^ 15 - 1) <<< 16 by decide,
+    Nat.testBit_shiftLeft, Nat.testBit_two_pow_sub_one,
+    show (65536 : Nat) = 2 ^ 16 by decide, Nat.mul_comm _ (2 ^ 16), Nat.testBit_two_pow_mul]
+  by_cases hge : 16 ≤ i
+  · rw [decide_eq_true hge, Bool.true_and, Bool.true_and]
+    rw [bvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+      show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+      show (65536 : UInt64).toNat = 2 ^ 16 by decide,
+      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, Nat.sub_add_cancel hge, Bool.and_comm]
+  · simp [hge]
+
+private theorem land_fvar_eq (w : UInt64) :
+    (w &&& 0xFFFE) = fvarOfData w * 2 := by
+  apply UInt64.toNat_inj.mp
+  have hfm : (fvarOfData w * 2).toNat = (fvarOfData w).toNat * 2 := by
+    have hlt := fvarOfData_lt w
+    rw [UInt64.toNat_mul, show (2 : UInt64).toNat = 2 by decide]; omega
+  rw [UInt64.toNat_and, hfm]
+  apply Nat.eq_of_testBit_eq; intro i
+  rw [Nat.testBit_and, show (0xFFFE : UInt64).toNat = (2 ^ 15 - 1) <<< 1 by decide,
+    Nat.testBit_shiftLeft, Nat.testBit_two_pow_sub_one,
+    show (2 : Nat) = 2 ^ 1 by decide, Nat.mul_comm _ (2 ^ 1), Nat.testBit_two_pow_mul]
+  by_cases hge : 1 ≤ i
+  · rw [decide_eq_true hge, Bool.true_and, Bool.true_and]
+    rw [fvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+      show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+      show (2 : UInt64).toNat = 2 ^ 1 by decide,
+      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, Nat.sub_add_cancel hge, Bool.and_comm]
+  · simp [hge]
+
+private theorem land_one_eq (w : UInt64) :
+    (w &&& 1) = (lpOfData w).toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_and, show (1 : UInt64).toNat = 2 ^ 1 - 1 by decide,
+    Nat.and_two_pow_sub_one_eq_mod]
+  unfold lpOfData
+  have hmod : (w % 2).toNat = w.toNat % 2 := by
+    rw [UInt64.toNat_mod]; rfl
+  by_cases h : w.toNat % 2 = 1
+  · have h1 : (w % 2 == 1) = true := by
+      rw [beq_iff_eq, ← UInt64.toNat_inj, hmod]; exact h
+    rw [h1, show (2 ^ 1 : Nat) = 2 by decide, h]; rfl
+  · have h0 : w.toNat % 2 = 0 := by omega
+    have h1 : (w % 2 == 1) = false := by
+      rw [beq_eq_false_iff_ne, Ne, ← UInt64.toNat_inj, hmod,
+        show (1 : UInt64).toNat = 1 by decide]
+      omega
+    rw [h1, show (2 ^ 1 : Nat) = 2 by decide, h0]; rfl
+
+private theorem land_one_or_eq (a b : UInt64) :
+    ((a ||| b) &&& 1) = (lpOfData a || lpOfData b).toUInt64 := by
+  have hdist : ((a ||| b) &&& 1) = (a &&& 1) ||| (b &&& 1) := by
+    apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+    simp only [UInt64.toNat_and, UInt64.toNat_or, Nat.testBit_and, Nat.testBit_or]
+    cases a.toNat.testBit i <;> cases b.toNat.testBit i <;> cases (1 : UInt64).toNat.testBit i <;> rfl
+  rw [hdist, land_one_eq, land_one_eq]
+  cases lpOfData a <;> cases lpOfData b <;> decide
+
+private theorem land_lo31_eq (w : UInt64) :
+    (w &&& 0x7FFFFFFF) = (bvarOfData w * 65536) ||| (fvarOfData w * 2) ||| (lpOfData w).toUInt64 := by
+  rw [← land_bvar_eq, ← land_fvar_eq, ← land_one_eq]
+  apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+  simp only [UInt64.toNat_and, UInt64.toNat_or, Nat.testBit_and, Nat.testBit_or]
+  have hm : (0x7FFFFFFF : UInt64).toNat =
+      (0x7FFF0000 : UInt64).toNat ||| (0xFFFE : UInt64).toNat ||| (1 : UInt64).toNat := by decide
+  rw [hm, Nat.testBit_or, Nat.testBit_or]
+  cases w.toNat.testBit i <;>
+    cases (0x7FFF0000 : UInt64).toNat.testBit i <;>
+    cases (0xFFFE : UInt64).toNat.testBit i <;>
+    cases (1 : UInt64).toNat.testBit i <;> rfl
+
+private theorem max_mul_eq (a b c : UInt64) (hc : 0 < c.toNat)
+    (ha : a.toNat * c.toNat < 2 ^ 64) (hb : b.toNat * c.toNat < 2 ^ 64) :
+    (if a * c < b * c then b * c else a * c) = max a b * c := by
+  have hac : (a * c).toNat = a.toNat * c.toNat := by
+    rw [UInt64.toNat_mul]; exact Nat.mod_eq_of_lt ha
+  have hbc : (b * c).toNat = b.toNat * c.toNat := by
+    rw [UInt64.toNat_mul]; exact Nat.mod_eq_of_lt hb
+  by_cases hlt : a * c < b * c
+  · rw [ite_eq_left hlt]
+    have hltN : a.toNat < b.toNat := by
+      have h1 : a.toNat * c.toNat < b.toNat * c.toNat := by
+        rw [← hac, ← hbc]; exact UInt64.lt_iff_toNat_lt.mp hlt
+      exact Nat.lt_of_mul_lt_mul_right h1
+    have hle : a ≤ b := UInt64.le_iff_toNat_le.mpr (Nat.le_of_lt hltN)
+    simp only [Max.max, ite_eq_left hle]
+  · rw [ite_eq_right hlt]
+    have hgeN : b.toNat ≤ a.toNat := by
+      have h1 : ¬ a.toNat * c.toNat < b.toNat * c.toNat := by
+        rw [← hac, ← hbc]; exact fun h => hlt (UInt64.lt_iff_toNat_lt.mpr h)
+      have hle' : b.toNat * c.toNat ≤ a.toNat * c.toNat := Nat.le_of_not_lt h1
+      exact Nat.le_of_mul_le_mul_right hle' hc
+    by_cases heq : a = b
+    · subst heq; simp only [Max.max, ite_eq_left (UInt64.le_refl a)]
+    · have hnotle : ¬ a ≤ b := fun h => heq (UInt64.toNat_inj.mp (Nat.le_antisymm (UInt64.le_iff_toNat_le.mp h) hgeN))
+      simp only [Max.max, ite_eq_right hnotle]
+
+private theorem satPred_mul_65536 (w : UInt64) :
+    (let bb := w &&& 0x7FFF0000
+     if bb == 0 || bb == 0x7FFF0000 then bb else bb - 0x10000) =
+      satPred (bvarOfData w) * 65536 := by
+  dsimp only
+  rw [land_bvar_eq w]
+  have hlt := bvarOfData_lt w
+  have hmul : (bvarOfData w * 65536).toNat = (bvarOfData w).toNat * 65536 := by
+    rw [UInt64.toNat_mul, show (65536 : UInt64).toNat = 65536 by decide]; omega
+  unfold satPred
+  by_cases hsat : bvarOfData w = 32767
+  · rw [hsat]; decide
+  · have hsatB : (bvarOfData w == 32767) = false := beq_eq_false_iff_ne.mpr hsat
+    rw [hsatB]
+    by_cases h0 : bvarOfData w = 0
+    · rw [h0]; decide
+    · have h0B : (bvarOfData w == 0) = false := beq_eq_false_iff_ne.mpr h0
+      rw [h0B]
+      have hne0 : (bvarOfData w * 65536 == 0) = false := by
+        rw [beq_eq_false_iff_ne, Ne, ← UInt64.toNat_inj, hmul]
+        have : (bvarOfData w).toNat ≠ 0 := fun hz => h0 (UInt64.toNat_inj.mp hz)
+        simp only [UInt64.toNat_zero]; omega
+      have hnesat : (bvarOfData w * 65536 == 0x7FFF0000) = false := by
+        rw [beq_eq_false_iff_ne, Ne, ← UInt64.toNat_inj, hmul]
+        have : (bvarOfData w).toNat ≠ 32767 := fun hs => hsat (UInt64.toNat_inj.mp hs)
+        simp only [show (0x7FFF0000 : UInt64).toNat = 32767 * 65536 by decide]; omega
+      rw [hne0, hnesat]
+      simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+      apply UInt64.toNat_inj.mp
+      have hne0N : (bvarOfData w).toNat ≠ 0 := fun hz => h0 (UInt64.toNat_inj.mp hz)
+      have hsub1 := toNat_sub_one hne0N
+      have hle : (0x10000 : UInt64) ≤ bvarOfData w * 65536 := by
+        rw [UInt64.le_iff_toNat_le, hmul, show (0x10000 : UInt64).toNat = 65536 by decide]; omega
+      rw [UInt64.toNat_sub_of_le _ _ hle, hmul, UInt64.toNat_mul, hsub1,
+        show (0x10000 : UInt64).toNat = 65536 by decide,
+        Nat.mod_eq_of_lt (by simp only [UInt64.size]; omega : ((bvarOfData w).toNat - 1) * 65536 < UInt64.size)]
+      omega
+
+private theorem lor_lo31_le_one_imp (fd ad : UInt64) (h : ((fd ||| ad) &&& 0x7FFFFFFF) ≤ 1) :
+    bvarOfData fd = 0 ∧ bvarOfData ad = 0 ∧ fvarOfData fd = 0 ∧ fvarOfData ad = 0 ∧
+      ((fd ||| ad) &&& 0x7FFFFFFF) = (lpOfData fd || lpOfData ad).toUInt64 := by
+  have hle : (((fd ||| ad) &&& 0x7FFFFFFF)).toNat ≤ 1 := UInt64.le_iff_toNat_le.mp h
+  have hbit0 : ∀ i, 1 ≤ i → i < 31 → fd.toNat.testBit i = false ∧ ad.toNat.testBit i = false := by
+    intro i hi1 hi31
+    have hlt2 : (((fd ||| ad) &&& 0x7FFFFFFF)).toNat < 2 ^ i := by
+      have : 2 ≤ 2 ^ i := by
+        have := Nat.pow_le_pow_right (by decide : 0 < 2) hi1; simpa using this
+      omega
+    have htb := Nat.testBit_lt_two_pow hlt2
+    rw [UInt64.toNat_and, UInt64.toNat_or, Nat.testBit_and, Nat.testBit_or,
+      show (0x7FFFFFFF : UInt64).toNat = 2 ^ 31 - 1 by decide,
+      Nat.testBit_two_pow_sub_one, decide_eq_true hi31, Bool.and_true] at htb
+    exact Bool.or_eq_false_iff.mp htb
+  have hb : ∀ w : UInt64, (∀ i, 1 ≤ i → i < 31 → w.toNat.testBit i = false) →
+      bvarOfData w = 0 ∧ fvarOfData w = 0 := by
+    intro w hw
+    constructor
+    · apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+      rw [bvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+        show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+        show (65536 : UInt64).toNat = 2 ^ 16 by decide,
+        Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, UInt64.toNat_zero, Nat.zero_testBit]
+      by_cases hi : i < 15
+      · rw [decide_eq_true hi, Bool.true_and]; exact hw (i + 16) (by omega) (by omega)
+      · simp [hi]
+    · apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+      rw [fvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+        show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+        show (2 : UInt64).toNat = 2 ^ 1 by decide,
+        Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, UInt64.toNat_zero, Nat.zero_testBit]
+      by_cases hi : i < 15
+      · rw [decide_eq_true hi, Bool.true_and]; exact hw (i + 1) (by omega) (by omega)
+      · simp [hi]
+  have hfd := hb fd (fun i h1 h31 => (hbit0 i h1 h31).1)
+  have had := hb ad (fun i h1 h31 => (hbit0 i h1 h31).2)
+  refine ⟨hfd.1, had.1, hfd.2, had.2, ?_⟩
+  rw [← land_one_or_eq fd ad]
+  apply UInt64.toNat_inj.mp
+  have hrhs : ((fd ||| ad) &&& 1).toNat = (fd ||| ad).toNat % 2 := by
+    rw [UInt64.toNat_and, show (1 : UInt64).toNat = 2 ^ 1 - 1 by decide,
+      Nat.and_two_pow_sub_one_eq_mod]
+  rw [hrhs]
+  have h1mod : (((fd ||| ad) &&& 0x7FFFFFFF)).toNat % 2 = (fd ||| ad).toNat % 2 := by
+    apply Nat.eq_of_testBit_eq; intro i
+    rw [show (2 : Nat) = 2 ^ 1 by decide, Nat.testBit_mod_two_pow, Nat.testBit_mod_two_pow]
+    by_cases hi : i < 1
+    · have hi0 : i = 0 := by omega
+      subst hi0
+      rw [UInt64.toNat_and, Nat.testBit_and,
+        show (0x7FFFFFFF : UInt64).toNat = 2 ^ 31 - 1 by decide,
+        Nat.testBit_two_pow_sub_one]
+      simp
+    · simp [hi]
+  rw [← h1mod]
+  exact (Nat.mod_eq_of_lt (by omega : (((fd ||| ad) &&& 0x7FFFFFFF)).toNat < 2)).symm
+
+private theorem land_7FFFFFFE_zero_imp (w : UInt64) (h : (w &&& 0x7FFFFFFE) = 0) :
+    bvarOfData w = 0 ∧ fvarOfData w = 0 := by
+  have hbit : ∀ i, 1 ≤ i → i < 31 → w.toNat.testBit i = false := by
+    intro i hi1 hi31
+    have h0 := congrArg (fun x : UInt64 => x.toNat.testBit i) h
+    rw [UInt64.toNat_and, Nat.testBit_and, UInt64.toNat_zero, Nat.zero_testBit,
+      show (0x7FFFFFFE : UInt64).toNat = (2 ^ 30 - 1) <<< 1 by decide,
+      Nat.testBit_shiftLeft, Nat.testBit_two_pow_sub_one,
+      decide_eq_true hi1, decide_eq_true (by omega : i - 1 < 30),
+      Bool.true_and, Bool.and_true] at h0
+    exact h0
+  constructor
+  · apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+    rw [bvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+      show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+      show (65536 : UInt64).toNat = 2 ^ 16 by decide,
+      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, UInt64.toNat_zero, Nat.zero_testBit]
+    by_cases hi : i < 15
+    · rw [decide_eq_true hi, Bool.true_and]; exact hbit (i + 16) (by omega) (by omega)
+    · simp [hi]
+  · apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+    rw [fvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+      show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+      show (2 : UInt64).toNat = 2 ^ 1 by decide,
+      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, UInt64.toNat_zero, Nat.zero_testBit]
+    by_cases hi : i < 15
+    · rw [decide_eq_true hi, Bool.true_and]; exact hbit (i + 1) (by omega) (by omega)
+    · simp [hi]
+
+private theorem land_7FFEFFFE_zero_imp (w : UInt64) (h : (w &&& 0x7FFEFFFE) = 0) :
+    satPred (bvarOfData w) = 0 ∧ fvarOfData w = 0 := by
+  have hbit : ∀ i, (1 ≤ i ∧ i < 16) ∨ (17 ≤ i ∧ i < 31) → w.toNat.testBit i = false := by
+    intro i hi
+    have h0 := congrArg (fun x : UInt64 => x.toNat.testBit i) h
+    rw [UInt64.toNat_and, Nat.testBit_and, UInt64.toNat_zero, Nat.zero_testBit,
+      show (0x7FFEFFFE : UInt64).toNat = ((2 ^ 14 - 1) <<< 17) ||| ((2 ^ 15 - 1) <<< 1) by decide,
+      Nat.testBit_or, Nat.testBit_shiftLeft, Nat.testBit_shiftLeft,
+      Nat.testBit_two_pow_sub_one, Nat.testBit_two_pow_sub_one] at h0
+    rcases hi with ⟨h1, h16⟩ | ⟨h17, h31⟩
+    · rw [decide_eq_true h1, decide_eq_true (by omega : i - 1 < 15),
+        Bool.true_and, Bool.or_true, Bool.and_true] at h0
+      exact h0
+    · rw [decide_eq_true h17, decide_eq_true (by omega : i - 17 < 14),
+        Bool.true_and, Bool.true_or, Bool.and_true] at h0
+      exact h0
+  have hbLe1 : (bvarOfData w).toNat ≤ 1 := by
+    have hdiv : (bvarOfData w).toNat / 2 = 0 := by
+      apply Nat.eq_of_testBit_eq; intro i
+      rw [Nat.zero_testBit, show (2 : Nat) = 2 ^ 1 by decide, Nat.testBit_div_two_pow,
+        bvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+        show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+        show (65536 : UInt64).toNat = 2 ^ 16 by decide,
+        Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow]
+      by_cases hi : i + 1 < 15
+      · rw [decide_eq_true hi, Bool.true_and]
+        exact hbit ((i + 1) + 16) (Or.inr ⟨by omega, by omega⟩)
+      · simp [hi]
+    omega
+  constructor
+  · unfold satPred
+    by_cases h0 : (bvarOfData w).toNat = 0
+    · have : bvarOfData w = 0 := UInt64.toNat_inj.mp h0
+      rw [this]; decide
+    · have h1 : (bvarOfData w).toNat = 1 := by omega
+      have : bvarOfData w = 1 := UInt64.toNat_inj.mp h1
+      rw [this]; decide
+  · apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+    rw [fvarOfData, UInt64.toNat_mod, UInt64.toNat_div,
+      show (32768 : UInt64).toNat = 2 ^ 15 by decide,
+      show (2 : UInt64).toNat = 2 ^ 1 by decide,
+      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow, UInt64.toNat_zero, Nat.zero_testBit]
+    by_cases hi : i < 15
+    · rw [decide_eq_true hi, Bool.true_and]; exact hbit (i + 1) (Or.inl ⟨by omega, by omega⟩)
+    · simp [hi]
+
+private theorem uint64_or_eq_zero_iff (a b : UInt64) : (a ||| b) = 0 ↔ a = 0 ∧ b = 0 := by
+  constructor
+  · intro h
+    constructor <;> (apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i)
+    · have h0 := congrArg (fun x : UInt64 => x.toNat.testBit i) h
+      rw [UInt64.toNat_or, Nat.testBit_or, UInt64.toNat_zero, Nat.zero_testBit] at h0
+      rw [UInt64.toNat_zero, Nat.zero_testBit]
+      exact (Bool.or_eq_false_iff.mp h0).1
+    · have h0 := congrArg (fun x : UInt64 => x.toNat.testBit i) h
+      rw [UInt64.toNat_or, Nat.testBit_or, UInt64.toNat_zero, Nat.zero_testBit] at h0
+      rw [UInt64.toNat_zero, Nat.zero_testBit]
+      exact (Bool.or_eq_false_iff.mp h0).2
+  · rintro ⟨rfl, rfl⟩; decide
+
+/-- Fast packed-word combiner for `Expr.app`: identical to `packData` on
+`(mix32, max bvar, max fvar, lp || lp)` (`combineAppData_eq`), with a
+single-branch fast path for closed, fvar-free terms (`((fd ||| ad) &&& 0x7FFFFFFF) ≤ 1`),
+shift-free in-place `max`, branchless `lp`, and zero redundant `% 2^32`. -/
+@[inline] def combineAppData (fd ad : UInt64) : UInt64 :=
+  let lo := (fd ||| ad) &&& 0x7FFFFFFF
+  let low :=
+    if lo ≤ 1 then lo
+    else
+      let bf := fd &&& 0x7FFF0000
+      let ba := ad &&& 0x7FFF0000
+      let b := if bf < ba then ba else bf
+      let ff := fd &&& 0xFFFE
+      let fa := ad &&& 0xFFFE
+      let f := if ff < fa then fa else ff
+      b ||| f ||| (lo &&& 1)
+  let h32 := (mixHash32 (fd >>> 32).toUInt32 (ad >>> 32).toUInt32).toUInt64 <<< 32
+  h32 ||| low
+
+theorem combineAppData_eq (fd ad : UInt64) :
+    combineAppData fd ad =
+      packData (hash32 (mix32 (hashOfData fd) (hashOfData ad)))
+        (max (bvarOfData fd) (bvarOfData ad))
+        (max (fvarOfData fd) (fvarOfData ad))
+        (lpOfData fd || lpOfData ad) := by
+  rw [packData_hash32,
+    packData_eq_lor _ _ _ _
+      (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+      (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
+  unfold combineAppData
+  dsimp only
+  have hhash : (mixHash32 (fd >>> 32).toUInt32 (ad >>> 32).toUInt32).toUInt64 =
+      mix32 (hashOfData fd) (hashOfData ad) := by
+    rw [mix32, hashOfData_eq_shr, hashOfData_eq_shr]
+  rw [hhash]
+  by_cases hle : ((fd ||| ad) &&& 0x7FFFFFFF) ≤ 1
+  · rw [ite_eq_left hle]
+    obtain ⟨hbf, hba, hff, hfa, hlo⟩ := lor_lo31_le_one_imp fd ad hle
+    rw [hbf, hba, hff, hfa, hlo]
+    simp only [Max.max, ite_eq_left (UInt64.le_refl 0), UInt64.zero_mul, UInt64.or_zero]
+  · rw [ite_eq_right hle]
+    rw [land_bvar_eq fd, land_bvar_eq ad, land_fvar_eq fd, land_fvar_eq ad]
+    have hbf : (bvarOfData fd).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := bvarOfData_lt fd; simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hba : (bvarOfData ad).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := bvarOfData_lt ad; simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hff : (fvarOfData fd).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt fd; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    have hfa : (fvarOfData ad).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt ad; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    rw [max_mul_eq _ _ 65536 (by decide) hbf hba,
+      max_mul_eq _ _ 2 (by decide) hff hfa]
+    have hlp : (((fd ||| ad) &&& 0x7FFFFFFF) &&& 1) = (lpOfData fd || lpOfData ad).toUInt64 := by
+      rw [UInt64.and_assoc, show (0x7FFFFFFF : UInt64) &&& 1 = 1 by decide, land_one_or_eq]
+    rw [hlp]; simp only [UInt64.or_assoc]
+
+/-- Fast packed-word combiner for `Expr.lam` and `Expr.forallE`: identical to
+`packData` (`combineBinderData_eq`), with a single-check fast path covering all
+closed, fvar-free binders (including `bvarB b ≤ 1`, i.e., single-binder terms
+and non-dependent arrows) and shift-free in-place `satPred`/`max` on the general path. -/
+@[inline] def combineBinderData (tagHash tyd bd : UInt64) (mLP : Bool) : UInt64 :=
+  let lp := ((tyd ||| bd) &&& 1) ||| mLP.toUInt64
+  let low :=
+    if ((tyd &&& 0x7FFFFFFE) ||| (bd &&& 0x7FFEFFFE)) == 0 then lp
+    else
+      let bty := tyd &&& 0x7FFF0000
+      let bb := bd &&& 0x7FFF0000
+      let bb' := if bb == 0 || bb == 0x7FFF0000 then bb else bb - 0x10000
+      let b := if bty < bb' then bb' else bty
+      let fty := tyd &&& 0xFFFE
+      let fb := bd &&& 0xFFFE
+      let f := if fty < fb then fb else fty
+      b ||| f ||| lp
+  let h32 := (mixHash32 (mixHash32 tagHash.toUInt32 (tyd >>> 32).toUInt32)
+      (bd >>> 32).toUInt32).toUInt64 <<< 32
+  h32 ||| low
+
+theorem combineBinderData_eq (tagHash tyd bd : UInt64) (mLP : Bool) :
+    combineBinderData tagHash tyd bd mLP =
+      packData (hash32 (mix32 (mix32 (hash32 tagHash) (hashOfData tyd)) (hashOfData bd)))
+        (max (bvarOfData tyd) (satPred (bvarOfData bd)))
+        (max (fvarOfData tyd) (fvarOfData bd))
+        (lpOfData tyd || lpOfData bd || mLP) := by
+  rw [packData_hash32,
+    packData_eq_lor _ _ _ _
+      (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+      (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
+  unfold combineBinderData
+  dsimp only
+  have hhash : (mixHash32 (mixHash32 tagHash.toUInt32 (tyd >>> 32).toUInt32)
+        (bd >>> 32).toUInt32).toUInt64 =
+      mix32 (mix32 (hash32 tagHash) (hashOfData tyd)) (hashOfData bd) := by
+    simp only [mix32, toUInt32_hash32, hashOfData_eq_shr, toUInt32_toUInt64]
+  have hlp : (((tyd ||| bd) &&& 1) ||| mLP.toUInt64) =
+      (lpOfData tyd || lpOfData bd || mLP).toUInt64 := by
+    rw [land_one_or_eq]
+    cases (lpOfData tyd || lpOfData bd) <;> cases mLP <;> decide
+  rw [hhash, hlp]
+  by_cases hfast : (((tyd &&& 0x7FFFFFFE) ||| (bd &&& 0x7FFEFFFE)) == 0) = true
+  · rw [ite_eq_left hfast]
+    have h0 := (uint64_or_eq_zero_iff _ _).mp (beq_iff_eq.mp hfast)
+    obtain ⟨hbty, hfty⟩ := land_7FFFFFFE_zero_imp tyd h0.1
+    obtain ⟨hbb, hfb⟩ := land_7FFEFFFE_zero_imp bd h0.2
+    rw [hbty, hbb, hfty, hfb]
+    simp only [Max.max, ite_eq_left (UInt64.le_refl 0), UInt64.zero_mul, UInt64.or_zero]
+  · rw [ite_eq_right hfast]
+    rw [land_bvar_eq tyd, satPred_mul_65536 bd, land_fvar_eq tyd, land_fvar_eq bd]
+    have hbty : (bvarOfData tyd).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := bvarOfData_lt tyd; simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hbb : (satPred (bvarOfData bd)).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := satPred_lt (bvarOfData_lt bd); simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hfty : (fvarOfData tyd).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt tyd; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    have hfb : (fvarOfData bd).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt bd; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    rw [max_mul_eq _ _ 65536 (by decide) hbty hbb,
+      max_mul_eq _ _ 2 (by decide) hfty hfb]
+    simp only [UInt64.or_assoc]
+
+/-- Fast packed-word combiner for `Expr.letE`: identical to `packData`
+(`combineLetData_eq`), with a single-check fast path for closed, fvar-free lets
+(including `bvarB b ≤ 1`) and shift-free in-place `satPred`/`max`. -/
+@[inline] def combineLetData (tagHash tyd vd bd : UInt64) : UInt64 :=
+  let lp := (tyd ||| vd ||| bd) &&& 1
+  let low :=
+    if ((tyd &&& 0x7FFFFFFE) ||| (vd &&& 0x7FFFFFFE) ||| (bd &&& 0x7FFEFFFE)) == 0 then lp
+    else
+      let bty := tyd &&& 0x7FFF0000
+      let bv := vd &&& 0x7FFF0000
+      let b1 := if bty < bv then bv else bty
+      let bb := bd &&& 0x7FFF0000
+      let bb' := if bb == 0 || bb == 0x7FFF0000 then bb else bb - 0x10000
+      let b := if b1 < bb' then bb' else b1
+      let fty := tyd &&& 0xFFFE
+      let fv := vd &&& 0xFFFE
+      let f1 := if fty < fv then fv else fty
+      let fb := bd &&& 0xFFFE
+      let f := if f1 < fb then fb else f1
+      b ||| f ||| lp
+  let h32 := (mixHash32 (mixHash32 (mixHash32 tagHash.toUInt32 (tyd >>> 32).toUInt32)
+      (vd >>> 32).toUInt32) (bd >>> 32).toUInt32).toUInt64 <<< 32
+  h32 ||| low
+
+theorem combineLetData_eq (tagHash tyd vd bd : UInt64) :
+    combineLetData tagHash tyd vd bd =
+      packData (hash32 (mix32 (mix32 (mix32 (hash32 tagHash)
+          (hashOfData tyd)) (hashOfData vd)) (hashOfData bd)))
+        (max (max (bvarOfData tyd) (bvarOfData vd)) (satPred (bvarOfData bd)))
+        (max (max (fvarOfData tyd) (fvarOfData vd)) (fvarOfData bd))
+        (lpOfData tyd || lpOfData vd || lpOfData bd) := by
+  rw [packData_hash32,
+    packData_eq_lor _ _ _ _
+      (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+        (satPred_lt (bvarOfData_lt _)))
+      (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
+        (fvarOfData_lt _))]
+  unfold combineLetData
+  dsimp only
+  have hhash : (mixHash32 (mixHash32 (mixHash32 tagHash.toUInt32 (tyd >>> 32).toUInt32)
+        (vd >>> 32).toUInt32) (bd >>> 32).toUInt32).toUInt64 =
+      mix32 (mix32 (mix32 (hash32 tagHash) (hashOfData tyd)) (hashOfData vd)) (hashOfData bd) := by
+    simp only [mix32, toUInt32_hash32, hashOfData_eq_shr, toUInt32_toUInt64]
+  have hlp : ((tyd ||| vd ||| bd) &&& 1) = (lpOfData tyd || lpOfData vd || lpOfData bd).toUInt64 := by
+    have hdist : ((tyd ||| vd ||| bd) &&& 1) = (((tyd ||| vd) &&& 1) ||| (bd &&& 1)) := by
+      apply UInt64.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+      simp only [UInt64.toNat_and, UInt64.toNat_or, Nat.testBit_and, Nat.testBit_or]
+      cases tyd.toNat.testBit i <;> cases vd.toNat.testBit i <;>
+        cases bd.toNat.testBit i <;> cases (1 : UInt64).toNat.testBit i <;> rfl
+    rw [hdist, land_one_or_eq, land_one_eq]
+    cases (lpOfData tyd || lpOfData vd) <;> cases lpOfData bd <;> decide
+  rw [hhash, hlp]
+  by_cases hfast : (((tyd &&& 0x7FFFFFFE) ||| (vd &&& 0x7FFFFFFE) ||| (bd &&& 0x7FFEFFFE)) == 0) = true
+  · rw [ite_eq_left hfast]
+    have h0 := (uint64_or_eq_zero_iff _ _).mp (beq_iff_eq.mp hfast)
+    have h01 := (uint64_or_eq_zero_iff _ _).mp h0.1
+    obtain ⟨hbty, hfty⟩ := land_7FFFFFFE_zero_imp tyd h01.1
+    obtain ⟨hbv, hfv⟩ := land_7FFFFFFE_zero_imp vd h01.2
+    obtain ⟨hbb, hfb⟩ := land_7FFEFFFE_zero_imp bd h0.2
+    rw [hbty, hbv, hbb, hfty, hfv, hfb]
+    simp only [Max.max, ite_eq_left (UInt64.le_refl 0), UInt64.zero_mul, UInt64.or_zero]
+  · rw [ite_eq_right hfast]
+    rw [land_bvar_eq tyd, land_bvar_eq vd, satPred_mul_65536 bd,
+      land_fvar_eq tyd, land_fvar_eq vd, land_fvar_eq bd]
+    have hbty : (bvarOfData tyd).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := bvarOfData_lt tyd; simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hbv : (bvarOfData vd).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := bvarOfData_lt vd; simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hb1 : (max (bvarOfData tyd) (bvarOfData vd)).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := max_lt_32768 (bvarOfData_lt tyd) (bvarOfData_lt vd)
+      simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hbb : (satPred (bvarOfData bd)).toNat * (65536 : UInt64).toNat < 2 ^ 64 := by
+      have := satPred_lt (bvarOfData_lt bd); simp only [show (65536 : UInt64).toNat = 65536 by decide]; omega
+    have hfty : (fvarOfData tyd).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt tyd; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    have hfv : (fvarOfData vd).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt vd; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    have hf1 : (max (fvarOfData tyd) (fvarOfData vd)).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := max_lt_32768 (fvarOfData_lt tyd) (fvarOfData_lt vd)
+      simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    have hfb : (fvarOfData bd).toNat * (2 : UInt64).toNat < 2 ^ 64 := by
+      have := fvarOfData_lt bd; simp only [show (2 : UInt64).toNat = 2 by decide]; omega
+    rw [max_mul_eq _ _ 65536 (by decide) hbty hbv,
+      max_mul_eq _ _ 65536 (by decide) hb1 hbb,
+      max_mul_eq _ _ 2 (by decide) hfty hfv,
+      max_mul_eq _ _ 2 (by decide) hf1 hfb]
+    simp only [UInt64.or_assoc]
+
+/-- Fast packed-word combiner for `Expr.proj`: preserves the lower 31 bits of
+`ed` directly (`combineProjData_eq`) instead of unpacking and repacking
+`bvar`, `fvar`, and `lp`. -/
+@[inline] def combineProjData (tagHash ed : UInt64) : UInt64 :=
+  let h32 := (mixHash32 tagHash.toUInt32 (ed >>> 32).toUInt32).toUInt64 <<< 32
+  h32 ||| (ed &&& 0x7FFFFFFF)
+
+theorem combineProjData_eq (tagHash ed : UInt64) :
+    combineProjData tagHash ed =
+      packData (hash32 (mix32 (hash32 tagHash) (hashOfData ed)))
+        (bvarOfData ed) (fvarOfData ed) (lpOfData ed) := by
+  rw [packData_hash32, packData_eq_lor _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+  unfold combineProjData
+  dsimp only
+  have hhash : (mixHash32 tagHash.toUInt32 (ed >>> 32).toUInt32).toUInt64 =
+      mix32 (hash32 tagHash) (hashOfData ed) := by
+    simp only [mix32, toUInt32_hash32, hashOfData_eq_shr]
+  rw [hhash, land_lo31_eq ed]
+  simp only [UInt64.or_assoc]
 
 
 /-- Kernel expressions.
@@ -740,60 +1350,29 @@ with
   64-bit values with `mixHash` and keep its low 32 bits. -/
   @[computed_field] data : (md : Mode) → Expr md → UInt64
     | _, .bvar i =>
-      packData (hash32 (mixHash 3 (Hashable.hash i))) (satSucc i) 0 false
+      packData (mixHash 3 (Hashable.hash i)) (satSucc i) 0 false
     | _, .fvar idx ty =>
       let tyd := ty.data
-      packData (hash32 (mix32 (hash32 (mixHash 5 (Hashable.hash idx)))
-          (hashOfData tyd)))
+      packData (mix32 (mixHash 5 (Hashable.hash idx)) (hashOfData tyd))
         0 (satSucc idx) (lpOfData tyd)
     | _, .sort u =>
-      packData (hash32 (mixHash 7 (levelHash u))) 0 0 (levelHasParam u)
+      packData (mixHash 7 (levelHash u)) 0 0 (levelHasParam u)
     | _, .const n us =>
-      packData (hash32 (mixHash 11 (mixHash (Hashable.hash n)
-          (levelsHash us)))) 0 0 (levelsHaveParam us)
+      packData (mixHash 11 (mixHash (Hashable.hash n) (levelsHash us)))
+        0 0 (levelsHaveParam us)
     | _, .app f a =>
-      let fd := f.data
-      let ad := a.data
-      packData (hash32 (mix32 (hashOfData fd) (hashOfData ad)))
-        (max (bvarOfData fd) (bvarOfData ad))
-        (max (fvarOfData fd) (fvarOfData ad))
-        (lpOfData fd || lpOfData ad)
+      combineAppData f.data a.data
     | _, .lam ty b m =>
-      let tyd := ty.data
-      let bd := b.data
-      packData (hash32 (mix32 (mix32 (hash32 (mixHash 29 m.hashData))
-          (hashOfData tyd)) (hashOfData bd)))
-        (max (bvarOfData tyd) (satPred (bvarOfData bd)))
-        (max (fvarOfData tyd) (fvarOfData bd))
-        (lpOfData tyd || lpOfData bd || m.pw.hasParams)
+      combineBinderData (mixHash 29 m.hashData) ty.data b.data m.pw.hasParams
     | _, .forallE ty b m =>
-      let tyd := ty.data
-      let bd := b.data
-      packData (hash32 (mix32 (mix32 (hash32 (mixHash 31 m.hashData))
-          (hashOfData tyd)) (hashOfData bd)))
-        (max (bvarOfData tyd) (satPred (bvarOfData bd)))
-        (max (fvarOfData tyd) (fvarOfData bd))
-        (lpOfData tyd || lpOfData bd || m.pw.hasParams)
+      combineBinderData (mixHash 31 m.hashData) ty.data b.data m.pw.hasParams
     | _, .letE ty v b l =>
-      let tyd := ty.data
-      let vd := v.data
-      let bd := b.data
-      packData (hash32 (mix32 (mix32 (mix32
-          (if l.hashData == 0 then 37 else hash32 (mixHash 37 l.hashData))
-          (hashOfData tyd)) (hashOfData vd)) (hashOfData bd)))
-        (max (max (bvarOfData tyd) (bvarOfData vd))
-          (satPred (bvarOfData bd)))
-        (max (max (fvarOfData tyd) (fvarOfData vd))
-          (fvarOfData bd))
-        (lpOfData tyd || lpOfData vd || lpOfData bd)
+      combineLetData (if l.hashData == 0 then 37 else mixHash 37 l.hashData)
+        ty.data v.data b.data
     | _, .lit l =>
-      packData (hash32 (mixHash 41 (Hashable.hash l))) 0 0 false
+      packData (mixHash 41 (Hashable.hash l)) 0 0 false
     | _, .proj s i e =>
-      let ed := e.data
-      packData (hash32 (mix32
-          (hash32 (mixHash (mixHash 23 (Hashable.hash s)) (Hashable.hash i)))
-          (hashOfData ed)))
-        (bvarOfData ed) (fvarOfData ed) (lpOfData ed)
+      combineProjData (mixHash (mixHash 23 (Hashable.hash s)) (Hashable.hash i)) e.data
 deriving DecidableEq, Repr, Inhabited
 
 /-! ## The packed word's accessors
@@ -894,7 +1473,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem bvarBRaw_app (f a : Expr md) :
     (Expr.app f a).bvarBRaw = max f.bvarBRaw a.bvarBRaw := by
-  rw [Expr.bvarBRaw, Expr.data]
+  rw [Expr.bvarBRaw, Expr.data, combineAppData_eq]
   show (bvarOfData (packData _ (max _ _) (max _ _) _)).toNat = _
   rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
@@ -905,7 +1484,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     (Expr.lam ty b m).bvarBRaw =
       max ty.bvarBRaw
         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
-  rw [Expr.bvarBRaw, Expr.data]
+  rw [Expr.bvarBRaw, Expr.data, combineBinderData_eq]
   show (bvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
   rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
@@ -917,7 +1496,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     (Expr.forallE ty b m).bvarBRaw =
       max ty.bvarBRaw
         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
-  rw [Expr.bvarBRaw, Expr.data]
+  rw [Expr.bvarBRaw, Expr.data, combineBinderData_eq]
   show (bvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
   rw [bvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
@@ -929,7 +1508,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     (Expr.letE ty v b l).bvarBRaw =
       max (max ty.bvarBRaw v.bvarBRaw)
         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
-  rw [Expr.bvarBRaw, Expr.data]
+  rw [Expr.bvarBRaw, Expr.data, combineLetData_eq]
   show (bvarOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
     _)).toNat = _
   rw [bvarOfData_pack _ _ _ _
@@ -942,7 +1521,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem bvarBRaw_proj (s : Key md) (i : Nat) (e : Expr md) :
     (Expr.proj s i e).bvarBRaw = e.bvarBRaw := by
-  rw [Expr.bvarBRaw, Expr.data]
+  rw [Expr.bvarBRaw, Expr.data, combineProjData_eq]
   show (bvarOfData (packData _ _ _ _)).toNat = _
   rw [bvarOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
   rfl
@@ -976,7 +1555,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem fvarBRaw_app (f a : Expr md) :
     (Expr.app f a).fvarBRaw = max f.fvarBRaw a.fvarBRaw := by
-  rw [Expr.fvarBRaw, Expr.data]
+  rw [Expr.fvarBRaw, Expr.data, combineAppData_eq]
   show (fvarOfData (packData _ (max _ _) (max _ _) _)).toNat = _
   rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
@@ -985,7 +1564,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem fvarBRaw_lam (ty b : Expr md) (m : BinderMeta) :
     (Expr.lam ty b m).fvarBRaw = max ty.fvarBRaw b.fvarBRaw := by
-  rw [Expr.fvarBRaw, Expr.data]
+  rw [Expr.fvarBRaw, Expr.data, combineBinderData_eq]
   show (fvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
   rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
@@ -994,7 +1573,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem fvarBRaw_forallE (ty b : Expr md) (m : BinderMeta) :
     (Expr.forallE ty b m).fvarBRaw = max ty.fvarBRaw b.fvarBRaw := by
-  rw [Expr.fvarBRaw, Expr.data]
+  rw [Expr.fvarBRaw, Expr.data, combineBinderData_eq]
   show (fvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
   rw [fvarOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
@@ -1004,7 +1583,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem fvarBRaw_letE (ty v b : Expr md) (l : LetMeta) :
     (Expr.letE ty v b l).fvarBRaw =
       max (max ty.fvarBRaw v.fvarBRaw) b.fvarBRaw := by
-  rw [Expr.fvarBRaw, Expr.data]
+  rw [Expr.fvarBRaw, Expr.data, combineLetData_eq]
   show (fvarOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
     _)).toNat = _
   rw [fvarOfData_pack _ _ _ _
@@ -1016,7 +1595,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem fvarBRaw_proj (s : Key md) (i : Nat) (e : Expr md) :
     (Expr.proj s i e).fvarBRaw = e.fvarBRaw := by
-  rw [Expr.fvarBRaw, Expr.data]
+  rw [Expr.fvarBRaw, Expr.data, combineProjData_eq]
   show (fvarOfData (packData _ _ _ _)).toNat = _
   rw [fvarOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
   rfl
@@ -1053,7 +1632,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem hasLP_app (f a : Expr md) :
     (Expr.app f a).hasLP = (f.hasLP || a.hasLP) := by
-  rw [Expr.hasLP, Expr.data]
+  rw [Expr.hasLP, Expr.data, combineAppData_eq]
   show lpOfData (packData _ (max _ _) (max _ _) _) = _
   rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
@@ -1062,7 +1641,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem hasLP_lam (ty b : Expr md) (m : BinderMeta) :
     (Expr.lam ty b m).hasLP = (ty.hasLP || b.hasLP || m.pw.hasParams) := by
-  rw [Expr.hasLP, Expr.data]
+  rw [Expr.hasLP, Expr.data, combineBinderData_eq]
   show lpOfData (packData _ (max _ (satPred _)) (max _ _) _) = _
   rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
@@ -1072,7 +1651,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 @[simp] theorem hasLP_forallE (ty b : Expr md) (m : BinderMeta) :
     (Expr.forallE ty b m).hasLP =
       (ty.hasLP || b.hasLP || m.pw.hasParams) := by
-  rw [Expr.hasLP, Expr.data]
+  rw [Expr.hasLP, Expr.data, combineBinderData_eq]
   show lpOfData (packData _ (max _ (satPred _)) (max _ _) _) = _
   rw [lpOfData_pack _ _ _ _
     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
@@ -1081,7 +1660,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem hasLP_letE (ty v b : Expr md) (l : LetMeta) :
     (Expr.letE ty v b l).hasLP = (ty.hasLP || v.hasLP || b.hasLP) := by
-  rw [Expr.hasLP, Expr.data]
+  rw [Expr.hasLP, Expr.data, combineLetData_eq]
   show lpOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
     _) = _
   rw [lpOfData_pack _ _ _ _
@@ -1093,7 +1672,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
 
 @[simp] theorem hasLP_proj (s : Key md) (i : Nat) (e : Expr md) :
     (Expr.proj s i e).hasLP = e.hasLP := by
-  rw [Expr.hasLP, Expr.data]
+  rw [Expr.hasLP, Expr.data, combineProjData_eq]
   show lpOfData (packData _ _ _ _) = _
   rw [lpOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
   rfl
@@ -2035,7 +2614,7 @@ fast path (`beqDirectFuelGo`). -/
   decidable_of_iff (r.1 = true) r.2
 
 /-- The descent's decision: runs `beqDirectFuel 0` in registers first, falling
-back to `beqDecMemo` (`beqGoX`) on the first compound-compound split. -/
+back to `beqDecMemo` (`beqGoX`) only on deeply branching DAGs. -/
 @[inline, specialize md] def beqDec {md : Mode} (a b : @& Expr md) : Decidable (a = b) :=
   beqDirectFuel 0 a b
 

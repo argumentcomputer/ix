@@ -4292,6 +4292,235 @@ private def classifyReady {cx : Ctx .anon} {a : Address} {c : Ixon.Constant}
       | _ => .ready (.ok rd) hEq
     else .ready (.ok rd) hEq
 
+@[inline] private def isProjBvar0Body (v : CExpr .anon) : Bool :=
+  match Ix.Kernel.Frontend.lamBody v with
+  | .proj _ _ (.bvar 0) => true
+  | _ => false
+
+@[inline] private def declNotProjBvar0 : CDecl .anon → Bool
+  | .defnDecl _ v _ => !isProjBvar0Body v
+  | .thmDecl _ v => !isProjBvar0Body v
+  | .opaqueDecl _ v => !isProjBvar0Body v
+  | _ => true
+
+private theorem projRewrite_none_of_not_isProjBvar0Body (st : State .anon) (cv : CVal .anon)
+    (v : CExpr .anon) (h : isProjBvar0Body v = false) :
+    Ix.Kernel.Reader.projRewrite st cv v = none := by
+  unfold Ix.Kernel.Reader.projRewrite
+  unfold isProjBvar0Body at h
+  cases hlb : Ix.Kernel.Frontend.lamBody v <;> simp [hlb] at h ⊢
+  rename_i T i b
+  cases b <;> try rfl
+  rename_i idx
+  cases idx with
+  | zero => simp at h
+  | succ _ => rfl
+
+private theorem lowerDefinition_indep_of_hint (hint : Option Ix.Kernel.ReducibilityHint)
+    (st : State .anon) (hs₁ hs₂ : CName .anon → Nat)
+    (cv : CVal .anon) (val : CExpr .anon) (kind : Ix.DefKind) (safety : Ix.DefinitionSafety)
+    (hHint : (kind != .defn || hint.isSome) = true)
+    (hNotProj : isProjBvar0Body val = false) :
+    lowerDefinition hint st hs₁ cv val kind safety =
+    lowerDefinition hint {} hs₂ cv val kind safety := by
+  unfold lowerDefinition
+  rw [projRewrite_none_of_not_isProjBvar0Body st cv val hNotProj, projRewrite_empty cv val]
+  dsimp only
+  cases kind with
+  | thm | opaq => rfl
+  | defn =>
+    have hSome : hint.isSome = true := by
+      have hne : (Ix.DefKind.defn != Ix.DefKind.defn) = false := by decide
+      simp [hne] at hHint
+      exact hHint
+    cases hint with
+    | none => simp at hSome
+    | some _ => rfl
+
+private theorem readRecord_mutDefn_indep (cx : Ctx .anon) (a : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) (hc : c.info = .muts ms)
+    (hNotInd : ∀ i (hi : i < ms.size), match ms[i] with | .indc _ => False | _ => True)
+    (hNotRec : ∃ i, ∃ (hi : i < ms.size), match ms[i] with | .recr _ => False | _ => True)
+    (hDefns : ∀ i (hi : i < ms.size), match ms[i] with | .defn _ => True | _ => False)
+    (order : Array Nat)
+    (hOrdEq : defOrder ((ms.filterMap fun | .defn d => some d | _ => none).map (recurDeps c)) = some order)
+    (hAllHint : order.all (fun i =>
+      let d := (ms.filterMap fun | .defn d => some d | _ => none)[i]!
+      d.kind != .defn || (cx.hint (.member a i)).isSome) = true)
+    (rd : Read .anon)
+    (hOk : readRecord cx {} a c = .ok rd)
+    (hNoProj : rd.decls.all declNotProjBvar0 = true)
+    (st : State .anon) :
+    readRecord cx st a c = .ok rd := by
+  have hNoIndB : ∀ f : Ixon.MutConst → Bool,
+      (∀ x, f x = match x with | .indc _ => true | _ => false) →
+      ms.any f = false := by
+    intro f hf
+    apply Array.any_eq_false.mpr; intro i hi
+    have h := hNotInd i hi; rw [hf]; cases hms : ms[i] <;> rw [hms] at h <;> first | exact False.elim h | (intro hc'; cases hc')
+  have hNoRecB : ∀ f : Ixon.MutConst → Bool,
+      (∀ x, f x = match x with | .recr _ => true | _ => false) →
+      ms.all f = false := by
+    intro f hf
+    rw [Bool.eq_false_iff]; intro hall
+    rcases hNotRec with ⟨i, hi, h⟩
+    have h1 := Array.all_eq_true.mp hall i hi
+    rw [hf] at h1; cases hms : ms[i] <;> rw [hms] at h h1 <;> first | exact False.elim h | cases h1
+  have hDefB : ∀ f : Ixon.MutConst → Bool,
+      (∀ x, f x = match x with | .defn _ => true | _ => false) →
+      ms.all f = true := by
+    intro f hf
+    apply Array.all_eq_true.mpr; intro i hi
+    have h := hDefns i hi; rw [hf]; cases hms : ms[i] <;> rw [hms] at h <;> first | exact False.elim h | rfl
+  unfold readRecord at hOk ⊢
+  rw [hc] at hOk ⊢
+  dsimp only at hOk ⊢
+  rw [hNoIndB _ (fun x => by cases x <;> rfl),
+      hNoRecB _ (fun x => by cases x <;> rfl),
+      hDefB _ (fun x => by cases x <;> rfl)] at hOk ⊢
+  simp only [Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+  let defs := ms.filterMap fun | .defn d => some d | _ => none
+  have hDefs' : ∀ f : Ixon.MutConst → Option Ixon.Definition,
+      (∀ x, f x = match x with | .defn d => some d | _ => none) →
+      ms.filterMap f = defs := fun f hf => by dsimp only [defs]; congr 1; funext x; rw [hf]
+  rw [hDefs' _ (fun x => by cases x <;> rfl)] at hOk ⊢
+  cases hSafe : defs.findSome? safetyDecline with
+  | some why =>
+    rw [hSafe] at hOk; cases hOk
+  | none =>
+    rw [hSafe] at hOk
+    dsimp only at hOk ⊢
+    rw [hOrdEq] at hOk ⊢
+    dsimp only [bind, Except.bind, pure, Except.pure] at hOk ⊢
+    rw [← Array.forIn_toList] at hOk ⊢
+    let self : Nat → Option (ReadM (CName .anon)) := fun i =>
+      if i < ms.size then some (cx.memberKey (.member a i)) else none
+    let mr := MemberReader.mk' cx c id self
+    let nextState (r : Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat)
+        (decl : CDecl .anon) (rwFlag : Bool) :
+        Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat :=
+      (match decl with
+        | .defnDecl cv _ h => r.1.insert cv.name (Ix.Kernel.Frontend.InModel.hintHeight h)
+        | _ => r.1,
+       r.2.1.push decl,
+       if rwFlag then r.2.2 + 1 else r.2.2)
+    let stepFn (s : State .anon) (i : Nat)
+        (r : Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat) :
+        ReadM (ForInStep (Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat)) :=
+      match readDefinition cx s (fun n => r.1.getD n (s.heights.getD n 0)) (.member a i)
+          (List.range defs[i]!.lvls.toNat) mr defs[i]! with
+      | .error err => .error err
+      | .ok __x => .ok (ForInStep.yield (nextState r __x.1 __x.2))
+    have hOutGrow : ∀ (ys : List Nat) (r1 r2 : Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat),
+        forIn (m := ReadM) ys r1 (stepFn {}) = .ok r2 →
+        ∀ d ∈ r1.2.1.toList, d ∈ r2.2.1.toList := by
+      intro ys
+      induction ys with
+      | nil =>
+        intro r1 r2 hg d hd
+        simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at hg
+        subst hg; exact hd
+      | cons j jt ihg =>
+        intro r1 r2 hg d hd
+        simp only [List.forIn_cons, stepFn, bind, Except.bind] at hg
+        cases hrj : readDefinition cx {} (fun n => r1.1.getD n (({} : State .anon).heights.getD n 0))
+            (.member a j) (List.range defs[j]!.lvls.toNat) mr defs[j]! with
+        | error e => rw [hrj] at hg; cases hg
+        | ok pair =>
+          rw [hrj] at hg
+          rcases pair with ⟨d0, rw0⟩
+          dsimp only at hg
+          exact ihg (nextState r1 d0 rw0) r2 hg d (by simp [nextState, hd])
+    have hLoop : ∀ (xs : List Nat) (r rEnd : Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat),
+        forIn (m := ReadM) xs r (stepFn {}) = .ok rEnd →
+        (∀ i ∈ xs, ((defs[i]!).kind != .defn || (cx.hint (.member a i)).isSome) = true) →
+        (∀ d ∈ rEnd.2.1.toList, declNotProjBvar0 d = true) →
+        forIn (m := ReadM) xs r (stepFn st) = .ok rEnd := by
+      intro xs
+      induction xs with
+      | nil => intro _ _ h0 _ _; simpa using h0
+      | cons i rest ih =>
+        intro r rEnd h0 hH hNP
+        simp only [List.forIn_cons, stepFn, bind, Except.bind] at h0 ⊢
+        have hiH := hH i (List.mem_cons_self ..)
+        have hRestH : ∀ j ∈ rest, ((defs[j]!).kind != .defn || (cx.hint (.member a j)).isSome) = true :=
+          fun j hj => hH j (List.mem_cons_of_mem i hj)
+        cases hr0 : readDefinition cx {} (fun n => r.1.getD n (({} : State .anon).heights.getD n 0))
+            (.member a i) (List.range defs[i]!.lvls.toNat) mr defs[i]! with
+        | error e => rw [hr0] at h0; cases h0
+        | ok pair =>
+          rcases pair with ⟨decl, rwFlag⟩
+          rw [hr0] at h0
+          dsimp only at h0
+          have hDeclMem : decl ∈ rEnd.2.1.toList :=
+            hOutGrow rest (nextState r decl rwFlag) rEnd h0 decl (by simp [nextState])
+          have hDeclNP : declNotProjBvar0 decl = true := hNP decl hDeclMem
+          have hRdEq : readDefinition cx st (fun n => r.1.getD n (st.heights.getD n 0))
+              (.member a i) (List.range defs[i]!.lvls.toNat) mr defs[i]! = .ok (decl, rwFlag) := by
+            unfold readDefinition at hr0 ⊢
+            dsimp only [bind, Except.bind] at hr0 ⊢
+            cases hk : cx.memberKey (.member a i) with
+            | error e => rw [hk] at hr0; cases hr0
+            | ok name =>
+              rw [hk] at hr0; dsimp only at hr0 ⊢
+              cases ht : mr.read defs[i]!.typ with
+              | error e => rw [ht] at hr0; cases hr0
+              | ok typ =>
+                rw [ht] at hr0; dsimp only at hr0 ⊢
+                cases hv : mr.read defs[i]!.value with
+                | error e => rw [hv] at hr0; cases hr0
+                | ok val =>
+                  rw [hv] at hr0; dsimp only at hr0 ⊢
+                  have hNotP : isProjBvar0Body val = false := by
+                    unfold lowerDefinition at hr0
+                    rw [projRewrite_empty] at hr0
+                    cases hSD : safetyDeclineOf defs[i]!.kind defs[i]!.safety with
+                    | some why =>
+                      simp [hSD, declined, throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at hr0
+                    | none =>
+                      simp only [hSD, Option.getD_none, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr0
+                      rcases hr0 with ⟨hDeclEq, _⟩
+                      cases hkd : defs[i]!.kind <;> rw [hkd] at hDeclEq <;> dsimp only at hDeclEq <;> rw [← hDeclEq] at hDeclNP <;> simpa [declNotProjBvar0] using hDeclNP
+                  rw [lowerDefinition_indep_of_hint _ st _ _ _ _ _ _ hiH hNotP]
+                  exact hr0
+          rw [hRdEq]
+          dsimp only
+          exact ih (nextState r decl rwFlag) rEnd h0 hRestH hNP
+    have hStepCon : ∀ (s : State .anon)
+        (f : Nat → Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat →
+          ReadM (ForInStep (Std.HashMap (CName .anon) Nat × Array (CDecl .anon) × Nat))),
+        (∀ i r, f i r = stepFn s i r) →
+        forIn (m := ReadM) order.toList (∅, #[], 0) f =
+        forIn (m := ReadM) order.toList (∅, #[], 0) (stepFn s) := by
+      intro s f hf; congr 1; funext i r; exact hf i r
+    rw [hStepCon {} _ (fun i r => by
+      dsimp only [stepFn]
+      cases readDefinition cx {} (fun n => r.1.getD n (({} : State .anon).heights.getD n 0))
+          (.member a i) (List.range defs[i]!.lvls.toNat) mr defs[i]! with
+      | error _ => rfl
+      | ok v => rcases v with ⟨d, rwF⟩; cases d <;> cases rwF <;> rfl)] at hOk
+    rw [hStepCon st _ (fun i r => by
+      dsimp only [stepFn]
+      cases readDefinition cx st (fun n => r.1.getD n (st.heights.getD n 0))
+          (.member a i) (List.range defs[i]!.lvls.toNat) mr defs[i]! with
+      | error _ => rfl
+      | ok v => rcases v with ⟨d, rwF⟩; cases d <;> cases rwF <;> rfl)]
+    cases hFor : forIn (m := ReadM) order.toList (∅, #[], 0) (stepFn {}) with
+    | error e => rw [hFor] at hOk; cases hOk
+    | ok resTup =>
+      rw [hFor] at hOk
+      rcases resTup with ⟨bhEnd, outEnd, rewEnd⟩
+      simp only [Except.ok.injEq] at hOk
+      subst hOk
+      have hNP : ∀ d ∈ outEnd.toList, declNotProjBvar0 d = true := by
+        intro d hd
+        exact Array.all_eq_true_iff_forall_mem.mp hNoProj d (Array.mem_def.mpr hd)
+      have hHAll : ∀ i ∈ order.toList, ((defs[i]!).kind != .defn || (cx.hint (.member a i)).isSome) = true := by
+        intro i hi
+        exact Array.all_eq_true_iff_forall_mem.mp hAllHint i (Array.mem_def.mpr hi)
+      have hForSt := hLoop order.toList (∅, #[], 0) (bhEnd, outEnd, rewEnd) hFor hHAll hNP
+      rw [hForSt]
+
 /-- Pre-read one record in a worker thread against `cx`, `lits`, and `ic`,
 returning a `PreReadEntry cx a c` with its erased state-independence proof. -/
 private def preReadOneFast (cx : Ctx .anon) (lits : LitCache cx.blob) (ic : InternCache .anon)
@@ -4501,6 +4730,41 @@ private def preReadOneFast (cx : Ctx .anon) (lits : LitCache cx.blob) (ic : Inte
             intro i hi h0
             have hm := hRec i hi h0
             cases hms : ms[i] <;> simp_all
+    else if hDefns : ms.all (fun | .defn _ => true | _ => false) then
+      let defs := ms.filterMap fun | .defn d => some d | _ => none
+      match hOrd : defOrder (defs.map (recurDeps c)) with
+      | none => .fallback
+      | some order =>
+        if hAllH : order.all (fun i =>
+            let d := defs[i]!
+            d.kind != .defn || (cx.hint (.member a i)).isSome) then
+          match hres : readRecordWithAnon cx lits ic {} a c bl? with
+          | .ok rd =>
+            if hNoP : rd.decls.all declNotProjBvar0 then
+              .ready (.ok rd) fun st => by
+                rw [readRecordWithAnon_eq] at hres
+                have hNotInd : ∀ i (hi : i < ms.size), match ms[i] with | .indc _ => False | _ => True := by
+                  intro i hi
+                  have hf := Array.any_eq_false.mp (Bool.eq_false_iff.mpr hInd) i hi
+                  generalize ms[i] = m at hf ⊢
+                  cases m <;> first | trivial | simp at hf
+                have hDefAll : ∀ i (hi : i < ms.size), match ms[i] with | .defn _ => True | _ => False := by
+                  intro i hi
+                  have ht := Array.all_eq_true.mp hDefns i hi
+                  generalize ms[i] = m at ht ⊢
+                  cases m <;> first | trivial | simp at ht
+                have hNotRec : ∃ i, ∃ (hi : i < ms.size), match ms[i] with | .recr _ => False | _ => True := by
+                  by_cases hPos : 0 < ms.size
+                  · refine ⟨0, hPos, ?_⟩
+                    have hd0 := hDefAll 0 hPos
+                    generalize ms[0] = m at hd0 ⊢
+                    cases m <;> first | trivial | exact False.elim hd0
+                  · exfalso; apply hRec
+                    apply Array.all_eq_true.mpr; intro i hi; omega
+                exact readRecord_mutDefn_indep cx a c ms hc hNotInd hNotRec hDefAll order hOrd hAllH rd hres hNoP st
+            else .fallback
+          | .error _ => .fallback
+        else .fallback
     else
       .fallback
 
@@ -10170,7 +10434,7 @@ termination_by out.size - i
 private def syncOutToState (st : State .anon) (out : Array (CDecl .anon))
     (synced cap : Nat) : State .anon :=
   let st :=
-    if st.constTypes.size < 256 && out.size > 256 then
+    if st.constTypes.size * 2 < out.size && out.size > 256 then
       let target := Nat.min cap (out.size * 2)
       { st with
         constTypes := rehashMap st.constTypes (target + st.constTypes.size + 64)
@@ -10651,7 +10915,7 @@ private theorem LazyStateRel.sync {pre : State .anon} {out : Array (CDecl .anon)
     FullStateRel (syncOutToState slim out synced cap) full ∧
     LazyStateRel (preKeysOf pre) out out.size (syncOutToState slim out synced cap) full := by
   let st0 :=
-    if slim.constTypes.size < 256 && out.size > 256 then
+    if slim.constTypes.size * 2 < out.size && out.size > 256 then
       let target := Nat.min cap (out.size * 2)
       { slim with
         constTypes := rehashMap slim.constTypes (target + slim.constTypes.size + 64)
@@ -12160,6 +12424,54 @@ private def mkFullSlimRes (pre : State .anon)
       SlimReadResult (preKeysOf pre) res r } :=
   ⟨res, by cases res with | error _ => rfl | ok p => exact ⟨p.1, rfl, (SlimStateRel.refl _ p.1).toTail⟩⟩
 
+private def tailBlockerKind (cx : Ctx .anon) (records : Array (Address × Ixon.Constant))
+    (slices : Array (PreReadSlice cx records)) (tailSi : Nat) : String :=
+  if tailSi == 0 then "none"
+  else if h : tailSi - 1 < slices.size then
+    let s := slices[tailSi - 1]
+    let expectedEnd := if hN : tailSi < slices.size then slices[tailSi].lo else records.size
+    if s.lo + s.entries.size != expectedEnd then
+      s!"gap({s.lo}+{s.entries.size}!={expectedEnd})"
+    else
+      Id.run do
+        let mut kind := "other"
+        for j in [0:s.entries.size] do
+          if hj : j < s.entries.size then
+            let e := s.entries[j]
+            if !entryNoHeights cx records s.lo j e then
+              let idx := s.lo + j
+              kind := match e with
+                | .fallback =>
+                  if hR : idx < records.size then
+                    if isIndBlock records[idx].2 then s!"indFallback@{idx}"
+                    else
+                      match records[idx].2.info with
+                      | .muts _ => s!"mutFallback@{idx}"
+                      | _ => s!"fallback@{idx}"
+                  else s!"fallback@{idx}"
+                | .defnFast .. => s!"defnFast@{idx}"
+                | .defn .. => s!"unhintedDefn@{idx}"
+                | _ => s!"other@{idx}"
+        return kind
+  else "oob"
+
+private def countSliceFallbacks (cx : Ctx .anon) (records : Array (Address × Ixon.Constant))
+    (slices : Array (PreReadSlice cx records)) : Nat × Nat := Id.run do
+  let mut nInd := 0
+  let mut nOther := 0
+  for s in slices do
+    for j in [0:s.entries.size] do
+      if hj : j < s.entries.size then
+        match s.entries[j] with
+        | .fallback =>
+          let idx := s.lo + j
+          if hR : idx < records.size then
+            if isIndBlock records[idx].2 then nInd := nInd + 1
+            else nOther := nOther + 1
+          else nOther := nOther + 1
+        | _ => pure ()
+  return (nInd, nOther)
+
 /-- Parallel/1T slim `readRecords` using a pre-built persistent `LitCache`,
 zero-copy slice-walking commit, and lazy `syncOutToState` (zero fallback to
 serial `readRecords`, even when `InModel.wants b = true` inductive blocks occur). -/
@@ -12227,8 +12539,8 @@ private def readRecordsSlimParIO (cx : Ctx .anon) (lits : LitCache cx.blob) (pre
   let tWait ← IO.monoMsNow
   slices := slices.qsort fun a b => a.lo < b.lo
   let t2 ← IO.monoMsNow
-  let ⟨res, hRes⟩ : { r : Except (ReadError × Nat) (State .anon × Array (CDecl .anon)) //
-      SlimReadResult (preKeysOf pre) (readRecords cx pre records) r } ←
+  let (⟨res, hRes⟩, tailSi, usedNoSeen) : { r : Except (ReadError × Nat) (State .anon × Array (CDecl .anon)) //
+      SlimReadResult (preKeysOf pre) (readRecords cx pre records) r } × Nat × Bool ←
     match hNodup? with
     | some ⟨hnd⟩ =>
       let preKeys := preKeysOf pre
@@ -12242,17 +12554,17 @@ private def readRecordsSlimParIO (cx : Ctx .anon) (lits : LitCache cx.blob) (pre
           let slimInit := slimInitStateNoHeights pre
           let r := commitSlicesTail cx preKeys preHasId records slices 0 (hZero ▸ hTailOk) 0 (Nat.le_refl _)
             slimInit (Array.emptyWithCapacity (records.size + records.size / 4 + 64))
-          pure ⟨r, commitSlicesTail_zero_sound cx pre records slices (hZero ▸ hTailOk) hStart hnd⟩
+          pure (⟨r, commitSlicesTail_zero_sound cx pre records slices (hZero ▸ hTailOk) hStart hnd⟩, tailSi, true)
         else
           let slimInit := slimInitState pre records.size
           let r := commitSlicesSlimNoSeen cx lits bl? ic preKeys preHasId records slices tailSi hTailOk 0 0 0
             slimInit (Array.emptyWithCapacity (records.size + records.size / 4 + 64))
-          pure ⟨r, commitSlicesSlimNoSeen_zero_sound cx lits bl? ic pre records slices tailSi hTailOk hnd⟩
+          pure (⟨r, commitSlicesSlimNoSeen_zero_sound cx lits bl? ic pre records slices tailSi hTailOk hnd⟩, tailSi, true)
       else
         let slimInit := slimInitState pre records.size
         let r := commitSlicesSlimNoSeen cx lits bl? ic preKeys preHasId records slices tailSi hTailOk 0 0 0
           slimInit (Array.emptyWithCapacity (records.size + records.size / 4 + 64))
-        pure ⟨r, commitSlicesSlimNoSeen_zero_sound cx lits bl? ic pre records slices tailSi hTailOk hnd⟩
+        pure (⟨r, commitSlicesSlimNoSeen_zero_sound cx lits bl? ic pre records slices tailSi hTailOk hnd⟩, tailSi, true)
     | none =>
       let mut tbl : PreReadTable cx records := ⟨Array.emptyWithCapacity records.size, fun _ _ => by simp⟩
       for s in slices do
@@ -12262,10 +12574,10 @@ private def readRecordsSlimParIO (cx : Ctx .anon) (lits : LitCache cx.blob) (pre
         (Std.HashSet.emptyWithCapacity records.size) pre (Array.emptyWithCapacity records.size)
       have hr : r = readRecords cx pre records :=
         readRecordsCommitLoop_zero_eq cx ic records tbl.entries tbl.hSound pre
-      pure ⟨r, by
+      pure (⟨r, by
         cases hrr : r with
         | error e => exact (hrr ▸ hr).symm
-        | ok p => exact ⟨p.1, (hrr ▸ hr).symm, (SlimStateRel.refl _ p.1).toTail⟩⟩
+        | ok p => exact ⟨p.1, (hrr ▸ hr).symm, (SlimStateRel.refl _ p.1).toTail⟩⟩, slices.size, false)
   let t3 ← IO.monoMsNow
   let keep : Array KeepItem :=
     if records.size > 4096 then
@@ -12274,7 +12586,12 @@ private def readRecordsSlimParIO (cx : Ctx .anon) (lits : LitCache cx.blob) (pre
       | .error _ => #[]
     else #[]
   if phaseLog then
-    IO.eprintln s!"[whole-fast]   readRecords: markP={t1 - t0}ms spawn={tSpawn - t1}ms wait={tWait - tSpawn}ms(w={minW}..{maxW}ms startDelay={maxStartDelay}ms) sort={t2 - tWait}ms commit={t3 - t2}ms"
+    let tailStr :=
+      if usedNoSeen then
+        let (nIndFb, nOtherFb) := countSliceFallbacks cx records slices
+        s!"{tailSi}/{slices.size}({tailBlockerKind cx records slices tailSi},fb={nIndFb}/{nOtherFb})"
+      else s!"none/{slices.size}"
+    IO.eprintln s!"[whole-fast]   readRecords: markP={t1 - t0}ms spawn={tSpawn - t1}ms wait={tWait - tSpawn}ms(w={minW}..{maxW}ms startDelay={maxStartDelay}ms) sort={t2 - tWait}ms commit={t3 - t2}ms tailSi={tailStr}"
   return (⟨res, hRes⟩, keep)
 
 /-- Core parallel/1T `readStream` using `StreamCxResult` and `readRecordsSlimParIO`,
@@ -12491,26 +12808,179 @@ private abbrev PhaseBViewResult (feView : FEnv .anon)
   | .ok ((), s') => .ok ⟨k, hk, s', h⟩
   | .error err => .error (err, pend[k].pos)
 
-private def phaseBWorkerView (feView : FEnv .anon)
+/-- Extract the primary `Address` key of a `.id`-named declaration (used for
+O(1) two-pointer alignment of serialized `.ixe` byte sizes to `ds`). -/
+@[inline] private def declPrimaryAddr? : Declaration .anon → Option Address
+  | .thmDecl cv _ | .defnDecl cv _ _ | .opaqueDecl cv _ | .axiomDecl cv | .quotDecl _ cv =>
+    match cv.name with
+    | .id a => some a
+    | _ => none
+  | .basisDecl _ | .indDecl _ _ => none
+
+/-- Collect serialized `.ixe` byte sizes for logical (non-tier) records in one
+linear lockstep scan over `prepared.records` and `constants` (`< 0.5ms`). -/
+private def collectLogicalRawSizes (rawRecs : List (Address × ByteArray))
+    (consts : List (Address × Ixon.Constant)) (cap : Nat) : Array UInt32 :=
+  go rawRecs consts (Array.emptyWithCapacity cap)
+where
+  go : List (Address × ByteArray) → List (Address × Ixon.Constant) → Array UInt32 → Array UInt32
+    | (_, bs) :: rs, (_, c) :: cs, acc =>
+      if isTierInfo c.info then go rs cs acc
+      else go rs cs (acc.push bs.size.toUInt32)
+    | _, _, acc => acc
+
+/-- Collect serialized `.ixe` byte sizes for all records in one linear scan (`< 0.5ms`). -/
+private def collectAllRawSizes (rawRecs : List (Address × ByteArray)) (cap : Nat) : Array UInt32 :=
+  go rawRecs (Array.emptyWithCapacity cap)
+where
+  go : List (Address × ByteArray) → Array UInt32 → Array UInt32
+    | (_, bs) :: rs, acc => go rs (acc.push bs.size.toUInt32)
+    | [], acc => acc
+
+/-- Linear two-pointer alignment mapping each `ds[pos]` to its serialized `.ixe`
+DAG byte size from `recArr` + `recSizes` (ZERO `HashMap`, ZERO `Expr` traversal,
+`< 1ms` across ~100k decls). Mutual/nested block declarations inherit their
+owning `.muts` record's byte size. -/
+private def alignDeclSizes (recArr : Array (Address × Ixon.Constant))
+    (recSizes : Array UInt32) (ds : Array (Declaration .anon)) : Array UInt32 := Id.run do
+  let nRec := recArr.size
+  let mut out : Array UInt32 := Array.emptyWithCapacity ds.size
+  let mut ri : Nat := 0
+  let mut lastBlockSz : UInt32 := 0
+  for d in ds do
+    match declPrimaryAddr? d with
+    | some a =>
+      let lim := Nat.min nRec (ri + 256)
+      let mut found := false
+      let mut j := ri
+      while j < lim do
+        if hj : j < nRec then
+          if recArr[j].1 == a then
+            out := out.push (recSizes.getD j 0)
+            ri := j + 1
+            lastBlockSz := 0
+            found := true
+            break
+          else
+            match recArr[j].2.info with
+            | .muts _ => lastBlockSz := recSizes.getD j 0
+            | _ => pure ()
+        j := j + 1
+      if !found then
+        if hri : ri < nRec then
+          match recArr[ri].2.info with
+          | .muts _ =>
+            let sz := recSizes.getD ri 0
+            lastBlockSz := sz
+            out := out.push sz
+          | _ => out := out.push lastBlockSz
+        else
+          out := out.push lastBlockSz
+    | none =>
+      if hri : ri < nRec then
+        match recArr[ri].2.info with
+        | .muts _ =>
+          let sz := recSizes.getD ri 0
+          lastBlockSz := sz
+          out := out.push sz
+        | _ => out := out.push lastBlockSz
+      else
+        out := out.push lastBlockSz
+  return out
+
+private def buildPhaseBBucketsFromSizesGo
+    (pend : @& Array (Ix.Kernel.Cached.PendingCheck .anon))
+    (declSizes : @& Array UInt32)
+    (i : Nat) (hHi : i ≤ pend.size)
+    (b0 b1 b2 b3 : Array Nat) :
+    Array Nat × Array Nat × Array Nat × Array Nat :=
+  match i with
+  | 0 => (b0, b1, b2, b3)
+  | k + 1 =>
+    let pc := pend[k]'(by omega)
+    let sz := declSizes.getD pc.pos 0
+    if sz ≥ 4096 then buildPhaseBBucketsFromSizesGo pend declSizes k (by omega) (b0.push k) b1 b2 b3
+    else if sz ≥ 1024 then buildPhaseBBucketsFromSizesGo pend declSizes k (by omega) b0 (b1.push k) b2 b3
+    else if sz ≥ 256 then buildPhaseBBucketsFromSizesGo pend declSizes k (by omega) b0 b1 (b2.push k) b3
+    else buildPhaseBBucketsFromSizesGo pend declSizes k (by omega) b0 b1 b2 (b3.push k)
+
+private def buildPhaseBBucketsReverseGo (i : Nat) (acc : Array Nat) : Array Nat :=
+  match i with
+  | 0 => acc
+  | k + 1 => buildPhaseBBucketsReverseGo k (acc.push k)
+
+/-- O(1)-per-decl single-threaded Phase-B bucketing using serialized `.ixe` DAG
+byte sizes (`< 1ms` across 100k decls; ZERO `Expr` traversal, ZERO thread spawn):
+- `b0`: `sz ≥ 4096` (true giants, chunk 1)
+- `b1`: `1024 ≤ sz < 4096` (medium-heavy, chunk 2)
+- `b2`: `256 ≤ sz < 1024` (medium, chunk 8)
+- `b3`: `sz < 256` (light, chunk 32) -/
+private def buildPhaseBBucketsFromSizes
+    (pend : @& Array (Ix.Kernel.Cached.PendingCheck .anon))
+    (declSizes : @& Array UInt32) :
+    Array Nat × Array Nat × Array Nat × Array Nat :=
+  let n := pend.size
+  if declSizes.isEmpty then
+    (#[], #[], buildPhaseBBucketsReverseGo n (Array.emptyWithCapacity n), #[])
+  else
+    buildPhaseBBucketsFromSizesGo pend declSizes n (Nat.le_refl _)
+      (Array.emptyWithCapacity (n / 32 + 16))
+      (Array.emptyWithCapacity (n / 8 + 16))
+      (Array.emptyWithCapacity (n / 4 + 16))
+      (Array.emptyWithCapacity (n / 2 + 16))
+
+private def phaseBRunChunk (feView : FEnv .anon)
     (pend : Array (Ix.Kernel.Cached.PendingCheck .anon))
-    (core : Ix.Kernel.Cached.CoreConfig) (nextRef : IO.Ref Nat) :
-    Nat → Array (Nat × PhaseBViewResult feView pend core) →
-    IO (Array (Nat × PhaseBViewResult feView pend core))
-  | 0, acc => pure acc
-  | fuel + 1, acc => do
-    -- Reverse-guided 1-job atomic work stealing: heavy later theories run first
-    -- and fine-grained 1-job claiming eliminates straggler tail variance.
-    let idx? ← nextRef.modifyGet fun cur =>
-      if cur == 0 then (none, 0)
-      else (some (cur - 1), cur - 1)
-    match idx? with
-    | none => pure acc
-    | some k =>
-      let acc :=
-        if hk : k < pend.size then
-          acc.push (k, checkRecordResultView feView pend core k hk)
-        else acc
-      phaseBWorkerView feView pend core nextRef fuel acc
+    (core : Ix.Kernel.Cached.CoreConfig)
+    (bucket : Array Nat) (stop : Nat) (hStop : stop ≤ bucket.size)
+    (phaseLog : Bool)
+    (pos : Nat) (acc : Array (Nat × PhaseBViewResult feView pend core))
+    (maxMs maxIdx : Nat) :
+    IO (Array (Nat × PhaseBViewResult feView pend core) × Nat × Nat) := do
+  if hlt : pos < stop then
+    let k := bucket[pos]'(by omega)
+    if hk : k < pend.size then
+      if phaseLog then
+        let td0 ← IO.monoMsNow
+        match checkRecordResultView feView pend core k hk with
+        | .ok okVal =>
+          let dt := (← IO.monoMsNow) - td0
+          let (maxMs', maxIdx') := if dt > maxMs then (dt, k) else (maxMs, maxIdx)
+          phaseBRunChunk feView pend core bucket stop hStop phaseLog (pos + 1)
+            (acc.push (k, .ok okVal)) maxMs' maxIdx'
+        | .error errVal =>
+          let dt := (← IO.monoMsNow) - td0
+          let (maxMs', maxIdx') := if dt > maxMs then (dt, k) else (maxMs, maxIdx)
+          phaseBRunChunk feView pend core bucket stop hStop phaseLog (pos + 1)
+            (acc.push (k, .error errVal)) maxMs' maxIdx'
+      else
+        let r := checkRecordResultView feView pend core k hk
+        phaseBRunChunk feView pend core bucket stop hStop phaseLog (pos + 1)
+          (acc.push (k, r)) maxMs maxIdx
+    else
+      phaseBRunChunk feView pend core bucket stop hStop phaseLog (pos + 1) acc maxMs maxIdx
+  else
+    pure (acc, maxMs, maxIdx)
+termination_by stop - pos
+
+private def phaseBDrainBucket (feView : FEnv .anon)
+    (pend : Array (Ix.Kernel.Cached.PendingCheck .anon))
+    (core : Ix.Kernel.Cached.CoreConfig)
+    (bucket : Array Nat) (ref : IO.Ref Nat) (chunk : Nat) (phaseLog : Bool) :
+    Nat → Array (Nat × PhaseBViewResult feView pend core) → Nat → Nat →
+    IO (Array (Nat × PhaseBViewResult feView pend core) × Nat × Nat)
+  | 0, acc, maxMs, maxIdx => pure (acc, maxMs, maxIdx)
+  | fuel + 1, acc, maxMs, maxIdx => do
+    let start ← ref.modifyGet fun cur =>
+      if cur < bucket.size then (cur, cur + chunk)
+      else (cur, cur)
+    if start ≥ bucket.size then
+      pure (acc, maxMs, maxIdx)
+    else
+      let stop := Nat.min (start + chunk) bucket.size
+      let (acc, maxMs, maxIdx) ← phaseBRunChunk feView pend core bucket stop
+        (Nat.min_le_right _ _) phaseLog start acc maxMs maxIdx
+      phaseBDrainBucket feView pend core bucket ref chunk phaseLog fuel acc maxMs maxIdx
 
 /-- Output of `checkDeclsIO`, carrying the canonical `FEnv` (reused directly by
 `checkTierParIO` with zero `mkFEnv` rebuild!) plus `NodupNames` and the
@@ -12525,12 +12995,12 @@ structure CheckDeclsResult (ev : Evidences .anon) (ds : Array (Declaration .anon
 
 /-- Certified `checkDecls` in IO: Wave-Parallel Phase A (`PhaseAPar.installParIO`),
 fast `markPersistent` on `feView`/`pend` (never touching `eRes.fe.env`),
-reverse-guided atomic work-stealing Phase B, and `fullyChecked_checkDecls`
+4-bucket heaviest-first atomic work-stealing Phase B, and `fullyChecked_checkDecls`
 assembling the kernel-checked equality proof. -/
 def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
     (cfg : Ix.Kernel.Cached.FoldConfig) (workers : Nat) (persist : Bool)
     (phaseLog : Bool := false) (onPhaseBStart : IO Unit := pure ())
-    (waveEnds : Array Nat := #[]) :
+    (waveEnds : Array Nat := #[]) (declSizes : Array UInt32 := #[]) :
     IO (Except (CheckError .anon × Nat) (CheckDeclsResult ev ds cfg)) := do
   let maxTasks := Nat.max 1 workers
   let parRes ← match ← Ix.KernelCheck.PhaseAPar.installParIO ev ds cfg.core maxTasks persist phaseLog waveEnds with
@@ -12553,7 +13023,8 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
   -- `collectChecks` error still takes priority over `checkUnits` error).
   let unitsTask := runPar maxTasks fun _ => Ix.Kernel.checkUnits ds
   let tB0 ← IO.monoMsNow
-  let (tab, minW, maxW) ← if maxTasks == 1 || pend.size ≤ 64 then do
+  let (tab, minW, maxW, tSched, b0Sz, b1Sz, b2Sz, b3Sz, maxDeclMs, maxDeclIdx) ←
+    if maxTasks == 1 || pend.size ≤ 64 then do
       let mut tab : Array (Option (Ix.Kernel.Cached.RecordResult .verified eRes)) :=
         Array.emptyWithCapacity pend.size
       for k in [0:pend.size] do
@@ -12571,23 +13042,47 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
                   exact hrun
                 exact Ix.Kernel.Cached.groupChecked_of_run .verified eRes hj hrun'⟩
           tab := tab.push (some rr)
-      pure (tab, 0, 0)
+      pure (tab, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     else do
-      let nextRef ← IO.mkRef pend.size
+      let tSched0 ← IO.monoMsNow
+      let (b0, b1, b2, b3) := buildPhaseBBucketsFromSizes pend declSizes
+      let tSched := (← IO.monoMsNow) - tSched0
+      let r0 ← IO.mkRef 0
+      let r1 ← IO.mkRef 0
+      let r2 ← IO.mkRef 0
+      let r3 ← IO.mkRef 0
+      let initCap := pend.size / maxTasks + 64
       let mut tasks := Array.emptyWithCapacity maxTasks
       for _ in [0:maxTasks] do
         tasks := tasks.push (← IO.asTask (prio := .default) do
           let tw0 ← IO.monoMsNow
-          let res ← phaseBWorkerView feView pend cfg.core nextRef (pend.size + 1) #[]
-          pure (res, (← IO.monoMsNow) - tw0))
+          let acc0 := Array.emptyWithCapacity initCap
+          let (acc, m0, i0) ←
+            if b0.isEmpty then pure (acc0, 0, 0)
+            else phaseBDrainBucket feView pend cfg.core b0 r0 1 phaseLog (b0.size + 1) acc0 0 0
+          let (acc, m1, i1) ←
+            if b1.isEmpty then pure (acc, m0, i0)
+            else phaseBDrainBucket feView pend cfg.core b1 r1 2 phaseLog (b1.size + 1) acc m0 i0
+          let (acc, m2, i2) ←
+            if b2.isEmpty then pure (acc, m1, i1)
+            else phaseBDrainBucket feView pend cfg.core b2 r2 8 phaseLog (b2.size + 1) acc m1 i1
+          let (acc, m3, i3) ←
+            if b3.isEmpty then pure (acc, m2, i2)
+            else phaseBDrainBucket feView pend cfg.core b3 r3 32 phaseLog (b3.size + 1) acc m2 i2
+          pure (acc, (← IO.monoMsNow) - tw0, m3, i3))
       let mut tab : Array (Option (Ix.Kernel.Cached.RecordResult .verified eRes)) :=
         Array.replicate pend.size none
       let mut minW := 1000000000
       let mut maxW := 0
+      let mut maxDeclMs := 0
+      let mut maxDeclIdx := 0
       for t in tasks do
-        let (arr, dur) ← IO.ofExcept (← IO.wait t)
+        let (arr, dur, dm, di) ← IO.ofExcept (← IO.wait t)
         if dur < minW then minW := dur
         if dur > maxW then maxW := dur
+        if dm > maxDeclMs then
+          maxDeclMs := dm
+          maxDeclIdx := di
         for (k, r) in arr do
           let rr : Ix.Kernel.Cached.RecordResult .verified eRes :=
             match r with
@@ -12601,7 +13096,7 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
                   exact hrun
                 exact Ix.Kernel.Cached.groupChecked_of_run .verified eRes hj hrun'⟩
           tab := tab.set! k (some rr)
-      pure (tab, minW, maxW)
+      pure (tab, minW, maxW, tSched, b0.size, b1.size, b2.size, b3.size, maxDeclMs, maxDeclIdx)
   let tB := (← IO.monoMsNow) - tB0
   let tC0 ← IO.monoMsNow
   match Ix.Kernel.Cached.collectChecks .verified eRes tab 0 (fun _ h => nomatch h) with
@@ -12616,7 +13111,13 @@ def checkDeclsIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
         (runPar_get maxTasks _).symm.trans huT
       let tC := (← IO.monoMsNow) - tC0
       if phaseLog then
-        IO.eprintln s!"[whole-fast] markP {tMP}ms; phase B {tB}ms (collect+units {tC}ms, {maxTasks}w, worker min={minW}ms max={maxW}ms)"
+        let maxDeclInfo :=
+          if hIdx : maxDeclIdx < pend.size then
+            let pc := pend[maxDeclIdx]
+            let sz := declSizes.getD pc.pos 0
+            s!"{maxDeclMs}ms@{maxDeclIdx}(pos={pc.pos},sz={sz})"
+          else s!"{maxDeclMs}ms@{maxDeclIdx}"
+        IO.eprintln s!"[whole-fast] markP {tMP}ms; phase B {tB}ms (sched={tSched}ms buckets={b0Sz}/{b1Sz}/{b2Sz}/{b3Sz} maxDecl={maxDeclInfo} collect+units {tC}ms, {maxTasks}w, worker min={minW}ms max={maxW}ms)"
       let keepItems : Array KeepItem :=
         if (!persist || maxTasks ≤ 1) && pend.size > 4096 then #[.pend pend] else #[]
       let fc := Ix.Kernel.Cached.FullyChecked.assemble .verified eRes hAll
@@ -15070,8 +15571,447 @@ private theorem mergePreRecords_spec (preRecs : List (Address × Ixon.Constant))
       have hne : a ≠ k := fun heq => by rw [heq, hk] at hcF; cases hcF
       rw [Std.HashMap.getElem?_insert, beq_false_of_ne hne]; rfl
 
-/-- Parallel `Ixon.CheckOrder.wholeEnv` reusing the already-built `input` store
-and overlapping `buildIndex`, `literalEdgesFromMasks`+`groundEdges`, and `keys.qsort`,
+private def arrayAllRange (p : Address → Bool) (xs : Array Address) (lo hi : Nat) : Bool :=
+  if hlt : lo < hi then
+    if hsz : lo < xs.size then
+      if p xs[lo] then arrayAllRange p xs (lo + 1) hi else false
+    else true
+  else true
+termination_by hi - lo
+
+private theorem arrayAllRange_sound (p : Address → Bool) (xs : Array Address) (lo hi : Nat)
+    (h : arrayAllRange p xs lo hi = true) :
+    ∀ (k : Nat) (hk : k < xs.size), lo ≤ k → k < hi → p xs[k] = true := by
+  unfold arrayAllRange at h
+  by_cases hlt : lo < hi
+  · simp only [hlt, ↓reduceDIte] at h
+    by_cases hsz : lo < xs.size
+    · simp only [hsz, ↓reduceDIte] at h
+      cases hp : p xs[lo] with
+      | false => simp [hp] at h
+      | true =>
+        simp only [hp, ↓reduceIte] at h
+        have ih := arrayAllRange_sound p xs (lo + 1) hi h
+        intro k hk hlo khi
+        by_cases hkeq : k = lo
+        · subst hkeq; exact hp
+        · exact ih k hk (by omega) khi
+    · intro k hk hlo _; omega
+  · intro k _ hlo khi; omega
+termination_by hi - lo
+
+private def arrayAllParSpawn (p : Address → Bool) (xs : Array Address) (nTasks chunk i : Nat)
+    (acc : List (Task Bool)) : List (Task Bool) :=
+  if i ≥ nTasks then acc
+  else
+    let lo := i * chunk
+    let hi := Nat.min xs.size (lo + chunk)
+    let t := Task.spawn fun _ => arrayAllRange p xs lo hi
+    arrayAllParSpawn p xs nTasks chunk (i + 1) (t :: acc)
+termination_by nTasks - i
+
+private theorem arrayAllParSpawn_mem_acc (p : Address → Bool) (xs : Array Address) (nTasks chunk i : Nat)
+    (acc : List (Task Bool)) (t : Task Bool) (ht : t ∈ acc) :
+    t ∈ arrayAllParSpawn p xs nTasks chunk i acc := by
+  unfold arrayAllParSpawn
+  split
+  · exact ht
+  · exact arrayAllParSpawn_mem_acc p xs nTasks chunk (i + 1) _ t (List.mem_cons_of_mem _ ht)
+termination_by nTasks - i
+
+private theorem arrayAllParSpawn_sound (p : Address → Bool) (xs : Array Address) (nTasks chunk i : Nat)
+    (acc : List (Task Bool))
+    (h : (arrayAllParSpawn p xs nTasks chunk i acc).all Task.get = true) :
+    ∀ (j : Nat), i ≤ j → j < nTasks →
+      arrayAllRange p xs (j * chunk) (Nat.min xs.size (j * chunk + chunk)) = true := by
+  unfold arrayAllParSpawn at h
+  by_cases hge : i ≥ nTasks
+  · intro j h1 h2; omega
+  · simp only [hge, ↓reduceIte] at h
+    have hCurMem : (Task.spawn fun _ => arrayAllRange p xs (i * chunk) (Nat.min xs.size (i * chunk + chunk))) ∈
+        arrayAllParSpawn p xs nTasks chunk (i + 1)
+          ((Task.spawn fun _ => arrayAllRange p xs (i * chunk) (Nat.min xs.size (i * chunk + chunk))) :: acc) :=
+      arrayAllParSpawn_mem_acc p xs nTasks chunk (i + 1) _ _ (List.mem_cons_self ..)
+    have hCurOk : arrayAllRange p xs (i * chunk) (Nat.min xs.size (i * chunk + chunk)) = true :=
+      List.all_eq_true.mp h _ hCurMem
+    have ih := arrayAllParSpawn_sound p xs nTasks chunk (i + 1) _ h
+    intro j hj1 hj2
+    by_cases hjeq : j = i
+    · subst hjeq; exact hCurOk
+    · exact ih j (by omega) hj2
+termination_by nTasks - i
+
+/-- Parallel fast-path `xs.filter p`: checks `all p` across up to 16 threads in
+`< 0.7ms` and returns `xs` directly by pointer (zero 122k allocation/copy) when
+every element matches, falling back to `xs.filter p` otherwise. -/
+private def arrayFilterParWith (workers : Nat) (p : Address → Bool) (xs : Array Address) : Array Address :=
+  if workers ≤ 1 || xs.size < 4096 then
+    xs.filter p
+  else
+    let nTasks := Nat.min workers 16
+    let chunk := (xs.size + nTasks - 1) / nTasks
+    if (arrayAllParSpawn p xs nTasks chunk 0 []).all Task.get then xs
+    else xs.filter p
+
+private theorem arrayFilterParWith_eq (workers : Nat) (p : Address → Bool) (xs : Array Address) :
+    arrayFilterParWith workers p xs = xs.filter p := by
+  unfold arrayFilterParWith
+  split
+  · rfl
+  · next hNotSmall =>
+    dsimp only
+    split
+    · next hAll =>
+      have hBoth : ¬ (workers ≤ 1) ∧ ¬ (xs.size < 4096) := by
+        simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hNotSmall
+        exact hNotSmall
+      let nTasks := Nat.min workers 16
+      have hnPos : 0 < nTasks := Nat.lt_min.mpr ⟨by omega, by omega⟩
+      let chunk := (xs.size + nTasks - 1) / nTasks
+      have hChunkPos : 0 < chunk := Nat.div_pos (by omega) hnPos
+      have hMulGe : xs.size ≤ nTasks * chunk := by
+        dsimp only [chunk]
+        have hdm := Nat.div_add_mod (xs.size + nTasks - 1) nTasks
+        have hmlt := Nat.mod_lt (xs.size + nTasks - 1) hnPos
+        omega
+      have hSp := arrayAllParSpawn_sound p xs nTasks chunk 0 [] hAll
+      apply Array.ext'
+      symm
+      rw [Array.toList_filter, List.filter_eq_self]
+      intro x hx
+      obtain ⟨k, hk, rfl⟩ := Array.mem_iff_getElem.mp (Array.mem_def.mpr hx)
+      let j := k / chunk
+      have hjLt : j < nTasks := (Nat.div_lt_iff_lt_mul hChunkPos).mpr (by omega)
+      have hjLo : j * chunk ≤ k := by
+        have h := Nat.mul_div_le k chunk
+        dsimp only [j]; rw [Nat.mul_comm] at h; exact h
+      have hjHi : k < Nat.min xs.size (j * chunk + chunk) := by
+        have h1 : k < j * chunk + chunk := by
+          dsimp only [j]
+          have hdm := Nat.div_add_mod k chunk
+          have hmlt := Nat.mod_lt k hChunkPos
+          rw [Nat.mul_comm] at hdm; omega
+        exact Nat.lt_min.mpr ⟨hk, h1⟩
+      exact arrayAllRange_sound p xs (j * chunk) (Nat.min xs.size (j * chunk + chunk))
+        (hSp j (Nat.zero_le _) hjLt) k hk hjLo hjHi
+    · rfl
+
+private theorem mapRangeAcc_toList_eq {α : Type} (f : Nat → α) (lo hi : Nat) (acc : Array α) :
+    (Ixon.CheckOrder.mapRangeAcc f lo hi acc).toList =
+      acc.toList ++ (List.range (hi - lo)).map (fun k => f (lo + k)) := by
+  unfold Ixon.CheckOrder.mapRangeAcc
+  by_cases h : lo < hi
+  · simp only [h, ↓reduceIte]
+    rw [mapRangeAcc_toList_eq f (lo + 1) hi (acc.push (f lo))]
+    have hSub : hi - lo = (hi - (lo + 1)) + 1 := by omega
+    rw [hSub, List.range_succ_eq_map, List.map_cons, List.map_map]
+    simp only [Array.toList_push, List.append_assoc, List.singleton_append, Nat.add_zero]
+    congr 1; congr 1
+    apply List.map_congr_left; intro k _; congr 1; omega
+  · simp only [h, ↓reduceIte]
+    have h0 : hi - lo = 0 := by omega
+    simp [h0]
+termination_by hi - lo
+
+private theorem array_init_buckets_loop (cap : Nat) :
+    (forIn (m := Id) ([:256] : Std.Legacy.Range) (Array.replicate 256 (#[] : Array Address))
+      fun i buckets => ForInStep.yield (buckets.set! i (Array.emptyWithCapacity cap))) =
+    Array.replicate 256 (#[] : Array Address) := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  have hGen : ∀ (xs : List Nat) (b : Array (Array Address)),
+      b = Array.replicate 256 #[] →
+      (forIn (m := Id) xs b fun i buckets =>
+        ForInStep.yield (buckets.set! i (Array.emptyWithCapacity cap))) =
+      Array.replicate 256 #[] := by
+    intro xs
+    induction xs with
+    | nil => intro b hb; exact hb
+    | cons i rest ih =>
+      intro b hb
+      rw [List.forIn_cons]
+      apply ih
+      subst hb
+      have hE : (Array.emptyWithCapacity cap : Array Address) = #[] := rfl
+      rw [hE]
+      apply Array.ext
+      · simp
+      · intro j hj1 hj2
+        by_cases hji : j = i
+        · subst hji; simp [Array.set!_eq_setIfInBounds]
+        · simp [Array.set!_eq_setIfInBounds]
+  exact hGen _ _ rfl
+
+private theorem array_modify_bucket_perm (bkts : Array (Array Address)) (hsz : bkts.size = 256)
+    (b : Nat) (hb : b < 256) (a : Address) :
+    ((bkts.modify b (·.push a)).toList.map Array.toList).flatten.Perm
+      (a :: (bkts.toList.map Array.toList).flatten) ∧
+    (bkts.modify b (·.push a)).size = 256 ∧
+    ∀ (j : Nat) (hj : j < 256),
+      ((bkts.modify b (·.push a))[j]'(by simp [hsz]; omega)).toList =
+        if j = b then (bkts[b]'(by omega)).toList ++ [a] else (bkts[j]'(by omega)).toList := by
+  have hModEq : bkts.modify b (·.push a) = bkts.set b ((bkts[b]'(by omega)).push a) (by omega) := by
+    apply Array.ext
+    · simp [hsz]
+    · intro j hj1 hj2
+      by_cases hjb : j = b
+      · subst hjb; simp [Array.getElem_modify_self]
+      · rw [Array.getElem_modify_of_ne (Ne.symm hjb), Array.getElem_set_ne (by omega) (h := Ne.symm hjb)]
+  refine ⟨?_, by simp [hsz], fun j hj => ?_⟩
+  · rw [hModEq]
+    have hFlat : ∀ (l : List (Array Address)) (idx : Nat) (hidx : idx < l.length) (x : Address),
+        ((l.set idx (l[idx].push x)).map Array.toList).flatten.Perm
+          (x :: (l.map Array.toList).flatten) := by
+      intro l
+      induction l with
+      | nil => intro _ h; cases h
+      | cons hd tl ih =>
+        intro idx hidx x
+        cases idx with
+        | zero =>
+          simp only [List.set_cons_zero, List.map_cons, List.flatten_cons, List.getElem_cons_zero,
+            Array.toList_push, List.append_assoc]
+          exact List.perm_middle
+        | succ k =>
+          simp only [List.set_cons_succ, List.map_cons, List.flatten_cons, List.getElem_cons_succ]
+          have hRec := ih k (Nat.lt_of_succ_lt_succ hidx) x
+          exact (List.Perm.append_left hd.toList hRec).trans List.perm_middle
+    have hSet : (bkts.set b ((bkts[b]'(by omega)).push a) (by omega)).toList =
+        bkts.toList.set b ((bkts.toList[b]'(by simpa [hsz] using hb)).push a) := by
+      simp [Array.toList_set]
+    rw [hSet]
+    exact hFlat bkts.toList b (by simpa [hsz] using hb) a
+  · by_cases hjb : j = b
+    · subst hjb; simp [Array.getElem_modify_self]
+    · simp [Array.getElem_modify_of_ne (Ne.symm hjb), hjb]
+
+private theorem sortAddresses_spec (xs : Array Address) :
+    (Ixon.CheckOrder.sortAddresses xs).toList.Perm xs.toList ∧
+    (Ixon.CheckOrder.sortAddresses xs).toList.Pairwise (fun x y => addrLt y x = false) := by
+  rw [← Ixon.CheckOrder.sortAddressesWith_eq 1 xs]
+  unfold Ixon.CheckOrder.sortAddressesWith
+  by_cases h512 : xs.size ≤ 512
+  · simp only [h512, ↓reduceIte]
+    exact qsort_perm_and_pairwise addrLt addrLt_irrefl
+      (fun _ _ _ h1 h2 => addrLtFrom_trans 0 h1 h2)
+      (fun _ _ _ h1 h2 => addrLtFrom_neg_trans 0 h1 h2) xs
+  · simp only [h512, ↓reduceIte]
+    dsimp only [Id.run, bind, pure]
+    rw [array_init_buckets_loop]
+    have hForXs :
+        (forIn (m := Id) xs (#[], Array.replicate 256 #[]) fun a r =>
+          if (a.hash.size == 0) = true then ForInStep.yield (r.1.push a, r.2)
+          else ForInStep.yield (r.1, r.2.modify (a.hash.get! 0).toNat (·.push a))) =
+        (forIn (m := Id) xs.toList (#[], Array.replicate 256 #[]) fun a r =>
+          if (a.hash.size == 0) = true then ForInStep.yield (r.1.push a, r.2)
+          else ForInStep.yield (r.1, r.2.modify (a.hash.get! 0).toNat (·.push a))) :=
+      (Array.forIn_toList ..).symm
+    rw [hForXs]
+    have hSc : ∀ (l : List Address) (emp : Array Address) (bkts : Array (Array Address))
+        (hsz : bkts.size = 256),
+        (∀ a ∈ emp.toList, a.hash.size = 0) →
+        (∀ b (hb : b < bkts.size), ∀ a ∈ bkts[b].toList, 0 < a.hash.size ∧ (a.hash.get! 0).toNat = b) →
+        let res := forIn (m := Id) l (emp, bkts) fun a r =>
+          if (a.hash.size == 0) = true then ForInStep.yield (r.1.push a, r.2)
+          else ForInStep.yield (r.1, r.2.modify (a.hash.get! 0).toNat (·.push a))
+        res.2.size = 256 ∧
+        (res.1.toList ++ (res.2.toList.map Array.toList).flatten).Perm
+          (l ++ emp.toList ++ (bkts.toList.map Array.toList).flatten) ∧
+        (∀ a ∈ res.1.toList, a.hash.size = 0) ∧
+        (∀ b (hb : b < res.2.size), ∀ a ∈ res.2[b].toList, 0 < a.hash.size ∧ (a.hash.get! 0).toNat = b) := by
+      intro l
+      induction l with
+      | nil =>
+        intro emp bkts hsz hEmp hBkts
+        exact ⟨hsz, by simp [pure], hEmp, hBkts⟩
+      | cons a rest ih =>
+        intro emp bkts hsz hEmp hBkts
+        dsimp only
+        rw [List.forIn_cons]
+        by_cases h0 : (a.hash.size == 0) = true
+        · simp only [h0, ↓reduceIte]
+          have hA0 : a.hash.size = 0 := eq_of_beq h0
+          have hRec := ih (emp.push a) bkts hsz
+            (fun x hx => by
+              rw [Array.toList_push, List.mem_append, List.mem_singleton] at hx
+              rcases hx with hx | rfl
+              · exact hEmp x hx
+              · exact hA0) hBkts
+          refine ⟨hRec.1, hRec.2.1.trans ?_, hRec.2.2.1, hRec.2.2.2⟩
+          simp only [Array.toList_push, List.append_assoc, List.cons_append]
+          have hMid : (emp.toList ++ (a :: (bkts.toList.map Array.toList).flatten)).Perm
+              (a :: (emp.toList ++ (bkts.toList.map Array.toList).flatten)) := List.perm_middle
+          simpa [List.append_assoc] using (List.Perm.append_left rest hMid).trans List.perm_middle
+        · have h0F : (a.hash.size == 0) = false := Bool.eq_false_iff.mpr h0
+          simp only [h0F, Bool.false_eq_true, ↓reduceIte]
+          have hPos : 0 < a.hash.size := by
+            cases hszA : a.hash.size with
+            | zero => simp [hszA] at h0F
+            | succ _ => omega
+          let b := (a.hash.get! 0).toNat
+          have hb : b < 256 := UInt8.toNat_lt _
+          have hMod := array_modify_bucket_perm bkts hsz b hb a
+          have hRec := ih emp (bkts.modify b (·.push a)) hMod.2.1 hEmp
+            (fun j hj x hx => by
+              have hj256 : j < 256 := by rw [hMod.2.1] at hj; exact hj
+              rw [hMod.2.2 j hj256] at hx
+              by_cases hjb : j = b
+              · subst hjb
+                simp only [↓reduceIte, List.mem_append, List.mem_singleton] at hx
+                rcases hx with hx | rfl
+                · exact hBkts b (by omega) x hx
+                · exact ⟨hPos, rfl⟩
+              · simp only [hjb, ↓reduceIte] at hx; exact hBkts j (by omega) x hx)
+          refine ⟨hRec.1, hRec.2.1.trans ?_, hRec.2.2.1, hRec.2.2.2⟩
+          have hp1 := List.Perm.append_left (rest ++ emp.toList) hMod.1
+          simpa [List.append_assoc] using hp1.trans List.perm_middle
+    have hReplFlat : ((Array.replicate 256 (#[] : Array Address)).toList.map Array.toList).flatten = [] := by
+      have hGen : ∀ n, ((List.replicate n (#[] : Array Address)).map Array.toList).flatten = [] := by
+        intro n; induction n with
+        | zero => rfl
+        | succ k ih => rw [List.replicate_succ, List.map_cons, List.flatten_cons, Array.toList_empty, List.nil_append, ih]
+      rw [Array.toList_replicate]; exact hGen 256
+    have hSc0 := hSc xs.toList #[] (Array.replicate 256 #[]) (by simp)
+      (fun _ h => nomatch h) (fun b hb _ ha => by simp at ha)
+    generalize hPair : (forIn (m := Id) xs.toList (#[], Array.replicate 256 #[]) fun a r =>
+      if (a.hash.size == 0) = true then ForInStep.yield (r.1.push a, r.2)
+      else ForInStep.yield (r.1, r.2.modify (a.hash.get! 0).toNat (·.push a))) = scPair
+    rw [hPair] at hSc0
+    rcases scPair with ⟨emp, bkts⟩
+    dsimp only at hSc0 ⊢
+    simp only [List.append_nil, hReplFlat] at hSc0
+    have hMap1 : Ixon.CheckOrder.mapRangeChunks 1 4 256
+        (fun b => (bkts[b]!).qsort (Ixon.CheckOrder.addrLtFrom 1)) =
+        Ixon.CheckOrder.mapRangeAcc (fun b => (bkts[b]!).qsort (Ixon.CheckOrder.addrLtFrom 1))
+          0 256 (Array.emptyWithCapacity 256) := rfl
+    rw [hMap1]
+    have hPushAll : ∀ (l : List Address) (acc : Array Address),
+        (forIn (m := Id) l acc fun a out => ForInStep.yield (out.push a)).toList = acc.toList ++ l := by
+      intro l; induction l with
+      | nil => intro _; simp [pure]
+      | cons x rest ih =>
+        intro acc; rw [List.forIn_cons]; dsimp only [bind, pure]; rw [ih]; simp
+    have hAppAll : ∀ (l : List (Array Address)) (acc : Array Address),
+        (forIn (m := Id) l acc fun b out => ForInStep.yield (out ++ b)).toList =
+        acc.toList ++ (l.map Array.toList).flatten := by
+      intro l; induction l with
+      | nil => intro _; simp [pure]
+      | cons x rest ih =>
+        intro acc; rw [List.forIn_cons]; dsimp only [bind, pure]; rw [ih]; simp [Array.toList_append, List.append_assoc]
+    rw [← Array.forIn_toList, ← Array.forIn_toList, hAppAll, hPushAll]
+    have hE0 : (Array.emptyWithCapacity xs.size : Array Address).toList = [] := rfl
+    have hE256 : (Array.emptyWithCapacity 256 : Array (Array Address)).toList = [] := rfl
+    rw [hE0, List.nil_append, mapRangeAcc_toList_eq, hE256, List.nil_append]
+    have hListEq : (((List.range (256 - 0)).map fun k => (bkts[0 + k]!).qsort (Ixon.CheckOrder.addrLtFrom 1)).map Array.toList) =
+        bkts.toList.map (fun bk => (bk.qsort (Ixon.CheckOrder.addrLtFrom 1)).toList) := by
+      apply List.ext_getElem
+      · simp [hSc0.1]
+      · intro i hi1 hi2
+        have hi256 : i < 256 := by simp at hi1; omega
+        rw [List.getElem_map, List.getElem_map, List.getElem_map, List.getElem_range]
+        have hGetBang : bkts[i]! = bkts[i]'(by rw [hSc0.1]; exact hi256) := by
+          simp [hSc0.1, hi256]
+        rw [Nat.zero_add, hGetBang, Array.getElem_toList]
+    rw [hListEq]
+    exact radix_combine_spec 0 id xs emp bkts hSc0.1
+      (fun bk => bk.qsort (Ixon.CheckOrder.addrLtFrom 1))
+      hSc0.2.1 hSc0.2.2.1 (fun b hb => hSc0.2.2.2 b (by rw [hSc0.1]; exact hb)) fun b hb =>
+        qsort_perm_and_pairwise (Ixon.CheckOrder.addrLtFrom 1)
+          (fun x => addrLtFrom_go_irrefl x.hash 1 (min x.hash.size x.hash.size))
+          (fun _ _ _ h1 h2 => addrLtFrom_trans 1 h1 h2)
+          (fun _ _ _ h1 h2 => addrLtFrom_neg_trans 1 h1 h2) _
+
+private theorem sortAddresses_eq_of_sorted_perm (xs ys : Array Address)
+    (hPerm : xs.toList.Perm ys.toList)
+    (hSorted : ys.toList.Pairwise (fun x y => addrLt y x = false)) :
+    Ixon.CheckOrder.sortAddresses xs = ys := by
+  have hSpec := sortAddresses_spec xs
+  exact Array.ext' (perm_pairwise_eq_of_key id (hSpec.1.trans hPerm) hSpec.2 hSorted (Or.inr fun _ _ h => h))
+
+private theorem sortAddrs_eq_sortAddresses [BEq Ordering] [LawfulBEq Ordering]
+    (workers : Nat) (xs : Array Address) :
+    sortAddrs workers xs = Ixon.CheckOrder.sortAddresses xs := by
+  rw [sortAddrs_eq_qsort]
+  have hLtEq : (fun a b : Address => a.cmpBytes b == .lt) = addrLt :=
+    funext fun a => funext fun b => (addrLt_eq_cmpBytes a b).symm
+  rw [hLtEq]
+  have hQ := qsort_perm_and_pairwise addrLt addrLt_irrefl
+    (fun _ _ _ h1 h2 => addrLtFrom_trans 0 h1 h2)
+    (fun _ _ _ h1 h2 => addrLtFrom_neg_trans 0 h1 h2) xs
+  exact (sortAddresses_eq_of_sorted_perm xs (xs.qsort addrLt) hQ.1.symm hQ.2).symm
+
+private theorem foldl_forIn_store_keys_perm (store : Std.HashMap Address Ixon.Constant) :
+    (Id.run do
+      let mut keys : Array Address := Array.mkEmpty store.size
+      for (a, _) in store do keys := keys.push a
+      return keys).toList.Perm (store.toArray.toList.map Prod.fst) := by
+  dsimp only [Id.run, bind, pure]
+  have hKeysEq : (forIn (m := Id) store (Array.mkEmpty store.size)
+      fun (x : Address × Ixon.Constant) (keys : Array Address) => ForInStep.yield (keys.push x.1)) =
+      store.toList.foldl (fun keys (x : Address × Ixon.Constant) => keys.push x.1) #[] := by
+    rw [Std.HashMap.forIn_eq_forIn_toList]
+    have hE : (Array.mkEmpty store.size : Array Address) = #[] := rfl
+    rw [hE]
+    have hStep : ∀ (l : List (Address × Ixon.Constant)) (acc : Array Address),
+        forIn (m := Id) l acc (fun x keys => ForInStep.yield (keys.push x.1)) =
+        l.foldl (fun keys x => keys.push x.1) acc := by
+      intro l; induction l with
+      | nil => intro _; rfl
+      | cons x rest ih => intro acc; rw [List.forIn_cons, List.foldl_cons]; exact ih _
+    exact hStep store.toList #[]
+  rw [hKeysEq]
+  have hFoldPush : ∀ (l : List (Address × Ixon.Constant)) (acc : Array Address),
+      (l.foldl (fun keys x => keys.push x.1) acc).toList = acc.toList ++ l.map Prod.fst := by
+    intro l; induction l with
+    | nil => intro _; simp
+    | cons x rest ih =>
+      intro acc; simp only [List.foldl_cons, List.map_cons]
+      rw [ih, Array.toList_push, List.append_assoc, List.singleton_append]
+  rw [hFoldPush, Array.toList_empty, List.nil_append, Std.HashMap.toList_toArray]
+
+private theorem hashMap_foldl_insert_keys_perm (xs : List (Address × Ixon.Constant))
+    (hNd : (xs.map Prod.fst).Nodup) :
+    (xs.foldl (fun (m : Std.HashMap Address Ixon.Constant) (p : Address × Ixon.Constant) =>
+      m.insert p.1 p.2) {}).toArray.toList.map Prod.fst |>.Perm (xs.map Prod.fst) := by
+  have hMem : ∀ (ys : List (Address × Ixon.Constant)) (m : Std.HashMap Address Ixon.Constant) (a : Address),
+      (ys.foldl (fun (m : Std.HashMap Address Ixon.Constant) (p : Address × Ixon.Constant) =>
+        m.insert p.1 p.2) m).contains a = true ↔
+      m.contains a = true ∨ a ∈ ys.map Prod.fst := by
+    intro ys
+    induction ys with
+    | nil => intro m a; simp
+    | cons p rest ih =>
+      intro m a
+      simp only [List.foldl_cons, List.map_cons, List.mem_cons]
+      rw [ih, Std.HashMap.contains_insert, Bool.or_eq_true, beq_iff_eq]
+      constructor
+      · rintro ((rfl | hm) | hr)
+        · exact Or.inr (Or.inl rfl)
+        · exact Or.inl hm
+        · exact Or.inr (Or.inr hr)
+      · rintro (hm | (rfl | hr))
+        · exact Or.inl (Or.inr hm)
+        · exact Or.inl (Or.inl rfl)
+        · exact Or.inr hr
+  apply (List.perm_ext_iff_of_nodup (hashMap_toArray_keys_nodup _) hNd).mpr
+  intro a
+  rw [Std.HashMap.toList_toArray]
+  have hInKeys : a ∈ (xs.foldl (fun (m : Std.HashMap Address Ixon.Constant) (p : Address × Ixon.Constant) =>
+      m.insert p.1 p.2) {}).toList.map Prod.fst ↔
+      (xs.foldl (fun (m : Std.HashMap Address Ixon.Constant) (p : Address × Ixon.Constant) =>
+      m.insert p.1 p.2) {}).contains a = true := by
+    rw [List.mem_map, Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists]
+    constructor
+    · rintro ⟨⟨k, v⟩, hmem, rfl⟩
+      exact ⟨v, Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem⟩
+    · intro ⟨v, hv⟩
+      exact ⟨(a, v), Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hv, rfl⟩
+  rw [hInKeys, hMem]
+  simp
+
+/-- Parallel `Ixon.CheckOrder.wholeEnv` reusing the already-built `input` store,
+skipping `keys` HashMap-iteration + 122k radix sort when `!addedPre` and pre-sorted
+keys are available, overlapping `buildIndex` and `literalEdgesFromMasks`+`groundEdges`,
+and running parallel zero-copy `arrayFilterParWith` on `out ++ projections`,
 proved bit-for-bit equal to `Ixon.CheckOrder.wholeEnv t pre constants.toArray`. -/
 private def wholeEnvParIO {limits : Limits} (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (constants : List (Address × Ixon.Constant)) (input : RecordStore)
@@ -15079,7 +16019,11 @@ private def wholeEnvParIO {limits : Limits} (t : Ix.Kernel.RoleTable) (pre : Pre
     (vcMap : Std.HashMap Address (VerifiedConst limits))
     (hStoreVc : ∀ (a : Address) (c : Ixon.Constant), input[a]? = some c → vcMap[a]?.map (VerifiedConst.const) = some c)
     (workers : Nat) (persist : Bool) (phaseLog : Bool)
-    (litMasks? : Option (PreLitMasks limits vcMap) := none) :
+    (litMasks? : Option (PreLitMasks limits vcMap) := none)
+    (sortedKeys? : Option { ks : Array Address //
+      ks.toList.Perm (constants.map Prod.fst) ∧
+      ks.toList.Nodup ∧
+      ks.toList.Pairwise (fun x y => addrLt y x = false) } := none) :
     IO ({ ord : Array Address // ord = Ixon.CheckOrder.wholeEnv t pre constants.toArray } ×
       Array Address × Array Nat × Array KeepItem) := do
   let t0 ← IO.monoMsNow
@@ -15150,10 +16094,20 @@ private def wholeEnvParIO {limits : Limits} (t : Ix.Kernel.RoleTable) (pre : Pre
       | some lm => literalEdgesFromMasks workers roles.names records input addedPre vcMap lm
       | none => literalEdgesWith workers roles.names records
     Ixon.CheckOrder.mergeEdges (Ixon.CheckOrder.groundEdges roles.names) litEd
-  let keysTask := runPar workers fun _ => Id.run do
-    let mut keys : Array Address := Array.mkEmpty store.size
-    for (a, _) in store do keys := keys.push a
-    return Ixon.CheckOrder.sortAddressesWith workers keys
+  let keysTask : Task (Array Address) :=
+    if !addedPre then
+      match sortedKeys? with
+      | some ⟨ks, _, _, _⟩ => Task.pure ks
+      | none =>
+        runPar workers fun _ => Id.run do
+          let mut keys : Array Address := Array.mkEmpty store.size
+          for (a, _) in store do keys := keys.push a
+          return Ixon.CheckOrder.sortAddressesWith workers keys
+    else
+      runPar workers fun _ => Id.run do
+        let mut keys : Array Address := Array.mkEmpty store.size
+        for (a, _) in store do keys := keys.push a
+        return Ixon.CheckOrder.sortAddressesWith workers keys
   let extra := extraTask.get
   let keysSorted := keysTask.get
   let t2 ← IO.monoMsNow
@@ -15178,8 +16132,9 @@ private def wholeEnvParIO {limits : Limits} (t : Ix.Kernel.RoleTable) (pre : Pre
     for (a, c) in records do
       let o := Ixon.CheckOrder.owner a c
       if o != a && seen.contains o && !seen.contains a then projections := projections.push a
-    projections := Ixon.CheckOrder.sortAddressesWith workers projections
-    return (out ++ projections).filter input.contains
+    projections := sortAddrs workers projections
+    let filtPred : Address → Bool := if addedPre then input.contains else store.contains
+    return arrayFilterParWith workers filtPred (out ++ projections)
   let t5 ← IO.monoMsNow
   if phaseLog then
     IO.eprintln s!"[whole-fast]   wholeEnvPar: setup={t1 - t0}ms extra+keys={t2 - t1}ms postorder={t3 - t2}ms idxWait={t4 - t3}ms finish={t5 - t4}ms"
@@ -15205,23 +16160,56 @@ private def wholeEnvParIO {limits : Limits} (t : Ix.Kernel.RoleTable) (pre : Pre
       rw [hLitEq]
     have hSortEq : Ixon.CheckOrder.sortAddressesWith workers = Ixon.CheckOrder.sortAddresses :=
       funext (Ixon.CheckOrder.sortAddressesWith_eq workers)
+    have hSortAddrsEq : sortAddrs workers = Ixon.CheckOrder.sortAddresses :=
+      funext (sortAddrs_eq_sortAddresses workers)
+    have hEqInpOfFalse : addedPre = false → store = input := by
+      intro hAd
+      dsimp only [store, addedPre] at hAd ⊢
+      rw [hStoreFoldEq] at hAd ⊢
+      exact hMergeSpec.2.1 hAd
     have hKeys : keysSorted = Id.run (do
         let mut keys : Array Address := Array.mkEmpty store.size
         for (a, _) in store do keys := keys.push a
         return Ixon.CheckOrder.sortAddresses keys) := by
-      have hk : keysSorted = Id.run (do
-          let mut keys : Array Address := Array.mkEmpty store.size
-          for (a, _) in store do keys := keys.push a
-          return Ixon.CheckOrder.sortAddressesWith workers keys) := runPar_get workers _
-      rw [hSortEq] at hk
-      exact hk
+      dsimp only [keysSorted, keysTask]
+      by_cases hAd : addedPre = true
+      · simp only [hAd, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        rw [runPar_get, hSortEq]
+      · have hAdF : addedPre = false := Bool.eq_false_iff.mpr hAd
+        simp only [hAdF, Bool.not_false, ↓reduceIte]
+        match sortedKeys? with
+        | none =>
+          rw [runPar_get, hSortEq]
+        | some ⟨ks, hPermKs, hNdKs, hSortKs⟩ =>
+          have hEqInp : store = input := hEqInpOfFalse hAdF
+          have hRawKeysPerm := foldl_forIn_store_keys_perm store
+          have hInpFold : input = constants.foldl (fun (m : Std.HashMap Address Ixon.Constant) (p : Address × Ixon.Constant) =>
+              m.insert p.1 p.2) {} := by
+            rw [hInput, ← Array.foldl_toList]
+          have hNdConst : (constants.map Prod.fst).Nodup := hPermKs.nodup_iff.mp hNdKs
+          have hStorePerm : (store.toArray.toList.map Prod.fst).Perm (constants.map Prod.fst) := by
+            rw [hEqInp, hInpFold]
+            exact hashMap_foldl_insert_keys_perm constants hNdConst
+          have hTotalPerm : (Id.run do
+              let mut keys : Array Address := Array.mkEmpty store.size
+              for (a, _) in store do keys := keys.push a
+              return keys).toList.Perm ks.toList :=
+            hRawKeysPerm.trans (hStorePerm.trans hPermKs.symm)
+          exact (sortAddresses_eq_of_sorted_perm _ ks hTotalPerm hSortKs).symm
     have hOrd : ordered = Ixon.CheckOrder.order store extra first := by
       unfold Ixon.CheckOrder.order
       dsimp only [ordered, ordPair]
       rw [Ixon.CheckOrder.topoLevelOrderWithWaves_fst, Ixon.CheckOrder.topoLevelOrderWith_eq, hKeys]
       rfl
+    have hFiltPredEq : (if addedPre then input.contains else store.contains) = input.contains := by
+      by_cases hAd : addedPre = true
+      · simp [hAd]
+      · have hAdF : addedPre = false := Bool.eq_false_iff.mpr hAd
+        simp [hAdF, hEqInpOfFalse hAdF]
+    have hFiltParEq : arrayFilterParWith workers = fun p xs => xs.filter p :=
+      funext fun p => funext (arrayFilterParWith_eq workers p)
     dsimp only [res]
-    rw [hOrd, hIdx, hExt, hSortEq]
+    rw [hFiltPredEq, hFiltParEq, hSortAddrsEq, hOrd, hIdx, hExt]
     unfold Ixon.CheckOrder.wholeEnv
     dsimp only [evidence, records, look, roles, first]
     rw [hStoreSpecEq]
@@ -15717,8 +16705,30 @@ private def prepareRecordsFastCore (artifact : Ixon.Env) (limits : Limits)
                 let t3 ← IO.monoMsNow
                 have hStoreInput : store = constants.toArray.foldl (fun m (a, c) => m.insert a c) {} := by
                   rw [← Array.foldl_toList]
+                let rawKeys : Array Address := rawRecords.map Prod.fst
+                have hRawQSpec : rawRecords.toList.Perm (artifact.consts.toArray.map fun (a, c) => (a, c.rawBytes)).toList ∧
+                    rawRecords.toList.Pairwise (fun x y => addrLt y.1 x.1 = false) := by
+                  have hLtEq : (fun a b : Address × ByteArray => a.1.cmpBytes b.1 == .lt) =
+                      (fun a b => addrLt a.1 b.1) :=
+                    funext fun a => funext fun b => (addrLt_eq_cmpBytes a.1 b.1).symm
+                  rw [hRawEq', hLtEq]
+                  exact qsort_perm_and_pairwise (fun a b : Address × ByteArray => addrLt a.1 b.1)
+                    (fun x => addrLt_irrefl x.1)
+                    (fun _ _ _ h1 h2 => addrLtFrom_trans 0 h1 h2)
+                    (fun _ _ _ h1 h2 => addrLtFrom_neg_trans 0 h1 h2) _
+                have hRawKeysPerm : rawKeys.toList.Perm (constants.map Prod.fst) := by
+                  dsimp only [rawKeys]
+                  rw [Array.toList_map, hRawVer.keys_eq]
+                have hRawKeysNd : rawKeys.toList.Nodup := by
+                  dsimp only [rawKeys]
+                  rw [Array.toList_map]
+                  exact (hRawQSpec.1.map Prod.fst).nodup_iff.mpr (hashMap_consts_raw_nodup artifact)
+                have hRawKeysSort : rawKeys.toList.Pairwise (fun x y => addrLt y x = false) := by
+                  dsimp only [rawKeys]
+                  rw [Array.toList_map, List.pairwise_map]
+                  exact hRawQSpec.2
                 let (⟨order, hOrderEq⟩, orderedRaw, ordWaveEnds, wholeKeep) ← wholeEnvParIO table pre constants store hStoreInput
-                  vcMap hStoreVc workers persist phaseLog litMasks?
+                  vcMap hStoreVc workers persist phaseLog litMasks? (some ⟨rawKeys, hRawKeysPerm, hRawKeysNd, hRawKeysSort⟩)
                 let t4 ← IO.monoMsNow
                 -- Join `preTask` now (already finished while `wholeEnvParIO` ran!).
                 match hpreT : preTask.get.1 with
@@ -17276,13 +18286,15 @@ private def checkTieredFastCoreIO (artifact : Ixon.Env) (limits : Limits)
                 let tierPairRes ←
                   if workers > 1 then do
                     let dsWaveEnds := mapOrdWavesToDecls p.table fp.store fp.orderedRaw fp.ordWaveEnds prepDecls p.pre.ix.decls.size
+                    let recSizes := collectLogicalRawSizes p.records fp.input.constants recArr.size
+                    let declSizes := alignDeclSizes recArr recSizes prepDecls
                     let tierTaskRef : IO.Ref (Option
                         (Task { res : Except (Nat × ReadError) (Array (Nat × Tier.TierDecl .anon)) //
                           res = readTier (streamContext Address.admissionHash p.table p.pre
                             fp.input.constants p.blobs p.hints.lookup) tier })) ← IO.mkRef none
                     let onPhaseBStart : IO Unit := do
                       tierTaskRef.set (some (runPar workers tierFn))
-                    match ← checkDeclsIO ev prepDecls limits.fold workers persist phaseLog onPhaseBStart dsWaveEnds with
+                    match ← checkDeclsIO ev prepDecls limits.fold workers persist phaseLog onPhaseBStart dsWaveEnds declSizes with
                     | .error (e, idx) =>
                       if let some t ← tierTaskRef.get then
                         let _ := t.get
@@ -17435,7 +18447,10 @@ private def checkLogicalFastCoreIO (artifact : Ixon.Env) (limits : Limits)
         let dsWaveEnds := if workers > 1 then
             mapOrdWavesToDecls p.table fp.store fp.orderedRaw fp.ordWaveEnds prepDecls p.pre.ix.decls.size
           else #[]
-        match ← checkDeclsIO ev prepDecls limits.fold workers persist phaseLog (waveEnds := dsWaveEnds) with
+        let declSizes := if workers > 1 then
+            alignDeclSizes fp.input.constants.toArray (collectAllRawSizes p.records fp.input.constants.length) prepDecls
+          else #[]
+        match ← checkDeclsIO ev prepDecls limits.fold workers persist phaseLog (waveEnds := dsWaveEnds) (declSizes := declSizes) with
         | .error (e, idx) => return .error (.admission (.kernel e idx))
         | .ok cRes =>
           let target := cRes.fe.env

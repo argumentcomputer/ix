@@ -168,8 +168,528 @@ def Hints.lookup (h : Hints) (r : ConstRef Address) : Option Ix.Kernel.Reducibil
     | .regular h => .regular h.toNat
   conv <$> h.hints[(h.projAt[r]?).getD r.block]?
 
-/-! ## Rows -/
+/-- Extract all `(ConstRef.member p.block p.idx.toNat, a)` entries for `.dPrj`
+records in `records[lo .. hi)` into `acc`. -/
+def Hints.scanDPrjsSlice (records : @& Array (Address × Ixon.Constant)) (lo hi : Nat)
+    (acc : Array (ConstRef Address × Address)) : Array (ConstRef Address × Address) :=
+  if hlt : lo < hi then
+    if hrec : lo < records.size then
+      let (a, c) := records[lo]
+      let acc := match c.info with
+        | .dPrj p => acc.push (.member p.block p.idx.toNat, a)
+        | _ => acc
+      scanDPrjsSlice records (lo + 1) hi acc
+    else acc
+  else acc
+termination_by hi - lo
 
+/-- Disjoint index ranges `[lo, hi)` covering `[0, hi)` in steps of `step + 1`. -/
+def Hints.scanRanges (step hi lo : Nat) : List (Nat × Nat) :=
+  if lo < hi then
+    let nxt := Nat.min hi (lo + step + 1)
+    (lo, nxt) :: scanRanges step hi nxt
+  else []
+termination_by hi - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+/-- Insert a collected array of `.dPrj` pairs into `projAt` in-place. -/
+def Hints.insertDPrjsArr (arr : @& Array (ConstRef Address × Address)) (i : Nat)
+    (projAt : Std.HashMap (ConstRef Address) Address) :
+    Std.HashMap (ConstRef Address) Address :=
+  if h : i < arr.size then
+    let (r, a) := arr[i]
+    insertDPrjsArr arr (i + 1) (projAt.insert r a)
+  else projAt
+termination_by arr.size - i
+
+/-- Collect `.dPrj` projection-to-address pairs from `records` in parallel chunks
+via `Task.spawn` (scanning linearly over `records` instead of iterating every
+bucket of a 100k+ entry `Std.HashMap`). -/
+def Hints.collectDPrjsPar (workers : Nat) (records : Array (Address × Ixon.Constant)) :
+    List (Array (ConstRef Address × Address)) :=
+  if workers ≤ 1 || records.size ≤ 2048 then
+    [scanDPrjsSlice records 0 records.size (Array.emptyWithCapacity (records.size / 4))]
+  else
+    let chunk := Nat.max 256 ((records.size + workers - 1) / workers)
+    let tasks := (scanRanges (chunk - 1) records.size 0).map fun (lo, hi) =>
+      Task.spawn fun _ => scanDPrjsSlice records lo hi (Array.emptyWithCapacity ((hi - lo) / 4))
+    tasks.map Task.get
+
+/-- Serial reference `Hints` construction directly from an array of decoded
+records: collects all `.dPrj` entries in array order and inserts them into
+`Std.HashMap.emptyWithCapacity dprjs.size`. -/
+def Hints.ofRecords (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints) : Hints :=
+  let dprjs := scanDPrjsSlice records 0 records.size (Array.emptyWithCapacity (records.size / 4))
+  let projAt := insertDPrjsArr dprjs 0 (Std.HashMap.emptyWithCapacity dprjs.size)
+  { projAt, hints }
+
+/-- Parallel `Hints` construction directly from an array of decoded records:
+scans `records` in parallel chunks via `Task.spawn` to collect only `.dPrj`
+entries (~15% of records), pre-sizes `projAt` to exact capacity `totalPrjs`,
+and inserts only the collected `.dPrj` pairs. Proved bit-for-bit equal to
+`Hints.ofRecords` (`Hints.ofRecordsPar_eq`) and lookup-equal to `Hints.ofStore`
+under unique `.dPrj` keys (`Hints.ofRecordsPar_lookup_eq_of_nodup`). -/
+def Hints.ofRecordsPar (workers : Nat) (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints) : Hints :=
+  let chunks := collectDPrjsPar workers records
+  let totalPrjs := chunks.foldl (fun n ch => n + ch.size) 0
+  let projAt := chunks.foldl (fun m ch => insertDPrjsArr ch 0 m)
+    (Std.HashMap.emptyWithCapacity totalPrjs)
+  { projAt, hints }
+
+/-- Parallel `Hints.ofStore` backed by `records`: scans `records` in parallel
+via `collectDPrjsPar`, builds `projAt` at exact capacity `totalPrjs`, and
+verifies `projAt.size == totalPrjs` in O(1) to certify every `.dPrj` key is
+unique (falling back to `Hints.ofStore` only on duplicate `.dPrj` keys).
+Proved unconditionally lookup-equal to `Hints.ofStore` whenever `store`
+holds the same `Nodup` records (`Hints.ofStorePar_lookup_eq`). -/
+def Hints.ofStorePar (workers : Nat) (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints) : Hints :=
+  let chunks := collectDPrjsPar workers records
+  let totalPrjs := chunks.foldl (fun n ch => n + ch.size) 0
+  let projAt := chunks.foldl (fun m ch => insertDPrjsArr ch 0 m)
+    (Std.HashMap.emptyWithCapacity totalPrjs)
+  if projAt.size == totalPrjs then
+    { projAt, hints }
+  else
+    Hints.ofStore store hints
+
+/-- Canonical `.dPrj` projection-pair list extracted from a record list. -/
+def Hints.dPrjList (xs : List (Address × Ixon.Constant)) : List (ConstRef Address × Address) :=
+  xs.filterMap fun (a, c) => match c.info with
+    | .dPrj p => some (.member p.block p.idx.toNat, a)
+    | _ => none
+
+section HintsParProofs
+
+private local instance : LawfulHashable Address where
+  hash_eq a b h := by rw [eq_of_beq h]
+
+private local instance : LawfulHashable (ConstRef Address) where
+  hash_eq a b h := by rw [eq_of_beq h]
+
+private theorem nodup_of_pairwise_beq_false {α : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List α}, l.Pairwise (fun a b => (a == b) = false) → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    rw [List.pairwise_cons] at h
+    rw [List.nodup_cons]
+    refine ⟨fun hx => ?_, nodup_of_pairwise_beq_false h.2⟩
+    have hbf := h.1 x hx
+    simp at hbf
+
+private theorem nodup_of_map {α β : Type} (f : α → β) :
+    ∀ {l : List α}, (l.map f).Nodup → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    rw [List.map_cons, List.nodup_cons] at h
+    exact List.nodup_cons.mpr ⟨fun hx => h.1 (List.mem_map_of_mem hx), nodup_of_map f h.2⟩
+
+private theorem hintsScanTake_append {α : Type} (l : List α) {lo mid hi : Nat}
+    (h1 : lo ≤ mid) (h2 : mid ≤ hi) :
+    (l.drop lo).take (mid - lo) ++ (l.drop mid).take (hi - mid) = (l.drop lo).take (hi - lo) := by
+  have hmid : l.drop mid = (l.drop lo).drop (mid - lo) := by
+    rw [List.drop_drop]; congr 1; omega
+  rw [hmid]
+  have hadd : hi - lo = (mid - lo) + (hi - mid) := by omega
+  rw [hadd, List.take_add]
+
+private theorem hintsScanRanges_flatten {α : Type} (l : List α) (step hi lo : Nat) :
+    ((Hints.scanRanges step hi lo).map fun (a, b) => (l.drop a).take (b - a)).flatten =
+      (l.drop lo).take (hi - lo) := by
+  unfold Hints.scanRanges
+  by_cases h : lo < hi
+  · simp only [h, ↓reduceIte, List.map_cons, List.flatten_cons]
+    rw [hintsScanRanges_flatten l step hi (Nat.min hi (lo + step + 1))]
+    exact hintsScanTake_append l (Nat.le_min.mpr ⟨Nat.le_of_lt h, by omega⟩) (Nat.min_le_left _ _)
+  · simp only [h, ↓reduceIte, List.map_nil, List.flatten_nil]
+    have h0 : hi - lo = 0 := by omega
+    rw [h0, List.take_zero]
+termination_by hi - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+private theorem hintsScanRanges_bounds (step hi : Nat) :
+    ∀ lo, lo ≤ hi → ∀ p ∈ Hints.scanRanges step hi lo, p.1 ≤ p.2 ∧ p.2 ≤ hi := by
+  intro lo hlo p hp
+  unfold Hints.scanRanges at hp
+  by_cases h : lo < hi
+  · simp only [h, ↓reduceIte, List.mem_cons] at hp
+    rcases hp with rfl | hrest
+    · exact ⟨Nat.le_min.mpr ⟨Nat.le_of_lt h, by omega⟩, Nat.min_le_left _ _⟩
+    · exact hintsScanRanges_bounds step hi (Nat.min hi (lo + step + 1)) (Nat.min_le_left _ _) p hrest
+  · simp [h] at hp
+termination_by lo => hi - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+private theorem scanDPrjsSlice_toList (records : Array (Address × Ixon.Constant))
+    (lo hi : Nat) (hhi : hi ≤ records.size) (acc : Array (ConstRef Address × Address)) :
+    (Hints.scanDPrjsSlice records lo hi acc).toList =
+      acc.toList ++ Hints.dPrjList ((records.toList.drop lo).take (hi - lo)) := by
+  unfold Hints.scanDPrjsSlice
+  by_cases hlt : lo < hi
+  · have hrec : lo < records.size := by omega
+    simp only [hlt, hrec, ↓reduceDIte]
+    have hSlice : (records.toList.drop lo).take (hi - lo) =
+        records[lo] :: (records.toList.drop (lo + 1)).take (hi - (lo + 1)) := by
+      have hlen : lo < records.toList.length := by simpa using hrec
+      have hsub : hi - lo = (hi - (lo + 1)) + 1 := by omega
+      rw [List.drop_eq_getElem_cons hlen, hsub, List.take_succ_cons]
+      rfl
+    rw [hSlice]
+    rw [scanDPrjsSlice_toList records (lo + 1) hi hhi]
+    unfold Hints.dPrjList
+    cases hinfo : records[lo].2.info <;> simp [hinfo]
+  · simp only [hlt, ↓reduceDIte]
+    have h0 : hi - lo = 0 := by omega
+    simp [h0, Hints.dPrjList]
+termination_by hi - lo
+
+private theorem collectDPrjsPar_flatMap (workers : Nat)
+    (records : Array (Address × Ixon.Constant)) :
+    (Hints.collectDPrjsPar workers records).flatMap Array.toList =
+      Hints.dPrjList records.toList := by
+  unfold Hints.collectDPrjsPar
+  split
+  · simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    rw [scanDPrjsSlice_toList records 0 records.size (Nat.le_refl _)]
+    simp [List.take_of_length_le (by simp : records.toList.length ≤ records.size)]
+  · dsimp only
+    let ranges := Hints.scanRanges (Nat.max 256 ((records.size + workers - 1) / workers) - 1) records.size 0
+    have hBnd := hintsScanRanges_bounds (Nat.max 256 ((records.size + workers - 1) / workers) - 1)
+      records.size 0 (Nat.zero_le _)
+    have hMap : ∀ (rs : List (Nat × Nat)),
+        (∀ p ∈ rs, p.1 ≤ p.2 ∧ p.2 ≤ records.size) →
+        ((rs.map fun (lo, hi) => Task.spawn fun _ =>
+            Hints.scanDPrjsSlice records lo hi (Array.emptyWithCapacity ((hi - lo) / 4))).map
+          Task.get).flatMap Array.toList =
+        Hints.dPrjList ((rs.map fun (lo, hi) => (records.toList.drop lo).take (hi - lo)).flatten) := by
+      intro rs
+      induction rs with
+      | nil => intro _; simp [Hints.dPrjList]
+      | cons p rest ih =>
+        intro hb
+        rcases p with ⟨lo, hi⟩
+        have ⟨_, hhi⟩ := hb (lo, hi) List.mem_cons_self
+        have hGet : (Task.spawn fun _ =>
+            Hints.scanDPrjsSlice records lo hi (Array.emptyWithCapacity ((hi - lo) / 4))).get =
+            Hints.scanDPrjsSlice records lo hi (Array.emptyWithCapacity ((hi - lo) / 4)) := rfl
+        simp only [List.map_cons, List.flatMap_cons, hGet, List.flatten_cons]
+        rw [scanDPrjsSlice_toList records lo hi hhi, ih (fun q hq => hb q (List.mem_cons_of_mem _ hq))]
+        simp [Hints.dPrjList, List.filterMap_append]
+    rw [hMap ranges hBnd, hintsScanRanges_flatten, List.drop_zero, Nat.sub_zero,
+      List.take_of_length_le (by simp : records.toList.length ≤ records.size)]
+
+private theorem chunks_size_sum_eq (chunks : List (Array (ConstRef Address × Address)))
+    (init : Nat) :
+    chunks.foldl (fun n ch => n + ch.size) init = init + (chunks.flatMap Array.toList).length := by
+  induction chunks generalizing init with
+  | nil => simp
+  | cons ch rest ih =>
+    simp only [List.foldl_cons, List.flatMap_cons, List.length_append, Array.length_toList]
+    rw [ih (init + ch.size)]
+    omega
+
+private theorem insertDPrjsArr_eq_foldl (arr : Array (ConstRef Address × Address))
+    (i : Nat) (m : Std.HashMap (ConstRef Address) Address) :
+    Hints.insertDPrjsArr arr i m =
+      (arr.toList.drop i).foldl (fun acc p => acc.insert p.1 p.2) m := by
+  unfold Hints.insertDPrjsArr
+  by_cases h : i < arr.size
+  · simp only [h, ↓reduceDIte]
+    have hdrop : arr.toList.drop i = arr[i] :: arr.toList.drop (i + 1) := by
+      rw [List.drop_eq_getElem_cons (by simpa using h)]; rfl
+    rw [hdrop, List.foldl_cons]
+    exact insertDPrjsArr_eq_foldl arr (i + 1) (m.insert arr[i].1 arr[i].2)
+  · simp only [h, ↓reduceDIte]
+    have hge : arr.toList.length ≤ i := by simpa using Nat.le_of_not_lt h
+    rw [List.drop_eq_nil_of_le hge, List.foldl_nil]
+termination_by arr.size - i
+
+private theorem chunks_insert_eq_foldl (chunks : List (Array (ConstRef Address × Address)))
+    (m : Std.HashMap (ConstRef Address) Address) :
+    chunks.foldl (fun acc ch => Hints.insertDPrjsArr ch 0 acc) m =
+      (chunks.flatMap Array.toList).foldl (fun acc p => acc.insert p.1 p.2) m := by
+  induction chunks generalizing m with
+  | nil => rfl
+  | cons ch rest ih =>
+    simp only [List.foldl_cons, List.flatMap_cons, List.foldl_append]
+    rw [insertDPrjsArr_eq_foldl, List.drop_zero, ih]
+
+private theorem foldl_insert_size_le_and_nodup {α β : Type} [BEq α] [Hashable α]
+    [LawfulBEq α] [LawfulHashable α]
+    (xs : List (α × β)) (m : Std.HashMap α β) :
+    (xs.foldl (fun acc p => acc.insert p.1 p.2) m).size ≤ m.size + xs.length ∧
+    ((xs.foldl (fun acc p => acc.insert p.1 p.2) m).size = m.size + xs.length →
+      (xs.map Prod.fst).Nodup ∧ ∀ p ∈ xs, m[p.1]? = none) := by
+  induction xs generalizing m with
+  | nil => exact ⟨by simp, fun _ => ⟨List.nodup_nil, fun _ h => by cases h⟩⟩
+  | cons x rest ih =>
+    simp only [List.foldl_cons, List.length_cons, List.map_cons]
+    have ⟨hLe, hNd⟩ := ih (m.insert x.1 x.2)
+    have hSzIns : (m.insert x.1 x.2).size = if x.1 ∈ m then m.size else m.size + 1 :=
+      Std.HashMap.size_insert
+    constructor
+    · split at hSzIns <;> omega
+    · intro hEq
+      have hNotMem : x.1 ∉ m := by
+        intro hMem
+        simp only [hMem, ↓reduceIte] at hSzIns
+        omega
+      simp only [hNotMem, ↓reduceIte] at hSzIns
+      have hRestEq : (rest.foldl (fun acc p => acc.insert p.1 p.2) (m.insert x.1 x.2)).size =
+          (m.insert x.1 x.2).size + rest.length := by omega
+      have ⟨hRestNd, hRestNone⟩ := hNd hRestEq
+      have hxNone : m[x.1]? = none := Std.HashMap.getElem?_eq_none hNotMem
+      refine ⟨List.nodup_cons.mpr ⟨?_, hRestNd⟩, ?_⟩
+      · intro hIn
+        rcases List.mem_map.mp hIn with ⟨p, hpMem, hpKey⟩
+        have hpNone := hRestNone p hpMem
+        rw [Std.HashMap.getElem?_insert, hpKey] at hpNone
+        simp at hpNone
+      · intro p hp
+        rcases List.mem_cons.mp hp with rfl | hpRest
+        · exact hxNone
+        · have hpNone := hRestNone p hpRest
+          rw [Std.HashMap.getElem?_insert] at hpNone
+          split at hpNone
+          · cases hpNone
+          · exact hpNone
+
+private theorem foldl_insert_getElem?_eq_some_iff_of_nodup {α β : Type} [BEq α] [Hashable α]
+    [LawfulBEq α] [LawfulHashable α]
+    (xs : List (α × β)) (hNd : (xs.map Prod.fst).Nodup)
+    (m : Std.HashMap α β) (hDisj : ∀ p ∈ xs, m[p.1]? = none) :
+    ∀ k v, (xs.foldl (fun acc p => acc.insert p.1 p.2) m)[k]? = some v ↔
+      (k, v) ∈ xs ∨ (k ∉ xs.map Prod.fst ∧ m[k]? = some v) := by
+  induction xs generalizing m with
+  | nil => intro k v; simp
+  | cons x rest ih =>
+    rcases x with ⟨xk, xv⟩
+    rw [List.map_cons, List.nodup_cons] at hNd
+    rcases hNd with ⟨hxNotIn, hRestNd⟩
+    have hDisj' : ∀ p ∈ rest, (m.insert xk xv)[p.1]? = none := by
+      intro p hp
+      have hne : xk ≠ p.1 := fun heq => hxNotIn (List.mem_map.mpr ⟨p, hp, heq.symm⟩)
+      have hbf : (xk == p.1) = false := beq_false_of_ne hne
+      rw [Std.HashMap.getElem?_insert]
+      simp only [hbf, Bool.false_eq_true, ↓reduceIte]
+      exact hDisj p (List.mem_cons_of_mem _ hp)
+    intro k v
+    simp only [List.foldl_cons, List.mem_cons, List.map_cons, not_or]
+    rw [ih hRestNd (m.insert xk xv) hDisj' k v]
+    by_cases hkx : k = xk
+    · subst hkx
+      simp only [hxNotIn, not_false_eq_true, true_and, Std.HashMap.getElem?_insert,
+        beq_self_eq_true, ↓reduceIte, Option.some.injEq]
+      constructor
+      · rintro (hIn | hEq)
+        · exact False.elim (hxNotIn (List.mem_map.mpr ⟨(k, v), hIn, rfl⟩))
+        · subst hEq; exact Or.inl (Or.inl rfl)
+      · rintro ((hEq | hIn) | ⟨hNe, _⟩)
+        · right; exact (Prod.mk.inj hEq).2.symm
+        · exact False.elim (hxNotIn (List.mem_map.mpr ⟨(k, v), hIn, rfl⟩))
+        · exact False.elim (hNe.1 trivial)
+    · have hxk : (xk == k) = false := beq_false_of_ne (Ne.symm hkx)
+      simp only [Std.HashMap.getElem?_insert, hxk, Bool.false_eq_true, ↓reduceIte,
+        hkx, not_false_eq_true, true_and]
+      constructor
+      · rintro (hIn | hM)
+        · exact Or.inl (Or.inr hIn)
+        · exact Or.inr hM
+      · rintro ((hEq | hIn) | hM)
+        · exact False.elim (hkx (Prod.mk.inj hEq).1)
+        · exact Or.inl hIn
+        · exact Or.inr hM
+
+private theorem foldl_insert_getElem?_perm {α β : Type} [BEq α] [Hashable α]
+    [LawfulBEq α] [LawfulHashable α]
+    {l₁ l₂ : List (α × β)} (hPerm : l₁.Perm l₂) (hNd : (l₁.map Prod.fst).Nodup)
+    (m₁ m₂ : Std.HashMap α β)
+    (hEmpty₁ : ∀ k : α, m₁[k]? = none) (hEmpty₂ : ∀ k : α, m₂[k]? = none) :
+    ∀ k : α, (l₁.foldl (fun acc p => acc.insert p.1 p.2) m₁)[k]? =
+         (l₂.foldl (fun acc p => acc.insert p.1 p.2) m₂)[k]? := by
+  have hNd₂ : (l₂.map Prod.fst).Nodup := (hPerm.map Prod.fst).nodup_iff.mp hNd
+  intro k
+  have hIff : ∀ v : β,
+      (l₁.foldl (fun acc p => acc.insert p.1 p.2) m₁)[k]? = some v ↔
+      (l₂.foldl (fun acc p => acc.insert p.1 p.2) m₂)[k]? = some v := by
+    intro v
+    rw [foldl_insert_getElem?_eq_some_iff_of_nodup l₁ hNd m₁ (fun p _ => hEmpty₁ p.1),
+        foldl_insert_getElem?_eq_some_iff_of_nodup l₂ hNd₂ m₂ (fun p _ => hEmpty₂ p.1)]
+    simp only [hEmpty₁ k, hEmpty₂ k, reduceCtorEq, and_false, or_false]
+    exact hPerm.mem_iff
+  cases h1 : (l₁.foldl (fun acc p => acc.insert p.1 p.2) m₁)[k]? with
+  | none =>
+    cases h2 : (l₂.foldl (fun acc p => acc.insert p.1 p.2) m₂)[k]? with
+    | none => rfl
+    | some v =>
+      have := (hIff v).mpr h2
+      rw [h1] at this; cases this
+  | some v =>
+    exact ((hIff v).mp h1).symm
+
+private theorem ofStore_projAt_eq_foldl (store : RecordStore)
+    (hints : Std.HashMap Address Lean.ReducibilityHints) :
+    (Hints.ofStore store hints).projAt =
+      (Hints.dPrjList store.toList).foldl (fun acc p => acc.insert p.1 p.2)
+        (Std.HashMap.emptyWithCapacity (store.size / 2)) := by
+  unfold Hints.ofStore
+  dsimp only [Id.run, bind, pure]
+  rw [Std.HashMap.forIn_eq_forIn_toList]
+  have hloop : ∀ (xs : List (Address × Ixon.Constant))
+      (m : Std.HashMap (ConstRef Address) Address),
+      (forIn (m := Id) xs m fun x s =>
+        match x.2.info with
+        | .dPrj p => pure (ForInStep.yield (s.insert (.member p.block p.idx.toNat) x.1))
+        | _ => pure (ForInStep.yield s)) =
+      (Hints.dPrjList xs).foldl (fun acc p => acc.insert p.1 p.2) m := by
+    intro xs
+    induction xs with
+    | nil => intro m; rfl
+    | cons x rest ih =>
+      intro m
+      simp only [List.forIn_cons, Hints.dPrjList, List.filterMap_cons]
+      cases hinfo : x.2.info <;> simp only [pure, List.foldl_cons] <;> exact ih _
+  exact hloop store.toList (Std.HashMap.emptyWithCapacity (store.size / 2))
+
+private theorem store_toList_perm_of_foldl (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hStore : ∀ a : Address, store[a]? = (records.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[a]?)
+    (hNodup : (records.toList.map Prod.fst).Nodup) :
+    store.toList.Perm records.toList := by
+  have hStoreNdKeys : (store.toList.map Prod.fst).Nodup :=
+    nodup_of_pairwise_beq_false (List.pairwise_map.mpr Std.HashMap.distinct_keys_toList)
+  have hStoreNd : store.toList.Nodup := nodup_of_map Prod.fst hStoreNdKeys
+  have hRecNd : records.toList.Nodup := nodup_of_map Prod.fst hNodup
+  rw [List.perm_ext_iff_of_nodup hStoreNd hRecNd]
+  intro ⟨a, c⟩
+  rw [Std.HashMap.mem_toList_iff_getElem?_eq_some, hStore a, ← Array.foldl_toList]
+  have hFold := foldl_insert_getElem?_eq_some_iff_of_nodup records.toList hNodup
+    ({} : RecordStore) (fun _ _ => by simp) a c
+  simp only [Std.HashMap.getElem?_empty, reduceCtorEq, and_false, or_false] at hFold
+  exact hFold
+
+end HintsParProofs
+
+/-- Exact structural equality between `Hints.ofRecordsPar` and `Hints.ofRecords`
+(identical initial capacity, identical `.dPrj` insertions in identical order,
+zero hypotheses). -/
+theorem Hints.ofRecordsPar_eq (workers : Nat)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints) :
+    Hints.ofRecordsPar workers records hints = Hints.ofRecords records hints := by
+  unfold Hints.ofRecordsPar Hints.ofRecords
+  dsimp only
+  congr 1
+  rw [chunks_insert_eq_foldl, insertDPrjsArr_eq_foldl, List.drop_zero]
+  have hScan : (Hints.scanDPrjsSlice records 0 records.size
+      (Array.emptyWithCapacity (records.size / 4))).toList = Hints.dPrjList records.toList := by
+    rw [scanDPrjsSlice_toList records 0 records.size (Nat.le_refl _)]
+    simp [List.take_of_length_le (by simp : records.toList.length ≤ records.size)]
+  have hCap : (Hints.collectDPrjsPar workers records).foldl (fun n ch => n + ch.size) 0 =
+      (Hints.scanDPrjsSlice records 0 records.size
+        (Array.emptyWithCapacity (records.size / 4))).size := by
+    rw [chunks_size_sum_eq, Nat.zero_add, collectDPrjsPar_flatMap, ← hScan, Array.length_toList]
+  rw [collectDPrjsPar_flatMap, hScan, hCap]
+
+theorem Hints.ofRecordsPar_hints_eq (workers : Nat)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints) :
+    (Hints.ofRecordsPar workers records hints).hints = hints := rfl
+
+theorem Hints.ofStorePar_hints_eq (workers : Nat) (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints) :
+    (Hints.ofStorePar workers store records hints).hints = hints := by
+  unfold Hints.ofStorePar
+  dsimp only
+  split <;> rfl
+
+/-- When `records` has `Nodup` addresses, matches `store`, and has unique `.dPrj`
+keys (`(Hints.dPrjList records.toList).map Prod.fst` is `Nodup`),
+`Hints.ofRecordsPar` agrees with `Hints.ofStore` on every `projAt` lookup. -/
+theorem Hints.ofRecordsPar_projAt_eq_of_nodup (workers : Nat) (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints)
+    (hStore : ∀ a : Address, store[a]? = (records.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[a]?)
+    (hNodup : (records.toList.map Prod.fst).Nodup)
+    (hPrjNodup : ((Hints.dPrjList records.toList).map Prod.fst).Nodup) :
+    ∀ r : ConstRef Address, (Hints.ofRecordsPar workers records hints).projAt[r]? =
+         (Hints.ofStore store hints).projAt[r]? := by
+  unfold Hints.ofRecordsPar
+  dsimp only
+  rw [chunks_insert_eq_foldl, collectDPrjsPar_flatMap, ofStore_projAt_eq_foldl]
+  have hPerm : (Hints.dPrjList records.toList).Perm (Hints.dPrjList store.toList) :=
+    (store_toList_perm_of_foldl store records hStore hNodup).symm.filterMap _
+  exact foldl_insert_getElem?_perm hPerm hPrjNodup _ _ (fun _ => by simp) (fun _ => by simp)
+
+theorem Hints.ofRecordsPar_lookup_eq_of_nodup (workers : Nat) (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints)
+    (hStore : ∀ a : Address, store[a]? = (records.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[a]?)
+    (hNodup : (records.toList.map Prod.fst).Nodup)
+    (hPrjNodup : ((Hints.dPrjList records.toList).map Prod.fst).Nodup) :
+    (Hints.ofRecordsPar workers records hints).lookup =
+      (Hints.ofStore store hints).lookup := by
+  funext r
+  unfold Hints.lookup
+  rw [Hints.ofRecordsPar_projAt_eq_of_nodup workers store records hints hStore hNodup hPrjNodup r]
+  rfl
+
+theorem Hints.ofRecords_lookup_eq_of_nodup (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints)
+    (hStore : ∀ a : Address, store[a]? = (records.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[a]?)
+    (hNodup : (records.toList.map Prod.fst).Nodup)
+    (hPrjNodup : ((Hints.dPrjList records.toList).map Prod.fst).Nodup) :
+    (Hints.ofRecords records hints).lookup = (Hints.ofStore store hints).lookup := by
+  rw [← Hints.ofRecordsPar_eq 1 records hints]
+  exact Hints.ofRecordsPar_lookup_eq_of_nodup 1 store records hints hStore hNodup hPrjNodup
+
+/-- Unconditional `projAt` lookup equality between `Hints.ofStorePar` and
+`Hints.ofStore`: the O(1) `projAt.size == totalPrjs` check certifies `.dPrj`
+key uniqueness without any extra hypothesis, falling back to `Hints.ofStore`
+only if duplicate `.dPrj` keys exist. -/
+theorem Hints.ofStorePar_projAt_eq (workers : Nat) (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints)
+    (hStore : ∀ a : Address, store[a]? = (records.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[a]?)
+    (hNodup : (records.toList.map Prod.fst).Nodup) :
+    ∀ r : ConstRef Address, (Hints.ofStorePar workers store records hints).projAt[r]? =
+         (Hints.ofStore store hints).projAt[r]? := by
+  unfold Hints.ofStorePar
+  dsimp only
+  split
+  · next hEqSz =>
+    have hPrjNodup : ((Hints.dPrjList records.toList).map Prod.fst).Nodup := by
+      have h1 := beq_iff_eq.mp hEqSz
+      rw [chunks_size_sum_eq, Nat.zero_add, collectDPrjsPar_flatMap] at h1
+      rw [chunks_insert_eq_foldl, collectDPrjsPar_flatMap] at h1
+      let m0 : Std.HashMap (ConstRef Address) Address :=
+        Std.HashMap.emptyWithCapacity (Hints.dPrjList records.toList).length
+      have hEmptySz : m0.size = 0 := Std.HashMap.size_emptyWithCapacity
+      exact ((foldl_insert_size_le_and_nodup (Hints.dPrjList records.toList) m0).2 (by rw [hEmptySz, Nat.zero_add]; exact h1)).1
+    exact Hints.ofRecordsPar_projAt_eq_of_nodup workers store records hints hStore hNodup hPrjNodup
+  · intro _; rfl
+
+/-- Unconditional `Hints.lookup` equality between `Hints.ofStorePar` and
+`Hints.ofStore` (certified by the O(1) `projAt.size == totalPrjs` check). -/
+theorem Hints.ofStorePar_lookup_eq (workers : Nat) (store : RecordStore)
+    (records : Array (Address × Ixon.Constant))
+    (hints : Std.HashMap Address Lean.ReducibilityHints)
+    (hStore : ∀ a : Address, store[a]? = (records.foldl (fun (m : RecordStore) (a, c) => m.insert a c) {})[a]?)
+    (hNodup : (records.toList.map Prod.fst).Nodup) :
+    (Hints.ofStorePar workers store records hints).lookup =
+      (Hints.ofStore store hints).lookup := by
+  funext r
+  unfold Hints.lookup
+  rw [Hints.ofStorePar_projAt_eq workers store records hints hStore hNodup r,
+      Hints.ofStorePar_hints_eq]
+  rfl
+
+/-! ## Rows -/
 structure Row where
   address : Address
   names : Array String
