@@ -228,11 +228,526 @@ private theorem constsResolveFP_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt 
     simp only [Bool.and_eq_true] at h ⊢
     exact ⟨isSome_mono hExt sn h.1, constsResolveFP_mono hExt sub h.2⟩
 
+private theorem findProj?_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {T : Key .anon} {i : Nat} {entry : ProjEntry .anon}
+    (h : fe₁.findProj? T i = some entry) : fe₂.findProj? T i = some entry := by
+  unfold FEnv.findProj? at h ⊢
+  cases hf : fe₁.find? (projTableName T) with
+  | none => simp [hf] at h
+  | some ci =>
+    rw [hf] at h
+    rw [hExt _ ci hf]
+    exact h
+
+/-- Recognize a guaranteed-WHNF-stuck inductive type `sn` (bare or applied) in `fe`
+so `.proj sn i (.fvar idx ty)` can be validated purely without modifying `CState`. -/
+private def isStuckIndTy (fe : FEnv .anon) (sn : Key .anon) (ty : Expr .anon) : Bool :=
+  match ty with
+  | .const c _ =>
+    c == sn && match fe.find? c with | some (.indInfo ..) => true | _ => false
+  | .app f _ =>
+    match Expr.getAppFn f with
+    | .const c us =>
+      c == sn &&
+      (match fe.find? c with | some (.indInfo ..) => true | _ => false) &&
+      (!us.isEmpty || (c != .role .natSucc && (NatBinOp.ofKey? c).isNone))
+    | _ => false
+  | _ => false
+
+private theorem isStuckIndTy_spec {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {sn : Key .anon} {ty : Expr .anon} (h : isStuckIndTy fe₁ sn ty = true) :
+    isWhnfStuck fe₂ ty = true ∧ ∃ us, Expr.getAppFn ty = .const sn us := by
+  cases ty with
+  | const c us =>
+    unfold isStuckIndTy at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, hind⟩ := h
+    cases hf : fe₁.find? c with
+    | none => simp [hf] at hind
+    | some ci =>
+      cases ci with
+      | indInfo cv nP =>
+        have hf2 := hExt c _ hf
+        refine ⟨?_, us, rfl⟩
+        unfold isWhnfStuck
+        dsimp only
+        rw [hf2]
+      | _ => simp [hf] at hind
+  | app f a =>
+    unfold isStuckIndTy at h
+    dsimp only at h
+    cases hfn : Expr.getAppFn f with
+    | const c us =>
+      rw [hfn] at h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, hind⟩, hnat⟩ := h
+      cases hf : fe₁.find? c with
+      | none => simp [hf] at hind
+      | some ci =>
+        cases ci with
+        | indInfo cv nP =>
+          have hf2 := hExt c _ hf
+          refine ⟨?_, us, by simp [Expr.getAppFn, hfn]⟩
+          simp only [isWhnfStuck, hfn, hf2]
+          rcases Bool.or_eq_true _ _ |>.mp hnat with hus | hcn
+          · simp [hus]
+          · simp only [Bool.and_eq_true, bne_iff_ne] at hcn
+            by_cases hus2 : (!us.isEmpty) = true
+            · simp [hus2]
+            · simp only [hus2, Bool.false_eq_true, ↓reduceIte]
+              split
+              · exact absurd rfl hcn.1
+              · exact hcn.2
+        | _ => simp [hf] at hind
+    | _ => rw [hfn] at h; cases h
+  | _ => simp [isStuckIndTy] at h
+
 theorem constsResolveFC_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
     {e : Expr .anon} (h : constsResolveFC fe₁ e = true) : constsResolveFC fe₂ e = true := by
   unfold constsResolveFC at h ⊢
   rw [Expr.resBool_eq] at h ⊢
   exact constsResolveFP_mono hExt e h
+
+/-! ## Untrusted Window-Local Hints + O(1) Commit-Time Validator (`CommitCheck`) -/
+
+/-- Minimal commit-time side checks emitted when `annotPure` resolves a
+same-window constant's `PropWhen` or structure projection via untrusted
+`WinHints`. Validated in O(1) against live `fe` at commit time. -/
+private inductive CommitCheck where
+  | piPW (e : Expr .anon) (pw : PropWhen)
+  | lamPW (e : Expr .anon) (pw : PropWhen)
+  | projFvar (sn : Key .anon) (i : Nat) (ty : Expr .anon)
+  | hasConst (k : Key .anon)
+
+private def CommitCheck.holds (fe : FEnv .anon) : CommitCheck → Bool
+  | .piPW e pw => typeSortPWF fe e == some pw
+  | .lamPW e pw => proofPWF fe e == some pw
+  | .projFvar sn i ty =>
+    isStuckIndTy fe sn ty &&
+    match fe.findProj? sn i with
+    | some entry => (Expr.getAppArgsC ty).length == entry.numParams
+    | none => false
+  | .hasConst k => (fe.find? k).isSome
+
+private def checksHold (fe : FEnv .anon) (cs : List CommitCheck) : Bool :=
+  cs.all (CommitCheck.holds fe)
+
+private theorem checksHold_cons (fe : FEnv .anon) (c : CommitCheck) (cs : List CommitCheck) :
+    checksHold fe (c :: cs) = (c.holds fe && checksHold fe cs) :=
+  List.all_cons
+
+/-- DAG-memoized collector of constants missing from `fe`, replacing full
+`constsResolveFC fe` re-walks in serial `commitWindow` with O(1) `.hasConst`
+checks against live `fe`. -/
+private def constsResolveCollectGo (fe : FEnv .anon) :
+    Expr .anon → Std.HashSet (Expr .anon) → List CommitCheck →
+    Option (Std.HashSet (Expr .anon) × List CommitCheck)
+  | .bvar _, seen, chks | .sort _, seen, chks => some (seen, chks)
+  | .const n _, seen, chks =>
+    if (fe.find? n).isSome then some (seen, chks)
+    else some (seen, .hasConst n :: chks)
+  | .lit (.natVal _), seen, chks =>
+    if constsResolveFP fe (.lit (.natVal 0)) then some (seen, chks) else none
+  | .lit (.strVal _), seen, chks =>
+    if constsResolveFP fe (.lit (.strVal "")) then some (seen, chks) else none
+  | .fvar idx ty, seen, chks =>
+    let e := .fvar idx ty
+    if seen.contains e then some (seen, chks)
+    else
+      match constsResolveCollectGo fe ty seen chks with
+      | none => none
+      | some (s', c') => some (s'.insert e, c')
+  | .app f a, seen, chks =>
+    let e := .app f a
+    if seen.contains e then some (seen, chks)
+    else
+      match constsResolveCollectGo fe f seen chks with
+      | none => none
+      | some (s1, c1) =>
+        match constsResolveCollectGo fe a s1 c1 with
+        | none => none
+        | some (s2, c2) => some (s2.insert e, c2)
+  | .lam ty body mb, seen, chks =>
+    let e := .lam ty body mb
+    if seen.contains e then some (seen, chks)
+    else
+      match constsResolveCollectGo fe ty seen chks with
+      | none => none
+      | some (s1, c1) =>
+        match constsResolveCollectGo fe body s1 c1 with
+        | none => none
+        | some (s2, c2) => some (s2.insert e, c2)
+  | .forallE ty body mb, seen, chks =>
+    let e := .forallE ty body mb
+    if seen.contains e then some (seen, chks)
+    else
+      match constsResolveCollectGo fe ty seen chks with
+      | none => none
+      | some (s1, c1) =>
+        match constsResolveCollectGo fe body s1 c1 with
+        | none => none
+        | some (s2, c2) => some (s2.insert e, c2)
+  | .letE ty val body nd, seen, chks =>
+    let e := .letE ty val body nd
+    if seen.contains e then some (seen, chks)
+    else
+      match constsResolveCollectGo fe ty seen chks with
+      | none => none
+      | some (s1, c1) =>
+        match constsResolveCollectGo fe val s1 c1 with
+        | none => none
+        | some (s2, c2) =>
+          match constsResolveCollectGo fe body s2 c2 with
+          | none => none
+          | some (s3, c3) => some (s3.insert e, c3)
+  | .proj sn i sub, seen, chks =>
+    let e := .proj sn i sub
+    if seen.contains e then some (seen, chks)
+    else
+      let c0 := if (fe.find? sn).isSome then chks else .hasConst sn :: chks
+      match constsResolveCollectGo fe sub seen c0 with
+      | none => none
+      | some (s', c') => some (s'.insert e, c')
+
+private theorem seen_insert_inv {fe₂ : FEnv .anon} {seen : Std.HashSet (Expr .anon)}
+    {e : Expr .anon} (hSeen : ∀ x, x ∈ seen → constsResolveFP fe₂ x = true)
+    (he : constsResolveFP fe₂ e = true) :
+    ∀ x, x ∈ seen.insert e → constsResolveFP fe₂ x = true := by
+  intro x hx
+  rw [Std.HashSet.mem_insert] at hx
+  rcases hx with hEq | hOld
+  · rw [← beq_iff_eq.mp hEq]; exact he
+  · exact hSeen x hOld
+
+private theorem constsResolveCollectGo_sound {fe₁ : FEnv .anon} :
+    ∀ (e : Expr .anon) (seen : Std.HashSet (Expr .anon)) (chks : List CommitCheck)
+      (seen' : Std.HashSet (Expr .anon)) (chks' : List CommitCheck),
+      constsResolveCollectGo fe₁ e seen chks = some (seen', chks') →
+      (∀ fe₂, checksHold fe₂ chks' = true → checksHold fe₂ chks = true) ∧
+      (∀ fe₂, FEnvExt fe₁ fe₂ →
+        (∀ x, x ∈ seen → constsResolveFP fe₂ x = true) →
+        checksHold fe₂ chks' = true →
+        constsResolveFP fe₂ e = true ∧ ∀ x, x ∈ seen' → constsResolveFP fe₂ x = true)
+  | .bvar _, seen, chks, seen', chks', h => by
+    simp only [constsResolveCollectGo, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨rfl, hS⟩⟩
+  | .sort _, seen, chks, seen', chks', h => by
+    simp only [constsResolveCollectGo, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨rfl, hS⟩⟩
+  | .const n _, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h
+    cases hf : (fe₁.find? n).isSome with
+    | true =>
+      simp only [hf, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun fe₂ hExt hS _ => ⟨isSome_mono hExt n hf, hS⟩⟩
+    | false =>
+      simp only [hf, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨fun fe₂ hc => (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hc)).2,
+              fun fe₂ _ hS hc => ⟨?_, hS⟩⟩
+      exact (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hc)).1
+  | .lit (.natVal n), seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h
+    cases hn : constsResolveFP fe₁ (.lit (.natVal 0)) with
+    | true =>
+      simp only [hn, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun fe₂ hExt hS _ =>
+        ⟨by simpa [constsResolveFP] using constsResolveFP_mono hExt _ hn, hS⟩⟩
+    | false => simp [hn] at h
+  | .lit (.strVal s), seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h
+    cases hs : constsResolveFP fe₁ (.lit (.strVal "")) with
+    | true =>
+      simp only [hs, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun fe₂ hExt hS _ =>
+        ⟨by simpa [constsResolveFP] using constsResolveFP_mono hExt _ hs, hS⟩⟩
+    | false => simp [hs] at h
+  | .fvar idx ty, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h; dsimp only at h
+    cases hm : seen.contains (.fvar idx ty) with
+    | true =>
+      simp only [hm, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨hS _ (Std.HashSet.mem_iff_contains.mpr hm), hS⟩⟩
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : constsResolveCollectGo fe₁ ty seen chks with
+      | none => rw [h1] at h; cases h
+      | some p1 =>
+        obtain ⟨s1, c1⟩ := p1
+        obtain ⟨hM1, hS1⟩ := constsResolveCollectGo_sound ty seen chks s1 c1 h1
+        rw [h1] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        refine ⟨hM1, fun fe₂ hExt hS hc => ?_⟩
+        obtain ⟨hty, hS1'⟩ := hS1 fe₂ hExt hS hc
+        exact ⟨hty, seen_insert_inv hS1' hty⟩
+  | .app f a, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h; dsimp only at h
+    cases hm : seen.contains (.app f a) with
+    | true =>
+      simp only [hm, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨hS _ (Std.HashSet.mem_iff_contains.mpr hm), hS⟩⟩
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : constsResolveCollectGo fe₁ f seen chks with
+      | none => rw [h1] at h; cases h
+      | some p1 =>
+        obtain ⟨s1, c1⟩ := p1
+        rw [h1] at h; dsimp only at h
+        cases h2 : constsResolveCollectGo fe₁ a s1 c1 with
+        | none => rw [h2] at h; cases h
+        | some p2 =>
+          obtain ⟨s2, c2⟩ := p2
+          obtain ⟨hM1, hS1⟩ := constsResolveCollectGo_sound f seen chks s1 c1 h1
+          obtain ⟨hM2, hS2⟩ := constsResolveCollectGo_sound a s1 c1 s2 c2 h2
+          rw [h2] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          refine ⟨fun fe₂ hc => hM1 fe₂ (hM2 fe₂ hc), fun fe₂ hExt hS hc => ?_⟩
+          obtain ⟨hf, hS1'⟩ := hS1 fe₂ hExt hS (hM2 fe₂ hc)
+          obtain ⟨ha, hS2'⟩ := hS2 fe₂ hExt hS1' hc
+          have he : constsResolveFP fe₂ (.app f a) = true := by
+            simp [constsResolveFP, hf, ha]
+          exact ⟨he, seen_insert_inv hS2' he⟩
+  | .lam ty body mb, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h; dsimp only at h
+    cases hm : seen.contains (.lam ty body mb) with
+    | true =>
+      simp only [hm, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨hS _ (Std.HashSet.mem_iff_contains.mpr hm), hS⟩⟩
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : constsResolveCollectGo fe₁ ty seen chks with
+      | none => rw [h1] at h; cases h
+      | some p1 =>
+        obtain ⟨s1, c1⟩ := p1
+        rw [h1] at h; dsimp only at h
+        cases h2 : constsResolveCollectGo fe₁ body s1 c1 with
+        | none => rw [h2] at h; cases h
+        | some p2 =>
+          obtain ⟨s2, c2⟩ := p2
+          obtain ⟨hM1, hS1⟩ := constsResolveCollectGo_sound ty seen chks s1 c1 h1
+          obtain ⟨hM2, hS2⟩ := constsResolveCollectGo_sound body s1 c1 s2 c2 h2
+          rw [h2] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          refine ⟨fun fe₂ hc => hM1 fe₂ (hM2 fe₂ hc), fun fe₂ hExt hS hc => ?_⟩
+          obtain ⟨hty, hS1'⟩ := hS1 fe₂ hExt hS (hM2 fe₂ hc)
+          obtain ⟨hb, hS2'⟩ := hS2 fe₂ hExt hS1' hc
+          have he : constsResolveFP fe₂ (.lam ty body mb) = true := by
+            simp [constsResolveFP, hty, hb]
+          exact ⟨he, seen_insert_inv hS2' he⟩
+  | .forallE ty body mb, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h; dsimp only at h
+    cases hm : seen.contains (.forallE ty body mb) with
+    | true =>
+      simp only [hm, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨hS _ (Std.HashSet.mem_iff_contains.mpr hm), hS⟩⟩
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : constsResolveCollectGo fe₁ ty seen chks with
+      | none => rw [h1] at h; cases h
+      | some p1 =>
+        obtain ⟨s1, c1⟩ := p1
+        rw [h1] at h; dsimp only at h
+        cases h2 : constsResolveCollectGo fe₁ body s1 c1 with
+        | none => rw [h2] at h; cases h
+        | some p2 =>
+          obtain ⟨s2, c2⟩ := p2
+          obtain ⟨hM1, hS1⟩ := constsResolveCollectGo_sound ty seen chks s1 c1 h1
+          obtain ⟨hM2, hS2⟩ := constsResolveCollectGo_sound body s1 c1 s2 c2 h2
+          rw [h2] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          refine ⟨fun fe₂ hc => hM1 fe₂ (hM2 fe₂ hc), fun fe₂ hExt hS hc => ?_⟩
+          obtain ⟨hty, hS1'⟩ := hS1 fe₂ hExt hS (hM2 fe₂ hc)
+          obtain ⟨hb, hS2'⟩ := hS2 fe₂ hExt hS1' hc
+          have he : constsResolveFP fe₂ (.forallE ty body mb) = true := by
+            simp [constsResolveFP, hty, hb]
+          exact ⟨he, seen_insert_inv hS2' he⟩
+  | .letE ty val body nd, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h; dsimp only at h
+    cases hm : seen.contains (.letE ty val body nd) with
+    | true =>
+      simp only [hm, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨hS _ (Std.HashSet.mem_iff_contains.mpr hm), hS⟩⟩
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : constsResolveCollectGo fe₁ ty seen chks with
+      | none => rw [h1] at h; cases h
+      | some p1 =>
+        obtain ⟨s1, c1⟩ := p1
+        rw [h1] at h; dsimp only at h
+        cases h2 : constsResolveCollectGo fe₁ val s1 c1 with
+        | none => rw [h2] at h; cases h
+        | some p2 =>
+          obtain ⟨s2, c2⟩ := p2
+          rw [h2] at h; dsimp only at h
+          cases h3 : constsResolveCollectGo fe₁ body s2 c2 with
+          | none => rw [h3] at h; cases h
+          | some p3 =>
+            obtain ⟨s3, c3⟩ := p3
+            obtain ⟨hM1, hS1⟩ := constsResolveCollectGo_sound ty seen chks s1 c1 h1
+            obtain ⟨hM2, hS2⟩ := constsResolveCollectGo_sound val s1 c1 s2 c2 h2
+            obtain ⟨hM3, hS3⟩ := constsResolveCollectGo_sound body s2 c2 s3 c3 h3
+            rw [h3] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            refine ⟨fun fe₂ hc => hM1 fe₂ (hM2 fe₂ (hM3 fe₂ hc)), fun fe₂ hExt hS hc => ?_⟩
+            obtain ⟨hty, hS1'⟩ := hS1 fe₂ hExt hS (hM2 fe₂ (hM3 fe₂ hc))
+            obtain ⟨hv, hS2'⟩ := hS2 fe₂ hExt hS1' (hM3 fe₂ hc)
+            obtain ⟨hb, hS3'⟩ := hS3 fe₂ hExt hS2' hc
+            have he : constsResolveFP fe₂ (.letE ty val body nd) = true := by
+              simp [constsResolveFP, hty, hv, hb]
+            exact ⟨he, seen_insert_inv hS3' he⟩
+  | .proj sn i sub, seen, chks, seen', chks', h => by
+    unfold constsResolveCollectGo at h; dsimp only at h
+    cases hm : seen.contains (.proj sn i sub) with
+    | true =>
+      simp only [hm, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ hc => hc, fun _ _ hS _ => ⟨hS _ (Std.HashSet.mem_iff_contains.mpr hm), hS⟩⟩
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : constsResolveCollectGo fe₁ sub seen (if (fe₁.find? sn).isSome then chks else .hasConst sn :: chks) with
+      | none => rw [h1] at h; cases h
+      | some p1 =>
+        obtain ⟨s1, c1⟩ := p1
+        obtain ⟨hM1, hS1⟩ := constsResolveCollectGo_sound sub seen _ s1 c1 h1
+        rw [h1] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        cases hf : (fe₁.find? sn).isSome with
+        | true =>
+          simp only [hf, ↓reduceIte] at hM1
+          refine ⟨hM1, fun fe₂ hExt hS hc => ?_⟩
+          obtain ⟨hsub, hS1'⟩ := hS1 fe₂ hExt hS hc
+          have he : constsResolveFP fe₂ (.proj sn i sub) = true := by
+            simp [constsResolveFP, isSome_mono hExt sn hf, hsub]
+          exact ⟨he, seen_insert_inv hS1' he⟩
+        | false =>
+          simp only [hf, Bool.false_eq_true, ↓reduceIte] at hM1
+          refine ⟨fun fe₂ hc => (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hM1 fe₂ hc)).2,
+                  fun fe₂ hExt hS hc => ?_⟩
+          obtain ⟨hsub, hS1'⟩ := hS1 fe₂ hExt hS hc
+          have hsn : (fe₂.find? sn).isSome = true :=
+            (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hM1 fe₂ hc)).1
+          have he : constsResolveFP fe₂ (.proj sn i sub) = true := by
+            simp [constsResolveFP, hsn, hsub]
+          exact ⟨he, seen_insert_inv hS1' he⟩
+
+private theorem constsResolveFC_of_collect {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {e : Expr .anon} {chks chks' : List CommitCheck} {seen' : Std.HashSet (Expr .anon)}
+    (hCol : constsResolveCollectGo fe₁ e {} chks = some (seen', chks'))
+    (hChks : checksHold fe₂ chks' = true) :
+    constsResolveFC fe₂ e = true := by
+  have ⟨_, hS⟩ := constsResolveCollectGo_sound e {} chks seen' chks' hCol
+  have hfp := (hS fe₂ hExt (fun _ hx => by simp at hx) hChks).1
+  unfold constsResolveFC
+  rwa [Expr.resBool_eq]
+
+/-- Untrusted window-local signature table built once per wave (`< 0.5ms`) so
+`annotPure` can speculatively predict `PropWhen` and structure projections for
+constants defined earlier in the SAME wave, then validate each prediction in
+O(1) via `CommitCheck.holds` against live `fe` at commit time. -/
+private structure WinHints where
+  sigs : Std.HashMap (Key .anon) (List LevelParam × Expr .anon × Bool)
+  indParams : Std.HashMap (Key .anon) (Nat × Nat)
+
+private def WinHints.ofWindow (ds : Array (Declaration .anon)) (lo hi : Nat) : WinHints := Id.run do
+  let n := hi - lo
+  let mut sigs : Std.HashMap (Key .anon) (List LevelParam × Expr .anon × Bool) :=
+    Std.HashMap.emptyWithCapacity (n * 2)
+  let mut indParams : Std.HashMap (Key .anon) (Nat × Nat) :=
+    Std.HashMap.emptyWithCapacity 64
+  for k in [lo:hi] do
+    if hk : k < ds.size then
+      match ds[k] with
+      | .thmDecl cv _ =>
+        sigs := sigs.insert cv.name (cv.levelParams, cv.type, true)
+      | .defnDecl cv _ _ | .opaqueDecl cv _ | .axiomDecl cv =>
+        sigs := sigs.insert cv.name (cv.levelParams, cv.type, false)
+      | .indDecl block _ =>
+        let mut indName? : Option (Key .anon) := none
+        let mut indCount : Nat := 0
+        let mut ctorInfo? : Option (Nat × Nat) := none
+        let mut ctorCount : Nat := 0
+        for ci in block do
+          let cv := ci.toConstantVal
+          sigs := sigs.insert cv.name (cv.levelParams, cv.type, false)
+          match ci with
+          | .indInfo cvT _ => indName? := some cvT.name; indCount := indCount + 1
+          | .ctorInfo _ nP nF => ctorInfo? := some (nP, nF); ctorCount := ctorCount + 1
+          | _ => pure ()
+        if indCount == 1 && ctorCount == 1 then
+          if let (some nm, some npf) := (indName?, ctorInfo?) then
+            indParams := indParams.insert nm npf
+      | _ => pure ()
+  return { sigs, indParams }
+
+private def peelPisToLeaf : Expr .anon → List (Expr .anon) → Expr .anon × List (Expr .anon)
+  | .forallE ty body _, bvars => peelPisToLeaf body (ty :: bvars)
+  | e, bvars => (e, bvars)
+
+private def peelNPis : Nat → Expr .anon → Expr .anon
+  | 0, e => e
+  | n + 1, .forallE _ body _ => peelNPis n body
+  | _, e => e
+
+private def rawSortPW (e : Expr .anon) : Option PropWhen :=
+  let (leaf, _) := peelPisToLeaf e []
+  match leaf with
+  | .sort u => some (Level.zeronessOf u)
+  | _ => none
+
+private def guessTypeSortPWH (fe : FEnv .anon) (wh : WinHints) :
+    Nat → Expr .anon → List (Expr .anon) → Option PropWhen
+  | 0, _, _ => none
+  | _ + 1, T, bvars =>
+    -- Always peel raw/unannotated ∀-binders FIRST so we never read default
+    -- unannotated `m.pw = .never` off a raw `WinHints` signature!
+    let (leaf, bvars') := peelPisToLeaf T bvars
+    match leaf with
+    | .sort u => some (Level.zeronessOf u)
+    | _ =>
+      match typeSortPWF fe leaf with
+      | some pw => some pw
+      | none =>
+        match leaf.getAppFn with
+        | .const I us =>
+          match wh.sigs[I]? with
+          | some (lps, rawTy, _) =>
+            if us.length == lps.length then
+              let res := peelNPis leaf.numArgs rawTy
+              (rawSortPW res).map (Level.substPW lps us)
+            else none
+          | none => none
+        | .bvar idx =>
+          match bvars'[idx]? with
+          | some ty =>
+            let res := peelNPis leaf.numArgs ty
+            rawSortPW res
+          | none => none
+        | .fvar _ ty =>
+          let res := peelNPis leaf.numArgs ty
+          rawSortPW res
+        | _ => none
+
+private def guessProofPWH (fe : FEnv .anon) (wh : WinHints) (a : Expr .anon) : Option PropWhen :=
+  match a.getAppFn with
+  | .const c us =>
+    match wh.sigs[c]? with
+    | some (lps, rawTy, _) =>
+      if us.length == lps.length then
+        (guessTypeSortPWH fe wh 4 rawTy []).map (Level.substPW lps us)
+      else none
+    | none => none
+  | .fvar _ ty => guessTypeSortPWH fe wh 4 ty []
+  | _ => none
 
 /-! ## Pure Structural Annotation Mirror (`annotPure`) -/
 
@@ -258,508 +773,758 @@ private theorem annotateBindersOutI_eq_pure
     exact annotateBindersOutI_eq_pure mk d (pw?.map fun _ => (annotBinderMetaI pw? mb).pw)
       rest (j - 1) (mk (Expr.abstractRangeC ty' d j) cur (annotBinderMetaI pw? mb)) s
 
-private def annotPurePisWith (fe : FEnv .anon)
-    (go : Nat → Expr .anon → CState .anon → Option (Expr .anon × CState .anon)) (d : Nat) :
+private def annotPurePisWith (fe : FEnv .anon) (wh : WinHints)
+    (go : Nat → Expr .anon → CState .anon → List CommitCheck →
+      Option (Expr .anon × CState .anon × List CommitCheck)) (d : Nat) :
     Nat → Expr .anon → Nat → Array (Expr .anon) → List (AnnotBinderEntry .anon) →
-    CState .anon → Option (Expr .anon × CState .anon)
-  | 0, t, k, fvs, stk, s =>
+    CState .anon → List CommitCheck → Option (Expr .anon × CState .anon × List CommitCheck)
+  | 0, t, k, fvs, stk, s, chks =>
     let to := Expr.instantiateRev t fvs 0
-    match go (d + k) to s with
+    match go (d + k) to s chks with
     | none => none
-    | some (leaf', s₁) =>
-      match typeSortPW fe.find? leaf' with
-      | none => none
+    | some (leaf', s₁, chks₁) =>
+      match typeSortPWF fe leaf' with
       | some pw =>
         let cur := Expr.abstractRangeC leaf' d k
-        some (annotateBindersOutPure (fun ty b mb => .forallE ty b mb) d (some pw) stk (k - 1) cur, s₁)
-  | pfuel + 1, t, k, fvs, stk, s =>
+        some (annotateBindersOutPure (fun ty b mb => .forallE ty b mb) d (some pw) stk (k - 1) cur, s₁, chks₁)
+      | none =>
+        match guessTypeSortPWH fe wh 4 leaf' [] with
+        | some pw =>
+          let cur := Expr.abstractRangeC leaf' d k
+          some (annotateBindersOutPure (fun ty b mb => .forallE ty b mb) d (some pw) stk (k - 1) cur,
+            s₁, .piPW leaf' pw :: chks₁)
+        | none => none
+  | pfuel + 1, t, k, fvs, stk, s, chks =>
     match t with
     | .forallE ty body mb =>
       let tyo := Expr.instantiateRev ty fvs 0
-      match go (d + k) tyo s with
+      match go (d + k) tyo s chks with
       | none => none
-      | some (ty', s₁) =>
+      | some (ty', s₁, chks₁) =>
         let fv := Expr.fvar (d + k) ty'
-        annotPurePisWith fe go d pfuel body (k + 1) (fvs.push fv) ((ty', mb) :: stk) s₁
+        annotPurePisWith fe wh go d pfuel body (k + 1) (fvs.push fv) ((ty', mb) :: stk) s₁ chks₁
     | _ =>
       let to := Expr.instantiateRev t fvs 0
-      match go (d + k) to s with
+      match go (d + k) to s chks with
       | none => none
-      | some (leaf', s₁) =>
-        match typeSortPW fe.find? leaf' with
-        | none => none
+      | some (leaf', s₁, chks₁) =>
+        match typeSortPWF fe leaf' with
         | some pw =>
           let cur := Expr.abstractRangeC leaf' d k
-          some (annotateBindersOutPure (fun ty b mb => .forallE ty b mb) d (some pw) stk (k - 1) cur, s₁)
+          some (annotateBindersOutPure (fun ty b mb => .forallE ty b mb) d (some pw) stk (k - 1) cur, s₁, chks₁)
+        | none =>
+          match guessTypeSortPWH fe wh 4 leaf' [] with
+          | some pw =>
+            let cur := Expr.abstractRangeC leaf' d k
+            some (annotateBindersOutPure (fun ty b mb => .forallE ty b mb) d (some pw) stk (k - 1) cur,
+              s₁, .piPW leaf' pw :: chks₁)
+          | none => none
 
-private def annotPureLamsWith (fe : FEnv .anon)
-    (go : Nat → Expr .anon → CState .anon → Option (Expr .anon × CState .anon)) (d : Nat) :
+private def annotPureLamsWith (fe : FEnv .anon) (wh : WinHints)
+    (go : Nat → Expr .anon → CState .anon → List CommitCheck →
+      Option (Expr .anon × CState .anon × List CommitCheck)) (d : Nat) :
     Nat → Expr .anon → Nat → Array (Expr .anon) → List (AnnotBinderEntry .anon) →
-    CState .anon → Option (Expr .anon × CState .anon)
-  | 0, t, k, fvs, stk, s =>
+    CState .anon → List CommitCheck → Option (Expr .anon × CState .anon × List CommitCheck)
+  | 0, t, k, fvs, stk, s, chks =>
     let to := Expr.instantiateRev t fvs 0
-    match go (d + k) to s with
+    match go (d + k) to s chks with
     | none => none
-    | some (leaf', s₁) =>
-      match proofPW fe.find? leaf' with
-      | none => none
+    | some (leaf', s₁, chks₁) =>
+      match proofPWF fe leaf' with
       | some pw =>
         let cur := Expr.abstractRangeC leaf' d k
-        some (annotateBindersOutPure (fun ty b mb => .lam ty b mb) d (some pw) stk (k - 1) cur, s₁)
-  | pfuel + 1, t, k, fvs, stk, s =>
+        some (annotateBindersOutPure (fun ty b mb => .lam ty b mb) d (some pw) stk (k - 1) cur, s₁, chks₁)
+      | none =>
+        match guessProofPWH fe wh leaf' with
+        | some pw =>
+          let cur := Expr.abstractRangeC leaf' d k
+          some (annotateBindersOutPure (fun ty b mb => .lam ty b mb) d (some pw) stk (k - 1) cur,
+            s₁, .lamPW leaf' pw :: chks₁)
+        | none => none
+  | pfuel + 1, t, k, fvs, stk, s, chks =>
     match t with
     | .lam ty body mb =>
       let tyo := Expr.instantiateRev ty fvs 0
-      match go (d + k) tyo s with
+      match go (d + k) tyo s chks with
       | none => none
-      | some (ty', s₁) =>
+      | some (ty', s₁, chks₁) =>
         let fv := Expr.fvar (d + k) ty'
-        annotPureLamsWith fe go d pfuel body (k + 1) (fvs.push fv) ((ty', mb) :: stk) s₁
+        annotPureLamsWith fe wh go d pfuel body (k + 1) (fvs.push fv) ((ty', mb) :: stk) s₁ chks₁
     | _ =>
       let to := Expr.instantiateRev t fvs 0
-      match go (d + k) to s with
+      match go (d + k) to s chks with
       | none => none
-      | some (leaf', s₁) =>
-        match proofPW fe.find? leaf' with
-        | none => none
+      | some (leaf', s₁, chks₁) =>
+        match proofPWF fe leaf' with
         | some pw =>
           let cur := Expr.abstractRangeC leaf' d k
-          some (annotateBindersOutPure (fun ty b mb => .lam ty b mb) d (some pw) stk (k - 1) cur, s₁)
+          some (annotateBindersOutPure (fun ty b mb => .lam ty b mb) d (some pw) stk (k - 1) cur, s₁, chks₁)
+        | none =>
+          match guessProofPWH fe wh leaf' with
+          | some pw =>
+            let cur := Expr.abstractRangeC leaf' d k
+            some (annotateBindersOutPure (fun ty b mb => .lam ty b mb) d (some pw) stk (k - 1) cur,
+              s₁, .lamPW leaf' pw :: chks₁)
+          | none => none
 
 /-- Pure structural mirror of `(coreKnotI .verified fe fuel).annotate` on `.anon`.
-Returns `none` on `.letE`, `.proj`, unknown `typeSortPW`/`proofPW`, or errors. -/
-private def annotPure (fe : FEnv .anon) : Nat → Nat → Expr .anon →
-    CState .anon → Option (Expr .anon × CState .anon)
-  | 0, _, _, _ => none
-  | fuel + 1, d, e, s =>
+Speculatively resolves same-window `PropWhen` and `.proj` on `.fvar` using untrusted
+`wh : WinHints` and emits `CommitCheck`s validated in O(1) against live `fe`. -/
+private def annotPure (fe : FEnv .anon) (wh : WinHints) : Nat → Nat → Expr .anon →
+    CState .anon → List CommitCheck → Option (Expr .anon × CState .anon × List CommitCheck)
+  | 0, _, _, _, _ => none
+  | fuel + 1, d, e, s, chks =>
     match e with
-    | .bvar _ | .sort _ | .const .. => some (e, s)
-    | .fvar idx _ => if idx < d then some (e, s) else none
-    | .lit (.natVal _) => if natLitSupportedF fe then some (e, s) else none
-    | .lit (.strVal _) => if strLitSupportedF fe then some (e, s) else none
+    | .bvar _ | .sort _ | .const .. => some (e, s, chks)
+    | .fvar idx _ => if idx < d then some (e, s, chks) else none
+    | .lit (.natVal _) => if natLitSupportedF fe then some (e, s, chks) else none
+    | .lit (.strVal _) => if strLitSupportedF fe then some (e, s, chks) else none
     | _ =>
       match s.annotC[e]? with
-      | some r => some (r, s)
+      | some r => some (r, s, chks)
       | none =>
-        let bodyRes : Option (Expr .anon × CState .anon) :=
+        let bodyRes : Option (Expr .anon × CState .anon × List CommitCheck) :=
           match e with
           | .app f a =>
-            match annotPure fe fuel d f s with
+            match annotPure fe wh fuel d f s chks with
             | none => none
-            | some (f', s₁) =>
-              match annotPure fe fuel d a s₁ with
+            | some (f', s₁, chks₁) =>
+              match annotPure fe wh fuel d a s₁ chks₁ with
               | none => none
-              | some (a', s₂) => some (.app f' a', s₂)
+              | some (a', s₂, chks₂) => some (.app f' a', s₂, chks₂)
           | .forallE ty body mb =>
-            match annotPure fe fuel d ty s with
+            match annotPure fe wh fuel d ty s chks with
             | none => none
-            | some (ty', s₁) =>
+            | some (ty', s₁, chks₁) =>
               let fv := Expr.fvar d ty'
               let pfuel := peelFuelTo true s₁.annotC peelFuel body 0
-              annotPurePisWith fe (annotPure fe fuel) d pfuel body 1 #[fv] [(ty', mb)] s₁
+              annotPurePisWith fe wh (annotPure fe wh fuel) d pfuel body 1 #[fv] [(ty', mb)] s₁ chks₁
           | .lam ty body mb =>
             if e.bvarB = 0 then
-              match annotPure fe fuel d ty s with
+              match annotPure fe wh fuel d ty s chks with
               | none => none
-              | some (ty', s₁) =>
+              | some (ty', s₁, chks₁) =>
                 let fv := Expr.fvar d ty'
                 let pfuel := peelFuelTo false s₁.annotC peelFuel body 0
-                annotPureLamsWith fe (annotPure fe fuel) d pfuel body 1 #[fv] [(ty', mb)] s₁
+                annotPureLamsWith fe wh (annotPure fe wh fuel) d pfuel body 1 #[fv] [(ty', mb)] s₁ chks₁
             else
-              match annotPure fe fuel d ty s with
+              match annotPure fe wh fuel d ty s chks with
               | none => none
-              | some (ty', s₁) =>
+              | some (ty', s₁, chks₁) =>
                 let fv := Expr.fvar d ty'
                 let ob := Expr.instantiate1C body fv 0
-                match annotPure fe fuel (d + 1) ob s₁ with
+                match annotPure fe wh fuel (d + 1) ob s₁ chks₁ with
                 | none => none
-                | some (body', s₂) =>
+                | some (body', s₂, chks₂) =>
                   let bAbs := Expr.abstract1C body' d
                   if !pwWritten mb.pw then
-                    match proofPW fe.find? body' with
-                    | some pw => some (.lam ty' bAbs (mb.withPw pw), s₂)
-                    | none => none
+                    match proofPWF fe body' with
+                    | some pw => some (.lam ty' bAbs (mb.withPw pw), s₂, chks₂)
+                    | none =>
+                      match guessProofPWH fe wh body' with
+                      | some pw => some (.lam ty' bAbs (mb.withPw pw), s₂, .lamPW body' pw :: chks₂)
+                      | none => none
                   else
-                    some (.lam ty' bAbs (mb.withPw mb.pw), s₂)
+                    some (.lam ty' bAbs (mb.withPw mb.pw), s₂, chks₂)
+          | .proj sn i pe =>
+            match fuel with
+            | 0 => none
+            | _ + 1 =>
+              match annotPure fe wh fuel d pe s chks with
+              | none => none
+              | some (e', s₁, chks₁) =>
+                match e' with
+                | .fvar idx ty =>
+                  if idx < d then
+                    if isStuckIndTy fe sn ty then
+                      match fe.findProj? sn i with
+                      | some entry =>
+                        if (Expr.getAppArgsC ty).length == entry.numParams then
+                          some (.proj sn i e', s₁, chks₁)
+                        else none
+                      | none => none
+                    else
+                      match wh.indParams[sn]? with
+                      | some (nP, nF) =>
+                        if i < nF && (Expr.getAppArgsC ty).length == nP then
+                          match ty.getAppFn with
+                          | .const c _ =>
+                            if c == sn then some (.proj sn i e', s₁, .projFvar sn i ty :: chks₁)
+                            else none
+                          | _ => none
+                        else none
+                      | none => none
+                  else none
+                | _ => none
           | _ => none
         match bodyRes with
         | none => none
-        | some (r, s₁) =>
+        | some (r, s₁, chks₁) =>
           let mp := s₁.annotC
           let s₁ := { s₁ with annotC := ∅ }
-          some (r, { s₁ with annotC := mp.insert e r })
+          some (r, { s₁ with annotC := mp.insert e r }, chks₁)
 
-private theorem annotPurePisWith_core {fe : FEnv .anon}
-    {go : Nat → Expr .anon → CState .anon → Option (Expr .anon × CState .anon)}
-    (hgo : ∀ d e s r s', go d e s = some (r, s') → s'.core = s.core)
+private theorem annotPurePisWith_core_chks {fe : FEnv .anon} {wh : WinHints}
+    {go : Nat → Expr .anon → CState .anon → List CommitCheck →
+      Option (Expr .anon × CState .anon × List CommitCheck)}
+    (hgo : ∀ d e s chks r s' chks', go d e s chks = some (r, s', chks') →
+      s'.core = s.core ∧ ∀ fe₂, checksHold fe₂ chks' = true → checksHold fe₂ chks = true)
     {d : Nat} :
-    ∀ pfuel t k fvs stk s r s',
-      annotPurePisWith fe go d pfuel t k fvs stk s = some (r, s') → s'.core = s.core
-  | 0, t, k, fvs, stk, s, r, s', h => by
-    unfold annotPurePisWith at h
-    dsimp only at h
-    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s with
+    ∀ pfuel t k fvs stk s chks r s' chks',
+      annotPurePisWith fe wh go d pfuel t k fvs stk s chks = some (r, s', chks') →
+      s'.core = s.core ∧ ∀ fe₂, checksHold fe₂ chks' = true → checksHold fe₂ chks = true
+  | 0, t, k, fvs, stk, s, chks, r, s', chks', h => by
+    unfold annotPurePisWith at h; dsimp only at h
+    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s chks with
     | none => simp [hg] at h
     | some p =>
-      obtain ⟨leaf', s₁⟩ := p
+      obtain ⟨leaf', s₁, chks₁⟩ := p
       rw [hg] at h; dsimp only at h
-      cases hpw : typeSortPW fe.find? leaf' with
-      | none => simp [hpw] at h
+      obtain ⟨hc, hk⟩ := hgo _ _ _ _ _ _ _ hg
+      cases hpw : typeSortPWF fe leaf' with
       | some pw =>
-        rw [hpw] at h
-        simp only [Option.some.injEq, Prod.mk.injEq] at h
-        rw [← h.2]
-        exact hgo _ _ _ _ _ hg
-  | pfuel + 1, t, k, fvs, stk, s, r, s', h => by
+        rw [hpw] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨hc, hk⟩
+      | none =>
+        rw [hpw] at h; dsimp only at h
+        cases hgp : guessTypeSortPWH fe wh 4 leaf' [] with
+        | none => simp [hgp] at h
+        | some pw =>
+          rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, rfl, rfl⟩ := h
+          exact ⟨hc, fun fe₂ hh => hk fe₂ (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hh)).2⟩
+  | pfuel + 1, t, k, fvs, stk, s, chks, r, s', chks', h => by
     unfold annotPurePisWith at h
     cases t with
     | forallE ty body mb =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s chks with
       | none => simp [hg] at h
       | some p =>
-        obtain ⟨ty', s₁⟩ := p
+        obtain ⟨ty', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
-        exact (annotPurePisWith_core hgo pfuel body (k + 1) _ _ s₁ r s' h).trans
-          (hgo _ _ _ _ _ hg)
+        obtain ⟨hc1, hk1⟩ := hgo _ _ _ _ _ _ _ hg
+        obtain ⟨hc2, hk2⟩ := annotPurePisWith_core_chks hgo pfuel body (k + 1) _ _ s₁ chks₁ r s' chks' h
+        exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
     | _ =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s chks with
       | none => rw [hg] at h; cases h
       | some p =>
-        obtain ⟨leaf', s₁⟩ := p
+        obtain ⟨leaf', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
-        cases hpw : typeSortPW fe.find? leaf' with
-        | none => rw [hpw] at h; cases h
+        obtain ⟨hc, hk⟩ := hgo _ _ _ _ _ _ _ hg
+        cases hpw : typeSortPWF fe leaf' with
         | some pw =>
-          rw [hpw] at h
-          simp only [Option.some.injEq, Prod.mk.injEq] at h
-          rw [← h.2]
-          exact hgo _ _ _ _ _ hg
+          rw [hpw] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, rfl, rfl⟩ := h; exact ⟨hc, hk⟩
+        | none =>
+          rw [hpw] at h; dsimp only at h
+          cases hgp : guessTypeSortPWH fe wh 4 leaf' [] with
+          | none => rw [hgp] at h; cases h
+          | some pw =>
+            rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨_, rfl, rfl⟩ := h
+            exact ⟨hc, fun fe₂ hh => hk fe₂ (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hh)).2⟩
 
-private theorem annotPureLamsWith_core {fe : FEnv .anon}
-    {go : Nat → Expr .anon → CState .anon → Option (Expr .anon × CState .anon)}
-    (hgo : ∀ d e s r s', go d e s = some (r, s') → s'.core = s.core)
+private theorem annotPureLamsWith_core_chks {fe : FEnv .anon} {wh : WinHints}
+    {go : Nat → Expr .anon → CState .anon → List CommitCheck →
+      Option (Expr .anon × CState .anon × List CommitCheck)}
+    (hgo : ∀ d e s chks r s' chks', go d e s chks = some (r, s', chks') →
+      s'.core = s.core ∧ ∀ fe₂, checksHold fe₂ chks' = true → checksHold fe₂ chks = true)
     {d : Nat} :
-    ∀ pfuel t k fvs stk s r s',
-      annotPureLamsWith fe go d pfuel t k fvs stk s = some (r, s') → s'.core = s.core
-  | 0, t, k, fvs, stk, s, r, s', h => by
-    unfold annotPureLamsWith at h
-    dsimp only at h
-    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s with
+    ∀ pfuel t k fvs stk s chks r s' chks',
+      annotPureLamsWith fe wh go d pfuel t k fvs stk s chks = some (r, s', chks') →
+      s'.core = s.core ∧ ∀ fe₂, checksHold fe₂ chks' = true → checksHold fe₂ chks = true
+  | 0, t, k, fvs, stk, s, chks, r, s', chks', h => by
+    unfold annotPureLamsWith at h; dsimp only at h
+    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s chks with
     | none => simp [hg] at h
     | some p =>
-      obtain ⟨leaf', s₁⟩ := p
+      obtain ⟨leaf', s₁, chks₁⟩ := p
       rw [hg] at h; dsimp only at h
-      cases hpw : proofPW fe.find? leaf' with
-      | none => simp [hpw] at h
+      obtain ⟨hc, hk⟩ := hgo _ _ _ _ _ _ _ hg
+      cases hpw : proofPWF fe leaf' with
       | some pw =>
-        rw [hpw] at h
-        simp only [Option.some.injEq, Prod.mk.injEq] at h
-        rw [← h.2]
-        exact hgo _ _ _ _ _ hg
-  | pfuel + 1, t, k, fvs, stk, s, r, s', h => by
+        rw [hpw] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨hc, hk⟩
+      | none =>
+        rw [hpw] at h; dsimp only at h
+        cases hgp : guessProofPWH fe wh leaf' with
+        | none => simp [hgp] at h
+        | some pw =>
+          rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, rfl, rfl⟩ := h
+          exact ⟨hc, fun fe₂ hh => hk fe₂ (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hh)).2⟩
+  | pfuel + 1, t, k, fvs, stk, s, chks, r, s', chks', h => by
     unfold annotPureLamsWith at h
     cases t with
     | lam ty body mb =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s chks with
       | none => simp [hg] at h
       | some p =>
-        obtain ⟨ty', s₁⟩ := p
+        obtain ⟨ty', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
-        exact (annotPureLamsWith_core hgo pfuel body (k + 1) _ _ s₁ r s' h).trans
-          (hgo _ _ _ _ _ hg)
+        obtain ⟨hc1, hk1⟩ := hgo _ _ _ _ _ _ _ hg
+        obtain ⟨hc2, hk2⟩ := annotPureLamsWith_core_chks hgo pfuel body (k + 1) _ _ s₁ chks₁ r s' chks' h
+        exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
     | _ =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s chks with
       | none => rw [hg] at h; cases h
       | some p =>
-        obtain ⟨leaf', s₁⟩ := p
+        obtain ⟨leaf', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
-        cases hpw : proofPW fe.find? leaf' with
-        | none => rw [hpw] at h; cases h
+        obtain ⟨hc, hk⟩ := hgo _ _ _ _ _ _ _ hg
+        cases hpw : proofPWF fe leaf' with
         | some pw =>
-          rw [hpw] at h
-          simp only [Option.some.injEq, Prod.mk.injEq] at h
-          rw [← h.2]
-          exact hgo _ _ _ _ _ hg
+          rw [hpw] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, rfl, rfl⟩ := h; exact ⟨hc, hk⟩
+        | none =>
+          rw [hpw] at h; dsimp only at h
+          cases hgp : guessProofPWH fe wh leaf' with
+          | none => rw [hgp] at h; cases h
+          | some pw =>
+            rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨_, rfl, rfl⟩ := h
+            exact ⟨hc, fun fe₂ hh => hk fe₂ (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hh)).2⟩
 
-private theorem annotPure_core {fe : FEnv .anon} :
-    ∀ fuel d e s r s', annotPure fe fuel d e s = some (r, s') → s'.core = s.core
-  | 0, _, _, _, _, _, h => nomatch h
-  | fuel + 1, d, e, s, r, s', h => by
-    have ih := annotPure_core (fe := fe) fuel
+private theorem annotPure_core_chks {fe : FEnv .anon} {wh : WinHints} :
+    ∀ fuel d e s chks r s' chks',
+      annotPure fe wh fuel d e s chks = some (r, s', chks') →
+      s'.core = s.core ∧ ∀ fe₂, checksHold fe₂ chks' = true → checksHold fe₂ chks = true
+  | 0, _, _, _, _, _, _, _, h => nomatch h
+  | fuel + 1, d, e, s, chks, r, s', chks', h => by
+    have ih := annotPure_core_chks (fe := fe) (wh := wh) fuel
     unfold annotPure at h
     cases e with
     | bvar _ | sort _ | const _ _ =>
       dsimp only at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
-      exact congrArg CState.core h.2.symm
+      obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
     | fvar idx _ =>
       dsimp only at h
       split at h
       · simp only [Option.some.injEq, Prod.mk.injEq] at h
-        exact congrArg CState.core h.2.symm
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
       · cases h
     | lit l =>
       cases l with
       | natVal _ =>
         dsimp only at h; split at h
-        · simp only [Option.some.injEq, Prod.mk.injEq] at h; exact congrArg CState.core h.2.symm
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
         · cases h
       | strVal _ =>
         dsimp only at h; split at h
-        · simp only [Option.some.injEq, Prod.mk.injEq] at h; exact congrArg CState.core h.2.symm
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
         · cases h
     | app f a =>
       dsimp only at h
       cases hmem : s.annotC[Expr.app f a]? with
       | some hit =>
         rw [hmem] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
-        exact congrArg CState.core h.2.symm
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
       | none =>
         rw [hmem] at h; dsimp only at h
-        cases hf : annotPure fe fuel d f s with
+        cases hf : annotPure fe wh fuel d f s chks with
         | none => rw [hf] at h; cases h
         | some pf =>
-          obtain ⟨f', s₁⟩ := pf
+          obtain ⟨f', s₁, chks₁⟩ := pf
           rw [hf] at h; dsimp only at h
-          cases ha : annotPure fe fuel d a s₁ with
+          cases ha : annotPure fe wh fuel d a s₁ chks₁ with
           | none => rw [ha] at h; cases h
           | some pa =>
-            obtain ⟨a', s₂⟩ := pa
+            obtain ⟨a', s₂, chks₂⟩ := pa
             rw [ha] at h; dsimp only at h
             simp only [Option.some.injEq, Prod.mk.injEq] at h
-            rw [← h.2]
-            exact (ih _ _ _ _ _ ha).trans (ih _ _ _ _ _ hf)
+            obtain ⟨_, rfl, rfl⟩ := h
+            obtain ⟨hc1, hk1⟩ := ih _ _ _ _ _ _ _ hf
+            obtain ⟨hc2, hk2⟩ := ih _ _ _ _ _ _ _ ha
+            exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
     | forallE ty body mb =>
       dsimp only at h
       cases hmem : s.annotC[Expr.forallE ty body mb]? with
       | some hit =>
         rw [hmem] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
-        exact congrArg CState.core h.2.symm
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
       | none =>
         rw [hmem] at h; dsimp only at h
-        cases hty : annotPure fe fuel d ty s with
+        cases hty : annotPure fe wh fuel d ty s chks with
         | none => rw [hty] at h; cases h
         | some pty =>
-          obtain ⟨ty', s₁⟩ := pty
+          obtain ⟨ty', s₁, chks₁⟩ := pty
           rw [hty] at h; dsimp only at h
-          cases hpi : annotPurePisWith fe (annotPure fe fuel) d
-              (peelFuelTo true s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ with
+          cases hpi : annotPurePisWith fe wh (annotPure fe wh fuel) d
+              (peelFuelTo true s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ chks₁ with
           | none => rw [hpi] at h; cases h
           | some ppi =>
-            obtain ⟨res, s₂⟩ := ppi
+            obtain ⟨res, s₂, chks₂⟩ := ppi
             rw [hpi] at h; dsimp only at h
             simp only [Option.some.injEq, Prod.mk.injEq] at h
-            rw [← h.2]
-            exact (annotPurePisWith_core ih _ _ _ _ _ _ _ _ hpi).trans (ih _ _ _ _ _ hty)
+            obtain ⟨_, rfl, rfl⟩ := h
+            obtain ⟨hc1, hk1⟩ := ih _ _ _ _ _ _ _ hty
+            obtain ⟨hc2, hk2⟩ := annotPurePisWith_core_chks ih _ _ _ _ _ _ _ _ _ _ hpi
+            exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
     | lam ty body mb =>
       dsimp only at h
       cases hmem : s.annotC[Expr.lam ty body mb]? with
       | some hit =>
         rw [hmem] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
-        exact congrArg CState.core h.2.symm
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
       | none =>
         rw [hmem] at h; dsimp only at h
         by_cases hbb : (Expr.lam ty body mb).bvarB = 0
         · simp only [hbb, ↓reduceIte] at h
-          cases hty : annotPure fe fuel d ty s with
+          cases hty : annotPure fe wh fuel d ty s chks with
           | none => rw [hty] at h; cases h
           | some pty =>
-            obtain ⟨ty', s₁⟩ := pty
+            obtain ⟨ty', s₁, chks₁⟩ := pty
             rw [hty] at h; dsimp only at h
-            cases hlm : annotPureLamsWith fe (annotPure fe fuel) d
-                (peelFuelTo false s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ with
+            cases hlm : annotPureLamsWith fe wh (annotPure fe wh fuel) d
+                (peelFuelTo false s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ chks₁ with
             | none => rw [hlm] at h; cases h
             | some plm =>
-              obtain ⟨res, s₂⟩ := plm
+              obtain ⟨res, s₂, chks₂⟩ := plm
               rw [hlm] at h; dsimp only at h
               simp only [Option.some.injEq, Prod.mk.injEq] at h
-              rw [← h.2]
-              exact (annotPureLamsWith_core ih _ _ _ _ _ _ _ _ hlm).trans (ih _ _ _ _ _ hty)
+              obtain ⟨_, rfl, rfl⟩ := h
+              obtain ⟨hc1, hk1⟩ := ih _ _ _ _ _ _ _ hty
+              obtain ⟨hc2, hk2⟩ := annotPureLamsWith_core_chks ih _ _ _ _ _ _ _ _ _ _ hlm
+              exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
         · simp only [hbb, ↓reduceIte] at h
-          cases hty : annotPure fe fuel d ty s with
+          cases hty : annotPure fe wh fuel d ty s chks with
           | none => rw [hty] at h; cases h
           | some pty =>
-            obtain ⟨ty', s₁⟩ := pty
+            obtain ⟨ty', s₁, chks₁⟩ := pty
             rw [hty] at h; dsimp only at h
-            cases hb : annotPure fe fuel (d + 1) (Expr.instantiate1C body (Expr.fvar d ty') 0) s₁ with
+            cases hb : annotPure fe wh fuel (d + 1) (Expr.instantiate1C body (Expr.fvar d ty') 0) s₁ chks₁ with
             | none => rw [hb] at h; cases h
             | some pb =>
-              obtain ⟨body', s₂⟩ := pb
+              obtain ⟨body', s₂, chks₂⟩ := pb
               rw [hb] at h; dsimp only at h
+              obtain ⟨hc1, hk1⟩ := ih _ _ _ _ _ _ _ hty
+              obtain ⟨hc2, hk2⟩ := ih _ _ _ _ _ _ _ hb
               by_cases hpwW : (!pwWritten mb.pw) = true
               · simp only [hpwW, ↓reduceIte] at h
-                cases hpw : proofPW fe.find? body' with
-                | none => rw [hpw] at h; cases h
+                cases hpw : proofPWF fe body' with
                 | some pw =>
                   rw [hpw] at h; dsimp only at h
                   simp only [Option.some.injEq, Prod.mk.injEq] at h
-                  rw [← h.2]
-                  exact (ih _ _ _ _ _ hb).trans (ih _ _ _ _ _ hty)
+                  obtain ⟨_, rfl, rfl⟩ := h
+                  exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
+                | none =>
+                  rw [hpw] at h; dsimp only at h
+                  cases hgp : guessProofPWH fe wh body' with
+                  | none => rw [hgp] at h; cases h
+                  | some pw =>
+                    rw [hgp] at h; dsimp only at h
+                    simp only [Option.some.injEq, Prod.mk.injEq] at h
+                    obtain ⟨_, rfl, rfl⟩ := h
+                    exact ⟨hc2.trans hc1, fun fe₂ hh =>
+                      hk1 fe₂ (hk2 fe₂ (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hh)).2)⟩
               · simp only [hpwW, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
-                rw [← h.2]
-                exact (ih _ _ _ _ _ hb).trans (ih _ _ _ _ _ hty)
+                obtain ⟨_, rfl, rfl⟩ := h
+                exact ⟨hc2.trans hc1, fun fe₂ hh => hk1 fe₂ (hk2 fe₂ hh)⟩
     | letE ty v b n =>
       dsimp only at h
       cases hmem : s.annotC[Expr.letE ty v b n]? with
       | some hit =>
         rw [hmem] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
-        exact congrArg CState.core h.2.symm
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
       | none => rw [hmem] at h; cases h
     | proj sn i sub =>
       dsimp only at h
       cases hmem : s.annotC[Expr.proj sn i sub]? with
       | some hit =>
         rw [hmem] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
-        exact congrArg CState.core h.2.symm
-      | none => rw [hmem] at h; cases h
+        obtain ⟨_, rfl, rfl⟩ := h; exact ⟨rfl, fun _ hh => hh⟩
+      | none =>
+        rw [hmem] at h; dsimp only at h
+        cases fuel with
+        | zero => simp at h
+        | succ fuel' =>
+          dsimp only at h
+          cases hsub : annotPure fe wh (fuel' + 1) d sub s chks with
+          | none => rw [hsub] at h; cases h
+          | some psub =>
+            obtain ⟨e', s₁, chks₁⟩ := psub
+            rw [hsub] at h; dsimp only at h
+            obtain ⟨hc1, hk1⟩ := ih _ _ _ _ _ _ _ hsub
+            cases e' with
+            | fvar idx ty =>
+              dsimp only at h
+              by_cases hlt : idx < d
+              · simp only [hlt, ↓reduceIte] at h
+                by_cases hst : isStuckIndTy fe sn ty = true
+                · simp only [hst, ↓reduceIte] at h
+                  cases hfp : fe.findProj? sn i with
+                  | none => rw [hfp] at h; cases h
+                  | some entry =>
+                    rw [hfp] at h; dsimp only at h
+                    by_cases hnp : ((Expr.getAppArgsC ty).length == entry.numParams) = true
+                    · simp only [hnp, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+                      obtain ⟨_, rfl, rfl⟩ := h; exact ⟨hc1, hk1⟩
+                    · simp only [hnp, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                · simp only [hst, Bool.false_eq_true, ↓reduceIte] at h
+                  cases hip : wh.indParams[sn]? with
+                  | none => rw [hip] at h; cases h
+                  | some npf =>
+                    obtain ⟨nP, nF⟩ := npf
+                    rw [hip] at h; dsimp only at h
+                    by_cases hcond : (decide (i < nF) && ((Expr.getAppArgsC ty).length == nP)) = true
+                    · simp only [hcond, ↓reduceIte] at h
+                      cases hfn : ty.getAppFn with
+                      | const c us =>
+                        rw [hfn] at h; dsimp only at h
+                        by_cases hcs : (c == sn) = true
+                        · simp only [hcs, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+                          obtain ⟨_, rfl, rfl⟩ := h
+                          exact ⟨hc1, fun fe₂ hh =>
+                            hk1 fe₂ (Bool.and_eq_true _ _ |>.mp (checksHold_cons .. ▸ hh)).2⟩
+                        · simp only [hcs, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                      | _ => rw [hfn] at h; cases h
+                    · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h; cases h
+              · simp only [hlt, ↓reduceIte] at h; cases h
+            | _ => cases h
 
-private theorem annotPurePisWith_eq_core {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+private theorem annotPurePisWith_eq_core {fe₁ fe₂ : FEnv .anon} {wh : WinHints} (hExt : FEnvExt fe₁ fe₂)
     {r : CoreFnsI .anon}
-    {go : Nat → Expr .anon → CState .anon → Option (Expr .anon × CState .anon)}
-    (hgo : ∀ d e s res s', go d e s = some (res, s') → r.annotate d e s = .ok (res, s'))
+    {go : Nat → Expr .anon → CState .anon → List CommitCheck →
+      Option (Expr .anon × CState .anon × List CommitCheck)}
+    (hgoM : ∀ d e s chks res s' chks', go d e s chks = some (res, s', chks') →
+      s'.core = s.core ∧ ∀ fe', checksHold fe' chks' = true → checksHold fe' chks = true)
+    (hgo : ∀ d e s chks res s' chks', go d e s chks = some (res, s', chks') →
+      checksHold fe₂ chks' = true → r.annotate d e s = .ok (res, s'))
     {d : Nat} :
-    ∀ pfuel t k fvs stk s res s',
-      annotPurePisWith fe₁ go d pfuel t k fvs stk s = some (res, s') →
+    ∀ pfuel t k fvs stk s chks res s' chks',
+      annotPurePisWith fe₁ wh go d pfuel t k fvs stk s chks = some (res, s', chks') →
+      checksHold fe₂ chks' = true →
       annotatePisI r fe₂ d pfuel t k fvs stk s = .ok (res, s')
-  | 0, t, k, fvs, stk, s, res, s', h => by
-    unfold annotPurePisWith at h
-    dsimp only at h
-    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s with
+  | 0, t, k, fvs, stk, s, chks, res, s', chks', h, hChks => by
+    unfold annotPurePisWith at h; dsimp only at h
+    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s chks with
     | none => simp [hg] at h
     | some p =>
-      obtain ⟨leaf', s₁⟩ := p
+      obtain ⟨leaf', s₁, chks₁⟩ := p
       rw [hg] at h; dsimp only at h
-      cases hpw : typeSortPW fe₁.find? leaf' with
-      | none => simp [hpw] at h
+      cases hpw : typeSortPWF fe₁ leaf' with
       | some pw =>
-        rw [hpw] at h
+        rw [hpw] at h; rw [typeSortPWF_eq] at hpw
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         unfold annotatePisI annotatePisLeafI annotatePisPwI annotPwPiI
         dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
           Except.pure, Except.bind]
-        rw [hgo _ _ _ _ _ hg]
+        rw [hgo _ _ _ _ _ _ _ hg hChks]
         dsimp only [Except.bind]
         rw [typeSortPW_mono hExt hpw]
         dsimp only [pure, StateT.pure, Except.pure, Except.bind]
         exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
-  | pfuel + 1, t, k, fvs, stk, s, res, s', h => by
+      | none =>
+        rw [hpw] at h; dsimp only at h
+        cases hgp : guessTypeSortPWH fe₁ wh 4 leaf' [] with
+        | none => simp [hgp] at h
+        | some pw =>
+          rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          rw [checksHold_cons, Bool.and_eq_true] at hChks
+          obtain ⟨hHead, hTail⟩ := hChks
+          have hpw2 : typeSortPW fe₂.find? leaf' = some pw := by
+            have := eq_of_beq hHead
+            rwa [typeSortPWF_eq] at this
+          unfold annotatePisI annotatePisLeafI annotatePisPwI annotPwPiI
+          dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
+            Except.pure, Except.bind]
+          rw [hgo _ _ _ _ _ _ _ hg hTail]
+          dsimp only [Except.bind]
+          rw [hpw2]
+          dsimp only [pure, StateT.pure, Except.pure, Except.bind]
+          exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
+  | pfuel + 1, t, k, fvs, stk, s, chks, res, s', chks', h, hChks => by
     unfold annotPurePisWith at h
     cases t with
     | forallE ty body mb =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s chks with
       | none => simp [hg] at h
       | some p =>
-        obtain ⟨ty', s₁⟩ := p
+        obtain ⟨ty', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
+        have hChks1 : checksHold fe₂ chks₁ = true :=
+          (annotPurePisWith_core_chks hgoM pfuel body (k + 1) _ _ s₁ chks₁ res s' chks' h).2 fe₂ hChks
         unfold annotatePisI
         dsimp only [instListRevM, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-        rw [hgo _ _ _ _ _ hg]
+        rw [hgo _ _ _ _ _ _ _ hg hChks1]
         dsimp only [Except.bind]
-        exact annotPurePisWith_eq_core hExt hgo pfuel body (k + 1) _ _ s₁ res s' h
+        exact annotPurePisWith_eq_core hExt hgoM hgo pfuel body (k + 1) _ _ s₁ chks₁ res s' chks' h hChks
     | _ =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s chks with
       | none => rw [hg] at h; cases h
       | some p =>
-        obtain ⟨leaf', s₁⟩ := p
+        obtain ⟨leaf', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
-        cases hpw : typeSortPW fe₁.find? leaf' with
-        | none => rw [hpw] at h; cases h
+        cases hpw : typeSortPWF fe₁ leaf' with
         | some pw =>
-          rw [hpw] at h
+          rw [hpw] at h; rw [typeSortPWF_eq] at hpw
           simp only [Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨rfl, rfl, rfl⟩ := h
           unfold annotatePisI annotatePisLeafI annotatePisPwI annotPwPiI
           dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
             Except.pure, Except.bind]
-          rw [hgo _ _ _ _ _ hg]
+          rw [hgo _ _ _ _ _ _ _ hg hChks]
           dsimp only [Except.bind]
           rw [typeSortPW_mono hExt hpw]
           dsimp only [pure, StateT.pure, Except.pure, Except.bind]
           exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
+        | none =>
+          rw [hpw] at h; dsimp only at h
+          cases hgp : guessTypeSortPWH fe₁ wh 4 leaf' [] with
+          | none => rw [hgp] at h; cases h
+          | some pw =>
+            rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            rw [checksHold_cons, Bool.and_eq_true] at hChks
+            obtain ⟨hHead, hTail⟩ := hChks
+            have hpw2 : typeSortPW fe₂.find? leaf' = some pw := by
+              have := eq_of_beq hHead
+              rwa [typeSortPWF_eq] at this
+            unfold annotatePisI annotatePisLeafI annotatePisPwI annotPwPiI
+            dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
+              Except.pure, Except.bind]
+            rw [hgo _ _ _ _ _ _ _ hg hTail]
+            dsimp only [Except.bind]
+            rw [hpw2]
+            dsimp only [pure, StateT.pure, Except.pure, Except.bind]
+            exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
 
-private theorem annotPureLamsWith_eq_core {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+private theorem annotPureLamsWith_eq_core {fe₁ fe₂ : FEnv .anon} {wh : WinHints} (hExt : FEnvExt fe₁ fe₂)
     {r : CoreFnsI .anon}
-    {go : Nat → Expr .anon → CState .anon → Option (Expr .anon × CState .anon)}
-    (hgo : ∀ d e s res s', go d e s = some (res, s') → r.annotate d e s = .ok (res, s'))
+    {go : Nat → Expr .anon → CState .anon → List CommitCheck →
+      Option (Expr .anon × CState .anon × List CommitCheck)}
+    (hgoM : ∀ d e s chks res s' chks', go d e s chks = some (res, s', chks') →
+      s'.core = s.core ∧ ∀ fe', checksHold fe' chks' = true → checksHold fe' chks = true)
+    (hgo : ∀ d e s chks res s' chks', go d e s chks = some (res, s', chks') →
+      checksHold fe₂ chks' = true → r.annotate d e s = .ok (res, s'))
     {d : Nat} :
-    ∀ pfuel t k fvs stk s res s',
-      annotPureLamsWith fe₁ go d pfuel t k fvs stk s = some (res, s') →
+    ∀ pfuel t k fvs stk s chks res s' chks',
+      annotPureLamsWith fe₁ wh go d pfuel t k fvs stk s chks = some (res, s', chks') →
+      checksHold fe₂ chks' = true →
       annotateLamsI r fe₂ d pfuel t k fvs stk s = .ok (res, s')
-  | 0, t, k, fvs, stk, s, res, s', h => by
-    unfold annotPureLamsWith at h
-    dsimp only at h
-    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s with
+  | 0, t, k, fvs, stk, s, chks, res, s', chks', h, hChks => by
+    unfold annotPureLamsWith at h; dsimp only at h
+    cases hg : go (d + k) (Expr.instantiateRev t fvs 0) s chks with
     | none => simp [hg] at h
     | some p =>
-      obtain ⟨leaf', s₁⟩ := p
+      obtain ⟨leaf', s₁, chks₁⟩ := p
       rw [hg] at h; dsimp only at h
-      cases hpw : proofPW fe₁.find? leaf' with
-      | none => simp [hpw] at h
+      cases hpw : proofPWF fe₁ leaf' with
       | some pw =>
-        rw [hpw] at h
+        rw [hpw] at h; rw [proofPWF_eq] at hpw
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         unfold annotateLamsI annotateLamsLeafI annotateLamsPwI annotPwLamI
         dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
           Except.pure, Except.bind]
-        rw [hgo _ _ _ _ _ hg]
+        rw [hgo _ _ _ _ _ _ _ hg hChks]
         dsimp only [Except.bind]
         rw [proofPW_mono hExt hpw]
         dsimp only [pure, StateT.pure, Except.pure, Except.bind]
         exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
-  | pfuel + 1, t, k, fvs, stk, s, res, s', h => by
+      | none =>
+        rw [hpw] at h; dsimp only at h
+        cases hgp : guessProofPWH fe₁ wh leaf' with
+        | none => simp [hgp] at h
+        | some pw =>
+          rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          rw [checksHold_cons, Bool.and_eq_true] at hChks
+          obtain ⟨hHead, hTail⟩ := hChks
+          have hpw2 : proofPW fe₂.find? leaf' = some pw := by
+            have := eq_of_beq hHead
+            rwa [proofPWF_eq] at this
+          unfold annotateLamsI annotateLamsLeafI annotateLamsPwI annotPwLamI
+          dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
+            Except.pure, Except.bind]
+          rw [hgo _ _ _ _ _ _ _ hg hTail]
+          dsimp only [Except.bind]
+          rw [hpw2]
+          dsimp only [pure, StateT.pure, Except.pure, Except.bind]
+          exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
+  | pfuel + 1, t, k, fvs, stk, s, chks, res, s', chks', h, hChks => by
     unfold annotPureLamsWith at h
     cases t with
     | lam ty body mb =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev ty fvs 0) s chks with
       | none => simp [hg] at h
       | some p =>
-        obtain ⟨ty', s₁⟩ := p
+        obtain ⟨ty', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
+        have hChks1 : checksHold fe₂ chks₁ = true :=
+          (annotPureLamsWith_core_chks hgoM pfuel body (k + 1) _ _ s₁ chks₁ res s' chks' h).2 fe₂ hChks
         unfold annotateLamsI
         dsimp only [instListRevM, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-        rw [hgo _ _ _ _ _ hg]
+        rw [hgo _ _ _ _ _ _ _ hg hChks1]
         dsimp only [Except.bind]
-        exact annotPureLamsWith_eq_core hExt hgo pfuel body (k + 1) _ _ s₁ res s' h
+        exact annotPureLamsWith_eq_core hExt hgoM hgo pfuel body (k + 1) _ _ s₁ chks₁ res s' chks' h hChks
     | _ =>
       dsimp only at h
-      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s with
+      cases hg : go (d + k) (Expr.instantiateRev _ fvs 0) s chks with
       | none => rw [hg] at h; cases h
       | some p =>
-        obtain ⟨leaf', s₁⟩ := p
+        obtain ⟨leaf', s₁, chks₁⟩ := p
         rw [hg] at h; dsimp only at h
-        cases hpw : proofPW fe₁.find? leaf' with
-        | none => rw [hpw] at h; cases h
+        cases hpw : proofPWF fe₁ leaf' with
         | some pw =>
-          rw [hpw] at h
+          rw [hpw] at h; rw [proofPWF_eq] at hpw
           simp only [Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨rfl, rfl, rfl⟩ := h
           unfold annotateLamsI annotateLamsLeafI annotateLamsPwI annotPwLamI
           dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
             Except.pure, Except.bind]
-          rw [hgo _ _ _ _ _ hg]
+          rw [hgo _ _ _ _ _ _ _ hg hChks]
           dsimp only [Except.bind]
           rw [proofPW_mono hExt hpw]
           dsimp only [pure, StateT.pure, Except.pure, Except.bind]
           exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
+        | none =>
+          rw [hpw] at h; dsimp only at h
+          cases hgp : guessProofPWH fe₁ wh leaf' with
+          | none => rw [hgp] at h; cases h
+          | some pw =>
+            rw [hgp] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            rw [checksHold_cons, Bool.and_eq_true] at hChks
+            obtain ⟨hHead, hTail⟩ := hChks
+            have hpw2 : proofPW fe₂.find? leaf' = some pw := by
+              have := eq_of_beq hHead
+              rwa [proofPWF_eq] at this
+            unfold annotateLamsI annotateLamsLeafI annotateLamsPwI annotPwLamI
+            dsimp only [instListRevM, abstractRangeM, bind, StateT.bind, pure, StateT.pure,
+              Except.pure, Except.bind]
+            rw [hgo _ _ _ _ _ _ _ hg hTail]
+            dsimp only [Except.bind]
+            rw [hpw2]
+            dsimp only [pure, StateT.pure, Except.pure, Except.bind]
+            exact annotateBindersOutI_eq_pure _ d (some pw) stk (k - 1) _ s₁
 
-/-- Combined monotonicity and soundness theorem: any `some (res, s')` produced
-by `annotPure fe₁` matches `(coreKnotI .verified fe₂ fuel).annotate` for EVERY
-extension `fe₂` of `fe₁`. -/
-private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂) :
-    ∀ fuel d e s res s',
-      annotPure fe₁ fuel d e s = some (res, s') →
+/-- Combined monotonicity and soundness theorem: any `some (res, s', chks')` produced
+by `annotPure fe₁ wh` matches `(coreKnotI .verified fe₂ fuel).annotate` for EVERY
+extension `fe₂` of `fe₁` satisfying the emitted `CommitCheck`s. -/
+private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} {wh : WinHints} (hExt : FEnvExt fe₁ fe₂) :
+    ∀ fuel d e s chks res s' chks',
+      annotPure fe₁ wh fuel d e s chks = some (res, s', chks') →
+      checksHold fe₂ chks' = true →
       (coreKnotI .verified fe₂ fuel).annotate d e s = .ok (res, s')
-  | 0, _, _, _, _, _, h => nomatch h
-  | fuel + 1, d, e, s, res, s', h => by
-    have ih := annotPure_eq_coreKnotI (fe₁ := fe₁) (fe₂ := fe₂) hExt fuel
+  | 0, _, _, _, _, _, _, _, h, _ => nomatch h
+  | fuel + 1, d, e, s, chks, res, s', chks', h, hChks => by
+    have ih := annotPure_eq_coreKnotI (fe₁ := fe₁) (fe₂ := fe₂) (wh := wh) hExt fuel
+    have ihM : ∀ d e s c r s' c', annotPure fe₁ wh fuel d e s c = some (r, s', c') →
+        ∀ fe', checksHold fe' c' = true → checksHold fe' c = true :=
+      fun d e s c r s' c' h' => (annotPure_core_chks fuel d e s c r s' c' h').2
     unfold annotPure at h
     show memoAnnotI fe₂ (fun d e => annotateBodyI (coreKnotI .verified fe₂ fuel) fe₂ d e) d e s =
       .ok (res, s')
@@ -767,14 +1532,14 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
     | bvar _ | sort _ | const _ _ =>
       dsimp only at h
       simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨rfl, rfl, rfl⟩ := h
       rfl
     | fvar idx ty =>
       dsimp only at h
       unfold memoAnnotI
       by_cases hlt : idx < d
       · simp only [hlt, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         simp [hlt, pure, StateT.pure, Except.pure]
       · simp [hlt] at h
     | lit l =>
@@ -784,7 +1549,7 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
         unfold memoAnnotI
         by_cases hn : natLitSupportedF fe₁ = true
         · simp only [hn, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨rfl, rfl, rfl⟩ := h
           simp [natLitSupportedF_mono hExt hn, pure, StateT.pure, Except.pure]
         · simp [hn] at h
       | strVal _ =>
@@ -792,7 +1557,7 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
         unfold memoAnnotI
         by_cases hs : strLitSupportedF fe₁ = true
         · simp only [hs, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨rfl, rfl, rfl⟩ := h
           simp [strLitSupportedF_mono hExt hs, pure, StateT.pure, Except.pure]
         · simp [hs] at h
     | app f a =>
@@ -805,27 +1570,28 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
       | some hit =>
         rw [hmem] at h; dsimp only at h
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         rfl
       | none =>
         rw [hmem] at h; dsimp only at h
-        cases hf : annotPure fe₁ fuel d f s with
+        cases hf : annotPure fe₁ wh fuel d f s chks with
         | none => simp [hf] at h
         | some pf =>
-          obtain ⟨f', s₁⟩ := pf
+          obtain ⟨f', s₁, chks₁⟩ := pf
           rw [hf] at h; dsimp only at h
-          cases ha : annotPure fe₁ fuel d a s₁ with
+          cases ha : annotPure fe₁ wh fuel d a s₁ chks₁ with
           | none => simp [ha] at h
           | some pa =>
-            obtain ⟨a', s₂⟩ := pa
+            obtain ⟨a', s₂, chks₂⟩ := pa
             rw [ha] at h; dsimp only at h
             simp only [Option.some.injEq, Prod.mk.injEq] at h
-            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have hChks1 : checksHold fe₂ chks₁ = true := ihM _ _ _ _ _ _ _ ha fe₂ hChks
             unfold annotateBodyI
             dsimp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-            rw [ih _ _ _ _ _ hf]
+            rw [ih _ _ _ _ _ _ _ hf hChks1]
             dsimp only [Except.bind]
-            rw [ih _ _ _ _ _ ha]
+            rw [ih _ _ _ _ _ _ _ ha hChks]
             rfl
     | forallE ty body mb =>
       dsimp only at h
@@ -837,29 +1603,31 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
       | some hit =>
         rw [hmem] at h; dsimp only at h
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         rfl
       | none =>
         rw [hmem] at h; dsimp only at h
-        cases hty : annotPure fe₁ fuel d ty s with
+        cases hty : annotPure fe₁ wh fuel d ty s chks with
         | none => simp [hty] at h
         | some pty =>
-          obtain ⟨ty', s₁⟩ := pty
+          obtain ⟨ty', s₁, chks₁⟩ := pty
           rw [hty] at h; dsimp only at h
-          cases hpi : annotPurePisWith fe₁ (annotPure fe₁ fuel) d
-              (peelFuelTo true s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ with
+          cases hpi : annotPurePisWith fe₁ wh (annotPure fe₁ wh fuel) d
+              (peelFuelTo true s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ chks₁ with
           | none => simp [hpi] at h
           | some ppi =>
-            obtain ⟨r₀, s₂⟩ := ppi
+            obtain ⟨r₀, s₂, chks₂⟩ := ppi
             rw [hpi] at h; dsimp only at h
             simp only [Option.some.injEq, Prod.mk.injEq] at h
-            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have hChks1 : checksHold fe₂ chks₁ = true :=
+              (annotPurePisWith_core_chks (annotPure_core_chks fuel) _ _ _ _ _ _ _ _ _ _ hpi).2 fe₂ hChks
             unfold annotateBodyI
             dsimp only [withChain, peelFuelToM, bind, StateT.bind, get, getThe,
               MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind]
-            rw [ih _ _ _ _ _ hty]
+            rw [ih _ _ _ _ _ _ _ hty hChks1]
             dsimp only [Except.bind]
-            rw [annotPurePisWith_eq_core hExt ih _ _ _ _ _ _ _ _ hpi]
+            rw [annotPurePisWith_eq_core hExt (annotPure_core_chks fuel) ih _ _ _ _ _ _ _ _ _ _ hpi hChks]
             rfl
     | lam ty body mb =>
       dsimp only at h
@@ -871,77 +1639,107 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
       | some hit =>
         rw [hmem] at h; dsimp only at h
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         rfl
       | none =>
         rw [hmem] at h; dsimp only at h
         by_cases hbb : (Expr.lam ty body mb).bvarB = 0
         · simp only [hbb, ↓reduceIte] at h
-          cases hty : annotPure fe₁ fuel d ty s with
+          cases hty : annotPure fe₁ wh fuel d ty s chks with
           | none => simp [hty] at h
           | some pty =>
-            obtain ⟨ty', s₁⟩ := pty
+            obtain ⟨ty', s₁, chks₁⟩ := pty
             rw [hty] at h; dsimp only at h
-            cases hlm : annotPureLamsWith fe₁ (annotPure fe₁ fuel) d
-                (peelFuelTo false s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ with
+            cases hlm : annotPureLamsWith fe₁ wh (annotPure fe₁ wh fuel) d
+                (peelFuelTo false s₁.annotC peelFuel body 0) body 1 #[Expr.fvar d ty'] [(ty', mb)] s₁ chks₁ with
             | none => simp [hlm] at h
             | some plm =>
-              obtain ⟨r₀, s₂⟩ := plm
+              obtain ⟨r₀, s₂, chks₂⟩ := plm
               rw [hlm] at h; dsimp only at h
               simp only [Option.some.injEq, Prod.mk.injEq] at h
-              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨rfl, rfl, rfl⟩ := h
+              have hChks1 : checksHold fe₂ chks₁ = true :=
+                (annotPureLamsWith_core_chks (annotPure_core_chks fuel) _ _ _ _ _ _ _ _ _ _ hlm).2 fe₂ hChks
               unfold annotateBodyI
               dsimp only [withChain, bvarBoundM, bind, StateT.bind, pure, StateT.pure,
                 Except.pure, Except.bind]
               simp only [hbb, ↓reduceIte]
               dsimp only [peelFuelToM, bind, StateT.bind, get, getThe,
                 MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind]
-              rw [ih _ _ _ _ _ hty]
+              rw [ih _ _ _ _ _ _ _ hty hChks1]
               dsimp only [Except.bind]
-              rw [annotPureLamsWith_eq_core hExt ih _ _ _ _ _ _ _ _ hlm]
+              rw [annotPureLamsWith_eq_core hExt (annotPure_core_chks fuel) ih _ _ _ _ _ _ _ _ _ _ hlm hChks]
               rfl
         · simp only [hbb, ↓reduceIte] at h
-          cases hty : annotPure fe₁ fuel d ty s with
+          cases hty : annotPure fe₁ wh fuel d ty s chks with
           | none => simp [hty] at h
           | some pty =>
-            obtain ⟨ty', s₁⟩ := pty
+            obtain ⟨ty', s₁, chks₁⟩ := pty
             rw [hty] at h; dsimp only at h
-            cases hb : annotPure fe₁ fuel (d + 1) (Expr.instantiate1C body (Expr.fvar d ty') 0) s₁ with
+            cases hb : annotPure fe₁ wh fuel (d + 1) (Expr.instantiate1C body (Expr.fvar d ty') 0) s₁ chks₁ with
             | none => simp [hb] at h
             | some pb =>
-              obtain ⟨body', s₂⟩ := pb
+              obtain ⟨body', s₂, chks₂⟩ := pb
               rw [hb] at h; dsimp only at h
               by_cases hpwW : (!pwWritten mb.pw) = true
               · simp only [hpwW, ↓reduceIte] at h
-                cases hpw : proofPW fe₁.find? body' with
-                | none => simp [hpw] at h
+                cases hpw : proofPWF fe₁ body' with
                 | some pw =>
                   rw [hpw] at h; dsimp only at h
+                  rw [proofPWF_eq] at hpw
                   simp only [Option.some.injEq, Prod.mk.injEq] at h
-                  obtain ⟨rfl, rfl⟩ := h
+                  obtain ⟨rfl, rfl, rfl⟩ := h
+                  have hChks1 : checksHold fe₂ chks₁ = true := ihM _ _ _ _ _ _ _ hb fe₂ hChks
                   unfold annotateBodyI
                   dsimp only [withChain, bvarBoundM, bind, StateT.bind, pure, StateT.pure,
                     Except.pure, Except.bind]
                   simp only [hbb, ↓reduceIte]
                   dsimp only [inst1M, abstract1M, annotPwLamI,
                     bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-                  rw [ih _ _ _ _ _ hty]
+                  rw [ih _ _ _ _ _ _ _ hty hChks1]
                   dsimp only [Except.bind]
-                  rw [ih _ _ _ _ _ hb]
+                  rw [ih _ _ _ _ _ _ _ hb hChks]
                   dsimp only [Except.bind]
                   simp only [hpwW, ↓reduceIte, proofPW_mono hExt hpw,
                     bind, StateT.bind, pure, StateT.pure, StateT.modifyGet, Except.pure, Except.bind]
+                | none =>
+                  rw [hpw] at h; dsimp only at h
+                  cases hgp : guessProofPWH fe₁ wh body' with
+                  | none => simp [hgp] at h
+                  | some pw =>
+                    rw [hgp] at h; dsimp only at h
+                    simp only [Option.some.injEq, Prod.mk.injEq] at h
+                    obtain ⟨rfl, rfl, rfl⟩ := h
+                    rw [checksHold_cons, Bool.and_eq_true] at hChks
+                    obtain ⟨hHead, hTail⟩ := hChks
+                    have hpw2 : proofPW fe₂.find? body' = some pw := by
+                      have := eq_of_beq hHead
+                      rwa [proofPWF_eq] at this
+                    have hChks1 : checksHold fe₂ chks₁ = true := ihM _ _ _ _ _ _ _ hb fe₂ hTail
+                    unfold annotateBodyI
+                    dsimp only [withChain, bvarBoundM, bind, StateT.bind, pure, StateT.pure,
+                      Except.pure, Except.bind]
+                    simp only [hbb, ↓reduceIte]
+                    dsimp only [inst1M, abstract1M, annotPwLamI,
+                      bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                    rw [ih _ _ _ _ _ _ _ hty hChks1]
+                    dsimp only [Except.bind]
+                    rw [ih _ _ _ _ _ _ _ hb hTail]
+                    dsimp only [Except.bind]
+                    simp only [hpwW, ↓reduceIte, hpw2,
+                      bind, StateT.bind, pure, StateT.pure, StateT.modifyGet, Except.pure, Except.bind]
               · simp only [hpwW, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
-                obtain ⟨rfl, rfl⟩ := h
+                obtain ⟨rfl, rfl, rfl⟩ := h
+                have hChks1 : checksHold fe₂ chks₁ = true := ihM _ _ _ _ _ _ _ hb fe₂ hChks
                 unfold annotateBodyI
                 dsimp only [withChain, bvarBoundM, bind, StateT.bind, pure, StateT.pure,
                   Except.pure, Except.bind]
                 simp only [hbb, ↓reduceIte]
                 dsimp only [inst1M, abstract1M,
                   bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-                rw [ih _ _ _ _ _ hty]
+                rw [ih _ _ _ _ _ _ _ hty hChks1]
                 dsimp only [Except.bind]
-                rw [ih _ _ _ _ _ hb]
+                rw [ih _ _ _ _ _ _ _ hb hChks]
                 dsimp only [Except.bind]
                 simp only [hpwW, Bool.false_eq_true, ↓reduceIte,
                   bind, StateT.bind, pure, StateT.pure, StateT.modifyGet, Except.pure, Except.bind]
@@ -954,56 +1752,164 @@ private theorem annotPure_eq_coreKnotI {fe₁ fe₂ : FEnv .anon} (hExt : FEnvEx
       | some hit =>
         rw [hmem] at h; dsimp only at h
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         rfl
       | none => rw [hmem] at h; simp at h
     | proj sn i sub =>
       dsimp only at h
       unfold memoAnnotI memoEI
       dsimp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get,
+        modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
         pure, StateT.pure, Except.pure, Except.bind]
       cases hmem : s.annotC[Expr.proj sn i sub]? with
       | some hit =>
         rw [hmem] at h; dsimp only at h
         simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, rfl, rfl⟩ := h
         rfl
-      | none => rw [hmem] at h; simp at h
+      | none =>
+        rw [hmem] at h; dsimp only at h
+        cases fuel with
+        | zero => simp at h
+        | succ fuel' =>
+          dsimp only at h
+          cases hsub : annotPure fe₁ wh (fuel' + 1) d sub s chks with
+          | none => simp [hsub] at h
+          | some psub =>
+            obtain ⟨e', s₁, chks₁⟩ := psub
+            rw [hsub] at h; dsimp only at h
+            cases e' with
+            | fvar idx ty =>
+              dsimp only at h
+              by_cases hlt : idx < d
+              · simp only [hlt, ↓reduceIte] at h
+                by_cases hst : isStuckIndTy fe₁ sn ty = true
+                · simp only [hst, ↓reduceIte] at h
+                  cases hfp : fe₁.findProj? sn i with
+                  | none => simp [hfp] at h
+                  | some entry =>
+                    rw [hfp] at h; dsimp only at h
+                    by_cases hnp : ((Expr.getAppArgsC ty).length == entry.numParams) = true
+                    · simp only [hnp, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+                      obtain ⟨rfl, rfl, rfl⟩ := h
+                      obtain ⟨hstuck2, us, hfn⟩ := isStuckIndTy_spec hExt hst
+                      have hfp2 := findProj?_mono hExt hfp
+                      have hnp' : (Expr.getAppArgsC ty).length = entry.numParams := eq_of_beq hnp
+                      unfold annotateBodyI
+                      dsimp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                      rw [ih _ _ _ _ _ _ _ hsub hChks]
+                      dsimp only [Except.bind]
+                      have hinf : (coreKnotI .verified fe₂ (fuel' + 1)).inferIO d (Expr.fvar idx ty) s₁ =
+                          .ok (ty, s₁) := by
+                        show memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+                          (inferBodyIOI .verified (coreKnotI .verified fe₂ fuel') fe₂) d (Expr.fvar idx ty) s₁ =
+                          .ok (ty, s₁)
+                        simp [memoInferI, hlt, pure, StateT.pure, Except.pure]
+                      have hwh : (coreKnotI .verified fe₂ (fuel' + 1)).whnf d ty s₁ = .ok (ty, s₁) := by
+                        show memoWhnfI fe₂ (whnfBodyI (coreKnotI .verified fe₂ fuel') fe₂) d ty s₁ =
+                          .ok (ty, s₁)
+                        simp [memoWhnfI, hstuck2, pure, StateT.pure, Except.pure]
+                      rw [hinf]; dsimp only [Except.bind]
+                      rw [hwh]; dsimp only [Except.bind]
+                      rw [hfn]
+                      dsimp only [StateT.pure, StateT.bind, pure, bind, Except.pure, Except.bind]
+                      rw [hfp2]
+                      dsimp only [StateT.pure, StateT.bind, StateT.modifyGet, pure, bind,
+                        Except.pure, Except.bind]
+                      simp only [hnp', ↓reduceIte]
+                      rfl
+                    · simp only [hnp, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                · simp only [hst, Bool.false_eq_true, ↓reduceIte] at h
+                  cases hip : wh.indParams[sn]? with
+                  | none => simp [hip] at h
+                  | some npf =>
+                    obtain ⟨nP, nF⟩ := npf
+                    rw [hip] at h; dsimp only at h
+                    by_cases hcond : (decide (i < nF) && ((Expr.getAppArgsC ty).length == nP)) = true
+                    · simp only [hcond, ↓reduceIte] at h
+                      cases hfn : ty.getAppFn with
+                      | const c us0 =>
+                        rw [hfn] at h; dsimp only at h
+                        by_cases hcs : (c == sn) = true
+                        · simp only [hcs, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+                          obtain ⟨rfl, rfl, rfl⟩ := h
+                          rw [checksHold_cons, Bool.and_eq_true] at hChks
+                          obtain ⟨hHead, hTail⟩ := hChks
+                          unfold CommitCheck.holds at hHead
+                          rw [Bool.and_eq_true] at hHead
+                          obtain ⟨hst2, hfpCheck⟩ := hHead
+                          obtain ⟨hstuck2, us, hfn2⟩ := isStuckIndTy_spec (FEnvExt.refl fe₂) hst2
+                          cases hfp2 : fe₂.findProj? sn i with
+                          | none => rw [hfp2] at hfpCheck; cases hfpCheck
+                          | some entry =>
+                            rw [hfp2] at hfpCheck
+                            have hnp' : (Expr.getAppArgsC ty).length = entry.numParams := eq_of_beq hfpCheck
+                            unfold annotateBodyI
+                            dsimp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                            rw [ih _ _ _ _ _ _ _ hsub hTail]
+                            dsimp only [Except.bind]
+                            have hinf : (coreKnotI .verified fe₂ (fuel' + 1)).inferIO d (Expr.fvar idx ty) s₁ =
+                                .ok (ty, s₁) := by
+                              show memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+                                (inferBodyIOI .verified (coreKnotI .verified fe₂ fuel') fe₂) d (Expr.fvar idx ty) s₁ =
+                                .ok (ty, s₁)
+                              simp [memoInferI, hlt, pure, StateT.pure, Except.pure]
+                            have hwh : (coreKnotI .verified fe₂ (fuel' + 1)).whnf d ty s₁ = .ok (ty, s₁) := by
+                              show memoWhnfI fe₂ (whnfBodyI (coreKnotI .verified fe₂ fuel') fe₂) d ty s₁ =
+                                .ok (ty, s₁)
+                              simp [memoWhnfI, hstuck2, pure, StateT.pure, Except.pure]
+                            rw [hinf]; dsimp only [Except.bind]
+                            rw [hwh]; dsimp only [Except.bind]
+                            rw [hfn2]
+                            dsimp only [StateT.pure, StateT.bind, pure, bind, Except.pure, Except.bind]
+                            rw [hfp2]
+                            dsimp only [StateT.pure, StateT.bind, StateT.modifyGet, pure, bind,
+                              Except.pure, Except.bind]
+                            simp only [hnp', ↓reduceIte]
+                            rfl
+                        · simp only [hcs, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                      | _ => rw [hfn] at h; cases h
+                    · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h; cases h
+              · simp only [hlt, ↓reduceIte] at h; cases h
+            | _ => simp at h
 
 /-! ## Proof-Carrying Parallel Pre-Annotation (`PreAnnotEntry`) -/
 
 private inductive PreAnnotEntry (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declaration .anon) where
-  | thm (cvA : ConstantVal .anon) (value : Expr .anon) (tyRes : Bool)
+  | thm (cvA : ConstantVal .anon) (value : Expr .anon) (tyRes : Bool) (chks : List CommitCheck)
       (h : ∀ (ev : Evidences .anon) (fe : FEnv .anon) (pos : Nat)
         (pend : Array (PendingCheck .anon)) (s : CState .anon),
         FEnvExt feSnap fe →
         (fe.find? cvA.name).isSome = false →
         (tyRes = true ∨ constsResolveFC fe cvA.type = true) →
+        checksHold fe chks = true →
         s.core = core →
         ∃ s₁, s₁.core = core ∧
           annotDeclStep .verified ev (pos, fe, pend) pd s =
             .ok ((pos + 1, fe.push (.thmInfo cvA value),
                   pend.push ⟨⟨.thm, cvA, value⟩, pos, fe.visibleBelow⟩), s₁))
   | defn (cvA : ConstantVal .anon) (jv : Expr .anon) (hint : ReducibilityHint)
-      (tyRes valRes : Bool)
+      (tyRes valRes : Bool) (chks : List CommitCheck)
       (h : ∀ (ev : Evidences .anon) (fe : FEnv .anon) (pos : Nat)
         (pend : Array (PendingCheck .anon)) (s : CState .anon),
         FEnvExt feSnap fe →
         (fe.find? cvA.name).isSome = false →
         (tyRes = true ∨ constsResolveFC fe cvA.type = true) →
         (valRes = true ∨ constsResolveFC fe jv = true) →
+        checksHold fe chks = true →
         s.core = core →
         ∃ s₂, s₂.core = core ∧
           annotDeclStep .verified ev (pos, fe, pend) pd s =
             .ok ((pos + 1, fe.push (.defnInfo cvA jv hint),
                   pend.push ⟨⟨.defn, cvA, jv⟩, pos, fe.visibleBelow⟩), s₂))
-  | opaq (cvA : ConstantVal .anon) (jv : Expr .anon) (tyRes valRes : Bool)
+  | opaq (cvA : ConstantVal .anon) (jv : Expr .anon) (tyRes valRes : Bool) (chks : List CommitCheck)
       (h : ∀ (ev : Evidences .anon) (fe : FEnv .anon) (pos : Nat)
         (pend : Array (PendingCheck .anon)) (s : CState .anon),
         FEnvExt feSnap fe →
         (fe.find? cvA.name).isSome = false →
         (tyRes = true ∨ constsResolveFC fe cvA.type = true) →
         (valRes = true ∨ constsResolveFC fe jv = true) →
+        checksHold fe chks = true →
         s.core = core →
         ∃ s₂, s₂.core = core ∧
           annotDeclStep .verified ev (pos, fe, pend) pd s =
@@ -1011,15 +1917,16 @@ private inductive PreAnnotEntry (feSnap : FEnv .anon) (core : CoreConfig) (pd : 
                   pend.push ⟨⟨.opaque, cvA, jv⟩, pos, fe.visibleBelow⟩), s₂))
   | fallback
 
-private theorem annotConstantValC_of_pure {feSnap fe : FEnv .anon} (hExt : FEnvExt feSnap fe)
-    {cv : ConstantVal .anon} {s s₁ : CState .anon} {jty : Expr .anon}
+private theorem annotConstantValC_of_pure {feSnap fe : FEnv .anon} {wh : WinHints} (hExt : FEnvExt feSnap fe)
+    {cv : ConstantVal .anon} {s s₁ : CState .anon} {jty : Expr .anon} {chks chks₁ : List CommitCheck}
     (hFresh : (fe.find? cv.name).isSome = false)
     (hResB : reservedBasisNames.contains cv.name = false)
     (hProj : cv.name.isProjFnShape = false)
     (hNodup : LevelParam.nodup cv.levelParams = true)
     (hBvar : Expr.looseBVarsBounded 0 cv.type = true)
     (hFvar : Expr.hasFvar cv.type = false)
-    (hAnn : annotPure feSnap checkFuel 0 cv.type s = some (jty, s₁))
+    (hAnn : annotPure feSnap wh checkFuel 0 cv.type s chks = some (jty, s₁, chks₁))
+    (hChks : checksHold fe chks₁ = true)
     (hLp : (Expr.allLevelParamsDefinedC cv.levelParams cv.type &&
             Expr.allLevelParamsDefinedC cv.levelParams jty) = true)
     (hCR : constsResolveFC fe jty = true) :
@@ -1027,15 +1934,16 @@ private theorem annotConstantValC_of_pure {feSnap fe : FEnv .anon} (hExt : FEnvE
   unfold annotConstantValC
   simp only [hFresh, hResB, hProj, hNodup, hBvar, hFvar, Bool.false_eq_true, ↓reduceIte,
     bind, StateT.bind, pure, Except.bind]
-  rw [annotPure_eq_coreKnotI hExt checkFuel 0 cv.type s jty s₁ hAnn]
+  rw [annotPure_eq_coreKnotI hExt checkFuel 0 cv.type s chks jty s₁ chks₁ hAnn hChks]
   dsimp only [Except.bind]
   simp only [hLp, hCR, ↓reduceIte, pure, StateT.pure, Except.pure]
 
-private theorem annotValC_of_pure {feSnap fe : FEnv .anon} (hExt : FEnvExt feSnap fe)
-    {cvA : ConstantVal .anon} {value jv : Expr .anon} {s₁ s₂ : CState .anon}
+private theorem annotValC_of_pure {feSnap fe : FEnv .anon} {wh : WinHints} (hExt : FEnvExt feSnap fe)
+    {cvA : ConstantVal .anon} {value jv : Expr .anon} {s₁ s₂ : CState .anon} {chks₁ chks₂ : List CommitCheck}
     (hBvar : Expr.looseBVarsBounded 0 value = true)
     (hFvar : value.hasFvar = false)
-    (hAnn : annotPure feSnap checkFuel 0 value s₁ = some (jv, s₂))
+    (hAnn : annotPure feSnap wh checkFuel 0 value s₁ chks₁ = some (jv, s₂, chks₂))
+    (hChks : checksHold fe chks₂ = true)
     (hLp : (Expr.allLevelParamsDefinedC cvA.levelParams value &&
             Expr.allLevelParamsDefinedC cvA.levelParams jv) = true)
     (hCR : constsResolveFC fe jv = true) :
@@ -1043,7 +1951,7 @@ private theorem annotValC_of_pure {feSnap fe : FEnv .anon} (hExt : FEnvExt feSna
   unfold annotValC
   simp only [hBvar, hFvar, Bool.false_eq_true, ↓reduceIte,
     bind, StateT.bind, pure, Except.bind]
-  rw [annotPure_eq_coreKnotI hExt checkFuel 0 value s₁ jv s₂ hAnn]
+  rw [annotPure_eq_coreKnotI hExt checkFuel 0 value s₁ chks₁ jv s₂ chks₂ hAnn hChks]
   dsimp only [Except.bind]
   simp only [hLp, hCR, ↓reduceIte, pure, StateT.pure, Except.pure]
 
@@ -1051,7 +1959,7 @@ private theorem reset_eq_mk {s : CState .anon} {core : CoreConfig} (h : s.core =
     s.reset = { core } := by
   unfold CState.reset; rw [h]
 
-private def preAnnotOne (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declaration .anon) :
+private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig) (pd : Declaration .anon) :
     PreAnnotEntry feSnap core pd :=
   match hanc : pd.anchorMismatch? with
   | some _ => .fallback
@@ -1063,28 +1971,46 @@ private def preAnnotOne (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declarat
           if hNodup : LevelParam.nodup cv.levelParams = true then
             if hBvar : Expr.looseBVarsBounded 0 cv.type = true then
               if hFvar : Expr.hasFvar cv.type = false then
-                match hAnn : annotPure feSnap checkFuel 0 cv.type { core } with
+                match hAnn : annotPure feSnap wh checkFuel 0 cv.type { core } [] with
                 | none => .fallback
-                | some (jty, s₁) =>
+                | some (jty, s₁, chks₁) =>
                   if hLp : (Expr.allLevelParamsDefinedC cv.levelParams cv.type &&
                             Expr.allLevelParamsDefinedC cv.levelParams jty) = true then
-                    let tyRes := constsResolveFC feSnap jty
                     let cvA : ConstantVal .anon := ⟨cv.name, cv.levelParams, jty⟩
-                    .thm cvA value tyRes fun ev fe pos pend s hExt hFresh hCR hCore => by
-                      refine ⟨s₁, annotPure_core checkFuel 0 cv.type { core } jty s₁ hAnn, ?_⟩
-                      have hCR' : constsResolveFC fe jty = true := by
-                        rcases hCR with hty | hlive
-                        · exact constsResolveFC_mono hExt hty
-                        · exact hlive
-                      rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
-                      unfold annotDeclStep
-                      rw [hanc]
-                      dsimp only
-                      unfold annotStepC
-                      dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-                        CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-                      rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup hBvar hFvar
-                        hAnn hLp hCR']
+                    match hCol : constsResolveCollectGo feSnap jty {} chks₁ with
+                    | some (_, chksFinal) =>
+                      .thm cvA value true chksFinal fun ev fe pos pend s hExt hFresh _ hChks hCore => by
+                        refine ⟨s₁, (annotPure_core_chks checkFuel 0 cv.type { core } [] jty s₁ chks₁ hAnn).1, ?_⟩
+                        have hChks1 : checksHold fe chks₁ = true :=
+                          (constsResolveCollectGo_sound jty {} chks₁ _ chksFinal hCol).1 fe hChks
+                        have hCR' : constsResolveFC fe jty = true :=
+                          constsResolveFC_of_collect hExt hCol hChks
+                        rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
+                        unfold annotDeclStep
+                        rw [hanc]
+                        dsimp only
+                        unfold annotStepC
+                        dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+                          CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                        rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup hBvar hFvar
+                          hAnn hChks1 hLp hCR']
+                    | none =>
+                      let tyRes := constsResolveFC feSnap jty
+                      .thm cvA value tyRes chks₁ fun ev fe pos pend s hExt hFresh hCR hChks hCore => by
+                        refine ⟨s₁, (annotPure_core_chks checkFuel 0 cv.type { core } [] jty s₁ chks₁ hAnn).1, ?_⟩
+                        have hCR' : constsResolveFC fe jty = true := by
+                          rcases hCR with hty | hlive
+                          · exact constsResolveFC_mono hExt hty
+                          · exact hlive
+                        rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
+                        unfold annotDeclStep
+                        rw [hanc]
+                        dsimp only
+                        unfold annotStepC
+                        dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+                          CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                        rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup hBvar hFvar
+                          hAnn hChks hLp hCR']
                   else .fallback
               else .fallback
             else .fallback
@@ -1098,49 +2024,112 @@ private def preAnnotOne (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declarat
             if hNodup : LevelParam.nodup cv.levelParams = true then
               if hBvar : Expr.looseBVarsBounded 0 cv.type = true then
                 if hFvar : Expr.hasFvar cv.type = false then
-                  match hAnn : annotPure feSnap checkFuel 0 cv.type { core } with
+                  match hAnn : annotPure feSnap wh checkFuel 0 cv.type { core } [] with
                   | none => .fallback
-                  | some (jty, s₁) =>
+                  | some (jty, s₁, chks₁) =>
                     if hLp : (Expr.allLevelParamsDefinedC cv.levelParams cv.type &&
                               Expr.allLevelParamsDefinedC cv.levelParams jty) = true then
                       let cvA : ConstantVal .anon := ⟨cv.name, cv.levelParams, jty⟩
                       if hVBvar : Expr.looseBVarsBounded 0 value = true then
                         if hVFvar : value.hasFvar = false then
-                          match hVAnn : annotPure feSnap checkFuel 0 value s₁ with
+                          match hVAnn : annotPure feSnap wh checkFuel 0 value s₁ chks₁ with
                           | none => .fallback
-                          | some (jv, s₂) =>
+                          | some (jv, s₂, chks₂) =>
                             if hVLp : (Expr.allLevelParamsDefinedC cvA.levelParams value &&
                                        Expr.allLevelParamsDefinedC cvA.levelParams jv) = true then
-                              let tyRes := constsResolveFC feSnap jty
-                              let valRes := constsResolveFC feSnap jv
-                              .defn cvA jv hint tyRes valRes
-                                fun ev fe pos pend s hExt hFresh hCR hVCR hCore => by
-                                  have hs1 : s₁.core = core :=
-                                    annotPure_core checkFuel 0 cv.type { core } jty s₁ hAnn
-                                  have hs2 : s₂.core = core :=
-                                    (annotPure_core checkFuel 0 value s₁ jv s₂ hVAnn).trans hs1
-                                  refine ⟨s₂, hs2, ?_⟩
-                                  have hCR' : constsResolveFC fe jty = true := by
-                                    rcases hCR with hty | hlive
-                                    · exact constsResolveFC_mono hExt hty
-                                    · exact hlive
-                                  have hVCR' : constsResolveFC fe jv = true := by
-                                    rcases hVCR with hv | hlive
-                                    · exact constsResolveFC_mono hExt hv
-                                    · exact hlive
-                                  rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
-                                  unfold annotDeclStep
-                                  rw [hanc]
-                                  dsimp only
-                                  unfold annotStepC
-                                  simp only [hNat, Bool.false_eq_true, ↓reduceIte]
-                                  unfold annotValueC
-                                  dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-                                    CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-                                  rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup
-                                    hBvar hFvar hAnn hLp hCR']
-                                  dsimp only [Except.bind]
-                                  rw [annotValC_of_pure hExt hVBvar hVFvar hVAnn hVLp hVCR']
+                              match hColT : constsResolveCollectGo feSnap jty {} chks₂ with
+                              | some (seenT, chksT) =>
+                                match hColV : constsResolveCollectGo feSnap jv seenT chksT with
+                                | some (_, chksFinal) =>
+                                  .defn cvA jv hint true true chksFinal
+                                    fun ev fe pos pend s hExt hFresh _ _ hChks hCore => by
+                                      have hs1 := annotPure_core_chks checkFuel 0 cv.type { core } [] jty s₁ chks₁ hAnn
+                                      have hs2 := annotPure_core_chks checkFuel 0 value s₁ chks₁ jv s₂ chks₂ hVAnn
+                                      refine ⟨s₂, hs2.1.trans hs1.1, ?_⟩
+                                      have hST := constsResolveCollectGo_sound jty {} chks₂ seenT chksT hColT
+                                      have hSV := constsResolveCollectGo_sound jv seenT chksT _ chksFinal hColV
+                                      have hChksT : checksHold fe chksT = true := hSV.1 fe hChks
+                                      have hChks2 : checksHold fe chks₂ = true := hST.1 fe hChksT
+                                      have hChks1 : checksHold fe chks₁ = true := hs2.2 fe hChks2
+                                      have ⟨hfpT, hSeenT⟩ := hST.2 fe hExt (fun _ hx => by simp at hx) hChksT
+                                      have hfpV := (hSV.2 fe hExt hSeenT hChks).1
+                                      have hCR' : constsResolveFC fe jty = true := by
+                                        unfold constsResolveFC; rwa [Expr.resBool_eq]
+                                      have hVCR' : constsResolveFC fe jv = true := by
+                                        unfold constsResolveFC; rwa [Expr.resBool_eq]
+                                      rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
+                                      unfold annotDeclStep
+                                      rw [hanc]
+                                      dsimp only
+                                      unfold annotStepC
+                                      simp only [hNat, Bool.false_eq_true, ↓reduceIte]
+                                      unfold annotValueC
+                                      dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+                                        CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                                      rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup
+                                        hBvar hFvar hAnn hChks1 hLp hCR']
+                                      dsimp only [Except.bind]
+                                      rw [annotValC_of_pure hExt hVBvar hVFvar hVAnn hChks2 hVLp hVCR']
+                                | none =>
+                                  let tyRes := constsResolveFC feSnap jty
+                                  let valRes := constsResolveFC feSnap jv
+                                  .defn cvA jv hint tyRes valRes chks₂
+                                    fun ev fe pos pend s hExt hFresh hCR hVCR hChks hCore => by
+                                      have hs1 := annotPure_core_chks checkFuel 0 cv.type { core } [] jty s₁ chks₁ hAnn
+                                      have hs2 := annotPure_core_chks checkFuel 0 value s₁ chks₁ jv s₂ chks₂ hVAnn
+                                      refine ⟨s₂, hs2.1.trans hs1.1, ?_⟩
+                                      have hChks1 : checksHold fe chks₁ = true := hs2.2 fe hChks
+                                      have hCR' : constsResolveFC fe jty = true := by
+                                        rcases hCR with hty | hlive
+                                        · exact constsResolveFC_mono hExt hty
+                                        · exact hlive
+                                      have hVCR' : constsResolveFC fe jv = true := by
+                                        rcases hVCR with hv | hlive
+                                        · exact constsResolveFC_mono hExt hv
+                                        · exact hlive
+                                      rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
+                                      unfold annotDeclStep
+                                      rw [hanc]
+                                      dsimp only
+                                      unfold annotStepC
+                                      simp only [hNat, Bool.false_eq_true, ↓reduceIte]
+                                      unfold annotValueC
+                                      dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+                                        CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                                      rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup
+                                        hBvar hFvar hAnn hChks1 hLp hCR']
+                                      dsimp only [Except.bind]
+                                      rw [annotValC_of_pure hExt hVBvar hVFvar hVAnn hChks hVLp hVCR']
+                              | none =>
+                                let tyRes := constsResolveFC feSnap jty
+                                let valRes := constsResolveFC feSnap jv
+                                .defn cvA jv hint tyRes valRes chks₂
+                                  fun ev fe pos pend s hExt hFresh hCR hVCR hChks hCore => by
+                                    have hs1 := annotPure_core_chks checkFuel 0 cv.type { core } [] jty s₁ chks₁ hAnn
+                                    have hs2 := annotPure_core_chks checkFuel 0 value s₁ chks₁ jv s₂ chks₂ hVAnn
+                                    refine ⟨s₂, hs2.1.trans hs1.1, ?_⟩
+                                    have hChks1 : checksHold fe chks₁ = true := hs2.2 fe hChks
+                                    have hCR' : constsResolveFC fe jty = true := by
+                                      rcases hCR with hty | hlive
+                                      · exact constsResolveFC_mono hExt hty
+                                      · exact hlive
+                                    have hVCR' : constsResolveFC fe jv = true := by
+                                      rcases hVCR with hv | hlive
+                                      · exact constsResolveFC_mono hExt hv
+                                      · exact hlive
+                                    rw [annotDeclStep_state_irrel, reset_eq_mk hCore]
+                                    unfold annotDeclStep
+                                    rw [hanc]
+                                    dsimp only
+                                    unfold annotStepC
+                                    simp only [hNat, Bool.false_eq_true, ↓reduceIte]
+                                    unfold annotValueC
+                                    dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+                                      CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
+                                    rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup
+                                      hBvar hFvar hAnn hChks1 hLp hCR']
+                                    dsimp only [Except.bind]
+                                    rw [annotValC_of_pure hExt hVBvar hVFvar hVAnn hChks hVLp hVCR']
                             else .fallback
                         else .fallback
                       else .fallback
@@ -1158,28 +2147,27 @@ private def preAnnotOne (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declarat
             if hNodup : LevelParam.nodup cv.levelParams = true then
               if hBvar : Expr.looseBVarsBounded 0 cv.type = true then
                 if hFvar : Expr.hasFvar cv.type = false then
-                  match hAnn : annotPure feSnap checkFuel 0 cv.type { core } with
+                  match hAnn : annotPure feSnap wh checkFuel 0 cv.type { core } [] with
                   | none => .fallback
-                  | some (jty, s₁) =>
+                  | some (jty, s₁, chks₁) =>
                     if hLp : (Expr.allLevelParamsDefinedC cv.levelParams cv.type &&
                               Expr.allLevelParamsDefinedC cv.levelParams jty) = true then
                       let cvA : ConstantVal .anon := ⟨cv.name, cv.levelParams, jty⟩
                       if hVBvar : Expr.looseBVarsBounded 0 value = true then
                         if hVFvar : value.hasFvar = false then
-                          match hVAnn : annotPure feSnap checkFuel 0 value s₁ with
+                          match hVAnn : annotPure feSnap wh checkFuel 0 value s₁ chks₁ with
                           | none => .fallback
-                          | some (jv, s₂) =>
+                          | some (jv, s₂, chks₂) =>
                             if hVLp : (Expr.allLevelParamsDefinedC cvA.levelParams value &&
                                        Expr.allLevelParamsDefinedC cvA.levelParams jv) = true then
                               let tyRes := constsResolveFC feSnap jty
                               let valRes := constsResolveFC feSnap jv
-                              .opaq cvA jv tyRes valRes
-                                fun ev fe pos pend s hExt hFresh hCR hVCR hCore => by
-                                  have hs1 : s₁.core = core :=
-                                    annotPure_core checkFuel 0 cv.type { core } jty s₁ hAnn
-                                  have hs2 : s₂.core = core :=
-                                    (annotPure_core checkFuel 0 value s₁ jv s₂ hVAnn).trans hs1
-                                  refine ⟨s₂, hs2, ?_⟩
+                              .opaq cvA jv tyRes valRes chks₂
+                                fun ev fe pos pend s hExt hFresh hCR hVCR hChks hCore => by
+                                  have hs1 := annotPure_core_chks checkFuel 0 cv.type { core } [] jty s₁ chks₁ hAnn
+                                  have hs2 := annotPure_core_chks checkFuel 0 value s₁ chks₁ jv s₂ chks₂ hVAnn
+                                  refine ⟨s₂, hs2.1.trans hs1.1, ?_⟩
+                                  have hChks1 : checksHold fe chks₁ = true := hs2.2 fe hChks
                                   have hCR' : constsResolveFC fe jty = true := by
                                     rcases hCR with hty | hlive
                                     · exact constsResolveFC_mono hExt hty
@@ -1198,9 +2186,9 @@ private def preAnnotOne (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declarat
                                   dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
                                     CState.reset, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
                                   rw [annotConstantValC_of_pure (cv := cv) hExt hFresh hResB hProj hNodup
-                                    hBvar hFvar hAnn hLp hCR']
+                                    hBvar hFvar hAnn hChks1 hLp hCR']
                                   dsimp only [Except.bind]
-                                  rw [annotValC_of_pure hExt hVBvar hVFvar hVAnn hVLp hVCR']
+                                  rw [annotValC_of_pure hExt hVBvar hVFvar hVAnn hChks hVLp hVCR']
                             else .fallback
                         else .fallback
                       else .fallback
@@ -1227,61 +2215,55 @@ private structure WaveSlot where
   act : IO Unit
   done : IO.Promise Unit
 
-private def workerLoop (slots : Array (IO.Promise (Option WaveSlot))) : Nat → IO Unit
-  | idx =>
-    if h : idx < slots.size then do
-      match slots[idx].result!.get with
-      | none => pure ()
-      | some slot =>
-        slot.act
-        slot.done.resolve ()
-        workerLoop slots (idx + 1)
-    else pure ()
-termination_by idx => slots.size - idx
+private def workerLoop (slotRef : IO.Ref (IO.Promise (Option WaveSlot))) : Nat → IO Unit
+  | 0 => pure ()
+  | fuel + 1 => do
+    let p ← slotRef.get
+    match p.result!.get with
+    | none => pure ()
+    | some slot =>
+      let next ← IO.Promise.new
+      slotRef.set next
+      slot.act
+      slot.done.resolve ()
+      workerLoop slotRef fuel
 
 private structure WorkerPool where
-  slots : Array (Array (IO.Promise (Option WaveSlot)))
-  waveIdx : IO.Ref Nat
+  slots : Array (IO.Ref (IO.Promise (Option WaveSlot)))
   tasks : Array (Task (Except IO.Error Unit))
 
 private def WorkerPool.start (n maxWaves : Nat) : IO WorkerPool := do
-  let cap := maxWaves + 2
+  let fuel := maxWaves + 2
   let mut slots := Array.emptyWithCapacity n
   let mut tasks := Array.emptyWithCapacity n
   for _ in [0:n] do
-    let mut ws := Array.emptyWithCapacity cap
-    for _ in [0:cap] do
-      ws := ws.push (← IO.Promise.new)
-    let t ← IO.asTask (prio := .dedicated) (workerLoop ws 0)
-    slots := slots.push ws
+    let p ← IO.Promise.new
+    let r ← IO.mkRef p
+    let t ← IO.asTask (prio := .dedicated) (workerLoop r fuel)
+    slots := slots.push r
     tasks := tasks.push t
-  let waveIdx ← IO.mkRef 0
-  return { slots, waveIdx, tasks }
+  return { slots, tasks }
 
 private def WorkerPool.dispatch (pool : WorkerPool) (mkAct : Nat → IO Unit) : IO Unit := do
-  let wIdx ← pool.waveIdx.modifyGet fun i => (i, i + 1)
   let mut dones : Array (IO.Promise Unit) := Array.emptyWithCapacity pool.slots.size
   for h : w in [0:pool.slots.size] do
-    if hs : wIdx < pool.slots[w].size then
-      let done ← IO.Promise.new
-      pool.slots[w][wIdx].resolve (some ⟨mkAct w, done⟩)
-      dones := dones.push done
-    else
-      mkAct w
+    let p ← pool.slots[w].get
+    let done ← IO.Promise.new
+    p.resolve (some ⟨mkAct w, done⟩)
+    dones := dones.push done
   for d in dones do
     let _ ← IO.wait d.result!
 
 private def WorkerPool.shutdown (pool : WorkerPool) : IO Unit := do
-  let wIdx ← pool.waveIdx.get
-  for ws in pool.slots do
-    if h : wIdx < ws.size then
-      ws[wIdx].resolve none
+  for r in pool.slots do
+    let p ← r.get
+    p.resolve none
   for t in pool.tasks do
     let _ ← IO.ofExcept (← IO.wait t)
 
-private def preAnnotWorkerLoop (feView : FEnv .anon) (core : CoreConfig)
+private def preAnnotWorkerLoop (feView : FEnv .anon) (wh : WinHints) (core : CoreConfig)
     (ds : Array (Declaration .anon)) (winEnd : Nat)
-    (nextRef : IO.Ref Nat) :
+    (nextRef : IO.Ref Nat) (persist : Bool) :
     Nat → Array (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i]) →
     IO (Array (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i]))
   | 0, acc => pure acc
@@ -1289,18 +2271,25 @@ private def preAnnotWorkerLoop (feView : FEnv .anon) (core : CoreConfig)
     let (lo, hi) ← nextRef.modifyGet fun cur =>
       if cur ≥ winEnd then ((winEnd, winEnd), winEnd)
       else
-        let hi := Nat.min winEnd (cur + 16)
+        let hi := Nat.min winEnd (cur + 4)
         ((cur, hi), hi)
     if lo < hi then
       let mut acc := acc
       for k in [lo:hi] do
         if hds : k < ds.size then
-          let entry : PreAnnotEntry feView core ds[k] := preAnnotOne feView core ds[k]
+          let entry : PreAnnotEntry feView core ds[k] := preAnnotOne feView wh core ds[k]
           match entry with
           | .fallback => pure ()
           | e =>
+            -- Every `cvA`/`jv`/`chks` inside `e` is freshly constructed by `annotPure`
+            -- (referencing only thread-private nodes and already-persistent `ds`
+            -- subterms; never copying pointers from `feView`), so marking `e`
+            -- persistent here in parallel is data-race free and eliminates both
+            -- `lean_mark_mt` on handoff and post-Phase-A serial `markPersistent`!
+            if persist then
+              markPersistentAny e
             acc := acc.push ⟨⟨k, hds⟩, e⟩
-      preAnnotWorkerLoop feView core ds winEnd nextRef fuel acc
+      preAnnotWorkerLoop feView wh core ds winEnd nextRef persist fuel acc
     else
       pure acc
 
@@ -1315,6 +2304,7 @@ private structure PhaseAState (ev : Evidences .anon) (ds : Array (Declaration .a
   hChain : PushChain Env.empty fe
 
 private structure WaveStats where
+  markPFeNs : Nat := 0
   parNs : Nat := 0
   commitNs : Nat := 0
   thmHits : Nat := 0
@@ -1329,6 +2319,59 @@ private structure WaveStats where
   indN : Nat := 0
   indNs : Nat := 0
   windows : Nat := 0
+  fbHasLet : Nat := 0
+  fbHasProj : Nat := 0
+  fbHasBoth : Nat := 0
+  fbPwSameWin : Nat := 0
+  fbPwOther : Nat := 0
+  fbLetNs : Nat := 0
+  fbProjNs : Nat := 0
+  fbBothNs : Nat := 0
+  fbSwNs : Nat := 0
+  fbPwOthNs : Nat := 0
+
+private def exprHasLetProj : Expr .anon → Bool × Bool
+  | .app f a =>
+    let (l1, p1) := exprHasLetProj f
+    let (l2, p2) := exprHasLetProj a
+    (l1 || l2, p1 || p2)
+  | .lam t b _ | .forallE t b _ =>
+    let (l1, p1) := exprHasLetProj t
+    let (l2, p2) := exprHasLetProj b
+    (l1 || l2, p1 || p2)
+  | .letE t v b _ =>
+    let (_, p1) := exprHasLetProj t
+    let (_, p2) := exprHasLetProj v
+    let (_, p3) := exprHasLetProj b
+    (true, p1 || p2 || p3)
+  | .proj _ _ s =>
+    let (l1, _) := exprHasLetProj s
+    (l1, true)
+  | .fvar _ t => exprHasLetProj t
+  | _ => (false, false)
+
+private def recordFbReason (feSnap : FEnv .anon) (st : WaveStats) (dt : Nat) (pd : Declaration .anon) : WaveStats :=
+  let (hasL, hasP) :=
+    match pd with
+    | .thmDecl cv _ => exprHasLetProj cv.type
+    | .defnDecl cv v _ | .opaqueDecl cv v =>
+      let (l1, p1) := exprHasLetProj cv.type
+      let (l2, p2) := exprHasLetProj v
+      (l1 || l2, p1 || p2)
+    | _ => (false, false)
+  match hasL, hasP with
+  | true, true => { st with fbHasBoth := st.fbHasBoth + 1, fbBothNs := st.fbBothNs + dt }
+  | true, false => { st with fbHasLet := st.fbHasLet + 1, fbLetNs := st.fbLetNs + dt }
+  | false, true => { st with fbHasProj := st.fbHasProj + 1, fbProjNs := st.fbProjNs + dt }
+  | false, false =>
+    let allInSnap :=
+      match pd with
+      | .thmDecl cv _ => constsResolveFC feSnap cv.type
+      | .defnDecl cv v _ | .opaqueDecl cv v =>
+        constsResolveFC feSnap cv.type && constsResolveFC feSnap v
+      | _ => true
+    if !allInSnap then { st with fbPwSameWin := st.fbPwSameWin + 1, fbSwNs := st.fbSwNs + dt }
+    else { st with fbPwOther := st.fbPwOther + 1, fbPwOthNs := st.fbPwOthNs + dt }
 
 private def commitStepFallback {ev : Evidences .anon} {ds : Array (Declaration .anon)}
     {core : CoreConfig} {i : Nat} {base : Env .anon} (hlt : i < ds.size)
@@ -1374,7 +2417,7 @@ private structure CommitOut (ev : Evidences .anon) (ds : Array (Declaration .ano
   stats : WaveStats
 
 private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
-    {core : CoreConfig} {feSnap feView : FEnv .anon}
+    {core : CoreConfig} {feSnap : FEnv .anon} (feView : FEnv .anon)
     (hSnap : PushChain Env.empty feSnap) (hView : feView.find? = feSnap.find?)
     (lo hi : Nat) (hHi : hi ≤ ds.size)
     (entries : Array (Option (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i])))
@@ -1394,15 +2437,18 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
         simpa using List.take_succ_eq_append_getElem hk'
       let item? := (entries[k - lo]?).join
       match item? with
-      | some ⟨idx, .thm cvA value tyRes hProof⟩ =>
+      | some ⟨idx, .thm cvA value tyRes chks hProof⟩ =>
         if hIdxEq : idx.val = k then
           have hPdEq : ds[idx] = ds[k] := by
             rcases idx with ⟨val, isLt⟩; dsimp only at hIdxEq ⊢; subst hIdxEq; rfl
           if hFresh : (fe.find? cvA.name).isSome = false then
             let okCR : Bool := tyRes || constsResolveFC fe cvA.type
-            if hOkCR : okCR = true then
+            let okChks : Bool := if okCR then checksHold fe chks else false
+            if hBoth : okCR = true ∧ okChks = true then
               have hCR : tyRes = true ∨ constsResolveFC fe cvA.type = true :=
-                Bool.or_eq_true _ _ |>.mp hOkCR
+                Bool.or_eq_true _ _ |>.mp hBoth.1
+              have hChks : checksHold fe chks = true := by
+                have h2 := hBoth.2; simp only [okChks, hBoth.1, ↓reduceIte] at h2; exact h2
               let vis := fe.visibleBelow
               let fe' := fe.push (.thmInfo cvA value)
               let pend' := pend.push ⟨⟨.thm, cvA, value⟩, pos, vis⟩
@@ -1412,12 +2458,12 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                   InstallRun .verified ev (ds.toList.take (k + 1))
                     (0, mkFEnv Env.empty, #[]) { core } (pos + 1, fe', pend') s₁ := by
                 rcases hRun with ⟨s₀, hs₀, hR⟩
-                obtain ⟨s₁, hs₁, hst⟩ := hProof ev fe pos pend s₀ hExt hFresh hCR hs₀
+                obtain ⟨s₁, hs₁, hst⟩ := hProof ev fe pos pend s₀ hExt hFresh hCR hChks hs₀
                 exact ⟨s₁, hs₁, htake ▸ InstallRun.snoc .verified hR (hPdEq ▸ hst)⟩
               let st' : PhaseAState ev ds core (k + 1) :=
                 ⟨pos + 1, fe', pend', hRun', hChain.push hNone⟩
               let stats' := if phaseLog then { stats with thmHits := stats.thmHits + 1 } else stats
-              commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' (hStep.push hNone) stats'
+              commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' (hStep.push hNone) stats'
             else
               let t0 ← if phaseLog then IO.monoNanosNow else pure 0
               match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1427,7 +2473,7 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                     let dt := (← IO.monoNanosNow) - t0
                     pure { stats with fbThmN := stats.fbThmN + 1, fbThmNs := stats.fbThmNs + dt }
                   else pure stats
-                commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+                commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
           else
             let t0 ← if phaseLog then IO.monoNanosNow else pure 0
             match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1437,26 +2483,31 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                   let dt := (← IO.monoNanosNow) - t0
                   pure { stats with fbThmN := stats.fbThmN + 1, fbThmNs := stats.fbThmNs + dt }
                 else pure stats
-              commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+              commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
         else
           match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
           | .error err => return .error err
           | .ok ⟨st', hStep'⟩ =>
-            commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats
-      | some ⟨idx, .defn cvA jv hint tyRes valRes hProof⟩ =>
+            commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats
+      | some ⟨idx, .defn cvA jv hint tyRes valRes chks hProof⟩ =>
         if hIdxEq : idx.val = k then
           have hPdEq : ds[idx] = ds[k] := by
             rcases idx with ⟨val, isLt⟩; dsimp only at hIdxEq ⊢; subst hIdxEq; rfl
           if hFresh : (fe.find? cvA.name).isSome = false then
             let okCR : Bool := tyRes || constsResolveFC fe cvA.type
             let okVCR : Bool := if okCR then valRes || constsResolveFC fe jv else false
-            if hBoth : okCR = true ∧ okVCR = true then
+            let okChks : Bool := if okVCR then checksHold fe chks else false
+            if hAll : okCR = true ∧ okVCR = true ∧ okChks = true then
               have hCR : tyRes = true ∨ constsResolveFC fe cvA.type = true :=
-                Bool.or_eq_true _ _ |>.mp hBoth.1
+                Bool.or_eq_true _ _ |>.mp hAll.1
               have hVCR : valRes = true ∨ constsResolveFC fe jv = true := by
-                have h2 := hBoth.2
-                simp only [okVCR, hBoth.1, ↓reduceIte] at h2
+                have h2 := hAll.2.1
+                simp only [okVCR, hAll.1, ↓reduceIte] at h2
                 exact Bool.or_eq_true _ _ |>.mp h2
+              have hChks : checksHold fe chks = true := by
+                have h3 := hAll.2.2
+                simp only [okChks, hAll.2.1, ↓reduceIte] at h3
+                exact h3
               let vis := fe.visibleBelow
               let fe' := fe.push (.defnInfo cvA jv hint)
               let pend' := pend.push ⟨⟨.defn, cvA, jv⟩, pos, vis⟩
@@ -1466,12 +2517,12 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                   InstallRun .verified ev (ds.toList.take (k + 1))
                     (0, mkFEnv Env.empty, #[]) { core } (pos + 1, fe', pend') s₁ := by
                 rcases hRun with ⟨s₀, hs₀, hR⟩
-                obtain ⟨s₁, hs₁, hst⟩ := hProof ev fe pos pend s₀ hExt hFresh hCR hVCR hs₀
+                obtain ⟨s₁, hs₁, hst⟩ := hProof ev fe pos pend s₀ hExt hFresh hCR hVCR hChks hs₀
                 exact ⟨s₁, hs₁, htake ▸ InstallRun.snoc .verified hR (hPdEq ▸ hst)⟩
               let st' : PhaseAState ev ds core (k + 1) :=
                 ⟨pos + 1, fe', pend', hRun', hChain.push hNone⟩
               let stats' := if phaseLog then { stats with defnHits := stats.defnHits + 1 } else stats
-              commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' (hStep.push hNone) stats'
+              commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' (hStep.push hNone) stats'
             else
               let t0 ← if phaseLog then IO.monoNanosNow else pure 0
               match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1481,7 +2532,7 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                     let dt := (← IO.monoNanosNow) - t0
                     pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
                   else pure stats
-                commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+                commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
           else
             let t0 ← if phaseLog then IO.monoNanosNow else pure 0
             match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1491,26 +2542,31 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                   let dt := (← IO.monoNanosNow) - t0
                   pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
                 else pure stats
-              commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+              commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
         else
           match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
           | .error err => return .error err
           | .ok ⟨st', hStep'⟩ =>
-            commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats
-      | some ⟨idx, .opaq cvA jv tyRes valRes hProof⟩ =>
+            commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats
+      | some ⟨idx, .opaq cvA jv tyRes valRes chks hProof⟩ =>
         if hIdxEq : idx.val = k then
           have hPdEq : ds[idx] = ds[k] := by
             rcases idx with ⟨val, isLt⟩; dsimp only at hIdxEq ⊢; subst hIdxEq; rfl
           if hFresh : (fe.find? cvA.name).isSome = false then
             let okCR : Bool := tyRes || constsResolveFC fe cvA.type
             let okVCR : Bool := if okCR then valRes || constsResolveFC fe jv else false
-            if hBoth : okCR = true ∧ okVCR = true then
+            let okChks : Bool := if okVCR then checksHold fe chks else false
+            if hAll : okCR = true ∧ okVCR = true ∧ okChks = true then
               have hCR : tyRes = true ∨ constsResolveFC fe cvA.type = true :=
-                Bool.or_eq_true _ _ |>.mp hBoth.1
+                Bool.or_eq_true _ _ |>.mp hAll.1
               have hVCR : valRes = true ∨ constsResolveFC fe jv = true := by
-                have h2 := hBoth.2
-                simp only [okVCR, hBoth.1, ↓reduceIte] at h2
+                have h2 := hAll.2.1
+                simp only [okVCR, hAll.1, ↓reduceIte] at h2
                 exact Bool.or_eq_true _ _ |>.mp h2
+              have hChks : checksHold fe chks = true := by
+                have h3 := hAll.2.2
+                simp only [okChks, hAll.2.1, ↓reduceIte] at h3
+                exact h3
               let vis := fe.visibleBelow
               let fe' := fe.push (.axiomInfo cvA)
               let pend' := pend.push ⟨⟨.opaque, cvA, jv⟩, pos, vis⟩
@@ -1520,12 +2576,12 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                   InstallRun .verified ev (ds.toList.take (k + 1))
                     (0, mkFEnv Env.empty, #[]) { core } (pos + 1, fe', pend') s₁ := by
                 rcases hRun with ⟨s₀, hs₀, hR⟩
-                obtain ⟨s₁, hs₁, hst⟩ := hProof ev fe pos pend s₀ hExt hFresh hCR hVCR hs₀
+                obtain ⟨s₁, hs₁, hst⟩ := hProof ev fe pos pend s₀ hExt hFresh hCR hVCR hChks hs₀
                 exact ⟨s₁, hs₁, htake ▸ InstallRun.snoc .verified hR (hPdEq ▸ hst)⟩
               let st' : PhaseAState ev ds core (k + 1) :=
                 ⟨pos + 1, fe', pend', hRun', hChain.push hNone⟩
               let stats' := if phaseLog then { stats with opaqHits := stats.opaqHits + 1 } else stats
-              commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' (hStep.push hNone) stats'
+              commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' (hStep.push hNone) stats'
             else
               let t0 ← if phaseLog then IO.monoNanosNow else pure 0
               match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1535,7 +2591,7 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                     let dt := (← IO.monoNanosNow) - t0
                     pure { stats with fbOtherN := stats.fbOtherN + 1, fbOtherNs := stats.fbOtherNs + dt }
                   else pure stats
-                commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+                commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
           else
             let t0 ← if phaseLog then IO.monoNanosNow else pure 0
             match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1545,12 +2601,12 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
                   let dt := (← IO.monoNanosNow) - t0
                   pure { stats with fbOtherN := stats.fbOtherN + 1, fbOtherNs := stats.fbOtherNs + dt }
                 else pure stats
-              commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+              commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
         else
           match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
           | .error err => return .error err
           | .ok ⟨st', hStep'⟩ =>
-            commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats
+            commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats
       | _ =>
         let t0 ← if phaseLog then IO.monoNanosNow else pure 0
         match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hStep with
@@ -1560,11 +2616,13 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
               let dt := (← IO.monoNanosNow) - t0
               match ds[k] with
               | .indDecl .. => pure { stats with indN := stats.indN + 1, indNs := stats.indNs + dt }
-              | .thmDecl .. => pure { stats with fbThmN := stats.fbThmN + 1, fbThmNs := stats.fbThmNs + dt }
-              | .defnDecl .. => pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
+              | .thmDecl .. =>
+                pure (recordFbReason feView { stats with fbThmN := stats.fbThmN + 1, fbThmNs := stats.fbThmNs + dt } dt ds[k])
+              | .defnDecl .. =>
+                pure (recordFbReason feView { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt } dt ds[k])
               | _ => pure { stats with fbOtherN := stats.fbOtherN + 1, fbOtherNs := stats.fbOtherNs + dt }
             else pure stats
-          commitWindow hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
+          commitWindow feView hSnap hView lo hi hHi entries phaseLog (k + 1) (by omega) hlt st' hStep' stats'
     else
       have hEq : k = hi := by omega
       return .ok (hEq ▸ CommitOut.mk ⟨pos, fe, pend, hRun, hChain⟩ hStep stats)
@@ -1599,21 +2657,21 @@ private def installSeqLoop (ev : Evidences .anon) (ds : Array (Declaration .anon
 termination_by i => ds.size - i
 
 private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
-    (core : CoreConfig) (pool : WorkerPool) (phaseLog : Bool) :
+    (core : CoreConfig) (pool : WorkerPool) (persist : Bool) (phaseLog : Bool) :
     (i : Nat) → (hi : i ≤ ds.size) →
     (st : PhaseAState ev ds core i) →
     (stats : WaveStats) →
     IO (Except (CheckError .anon × Nat) (InstalledPar ev ds.toList core × WaveStats))
   | i, hi, st, stats => do
     if hlt : i < ds.size then
-      -- Adaptive window size: smaller early (high hit rate in `Init.Prelude` where
-      -- new types are defined often and `fe.idx` is tiny), larger later (`W = 2048`
-      -- cuts same-window misses while reusing the persistent worker pool with ~20µs dispatch).
+      -- Adaptive window size: smaller early (high hit rate in `Init.Prelude`),
+      -- larger later (`W = 8192` with `WinHints` + O(1) `.hasConst` cuts waves to ~22,
+      -- slashing `markP_fe`, `fe.idx` copies, and wave-end barrier overhead!).
       let winSize :=
         if st.fe.visibleBelow < 2048 then 256
-        else if st.fe.visibleBelow < 8192 then 512
-        else if st.fe.visibleBelow < 32768 then 1024
-        else 2048
+        else if st.fe.visibleBelow < 8192 then 1024
+        else if st.fe.visibleBelow < 32768 then 2048
+        else 8192
       have hWinPos : 0 < winSize := by
         dsimp only [winSize]; split
         · omega
@@ -1626,6 +2684,14 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
       let feSnap := st.fe
       let feView : FEnv .anon := ⟨Env.empty, feSnap.idx, feSnap.visibleBelow⟩
       have hView : feView.find? = feSnap.find? := rfl
+      let tMP0 ← if phaseLog then IO.monoNanosNow else pure 0
+      -- Build untrusted window-local signature hints (`< 0.5ms`) and mark both
+      -- `feView` and `wh` persistent single-threaded BEFORE `pool.dispatch` so
+      -- workers read them lock-free with zero `lean_mark_mt` or RC contention!
+      let wh := WinHints.ofWindow ds i winEnd
+      if persist then
+        markPersistentAny feView
+        markPersistentAny wh
       let winLen := winEnd - i
       let numW := pool.slots.size
       let tPar0 ← if phaseLog then IO.monoNanosNow else pure 0
@@ -1634,10 +2700,10 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
         Array.emptyWithCapacity numW
       for _ in [0:numW] do
         resRefs := resRefs.push (← IO.mkRef #[])
-      let fuel := (winLen + 15) / 16 + 2
+      let fuel := (winLen + 3) / 4 + 2
       pool.dispatch fun w => do
         if hw : w < resRefs.size then
-          let arr ← preAnnotWorkerLoop feView core ds winEnd nextRef fuel #[]
+          let arr ← preAnnotWorkerLoop feView wh core ds winEnd nextRef persist fuel #[]
           resRefs[w].set arr
       let mut winArr : Array (Option (Σ idx : Fin ds.size, PreAnnotEntry feView core ds[idx])) :=
         Array.replicate winLen none
@@ -1649,17 +2715,18 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
             winArr := winArr.set! (k - i) (some item)
       let tCom0 ← if phaseLog then IO.monoNanosNow else pure 0
       let hStep0 : PushChain feSnap.env st.fe := PushChain.self st.hChain.canon
-      match ← commitWindow st.hChain hView i winEnd hEnd winArr phaseLog i (Nat.le_refl _) (Nat.le_of_lt hGt) st hStep0 stats with
+      match ← commitWindow feView st.hChain hView i winEnd hEnd winArr phaseLog i (Nat.le_refl _) (Nat.le_of_lt hGt) st hStep0 stats with
       | .error err => return .error err
       | .ok out =>
         let tCom1 ← if phaseLog then IO.monoNanosNow else pure 0
         let stats' := if phaseLog then
           { out.stats with
+            markPFeNs := out.stats.markPFeNs + (tPar0 - tMP0)
             parNs := out.stats.parNs + (tCom0 - tPar0)
             commitNs := out.stats.commitNs + (tCom1 - tCom0)
             windows := out.stats.windows + 1 }
           else out.stats
-        installWavesIO ev ds core pool phaseLog winEnd hEnd out.state stats'
+        installWavesIO ev ds core pool persist phaseLog winEnd hEnd out.state stats'
     else
       have hfull : ds.toList.take i = ds.toList :=
         List.take_of_length_le (by simp; omega)
@@ -1698,23 +2765,32 @@ def installParIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
     -- workers never call `Runtime.markPersistent` concurrently on shared DAG nodes.
     if persist then
       markPersistentAny ds
-    let maxWaves := ds.size / 2048 + 64
+      markPersistentAny core
+    let tMarkDs ← IO.monoMsNow
+    let maxWaves := ds.size / 256 + 64
     let pool ← WorkerPool.start workers maxWaves
-    try
-      match ← installWavesIO ev ds core pool phaseLog 0 (Nat.zero_le _) initSt {} with
-      | .error err => return .error err
-      | .ok (res, st) =>
-        if phaseLog then
-          let totalMs := (← IO.monoMsNow) - t0
-          IO.eprintln s!"[whole-fast] phase A (wave-par {workers}w, {st.windows} win) {totalMs}ms \
+    let tPool ← IO.monoMsNow
+    let r ← try
+      installWavesIO ev ds core pool persist phaseLog 0 (Nat.zero_le _) initSt {}
+    finally
+      let tSh0 ← IO.monoMsNow
+      pool.shutdown
+      if phaseLog then
+        IO.eprintln s!"[whole-fast] phase A pool.shutdown {(← IO.monoMsNow) - tSh0}ms"
+    match r with
+    | .error err => return .error err
+    | .ok (res, st) =>
+      if phaseLog then
+        let totalMs := (← IO.monoMsNow) - t0
+        IO.eprintln s!"[whole-fast] phase A (wave-par {workers}w, {st.windows} win) {totalMs}ms \
+(markP_ds={tMarkDs - t0}ms markP_fe={st.markPFeNs / 1000000}ms poolStart={tPool - tMarkDs}ms) \
 ({ds.size} decls, {res.installed.pend.size} pend): \
 thmHit={st.thmHits} defnHit={st.defnHits} opaqHit={st.opaqHits} \
 fbThm={st.fbThmN}({st.fbThmNs / 1000000}ms) fbDefn={st.fbDefnN}({st.fbDefnNs / 1000000}ms) \
 fbOth={st.fbOtherN}({st.fbOtherNs / 1000000}ms) ind={st.indN}({st.indNs / 1000000}ms) \
+fbWhy(let={st.fbHasLet}/{st.fbLetNs / 1000000}ms proj={st.fbHasProj}/{st.fbProjNs / 1000000}ms both={st.fbHasBoth}/{st.fbBothNs / 1000000}ms sameWin={st.fbPwSameWin}/{st.fbSwNs / 1000000}ms pwOth={st.fbPwOther}/{st.fbPwOthNs / 1000000}ms) \
 parWait={st.parNs / 1000000}ms commit={st.commitNs / 1000000}ms"
-        return .ok res
-    finally
-      pool.shutdown
+      return .ok res
 
 /-! ## Two-Phase Parallel Typing Tier (`checkTierParIO`) -/
 
@@ -1734,17 +2810,48 @@ private theorem annotValC_congr {fe₁ fe₂ : FEnv .anon} (hfe : fe₁.find? = 
     annotValC .verified fe₁ cvA v = annotValC .verified fe₂ cvA v := by
   funext s
   unfold annotValC
-  simp only [coreKnotI_congr hfe, constsResolveFC_congr hfe]
+  rw [coreKnotI_congr hfe, constsResolveFC_congr hfe]
 
 private theorem checkPending_congr_full {fe₁ fe₂ : FEnv .anon} (hfe : fe₁.find? = fe₂.find?)
     (vg : ValueGroup .anon) (pos : Nat) :
     checkPending .verified fe₁ ⟨vg, pos, fe₁.visibleBelow⟩ =
     checkPending .verified fe₂ ⟨vg, pos, fe₂.visibleBelow⟩ := by
   funext s
-  unfold checkPending
-  have hr1 : fe₁.restrictTo fe₁.visibleBelow = fe₁ := rfl
-  have hr2 : fe₂.restrictTo fe₂.visibleBelow = fe₂ := rfl
-  simp only [hr1, hr2, coreKnotI_congr hfe, opSIxC_congr hfe, annotValC_congr hfe]
+  have hfe' : (fe₁.restrictTo fe₁.visibleBelow).find? =
+      (fe₂.restrictTo fe₂.visibleBelow).find? := hfe
+  have hstep : ∀ (f1 f2 : FEnv .anon) (v1 v2 : Nat),
+      (f1.restrictTo v1).find? = (f2.restrictTo v2).find? →
+      ∀ (k1 k2 : CoreFnsI .anon), k1 = k2 →
+      (flushC >>= fun _ => do
+        let jsty ← k1.infer 0 vg.cvA.type
+        let u ← opSIxC .verified (f1.restrictTo v1) 0 jsty
+        let jv ← if vg.kind = ValueKind.thm then do
+            unless Level.isZero u do
+              throw (CheckError.invalid (Msg.withTerms msg!"type of theorem {vg.cvA.name} is not a proposition"
+                [("type", vg.cvA.type)]))
+            annotValC .verified (f1.restrictTo v1) vg.cvA vg.jv
+          else pure vg.jv
+        let jvt ← k1.infer 0 jv
+        unless ← k1.defeq 0 jvt vg.cvA.type do
+          throw (CheckError.invalid (Msg.withTerms msg!"type mismatch in {vg.kind.word} {vg.cvA.name}"
+            [("has type", jvt), ("but is expected to have type", vg.cvA.type)]))) s =
+      (flushC >>= fun _ => do
+        let jsty ← k2.infer 0 vg.cvA.type
+        let u ← opSIxC .verified (f2.restrictTo v2) 0 jsty
+        let jv ← if vg.kind = ValueKind.thm then do
+            unless Level.isZero u do
+              throw (CheckError.invalid (Msg.withTerms msg!"type of theorem {vg.cvA.name} is not a proposition"
+                [("type", vg.cvA.type)]))
+            annotValC .verified (f2.restrictTo v2) vg.cvA vg.jv
+          else pure vg.jv
+        let jvt ← k2.infer 0 jv
+        unless ← k2.defeq 0 jvt vg.cvA.type do
+          throw (CheckError.invalid (Msg.withTerms msg!"type mismatch in {vg.kind.word} {vg.cvA.name}"
+            [("has type", jvt), ("but is expected to have type", vg.cvA.type)]))) s := by
+    intro f1 f2 v1 v2 hf k1 k2 hk
+    subst hk
+    simp only [opSIxC_congr hf, annotValC_congr hf]
+  exact hstep fe₁ fe₂ fe₁.visibleBelow fe₂.visibleBelow hfe' _ _ (coreKnotI_congr hfe' checkFuel)
 
 private theorem valueC_congr {fe₁ fe₂ : FEnv .anon} (hfe : fe₁.find? = fe₂.find?)
     (cvA : ConstantVal .anon) (v : Expr .anon) (core : CoreConfig) :
@@ -1761,7 +2868,7 @@ private theorem sortC_congr {fe₁ fe₂ : FEnv .anon} (hfe : fe₁.find? = fe�
     (cvA : ConstantVal .anon) (core : CoreConfig) :
     sortC fe₁ cvA core = sortC fe₂ cvA core := by
   unfold sortC
-  simp only [coreKnotI_congr hfe, opSIxC_congr hfe]
+  rw [coreKnotI_congr hfe, opSIxC_congr hfe]
 
 private theorem annotConstantValC_fresh_name {fe : FEnv .anon} {cv cvA : ConstantVal .anon}
     {jty : Expr .anon} {s s' : CState .anon}

@@ -381,112 +381,127 @@ theorem litToCtorIfNatC_eff {s₀ : CState md} (hs : CSOK mode env s₀)
   | proj sn j e' =>
     exact CEff.pure hs hden
 
+/-- `defEqList` distributes over equal-length list appends. -/
+private theorem defEqList_append {r : (CoreFns md) (FueledM md)} {env : Env md} {d : Nat} :
+    ∀ {xs₁ ys₁ xs₂ ys₂ : List (Expr md)}, xs₁.length = ys₁.length →
+      defEqList r env d (xs₁ ++ xs₂) (ys₁ ++ ys₂) =
+        (defEqList r env d xs₁ ys₁ >>= fun ok =>
+          if ok then defEqList r env d xs₂ ys₂ else pure false)
+  | [], [], xs₂, ys₂, _ => by
+    apply Subtype.ext; funext F; rfl
+  | _ :: _, [], _, _, h => by simp at h
+  | [], _ :: _, _, _, h => by simp at h
+  | x :: xs₁, y :: ys₁, xs₂, ys₂, h => by
+    have hlen : xs₁.length = ys₁.length := by simpa using h
+    apply Subtype.ext; funext F
+    simp only [List.cons_append, defEqList, Bind.bind, Pure.pure, Except.bind, Except.pure]
+    cases (r.defeq d x y).val F with
+    | error _ => rfl
+    | ok b =>
+      cases b with
+      | false => rfl
+      | true => exact congrFun (congrArg Subtype.val (defEqList_append hlen)) F
+
+/-- Zero-allocation `defEqAppArgsI` simulates `defEqList` on equal-length
+application spines, in exact left-to-right order. -/
+theorem defEqAppArgsC_sim (ih : SSimC mode env f) {d : Nat} :
+    ∀ {a b : Expr md} {s₀ : CState md}, CSOK mode env s₀ →
+      (Expr.getAppArgs a).length = (Expr.getAppArgs b).length →
+      Expr.WScoped d a → Expr.WScoped d b →
+      SimC mode env s₀ RelVC
+        (defEqAppArgsI (coreKnotI mode (mkFEnv env) f) d a b)
+        (defEqList (fueledFns mode env) env d (Expr.getAppArgs a) (Expr.getAppArgs b)) := by
+  intro a
+  induction a with
+  | app f₁ x₁ ihf _ =>
+    intro b s₀ hs hlen hwa hwb
+    cases b with
+    | app f₂ x₂ =>
+      have h1 : Expr.WScoped d f₁ ∧ Expr.WScoped d x₁ := by simpa only [Expr.WScoped] using hwa
+      have h2 : Expr.WScoped d f₂ ∧ Expr.WScoped d x₂ := by simpa only [Expr.WScoped] using hwb
+      have hfl : (Expr.getAppArgs f₁).length = (Expr.getAppArgs f₂).length := by
+        simp [Expr.getAppArgs] at hlen; exact hlen
+      rw [defEqAppArgsI,
+        show (Expr.app f₁ x₁).getAppArgs = f₁.getAppArgs ++ [x₁] from rfl,
+        show (Expr.app f₂ x₂).getAppArgs = f₂.getAppArgs ++ [x₂] from rfl,
+        defEqList_append hfl]
+      refine SimC.bind (ihf hs hfl h1.1 h2.1) (fun s₁ ok ok' hs₁ hPok => ?_)
+      obtain rfl : ok = ok' := hPok
+      cases ok with
+      | false => exact SimC.pure hs₁ rfl
+      | true =>
+        have hsingle : defEqList (fueledFns mode env) env d [x₁] [x₂] =
+            (fueledFns mode env).defeq d x₁ x₂ := by
+          apply Subtype.ext; funext F
+          simp only [defEqList, Bind.bind, Pure.pure, Except.bind, Except.pure]
+          cases ((fueledFns mode env).defeq d x₁ x₂).val F with
+          | error _ => rfl
+          | ok b => cases b <;> rfl
+        simp only [↓reduceIte, hsingle]
+        exact ih.defeq hs₁ rfl rfl h1.2 h2.2
+    | _ => simp [Expr.getAppArgs] at hlen
+  | _ =>
+    intro b s₀ hs hlen _ _
+    cases b with
+    | app _ _ => simp [Expr.getAppArgs] at hlen
+    | _ => exact SimC.pure hs rfl
+
+/-- `unfoldWithInfoI` simulates `unfoldDefinition` when the head info matches
+the environment. -/
+theorem unfoldWithInfoI_eff {s₀ : CState md} (hs : CSOK mode env s₀)
+    {e : Expr md} {n : Key md} {us : List Level} {cv : ConstantVal md}
+    {v : Expr md} {hint : ReducibilityHint}
+    (hfn : Expr.getAppFn e = .const n us)
+    (hfind : env.find? n = some (.defnInfo cv v hint))
+    (hlen : us.length = cv.levelParams.length) :
+    CEff mode env s₀
+      (fun r => unfoldDefinition env e = some r)
+      (unfoldWithInfoI n us cv v e) := by
+  unfold unfoldWithInfoI
+  refine CEff.bind (constValAtWithM_eff hs hfind) ?_
+  intro s₁ v' hs₁ hv'
+  refine CEff.pure hs₁ ?_
+  unfold unfoldDefinition
+  rw [hfn]
+  dsimp only
+  rw [hfind]
+  dsimp only
+  rw [if_pos hlen, Expr.reApplySpine_eq, hv']
+
 /-- Port of `unfoldDefinitionI_eff`: the cached twin computes the
 spec's pure `unfoldDefinition`. -/
 theorem unfoldDefinitionC_eff {s₀ : CState md} (hs : CSOK mode env s₀)
     {i : Expr md} {e : Expr md} (hden : RelC i e) :
     CEff mode env s₀ (fun o => OptEr o (unfoldDefinition env e))
       (unfoldDefinitionI (mkFEnv env) i) := by
-  show CEff mode env s₀ _
-    (
-      match (Expr.getAppFn i) with
-      | .const n us => do
-        let nm ← pure n
-        match (mkFEnv env).find? nm with
-        | some (.defnInfo cv _ _) =>
-          if us.length = cv.levelParams.length then do
-            let v ← constValAtM (mkFEnv env) n nm us
-            let args ← pure (Expr.getAppArgsC i)
-            let r ← mkAppNM v args
-            pure (some r)
-          else pure none
-        | _ => pure none
-      | _ => pure none)
-  refine CEff.pureB ?_
   obtain rfl := hden
-  have hspec : unfoldDefinition env i =
-      (match (Expr.getAppFn i) with
-      | .const n us =>
-        match env.find? n with
-        | some (.defnInfo cv value _) =>
-          if us.length = cv.levelParams.length then
-            some (Expr.mkAppN (value.instantiateLevelParams cv.levelParams us)
-              (Expr.getAppArgs i))
-          else none
-        | _ => none
-      | _ => none) := rfl
-  generalize hg : Expr.getAppFn i = g
-  cases g with
+  unfold unfoldDefinitionI unfoldInfoC unfoldDefinition
+  cases hfn : Expr.getAppFn i with
   | const nm us =>
-    have hfn' : (Expr.getAppFn i) = Expr.const nm us := hg
-    rw [hspec, hfn']
     dsimp only
-    refine (pureEq_eff hs nm).bind ?_
-    intro s₀' nmv hs hnmv
-    subst hnmv
     rw [mkFEnv_find?]
-    cases hfc : env.find? nmv with
+    cases hfc : env.find? nm with
     | none => exact CEff.pure hs trivial
     | some ci =>
       cases ci with
       | defnInfo cv value hint =>
         dsimp only
         by_cases hlen : us.length = cv.levelParams.length
-        · rw [if_pos hlen, if_pos hlen]
-          refine CEff.bind (constValAtM_eff hs hfc) ?_
-          intro s₁ v hs₁ hQv
-          refine CEff.pureB ?_
-          refine CEff.bind (mkAppNM_eff hs₁ hQv (Expr.getAppArgsC_spec _)) ?_
-          intro s₂ r hs₂ hQr
-          exact CEff.pure hs₂ hQr
-        · rw [if_neg hlen, if_neg hlen]
+        · simp only [hlen, beq_self_eq_true, ↓reduceIte]
+          refine CEff.bind (unfoldWithInfoI_eff hs hfn hfc hlen) ?_
+          intro s₁ r hs₁ hr
+          unfold unfoldDefinition at hr
+          rw [hfn] at hr
+          dsimp only at hr
+          rw [hfc] at hr
+          dsimp only at hr
+          rw [if_pos hlen] at hr
+          exact CEff.pure hs₁ (by show _ = _; exact (Option.some.inj hr).symm)
+        · have hbeq : (us.length == cv.levelParams.length) = false := beq_false_of_ne hlen
+          simp only [hbeq, hlen, Bool.false_eq_true, ↓reduceIte]
           exact CEff.pure hs trivial
-      | axiomInfo cv => exact CEff.pure hs trivial
-      | thmInfo cv value => exact CEff.pure hs trivial
-      | indInfo cv caps => exact CEff.pure hs trivial
-      | ctorInfo cv nP nF => exact CEff.pure hs trivial
-      | recInfo cv mI rP rules => exact CEff.pure hs trivial
-      | projInfo entry => exact CEff.pure hs trivial
-  | bvar k =>
-    have hfn' : (Expr.getAppFn i) = Expr.bvar k := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | sort u =>
-    have hfn' : (Expr.getAppFn i) = Expr.sort u := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | lit l =>
-    have hfn' : (Expr.getAppFn i) = Expr.lit l := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | fvar idx t =>
-    have hfn' : (Expr.getAppFn i) = Expr.fvar idx t := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | app f' a' =>
-    have hfn' : (Expr.getAppFn i) = Expr.app f' a' :=
-      hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | lam t b m =>
-    have hfn' : (Expr.getAppFn i) = Expr.lam t b m :=
-      hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | forallE t b m =>
-    have hfn' : (Expr.getAppFn i)
-        = Expr.forallE t b m := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | letE t v b lmeta =>
-    have hfn' : (Expr.getAppFn i)
-        = Expr.letE t v b lmeta := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
-  | proj sn j e' =>
-    have hfn' : (Expr.getAppFn i) = Expr.proj sn j e' := hg
-    rw [hspec, hfn']
-    exact CEff.pure hs trivial
+      | _ => exact CEff.pure hs trivial
+  | _ => exact CEff.pure hs trivial
 
 end Walks2
 
@@ -610,130 +625,36 @@ theorem defeqSpineC_sim (ih : SSimC mode env f) {d : Nat} {i j : Expr md}
     SimC mode env s₀ RelVC
       (defeqSpineI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i j)
       (defeqSpine (fueledFns mode env) env d a b) := by
-  show SimC mode env s₀ RelVC
-    (
-      match (Expr.getAppFn i) with
-      | .const nm us =>
-        
-        match (Expr.getAppFn j) with
-        | .const nm' us' => do
-          let aargs ← pure (Expr.getAppArgsC i)
-          let bargs ← pure (Expr.getAppArgsC j)
-          if nm = nm' ∧ aargs.length = bargs.length then do
-            match ← isEquivListLM us us' with
-            | some true =>
-              defEqListI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d
-                aargs bargs
-            | _ => pure false
-          else pure false
-        | _ => pure false
-      | _ => pure false)
-    (defeqSpine (fueledFns mode env) env d a b)
-  refine SimC.pureB ?_
   obtain rfl := hdena
   obtain rfl := hdenb
-  have hspec : defeqSpine (fueledFns mode env) env d i j =
-      (match (Expr.getAppFn i) with
-      | .const nm us =>
-        match (Expr.getAppFn j) with
-        | .const nm' us' =>
-          if nm = nm' ∧
-              (Expr.getAppArgs i).length = (Expr.getAppArgs j).length then
-            match Level.isEquivList us us' with
-            | some true =>
-              defEqList (fueledFns mode env) env d
-                (Expr.getAppArgs i) (Expr.getAppArgs j)
-            | _ => pure false
-          else pure false
-        | _ => pure false
-      | _ => pure false) := rfl
-  have haargs := Expr.getAppArgsC_spec i
-  have hbargs := Expr.getAppArgsC_spec j
-  have hlena : (Expr.getAppArgsC i).length = (Expr.getAppArgs i).length :=
-    RelCL.length haargs
-  have hlenb : (Expr.getAppArgsC j).length = (Expr.getAppArgs j).length :=
-    RelCL.length hbargs
-  generalize hga : Expr.getAppFn i = ga
-  cases ga with
+  unfold defeqSpineI defeqSpine
+  cases Expr.getAppFn i with
   | const nm us =>
-    have hfa' : (Expr.getAppFn i) = Expr.const nm us := hga
-    rw [hspec, hfa']
     dsimp only
-    refine SimC.pureB ?_
-    generalize hgb : Expr.getAppFn j = gb
-    cases gb with
+    cases Expr.getAppFn j with
     | const nm' us' =>
       dsimp only
-      refine SimC.pureB ?_
-      refine SimC.pureB ?_
-      simp only [hlena, hlenb]
-      by_cases hcnd : nm = nm' ∧
-          (Expr.getAppArgs i).length = (Expr.getAppArgs j).length
-      · rw [if_pos hcnd, if_pos hcnd]
+      rw [Expr.appSpineLen_zero, Expr.appSpineLen_zero]
+      by_cases hcnd : nm = nm' ∧ (Expr.getAppArgs i).length = (Expr.getAppArgs j).length
+      · have hcond : (nm == nm' && (Expr.getAppArgs i).length == (Expr.getAppArgs j).length) = true := by
+          simp [hcnd.1, hcnd.2]
+        rw [if_pos hcond, if_pos hcnd]
         refine SimC.bind_left (isEquivListLM_eff hs) ?_
         intro s₁ ob hs₁ hob
         subst hob
         cases hlv : Level.isEquivList us us' with
         | some tv =>
           cases tv with
-          | true =>
-            exact defEqListC_sim ih hs₁ haargs hbargs
-              hwa.getAppArgs hwb.getAppArgs
+          | true => exact defEqAppArgsC_sim ih hs₁ hcnd.2 hwa hwb
           | false => exact SimC.pure hs₁ rfl
         | none => exact SimC.pure hs₁ rfl
-      · rw [if_neg hcnd, if_neg hcnd]
+      · have hcond : (nm == nm' && (Expr.getAppArgs i).length == (Expr.getAppArgs j).length) = false := by
+          cases h1 : (nm == nm') <;> cases h2 : ((Expr.getAppArgs i).length == (Expr.getAppArgs j).length) <;>
+            simp_all
+        rw [if_neg (by simp [hcond]), if_neg hcnd]
         exact SimC.pure hs rfl
-    | bvar k =>
-      exact SimC.pure hs rfl
-    | sort u' =>
-      exact SimC.pure hs rfl
-    | lit l' =>
-      exact SimC.pure hs rfl
-    | fvar idx' t' =>
-      exact SimC.pure hs rfl
-    | app f₂ a₂ =>
-      exact SimC.pure hs rfl
-    | lam t' b' m' =>
-      exact SimC.pure hs rfl
-    | forallE t' b' m' =>
-      exact SimC.pure hs rfl
-    | letE t' v' b' _ =>
-      exact SimC.pure hs rfl
-    | proj sn' j' e' =>
-      exact SimC.pure hs rfl
-  | bvar k =>
-    rw [hspec, show (Expr.getAppFn i) = Expr.bvar k from hga]
-    exact SimC.pure hs rfl
-  | sort u =>
-    rw [hspec, show (Expr.getAppFn i) = Expr.sort u from hga]
-    exact SimC.pure hs rfl
-  | lit l =>
-    rw [hspec, show (Expr.getAppFn i) = Expr.lit l from hga]
-    exact SimC.pure hs rfl
-  | fvar idx t =>
-    rw [hspec, show (Expr.getAppFn i) = Expr.fvar idx t
-      from hga]
-    exact SimC.pure hs rfl
-  | app f' a' =>
-    rw [hspec, show (Expr.getAppFn i) = Expr.app f' a'
-      from hga]
-    exact SimC.pure hs rfl
-  | lam t b' m =>
-    rw [hspec, show (Expr.getAppFn i)
-      = Expr.lam t b' m from hga]
-    exact SimC.pure hs rfl
-  | forallE t b' m =>
-    rw [hspec, show (Expr.getAppFn i)
-      = Expr.forallE t b' m from hga]
-    exact SimC.pure hs rfl
-  | letE t v b' lmeta =>
-    rw [hspec, show (Expr.getAppFn i)
-      = Expr.letE t v b' lmeta from hga]
-    exact SimC.pure hs rfl
-  | proj sn j' e' =>
-    rw [hspec, show (Expr.getAppFn i) = Expr.proj sn j' e'
-      from hga]
-    exact SimC.pure hs rfl
+    | _ => exact SimC.pure hs rfl
+  | _ => exact SimC.pure hs rfl
 
 end Walks3
 
@@ -746,6 +667,52 @@ private theorem relOC_some_lit {r : Expr md} {n : Nat} {d : Nat}
     RelOC d (some r) (some (.lit (.natVal n))) :=
   ⟨h, by simp [Expr.WScoped]⟩
 
+/-- `NatBinOp.ofKey?` finds an operation iff `c` is one of the 14 Nat binary
+operations, and identifies its key, WF status, and execution result. -/
+theorem NatBinOp.ofKey?_some {c : Key md} {op : NatBinOp} (h : NatBinOp.ofKey? c = some op) :
+    c = op.key ∧
+    (c = natAddName ∨ c = natSubName ∨ c = natMulName ∨
+      c = natPowName ∨ c = natBeqName ∨ c = natBleName ∨
+      c = natDivName ∨ c = natModName ∨ c = natGcdName ∨
+      c = natLandName ∨ c = natLorName ∨ c = natXorName ∨
+      c = natShiftLeftName ∨ c = natShiftRightName) ∧
+    op.isWf = natOpWfNames.contains c ∧
+    (∀ a b, (op.resultExec a b : Option (Expr md)) = natOpResultExec c a b) := by
+  cases c with
+  | role r =>
+    cases r <;> simp only [NatBinOp.ofKey?] at h
+    all_goals first | contradiction | (
+      cases h
+      refine ⟨rfl, by simp, ?_, fun a b => ?_⟩ <;>
+      simp [NatBinOp.isWf, NatBinOp.resultExec, natOpWfNames,
+        natOpResultExec, natOpResult, natAddName, natSubName, natMulName,
+        natPowName, natBeqName, natBleName, natDivName, natModName, natGcdName,
+        natLandName, natLorName, natXorName, natShiftLeftName, natShiftRightName,
+        roleKey] <;>
+      (try (split <;> simp_all)))
+  | _ => simp [NatBinOp.ofKey?] at h
+
+/-- When `NatBinOp.ofKey? c = none`, `c` is none of the 14 binary Nat
+operations and not in `natOpWfNames`. -/
+theorem NatBinOp.ofKey?_none {c : Key md} (h : NatBinOp.ofKey? c = none) :
+    ¬ (c = natAddName ∨ c = natSubName ∨ c = natMulName ∨
+      c = natPowName ∨ c = natBeqName ∨ c = natBleName ∨
+      c = natDivName ∨ c = natModName ∨ c = natGcdName ∨
+      c = natLandName ∨ c = natLorName ∨ c = natXorName ∨
+      c = natShiftLeftName ∨ c = natShiftRightName) ∧
+    natOpWfNames.contains c = false := by
+  cases c with
+  | role r =>
+    cases r <;> simp only [NatBinOp.ofKey?] at h
+    all_goals first | contradiction |
+      simp [natOpWfNames, natAddName, natSubName, natMulName, natPowName,
+        natBeqName, natBleName, natDivName, natModName, natGcdName, natLandName,
+        natLorName, natXorName, natShiftLeftName, natShiftRightName, roleKey]
+  | _ =>
+    simp [natOpWfNames, natAddName, natSubName, natMulName, natPowName,
+      natBeqName, natBleName, natDivName, natModName, natGcdName, natLandName,
+      natLorName, natXorName, natShiftLeftName, natShiftRightName, roleKey]
+
 /-- Port of `reduceNatI_sim`. -/
 theorem reduceNatC_sim (ih : SSimC mode env f) {d : Nat} {i : Expr md}
     {e : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
@@ -757,168 +724,147 @@ theorem reduceNatC_sim (ih : SSimC mode env f) {d : Nat} {i : Expr md}
   obtain rfl := hden
   cases i with
   | app f₁ b =>
-    rw [show (Expr.app f₁ b)
-        = Expr.app (f₁) b from rfl] at hw ⊢
-    have hwfb : Expr.WScoped d (f₁) ∧ Expr.WScoped d b := by
+    have hwfb : Expr.WScoped d f₁ ∧ Expr.WScoped d b := by
       simpa only [Expr.WScoped] using hw
     cases f₁ with
     | const c us =>
-      rw [show (Expr.const c us)
-          = Expr.const c us from rfl]
       cases us with
       | cons u us' => exact SimC.pure hs trivial
       | nil =>
-        refine SimC.bind_left (pureEq_eff hs c)
-          (fun s₀' cv hs hcv => ?_)
-        subst hcv
-        rw [show reduceNat (fueledFns mode env) env d
-          (.app (.const cv []) b) =
-          (if cv = natSuccName ∧ natLitSupported env then
+        rw [show reduceNat (fueledFns mode env) env d (.app (.const c []) b) =
+          (if c = natSuccName ∧ natLitSupported env then
             (fueledFns mode env).whnf d b >>= fun w =>
             match rawNatLit? w with
             | some n => pure (some (.lit (.natVal (n + 1))))
             | none => pure none
           else pure none) from rfl]
-        rw [natLitSupportedF_eq]
-        by_cases hg1 : cv = natSuccName ∧ natLitSupported env
-        · rw [if_pos hg1, if_pos hg1]
-          refine SimC.bind (ih.whnf hs rfl hwfb.2)
-            (fun s₁ w wx hs₁ hP => ?_)
-          obtain ⟨hwden, hww⟩ := hP
-          refine SimC.pureB ?_
-          rw [rawNatLitC?_spec' hwden]
-          cases rawNatLit? wx with
-          | some k =>
-            refine SimC.bind_left (pureC_eff hs₁ _)
-              (fun s₂ r hs₂ hQ => ?_)
-            exact SimC.pure hs₂ (relOC_some_lit hQ)
-          | none => exact SimC.pure hs₁ trivial
-        · rw [if_neg hg1, if_neg hg1]
+        cases c with
+        | role r =>
+          cases r with
+          | natSucc =>
+            dsimp only
+            rw [natLitSupportedF_eq]
+            by_cases hsup : natLitSupported env = true
+            · rw [if_pos hsup, if_pos ⟨rfl, hsup⟩]
+              refine SimC.bind (ih.whnf hs rfl hwfb.2)
+                (fun s₁ w wx hs₁ hP => ?_)
+              obtain ⟨hwden, _⟩ := hP
+              rw [rawNatLitC?_spec' hwden]
+              cases rawNatLit? wx with
+              | some k => exact SimC.pure hs₁ (relOC_some_lit rfl)
+              | none => exact SimC.pure hs₁ trivial
+            · rw [if_neg hsup, if_neg (fun h => hsup h.2)]
+              exact SimC.pure hs trivial
+          | _ =>
+            dsimp only
+            rw [if_neg (by intro h; cases h.1)]
+            exact SimC.pure hs trivial
+        | _ =>
+          dsimp only
+          rw [if_neg (by intro h; cases h.1)]
           exact SimC.pure hs trivial
     | app f₂ a =>
-      rw [show (Expr.app f₂ a)
-          = Expr.app (f₂) a from rfl] at hwfb ⊢
-      have hwf₂a : Expr.WScoped d (f₂) ∧ Expr.WScoped d a := by
+      have hwf₂a : Expr.WScoped d f₂ ∧ Expr.WScoped d a := by
         simpa only [Expr.WScoped] using hwfb.1
       cases f₂ with
       | const c us =>
-        rw [show (Expr.const c us)
-            = Expr.const c us from rfl]
         cases us with
         | cons u us' => exact SimC.pure hs trivial
         | nil =>
-          refine SimC.bind_left (pureEq_eff hs c)
-            (fun s₀' cv hs hcv => ?_)
-          subst hcv
-          rw [show reduceNat (fueledFns mode env) env d
-            (.app (.app (.const cv []) a) b) =
-            (if (cv = natAddName ∨ cv = natSubName ∨ cv = natMulName ∨
-                cv = natPowName ∨ cv = natBeqName ∨ cv = natBleName ∨
-                cv = natDivName ∨ cv = natModName ∨ cv = natGcdName ∨
-                cv = natLandName ∨ cv = natLorName ∨ cv = natXorName ∨
-                cv = natShiftLeftName ∨ cv = natShiftRightName) ∧
-                natOpStored env cv = true then
+          rw [show reduceNat (fueledFns mode env) env d (.app (.app (.const c []) a) b) =
+            (if (c = natAddName ∨ c = natSubName ∨ c = natMulName ∨
+                c = natPowName ∨ c = natBeqName ∨ c = natBleName ∨
+                c = natDivName ∨ c = natModName ∨ c = natGcdName ∨
+                c = natLandName ∨ c = natLorName ∨ c = natXorName ∨
+                c = natShiftLeftName ∨ c = natShiftRightName) ∧
+                natOpStored env c = true then
               (fueledFns mode env).whnf d a >>= fun w₁ =>
               match rawNatLit? w₁ with
               | some n₁ =>
                 (fueledFns mode env).whnf d b >>= fun w₂ =>
                 match rawNatLit? w₂ with
-                | some n₂ => pure (natOpResultExec cv n₁ n₂)
+                | some n₂ => pure (natOpResultExec c n₁ n₂)
                 | none => pure none
               | none => pure none
-            else if natOpWfNames.contains cv ∧ natLitSupported env then
+            else if natOpWfNames.contains c ∧ natLitSupported env then
               (fueledFns mode env).whnf d a >>= fun w₁ =>
               match rawNatLit? w₁ with
               | some _ =>
                 (fueledFns mode env).whnf d b >>= fun w₂ =>
                 match rawNatLit? w₂ with
                 | some _ => throw (.notImplemented
-                    msg!"native Nat computation on literals ({cv})")
+                    msg!"native Nat computation on literals ({c})")
                 | none => pure none
               | none => pure none
             else pure none) from rfl]
-          rw [natOpStoredF_eq, natLitSupportedF_eq]
-          by_cases hg1 : (cv = natAddName ∨ cv = natSubName ∨
-              cv = natMulName ∨ cv = natPowName ∨ cv = natBeqName ∨
-              cv = natBleName ∨ cv = natDivName ∨ cv = natModName ∨
-              cv = natGcdName ∨ cv = natLandName ∨ cv = natLorName ∨
-              cv = natXorName ∨ cv = natShiftLeftName ∨
-              cv = natShiftRightName) ∧ natOpStored env cv = true
-          · rw [if_pos hg1, if_pos hg1]
-            -- first argument first; the second only behind a literal (D15)
-            refine SimC.bind (ih.whnf hs rfl hwf₂a.2)
-              (fun s₁ w₁ wx₁ hs₁ hP₁ => ?_)
-            obtain ⟨hw1den, hww1⟩ := hP₁
-            refine SimC.pureB ?_
-            rw [rawNatLitC?_spec' hw1den]
-            cases rawNatLit? wx₁ with
-            | some n₁ =>
-              refine SimC.bind (ih.whnf hs₁ rfl hwfb.2)
-                (fun s₂ w₂ wx₂ hs₂ hP₂ => ?_)
-              obtain ⟨hw2den, hww2⟩ := hP₂
-              refine SimC.pureB ?_
-              rw [rawNatLitC?_spec' hw2den]
-              cases rawNatLit? wx₂ with
-              | some n₂ =>
-                dsimp only
-                cases hres : natOpResultExec cv n₁ n₂ with
-                | some x =>
-                  dsimp only
-                  refine SimC.bind_left (pureC_eff hs₂ x)
-                    (fun s₃ r hs₃ hQ => ?_)
-                  refine SimC.pure hs₃ ⟨hQ, ?_⟩
-                  rcases natOpResult_shape (natOpResultExec_sound hres) with ⟨n', rfl⟩ |
-                    ⟨bn, rfl⟩ <;> simp [Expr.WScoped]
-                | none => exact SimC.pure hs₂ trivial
-              | none => exact SimC.pure hs₂ trivial
-            | none => exact SimC.pure hs₁ trivial
-          · rw [if_neg hg1, if_neg hg1]
-            by_cases hg2 : natOpWfNames.contains cv ∧ natLitSupported env
-            · rw [if_pos hg2, if_pos hg2]
+          dsimp only
+          cases hop : NatBinOp.ofKey? c with
+          | none =>
+            obtain ⟨hno, hwf⟩ := NatBinOp.ofKey?_none hop
+            dsimp only
+            rw [if_neg (fun h => hno h.1), if_neg (fun h => by rw [hwf] at h; exact Bool.false_ne_true h.1)]
+            exact SimC.pure hs trivial
+          | some op =>
+            obtain ⟨_, hin, hwf, hresEq⟩ := NatBinOp.ofKey?_some hop
+            dsimp only
+            rw [natOpStoredF_eq, natLitSupportedF_eq]
+            by_cases hst : natOpStored env c = true
+            · rw [if_pos hst, if_pos ⟨hin, hst⟩]
               refine SimC.bind (ih.whnf hs rfl hwf₂a.2)
                 (fun s₁ w₁ wx₁ hs₁ hP₁ => ?_)
-              obtain ⟨hw1den, hww1⟩ := hP₁
-              refine SimC.pureB ?_
+              obtain ⟨hw1den, _⟩ := hP₁
               rw [rawNatLitC?_spec' hw1den]
               cases rawNatLit? wx₁ with
               | some n₁ =>
                 refine SimC.bind (ih.whnf hs₁ rfl hwfb.2)
                   (fun s₂ w₂ wx₂ hs₂ hP₂ => ?_)
-                obtain ⟨hw2den, hww2⟩ := hP₂
-                refine SimC.pureB ?_
+                obtain ⟨hw2den, _⟩ := hP₂
                 rw [rawNatLitC?_spec' hw2den]
                 cases rawNatLit? wx₂ with
-                | some n₂ => exact SimC.throw
+                | some n₂ =>
+                  dsimp only
+                  rw [hresEq n₁ n₂]
+                  cases hres : natOpResultExec c n₁ n₂ with
+                  | some x =>
+                    refine SimC.pure hs₂ ⟨rfl, ?_⟩
+                    rcases natOpResult_shape (natOpResultExec_sound hres) with ⟨n', rfl⟩ |
+                      ⟨bn, rfl⟩ <;> simp [Expr.WScoped]
+                  | none => exact SimC.pure hs₂ trivial
                 | none => exact SimC.pure hs₂ trivial
               | none => exact SimC.pure hs₁ trivial
-            · rw [if_neg hg2, if_neg hg2]
-              exact SimC.pure hs trivial
-      | bvar k => exact SimC.pure hs trivial
-      | sort u => exact SimC.pure hs trivial
-      | lit l => exact SimC.pure hs trivial
-      | fvar idx t => exact SimC.pure hs trivial
-      | app f₃ a₃ => exact SimC.pure hs trivial
-      | lam t b' m => exact SimC.pure hs trivial
-      | forallE t b' m => exact SimC.pure hs trivial
-      | letE t v b' _ => exact SimC.pure hs trivial
-      | proj sn jj e' => exact SimC.pure hs trivial
-    | bvar k => exact SimC.pure hs trivial
-    | sort u => exact SimC.pure hs trivial
-    | lit l => exact SimC.pure hs trivial
-    | fvar idx t => exact SimC.pure hs trivial
-    | lam t b' m => exact SimC.pure hs trivial
-    | forallE t b' m => exact SimC.pure hs trivial
-    | letE t v b' _ => exact SimC.pure hs trivial
-    | proj sn jj e' => exact SimC.pure hs trivial
-  | bvar k => exact SimC.pure hs trivial
-  | sort u => exact SimC.pure hs trivial
-  | const nm us => exact SimC.pure hs trivial
-  | lit l => exact SimC.pure hs trivial
-  | fvar idx t => exact SimC.pure hs trivial
-  | lam t b' m => exact SimC.pure hs trivial
-  | forallE t b' m => exact SimC.pure hs trivial
-  | letE t v b' _ => exact SimC.pure hs trivial
-  | proj sn jj e' => exact SimC.pure hs trivial
+            · have hns : ¬((c = natAddName ∨ c = natSubName ∨ c = natMulName ∨
+                  c = natPowName ∨ c = natBeqName ∨ c = natBleName ∨
+                  c = natDivName ∨ c = natModName ∨ c = natGcdName ∨
+                  c = natLandName ∨ c = natLorName ∨ c = natXorName ∨
+                  c = natShiftLeftName ∨ c = natShiftRightName) ∧
+                  natOpStored env c = true) := fun h => hst h.2
+              rw [if_neg hst, if_neg hns]
+              rw [hwf]
+              by_cases hg2 : natOpWfNames.contains c = true ∧ natLitSupported env = true
+              · have hg2b : (natOpWfNames.contains c && natLitSupported env) = true :=
+                  Bool.and_eq_true _ _ |>.mpr hg2
+                rw [if_pos hg2b, if_pos hg2]
+                refine SimC.bind (ih.whnf hs rfl hwf₂a.2)
+                  (fun s₁ w₁ wx₁ hs₁ hP₁ => ?_)
+                obtain ⟨hw1den, _⟩ := hP₁
+                rw [rawNatLitC?_spec' hw1den]
+                cases rawNatLit? wx₁ with
+                | some _ =>
+                  refine SimC.bind (ih.whnf hs₁ rfl hwfb.2)
+                    (fun s₂ w₂ wx₂ hs₂ hP₂ => ?_)
+                  obtain ⟨hw2den, _⟩ := hP₂
+                  rw [rawNatLitC?_spec' hw2den]
+                  cases rawNatLit? wx₂ with
+                  | some _ => exact SimC.throw
+                  | none => exact SimC.pure hs₂ trivial
+                | none => exact SimC.pure hs₁ trivial
+              · have hg2b : (natOpWfNames.contains c && natLitSupported env) ≠ true :=
+                  fun h => hg2 (Bool.and_eq_true _ _ |>.mp h)
+                rw [if_neg hg2b, if_neg hg2]
+                exact SimC.pure hs trivial
+      | _ => exact SimC.pure hs trivial
+    | _ => exact SimC.pure hs trivial
+  | _ => exact SimC.pure hs trivial
 
 /-- `reduceNatC_sim` under the defeq-side fvar guard (the guard is the
 same `Bool` on both sides after the `hasFvarI` read is peeled, so the

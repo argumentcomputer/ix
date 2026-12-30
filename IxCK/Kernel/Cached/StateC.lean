@@ -113,6 +113,79 @@ open Ix.Kernel
     | _ => false
   | _ => false
 
+/-- The fourteen certified binary `Nat` operations, dispatched in one `Role`
+tag match (`NatBinOp.ofKey?`, task #556 P-N) instead of 14+ equality checks
+and a list scan of `natOpWfNames`. -/
+inductive NatBinOp where
+  | add | sub | mul | pow | beq | ble
+  | div | mod | gcd | land | lor | xor | shiftLeft | shiftRight
+  deriving DecidableEq
+
+/-- The `Key` of a `NatBinOp`. -/
+@[inline] def NatBinOp.key : NatBinOp → Key md
+  | .add => natAddName
+  | .sub => natSubName
+  | .mul => natMulName
+  | .pow => natPowName
+  | .beq => natBeqName
+  | .ble => natBleName
+  | .div => natDivName
+  | .mod => natModName
+  | .gcd => natGcdName
+  | .land => natLandName
+  | .lor => natLorName
+  | .xor => natXorName
+  | .shiftLeft => natShiftLeftName
+  | .shiftRight => natShiftRightName
+
+/-- O(1) dispatch from `Key` to `NatBinOp`: a single tag check on `Key.role`
+rejects every `.id`, `.aux`, and non-Nat `.role` key immediately. -/
+@[inline] def NatBinOp.ofKey? : Key md → Option NatBinOp
+  | .role .natAdd => some .add
+  | .role .natSub => some .sub
+  | .role .natMul => some .mul
+  | .role .natPow => some .pow
+  | .role .natBeq => some .beq
+  | .role .natBle => some .ble
+  | .role .natDiv => some .div
+  | .role .natMod => some .mod
+  | .role .natGcd => some .gcd
+  | .role .natLand => some .land
+  | .role .natLor => some .lor
+  | .role .natXor => some .xor
+  | .role .natShiftLeft => some .shiftLeft
+  | .role .natShiftRight => some .shiftRight
+  | _ => none
+
+/-- Whether a `NatBinOp` is one of the pin-certified WF-recursive operations
+(`natOpWfNames`). -/
+@[inline] def NatBinOp.isWf : NatBinOp → Bool
+  | .div | .mod | .gcd | .land | .lor | .xor | .shiftLeft | .shiftRight => true
+  | _ => false
+
+/-- Direct execution of a `NatBinOp`, matching `natOpResultExec op.key a b`
+without re-dispatching on the key name. -/
+@[inline] def NatBinOp.resultExec (op : NatBinOp) (a b : Nat) : Option (Expr md) :=
+  match op with
+  | .add => some (.lit (.natVal (a + b)))
+  | .sub => some (.lit (.natVal (a - b)))
+  | .mul => some (.lit (.natVal (a * b)))
+  | .pow =>
+    if b > 16777216 || (a > 2 && b > 1 && Nat.shiftRight a (16777216 / b) > 0) then none
+    else some (.lit (.natVal (a ^ b)))
+  | .beq => some (.const (if a == b then boolTrueName else boolFalseName) [])
+  | .ble => some (.const (if a ≤ b then boolTrueName else boolFalseName) [])
+  | .div => some (.lit (.natVal (a / b)))
+  | .mod => some (.lit (.natVal (a % b)))
+  | .gcd => some (.lit (.natVal (Nat.gcd a b)))
+  | .land => some (.lit (.natVal (Nat.land a b)))
+  | .lor => some (.lit (.natVal (Nat.lor a b)))
+  | .xor => some (.lit (.natVal (Nat.xor a b)))
+  | .shiftLeft =>
+    if b > 16777216 then none
+    else some (.lit (.natVal (Nat.shiftLeft a b)))
+  | .shiftRight => some (.lit (.natVal (Nat.shiftRight a b)))
+
 /-! ## The state -/
 
 /-- Per-declaration configuration of the cached core: settings a caller
@@ -410,6 +483,24 @@ confirmed it), so no statement sees it (`internLM_eff`). -/
 
 /-! ## Lazy stored-constant instantiations -/
 
+/-- The level-instantiated *type* of an already-looked-up stored constant `n`,
+avoiding a second `fe.find?` lookup when `us = []` or on a memo miss. -/
+@[specialize md] def constTyAtWithM (n : Key md) (cv : ConstantVal md) (us : List Level) :
+    (CheckCM md) (Expr md) :=
+  match us with
+  | [] => instLevelParamsM cv.levelParams [] cv.type
+  | _ :: _ => do
+    let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      let i ← instLevelParamsM cv.levelParams us cv.type
+      modify fun s =>
+        let mp := s.constTyAt
+        let s := { s with constTyAt := ∅ }
+        { s with constTyAt := mp.insert (n, us) i }
+      pure i
+
 /-- The level-instantiated *type* of the stored constant `n`.
 Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff
 (zero `(n, [])` tuple allocation, zero `constTyAt` HashMap probe/insert). -/
@@ -438,6 +529,24 @@ Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff
         pure i
       | none => throw (.internal "constTyAtM: unknown constant")
 
+/-- The level-instantiated *value* of an already-looked-up stored definition `n`,
+avoiding a second `fe.find?` lookup when `us = []` or on a memo miss. -/
+@[specialize md] def constValAtWithM (n : Key md) (cv : ConstantVal md) (v : Expr md)
+    (us : List Level) : (CheckCM md) (Expr md) :=
+  match us with
+  | [] => instLevelParamsM cv.levelParams [] v
+  | _ :: _ => do
+    let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      let i ← instLevelParamsM cv.levelParams us v
+      modify fun s =>
+        let mp := s.constValAt
+        let s := { s with constValAt := ∅ }
+        { s with constValAt := mp.insert (n, us) i }
+      pure i
+
 /-- The level-instantiated *value* of the stored definition `n`.
 Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff. -/
 @[specialize md] def constValAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
@@ -462,26 +571,53 @@ Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff. -/
         pure i
       | _ => throw (.internal "constValAtM: not a stored definition")
 
+/-- The level-instantiated right-hand side of an already-looked-up recursor rule
+`rl` for constructor `j` of stored recursor `c`. Short-circuits `us = []`. -/
+@[specialize md] def ruleRhsAtWithM (c j : Key md) (cv : ConstantVal md) (rl : RecRule md)
+    (us : List Level) : (CheckCM md) (Expr md) :=
+  match us with
+  | [] => instLevelParamsM cv.levelParams [] rl.rhs
+  | _ :: _ => do
+    let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      let i ← instLevelParamsM cv.levelParams us rl.rhs
+      modify fun s =>
+        let mp := s.ruleRhsAt
+        let s := { s with ruleRhsAt := ∅ }
+        { s with ruleRhsAt := mp.insert (c, j, us) i }
+      pure i
+
 /-- The level-instantiated right-hand side of the rule for constructor
 `j` of the stored recursor `c`. -/
 @[specialize md] def ruleRhsAtM (fe : FEnv md) (_cI _jI : Key md) (c j : Key md) (us : List Level) :
-    (CheckCM md) (Expr md) := do
-  let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
-  match hit? with
-  | some i => pure i
-  | none =>
+    (CheckCM md) (Expr md) :=
+  match us with
+  | [] =>
     match fe.find? c with
     | some (.recInfo cv _ _ rules) =>
       match rules.find? (fun r' => r'.ctor == j) with
-      | some rl =>
-        let i ← instLevelParamsM cv.levelParams us rl.rhs
-        modify fun s =>
-          let mp := s.ruleRhsAt
-          let s := { s with ruleRhsAt := ∅ }
-          { s with ruleRhsAt := mp.insert (c, j, us) i }
-        pure i
+      | some rl => instLevelParamsM cv.levelParams [] rl.rhs
       | none => throw (.internal "ruleRhsAtM: no rule for constructor")
     | _ => throw (.internal "ruleRhsAtM: not a stored recursor")
+  | _ :: _ => do
+    let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      match fe.find? c with
+      | some (.recInfo cv _ _ rules) =>
+        match rules.find? (fun r' => r'.ctor == j) with
+        | some rl =>
+          let i ← instLevelParamsM cv.levelParams us rl.rhs
+          modify fun s =>
+            let mp := s.ruleRhsAt
+            let s := { s with ruleRhsAt := ∅ }
+            { s with ruleRhsAt := mp.insert (c, j, us) i }
+          pure i
+        | none => throw (.internal "ruleRhsAtM: no rule for constructor")
+      | _ => throw (.internal "ruleRhsAtM: not a stored recursor")
 
 /-- Drop the environment-dependent caches (an environment transition
 inside a declaration).  The environment-independent components — the
@@ -550,13 +686,33 @@ def constsResolveFP (fe : FEnv md) (e : Expr md) : Bool :=
     constsResolveFP fe ty && constsResolveFP fe val && constsResolveFP fe body
   | .proj sn _ sub .. => (fe.find? sn).isSome && constsResolveFP fe sub
 
+/-- Non-compound child of `constsResolveFXP` handled inline without pair allocation. -/
+@[inline] def leafCRF (fe : @& (FEnv md)) (e : @& (Expr md))
+    (hc : (!Expr.isCompoundF e) = true) :
+    { r : Bool // r = constsResolveFP fe e } :=
+  match e with
+  | .bvar .. | .sort .. => ⟨true, by rw [constsResolveFP]⟩
+  | .lit (.natVal _) .. =>
+    ⟨(fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
+      (fe.find? natSuccName).isSome, by rw [constsResolveFP]⟩
+  | .lit (.strVal _) .. =>
+    ⟨(fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
+      (fe.find? natSuccName).isSome && (fe.find? stringName).isSome &&
+      (fe.find? stringOfListName).isSome &&
+      (fe.find? listName).isSome && (fe.find? listNilName).isSome &&
+      (fe.find? listConsName).isSome && (fe.find? charName).isSome &&
+      (fe.find? charOfNatName).isSome, by rw [constsResolveFP]⟩
+  | .const nm _ .. => ⟨(fe.find? nm).isSome, by rw [constsResolveFP]⟩
+  | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. =>
+    absurd hc (by simp [Expr.isCompoundF])
+
 /-- The child step of `constsResolveFXP`: the compound test, then the
 exclusivity read (there is no cutoff). -/
 @[inline] def enterCRF (fe : @& (FEnv md)) (e : @& (Expr md))
     (memo : Expr.MemoB0 (constsResolveFP fe))
     (rec : Unit → Squash (Expr.ResB0 (constsResolveFP fe) e)) :
     Squash (Expr.ResB0 (constsResolveFP fe) e) :=
-  if !Expr.isCompoundF e then rec () else
+  if hc : !Expr.isCompoundF e then Squash.mk (leafCRF fe e hc, memo) else
   withExcl e fun excl =>
     if excl then rec () else memo.shared e fun _ => rec ()
 
@@ -564,18 +720,6 @@ exclusivity read (there is no cutoff). -/
 @[specialize md] def constsResolveFXP (fe : @& (FEnv md)) (memo : Expr.MemoB0 (constsResolveFP fe))
     (e : @& (Expr md)) : Squash (Expr.ResB0 (constsResolveFP fe) e) :=
   match e with
-  | .bvar .. | .sort .. => Squash.mk (⟨true, by rw [constsResolveFP]⟩, memo)
-  | .lit (.natVal _) .. =>
-    Squash.mk (⟨(fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
-      (fe.find? natSuccName).isSome, by rw [constsResolveFP]⟩, memo)
-  | .lit (.strVal _) .. =>
-    Squash.mk (⟨(fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
-      (fe.find? natSuccName).isSome && (fe.find? stringName).isSome &&
-      (fe.find? stringOfListName).isSome &&
-      (fe.find? listName).isSome && (fe.find? listNilName).isSome &&
-      (fe.find? listConsName).isSome && (fe.find? charName).isSome &&
-      (fe.find? charOfNatName).isSome, by rw [constsResolveFP]⟩, memo)
-  | .const nm _ .. => Squash.mk (⟨(fe.find? nm).isSome, by rw [constsResolveFP]⟩, memo)
   | .fvar _ ty .. =>
     enterCRF fe ty memo (fun _ => constsResolveFXP fe memo ty) |>.lift fun (⟨rt, ht⟩, memo) =>
     Squash.mk (⟨rt, by rw [constsResolveFP, ← ht]⟩, memo)
@@ -618,6 +762,10 @@ exclusivity read (there is no cutoff). -/
       Squash.mk (⟨rs, by rw [constsResolveFP, ← hs, hfind, Bool.true_and]⟩, memo)
     else
       Squash.mk (⟨false, by rw [constsResolveFP]; simp [hfind]⟩, memo)
+  | .bvar i => Squash.mk (leafCRF fe (.bvar i) rfl, memo)
+  | .sort u => Squash.mk (leafCRF fe (.sort u) rfl, memo)
+  | .lit l => Squash.mk (leafCRF fe (.lit l) rfl, memo)
+  | .const nm us => Squash.mk (leafCRF fe (.const nm us) rfl, memo)
 
 /-- The cached `Expr.constsResolveF fe` (one memoized DAG walk). -/
 @[specialize md] def constsResolveFC (fe : FEnv md) (e : Expr md) : Bool :=

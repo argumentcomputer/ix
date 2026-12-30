@@ -1,6 +1,7 @@
 module
 public import IxCK.Address.Core
 public import Ix.Address.B2M16
+public import Ix.Address.B2M16Fast
 public import Blake3.Pure
 
 public section
@@ -19,6 +20,13 @@ public section
 content address of `x` in pure Lean with zero foreign code. -/
 def Address.b2m16Pure (x : ByteArray) : Address :=
   ⟨(Ix.Address.B2M16.root x).toBytes⟩
+
+/-- Kernel-verified zero-allocation replacement for `Address.b2m16Pure`
+(standard axioms only; zero FFI, zero `@[implemented_by]`). -/
+@[csimp] theorem Address.b2m16Pure_eq_fast :
+    @Address.b2m16Pure = @Ix.Address.B2M16Fast.b2m16PureFast := by
+  funext x
+  exact (Ix.Address.B2M16Fast.b2m16PureFast_eq x).symm
 
 /-- Compute both the 64-byte `B2M16` address and its `E9 08` pre-order outboard. -/
 def Address.b2m16PureAndOutboard (x : ByteArray) : Address × ByteArray :=

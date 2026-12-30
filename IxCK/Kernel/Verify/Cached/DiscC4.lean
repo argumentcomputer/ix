@@ -37,21 +37,108 @@ section Walks
 
 variable {env : Env md} {f : Nat}
 
-/-- The spine length the arity pre-check computes is the length of the
-argument list the ι step builds. -/
-private theorem iotaNumArgs_getAppArgsAcc (e : Expr md) :
-    ∀ acc : List (Expr md),
-      iotaNumArgs e acc.length = (Expr.getAppArgsAccC e acc).length := by
-  induction e with
-  | app g a ihg _ =>
-    intro acc
-    rw [iotaNumArgs, Expr.getAppArgsAccC, ← ihg (a :: acc)]
-    rfl
-  | _ => intro acc; rfl
+/-- Array-slice helpers connecting `Array.extract` to `List.take`/`List.drop`. -/
+private theorem extract_to_size_nil {α : Type} (a : Array α) {i : Nat} (hi : ¬ i < a.size) :
+    (a.extract i a.size).toList = [] := by
+  rw [Array.toList_extract]
+  have h0 : a.size - i = 0 := by omega
+  simp [h0]
 
-private theorem iotaNumArgs_zero (e : Expr md) :
-    iotaNumArgs e 0 = (Expr.getAppArgsC e).length :=
-  iotaNumArgs_getAppArgsAcc e []
+private theorem extract_to_size_cons {α : Type} (a : Array α) {i : Nat} (hi : i < a.size) :
+    (a.extract i a.size).toList = a[i] :: (a.extract (i + 1) a.size).toList := by
+  rw [Array.toList_extract, Array.toList_extract, List.extract_eq_drop_take, List.extract_eq_drop_take]
+  have h1 : a.size - i = (a.size - (i + 1)) + 1 := by omega
+  rw [h1, List.drop_eq_getElem_cons (show i < a.toList.length from hi), List.take_succ_cons]
+  rfl
+
+private theorem extract_to_size_eq_drop {α : Type} (a : Array α) (i : Nat) :
+    (a.extract i a.size).toList = a.toList.drop i := by
+  rw [Array.toList_extract, List.extract_eq_drop_take]
+  have hlen : (a.toList.drop i).length ≤ a.size - i := by
+    simp only [List.length_drop]; have : a.toList.length = a.size := rfl; omega
+  exact List.take_of_length_le hlen
+
+private theorem extract_rev_succ {α : Type} (a : Array α) {s i : Nat} (hs : s ≤ i) (hi : i < a.size) :
+    (a.extract s (i + 1)).toList.reverse = a[i] :: (a.extract s i).toList.reverse := by
+  rw [Array.toList_extract, Array.toList_extract, List.extract_eq_drop_take, List.extract_eq_drop_take]
+  have htake : (a.toList.drop s).take (i + 1 - s) =
+      (a.toList.drop s).take (i - s) ++ [a[i]] := by
+    have hlt : i - s < (a.toList.drop s).length := by
+      simp only [List.length_drop]; have : a.toList.length = a.size := rfl; omega
+    have hsub : i + 1 - s = (i - s) + 1 := by omega
+    rw [hsub, List.take_succ_eq_append_getElem hlt]
+    simp only [List.getElem_drop]
+    have hidx : s + (i - s) = i := by omega
+    simp [hidx]
+  rw [htake, List.reverse_append, List.reverse_singleton, List.singleton_append]
+
+private theorem extract_rev_single {α : Type} (a : Array α) {i : Nat} (hi : i < a.size) :
+    (a.extract i (i + 1)).toList.reverse = [a[i]] := by
+  rw [extract_rev_succ a (Nat.le_refl i) hi]
+  simp [Array.toList_extract]
+
+private theorem extract_rev_empty {α : Type} (a : Array α) (s : Nat) :
+    (a.extract s s).toList.reverse = [] := by
+  simp [Array.toList_extract]
+
+private theorem fueledM_pure_bind {α β : Type} (a : α) (k : α → FueledM md β) :
+    (pure a >>= k) = k a :=
+  Subtype.ext (funext fun _ => rfl)
+
+private theorem fueledM_bind_pure {α : Type} (x : FueledM md α) :
+    (x >>= pure) = x := by
+  apply Subtype.ext; funext F
+  simp only [FueledM.atF_bind, FueledM.atF_pure, Bind.bind, Pure.pure, Except.bind, Except.pure]
+  cases x.val F <;> rfl
+
+private theorem mkAppN_append_eq {md : Mode} (f : Expr md) (xs ys : List (Expr md)) :
+    Expr.mkAppN (Expr.mkAppN f xs) ys = Expr.mkAppN f (xs ++ ys) := by
+  induction xs generalizing f with
+  | nil => rfl
+  | cons x xs ih => exact ih (.app f x)
+
+private theorem getAppFn_mkAppN (g : Expr md) (ys : List (Expr md)) :
+    (Expr.mkAppN g ys).getAppFn = g.getAppFn := by
+  induction ys generalizing g with
+  | nil => rfl
+  | cons y ys ih => exact (ih (.app g y)).trans rfl
+
+private theorem getAppArgs_mkAppN (g : Expr md) (ys : List (Expr md)) :
+    (Expr.mkAppN g ys).getAppArgs = g.getAppArgs ++ ys := by
+  induction ys generalizing g with
+  | nil => simp [Expr.mkAppN]
+  | cons y ys ih =>
+    show (Expr.mkAppN (.app g y) ys).getAppArgs = g.getAppArgs ++ (y :: ys)
+    rw [ih]
+    change (g.getAppArgs ++ [y]) ++ ys = g.getAppArgs ++ (y :: ys)
+    simp [List.append_assoc]
+
+private theorem mkAppN_getAppFn_getAppArgs (e : Expr md) :
+    Expr.mkAppN e.getAppFn e.getAppArgs = e := by
+  induction e with
+  | app f a ihf _ =>
+    change Expr.mkAppN f.getAppFn (f.getAppArgs ++ [a]) = .app f a
+    rw [← mkAppN_append_eq, ihf]
+    rfl
+  | _ => rfl
+
+private theorem mkAppN_ne_lam {h : Expr md} (hnl : ∀ t b m, h ≠ .lam t b m) :
+    ∀ (pre : List (Expr md)) (t b : Expr md) (m : BinderMeta),
+      Expr.mkAppN h pre ≠ .lam t b m
+  | [], t, b, m => hnl t b m
+  | a :: rest, t, b, m => by
+    induction rest generalizing a with
+    | nil => intro heq; exact nomatch heq
+    | cons x xs ih =>
+      show Expr.mkAppN (Expr.app h a) (x :: xs) ≠ .lam t b m
+      clear ih hnl
+      have aux : ∀ (g x : Expr md) (ys : List (Expr md)),
+          Expr.mkAppN (.app g x) ys ≠ .lam t b m := by
+        intro g x ys
+        induction ys generalizing g x with
+        | nil => intro heq; exact nomatch heq
+        | cons y ys' ihy => exact ihy (.app g x) y
+      exact aux h a (x :: xs)
 
 /-- Where the arity pre-check fails, the ι step has nothing to do: its
 own guard returns `none` on exactly the same three grounds (the head is
@@ -65,8 +152,7 @@ private theorem iotaRecI_of_arityOk_false {mi : CheckMode} {r : CoreFnsI md}
   cases hg : Expr.getAppFn e with
   | const c us =>
     rw [hg] at h
-    dsimp only at h
-    simp only [pure_bind]
+    dsimp only at h ⊢
     cases hf : fe.find? c with
     | none => rfl
     | some ci =>
@@ -76,8 +162,7 @@ private theorem iotaRecI_of_arityOk_false {mi : CheckMode} {r : CoreFnsI md}
         dsimp only at h ⊢
         rw [if_neg]
         rintro ⟨hlen, hlvl⟩
-        rw [iotaNumArgs_zero, hlen, hlvl] at h
-        simp at h
+        simp [iotaNumArgs, hlen, hlvl] at h
       | _ => rfl
   | _ => rfl
 
@@ -174,60 +259,48 @@ theorem reduceProjCoreC_sim (ih : SSimC mode env f) (henv : EnvWF env)
 
 mutual
 
-/-- The bulk-beta argument loop simulates its pure mirror. -/
+/-- The bulk-beta argument loop on array spines simulates its pure mirror. -/
 theorem whnfAppC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat}
     {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
     (hk : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
       RelC i ex → Expr.WScoped d ex →
-      SimC mode env s (RelEC d) (kI i) (kM ex)) :
-    ∀ {args : List (Expr md)} {xs : List (Expr md)} {v : Expr md} {vx : Expr md}
-      {s₀ : CState md}, CSOK mode env s₀ →
-      RelC v vx → Expr.WScoped d vx →
-      RelCL args xs → (∀ x ∈ xs, Expr.WScoped d x) →
-      SimC mode env s₀ (RelEC d)
-        (whnfAppI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI v args)
-        (whnfApp mode (fueledFns mode env) env d kM vx xs)
-  | [], xs, v, vx, s₀, hs, hv, hwv, hargs, hwargs => by
-    obtain rfl := hargs.nil_inv
-    rw [whnfAppI.eq_def]
-    dsimp only
-    rw [whnfApp_nil]
-    exact SimC.pure hs ⟨hv, hwv⟩
-  | a :: rest, xs, v, vx, s₀, hs, hv, hwv, hargs, hwargs => by
-    obtain ⟨xa, xs, rfl, hax, hrest⟩ := hargs.cons_inv
-    rw [whnfAppI.eq_def]
+      SimC mode env s (RelEC d) (kI i) (kM ex))
+    {args : Array (Expr md)} (i : Nat) {v vx : Expr md} {s₀ : CState md}
+    (hs : CSOK mode env s₀)
+    (hv : RelC v vx) (hwv : Expr.WScoped d vx)
+    (hwargs : ∀ x ∈ (args.extract i args.size).toList, Expr.WScoped d x) :
+    SimC mode env s₀ (RelEC d)
+      (whnfAppI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI v args i)
+      (whnfApp mode (fueledFns mode env) env d kM vx (args.extract i args.size).toList) := by
+  rw [whnfAppI]
+  by_cases hi : i < args.size
+  · rw [dif_pos hi, extract_to_size_cons args hi]
     dsimp only
     obtain rfl := hv
     have hvr : RelC v v := rfl
-    have hwxa : Expr.WScoped d xa := hwargs xa (List.mem_cons_self ..)
-    have hwrest : ∀ x ∈ xs, Expr.WScoped d x :=
-      fun x hx => hwargs x (List.mem_cons_of_mem _ hx)
-    cases v with
-    | lam ty body mb =>
+    have hwxa : Expr.WScoped d args[i] :=
+      hwargs args[i] (by rw [extract_to_size_cons args hi]; exact List.mem_cons_self ..)
+    have hwrest : ∀ x ∈ (args.extract (i + 1) args.size).toList, Expr.WScoped d x :=
+      fun x hx => hwargs x (by rw [extract_to_size_cons args hi]; exact List.mem_cons_of_mem _ hx)
+    cases v
+    case lam ty body mb =>
       dsimp only
       have hwtb : Expr.WScoped d ty ∧ Expr.WScoped d body := by
-        have hw' : Expr.WScoped d
-          (.lam ty body mb) := hwv
-        simpa only [Expr.WScoped] using hw'
-      have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-        rw [show (Expr.instantiateList body [xa])
-            = (Expr.instantiate1 body xa) by
-          rw [Expr.instantiateList_cons, Expr.instantiateList_nil]]
+        simpa only [Expr.WScoped] using hwv
+      have hwsub : Expr.WScoped d (body.instantiateList (args.extract i (i + 1)).toList.reverse) := by
+        rw [extract_rev_single args hi, Expr.instantiateList_cons, Expr.instantiateList_nil]
         exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-      rw [show (Expr.lam ty body mb)
-        = Expr.lam ty body mb from rfl, whnfApp_lam]
+      rw [whnfApp_lam]
       unfold whnfAppLam
-      -- task #161: the β gate reads the *same* `mb` on both sides
-      -- (`eraseC` copies the binder meta), so one `by_cases`
       rw [betaSkip_of_verifiedChecks hμ]
       by_cases hgate : betaGateFires mode mb.pw = true
       · simp only [hgate, ↓reduceIte]
-        exact betaPeelC_sim hμ ih henv hk hs rfl
-          (RelCL.cons hax RelCL.nil) hwsub hrest hwrest
+        rw [← extract_rev_single args hi]
+        exact betaPeelC_sim hμ ih henv hk i (i + 1) (Nat.le_succ i) hi hs rfl hwsub hwrest
       have hgf : betaGateFires mode mb.pw = false := by
         simpa only [Bool.not_eq_true] using hgate
       simp only [hgf, Bool.false_eq_true, ↓reduceIte]
-      refine SimC.bind (ih.inferIO hs hax hwxa)
+      refine SimC.bind (ih.inferIO hs rfl hwxa)
         (fun s₁ ta tax hs₁ hP => ?_)
       obtain ⟨htad, hwta⟩ := hP
       refine SimC.bind (ih.defeq hs₁ htad rfl hwta hwtb.1)
@@ -236,328 +309,409 @@ theorem whnfAppC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) 
       cases b with
       | true =>
         simp only [↓reduceIte]
-        exact betaPeelC_sim hμ ih henv hk hs₂ rfl
-          (RelCL.cons hax RelCL.nil) hwsub hrest hwrest
+        rw [← extract_rev_single args hi]
+        exact betaPeelC_sim hμ ih henv hk i (i + 1) (Nat.le_succ i) hi hs₂ rfl hwsub hwrest
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        refine SimC.bind_left (pureC_eff hs₂
-          (x := Expr.app (Expr.lam ty body mb) a)) (fun s₃ fa hs₃ hQfa => ?_)
-        have hQfa' : RelC fa
-            (Expr.app (.lam ty body mb) xa) := by
-          show _ = _
-          have hh := hQfa
-          rw [hax] at hh
-          exact hh
-        refine SimC.of_eff (mkAppNM_eff hs₃ hQfa' hrest) _
-          (fun r hQ => ⟨hQ, ?_⟩)
+        refine SimC.pure hs₂ ⟨Expr.mkAppRange_eq .., ?_⟩
         refine Expr.WScoped.mkAppN ?_ hwrest
         simp only [Expr.WScoped]
         exact ⟨hwtb, hwxa⟩
-    | bvar k =>
-      have hnl : ∀ ty' body' mb',
-          ((Expr.bvar (md := md)) k) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | sort u =>
-      have hnl : ∀ ty' body' mb',
-          ((Expr.sort (md := md)) u) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | const nm us =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.const nm us) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | lit l =>
-      have hnl : ∀ ty' body' mb',
-          ((Expr.lit (md := md)) l) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | fvar idx t =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.fvar idx t) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | app f₂ a₂ =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.app f₂ a₂) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | forallE t b mm =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.forallE t b mm)
-            ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | letE t vv b lmeta =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.letE t vv b lmeta)
-            ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-    | proj sn i pe =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.proj sn i pe)
-            ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [whnfApp_ne_lam _ _ _ _ hnl]
-      exact whnfAppIotaC_sim hμ ih henv hk hs hvr hwv hax hwxa hrest hwrest
-  termination_by args _ => (args.length, 0)
+    all_goals
+      rw [whnfApp_ne_lam _ _ _ _ (by intro _ _ _ h; cases h)]
+      exact whnfAppIotaC_sim hμ ih henv hk hi hs rfl hwv hwxa hwrest
+  · rw [dif_neg hi, extract_to_size_nil args hi, whnfApp_nil]
+    exact SimC.pure hs ⟨hv, hwv⟩
+termination_by (args.size - i, 1)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; omega)
 
-/-- The iota arm of the loop simulates its mirror. -/
+/-- The iota arm of the array-spine loop simulates its mirror. -/
 theorem whnfAppIotaC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat}
     {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
     (hk : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
       RelC i ex → Expr.WScoped d ex →
       SimC mode env s (RelEC d) (kI i) (kM ex))
-    {v a : Expr md} {vx xa : Expr md} {rest : List (Expr md)} {xs : List (Expr md)}
-    {s₀ : CState md} (hs : CSOK mode env s₀)
+    {args : Array (Expr md)} {i : Nat} (hi : i < args.size)
+    {v vx : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
     (hv : RelC v vx) (hwv : Expr.WScoped d vx)
-    (hax : RelC a xa) (hwxa : Expr.WScoped d xa)
-    (hrest : RelCL rest xs) (hwrest : ∀ x ∈ xs, Expr.WScoped d x) :
+    (hwxa : Expr.WScoped d args[i])
+    (hwrest : ∀ x ∈ (args.extract (i + 1) args.size).toList, Expr.WScoped d x) :
     SimC mode env s₀ (RelEC d)
-      (pure (Expr.app v a) >>= fun fa =>
-        (if iotaArityOk (mkFEnv env) fa then
-            iotaRecI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d fa
-          else pure none) >>= fun o =>
+      ((if iotaArityOk (mkFEnv env) (Expr.app v args[i]) then
+          iotaRecI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d (Expr.app v args[i])
+        else pure none) >>= fun o =>
         match o with
         | some e'' =>
           kI e'' >>= fun v' =>
-            whnfAppI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI v' rest
+            whnfAppI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI v' args (i + 1)
         | none =>
-          whnfAppI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI fa rest)
-      (whnfAppIota mode (fueledFns mode env) env d kM vx xa xs) := by
-    simp only [iotaArityOk_guard]
-    unfold whnfAppIota
-    have hwapp : Expr.WScoped d (.app vx xa) := by
-      simp only [Expr.WScoped]
-      exact ⟨hwv, hwxa⟩
-    refine SimC.bind_left
-      (pureC_eff hs (x := Expr.app v a))
-      (fun s₁ fa hs₁ hQfa => ?_)
-    have hQfa' : RelC fa (Expr.app vx xa) := by
-      show _ = _
-      have h := hQfa
-      rw [hv, hax] at h
-      exact h
-    refine SimC.bind (iotaRecC_sim hμ ih henv hμ hs₁ hQfa' hwapp)
-      (fun s₂ o ox hs₂ hPo => ?_)
-    cases o with
-    | some e'' =>
-      cases ox with
-      | none => exact absurd hPo (by simp [RelOC])
-      | some e''x =>
-        obtain ⟨hred, hwred⟩ := hPo
-        refine SimC.bind (hk hs₂ hred hwred)
-          (fun s₃ v' v'x hs₃ hP => ?_)
-        obtain ⟨hv'd, hwv'⟩ := hP
-        exact whnfAppC_sim hμ ih henv hk hs₃ hv'd hwv' hrest hwrest
+          whnfAppI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI
+            (Expr.app v args[i]) args (i + 1))
+      (whnfAppIota mode (fueledFns mode env) env d kM vx args[i]
+        (args.extract (i + 1) args.size).toList) := by
+  simp only [iotaArityOk_guard]
+  unfold whnfAppIota
+  obtain rfl := hv
+  have hwapp : Expr.WScoped d (.app v args[i]) := by
+    simp only [Expr.WScoped]
+    exact ⟨hwv, hwxa⟩
+  refine SimC.bind (iotaRecC_sim hμ ih henv hμ hs rfl hwapp)
+    (fun s₂ o ox hs₂ hPo => ?_)
+  cases o with
+  | some e'' =>
+    cases ox with
+    | none => exact absurd hPo (by simp [RelOC])
+    | some e''x =>
+      obtain ⟨hred, hwred⟩ := hPo
+      refine SimC.bind (hk hs₂ hred hwred)
+        (fun s₃ v' v'x hs₃ hP => ?_)
+      obtain ⟨hv'd, hwv'⟩ := hP
+      exact whnfAppC_sim hμ ih henv hk (i + 1) hs₃ hv'd hwv' hwrest
+  | none =>
+    cases ox with
+    | some e''x => exact absurd hPo (by simp [RelOC])
     | none =>
-      cases ox with
-      | some e''x => exact absurd hPo (by simp [RelOC])
-      | none =>
-        exact whnfAppC_sim hμ ih henv hk hs₂ hQfa' hwapp hrest hwrest
-  termination_by (rest.length, 1)
+      exact whnfAppC_sim hμ ih henv hk (i + 1) hs₂ rfl hwapp hwrest
+termination_by (args.size - i, 0)
+decreasing_by
+  all_goals (apply Prod.Lex.left; omega)
 
-/-- The peel loop simulates its pure mirror. -/
+/-- The peel loop on array slices simulates its pure mirror. -/
 theorem betaPeelC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat}
     {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
     (hk : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
       RelC i ex → Expr.WScoped d ex →
-      SimC mode env s (RelEC d) (kI i) (kM ex)) :
-    ∀ {args : List (Expr md)} {xs : List (Expr md)} {t : Expr md} {tx : Expr md}
-      {acc : List (Expr md)} {ws : List (Expr md)} {s₀ : CState md}, CSOK mode env s₀ →
-      RelC t tx → RelCL acc ws →
-      Expr.WScoped d (tx.instantiateList ws) →
-      RelCL args xs → (∀ x ∈ xs, Expr.WScoped d x) →
-      SimC mode env s₀ (RelEC d)
-        (betaPeelI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI t acc args)
-        (betaPeel mode (fueledFns mode env) env d kM tx ws xs)
-  | [], xs, t, tx, acc, ws, s₀, hs, ht, hacc, hwty, hargs, hwargs => by
-    obtain rfl := hargs.nil_inv
-    rw [betaPeelI.eq_def]
-    dsimp only
-    rw [betaPeel_nil]
-    refine SimC.bind_left (instListM_eff (d := 0) hs ht hacc)
-      (fun s₁ e' hs₁ hQ => ?_)
-    exact hk hs₁ hQ hwty
-  | a :: rest, xs, t, tx, acc, ws, s₀, hs, ht, hacc, hwty, hargs,
-      hwargs => by
-    obtain ⟨xa, xs, rfl, hax, hrest⟩ := hargs.cons_inv
-    rw [betaPeelI.eq_def]
+      SimC mode env s (RelEC d) (kI i) (kM ex))
+    {args : Array (Expr md)} (s i : Nat) (hsi : s ≤ i) (_hle : i ≤ args.size)
+    {t tx : Expr md} {s₀ : CState md}
+    (hs : CSOK mode env s₀)
+    (ht : RelC t tx)
+    (hwty : Expr.WScoped d (tx.instantiateList (args.extract s i).toList.reverse))
+    (hwargs : ∀ x ∈ (args.extract i args.size).toList, Expr.WScoped d x) :
+    SimC mode env s₀ (RelEC d)
+      (betaPeelI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI t s args i)
+      (betaPeel mode (fueledFns mode env) env d kM tx
+        (args.extract s i).toList.reverse (args.extract i args.size).toList) := by
+  rw [betaPeelI]
+  by_cases hi : i < args.size
+  · rw [dif_pos hi, extract_to_size_cons args hi]
     dsimp only
     obtain rfl := ht
-    have htr : RelC t t := rfl
-    have hwxa : Expr.WScoped d xa := hwargs xa (List.mem_cons_self ..)
-    have hwrest : ∀ x ∈ xs, Expr.WScoped d x :=
-      fun x hx => hwargs x (List.mem_cons_of_mem _ hx)
-    cases t with
-    | lam ty body mb =>
+    have hwxa : Expr.WScoped d args[i] :=
+      hwargs args[i] (by rw [extract_to_size_cons args hi]; exact List.mem_cons_self ..)
+    have hwrest : ∀ x ∈ (args.extract (i + 1) args.size).toList, Expr.WScoped d x :=
+      fun x hx => hwargs x (by rw [extract_to_size_cons args hi]; exact List.mem_cons_of_mem _ hx)
+    cases t
+    case lam ty body mb =>
       dsimp only
       rw [betaPeel_lam]
       unfold betaPeelLam
-      have hcomp : Expr.WScoped d ((Expr.instantiateList ty ws))
-          ∧ Expr.WScoped d ((Expr.instantiateList body ws 1)) := by
-        have hw' : Expr.WScoped d
-            ((Expr.lam ty body mb).instantiateList ws) :=
-          hwty
+      have hcomp : Expr.WScoped d (ty.instantiateList (args.extract s i).toList.reverse)
+          ∧ Expr.WScoped d (body.instantiateList (args.extract s i).toList.reverse 1) := by
+        have hw' := hwty
         rw [instList_lam] at hw'
         simpa only [Expr.WScoped] using hw'
-      have hwsub : Expr.WScoped d ((Expr.instantiateList body (xa :: ws))) := by
-        rw [Expr.instantiateList_cons]
+      have hwsub : Expr.WScoped d (body.instantiateList (args.extract s (i + 1)).toList.reverse) := by
+        rw [extract_rev_succ args hsi hi, Expr.instantiateList_cons]
         exact Expr.WScoped.instantiate1_gen hwxa 0 hcomp.2
-      -- task #161: the β gate, same datum on both sides
       rw [betaSkip_of_verifiedChecks hμ]
       by_cases hgate : betaGateFires mode mb.pw = true
       · simp only [hgate, ↓reduceIte]
-        exact betaPeelC_sim hμ ih henv hk hs rfl
-          (RelCL.cons hax hacc) hwsub hrest hwrest
+        rw [← extract_rev_succ args hsi hi]
+        exact betaPeelC_sim hμ ih henv hk s (i + 1) (by omega) hi hs rfl hwsub hwrest
       have hgf : betaGateFires mode mb.pw = false := by
         simpa only [Bool.not_eq_true] using hgate
       simp only [hgf, Bool.false_eq_true, ↓reduceIte]
-      refine SimC.bind_left (instListM_eff (d := 0) hs rfl hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.inferIO hs₁ hax hwxa)
+      have htyEq : Expr.instantiateRevRange ty args s i =
+          ty.instantiateList (args.extract s i).toList.reverse :=
+        Expr.instantiateRevRange_spec
+      refine SimC.bind (ih.inferIO hs rfl hwxa)
         (fun s₂ ta tax hs₂ hP => ?_)
       obtain ⟨htad, hwta⟩ := hP
-      refine SimC.bind (ih.defeq hs₂ htad hQty hwta hcomp.1)
+      refine SimC.bind (ih.defeq hs₂ htad htyEq hwta hcomp.1)
         (fun s₃ b b' hs₃ hPb => ?_)
       obtain rfl : b = b' := hPb
       cases b with
       | true =>
         simp only [↓reduceIte]
-        exact betaPeelC_sim hμ ih henv hk hs₃ rfl
-          (RelCL.cons hax hacc) hwsub hrest hwrest
+        rw [← extract_rev_succ args hsi hi]
+        exact betaPeelC_sim hμ ih henv hk s (i + 1) (by omega) hi hs₃ rfl hwsub hwrest
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        refine SimC.bind_left (instListM_eff (d := 0) hs₃ htr hacc)
-          (fun s₄ f' hs₄ hQf' => ?_)
-        refine SimC.bind_left (pureC_eff hs₄ (x := Expr.app f' a)) (fun s₅ fa hs₅ hQfa => ?_)
-        have hQfa' : RelC fa
-            (Expr.app ((Expr.lam ty body
-              mb).instantiateList ws) xa) := by
-          show _ = _
-          have hh := hQfa
-          rw [hQf', hax] at hh
-          exact hh
-        refine SimC.of_eff (mkAppNM_eff hs₅ hQfa' hrest) _
-          (fun r hQ => ⟨hQ, ?_⟩)
+        have hfEq : Expr.instantiateRevRange (.lam ty body mb) args s i =
+            (Expr.lam ty body mb).instantiateList (args.extract s i).toList.reverse :=
+          Expr.instantiateRevRange_spec
+        refine SimC.pure hs₃ ⟨show RelC _ _ from by show _ = _; rw [Expr.mkAppRange_eq, hfEq], ?_⟩
         refine Expr.WScoped.mkAppN ?_ hwrest
         simp only [Expr.WScoped]
         exact ⟨hwty, hwxa⟩
-    | bvar k =>
-      have hnl : ∀ ty' body' mb',
-          ((Expr.bvar (md := md)) k) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
+    all_goals
+      rw [betaPeel_ne_lam _ _ _ _ (by intro _ _ _ h; cases h)]
+      refine SimC.bind (hk hs Expr.instantiateRevRange_spec hwty) (fun s₂ vv vvx hs₂ hP => ?_)
       obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | sort u =>
-      have hnl : ∀ ty' body' mb',
-          ((Expr.sort (md := md)) u) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | const nm us =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.const nm us) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | lit l =>
-      have hnl : ∀ ty' body' mb',
-          ((Expr.lit (md := md)) l) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | fvar idx tt =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.fvar idx tt) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | app f₂ a₂ =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.app f₂ a₂) ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | forallE tt b mm =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.forallE tt b mm)
-            ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | letE tt vv b lmeta =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.letE tt vv b lmeta)
-            ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv' vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-    | proj sn i pe =>
-      have hnl : ∀ ty' body' mb',
-          (Expr.proj sn i pe)
-            ≠ Expr.lam (md := md) ty' body' mb' :=
-        fun _ _ _ h => nomatch h
-      rw [betaPeel_ne_lam _ _ _ _ hnl]
-      refine SimC.bind_left (instListM_eff (d := 0) hs htr hacc)
-        (fun s₁ e' hs₁ hQ => ?_)
-      refine SimC.bind (hk hs₁ hQ hwty) (fun s₂ vv vvx hs₂ hP => ?_)
-      obtain ⟨hvd, hwv'⟩ := hP
-      exact whnfAppC_sim hμ ih henv hk hs₂ hvd hwv'
-        (RelCL.cons hax hrest) hwargs
-  termination_by args _ => (args.length, 1)
+      rw [← extract_to_size_cons args hi]
+      exact whnfAppC_sim hμ ih henv hk i hs₂ hvd hwv' hwargs
+  · rw [dif_neg hi, extract_to_size_nil args hi, betaPeel_nil]
+    obtain rfl := ht
+    exact hk hs Expr.instantiateRevRange_spec hwty
+termination_by (args.size - i, 2)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; omega)
 
 end
+
+/-- When an application prefix cannot fire ι at `fueledFns`, `iotaRec` is
+pure `none`. -/
+private theorem iotaRec_fueled_none {d : Nat} {ex : Expr md}
+    (h : match ex.getAppFn with
+      | .const c us =>
+        match env.find? c with
+        | some (.recInfo cv mI _ _) =>
+          ¬ (ex.getAppArgs.length = mI + 1 ∧ us.length = cv.levelParams.length)
+        | _ => True
+      | _ => True) :
+    iotaRec mode (fueledFns mode env) env d ex = pure none := by
+  unfold iotaRec
+  cases hg : ex.getAppFn with
+  | const c us =>
+    rw [hg] at h
+    dsimp only at h ⊢
+    cases hfc : env.find? c with
+    | none => rfl
+    | some ci =>
+      rw [hfc] at h
+      cases ci with
+      | recInfo cv mI rP rules =>
+        dsimp only at h ⊢
+        rw [if_neg h]
+      | _ => rfl
+  | _ => rfl
+
+/-- If `h` is not a λ and `iotaRec` is `pure none` at every prefix along `xs`,
+`whnfApp` rebuilds the application spine without effect. -/
+private theorem whnfApp_stuck_prefix {d : Nat}
+    {kM : Expr md → FueledM md (Expr md)}
+    {h : Expr md} (hnl : ∀ t b m, h ≠ .lam t b m) :
+    ∀ (pre xs : List (Expr md)),
+      (∀ j < xs.length,
+        iotaRec mode (fueledFns mode env) env d
+          (Expr.mkAppN h (pre ++ xs.take (j + 1))) = pure none) →
+      whnfApp mode (fueledFns mode env) env d kM (Expr.mkAppN h pre) xs =
+        pure (Expr.mkAppN h (pre ++ xs))
+  | pre, [], _ => by
+    rw [whnfApp_nil, List.append_nil]
+  | pre, a :: rest, hnone => by
+    rw [whnfApp_ne_lam _ _ _ _ (mkAppN_ne_lam hnl pre)]
+    unfold whnfAppIota
+    have h0 := hnone 0 (Nat.zero_lt_succ _)
+    simp only [List.take_succ_cons, List.take_zero] at h0
+    rw [show Expr.app (Expr.mkAppN h pre) a = Expr.mkAppN h (pre ++ [a]) by
+      rw [← mkAppN_append_eq]; rfl]
+    rw [h0, fueledM_pure_bind]
+    dsimp only
+    rw [whnfApp_stuck_prefix hnl (pre ++ [a]) rest]
+    · simp [List.append_assoc]
+    · intro j hj
+      have h1 := hnone (j + 1) (Nat.succ_lt_succ hj)
+      simp only [List.take_succ_cons, List.append_assoc, List.singleton_append] at h1 ⊢
+      exact h1
+
+/-- If `h` is not a λ and `iotaRec` is `pure none` at every prefix of `pre'`,
+`whnfApp` advances directly to the `iotaRec` check at `pre ++ pre' ++ [a]`. -/
+private theorem whnfApp_stuck_split {d : Nat}
+    {kM : Expr md → FueledM md (Expr md)}
+    {h : Expr md} (hnl : ∀ t b m, h ≠ .lam t b m) :
+    ∀ (pre pre' : List (Expr md)) (a : Expr md) (rest : List (Expr md)),
+      (∀ j < pre'.length,
+        iotaRec mode (fueledFns mode env) env d
+          (Expr.mkAppN h (pre ++ pre'.take (j + 1))) = pure none) →
+      whnfApp mode (fueledFns mode env) env d kM (Expr.mkAppN h pre) (pre' ++ a :: rest) =
+        (iotaRec mode (fueledFns mode env) env d (Expr.mkAppN h (pre ++ pre' ++ [a])) >>= fun o =>
+          match o with
+          | some e'' =>
+            kM e'' >>= fun v' => whnfApp mode (fueledFns mode env) env d kM v' rest
+          | none =>
+            whnfApp mode (fueledFns mode env) env d kM (Expr.mkAppN h (pre ++ pre' ++ [a])) rest)
+  | pre, [], a, rest, _ => by
+    simp only [List.nil_append, List.append_nil]
+    rw [whnfApp_ne_lam _ _ _ _ (mkAppN_ne_lam hnl pre)]
+    unfold whnfAppIota
+    rw [show Expr.app (Expr.mkAppN h pre) a = Expr.mkAppN h (pre ++ [a]) by
+      rw [← mkAppN_append_eq]; rfl]
+    rfl
+  | pre, b :: bs, a, rest, hnone => by
+    simp only [List.cons_append]
+    rw [whnfApp_ne_lam _ _ _ _ (mkAppN_ne_lam hnl pre)]
+    unfold whnfAppIota
+    have h0 := hnone 0 (Nat.zero_lt_succ _)
+    simp only [List.take_succ_cons, List.take_zero] at h0
+    rw [show Expr.app (Expr.mkAppN h pre) b = Expr.mkAppN h (pre ++ [b]) by
+      rw [← mkAppN_append_eq]; rfl]
+    rw [h0, fueledM_pure_bind]
+    dsimp only
+    rw [whnfApp_stuck_split hnl (pre ++ [b]) bs a rest]
+    · simp [List.append_assoc]
+    · intro j hj
+      have h1 := hnone (j + 1) (Nat.succ_lt_succ hj)
+      simp only [List.take_succ_cons, List.append_assoc, List.singleton_append] at h1 ⊢
+      exact h1
+
+/-- The stuck-spine fast path (`whnfStuckI`, task #556 P-A) simulates
+`whnfApp` at a stuck head. -/
+theorem whnfStuckC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env)
+    {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
+    (hk : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
+      RelC i ex → Expr.WScoped d ex →
+      SimC mode env s (RelEC d) (kI i) (kM ex))
+    {e : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
+    (hstuck : isStuckHeadC e.getAppFn = true)
+    (hw : Expr.WScoped d e) :
+    SimC mode env s₀ (RelEC d)
+      (whnfStuckI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI e.getAppFn e)
+      (whnfApp mode (fueledFns mode env) env d kM e.getAppFn e.getAppArgs) := by
+  have hnl : ∀ t b m, e.getAppFn ≠ .lam t b m := by
+    intro t b m h; rw [h] at hstuck; exact nomatch hstuck
+  have hna : ∀ g a, e.getAppFn ≠ .app g a := by
+    intro g a h; rw [h] at hstuck; exact nomatch hstuck
+  have hfn_mk : ∀ xs, (Expr.mkAppN e.getAppFn xs).getAppFn = e.getAppFn := fun xs => by
+    rw [getAppFn_mkAppN]
+    cases hg : e.getAppFn with
+    | app g a => exact absurd hg (hna g a)
+    | _ => rfl
+  have hargs_mk : ∀ xs, (Expr.mkAppN e.getAppFn xs).getAppArgs = xs := fun xs => by
+    rw [getAppArgs_mkAppN]
+    have h0 : e.getAppFn.getAppArgs = [] := by
+      cases hg : e.getAppFn with
+      | app g a => exact absurd hg (hna g a)
+      | _ => rfl
+    rw [h0, List.nil_append]
+  have hstuckAll :
+      (∀ j < e.getAppArgs.length,
+        iotaRec mode (fueledFns mode env) env d
+          (Expr.mkAppN e.getAppFn (e.getAppArgs.take (j + 1))) = pure none) →
+      SimC mode env s₀ (RelEC d) (pure e)
+        (whnfApp mode (fueledFns mode env) env d kM e.getAppFn e.getAppArgs) := by
+    intro hnone
+    have hwa := whnfApp_stuck_prefix (mode := mode) (env := env) (d := d) (kM := kM) hnl
+      [] e.getAppArgs (by simpa using hnone)
+    simp only [Expr.mkAppN, List.nil_append] at hwa
+    rw [hwa, mkAppN_getAppFn_getAppArgs]
+    exact SimC.pure hs ⟨rfl, hw⟩
+  unfold whnfStuckI
+  generalize hg : e.getAppFn = h
+  rw [hg] at hnl hna hfn_mk hargs_mk hstuckAll
+  cases h
+  case const c us =>
+    dsimp only
+    rw [mkFEnv_find?]
+    cases hfc : env.find? c with
+    | none =>
+      dsimp only
+      exact hstuckAll fun j _ => iotaRec_fueled_none (by
+        rw [hfn_mk]; dsimp only; rw [hfc]; trivial)
+    | some ci =>
+      cases ci
+      case recInfo cv mI rP rules =>
+        dsimp only
+        rw [Expr.appSpineLen_zero]
+        by_cases hcond : us.length = cv.levelParams.length ∧ mI + 1 ≤ e.getAppArgs.length
+        · rw [if_pos hcond]
+          have hmI : mI < (Expr.getAppArgsArr e).size := by
+            rw [Expr.getAppArgsArr_size]; omega
+          rw [dif_pos hmI]
+          have hsplit : e.getAppArgs =
+              e.getAppArgs.take mI ++ e.getAppArgs[mI]'(by omega) :: e.getAppArgs.drop (mI + 1) := by
+            have h1 := List.take_append_drop mI e.getAppArgs
+            rw [List.drop_eq_getElem_cons (show mI < e.getAppArgs.length by omega)] at h1
+            exact h1.symm
+          have hpre_take : e.getAppArgs.take mI ++ [e.getAppArgs[mI]'(by omega)] =
+              e.getAppArgs.take (mI + 1) :=
+            (List.take_succ_eq_append_getElem (by omega)).symm
+          have hwa := whnfApp_stuck_split (mode := mode) (env := env) (d := d) (kM := kM) hnl
+            [] (e.getAppArgs.take mI) (e.getAppArgs[mI]'(by omega)) (e.getAppArgs.drop (mI + 1))
+            (fun j hj => iotaRec_fueled_none (by
+              rw [hfn_mk]; dsimp only; rw [hfc]; dsimp only
+              rw [hargs_mk, List.nil_append, List.length_take]
+              have hlen : (e.getAppArgs.take mI).length = mI := by
+                rw [List.length_take]; omega
+              omega))
+          simp only [Expr.mkAppN, List.nil_append, hpre_take] at hwa
+          rw [hsplit, hwa]
+          let ex := Expr.mkAppN (.const c us) (e.getAppArgs.take (mI + 1))
+          have hexFn : ex.getAppFn = .const c us := hfn_mk _
+          have hexArgs : ex.getAppArgs = (Expr.getAppArgsArr e).toList.take (mI + 1) := by
+            rw [hargs_mk, Expr.getAppArgsArr_toList]
+          have hexW : Expr.WScoped d ex :=
+            Expr.WScoped.mkAppN (by rw [← hg]; exact hw.getAppFn)
+              (fun x hx => hw.getAppArgs x (List.mem_of_mem_take hx))
+          refine SimC.bind
+            (iotaRecArrC_sim hμ ih henv hμ hmI hs hexFn hexArgs hfc hcond.1 hexW)
+            (fun s₂ o ox hs₂ hPo => ?_)
+          cases o with
+          | some e'' =>
+            cases ox with
+            | none => exact absurd hPo (by simp [RelOC])
+            | some e''x =>
+              obtain ⟨hred, hwred⟩ := hPo
+              dsimp only
+              by_cases hlast : (mI + 1 == (Expr.getAppArgsArr e).size) = true
+              · rw [if_pos hlast]
+                have hdrop0 : e.getAppArgs.drop (mI + 1) = [] := by
+                  have hsize : mI + 1 = e.getAppArgs.length := by
+                    have hsz := Expr.getAppArgsArr_size e
+                    simp only [beq_iff_eq] at hlast; omega
+                  rw [hsize, List.drop_length]
+                rw [hdrop0]
+                have hwh : (fun v' => whnfApp mode (fueledFns mode env) env d kM v' []) = pure :=
+                  funext fun v' => whnfApp_nil ..
+                rw [hwh, fueledM_bind_pure]
+                exact hk hs₂ hred hwred
+              · rw [if_neg hlast]
+                refine SimC.bind (hk hs₂ hred hwred) (fun s₃ v' v'x hs₃ hP => ?_)
+                obtain ⟨hv'd, hwv'⟩ := hP
+                have hdropEq : ((Expr.getAppArgsArr e).extract (mI + 1) (Expr.getAppArgsArr e).size).toList =
+                    e.getAppArgs.drop (mI + 1) := by
+                  rw [extract_to_size_eq_drop, Expr.getAppArgsArr_toList]
+                rw [← hdropEq]
+                exact whnfAppC_sim hμ ih henv hk (mI + 1) hs₃ hv'd hwv'
+                  (fun x hx => hw.getAppArgs x (by rw [hdropEq] at hx; exact List.mem_of_mem_drop hx))
+          | none =>
+            cases ox with
+            | some _ => exact absurd hPo (by simp [RelOC])
+            | none =>
+              have htail := whnfApp_stuck_prefix (mode := mode) (env := env) (d := d) (kM := kM) hnl
+                (e.getAppArgs.take (mI + 1)) (e.getAppArgs.drop (mI + 1))
+                (fun j hj => iotaRec_fueled_none (by
+                  rw [hfn_mk]; dsimp only; rw [hfc]; dsimp only
+                  rw [hargs_mk, List.length_append, List.length_take, List.length_take]
+                  have hlt : 0 < (e.getAppArgs.drop (mI + 1)).length := by omega
+                  omega))
+              rw [htail, List.take_append_drop, ← hg, mkAppN_getAppFn_getAppArgs]
+              exact SimC.pure hs₂ ⟨rfl, hw⟩
+        · rw [if_neg hcond]
+          exact hstuckAll fun j hj => iotaRec_fueled_none (by
+            rw [hfn_mk]; dsimp only; rw [hfc]; dsimp only
+            rw [hargs_mk, List.length_take]
+            omega)
+      all_goals
+        dsimp only
+        exact hstuckAll fun j _ => iotaRec_fueled_none (by
+          rw [hfn_mk]; dsimp only; rw [hfc]; trivial)
+  all_goals
+    dsimp only
+    exact hstuckAll fun j _ => iotaRec_fueled_none (by
+      rw [hfn_mk]; trivial)
+
+private theorem whnfCore_atom_one {c : Bool} {d : Nat} {h : Expr md}
+    (hstuck : isStuckHeadC h = true) :
+    whnfCore mode env 1 d h c = .ok h := by
+  rw [whnfCore_succ, whnfCoreBody.eq_def]
+  cases h <;> first | rfl | (simp [isStuckHeadC] at hstuck)
 
 theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env)
     {c : Bool} {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
@@ -582,23 +736,30 @@ theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
   | lit l => exact SimC.pure hs ⟨hden, hw⟩
   | bvar k => exact SimC.throw
   | letE t v b _ =>
-    -- both sides are the same positive `.internal` error
     exact SimC.throw
   | app g' a =>
     dsimp only
-    -- Bulk beta: the twin normalizes the spine head once and
-    -- runs the argument loop against its mirror.
-    refine SimC.pureB ?_
-    refine SimC.pureB ?_
-    have hhead : RelC (Expr.getAppFn (Expr.app g' a))
-        ((Expr.app g' a).getAppFn) :=
-      rfl
-    have hargs : RelCL (Expr.getAppArgsC (Expr.app g' a))
-        ((Expr.app g' a).getAppArgs) :=
-      Expr.getAppArgsC_spec (Expr.app g' a)
-    refine SimC.bind (ih.whnfCore hs hhead hw.getAppFn)
-      (fun s₁ v vh hs₁ hP => ?_)
-    exact whnfAppC_sim hμ ih henv hk hs₁ hP.1 hP.2 hargs hw.getAppArgs
+    by_cases hst : isStuckHeadC (Expr.getAppFn (Expr.app g' a)) = true
+    · rw [if_pos hst]
+      have hsim := whnfStuckC_sim hμ ih henv hk hs hst hw
+      intro v' s' hr
+      obtain ⟨hs', v, hP, F, hF⟩ := hsim v' s' hr
+      refine ⟨hs', v, hP, max F 1, ?_⟩
+      simp only [FueledM.atF_bind, Bind.bind, Except.bind]
+      have hwc : ((fueledFns mode env).whnfCore c d (Expr.app g' a).getAppFn).val (max F 1) =
+          .ok (Expr.app g' a).getAppFn :=
+        whnfCore_mono (Nat.le_max_right F 1) (whnfCore_atom_one hst)
+      rw [hwc]
+      exact (whnfApp mode (fueledFns mode env) env d kM (Expr.app g' a).getAppFn
+        (Expr.app g' a).getAppArgs).property (Nat.le_max_left F 1) hF
+    · rw [if_neg hst]
+      refine SimC.bind (ih.whnfCore hs rfl hw.getAppFn)
+        (fun s₁ v vh hs₁ hP => ?_)
+      have hslice : ((Expr.getAppArgsArr (Expr.app g' a)).extract 0
+          (Expr.getAppArgsArr (Expr.app g' a)).size).toList = (Expr.app g' a).getAppArgs := by
+        rw [extract_to_size_eq_drop, List.drop_zero, Expr.getAppArgsArr_toList]
+      rw [← hslice]
+      exact whnfAppC_sim hμ ih henv hk 0 hs₁ hP.1 hP.2 (by rw [hslice]; exact hw.getAppArgs)
   | proj sn ip pe =>
     dsimp only
     have hwpe : Expr.WScoped d pe := by
@@ -715,16 +876,19 @@ private theorem whnfStep_unfold (env : Env md) (d : Nat)
         | none => pure e₁) := rfl
 
 /-- One iteration of the reduction loop simulates its specification
-(task #106; the continuation is abstract, as in the body). -/
+(task #106 + task #556 P-W `litDone` fast exit). -/
 theorem whnfStepC_sim (ih : SSimC mode env f) (henv : EnvWF env)
-    {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
+    {d : Nat} {litDone : Bool}
+    {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
     (hk : ∀ {s : CState md} {j : Expr md} {ey : Expr md}, CSOK mode env s →
       RelC j ey → Expr.WScoped d ey →
       SimC mode env s (RelEC d) (kI j) (kM ey))
+    (hklit : litDone = true → ∀ (l : Literal) {s : CState md}, CSOK mode env s →
+      SimC mode env s (RelEC d) (pure (.lit l)) (kM (.lit l)))
     {i : Expr md} {ex : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
     (hden : RelC i ex) (hw : Expr.WScoped d ex) :
     SimC mode env s₀ (RelEC d)
-      (whnfStepI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI i)
+      (whnfStepI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d litDone kI i)
       (whnfStep (fueledFns mode env) env d kM ex) := by
   unfold whnfStepI
   rw [whnfStep_unfold]
@@ -738,8 +902,16 @@ theorem whnfStepC_sim (ih : SSimC mode env f) (henv : EnvWF env)
     cases ox with
     | none => exact absurd hPo (by simp [RelOC])
     | some e₂x =>
-      obtain ⟨he₂d, hwe₂⟩ := hPo
-      exact hk hs₂ he₂d hwe₂
+      obtain ⟨rfl, hwe₂⟩ := hPo
+      dsimp only
+      by_cases hld : (litDone && e₂.isLit) = true
+      · rw [if_pos hld]
+        obtain ⟨h1, h2⟩ := Bool.and_eq_true _ _ |>.mp hld
+        cases e₂ with
+        | lit l => exact hklit h1 l hs₂
+        | _ => simp [Expr.isLit] at h2
+      · rw [if_neg hld]
+        exact hk hs₂ rfl hwe₂
   | none =>
     cases ox with
     | some e₂x => exact absurd hPo (by simp [RelOC])
@@ -760,7 +932,7 @@ theorem whnfStepC_sim (ih : SSimC mode env f) (henv : EnvWF env)
         | none => exact SimC.pure hs₃ ⟨he₁d, hwe₁⟩
 
 /-- The reduction loop simulates its specification, by induction on the
-shared step budget (task #106). -/
+shared step budget (task #106 + task #556 P-W). -/
 theorem whnfLoopC_sim (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat} :
     ∀ (n : Nat) {i : Expr md} {ex : Expr md} {s₀ : CState md}, CSOK mode env s₀ →
       RelC i ex → Expr.WScoped d ex →
@@ -770,8 +942,22 @@ theorem whnfLoopC_sim (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat} :
   | 0, _, _, _, _, _, _ => SimC.throw
   | n + 1, _, _, _, hs, hden, hw => by
     simp only [whnfLoopI, whnfLoop]
-    exact whnfStepC_sim ih henv
-      (fun h1 h2 h3 => whnfLoopC_sim ih henv n h1 h2 h3) hs hden hw
+    refine whnfStepC_sim ih henv
+      (fun h1 h2 h3 => whnfLoopC_sim ih henv n h1 h2 h3) ?_ hs hden hw
+    intro hne l s hss v' s' hr
+    cases n with
+    | zero => simp at hne
+    | succ m =>
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := hr
+      refine ⟨hss, .lit l, ⟨rfl, by simp [Expr.WScoped]⟩, 1, ?_⟩
+      show (whnfStep (fueledFns mode env) env d (whnfLoop (fueledFns mode env) env d m) (.lit l)).val 1 = .ok (.lit l)
+      simp only [whnfStep, FueledM.atF_bind, Bind.bind, Except.bind]
+      have hwc : whnfCore mode env 1 d (.lit l) false = .ok (.lit l) := by
+        rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl
+      change (match whnfCore mode env 1 d (.lit l) false with | Except.error e => Except.error e | Except.ok e₁ => _) = _
+      rw [hwc]
+      simp [reduceNat, unfoldDefinition, Expr.getAppFn, pure, Except.pure]
 
 theorem whnfBodyC_sim (ih : SSimC mode env f) (henv : EnvWF env)
     {d : Nat} {i : Expr md} {ex : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
@@ -787,57 +973,47 @@ section Walks3
 
 variable {env : Env md} {f : Nat}
 
-/-- The application-inference spine loop simulates its pure mirror. -/
-theorem inferSpineC_sim (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat} :
-    ∀ {args : List (Expr md)} {xs : List (Expr md)} {ty : Expr md} {tx : Expr md}
-      {acc : Array (Expr md)} {ws : List (Expr md)} {s₀ : CState md}, CSOK mode env s₀ →
-      RelC ty tx →
-      RelCL acc.toList.reverse ws →
-      Expr.WScoped d (tx.instantiateList ws) →
-      RelCL args xs → (∀ x ∈ xs, Expr.WScoped d x) →
-      SimC mode env s₀ (RelEC d)
-        (inferSpineI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d ty acc args)
-        (inferSpine (fueledFns mode env) d tx ws xs)
-  | [], xs, ty, tx, acc, ws, s₀, hs, ht, hacc, hwty, hargs, hwargs => by
-    obtain rfl := hargs.nil_inv
-    rw [inferSpineI.eq_def]
-    dsimp only
-    rw [inferSpine_nil]
-    exact SimC.of_eff (instListRevM_eff (d := 0) hs ht hacc) _
-      (fun r hQ => ⟨hQ, hwty⟩)
-  | a :: rest, xs, ty, tx, acc, ws, s₀, hs, ht, hacc, hwty, hargs,
-      hwargs => by
-    obtain ⟨xa, xs, rfl, hax, hrest⟩ := hargs.cons_inv
-    rw [inferSpineI.eq_def]
+/-- The application-inference spine loop on array slices simulates its pure
+mirror. -/
+theorem inferSpineC_sim (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat}
+    {args : Array (Expr md)} (s i : Nat) (hsi : s ≤ i) (_hle : i ≤ args.size)
+    {ty tx : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
+    (ht : RelC ty tx)
+    (hwty : Expr.WScoped d (tx.instantiateList (args.extract s i).toList.reverse))
+    (hwargs : ∀ x ∈ (args.extract i args.size).toList, Expr.WScoped d x) :
+    SimC mode env s₀ (RelEC d)
+      (inferSpineI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d ty args s i)
+      (inferSpine (fueledFns mode env) d tx
+        (args.extract s i).toList.reverse (args.extract i args.size).toList) := by
+  rw [inferSpineI]
+  by_cases hi : i < args.size
+  · rw [dif_pos hi, extract_to_size_cons args hi]
     dsimp only
     obtain rfl := ht
-    have htr : RelC ty ty := rfl
-    have hwxa : Expr.WScoped d xa := hwargs xa (List.mem_cons_self ..)
-    have hwrest : ∀ x ∈ xs, Expr.WScoped d x :=
-      fun x hx => hwargs x (List.mem_cons_of_mem _ hx)
-    cases ty with
-    | forallE dom body mb =>
+    have hwxa : Expr.WScoped d args[i] :=
+      hwargs args[i] (by rw [extract_to_size_cons args hi]; exact List.mem_cons_self ..)
+    have hwrest : ∀ x ∈ (args.extract (i + 1) args.size).toList, Expr.WScoped d x :=
+      fun x hx => hwargs x (by rw [extract_to_size_cons args hi]; exact List.mem_cons_of_mem _ hx)
+    cases ty
+    case forallE dom body mb =>
       dsimp only
-      rw [show (Expr.forallE dom body mb)
-        = Expr.forallE dom body mb from rfl, inferSpine_pi]
+      rw [inferSpine_pi]
       unfold inferSpinePi
-      have hcomp : Expr.WScoped d ((Expr.instantiateList dom ws))
-          ∧ Expr.WScoped d ((Expr.instantiateList body ws 1)) := by
-        have hw' : Expr.WScoped d
-          ((Expr.forallE dom body mb).instantiateList ws) :=
-          hwty
+      have hcomp : Expr.WScoped d (dom.instantiateList (args.extract s i).toList.reverse)
+          ∧ Expr.WScoped d (body.instantiateList (args.extract s i).toList.reverse 1) := by
+        have hw' := hwty
         rw [instList_forallE] at hw'
         simpa only [Expr.WScoped] using hw'
-      have hwsub : Expr.WScoped d ((Expr.instantiateList body (xa :: ws))) := by
-        rw [Expr.instantiateList_cons]
+      have hwsub : Expr.WScoped d (body.instantiateList (args.extract s (i + 1)).toList.reverse) := by
+        rw [extract_rev_succ args hsi hi, Expr.instantiateList_cons]
         exact Expr.WScoped.instantiate1_gen hwxa 0 hcomp.2
-      dsimp only
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs rfl hacc)
-        (fun s₁ dom' hs₁ hQdom => ?_)
-      refine SimC.bind (ih.infer hs₁ hax hwxa)
+      have hdomEq : Expr.instantiateRevRange dom args s i =
+          dom.instantiateList (args.extract s i).toList.reverse :=
+        Expr.instantiateRevRange_spec
+      refine SimC.bind (ih.infer hs rfl hwxa)
         (fun s₂ ta tax hs₂ hP => ?_)
       obtain ⟨htad, hwta⟩ := hP
-      refine SimC.bind (ih.defeq hs₂ htad hQdom hwta hcomp.1)
+      refine SimC.bind (ih.defeq hs₂ htad hdomEq hwta hcomp.1)
         (fun s₃ b b' hs₃ hPb => ?_)
       obtain rfl : b = b' := hPb
       cases b with
@@ -846,33 +1022,24 @@ theorem inferSpineC_sim (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat} :
         exact SimC.throw_bind
       | true =>
         simp only [↓reduceIte]
-        exact inferSpineC_sim ih henv hs₃ rfl
-          (by rw [toListRev_push]; exact RelCL.cons hax hacc) hwsub
-          hrest hwrest
-    | bvar k =>
+        rw [← extract_rev_succ args hsi hi]
+        exact inferSpineC_sim ih henv s (i + 1) (by omega) hi hs₃ rfl hwsub hwrest
+    all_goals
       dsimp only
-      have hnl : ∀ dom' body' bi',
-          ((Expr.bvar (md := md)) k) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
+      rw [inferSpine_ne_pi _ _ (by intro _ _ _ h; cases h)]
       unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
+      refine SimC.bind (ih.whnf hs Expr.instantiateRevRange_spec hwty)
         (fun s₂ w wx hs₂ hP => ?_)
       obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
+      cases w
+      case forallE dom body mb =>
         dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
+        have hwtb : Expr.WScoped d dom ∧ Expr.WScoped d body := by
+          simpa only [Expr.WScoped] using hww
+        have hwsub : Expr.WScoped d (body.instantiateList (args.extract i (i + 1)).toList.reverse) := by
+          rw [extract_rev_single args hi, instList_single]
           exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
+        refine SimC.bind (ih.infer hs₂ rfl hwxa)
           (fun s₃ ta tax hs₃ hP₃ => ?_)
         obtain ⟨htad, hwta⟩ := hP₃
         refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
@@ -884,453 +1051,62 @@ theorem inferSpineC_sim (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat} :
           exact SimC.throw_bind
         | true =>
           simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | sort u =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          ((Expr.sort (md := md)) u) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | const nm us =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.const nm us) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | lit l =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          ((Expr.lit (md := md)) l) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | fvar idx tt =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.fvar idx tt) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | app f₂ a₂ =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.app f₂ a₂) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | lam tt b mm =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.lam tt b mm) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | letE tt vv b lmeta =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.letE tt vv b lmeta) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | proj sn j pe =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.proj sn j pe) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpine_ne_pi _ _ hnl]
-      unfold inferSpineWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        refine SimC.bind (ih.infer hs₂ hax hwxa)
-          (fun s₃ ta tax hs₃ hP₃ => ?_)
-        obtain ⟨htad, hwta⟩ := hP₃
-        refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-          (fun s₄ b b' hs₄ hPb => ?_)
-        obtain rfl : b = b' := hPb
-        cases b with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          exact SimC.throw_bind
-        | true =>
-          simp only [↓reduceIte]
-          exact inferSpineC_sim ih henv hs₄ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
+          rw [← extract_rev_single args hi]
+          exact inferSpineC_sim ih henv i (i + 1) (Nat.le_succ i) hi hs₄ rfl hwsub hwrest
+      all_goals exact SimC.throw
+  · rw [dif_neg hi, extract_to_size_nil args hi, inferSpine_nil]
+    obtain rfl := ht
+    exact SimC.pure hs ⟨Expr.instantiateRevRange_spec, hwty⟩
+termination_by args.size - i
 
-theorem inferSpineIOC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat} :
-    ∀ {args : List (Expr md)} {xs : List (Expr md)} {ty : Expr md} {tx : Expr md}
-      {acc : Array (Expr md)} {ws : List (Expr md)} {s₀ : CState md}, CSOK mode env s₀ →
-      RelC ty tx →
-      RelCL acc.toList.reverse ws →
-      Expr.WScoped d (tx.instantiateList ws) →
-      RelCL args xs → (∀ x ∈ xs, Expr.WScoped d x) →
-      SimC mode env s₀ (RelEC d)
-        (inferSpineIOI mode
-          (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env)
-          d ty acc args)
-        (inferSpineIO (fueledFns mode env) d tx ws xs)
-  | [], xs, ty, tx, acc, ws, s₀, hs, ht, hacc, hwty, hargs, hwargs => by
-    obtain rfl := hargs.nil_inv
-    rw [inferSpineIOI.eq_def]
-    dsimp only
-    rw [inferSpineIO_nil]
-    exact SimC.of_eff (instListRevM_eff (d := 0) hs ht hacc) _
-      (fun r hQ => ⟨hQ, hwty⟩)
-  | a :: rest, xs, ty, tx, acc, ws, s₀, hs, ht, hacc, hwty, hargs,
-      hwargs => by
-    obtain ⟨xa, xs, rfl, hax, hrest⟩ := hargs.cons_inv
-    rw [inferSpineIOI.eq_def]
+/-- The io-grade application-inference spine loop on array slices simulates
+its pure mirror. -/
+theorem inferSpineIOC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env) {d : Nat}
+    {args : Array (Expr md)} (s i : Nat) (hsi : s ≤ i) (_hle : i ≤ args.size)
+    {ty tx : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
+    (ht : RelC ty tx)
+    (hwty : Expr.WScoped d (tx.instantiateList (args.extract s i).toList.reverse))
+    (hwargs : ∀ x ∈ (args.extract i args.size).toList, Expr.WScoped d x) :
+    SimC mode env s₀ (RelEC d)
+      (inferSpineIOI mode
+        (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env)
+        d ty args s i)
+      (inferSpineIO (fueledFns mode env) d tx
+        (args.extract s i).toList.reverse (args.extract i args.size).toList) := by
+  rw [inferSpineIOI]
+  by_cases hi : i < args.size
+  · rw [dif_pos hi, extract_to_size_cons args hi]
     dsimp only
     obtain rfl := ht
-    have htr : RelC ty ty := rfl
-    have hwxa : Expr.WScoped d xa := hwargs xa (List.mem_cons_self ..)
-    have hwrest : ∀ x ∈ xs, Expr.WScoped d x :=
-      fun x hx => hwargs x (List.mem_cons_of_mem _ hx)
-    cases ty with
-    | forallE dom body mb =>
+    have hwxa : Expr.WScoped d args[i] :=
+      hwargs args[i] (by rw [extract_to_size_cons args hi]; exact List.mem_cons_self ..)
+    have hwrest : ∀ x ∈ (args.extract (i + 1) args.size).toList, Expr.WScoped d x :=
+      fun x hx => hwargs x (by rw [extract_to_size_cons args hi]; exact List.mem_cons_of_mem _ hx)
+    cases ty
+    case forallE dom body mb =>
       dsimp only
-      rw [show (Expr.forallE dom body mb)
-        = Expr.forallE dom body mb from rfl, inferSpineIO_pi]
+      rw [inferSpineIO_pi]
       unfold inferSpineIOPi
-      have hcomp : Expr.WScoped d ((Expr.instantiateList dom ws))
-          ∧ Expr.WScoped d ((Expr.instantiateList body ws 1)) := by
-        have hw' : Expr.WScoped d
-          ((Expr.forallE dom body mb).instantiateList ws) :=
-          hwty
+      have hcomp : Expr.WScoped d (dom.instantiateList (args.extract s i).toList.reverse)
+          ∧ Expr.WScoped d (body.instantiateList (args.extract s i).toList.reverse 1) := by
+        have hw' := hwty
         rw [instList_forallE] at hw'
         simpa only [Expr.WScoped] using hw'
-      have hwsub : Expr.WScoped d ((Expr.instantiateList body (xa :: ws))) := by
-        rw [Expr.instantiateList_cons]
+      have hwsub : Expr.WScoped d (body.instantiateList (args.extract s (i + 1)).toList.reverse) := by
+        rw [extract_rev_succ args hsi hi, Expr.instantiateList_cons]
         exact Expr.WScoped.instantiate1_gen hwxa 0 hcomp.2
-      try dsimp only
       by_cases hg2 : mb.pw.isNever = true
       · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-        exact inferSpineIOC_sim hμ ih henv hs rfl
-          (by rw [toListRev_push]; exact RelCL.cons hax hacc) hwsub
-          hrest hwrest
+        rw [← extract_rev_succ args hsi hi]
+        exact inferSpineIOC_sim hμ ih henv s (i + 1) (by omega) hi hs rfl hwsub hwrest
       · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-        refine SimC.bind_left (instListRevM_eff (d := 0) hs rfl hacc)
-          (fun s₁ dom' hs₁ hQdom => ?_)
-        refine SimC.bind (ih.inferIO hs₁ hax hwxa)
+        have hdomEq : Expr.instantiateRevRange dom args s i =
+            dom.instantiateList (args.extract s i).toList.reverse :=
+          Expr.instantiateRevRange_spec
+        refine SimC.bind (ih.inferIO hs rfl hwxa)
           (fun s₂ ta tax hs₂ hP => ?_)
         obtain ⟨htad, hwta⟩ := hP
-        refine SimC.bind (ih.defeq hs₂ htad hQdom hwta hcomp.1)
+        refine SimC.bind (ih.defeq hs₂ htad hdomEq hwta hcomp.1)
           (fun s₃ b b' hs₃ hPb => ?_)
         obtain rfl : b = b' := hPb
         cases b with
@@ -1339,39 +1115,29 @@ theorem inferSpineIOC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
           exact SimC.throw_bind
         | true =>
           simp only [↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₃ rfl
-            (by rw [toListRev_push]; exact RelCL.cons hax hacc) hwsub
-            hrest hwrest
-    | bvar k =>
+          rw [← extract_rev_succ args hsi hi]
+          exact inferSpineIOC_sim hμ ih henv s (i + 1) (by omega) hi hs₃ rfl hwsub hwrest
+    all_goals
       dsimp only
-      have hnl : ∀ dom' body' bi',
-          ((Expr.bvar (md := md)) k) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
+      rw [inferSpineIO_ne_pi _ _ (by intro _ _ _ h; cases h)]
       unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
+      refine SimC.bind (ih.whnf hs Expr.instantiateRevRange_spec hwty)
         (fun s₂ w wx hs₂ hP => ?_)
       obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
+      cases w
+      case forallE dom body mb =>
         dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
+        have hwtb : Expr.WScoped d dom ∧ Expr.WScoped d body := by
+          simpa only [Expr.WScoped] using hww
+        have hwsub : Expr.WScoped d (body.instantiateList (args.extract i (i + 1)).toList.reverse) := by
+          rw [extract_rev_single args hi, instList_single]
           exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
         by_cases hg2 : mb.pw.isNever = true
         · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
+          rw [← extract_rev_single args hi]
+          exact inferSpineIOC_sim hμ ih henv i (i + 1) (Nat.le_succ i) hi hs₂ rfl hwsub hwrest
         · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
+          refine SimC.bind (ih.inferIO hs₂ rfl hwxa)
             (fun s₃ ta tax hs₃ hP₃ => ?_)
           obtain ⟨htad, hwta⟩ := hP₃
           refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
@@ -1383,442 +1149,13 @@ theorem inferSpineIOC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
             exact SimC.throw_bind
           | true =>
             simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | sort u =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          ((Expr.sort (md := md)) u) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | const nm us =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.const nm us) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | lit l =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          ((Expr.lit (md := md)) l) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | fvar idx tt =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.fvar idx tt) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | app f₂ a₂ =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.app f₂ a₂) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | lam tt b mm =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.lam tt b mm) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | letE tt vv b lmeta =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.letE tt vv b lmeta) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
-    | proj sn j pe =>
-      dsimp only
-      have hnl : ∀ dom' body' bi',
-          (Expr.proj sn j pe) ≠ Expr.forallE dom' body' bi' :=
-        fun _ _ _ h => nomatch h
-      rw [inferSpineIO_ne_pi _ _ hnl]
-      unfold inferSpineIOWhnf
-      refine SimC.bind_left (instListRevM_eff (d := 0) hs htr hacc)
-        (fun s₁ ty' hs₁ hQty => ?_)
-      refine SimC.bind (ih.whnf hs₁ hQty hwty)
-        (fun s₂ w wx hs₂ hP => ?_)
-      obtain ⟨rfl, hww⟩ := hP
-      cases w with
-      | forallE dom body mb =>
-        dsimp only
-        have hwtb : Expr.WScoped d dom
-            ∧ Expr.WScoped d body := by
-          have hw' : Expr.WScoped d
-            (.forallE dom body mb) := hww
-          simpa only [Expr.WScoped] using hw'
-        have hwsub : Expr.WScoped d ((Expr.instantiateList body [xa])) := by
-          rw [instList_single]
-          exact Expr.WScoped.instantiate1_gen hwxa 0 hwtb.2
-        by_cases hg2 : mb.pw.isNever = true
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, ↓reduceIte]
-          exact inferSpineIOC_sim hμ ih henv hs₂ rfl
-            (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-            hwsub hrest hwrest
-        · simp only [ioSkip_of_verifiedChecks hμ, hg2, Bool.false_eq_true, ↓reduceIte]
-          refine SimC.bind (ih.inferIO hs₂ hax hwxa)
-            (fun s₃ ta tax hs₃ hP₃ => ?_)
-          obtain ⟨htad, hwta⟩ := hP₃
-          refine SimC.bind (ih.defeq hs₃ htad rfl hwta hwtb.1)
-            (fun s₄ b b' hs₄ hPb => ?_)
-          obtain rfl : b = b' := hPb
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            exact SimC.throw_bind
-          | true =>
-            simp only [↓reduceIte]
-            exact inferSpineIOC_sim hμ ih henv hs₄ rfl
-              (by rw [toListRev_singleton]; exact RelCL.cons hax RelCL.nil)
-              hwsub hrest hwrest
-      | bvar k' => exact SimC.throw
-      | sort u' => exact SimC.throw
-      | const nm' us' => exact SimC.throw
-      | lit l' => exact SimC.throw
-      | fvar idx' t' => exact SimC.throw
-      | app f' a' => exact SimC.throw
-      | lam t' b' m' => exact SimC.throw
-      | letE t' v' b' _ => exact SimC.throw
-      | proj s' j' e' => exact SimC.throw
+            rw [← extract_rev_single args hi]
+            exact inferSpineIOC_sim hμ ih henv i (i + 1) (Nat.le_succ i) hi hs₄ rfl hwsub hwrest
+      all_goals exact SimC.throw
+  · rw [dif_neg hi, extract_to_size_nil args hi, inferSpineIO_nil]
+    obtain rfl := ht
+    exact SimC.pure hs ⟨Expr.instantiateRevRange_spec, hwty⟩
+termination_by args.size - i
 
 theorem inferBodyC_sim (ih : SSimC mode env f) (henv : EnvWF env)
     {d : Nat} {i : Expr md} {ex : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
@@ -1910,7 +1247,7 @@ theorem inferBodyC_sim (ih : SSimC mode env f) (henv : EnvWF env)
       · rw [if_pos htw, if_pos htw]
         by_cases hlen : us.length = ci.toConstantVal.levelParams.length
         · rw [if_pos hlen, if_pos hlen]
-          refine SimC.of_eff (constTyAtM_eff hs hfn) _ (fun r hQ => ?_)
+          refine SimC.of_eff (constTyAtWithM_eff (us := us) hs hfn) _ (fun r hQ => ?_)
           refine ⟨hQ, ?_⟩
           obtain ⟨htf, -⟩ := henv _ (find?_mem hfn)
           exact wscoped_instLevels_of_not_hasFvar htf _ _
@@ -1988,26 +1325,20 @@ theorem inferBodyC_sim (ih : SSimC mode env f) (henv : EnvWF env)
     | proj s' j' e' => exact SimC.throw
   | app g' a =>
     dsimp only
-    -- Bulk telescope consumption (task #50): the twin infers the spine
-    -- head once and walks the Π-telescope; `inferSpine_sound_body`
-    -- reproduces the loop's verdict in the chained body.
+    -- Bulk telescope consumption (tasks #50, #583): the twin infers the spine
+    -- head once and walks the Π-telescope on the array spine;
+    -- `inferSpine_sound_body` reproduces the loop's verdict in the chained body.
     refine SimC.wr ?_
       (fun v F hF => inferSpine_sound_body d g' a v F hF)
-    refine SimC.pureB ?_
-    refine SimC.pureB ?_
-    have hhead : RelC (Expr.getAppFn (Expr.app g' a))
-        ((Expr.app g' a).getAppFn) :=
-      rfl
-    have hargsSpec : RelCL (Expr.getAppArgsC (Expr.app g' a))
-        ((Expr.app g' a).getAppArgs) :=
-      Expr.getAppArgsC_spec (Expr.app g' a)
-    refine SimC.bind (ih.infer hs hhead hw.getAppFn)
+    refine SimC.bind (ih.infer hs rfl hw.getAppFn)
       (fun s₁ tf tfx hs₁ hP => ?_)
-    refine inferSpineC_sim ih henv hs₁ hP.1
-      (by rw [toListRev_empty]; exact RelCL.nil) ?_
-      hargsSpec hw.getAppArgs
-    rw [Expr.instantiateList_nil]
-    exact hP.2
+    have hslice : ((Expr.getAppArgsArr (Expr.app g' a)).extract 0
+        (Expr.getAppArgsArr (Expr.app g' a)).size).toList = (Expr.app g' a).getAppArgs := by
+      rw [extract_to_size_eq_drop, List.drop_zero, Expr.getAppArgsArr_toList]
+    rw [← extract_rev_empty (Expr.getAppArgsArr (Expr.app g' a)) 0, ← hslice]
+    exact inferSpineC_sim ih henv 0 0 (Nat.le_refl 0) (Nat.zero_le _) hs₁ hP.1
+      (by rw [extract_rev_empty, Expr.instantiateList_nil]; exact hP.2)
+      (by rw [hslice]; exact hw.getAppArgs)
   | proj sn ip pe =>
     dsimp only
     have hwpe : Expr.WScoped d pe := by
@@ -2169,7 +1500,7 @@ theorem inferBodyIOC_sim (hμ : mode.verifiedChecks = true) (hgb : mode.betaGate
       · rw [if_pos htw, if_pos htw]
         by_cases hlen : us.length = ci.toConstantVal.levelParams.length
         · rw [if_pos hlen, if_pos hlen]
-          refine SimC.of_eff (constTyAtM_eff hs hfn) _ (fun r hQ => ?_)
+          refine SimC.of_eff (constTyAtWithM_eff (us := us) hs hfn) _ (fun r hQ => ?_)
           refine ⟨hQ, ?_⟩
           obtain ⟨htf, -⟩ := henv _ (find?_mem hfn)
           exact wscoped_instLevels_of_not_hasFvar htf _ _
@@ -2310,21 +1641,15 @@ theorem inferBodyIOC_sim (hμ : mode.verifiedChecks = true) (hgb : mode.betaGate
     -- io-grade view
     refine SimC.wr ?_
       (fun v F hF => inferSpineIO_sound_body hgb d g' a v F hF)
-    refine SimC.pureB ?_
-    refine SimC.pureB ?_
-    have hhead : RelC (Expr.getAppFn (Expr.app g' a))
-        ((Expr.app g' a).getAppFn) :=
-      rfl
-    have hargsSpec : RelCL (Expr.getAppArgsC (Expr.app g' a))
-        ((Expr.app g' a).getAppArgs) :=
-      Expr.getAppArgsC_spec (Expr.app g' a)
-    refine SimC.bind (ih.inferIO hs hhead hw.getAppFn)
+    refine SimC.bind (ih.inferIO hs rfl hw.getAppFn)
       (fun s₁ tf tfx hs₁ hP => ?_)
-    refine inferSpineIOC_sim hμ ih henv hs₁ hP.1
-      (by rw [toListRev_empty]; exact RelCL.nil) ?_
-      hargsSpec hw.getAppArgs
-    rw [Expr.instantiateList_nil]
-    exact hP.2
+    have hslice : ((Expr.getAppArgsArr (Expr.app g' a)).extract 0
+        (Expr.getAppArgsArr (Expr.app g' a)).size).toList = (Expr.app g' a).getAppArgs := by
+      rw [extract_to_size_eq_drop, List.drop_zero, Expr.getAppArgsArr_toList]
+    rw [← extract_rev_empty (Expr.getAppArgsArr (Expr.app g' a)) 0, ← hslice]
+    exact inferSpineIOC_sim hμ ih henv 0 0 (Nat.le_refl 0) (Nat.zero_le _) hs₁ hP.1
+      (by rw [extract_rev_empty, Expr.instantiateList_nil]; exact hP.2)
+      (by rw [hslice]; exact hw.getAppArgs)
   | proj sn ip pe =>
     dsimp only
     have hwpe : Expr.WScoped d pe := by

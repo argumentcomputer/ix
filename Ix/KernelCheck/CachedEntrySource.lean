@@ -53,10 +53,12 @@ open Ix.Kernel Ix.Kernel.Cached
     Except (CheckError .source) ((ConstantVal .source × Expr .source × Expr .source) × CState .source) :=
   annotValueC mode fe cv value s
 
+set_option warn.classDefReducibility false in
 @[noinline] def coreKnotIModeSource (mode : CheckMode) (fe : FEnv .source) (fuel : Nat) :
     CoreFnsI .source :=
   coreKnotI mode fe fuel
 
+set_option warn.classDefReducibility false in
 @[noinline] def coreKnotIVerifiedSource (fe : FEnv .source) (fuel : Nat) :
     CoreFnsI .source :=
   coreKnotI .verified fe fuel

@@ -58,6 +58,7 @@ def pushInfos (av : AnswerView md) (infos : List (ConstantInfo md)) : AnswerView
 /-- A lookup in the view. -/
 def find? (av : AnswerView md) (k : Key md) : Option (ConstantInfo md) := av.fe.find? k
 
+set_option warn.classDefReducibility false in
 /-- **The cached checker's functions over the view** (at `.verified`, fuel
 `checkFuel`): what the answering scopes run. -/
 def knot (av : AnswerView md) : CoreFnsI md := coreKnotI .verified av.fe checkFuel

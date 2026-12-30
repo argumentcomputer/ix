@@ -784,7 +784,7 @@ Placed after all logical definitions so auxiliary helpers never perturb the
 pinned closure manifests. -/
 
 /-- `annotValC` taking a pre-built knot `k` (shared across `checkPendingFast`). -/
-@[inline, specialize md] def annotValCWith (k : CoreFnsI md) (fe : FEnv md)
+@[inline, specialize md k] def annotValCWith (k : CoreFnsI md) (fe : FEnv md)
     (cvA : ConstantVal md) (value : Expr md) : (CheckCM md) (Expr md) := do
   unless Expr.looseBVarsBounded 0 value do
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
@@ -798,22 +798,14 @@ pinned closure manifests. -/
     throw (unresolvedConstsError msg!"value of {cvA.name}" jv)
   pure jv
 
-/-- Phase B `checkPending` sharing a single `coreKnotIThunk` instance across
-type inference, sort check, theorem value annotation, value inference, and
-defeq conversion whenever `fe.idx`'s bucket array is already persistent or
-multi-threaded (Phase B), while keeping non-Thunk `coreKnotI` when `fe.idx`
-is still single-threaded exclusive (e.g. `Tier.checkDeclC`, avoiding
-`lean_mark_mt` on its mutable index). -/
+/-- Phase B `checkPending` sharing a single `coreKnotI` (`@[csimp]` → direct-call
+`coreKnotIFast`) instance across type inference, sort check, theorem value
+annotation, value inference, and defeq conversion. -/
 @[specialize mode md] def checkPendingFast (fe : FEnv md) (pc : PendingCheck md) :
     (CheckCM md) Unit := do
   flushC
-  let k := withExclusive fe.idx
-    (fun excl =>
-      let fe' := fe.restrictTo pc.vis
-      if excl then coreKnotI mode fe' checkFuel
-      else coreKnotIThunk mode fe' checkFuel)
-    (by simp [coreKnotIThunk_eq])
   let fe := fe.restrictTo pc.vis
+  let k := coreKnotI mode fe checkFuel
   let jsty ← k.infer 0 pc.vg.cvA.type
   let u ← ensureSortI k 0 jsty
   let jv ← if pc.vg.kind = .thm then do
@@ -829,8 +821,8 @@ is still single-threaded exclusive (e.g. `Tier.checkDeclC`, avoiding
 
 @[csimp] theorem checkPending_eq_fast : @checkPending = @checkPendingFast := by
   funext mode md fe pc
-  unfold checkPending checkPendingFast opSIxC annotValC annotValCWith withExclusive
-  simp only [coreKnotIThunk_eq, ite_self]
+  unfold checkPending checkPendingFast opSIxC annotValC annotValCWith
+  rfl
 
 @[specialize mode md] def checkPendingListFast (fe : FEnv md) :
     List (PendingCheck md) → (core : CoreConfig := {}) →

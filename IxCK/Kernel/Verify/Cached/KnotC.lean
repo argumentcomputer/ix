@@ -189,6 +189,230 @@ section Wrappers
 
 variable {env : Env md} {f : Nat}
 
+private theorem isWhnfCoreStuck_app_fn {f a : Expr md}
+    (h : isWhnfCoreStuck (mkFEnv env) (.app f a) = true) :
+    isWhnfCoreStuck (mkFEnv env) f = true := by
+  cases f with
+  | app f' b =>
+    unfold isWhnfCoreStuck at h ⊢
+    dsimp only at h ⊢
+    simp only [Expr.getAppFn] at h
+    cases hg : Expr.getAppFn f' with
+    | sort _ | fvar _ _ | forallE _ _ _ | lit _ => rfl
+    | const c us =>
+      rw [hg] at h
+      dsimp only at h ⊢
+      cases hf : (mkFEnv env).find? c with
+      | none => rfl
+      | some ci =>
+        rw [hf] at h
+        cases ci with
+        | recInfo cv mI rP rules =>
+          dsimp only at h ⊢
+          rw [Expr.appSpineLen_zero] at h ⊢
+          change !(us.length == cv.levelParams.length && decide (mI + 1 ≤ ((f'.app b).getAppArgs ++ [a]).length)) = true at h
+          simp only [List.length_append, List.length_singleton] at h ⊢
+          cases h1 : (us.length == cv.levelParams.length) <;> simp_all
+          omega
+        | _ => rfl
+    | _ => rw [hg] at h; dsimp only at h; exact nomatch h
+  | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | const _ _ | lit _ => rfl
+  | bvar _ | letE _ _ _ _ | proj _ _ _ =>
+    unfold isWhnfCoreStuck at h
+    simp [Expr.getAppFn] at h
+
+private theorem whnfCore_of_isWhnfCoreStuck (c : Bool) (d : Nat) :
+    ∀ {e : Expr md}, isWhnfCoreStuck (mkFEnv env) e = true →
+      ∃ F, whnfCore mode env F d e c = .ok e
+  | .sort u, _ => ⟨1, by rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl⟩
+  | .fvar idx ty, _ => ⟨1, by rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl⟩
+  | .forallE ty body bi, _ => ⟨1, by rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl⟩
+  | .lam ty body mb, _ => ⟨1, by rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl⟩
+  | .const n us, _ => ⟨1, by rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl⟩
+  | .lit l, _ => ⟨1, by rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl⟩
+  | .bvar _, h => by simp [isWhnfCoreStuck] at h
+  | .letE .., h => by simp [isWhnfCoreStuck] at h
+  | .proj .., h => by simp [isWhnfCoreStuck] at h
+  | .app g a, h => by
+    obtain ⟨Fg, hFg⟩ := whnfCore_of_isWhnfCoreStuck c d (isWhnfCoreStuck_app_fn h)
+    have hgnl : ∀ ty body mb, g ≠ .lam ty body mb := by
+      intro ty body mb heq; subst heq; simp [isWhnfCoreStuck, Expr.getAppFn] at h
+    have hiota : iotaRec mode (pureFns mode env Fg) env d (.app g a) = .ok none := by
+      unfold iotaRec
+      unfold isWhnfCoreStuck at h
+      simp only [Expr.getAppFn]
+      cases hg : g.getAppFn with
+      | const cn us =>
+        rw [hg] at h; dsimp only at h ⊢
+        rw [mkFEnv_find?] at h
+        cases hf : env.find? cn with
+        | none => rfl
+        | some ci =>
+          rw [hf] at h
+          cases ci with
+          | recInfo cv mI rP rules =>
+            dsimp only at h ⊢
+            rw [Expr.appSpineLen_zero] at h
+            simp only [Bool.not_eq_true', Bool.and_eq_false_iff, beq_eq_false_iff_ne,
+              decide_eq_false_iff_not] at h
+            rw [if_neg (by
+              rintro ⟨hlen, hus⟩
+              rcases h with hne | hgt
+              · exact hne hus
+              · omega)]
+            rfl
+          | _ => rfl
+      | _ => rfl
+    refine ⟨Fg + 1, ?_⟩
+    rw [whnfCore_succ, whnfCoreBody.eq_def]
+    simp only [Bind.bind, Except.bind]
+    have hFg' : (pureFns mode env Fg).whnfCore c d g = .ok g := hFg
+    rw [hFg']
+    cases g with
+    | lam ty body mb => exact absurd rfl (hgnl ty body mb)
+    | _ =>
+      dsimp only
+      rw [hiota]
+      rfl
+
+private theorem isWhnfCoreStuck_of_isWhnfStuck {e : Expr md}
+    (h : isWhnfStuck (mkFEnv env) e = true) :
+    isWhnfCoreStuck (mkFEnv env) e = true := by
+  cases e with
+  | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | const _ _ | lit _ => rfl
+  | bvar _ | letE _ _ _ _ | proj _ _ _ => simp [isWhnfStuck] at h
+  | app f a =>
+    unfold isWhnfStuck at h
+    unfold isWhnfCoreStuck
+    dsimp only at h ⊢
+    cases hg : Expr.getAppFn f with
+    | sort _ | fvar _ _ | forallE _ _ _ | lit _ => rfl
+    | const c us =>
+      rw [hg] at h; dsimp only at h ⊢
+      cases hf : (mkFEnv env).find? c with
+      | none => rfl
+      | some ci =>
+        rw [hf] at h
+        cases ci with
+        | defnInfo _ _ _ => simp at h
+        | recInfo _ _ _ _ => simp at h
+        | _ => rfl
+    | _ => rw [hg] at h; dsimp only at h; exact nomatch h
+
+private theorem whnf_of_isWhnfStuck (d : Nat) {e : Expr md}
+    (h : isWhnfStuck (mkFEnv env) e = true) :
+    ∃ F, whnf mode env F d e = .ok e := by
+  obtain ⟨F₀, hwc⟩ := whnfCore_of_isWhnfCoreStuck (mode := mode) (env := env) false d
+    (isWhnfCoreStuck_of_isWhnfStuck h)
+  have hrn : reduceNat (pureFns mode env F₀) env d e = .ok none := by
+    cases e with
+    | app f₁ b =>
+      cases f₁ with
+      | const c us =>
+        cases us with
+        | cons _ _ => rfl
+        | nil =>
+          unfold isWhnfStuck at h
+          simp only [Expr.getAppFn, mkFEnv_find?] at h
+          have hnotSucc : c ≠ natSuccName := by
+            intro hc; subst hc
+            cases hf : env.find? natSuccName with
+            | none => rw [hf] at h; simp [natSuccName, roleKey] at h
+            | some ci =>
+              rw [hf] at h
+              cases ci <;> simp [natSuccName, roleKey] at h
+          unfold reduceNat
+          rw [if_neg (fun hc => hnotSucc hc.1)]
+          rfl
+      | app f₂ a =>
+        cases f₂ with
+        | const c us =>
+          cases us with
+          | cons _ _ => rfl
+          | nil =>
+            unfold isWhnfStuck at h
+            simp only [Expr.getAppFn, mkFEnv_find?] at h
+            have hnone : NatBinOp.ofKey? c = none := by
+              cases hf : env.find? c with
+              | none =>
+                rw [hf] at h; dsimp only at h
+                cases c with
+                | role r =>
+                  cases r with
+                  | natSucc => simp at h
+                  | _ =>
+                    simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                    exact Option.isNone_iff_eq_none.mp h
+                | _ => rfl
+              | some ci =>
+                rw [hf] at h
+                cases ci with
+                | defnInfo _ _ _ => simp at h
+                | recInfo _ _ _ _ => simp at h
+                | _ =>
+                  dsimp only at h
+                  cases c with
+                  | role r =>
+                    cases r with
+                    | natSucc => simp at h
+                    | _ =>
+                      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                      exact Option.isNone_iff_eq_none.mp h
+                  | _ => rfl
+            obtain ⟨hno, hwf⟩ := NatBinOp.ofKey?_none hnone
+            unfold reduceNat
+            rw [if_neg (fun hc => hno hc.1), if_neg (fun hc => by rw [hwf] at hc; exact Bool.false_ne_true hc.1)]
+            rfl
+        | _ => rfl
+      | _ => rfl
+    | _ => rfl
+  have hunf : unfoldDefinition env e = none := by
+    unfold unfoldDefinition
+    cases e with
+    | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ => rfl
+    | bvar _ | letE _ _ _ _ | proj _ _ _ => simp [isWhnfStuck] at h
+    | const c us =>
+      unfold isWhnfStuck at h
+      rw [mkFEnv_find?] at h
+      change (match env.find? c with | _ => _) = none
+      cases hf : env.find? c with
+      | none => rfl
+      | some ci =>
+        rw [hf] at h
+        cases ci with
+        | defnInfo cv v hint =>
+          dsimp only at h ⊢
+          have hne : us.length ≠ cv.levelParams.length := by simpa using h
+          rw [if_neg hne]
+        | _ => rfl
+    | app f a =>
+      unfold isWhnfStuck at h
+      simp only [Expr.getAppFn]
+      cases hg : Expr.getAppFn f with
+      | const c us =>
+        rw [hg] at h; dsimp only at h ⊢
+        rw [mkFEnv_find?] at h
+        cases hf : env.find? c with
+        | none => rfl
+        | some ci =>
+          rw [hf] at h
+          cases ci with
+          | defnInfo _ _ _ => simp at h
+          | _ => rfl
+      | _ => rfl
+  refine ⟨F₀ + 1, ?_⟩
+  rw [whnf_succ, whnfBody.eq_def,
+    show whnfLoopFuel = (whnfLoopFuel - 1) + 1 by unfold whnfLoopFuel; rfl,
+    whnfLoop, whnfStep]
+  simp only [Bind.bind, Except.bind]
+  have hwc' : (pureFns mode env F₀).whnfCore false d e = .ok e := hwc
+  rw [hwc']
+  dsimp only
+  rw [hrn]
+  dsimp only
+  rw [hunf]
+  rfl
+
 private theorem memoEI_whnfCoreFull_sim (henv : EnvWF env)
     (hbody : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
       CSOK mode env s₀ → RelC i e → Expr.WScoped d e →
@@ -203,30 +427,18 @@ private theorem memoEI_whnfCoreFull_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).whnfCore false d i =
-    memoWhnfCoreI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+    memoWhnfCoreI (mkFEnv env) (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
       (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d e)
       d i from rfl] at hr
-  have hmem :
-      (match i with | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => True | _ => False) ∨
-      memoWhnfCoreI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
-        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d e) d i =
-      memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
-        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d e) d i := by
-    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
-  rcases hmem with hatom | hmemo
-  · have hr' : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d i s₀ = .ok (v', s') := by
-      unfold whnfCoreBodyI
-      rw [show whnfCoreLoopFuel = (whnfCoreLoopFuel - 1) + 1 by unfold whnfCoreLoopFuel; rfl,
-        whnfCoreLoopI, whnfCoreStepI.eq_def]
-      cases i with
-      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | const _ _ | lit _ => exact hr
-      | bvar _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
-    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
-    rw [whnfCoreBody_atF] at hF
-    rw [← whnfCore_succ] at hF
-    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
-  · rw [hmemo] at hr
-    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+  unfold memoWhnfCoreI at hr
+  by_cases hst : isWhnfCoreStuck (mkFEnv env) i = true
+  · rw [if_pos hst] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := hr
+    obtain ⟨F, hF⟩ := whnfCore_of_isWhnfCoreStuck (mode := mode) (env := env) false d hst
+    exact ⟨hs, i, ⟨rfl, hw⟩, F, hF⟩
+  · rw [if_neg hst] at hr
+    simp only [memoRedEI, Bind.bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
       Except.bind] at hr
     cases hl : s₀.whnfCoreC[i]? with
@@ -251,18 +463,25 @@ private theorem memoEI_whnfCoreFull_sim (henv : EnvWF env)
       | ok pr =>
         obtain ⟨r, s₁⟩ := pr
         rw [hb] at hr
-        simp only [Bind.bind, Except.bind, modify, modifyGet,
-          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-          Except.pure, Except.ok.injEq] at hr
-        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        simp only [Bind.bind, Except.bind] at hr
         obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
         rw [whnfCoreBody_atF] at hF
         rw [← whnfCore_succ] at hF
-        have hins := hs₁.insertWhnfCoreC
-          ⟨F + 1, fun d' hd' => by
-            rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-            exact hF⟩
-        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+        by_cases hsame : (r == i) = true
+        · rw [if_pos hsame] at hr
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+          obtain ⟨rfl, rfl⟩ := hr
+          exact ⟨hs₁, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+        · rw [if_neg hsame] at hr
+          simp only [Bind.bind, StateT.bind, Except.bind, modify, modifyGet,
+            MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+            Except.pure, Except.ok.injEq] at hr
+          obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+          have hins := hs₁.insertWhnfCoreC
+            ⟨F + 1, fun d' hd' => by
+              rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+              exact hF⟩
+          exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 private theorem memoEI_whnfCoreCheap_sim (henv : EnvWF env)
     (hbody : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
@@ -278,30 +497,18 @@ private theorem memoEI_whnfCoreCheap_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).whnfCore true d i =
-    memoWhnfCoreI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
+    memoWhnfCoreI (mkFEnv env) (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
       (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d e)
       d i from rfl] at hr
-  have hmem :
-      (match i with | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => True | _ => False) ∨
-      memoWhnfCoreI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
-        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d e) d i =
-      memoEI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
-        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d e) d i := by
-    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
-  rcases hmem with hatom | hmemo
-  · have hr' : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d i s₀ = .ok (v', s') := by
-      unfold whnfCoreBodyI
-      rw [show whnfCoreLoopFuel = (whnfCoreLoopFuel - 1) + 1 by unfold whnfCoreLoopFuel; rfl,
-        whnfCoreLoopI, whnfCoreStepI.eq_def]
-      cases i with
-      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | const _ _ | lit _ => exact hr
-      | bvar _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
-    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
-    rw [whnfCoreBody_atF] at hF
-    rw [← whnfCore_succ] at hF
-    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
-  · rw [hmemo] at hr
-    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+  unfold memoWhnfCoreI at hr
+  by_cases hst : isWhnfCoreStuck (mkFEnv env) i = true
+  · rw [if_pos hst] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := hr
+    obtain ⟨F, hF⟩ := whnfCore_of_isWhnfCoreStuck (mode := mode) (env := env) true d hst
+    exact ⟨hs, i, ⟨rfl, hw⟩, F, hF⟩
+  · rw [if_neg hst] at hr
+    simp only [memoRedEI, Bind.bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
       Except.bind] at hr
     cases hl : s₀.whnfCoreCheapC[i]? with
@@ -326,18 +533,25 @@ private theorem memoEI_whnfCoreCheap_sim (henv : EnvWF env)
       | ok pr =>
         obtain ⟨r, s₁⟩ := pr
         rw [hb] at hr
-        simp only [Bind.bind, Except.bind, modify, modifyGet,
-          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-          Except.pure, Except.ok.injEq] at hr
-        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        simp only [Bind.bind, Except.bind] at hr
         obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
         rw [whnfCoreBody_atF] at hF
         rw [← whnfCore_succ] at hF
-        have hins := hs₁.insertWhnfCoreCheapC
-          ⟨F + 1, fun d' hd' => by
-            rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-            exact hF⟩
-        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+        by_cases hsame : (r == i) = true
+        · rw [if_pos hsame] at hr
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+          obtain ⟨rfl, rfl⟩ := hr
+          exact ⟨hs₁, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+        · rw [if_neg hsame] at hr
+          simp only [Bind.bind, StateT.bind, Except.bind, modify, modifyGet,
+            MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+            Except.pure, Except.ok.injEq] at hr
+          obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+          have hins := hs₁.insertWhnfCoreCheapC
+            ⟨F + 1, fun d' hd' => by
+              rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+              exact hF⟩
+          exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 theorem memoEI_whnfCore_sim (henv : EnvWF env)
     (hbody : ∀ {c : Bool} {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
@@ -367,42 +581,17 @@ theorem memoEI_whnf_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).whnf d i =
-    memoWhnfI
+    memoWhnfI (mkFEnv env)
       (fun d e => whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e)
       d i from rfl] at hr
-  have hmem :
-      (match i with | .sort _ | .fvar .. | .forallE .. | .lam .. | .lit _ => True | _ => False) ∨
-      memoWhnfI
-        (fun d e => whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i =
-      memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
-        (fun d e => whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i := by
-    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
-  rcases hmem with hatom | hmemo
-  · have hEq : v' = i ∧ s' = s₀ := by
-      cases i with
-      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ =>
-        simp only [memoWhnfI, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
-        exact ⟨hr.1.symm, hr.2.symm⟩
-      | bvar _ | const _ _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
-    obtain ⟨hv', hs'⟩ := hEq
-    rw [hv', hs']
-    refine ⟨hs, i, ⟨rfl, hw⟩, 2, ?_⟩
-    show whnf mode env 2 d i = .ok i
-    rw [whnf_succ, whnfBody.eq_def,
-      show whnfLoopFuel = (whnfLoopFuel - 1) + 1 by unfold whnfLoopFuel; rfl,
-      whnfLoop, whnfStep]
-    have hwc : (pureFns mode env 1).whnfCore false d i = .ok i := by
-      show whnfCore mode env 1 d i = .ok i
-      rw [whnfCore_succ, whnfCoreBody.eq_def]
-      cases i with
-      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ => rfl
-      | bvar _ | const _ _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
-    rw [hwc]
-    cases i with
-    | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ =>
-      simp [bind, Except.bind, reduceNat, unfoldDefinition, Expr.getAppFn, pure, Except.pure]
-    | bvar _ | const _ _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
-  · rw [hmemo] at hr
+  unfold memoWhnfI at hr
+  by_cases hst : isWhnfStuck (mkFEnv env) i = true
+  · rw [if_pos hst] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := hr
+    obtain ⟨F, hF⟩ := whnf_of_isWhnfStuck (mode := mode) (env := env) d hst
+    exact ⟨hs, i, ⟨rfl, hw⟩, F, hF⟩
+  · rw [if_neg hst] at hr
     simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
       Except.bind] at hr
