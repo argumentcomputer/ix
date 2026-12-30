@@ -75,7 +75,7 @@ private def handTrace : Trace :=
    .ifConv 0 3 [{}, { runs := [.lit 1, .lit 2, .lit 3] },
      { parent := some 1, runs := [.copy 1 2, .lit 16384] }],
    .ifConv 1 2 (AvailRow.literal #[[128], []]), .unroll 0 1 4, .stripMine 0 1 2 3 4 5,
-   .mergeJump 2 3 4, .splitEdges 9,
+   .mergeJump 2 3 4, .relabel 2 [0, 2, 1], .splitEdges 9,
    .sinkLoad 0 1 2 3 .w32 .sign addrs[2]! 4 (bits 0) none (bits 8),
    .sinkLoad 0 1 2 3 .w64 .zero addrs[3]! 4 (bits 9) (some (5, 6)) (bits 17),
    .check 2 { size := 12, blocks } plan,
@@ -128,7 +128,7 @@ def run : IO Unit := do
   refused "a trailing byte" (good.push 0)
   refused "a wrong format tag" (withByte good 1 (good.get! 1 + 1))
   refused "a retired JSON certificate" "[\"ixcc/opt-cert/3\",[]]".toUTF8
-  refused "an unknown step tag" (oneStep [11])
+  refused "an unknown step tag" (oneStep [12])
   refused "a non-canonical natural" (oneStep [8, 0x80, 0x00])
   need (decode (oneStep [8, 0x80, 0x01]) == some [.splitEdges 128]) "a two-byte natural"
   refused "a step count past the input" (let tag := formatTag.toUTF8; ⟨#[tag.size.toUInt8]⟩ ++ tag ++ ⟨#[0x80, 0x01]⟩)

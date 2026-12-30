@@ -2138,4 +2138,818 @@ theorem mergeJumpSiteChecked_sim {p : Program} {fi : FunId} {a b : Label}
       · exact mergeJumpSite_sim h args mem ctx
       · exact Sem.Sim.refl (fun _ => rfl) _
 
+/-! ## Soundness of block relabeling (`relabelSite`) -/
+
+private structure PermFacts (n : Nat) (perm : Array Label) where
+  hnPos : 0 < n
+  hsize : perm.size = n
+  hzero : perm[0]? = some 0
+  hfwd : ∀ i, i < n → ∃ p, perm[i]? = some p ∧ p < n ∧ (buildPermInv n perm)[p]? = some i
+  hbwd : ∀ j, j < n → ∃ i, (buildPermInv n perm)[j]? = some i ∧ i < n ∧ perm[i]? = some j
+
+private theorem permFacts_of_valid {n : Nat} {perm : Array Label}
+    (hv : isValidBlockPerm n perm = true) : PermFacts n perm := by
+  unfold isValidBlockPerm at hv
+  dsimp only at hv
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hv
+  obtain ⟨⟨⟨hnPos, hsize⟩, hzero⟩, hfwd, hbwd⟩ := hv
+  refine ⟨hnPos, hsize, hzero, ?_, ?_⟩
+  · intro i hi
+    have h := hfwd i (List.mem_range.2 hi)
+    cases hp : perm[i]? with
+    | none => simp [hp] at h
+    | some p =>
+        simp only [hp, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+        exact ⟨p, rfl, h.1, h.2⟩
+  · intro j hj
+    have h := hbwd j (List.mem_range.2 hj)
+    cases hi : (buildPermInv n perm)[j]? with
+    | none => simp [hi] at h
+    | some i =>
+        simp only [hi, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+        exact ⟨i, rfl, h.1, h.2⟩
+
+private theorem buildRelabel_blocks_at {F : Func} {perm : Array Label}
+    (hp : PermFacts F.blocks.size perm) {i p : Label}
+    (hi : i < F.blocks.size) (hpi : perm[i]? = some p) :
+    (buildRelabelFunc F perm).blocks[p]? = (F.blocks[i]?).map (relabelBlock perm) := by
+  obtain ⟨p', hp', hpLt, hinv⟩ := hp.hfwd i hi
+  have hpp : p' = p := Option.some.inj (hp'.symm.trans hpi)
+  subst hpp
+  unfold buildRelabelFunc
+  dsimp only
+  have hrng : (List.range F.blocks.size).toArray[p']? = some p' := by
+    rw [Array.getElem?_eq_getElem (by simp [hpLt])]
+    simp
+  rw [Array.getElem?_map, hrng]
+  simp [hinv, Array.getElem?_eq_getElem hi]
+
+private theorem buildRelabel_params (F : Func) (perm : Array Label) :
+    (buildRelabelFunc F perm).params = F.params := rfl
+
+private theorem relabelEdge_target {n : Nat} {perm : Array Label}
+    (hp : PermFacts n perm) {e : Edge} {p : Label}
+    (hi : e.target < n) (hpi : perm[e.target]? = some p) :
+    (relabelEdge perm e).target = p := by
+  unfold relabelEdge Array.getD
+  have hlt : e.target < perm.size := by rw [hp.hsize]; exact hi
+  rw [dite_eq_left hlt]
+  have heq : perm[e.target]? = some perm[e.target] := Array.getElem?_eq_getElem hlt
+  exact Option.some.inj (heq.symm.trans hpi)
+
+private theorem relabelEdge_args (perm : Array Label) (e : Edge) :
+    (relabelEdge perm e).args = e.args := rfl
+
+private def RelabelFrameRel (fi n : Nat) (perm : Array Label) (fr₁ fr₂ : Frame) : Prop :=
+  fr₁.fn = fr₂.fn ∧ fr₁.pos = fr₂.pos ∧ fr₁.env = fr₂.env ∧ fr₁.dsts = fr₂.dsts ∧
+  if fr₁.fn = fi then fr₁.label < n ∧ perm[fr₁.label]? = some fr₂.label
+  else fr₁.label = fr₂.label
+
+private inductive RelabelStackRel (fi n : Nat) (perm : Array Label) : List Frame → List Frame → Prop
+  | nil : RelabelStackRel fi n perm [] []
+  | cons {fr₁ fr₂ rest₁ rest₂} :
+      RelabelFrameRel fi n perm fr₁ fr₂ →
+      RelabelStackRel fi n perm rest₁ rest₂ →
+      RelabelStackRel fi n perm (fr₁ :: rest₁) (fr₂ :: rest₂)
+
+private def RelabelStateRel (fi n : Nat) (perm : Array Label) (s₁ s₂ : State) : Prop :=
+  s₁.mem = s₂.mem ∧ s₁.ctx = s₂.ctx ∧ RelabelStackRel fi n perm s₁.stack s₂.stack
+
+private def relabelPhi (fi n : Nat) : List Frame → Nat
+  | [] => 0
+  | fr :: rest => (if fr.fn = fi then n - 1 - fr.label else 0) + relabelPhi fi n rest
+
+private theorem relabel_enter_rel {p q : Program} {F : Func} {fi : FunId} {perm : Array Label}
+    (hpfi : p.funcs[fi]? = some F)
+    (hp : PermFacts F.blocks.size perm)
+    (hq : q = { p with funcs := p.funcs.set! fi (buildRelabelFunc F perm) })
+    {g : FunId} {vals : List Word} {callee : Frame}
+    (hent : enter p g vals = some callee) :
+    enter q g vals = some callee ∧
+    RelabelFrameRel fi F.blocks.size perm callee callee ∧
+    (if callee.fn = fi then F.blocks.size - 1 - callee.label else 0) ≤ F.blocks.size - 1 := by
+  have hfiLt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hpfi).1
+  have hqfi : q.funcs[fi]? = some (buildRelabelFunc F perm) := by rw [hq]; simp [hfiLt]
+  have hent2 : enter q g vals = some callee := by
+    unfold enter at hent ⊢
+    by_cases hgf : g = fi
+    · subst hgf; rw [hpfi] at hent; rw [hqfi]; simpa [buildRelabel_params] using hent
+    · have hqg : q.funcs[g]? = p.funcs[g]? := by rw [hq]; simp [Ne.symm hgf]
+      rw [hqg]; exact hent
+  have hfn : callee.fn = g := by
+    unfold enter at hent
+    cases hpg : p.funcs[g]? with
+    | none => simp [hpg] at hent
+    | some G =>
+        rw [hpg] at hent; simp only [Option.bind_eq_bind, Option.bind_some] at hent
+        cases hbp : bindParams ∅ G.params vals with
+        | none => simp [hbp] at hent
+        | some ρ => rw [hbp] at hent; cases hent; rfl
+  have hl0 : callee.label = 0 := by
+    unfold enter at hent
+    cases hpg : p.funcs[g]? with
+    | none => simp [hpg] at hent
+    | some G =>
+        rw [hpg] at hent; simp only [Option.bind_eq_bind, Option.bind_some] at hent
+        cases hbp : bindParams ∅ G.params vals with
+        | none => simp [hbp] at hent
+        | some ρ => rw [hbp] at hent; cases hent; rfl
+  refine ⟨hent2, ⟨rfl, rfl, rfl, rfl, ?_⟩, ?_⟩
+  · split
+    · exact ⟨hl0 ▸ hp.hnPos, hl0 ▸ hp.hzero⟩
+    · rfl
+  · split <;> omega
+
+private theorem relabelPhi_edge_le (n l p r : Nat) (hl : l < n) (hp : p < n) (t1 : Bool) :
+    t1.toNat + ((n - 1 - p) + r) ≤ n * (decide (p ≤ l)).toNat + ((n - 1 - l) + r) := by
+  by_cases h : p ≤ l
+  · cases t1 <;> simp [h] <;> omega
+  · have hlt : l < p := Nat.lt_of_not_le h
+    cases t1 <;> simp [h] <;> omega
+
+private theorem relabel_takeEdge {F : Func} {perm : Array Label}
+    (hp : PermFacts F.blocks.size perm) {fi : FunId}
+    {s₁ s₂ : State} {fr₁ fr₂ : Frame} {rest₁ rest₂ : List Frame} {ρ : Env} {e : Edge}
+    {s₁' : State} {tick₁ : Bool}
+    (hmem : s₁.mem = s₂.mem) (hctx : s₁.ctx = s₂.ctx)
+    (hrest : RelabelStackRel fi F.blocks.size perm rest₁ rest₂)
+    (hfn₁ : fr₁.fn = fi) (hfn₂ : fr₂.fn = fi)
+    (hd : fr₁.dsts = fr₂.dsts)
+    (hl₁ : fr₁.label < F.blocks.size) (hpl : perm[fr₁.label]? = some fr₂.label)
+    (ht : takeEdge F s₁ fr₁ rest₁ ρ e = .next s₁' tick₁) :
+    ∃ s₂' tick₂,
+      takeEdge (buildRelabelFunc F perm) s₂ fr₂ rest₂ ρ (relabelEdge perm e) = .next s₂' tick₂ ∧
+      RelabelStateRel fi F.blocks.size perm s₁' s₂' ∧
+      tick₁.toNat + relabelPhi fi F.blocks.size s₂'.stack ≤
+        F.blocks.size * tick₂.toNat + relabelPhi fi F.blocks.size (fr₂ :: rest₂) := by
+  unfold takeEdge at ht ⊢
+  cases htb : F.blocks[e.target]? with
+  | none => simp [htb] at ht
+  | some tb =>
+      have htLt : e.target < F.blocks.size := (Array.getElem?_eq_some_iff.1 htb).1
+      obtain ⟨pT, hpT, hpTLt, _⟩ := hp.hfwd e.target htLt
+      obtain ⟨pL, hpL, hpLLt, _⟩ := hp.hfwd fr₁.label hl₁
+      have hl₂Eq : fr₂.label = pL := Option.some.inj (hpl.symm.trans hpL)
+      have hl₂Lt : fr₂.label < F.blocks.size := hl₂Eq ▸ hpLLt
+      have hrt : (relabelEdge perm e).target = pT := relabelEdge_target hp htLt hpT
+      have htb2 : (buildRelabelFunc F perm).blocks[(relabelEdge perm e).target]? =
+          some (relabelBlock perm tb) := by
+        rw [hrt, buildRelabel_blocks_at hp htLt hpT, htb]; rfl
+      rw [htb] at ht; rw [htb2, relabelEdge_args]
+      cases hev : evalArgs ρ e.args with
+      | none => simp [hev] at ht
+      | some vals =>
+          rw [hev] at ht; dsimp only at ht ⊢
+          cases hbp : bindParams ρ tb.params vals with
+          | none => simp [hbp] at ht
+          | some ρ' =>
+              rw [hbp] at ht
+              simp only [relabelBlock, hbp]
+              simp only [Step.next.injEq] at ht
+              obtain ⟨rfl, rfl⟩ := ht
+              refine ⟨_, _, rfl, ⟨hmem, hctx, .cons ⟨hfn₁.trans hfn₂.symm, rfl, rfl, hd, ?_⟩ hrest⟩, ?_⟩
+              · simp only [hfn₁, ↓reduceIte]; exact ⟨htLt, hrt ▸ hpT⟩
+              · simp only [relabelPhi, hfn₂, ↓reduceIte, hrt]
+                exact relabelPhi_edge_le F.blocks.size fr₂.label pT
+                  (relabelPhi fi F.blocks.size rest₂) hl₂Lt hpTLt _
+
+private theorem relabel_step_next {p q : Program} {F : Func} {fi : FunId} {perm : Array Label}
+    (hpfi : p.funcs[fi]? = some F)
+    (hp : PermFacts F.blocks.size perm)
+    (hq : q = { p with funcs := p.funcs.set! fi (buildRelabelFunc F perm) })
+    {s₁ s₁' s₂ : State} {tick₁ : Bool}
+    (hrel : RelabelStateRel fi F.blocks.size perm s₁ s₂)
+    (hs : step p s₁ = .next s₁' tick₁) :
+    ∃ s₂' tick₂, step q s₂ = .next s₂' tick₂ ∧
+      RelabelStateRel fi F.blocks.size perm s₁' s₂' ∧
+      tick₁.toNat + relabelPhi fi F.blocks.size s₂'.stack ≤
+        F.blocks.size * tick₂.toNat + relabelPhi fi F.blocks.size s₂.stack := by
+  have hfiLt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hpfi).1
+  have hqfi : q.funcs[fi]? = some (buildRelabelFunc F perm) := by rw [hq]; simp [hfiLt]
+  rcases s₁ with ⟨mem₁, ctx₁, st₁⟩
+  rcases s₂ with ⟨mem₂, ctx₂, st₂⟩
+  rcases hrel with ⟨rfl, rfl, hst⟩
+  cases hst with
+  | nil => simp [step] at hs
+  | cons hfr hrest =>
+      rename_i fr₁ fr₂ rest₁ rest₂
+      rcases hfr with ⟨hfn, hpos, henv, hdsts, hlbl⟩
+      unfold step at hs ⊢
+      dsimp only at hs ⊢
+      by_cases hfi : fr₁.fn = fi
+      · have hfn₂ : fr₂.fn = fi := hfn.symm.trans hfi
+        simp only [hfi, ↓reduceIte] at hlbl
+        obtain ⟨hlLt, hpl⟩ := hlbl
+        rw [hfi, hpfi] at hs; rw [hfn₂, hqfi]
+        dsimp only at hs ⊢
+        cases hblk : F.blocks[fr₁.label]? with
+        | none => rw [hblk] at hs; cases hs
+        | some blk =>
+            have hblk2 : (buildRelabelFunc F perm).blocks[fr₂.label]? = some (relabelBlock perm blk) := by
+              rw [buildRelabel_blocks_at hp hlLt hpl, hblk]; rfl
+            rw [hblk] at hs; rw [hblk2]; dsimp only at hs ⊢
+            by_cases hlt : fr₁.pos < blk.body.size
+            · have hlt2 : fr₂.pos < (relabelBlock perm blk).body.size := hpos ▸ hlt
+              rw [dite_eq_left hlt] at hs; rw [dite_eq_left hlt2]
+              have hstEq : (relabelBlock perm blk).body[fr₂.pos]'hlt2 = blk.body[fr₁.pos]'hlt := by
+                simp only [relabelBlock, hpos]
+              rw [hstEq]
+              cases hst1 : blk.body[fr₁.pos]'hlt with
+              | call rs g as =>
+                  rw [hst1] at hs; dsimp only at hs ⊢
+                  rw [← henv]
+                  cases hev : evalArgs fr₁.env as with
+                  | none => rw [hev] at hs; cases hs
+                  | some vals =>
+                      rw [hev] at hs; simp only [bind, Option.bind_some] at hs ⊢
+                      cases hent : enter p g vals with
+                      | none => rw [hent] at hs; cases hs
+                      | some callee =>
+                          obtain ⟨hent2, hcalRel, hcalPhi⟩ := relabel_enter_rel hpfi hp hq hent
+                          rw [hent] at hs; rw [hent2]; simp only [Step.next.injEq] at hs
+                          obtain ⟨rfl, rfl⟩ := hs
+                          refine ⟨_, _, rfl, ⟨rfl, rfl, .cons hcalRel (.cons ⟨rfl, congrArg (· + 1) hpos, rfl, rfl, ?_⟩ hrest)⟩, ?_⟩
+                          · simp only [↓reduceIte]; exact ⟨hlLt, hpl⟩
+                          · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_true, Nat.mul_one]
+                            have hnPos := hp.hnPos; omega
+              | assign x r =>
+                  rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                  cases hex : (Stmt.assign x r).exec fr₁.env mem₁ ctx₁ with
+                  | none => rw [hex] at hs; simp at hs
+                  | some pair =>
+                      rcases pair with ⟨ρ', mem'⟩
+                      rw [hex] at hs; simp only [Step.next.injEq] at hs
+                      obtain ⟨rfl, rfl⟩ := hs
+                      refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨rfl, congrArg (· + 1) hpos, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                      · simp only [↓reduceIte]; exact ⟨hlLt, hpl⟩
+                      · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; exact Nat.le_refl _
+              | limb r1 r2 op =>
+                  rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                  cases hex : (Stmt.limb r1 r2 op).exec fr₁.env mem₁ ctx₁ with
+                  | none => rw [hex] at hs; simp at hs
+                  | some pair =>
+                      rcases pair with ⟨ρ', mem'⟩
+                      rw [hex] at hs; simp only [Step.next.injEq] at hs
+                      obtain ⟨rfl, rfl⟩ := hs
+                      refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨rfl, congrArg (· + 1) hpos, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                      · simp only [↓reduceIte]; exact ⟨hlLt, hpl⟩
+                      · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; exact Nat.le_refl _
+              | store w m a =>
+                  rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                  cases hex : (Stmt.store w m a).exec fr₁.env mem₁ ctx₁ with
+                  | none => rw [hex] at hs; simp at hs
+                  | some pair =>
+                      rcases pair with ⟨ρ', mem'⟩
+                      rw [hex] at hs; simp only [Step.next.injEq] at hs
+                      obtain ⟨rfl, rfl⟩ := hs
+                      refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨rfl, congrArg (· + 1) hpos, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                      · simp only [↓reduceIte]; exact ⟨hlLt, hpl⟩
+                      · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; exact Nat.le_refl _
+            · have hlt2 : ¬fr₂.pos < (relabelBlock perm blk).body.size := hpos ▸ hlt
+              rw [dite_eq_right hlt] at hs; rw [dite_eq_right hlt2]
+              simp only [relabelBlock]
+              cases ht : blk.term with
+              | jump e =>
+                  rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢
+                  rw [← henv]
+                  exact relabel_takeEdge hp rfl rfl hrest hfi hfn₂ hdsts hlLt hpl hs
+              | br c w a b' t f =>
+                  rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; rw [← henv]
+                  cases ha : a.eval fr₁.env with
+                  | none => rw [ha] at hs; cases hs
+                  | some va =>
+                      cases hb : b'.eval fr₁.env with
+                      | none => rw [ha, hb] at hs; cases hs
+                      | some vb =>
+                          rw [ha, hb] at hs; dsimp only at hs ⊢
+                          by_cases hc : c.holds w va vb = true
+                          · rw [ite_eq_left hc] at hs ⊢
+                            exact relabel_takeEdge hp rfl rfl hrest hfi hfn₂ hdsts hlLt hpl hs
+                          · rw [ite_eq_right hc] at hs ⊢
+                            exact relabel_takeEdge hp rfl rfl hrest hfi hfn₂ hdsts hlLt hpl hs
+              | brOvf o x a b' ok ovf =>
+                  rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; rw [← henv]
+                  cases ha : a.eval fr₁.env with
+                  | none => rw [ha] at hs; cases hs
+                  | some va =>
+                      cases hb : b'.eval fr₁.env with
+                      | none => rw [ha, hb] at hs; cases hs
+                      | some vb =>
+                          rw [ha, hb] at hs; dsimp only at hs ⊢
+                          by_cases hc : (o.eval va vb).2 = true
+                          · rw [ite_eq_left hc] at hs ⊢
+                            exact relabel_takeEdge hp rfl rfl hrest hfi hfn₂ hdsts hlLt hpl hs
+                          · rw [ite_eq_right hc] at hs ⊢
+                            exact relabel_takeEdge hp rfl rfl hrest hfi hfn₂ hdsts hlLt hpl hs
+              | ret as =>
+                  rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; rw [← henv]
+                  cases hev : evalArgs fr₁.env as with
+                  | none => rw [hev] at hs; cases hs
+                  | some vals =>
+                      rw [hev] at hs; dsimp only at hs ⊢
+                      cases hrest with
+                      | nil => cases hs
+                      | cons hcal hrest' =>
+                          rcases hcal with ⟨hcfn, hcpos, hcenv, hcdsts, hclbl⟩
+                          dsimp only at hs ⊢
+                          rw [← hcenv, ← hcdsts]
+                          cases hbp : bindParams _ _ vals with
+                          | none => rw [hbp] at hs; cases hs
+                          | some ρ' =>
+                              rw [hbp] at hs; simp only [Step.next.injEq] at hs
+                              obtain ⟨rfl, rfl⟩ := hs
+                              refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨hcfn, hcpos, rfl, rfl, hclbl⟩ hrest'⟩, ?_⟩
+                              simp only [relabelPhi, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; omega
+              | tail g as =>
+                  rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; rw [← henv]
+                  cases hev : evalArgs fr₁.env as with
+                  | none => rw [hev] at hs; cases hs
+                  | some vals =>
+                      rw [hev] at hs; simp only [bind, Option.bind_some] at hs ⊢
+                      cases hent : enter p g vals with
+                      | none => rw [hent] at hs; cases hs
+                      | some callee =>
+                          obtain ⟨hent2, hcalRel, hcalPhi⟩ := relabel_enter_rel hpfi hp hq hent
+                          rw [hent] at hs; rw [hent2]; simp only [Step.next.injEq] at hs
+                          obtain ⟨rfl, rfl⟩ := hs
+                          refine ⟨_, _, rfl, ⟨rfl, rfl, .cons hcalRel hrest⟩, ?_⟩
+                          simp only [relabelPhi, Bool.toNat_true, Nat.mul_one]
+                          have hnPos := hp.hnPos; omega
+              | fail _ => rw [ht] at hs; cases hs
+              | trap => rw [ht] at hs; cases hs
+      · have hfn₂ : fr₂.fn ≠ fi := hfn ▸ hfi
+        simp only [hfi, ↓reduceIte] at hlbl
+        have hqg : q.funcs[fr₂.fn]? = p.funcs[fr₁.fn]? := by rw [← hfn, hq]; simp [Ne.symm hfi]
+        rw [hqg]
+        cases hpg : p.funcs[fr₁.fn]? with
+        | none => rw [hpg] at hs; cases hs
+        | some G =>
+            rw [hpg] at hs; dsimp only at hs ⊢
+            rw [← hlbl]
+            cases hblk : G.blocks[fr₁.label]? with
+            | none => rw [hblk] at hs; cases hs
+            | some blk =>
+                rw [hblk] at hs; dsimp only at hs ⊢
+                by_cases hlt : fr₁.pos < blk.body.size
+                · have hlt2 : fr₂.pos < blk.body.size := hpos ▸ hlt
+                  rw [dite_eq_left hlt] at hs; rw [dite_eq_left hlt2]
+                  have hstEq : blk.body[fr₂.pos]'hlt2 = blk.body[fr₁.pos]'hlt := by simp only [hpos]
+                  rw [hstEq]
+                  cases hst1 : blk.body[fr₁.pos]'hlt with
+                  | call rs g as =>
+                      rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases hev : evalArgs fr₁.env as with
+                      | none => rw [hev] at hs; simp at hs
+                      | some vals =>
+                          rw [hev] at hs; simp only [bind, Option.bind_some] at hs ⊢
+                          cases hent : enter p g vals with
+                          | none => rw [hent] at hs; cases hs
+                          | some callee =>
+                              obtain ⟨hent2, hcalRel, hcalPhi⟩ := relabel_enter_rel hpfi hp hq hent
+                              rw [hent] at hs; rw [hent2]; simp only [Step.next.injEq] at hs
+                              obtain ⟨rfl, rfl⟩ := hs
+                              refine ⟨_, _, rfl, ⟨rfl, rfl, .cons hcalRel (.cons ⟨hfn, congrArg (· + 1) hpos, rfl, rfl, ?_⟩ hrest)⟩, ?_⟩
+                              · simp [hfi]
+                              · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_true, Nat.mul_one]
+                                have hnPos := hp.hnPos; omega
+                  | assign x r =>
+                      rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases hex : (Stmt.assign x r).exec fr₁.env mem₁ ctx₁ with
+                      | none => rw [hex] at hs; simp at hs
+                      | some pair =>
+                          rcases pair with ⟨ρ', mem'⟩
+                          rw [hex] at hs; simp only [Step.next.injEq] at hs
+                          obtain ⟨rfl, rfl⟩ := hs
+                          refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨hfn, congrArg (· + 1) hpos, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                          · simp [hfi]
+                          · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; exact Nat.le_refl _
+                  | limb r1 r2 op =>
+                      rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases hex : (Stmt.limb r1 r2 op).exec fr₁.env mem₁ ctx₁ with
+                      | none => rw [hex] at hs; simp at hs
+                      | some pair =>
+                          rcases pair with ⟨ρ', mem'⟩
+                          rw [hex] at hs; simp only [Step.next.injEq] at hs
+                          obtain ⟨rfl, rfl⟩ := hs
+                          refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨hfn, congrArg (· + 1) hpos, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                          · simp [hfi]
+                          · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; exact Nat.le_refl _
+                  | store w m a =>
+                      rw [hst1] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases hex : (Stmt.store w m a).exec fr₁.env mem₁ ctx₁ with
+                      | none => rw [hex] at hs; simp at hs
+                      | some pair =>
+                          rcases pair with ⟨ρ', mem'⟩
+                          rw [hex] at hs; simp only [Step.next.injEq] at hs
+                          obtain ⟨rfl, rfl⟩ := hs
+                          refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨hfn, congrArg (· + 1) hpos, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                          · simp [hfi]
+                          · simp only [relabelPhi, hfn₂, ↓reduceIte, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; exact Nat.le_refl _
+                · have hlt2 : ¬fr₂.pos < blk.body.size := hpos ▸ hlt
+                  rw [dite_eq_right hlt] at hs; rw [dite_eq_right hlt2]
+                  have hTakeOther : ∀ (ρ : Env) (e : Edge),
+                      takeEdge G { mem := mem₁, ctx := ctx₁, stack := fr₁ :: rest₁ } fr₁ rest₁ ρ e = .next s₁' tick₁ →
+                      ∃ s₂' tick₂,
+                        takeEdge G { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ } fr₂ rest₂ ρ e = .next s₂' tick₂ ∧
+                        RelabelStateRel fi F.blocks.size perm s₁' s₂' ∧
+                        tick₁.toNat + relabelPhi fi F.blocks.size s₂'.stack ≤
+                          F.blocks.size * tick₂.toNat + relabelPhi fi F.blocks.size (fr₂ :: rest₂) := by
+                    intro ρ e hte
+                    unfold takeEdge at hte ⊢
+                    cases htb : G.blocks[e.target]? with
+                    | none => rw [htb] at hte; simp at hte
+                    | some tb =>
+                        rw [htb] at hte
+                        cases hev : evalArgs ρ e.args with
+                        | none => rw [hev] at hte; simp at hte
+                        | some vals =>
+                            rw [hev] at hte; dsimp only at hte ⊢
+                            cases hbp : bindParams ρ tb.params vals with
+                            | none => rw [hbp] at hte; simp at hte
+                            | some ρ' =>
+                                rw [hbp] at hte; simp only [Step.next.injEq] at hte
+                                obtain ⟨rfl, rfl⟩ := hte
+                                refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨hfn, rfl, rfl, hdsts, ?_⟩ hrest⟩, ?_⟩
+                                · simp only [hfi, ↓reduceIte]
+                                · simp only [relabelPhi, hfn₂, ↓reduceIte, hlbl]
+                                  have hnPos := hp.hnPos
+                                  cases decide (e.target ≤ fr₂.label) <;> simp <;> omega
+                  cases ht : blk.term with
+                  | jump e => rw [ht] at hs; dsimp only at hs ⊢; rw [← henv]; exact hTakeOther fr₁.env e hs
+                  | br c w a b' t f =>
+                      rw [ht] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases ha : a.eval fr₁.env with
+                      | none => rw [ha] at hs; cases hs
+                      | some va =>
+                          cases hb : b'.eval fr₁.env with
+                          | none => rw [ha, hb] at hs; cases hs
+                          | some vb =>
+                              rw [ha, hb] at hs; dsimp only at hs ⊢
+                              exact hTakeOther fr₁.env _ hs
+                  | brOvf o x a b' ok ovf =>
+                      rw [ht] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases ha : a.eval fr₁.env with
+                      | none => rw [ha] at hs; cases hs
+                      | some va =>
+                          cases hb : b'.eval fr₁.env with
+                          | none => rw [ha, hb] at hs; cases hs
+                          | some vb =>
+                              rw [ha, hb] at hs; dsimp only at hs ⊢
+                              exact hTakeOther (fr₁.env.insert x (o.eval va vb).1) _ hs
+                  | ret as =>
+                      rw [ht] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases hev : evalArgs fr₁.env as with
+                      | none => rw [hev] at hs; cases hs
+                      | some vals =>
+                          rw [hev] at hs; dsimp only at hs ⊢
+                          cases hrest with
+                          | nil => cases hs
+                          | cons hcal hrest' =>
+                              rcases hcal with ⟨hcfn, hcpos, hcenv, hcdsts, hclbl⟩
+                              dsimp only at hs ⊢
+                              rw [← hcenv, ← hcdsts]
+                              cases hbp : bindParams _ _ vals with
+                              | none => rw [hbp] at hs; cases hs
+                              | some ρ' =>
+                                  rw [hbp] at hs; simp only [Step.next.injEq] at hs
+                                  obtain ⟨rfl, rfl⟩ := hs
+                                  refine ⟨_, _, rfl, ⟨rfl, rfl, .cons ⟨hcfn, hcpos, rfl, rfl, hclbl⟩ hrest'⟩, ?_⟩
+                                  simp only [relabelPhi, Bool.toNat_false, Nat.mul_zero, Nat.zero_add]; omega
+                  | tail g as =>
+                      rw [ht] at hs; dsimp only at hs ⊢; rw [← henv]
+                      cases hev : evalArgs fr₁.env as with
+                      | none => rw [hev] at hs; simp at hs
+                      | some vals =>
+                          rw [hev] at hs; simp only [bind, Option.bind_some] at hs ⊢
+                          cases hent : enter p g vals with
+                          | none => rw [hent] at hs; cases hs
+                          | some callee =>
+                              obtain ⟨hent2, hcalRel, hcalPhi⟩ := relabel_enter_rel hpfi hp hq hent
+                              rw [hent] at hs; rw [hent2]; simp only [Step.next.injEq] at hs
+                              obtain ⟨rfl, rfl⟩ := hs
+                              refine ⟨_, _, rfl, ⟨rfl, rfl, .cons hcalRel hrest⟩, ?_⟩
+                              simp only [relabelPhi, Bool.toNat_true, Nat.mul_one]
+                              have hnPos := hp.hnPos; omega
+                  | fail _ => rw [ht] at hs; cases hs
+                  | trap => rw [ht] at hs; cases hs
+
+private theorem takeEdge_not_final (f : Func) (s : State) (fr : Frame) (rest : List Frame)
+    (ρ : Env) (e : Edge) :
+    (match takeEdge f s fr rest ρ e with | .done _ _ | .fail _ | .trap => true | _ => false) = false := by
+  unfold takeEdge
+  cases evalArgs ρ e.args <;> cases f.blocks[e.target]? <;> dsimp only <;> try rfl
+  cases bindParams ρ _ _ <;> rfl
+
+private theorem relabel_step_final {p q : Program} {F : Func} {fi : FunId} {perm : Array Label}
+    (hpfi : p.funcs[fi]? = some F)
+    (hp : PermFacts F.blocks.size perm)
+    (hq : q = { p with funcs := p.funcs.set! fi (buildRelabelFunc F perm) })
+    {s₁ s₂ : State} {r : Sem.Result (List Word × X86.Memory)}
+    (hrel : RelabelStateRel fi F.blocks.size perm s₁ s₂)
+    (hfin : Sem.Final (semStep p s₁) r) (hns : r ≠ .stuck) :
+    Sem.Final (semStep q s₂) r := by
+  have hfiLt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hpfi).1
+  have hqfi : q.funcs[fi]? = some (buildRelabelFunc F perm) := by rw [hq]; simp [hfiLt]
+  rcases s₁ with ⟨mem₁, ctx₁, st₁⟩
+  rcases s₂ with ⟨mem₂, ctx₂, st₂⟩
+  rcases hrel with ⟨rfl, rfl, hst⟩
+  have hstep : ∀ {st : Lir.Step}, step p { mem := mem₁, ctx := ctx₁, stack := st₁ } = st →
+      (match st with | .done _ _ | .fail _ | .trap => true | _ => false) = true →
+      step q { mem := mem₁, ctx := ctx₁, stack := st₂ } = st := by
+    intro st hs hnon
+    cases hst with
+    | nil => simp [step] at hs; subst hs; cases hnon
+    | cons hfr hrest =>
+        rename_i fr₁ fr₂ rest₁ rest₂
+        rcases hfr with ⟨hfn, hpos, henv, hdsts, hlbl⟩
+        unfold step at hs ⊢; dsimp only at hs ⊢
+        by_cases hfi : fr₁.fn = fi
+        · have hfn₂ : fr₂.fn = fi := hfn.symm.trans hfi
+          simp only [hfi, ↓reduceIte] at hlbl
+          obtain ⟨hlLt, hpl⟩ := hlbl
+          rw [hfi, hpfi] at hs; rw [hfn₂, hqfi]; dsimp only at hs ⊢
+          cases hblk : F.blocks[fr₁.label]? with
+          | none => rw [hblk] at hs; subst hs; cases hnon
+          | some blk =>
+              have hblk2 : (buildRelabelFunc F perm).blocks[fr₂.label]? = some (relabelBlock perm blk) := by
+                rw [buildRelabel_blocks_at hp hlLt hpl, hblk]; rfl
+              rw [hblk] at hs; rw [hblk2]; dsimp only at hs ⊢
+              by_cases hlt : fr₁.pos < blk.body.size
+              · rw [dite_eq_left hlt] at hs
+                cases hst1 : blk.body[fr₁.pos]'hlt with
+                | call _ _ _ =>
+                    rw [hst1] at hs; dsimp only at hs
+                    cases hm : (evalArgs fr₁.env _ >>= enter p _) <;> (rw [hm] at hs; subst hs; cases hnon)
+                | assign _ _ | limb _ _ _ | store _ _ _ =>
+                    rw [hst1] at hs; dsimp only at hs
+                    cases hm : Stmt.exec _ _ _ _ <;> (rw [hm] at hs; subst hs; cases hnon)
+              · have hlt2 : ¬fr₂.pos < (relabelBlock perm blk).body.size := hpos ▸ hlt
+                rw [dite_eq_right hlt] at hs; rw [dite_eq_right hlt2]; simp only [relabelBlock]
+                cases ht : blk.term with
+                | ret as =>
+                    rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; rw [← henv]
+                    cases hev : evalArgs fr₁.env as with
+                    | none => rw [hev] at hs; subst hs; cases hnon
+                    | some vals =>
+                        rw [hev] at hs; dsimp only at hs ⊢
+                        cases hrest with
+                        | nil => exact hs
+                        | cons _ _ =>
+                            dsimp only at hs
+                            cases hm : bindParams _ _ vals <;> (rw [hm] at hs; subst hs; cases hnon)
+                | fail fl => rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; exact hs
+                | trap => rw [ht] at hs; dsimp only [relabelTerm] at hs ⊢; exact hs
+                | jump e =>
+                    rw [ht] at hs; dsimp only at hs; subst hs; rw [takeEdge_not_final] at hnon; cases hnon
+                | br c w a b' t f =>
+                    rw [ht] at hs; dsimp only at hs
+                    cases ha : a.eval fr₁.env with
+                    | none => rw [ha] at hs; subst hs; cases hnon
+                    | some _ =>
+                        cases hb : b'.eval fr₁.env with
+                        | none => rw [ha, hb] at hs; subst hs; cases hnon
+                        | some _ => rw [ha, hb] at hs; subst hs; rw [takeEdge_not_final] at hnon; cases hnon
+                | brOvf o x a b' ok ovf =>
+                    rw [ht] at hs; dsimp only at hs
+                    cases ha : a.eval fr₁.env with
+                    | none => rw [ha] at hs; subst hs; cases hnon
+                    | some _ =>
+                        cases hb : b'.eval fr₁.env with
+                        | none => rw [ha, hb] at hs; subst hs; cases hnon
+                        | some _ => rw [ha, hb] at hs; subst hs; rw [takeEdge_not_final] at hnon; cases hnon
+                | tail g as =>
+                    rw [ht] at hs; dsimp only at hs
+                    cases hm : (evalArgs fr₁.env as >>= enter p g) <;> (rw [hm] at hs; subst hs; cases hnon)
+        · simp only [hfi, ↓reduceIte] at hlbl
+          have hqg : q.funcs[fr₂.fn]? = p.funcs[fr₁.fn]? := by rw [← hfn, hq]; simp [Ne.symm hfi]
+          rw [hqg]
+          cases hpg : p.funcs[fr₁.fn]? with
+          | none => rw [hpg] at hs; subst hs; cases hnon
+          | some G =>
+              rw [hpg] at hs; dsimp only at hs ⊢; rw [← hlbl]
+              cases hblk : G.blocks[fr₁.label]? with
+              | none => rw [hblk] at hs; subst hs; cases hnon
+              | some blk =>
+                  rw [hblk] at hs; dsimp only at hs ⊢
+                  by_cases hlt : fr₁.pos < blk.body.size
+                  · rw [dite_eq_left hlt] at hs
+                    cases hst1 : blk.body[fr₁.pos]'hlt with
+                    | call _ _ _ =>
+                        rw [hst1] at hs; dsimp only at hs
+                        cases hm : (evalArgs fr₁.env _ >>= enter p _) <;> (rw [hm] at hs; subst hs; cases hnon)
+                    | assign _ _ | limb _ _ _ | store _ _ _ =>
+                        rw [hst1] at hs; dsimp only at hs
+                        cases hm : Stmt.exec _ _ _ _ <;> (rw [hm] at hs; subst hs; cases hnon)
+                  · have hlt2 : ¬fr₂.pos < blk.body.size := hpos ▸ hlt
+                    rw [dite_eq_right hlt] at hs; rw [dite_eq_right hlt2]
+                    cases ht : blk.term with
+                    | ret as =>
+                        rw [ht] at hs; dsimp only at hs ⊢; rw [← henv]
+                        cases hev : evalArgs fr₁.env as with
+                        | none => rw [hev] at hs; subst hs; cases hnon
+                        | some vals =>
+                            rw [hev] at hs; dsimp only at hs ⊢
+                            cases hrest with
+                            | nil => exact hs
+                            | cons _ _ =>
+                                dsimp only at hs
+                                cases hm : bindParams _ _ vals <;> (rw [hm] at hs; subst hs; cases hnon)
+                    | fail fl => rw [ht] at hs; dsimp only at hs ⊢; exact hs
+                    | trap => rw [ht] at hs; dsimp only at hs ⊢; exact hs
+                    | jump e =>
+                        rw [ht] at hs; dsimp only at hs; subst hs; rw [takeEdge_not_final] at hnon; cases hnon
+                    | br _ _ a b' _ _ =>
+                        rw [ht] at hs; dsimp only at hs
+                        cases ha : a.eval fr₁.env with
+                        | none => rw [ha] at hs; subst hs; cases hnon
+                        | some _ =>
+                            cases hb : b'.eval fr₁.env with
+                            | none => rw [ha, hb] at hs; subst hs; cases hnon
+                            | some _ => rw [ha, hb] at hs; subst hs; rw [takeEdge_not_final] at hnon; cases hnon
+                    | brOvf _ _ a b' _ _ =>
+                        rw [ht] at hs; dsimp only at hs
+                        cases ha : a.eval fr₁.env with
+                        | none => rw [ha] at hs; subst hs; cases hnon
+                        | some _ =>
+                            cases hb : b'.eval fr₁.env with
+                            | none => rw [ha, hb] at hs; subst hs; cases hnon
+                            | some _ => rw [ha, hb] at hs; subst hs; rw [takeEdge_not_final] at hnon; cases hnon
+                    | tail g as =>
+                        rw [ht] at hs; dsimp only at hs
+                        cases hm : (evalArgs fr₁.env as >>= enter p g) <;> (rw [hm] at hs; subst hs; cases hnon)
+  cases hst_p : step p { mem := mem₁, ctx := ctx₁, stack := st₁ } with
+  | next _ _ =>
+      simp only [semStep, hst_p, Step.toSem] at hfin; cases hfin
+  | done vals mem =>
+      have hq2 := hstep hst_p rfl
+      simp only [semStep, hst_p, hq2, Step.toSem] at hfin ⊢; exact hfin
+  | fail fl =>
+      have hq2 := hstep hst_p rfl
+      simp only [semStep, hst_p, hq2, Step.toSem] at hfin ⊢; exact hfin
+  | trap =>
+      have hq2 := hstep hst_p rfl
+      simp only [semStep, hst_p, hq2, Step.toSem] at hfin ⊢; exact hfin
+  | stuck =>
+      simp only [semStep, hst_p, Step.toSem] at hfin
+      cases hfin; exact absurd rfl hns
+
+private theorem relabel_reaches_forward {p q : Program} {F : Func} {fi : FunId} {perm : Array Label}
+    (hpfi : p.funcs[fi]? = some F)
+    (hp : PermFacts F.blocks.size perm)
+    (hq : q = { p with funcs := p.funcs.set! fi (buildRelabelFunc F perm) })
+    {s₁ s₂ : State} {k : Nat} {r : Sem.Result (List Word × X86.Memory)}
+    (hr : Sem.Reaches (semStep p) s₁ k r) (hnt : r ≠ .timeout) (hns : r ≠ .stuck)
+    (hrel : RelabelStateRel fi F.blocks.size perm s₁ s₂) :
+    ∃ k', Sem.Reaches (semStep q) s₂ k' r := by
+  induction hr generalizing s₂ with
+  | final hfin =>
+      exact ⟨0, .final (relabel_step_final hpfi hp hq hrel hfin hns)⟩
+  | free hsem _ ih =>
+      obtain ⟨s₂', tick₂, hs2, hrel', _⟩ := relabel_step_next hpfi hp hq hrel (semStep_next.1 hsem)
+      obtain ⟨k', hr2⟩ := ih hnt hns hrel'
+      cases tick₂ with
+      | false => exact ⟨k', .free (semStep_next.2 hs2) hr2⟩
+      | true => exact ⟨k' + 1, .charge (semStep_next.2 hs2) hr2⟩
+  | charge hsem _ ih =>
+      obtain ⟨s₂', tick₂, hs2, hrel', _⟩ := relabel_step_next hpfi hp hq hrel (semStep_next.1 hsem)
+      obtain ⟨k', hr2⟩ := ih hnt hns hrel'
+      cases tick₂ with
+      | false => exact ⟨k', .free (semStep_next.2 hs2) hr2⟩
+      | true => exact ⟨k' + 1, .charge (semStep_next.2 hs2) hr2⟩
+  | timeout _ => exact absurd rfl hnt
+
+private theorem relabel_reaches_timeout {p q : Program} {F : Func} {fi : FunId} {perm : Array Label}
+    (hpfi : p.funcs[fi]? = some F)
+    (hp : PermFacts F.blocks.size perm)
+    (hq : q = { p with funcs := p.funcs.set! fi (buildRelabelFunc F perm) })
+    {s₁ : State} {k₁ : Nat} {r : Sem.Result (List Word × X86.Memory)}
+    (hr : Sem.Reaches (semStep p) s₁ k₁ r) (ht : r = .timeout) :
+    ∀ {s₂ : State} {k₂ : Nat},
+      RelabelStateRel fi F.blocks.size perm s₁ s₂ →
+      F.blocks.size * k₂ + relabelPhi fi F.blocks.size s₂.stack ≤ k₁ →
+      Sem.Reaches (semStep q) s₂ k₂ .timeout := by
+  induction hr with
+  | final hfin => intro _ _ _ _; exact absurd ht hfin.ne_timeout
+  | free hsem _ ih =>
+      intro s₂ k₂ hrel hle
+      obtain ⟨s₂', tick₂, hs2, hrel', hphi⟩ := relabel_step_next hpfi hp hq hrel (semStep_next.1 hsem)
+      cases tick₂ with
+      | false =>
+          simp only [Bool.toNat_false, Nat.mul_zero, Nat.zero_add] at hphi
+          exact .free (semStep_next.2 hs2) (ih ht hrel' (by omega))
+      | true =>
+          simp only [Bool.toNat_false, Bool.toNat_true, Nat.mul_one, Nat.zero_add] at hphi
+          cases k₂ with
+          | zero => exact .timeout (semStep_next.2 hs2)
+          | succ k₂' =>
+              have hmul : F.blocks.size * (k₂' + 1) = F.blocks.size * k₂' + F.blocks.size :=
+                Nat.mul_succ F.blocks.size k₂'
+              exact .charge (semStep_next.2 hs2) (ih ht hrel' (by omega))
+  | charge hsem _ ih =>
+      intro s₂ k₂ hrel hle
+      obtain ⟨s₂', tick₂, hs2, hrel', hphi⟩ := relabel_step_next hpfi hp hq hrel (semStep_next.1 hsem)
+      cases tick₂ with
+      | false =>
+          simp only [Bool.toNat_true, Bool.toNat_false, Nat.mul_zero, Nat.zero_add] at hphi
+          exact .free (semStep_next.2 hs2) (ih ht hrel' (by omega))
+      | true =>
+          simp only [Bool.toNat_true, Nat.mul_one] at hphi
+          cases k₂ with
+          | zero => exact .timeout (semStep_next.2 hs2)
+          | succ k₂' =>
+              have hmul : F.blocks.size * (k₂' + 1) = F.blocks.size * k₂' + F.blocks.size :=
+                Nat.mul_succ F.blocks.size k₂'
+              exact .charge (semStep_next.2 hs2) (ih ht hrel' (by omega))
+  | timeout hsem =>
+      intro s₂ k₂ hrel hle
+      obtain ⟨s₂', tick₂, hs2, _, hphi⟩ := relabel_step_next hpfi hp hq hrel (semStep_next.1 hsem)
+      cases tick₂ with
+      | false =>
+          simp only [Bool.toNat_true, Bool.toNat_false, Nat.mul_zero, Nat.zero_add] at hphi
+          omega
+      | true =>
+          cases k₂ with
+          | zero => exact .timeout (semStep_next.2 hs2)
+          | succ k₂' =>
+              have hnPos := hp.hnPos
+              have hmul : F.blocks.size * (k₂' + 1) = F.blocks.size * k₂' + F.blocks.size :=
+                Nat.mul_succ F.blocks.size k₂'
+              omega
+
+/-- **Single-function block-relabeling simulation**:
+`relabelSite p fi perm = some q` simulates `p` with exact value/memory equality and
+clock map `k ↦ perm.length * k + perm.length`. -/
+theorem relabelSite_sim {p q : Program} {fi : FunId} {perm : List Label}
+    (hr : relabelSite p fi perm = some q)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (fun k => perm.length * k + perm.length)
+      (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx) := by
+  unfold relabelSite at hr
+  cases hpfi : p.funcs[fi]? with
+  | none => rw [hpfi] at hr; cases hr
+  | some F =>
+      rw [hpfi] at hr; dsimp only at hr
+      cases hval : isValidBlockPerm F.blocks.size perm.toArray with
+      | false => rw [hval] at hr; cases hr
+      | true =>
+          rw [hval] at hr; simp only [ite_true, Option.some.injEq] at hr
+          have hp := permFacts_of_valid hval
+          have hlenEq : perm.length = F.blocks.size := by
+            have := hp.hsize; simpa using this
+          have hmain : q.main = p.main := by rw [← hr]
+          cases hinit1 : Lir.State.initial p args mem ctx with
+          | none =>
+              have hinit2 : Lir.State.initial q args mem ctx = none := by
+                unfold Lir.State.initial at hinit1 ⊢
+                cases he1 : enter p p.main args with
+                | some fr₁ => simp [he1] at hinit1
+                | none =>
+                    have hfiLt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hpfi).1
+                    have he2 : enter q p.main args = none := by
+                      unfold enter at he1 ⊢
+                      by_cases hm : p.main = fi
+                      · subst hm
+                        have hget : q.funcs[p.main]? = some (buildRelabelFunc F perm.toArray) := by
+                          rw [← hr]; simp [hfiLt]
+                        rw [hpfi] at he1; rw [hget]
+                        simpa [buildRelabel_params] using he1
+                      · have hget : q.funcs[p.main]? = p.funcs[p.main]? := by
+                          rw [← hr]; simp [Ne.symm hm]
+                        rw [hget]; exact he1
+                    rw [hmain, he2]; rfl
+              refine ⟨fun k _ => ⟨0, by simp [eval, hinit1]; exact .stuck⟩,
+                fun k hk => by simp [eval, hinit1] at hk⟩
+          | some s₁ =>
+              simp only [Lir.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                Option.some.injEq] at hinit1
+              obtain ⟨fr₁, hent₁, rfl⟩ := hinit1
+              obtain ⟨hent₂, hfrRel, hphi0⟩ := relabel_enter_rel hpfi hp hr.symm hent₁
+              have hinit2 : Lir.State.initial q args mem ctx = some { mem := mem, ctx := ctx, stack := [fr₁] } := by
+                unfold Lir.State.initial; rw [hmain, hent₂]; rfl
+              have hrel0 : RelabelStateRel fi F.blocks.size perm.toArray
+                  { mem := mem, ctx := ctx, stack := [fr₁] }
+                  { mem := mem, ctx := ctx, stack := [fr₁] } :=
+                ⟨rfl, rfl, .cons hfrRel .nil⟩
+              have hinit1' : Lir.State.initial p args mem ctx = some { mem := mem, ctx := ctx, stack := [fr₁] } := by
+                unfold Lir.State.initial; rw [hent₁]; rfl
+              have h1 := runs_eval hinit1'
+              have h2 := runs_eval hinit2
+              refine ⟨?_, ?_⟩
+              · intro k hk
+                by_cases hst : eval p k args mem ctx = .stuck
+                · exact ⟨0, hst ▸ .stuck⟩
+                · obtain ⟨k', hr2⟩ := relabel_reaches_forward hpfi hp hr.symm (h1 k) hk hst hrel0
+                  exact ⟨k', by rw [h2.eq hr2]; exact Sem.Result.Refines.refl (fun _ => rfl)⟩
+              · intro k hk
+                have hreach : Sem.Reaches (semStep p) { mem := mem, ctx := ctx, stack := [fr₁] }
+                    (perm.length * k + perm.length) .timeout := by
+                  have h := h1 (perm.length * k + perm.length)
+                  dsimp only at h
+                  rwa [hk] at h
+                have hphiLe : F.blocks.size * k + relabelPhi fi F.blocks.size [fr₁] ≤
+                    perm.length * k + perm.length := by
+                  simp only [relabelPhi, Nat.add_zero, hlenEq]; omega
+                have hr2 := relabel_reaches_timeout hpfi hp hr.symm hreach rfl hrel0 hphiLe
+                exact .inl (h2.eq hr2)
+
 end IxCC.Lir.Opt

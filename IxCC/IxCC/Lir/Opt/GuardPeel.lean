@@ -127,15 +127,47 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
     match defMap.get? x with
     | some db => db != h && Lir.Func.dominates doms db h
     | none => false
-  -- the header's test `iv < lim` (body in the loop, exit outside)
-  let (iv, lim) ← match hdr.term with
-    | .br .ult .w64 (.v iv) lim t f =>
-        if hdr.params.contains iv && loopNodes.contains t.target && !loopNodes.contains f.target &&
-           (match lim with | .imm _ => true | .v x => above x) then some (iv, lim) else none
-    | _ => none
+  -- the loop's upper-bound test `iv < lim` (body in the loop, exit outside), either directly at
+  -- `h` or reachable through up to 5 single-predecessor prefix hops (e.g. after a fuel guard)
+  let limOk : Arg → Bool
+    | .imm _ => true
+    | .v x => above x
+  let matchUpper (c : Lir.Cond) (a b : Arg) (onTrue : Bool) : Option (VReg × Arg) :=
+    match (if onTrue then c else Lir.Opt.condNegate c), a, b with
+    | .ult, .v iv, lim => if hdr.params.contains iv && limOk lim then some (iv, lim) else none
+    | .ugt, lim, .v iv => if hdr.params.contains iv && limOk lim then some (iv, lim) else none
+    | _, _, _ => none
+  let rec findUpper (cur : Label) : Nat → Option (Label × VReg × Arg)
+    | 0 => none
+    | fuel + 1 =>
+        match G.blocks[cur]? with
+        | none => none
+        | some blk =>
+            match blk.term with
+            | .jump e =>
+                if e.args.isEmpty && e.target != h && loopNodes.contains e.target &&
+                   (preds[e.target]?.getD []).length == 1 then
+                  findUpper e.target fuel
+                else none
+            | .br c .w64 a b t f =>
+                let tryArm (inArm outArm : Edge) (onTrue : Bool) : Option (Label × VReg × Arg) :=
+                  if loopNodes.contains inArm.target && !loopNodes.contains outArm.target then
+                    match matchUpper c a b onTrue with
+                    | some (iv, lim) => some (cur, iv, lim)
+                    | none =>
+                        if inArm.args.isEmpty && inArm.target != h &&
+                           (preds[inArm.target]?.getD []).length == 1 then
+                          findUpper inArm.target fuel
+                        else none
+                  else none
+                (tryArm t f true).orElse fun _ => tryArm f t false
+            | _ => none
+  let (upperBlk, iv, lim) ← findUpper h 5
   let loopBody : List Stmt := blocksOf.flatMap fun blk => blk.body.toList
   let sg ← loopList.findSome? fun b =>
-    G.blocks[b]?.bind (setGuardIn iv above loopNodes.contains loopBody b)
+    if Lir.Func.dominates doms upperBlk b then
+      G.blocks[b]?.bind (setGuardIn iv above loopNodes.contains loopBody b)
+    else none
   -- every store of the loop is into `arr`, and there is one (the guard is a `set`'s)
   let storeBases := blocksOf.flatMap fun blk => blk.body.toList.filterMap fun
     | .store _ m _ => some m.base
@@ -143,10 +175,27 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
   if storeBases.isEmpty || storeBases.any (· != some (Base.v sg.arr)) then none
   -- every iteration that comes back has passed the guard's block
   if !backSrcs.all (fun b => Lir.Func.dominates doms sg.g b) then none
-  -- the region the header dominates: no other loop in it
-  let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  -- the region the header dominates (excluding any dominated cold non-`h` loop whose blocks do not
+  -- reference any register defined inside `region`, e.g. a cold big-Nat overflow fallback loop
+  -- entered via explicit jump arguments from a cold exit)
+  let domByH := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  let coldLoopHdrs := domByH.filter fun b =>
+    b != h && (G.blocks[b]?.map (·.cold)).getD false &&
+    (preds[b]?.getD []).any fun p => Lir.Func.dominates doms b p
+  let region := domByH.filter fun b =>
+    !(coldLoopHdrs.any fun ch => Lir.Func.dominates doms ch b)
   if region.length > maxRegionBlocks then none
   if region.any (fun b => b != h && (preds[b]?.getD []).any fun p => Lir.Func.dominates doms b p) then none
+  let regSet := Src.NatSet.ofList region
+  let regDefSet := Src.NatSet.ofList (region.flatMap fun b =>
+    match G.blocks[b]? with | some blk => blk.defs | none => [])
+  if domByH.any (fun b => !regSet.contains b &&
+      match G.blocks[b]? with
+      | some blk =>
+          blk.body.any (fun s => s.uses.any regDefSet.contains) ||
+          blk.term.uses.any regDefSet.contains ||
+          blk.term.edgeUses.any regDefSet.contains
+      | none => false) then none
   -- a dedicated preheader `ph` ending in `jump h`
   let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups
   let ph ← match outside with | [ph] => some ph | _ => none
@@ -168,6 +217,24 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
     | _ => none
   let hasBounds : Bool := blocksOf.any fun blk => (boundsIn [sg.lr] blk.term).isSome
   let k := if hasBounds then 1 else 0
+  -- a loop-invariant stride `step` added to `iv` by `brOvf .addC` in a block dominated by
+  -- `upperBlk`: under `step < 2^58` (with `iv < lim < 2^58`) the addition cannot overflow,
+  -- so `F` folds the `brOvf .addC` to a plain wrapping `.bin .add .w64`
+  let ovfStep? : Option VReg :=
+    loopList.findSome? fun b =>
+      if !Lir.Func.dominates doms upperBlk b then none
+      else match G.blocks[b]? with
+      | some blk =>
+          match blk.term with
+          | .brOvf .addC _ (.v a) (.v s) okE _ =>
+              if okE.args.isEmpty then
+                if a == iv && above s then some s
+                else if s == iv && above a then some a
+                else none
+              else none
+          | _ => none
+      | none => none
+  let ovfK := if ovfStep?.isSome then 1 else 0
   -- the source arrays (`withSrc`): another array `s` defined above the loop whose length the loop
   -- loads once, `ls := load.64 [s + 8]`, and tests the raw index against. `F` reuses the peeled
   -- iteration's `ls_P` and takes the in-bounds arm, under `lim >>> 1 ≤ ls_P` and the two ring-gap
@@ -186,7 +253,7 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
   let lensF : List VReg := sg.lr :: srcLens.map Prod.fst
   -- layout: the relays (`M`, the guards `V_i`, one relay into `S` per guard, `Rf`), then `S`, `F`, `P`
   let r := region.length
-  let gN := 2 + k + 3 * srcLens.length
+  let gN := 2 + k + ovfK + 3 * srcLens.length
   let mL := n
   let rfL := n + 2 * gN
   let sBase := rfL + 1
@@ -233,10 +300,30 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
       { params := blk.params.map (rv renF), body := body.map (rStmt renF)
         term := .jump (rEdge renF labF sg.gt), cold := blk.cold }
     else
-      let t : Term := match (if loopNodes.contains b then boundsIn lensF blk.term else none) with
-        | some okE => .jump (rEdge renF labF okE)
-        | none => rTerm renF labF blk.term
-      { params := blk.params.map (rv renF), body := body.map (rStmt renF), term := t, cold := blk.cold }
+      match (if loopNodes.contains b then boundsIn lensF blk.term else none) with
+      | some okE =>
+          { params := blk.params.map (rv renF), body := body.map (rStmt renF)
+            term := .jump (rEdge renF labF okE), cold := blk.cold }
+      | none =>
+          let ovfFold? : Option (Stmt × Edge) :=
+            match ovfStep? with
+            | some step =>
+                if loopNodes.contains b && Lir.Func.dominates doms upperBlk b then
+                  match blk.term with
+                  | .brOvf .addC x (.v a) (.v s) okE _ =>
+                      if okE.args.isEmpty && ((a == iv && s == step) || (s == iv && a == step)) then
+                        some (.assign (rv renF x) (.bin .add .w64 (.v (rv renF a)) (.v (rv renF s))), okE)
+                      else none
+                  | _ => none
+                else none
+            | none => none
+          match ovfFold? with
+          | some (addSt, okE) =>
+              { params := blk.params.map (rv renF), body := body.map (rStmt renF) |>.push addSt
+                term := .jump (rEdge renF labF okE), cold := blk.cold }
+          | none =>
+              { params := blk.params.map (rv renF), body := body.map (rStmt renF)
+                term := rTerm renF labF blk.term, cold := blk.cold }
   let toArgs := mParams.map Arg.v
   -- `M`'s body (the only relay with one): `lim >>> 1`, and for the source arrays `(lim >>> 1) <<< 3`,
   -- `arr + 24` and per array `s + 8`, `(s + 8) - (arr + 24)`, `(arr + 24) - (s + 8)`
@@ -259,6 +346,7 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
   let conds : List (Lir.Cond × Arg × Arg) :=
     [(.ult, lim, .imm lim58), (.ule, lim, .v tlP)] ++
     (if hasBounds then [(.ule, .v halfLim, .v lrP)] else []) ++
+    (match ovfStep? with | some s => [(.ult, .v s, .imm lim58)] | none => []) ++
     srcRegs.flatMap fun (ls, _, t1, t2) =>
       [(.ule, .v halfLim, .v (rv renP ls)), (.uge, .v t1, .v t3), (.uge, .v t2, .imm 8)]
   let toS : Block := { params := [], body := #[], cold := true, term := .jump { target := labS h, args := toArgs } }

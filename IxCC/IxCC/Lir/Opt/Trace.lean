@@ -231,6 +231,7 @@ inductive Step where
   | unroll (fi h U : Nat)
   | stripMine (fi ph h b ivIdx step : Nat)
   | mergeJump (fi a b : Nat)
+  | relabel (fi : FunId) (perm : List Label)
   | splitEdges (fi : FunId)
   | sinkLoad (fi b pos : Nat) (x : VReg) (w : Width) (ext : Ext) (addr : Addr) (t1 : Label)
       (inSub1 : Array Bool) (t2? : Option (Label × VReg)) (inSub2 : Array Bool)
@@ -248,6 +249,7 @@ def Step.kind : Step → String
   | .unroll .. => "unroll"
   | .stripMine .. => "strip-mine"
   | .mergeJump .. => "merge-jump"
+  | .relabel .. => "relabel"
   | .splitEdges .. => "split-edges"
   | .sinkLoad .. => "sink-load"
   | .check .. => "check"
@@ -282,6 +284,7 @@ def applyStep (p : Program) : Step → Option Program
   | .unroll fi h U => if U ≤ 4 then unrollLoopSite p fi h U else none
   | .stripMine fi ph h b ivIdx step => stripMine4LoopSite p fi ph h b ivIdx step
   | .mergeJump fi a b => mergeJumpSite p fi a b
+  | .relabel fi perm => relabelSite p fi perm
   | .splitEdges fi => some (splitCriticalEdgesAt p fi)
   | .sinkLoad fi b pos x w ext addr t1 inSub1 t2? inSub2 =>
       sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2
@@ -343,6 +346,7 @@ def stepClock : Step → Nat → Nat
   | .inlineTail .., k => 2 * k + 1
   | .unroll _ _ U, k => if U = 0 then k else U * k + (U - 1)
   | .stripMine .., k => 4 * k + 3
+  | .relabel _ perm, k => if perm.length = 0 then k else perm.length * k + perm.length
   | _, k => k
 
 /-- Clock map of a trace: the first step's map outermost. -/

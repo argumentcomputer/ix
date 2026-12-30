@@ -1710,6 +1710,150 @@ theorem condStatic_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {c : Cond} {
       exact condReflVal_sound hs w va
     · cases hs
 
+theorem unwrapSelectCond_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {c c' : Cond} {w w' : Width} {a b a' b' : SymExpr} {va vb : Word}
+    (hu : unwrapSelectCond c w a b = some (c', w', a', b'))
+    (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb) :
+    ∃ va' vb', a'.eval ρ ctx snaps = some va' ∧ b'.eval ρ ctx snaps = some vb' ∧
+      c'.holds w' va' vb' = c.holds w va vb := by
+  unfold unwrapSelectCond at hu
+  split at hu
+  · cases hu
+  · rename_i hok
+    simp only [Bool.and_eq_true, bne_iff_ne, not_and, Classical.not_not] at hok
+    have hce : c = .eq ∨ c = .ne := by
+      by_cases h1 : c = .eq
+      · exact .inl h1
+      · exact .inr (hok h1)
+    have hcheck : ∀ (e : SymExpr) (ve k : Word),
+        e.eval ρ ctx snaps = some ve →
+        (match e with
+         | .select sc sw sa sb (.imm kt) (.imm kf) =>
+             if w == .w64 && kt == k && kf != k then
+               some (if c == .eq then sc else condNegate sc, sw, sa, sb)
+             else if w == .w64 && kf == k && kt != k then
+               some (if c == .eq then condNegate sc else sc, sw, sa, sb)
+             else none
+         | .test sc sw sa sb =>
+             if w == .w64 && k == 1 then
+               some (if c == .eq then sc else condNegate sc, sw, sa, sb)
+             else if w == .w64 && k == 0 then
+               some (if c == .eq then condNegate sc else sc, sw, sa, sb)
+             else none
+         | .bin .and bw sa sb =>
+             if k == 0 && (w == .w64 || w == bw) then
+               some (if c == .eq then .tz else .tnz, bw, sa, sb)
+             else none
+         | _ => none) = some (c', w', a', b') →
+        ∃ va' vb', a'.eval ρ ctx snaps = some va' ∧ b'.eval ρ ctx snaps = some vb' ∧
+          c'.holds w' va' vb' = c.holds w ve k := by
+      intro e ve k he hck
+      cases e with
+      | select sc sw sa sb et ef =>
+          cases et <;> cases ef <;> try cases hck
+          rename_i kt kf
+          dsimp only at hck
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at he
+          obtain ⟨vsa, hsa, vsb, hsb, _, rfl, _, rfl, rfl⟩ := he
+          split at hck
+          · rename_i h1
+            simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at h1
+            obtain ⟨⟨rfl, rfl⟩, hne⟩ := h1; cases hck
+            refine ⟨vsa, vsb, hsa, hsb, ?_⟩
+            rcases hce with rfl | rfl
+            · have heq : (Cond.eq == Cond.eq) = true := rfl
+              simp only [heq, ↓reduceIte]
+              cases sc.holds w' vsa vsb <;>
+                simp [Cond.holds, X86.Encode.truncate64, beq_false_of_ne hne]
+            · have hne' : (Cond.ne == Cond.eq) = false := rfl
+              simp only [hne', Bool.false_eq_true, ↓reduceIte, condNegate_holds]
+              cases sc.holds w' vsa vsb <;>
+                simp [Cond.holds, X86.Encode.truncate64, hne]
+          · split at hck
+            · rename_i h2
+              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at h2
+              obtain ⟨⟨rfl, rfl⟩, hne⟩ := h2; cases hck
+              refine ⟨vsa, vsb, hsa, hsb, ?_⟩
+              rcases hce with rfl | rfl
+              · have heq : (Cond.eq == Cond.eq) = true := rfl
+                simp only [heq, ↓reduceIte, condNegate_holds]
+                cases sc.holds w' vsa vsb <;>
+                  simp [Cond.holds, X86.Encode.truncate64, beq_false_of_ne hne]
+              · have hne' : (Cond.ne == Cond.eq) = false := rfl
+                simp only [hne', Bool.false_eq_true, ↓reduceIte]
+                cases sc.holds w' vsa vsb <;>
+                  simp [Cond.holds, X86.Encode.truncate64, hne]
+            · cases hck
+      | test sc sw sa sb =>
+          dsimp only at hck
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at he
+          obtain ⟨vsa, hsa, vsb, hsb, rfl⟩ := he
+          split at hck
+          · rename_i hk1
+            simp only [Bool.and_eq_true, beq_iff_eq] at hk1
+            obtain ⟨rfl, rfl⟩ := hk1; cases hck
+            refine ⟨vsa, vsb, hsa, hsb, ?_⟩
+            rcases hce with rfl | rfl
+            · have heq : (Cond.eq == Cond.eq) = true := rfl
+              simp only [heq, ↓reduceIte]
+              cases sc.holds w' vsa vsb <;>
+                simp [Cond.holds, X86.Encode.truncate64]
+            · have hne' : (Cond.ne == Cond.eq) = false := rfl
+              simp only [hne', Bool.false_eq_true, ↓reduceIte, condNegate_holds]
+              cases sc.holds w' vsa vsb <;>
+                simp [Cond.holds, X86.Encode.truncate64]
+          · split at hck
+            · rename_i hk0
+              simp only [Bool.and_eq_true, beq_iff_eq] at hk0
+              obtain ⟨rfl, rfl⟩ := hk0; cases hck
+              refine ⟨vsa, vsb, hsa, hsb, ?_⟩
+              rcases hce with rfl | rfl
+              · have heq : (Cond.eq == Cond.eq) = true := rfl
+                simp only [heq, ↓reduceIte, condNegate_holds]
+                cases sc.holds w' vsa vsb <;>
+                  simp [Cond.holds, X86.Encode.truncate64]
+              · have hne' : (Cond.ne == Cond.eq) = false := rfl
+                simp only [hne', Bool.false_eq_true, ↓reduceIte]
+                cases sc.holds w' vsa vsb <;>
+                  simp [Cond.holds, X86.Encode.truncate64]
+            · cases hck
+      | bin o bw sa sb =>
+          cases o <;> try cases hck
+          dsimp only at hck
+          split at hck
+          · rename_i hk0
+            simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hk0
+            obtain ⟨rfl, hw⟩ := hk0; cases hck
+            simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              BinOp.eval, Option.some.injEq] at he
+            obtain ⟨vsa, hsa, vsb, hsb, rfl⟩ := he
+            refine ⟨vsa, vsb, hsa, hsb, ?_⟩
+            have htr : w.truncate (w'.truncate (vsa &&& vsb)) = w'.truncate (vsa &&& vsb) := by
+              rcases hw with rfl | rfl
+              · exact X86.Encode.truncate64 _
+              · exact X86.Encode.truncate_truncate _ _
+            rcases hce with rfl | rfl
+            · simp [Cond.holds, htr, X86.MemWord.truncate_zero]
+            · simp [Cond.holds, htr, X86.MemWord.truncate_zero]
+          · cases hck
+      | _ => cases hck
+    dsimp only at hu
+    cases b with
+    | imm k =>
+        simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+        exact hcheck a va k ha hu
+    | _ =>
+        cases a with
+        | imm k =>
+            simp only [SymExpr.eval, Option.some.injEq] at ha; subst ha
+            have hsw : c.holds w k vb = c.holds w vb k := by
+              rcases hce with rfl | rfl
+              · rw [← condSwap_holds]; rfl
+              · rw [← condSwap_holds]; rfl
+            rw [hsw]
+            exact hcheck _ vb k hb hu
+        | _ => cases hu
+
 /-- Normalization preserves evaluation whenever the input expression succeeds. -/
 theorem SymExpr.norm_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} :
     ∀ {e : SymExpr} {v : Word}, e.eval ρ ctx snaps = some v → e.norm.eval ρ ctx snaps = some v
@@ -1726,58 +1870,93 @@ theorem SymExpr.norm_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} :
       have ha' := norm_sound ha; have hb' := norm_sound hb
       have ht' := norm_sound ht; have hf' := norm_sound hf
       simp only [SymExpr.norm]
-      have hcond : ∀ (c1 : Cond) (a1 b1 : SymExpr) (va1 vb1 : Word),
+      have hcond : ∀ (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr) (va1 vb1 : Word),
           a1.eval ρ ctx snaps = some va1 → b1.eval ρ ctx snaps = some vb1 →
-          c1.holds w va1 vb1 = c.holds w va vb →
-          (if t.norm == f.norm then t.norm
-           else match condStatic c1 w a1 b1 with
+          c1.holds w1 va1 vb1 = c.holds w va vb →
+          (let (c', a', b') := if SymExpr.cmp b1 a1 == Ordering.lt then (condSwap c1, b1, a1) else (c1, a1, b1)
+           if t.norm == f.norm then t.norm
+           else match condStatic c' w1 a' b' with
            | some true => t.norm
            | some false => f.norm
-           | none => .select c1 w a1 b1 t.norm f.norm).eval ρ ctx snaps =
+           | none => .select c' w1 a' b' t.norm f.norm).eval ρ ctx snaps =
           some (if c.holds w va vb then vt else vf) := by
-        intro c1 a1 b1 va1 vb1 ha1 hb1 hce
-        by_cases htf : (t.norm == f.norm) = true
-        · have htf' : t.norm = f.norm := by simpa using htf
-          rw [htf'] at ht'; rw [ht'] at hf'; cases hf'
-          simp only [htf', beq_self_eq_true, ↓reduceIte, ite_self, ht']
-        · simp only [htf, Bool.false_eq_true, ↓reduceIte]
-          cases hst : condStatic c1 w a1 b1 with
-          | none =>
-              rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha1, hb1, ht', hf', Option.bind_some, hce]
-          | some r =>
-              have hr := condStatic_sound hst ha1 hb1
-              rw [hce] at hr
-              cases r <;> simp [hr, ht', hf']
-      by_cases hcmp : (b.norm.cmp a.norm == .lt) = true
-      · simp only [hcmp, ↓reduceIte]
-        exact hcond (condSwap c) b.norm a.norm vb va hb' ha' (condSwap_holds c w va vb)
-      · simp only [hcmp]
-        exact hcond c a.norm b.norm va vb ha' hb' rfl
+        intro c1 w1 a1 b1 va1 vb1 ha1 hb1 hce
+        have hcore : ∀ (c2 : Cond) (a2 b2 : SymExpr) (va2 vb2 : Word),
+            a2.eval ρ ctx snaps = some va2 → b2.eval ρ ctx snaps = some vb2 →
+            c2.holds w1 va2 vb2 = c.holds w va vb →
+            (if t.norm == f.norm then t.norm
+             else match condStatic c2 w1 a2 b2 with
+             | some true => t.norm
+             | some false => f.norm
+             | none => .select c2 w1 a2 b2 t.norm f.norm).eval ρ ctx snaps =
+            some (if c.holds w va vb then vt else vf) := by
+          intro c2 a2 b2 va2 vb2 ha2 hb2 hce2
+          by_cases htf : (t.norm == f.norm) = true
+          · have htf' : t.norm = f.norm := by simpa using htf
+            rw [htf'] at ht'; rw [ht'] at hf'; cases hf'
+            simp only [htf', beq_self_eq_true, ↓reduceIte, ite_self, ht']
+          · simp only [htf, Bool.false_eq_true, ↓reduceIte]
+            cases hst : condStatic c2 w1 a2 b2 with
+            | none =>
+                rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha2, hb2, ht', hf', Option.bind_some, hce2]
+            | some r =>
+                have hr := condStatic_sound hst ha2 hb2
+                rw [hce2] at hr
+                cases r <;> simp [hr, ht', hf']
+        dsimp only
+        by_cases hcmp : (SymExpr.cmp b1 a1 == Ordering.lt) = true
+        · simp only [hcmp, ↓reduceIte]
+          exact hcore (condSwap c1) b1 a1 vb1 va1 hb1 ha1 ((condSwap_holds c1 w1 va1 vb1).trans hce)
+        · simp only [hcmp]
+          exact hcore c1 a1 b1 va1 vb1 ha1 hb1 hce
+      cases hu : unwrapSelectCond c w a.norm b.norm with
+      | none => exact hcond c w a.norm b.norm va vb ha' hb' rfl
+      | some res =>
+          rcases res with ⟨c0, w0, a1, b1⟩
+          obtain ⟨va1, vb1, ha1, hb1, heq⟩ := unwrapSelectCond_sound hu ha' hb'
+          exact hcond c0 w0 a1 b1 va1 vb1 ha1 hb1 heq
   | .test c w a b, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨va, ha, vb, hb, rfl⟩ := h
       have ha' := norm_sound ha; have hb' := norm_sound hb
       simp only [SymExpr.norm]
-      have hcond : ∀ (c1 : Cond) (a1 b1 : SymExpr) (va1 vb1 : Word),
+      have hcond : ∀ (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr) (va1 vb1 : Word),
           a1.eval ρ ctx snaps = some va1 → b1.eval ρ ctx snaps = some vb1 →
-          c1.holds w va1 vb1 = c.holds w va vb →
-          (match condStatic c1 w a1 b1 with
+          c1.holds w1 va1 vb1 = c.holds w va vb →
+          (let (c', a', b') := if SymExpr.cmp b1 a1 == Ordering.lt then (condSwap c1, b1, a1) else (c1, a1, b1)
+           match condStatic c' w1 a' b' with
            | some true => SymExpr.imm 1
            | some false => SymExpr.imm 0
-           | none => .test c1 w a1 b1).eval ρ ctx snaps =
+           | none => .test c' w1 a' b').eval ρ ctx snaps =
           some (if c.holds w va vb then 1 else 0) := by
-        intro c1 a1 b1 va1 vb1 ha1 hb1 hce
-        cases hst : condStatic c1 w a1 b1 with
-        | none => rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha1, hb1, Option.bind_some, hce]
-        | some r =>
-            have hr := condStatic_sound hst ha1 hb1
-            rw [hce] at hr
-            cases r <;> simp [hr, SymExpr.eval]
-      by_cases hcmp : (b.norm.cmp a.norm == .lt) = true
-      · simp only [hcmp, ↓reduceIte]
-        exact hcond (condSwap c) b.norm a.norm vb va hb' ha' (condSwap_holds c w va vb)
-      · simp only [hcmp]
-        exact hcond c a.norm b.norm va vb ha' hb' rfl
+        intro c1 w1 a1 b1 va1 vb1 ha1 hb1 hce
+        have hcore : ∀ (c2 : Cond) (a2 b2 : SymExpr) (va2 vb2 : Word),
+            a2.eval ρ ctx snaps = some va2 → b2.eval ρ ctx snaps = some vb2 →
+            c2.holds w1 va2 vb2 = c.holds w va vb →
+            (match condStatic c2 w1 a2 b2 with
+             | some true => SymExpr.imm 1
+             | some false => SymExpr.imm 0
+             | none => .test c2 w1 a2 b2).eval ρ ctx snaps =
+            some (if c.holds w va vb then 1 else 0) := by
+          intro c2 a2 b2 va2 vb2 ha2 hb2 hce2
+          cases hst : condStatic c2 w1 a2 b2 with
+          | none => rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha2, hb2, Option.bind_some, hce2]
+          | some r =>
+              have hr := condStatic_sound hst ha2 hb2
+              rw [hce2] at hr
+              cases r <;> simp [hr, SymExpr.eval]
+        dsimp only
+        by_cases hcmp : (SymExpr.cmp b1 a1 == Ordering.lt) = true
+        · simp only [hcmp, ↓reduceIte]
+          exact hcore (condSwap c1) b1 a1 vb1 va1 hb1 ha1 ((condSwap_holds c1 w1 va1 vb1).trans hce)
+        · simp only [hcmp]
+          exact hcore c1 a1 b1 va1 vb1 ha1 hb1 hce
+      cases hu : unwrapSelectCond c w a.norm b.norm with
+      | none => exact hcond c w a.norm b.norm va vb ha' hb' rfl
+      | some res =>
+          rcases res with ⟨c0, w0, a1, b1⟩
+          obtain ⟨va1, vb1, ha1, hb1, heq⟩ := unwrapSelectCond_sound hu ha' hb'
+          exact hcond c0 w0 a1 b1 va1 vb1 ha1 hb1 heq
   | .bsr64 a, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨va, ha, hres⟩ := h
@@ -3025,128 +3204,7 @@ theorem parityOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List 
     (hv : e.eval ρ ctx snaps = some v) : (parityOf facts e).Holds v :=
   parityOfFuel_sound hfacts 8 hv
 
-/-! ### Condition unwrapping & even-`addC` overflow soundness -/
-
-theorem unwrapSelectCond_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
-    {c c' : Cond} {w w' : Width} {a b a' b' : SymExpr} {va vb : Word}
-    (hu : unwrapSelectCond c w a b = some (c', w', a', b'))
-    (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb) :
-    ∃ va' vb', a'.eval ρ ctx snaps = some va' ∧ b'.eval ρ ctx snaps = some vb' ∧
-      c'.holds w' va' vb' = c.holds w va vb := by
-  unfold unwrapSelectCond at hu
-  split at hu
-  · cases hu
-  · rename_i hok
-    simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, not_or, not_and,
-      Classical.not_not] at hok
-    obtain ⟨rfl, hc_eqne⟩ := hok
-    have hce : c = .eq ∨ c = .ne := by
-      by_cases h1 : c = .eq
-      · exact .inl h1
-      · exact .inr (hc_eqne h1)
-    have hcheck : ∀ (e : SymExpr) (ve k : Word),
-        e.eval ρ ctx snaps = some ve →
-        (match e with
-         | .select sc sw sa sb (.imm kt) (.imm kf) =>
-             if kt == k && kf != k then
-               some (if c == .eq then sc else condNegate sc, sw, sa, sb)
-             else if kf == k && kt != k then
-               some (if c == .eq then condNegate sc else sc, sw, sa, sb)
-             else none
-         | .test sc sw sa sb =>
-             if k == 1 then
-               some (if c == .eq then sc else condNegate sc, sw, sa, sb)
-             else if k == 0 then
-               some (if c == .eq then condNegate sc else sc, sw, sa, sb)
-             else none
-         | _ => none) = some (c', w', a', b') →
-        ∃ va' vb', a'.eval ρ ctx snaps = some va' ∧ b'.eval ρ ctx snaps = some vb' ∧
-          c'.holds w' va' vb' = c.holds .w64 ve k := by
-      intro e ve k he hck
-      cases e with
-      | select sc sw sa sb et ef =>
-          cases et <;> cases ef <;> try cases hck
-          rename_i kt kf
-          dsimp only at hck
-          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at he
-          obtain ⟨vsa, hsa, vsb, hsb, _, rfl, _, rfl, rfl⟩ := he
-          split at hck
-          · rename_i h1
-            simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at h1
-            obtain ⟨rfl, hne⟩ := h1; cases hck
-            refine ⟨vsa, vsb, hsa, hsb, ?_⟩
-            rcases hce with rfl | rfl
-            · have heq : (Cond.eq == Cond.eq) = true := rfl
-              simp only [heq, ↓reduceIte]
-              cases sc.holds w' vsa vsb <;>
-                simp [Cond.holds, X86.Encode.truncate64, beq_false_of_ne hne]
-            · have hne' : (Cond.ne == Cond.eq) = false := rfl
-              simp only [hne', Bool.false_eq_true, ↓reduceIte, condNegate_holds]
-              cases sc.holds w' vsa vsb <;>
-                simp [Cond.holds, X86.Encode.truncate64, hne]
-          · split at hck
-            · rename_i h2
-              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at h2
-              obtain ⟨rfl, hne⟩ := h2; cases hck
-              refine ⟨vsa, vsb, hsa, hsb, ?_⟩
-              rcases hce with rfl | rfl
-              · have heq : (Cond.eq == Cond.eq) = true := rfl
-                simp only [heq, ↓reduceIte, condNegate_holds]
-                cases sc.holds w' vsa vsb <;>
-                  simp [Cond.holds, X86.Encode.truncate64, beq_false_of_ne hne]
-              · have hne' : (Cond.ne == Cond.eq) = false := rfl
-                simp only [hne', Bool.false_eq_true, ↓reduceIte]
-                cases sc.holds w' vsa vsb <;>
-                  simp [Cond.holds, X86.Encode.truncate64, hne]
-            · cases hck
-      | test sc sw sa sb =>
-          dsimp only at hck
-          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at he
-          obtain ⟨vsa, hsa, vsb, hsb, rfl⟩ := he
-          split at hck
-          · rename_i hk1; have hk1' : k = 1 := by simp at hk1; exact hk1
-            subst hk1'; cases hck
-            refine ⟨vsa, vsb, hsa, hsb, ?_⟩
-            rcases hce with rfl | rfl
-            · have heq : (Cond.eq == Cond.eq) = true := rfl
-              simp only [heq, ↓reduceIte]
-              cases sc.holds w' vsa vsb <;>
-                simp [Cond.holds, X86.Encode.truncate64]
-            · have hne' : (Cond.ne == Cond.eq) = false := rfl
-              simp only [hne', Bool.false_eq_true, ↓reduceIte, condNegate_holds]
-              cases sc.holds w' vsa vsb <;>
-                simp [Cond.holds, X86.Encode.truncate64]
-          · split at hck
-            · rename_i hk0; have hk0' : k = 0 := by simp at hk0; exact hk0
-              subst hk0'; cases hck
-              refine ⟨vsa, vsb, hsa, hsb, ?_⟩
-              rcases hce with rfl | rfl
-              · have heq : (Cond.eq == Cond.eq) = true := rfl
-                simp only [heq, ↓reduceIte, condNegate_holds]
-                cases sc.holds w' vsa vsb <;>
-                  simp [Cond.holds, X86.Encode.truncate64]
-              · have hne' : (Cond.ne == Cond.eq) = false := rfl
-                simp only [hne', Bool.false_eq_true, ↓reduceIte]
-                cases sc.holds w' vsa vsb <;>
-                  simp [Cond.holds, X86.Encode.truncate64]
-            · cases hck
-      | _ => cases hck
-    dsimp only at hu
-    cases b with
-    | imm k =>
-        simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
-        exact hcheck a va k ha hu
-    | _ =>
-        cases a with
-        | imm k =>
-            simp only [SymExpr.eval, Option.some.injEq] at ha; subst ha
-            have hsw : c.holds .w64 k vb = c.holds .w64 vb k := by
-              rcases hce with rfl | rfl
-              · rw [← condSwap_holds]; rfl
-              · rw [← condSwap_holds]; rfl
-            rw [hsw]
-            exact hcheck _ vb k hb hu
-        | _ => cases hu
+/-! ### Odd-bit-2 unwrapping & even-`addC` overflow soundness -/
 
 theorem unwrapOddBit2_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     (hfacts : FactsHold ρ ctx snaps facts)
@@ -4519,7 +4577,36 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
                         rw [h2, h1]; omega
                       rw [heq]; exact mkAdd64_sound hshr rfl
                     · exact hres
-                  · exact hres
+                  · split
+                    · rename_i hodd_ev
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hodd_ev
+                      obtain ⟨hodd_p, hkev⟩ := hodd_ev
+                      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                        Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hres
+                      obtain ⟨_, ⟨vy, hvy, _, rfl, rfl⟩, _, rfl, rfl⟩ := hres
+                      have hodd : vy &&& 1 = 1 := by
+                        have hp := parityOf_sound hfacts hvy; rw [hodd_p] at hp; exact hp
+                      have hev : (vy + (k - 1)) &&& 1 = 0 := by
+                        apply UInt64.toNat_inj.mp
+                        have h1 : (vy &&& 1).toNat = 1 := by rw [hodd]; decide
+                        have h2 : (k &&& 1).toNat = 0 := by rw [hkev]; decide
+                        rw [UInt64.toNat_and, UInt64.toNat_one, Nat.and_one_is_mod] at h1 h2 ⊢
+                        rw [UInt64.toNat_add, UInt64.toNat_sub]
+                        have hvy_lt := vy.toNat_lt
+                        have hk_lt := k.toNat_lt
+                        simp only [UInt64.toNat_zero, UInt64.toNat_one]
+                        omega
+                      have hring : vy + k = (vy + (k - 1)) + 1 := by
+                        apply UInt64.toNat_inj.mp
+                        rw [UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_sub]
+                        have hvy_lt := vy.toNat_lt
+                        have hk_lt := k.toNat_lt
+                        simp only [UInt64.toNat_one]
+                        omega
+                      rw [hring, even_add_one_shr hev hs_pos hs_lt]
+                      exact mkBin_sound (mkAdd64_sound hvy rfl) rfl
+                        (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask])
+                    · exact hres
             · exact hres
       · rename_i x d
         split

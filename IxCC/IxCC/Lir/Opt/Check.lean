@@ -1381,6 +1381,20 @@ which `buildEdgeInv` rewrites back to memory-free source registers at block entr
 def addFact (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) (res : Bool) : List PFact :=
   { cond := c, width := w, lhs := a.norm, rhs := b.norm, result := res } :: facts
 
+/-- Facts implied along the non-overflow (`ok`) edge of `brOvf o _ ea eb`:
+- `.addC` with constant `k`: the other operand is `≤ 2^64 - 1 - k` (so any smaller constant
+  addition to the same operand cannot overflow either);
+- `.subB`: `ea ≥ eb` unsigned. -/
+def addOvfOkFacts (facts : List PFact) (o : Ovf) (ea eb : SymExpr) : List PFact :=
+  match o with
+  | .addC =>
+      match ea, eb with
+      | _, .imm k => addFact facts .ule .w64 ea (.imm (0xffffffffffffffff - k)) true
+      | .imm k, _ => addFact facts .ule .w64 eb (.imm (0xffffffffffffffff - k)) true
+      | _, _ => facts
+  | .subB => addFact facts .uge .w64 ea eb true
+  | .mulOvf => facts
+
 /-- Step one target edge `eCur` into a pure total block, returning its label, updated clock-charge
 flag, post-body symbolic env, and terminator. -/
 def stepBrSplitTarget (G : Func) (curL : Label) (charged : Bool)
@@ -1541,7 +1555,8 @@ def checkTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState)
           let srcEnv' := st.srcEnv.insert x1 r1
           let srcDef' := st.srcDef.insert x1
           let tgtEnv' := st.tgtEnv.insert x2 r2
-          checkEdge F G plan srcEnv' srcDef' tgtEnv' st.facts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 ok2 maxEdgeHops &&
+          let okFacts := addOvfOkFacts st.facts o1 ea1 eb1
+          checkEdge F G plan srcEnv' srcDef' tgtEnv' okFacts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 ok2 maxEdgeHops &&
           checkEdge F G plan srcEnv' srcDef' tgtEnv' st.facts smem st.memEq0 L' (decide (ovf1.target ≤ L)) ovf1 ovf2 maxEdgeHops
       | _, _ => false
   | .brOvf o1 x1 a1 b1 ok1 ovf1, .jump e2 =>
@@ -2107,7 +2122,8 @@ private def checkTermP (F G : Func) (findP : Label → Label → Option BlockPla
           let srcEnv' := st.srcEnv.insert x1 r1
           let srcDef' := st.srcDef.insert x1
           let tgtEnv' := st.tgtEnv.insert x2 r2
-          checkEdgeP F G findP srcEnv' srcDef' tgtEnv' st.facts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 ok2 maxEdgeHops &&
+          let okFacts := addOvfOkFacts st.facts o1 ea1 eb1
+          checkEdgeP F G findP srcEnv' srcDef' tgtEnv' okFacts smem st.memEq0 L' (decide (ok1.target ≤ L)) ok1 ok2 maxEdgeHops &&
           checkEdgeP F G findP srcEnv' srcDef' tgtEnv' st.facts smem st.memEq0 L' (decide (ovf1.target ≤ L)) ovf1 ovf2 maxEdgeHops
       | _, _ => false
   | .brOvf o1 x1 a1 b1 ok1 ovf1, .jump e2 =>
@@ -3350,7 +3366,7 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
   let (srcEq0Rev, _) := orderedDefs.foldl (init := (srcEq0.reverse, srcEqOrdSet)) fun (accRev, accSet) x =>
     let sx := srcNorm x
     if accSet.contains x || (tgtEnv1.get? x).isSome || hasSym tgtHeldSet sx ||
-        parityOf facts sx != .unknown then (accRev, accSet)
+        (!(sx matches .select ..) && parityOf facts sx != .unknown) then (accRev, accSet)
     else
       let leafOk (v : VReg) : Bool := v != x && srcDef1.contains v && !accSet.contains v
       let cand? : Option SymExpr :=
@@ -3952,6 +3968,19 @@ private def inferEdgeTarget (F G : Func) (backPredsF loopHdrsF loopHdrsG : Src.N
             b.params.isEmpty && b.body.isEmpty &&
             match b.term with | .jump e'' => e''.target < l && !loopHdrsG.contains e''.target | _ => false
         | none => false
+      let isBackTrampolineWithArgs (fn : Func) (l : Label) : Bool :=
+        match fn.blocks[l]? with
+        | some b =>
+            b.params.isEmpty && b.body.isEmpty &&
+            match b.term with
+            | .jump e'' => e''.target < l && !loopHdrsG.contains e''.target && !e''.args.isEmpty
+            | _ => false
+        | none => false
+      let srcJumpNoArgs (l : Label) : Bool :=
+        match F.blocks[l]? with
+        | some b =>
+            match b.term with | .jump e'' => e''.args.isEmpty | _ => true
+        | none => false
       let srcJumpsBack (l : Label) : Bool :=
         match F.blocks[l]? with
         | some b =>
@@ -4012,7 +4041,8 @@ private def inferEdgeTarget (F G : Func) (backPredsF loopHdrsF loopHdrsG : Src.N
           -- Hop through appended empty 1-succ exit-split trampolines (`e''.target < e2.target`),
           -- pure 0-param versioning guard hops (`br .tz .w64 (.v _) 1`, entry disjointness guards,
           -- or parameterized merge guards), and empty forward jump relays reached inside a guard hop.
-          if isBackTrampoline G e2.target && !srcJumpsBack e1.target then true
+          if isBackTrampoline G e2.target &&
+              (!srcJumpsBack e1.target || (isBackTrampolineWithArgs G e2.target && srcJumpNoArgs e1.target)) then true
           else match F.blocks[e1.target]?, G.blocks[e2.target]? with
           | some fTgt, some b =>
               if isEntryDisjGuard fTgt b then true
@@ -4026,7 +4056,14 @@ private def inferEdgeTarget (F G : Func) (backPredsF loopHdrsF loopHdrsG : Src.N
                     ((e2.target != e1.target && (inHop || !fTgt.params.isEmpty) &&
                         (isBackTrampoline G t.target || isBackTrampoline G f.target)) ||
                       (c == .tz && w == .w64 &&
-                        !(match fTgt.term with | .br .tz .w64 _ (.imm 1) _ _ => true | _ => false)))
+                        !(match fTgt.term with
+                          | .jump e' =>
+                              e2.target == e1.target && fTgt.body.isEmpty && loopHdrsF.contains e'.target &&
+                              (match G.blocks[f.target]? with
+                               | some fb => match fb.term with | .jump e'' => e''.target == e'.target | _ => false
+                               | none => false)
+                          | .br .tz .w64 _ (.imm 1) _ _ => true
+                          | _ => false)))
                 | .br _ _ _ _ t f =>
                     e2.target != e1.target && (inHop || !fTgt.params.isEmpty) &&
                     t.target > e2.target && f.target > e2.target &&
@@ -4181,7 +4218,8 @@ private def inferTermEdges (F G : Func) (backPredsF loopHdrsF loopHdrsG : Src.Na
           let srcEnv' := st.srcEnv.insert x1 (ovfToSym o1 ea1 eb1)
           let srcDef' := st.srcDef.insert x1
           let tgtEnv' := st.tgtEnv.insert x2 (ovfToSym o2 ea2.norm eb2.norm)
-          go srcEnv' srcDef' tgtEnv' st.facts ok1 ok2 ++
+          let okFacts := addOvfOkFacts st.facts o1 ea1 eb1
+          go srcEnv' srcDef' tgtEnv' okFacts ok1 ok2 ++
           go srcEnv' srcDef' tgtEnv' st.facts ovf1 ovf2
       | _, _ => []
   | .brOvf o1 x1 a1 b1 ok1 ovf1, .jump e2 =>
@@ -4521,6 +4559,56 @@ Needed where a target loop's invariant mentions a register the source loop defin
 previous iteration (`Lir.Opt.GuardPeel`). Untrusted like `inferFuncPlan`. -/
 def inferFuncPlanAllDefs (F G : Func) (passes : Nat := 12) : FuncPlan :=
   inferFuncPlanCore (some fun F => Array.replicate F.blocks.size none) F G passes (sticky := true)
+
+/-- Direct O(B + E) untrusted `FuncPlan` for a pure register-bijection renaming `F → G`
+(`compactVRegs`), avoiding full symbolic fixpoint inference (`inferFuncPlan`). -/
+def inferRenamePlan (F : Func) (renMap : Src.NatMap VReg) : FuncPlan :=
+  let n := F.blocks.size
+  if n == 0 then { blocks := #[] }
+  else
+    let domF := FastDom.compute F
+    let liveInF := computeLiveInWith F domF.rpo domF.preds
+    let reach : Array Bool :=
+      domF.rpo.foldl (init := Array.replicate n false) fun a b =>
+        if b < a.size then a.set! b true else a
+    let mr (x : VReg) : VReg := renMap.getD x x
+    let mkInv (regs : List VReg) : BlockInv :=
+      { srcDef := regs, tgtOf := regs.map fun x => (mr x, .reg x), srcEq := [], facts := [], memEq := [] }
+    let unionSuccLive (t : Term) : Src.NatSet :=
+      t.edges.foldl (init := .leaf) fun acc e =>
+        match liveInF[e.target]? with
+        | none => acc
+        | some s => natSetUnion s acc
+    let rec walkCalls (liveOut : Src.NatSet) (term : Term) : List CallSplit → List BlockInv
+      | [] => []
+      | c :: rest =>
+          let liveAfter := liveAfterCallSeg liveOut term c.after rest
+          let regs := (c.rs ++ liveAfter.toList.map Prod.fst).eraseDups
+          mkInv regs :: walkCalls liveOut term rest
+    let blocks : Array (Option BlockPlan) := (List.range n).toArray.map fun b =>
+      if !reach[b]?.getD false then none
+      else match F.blocks[b]? with
+      | none => none
+      | some blk =>
+          let entryRegs :=
+            if b == 0 then F.params
+            else (blk.params ++ (liveInF[b]!.toList.map Prod.fst)).eraseDups
+          let (_, calls) := splitByCalls blk.body.toList
+          let afterCalls :=
+            if calls.isEmpty then []
+            else walkCalls (unionSuccLive blk.term) blk.term calls
+          some { target := b, entryInv := mkInv entryRegs, afterCalls }
+    { blocks }
+
+/-- Lift a `FuncPlan` for `Fp = pruneUnreachable F → G` back to `F → G`: unreachable blocks of `F`
+get `none`, and reachable block `olds[k]` gets `pl.blocks[k]`. -/
+def liftPrunedPlan (F : Func) (pl : FuncPlan) : FuncPlan :=
+  let reach := F.rpoIndex.map Option.isSome
+  let (blocks, olds) := (List.range F.blocks.size).foldl
+    (init := ((#[] : Array (Option BlockPlan)), (#[] : Array Label))) fun (out, olds) b =>
+      if reach[b]?.getD false then (out.push (pl.blocks[olds.size]?.join), olds.push b)
+      else (out.push none, olds)
+  { blocks, extra := pl.extra.map fun (k, bp) => (olds[k]?.getD k, bp) }
 /-! ## Call summary inference (untrusted)
 
 `progSums p` infers call summaries for the functions of `p` whose entry block dispatches on the

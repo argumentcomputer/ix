@@ -254,21 +254,31 @@ functions are never re-compared. -/
 def runLocalAt (p : Program) (fi : FunId) : Program :=
   runLocalAtWithSums p fi (localSums p)
 
-/-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
-`IfConv`/`Unroll` shifts), renumbers sparse high VRegs into dense unused slots as a pure
-bijection validated by `checkProgramWithPlan`, capping `defBound` linearly. -/
+/-- Prune unreachable blocks and compact sparse high VRegs in `F`, returning `(G, pl)` where `pl`
+is an O(B + E) bijection plan (`liftPrunedPlan` + `inferRenamePlan`) validated by `checkFuncWithPlan`. -/
+def compactFuncWithPlan (F : Func) : Func × FuncPlan :=
+  let Fp := pruneUnreachable F
+  let (G, renMap) := compactVRegsWithMap Fp
+  let plFp := inferRenamePlan Fp renMap
+  let pl := if Fp == F then plFp else liftPrunedPlan F plFp
+  (G, pl)
+
+/-- Validated single-function unreachable-block pruning + VReg compaction: when `F.defBound > 4096`
+(e.g. after repeated `IfConv`/`Unroll` shifts), prunes unreachable blocks and renumbers sparse high
+VRegs into dense unused slots as a pure bijection validated by `checkProgramWithPlan` under
+`compactFuncWithPlan`, capping `defBound` linearly without running full symbolic fixpoint inference. -/
 def runCompactAt (p : Program) (fi : FunId) : Program :=
   match p.funcs[fi]? with
   | none => p
   | some F =>
-      if F.defBound ≤ 2048 then p
+      if F.defBound ≤ 4096 then p
       else
-        let G := compactVRegs F
+        let (G, pl) := compactFuncWithPlan F
         if G == F then p
         else
           let cand : Program := { p with funcs := p.funcs.set! fi G }
           let plan : ProgPlan :=
-            { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+            { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) }
           if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
 
 /-- Validated single-function unreachable-block pruning (cleaning up dead stubs left by
@@ -376,7 +386,7 @@ def mergeJumpPassFuel : Nat := 256
 def tailInlineFuel : Nat := 32
 def helperInlineFuel : Nat := 128
 def versionOddFuel : Nat := 32
-def ifConvFuel : Nat := 128
+def ifConvFuel : Nat := 256
 def selfInlineFuel : Nat := 64
 def unrollFuel : Nat := 16
 def postUnrollFuel : Nat := 6
@@ -902,7 +912,7 @@ def ifConvFuncLoop : Nat → Program → FunId → Program
           | some b =>
               match ifConvDiamondSite p fi b with
               | none => p
-              | some p1 => ifConvFuncLoop fuel p1 fi
+              | some p1 => ifConvFuncLoop fuel (runCompactAt p1 fi) fi
 
 /-- Apply `ifConvDiamondSite` (plus any remaining ready diamonds in `fi` via `ifConvFuncLoop`)
 followed by a single `mergeJumpOnlyAt` + `runLocalAt` + `mergeJumpOnlyAt` + `runCompactAt`,
@@ -911,7 +921,7 @@ def ifConvDiamondStep (p : Program) (fi : FunId) (b : Label) : Program × Bool :
   match ifConvDiamondSite p fi b with
   | none => (p, false)
   | some q0 =>
-      let q1 := runPruneAt (ifConvFuncLoop ifConvFuel q0 fi) fi
+      let q1 := runPruneAt (ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi) fi
       let q2 := runCompactAt (mergeJumpOnlyAt (runLocalAt (mergeJumpOnlyAt q1 fi) fi) fi) fi
       if checkFuncWf q2 fi then (q2, true) else (p, false)
 
@@ -2460,7 +2470,8 @@ private theorem onlyChangedAt_ifConvFuncLoop :
               | none => exact onlyChangedAt_refl p fi
               | some p1 =>
                   exact onlyChangedAt_trans (onlyChangedAt_ifConvDiamondSite h)
-                    (onlyChangedAt_ifConvFuncLoop fuel p1 fi)
+                    (onlyChangedAt_trans (onlyChangedAt_runCompactAt p1 fi)
+                      (onlyChangedAt_ifConvFuncLoop fuel (runCompactAt p1 fi) fi))
 
 /-! ### Cached-`sums` linear pass drivers (provably equal to their specs) -/
 
@@ -2857,7 +2868,7 @@ def ifConvDiamondStepWithSums (p : Program) (sums : Array (Option CallSummary)) 
   match ifConvDiamondSite p fi b with
   | none => (p, sums, false)
   | some q0 =>
-      let q1 := runPruneAt (ifConvFuncLoop ifConvFuel q0 fi) fi
+      let q1 := runPruneAt (ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi) fi
       let q1m := mergeJumpOnlyAt q1 fi
       let sums1m := refreshSums p q1m sums fi
       let q2 := runCompactAt (mergeJumpOnlyAt (runLocalAtWithSums q1m fi sums1m) fi) fi
@@ -2871,11 +2882,12 @@ private theorem ifConvDiamondStepWithSums_eq (p : Program) (fi : FunId) (b : Lab
   | none => rfl
   | some q0 =>
       dsimp only
-      have h1 := onlyChangedAt_trans (onlyChangedAt_ifConvDiamondSite h)
-        (onlyChangedAt_ifConvFuncLoop ifConvFuel q0 fi)
+      have h0c := onlyChangedAt_trans (onlyChangedAt_ifConvDiamondSite h) (onlyChangedAt_runCompactAt q0 fi)
+      have h1 := onlyChangedAt_trans h0c
+        (onlyChangedAt_ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi)
       have h1p := onlyChangedAt_trans h1 (onlyChangedAt_runPruneAt _ fi)
       have h1m := onlyChangedAt_trans h1p (onlyChangedAt_mergeJumpOnlyAt _ fi)
-      generalize mergeJumpOnlyAt (runPruneAt (ifConvFuncLoop ifConvFuel q0 fi) fi) fi = q1m at h1m ⊢
+      generalize mergeJumpOnlyAt (runPruneAt (ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi) fi) fi = q1m at h1m ⊢
       rw [refreshSums_eq h1m, runLocalAtWithSums_localSums]
       have h2l := onlyChangedAt_trans h1m (onlyChangedAt_runLocalAt q1m fi)
       have h2m := onlyChangedAt_trans h2l (onlyChangedAt_mergeJumpOnlyAt _ fi)

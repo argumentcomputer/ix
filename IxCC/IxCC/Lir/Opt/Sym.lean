@@ -610,6 +610,37 @@ def mkBin (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
   if binOpIsComm o && SymExpr.cmp b a == .lt then mkBinOrdered o w b a
   else mkBinOrdered o w a b
 
+/-- Unwrap `eq/ne (select sc sw sa sb kt kf) k`, `eq/ne (test sc sw sa sb) k`, or
+`eq/ne (and.bw sa sb) 0` (at width `.w64` or `bw`) into an equivalent direct comparison
+`(sc', sw, sa, sb)`. -/
+def unwrapSelectCond (c : Cond) (w : Width) (a b : SymExpr) :
+    Option (Cond × Width × SymExpr × SymExpr) :=
+  if c != .eq && c != .ne then none
+  else
+    let check (e : SymExpr) (k : Word) : Option (Cond × Width × SymExpr × SymExpr) :=
+      match e with
+      | .select sc sw sa sb (.imm kt) (.imm kf) =>
+          if w == .w64 && kt == k && kf != k then
+            some (if c == .eq then sc else condNegate sc, sw, sa, sb)
+          else if w == .w64 && kf == k && kt != k then
+            some (if c == .eq then condNegate sc else sc, sw, sa, sb)
+          else none
+      | .test sc sw sa sb =>
+          if w == .w64 && k == 1 then
+            some (if c == .eq then sc else condNegate sc, sw, sa, sb)
+          else if w == .w64 && k == 0 then
+            some (if c == .eq then condNegate sc else sc, sw, sa, sb)
+          else none
+      | .bin .and bw sa sb =>
+          if k == 0 && (w == .w64 || w == bw) then
+            some (if c == .eq then .tz else .tnz, bw, sa, sb)
+          else none
+      | _ => none
+    match a, b with
+    | e, .imm k => check e k
+    | .imm k, e => check e k
+    | _, _ => none
+
 /-- Bottom-up canonical normalizer for `SymExpr`. -/
 def SymExpr.norm : SymExpr → SymExpr
   | .reg x => .reg x
@@ -617,20 +648,28 @@ def SymExpr.norm : SymExpr → SymExpr
   | .ctx => .ctx
   | .bin o w a b => mkBin o w a.norm b.norm
   | .select c w a b t f =>
-      let a' := a.norm; let b' := b.norm; let t' := t.norm; let f' := f.norm
-      let (c', a', b') := if SymExpr.cmp b' a' == .lt then (condSwap c, b', a') else (c, a', b')
+      let a0 := a.norm; let b0 := b.norm; let t' := t.norm; let f' := f.norm
+      let (c0, w0, a1, b1) :=
+        match unwrapSelectCond c w a0 b0 with
+        | some res => res
+        | none => (c, w, a0, b0)
+      let (c', a', b') := if SymExpr.cmp b1 a1 == .lt then (condSwap c0, b1, a1) else (c0, a1, b1)
       if t' == f' then t'
-      else match condStatic c' w a' b' with
+      else match condStatic c' w0 a' b' with
       | some true => t'
       | some false => f'
-      | none => .select c' w a' b' t' f'
+      | none => .select c' w0 a' b' t' f'
   | .test c w a b =>
-      let a' := a.norm; let b' := b.norm
-      let (c', a', b') := if SymExpr.cmp b' a' == .lt then (condSwap c, b', a') else (c, a', b')
-      match condStatic c' w a' b' with
+      let a0 := a.norm; let b0 := b.norm
+      let (c0, w0, a1, b1) :=
+        match unwrapSelectCond c w a0 b0 with
+        | some res => res
+        | none => (c, w, a0, b0)
+      let (c', a', b') := if SymExpr.cmp b1 a1 == .lt then (condSwap c0, b1, a1) else (c0, a1, b1)
+      match condStatic c' w0 a' b' with
       | some true => .imm 1
       | some false => .imm 0
-      | none => .test c' w a' b'
+      | none => .test c' w0 a' b'
   | .bsr64 a =>
       match a.norm with
       | .imm va => if va == 0 then .bsr64 (.imm va) else .imm (UInt64.ofNat va.toNat.log2)
@@ -1026,33 +1065,7 @@ def parityOfFuel : Nat → List PFact → SymExpr → Parity
 def parityOf (facts : List PFact) (e : SymExpr) : Parity :=
   parityOfFuel 8 facts e
 
-/-! ## Condition unwrapping (`select`/`test` and odd `(x & 3) == 1`) -/
-
-/-- Unwrap `eq/ne (select sc sw sa sb kt kf) k` or `eq/ne (test sc sw sa sb) k` into
-an equivalent direct comparison `(sc', sw, sa, sb)`. -/
-def unwrapSelectCond (c : Cond) (w : Width) (a b : SymExpr) :
-    Option (Cond × Width × SymExpr × SymExpr) :=
-  if w != .w64 || (c != .eq && c != .ne) then none
-  else
-    let check (e : SymExpr) (k : Word) : Option (Cond × Width × SymExpr × SymExpr) :=
-      match e with
-      | .select sc sw sa sb (.imm kt) (.imm kf) =>
-          if kt == k && kf != k then
-            some (if c == .eq then sc else condNegate sc, sw, sa, sb)
-          else if kf == k && kt != k then
-            some (if c == .eq then condNegate sc else sc, sw, sa, sb)
-          else none
-      | .test sc sw sa sb =>
-          if k == 1 then
-            some (if c == .eq then sc else condNegate sc, sw, sa, sb)
-          else if k == 0 then
-            some (if c == .eq then condNegate sc else sc, sw, sa, sb)
-          else none
-      | _ => none
-    match a, b with
-    | e, .imm k => check e k
-    | .imm k, e => check e k
-    | _, _ => none
+/-! ## Condition unwrapping (odd `(x & 3) == 1`) -/
 
 /-- For provably odd `x`, rewrite `(x &&& 3) == 1` / `!= 3` to `tz x 2` and
 `(x &&& 3) != 1` / `== 3` to `tnz x 2`. -/
@@ -1431,6 +1444,8 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
                     if ry.lo ≤ ry.hi && 2 ≤ ry.lo then
                       mkAdd64 (mkBin .shr .w64 y (.imm 1)) (.imm (UInt64.ofNat (2 ^ 64 - 1)))
                     else res
+                  else if parityOf facts y == .odd && (k &&& 1) == 0 then
+                    mkBin .shr .w64 (mkAdd64 y (.imm (k - 1))) (.imm c)
                   else res
               | _ => res
           | .bin .udiv .w64 x (.imm d) =>

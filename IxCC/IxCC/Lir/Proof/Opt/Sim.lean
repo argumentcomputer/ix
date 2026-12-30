@@ -467,6 +467,50 @@ private theorem addFact_holds {ρ₁₀ : Env} {ctx : Word} {snaps : MemSnaps}
   · exact ⟨va, vb, SymExpr.norm_sound ha, SymExpr.norm_sound hb, hc⟩
   · exact hfacts f hf
 
+/-- Non-overflow of `o.eval va vb` validates `addOvfOkFacts`. -/
+private theorem addOvfOkFacts_holds {ρ₁₀ : Env} {ctx : Word} {snaps : MemSnaps}
+    {facts : List PFact} {o : Ovf} {ea eb : SymExpr} {va vb : Word}
+    (hfacts : FactsHold ρ₁₀ ctx snaps facts)
+    (ha : ea.eval ρ₁₀ ctx snaps = some va) (hb : eb.eval ρ₁₀ ctx snaps = some vb)
+    (hok : (o.eval va vb).2 = false) :
+    FactsHold ρ₁₀ ctx snaps (addOvfOkFacts facts o ea eb) := by
+  cases o with
+  | mulOvf => exact hfacts
+  | subB =>
+      unfold addOvfOkFacts
+      simp only [Ovf.eval, decide_eq_false_iff_not, UInt64.lt_iff_toNat_lt] at hok
+      refine addFact_holds hfacts ha hb ?_
+      simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, ge_iff_le, UInt64.le_iff_toNat_le]
+      exact Nat.le_of_not_lt hok
+  | addC =>
+      unfold addOvfOkFacts
+      simp only [Ovf.eval, decide_eq_false_iff_not, UInt64.lt_iff_toNat_lt, UInt64.toNat_add] at hok
+      have hsum : va.toNat + vb.toNat < 2 ^ 64 := by
+        have hva := va.toNat_lt
+        have hvb := vb.toNat_lt
+        omega
+      have hule : ∀ (x k : Word), x.toNat + k.toNat < 2 ^ 64 →
+          Cond.ule.holds .w64 x (0xffffffffffffffff - k) = true := by
+        intro x k hxk
+        have hmax : (0xffffffffffffffff : UInt64).toNat = 2 ^ 64 - 1 := by decide
+        have hkle : k ≤ (0xffffffffffffffff : UInt64) := by
+          rw [UInt64.le_iff_toNat_le]; have hk := k.toNat_lt; omega
+        have hsub : ((0xffffffffffffffff : UInt64) - k).toNat = 2 ^ 64 - 1 - k.toNat := by
+          rw [UInt64.toNat_sub_of_le _ _ hkle, hmax]
+        simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.le_iff_toNat_le]
+        omega
+      cases eb with
+      | imm k =>
+          simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+          exact addFact_holds (vb := 0xffffffffffffffff - k) hfacts ha rfl (hule va k hsum)
+      | _ =>
+          cases ea with
+          | imm k =>
+              simp only [SymExpr.eval, Option.some.injEq] at ha; subst ha
+              exact addFact_holds (vb := 0xffffffffffffffff - k) hfacts hb rfl
+                (hule vb k (by omega))
+          | _ => exact hfacts
+
 /-- `checkEdge` soundness: taking target edge `e'` from `curL'` either reaches
 `(bp.target, 0)` in `c ≥ needCharge.toNat` charges with `TopFrameRel`, OR fails
 on a hoisted `.fail` guard (`Sem.Fails`). -/
@@ -1900,8 +1944,9 @@ private theorem stackRel_next {p q : Program} {plan : ProgPlan}
                                               cases hcarry : (o1.eval va1 vb1).2 with
                                               | false =>
                                                   rw [hcarry] at hstep1 hst2
-                                                  exact finishEdge ok1 _ _ _ _ htop.st.facts ok2 _ hFreshOvf
-                                                    hsrc' hdef' htgt' hseg.factsHold hstep1 hst2 hok_chk
+                                                  have hokF := addOvfOkFacts_holds hseg.factsHold hea1 heb1 hcarry
+                                                  exact finishEdge ok1 _ _ _ _ _ ok2 _ hFreshOvf
+                                                    hsrc' hdef' htgt' hokF hstep1 hst2 hok_chk
                                               | true =>
                                                   rw [hcarry] at hstep1 hst2
                                                   exact finishEdge ovf1 _ _ _ _ htop.st.facts ovf2 _ hFreshOvf
@@ -3290,6 +3335,17 @@ theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
             unfold buildMergedJumpFunc; cases F.blocks[a]? <;> cases F.blocks[b]? <;> rfl
           exact sameIfaceAt_of_set hpfi hc hp hr
 
+theorem relabelSite_sameIfaceAt {p q : Program} {fi : FunId} {perm : List Label}
+    (h : relabelSite p fi perm = some q) : SameIfaceAt p q fi := by
+  unfold relabelSite at h
+  cases hpfi : p.funcs[fi]? with
+  | none => simp [hpfi] at h
+  | some F =>
+      simp only [hpfi] at h
+      split at h
+      · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
+      · cases h
+
 private theorem mergeJumpFuncLoop_sameIfaceAt : ∀ (fuel : Nat) (p : Program) (fi : FunId),
     SameIfaceAt p (mergeJumpFuncLoop fuel p fi) fi
   | 0, p, fi => SameIfaceAt.refl p fi
@@ -4149,7 +4205,8 @@ private theorem ifConvFuncLoop_sameIfaceAt : ∀ (fuel : Nat) (p : Program) (fi 
           cases h : ifConvDiamondSite p fi b with
           | none => exact SameIfaceAt.refl p fi
           | some p1 =>
-              exact (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt fuel p1 fi)
+              exact ((ifConvDiamondSite_sameIfaceAt h).trans (runCompactAt_sameIfaceAt p1 fi)).trans
+                (ifConvFuncLoop_sameIfaceAt fuel (runCompactAt p1 fi) fi)
 
 private theorem ifConvFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
@@ -4168,8 +4225,10 @@ private theorem ifConvFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
           | none => exact Sem.Sim.refl (fun _ => rfl) _
           | some p1 =>
               exact sim_eq_comp (eval_mono _ args mem ctx)
-                (ifConvDiamondSite_sim h args mem ctx)
-                (ifConvFuncLoop_sim fuel p1 fi args mem ctx)
+                (sim_eq_comp (eval_mono _ args mem ctx)
+                  (ifConvDiamondSite_sim h args mem ctx)
+                  (runCompactAt_sim p1 fi args mem ctx))
+                (ifConvFuncLoop_sim fuel (runCompactAt p1 fi) fi args mem ctx)
 
 private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : Label) :
     SameIfaceAt p (ifConvDiamondStep p fi b).1 fi := by
@@ -4178,8 +4237,9 @@ private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : La
   | none => exact SameIfaceAt.refl p fi
   | some q0 =>
       dsimp only
-      have hloop := (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt ifConvFuel q0 fi)
-      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hloop ⊢
+      have hloop := ((ifConvDiamondSite_sameIfaceAt h).trans (runCompactAt_sameIfaceAt q0 fi)).trans
+        (ifConvFuncLoop_sameIfaceAt ifConvFuel (runCompactAt q0 fi) fi)
+      generalize ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi = q1 at hloop ⊢
       have hpr := hloop.trans (runPruneAt_sameIfaceAt q1 fi)
       generalize runPruneAt q1 fi = q1p at hpr ⊢
       have hm1 := hpr.trans (mergeJumpOnlyAt_sameIfaceAt q1p fi)
@@ -4199,8 +4259,9 @@ theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
   | none => exact hwf
   | some q0 =>
       dsimp only
-      have hloop := (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt ifConvFuel q0 fi)
-      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hloop ⊢
+      have hloop := ((ifConvDiamondSite_sameIfaceAt h).trans (runCompactAt_sameIfaceAt q0 fi)).trans
+        (ifConvFuncLoop_sameIfaceAt ifConvFuel (runCompactAt q0 fi) fi)
+      generalize ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi = q1 at hloop ⊢
       have hpr := hloop.trans (runPruneAt_sameIfaceAt q1 fi)
       generalize runPruneAt q1 fi = q1p at hpr ⊢
       have hm1 := hpr.trans (mergeJumpOnlyAt_sameIfaceAt q1p fi)
@@ -4224,9 +4285,12 @@ theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some q0 =>
       dsimp only
-      have hs1 := sim_eq_comp (eval_mono _ args mem ctx) (ifConvDiamondSite_sim h args mem ctx)
-        (ifConvFuncLoop_sim ifConvFuel q0 fi args mem ctx)
-      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hs1 ⊢
+      have hs1 := sim_eq_comp (eval_mono _ args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx)
+          (ifConvDiamondSite_sim h args mem ctx)
+          (runCompactAt_sim q0 fi args mem ctx))
+        (ifConvFuncLoop_sim ifConvFuel (runCompactAt q0 fi) fi args mem ctx)
+      generalize ifConvFuncLoop ifConvFuel (runCompactAt q0 fi) fi = q1 at hs1 ⊢
       have hs2 := sim_eq_comp (eval_mono _ args mem ctx) hs1 (runPruneAt_sim q1 fi args mem ctx)
       generalize runPruneAt q1 fi = q1p at hs2 ⊢
       have hs3 := sim_eq_comp (eval_mono _ args mem ctx) hs2 (mergeJumpOnlyAt_sim q1p fi args mem ctx)
@@ -5158,11 +5222,11 @@ private theorem runCompactAt_withMain (p : Program) (g fi : FunId) :
             · rfl
             · have hck := checkProgramWithPlan_withMain_eq
                 (p := { main := main, funcs })
-                (q := { main := main, funcs := funcs.set! fi (compactVRegs F) })
+                (q := { main := main, funcs := funcs.set! fi (compactFuncWithPlan F).1 })
                 rfl
-                { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (compactVRegs F))) }
+                { funcs := (Array.replicate funcs.size none).set! fi (some (compactFuncWithPlan F).2) }
                 g
-              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (compactVRegs F) } g fi
+              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (compactFuncWithPlan F).1 } g fi
               dsimp only at hck hwf
               rw [hck, hwf]
               split <;> rfl
@@ -5355,6 +5419,18 @@ theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
       | some F =>
           dsimp only
           cases mergeJumpMode F a b <;> rfl
+
+theorem relabelSite_withMain (p : Program) (g fi : FunId) (perm : List Label) :
+    relabelSite { p with main := g } fi perm =
+      (relabelSite p fi perm).map fun q => { q with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold relabelSite; dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split <;> rfl
 
 private theorem mergeJumpFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g fi : FunId),
     mergeJumpFuncLoop fuel { p with main := g } fi = { mergeJumpFuncLoop fuel p fi with main := g }
@@ -5625,7 +5701,9 @@ private theorem ifConvFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g fi :
               rw [ifConvDiamondSite_withMain]
               cases ifConvDiamondSite p fi b with
               | none => rfl
-              | some p1 => exact ifConvFuncLoop_withMain fuel p1 g fi
+              | some p1 =>
+                  simp only [Option.map_some, runCompactAt_withMain]
+                  exact ifConvFuncLoop_withMain fuel (runCompactAt p1 fi) g fi
 
 private theorem ifConvDiamondStep_withMain (p : Program) (g fi : FunId) (b : Label) :
     ifConvDiamondStep { p with main := g } fi b =

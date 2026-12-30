@@ -435,37 +435,38 @@ def extractLoopUpper (c : Cond) (a b : Arg) (onTrue : Bool) : Option (VReg × Ar
 fuel/counter exit guards like `fuel == 0 -> exit`) to find `(guardBlk, iv, limit, isStrict)`
 where `limit` satisfies `limitOk`. -/
 def findLoopUpper (F : Func) (preds : Array (List Label)) (loopNodes : Src.NatSet)
-    (limitOk : Arg → Bool) (h : Label) (fuel : Nat := 3) : Option (Label × VReg × Arg × Bool) :=
-  match fuel with
-  | 0 => none
-  | fuel' + 1 =>
-      match F.blocks[h]? with
-      | none => none
-      | some blk =>
-          match blk.term with
-          | .jump e =>
-              if e.args.isEmpty && e.target > h && loopNodes.contains e.target &&
-                 (preds[e.target]?.getD []).length == 1 then
-                findLoopUpper F preds loopNodes limitOk e.target fuel'
-              else none
-          | .br c .w64 a b' t f =>
-              let tryArm (inArm outArm : Edge) (onTrue : Bool) : Option (Label × VReg × Arg × Bool) :=
-                if loopNodes.contains inArm.target && !loopNodes.contains outArm.target then
-                  match extractLoopUpper c a b' onTrue with
-                  | some (iv, lim, isSt) =>
-                      if limitOk lim then some (h, iv, lim, isSt)
-                      else if inArm.args.isEmpty && inArm.target > h &&
-                              (preds[inArm.target]?.getD []).length == 1 then
-                        findLoopUpper F preds loopNodes limitOk inArm.target fuel'
-                      else none
-                  | none =>
-                      if inArm.args.isEmpty && inArm.target > h &&
-                         (preds[inArm.target]?.getD []).length == 1 then
-                        findLoopUpper F preds loopNodes limitOk inArm.target fuel'
-                      else none
+    (limitOk : Arg → Bool) (h : Label) (fuel : Nat := 5) : Option (Label × VReg × Arg × Bool) :=
+  let rec go (cur : Label) : Nat → Option (Label × VReg × Arg × Bool)
+    | 0 => none
+    | fuel' + 1 =>
+        match F.blocks[cur]? with
+        | none => none
+        | some blk =>
+            match blk.term with
+            | .jump e =>
+                if e.args.isEmpty && e.target != h && loopNodes.contains e.target &&
+                   (preds[e.target]?.getD []).length == 1 then
+                  go e.target fuel'
                 else none
-              (tryArm t f true).orElse fun _ => tryArm f t false
-          | _ => none
+            | .br c .w64 a b' t f =>
+                let tryArm (inArm outArm : Edge) (onTrue : Bool) : Option (Label × VReg × Arg × Bool) :=
+                  if loopNodes.contains inArm.target && !loopNodes.contains outArm.target then
+                    match extractLoopUpper c a b' onTrue with
+                    | some (iv, lim, isSt) =>
+                        if limitOk lim then some (cur, iv, lim, isSt)
+                        else if inArm.args.isEmpty && inArm.target != h &&
+                                (preds[inArm.target]?.getD []).length == 1 then
+                          go inArm.target fuel'
+                        else none
+                    | none =>
+                        if inArm.args.isEmpty && inArm.target != h &&
+                           (preds[inArm.target]?.getD []).length == 1 then
+                          go inArm.target fuel'
+                        else none
+                  else none
+                (tryArm t f true).orElse fun _ => tryArm f t false
+            | _ => none
+  go h fuel
 
 /-- Step a single statement in the forward LSB parity lattice. -/
 def stepStmtParity (pm : Src.NatMap Parity) : Stmt → Src.NatMap Parity
@@ -736,7 +737,7 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
         match F.blocks[b]? with
         | some blk => blk.body.any fun | .call .. => true | _ => false
         | none => false
-      if outsidePreds.isEmpty || loopList.length > 20 || hasCall || !loopList.all (h ≤ ·) then
+      if outsidePreds.isEmpty || loopList.length > 32 || hasCall || !loopList.all (h ≤ ·) then
         (none, parityCache)
       else
         let hdr := F.blocks[h]!
@@ -751,7 +752,7 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
           | .v x => domStrictH x
         -- Step 1: Extract loop induction upper bound `iv < limit` / `iv ≤ limit` from header `h`
         -- (looking past initial fuel/counter exit guards like `fuel == 0`).
-        let upper? := findLoopUpper F preds loopNodes domStrictHArg h 3
+        let upper? := findLoopUpper F preds loopNodes domStrictHArg h 6
         let freshStart := nextFreshVReg F
         let (bceGuards, fresh1, parityCache') :
             List (List Stmt × Cond × Arg × Arg) × VReg × Option (Array (Option (Src.NatMap Parity))) :=
@@ -1406,9 +1407,9 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
           | none => false
         let backsSingleSucc := backSrcs.all fun b =>
           (F.blocks[b]?.map (·.term.edges.length)).getD 0 == 1
-        if outsidePreds.isEmpty || loopList.length > 20 || hasCall ||
+        if outsidePreds.isEmpty || loopList.length > 32 || hasCall ||
            !loopList.all (h ≤ ·) || !backsSingleSucc ||
-           n + 2 * loopList.length + 16 > 650 then none
+           n + 2 * loopList.length + 16 > 1200 then none
         else
           let hdr := F.blocks[h]!
           -- Defer peeling when the loop still tests odd-fixnum tags on a non-array parameter
@@ -1610,9 +1611,9 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                       if !hasUnboundedScaledStore then
                         some [(.tz, .v arrGuard, .imm 1)]
                       else
-                        match findLoopUpper F preds loopNodes domStrictHArg h 3 with
+                        match findLoopUpper F preds loopNodes domStrictHArg h 6 with
                         | none => none
-                        | some (ivReg, _, limitArg, _) =>
+                        | some (_, ivReg, limitArg, _) =>
                             let limOk : Bool := match limitArg with | .imm k => decide (k.toNat < 2 ^ 58) | .v _ => false
                             let baseGuards :=
                               if limOk then [(.tz, .v arrGuard, .imm 1)]
@@ -2205,10 +2206,231 @@ private def hoistBrDiamondBceOnce (F : Func) : Option Func :=
         let bs1 := F.blocks.set! L0 blk0'
         some { F with blocks := bs1 ++ #[origRelayBlk] ++ fastBlks.toArray }
 
+/-- Hoist one dominating cold-exit guard (`br c .w64 a b -> cold, ok` or `brOvf .addC _ r k -> ok, cold`)
+out of a hot 2-way pure diamond (`br c0 w0 a0 b0 -> tEdge, fEdge` where both hot arms compute only
+pure ALU/select/addr ops and converge at the same join `J`, e.g. Collatz's 50/50 even/odd branch).
+Versions `L0` with `br gc .w64 ga gb -> fastB0, origRelay` so `gvnFunc` folds the hoisted guard in
+`fastB0` and `IfConv` can convert the resulting guard-free diamond to branchless `select`/`cmov`.
+Validated fail-closed by `Check.checkBrSplitArm`. -/
+private def hoistColdDiamondGuardsOnce (F : Func) : Option Func :=
+  let n := F.blocks.size
+  if n ≤ 4 || n > 2000 then none
+  else
+    let doms := F.dominators
+    let defMap := defBlockMap F
+    let hotReach := hotReachable F
+    let isPureStmt : Stmt → Bool
+      | .assign _ (.arg _) | .assign _ (.bin ..) | .assign _ (.addr _)
+      | .assign _ (.select ..) | .assign _ (.test ..) | .assign _ (.bsr64 _) => true
+      | _ => false
+    let rec traceArm (L0 : Label) (domsL0Arg : Arg → Bool) (prev : Label) :
+        Nat → Label → List Label → List (Cond × Arg × Arg) →
+        Option (List Label × Label × List (Cond × Arg × Arg))
+      | 0, _, _, _ => none
+      | fuel + 1, cur, vis, gs =>
+          if cur ≤ prev || cur ≥ n || vis.contains cur then none
+          else match F.blocks[cur]? with
+          | none => none
+          | some blk =>
+              if blk.cold || !blk.params.isEmpty || !blk.body.all isPureStmt then none
+              else
+                let vis' := cur :: vis
+                match blk.term with
+                | .jump e =>
+                    if e.args.isEmpty && e.target > cur &&
+                       (match F.blocks[e.target]? with
+                        | some tb => !tb.cold && tb.params.isEmpty
+                        | none => false) then
+                      traceArm L0 domsL0Arg cur fuel e.target vis' gs
+                    else
+                      some (vis'.reverse, e.target, gs.reverse)
+                | .br cg .w64 ag bg te fe =>
+                    let coldT := (F.blocks[te.target]?.map (·.cold)).getD false
+                    let coldF := (F.blocks[fe.target]?.map (·.cold)).getD false
+                    if coldT && !coldF && fe.args.isEmpty && fe.target > cur &&
+                       domsL0Arg ag && domsL0Arg bg then
+                      traceArm L0 domsL0Arg cur fuel fe.target vis' ((condNegate cg, ag, bg) :: gs)
+                    else if coldF && !coldT && te.args.isEmpty && te.target > cur &&
+                            domsL0Arg ag && domsL0Arg bg then
+                      traceArm L0 domsL0Arg cur fuel te.target vis' ((cg, ag, bg) :: gs)
+                    else none
+                | .brOvf .addC _ oa ob okE ovfE =>
+                    let coldOvf := (F.blocks[ovfE.target]?.map (·.cold)).getD false
+                    let coldOk := (F.blocks[okE.target]?.map (·.cold)).getD false
+                    if coldOvf && !coldOk && okE.args.isEmpty && okE.target > cur then
+                      let guard? : Option (Cond × Arg × Arg) :=
+                        match oa, ob with
+                        | .v r, .imm k | .imm k, .v r =>
+                            if 0 < k.toNat && k.toNat < 2 ^ 62 && domsL0Arg (.v r) then
+                              some (.ule, .v r, .imm (0xffffffffffffffff - k))
+                            else none
+                        | _, _ => none
+                      match guard? with
+                      | some g => traceArm L0 domsL0Arg cur fuel okE.target vis' (g :: gs)
+                      | none => none
+                    else none
+                | _ => none
+    (List.range n).findSome? fun L0 =>
+      if !hotReach.contains L0 then none
+      else match F.blocks[L0]? with
+      | none => none
+      | some blk0 =>
+          if blk0.cold then none
+          else match blk0.term with
+          | .br c0 w0 a0 b0 tEdge fEdge =>
+              if !tEdge.args.isEmpty || !fEdge.args.isEmpty ||
+                 tEdge.target ≤ L0 || fEdge.target ≤ L0 || tEdge.target == fEdge.target then none
+              else
+                let domsL0Arg : Arg → Bool
+                  | .imm _ => true
+                  | .v x =>
+                      match defMap.get? x with
+                      | some db => Lir.Func.dominates doms db L0
+                      | none => false
+                match traceArm L0 domsL0Arg L0 10 tEdge.target [] [],
+                      traceArm L0 domsL0Arg L0 10 fEdge.target [] [] with
+                | some (tBlks, jT, tGs), some (fBlks, jF, fGs) =>
+                    let allGs := (tGs ++ fGs).eraseDups
+                    let tSet := Src.NatSet.ofList tBlks
+                    let disjointArms := fBlks.all fun b => !tSet.contains b
+                    let region := (tBlks ++ fBlks).mergeSort (· ≤ ·)
+                    let regSet := Src.NatSet.ofList region
+                    if jT != jF || jT == L0 || regSet.contains jT || !disjointArms ||
+                       allGs.isEmpty || region.length > 24 || n + region.length + 12 > 2500 then none
+                    else
+                      let defBlkOfReg : List (Label × List VReg) := region.map fun b =>
+                        (b, match F.blocks[b]? with | some blk => blockAllDefs blk | none => [])
+                      let regDefs := (defBlkOfReg.flatMap Prod.snd).eraseDups
+                      let outsideUsedDefBlks : List Label :=
+                        (defBlkOfReg.filter fun (_, defs) =>
+                          let ds := Src.NatSet.ofList defs
+                          (List.range n).any fun u =>
+                            !regSet.contains u &&
+                            match F.blocks[u]? with
+                            | some blk => (blockAllUses blk).any ds.contains
+                            | none => false).map Prod.fst
+                      let origRelayIdx := n
+                      let fastB0Idx := n + 1
+                      let fastStart := n + 2
+                      let fastMap : Src.NatMap Label :=
+                        region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert b (fastStart + i)
+                      let fr0 := nextFreshVReg F
+                      let (renameMap, _) := regDefs.foldl (init := (.leaf, fr0)) fun (m, fr) v =>
+                        (m.insert v fr, fr + 1)
+                      let mapFastE (e : Edge) : Edge :=
+                        { target := fastMap.getD e.target e.target
+                          args := e.args.map (renameArg renameMap) }
+                      -- Try each candidate guard: fold its occurrences inside `fastBlks`, check
+                      -- that no outside-used region def dominates any remaining external target
+                      -- of `fastBlks` (preserving SSA dominance), and split any shared cold edges
+                      -- via empty cold relay blocks so no critical edges are introduced.
+                      allGs.findSome? fun g =>
+                        let (gc, ga, gb) := g
+                        let buildFastBlock (b : Label) : Block × List Label :=
+                          let blk := F.blocks[b]!
+                          let body1 := blk.body.map (renameStmt renameMap)
+                          let params1 := blk.params.map (renameV renameMap)
+                          match blk.term with
+                          | .br cg .w64 ag bg te fe =>
+                              if (cg, ag, bg) == g then
+                                let e' := mapFastE te
+                                let ext := if fastMap.contains te.target then [] else [te.target]
+                                ({ params := params1, body := body1, term := .jump e', cold := blk.cold }, ext)
+                              else if (condNegate cg, ag, bg) == g then
+                                let e' := mapFastE fe
+                                let ext := if fastMap.contains fe.target then [] else [fe.target]
+                                ({ params := params1, body := body1, term := .jump e', cold := blk.cold }, ext)
+                              else
+                                let t1 := renameTerm renameMap blk.term
+                                let t2 := t1.setEdges (t1.edges.map fun e =>
+                                  { e with target := fastMap.getD e.target e.target })
+                                let ext := blk.term.edges.filterMap fun e =>
+                                  if fastMap.contains e.target then none else some e.target
+                                ({ params := params1, body := body1, term := t2, cold := blk.cold }, ext)
+                          | .brOvf .addC x oa ob okE _ =>
+                              let matched : Bool :=
+                                match oa, ob with
+                                | .v r, .imm k | .imm k, .v r =>
+                                    decide (0 < k.toNat && k.toNat < 2 ^ 62) &&
+                                    gc == .ule && ga == .v r && gb == .imm (0xffffffffffffffff - k)
+                                | _, _ => false
+                              if matched then
+                                let addStmt := Stmt.assign (renameV renameMap x)
+                                  (.bin .add .w64 (renameArg renameMap oa) (renameArg renameMap ob))
+                                let e' := mapFastE okE
+                                let ext := if fastMap.contains okE.target then [] else [okE.target]
+                                ({ params := params1, body := body1.push addStmt, term := .jump e', cold := blk.cold }, ext)
+                              else
+                                let t1 := renameTerm renameMap blk.term
+                                let t2 := t1.setEdges (t1.edges.map fun (e : Edge) =>
+                                  { e with target := fastMap.getD e.target e.target })
+                                let ext := blk.term.edges.filterMap fun (e : Edge) =>
+                                  if fastMap.contains e.target then none else some e.target
+                                ({ params := params1, body := body1, term := t2, cold := blk.cold }, ext)
+                          | _ =>
+                              let t1 := renameTerm renameMap blk.term
+                              let t2 := t1.setEdges (t1.edges.map fun e =>
+                                { e with target := fastMap.getD e.target e.target })
+                              let ext := blk.term.edges.filterMap fun e =>
+                                if fastMap.contains e.target then none else some e.target
+                              ({ params := params1, body := body1, term := t2, cold := blk.cold }, ext)
+                        let built := region.map buildFastBlock
+                        let fastBlks0 := built.map Prod.fst
+                        let extTgts := (built.flatMap Prod.snd).eraseDups
+                        let ssaSafe := outsideUsedDefBlks.all fun db =>
+                          !extTgts.any fun t => Lir.Func.dominates doms db t
+                        if !ssaSafe then none
+                        else
+                          let blk0' : Block :=
+                            { blk0 with
+                              term := .br gc .w64 ga gb
+                                { target := fastB0Idx, args := [] }
+                                { target := origRelayIdx, args := [] } }
+                          let origRelayBlk : Block :=
+                            { params := [], body := #[], term := blk0.term, cold := true }
+                          let fastB0Blk : Block :=
+                            { params := [], body := #[],
+                              term := .br c0 w0 a0 b0
+                                { target := fastMap.getD tEdge.target tEdge.target, args := [] }
+                                { target := fastMap.getD fEdge.target fEdge.target, args := [] },
+                              cold := blk0.cold }
+                          -- Split any remaining multi-edge external exits (unfolded cold guards)
+                          -- on both original and fast blocks via empty cold relay blocks so no
+                          -- critical edges are created when `fastBlks` shares a cold target.
+                          let relayBase := fastStart + region.length
+                          let (bs1, fastBlks, extraRelays) := (region.zip fastBlks0).foldl
+                            (init := (F.blocks.set! L0 blk0', (#[] : Array Block), (#[] : Array Block)))
+                            fun (bsAcc, fbAcc, relAcc) (origB, fb) =>
+                              if fb.term.edges.length < 2 then
+                                (bsAcc, fbAcc.push fb, relAcc)
+                              else
+                                let origBlk := bsAcc[origB]!
+                                let (fbEdges', relAcc1) := fb.term.edges.foldl
+                                  (init := ([], relAcc)) fun (es, rs) e =>
+                                    if e.target ≥ fastStart then (es ++ [e], rs)
+                                    else
+                                      let rLbl := relayBase + rs.size
+                                      let rBlk : Block := { params := [], body := #[], term := .jump e, cold := true }
+                                      (es ++ [{ target := rLbl, args := [] }], rs.push rBlk)
+                                let (origEdges', relAcc2) := origBlk.term.edges.foldl
+                                  (init := ([], relAcc1)) fun (es, rs) e =>
+                                    if regSet.contains e.target then (es ++ [e], rs)
+                                    else
+                                      let rLbl := relayBase + rs.size
+                                      let rBlk : Block := { params := [], body := #[], term := .jump e, cold := true }
+                                      (es ++ [{ target := rLbl, args := [] }], rs.push rBlk)
+                                let bsAcc' := bsAcc.set! origB { origBlk with term := origBlk.term.setEdges origEdges' }
+                                let fb' := { fb with term := fb.term.setEdges fbEdges' }
+                                (bsAcc', fbAcc.push fb', relAcc2)
+                          some { F with blocks := bs1 ++ #[origRelayBlk, fastB0Blk] ++ fastBlks ++ extraRelays }
+                | _, _ => none
+          | _ => none
+
 /-- Run entry diamond-BCE versioning once per `licmFunc` call (subsequent passes after GVN pruning
 can version a second array if needed without inflating intermediate block counts). -/
 def hoistDiamondBceFunc (F : Func) : Func :=
-  ((hoistDiamondBceOnce F).orElse fun _ => hoistBrDiamondBceOnce F).getD F
+  (((hoistDiamondBceOnce F).orElse fun _ => hoistBrDiamondBceOnce F).orElse
+    fun _ => hoistColdDiamondGuardsOnce F).getD F
 
 /-- Pure natural-loop LICM across all loops of `F` (invariant block-param substitution, pure
 loop-invariant hoisting, and invariant `.fail` guard hoisting, without peeling or BCE cloning). -/
