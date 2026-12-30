@@ -436,27 +436,130 @@ def verifyBoundWhirEnvelopeV2Custom
     envelopeBytes := envelope.size
   }
 
+private def pushDigest16U32 (out digest64 : ByteArray) : Nat → Nat → ByteArray
+  | _, 0 => out
+  | idx, rem + 1 =>
+    let w32 := readU32LE digest64 (4 * idx)
+    pushDigest16U32 (Ix.Crypto.Blake2b512.pushWord64 out w32.toUInt64) digest64 (idx + 1) rem
+
+private def narrowClaimsBody (busCode : UInt64) (digest64 : ByteArray) : ByteArray :=
+  let out0 := Ix.Crypto.Blake2b512.pushWord64 ByteArray.empty 1
+  let out1 := Ix.Crypto.Blake2b512.pushWord64 out0 20
+  let out2 := Ix.Crypto.Blake2b512.pushWord64 out1 busCode
+  let out3 := pushDigest16U32 out2 digest64 0 16
+  let out4 := Ix.Crypto.Blake2b512.pushWord64 out3 0
+  let out5 := Ix.Crypto.Blake2b512.pushWord64 out4 0
+  Ix.Crypto.Blake2b512.pushWord64 out5 0
+
 /-- Pure-Lean deterministic narrow-tiling `W = 20` claim encoder from any 64-byte digest:
 unpacks all 16 little-endian `u32` words of `digest64` (each `< 2^32 < Goldilocks.ORDER`)
 and encodes the canonical 1-row `176 B` bincode `Vec<Vec<Val>>` `[busCode, w0..w15, 0, 0, 0]`.
 Distinct non-zero `busCode`s domain-separate Hop 2.5 (`1`), IxNS transitions (`0x49584E53`),
 `.ix.cert` WHIR ACC (`0x43455254`), and `.ixffi` WHIR ACC (`0x46464900`). -/
 def narrowClaimsBytesOfDigest64 (busCode : UInt64) (digest64 : ByteArray) :
-    Except String ByteArray := do
+    Except String ByteArray :=
   if busCode == 0 || busCode.toNat ≥ 0xFFFFFFFF00000001 then
-    throw s!"invalid narrow claims bus_code {busCode}"
-  if digest64.size ≠ 64 then
-    throw s!"narrowClaimsBytesOfDigest64 requires 64-byte digest, got {digest64.size} bytes"
-  let mut out := Ix.Crypto.Blake2b512.pushWord64 ByteArray.empty 1
-  out := Ix.Crypto.Blake2b512.pushWord64 out 20
-  out := Ix.Crypto.Blake2b512.pushWord64 out busCode
-  for i in [0:16] do
-    let w32 := readU32LE digest64 (4 * i)
-    out := Ix.Crypto.Blake2b512.pushWord64 out w32.toUInt64
-  out := Ix.Crypto.Blake2b512.pushWord64 out 0
-  out := Ix.Crypto.Blake2b512.pushWord64 out 0
-  out := Ix.Crypto.Blake2b512.pushWord64 out 0
-  pure out
+    .error s!"invalid narrow claims bus_code {busCode}"
+  else if digest64.size ≠ 64 then
+    .error s!"narrowClaimsBytesOfDigest64 requires 64-byte digest, got {digest64.size} bytes"
+  else
+    .ok (narrowClaimsBody busCode digest64)
+
+private theorem byteOrZero_push_lt_bv (bs : ByteArray) (b : UInt8) (i : Nat) (h : i < bs.size) :
+    Ix.Crypto.Blake2b512.byteOrZero (bs.push b) i = Ix.Crypto.Blake2b512.byteOrZero bs i := by
+  cases bs with
+  | mk data =>
+    change i < data.size at h
+    have h1 : i < (data.push b).size := by simp [Array.size_push]; omega
+    simp only [Ix.Crypto.Blake2b512.byteOrZero, ByteArray.push, ByteArray.size, h, h1, ↓reduceDIte]
+    exact Array.getElem_push_lt h
+
+private theorem byteOrZero_push_eq_bv (bs : ByteArray) (b : UInt8) :
+    Ix.Crypto.Blake2b512.byteOrZero (bs.push b) bs.size = b := by
+  cases bs with
+  | mk data =>
+    have h1 : data.size < (data.push b).size := by simp [Array.size_push]
+    simp only [Ix.Crypto.Blake2b512.byteOrZero, ByteArray.push, ByteArray.size, h1, ↓reduceDIte]
+    exact Array.getElem_push_eq
+
+private theorem pushWord64_size_bv (bs : ByteArray) (w : UInt64) :
+    (Ix.Crypto.Blake2b512.pushWord64 bs w).size = bs.size + 8 := by
+  unfold Ix.Crypto.Blake2b512.pushWord64
+  simp [ByteArray.size_push]
+
+private theorem pushWord64_byteOrZero_lt_bv (bs : ByteArray) (w : UInt64) (i : Nat)
+    (h : i < bs.size) :
+    Ix.Crypto.Blake2b512.byteOrZero (Ix.Crypto.Blake2b512.pushWord64 bs w) i =
+      Ix.Crypto.Blake2b512.byteOrZero bs i := by
+  unfold Ix.Crypto.Blake2b512.pushWord64
+  repeat (rw [byteOrZero_push_lt_bv _ _ _ (by simp [ByteArray.size_push]; omega)])
+  exact byteOrZero_push_lt_bv _ _ _ h
+
+private theorem pushDigest16U32_size_ge (out digest64 : ByteArray) (idx rem : Nat) :
+    out.size ≤ (pushDigest16U32 out digest64 idx rem).size := by
+  induction rem generalizing out idx with
+  | zero => exact Nat.le_refl _
+  | succ r ih =>
+    unfold pushDigest16U32; dsimp only
+    have h1 := ih (Ix.Crypto.Blake2b512.pushWord64 out (readU32LE digest64 (4 * idx)).toUInt64) (idx + 1)
+    rw [pushWord64_size_bv] at h1
+    omega
+
+private theorem pushDigest16U32_byteOrZero_lt (out digest64 : ByteArray) (idx rem i : Nat)
+    (h : i < out.size) :
+    Ix.Crypto.Blake2b512.byteOrZero (pushDigest16U32 out digest64 idx rem) i =
+      Ix.Crypto.Blake2b512.byteOrZero out i := by
+  induction rem generalizing out idx with
+  | zero => rfl
+  | succ r ih =>
+    unfold pushDigest16U32; dsimp only
+    have hsz : i < (Ix.Crypto.Blake2b512.pushWord64 out (readU32LE digest64 (4 * idx)).toUInt64).size := by
+      rw [pushWord64_size_bv]; omega
+    rw [ih _ (idx + 1) hsz, pushWord64_byteOrZero_lt_bv _ _ _ h]
+
+private theorem narrowClaimsBody_byte16 (busCode : UInt64) (digest64 : ByteArray) :
+    Ix.Crypto.Blake2b512.byteOrZero (narrowClaimsBody busCode digest64) 16 = busCode.toUInt8 := by
+  unfold narrowClaimsBody
+  let out0 := Ix.Crypto.Blake2b512.pushWord64 ByteArray.empty 1
+  let out1 := Ix.Crypto.Blake2b512.pushWord64 out0 20
+  let out2 := Ix.Crypto.Blake2b512.pushWord64 out1 busCode
+  have hsz0 : out0.size = 8 := by rw [pushWord64_size_bv]; rfl
+  have hsz1 : out1.size = 16 := by rw [pushWord64_size_bv, hsz0]
+  have hsz2 : out2.size = 24 := by rw [pushWord64_size_bv, hsz1]
+  have hsz3 : 24 ≤ (pushDigest16U32 out2 digest64 0 16).size := by
+    have := pushDigest16U32_size_ge out2 digest64 0 16
+    omega
+  change Ix.Crypto.Blake2b512.byteOrZero
+    (Ix.Crypto.Blake2b512.pushWord64
+      (Ix.Crypto.Blake2b512.pushWord64
+        (Ix.Crypto.Blake2b512.pushWord64 (pushDigest16U32 out2 digest64 0 16) 0) 0) 0) 16 =
+    busCode.toUInt8
+  rw [pushWord64_byteOrZero_lt_bv _ _ 16 (by rw [pushWord64_size_bv, pushWord64_size_bv]; omega)]
+  rw [pushWord64_byteOrZero_lt_bv _ _ 16 (by rw [pushWord64_size_bv]; omega)]
+  rw [pushWord64_byteOrZero_lt_bv _ _ 16 (by omega)]
+  rw [pushDigest16U32_byteOrZero_lt _ _ 0 16 16 (by omega)]
+  change Ix.Crypto.Blake2b512.byteOrZero (Ix.Crypto.Blake2b512.pushWord64 out1 busCode) 16 = busCode.toUInt8
+  unfold Ix.Crypto.Blake2b512.pushWord64
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [byteOrZero_push_lt_bv _ _ 16 (by simp [ByteArray.size_push, hsz1])]
+  rw [← hsz1]
+  exact byteOrZero_push_eq_bv out1 busCode.toUInt8
+
+/-- Kernel-checked: byte `16` of any `narrowClaimsBytesOfDigest64 busCode digest64` output is
+literally `busCode.toUInt8` (guaranteeing domain separation across distinct bus codes). -/
+theorem narrowClaimsBytesOfDigest64_byte16 {busCode : UInt64} {digest64 out : ByteArray}
+    (h : narrowClaimsBytesOfDigest64 busCode digest64 = .ok out) :
+    Ix.Crypto.Blake2b512.byteOrZero out 16 = busCode.toUInt8 := by
+  unfold narrowClaimsBytesOfDigest64 at h
+  split at h; · cases h
+  split at h; · cases h
+  rw [← Except.ok.inj h]
+  exact narrowClaimsBody_byte16 busCode digest64
 
 /-- Pure-Lean deterministic `Hop 2.5` narrow-tiling claim derivation (`W = 20`, 1 row):
 hashes canonical bincode `innerClaimsBytes` (`Vec<Vec<Val>>`) via
@@ -871,5 +974,17 @@ theorem verifyBoundWhirEnvelopeV2Bytes_rejects_unpinned_vk
 /-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_v1_stub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_v1_stub
+
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_oversized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_oversized
+
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_unpinned_vk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_unpinned_vk
+
+/-- info: 'Ix.Cert.Whir.BoundVerifier.narrowClaimsBytesOfDigest64_byte16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.narrowClaimsBytesOfDigest64_byte16
 
 end Ix.Cert.Whir.BoundVerifier

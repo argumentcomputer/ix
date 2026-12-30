@@ -139,9 +139,44 @@ def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
     (Ix.Cert.MultiStark.V7PureVerifier.v7VkAuthDigest64OfKeyBytes vkBytes).map (·.toBytes)
   hop25NarrowClaimsBytes := fun busCode claims =>
     Ix.Cert.Whir.BoundVerifier.hop25NarrowClaimsBytes busCode claims
-  verifyIxCertAccBytes := fun trailerBytes binaryCoreBytes =>
-    (Ix.Cert.Whir.AccTrailer.verifyIxCertAcc trailerBytes binaryCoreBytes).map (·.verifiedWhir.header)
-  verifyIxFfiAccBytes := fun trailerBytes coreBinaryBytes =>
-    (Ix.Cert.Whir.AccTrailer.verifyIxFfiAcc trailerBytes coreBinaryBytes).map (·.verifiedWhir.header)
+  verifyIxCertAccElfBytes := fun elfImage cliPol =>
+    let pol : Ix.Cert.Whir.AccTrailer.IxCertAccPolicy := {
+      requireZk := cliPol.requireZk
+      requireSeccomp := cliPol.requireSeccomp
+      requireUniquePtNote := cliPol.requireUniquePtNote
+      allowedSyscallMask := cliPol.allowedSyscallMask
+      maxStackBytes := cliPol.maxStackBytes
+      expectedSourceRoot? := cliPol.expectedSourceRoot?
+      expectedNoteRoot? := cliPol.expectedNoteRoot?
+      expectedCompilerProfile? := cliPol.expectedCompilerProfile?
+      expectedAbiTag? := cliPol.expectedAbiTag?
+      expectedPinnedVk := cliPol.expectedPinnedVk
+    }
+    (Ix.Cert.Whir.AccTrailer.verifyIxCertAccElf elfImage pol).map (·.acc.verifiedWhir.header)
+  verifyIxCertAccBytes := fun trailerBytes coreBytes cliPol =>
+    let pol : Ix.Cert.Whir.AccTrailer.IxCertAccPolicy := {
+      requireZk := cliPol.requireZk
+      requireSeccomp := cliPol.requireSeccomp
+      requireUniquePtNote := cliPol.requireUniquePtNote
+      allowedSyscallMask := cliPol.allowedSyscallMask
+      maxStackBytes := cliPol.maxStackBytes
+      expectedSourceRoot? := cliPol.expectedSourceRoot?
+      expectedNoteRoot? := cliPol.expectedNoteRoot?
+      expectedCompilerProfile? := cliPol.expectedCompilerProfile?
+      expectedAbiTag? := cliPol.expectedAbiTag?
+      expectedPinnedVk := cliPol.expectedPinnedVk
+    }
+    (Ix.Cert.Whir.AccTrailer.verifyIxCertAccDetachedElf trailerBytes coreBytes pol).map
+      (·.verifiedWhir.header)
+  verifyIxFfiAccBytes := fun trailerBytes coreBinaryBytes cliPol =>
+    let pol : Ix.Cert.Whir.AccTrailer.IxFfiAccPolicy := {
+      requireZk := cliPol.requireZk
+      expectedFfiExport? := cliPol.expectedFfiExport?
+      expectedAbiSignature? := cliPol.expectedAbiSignature?
+      expectedSandboxManifest? := cliPol.expectedSandboxManifest?
+      expectedPinnedVk := cliPol.expectedPinnedVk
+    }
+    (Ix.Cert.Whir.AccTrailer.verifyIxFfiAcc trailerBytes coreBinaryBytes pol).map
+      (·.verifiedWhir.header)
 
 end Ix.Cli.PureStarkVerifierKernel

@@ -601,6 +601,14 @@ section Tests
 lean_lib Tests where
   moreLeanArgs := #["-Dcompiler.extract_closed=false"]
 
+/-- Pure-Lean Option D2 CertiWHIR v2 Lean↔Rust KAT & fail-closed suite (`Tests/Ix/WhirD2Tests.lean`). -/
+lean_exe «whir-d2-tests» where
+  root := `Tests.Ix.WhirD2Tests
+
+/-- Pure-Lean WHIR ACC `.ix.cert` (`E9 24`) & `.ixffi` (`E9 25`) E2E & tamper-rejection suite (`Tests/Ix/WhirAccTests.lean`). -/
+lean_exe «whir-acc-tests» where
+  root := `Tests.Ix.WhirAccTests
+
 /-- The certified entry's host cases (`Tests.Ix.Kernel.EntryCaseDefs`), built as a
 library of their own so that suites can import them at run time (some host cases
 are installed unchecked on purpose). -/

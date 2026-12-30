@@ -49,27 +49,6 @@ def main (args : List String) : IO UInt32 := do
       | IO.eprintln "usage: verify-con-ix [--claim <claim64.bin>] [--any-claim] [--pcc-legacy] [--ixon] <con-ix.elf>"
         return 1
     let image ← IO.FS.readBinFile ⟨exePath⟩
-    let isWhirAcc :=
-      match IxCC.X86.Exe.Thread.IxckShell.extractTrailerMultiPhdr image with
-      | .ok (_, trailerBytes) => IxCC.Exe.Cert.WhirAcc.isIxCertWhirAccPrefix trailerBytes
-      | .error _ => false
-    if isWhirAcc && !opts.pccLegacy then
-      match verifyConIxElfAccBytes image with
-      | .ok sum =>
-        if opts.ixonOut then
-          let rep := encodeVerifyReportE90F true 0 "verify-con-ix" exePath none
-            s!"accepted acc core={sum.coreSize}B trailer={sum.trailerSize}B phdrs={sum.phdrCount}"
-          (← IO.getStdout).write rep
-        else
-          IO.println s!"verify-con-ix: PASS ACC {exePath} (core={sum.coreSize} B, E9 24={sum.trailerSize} B, phdrs={sum.phdrCount}, seccomp={sum.seccompEnabled})"
-        return 0
-      | .error e =>
-        if opts.ixonOut then
-          let rep := encodeVerifyReportE90F false 1 "verify-con-ix" exePath none e
-          (← IO.getStdout).write rep
-        else
-          IO.eprintln s!"verify-con-ix: FAIL {e}"
-        return 1
     let expectedClaim? : Option IxCC.Crypto.B2M16.AddressV1 ←
       if opts.anyClaim then pure none
       else match opts.claimPath? with
@@ -80,6 +59,27 @@ def main (args : List String) : IO UInt32 := do
             IO.eprintln s!"verify-con-ix: expected 64-byte claim digest, got {bs.size}"
             return 1
           pure (some ⟨bs⟩)
+    let isWhirAcc :=
+      match IxCC.X86.Exe.Thread.IxckShell.extractTrailerMultiPhdr image with
+      | .ok (_, trailerBytes) => IxCC.Exe.Cert.WhirAcc.isIxCertWhirAccPrefix trailerBytes
+      | .error _ => false
+    if isWhirAcc && !opts.pccLegacy then
+      match verifyConIxElfAccBytes image expectedClaim? with
+      | .ok sum =>
+        if opts.ixonOut then
+          let rep := encodeVerifyReportE90F true 0 "verify-con-ix" exePath none
+            s!"accepted acc core={sum.coreSize}B trailer={sum.trailerSize}B phdrs={sum.phdrCount}"
+          (← IO.getStdout).write rep
+        else
+          IO.println s!"verify-con-ix: PASS ACC {exePath} (core={sum.coreSize} B, E9 24={sum.trailerSize} B, phdrs={sum.phdrCount}, seccomp={sum.seccompEnabled}, maxStack={sum.maxStackBytes})"
+        return 0
+      | .error e =>
+        if opts.ixonOut then
+          let rep := encodeVerifyReportE90F false 1 "verify-con-ix" exePath none e
+          (← IO.getStdout).write rep
+        else
+          IO.eprintln s!"verify-con-ix: FAIL {e}"
+        return 1
     match verifyConIxElfBytes image expectedClaim? with
     | .ok sum =>
       if opts.ixonOut then

@@ -97,6 +97,90 @@ private def readBytesInput (input : String) : IO ByteArray := do
     return bytes
   Compression.readProofFile input
 
+private def parseAccHexDigit (c : Char) : Option UInt8 :=
+  if '0' ≤ c && c ≤ '9' then some (UInt8.ofNat (c.toNat - '0'.toNat))
+  else if 'a' ≤ c && c ≤ 'f' then some (UInt8.ofNat (10 + c.toNat - 'a'.toNat))
+  else if 'A' ≤ c && c ≤ 'F' then some (UInt8.ofNat (10 + c.toNat - 'A'.toNat))
+  else none
+
+private def parseAccHex64? (s : String) : Option ByteArray :=
+  let cs := s.toList
+  if cs.length != 128 then none
+  else
+    let rec go : List Char → List UInt8 → Option (List UInt8)
+      | [], acc => some acc.reverse
+      | hi :: lo :: rest, acc => do
+        let h ← parseAccHexDigit hi
+        let l ← parseAccHexDigit lo
+        go rest ((h * 16 + l) :: acc)
+      | _, _ => none
+    (go cs []).map fun bs => ByteArray.mk bs.toArray
+
+private def readDigest64Flag (flagName path : String) : IO ByteArray := do
+  let bs ← IO.FS.readBinFile ⟨path⟩
+  if bs.size != 64 then
+    throw <| IO.userError s!"--{flagName} {path} must be exactly 64 bytes, got {bs.size}"
+  return bs
+
+private def resolveAccPolicy (p : Cli.Parsed) (v7b : PureStarkVerifier.V7Backend) :
+    IO PureStarkVerifier.AccCliPolicy := do
+  let mut pol : PureStarkVerifier.AccCliPolicy := {}
+  if p.hasFlag "acc-require-zk" then
+    pol := { pol with requireZk := true }
+  if let some maskFlag := p.flag? "acc-syscall-mask" then
+    let maskNat := maskFlag.as! Nat
+    if maskNat ≥ 0xFFFFFFFFFFFFFFFF then
+      throw <| IO.userError "--acc-syscall-mask refuses unconstrained u64::MAX wildcard"
+    pol := { pol with allowedSyscallMask := UInt64.ofNat maskNat }
+  if let some stackFlag := p.flag? "acc-max-stack" then
+    let stackNat := stackFlag.as! Nat
+    if stackNat == 0 || stackNat ≥ 0xFFFFFFFFFFFFFFFF then
+      throw <| IO.userError "--acc-max-stack must be a bounded non-zero byte ceiling (< u64::MAX)"
+    pol := { pol with maxStackBytes := UInt64.ofNat stackNat }
+  if let some vkFlag := p.flag? "acc-vk" then
+    let spec := vkFlag.as! String
+    if let some prog := Ix.Cert.Whir.PinnedAggrV7Program.ofProgramName? spec then
+      pol := { pol with expectedPinnedVk := prog.vkDigest64.toBytes }
+    else if let some hex64 := parseAccHex64? spec then
+      pol := { pol with expectedPinnedVk := hex64 }
+    else
+      let raw ← IO.FS.readBinFile ⟨spec⟩
+      if raw.size == 64 then
+        pol := { pol with expectedPinnedVk := raw }
+      else
+        let auth64 ← IO.ofExcept (v7b.vkAuthDigest64OfKeyBytes raw)
+        pol := { pol with expectedPinnedVk := auth64 }
+  else if let some aggrVkFlag := p.flag? "aggr-vk" then
+    let raw ← readBytesInput (aggrVkFlag.as! String)
+    let auth64 ← IO.ofExcept (v7b.vkAuthDigest64OfKeyBytes raw)
+    pol := { pol with expectedPinnedVk := auth64 }
+  else if let some backendFlag := p.flag? "backend" then
+    match backendFlag.as! String with
+    | "ixvm-c" =>
+      pol := { pol with expectedPinnedVk := Ix.Cert.Whir.PinnedAggrV7Program.hop25Tiling2V7C.vkDigest64.toBytes }
+    | "ixvm-a" =>
+      pol := { pol with expectedPinnedVk := Ix.Cert.Whir.PinnedAggrV7Program.hop25Tiling2V7A.vkDigest64.toBytes }
+    | _ => pure ()
+  if let some srcFlag := p.flag? "acc-source-root" then
+    pol := { pol with expectedSourceRoot? := some (← readDigest64Flag "acc-source-root" (srcFlag.as! String)) }
+  if let some claimFlag := p.flag? "acc-claim" then
+    pol := { pol with expectedNoteRoot? := some (← readDigest64Flag "acc-claim" (claimFlag.as! String)) }
+  if let some profFlag := p.flag? "acc-profile" then
+    let v := profFlag.as! Nat
+    if v ≥ 2 ^ 32 then
+      throw <| IO.userError "--acc-profile must fit in UInt32"
+    pol := { pol with expectedCompilerProfile? := some (UInt32.ofNat v) }
+  if let some abiFlag := p.flag? "acc-abi" then
+    let v := abiFlag.as! Nat
+    if v ≥ 2 ^ 32 then
+      throw <| IO.userError "--acc-abi must fit in UInt32"
+    pol := { pol with expectedAbiTag? := some (UInt32.ofNat v) }
+  return pol
+
+private def hasAnyAccFlag (p : Cli.Parsed) : Bool :=
+  #["acc-binary", "acc-vk", "acc-require-zk", "acc-syscall-mask", "acc-max-stack",
+    "acc-source-root", "acc-claim", "acc-profile", "acc-abi"].any p.hasFlag
+
 private def verifyL3Inputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO UInt32 := do
   try
     unless p.hasFlag "l3-verifier" && p.hasFlag "l3-verifier-digest" do
@@ -459,37 +543,84 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       emitVerifyReport true report
     else
       return rc
+  -- Reject `--acc-*` flags when combined with incompatible STARK/aggregate/partition modes (`P2-2`).
+  if hasAnyAccFlag p && (p.hasFlag "dynamic-claim" || p.hasFlag "aggregate" || p.hasFlag "partition-only") then
+    return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+      "--acc-* flags cannot be combined with --aggregate, --partition-only, or --dynamic-claim"
   if p.hasFlag "dynamic-claim" then
     return ← finishCode .R40 (← verifyDynamicInputs p vcfg devMode)
-  -- Detect WHIR ACC `.ix.cert` (`E9 24 00 06`) and `.ixffi` (`E9 25 00 06`) trailers and
-  -- verify them purely in Lean via `Ix.Cert.Whir.AccTrailer` / `BoundVerifier` (`O(1)` ACC mode).
+  -- Detect WHIR ACC self-contained `ELF64 || 0xCC-sled || E9 24` binaries as well as detached
+  -- `.ix.cert` (`E9 24 00 06`) and `.ixffi` (`E9 25 00 06`) trailers, verifying purely in Lean
+  -- via `Ix.Cert.Whir.AccTrailer` / `BoundVerifier` under explicit pinned-VK & bounded policy.
   if !p.hasFlag "aggregate" && !p.hasFlag "partition-only" then
     let accInputs := p.variableArgsAs! String
     let accBinFlag? := (p.flag? "acc-binary").map (·.as! String)
     let mut anyAcc := false
     let mut allAcc := !accInputs.isEmpty
+    let mut anyElf := false
+    let mut allElf := !accInputs.isEmpty
     for input in accInputs do
       if let .ok rawBytes ← (readBytesInput input).toBaseIO then
-        if PureStarkVerifier.isIxCertWhirAccHeader rawBytes ||
-            PureStarkVerifier.isIxFfiWhirAccHeader rawBytes then
-          anyAcc := true
-        else
-          allAcc := false
+        let isTrailer := PureStarkVerifier.isIxCertWhirAccHeader rawBytes ||
+          PureStarkVerifier.isIxFfiWhirAccHeader rawBytes
+        let isElf := PureStarkVerifier.isElf64Header rawBytes
+        if isTrailer then anyAcc := true else allAcc := false
+        if isElf then anyElf := true else allElf := false
       else
         allAcc := false
-    if anyAcc || accBinFlag?.isSome then
+        allElf := false
+    if anyAcc || anyElf || hasAnyAccFlag p then
+      let some v7b := vcfg.hooks.pureV7Stark?
+        | return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
+            "pure-Lean Option D2 WHIR ACC verifier backend is not configured"
+      let accPol ← try resolveAccPolicy p v7b
+        catch err =>
+          return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage (toString err)
+      -- Mode 1: Direct self-contained `ELF64 || 0xCC-sled || E9 24` binary via
+      -- `ix verify --acc-binary <app.elf>` (no positional trailer) or `ix verify <app.elf>`.
       if accInputs.isEmpty then
-        return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
-          "--acc-binary requires at least one WHIR ACC .ix.cert (E9 24) or .ixffi (E9 25) trailer file"
+        let some elfPath := accBinFlag?
+          | return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+              "WHIR ACC flags require either `--acc-binary <app.elf>` (self-contained ELF64 || E9 24) or `--acc-binary <core-or-ffi> <trailer>`"
+        let elfBytes ← try IO.FS.readBinFile ⟨elfPath⟩
+          catch err =>
+            return ← emitVerifyError ixonMode toolName elfPath .usage exitUsage
+              s!"failed to read --acc-binary {elfPath}: {err}"
+        match v7b.verifyIxCertAccElfBytes elfBytes accPol with
+        | .error err =>
+          return ← emitVerifyError ixonMode toolName elfPath .verifierRejected exitError err
+        | .ok hdr =>
+          let pathId : AcceptPathId := if hdr.zk then .R30 else .R27
+          if !ixonMode then
+            let modeLabel := if hdr.zk then "F9 05 ZK" else "F9 04 transparent"
+            IO.println s!"ok: ELF64 .ix.cert WHIR ACC (E9 24) {elfPath} verified ({elfBytes.size} B, {modeLabel}, preset={hdr.preset.name}, m={hdr.logN}, seccomp={accPol.requireSeccomp})"
+          return ← finishCode pathId exitOk "ELF64 WHIR ACC verification succeeded"
+      if anyElf then
+        if !allElf || accBinFlag?.isSome then
+          return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
+            "pass self-contained ELF64 || E9 24 binaries directly (without mixing trailers or extra --acc-binary)"
+        let mut lastPathId : AcceptPathId := .R27
+        for elfPath in accInputs do
+          let elfBytes ← try IO.FS.readBinFile ⟨elfPath⟩
+            catch err =>
+              return ← emitVerifyError ixonMode toolName elfPath .usage exitUsage
+                s!"failed to read ELF64 WHIR ACC binary {elfPath}: {err}"
+          match v7b.verifyIxCertAccElfBytes elfBytes accPol with
+          | .error err =>
+            return ← emitVerifyError ixonMode toolName elfPath .verifierRejected exitError err
+          | .ok hdr =>
+            lastPathId := if hdr.zk then .R30 else .R27
+            if !ixonMode then
+              let modeLabel := if hdr.zk then "F9 05 ZK" else "F9 04 transparent"
+              IO.println s!"ok: ELF64 .ix.cert WHIR ACC (E9 24) {elfPath} verified ({elfBytes.size} B, {modeLabel}, preset={hdr.preset.name}, m={hdr.logN}, seccomp={accPol.requireSeccomp})"
+        return ← finishCode lastPathId exitOk "ELF64 WHIR ACC verification succeeded"
+      -- Mode 2: Detached `.ix.cert` (`E9 24`) or `.ixffi` (`E9 25`) trailer + `--acc-binary`.
       if !allAcc then
         return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
           "cannot mix WHIR ACC trailers (E9 24 / E9 25) with non-ACC proof inputs in one `ix verify` call"
       let some binPath := accBinFlag?
         | return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
-            "WHIR ACC trailer verification requires `--acc-binary <binary-or-ffi-blob>` to bind B2M16 core digest"
-      let some v7b := vcfg.hooks.pureV7Stark?
-        | return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
-            "pure-Lean Option D2 WHIR ACC verifier backend is not configured"
+            "detached WHIR ACC trailer verification requires `--acc-binary <elf-core-or-ffi-blob>` to bind B2M16 core digest"
       let binBytes ← try IO.FS.readBinFile ⟨binPath⟩
         catch err =>
           return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
@@ -501,8 +632,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
             return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
         let isFfi := PureStarkVerifier.isIxFfiWhirAccHeader rawBytes
         let res :=
-          if isFfi then v7b.verifyIxFfiAccBytes rawBytes binBytes
-          else v7b.verifyIxCertAccBytes rawBytes binBytes
+          if isFfi then v7b.verifyIxFfiAccBytes rawBytes binBytes accPol
+          else v7b.verifyIxCertAccBytes rawBytes binBytes accPol
         match res with
         | .error err =>
           return ← emitVerifyError ixonMode toolName input .verifierRejected exitError err
@@ -687,7 +818,15 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
   natFlag "structural-above" "With `--aggregate --ixes`: structural join threshold (default 0; must match proving).",
   boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index.",
-  strFlag "acc-binary" "Path to binary core or FFI blob verified against a WHIR ACC `.ix.cert` (`E9 24`) or `.ixffi` (`E9 25`) trailer."
+  strFlag "acc-binary" "Path to self-contained ELF64 || E9 24 WHIR ACC executable, detached ELF64 core, or .ixffi binary blob.",
+  strFlag "acc-vk" "Pinned Option 1A inner VK program name (default hop25-tiling2-v7-a), 128-hex digest, or 64-byte/VK file for WHIR ACC verification.",
+  boolFlag "acc-require-zk" "Require F9 05 ZOOK MSB ZK proof mode on WHIR ACC trailers.",
+  natFlag "acc-syscall-mask" "Bounded post-seccomp allowed syscall bitmask for .ix.cert WHIR ACC (default 0x3F; refuses u64::MAX).",
+  natFlag "acc-max-stack" "Bounded maximum stack ceiling in bytes for .ix.cert WHIR ACC (default 16 MiB; refuses 0 or u64::MAX).",
+  strFlag "acc-source-root" "Optional 64-byte expected sourceRootB2M16 file for .ix.cert WHIR ACC.",
+  strFlag "acc-claim" "Optional 64-byte expected PT_NOTE provenance claim digest file for ELF64 .ix.cert WHIR ACC.",
+  natFlag "acc-profile" "Optional expected UInt32 compilerProfileTag for .ix.cert WHIR ACC.",
+  natFlag "acc-abi" "Optional expected UInt32 abiTag for .ix.cert WHIR ACC."
 ]
 
 private def devVerifySpecificFlags : Array Cli.Flag := #[

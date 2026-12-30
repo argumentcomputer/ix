@@ -64,6 +64,25 @@ structure Backend where
     ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
     Nat → Nat → Nat → Except String Ep1VerifiedSummary
 
+/-- Explicit fail-closed CLI admission policy for `.ix.cert` (`E9 24`) & `.ixffi` (`E9 25`)
+WHIR ACC verification. Defaults pin `hop25-tiling2-v7-a-vk64`, `seccompEnabled = true`,
+unique `PT_NOTE`, certified ConIx syscall mask `0x3F`, and `16 MiB` stack ceiling. -/
+structure AccCliPolicy where
+  requireZk                : Bool := false
+  requireSeccomp           : Bool := true
+  requireUniquePtNote      : Bool := true
+  allowedSyscallMask       : UInt64 := 0x0000_0000_0000_003F
+  maxStackBytes            : UInt64 := 16777216
+  expectedPinnedVk         : ByteArray :=
+    Ix.Cert.Whir.PinnedAggrV7Program.hop25Tiling2V7A.vkDigest64.toBytes
+  expectedSourceRoot?      : Option ByteArray := none
+  expectedNoteRoot?        : Option ByteArray := none
+  expectedCompilerProfile? : Option UInt32 := none
+  expectedAbiTag?          : Option UInt32 := none
+  expectedFfiExport?       : Option ByteArray := none
+  expectedAbiSignature?    : Option ByteArray := none
+  expectedSandboxManifest? : Option ByteArray := none
+
 /-- Executable pure-Lean Protocol `v7` (`F9 00`), `v7-zk` (`F9 02`), and `CertiWHIR`
 (`F9 04` / `F9 05`) verifier backend (implemented by `Ix.Cert.MultiStark.V7PureVerifier` on
 `Cryptix.CertiFRI` + `Cryptix.CertiWHIR`; zero mutable state, zero FFI). In Ix 0.6.0,
@@ -82,10 +101,19 @@ structure V7Backend where
     fun _ => .error "pure-Lean Option 1A v7VkAuthDigest64OfKeyBytes backend is not configured"
   hop25NarrowClaimsBytes : UInt64 → ByteArray → Except String ByteArray :=
     fun _ _ => .error "pure-Lean Hop 2.5 hop25NarrowClaimsBytes backend is not configured"
-  verifyIxCertAccBytes : ByteArray → ByteArray → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
-    fun _ _ => .error "pure-Lean WHIR ACC .ix.cert (E9 24) verifier backend is not configured"
-  verifyIxFfiAccBytes : ByteArray → ByteArray → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
-    fun _ _ => .error "pure-Lean WHIR ACC .ixffi (E9 25) verifier backend is not configured"
+  verifyIxCertAccElfBytes : ByteArray → AccCliPolicy → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
+    fun _ _ => .error "pure-Lean WHIR ACC ELF64 .ix.cert (E9 24) verifier backend is not configured"
+  verifyIxCertAccBytes : ByteArray → ByteArray → AccCliPolicy → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
+    fun _ _ _ => .error "pure-Lean WHIR ACC .ix.cert (E9 24) verifier backend is not configured"
+  verifyIxFfiAccBytes : ByteArray → ByteArray → AccCliPolicy → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
+    fun _ _ _ => .error "pure-Lean WHIR ACC .ixffi (E9 25) verifier backend is not configured"
+
+/-- True iff `bytes` begins with an ELF64 little-endian magic header (`0x7F 'E' 'L' 'F'`, class=2, data=1). -/
+def isElf64Header (bytes : ByteArray) : Bool :=
+  bytes.size ≥ 64 &&
+  bytes.get! 0 == 0x7F && bytes.get! 1 == 0x45 &&
+  bytes.get! 2 == 0x4C && bytes.get! 3 == 0x46 &&
+  bytes.get! 4 == 2 && bytes.get! 5 == 1
 
 /-- True iff `bytes` begins with the 4-byte `.ix.cert` WHIR ACC header `[0xE9, 0x24, 0x00, 0x06]`. -/
 def isIxCertWhirAccHeader (bytes : ByteArray) : Bool :=

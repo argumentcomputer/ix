@@ -250,6 +250,17 @@ def verifyConIxElfBytes (image : ByteArray)
   checkExpectedCoreRoot sum.coreRoot.hash expectedCoreRoot?
   pure sum
 
+/-- Explicit bounded admission policy for `verifyConIxElfAccBytes` (`E9 24 00 06`). -/
+structure ConIxAccPolicy where
+  requireZk                : Bool := false
+  maxStackBytes            : UInt64 := 16777216
+  allowedSyscallMask       : UInt64 := ixckAllowedSyscallMask
+  expectedSourceRoot?      : Option ByteArray := none
+  expectedCompilerProfile? : Option UInt32 := none
+  expectedAbiTag?          : Option UInt32 := none
+  expectedPinnedVk?        : Option ByteArray := none
+  deriving BEq, DecidableEq, Inhabited
+
 /-- Verified metadata returned by `verifyConIxElfAccBytes` for WHIR ACC (`E9 24 00 06`) binaries. -/
 structure ConIxAccVerifySummary where
   coreSize           : Nat
@@ -257,20 +268,25 @@ structure ConIxAccVerifySummary where
   phdrCount          : Nat
   coreRoot           : ByteArray
   sourceRoot         : ByteArray
+  noteProvenanceRoot : Crypto.B2M16.AddressV1
   statementDigest64  : ByteArray
   proofMode          : IxCC.Exe.Cert.WhirAcc.AccProofMode
   compilerProfileTag : UInt32
   abiTag             : UInt32
   seccompEnabled     : Bool
   allowedSyscallMask : UInt64
+  maxStackBytes      : UInt64
   deriving BEq, DecidableEq, Inhabited
 
 /-- Pure-Lean verifier for a static `con-ix` `ELF64 || 0xCC-sled || .ix.cert(E9 24 00 06)`
 WHIR ACC executable: enforces all static W^X / zero-`PT_INTERP` / zero-`PT_DYNAMIC` /
-`env_region` / RX stub / `0xCC` sled / `B2M16(zeroShdr(core))` / seccomp invariants AND
-delegates the Option D2 v2 `CertiWHIR` proof to `whirVerify` (fail-closed by default unless
-bound Option D2 verification is supplied via `ix verify --acc-binary`). -/
+`env_region` / unique `PT_NOTE` provenance / RX stub / `0xCC` sled / `B2M16(zeroShdr(core))` /
+seccomp / bounded syscall & stack / optional claim & metadata invariants AND delegates the
+Option D2 v2 `CertiWHIR` proof to `whirVerify` (fail-closed by default in standalone `IxCC`;
+full cryptographic Option D2 v2 verification runs via `ix verify --acc-binary <con-ix-acc.elf>`). -/
 def verifyConIxElfAccBytes (image : ByteArray)
+    (expectedClaim? : Option Crypto.B2M16.AddressV1 := some conIxClaimRoot)
+    (accPolicy : ConIxAccPolicy := {})
     (whirVerify : IxCC.Exe.Cert.WhirAcc.WhirBoundVerifierFn :=
       IxCC.Exe.Cert.WhirAcc.failClosedWhirBoundVerifier)
     (expectedCoreRoot? : Option ByteArray := none) :
@@ -282,6 +298,13 @@ def verifyConIxElfAccBytes (image : ByteArray)
     | throw "verify-con-ix: unreadable ELF64 program headers"
   if !checkConIxElfLayout coreSz elfView then
     throw "verify-con-ix: ELF64 violates static W^X / zero-PT_INTERP / zero-PT_DYNAMIC / env_region layout"
+  let some noteRoot := extractB2m16NoteDigest core elfView.programs
+    | throw "verify-con-ix: missing, duplicate (>1), or invalid 64-byte B2M16 PT_NOTE provenance"
+  match expectedClaim? with
+  | some exp =>
+      if noteRoot != exp then
+        throw "verify-con-ix: PT_NOTE provenance digest does not match expected ConIx claim digest"
+  | none => pure ()
   let some rxPh := elfView.programs.find? (isRxLoadSegment coreSz)
     | throw "verify-con-ix: missing RX PT_LOAD segment"
   let rxEnd := rxPh.offset + rxPh.fileSize
@@ -291,10 +314,26 @@ def verifyConIxElfAccBytes (image : ByteArray)
     throw "verify-con-ix: RX PT_LOAD missing certified ldmxcsr 0x1F80 stub"
   let (trailer, stmtDig) ←
     IxCC.Exe.Cert.WhirAcc.verifyIxCertAccAgainstElfWith image coreSz trailerBytes whirVerify
+  if accPolicy.requireZk && !trailer.proofMode.isZk then
+    throw "verify-con-ix: WHIR ACC policy requires F9 05 ZK proof mode"
   if !trailer.statement.seccompPolicy.seccompEnabled then
     throw "verify-con-ix: WHIR ACC seccompEnabled must be true"
-  if (trailer.statement.seccompPolicy.allowedSyscallMask &&& (~~~ixckAllowedSyscallMask)) != 0 then
+  if (trailer.statement.seccompPolicy.allowedSyscallMask &&& (~~~accPolicy.allowedSyscallMask)) != 0 then
     throw "verify-con-ix: WHIR ACC allowedSyscallMask exceeds certified ConIx allowlist"
+  if accPolicy.maxStackBytes == 0 || trailer.statement.seccompPolicy.maxStackBytes > accPolicy.maxStackBytes then
+    throw "verify-con-ix: WHIR ACC maxStackBytes exceeds policy ceiling"
+  if let some expSrc := accPolicy.expectedSourceRoot? then
+    if trailer.statement.sourceRootB2M16 != expSrc then
+      throw "verify-con-ix: WHIR ACC sourceRootB2M16 does not match policy"
+  if let some expProf := accPolicy.expectedCompilerProfile? then
+    if trailer.statement.compilerProfileTag != expProf then
+      throw "verify-con-ix: WHIR ACC compilerProfileTag does not match policy"
+  if let some expAbi := accPolicy.expectedAbiTag? then
+    if trailer.statement.abiTag != expAbi then
+      throw "verify-con-ix: WHIR ACC abiTag does not match policy"
+  if let some expVk := accPolicy.expectedPinnedVk? then
+    if trailer.pinnedVkDigest64 != expVk then
+      throw "verify-con-ix: WHIR ACC pinnedVkDigest64 does not match expected pinned VK"
   checkExpectedCoreRoot trailer.statement.binaryCoreB2M16 expectedCoreRoot?
   pure {
     coreSize := coreSz
@@ -302,12 +341,14 @@ def verifyConIxElfAccBytes (image : ByteArray)
     phdrCount := elfView.programs.length
     coreRoot := trailer.statement.binaryCoreB2M16
     sourceRoot := trailer.statement.sourceRootB2M16
+    noteProvenanceRoot := noteRoot
     statementDigest64 := stmtDig
     proofMode := trailer.proofMode
     compilerProfileTag := trailer.statement.compilerProfileTag
     abiTag := trailer.statement.abiTag
     seccompEnabled := trailer.statement.seccompPolicy.seccompEnabled
     allowedSyscallMask := trailer.statement.seccompPolicy.allowedSyscallMask
+    maxStackBytes := trailer.statement.seccompPolicy.maxStackBytes
   }
 
 /-- Deterministic exit code for standalone `verify-con-ix` (`0` = accepted, `1` = rejected). -/
