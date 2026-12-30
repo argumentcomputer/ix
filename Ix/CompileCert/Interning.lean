@@ -196,15 +196,15 @@ theorem checkedTableCount_value (table : String) (count : Nat)
 
 /-- An address that is not 32 bytes wide is refused, the state unchanged. -/
 theorem internRef_narrow (address : Address) (context : CompileEnv × BlockEnv) (state : BlockState)
-    (narrow : address.hash.size ≠ 32) :
+    (narrow : address.hash.size ≠ 64) :
     ∃ e, rawRun (internRef address) context state = (.error e, state) := by
-  have ne : (address.hash.size != 32) = true := bne_iff_ne.2 narrow
+  have ne : (address.hash.size != 64) = true := bne_iff_ne.2 narrow
   unfold internRef
   simp only [ne, ↓reduceIte, rawRun_bind]
   exact ⟨_, rfl⟩
 
 theorem internRef_hit (address : Address) (context : CompileEnv × BlockEnv)
-    (state : BlockState) {index : UInt64} (wide : address.hash.size = 32)
+    (state : BlockState) {index : UInt64} (wide : address.hash.size = 64)
     (found : state.refsIndex.get? address = some index) :
     rawRun (internRef address) context state = (.ok index, state) := by
   have contains : state.refsIndex.contains address = true := by
@@ -213,7 +213,7 @@ theorem internRef_hit (address : Address) (context : CompileEnv × BlockEnv)
     rw [found]
     rfl
   unfold internRef
-  simp only [show (address.hash.size != 32) = false by simp [wide], Bool.false_eq_true, ↓reduceIte]
+  simp only [show (address.hash.size != 64) = false by simp [wide], Bool.false_eq_true, ↓reduceIte]
   simp only [rawRun_bind, rawRun_get]
   by_cases full : state.refs.size + 1 ≥ UInt64.size
   all_goals
@@ -221,7 +221,7 @@ theorem internRef_hit (address : Address) (context : CompileEnv × BlockEnv)
       Bool.false_eq_true, rawRun_modifyGet, BlockState.internRef, found]
 
 theorem internRef_miss (address : Address) (context : CompileEnv × BlockEnv)
-    (state : BlockState) (wide : address.hash.size = 32) (miss : state.refsIndex.get? address = none) :
+    (state : BlockState) (wide : address.hash.size = 64) (miss : state.refsIndex.get? address = none) :
     rawRun (internRef address) context state =
       if state.refs.size + 1 < UInt64.size then
         (.ok state.refs.size.toUInt64,
@@ -235,7 +235,7 @@ theorem internRef_miss (address : Address) (context : CompileEnv × BlockEnv)
     rw [miss]
     rfl
   unfold internRef
-  simp only [show (address.hash.size != 32) = false by simp [wide], Bool.false_eq_true, ↓reduceIte]
+  simp only [show (address.hash.size != 64) = false by simp [wide], Bool.false_eq_true, ↓reduceIte]
   simp only [rawRun_bind, rawRun_get]
   by_cases room : state.refs.size + 1 < UInt64.size
   · have full : ¬ state.refs.size + 1 ≥ UInt64.size := by omega
@@ -253,7 +253,7 @@ theorem internRef_correct (address : Address) (context : CompileEnv × BlockEnv)
     let result := rawRun (internRef address) context state
     RefIndexSound result.2 ∧ Retains state.refs result.2.refs ∧
       ∀ index, result.1 = .ok index → result.2.refs[index.toNat]? = some address := by
-  by_cases wide : address.hash.size = 32
+  by_cases wide : address.hash.size = 64
   case neg =>
     obtain ⟨e, h⟩ := internRef_narrow address context state wide
     simp only [h]
@@ -288,7 +288,7 @@ theorem internRef_correct (address : Address) (context : CompileEnv × BlockEnv)
 theorem internRef_tables (address : Address) (context : CompileEnv × BlockEnv) (state : BlockState) :
     let after := (rawRun (internRef address) context state).2
     after.univs = state.univs ∧ after.blockBlobs = state.blockBlobs ∧ after.exprCache = state.exprCache := by
-  by_cases wide : address.hash.size = 32
+  by_cases wide : address.hash.size = 64
   case neg =>
     obtain ⟨e, h⟩ := internRef_narrow address context state wide
     simp only [h]
@@ -312,7 +312,7 @@ theorem internRef_reading {md : Mode} (address : Address) (compileContext : Comp
         (rawRun (internRef address) compileContext state).2).ecx := by
   have tables := internRef_tables address compileContext state
   apply ExpressionRead.blockReader_growth_tables context param self
-  · by_cases wide : address.hash.size = 32
+  · by_cases wide : address.hash.size = 64
     case neg =>
       obtain ⟨e, h⟩ := internRef_narrow address compileContext state wide
       rw [h]

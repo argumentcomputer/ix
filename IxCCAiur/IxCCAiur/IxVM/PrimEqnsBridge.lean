@@ -1,6 +1,6 @@
 import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Rules.Inversion
 import IxCK.Kernel.Verify.Circuit
@@ -3916,13 +3916,13 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : ByteList}
     (h : verifyBindingStore s validator payload = 1) :
     validator = 3 ∧
-    ∃ (pSpec pBind : ParseAddrWords) (rt : WRoleTable) (st : LoadedEnv)
+    ∃ (pSpec pBind : ParseAddr64) (rt : WRoleTable) (st : LoadedEnv)
       (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
       (ctx : FinalEnv .anon) (env : Env .anon),
-      parseAddrWords payload = pSpec ∧
+      parseAddr64 payload = pSpec ∧
       pSpec.ok = true ∧
-      pSpec.addr = specDigestWords ∧
-      parseAddrWords pSpec.rest = pBind ∧
+      pSpec.addr = specDigest64 ∧
+      parseAddr64 pSpec.rest = pBind ∧
       pBind.ok = true ∧
       pBind.rest = .nil ∧
       loadRoleTableStore s pBind.addr = some rt ∧
@@ -3933,7 +3933,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
         (listAppendWorkItem (mkWorkItems false (bindingAddrs rt.bound))
           (mkWorkItems false (collectEvProofAddrs rt.evidence)))
         .empty default = some st ∧
-      buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk) ∧
+      buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk) ∧
       runCertifiedKernelTrie preOk ev ds = some (ctx, env) ∧
       FinalTrieInv ctx.trie ∧
       ctx.trie.WF ∧
@@ -3951,7 +3951,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
        checkBindingRoleShapesFO ctx = true ∧
        checkRoleEquationsStrict ctx rt ev = true ∧
        checkBindingRoleShapesMinFinal ctx = true) ∧
-      seedsStored rt blake3PureWords st ctx.trie (nonInertBindingAddrs rt.bound) = true ∧
+      seedsStored rt b2m16PureAddr64 st ctx.trie (nonInertBindingAddrs rt.bound) = true ∧
       BindingRoleShapes env ∧
       PrimEqnEnv env ∧
       PrimEqnEnv env.eraseThmVals ∧
@@ -3963,14 +3963,16 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
   | true =>
     rw [hval] at h; dsimp only at h
     have hvalEq : validator = 3 := Nat.eq_of_beq_eq_true hval
-    set pSpec := parseAddrWords payload with hpSpec
-    cases hsp : pSpec.ok && digestWordsEq pSpec.addr specDigestWords with
+    let pSpec := parseAddr64 payload
+    have hpSpec : pSpec = parseAddr64 payload := rfl
+    cases hsp : pSpec.ok && addr64Eq pSpec.addr specDigest64 with
     | false => rw [hsp] at h; exact nomatch h
     | true =>
       rw [hsp] at h; dsimp only at h
       obtain ⟨hSpecOk, hSpecEq⟩ := (Bool.and_eq_true _ _).mp hsp
-      have hSpecAddr : pSpec.addr = specDigestWords := digestWordsEq_eq_true hSpecEq
-      set pBind := parseAddrWords pSpec.rest with hpBind
+      have hSpecAddr : pSpec.addr = specDigest64 := addr64Eq_eq_true hSpecEq
+      let pBind := parseAddr64 pSpec.rest
+      have hpBind : pBind = parseAddr64 pSpec.rest := rfl
       cases hbo : pBind.ok with
       | false => rw [hbo] at h; exact nomatch h
       | true =>
@@ -3994,7 +3996,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
               | none => rw [hcol] at h; exact nomatch h
               | some st =>
                 rw [hcol] at h; dsimp only at h
-                cases hbd : buildDeclsFromLoaded rt blake3PureWords st with
+                cases hbd : buildDeclsFromLoaded rt b2m16PureAddr64 st with
                 | none => rw [hbd] at h; exact nomatch h
                 | some bd =>
                   obtain ⟨ds, ev, preOk⟩ := bd
@@ -4016,11 +4018,11 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
                         | false => rw [hshFO] at h; exact nomatch h
                         | true =>
                           rw [hshFO] at h; dsimp only at h
-                          cases hseeds : seedsStored rt blake3PureWords st ctx.trie (nonInertBindingAddrs rt.bound) with
+                          cases hseeds : seedsStored rt b2m16PureAddr64 st ctx.trie (nonInertBindingAddrs rt.bound) with
                           | false => rw [hseeds] at h; exact nomatch h
                           | true =>
                             rw [hseeds] at h; dsimp only at h
-                            cases hrk : checkRoleBindingKinds rt blake3PureWords st rt.bound with
+                            cases hrk : checkRoleBindingKinds rt b2m16PureAddr64 st rt.bound with
                             | false => rw [hrk] at h; exact nomatch h
                             | true =>
                             obtain ⟨htinv, hfa, hfind, hwf, hsc, hrc, hnop, hm, hprim⟩ :=
@@ -4046,7 +4048,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
                               primEqnEnv_eraseThmVals_of_checkRoleEquationsStrict_of_allEqnsBound
                                 hm hfa hwfT hfind hwf hrc hnop hprim hprimND hstr hall hmin hstrict
                             exact ⟨hvalEq, pSpec, pBind, rt, st, ds, ev, preOk, ctx, env,
-                              hpSpec.symm, hSpecOk, hSpecAddr, hpBind.symm, hbo, hbr, hrt, hallB,
+                              hpSpec, hSpecOk, hSpecAddr, hpBind, hbo, hbr, hrt, hallB,
                               hallR, hall, hcol, hbd, hrun, htinv, hwfT, hprimNone, hfa, hfind,
                               hwf, hsc, hrc, hnop, hm, hprim,
                               ⟨hchkFO, hstr, hshFO, hstrict, hmin⟩, hseeds,

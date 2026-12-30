@@ -1065,7 +1065,8 @@ def finalize (backend : Backend) (source : Lean.Environment)
     let emitted ← IO.ofExcept (generated.emit limits merged
       (roleStore? := some (supportStore.records[·]?))
       (sourceAddrs? := some mergedNames))
-    let _ ← IO.wait (← IO.asTask (prio := .dedicated) (dropCheckedStore supportStore))
+    -- A dedicated task that only drops the store: it waits on no other task.
+    let _ ← IO.asTask (prio := .dedicated) (dropCheckedStore supportStore)
     unless emitted.roleBinding.isSome do
       throw (IO.userError "artifact finalization: missing emitted role binding")
     -- `Generated.emit` does not modify `named`, so `mergedNames` remains current
@@ -1091,24 +1092,6 @@ def writeAtomic (path : System.FilePath) (bytes : ByteArray) : IO Unit := do
     handle.write bytes
     handle.flush
     IO.FS.rename temporary path
-  finally
-    if ← temporary.pathExists then IO.FS.removeFile temporary
-
-/-- Stream an `Ixon.Env` (with optional §7 `CircuitMeta`) directly into a
-temporary file beside `path`, flushing and atomically renaming on success. -/
-def writeEnvAtomic (path : System.FilePath) (env : Ixon.Env)
-    (circuitMeta? : Option Ixon.CircuitMeta := none) (workers : Nat := 16) :
-    IO (Except String Nat) := do
-  let nonce ← IO.rand 0 18446744073709551615
-  let temporary := System.FilePath.mk (path.toString ++ s!".binding-{nonce}")
-  let handle ← IO.FS.Handle.mk temporary .writeNew
-  try
-    match ← Ixon.writeEnvWithCircuitMeta handle env circuitMeta? workers with
-    | .error e => return .error e
-    | .ok n =>
-      handle.flush
-      IO.FS.rename temporary path
-      return .ok n
   finally
     if ← temporary.pathExists then IO.FS.removeFile temporary
 

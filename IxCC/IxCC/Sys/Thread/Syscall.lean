@@ -42,6 +42,8 @@ open IxCC.X86.Exe.Process
 
 /-- Linux x86-64 `write(2)` syscall number. -/
 def nrWrite : Nat := 1
+/-- Linux x86-64 `madvise(2)` syscall number. -/
+def nrMadvise : Nat := 28
 /-- Linux x86-64 `clone(2)` syscall number. -/
 def nrClone : Nat := 56
 /-- Linux x86-64 `_exit(2)` (single-thread exit) syscall number. -/
@@ -82,6 +84,12 @@ def futexWait : Nat := 0
 /-- `<linux/futex.h>` `FUTEX_WAIT_PRIVATE`. -/
 def futexWaitPrivate : Nat := 128
 
+/-- `<linux/mman.h>` `MADV_HUGEPAGE` advisory flag for THP on large arenas (`≥ 2 MiB`). -/
+def madvHugepage : Nat := 14
+
+/-- Minimum arena size (`2 MiB`) at which `ThreadShell` emits `madvise(addr, len, MADV_HUGEPAGE)`. -/
+def hugepageThreshold : Nat := 2 * 2 ^ 20
+
 /-- Linux x86-64 `-EINTR` (`-4`) as an unsigned 64-bit word. -/
 def negEintrWord : Word := UInt64.ofNat (2 ^ 64 - 4)
 /-- Linux x86-64 `-EAGAIN` (`-11`) as an unsigned 64-bit word. -/
@@ -89,9 +97,10 @@ def negEagainWord : Word := UInt64.ofNat (2 ^ 64 - 11)
 
 /-! ## Single-Source-of-Truth Threading `CallSpec` Table -/
 
-/-- The 7 Linux x86-64 system calls used by `ThreadShell` (2 startup confinement + 5 runtime). -/
+/-- The 8 Linux x86-64 system calls used by `ThreadShell` (2 startup confinement + 6 runtime). -/
 inductive ThreadCall where
   | write
+  | madvise
   | clone
   | exit
   | prctl
@@ -101,13 +110,13 @@ inductive ThreadCall where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def ThreadCall.all : List ThreadCall :=
-  [.write, .clone, .exit, .prctl, .futex, .exitGroup, .seccomp]
+  [.write, .madvise, .clone, .exit, .prctl, .futex, .exitGroup, .seccomp]
 
 def ThreadCall.startup : List ThreadCall :=
   [.prctl, .seccomp]
 
 def ThreadCall.postConfine : List ThreadCall :=
-  [.write, .clone, .exit, .futex, .exitGroup]
+  [.write, .madvise, .clone, .exit, .futex, .exitGroup]
 
 theorem ThreadCall.mem_all (c : ThreadCall) : c ∈ ThreadCall.all := by
   cases c <;> simp [ThreadCall.all]
@@ -131,6 +140,9 @@ def threadSpec : ThreadCall → ThreadCallSpec
   | .write =>
       { call := .write, name := "write", nr := nrWrite, arity := 3
         argRegs := [.rdi, .rsi, .rdx], terminates := false, manPage := "write(2)" }
+  | .madvise =>
+      { call := .madvise, name := "madvise", nr := nrMadvise, arity := 3
+        argRegs := [.rdi, .rsi, .rdx], terminates := false, manPage := "madvise(2)" }
   | .clone =>
       { call := .clone, name := "clone", nr := nrClone, arity := 5
         argRegs := [.rdi, .rsi, .rdx, .r10, .r8], terminates := false, manPage := "clone(2)" }
@@ -204,6 +216,7 @@ inductive ThreadEvent where
   | prctl (option arg2 result : Word)
   | seccomp (op flags args result : Word)
   | write (fd : Word) (bytes : List UInt8) (result : Word)
+  | madvise (addr len advice result : Word)
   | clone (flags childStack childTidPtr result : Word)
   | futexWait (uaddr op expected result : Word)
   | threadExit (status : Word)
@@ -218,6 +231,8 @@ def ThreadDocumented (s : ByteEval.State) : Prop :=
     s.core.readReg .rdi = seccompSetModeFilter ∧ s.core.readReg .rsi = 0) ∨
   (s.core.readReg .rax = UInt64.ofNat nrWrite ∧
     (s.core.readReg .rdi = 1 ∨ s.core.readReg .rdi = 2)) ∨
+  (s.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+    s.core.readReg .rdx = UInt64.ofNat madvHugepage) ∨
   (s.core.readReg .rax = UInt64.ofNat nrClone ∧
     s.core.readReg .rdi = UInt64.ofNat safeCloneFlags ∧
     s.core.readReg .rdx = 0 ∧ s.core.readReg .r8 = 0) ∨
@@ -257,6 +272,12 @@ inductive ThreadSyscall : ByteEval.State → ThreadEvent → Option ByteEval.Sta
       ThreadSyscall s
         (.write (s.core.readReg .rdi)
           (slice s.core.memory (s.core.readReg .rsi) (s.core.readReg .rdx).toNat) result)
+        (some (returned s result rcx r11 flags))
+  | madvise {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
+      (h : s.core.readReg .rax = UInt64.ofNat nrMadvise)
+      (hadv : s.core.readReg .rdx = UInt64.ofNat madvHugepage) :
+      ThreadSyscall s
+        (.madvise (s.core.readReg .rdi) (s.core.readReg .rsi) (s.core.readReg .rdx) result)
         (some (returned s result rcx r11 flags))
   | cloneParent {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
       (h : s.core.readReg .rax = UInt64.ofNat nrClone)
@@ -322,7 +343,7 @@ theorem ThreadSyscall.frame {s s' : ByteEval.State} {ev : ThreadEvent}
     s'.core.memory = s.core.memory ∧
     (∀ r : GPR, r ≠ .rax → r ≠ .rcx → r ≠ .r11 → s'.core.readReg r = s.core.readReg r) := by
   cases ht with
-  | prctl | seccomp | write | cloneParent | futexWait =>
+  | prctl | seccomp | write | madvise | cloneParent | futexWait =>
       refine ⟨rfl, rfl, fun r hrax hrcx hr11 => ?_⟩
       show (((s.core.setReg .rax _).setReg .rcx _).setReg .r11 _).readReg r = s.core.readReg r
       rw [setReg_ne _ _ _ _ hr11, setReg_ne _ _ _ _ hrcx, setReg_ne _ _ _ _ hrax]
@@ -349,7 +370,9 @@ theorem ClearTidEffect.preserves_outside {m m' : Memory} {tidSlot x : Word}
 - offset `16`: `args[0]` low 32 bits (`rdi` low)
 - offset `20`: `args[0]` high 32 bits (`rdi` high)
 - offset `24`: `args[1]` low 32 bits (`rsi` low)
-- offset `28`: `args[1]` high 32 bits (`rsi` high). -/
+- offset `28`: `args[1]` high 32 bits (`rsi` high)
+- offset `32`: `args[2]` low 32 bits (`rdx` low)
+- offset `36`: `args[2]` high 32 bits (`rdx` high). -/
 structure SeccompInput where
   arch : Nat
   nr : Nat
@@ -357,10 +380,12 @@ structure SeccompInput where
   arg0Hi : Nat
   arg1Lo : Nat
   arg1Hi : Nat
+  arg2Lo : Nat := 0
+  arg2Hi : Nat := 0
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Pure operational evaluator for classic-BPF seccomp filters inspecting `arch`, `nr`,
-`args[0]`, and `args[1]` in `struct seccomp_data`. -/
+`args[0]`, `args[1]`, and `args[2]` in `struct seccomp_data`. -/
 def evalBpfInput (prog : BpfProgram) (inp : SeccompInput) : Nat → Nat → Nat → Option Nat
   | 0, _, _ => none
   | fuel + 1, pc, acc =>
@@ -375,6 +400,8 @@ def evalBpfInput (prog : BpfProgram) (inp : SeccompInput) : Nat → Nat → Nat 
               else if ins.k == 20 then inp.arg0Hi
               else if ins.k == 24 then inp.arg1Lo
               else if ins.k == 28 then inp.arg1Hi
+              else if ins.k == 32 then inp.arg2Lo
+              else if ins.k == 36 then inp.arg2Hi
               else 0
             evalBpfInput prog inp fuel (pc + 1) v
           else if ins.code == bpfJmpJeqK then
@@ -389,42 +416,49 @@ def evalBpfInput (prog : BpfProgram) (inp : SeccompInput) : Nat → Nat → Nat 
 def evalSeccomp (prog : BpfProgram) (inp : SeccompInput) : Option Nat :=
   evalBpfInput prog inp (prog.length + 1) 0 0
 
-/-- 24-instruction classic-BPF seccomp filter for C1/C2 `ThreadShell`:
+/-- 29-instruction classic-BPF seccomp filter for C1/C2 `ThreadShell`:
 - Requires `arch = AUDIT_ARCH_X86_64 (0xC000003E)`;
 - Allows `exit` (`60`) and `exit_group` (`231`);
 - Allows `write` (`1`) ONLY when `fd ∈ {1, 2}` (`arg0Hi = 0 ∧ (arg0Lo = 1 ∨ arg0Lo = 2)`);
 - Allows `clone` (`56`) ONLY when `flags = safeCloneFlags (0x00210F00)` (`arg0Hi = 0 ∧ arg0Lo = 0x00210F00`);
 - Allows `futex` (`202`) ONLY when `op ∈ {FUTEX_WAIT (0), FUTEX_WAIT_PRIVATE (128)}` (`arg1Hi = 0 ∧ (arg1Lo = 0 ∨ arg1Lo = 128)`);
+- Allows `madvise` (`28`) ONLY when `advice = MADV_HUGEPAGE (14)` (`arg2Hi = 0 ∧ arg2Lo = 14`);
 - Kills the entire process (`SECCOMP_RET_KILL_PROCESS`) on anything else. -/
 def threadSeccompBpf : BpfProgram :=
   [ -- 0..1: check arch == AUDIT_ARCH_X86_64
     ⟨bpfLdW,     0,  0, 4⟩,
-    ⟨bpfJmpJeqK, 0, 20, auditArchX8664⟩,
+    ⟨bpfJmpJeqK, 0, 25, auditArchX8664⟩,
     -- 2..4: load nr; allow exit (60) and exit_group (231)
     ⟨bpfLdW,     0,  0, 0⟩,
-    ⟨bpfJmpJeqK, 19, 0, nrExit⟩,
-    ⟨bpfJmpJeqK, 18, 0, nrExitGroup⟩,
+    ⟨bpfJmpJeqK, 24, 0, nrExit⟩,
+    ⟨bpfJmpJeqK, 23, 0, nrExitGroup⟩,
     -- 5..10: write (1) restricted to fd ∈ {1, 2}
     ⟨bpfJmpJeqK, 0,  5, nrWrite⟩,
     ⟨bpfLdW,     0,  0, 20⟩,
-    ⟨bpfJmpJeqK, 0, 14, 0⟩,
+    ⟨bpfJmpJeqK, 0, 19, 0⟩,
     ⟨bpfLdW,     0,  0, 16⟩,
-    ⟨bpfJmpJeqK, 13, 0, 1⟩,
-    ⟨bpfJmpJeqK, 12, 11, 2⟩,
+    ⟨bpfJmpJeqK, 18, 0, 1⟩,
+    ⟨bpfJmpJeqK, 17, 16, 2⟩,
     -- 11..15: clone (56) restricted to exact safeCloneFlags (0x00210F00)
     ⟨bpfJmpJeqK, 0,  4, nrClone⟩,
     ⟨bpfLdW,     0,  0, 20⟩,
-    ⟨bpfJmpJeqK, 0,  8, 0⟩,
+    ⟨bpfJmpJeqK, 0, 13, 0⟩,
     ⟨bpfLdW,     0,  0, 16⟩,
-    ⟨bpfJmpJeqK, 7,  6, safeCloneFlags⟩,
+    ⟨bpfJmpJeqK, 12, 11, safeCloneFlags⟩,
     -- 16..21: futex (202) restricted to FUTEX_WAIT (0) or FUTEX_WAIT_PRIVATE (128)
     ⟨bpfJmpJeqK, 0,  5, nrFutex⟩,
     ⟨bpfLdW,     0,  0, 28⟩,
-    ⟨bpfJmpJeqK, 0,  3, 0⟩,
+    ⟨bpfJmpJeqK, 0,  8, 0⟩,
     ⟨bpfLdW,     0,  0, 24⟩,
-    ⟨bpfJmpJeqK, 2,  0, futexWait⟩,
-    ⟨bpfJmpJeqK, 1,  0, futexWaitPrivate⟩,
-    -- 22..23: KILL / ALLOW
+    ⟨bpfJmpJeqK, 7,  0, futexWait⟩,
+    ⟨bpfJmpJeqK, 6,  5, futexWaitPrivate⟩,
+    -- 22..26: madvise (28) restricted strictly to advice == MADV_HUGEPAGE (14)
+    ⟨bpfJmpJeqK, 0,  4, nrMadvise⟩,
+    ⟨bpfLdW,     0,  0, 36⟩,
+    ⟨bpfJmpJeqK, 0,  2, 0⟩,
+    ⟨bpfLdW,     0,  0, 32⟩,
+    ⟨bpfJmpJeqK, 1,  0, madvHugepage⟩,
+    -- 27..28: KILL / ALLOW
     ⟨bpfRetK,    0,  0, seccompRetKillProcess⟩,
     ⟨bpfRetK,    0,  0, seccompRetAllow⟩
   ]
@@ -432,9 +466,9 @@ def threadSeccompBpf : BpfProgram :=
 def threadSeccompFilter : List UInt8 :=
   threadSeccompBpf.encode
 
-theorem threadSeccompBpf_length : threadSeccompBpf.length = 24 := rfl
+theorem threadSeccompBpf_length : threadSeccompBpf.length = 29 := rfl
 
-theorem threadSeccompFilter_length : threadSeccompFilter.length = 192 := by
+theorem threadSeccompFilter_length : threadSeccompFilter.length = 232 := by
   simp [threadSeccompFilter, BpfProgram.encode_length, threadSeccompBpf_length]
 
 /-- Every instruction in `threadSeccompBpf` fits all `struct sock_filter` field widths
@@ -443,7 +477,8 @@ theorem threadSeccompBpf_fitsEnc : ∀ ins ∈ threadSeccompBpf, ins.fitsEnc := 
   intro ins hmem
   simp only [threadSeccompBpf, List.mem_cons, List.not_mem_nil, or_false] at hmem
   rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl <;>
     exact ⟨by decide, by decide, by decide, by decide⟩
 
 /-- **Byte-level `sock_filter` encoding soundness**: decoding `threadSeccompFilter`
@@ -459,7 +494,8 @@ def ThreadSeccompAllowed (inp : SeccompInput) : Prop :=
     inp.nr = nrExitGroup ∨
     (inp.nr = nrWrite ∧ inp.arg0Hi = 0 ∧ (inp.arg0Lo = 1 ∨ inp.arg0Lo = 2)) ∨
     (inp.nr = nrClone ∧ inp.arg0Hi = 0 ∧ inp.arg0Lo = safeCloneFlags) ∨
-    (inp.nr = nrFutex ∧ inp.arg1Hi = 0 ∧ (inp.arg1Lo = futexWait ∨ inp.arg1Lo = futexWaitPrivate)) )
+    (inp.nr = nrFutex ∧ inp.arg1Hi = 0 ∧ (inp.arg1Lo = futexWait ∨ inp.arg1Lo = futexWaitPrivate)) ∨
+    (inp.nr = nrMadvise ∧ inp.arg2Hi = 0 ∧ inp.arg2Lo = madvHugepage) )
 
 instance (inp : SeccompInput) : Decidable (ThreadSeccompAllowed inp) := by
   unfold ThreadSeccompAllowed
@@ -475,6 +511,8 @@ private theorem evalBpf_step_ldW (prog : BpfProgram) (inp : SeccompInput)
          else if k == 20 then inp.arg0Hi
          else if k == 24 then inp.arg1Lo
          else if k == 28 then inp.arg1Hi
+         else if k == 32 then inp.arg2Lo
+         else if k == 36 then inp.arg2Hi
          else 0) := by
   simp [evalBpfInput, hget]
 
@@ -505,21 +543,21 @@ theorem threadSeccompBpf_sound (inp : SeccompInput) :
       if ThreadSeccompAllowed inp then some seccompRetAllow
       else some seccompRetKillProcess := by
   unfold evalSeccomp ThreadSeccompAllowed
-  rw [show threadSeccompBpf.length + 1 = 25 from rfl]
+  rw [show threadSeccompBpf.length + 1 = 30 from rfl]
   rw [evalBpf_step_ldW _ _ (pc := 0) (k := 4) rfl]; simp only [show (4 == 0) = false from rfl, show (4 == 4) = true from rfl, ↓reduceIte, Bool.false_eq_true]
   by_cases harch : inp.arch = auditArchX8664
-  · rw [evalBpf_step_jeq_eq _ _ (pc := 1) (jt := 0) (jf := 20) (k := auditArchX8664) rfl harch]
+  · rw [evalBpf_step_jeq_eq _ _ (pc := 1) (jt := 0) (jf := 25) (k := auditArchX8664) rfl harch]
     rw [evalBpf_step_ldW _ _ (pc := 2) (k := 0) rfl]; simp only [show (0 == 0) = true from rfl, ↓reduceIte]
     by_cases hexit : inp.nr = nrExit
-    · rw [evalBpf_step_jeq_eq _ _ (pc := 3) (jt := 19) (jf := 0) (k := nrExit) rfl hexit]
-      rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+    · rw [evalBpf_step_jeq_eq _ _ (pc := 3) (jt := 24) (jf := 0) (k := nrExit) rfl hexit]
+      rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
       simp [harch, hexit]
-    · rw [evalBpf_step_jeq_ne _ _ (pc := 3) (jt := 19) (jf := 0) (k := nrExit) rfl hexit]
+    · rw [evalBpf_step_jeq_ne _ _ (pc := 3) (jt := 24) (jf := 0) (k := nrExit) rfl hexit]
       by_cases hegrp : inp.nr = nrExitGroup
-      · rw [evalBpf_step_jeq_eq _ _ (pc := 4) (jt := 18) (jf := 0) (k := nrExitGroup) rfl hegrp]
-        rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+      · rw [evalBpf_step_jeq_eq _ _ (pc := 4) (jt := 23) (jf := 0) (k := nrExitGroup) rfl hegrp]
+        rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
         simp [harch, hegrp]
-      · rw [evalBpf_step_jeq_ne _ _ (pc := 4) (jt := 18) (jf := 0) (k := nrExitGroup) rfl hegrp]
+      · rw [evalBpf_step_jeq_ne _ _ (pc := 4) (jt := 23) (jf := 0) (k := nrExitGroup) rfl hegrp]
         by_cases hwr : inp.nr = nrWrite
         · rw [evalBpf_step_jeq_eq _ _ (pc := 5) (jt := 0) (jf := 5) (k := nrWrite) rfl hwr]
           rw [evalBpf_step_ldW _ _ (pc := 6) (k := 20) rfl]
@@ -527,29 +565,31 @@ theorem threadSeccompBpf_sound (inp : SeccompInput) :
             show (20 == 16) = false from rfl, show (20 == 20) = true from rfl,
             Bool.false_eq_true, ↓reduceIte]
           by_cases ha0h : inp.arg0Hi = 0
-          · rw [evalBpf_step_jeq_eq _ _ (pc := 7) (jt := 0) (jf := 14) (k := 0) rfl ha0h]
+          · rw [evalBpf_step_jeq_eq _ _ (pc := 7) (jt := 0) (jf := 19) (k := 0) rfl ha0h]
             rw [evalBpf_step_ldW _ _ (pc := 8) (k := 16) rfl]
             simp only [show (16 == 0) = false from rfl, show (16 == 4) = false from rfl,
               show (16 == 16) = true from rfl, Bool.false_eq_true, ↓reduceIte]
             by_cases ha01 : inp.arg0Lo = 1
-            · rw [evalBpf_step_jeq_eq _ _ (pc := 9) (jt := 13) (jf := 0) (k := 1) rfl ha01]
-              rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+            · rw [evalBpf_step_jeq_eq _ _ (pc := 9) (jt := 18) (jf := 0) (k := 1) rfl ha01]
+              rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
               simp [harch, hwr, ha0h, ha01]
-            · rw [evalBpf_step_jeq_ne _ _ (pc := 9) (jt := 13) (jf := 0) (k := 1) rfl ha01]
+            · rw [evalBpf_step_jeq_ne _ _ (pc := 9) (jt := 18) (jf := 0) (k := 1) rfl ha01]
               by_cases ha02 : inp.arg0Lo = 2
-              · rw [evalBpf_step_jeq_eq _ _ (pc := 10) (jt := 12) (jf := 11) (k := 2) rfl ha02]
-                rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+              · rw [evalBpf_step_jeq_eq _ _ (pc := 10) (jt := 17) (jf := 16) (k := 2) rfl ha02]
+                rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
                 simp [harch, hwr, ha0h, ha02]
-              · rw [evalBpf_step_jeq_ne _ _ (pc := 10) (jt := 12) (jf := 11) (k := 2) rfl ha02]
-                rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
+              · rw [evalBpf_step_jeq_ne _ _ (pc := 10) (jt := 17) (jf := 16) (k := 2) rfl ha02]
+                rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
                 have hnc : inp.nr ≠ nrClone := by rw [hwr]; decide
                 have hnf : inp.nr ≠ nrFutex := by rw [hwr]; decide
-                simp [hexit, hegrp, ha01, ha02, hnc, hnf]
-          · rw [evalBpf_step_jeq_ne _ _ (pc := 7) (jt := 0) (jf := 14) (k := 0) rfl ha0h]
-            rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
+                have hnm : inp.nr ≠ nrMadvise := by rw [hwr]; decide
+                simp [hexit, hegrp, ha01, ha02, hnc, hnf, hnm]
+          · rw [evalBpf_step_jeq_ne _ _ (pc := 7) (jt := 0) (jf := 19) (k := 0) rfl ha0h]
+            rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
             have hnc : inp.nr ≠ nrClone := by rw [hwr]; decide
             have hnf : inp.nr ≠ nrFutex := by rw [hwr]; decide
-            simp [hexit, hegrp, ha0h, hnc, hnf]
+            have hnm : inp.nr ≠ nrMadvise := by rw [hwr]; decide
+            simp [hexit, hegrp, ha0h, hnc, hnf, hnm]
         · rw [evalBpf_step_jeq_ne _ _ (pc := 5) (jt := 0) (jf := 5) (k := nrWrite) rfl hwr]
           by_cases hcl : inp.nr = nrClone
           · rw [evalBpf_step_jeq_eq _ _ (pc := 11) (jt := 0) (jf := 4) (k := nrClone) rfl hcl]
@@ -558,22 +598,24 @@ theorem threadSeccompBpf_sound (inp : SeccompInput) :
               show (20 == 16) = false from rfl, show (20 == 20) = true from rfl,
               Bool.false_eq_true, ↓reduceIte]
             by_cases ha0h : inp.arg0Hi = 0
-            · rw [evalBpf_step_jeq_eq _ _ (pc := 13) (jt := 0) (jf := 8) (k := 0) rfl ha0h]
+            · rw [evalBpf_step_jeq_eq _ _ (pc := 13) (jt := 0) (jf := 13) (k := 0) rfl ha0h]
               rw [evalBpf_step_ldW _ _ (pc := 14) (k := 16) rfl]
               simp only [show (16 == 0) = false from rfl, show (16 == 4) = false from rfl,
                 show (16 == 16) = true from rfl, Bool.false_eq_true, ↓reduceIte]
               by_cases ha0f : inp.arg0Lo = safeCloneFlags
-              · rw [evalBpf_step_jeq_eq _ _ (pc := 15) (jt := 7) (jf := 6) (k := safeCloneFlags) rfl ha0f]
-                rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+              · rw [evalBpf_step_jeq_eq _ _ (pc := 15) (jt := 12) (jf := 11) (k := safeCloneFlags) rfl ha0f]
+                rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
                 simp [harch, hcl, ha0h, ha0f]
-              · rw [evalBpf_step_jeq_ne _ _ (pc := 15) (jt := 7) (jf := 6) (k := safeCloneFlags) rfl ha0f]
-                rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
+              · rw [evalBpf_step_jeq_ne _ _ (pc := 15) (jt := 12) (jf := 11) (k := safeCloneFlags) rfl ha0f]
+                rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
                 have hnf : inp.nr ≠ nrFutex := by rw [hcl]; decide
-                simp [hexit, hegrp, hwr, ha0f, hnf]
-            · rw [evalBpf_step_jeq_ne _ _ (pc := 13) (jt := 0) (jf := 8) (k := 0) rfl ha0h]
-              rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
+                have hnm : inp.nr ≠ nrMadvise := by rw [hcl]; decide
+                simp [hexit, hegrp, hwr, ha0f, hnf, hnm]
+            · rw [evalBpf_step_jeq_ne _ _ (pc := 13) (jt := 0) (jf := 13) (k := 0) rfl ha0h]
+              rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
               have hnf : inp.nr ≠ nrFutex := by rw [hcl]; decide
-              simp [hexit, hegrp, hwr, ha0h, hnf]
+              have hnm : inp.nr ≠ nrMadvise := by rw [hcl]; decide
+              simp [hexit, hegrp, hwr, ha0h, hnf, hnm]
           · rw [evalBpf_step_jeq_ne _ _ (pc := 11) (jt := 0) (jf := 4) (k := nrClone) rfl hcl]
             by_cases hfu : inp.nr = nrFutex
             · rw [evalBpf_step_jeq_eq _ _ (pc := 16) (jt := 0) (jf := 5) (k := nrFutex) rfl hfu]
@@ -583,31 +625,59 @@ theorem threadSeccompBpf_sound (inp : SeccompInput) :
                 show (28 == 24) = false from rfl, show (28 == 28) = true from rfl,
                 Bool.false_eq_true, ↓reduceIte]
               by_cases ha1h : inp.arg1Hi = 0
-              · rw [evalBpf_step_jeq_eq _ _ (pc := 18) (jt := 0) (jf := 3) (k := 0) rfl ha1h]
+              · rw [evalBpf_step_jeq_eq _ _ (pc := 18) (jt := 0) (jf := 8) (k := 0) rfl ha1h]
                 rw [evalBpf_step_ldW _ _ (pc := 19) (k := 24) rfl]
                 simp only [show (24 == 0) = false from rfl, show (24 == 4) = false from rfl,
                   show (24 == 16) = false from rfl, show (24 == 20) = false from rfl,
                   show (24 == 24) = true from rfl, Bool.false_eq_true, ↓reduceIte]
                 by_cases ha10 : inp.arg1Lo = futexWait
-                · rw [evalBpf_step_jeq_eq _ _ (pc := 20) (jt := 2) (jf := 0) (k := futexWait) rfl ha10]
-                  rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+                · rw [evalBpf_step_jeq_eq _ _ (pc := 20) (jt := 7) (jf := 0) (k := futexWait) rfl ha10]
+                  rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
                   simp [harch, hfu, ha1h, ha10]
-                · rw [evalBpf_step_jeq_ne _ _ (pc := 20) (jt := 2) (jf := 0) (k := futexWait) rfl ha10]
+                · rw [evalBpf_step_jeq_ne _ _ (pc := 20) (jt := 7) (jf := 0) (k := futexWait) rfl ha10]
                   by_cases ha1p : inp.arg1Lo = futexWaitPrivate
-                  · rw [evalBpf_step_jeq_eq _ _ (pc := 21) (jt := 1) (jf := 0) (k := futexWaitPrivate) rfl ha1p]
-                    rw [evalBpf_step_ret _ _ (pc := 23) (k := seccompRetAllow) rfl]
+                  · rw [evalBpf_step_jeq_eq _ _ (pc := 21) (jt := 6) (jf := 5) (k := futexWaitPrivate) rfl ha1p]
+                    rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
                     simp [harch, hfu, ha1h, ha1p]
-                  · rw [evalBpf_step_jeq_ne _ _ (pc := 21) (jt := 1) (jf := 0) (k := futexWaitPrivate) rfl ha1p]
-                    rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
-                    simp [hexit, hegrp, hwr, hcl, ha10, ha1p]
-              · rw [evalBpf_step_jeq_ne _ _ (pc := 18) (jt := 0) (jf := 3) (k := 0) rfl ha1h]
-                rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
-                simp [hexit, hegrp, hwr, hcl, ha1h]
+                  · rw [evalBpf_step_jeq_ne _ _ (pc := 21) (jt := 6) (jf := 5) (k := futexWaitPrivate) rfl ha1p]
+                    rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
+                    have hnm : inp.nr ≠ nrMadvise := by rw [hfu]; decide
+                    simp [hexit, hegrp, hwr, hcl, ha10, ha1p, hnm]
+              · rw [evalBpf_step_jeq_ne _ _ (pc := 18) (jt := 0) (jf := 8) (k := 0) rfl ha1h]
+                rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
+                have hnm : inp.nr ≠ nrMadvise := by rw [hfu]; decide
+                simp [hexit, hegrp, hwr, hcl, ha1h, hnm]
             · rw [evalBpf_step_jeq_ne _ _ (pc := 16) (jt := 0) (jf := 5) (k := nrFutex) rfl hfu]
-              rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
-              simp [hexit, hegrp, hwr, hcl, hfu]
-  · rw [evalBpf_step_jeq_ne _ _ (pc := 1) (jt := 0) (jf := 20) (k := auditArchX8664) rfl harch]
-    rw [evalBpf_step_ret _ _ (pc := 22) (k := seccompRetKillProcess) rfl]
+              by_cases hma : inp.nr = nrMadvise
+              · rw [evalBpf_step_jeq_eq _ _ (pc := 22) (jt := 0) (jf := 4) (k := nrMadvise) rfl hma]
+                rw [evalBpf_step_ldW _ _ (pc := 23) (k := 36) rfl]
+                simp only [show (36 == 0) = false from rfl, show (36 == 4) = false from rfl,
+                  show (36 == 16) = false from rfl, show (36 == 20) = false from rfl,
+                  show (36 == 24) = false from rfl, show (36 == 28) = false from rfl,
+                  show (36 == 32) = false from rfl, show (36 == 36) = true from rfl,
+                  Bool.false_eq_true, ↓reduceIte]
+                by_cases ha2h : inp.arg2Hi = 0
+                · rw [evalBpf_step_jeq_eq _ _ (pc := 24) (jt := 0) (jf := 2) (k := 0) rfl ha2h]
+                  rw [evalBpf_step_ldW _ _ (pc := 25) (k := 32) rfl]
+                  simp only [show (32 == 0) = false from rfl, show (32 == 4) = false from rfl,
+                    show (32 == 16) = false from rfl, show (32 == 20) = false from rfl,
+                    show (32 == 24) = false from rfl, show (32 == 28) = false from rfl,
+                    show (32 == 32) = true from rfl, Bool.false_eq_true, ↓reduceIte]
+                  by_cases ha2m : inp.arg2Lo = madvHugepage
+                  · rw [evalBpf_step_jeq_eq _ _ (pc := 26) (jt := 1) (jf := 0) (k := madvHugepage) rfl ha2m]
+                    rw [evalBpf_step_ret _ _ (pc := 28) (k := seccompRetAllow) rfl]
+                    simp [harch, hma, ha2h, ha2m]
+                  · rw [evalBpf_step_jeq_ne _ _ (pc := 26) (jt := 1) (jf := 0) (k := madvHugepage) rfl ha2m]
+                    rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
+                    simp [hexit, hegrp, hwr, hcl, hfu, ha2m]
+                · rw [evalBpf_step_jeq_ne _ _ (pc := 24) (jt := 0) (jf := 2) (k := 0) rfl ha2h]
+                  rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
+                  simp [hexit, hegrp, hwr, hcl, hfu, ha2h]
+              · rw [evalBpf_step_jeq_ne _ _ (pc := 22) (jt := 0) (jf := 4) (k := nrMadvise) rfl hma]
+                rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
+                simp [hexit, hegrp, hwr, hcl, hfu, hma]
+  · rw [evalBpf_step_jeq_ne _ _ (pc := 1) (jt := 0) (jf := 25) (k := auditArchX8664) rfl harch]
+    rw [evalBpf_step_ret _ _ (pc := 27) (k := seccompRetKillProcess) rfl]
     simp [harch]
 
 /-- Unsafe `clone` calls (e.g. `fork` with flags `0x11` or `CLONE_NEWUSER`) are killed. -/
@@ -619,7 +689,7 @@ theorem threadSeccompBpf_kills_unsafe_clone (flLo flHi : Nat)
   rw [threadSeccompBpf_sound]
   apply ite_eq_right_iff.mpr
   intro ⟨_, h⟩
-  rcases h with h | h | ⟨h, _⟩ | ⟨_, hhi, hlo⟩ | ⟨h, _⟩
+  rcases h with h | h | ⟨h, _⟩ | ⟨_, hhi, hlo⟩ | ⟨h, _⟩ | ⟨h, _⟩
   · cases h
   · cases h
   · cases h
@@ -627,6 +697,27 @@ theorem threadSeccompBpf_kills_unsafe_clone (flLo flHi : Nat)
     · exact False.elim (hne hhi)
     · exact False.elim (hne hlo)
   · cases h
+  · cases h
+
+/-- Unauthorized `madvise` advice values (anything other than `MADV_HUGEPAGE = 14`) are killed. -/
+theorem threadSeccompBpf_kills_unsafe_madvise (advLo advHi : Nat)
+    (hbad : advHi ≠ 0 ∨ advLo ≠ madvHugepage) :
+    evalSeccomp threadSeccompBpf
+      { arch := auditArchX8664, nr := nrMadvise, arg0Lo := 0, arg0Hi := 0,
+        arg1Lo := 0, arg1Hi := 0, arg2Lo := advLo, arg2Hi := advHi } =
+      some seccompRetKillProcess := by
+  rw [threadSeccompBpf_sound]
+  apply ite_eq_right_iff.mpr
+  intro ⟨_, h⟩
+  rcases h with h | h | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, hhi, hlo⟩
+  · cases h
+  · cases h
+  · cases h
+  · cases h
+  · cases h
+  · rcases hbad with hne | hne
+    · exact False.elim (hne hhi)
+    · exact False.elim (hne hlo)
 
 /-! ## Generated Ledger Metadata (`x86-linux-thread-c1c2`) -/
 

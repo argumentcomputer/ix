@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Bytes.Proof.Blocks
+import IxCC.X86.Exe.Machine.Proof.Report
 
 /-! # The standard-input shell: `write`, `exit`, reports, failure dispatch and rendering
 
@@ -14,7 +15,7 @@ namespace IxCC.X86.Exe.Bytes
 
 theorem bfilter_prefix_length (a : Nat) :
     (filter ++ le16 filterLength ++ List.replicate 6 (0 : UInt8) ++ le64 a).length = 152 := by
-  simp [filter, bpf, le16, le32, le64, List.length_append, List.length_replicate]
+  simp [filter, bpf, le16, le32, le64, List.length_append]
 
 end IxCC.X86.Exe.Bytes
 

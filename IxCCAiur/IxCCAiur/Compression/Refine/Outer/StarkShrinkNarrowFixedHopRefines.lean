@@ -1224,7 +1224,7 @@ private theorem fhGlobalOk_lit (name : String) (v : F)
 section FhTrieProofElab
 open Lean Elab Command
 
-private partial def buildFhTrieProof [ToExpr F]
+private partial def buildFhTrieProof (instToExpr : ToExpr F)
     (rExprs rMems : Array Lean.Expr)
     (rIdx : Std.HashMap String Nat)
     (bytesToName : Std.HashMap (List UInt8) String)
@@ -1279,7 +1279,7 @@ private partial def buildFhTrieProof [ToExpr F]
           else
             let .ok pat := elaborateConst NarrowRec.program name₀ ty
               | throwError "failed to elaborate non-lit const {name₀}"
-            let patExpr := toExpr pat
+            let patExpr := @toExpr _ (@Generic.instToExprPattern _ instToExpr) pat
             let okPat := mkApp3 (mkConst ``Except.ok [0, 0]) (mkConst ``String) patType patExpr
             let hElab :=
               Lean.Expr.lam `fns fnListTy
@@ -1309,7 +1309,7 @@ private partial def buildFhTrieProof [ToExpr F]
     for (b, ch) in children.reverse do
       let bExpr := toExpr b
       let chAccExpr := mkApp3 (mkConst ``List.cons [0]) (mkConst ``UInt8) bExpr accExpr
-      let chProof ← buildFhTrieProof rExprs rMems rIdx bytesToName PExpr (b :: acc) chAccExpr ch
+      let chProof ← buildFhTrieProof instToExpr rExprs rMems rIdx bytesToName PExpr (b :: acc) chAccExpr ch
       let chExpr := fhTrieToExpr valTy valToExpr ch
       let pairExpr := mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``UInt8) trieTy bExpr chExpr
       chTailProof := mkAppN (mkConst ``forall_mem_cons_intro)
@@ -1391,7 +1391,7 @@ elab "#fh_global_trie_sound" : command => do
           let body ← buildRLets (i + 1) nextH (rMems.push memA)
           Meta.mkLetFVars #[p] body
       else
-        @buildFhTrieProof quoteField rExprs rMems rIdx bytesToName PExpr
+        buildFhTrieProof quoteField rExprs rMems rIdx bytesToName PExpr
           [] (mkApp (mkConst ``List.nil [0]) (mkConst ``UInt8)) fhGlobalTrie
     let rId := Lean.Expr.lam `x cdType
       (Lean.Expr.lam `hx (mkMem cdType cdListType rConstsConst (mkBVar 0)) (mkBVar 0) .default)
@@ -2360,7 +2360,7 @@ open StarkWire CompressWrapPure RecursionEntryPure Refine.Lenient
 open WireBridge (ofBytes byteListLen_ofBytes digest8OfWords packDigest8_blake3Pure_eq)
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size)
 open MultiStarkSource.Aggregate.Leaf (Stream byteV byteV_ofNat stream_nil_snoc stream_cons_snoc
   u8_fromFields)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
@@ -3528,7 +3528,7 @@ open StarkWire CompressWrapPure RecursionEntryPure Refine.Lenient
 open WireBridge (ofBytes byteListLen_ofBytes digest8OfWords packDigest8_blake3Pure_eq)
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size)
 open MultiStarkSource.Aggregate.Leaf (Stream)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 open Refine.StarkHash (cvV)
@@ -3538,10 +3538,10 @@ open Refine.Aggregation (digestWV pack_hash_spec)
 
 private theorem packDigest8_compressWrapPreimage_eq {kb cb : ByteArray}
     (hkb : kb.size < 2 ^ 64) (hcb : cb.size < 2 ^ 64) :
-    packDigest8 (Address.blake3Pure
+    packDigest8V05 (AddressV05.blake3Pure
       (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
-        (Address.blake3Pure kb).hash.data.toList
-        (Address.blake3Pure cb).hash.data.toList).toArray)) =
+        (AddressV05.blake3Pure kb).hash.data.toList
+        (AddressV05.blake3Pure cb).hash.data.toList).toArray)) =
       digest8OfWords (computeStatementDigest (ofBytes kb.data.toList) (ofBytes cb.data.toList)) := by
   have hkbL : byteListLen (ofBytes kb.data.toList) ≤ 1024 * 2 ^ 64 := by
     rw [byteListLen_ofBytes, Array.length_toList]
@@ -3557,12 +3557,12 @@ private theorem packDigest8_compressWrapPreimage_eq {kb cb : ByteArray}
     (Refine.Transcript.validBytes_ofBytes cb.data.toList) hcbL
   rw [Refine.Transcript.toUInt8List_ofBytes] at hkbP hcbP
   let preBA : ByteArray := ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
-    (Address.blake3Pure kb).hash.data.toList (Address.blake3Pure cb).hash.data.toList).toArray
+    (AddressV05.blake3Pure kb).hash.data.toList (AddressV05.blake3Pure cb).hash.data.toList).toArray
   have hpreList : preBA.data.toList =
       CompressWrapSpec.byteListToUInt8List (statementPreimage
         (blake3HashBytes (ofBytes kb.data.toList)) (blake3HashBytes (ofBytes cb.data.toList))) := by
     rw [hpre, hkbP, hcbP]
-    simp [preBA, Address.blake3Pure, _root_.Blake3.Pure.hash, Vector.toList]
+    simp [preBA, AddressV05.blake3Pure, _root_.Blake3.Pure.hash, Vector.toList]
   have hpreSize : preBA.size < 2 ^ 64 := by
     have hlen : preBA.data.toList.length = 84 := by
       rw [hpreList, CompressWrapSpec.byteListToUInt8List_length,
@@ -3667,10 +3667,10 @@ def FixedHopRootMirrorLenient (predKey : ByteArray) (reserved stmtDig : Digest8)
     packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
     computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = stmtW ∧
     digest8OfWords stmtW = stmtDig ∧
-    packDigest8 (Address.blake3Pure
+    packDigest8V05 (AddressV05.blake3Pure
       (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
-        (Address.blake3Pure predKey).hash.data.toList
-        (Address.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
+        (AddressV05.blake3Pure predKey).hash.data.toList
+        (AddressV05.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
     (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -3706,17 +3706,17 @@ theorem FixedHopRootMirrorLenient.to_byDigests {predKey : ByteArray} {reserved s
     (h : FixedHopRootMirrorLenient predKey reserved stmtDig) :
     reserved = (fun _ => 0) ∧
     ∃ (kd cd : ByteArray),
-      kd = (Address.blake3Pure predKey).hash ∧ kd.size = 32 ∧ cd.size = 32 ∧
-      packDigest8 (Address.blake3Pure
+      kd = (AddressV05.blake3Pure predKey).hash ∧ kd.size = 32 ∧ cd.size = 32 ∧
+      packDigest8V05 (AddressV05.blake3Pure
         (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
           kd.data.toList cd.data.toList).toArray)) = stmtDig ∧
-      RecursionEntryMirrorLenient (packDigest8 ⟨kd⟩) (packDigest8 ⟨cd⟩) := by
+      RecursionEntryMirrorLenient (packDigest8V05 ⟨kd⟩) (packDigest8V05 ⟨cd⟩) := by
   obtain ⟨hres, cb, sd, cd, -, hpk, hcb, hsd, hcd, -, -, hpreDig, hsys, hcl, hcr, hacc⟩ := h
-  refine ⟨hres, (Address.blake3Pure predKey).hash, (Address.blake3Pure cb).hash, rfl,
-    address_blake3Pure_size predKey, address_blake3Pure_size cb, hpreDig, ?_⟩
-  have hsdDig : digest8OfWords sd = packDigest8 (Address.blake3Pure predKey) := by
+  refine ⟨hres, (AddressV05.blake3Pure predKey).hash, (AddressV05.blake3Pure cb).hash, rfl,
+    addressV05_blake3Pure_size predKey, addressV05_blake3Pure_size cb, hpreDig, ?_⟩
+  have hsdDig : digest8OfWords sd = packDigest8V05 (AddressV05.blake3Pure predKey) := by
     rw [← hsd, packDigest8_blake3Pure_eq predKey hpk]
-  have hcdDig : digest8OfWords cd = packDigest8 (Address.blake3Pure cb) := by
+  have hcdDig : digest8OfWords cd = packDigest8V05 (AddressV05.blake3Pure cb) := by
     rw [← hcd, packDigest8_blake3Pure_eq cb hcb]
   exact ⟨predKey, cb, sd, cd, hpk, hcb, hsd, rfl, hsdDig, hcd, rfl, hcdDig, hsys, hcl, hcr, hacc⟩
 
@@ -3738,9 +3738,9 @@ def FixedHopPinnedMirrorLenient (predKey : ByteArray) (a b : Digest8) : Prop :=
   ∃ (cb : ByteArray) (sd cd : Digest32Words),
     predKey.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
     packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
-    packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+    packDigest8V05 (AddressV05.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
     packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-    packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
     (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -3794,10 +3794,10 @@ theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
       computeStatementDigest (ofBytes predKey.data.toList) (ofBytes cb.data.toList) = stmtW ∧
       digest8OfWords stmtW = stmtDig ∧
-      packDigest8 (Address.blake3Pure
+      packDigest8V05 (AddressV05.blake3Pure
         (ByteArray.mk (Ix.Cert.AiurCompression.compressWrapPreimage
-          (Address.blake3Pure predKey).hash.data.toList
-          (Address.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
+          (AddressV05.blake3Pure predKey).hash.data.toList
+          (AddressV05.blake3Pure cb).hash.data.toList).toArray)) = stmtDig ∧
       (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -4107,9 +4107,9 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
       cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes predKey.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure predKey) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes predKey.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -4181,7 +4181,7 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
     hVkEq.symm.trans hPkdWV
   have hsdA : digest8OfWords (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) = a :=
     fh_digest8OfWords_of_digestWV_eq hVkWV
-  have hpkA : packDigest8 (Address.blake3Pure predKey) = a := by
+  have hpkA : packDigest8V05 (AddressV05.blake3Pure predKey) = a := by
     rw [packDigest8_blake3Pure_eq predKey hsz]
     exact hsdA
   have hmtVk := matchPattern_wildcard_inv mtVk; subst hmtVk
@@ -4229,7 +4229,7 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
     (fh_transfer_aggr predKey evPackC).erase
   have hcdB : digest8OfWords (packDigest (blake3HashBytes (ofBytes cb.data.toList))) = b := by
     rw [hcbToList]; exact fh_digest8OfWords_of_digestWV_eq hClWV
-  have hcbB : packDigest8 (Address.blake3Pure cb) = b := by
+  have hcbB : packDigest8V05 (AddressV05.blake3Pure cb) = b := by
     rw [packDigest8_blake3Pure_eq cb hcb64]; exact hcdB
   have hmtAsCl := matchPattern_wildcard_inv mtAsCl; subst hmtAsCl
   -- 10. Shared `fixedHopVerifyTail`
@@ -4311,9 +4311,9 @@ theorem verify_pinned_fixedHop_narrow_strict64 {predKey : ByteArray} (hsz : pred
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     FixedHopPinnedMirror predKey a b ∨
-      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   obtain ⟨cb, sd, cd, -, -, -, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ :=
     verify_pinned_fixedHop_narrow_refinesF hsz ob hb h64
   by_cases heq : cb = cb₀
@@ -4322,7 +4322,7 @@ theorem verify_pinned_fixedHop_narrow_strict64 {predKey : ByteArray} (hsz : pred
     rw [congrFun (congrFun (congrFun (congrFun (congrFun verifyMultiStarkProofPureF_64 sd) cd) _) _) _] at hp
     exact .inl ⟨cb, pb, sd, cd, hsz, lt_of_lt_of_le hcb₀ (by decide), hsda, hcdb, hp⟩
   · exact .inr ⟨cb, heq,
-      packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
+      packDigest8V05_inj (addressV05_blake3Pure_size cb) (addressV05_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
 
 /-- **Prepared-program strict fuel-64 refinement of `FixedHop::verify_pinned`**. -/
 theorem verify_pinned_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
@@ -4336,9 +4336,9 @@ theorem verify_pinned_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (h
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     FixedHopPinnedMirror predKey a b ∨
-      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
   rw [hres entry hfind] at obW
   exact verify_pinned_fixedHop_narrow_strict64 hsz obW hb h64 cb₀ hcb₀ hb₀
@@ -4346,7 +4346,7 @@ theorem verify_pinned_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (h
 /-! ### 4.5 Constructive Zero-`MirrorBridge` `OuterTiling2` Bridges (Options B & C, Both Entries) -/
 
 open Ix.Cert.ProgramBridge
-open CertiFri.P3 (Goldilocks)
+open Cryptix.CertiFRI.P3 (Goldilocks)
 
 private theorem fh_fieldArgsAt_eq_ss (name : String) (j : Nat) (cs : List (Call F)) :
     Refine.fieldArgsAt name j cs = SourceSemantics.fieldArgsAt name j cs := by
@@ -4365,12 +4365,12 @@ theorem outerTiling2SingleSourceObsHolds_to_fixedHop_root_lenient {predKey : Byt
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2SingleSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}
@@ -4398,12 +4398,12 @@ theorem outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient {predKey : Byte
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2MixedSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}
@@ -4432,12 +4432,12 @@ theorem outerTiling2SingleSourceObsHolds_to_fixedHop_pinned_lenient {predKey : B
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2SingleSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}
@@ -4466,12 +4466,12 @@ theorem outerTiling2MixedSourceObsHolds_to_fixedHop_pinned_lenient {predKey : By
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2MixedSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}

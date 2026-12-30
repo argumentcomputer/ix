@@ -51,6 +51,7 @@ def encodeTerminatorK : Terminator → ChunkK
       (ChunkK.mk (encodeList producer args) []).append (rel32K (Op.jccRel32 condition) (.block ifTrue))
   | .tailCall target => rel32K Op.jmpRel32 (.block target)
   | .ret => ⟨encodeList Op.retZO [], []⟩
+  | .externBlob k => ⟨k.bytesList, []⟩
 
 def encodeBlockK (block : Block) : ChunkK :=
   (block.instructions.toList.foldl (fun (output : ChunkK) instruction => output.append (encodeInstrK instruction))
@@ -142,6 +143,7 @@ theorem encodeTerminator_toK (terminator : Terminator) :
   | jump target => exact rel32_toK _ _
   | tailCall target => exact rel32_toK _ _
   | ret => exact raw_toK _
+  | externBlob k => rfl
 
 private theorem foldl_toK (instructions : List Instr) (acc : Chunk) :
     (instructions.foldl (fun output instruction => output.append (encodeInstr instruction)) acc).toK =

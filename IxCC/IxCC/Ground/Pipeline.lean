@@ -3,12 +3,12 @@ import IxCC.Src.Proof.NatMap
 import IxCC.Lam.Erase.Proof.Correct
 import IxCC.Recheck.Run
 import IxCC.Recheck.Rc.Replay
-import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.HookCore
 import IxCC.Shape.Src.Produce
 import IxCC.Ground.ExtraCheck
 import IxCC.Ground.ArrayCheck
 import IxCC.Ground.Claim
-import IxCC.Shape.Src.ByteCheckT
+import IxCC.Shape.Src.ByteCheckTCore
 import IxCC.Ground.NatEntryCheck
 
 /-!

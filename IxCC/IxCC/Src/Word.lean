@@ -83,6 +83,21 @@ def arity : WordOp → Nat
   | .divWideQ | .divWideR | .addCarryLo | .addCarryOut | .subBorrowLo | .subBorrowOut => 3
   | _ => 2
 
+/-- Whether the operation carries an erased 4th proof argument (`hi < d`). -/
+def isDivWide : WordOp → Bool
+  | .divWideQ | .divWideR => true
+  | _ => false
+
+/-- Source-level arity of a word operation (`4` for `w64` `divWideQ`/`divWideR`, including the
+erased `hi < d` proof argument; equal to `arity` everywhere else). -/
+def srcArity (w : Width) (op : WordOp) : Nat :=
+  if w == .w64 && op.isDivWide then 4 else op.arity
+
+theorem srcArity_eq_arity_of_not_divWide {w : Width} {op : WordOp}
+    (h : !(w == .w64 && op.isDivWide)) : op.srcArity w = op.arity := by
+  simp only [srcArity, Bool.not_eq_true'] at h ⊢
+  simp [h]
+
 /-- Whether the operation is one of the 9 scalar 64-bit limb-component primitives. -/
 def isLimb : WordOp → Bool
   | .clz64 | .mulWideLo | .mulWideHi | .divWideQ | .divWideR

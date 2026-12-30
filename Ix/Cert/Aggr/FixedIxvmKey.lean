@@ -48,7 +48,7 @@ universe u
 namespace Ix.Cert.Aggr
 
 open Aiur Aiur.Generic Aiur.Modules Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStarkRefinement
 open Ix.DynamicLink
@@ -116,15 +116,15 @@ theorem sysCircuitData_constraintCount_eq (c : SysCircuitData) :
     sysCircuitData_logupGroupCount_eq]
   rfl
 
-/-- `digestWords` matches `packDigest8` word-for-word on every `Address.blake3Pure vkBytes`. -/
-theorem digestWords_eq_packDigest8 (vkBytes : ByteArray) (i : Fin 8) :
-    (((digestWords (Address.blake3Pure vkBytes).hash).getD i.val 0 : Nat) : Fp) =
-      packDigest8 (Address.blake3Pure vkBytes) i := by
+/-- `digestWords` matches `packDigest16` word-for-word on every `Address.b2m16Pure vkBytes`. -/
+theorem digestWords_eq_packDigest16 (vkBytes : ByteArray) (i : Fin 16) :
+    (((digestWords (Address.b2m16Pure vkBytes).hash).getD i.val 0 : Nat) : Fp) =
+      packDigest16 (Address.b2m16Pure vkBytes) i := by
   fin_cases i <;> rfl
 
-/-- `digestWords d` always has length `8`, and each entry is `< 2^32 < Goldilocks.order`. -/
+/-- `digestWords d` always has length `16`, and each entry is `< 2^32 < Goldilocks.order`. -/
 theorem digestWords_size_and_bound (d : ByteArray) :
-    (digestWords d).size = 8 ∧ ∀ i : Fin 8, (digestWords d).getD i.val 0 < Goldilocks.order := by
+    (digestWords d).size = 16 ∧ ∀ i : Fin 16, (digestWords d).getD i.val 0 < Goldilocks.order := by
   refine ⟨rfl, fun i => ?_⟩
   have hb : ∀ k, (d.data.getD k 0).toNat < 256 := fun k => UInt8.toNat_lt _
   have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
@@ -147,6 +147,14 @@ theorem digestWords_size_and_bound (d : ByteArray) :
   · exact hword 5
   · exact hword 6
   · exact hword 7
+  · exact hword 8
+  · exact hword 9
+  · exact hword 10
+  · exact hword 11
+  · exact hword 12
+  · exact hword 13
+  · exact hword 14
+  · exact hword 15
 
 /-! ## 2. Structural Invariants of `parseIxvmKey` -/
 
@@ -781,7 +789,7 @@ theorem flatTables_sizes (pk : ParsedIxvmKey) (digestBytes : ByteArray) :
     tbl.circuits.size = pk.circuits.size ∧
     tbl.circuitSpans.size = pk.circuits.size ∧
     tbl.tlimbs.size = 19 + 7 * pk.circuits.size ∧
-    tbl.digestWords.size = 8 ∧
+    tbl.digestWords.size = 16 ∧
     tbl.hasCommit = (if pk.preprocessedCommit.isSome then 1 else 0) ∧
     tbl.prepCap.size = (if pk.preprocessedCommit.isSome then 4 else 0) := by
   dsimp only [FlatIxvmTables.ofParsed]
@@ -1763,10 +1771,10 @@ For every Protocol `v6` `IxVM` verifying key `vkBytes` accepted by `parseIxvmKey
    `Ix.Cert.MultiStark.circuitRowWeight`! -/
 theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
     (hparse : parseIxvmKey vkBytes = .ok pk) :
-    let digestBytes := (Address.blake3Pure vkBytes).hash
+    let digestBytes := (Address.b2m16Pure vkBytes).hash
     let tbl := FlatIxvmTables.ofParsed pk digestBytes
-    (∀ i : Fin 8, ((tbl.digestWords.getD i.val 0 : Nat) : Fp) =
-        packDigest8 (Address.blake3Pure vkBytes) i) ∧
+    (∀ i : Fin 16, ((tbl.digestWords.getD i.val 0 : Nat) : Fp) =
+        packDigest16 (Address.b2m16Pure vkBytes) i) ∧
     tbl.circuits.size = pk.circuits.size ∧
     tbl.tlimbs.size = 19 + 7 * pk.circuits.size ∧
     pk.preprocessedIndices.size = pk.circuits.size ∧
@@ -1795,18 +1803,18 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
           ∀ w, circuitRowWeightFixedModel tbl ci = some w →
             circuitRowWeightSyntactic (sysCircuitDataToSysCircuit c) ≤ w ∧ 1 ≤ w ∧ w ≤ 16)) := by
   obtain ⟨_, hidxSz, _, hcAllWf⟩ := parseIxvmKey_invariants hparse
-  have hsizes := flatTables_sizes pk (Address.blake3Pure vkBytes).hash
-  refine ⟨fun i => digestWords_eq_packDigest8 vkBytes i, hsizes.1, hsizes.2.2.1, hidxSz, ?_⟩
+  have hsizes := flatTables_sizes pk (Address.b2m16Pure vkBytes).hash
+  refine ⟨fun i => digestWords_eq_packDigest16 vkBytes i, hsizes.1, hsizes.2.2.1, hidxSz, ?_⟩
   intro ci hci
   have hcWf : sysCircuitWellFormed pk.circuits[ci] := hcAllWf _ (Array.getElem_mem hci)
   obtain ⟨sp, hsp, _, hnodes, hzeros, hlks⟩ :=
-    flatTables_circuit_lookup pk (Address.blake3Pure vkBytes).hash ci hci
+    flatTables_circuit_lookup pk (Address.b2m16Pure vkBytes).hash ci hci
   refine ⟨sp, hsp, hnodes, hzeros, hlks, ?_, ?_⟩
   · intro prepCur prepNext mainCur mainNext s2Cur s2Next publics isFirst isLast isTrans vals hsweep
     exact evalAtFixedModel_eq_sweepGraph hcWf hnodes hsweep
   · intro hlkIn
     have heq := circuitRowWeightFixedModel_eq
-      (digestBytes := (Address.blake3Pure vkBytes).hash) hci hcWf
+      (digestBytes := (Address.b2m16Pure vkBytes).hash) hci hcWf
       (fun lk hlk => (hlkIn lk hlk).2) (fun lk hlk => (hlkIn lk hlk).1)
     refine ⟨heq, fun w hw => ?_⟩
     rw [heq] at hw
@@ -2016,7 +2024,7 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_codec_arity"
     ["UInt64::eq", "Lists::length"] 4 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_verify_bridge_cert"
-    ["aggr_parse_check", "aggr_parse_check_env", "Bytes::address_eq", "aggr_opt_address_eq"] 14 &&
+    ["aggr_parse_check", "aggr_parse_check_env", "B2M16::address64_eq", "aggr_opt_address_eq"] 14 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_dynamic_link"
     ["aggr_assert_security_envelope", "aggr_verify_child", "aggr_parse_dynamic_link",
      "aggr_assert_codec_arity", "aggr_verify_bridge_cert"] 3 &&
@@ -2027,7 +2035,7 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
      "aggr_parse_eval_assumption", "aggr_assert_axioms_merge", "aggr_verify_eq_check_record",
      "aggr_assert_packed_addr_u64s", "aggr_linked_entry_addr", "aggr_assert_linked_merge"] 20 &&
   !hasModuleFunction prog "Aggregation" "aggr_parse_eval" &&
-  fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_vk_digest" [] 8 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_vk_digest" [] 16 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "eval_at_fixed" ["key_node"] 0 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_shard_fixed" fixedVerifyShardRequiredCalls 32 &&
@@ -2621,12 +2629,13 @@ theorem aggregateSourceWithIxvmKeyFromDigest_ast_pinned
     exact aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights
 
 /-- None of `MultiStark`, `Aggregation`, `FixedIxvmKey`, or `StarkVerifier` appear in the
-shared library prefix of `MultiStark.withLibraries`. -/
+aggregator library prefix of `MultiStark.withAggregateLibraries`. -/
 theorem libraries_disjoint_fixed_ixvm :
     let libPrefix : Modules.Program Fp :=
-      (Aiur.Library.Blake3.Goldilocks.program.append
+      ((Aiur.Library.Blake3.Goldilocks.program.append
         (Aiur.Library.Option.declarations.toField Fp)).append
-        Aiur.Library.Field.Goldilocks.program
+        Aiur.Library.Field.Goldilocks.program).append
+        (Aiur.Library.Blake2b512.declarations.toField Fp)
     libPrefix.findModule? "MultiStark" = none ∧
     libPrefix.findModule? "Aggregation" = none ∧
     libPrefix.findModule? "FixedIxvmKey" = none ∧
@@ -2635,10 +2644,13 @@ theorem libraries_disjoint_fixed_ixvm :
   have hb : Aiur.Library.Blake3.Goldilocks.program.findModule? "FixedIxvmKey" = none := rfl
   have ho : Aiur.Library.Option.declarations.findModule? "FixedIxvmKey" = none := by decide
   have hf : Aiur.Library.Field.Goldilocks.declarations.findModule? "FixedIxvmKey" = none := by decide
-  refine ⟨hbase.1, hbase.2.1, ?_, hbase.2.2⟩
+  have hb2m : Aiur.Library.Blake2b512.declarations.findModule? "FixedIxvmKey" = none := by decide
+  refine ⟨hbase.1, hbase.2.1, ?_, hbase.2.2.1⟩
   apply findModule?_append_none
-  · exact findModule?_append_none _ _ _ hb (findModule?_map_none _ _ _ ho)
-  · exact findModule?_map_none _ _ _ hf
+  · apply findModule?_append_none
+    · exact findModule?_append_none _ _ _ hb (findModule?_map_none _ _ _ ho)
+    · exact findModule?_map_none _ _ _ hf
+  · exact findModule?_map_none _ _ _ hb2m
 
 /-- Universal Goldilocks AST pin: ANY `(vkBytes, digestBytes)` accepted by
 `aggregateProgramWithIxvmKeyFromDigest` satisfies `FixedIxvmAggregateProgramAstPinned`. -/
@@ -2654,13 +2666,14 @@ theorem aggregateProgramWithIxvmKeyFromDigest_ast_pinned
   have hpin := (aggregateSourceWithIxvmKeyFromDigest_ast_pinned hsrc).1
   have hrew : ∀ (m fnName : String),
       (m = "MultiStark" ∨ m = "Aggregation" ∨ m = "FixedIxvmKey" ∨ m = "StarkVerifier") →
-      findModuleFunction? (MultiStark.withLibraries src) m fnName =
+      findModuleFunction? (MultiStark.withAggregateLibraries src) m fnName =
       (findModuleFunction? src m fnName).map (fun fd => { fd with body := fd.body.map Nat.cast }) := by
     intro m fnName hm
-    unfold MultiStark.withLibraries
-    have hnone : ((Aiur.Library.Blake3.Goldilocks.program.append
+    unfold MultiStark.withAggregateLibraries
+    have hnone : (((Aiur.Library.Blake3.Goldilocks.program.append
           (Aiur.Library.Option.declarations.toField Fp)).append
-          Aiur.Library.Field.Goldilocks.program).findModule? m = none := by
+          Aiur.Library.Field.Goldilocks.program).append
+          (Aiur.Library.Blake2b512.declarations.toField Fp)).findModule? m = none := by
       rcases hm with rfl | rfl | rfl | rfl
       · exact hdisj.1
       · exact hdisj.2.1
@@ -2671,7 +2684,7 @@ theorem aggregateProgramWithIxvmKeyFromDigest_ast_pinned
     exact findModuleFunction?_map (Nat.cast : Nat → Fp) src m fnName
   have hfnLift : ∀ m fnName cs n,
       (m = "MultiStark" ∨ m = "Aggregation" ∨ m = "FixedIxvmKey" ∨ m = "StarkVerifier") →
-      fnHasCallsAndAsserts (MultiStark.withLibraries src) m fnName cs n =
+      fnHasCallsAndAsserts (MultiStark.withAggregateLibraries src) m fnName cs n =
         fnHasCallsAndAsserts src m fnName cs n := by
     intro m fnName cs n hm
     unfold fnHasCallsAndAsserts
@@ -2680,7 +2693,7 @@ theorem aggregateProgramWithIxvmKeyFromDigest_ast_pinned
     | none => rfl
     | some fd => simp only [Option.map_some, exprCalls_map, exprAssertCount_map]
   have hhasLift : ∀ fnName,
-      hasModuleFunction (MultiStark.withLibraries src) "Aggregation" fnName =
+      hasModuleFunction (MultiStark.withAggregateLibraries src) "Aggregation" fnName =
         hasModuleFunction src "Aggregation" fnName := by
     intro fnName
     unfold hasModuleFunction
@@ -2754,12 +2767,12 @@ theorem mutated_fixed_drop_fixed_height_fails_pins :
 def mutatedFixedSourceNoDigestAssert : Modules.Program Nat :=
   mutateModuleFn aggregateSourceFixedTemplate "FixedIxvmKey" "assert_vk_digest" (.tuple [])
 
-/-- **Negative Control (`allowed_digest` ABI Binding):** Dropping the 8-word digest check from
+/-- **Negative Control (`allowed_digest` ABI Binding):** Dropping the 16-word digest check from
 `FixedIxvmKey::assert_vk_digest` breaks `FixedIxvmAggregateProgramAstPinned`. -/
 theorem mutated_fixed_drop_vk_digest_fails_pin :
     FixedIxvmAggregateProgramAstPinned mutatedFixedSourceNoDigestAssert = false := by
   have hfalse : fnHasCallsAndAsserts mutatedFixedSourceNoDigestAssert
-      "FixedIxvmKey" "assert_vk_digest" [] 8 = false := by
+      "FixedIxvmKey" "assert_vk_digest" [] 16 = false := by
     unfold fnHasCallsAndAsserts mutatedFixedSourceNoDigestAssert
     rw [findModuleFunction?_mutateModuleFn_self, findModuleFunction?_template_fixedIxvmKey]
     cases findModuleFunction? MultiStark.Source.fixedIxvmKey "FixedIxvmKey" "assert_vk_digest" <;> rfl
@@ -2839,7 +2852,7 @@ theorem aggregated_root_sound_fixed_ixvm
     (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
     (hrom_lt : ∀ w,
       (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
@@ -2859,7 +2872,7 @@ theorem aggregated_root_sound_fixed_ixvm
     (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
     (hdem_lt : (Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
-        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
+        root (activeRules inspected)).length < Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : RuleClaims (Message Fp) → Fp)
     (hbal : ∀ claim ∈ Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
@@ -2899,21 +2912,21 @@ therefore refuse any IxVM verifying key that does not satisfy the native admissi
 
 /-- Keygen admission predicate for fixed-`IxVM`-VK aggregation (`D3` §2 item 2a / L13):
 a serialized verifying key `kb` is admissible iff it decodes cleanly under
-`CertiFri.P3.Wire.decodeKey`, passes `Pinned.keyOk` (stage-1 pinning, security floor,
+`Cryptix.CertiFRI.P3.Wire.decodeKey`, passes `Pinned.keyOk` (stage-1 pinning, security floor,
 `keyAdmissionOk`, `wireOk`, and `!keyHasForbiddenMemseg`), and carries no unsegmented ROM
 circuit (`!Pinned.keyHasUnsegmentedRom`). -/
 def fixedIxvmKeyAdmissible (kb : ByteArray) : Bool :=
-  match CertiFri.P3.Wire.decodeKey kb with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | some k => Pinned.keyOk k && !Pinned.keyHasUnsegmentedRom k
   | none => false
 
 /-- Specification of `fixedIxvmKeyAdmissible`: acceptance yields a decoded CertiFRI `Key`
 passing both `Pinned.keyOk` and `!Pinned.keyHasUnsegmentedRom`. -/
 theorem fixedIxvmKeyAdmissible_spec {kb : ByteArray} (h : fixedIxvmKeyAdmissible kb = true) :
-    ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+    ∃ k, Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k ∧
       Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
   unfold fixedIxvmKeyAdmissible at h
-  cases hd : CertiFri.P3.Wire.decodeKey kb with
+  cases hd : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => simp [hd] at h
   | some k =>
     simp only [hd, Bool.and_eq_true, Bool.not_eq_true'] at h
@@ -2922,7 +2935,7 @@ theorem fixedIxvmKeyAdmissible_spec {kb : ByteArray} (h : fixedIxvmKeyAdmissible
 /-- Biconditional characterization of `fixedIxvmKeyAdmissible`. -/
 theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
     fixedIxvmKeyAdmissible kb = true ↔
-      ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+      ∃ k, Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k ∧
         Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
   constructor
   · exact fixedIxvmKeyAdmissible_spec
@@ -2933,7 +2946,7 @@ theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
 Refuses any key that fails canonical v6 decoding, contains a forbidden `MEMSEG = 16` lookup,
 fails `Pinned.keyOk`, or is flagged by `Pinned.keyHasUnsegmentedRom`. -/
 def checkFixedIxvmKeyAdmissible (kb : ByteArray) : Except String Unit :=
-  match CertiFri.P3.Wire.decodeKey kb with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => .error "fixed IxVM verifying key failed canonical v6 key decoding"
   | some k =>
     if Pinned.keyHasForbiddenMemseg k then
@@ -2949,7 +2962,7 @@ def checkFixedIxvmKeyAdmissible (kb : ByteArray) : Except String Unit :=
 theorem checkFixedIxvmKeyAdmissible_isOk (kb : ByteArray) :
     (checkFixedIxvmKeyAdmissible kb).isOk = fixedIxvmKeyAdmissible kb := by
   unfold checkFixedIxvmKeyAdmissible fixedIxvmKeyAdmissible
-  cases hd : CertiFri.P3.Wire.decodeKey kb with
+  cases hd : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => rfl
   | some k =>
     by_cases hfm : Pinned.keyHasForbiddenMemseg k = true
@@ -2964,7 +2977,7 @@ end Ix.Cert.Aggr
 
 /-! ## 8. Axiom Audit Fences -/
 
-/-- info: 'Ix.Cert.Aggr.parseIxvmKey_invariants' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.parseIxvmKey_invariants' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.parseIxvmKey_invariants
 
@@ -3008,7 +3021,7 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.tabledSys_eq_readSystem
 
-/-- info: 'Ix.Cert.Aggr.fixedMsgLen_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.fixedMsgLen_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.fixedMsgLen_spec
 
@@ -3016,23 +3029,31 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.tabledSys_row_budget_eq
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_ast_pinned
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_ood_loop_fixed_binds_fixed_heights
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_exact_19_shape_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_exact_19_shape_arms' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_exact_19_shape_arms
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_discharge_eval_exact_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceFixedTemplate_discharge_eval_exact_arms' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceFixedTemplate_discharge_eval_exact_arms
 
-/-- info: 'Ix.Cert.Aggr.aggregateSourceWithIxvmKeyFromDigest_ast_pinned' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSourceWithIxvmKeyFromDigest_ast_pinned' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateSourceWithIxvmKeyFromDigest_ast_pinned
 
@@ -3052,19 +3073,19 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregateProgramWithIxvmKey_ast_pinned
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_fixed_height_fails_pins' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_fixed_height_fails_pins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_fixed_height_fails_pins
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_vk_digest_fails_pin
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_klane_weight_fails_pin
 
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
 
@@ -3072,14 +3093,14 @@ end Ix.Cert.Aggr
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm
 
-/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec
 
-/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff
 
-/-- info: 'Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible_isOk

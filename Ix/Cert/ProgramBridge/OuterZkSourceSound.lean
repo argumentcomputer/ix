@@ -27,9 +27,9 @@ of the transparent theorem in place of the circuit statement.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.ZkKeyChecksSound
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.ZkKeyChecksSound
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 open VerifyBytesZkSingleSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed
   VerifyBytesZkKeyed CompactZkTransfer
 open Ix.Cert.MultiStark.OuterCompact

@@ -130,7 +130,7 @@ abbrev Level.BeqOut (a b : Level) := Squash (Level.BeqRes a b)
 /-- Identity, decided: the pointer test at runtime, the derived
 structural decision in the pure model. -/
 @[inline] def Level.ptrDec (a b : Level) : Decidable (a = b) :=
-  withPtrEqDecEq a b (fun _ => instDecidableEqLevel a b)
+  withPtrEqDecEq (@withPtrEq Level) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqLevel a b)
 
 /-- Does the entry at `key` identify the pair `(a, b)` (`Expr.probeHit`)? -/
 @[inline] def Level.probeHit (m : Level.BeqMap) (key : Nat) (pa pb : USize) (a b : Level) :
@@ -441,7 +441,43 @@ instance : Inhabited LetMeta := ⟨{}⟩
 inductive Literal where
   | natVal (n : Nat)
   | strVal (s : String)
-  deriving DecidableEq, Repr, Inhabited, Hashable
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Full-limb hash of the remaining 64-bit GMP limbs of a `Nat` (never
+truncates to `n mod 2^64`). -/
+def Literal.hashNatLimbs (n : Nat) (acc : UInt64) : UInt64 :=
+  if _h : n = 0 then acc
+  else Literal.hashNatLimbs (n >>> 64) (mixHash acc (UInt64.ofNat n))
+termination_by n
+decreasing_by
+  rw [Nat.shiftRight_eq_div_pow]
+  exact Nat.div_lt_self (Nat.pos_of_ne_zero _h) (by decide)
+
+/-- Full-limb hash of a `Nat` literal: fast single-step for `n < 2^64`,
+mixing every 64-bit limb for arbitrary-precision values. -/
+@[inline] def Literal.hashNat (n : Nat) : UInt64 :=
+  let h0 := mixHash 1 (UInt64.ofNat n)
+  let hi := n >>> 64
+  if hi == 0 then h0 else Literal.hashNatLimbs hi h0
+
+/-- Full-limb structural hash of a `Literal`. -/
+@[inline] def Literal.hash : Literal → UInt64
+  | .natVal n => mixHash 3 (Literal.hashNat n)
+  | .strVal s => mixHash 5 (Hashable.hash s)
+
+instance : Hashable Literal := ⟨Literal.hash⟩
+
+instance : LawfulHashable Literal where
+  hash_eq a b h := by
+    have hab : a = b := eq_of_beq h
+    cases hab
+    rfl
+
+/-- Identity-first decidable equality on literals: short-circuits identical
+pointers in `O(1)` before invoking GMP `__gmpz_cmp`. -/
+@[inline] def Literal.ptrDec (a b : Literal) : Decidable (a = b) :=
+  withPtrEqDecEq (@withPtrEq Literal) (fun _ _ _ _ => rfl) a b
+    (fun _ => instDecidableEqLiteral a b)
 
 /-- Does the level mention a parameter (the official kernel's
 `level.has_param`)?  The specification of the `hasLP` bit of a
@@ -1144,8 +1180,11 @@ continuation's result does not depend on the address — is then
 
 /-- Identity, decided: the pointer test at runtime, the derived
 structural decision in the pure model. -/
-@[inline] def ptrDec (a b : Expr md) : Decidable (a = b) :=
-  withPtrEqDecEq a b (fun _ => instDecidableEqExpr a b)
+@[inline, specialize md] def ptrDec {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+  match md with
+  | .anon => withPtrEqDecEq (@withPtrEq (Expr .anon)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
+  | .meta => withPtrEqDecEq (@withPtrEq (Expr .meta)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
+  | .source => withPtrEqDecEq (@withPtrEq (Expr .source)) (fun _ _ _ _ => rfl) a b (fun _ => instDecidableEqExpr a b)
 
 /-- Does the entry at `key` identify the pair `(a, b)`?  The stored
 addresses are the filter; the stored objects, tested by identity, are
@@ -1331,8 +1370,9 @@ requirement"). -/
               r₃.map
     else .mk (isFalse (fun e => h (Expr.letE.inj e).2.2.2)) map
   | .lit l, .lit l' =>
-    .mk (if h : l = l' then isTrue (by subst h; rfl)
-         else isFalse (fun e => h (Expr.lit.inj e))) map
+    .mk (match Literal.ptrDec l l' with
+         | isTrue h => isTrue (by subst h; rfl)
+         | isFalse h => isFalse (fun e => h (Expr.lit.inj e))) map
   | .proj s i e, .proj s' i' e' =>
     if h : s == s' && i == i' then
       Squash.lift (enterBeq map e e' fun mp => beqGoX mp e e') fun r =>
@@ -1358,17 +1398,24 @@ shared/shared pair proved equal creates it). -/
 /-- The executed equality: pointer test, computed-word test, then the
 memoised descent.  The implementation of `beq`; `beqMemo_eq` proves
 it is `decide (a = b)`. -/
-@[inline, specialize md] def beqMemo (a b : Expr md) : Bool :=
-  withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false)
-    (fun h => by subst h; simp)
+@[inline, specialize md] def beqMemo {md : Mode} (a b : Expr md) : Bool :=
+  match md with
+  | .anon => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .meta => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
+  | .source => withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) (fun h => by subst h; simp)
 
 /-- The executed equality is the specification: `withPtrEq a b k h`
 is *defined* as `k ()`, the word guard cannot reject an equal pair,
 and `beqDec` is *a* decision of `a = b`, hence *the* decision. -/
 theorem beqMemo_eq (a b : Expr md) : beqMemo a b = decide (a = b) := by
-  show (if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) = decide (a = b)
-  rw [Subsingleton.elim (beqDec a b) (instDecidableEqExpr a b)]
-  by_cases h : a = b
+  cases md <;>
+    show (if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false) = decide (a = b) <;>
+    rw [Subsingleton.elim (beqDec a b) (instDecidableEqExpr a b)] <;>
+    by_cases h : a = b
+  · subst h; simp
+  · simp [h]
+  · subst h; simp
+  · simp [h]
   · subst h; simp
   · simp [h]
 

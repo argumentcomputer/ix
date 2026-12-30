@@ -2898,7 +2898,18 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       {
         return Ok(batch);
       }
-      if batch.max_rows > 1
+      let next_limit = if batch
+        .device_budget_bytes
+        .is_some_and(|n| {
+          batch.device_peak_bytes > n
+            && u128::from(batch.device_peak_bytes) * 4 <= u128::from(n) * 5
+        })
+      {
+        (limit * 7 / 8).min(limit.saturating_sub(1)).max(1)
+      } else {
+        (limit * 3 / 4).min(limit.saturating_sub(1)).max(1)
+      };
+      let can_halve_height = batch.max_rows > 1
         && batch.device_budget_bytes.is_some_and(|n| {
           batch.device_peak_bytes > n
             && self.device_peak(
@@ -2907,11 +2918,26 @@ impl<B: WitnessField> Backend<'_, '_, B> {
               batch.device_record_bytes,
               0,
             ) <= u128::from(n)
-        })
-      {
+        });
+      // Only halve `height_limit` when doing so does not explode shard count
+      // relative to trimming `limit` (e.g. a single 2^29-row outlier circuit
+      // would quadruple shards if `max_rows` halved from 2^23 -> 2^21, whereas
+      // a 2^21-tall normal shard can drop opening overhead without extra shards).
+      let prefer_height_halve = can_halve_height && {
+        let half_shards = self
+          .packed_layout(&rows, &intervals, limit, Some(batch.max_rows / 2))
+          .map(|l| l.shards.len())
+          .unwrap_or(usize::MAX);
+        let trim_shards = self
+          .packed_layout(&rows, &intervals, next_limit, height_limit)
+          .map(|l| l.shards.len())
+          .unwrap_or(usize::MAX);
+        half_shards <= trim_shards
+      };
+      if prefer_height_halve {
         height_limit = Some(batch.max_rows / 2);
       } else {
-        limit = (limit * 3 / 4).min(limit.saturating_sub(1)).max(1);
+        limit = next_limit;
       }
       previous = Some(batch);
     }
@@ -3369,6 +3395,195 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       pipelined,
       lookahead_bytes: bounded(lookahead),
       forced_layout: false,
+    }
+  }
+
+  /// Simulate CUDA `plan_incremental` on any CPU host against a simulated
+  /// device VRAM size (`total_vram_bytes`), host lane workspace budget
+  /// (`host_budget_bytes`), optional cell/row caps, and optional device-populated
+  /// circuit mask (`generated`) + device record size (`device_record_bytes`).
+  ///
+  /// Uses the exact CUDA host-workspace (`main * 8 + 256 MiB`, `gpu_lookup_only`)
+  /// and `cuda_device_peak_bytes` formulas so non-GPU hosts and CI tests can
+  /// verify Blackwell (`96 GiB`) trace-shard counts, device peaks, and host peaks.
+  #[allow(clippy::too_many_arguments)]
+  pub fn simulate_cuda_plan(
+    &self,
+    record: &Execution<B>,
+    host_budget_bytes: u64,
+    total_vram_bytes: u64,
+    max_cells_override: Option<u64>,
+    max_rows_override: Option<usize>,
+    generated: &[bool],
+    device_record_bytes: u64,
+  ) -> Result<planning::BatchPlan, String> {
+    use planning::RetentionPolicy;
+    let rows = self.record_rows(record)?;
+    let intervals = self.record_shape(record)?.memory_intervals;
+    let budget = host_budget_bytes.max(1);
+    let device_budget =
+      planning::cuda_memory_budget_from_total(total_vram_bytes, None);
+    let device_cells = max_cells_override
+      .unwrap_or_else(|| planning::default_device_cells_for_vram(Some(total_vram_bytes)));
+    let whole_cells = rows
+      .iter()
+      .enumerate()
+      .map(|(ci, &n)| Ok(padded(n)? as u128 * self.committed_width(ci)))
+      .collect::<Result<Vec<_>, String>>()?
+      .into_iter()
+      .sum::<u128>()
+      .max(1);
+    let mut limit = u128::from(device_cells).min(whole_cells);
+    let mut height_limit = Some(max_rows_override.unwrap_or(planning::DEFAULT_DEVICE_ROWS));
+    let mut previous = None;
+    let mut candidates = Vec::new();
+    let bounded = |n: u128| u64::try_from(n).unwrap_or(u64::MAX);
+    loop {
+      let layout =
+        match self.packed_layout(&rows, &intervals, limit, height_limit) {
+          Ok(layout) => layout,
+          Err(error) => return previous.ok_or(error),
+        };
+      let terms = self.layout_terms(&layout);
+      let metadata = terms.metadata;
+      let mut device_peak = 0u128;
+      let mut generation = 0u128;
+      let mut proving = 0u128;
+      let mut retained = 0u128;
+      let mut retained_workspace = 0u128;
+      let mut shard_cells = 0u128;
+      let mut lookahead = 0u128;
+      let mut stage1_cells = 0u128;
+      let mut host_cells = 0u128;
+      let mut max_rows = 0usize;
+      for shard in &terms.shards {
+        let main: u128 = shard
+          .main
+          .iter()
+          .filter(|(ci, _)| !generated.get(*ci).copied().unwrap_or(false))
+          .map(|(_, cells)| cells)
+          .sum();
+        let cells: u128 = shard.main.iter().map(|(_, cells)| cells).sum();
+        let ShardTerms { committed, population, tallest, saved, prep, .. } = *shard;
+        shard_cells = shard_cells.max(committed);
+        stage1_cells += cells;
+        host_cells += main;
+        device_peak = device_peak.max(self.cuda_device_peak_bytes(
+          committed,
+          population,
+          device_record_bytes,
+          tallest,
+          true,
+        ));
+        max_rows = max_rows.max(shard.max_rows);
+        retained += saved;
+        // CUDA uses `gpu_lookup_only = true` (`lookup = 0`).
+        lookahead = lookahead.max(main * 8);
+        let workspace = main * 8 + (256 << 20);
+        generation = generation.max(main * 8 + prep);
+        proving = proving.max(workspace + prep);
+        retained_workspace = retained_workspace.max(workspace.max(main * 8) + prep);
+      }
+      let base = metadata;
+      let regenerated_peak = base + generation.max(proving);
+      let retained_peak = if terms.shards.len() == 1 {
+        regenerated_peak
+      } else {
+        base + retained_workspace + retained
+      };
+      let retention = if terms.shards.len() > 1 {
+        RetentionPolicy::Regenerate
+      } else if retained_peak <= u128::from(budget) {
+        RetentionPolicy::Retain
+      } else {
+        RetentionPolicy::Regenerate
+      };
+      let peak = if retention == RetentionPolicy::Retain {
+        retained_peak
+      } else {
+        regenerated_peak
+      };
+      let supplies = if terms.shards.len() <= 1 {
+        1
+      } else if self.system.config.stage_1_pinning() {
+        terms.shards.len() * 3
+      } else {
+        terms.shards.len() * 2 - 1
+      };
+      let pipelined_peak = peak + lookahead;
+      let pipelined = supplies >= 2 && pipelined_peak <= u128::from(budget);
+      let peak = if pipelined { pipelined_peak } else { peak };
+      let mut batch = planning::BatchPlan {
+        max_rows,
+        shards: terms.shards.len(),
+        retention,
+        budget_bytes: budget,
+        stage1_cells: bounded(stage1_cells),
+        generation_peak_bytes: bounded(base + generation),
+        proving_peak_bytes: bounded(peak),
+        fits: peak <= u128::from(budget) && device_peak <= u128::from(device_budget),
+        suggested_parts: usize::try_from(peak.div_ceil(u128::from(budget)))
+          .unwrap_or(usize::MAX)
+          .max(1),
+        shard_cells: bounded(shard_cells),
+        device_cells: Some(device_cells),
+        host_stage1_cells: bounded(host_cells),
+        device_record_bytes,
+        device_peak_bytes: bounded(device_peak),
+        device_budget_bytes: Some(device_budget),
+        layout: Some(layout),
+        population: Vec::new(),
+        candidates: Vec::new(),
+        retained_bytes: bounded(retained),
+        regenerated_peak_bytes: Some(bounded(regenerated_peak)),
+        retained_workspace_peak_bytes: Some(bounded(base + retained_workspace)),
+        pipelined,
+        lookahead_bytes: bounded(lookahead),
+        forced_layout: false,
+      };
+      candidates.push(planning::PlanCandidate::from(&batch));
+      batch.candidates = candidates.clone();
+      if batch.fits
+        || limit <= 1
+        || self.cuda_device_peak_bytes(0, 0, device_record_bytes, 0, true)
+          > u128::from(device_budget)
+      {
+        return Ok(batch);
+      }
+      let next_limit = if batch.device_peak_bytes > device_budget
+        && u128::from(batch.device_peak_bytes) * 4
+          <= u128::from(device_budget) * 5
+      {
+        (limit * 7 / 8).min(limit.saturating_sub(1)).max(1)
+      } else {
+        (limit * 3 / 4).min(limit.saturating_sub(1)).max(1)
+      };
+      let can_halve_height = batch.max_rows > 1
+        && batch.device_peak_bytes > device_budget
+        && self.cuda_device_peak_bytes(
+          u128::from(batch.shard_cells),
+          u128::from(batch.shard_cells),
+          device_record_bytes,
+          0,
+          true,
+        ) <= u128::from(device_budget);
+      let prefer_height_halve = can_halve_height && {
+        let half_shards = self
+          .packed_layout(&rows, &intervals, limit, Some(batch.max_rows / 2))
+          .map(|l| l.shards.len())
+          .unwrap_or(usize::MAX);
+        let trim_shards = self
+          .packed_layout(&rows, &intervals, next_limit, height_limit)
+          .map(|l| l.shards.len())
+          .unwrap_or(usize::MAX);
+        half_shards <= trim_shards
+      };
+      if prefer_height_halve {
+        height_limit = Some(batch.max_rows / 2);
+      } else {
+        limit = next_limit;
+      }
+      previous = Some(batch);
     }
   }
 }

@@ -31,7 +31,7 @@ set_option linter.unusedSimpArgs false
 
 /-- The list enum of a flattened family's entries. -/
 abbrev flatListEnum : String :=
-  Obs.Names.«Lists::Node<(&[Field; 32], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
+  Obs.Names.«Lists::Node<(&[Field; 64], Field, &Lists::Node<&KernelTypes::KExprNode>, &Lists::Node<&KernelTypes::KLevelNode>)>»
 
 /-- The list enum of field-encoded naturals (`Lists::Node<Field>`). -/
 abbrev fieldListEnum : String := Obs.Names.«Lists::Node<Field>»
@@ -51,15 +51,15 @@ theorem fieldList_mono {h₁ h₂ : Heap F} {ns : List Nat} {p : SourceValue F}
 /-- **A flattened family's entry as the circuit holds it, with exact terms and exact levels.** -/
 def FlatEntryRepExact (κ : _root_.Address → KKey) (h : Heap F) (e : FlatEntry)
     (p : SourceValue F) : Prop :=
-  ∃ (xa xps xls : SourceValue F) (a : Bytes.Address), p = .tuple [xa, auxVal e.aux, xps, xls] ∧
-    Bytes.RepAddressRef addrTy h a xa ∧ ixAddr a = e.addr ∧
+  ∃ (xa xps xls : SourceValue F) (a : Address64), p = .tuple [xa, auxVal e.aux, xps, xls] ∧
+    RepAddress64Ref addrTy h a xa ∧ ixAddr a = e.addr ∧
     RepList kexprListEnum (TmOExact κ) h e.params xps ∧ RepKLevelList h e.levels xls
 
 theorem FlatEntryRepExact.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {e : FlatEntry}
     {p : SourceValue F} (ext : Heap.Extends h₁ h₂) (h : FlatEntryRepExact κ h₁ e p) :
     FlatEntryRepExact κ h₂ e p := by
   obtain ⟨xa, xps, xls, a, rfl, ra, ha, hps, hls⟩ := h
-  exact ⟨xa, xps, xls, a, rfl, Bytes.repAddressRef_heapMono₂ addrTy ext ra, ha,
+  exact ⟨xa, xps, xls, a, rfl, repAddress64Ref_heapMono₂ addrTy ext ra, ha,
     tmOExactList_mono ext hps, hls.mono ext⟩
 
 theorem flatEntryRepExact_heapMono₂ {κ : _root_.Address → KKey} :
@@ -191,13 +191,13 @@ bidirectionally on `FlatEntryRepExact` when `κ` is injective. -/
 theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.Injective κ)
     {liftBy : Nat} (hlift : liftBy < 4611686018427387904) :
     ∀ (es : List FlatEntry) (pos : Nat)
-      {a : Bytes.Address} {us : List KLevel} {args : List KExpr}
+      {a : Address64} {us : List KLevel} {args : List KExpr}
       {xflat xca xus xargs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       ObsFn W "KernelCheck::flat_find_matching"
         [xflat, xca, xus, xargs, .field (liftBy : F), .field (pos : F)] h r h' cs →
       IxVM.Consistency.Bounded cs →
       RepList flatListEnum (FlatEntryRepExact κ) h es xflat →
-      Bytes.RepAddressRef addrTy h a xca →
+      RepAddress64Ref addrTy h a xca →
       RepKLevelList h us xus →
       RepList kexprListEnum (TmOExact κ) h args xargs →
       match flatFindMatching es (ixAddr a) us args liftBy with
@@ -208,8 +208,9 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
   | nil =>
     intro pos a us args xflat xca xus xargs r h h' cs ev _ hes _ _ _
     match Obs.«KernelCheck::flat_find_matching».obs ev with
-    | .Nil (he24 := hr) .. => rw [hr]; rfl
-    | .Cons_n1 (ld12 := ld) .. | .Cons_other (ld12 := ld) .. =>
+    | .Nil _ hr _ _ => rw [hr]; rfl
+    | .Cons_n1 _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _
+    | .Cons_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ ld _ _ _ _ _ _ _ =>
       obtain ⟨_, _, hcons, -, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       cases hcons
   | cons e es ih =>
@@ -220,12 +221,9 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
         ∀ {xrest xm xaux xsp xou v1 m1 cs1 v2 m2 cs2 vout : SourceValue F → Prop},
           True := fun {_ _ _ _ _ _ _ _ _ _ _ _} => trivial
     match Obs.«KernelCheck::flat_find_matching».obs ev with
-    | .Nil (ld12 := ld) .. =>
+    | .Nil ld _ _ _ =>
       cases IxVM.Refinement.Core.RepList.nil_of_load hes ld
-    | .Cons_n1 (x_rest := xrest) (x_member_addr := xm) (x_is_aux := xaux) (x_sp := xsp)
-        (x_ou := xou) (v93 := v1) (m94 := m1) (cs104 := cs1) (v175 := v2) (m176 := m2)
-        (cs178 := cs2) (ld12 := ld) (ev106 := evaeq) (sg183 := sg) (op200 := opm)
-        (he211 := hr) (hc226 := hc) .. =>
+    | .Cons_n1 xrest xm xaux xsp xou v1 m1 cs1 v2 m2 cs2 ld evaeq sg opm hr _ hc =>
       subst hr
       obtain ⟨e', es', h1, he', hes'⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       injection h1 with he1 hes1; subst he1 hes1
@@ -233,7 +231,7 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4
       subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae rca
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae rca
       have haddr_eq : (if ae = a then (1 : F) else 0) = if e.addr == ixAddr a then 1 else 0 := by
         rw [← hae]
         by_cases h : ae = a
@@ -275,18 +273,15 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
         · rfl
       unfold flatFindMatching
       simp [List.findIdx?_cons, hpred]
-    | .Cons_other (x_rest := xrest) (x_member_addr := xm) (x_is_aux := xaux) (x_sp := xsp)
-        (x_ou := xou) (v93 := v1) (m94 := m1) (cs104 := cs1) (v175 := v2) (m176 := m2)
-        (cs178 := cs2) (v184 := vout) (cs234 := cs3) (v_zlvrmwlu := vpos1)
-        (ld12 := ld) (ev106 := evaeq) (sg183 := sg) (op200 := opm) (hne227 := hne1)
-        (op_epyjxidj := op1) (ev236 := evrec) (hc285 := hc) .. =>
+    | .Cons_other xrest xm xaux xsp xou v1 m1 cs1 v2 m2 cs2 vout cs3 vpos1
+        ld evaeq sg opm hne1 op1 evrec hc =>
       obtain ⟨e', es', h1, he', hes'⟩ := IxVM.Refinement.Core.RepList.cons_of_load hes ld
       injection h1 with he1 hes1; subst he1 hes1
       obtain ⟨xm', xsp', xou', ae, htup, rae, hae, hsp, hou⟩ := he'
       injection htup with hl; injection hl with h1 hl; injection hl with h2 hl
       injection hl with h3 hl; injection hl with h4
       subst h1 h2 h3 h4
-      obtain ⟨hv1, rfl⟩ := Lib.address_eq_spec evaeq rae rca
+      obtain ⟨hv1, rfl⟩ := Lib.address_eq64_spec evaeq rae rca
       have haddr_eq : (if ae = a then (1 : F) else 0) = if e.addr == ixAddr a then 1 else 0 := by
         rw [← hae]
         by_cases h : ae = a
@@ -330,7 +325,7 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
         · rw [hp] at hmul; exact (hne1 hmul).elim
       obtain rfl := binop_add_one_nat op1
       have hrec := ih (pos + 1) evrec (sub fun c hc' => by rw [hc]; simp [hc'])
-        (flatList_mono ext2 hes') (Bytes.repAddressRef_heapMono₂ addrTy ext2 rca)
+        (flatList_mono ext2 hes') (repAddress64Ref_heapMono₂ addrTy ext2 rca)
         (rus.mono ext2) (tmOExactList_mono ext2 rargs)
       unfold flatFindMatching at hrec ⊢
       simp only [List.findIdx?_cons, hpred]
@@ -346,9 +341,10 @@ theorem flat_find_matching_spec {κ : _root_.Address → KKey} (hinj : Function.
 /-- **`KernelCheck::is_rec_field_peel`** computes `isRecField V es liftBy E` exactly on
 `TmOExact` when `κ` is injective and `AddrOf κ V` holds (with zero no-let premise). -/
 theorem is_rec_field_peel_spec {κ : _root_.Address → KKey} (hinj : Function.Injective κ)
-    {V : ReconView} (hA : AddrOf κ V) {liftBy : Nat} (hlift : liftBy < 4611686018427387904)
+    {V : ReconView} (hA : AddrOf κ V) {liftBy : Nat}
     {es : List FlatEntry} {E : KExpr} {xty xflat r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
+    (hlift : liftBy + (peelAll E).1.length < 4611686018427387904)
     (ev : ObsFn W "KernelCheck::is_rec_field_peel"
       [xty, xflat, .field (liftBy : F)] h r h' cs)
     (hbnd : IxVM.Consistency.Bounded cs)
@@ -360,25 +356,23 @@ theorem is_rec_field_peel_spec {κ : _root_.Address → KKey} (hinj : Function.I
   have sub : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → IxVM.Consistency.Bounded cs' :=
     fun hs => RomBound.bounded_mono hbnd hs
   match Obs.«KernelCheck::is_rec_field_peel».obs ev with
-  | .Forall (x_body := xbody) (cs40 := cs1) (ld12 := ld) (ev42 := e1) (hc67 := hc) .. =>
+  | .Forall _ xbody _ cs1 _ ld op e1 hc =>
+    obtain rfl := binop_add_one_nat op
     obtain ⟨D, B, ℓ, rfl, -, hB, -⟩ := TmOExact.forallE_of_load hE ld
     have hlt : cs1.length < cs.length := by rw [hc]; simp
-    have hrec := is_rec_field_peel_spec hinj hA hlift e1
+    have hrec := is_rec_field_peel_spec hinj hA
+      (by simp only [peelAll, List.length_cons] at hlift; omega) e1
       (sub fun c hc' => by rw [hc]; simp [hc']) hB hes
-    simpa [isRecField, peelAll] using hrec
-  | .Let (x_v := xv) (x_b := xb) (v_wqlgkxlw := v') (m_fhppzpwh := m')
-      (cs_yqrxeseo := cs1) (cs_itgiedpj := cs2) (ld12 := ld)
-      (ev_gemvpjgn := e1) (ev_zkphyhvi := e2) (hc_qubwlzze := hc) .. =>
+    have hadd : liftBy + 1 + (peelAll B).1.length = liftBy + ((peelAll B).1.length + 1) := by omega
+    simpa [isRecField, peelAll, hadd] using hrec
+  | .Let _ xv xb cs2 v' m' cs1 ld e1 e2 hc =>
     obtain ⟨T, V0, B, rfl, -, hv, hb⟩ := TmOExact.letE_of_load hE ld
     have hv' := expr_inst1_tmOExact (sub fun c hc' => by rw [hc]; simp [hc']) hb hv e1
     have hlt : cs2.length < cs.length := by
       rw [hc]; simp only [List.length_cons, List.length_append]; omega
     exact is_rec_field_peel_spec hinj hA hlift e2
       (sub fun c hc' => by rw [hc]; simp [hc']) hv' (flatList_mono e1.heap_extends hes)
-  | .other_Const (v1 := v) (m73 := m1) (cs_jssmsurq := cs1) (x_head := xhd) (x_args := xargs)
-      (x_caddr := xca) (x_us := xus) (cs144 := cs2) (ld12 := ld) (hne68 := hnf)
-      (hne_ttotnwna := hnl) (ev_ygzmqkmf := evsp) (ld122 := ldh) (ev146 := evfm)
-      (hc186 := hc) .. =>
+  | .other_Const v m1 cs1 xhd xargs xca xus cs2 ld hnf hnl evsp ldh evfm hc =>
     have hpeel := peelAll_of_not_forall_not_let hE ld hnf hnl
     obtain ⟨hfn, -, hargs⟩ := collect_spine_zeta_spec hE
       (sub fun c hc' => by rw [hc]; simp [hc']) evsp
@@ -386,14 +380,12 @@ theorem is_rec_field_peel_spec {κ : _root_.Address → KKey} (hinj : Function.I
     have evfm' : ObsFn W "KernelCheck::flat_find_matching"
         [xflat, xca, xus, xargs, .field (liftBy : F), .field ((0 : Nat) : F)] m1 r h' cs2 := by
       simpa using evfm
-    have hfm := flat_find_matching_spec hinj hlift es 0 evfm'
+    have hfm := flat_find_matching_spec hinj (by omega) es 0 evfm'
       (sub fun c hc' => by rw [hc]; simp [hc'])
       (flatList_mono evsp.heap_extends hes) rca rus hargs
-    simp only [isRecField, hpeel, hfn_eq, hA (ixAddr ca)]
+    simp only [isRecField, hpeel, List.length_nil, Nat.add_zero, hfn_eq, hA (ixAddr ca)]
     simpa using hfm
-  | .other_other (v1 := v) (m73 := m1) (cs_jssmsurq := cs1) (x_head := xhd) (x_args := xargs)
-      (v111 := vh) (ld12 := ld) (hne68 := hnf) (hne_ttotnwna := hnl) (ev_ygzmqkmf := evsp)
-      (ld122 := ldh) (hne187 := hneC) (he195 := hr) (hc209 := hc) .. =>
+  | .other_other v m1 cs1 xhd xargs vh ld hnf hnl evsp ldh hneC hr _ hc =>
     subst hr
     have hpeel := peelAll_of_not_forall_not_let hE ld hnf hnl
     obtain ⟨hfn, hnlh, -⟩ := collect_spine_zeta_spec hE
@@ -441,7 +433,7 @@ theorem walk_fields_classify_spec {rootCalls : List (Call F)} {S : _root_.Addres
       {domsAcc normAcc : List KExpr} {recAcc recMemAcc : List Nat}
       {xrc xty xflat xdoms xrec xrecmem xnorm xtys r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)},
-      liftBy + fidx + (peelAll E).1.length < 4611686018427387904 →
+      liftBy + fidx + (peelAll E).1.length < 2305843009213693952 →
       ObsFn W "KernelCheck::walk_fields_classify"
         [xrc, xty, xflat, xdoms, xrec, xrecmem, xnorm, .field (fidx : F),
           .field (liftBy : F), xtys] h r h' cs →
@@ -479,10 +471,14 @@ theorem walk_fields_classify_spec {rootCalls : List (Call F)} {S : _root_.Addres
       (ev309 := evnext) (hc398 := hc) .. =>
     subst hm3 hm4 hm5 hm6 hm7
     obtain ⟨D, B, ℓ, rfl, hD1, hB, -⟩ := TmOExact.forallE_of_load hE ld
-    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn⟩ := whnf_tele_spec hA hD hI hC hM (cs1.length + 1)
+    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn, hdesc⟩ := whnf_tele_spec_descent hA hD hI hC hM (cs1.length + 1)
       (Nat.lt_succ_self _) evw (sub fun c hc' => by rw [hc]; simp [hc'])
       (rsub fun c hc' => by rw [hc]; simp [hc']) hD1 hEin.1
     obtain rfl := binop_add_nat oplb
+    have hnd_peel_lt : (peelAll nd).1.length < 2 ^ 39 :=
+      RomBound.bounded_descent_lt hbnd
+        (c := ⟨"KernelCheck::is_rec_field_peel", [vnd, xflat, .field ((liftBy + fidx : Nat) : F)], m1⟩)
+        (by rw [hc]; simp) (by simp) hdesc
     have hrf := is_rec_field_peel_spec hinj hA (by simp [peelAll] at hbound; omega) evrecf
       (sub fun c hc' => by rw [hc]; simp [hc']) hnd (flatList_mono ext1 hes)
     cases hrf_eq : isRecField V es (liftBy + fidx) nd with
@@ -546,10 +542,14 @@ theorem walk_fields_classify_spec {rootCalls : List (Call F)} {S : _root_.Addres
       (hc496 := hc) (hnt0 := hnt) .. =>
     subst hm3 hm4 hm5
     obtain ⟨D, B, ℓ, rfl, hD1, hB, -⟩ := TmOExact.forallE_of_load hE ld
-    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn⟩ := whnf_tele_spec hA hD hI hC hM (cs1.length + 1)
+    obtain ⟨ext1, nd, ⟨aw, haw⟩, hnd, hndIn, hdesc⟩ := whnf_tele_spec_descent hA hD hI hC hM (cs1.length + 1)
       (Nat.lt_succ_self _) evw (sub fun c hc' => by rw [hc]; simp [hc'])
       (rsub fun c hc' => by rw [hc]; simp [hc']) hD1 hEin.1
     obtain rfl := binop_add_nat oplb
+    have hnd_peel_lt : (peelAll nd).1.length < 2 ^ 39 :=
+      RomBound.bounded_descent_lt hbnd
+        (c := ⟨"KernelCheck::is_rec_field_peel", [vnd, xflat, .field ((liftBy + fidx : Nat) : F)], m1⟩)
+        (by rw [hc]; simp) (by simp) hdesc
     have hrf := is_rec_field_peel_spec hinj hA (by simp [peelAll] at hbound; omega) evrecf
       (sub fun c hc' => by rw [hc]; simp [hc']) hnd (flatList_mono ext1 hes)
     cases hrf_eq : isRecField V es (liftBy + fidx) nd with
@@ -641,7 +641,7 @@ theorem walk_fields_classify_nil_spec {rootCalls : List (Call F)} {S : _root_.Ad
     {es : List FlatEntry} {liftBy : Nat} {E : KExpr}
     {xrc xty xflat xdoms xrec xrecmem xnorm xtys r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hbound : liftBy + (peelAll E).1.length < 4611686018427387904)
+    (hbound : liftBy + (peelAll E).1.length < 2305843009213693952)
     (ev : ObsFn W "KernelCheck::walk_fields_classify"
       [xrc, xty, xflat, xdoms, xrec, xrecmem, xnorm, .field 0, .field (liftBy : F), xtys] h r h' cs)
     (hbnd : IxVM.Consistency.Bounded cs) (hsub : ∀ c ∈ cs, c ∈ rootCalls)

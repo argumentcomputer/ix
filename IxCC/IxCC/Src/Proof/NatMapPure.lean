@@ -14,8 +14,7 @@ theorem get?_setF_pure : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option 
     k < fuel → (setF fuel m k x).get? k' = if k' = k then x else m.get? k'
   | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
   | fuel + 1, m, k, x, k', h => by
-    rw [get?_parts m k']
-    unfold setF
+    rw [get?_parts m k', setF_succ_eq]
     obtain ⟨v, z, o⟩ := m.parts
     dsimp only
     have hz : ((0 : Nat) == 0) = true := rfl
@@ -28,18 +27,18 @@ theorem get?_setF_pure : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option 
         rw [ite_eq_right (Ne.symm hk)]
         by_cases he : k % 2 = 0
         · have he' : (k % 2 == 0) = true := by simpa using he
-          simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?, hz]
+          simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?_node_eq, hz]
         · have he' : (k % 2 == 0) = false := by simpa using he
-          simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?, hz]
+          simp only [hk0, he', Bool.false_eq_true, ↓reduceIte, get?_node_eq, hz]
     · have h0 : (k' == 0) = false := by simpa using hk'
       by_cases hk : k = 0
       · subst hk
-        simp only [hz, ↓reduceIte, get?, h0, Bool.false_eq_true]
+        simp only [hz, ↓reduceIte, get?_node_eq, h0, Bool.false_eq_true]
         rw [ite_eq_right hk']
       · have hk0 : (k == 0) = false := by simpa using hk
         by_cases he : k % 2 = 0
         · have he' : (k % 2 == 0) = true := by simpa using he
-          simp only [hk0, he', h0, Bool.false_eq_true, ↓reduceIte, get?]
+          simp only [hk0, he', h0, Bool.false_eq_true, ↓reduceIte, get?_node_eq]
           by_cases he2 : k' % 2 = 0
           · have he2' : (k' % 2 == 0) = true := by simpa using he2
             simp only [he2', ↓reduceIte]
@@ -54,7 +53,7 @@ theorem get?_setF_pure : ∀ (fuel : Nat) (m : NatMap α) (k : Nat) (x : Option 
             simp only [he2', Bool.false_eq_true, ↓reduceIte]
             rw [ite_eq_right hne]
         · have he' : (k % 2 == 0) = false := by simpa using he
-          simp only [hk0, he', h0, Bool.false_eq_true, ↓reduceIte, get?]
+          simp only [hk0, he', h0, Bool.false_eq_true, ↓reduceIte, get?_node_eq]
           by_cases he2 : k' % 2 = 0
           · have he2' : (k' % 2 == 0) = true := by simpa using he2
             have hne : k' ≠ k := by omega

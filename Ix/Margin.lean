@@ -8,7 +8,7 @@
   ## Canonical compact binary wire format (path-only, up to 256 constants)
 
   ```text
-  [index : UInt8] [sibling_0 : 32 B] ... [sibling_{d-1} : 32 B]
+  [index : UInt8] [sibling_0 : 64 B] ... [sibling_{d-1} : 64 B]
   ```
 
   - `index` is the 0-based position of the constant in the sorted, deduplicated
@@ -16,23 +16,23 @@
     (`(index >>> i) &&& 1 == 1`) is `isLeft` at level `i`, matching
     `Ix.Merkle.merkleProofCanonical`. Unused high bits (`index ≥ 2^d`) are
     refused by the decoder so every proof has a unique canonical encoding.
-  - Exact byte size is `1 + 32 * d`:
+  - Exact byte size is `1 + 64 * d`:
     - 1 constant (`d = 0`): 1 B
-    - 128 constants (`d = 7`): 225 B
-    - 256 constants (`d = 8`): **257 B** (`≤ 262 B`, fitting Fermat's margin note)
+    - 128 constants (`d = 7`): 449 B
+    - 256 constants (`d = 8`): **513 B** (`≤ 524 B`, `B2M16` margin budget)
 
   ## Embedded-leaf option (up to 128 constants)
 
   When a reader holds only the theorem statement and not the full constant
-  record needed to recompute its 32-byte Ixon address (or holds a hidden proof
-  commitment), the 32-byte leaf/commitment can be embedded inside the margin:
+  record needed to recompute its 64-byte `B2M16` Ixon address (or holds a hidden
+  proof commitment), the 64-byte leaf/commitment can be embedded inside the margin:
 
   ```text
-  [index : UInt8] [leaf : 32 B] [sibling_0 : 32 B] ... [sibling_{d-1} : 32 B]
+  [index : UInt8] [leaf : 64 B] [sibling_0 : 64 B] ... [sibling_{d-1} : 64 B]
   ```
 
-  - Exact byte size is `33 + 32 * d` (`0 ≤ d ≤ 7`, `index < 2^d`):
-    - 128 constants (`d = 7`): **257 B** (`≤ 262 B`, fitting Fermat's margin note).
+  - Exact byte size is `65 + 64 * d` (`0 ≤ d ≤ 7`, `index < 2^d`):
+    - 128 constants (`d = 7`): **513 B** (`≤ 524 B`, `B2M16` margin budget).
 -/
 module
 public import Ix.Address
@@ -52,20 +52,20 @@ namespace Ix.Margin
 open Lean (Json)
 open Ix.Merkle
 
-/-- Maximum number of constants in a path-only margin table (depth ≤ 8, ≤ 257 B). -/
+/-- Maximum number of constants in a path-only margin table (depth ≤ 8, ≤ 513 B). -/
 def maxLeaves : Nat := 256
 
-/-- Maximum Merkle tree depth for a path-only margin proof (257 B ≤ 262 B). -/
+/-- Maximum Merkle tree depth for a path-only margin proof (513 B ≤ 524 B). -/
 def maxDepth : Nat := 8
 
-/-- Maximum number of constants in an embedded-leaf margin table (depth ≤ 7, ≤ 257 B). -/
+/-- Maximum number of constants in an embedded-leaf margin table (depth ≤ 7, ≤ 513 B). -/
 def maxEmbeddedLeaves : Nat := 128
 
-/-- Maximum Merkle tree depth for an embedded-leaf margin proof (257 B ≤ 262 B). -/
+/-- Maximum Merkle tree depth for an embedded-leaf margin proof (513 B ≤ 524 B). -/
 def maxEmbeddedDepth : Nat := 7
 
-/-- Fermat's margin note budget in bytes (262 bytes). -/
-def fermatMarginBudget : Nat := 262
+/-- Margin note budget in bytes (524 bytes for 64-byte `B2M16` digests). -/
+def fermatMarginBudget : Nat := 524
 
 /-- Exact canonical Merkle tree depth for `n` deduplicated leaves (`n ≥ 1`). -/
 def depthForCount (n : Nat) : Nat :=
@@ -94,15 +94,15 @@ structure MarginTable where
   deriving BEq, Repr, Inhabited
 
 /-- Compact canonical Merkle inclusion proof (path-only):
-    `1`-byte leaf index + `depth × 32`-byte sibling hashes (`depth ≤ 8`, ≤ 257 B). -/
+    `1`-byte leaf index + `depth × 64`-byte sibling hashes (`depth ≤ 8`, ≤ 513 B). -/
 structure MarginProof where
   index : UInt8
   siblings : Array Address
   deriving BEq, Repr, Inhabited
 
-/-- Compact canonical Merkle inclusion proof with embedded 32-byte leaf/commitment:
-    `1`-byte leaf index + `32`-byte leaf + `depth × 32`-byte sibling hashes
-    (`depth ≤ 7`, ≤ 257 B, supporting up to 128 constants within 262 B). -/
+/-- Compact canonical Merkle inclusion proof with embedded 64-byte leaf/commitment:
+    `1`-byte leaf index + `64`-byte leaf + `depth × 64`-byte sibling hashes
+    (`depth ≤ 7`, ≤ 513 B, supporting up to 128 constants within 524 B). -/
 structure MarginEmbeddedProof where
   index : UInt8
   leaf : Address
@@ -116,26 +116,26 @@ namespace MarginProof
 /-- Canonical depth of this inclusion proof. -/
 def depth (p : MarginProof) : Nat := p.siblings.size
 
-/-- Exact serialized wire size in bytes (`1 + 32 * depth`). -/
-def wireSize (p : MarginProof) : Nat := 1 + 32 * p.siblings.size
+/-- Exact serialized wire size in bytes (`1 + 64 * depth`). -/
+def wireSize (p : MarginProof) : Nat := 1 + 64 * p.siblings.size
 
 /-- Reconstruct the `Ix.Merkle.MerklePath` from `index` bits and `siblings`. -/
 def toMerklePath (p : MarginProof) : MerklePath :=
   p.siblings.zipIdx.map fun (sib, level) =>
     (sib, ((p.index.toNat >>> level) &&& 1) == 1)
 
-/-- Serialize to canonical compact binary wire format (`1 + 32 * depth` bytes).
-    Fails closed if `depth > 8`, `index ≥ 2^depth`, or any sibling is not 32 bytes. -/
+/-- Serialize to canonical compact binary wire format (`1 + 64 * depth` bytes).
+    Fails closed if `depth > 8`, `index ≥ 2^depth`, or any sibling is not 64 bytes. -/
 def ser (p : MarginProof) : Except String ByteArray := do
   if p.siblings.size > maxDepth then
     throw s!"margin proof depth {p.siblings.size} exceeds maximum {maxDepth}"
   if p.index.toNat ≥ 2 ^ p.siblings.size then
     throw s!"margin proof index {p.index.toNat} out of range for depth {p.siblings.size}"
-  let mut out := ByteArray.emptyWithCapacity (1 + 32 * p.siblings.size)
+  let mut out := ByteArray.emptyWithCapacity (1 + 64 * p.siblings.size)
   out := out.push p.index
   for (sib, i) in p.siblings.zipIdx do
-    if sib.hash.size != 32 then
-      throw s!"margin proof sibling {i} has {sib.hash.size} bytes, expected 32"
+    if sib.hash.size != 64 then
+      throw s!"margin proof sibling {i} has {sib.hash.size} bytes, expected 64"
     out := out.append sib.hash
   return out
 
@@ -146,9 +146,9 @@ def de (bytes : ByteArray) : Except String MarginProof := do
   if bytes.isEmpty then
     throw "margin proof is empty (expected at least 1 index byte)"
   let bodyLen := bytes.size - 1
-  if bodyLen % 32 != 0 then
-    throw s!"margin proof has invalid byte length {bytes.size} (expected 1 + 32*depth)"
-  let depth := bodyLen / 32
+  if bodyLen % 64 != 0 then
+    throw s!"margin proof has invalid byte length {bytes.size} (expected 1 + 64*depth)"
+  let depth := bodyLen / 64
   if depth > maxDepth then
     throw s!"margin proof depth {depth} exceeds maximum {maxDepth} ({bytes.size} bytes)"
   let index := bytes[0]!
@@ -156,8 +156,8 @@ def de (bytes : ByteArray) : Except String MarginProof := do
     throw s!"margin proof index {index.toNat} sets bits above depth {depth} (non-canonical)"
   let mut siblings : Array Address := Array.mkEmpty depth
   for i in [:depth] do
-    let lo := 1 + 32 * i
-    siblings := siblings.push ⟨bytes.extract lo (lo + 32)⟩
+    let lo := 1 + 64 * i
+    siblings := siblings.push ⟨bytes.extract lo (lo + 64)⟩
   return { index, siblings }
 
 /-- Verify that `leaf` is included at `p.index` under `root`. Rejects proofs
@@ -175,52 +175,52 @@ namespace MarginEmbeddedProof
 /-- Canonical depth of this embedded-leaf inclusion proof. -/
 def depth (p : MarginEmbeddedProof) : Nat := p.siblings.size
 
-/-- Exact serialized wire size in bytes (`33 + 32 * depth`). -/
-def wireSize (p : MarginEmbeddedProof) : Nat := 33 + 32 * p.siblings.size
+/-- Exact serialized wire size in bytes (`65 + 64 * depth`). -/
+def wireSize (p : MarginEmbeddedProof) : Nat := 65 + 64 * p.siblings.size
 
 /-- Reconstruct the `Ix.Merkle.MerklePath` from `index` bits and `siblings`. -/
 def toMerklePath (p : MarginEmbeddedProof) : MerklePath :=
   p.siblings.zipIdx.map fun (sib, level) =>
     (sib, ((p.index.toNat >>> level) &&& 1) == 1)
 
-/-- Serialize to canonical embedded-leaf binary wire format (`33 + 32 * depth` bytes).
-    Fails closed if `depth > 7`, `index ≥ 2^depth`, or any address is not 32 bytes. -/
+/-- Serialize to canonical embedded-leaf binary wire format (`65 + 64 * depth` bytes).
+    Fails closed if `depth > 7`, `index ≥ 2^depth`, or any address is not 64 bytes. -/
 def ser (p : MarginEmbeddedProof) : Except String ByteArray := do
   if p.siblings.size > maxEmbeddedDepth then
     throw s!"embedded-leaf margin proof depth {p.siblings.size} exceeds maximum {maxEmbeddedDepth}"
   if p.index.toNat ≥ 2 ^ p.siblings.size then
     throw s!"embedded-leaf margin proof index {p.index.toNat} out of range for depth {p.siblings.size}"
-  if p.leaf.hash.size != 32 then
-    throw s!"embedded-leaf margin proof leaf has {p.leaf.hash.size} bytes, expected 32"
-  let mut out := ByteArray.emptyWithCapacity (33 + 32 * p.siblings.size)
+  if p.leaf.hash.size != 64 then
+    throw s!"embedded-leaf margin proof leaf has {p.leaf.hash.size} bytes, expected 64"
+  let mut out := ByteArray.emptyWithCapacity (65 + 64 * p.siblings.size)
   out := out.push p.index
   out := out.append p.leaf.hash
   for (sib, i) in p.siblings.zipIdx do
-    if sib.hash.size != 32 then
-      throw s!"embedded-leaf margin proof sibling {i} has {sib.hash.size} bytes, expected 32"
+    if sib.hash.size != 64 then
+      throw s!"embedded-leaf margin proof sibling {i} has {sib.hash.size} bytes, expected 64"
     out := out.append sib.hash
   return out
 
 /-- Deserialize from canonical embedded-leaf binary wire format. Fails closed on
-    short input (`< 33` bytes), misaligned byte length, `depth > 7`, or
+    short input (`< 65` bytes), misaligned byte length, `depth > 7`, or
     nonzero high index bits (`index ≥ 2^depth`). -/
 def de (bytes : ByteArray) : Except String MarginEmbeddedProof := do
-  if bytes.size < 33 then
-    throw s!"embedded-leaf margin proof too short ({bytes.size} bytes, expected at least 33)"
-  let bodyLen := bytes.size - 33
-  if bodyLen % 32 != 0 then
-    throw s!"embedded-leaf margin proof has invalid byte length {bytes.size} (expected 33 + 32*depth)"
-  let depth := bodyLen / 32
+  if bytes.size < 65 then
+    throw s!"embedded-leaf margin proof too short ({bytes.size} bytes, expected at least 65)"
+  let bodyLen := bytes.size - 65
+  if bodyLen % 64 != 0 then
+    throw s!"embedded-leaf margin proof has invalid byte length {bytes.size} (expected 65 + 64*depth)"
+  let depth := bodyLen / 64
   if depth > maxEmbeddedDepth then
     throw s!"embedded-leaf margin proof depth {depth} exceeds maximum {maxEmbeddedDepth} ({bytes.size} bytes)"
   let index := bytes[0]!
   if index.toNat ≥ 2 ^ depth then
     throw s!"embedded-leaf margin proof index {index.toNat} sets bits above depth {depth} (non-canonical)"
-  let leaf : Address := ⟨bytes.extract 1 33⟩
+  let leaf : Address := ⟨bytes.extract 1 65⟩
   let mut siblings : Array Address := Array.mkEmpty depth
   for i in [:depth] do
-    let lo := 33 + 32 * i
-    siblings := siblings.push ⟨bytes.extract lo (lo + 32)⟩
+    let lo := 65 + 64 * i
+    siblings := siblings.push ⟨bytes.extract lo (lo + 64)⟩
   return { index, leaf, siblings }
 
 /-- Verify that the embedded `p.leaf` is included at `p.index` under `root`. -/
@@ -286,7 +286,7 @@ def assumptionTree (t : MarginTable) : Except String Ix.AssumptionTree := do
     return tree
   | none => throw "margin table has no leaves for assumption tree"
 
-/-- Resolve a target specified as either a 64-char hex address or a constant
+/-- Resolve a target specified as either a 128-char hex address or a constant
     name present in `t.entries`. -/
 def resolveTarget (t : MarginTable) (target : String) : Except String Address := do
   if let some addr := Address.fromString target then
@@ -297,7 +297,7 @@ def resolveTarget (t : MarginTable) (target : String) : Except String Address :=
   match matches_.size with
   | 0 => throw s!"constant '{target}' is not present in the margin table"
   | 1 => return matches_[0]!.address
-  | n => throw s!"constant name '{target}' matches {n} distinct addresses in the margin table; specify its 64-hex address"
+  | n => throw s!"constant name '{target}' matches {n} distinct addresses in the margin table; specify its 128-hex address"
 
 /-- Produce the canonical compact path-only inclusion proof for `target` in `t`. -/
 def prove (t : MarginTable) (target : Address) : Except String MarginProof := do
@@ -318,7 +318,7 @@ def prove (t : MarginTable) (target : Address) : Except String MarginProof := do
   return proof
 
 /-- Produce the canonical embedded-leaf inclusion proof for `target` in `t`
-    (requires `t.entries.size ≤ 128` so `depth ≤ 7` and wire size `≤ 257 B`). -/
+    (requires `t.entries.size ≤ 128` so `depth ≤ 7` and wire size `≤ 513 B`). -/
 def proveEmbedded (t : MarginTable) (target : Address) : Except String MarginEmbeddedProof := do
   if t.entries.size > maxEmbeddedLeaves then
     throw s!"embedded-leaf margin proof supports at most {maxEmbeddedLeaves} constants within {fermatMarginBudget} bytes (table has {t.entries.size})"
@@ -346,7 +346,7 @@ def toJson (t : MarginTable) : Json :=
     , ("root", Json.str (toString t.root))
     , ("count", Json.num t.entries.size)
     , ("depth", Json.num d)
-    , ("proofBytes", Json.num (1 + 32 * d : Nat))
+    , ("proofBytes", Json.num (1 + 64 * d : Nat))
     ]
   let proofField : List (String × Json) := match t.proof with
     | some p => [("proof", Json.str (toString p))]
@@ -356,7 +356,7 @@ def toJson (t : MarginTable) : Json :=
 private def requireAddrField (label : String) (s : String) : Except String Address :=
   match Address.fromString s with
   | some a => pure a
-  | none => throw s!"margin table: invalid 64-hex {label}: {s}"
+  | none => throw s!"margin table: invalid 128-hex {label}: {s}"
 
 /-- Deserialize and validate a `MarginTable` from JSON. Fails closed on
     version mismatch, unsorted/duplicate/overflowing entries, bad hex,
@@ -371,7 +371,7 @@ def fromJson (j : Json) : Except String MarginTable := do
     | .error _ => pure none
     | .ok Json.null => pure none
     | .ok (Json.str s) => some <$> requireAddrField "proof" s
-    | .ok _ => throw "margin table: field 'proof' must be a 64-hex string"
+    | .ok _ => throw "margin table: field 'proof' must be a 128-hex string"
   let entriesJson ← j.getObjValAs? (Array Json) "entries"
   if entriesJson.isEmpty then
     throw "margin table: 'entries' must be non-empty"
@@ -542,10 +542,10 @@ theorem verify_iff_eval (root leaf : Address) (p : MarginProof) :
       evalMerklePath (leafHash leaf) p.toMerklePath = root := by
   rw [verify_iff, verifyMerkleProof_iff]
 
-/-- Every accepted path-only margin proof fits in 257 bytes (`≤ fermatMarginBudget`). -/
+/-- Every accepted path-only margin proof fits in 513 bytes (`≤ fermatMarginBudget`). -/
 theorem verify_wireSize_le (root leaf : Address) (p : MarginProof)
     (hver : MarginProof.verify root leaf p = true) :
-    p.wireSize ≤ 257 ∧ p.wireSize ≤ fermatMarginBudget := by
+    p.wireSize ≤ 513 ∧ p.wireSize ≤ fermatMarginBudget := by
   have hd := ((verify_iff root leaf p).mp hver).1
   unfold wireSize maxDepth fermatMarginBudget at *
   omega
@@ -750,10 +750,10 @@ theorem verify_iff (root : Address) (p : MarginEmbeddedProof) :
     · simp only [hd, hi, Bool.or_self, decide_false, Bool.false_eq_true, ↓reduceIte, toMerklePath_eq]
       exact ⟨fun hv => ⟨by omega, by omega, by omega, hv⟩, fun ⟨_, _, _, hv⟩ => hv⟩
 
-/-- Every accepted embedded-leaf margin proof fits in 257 bytes (`≤ fermatMarginBudget`). -/
+/-- Every accepted embedded-leaf margin proof fits in 513 bytes (`≤ fermatMarginBudget`). -/
 theorem verify_wireSize_le (root : Address) (p : MarginEmbeddedProof)
     (hver : MarginEmbeddedProof.verify root p = true) :
-    p.wireSize ≤ 257 ∧ p.wireSize ≤ fermatMarginBudget := by
+    p.wireSize ≤ 513 ∧ p.wireSize ≤ fermatMarginBudget := by
   have hd := ((verify_iff root p).mp hver).1
   unfold wireSize maxEmbeddedDepth fermatMarginBudget at *
   omega
@@ -1905,12 +1905,12 @@ theorem nonVacuity_three_leaves (a b c : Address)
     rw [MarginEmbeddedProof.verify_iff]; exact ⟨by simp [maxEmbeddedDepth], h2⟩
   exact ⟨merkleRootCanonical_triple a b c hab hbc, h0, h1, h2, he2⟩
 
-/-- Concrete witness that strictly ordered 32-byte addresses exist, discharging
+/-- Concrete witness that strictly ordered 64-byte addresses exist, discharging
     the ordering premises of `nonVacuity_two_leaves` and `nonVacuity_three_leaves`. -/
 theorem nonVacuity_ordered_addresses :
-    let a : Address := ⟨⟨Array.replicate 32 0⟩⟩
-    let b : Address := ⟨⟨Array.replicate 32 1⟩⟩
-    let c : Address := ⟨⟨Array.replicate 32 2⟩⟩
+    let a : Address := ⟨⟨Array.replicate 64 0⟩⟩
+    let b : Address := ⟨⟨Array.replicate 64 1⟩⟩
+    let c : Address := ⟨⟨Array.replicate 64 2⟩⟩
     a.cmpBytes b = .lt ∧ b.cmpBytes c = .lt := by
   dsimp only
   rw [cmpBytes_eq_compare, cmpBytes_eq_compare]

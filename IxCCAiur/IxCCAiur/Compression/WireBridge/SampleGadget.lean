@@ -39,7 +39,7 @@ open IxVM.Refinement.Ingress (u64v)
 
 /-- The CertiFRI challenger state of the mirror's state `st`: its two buffers as byte lists, not
 exhausted. -/
-def gadgetState (st : CompressWrapPure.ChallengerState) : CertiFri.P3.ChallengerState :=
+def gadgetState (st : CompressWrapPure.ChallengerState) : Cryptix.CertiFRI.P3.ChallengerState :=
   ⟨⟨(byteListToUInt8List st.input).toArray⟩, byteListToUInt8List st.output, false⟩
 
 /-- **The gadget's streams hold the mirror's challenger state.** The streams `ip`, `op` of `h`
@@ -74,7 +74,7 @@ theorem challengerRel_gadgetState {st : CompressWrapPure.ChallengerState} {h : H
   notExhausted := rfl
 
 /-- `ChallengerRel` couples `st` with `gadgetState st` only. -/
-theorem eq_gadgetState {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+theorem eq_gadgetState {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) : s = gadgetState st := by
   rcases s with ⟨i, o, e⟩
   have hi := hrel.inputEq
@@ -110,10 +110,10 @@ theorem ch_sample_field_eq_chSampleGl {st : CompressWrapPure.ChallengerState}
     {ip op r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "Transcript::ch_sample_field" [ip, op] h r h')
     (hs : StreamRel st h ip op) (hok : (chSampleGl st).ok = 1) :
-    Heap.Extends h h' ∧ ∃ (k : Nat) (a : CertiFri.P3.Goldilocks) (i' o' : SourceValue F),
+    Heap.Extends h h' ∧ ∃ (k : Nat) (a : Cryptix.CertiFRI.P3.Goldilocks) (i' o' : SourceValue F),
       k < 64 ∧
-      (∀ fuel, CertiFri.P3.ChallengerState.sampleBaseWith
-          (CertiFri.P3.blake3Transcript .v6Batch) fuel (gadgetState st) =
+      (∀ fuel, Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith
+          (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) fuel (gadgetState st) =
         if k < fuel then some (a, gadgetState (chSampleGl st).state) else none) ∧
       a.val.toNat = (chSampleGl st).val ∧
       r = .tuple [u64v (UInt64.ofNat (chSampleGl st).val), i', o'] ∧
@@ -174,8 +174,8 @@ theorem ch_sample_ext_eq_chSampleExt {st : CompressWrapPure.ChallengerState}
     {ip op r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "Transcript::ch_sample_ext" [ip, op] h r h')
     (hs : StreamRel st h ip op) (hok : (chSampleExt st).ok = 1) :
-    Heap.Extends h h' ∧ ∃ (e : CertiFri.P3.GoldilocksExt3) (i' o' : SourceValue F),
-      CertiFri.P3.ChallengerState.sampleExt3? (CertiFri.P3.blake3Transcript .v6Batch)
+    Heap.Extends h h' ∧ ∃ (e : Cryptix.CertiFRI.P3.GoldilocksExt3) (i' o' : SourceValue F),
+      Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch)
           (gadgetState st) = some (e, gadgetState (chSampleExt st).state) ∧
       e.c0.val.toNat = (chSampleExt st).val.c0 ∧ e.c1.val.toNat = (chSampleExt st).val.c1 ∧
       e.c2.val.toNat = (chSampleExt st).val.c2 ∧

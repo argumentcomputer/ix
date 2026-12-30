@@ -16,7 +16,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3
 
 section Cert
 

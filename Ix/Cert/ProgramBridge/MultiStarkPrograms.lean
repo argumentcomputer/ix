@@ -25,10 +25,10 @@ index, words `2 … 9` the allowed digest, words `10 … 17` the child's output 
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.MultiStark.FormalKey
@@ -158,7 +158,7 @@ theorem pair_consumer {source : Aiur.Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     (L : ProgramLink source entry key sys T idx (tupleArgs (widths := [8, 8]))
       (tupleWords (widths := [8, 8])))
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {a b : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)

@@ -9,6 +9,7 @@ import IxCK.Kernel.Verify.Inductives.StructBody
 import all IxCK.Kernel.PropWhen
 import IxCK.Kernel.Model.Rules.InferSoundKit
 import IxCK.Kernel.Model.Inductives.StructIntro
+import IxCK.Kernel.Model.IndPinGrade
 
 public section
 

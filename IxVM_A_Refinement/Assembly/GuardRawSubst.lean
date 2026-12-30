@@ -190,14 +190,14 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       RawExprRep κ h' (k + shift.val) (R.liftLooseBVars shift.val cutoff.val) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro k R shift cutoff p r h h' calls length bounded shiftBound represented observed
     match Obs.«KernelSubst::expr_lift».obs observed with
-    | .n0 (hv14 := zero) (he16 := result) (he17 := heap) .. =>
+    | .n0 zero result heap _ =>
       injection zero with zero
       subst shift result heap
       simpa only [ZMod.val_zero, Nat.add_zero, lift_zero] using represented
-    | .other_n0 (ev36 := scan) (ev59 := compare) (he81 := result) (he82 := heap) (hc83 := events) .. =>
+    | .other_n0 _ _ _ _ _ _ scan compare result heap events =>
       obtain ⟨same, limit, readLimit, limitBound, closed⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, limitField, hc, hl, _, _, verdict, unchanged⟩ := SubstAux.ltf compare
@@ -210,15 +210,14 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       rw [SubstAux.val_natCast (SubstAux.lt_mod_of_le_idx limitBound)] at below
       rw [Expr.liftLooseBVars_eq_self (SubstAux.lbb_mono (by omega) closed)]
       exact represented.weaken (by omega)
-    | .other_n1_BVar (m46 := h1) (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
-        (he_zxuqhldl := result) (hm_jxognspy := heap) (op_ddurrpyr := added)
-        (hc_tssuzvdf := events) .. =>
+    | .other_other_BVar _ h1 _ _ _ _ _ _ _ scan compare hne loaded result heap added events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, limitField, hc, hl, _, limitSmall, verdict, unchanged⟩ := SubstAux.ltf compare
       injection hc with hc
       subst c same unchanged result heap
-      have below := SubstAux.ltf_one verdict.symm
+      have below : cutoff.val < limitField.val := by
+        by_contra hge; simp only [hge, ↓reduceIte] at verdict; exact hne verdict
       obtain ⟨E, rep⟩ := represented
       obtain ⟨i, rfl, rfl, small, inside⟩ := rep.raw_bvar_view loaded
       obtain ⟨-, hlbr⟩ := SubstAux.expr_lbr_bvar_val loaded scan
@@ -235,9 +234,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
           (k + shift.val) (.bvar (i + shift).val) (.ptr (.enum kexprEnum) h1.length) :=
         ⟨_, .bvarLocal (by simp) (by rw [sumValue]; omega) (by rw [sumValue]; omega)⟩
       simpa [Expr.liftLooseBVars, above, sumValue] using repRes
-    | .other_n1_App (cs_kfyqpasi := first) (cs_gwqzqvsu := second) (ev36 := scan) (ev59 := compare)
-        (ld_wtarinpb := loaded) (he_lhthkmdy := result) (hm_lkqgdqjj := heap)
-        (ev_dldoddhd := e1) (ev_bretmskq := e2) (hc_dlddceds := events) .. =>
+    | .other_other_App _ _ _ _ _ _ _ _ _ _ _ first _ second _ scan compare _ loaded result heap e1 e2 events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, _, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -256,10 +253,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       subst result heap
       exact ⟨_, .app (by simp) (hf.mono (e2.heap_extends.trans (Heap.Extends.snoc _ _)))
         (ha.mono (Heap.Extends.snoc _ _))⟩
-    | .other_n1_Lam (v_odjiutth := bodyOut) (cs_jcolaaym := first) (cs_ercyplva := second)
-        (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded) (he_eawjwxzg := result)
-        (hm_fjzjufvc := heap) (ev_dinjqkux := e1) (op_vzhxvrtx := added) (ev_jjaxcdue := e2)
-        (hc_zxxtlxny := events) .. =>
+    | .other_other_Lam _ _ _ _ _ _ _ _ _ _ bodyOut _ first _ second _ _ scan compare _ loaded result heap e1 added e2 events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, cutoffSmall, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -281,10 +275,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       refine ⟨.lam D' B' (bmeta u), .lam (bp := bodyOut) (by simp) (hd.mono (e2.heap_extends.trans (Heap.Extends.snoc _ _))) ?_
         (level.mono (e1.heap_extends.trans (e2.heap_extends.trans (Heap.Extends.snoc _ _))))⟩
       simpa only [Nat.add_right_comm] using hb.mono (Heap.Extends.snoc _ _)
-    | .other_n1_Forall (v_yvzvhdcj := bodyOut) (cs_tupqfvpw := first) (cs_uekelhiw := second)
-        (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded) (he_wljmpcwa := result)
-        (hm_lnuidxgg := heap) (ev_hgsapotx := e1) (op_glxuasev := added) (ev_gssmelog := e2)
-        (hc_wnqbyufa := events) .. =>
+    | .other_other_Forall _ _ _ _ _ _ _ _ _ _ bodyOut _ first _ second _ _ scan compare _ loaded result heap e1 added e2 events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, cutoffSmall, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -306,8 +297,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       refine ⟨.forallE D' B' (bmeta u), .forallE (bp := bodyOut) (by simp) (hd.mono (e2.heap_extends.trans (Heap.Extends.snoc _ _))) ?_
         (level.mono (e1.heap_extends.trans (e2.heap_extends.trans (Heap.Extends.snoc _ _))))⟩
       simpa only [Nat.add_right_comm] using hb.mono (Heap.Extends.snoc _ _)
-    | .other_n1_Let (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
-        (ev_gowysupi := helper) (hc_imonhfda := events) .. =>
+    | .other_other_Let _ _ _ _ _ _ _ _ _ _ _ scan compare _ loaded helper events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, cutoffSmall, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -337,9 +327,7 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
           (ht.mono (e2.heap_extends.trans (e3.heap_extends.trans (Heap.Extends.snoc _ _))))
           (hv.mono (e3.heap_extends.trans (Heap.Extends.snoc _ _))) ?_⟩
         simpa only [Nat.add_right_comm] using hb.mono (Heap.Extends.snoc _ _)
-    | .other_n1_Proj (cs_mqnwzdyv := children) (ev36 := scan) (ev59 := compare)
-        (ld_wtarinpb := loaded) (he_wfuvnwup := result) (hm_rhzmdxhb := heap)
-        (ev_oofnxjme := child) (hc_ufbwpkdo := events) .. =>
+    | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ children _ scan compare _ loaded result heap child events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, _, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -356,11 +344,9 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
         shiftBound ⟨_, inner⟩ child
       subst result heap
       exact ⟨_, .proj (by simp)
-        (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+        (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
         (hi.mono (Heap.Extends.snoc _ _))⟩
-    | .other_n1_other (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
-        (hne_nctsiiom := n1) (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4)
-        (hne_pcthgpyl := n5) (hne_wsdscrdh := n6) (hc_cpeakbbh := events) .. =>
+    | .other_other_other _ _ _ _ _ _ _ _ scan compare hne loaded n1 n2 n3 n4 n5 n6 _ _ events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, limitField, hc, hl, _, _, verdict, unchanged⟩ := SubstAux.ltf compare
@@ -370,7 +356,8 @@ private theorem raw_lift_go (κ : _root_.Address → KKey) :
       rw [hlbr] at hl
       injection hl with hl
       subst limitField
-      have below := SubstAux.ltf_one verdict.symm
+      have below : cutoff.val < (0 : F).val := by
+        by_contra hge; simp only [hge, ↓reduceIte] at verdict; exact hne verdict
       rw [ZMod.val_zero] at below; omega
 
 /-- Actual lifting keeps the whole raw expression and binder metadata. The shift bound is
@@ -405,14 +392,14 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       RawExprRep κ h' k (R.lowerBVars shift.val (cutoff.val - shift.val)) r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro k R shift cutoff p r h h' calls length bounded shiftBound represented observed
     match Obs.«KernelSubst::expr_lower».obs observed with
-    | .n0 (hv14 := zero) (he16 := result) (he17 := heap) .. =>
+    | .n0 zero result heap _ =>
       injection zero with zero
       subst shift result heap
       simpa only [ZMod.val_zero, Nat.add_zero, Nat.sub_zero, lower_zero] using represented
-    | .other_n0 (ev36 := scan) (ev59 := compare) (he81 := result) (he82 := heap) (hc83 := events) .. =>
+    | .other_n0 _ _ _ _ _ _ scan compare result heap events =>
       obtain ⟨same, limit, readLimit, limitBound, closed⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, limitField, hc, hl, _, _, verdict, unchanged⟩ := SubstAux.ltf compare
@@ -425,15 +412,14 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       rw [SubstAux.val_natCast (SubstAux.lt_mod_of_le_idx limitBound)] at below
       rw [lower_eq_self (SubstAux.lbb_mono (by omega) closed)]
       exact represented.weaken (by omega)
-    | .other_n1_BVar (m46 := h1) (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
-        (he_zxuqhldl := result) (hm_jxognspy := heap) (op_pfueucrn := subtracted)
-        (hc_tssuzvdf := events) .. =>
+    | .other_other_BVar _ h1 _ _ _ _ _ _ _ scan compare hne loaded result heap subtracted events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, limitField, hc, hl, _, limitSmall, verdict, unchanged⟩ := SubstAux.ltf compare
       injection hc with hc
       subst c same unchanged result heap
-      have below := SubstAux.ltf_one verdict.symm
+      have below : cutoff.val < limitField.val := by
+        by_contra hge; simp only [hge, ↓reduceIte] at verdict; exact hne verdict
       obtain ⟨E, rep⟩ := represented
       obtain ⟨i, rfl, rfl, small, inside⟩ := rep.raw_bvar_view loaded
       obtain ⟨-, hlbr⟩ := SubstAux.expr_lbr_bvar_val loaded scan
@@ -447,9 +433,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
           k (.bvar (i - shift).val) (.ptr (.enum kexprEnum) h1.length) :=
         ⟨_, .bvarLocal (by simp) (by rw [difference]; omega) (by rw [difference]; omega)⟩
       simpa [Expr.lowerBVars, Nat.sub_add_cancel shiftBound, above, difference] using resultRep
-    | .other_n1_App (cs_ydspngwe := first) (cs_eyaoabpa := second) (ev36 := scan) (ev59 := compare)
-        (ld_wtarinpb := loaded) (he_lhthkmdy := result) (hm_lkqgdqjj := heap)
-        (ev_ozlepaea := e1) (ev_lnvpubyf := e2) (hc_dlddceds := events) .. =>
+    | .other_other_App _ _ _ _ _ _ _ _ _ _ _ first _ second _ scan compare _ loaded result heap e1 e2 events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, _, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -468,10 +452,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       subst result heap
       exact ⟨_, .app (by simp) (hf.mono (e2.heap_extends.trans (Heap.Extends.snoc _ _)))
         (ha.mono (Heap.Extends.snoc _ _))⟩
-    | .other_n1_Lam (v_odjiutth := bodyOut) (cs_giibetqh := first) (cs_loqieaqd := second)
-        (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded) (he_eawjwxzg := result)
-        (hm_fjzjufvc := heap) (ev_thyntvrp := e1) (op_vzhxvrtx := added) (ev_vtehlont := e2)
-        (hc_zxxtlxny := events) .. =>
+    | .other_other_Lam _ _ _ _ _ _ _ _ _ _ bodyOut _ first _ second _ _ scan compare _ loaded result heap e1 added e2 events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, cutoffSmall, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -495,10 +476,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       refine ⟨.lam D' B' (bmeta u), .lam (bp := bodyOut) (by simp) (hd.mono (e2.heap_extends.trans (Heap.Extends.snoc _ _))) ?_
         (level.mono (e1.heap_extends.trans (e2.heap_extends.trans (Heap.Extends.snoc _ _))))⟩
       simpa only [Nat.add_right_comm] using hb.mono (Heap.Extends.snoc _ _)
-    | .other_n1_Forall (v_yvzvhdcj := bodyOut) (cs_lvupwfuc := first) (cs_hosrilsv := second)
-        (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded) (he_wljmpcwa := result)
-        (hm_lnuidxgg := heap) (ev_uvqcsayu := e1) (op_glxuasev := added) (ev_kogtemxp := e2)
-        (hc_wnqbyufa := events) .. =>
+    | .other_other_Forall _ _ _ _ _ _ _ _ _ _ bodyOut _ first _ second _ _ scan compare _ loaded result heap e1 added e2 events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, cutoffSmall, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -522,8 +500,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       refine ⟨.forallE D' B' (bmeta u), .forallE (bp := bodyOut) (by simp) (hd.mono (e2.heap_extends.trans (Heap.Extends.snoc _ _))) ?_
         (level.mono (e1.heap_extends.trans (e2.heap_extends.trans (Heap.Extends.snoc _ _))))⟩
       simpa only [Nat.add_right_comm] using hb.mono (Heap.Extends.snoc _ _)
-    | .other_n1_Let (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
-        (ev_jxykqhji := helper) (hc_imonhfda := events) .. =>
+    | .other_other_Let _ _ _ _ _ _ _ _ _ _ _ scan compare _ loaded helper events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, cutoffSmall, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -556,9 +533,7 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
           (ht.mono (e2.heap_extends.trans (e3.heap_extends.trans (Heap.Extends.snoc _ _))))
           (hv.mono (e3.heap_extends.trans (Heap.Extends.snoc _ _))) ?_⟩
         simpa only [Nat.add_right_comm] using hb.mono (Heap.Extends.snoc _ _)
-    | .other_n1_Proj (cs_uaxpewwy := children) (ev36 := scan) (ev59 := compare)
-        (ld_wtarinpb := loaded) (he_wfuvnwup := result) (hm_rhzmdxhb := heap)
-        (ev_skxsyodm := child) (hc_ufbwpkdo := events) .. =>
+    | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ children _ scan compare _ loaded result heap child events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, _, hc, _, _, _, _, unchanged⟩ := SubstAux.ltf compare
@@ -575,11 +550,9 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
         shiftBound ⟨_, inner⟩ child
       subst result heap
       exact ⟨_, .proj (by simp)
-        (Bytes.repAddressRef_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
+        (repAddress64Ref_heapMono₂ addrTy (child.heap_extends.trans (Heap.Extends.snoc _ _)) address)
         (hi.mono (Heap.Extends.snoc _ _))⟩
-    | .other_n1_other (ev36 := scan) (ev59 := compare) (ld_wtarinpb := loaded)
-        (hne_nctsiiom := n1) (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4)
-        (hne_pcthgpyl := n5) (hne_wsdscrdh := n6) (hc_cpeakbbh := events) .. =>
+    | .other_other_other _ _ _ _ _ _ _ _ scan compare hne loaded n1 n2 n3 n4 n5 n6 _ _ events =>
       obtain ⟨same, _⟩ := represented.lbr
         (bounded_sub (fun _ inside => by rw [events]; simp [inside]) bounded) scan
       obtain ⟨c, limitField, hc, hl, _, _, verdict, unchanged⟩ := SubstAux.ltf compare
@@ -589,7 +562,8 @@ private theorem raw_lower_go (κ : _root_.Address → KKey) :
       rw [hlbr] at hl
       injection hl with hl
       subst limitField
-      have below := SubstAux.ltf_one verdict.symm
+      have below : cutoff.val < (0 : F).val := by
+        by_contra hge; simp only [hge, ↓reduceIte] at verdict; exact hne verdict
       rw [ZMod.val_zero] at below; omega
 
 /-- Actual lowering preserves the retained raw syntax. The shift lies below the cutoff,

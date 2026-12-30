@@ -70,13 +70,13 @@ theorem exprsOf_exact {items : Array (Numbering × Ix.Expr)} {ks : Array (CExpr 
     (ran : exprsOf items = .ok ks) : List.Forall₂ ConvertsExactly items.toList ks.toList := by
   unfold exprsOf at ran
   simp only at ran
-  obtain ⟨s, loop, final⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+  obtain ⟨s, loop, final⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
   have inv := forIn_inv_array ExactInv _ items ?step ⟨[], [], rfl, .nil, rfl⟩ loop
   · obtain ⟨done, pend, whole, prior, pending⟩ := inv
     split at final
     · rename_i τ es run
       rw [run] at pending
-      obtain ⟨out, flushed, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok final
+      obtain ⟨out, flushed, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok final
       cases returned
       rw [whole]
       exact flush_exact prior pending.1 pending.2 flushed
@@ -106,7 +106,7 @@ theorem exprsOf_exact {items : Array (Numbering × Ix.Expr)} {ks : Array (CExpr 
           · rw [List.mem_singleton] at hp
             subst hp
             exact numbering_eq_of_beq hbeq
-      · obtain ⟨out, flushed, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok stepped
+      · obtain ⟨out, flushed, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok stepped
         cases returned
         refine ⟨_, rfl, done ++ pend, [x], by rw [whole], flush_exact prior pending.1 pending.2 flushed,
           rfl, by simp⟩
@@ -191,7 +191,7 @@ theorem convertInductive_exact {types : Array Ix.InductiveVal} {ctors : Array (A
     split at ran
     · cases ran
     · split at ran
-      · obtain ⟨ks, convertedEq, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+      · obtain ⟨ks, convertedEq, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
         have K := exprsOf_exact convertedEq
         replace K : List.Forall₂ ConvertsExactly (types.toList.map typeItem ++
             (ctors.toList.flatMap fun cs => cs.toList.map ctorItem) ++ recs.toList.flatMap (recItems first))
@@ -203,9 +203,9 @@ theorem convertInductive_exact {types : Array Ix.InductiveVal} {ctors : Array (A
           rfl
         generalize hL : types.toList.map typeItem ++ (ctors.toList.flatMap fun cs => cs.toList.map ctorItem) ++
           recs.toList.flatMap (recItems first) = L at K
-        obtain ⟨s₁, typesLoop, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
-        obtain ⟨s₂, ctorsLoop, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
-        obtain ⟨s₃, recsLoop, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+        obtain ⟨s₁, typesLoop, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
+        obtain ⟨s₂, ctorsLoop, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
+        obtain ⟨s₃, recsLoop, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
         simp only [pure, Except.pure, Except.ok.injEq] at rest
         subst rest
         -- the types
@@ -239,7 +239,7 @@ theorem convertInductive_exact {types : Array Ix.InductiveVal} {ctors : Array (A
           intro pre cs post st r whole holds stepped
           obtain ⟨cur, rel, names⟩ := holds
           rw [drop_of_append whole, List.flatMap_cons] at cur
-          obtain ⟨inner, innerLoop, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok stepped
+          obtain ⟨inner, innerLoop, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok stepped
           cases returned
           have I := forIn_inv_array (fun (pre' : List Ix.ConstructorVal)
               (s : Nat × Array (CVal .source × Nat × Nat) × List (CName .source)) =>
@@ -286,7 +286,7 @@ theorem convertInductive_exact {types : Array Ix.InductiveVal} {ctors : Array (A
           obtain ⟨cur, rel⟩ := holds
           rw [drop_of_append whole, List.flatMap_cons, recItems, List.cons_append] at cur
           obtain ⟨tconv, next⟩ := cursor K cur
-          obtain ⟨inner, innerLoop, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok stepped
+          obtain ⟨inner, innerLoop, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok stepped
           cases returned
           have I := forIn_inv_array (fun (pre' : List Ix.RecursorRule)
               (s : Nat × List (Ix.Kernel.RecRule .source)) =>

@@ -1247,8 +1247,8 @@ static void *selftest_bench_worker(void *raw_arg) {
   return NULL;
 }
 
-static void print_hex32(const uint8_t h[32]) {
-  for (int i = 0; i < 32; i++) {
+static void print_hex64(const uint8_t h[IXE_ADDR_BYTES]) {
+  for (size_t i = 0; i < IXE_ADDR_BYTES; i++) {
     printf("%02x", (unsigned)h[i]);
   }
 }
@@ -1468,7 +1468,7 @@ int main(int argc, char **argv) {
            s.num_blobs, s.total_blob_bytes, s.num_consts, s.total_const_bytes,
            s.num_anon_hints, s.num_names, s.num_named, s.num_comms,
            s.has_circuit_meta, s.circuit_meta_bytes);
-    print_hex32(s.stored_root);
+    print_hex64(s.stored_root);
     printf("\n");
     return 0;
   }

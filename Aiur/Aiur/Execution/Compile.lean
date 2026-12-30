@@ -392,7 +392,7 @@ end Aiur.Execution
 namespace Aiur.Generic
 
 /-- Compile execution bytecode from a checked source and its entrypoints. -/
-def Source.compileExecution [NatCast F] [Zero F] [DecidableEq F]
+@[nospecialize] def Source.compileExecution [NatCast F] [Zero F] [DecidableEq F]
     (source : Source F) (entries : List String) : Except String (Execution.Bytecode F) := do
   let specialized ← Generic.specialize source entries
   let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1 specialized.inlineNames entries

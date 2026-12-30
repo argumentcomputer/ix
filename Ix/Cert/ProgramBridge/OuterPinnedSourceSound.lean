@@ -1,8 +1,8 @@
 import Ix.Cert.ProgramBridge.OuterSourceSound
-import CertiFriProofs.P3.VerifyBytesPinnedMultiBaseTight
-import CertiFriProofs.P3.KeyChecks
-import CertiFriProofs.P3.TightBoundBits
-import CertiFriProofs.P3.BitsDischarge
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedMultiBaseTight
+import CryptixProofs.CertiFRI.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.TightBoundBits
+import CryptixProofs.CertiFRI.P3.BitsDischarge
 
 set_option autoImplicit false
 
@@ -35,13 +35,13 @@ No hypothesis beyond those of the tiling2 pinned-hop theorems is taken: the link
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
   ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
   VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
-open CertiFri.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinned
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Aiur
@@ -128,7 +128,7 @@ theorem outerPinnedAccept_facts {P : Profile}
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
         (sys.circuits.getD q.2.2.1 default).preprocessedHeight := by
     simpa [System.withFixedCommit] using
-      CertiFri.Exec.Stark.heights_of_verifyBatchPinned (sys := sys.withFixedCommit d) hvb
+      Cryptix.CertiFRI.Exec.Stark.heights_of_verifyBatchPinned (sys := sys.withFixedCommit d) hvb
   obtain ⟨hcov, -, -⟩ := Profile.preambleChecks_spec hpreChk
   have hcov' := Admissible.batchCoveredOk_sound hcov
   have hshLe : pb'.batch.preamble.headers.size ≤ 1 := by
@@ -239,7 +239,7 @@ theorem outerVerify_pinned_source_sound_bits_124
             (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
   intro N NT
   obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   have hgate : KeyChecks.pinnedGateOk P sys = true := by
@@ -249,7 +249,7 @@ theorem outerVerify_pinned_source_sound_bits_124
     simp only [Bool.and_eq_true] at hkc
     exact hkc.2
   obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
-    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+    Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk
   have hplainC := hpl rfl
   have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
     VerifyBytesPinnedImported.keyWith_eq_self hroot
@@ -281,10 +281,10 @@ theorem outerVerify_pinned_source_sound_bits_124
     rcases hpre with rfl | rfl
     · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_plain_field_base_tight
         (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
-        (CertiFri.Stark.Preset.friOk_balanced hfri) hadm hpinOk hmainOk hplainC default
+        (Cryptix.CertiFRI.Stark.Preset.friOk_balanced hfri) hadm hpinOk hmainOk hplainC default
     · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1UltraZk_keyed_plain_field_base_tight
         (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
-        (CertiFri.Stark.Preset.friOk_ultraZk hfri) hadm hpinOk hmainOk hplainC default
+        (Cryptix.CertiFRI.Stark.Preset.friOk_ultraZk hfri) hadm hpinOk hmainOk hplainC default
   obtain ⟨verifyM, hvM, hbound⟩ := hcore
   have hvM' : ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM := by
     have hfeq : fixedCheckOf P key (sys.withFixedCommit default) T = fixedCheckOf P key sys T := by
@@ -301,8 +301,8 @@ theorem outerVerify_pinned_source_sound_bits_124
       ((Bool.and_eq_true _ _).mp hgate).2
     rw [hfr]
     rcases hpre with rfl | rfl
-    · rw [CertiFri.Stark.Preset.friOk_balanced hfri]; decide
-    · rw [CertiFri.Stark.Preset.friOk_ultraZk hfri]; decide
+    · rw [Cryptix.CertiFRI.Stark.Preset.friOk_balanced hfri]; decide
+    · rw [Cryptix.CertiFRI.Stark.Preset.friOk_ultraZk hfri]; decide
   have hN48 := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT)
     hS16 hqLt
   have hSQ := pinnedSQ_le_two_mul_16 (sys.withFixedCommit default) P.bounds NT hS16

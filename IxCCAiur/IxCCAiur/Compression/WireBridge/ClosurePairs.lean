@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.CompressWrapPure
 import IxCCAiur.Compression.WireBridge.Batch
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriProofs.P3.GoldilocksWord
+import CryptixProofs.CertiFRI.P3.GoldilocksWord
 
 /-! # The closure pairs of the two verifiers (`WireBridge.ClosurePairs`)
 
@@ -23,7 +23,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 /-! ## Words of bytes -/
 
@@ -224,7 +224,7 @@ theorem assertClosurePairs_cons_inv {pull push : StarkWire.BatchMessage} {rest :
   next => exact absurd h (by decide)
 
 /-- The messages of `ix`'s closure-pair check, from CertiFRI's. -/
-def toIxMessage (m : CertiFri.Stark.BatchMessage Goldilocks) : Ix.Cert.MultiStark.BatchMessage :=
+def toIxMessage (m : Cryptix.CertiFRI.Stark.BatchMessage Goldilocks) : Ix.Cert.MultiStark.BatchMessage :=
   { args := m.args, multiplicity := m.multiplicity }
 
 /-- A message of the mirror and a message of `ix`'s closure-pair check, field by field. -/
@@ -397,7 +397,7 @@ theorem checkClosurePairs_of_assert {ms : BatchMessageList}
 /-- **The closure pairs of a batch**: under the relation of the two decoders' batches, the
 mirror's check of the batch's messages gives CertiFRI's `checkClosurePairs` of the messages of the
 decoded preamble, as `Pinned.messagesOk` runs it. -/
-theorem checkClosurePairs_of_batch {pinning : Nat} {s : ByteList} {a : CertiFri.P3.Wire.Batch}
+theorem checkClosurePairs_of_batch {pinning : Nat} {s : ByteList} {a : Cryptix.CertiFRI.P3.Wire.Batch}
     (hrel : BatchRel (readBatchProof pinning s).val a)
     (h : assertClosurePairs (readBatchProof pinning s).val.messages u64Zero u64Zero 0 = 1) :
     Ix.Cert.MultiStark.checkClosurePairs (a.preamble.messages.map toIxMessage) = true := by

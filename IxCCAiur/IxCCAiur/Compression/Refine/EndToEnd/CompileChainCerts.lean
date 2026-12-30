@@ -58,11 +58,11 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompileChainCerts
 
 open Aiur Aiur.MultiStarkSpec
-open CertiFri CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteOracle CertiFri.P3.ByteLink
-open CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim
-open CertiFri.P3.TightBound CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink
+open Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim
+open Cryptix.CertiFRI.P3.TightBound Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (toFelt rowEval)
 open Ix.Cert.MultiStark.Pinned (aiurProfile keyRomWidths keyCircuitMemsegWidth? keyCircuitRowWeight)
@@ -101,8 +101,8 @@ structure KeyStructuralHook (key : Key) (sys : System Goldilocks Digest) (claimL
   toSys : key.toPinnedSystem = some sys
   wireOk : key.wireOk = true
   check : key.check = true
-  pinnedSysOk : CertiFri.Stark.KeyChecks.pinnedSysOk (aiurProfile key) .binary sys false true = true
-  pinnedGateOk : CertiFri.Stark.KeyChecks.pinnedGateOk (aiurProfile key) sys = true
+  pinnedSysOk : Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk (aiurProfile key) .binary sys false true = true
+  pinnedGateOk : Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk (aiurProfile key) sys = true
   keyOk : Pinned.keyOk key = true
   keyedBaseOk : Pinned.keyedBaseOk key = true
   keyedPlainOk : Pinned.keyedPlainOk key = true
@@ -1184,7 +1184,7 @@ private theorem checkZeroSrcAux_spec {ccs : List ConstraintCert} (hcap : ccs.len
 /-- Check permuted lookups directly against `R4.ofList inp.lookups`. -/
 def checkPermLookupListFast (nt : R4 (Node Goldilocks))
     (lt : R4 (AirLookup Fp)) :
-    List Nat → List CertiFri.Stark.Lookup → List LookupCert → Bool
+    List Nat → List Cryptix.CertiFRI.Stark.Lookup → List LookupCert → Bool
   | [], [], [] => true
   | idx :: idxs, lk :: lks, c :: cs =>
     match lt.get idx with
@@ -1243,7 +1243,7 @@ private theorem checkExprR4_eq_slow (nodes : Array (Node Goldilocks))
   | main col | mainNext col | preprocessed col | isFirstRow | isLastRow | isTransition =>
     intro z h; unfold checkExprR4 checkExpr
     cases h <;> try rfl
-    all_goals (rw [R4.get_ofList _ hnodes, Array.getElem?_toList]; rfl)
+    rw [R4.get_ofList _ hnodes, Array.getElem?_toList]; rfl
   | add a b iha ihb =>
     intro z h; unfold checkExprR4 checkExpr
     cases h with
@@ -1446,7 +1446,7 @@ private theorem checkPermLookupListFast_sound {R : Type} [CommRing R] {ι : Gold
     (hnodes : nodes.toList.length ≤ R4_CAP)
     (hlkCap : inpLookups.length ≤ R4_CAP)
     (ht : topoOk nodes = true) :
-    ∀ {perm : List Nat} {lks : List CertiFri.Stark.Lookup} {cs : List LookupCert},
+    ∀ {perm : List Nat} {lks : List Cryptix.CertiFRI.Stark.Lookup} {cs : List LookupCert},
       checkPermLookupListFast (R4.ofList nodes.toList) (R4.ofList inpLookups) perm lks cs = true →
       lks.map (fun lk =>
           ((sweep ι nodes v).getD lk.multiplicity 0,
@@ -1906,11 +1906,11 @@ theorem fixedTableSem_of_semRefines {psrc : Aiur.Circuit.System Fp}
           exact ih j' (by simpa using hj) hp
         · simp only [hpx, Bool.false_eq_true, ↓reduceIte]
           exact ih j' (by simpa using hj) hp
-  have hrows : CertiFri.Exec.Stark.fixedRows (fixedTrace sys tables) (fns.length + i) =
+  have hrows : Cryptix.CertiFRI.Exec.Stark.fixedRows (fixedTrace sys tables) (fns.length + i) =
       tables[i].rows := by
     have hci' : fns.length + i < sys.circuits.size := by rw [hsc, Array.size_map]; exact hci
     rw [fixedTrace_eq]
-    unfold CertiFri.Exec.Stark.fixedRows
+    unfold Cryptix.CertiFRI.Exec.Stark.fixedRows
     rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
       List.getElem?_range hci', Option.map_some, Option.getD_some]
     simp only [hsome, ↓reduceIte]
@@ -2371,7 +2371,7 @@ theorem functionValid_of_compile_and_layOut {F : Type} [Field F] [DecidableEq F]
 
 /-- **Sharded `Optimized.ArtifactValid` Assembly (`2,519` Functions):**
 glues independently kernel-checked per-function `FunctionValid` proofs (`List.Forall₂`, assembled
-in `O(2391)` via `List.Forall₂.cons` across shards) into `Optimized.ArtifactValid`. -/
+in `O(2335)` via `List.Forall₂.cons` across shards) into `Optimized.ArtifactValid`. -/
 theorem artifactValid_of_perFunction {F : Type} [Field F] [DecidableEq F]
     {program : Aiur.Program F} {entries : List String} {artifact : Aiur.Optimized.Artifact F}
     (htc : Aiur.typecheck program = .ok ())
@@ -2473,8 +2473,8 @@ def compiledCertOf_of_sharded
 
 /-- **Pinned-Dimension `VerifiedIxVMProgramFields8BoundedWithCap` from Sharded Compile-Chain Cert:**
 discharges `hDepthCap` and `hHfuel` by `decide` at the shipped `ixvm-c` dimensions (`2,519`
-inlined functions, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `constFold = true`,
-`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`, `rowCap = 2^39`), without
+inlined functions, `maxExpandDepth = 3`, `fuelEraseMin = 2^62 - 1`, `constFold = true`,
+`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`, `rowCap = 2^39`), without
 requiring `ShippedLinkGate.ok`. -/
 theorem verifiedFields8_of_sharded_chain_pinned
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
@@ -2490,10 +2490,10 @@ theorem verifiedFields8_of_sharded_chain_pinned
     (hMaxDepth : c.maxDepth = IxCC.AiurBackend.Lower.natLimit)
     (hFirMinFuel : c.firMinFuel = 4611686018427387903)
     (hConstFold : c.constFoldFlag = true)
-    (hCount : cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : cert.compiled.inlined.maxExpandDepth = 5)
     (hRom : IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound
-      cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512) :
+      cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744) :
     VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39)
       c.linked.prepared.environment.source c.publicEntry cert := by
   have hDepthCap :
@@ -2541,7 +2541,7 @@ private theorem tight_124_of_hooks {key : Key} {sys : System Goldilocks Digest}
       (numQueries_lt_of_toPinnedSystem ks.wireOk ks.toSys)
   have hSQ := pinnedSQ_le_two_mul_16 sys (aiurProfile key).bounds
     (fixedRootQueries GoldilocksExt3.starkModel sys T) hS
-  exact CertiFri.P3.TightBound.tightBound_bits_124 _ _ _ _ Q W hS hN hSQ
+  exact Cryptix.CertiFRI.P3.TightBound.tightBound_bits_124 _ _ _ _ Q W hS hN hSQ
 
 private theorem tight_123_of_hooks {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {claimLen : Nat}
@@ -2578,7 +2578,7 @@ private theorem tight_123_of_hooks {key : Key} {sys : System Goldilocks Digest}
           ByteQueries.pinnedBatchQueries sys.fri.numQueries (aiurProfile key).bounds.shards) *
           ((aiurProfile key).bounds.shards + 1)) : ℕ) : ℝ) / 2 ^ 124 :=
     div_le_div_of_nonneg_right (by exact_mod_cast (by omega)) (by positivity)
-  exact CertiFri.P3.TightBound.add_div_two_pow_124_le_123 (h1.trans h1le) h2
+  exact Cryptix.CertiFRI.P3.TightBound.add_div_two_pow_124_le_123 (h1.trans h1le) h2
 
 private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
@@ -2597,8 +2597,8 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 →
       Ix.Cert.IxVMBridge.batchClaimsFp pre = [Ix.Cert.IxVMBridge.claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
@@ -2615,7 +2615,7 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
   simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -2727,7 +2727,7 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec ks.wireOk)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hd, ks.verifyTimeKeyOnly, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   have hraw : prob (fun r l =>
       AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
@@ -2833,7 +2833,7 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec ks.wireOk)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hd, ks.verifyTimeKeyOnly, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   have hraw :
       prob (fun out l =>
@@ -2928,7 +2928,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms programLink_of_perCircuit_semRefines_fields8
 
-/-- info: 'Refine.EndToEnd.CompileChainCerts.firLower_of_sharded' depends on axioms: [propext] -/
+/-- info: 'Refine.EndToEnd.CompileChainCerts.firLower_of_sharded' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms firLower_of_sharded
 

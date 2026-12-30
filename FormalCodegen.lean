@@ -17,8 +17,12 @@ private def envEnabled (name : String) : IO Bool :=
   return (← IO.getEnv name) matches some "1" | some "true" | some "yes"
 
 def main (args : List String) : IO UInt32 := do
-  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
-    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+  let admCfg : Ix.Cli.BatchVerifier.Config := {
+    hooks := {
+      fixedIxvmKeyAdmissible? :=
+        some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+    }
+  }
   let mut dir? : Option String := none
   let mut cuda := false
   let mut ixvmA ← envEnabled "IX_CODEGEN_IXVM_A"
@@ -32,5 +36,5 @@ def main (args : List String) : IO UInt32 := do
       dir? := some other
   let some directory := dir?
     | throw (IO.userError "usage: formal-codegen DIR [--cuda] [--ixvm-a]")
-  Ix.Cli.FormalAiur.writeGenerated default directory cuda ixvmA
+  Ix.Cli.FormalAiur.writeGenerated default directory cuda ixvmA admCfg
   return 0

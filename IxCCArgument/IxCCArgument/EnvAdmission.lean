@@ -583,7 +583,7 @@ def IxVMReadsIxCC.{v} (X : WitnessProp) : Prop :=
     (V : IxVM.Refinement.View) (callsA callsB : Calls) (tb : ByteArray) (a : _root_.Address)
     (t : Ix.Kernel.RoleTable) (R : _root_.Ixon.Env) (envT : Ix.Kernel.Env .anon)
     (seeds : List _root_.Address),
-    IxCC.Ixon.V3.decodeAnonymousEnv envBytes = .ok env → env.root = claim.env →
+    IxCC.Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env → env.root = claim.env →
     env.bindingAddress = some claim.roleTable → readEnv env claim.kernelLimits = .ok r →
     IxCC.Src.KernelFront.kaddr claim.roleTable = a → SeedsAre env seeds → ViewHolds V env →
     IxVM.Refinement.Hashed callsB tb →
@@ -617,7 +617,7 @@ theorem admits_of_ixvm {X : WitnessProp} (hC : CircuitComposedWith.{u} X)
     {V : IxVM.Refinement.View} {seeds : List _root_.Address}
     (hseeds : IxVM.Consistency.ClaimSeeds cA V seeds)
     {claim : Claim} {envBytes : ByteArray} {env : IxCC.Ixon.V3.Env} {r : EnvReading}
-    (hdec : IxCC.Ixon.V3.decodeAnonymousEnv envBytes = .ok env) (hroot : env.root = claim.env)
+    (hdec : IxCC.Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env) (hroot : env.root = claim.env)
     (hbind : env.bindingAddress = some claim.roleTable)
     (hread : readEnv env claim.kernelLimits = .ok r) (hkey : r.keyAt claim.target ≠ none)
     (htable : IxCC.Src.KernelFront.kaddr claim.roleTable = a) (hsd : SeedsAre env seeds)
@@ -656,7 +656,7 @@ theorem admits_of_ixvm_selfHashed {X : WitnessProp} (hC : CircuitComposedWith.{u
     {V : IxVM.Refinement.View} {seeds : List _root_.Address}
     (hseeds : IxVM.Consistency.ClaimSeeds cA V seeds)
     {claim : Claim} {envBytes : ByteArray} {env : IxCC.Ixon.V3.Env} {r : EnvReading}
-    (hdec : IxCC.Ixon.V3.decodeAnonymousEnv envBytes = .ok env) (hroot : env.root = claim.env)
+    (hdec : IxCC.Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env) (hroot : env.root = claim.env)
     (hbind : env.bindingAddress = some claim.roleTable)
     (hread : readEnv env claim.kernelLimits = .ok r) (hkey : r.keyAt claim.target ≠ none)
     (htable : IxCC.Src.KernelFront.kaddr claim.roleTable = a) (hsd : SeedsAre env seeds)

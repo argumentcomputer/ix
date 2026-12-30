@@ -18,7 +18,7 @@ namespace Ix.Cert.MultiStark.FormalKey
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling.Bridge (checkChipEnables)
 open Aiur.Tiling.Grouped (allChips circuitNames)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark.Pinned (keyRomWidths keyCircuitRowWeight)
 
 variable {source : Circuit.System Fp} {id : String → Except String Nat}
@@ -93,10 +93,10 @@ the root of `T`, or to nothing when no lowered fixed table has rows, and `T` sat
 the plan and the lowered fixed tables of the bytecode's fixed-map metadata. -/
 theorem keyOfPlan_fixedTableSem {bc : Bytecode Fp} {callableId : String → Nat}
     {plan : Grouping.Plan source id} {key : Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (h : keyOfPlan bc callableId plan = .ok key) (hsys : key.toPinnedSystem = some sys) :
     ∃ fixedMaps, fixedMapsOf bc = .ok fixedMaps ∧
-      (key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys
+      (key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys
           (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables)] ∨
         (key.preprocessedCommit = none ∧
           ∀ (i : Nat) (hi : i < (lowerFixedTables (F := Fp) fixedMaps 2).length),
@@ -213,11 +213,11 @@ theorem keyOfVectorizedPlan_spec {bc : Bytecode Fp} {callableId : String → Nat
 /-- **The fixed traces of a key computed by `keyOfVectorizedPlan`.** -/
 theorem keyOfVectorizedPlan_fixedTableSem {bc : Bytecode Fp} {callableId : String → Nat}
     {vplan : Optimized.Vectorize.VectorizedPlan source id} {key : Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (h : keyOfVectorizedPlan bc callableId vplan = .ok key)
     (hsys : key.toPinnedSystem = some sys) :
     ∃ fixedMaps, fixedMapsOf bc = .ok fixedMaps ∧
-      (key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys
+      (key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys
           (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables)] ∨
         (key.preprocessedCommit = none ∧
           ∀ (i : Nat) (hi : i < (lowerFixedTables (F := Fp) fixedMaps 2).length),

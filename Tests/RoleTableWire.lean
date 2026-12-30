@@ -20,7 +20,7 @@ open Ix.Kernel
 def path : System.FilePath := "Tests" / "Fixtures" / "ixon" / "role-table.tsv"
 
 private def addr (seed : Nat) : Address :=
-  ⟨⟨(Array.range 32).map fun i => (seed + i).toUInt8⟩⟩
+  ⟨⟨(Array.range 64).map fun i => (seed + i).toUInt8⟩⟩
 
 private def cases : List (String × RoleTable) :=
   [("empty-0", ⟨0, #[], #[]⟩), ("empty-255", ⟨255, #[], #[]⟩),

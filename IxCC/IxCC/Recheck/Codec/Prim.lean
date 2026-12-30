@@ -215,21 +215,6 @@ theorem getOption_putOption {α : Type} {f : Dec α} {put : α → List UInt8} (
   | none => rfl
   | some a => simp only [putOption, List.cons_append, getOption, h a rfl]
 
-/-! ## Hostile inputs -/
-
-#guard getNat [] == none
-#guard getNat [0x80] == none
-#guard getNat [0x80, 0x00] == none
-#guard getNat [0xFF, 0x00] == none
-#guard getNat [0x80, 0x01] == some (128, [])
-#guard getNat (List.replicate 10 0xFF ++ [0x01]) == none
-#guard getNat (List.replicate 9 0xFF ++ [0x01]) == some (2 * 128 ^ 9 - 1, [])
-#guard getBool [2] == none
-#guard getList getNat [3, 1, 2] == none
-#guard getList getNat [200, 1] == none
-#guard getList getNat [2, 1, 2] == some ([1, 2], [])
-#guard decodeAll getNat ⟨#[5, 0]⟩ == none
-#guard decodeAll getNat ⟨#[5]⟩ == some 5
-#guard getOption getNat [2, 0] == none
+/-! Hostile-input codec guards live in `IxCCTests.ProdGuards` (`tests-guards`). -/
 
 end IxCC.Recheck.Codec

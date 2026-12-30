@@ -38,18 +38,18 @@ constructor of a member whose inductive is stored; `proj_ctor` at a member whose
 is stored. Calls of other functions are not constrained. -/
 structure ScopeResolved (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon)
     (allowed : Call F → Prop) : Prop where
-  getCI : ∀ (addr : SourceValue F) (h : Heap F) (a : Bytes.Address),
-    allowed ⟨"Ingress::get_ci", [addr], h⟩ → Bytes.RepAddressRef addrTy h a addr →
+  getCI : ∀ (addr : SourceValue F) (h : Heap F) (a : Address64),
+    allowed ⟨"Ingress::get_ci", [addr], h⟩ → RepAddress64Ref addrTy h a addr →
       ∃ ci, env.find? (keyOf t (ixAddr a)) = some ci
-  getIprj : ∀ (bp : SourceValue F) (i : F) (h : Heap F) (b : Bytes.Address),
-    allowed ⟨"Ingress::get_ci_iprj", [bp, .field i], h⟩ → Bytes.RepAddressRef addrTy h b bp →
+  getIprj : ∀ (bp : SourceValue F) (i : F) (h : Heap F) (b : Address64),
+    allowed ⟨"Ingress::get_ci_iprj", [bp, .field i], h⟩ → RepAddress64Ref addrTy h b bp →
       ∃ ci, env.find? (keyOf t (iprjAddr (ixAddr b) (ZMod.val i))) = some ci
-  getCprj : ∀ (bp : SourceValue F) (i j : F) (h : Heap F) (b : Bytes.Address),
+  getCprj : ∀ (bp : SourceValue F) (i j : F) (h : Heap F) (b : Address64),
     allowed ⟨"Ingress::get_ci_cprj", [bp, .field i, .field j], h⟩ →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
       ∃ ci, env.find? (keyOf t (iprjAddr (ixAddr b) (ZMod.val i))) = some ci
-  projCtor : ∀ (bp : SourceValue F) (i : F) (h : Heap F) (b : Bytes.Address),
-    allowed ⟨"KernelModeled::proj_ctor", [bp, .field i], h⟩ → Bytes.RepAddressRef addrTy h b bp →
+  projCtor : ∀ (bp : SourceValue F) (i : F) (h : Heap F) (b : Address64),
+    allowed ⟨"KernelModeled::proj_ctor", [bp, .field i], h⟩ → RepAddress64Ref addrTy h b bp →
       ∃ ci, env.find? (keyOf t (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some ci
 
 /-- A smaller scope is resolved when a larger one is. -/

@@ -28,7 +28,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Sums over the active positions -/
 

@@ -44,7 +44,7 @@ Key deliverables:
      environments (`env.consts ≠ []`), and two-run `Binding + Check` composition.
    - `ixvmNoFalseRunCollision_of_compiledConclusion_VSet`: under `VSet.OmegaUniverses.{u}`, any
      accepted self-contained `False`-typed `Check` claim witnesses a run-tied `p` satisfying
-     `ParamsByteListOk p ∧ verify p d = 1 ∧ blake3PureWords p.claim = d` together with a
+     `ParamsByteListOk p ∧ verify p d = 1 ∧ (b2m16PureAddr64 p.claim).lo = d` together with a
      pure 3-way run-hashed BLAKE3 collision (for arbitrary `p.advice`, zero
      `ModelAdviceRemapsAddr` escape).
 3. **Probabilistic Single-Run, Two-Run, `ModulesArtifact`, & Random-Oracle `no-False` Headlines:**
@@ -61,18 +61,18 @@ set_option autoImplicit false
 namespace IxCCAiur.IxVM.CompiledChain
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge
 open IxCCAiur.IxVM
-open IxCCAiur.IxVM.Wire (DigestWords ByteList parseAddrWords digestWordsToByteList)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64 ByteList parseAddr64 addr64ToByteList)
 open IxCCAiur.IxVM.IxonWire (WRoleTable allRolesBoundB)
 open IxCCAiur.IxVM.ClaimVerify (parseClaimContext validatorAllowsNativePrims)
 open IxCCAiur.IxVM.VerifySemantics
@@ -177,7 +177,7 @@ def IxVMCompiledConclusion (V : Type w) [Ix.Kernel.SetTheory V]
   ∃ p : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk p ∧
     IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-    blake3PureWords p.claim = d ∧
+    (b2m16PureAddr64 p.claim).lo = d ∧
     (Wire.parseClaimHeader p.claim).ok = true ∧
     ((let hdr := Wire.parseClaimHeader p.claim
       hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding) →
@@ -268,10 +268,10 @@ def IxVMTwoRunConclusion (V : Type w) [Ix.Kernel.SetTheory V]
     (Wire.parseClaimHeader pB.claim).kind = .binding →
     (Wire.parseClaimHeader pA.claim).kind = .check →
     ClaimBytesSelfContained pA.claim →
-    (parseAddrWords (parseAddrWords (Wire.parseClaimHeader pB.claim).rest).rest).addr =
+    (parseAddr64 (parseAddr64 (Wire.parseClaimHeader pB.claim).rest).rest).addr =
       (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).bindingAddr →
     let bindAddr := (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).bindingAddr
-    let targetAddr := (parseAddrWords (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).rest).addr
+    let targetAddr := (parseAddr64 (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).rest).addr
     BindingSemantic V pB dBw ∧
     CheckSelfContainedSemantic V pA dAw ∧
     (GenuineRoleTableCollisionAt pB pA bindAddr ∨
@@ -310,16 +310,16 @@ describes a self-contained `Check` claim hashed to `d8` whose target constant ha
 `False` type (`IsRefFalseConst rt refConstBytes falseAddr`). -/
 def IsFalseCheckClaimFor (d8 : Digest8)
     (refClaim refRoleBytes refConstBytes : ByteArray)
-    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+    (rt : WRoleTable) (falseAddr : Addr64) : Prop :=
   WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
     digestWordsOfDigest8 d8 ∧
   (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).kind = .check ∧
   ClaimBytesSelfContained (Wire.byteListOfByteArray refClaim) ∧
-  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+  WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
     (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).bindingAddr ∧
   IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
-  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-    (parseAddrWords (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).rest).addr ∧
+  WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+    (parseAddr64 (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).rest).addr ∧
   IsRefFalseConst rt refConstBytes falseAddr
 
 /-- Run-tied `no-False` conclusion for an accepted compiled IxVM execution on `d8`:
@@ -333,7 +333,7 @@ def IxVMNoFalseRunCollision (d8 : Digest8)
   ∃ p : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk p ∧
     IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-    blake3PureWords p.claim = d ∧
+    (b2m16PureAddr64 p.claim).lo = d ∧
     (ClaimBytesCollision p refClaim ∨
      RoleTableBytesCollision p
        (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).bindingAddr
@@ -345,7 +345,7 @@ for a self-contained `False`-typed `Check` claim implies `IxVMNoFalseRunCollisio
 theorem ixvmNoFalseRunCollision_of_compiledConclusion_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {d8 : Digest8} {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8)
     (hFalse : IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr) :
@@ -364,12 +364,12 @@ describes a self-contained `CheckEnv` claim hashed to `d8` whose role table `rt`
 `refConstBytes` as having literal `False` type (`IsRefFalseConst rt refConstBytes falseAddr`). -/
 def IsFalseCheckEnvClaimFor (d8 : Digest8)
     (refClaim refRoleBytes refConstBytes : ByteArray)
-    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+    (rt : WRoleTable) (falseAddr : Addr64) : Prop :=
   WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
     digestWordsOfDigest8 d8 ∧
   (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).kind = .checkEnv ∧
   ClaimBytesSelfContained (Wire.byteListOfByteArray refClaim) ∧
-  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+  WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
     (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).bindingAddr ∧
   IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
   IsRefFalseConst rt refConstBytes falseAddr
@@ -385,14 +385,14 @@ def IxVMNoFalseCheckEnvRunCollision (d8 : Digest8)
   let d := digestWordsOfDigest8 d8
   let bs := Wire.byteListOfByteArray refClaim
   let ctx := parseClaimContext (Wire.parseClaimHeader bs).rest
-  let rootAddr := (parseAddrWords ctx.rest).addr
+  let rootAddr := (parseAddr64 ctx.rest).addr
   ∃ p : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk p ∧
     IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-    blake3PureWords p.claim = d ∧
+    (b2m16PureAddr64 p.claim).lo = d ∧
     ((∀ seeds,
         AuthATreeIn p rootAddr seeds →
-        WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+        WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
      ClaimBytesCollision p refClaim ∨
      RoleTableBytesCollision p ctx.bindingAddr refRoleBytes ∨
      ConstBytesCollision p refConstBytes)
@@ -402,7 +402,7 @@ for a self-contained `False`-typed `CheckEnv` claim implies `IxVMNoFalseCheckEnv
 theorem ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {d8 : Digest8} {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8)
     (hFalse : IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr) :
@@ -436,14 +436,14 @@ def IxVMTwoRunCheckEnvConclusion (V : Type w) [Ix.Kernel.SetTheory V]
     (Wire.parseClaimHeader pB.claim).kind = .binding →
     (Wire.parseClaimHeader pA.claim).kind = .checkEnv →
     ClaimBytesSelfContained pA.claim →
-    (parseAddrWords (parseAddrWords (Wire.parseClaimHeader pB.claim).rest).rest).addr =
+    (parseAddr64 (parseAddr64 (Wire.parseClaimHeader pB.claim).rest).rest).addr =
       (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).bindingAddr →
     let bindAddr := (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).bindingAddr
-    let rootAddr := (parseAddrWords (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).rest).addr
+    let rootAddr := (parseAddr64 (parseClaimContext (Wire.parseClaimHeader pA.claim).rest).rest).addr
     BindingSemantic V pB dBw ∧
     CheckEnvSelfContainedSemantic V pA dAw ∧
     (GenuineRoleTableCollisionAt pB pA bindAddr ∨
-      ∃ (rt : WRoleTable) (seeds : List DigestWords) (envB envT : Ix.Kernel.Env .anon),
+      ∃ (rt : WRoleTable) (seeds : List Addr64) (envB envT : Ix.Kernel.Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
         AuthRoleTableIn pA bindAddr rt ∧
         AuthATreeIn pA rootAddr seeds ∧
@@ -488,7 +488,7 @@ pair sharing `bindingAddr` (`refRoleBytes`, parsed to `rt`), where `dA` targets 
 `False`-typed constant `refConstBytes` under `rt`. -/
 def IsFalseBindingAndCheckClaimFor (dB dA : Digest8)
     (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+    (rt : WRoleTable) (falseAddr : Addr64) : Prop :=
   WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
     digestWordsOfDigest8 dB ∧
   (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).kind = .binding ∧
@@ -496,14 +496,14 @@ def IsFalseBindingAndCheckClaimFor (dB dA : Digest8)
     digestWordsOfDigest8 dA ∧
   (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).kind = .check ∧
   ClaimBytesSelfContained (Wire.byteListOfByteArray refClaimT) ∧
-  (parseAddrWords (parseAddrWords
+  (parseAddr64 (parseAddr64
     (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).rest).rest).addr =
     (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
-  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+  WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
     (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
   IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
-  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-    (parseAddrWords (parseClaimContext
+  WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+    (parseAddr64 (parseClaimContext
       (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).rest).addr ∧
   IsRefFalseConst rt refConstBytes falseAddr
 
@@ -526,10 +526,10 @@ def IxVMNoFalseBindingAndCheckCollision (V : Type w) [Ix.Kernel.SetTheory V]
   ∃ pB pT : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk pB ∧
     IxCCAiur.IxVM.verify pB dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7 = 1 ∧
-    blake3PureWords pB.claim = dBw ∧
+    (b2m16PureAddr64 pB.claim).lo = dBw ∧
     ParamsByteListOk pT ∧
     IxCCAiur.IxVM.verify pT dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7 = 1 ∧
-    blake3PureWords pT.claim = dAw ∧
+    (b2m16PureAddr64 pT.claim).lo = dAw ∧
     (ClaimBytesCollision pB refClaimB ∨
      RoleTableBytesCollision pB bindAddr refRoleBytes ∨
      (allRolesBoundB rt = true ∧
@@ -557,7 +557,7 @@ for a `Binding + Check` pair targeting a literal `False`-typed constant implies
 theorem ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {dB dA : Digest8} {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hTwo : @IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB)
     (hFalse : IsFalseBindingAndCheckClaimFor dB dA
@@ -586,7 +586,7 @@ theorem ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet
 literal `False` type under `rt`. -/
 def IsFalseBindingAndCheckEnvClaimFor (dB dA : Digest8)
     (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-    (rt : WRoleTable) (falseAddr : DigestWords) : Prop :=
+    (rt : WRoleTable) (falseAddr : Addr64) : Prop :=
   WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
     digestWordsOfDigest8 dB ∧
   (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).kind = .binding ∧
@@ -594,10 +594,10 @@ def IsFalseBindingAndCheckEnvClaimFor (dB dA : Digest8)
     digestWordsOfDigest8 dA ∧
   (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).kind = .checkEnv ∧
   ClaimBytesSelfContained (Wire.byteListOfByteArray refClaimT) ∧
-  (parseAddrWords (parseAddrWords
+  (parseAddr64 (parseAddr64
     (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimB)).rest).rest).addr =
     (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
-  WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+  WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
     (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaimT)).rest).bindingAddr ∧
   IxonWire.parseWRoleTableExact (Wire.byteListOfByteArray refRoleBytes) = some rt ∧
   IsRefFalseConst rt refConstBytes falseAddr
@@ -620,14 +620,14 @@ def IxVMNoFalseBindingAndCheckEnvCollision (V : Type w) [Ix.Kernel.SetTheory V]
   let bsT := Wire.byteListOfByteArray refClaimT
   let ctxT := parseClaimContext (Wire.parseClaimHeader bsT).rest
   let bindAddr := ctxT.bindingAddr
-  let rootAddr := (parseAddrWords ctxT.rest).addr
+  let rootAddr := (parseAddr64 ctxT.rest).addr
   ∃ pB pT : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk pB ∧
     IxCCAiur.IxVM.verify pB dBw.w0 dBw.w1 dBw.w2 dBw.w3 dBw.w4 dBw.w5 dBw.w6 dBw.w7 = 1 ∧
-    blake3PureWords pB.claim = dBw ∧
+    (b2m16PureAddr64 pB.claim).lo = dBw ∧
     ParamsByteListOk pT ∧
     IxCCAiur.IxVM.verify pT dAw.w0 dAw.w1 dAw.w2 dAw.w3 dAw.w4 dAw.w5 dAw.w6 dAw.w7 = 1 ∧
-    blake3PureWords pT.claim = dAw ∧
+    (b2m16PureAddr64 pT.claim).lo = dAw ∧
     (ClaimBytesCollision pB refClaimB ∨
      RoleTableBytesCollision pB bindAddr refRoleBytes ∨
      (allRolesBoundB rt = true ∧
@@ -647,7 +647,7 @@ def IxVMNoFalseBindingAndCheckEnvCollision (V : Type w) [Ix.Kernel.SetTheory V]
         Ix.Kernel.Consistent envB)) ∧
     ((∀ seeds,
         AuthATreeIn pT rootAddr seeds →
-        WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+        WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
      ClaimBytesCollision pT refClaimT ∨
      RoleTableBytesCollision pT bindAddr refRoleBytes ∨
      ConstBytesCollision pT refConstBytes)
@@ -658,7 +658,7 @@ literal `False`-typed constant implies `IxVMNoFalseBindingAndCheckEnvCollision`.
 theorem ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {dB dA : Digest8} {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hTwo : @IxVMTwoRunCheckEnvConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB)
     (hFalse : IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -916,7 +916,7 @@ theorem memoFacts_of_fieldPlainBase_withCap {rowCap : Nat}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -924,8 +924,8 @@ theorem memoFacts_of_fieldPlainBase_withCap {rowCap : Nat}
     (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (htwo : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks))
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
     ∃ (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp)),
       rom.Valid ∧ rom.entries.length ≤ rowCap ∧ rows.length ≤ rowCap ∧ rowCap ≤ 2 ^ 39 ∧
@@ -990,7 +990,7 @@ theorem evalFnBoundedCells_of_fieldPlainBase_withCap {rowCap : Nat}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -998,8 +998,8 @@ theorem evalFnBoundedCells_of_fieldPlainBase_withCap {rowCap : Nat}
     (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (htwo : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks))
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
     ∃ (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp))
       (value : SourceValue Fp) (heap : Heap Fp),
@@ -1034,7 +1034,7 @@ theorem evalFnBoundedCells_of_fieldPlainBase
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1042,8 +1042,8 @@ theorem evalFnBoundedCells_of_fieldPlainBase
     (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (htwo : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks))
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
     ∃ (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp))
       (value : SourceValue Fp) (heap : Heap Fp),
@@ -1305,8 +1305,8 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -1322,7 +1322,7 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
   simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1357,8 +1357,8 @@ private theorem facts_of_accepted_batch {key : Key} {sys : System Goldilocks Dig
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -1374,7 +1374,7 @@ private theorem facts_of_accepted_batch {key : Key} {sys : System Goldilocks Dig
   simp only [Pinned.batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1443,7 +1443,7 @@ private theorem programLink_of_cert_exact
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -1504,8 +1504,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap (V : Type w) [I
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (hS : BatchStatementHoldsFieldPlainBase
       GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1514,8 +1514,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap (V : Type w) [I
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (ht : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     IxVMCompiledConclusion V d := by
   obtain ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, _, _, hevalB, hrep, hcells, hromValid⟩ :=
@@ -1611,7 +1611,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded_withCap
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -1698,7 +1698,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded_withCap
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (Pinned.aiurProfile key).verifyBytesPinnedOf
@@ -1743,8 +1743,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded (V : Type w) [Ix.Kernel
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedIxVMProgramBoundedArgs source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (hS : BatchStatementHoldsFieldPlainBase
       GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1753,8 +1753,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded (V : Type w) [Ix.Kernel
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (ht : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     IxVMCompiledConclusion V d := by
   obtain ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, _, hevalB, hrep, hcells, hromValid⟩ :=
@@ -1772,22 +1772,22 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded (V : Type w) [Ix.Kernel
 theorem compiledIxVMConclusion_of_fieldPlainBase (V : Type w) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String}
     (hProg : VerifiedIxVMProgram source entry)
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {entryIdx : Nat}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks} {entryIdx : Nat}
     (L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d))
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
-    (hS : CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase
-      CertiFri.P3.GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    (hS : Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase
+      Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
     (hr : Pinned.batchRowsOk key pre = true)
-    (hh : ∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
+    (hh : ∀ q ∈ Cryptix.CertiFRI.Exec.Stark.shardPairs pre,
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
-    (ht : ∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+    (ht : ∀ q ∈ Cryptix.CertiFRI.Exec.Stark.shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     IxVMCompiledConclusion V d :=
   compiledIxVMConclusion_of_fieldPlainBase_bounded V L (hProg.toBounded L.cert) hUnit
@@ -1874,7 +1874,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded (V : Type w) [Ix
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -1958,7 +1958,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded (V : Type w) [Ix.Ke
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (Pinned.aiurProfile key).verifyBytesPinnedOf
@@ -2131,7 +2131,7 @@ theorem compiled_ixvm_package_single_run_soundness (V : Type w) [Ix.Kernel.SetTh
     {id : String → Except String Nat}
     {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
@@ -2145,7 +2145,7 @@ theorem compiled_ixvm_package_single_run_soundness (V : Type w) [Ix.Kernel.SetTh
     (hroot : rootChecksOfB cert [8] (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
-    (hT : CertiFri.Exec.Stark.fixedTraceOk sys
+    (hT : Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys
       (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
@@ -2575,7 +2575,7 @@ theorem compiled_ixvm_single_run_no_False_prob
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -2637,7 +2637,7 @@ theorem compiled_ixvm_fields8_single_run_no_False_prob
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -2702,7 +2702,7 @@ theorem compiled_ixvm_two_run_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -2769,7 +2769,7 @@ theorem compiled_ixvm_fields8_two_run_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -3019,7 +3019,7 @@ theorem compiled_ixvm_fields8_single_run_no_False_prob_withCap
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -3082,7 +3082,7 @@ theorem compiled_ixvm_fields8_two_run_no_False_prob_withCap
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -3155,7 +3155,7 @@ theorem compiled_ixvm_fields8_single_run_checkEnv_no_False_prob
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -3218,7 +3218,7 @@ theorem compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -3285,7 +3285,7 @@ theorem compiled_ixvm_fields8_two_run_binding_check_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -3357,7 +3357,7 @@ theorem compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -3431,7 +3431,7 @@ theorem compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -3505,7 +3505,7 @@ theorem compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -3620,7 +3620,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded_withCap_fromExpo
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -3704,7 +3704,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded_withCap_fromExport_
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (Pinned.aiurProfile key).verifyBytesPinnedOf
@@ -4144,7 +4144,7 @@ theorem compiled_ixvm_fields8_single_run_no_False_prob_withCap_fromExport_perChi
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -4206,7 +4206,7 @@ theorem compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap_fromExpo
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -4269,7 +4269,7 @@ theorem compiled_ixvm_fields8_two_run_no_False_prob_withCap_fromExport_perChip
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4337,7 +4337,7 @@ theorem compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap_fromEx
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -4408,7 +4408,7 @@ theorem compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fro
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -4442,30 +4442,30 @@ theorem compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fro
 private def fixtureContainsLeaf : Wire.ByteList :=
   Wire.byteListOfUInt8List [1, 2, 3, 4]
 
-private def fixtureContainsLeafAddr : DigestWords :=
-  blake3PureWords fixtureContainsLeaf
+private def fixtureContainsLeafAddr : Addr64 :=
+  b2m16PureAddr64 fixtureContainsLeaf
 
 private def fixtureContainsTreeBytes : Wire.ByteList :=
   Wire.byteListAppend (Wire.byteListOfNatList [226, 0])
-    (digestWordsToByteList fixtureContainsLeafAddr)
+    (addr64ToByteList fixtureContainsLeafAddr)
 
-private def fixtureContainsTreeAddr : DigestWords :=
-  hashLeaf33Pure fixtureContainsLeafAddr
+private def fixtureContainsTreeAddr : Addr64 :=
+  hashLeaf65Pure fixtureContainsLeafAddr
 
 private def fixtureContainsClaim : Wire.ByteList :=
   Wire.byteListAppend (Wire.byteListOfNatList [231, 4, 0])
-    (Wire.byteListAppend (digestWordsToByteList fixtureContainsTreeAddr)
-      (digestWordsToByteList fixtureContainsLeafAddr))
+    (Wire.byteListAppend (addr64ToByteList fixtureContainsTreeAddr)
+      (addr64ToByteList fixtureContainsLeafAddr))
 
 private def fixtureContainsDigest : DigestWords :=
-  blake3PureWords fixtureContainsClaim
+  (b2m16PureAddr64 fixtureContainsClaim).lo
 
 private def fixtureContainsParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := fixtureContainsClaim
     consts := []
     blobs := []
     roles := []
-    trees := [(fixtureContainsTreeAddr, fixtureContainsTreeBytes)]
+    trees := [(fixtureContainsTreeAddr.lo, fixtureContainsTreeBytes)]
     hints := []
     advice := [] }
 
@@ -4667,7 +4667,7 @@ def IxVMCompiledFidelityConclusion (V : Type w) [Ix.Kernel.SetTheory V]
   ∃ p : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk p ∧
     IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-    blake3PureWords p.claim = d ∧
+    (b2m16PureAddr64 p.claim).lo = d ∧
     ((let hdr := Wire.parseClaimHeader p.claim
       hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding) →
      ∃ r : IxCCAiur.IxVM.ConditionalSound.LeafRunSpec,
@@ -4686,7 +4686,7 @@ def IxVMCompiledFidelityConclusion (V : Type w) [Ix.Kernel.SetTheory V]
          IxCCAiur.IxVM.Fidelity.PublicFidelityFull r ∧
          (∀ k ci, X.find? k = some ci → X₀.find? k = none → k.isAux = false →
            IxCCAiur.IxVM.VerifySemantics.PinnedBasis ci ∨
-           ∃ c₀, IxCCAiur.IxVM.Fidelity.PlainDecodedFrom r.rt blake3PureWords r.st c₀ ∧
+           ∃ c₀, IxCCAiur.IxVM.Fidelity.PlainDecodedFrom r.rt b2m16PureAddr64 r.st c₀ ∧
              c₀.name = k ∧ IxCCAiur.IxVM.Fidelity.InstallsOwned r.env c₀ ci)) ∧
        (r.kind = .eval → IxCCAiur.IxVM.Fidelity.LeafEvalMeaning V r) ∧
        (r.kind = .binding → IxCCAiur.IxVM.Fidelity.LeafBindingMeaning V r))
@@ -4698,7 +4698,7 @@ theorem ixvmCompiledFidelityConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.
       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
     IxVMCompiledFidelityConclusion V d8 := by
   let d := digestWordsOfDigest8 d8
-  have hHash : blake3PureWords p.claim = d := by
+  have hHash : (b2m16PureAddr64 p.claim).lo = d := by
     have hv := hver
     dsimp only at hv
     unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv

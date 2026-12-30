@@ -37,7 +37,7 @@ universe u
 canonical annotation of the record at the constructor's root. -/
 theorem stagedCtorLoads_of_block_named {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     {c : Core.Ctx} {cs_root : List (Call F)} (hgood : Core.Good c cs_root)
-    {b₀ : Bytes.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {b₀ : Address64} {cb : Ixon.Constant} {ind : Ixon.Inductive}
     (hblock : recordOf c.E (Core.ixAddr b₀) = some cb) (hmuts : cb.info = .muts #[.indc ind])
     (hsafe : ∀ ct ∈ ind.ctors.toList, ct.isUnsafe = false)
     (hcount : ind.ctors.size < 72057594037927936)
@@ -53,7 +53,7 @@ theorem stagedCtorLoads_of_block_named {t : Ix.Kernel.RoleTable} (ht : t.check =
     (hslots : ∀ j < ind.ctors.size, ∃ (bp ptr : SourceValue F) (h h' : Heap F)
       (cs : List (Call F)),
       ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
-      (∀ cl ∈ cs, cl ∈ cs_root) ∧ Bytes.RepAddressRef Core.addrTy h b₀ bp) :
+      (∀ cl ∈ cs, cl ∈ cs_root) ∧ RepAddress64Ref Core.addrTy h b₀ bp) :
     ∃ (ctorsA : List (Ix.Kernel.ConstantVal .anon × Nat))
       (rawTypes : List (Ix.Kernel.Expr .anon)),
       (∀ j cv, ctors[j]? = some cv → ∃ (ct : Ixon.Constructor) (ty' : Ix.Kernel.Expr .anon),
@@ -215,7 +215,7 @@ def StageSortsChecked (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E : Ixo
     (isRec : Bool) (sortss : List (List Ix.Kernel.Level)) : Prop :=
   p₀.ctors.length = 1 → p₀.nIdx = 0 →
   (∀ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ p₀.resSort = 0) →
-  ∃ (b : Bytes.Address) (u : Ix.Kernel.Level) (cA : ConstantVal .anon × Nat)
+  ∃ (b : Address64) (u : Ix.Kernel.Level) (cA : ConstantVal .anon × Nat)
     (sorts : List Ix.Kernel.Level),
     Core.ixAddr b = B ∧ ctorsA = [cA] ∧ sortss = [sorts] ∧
     Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, some n⟩ cvS
@@ -428,15 +428,15 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have e_sort : Heap.Extends m_chk native.before := native.initialToShape
   have e_ctor : Heap.Extends m_chk shape.ctorBefore :=
     native.initialToShape.trans shape.initial_to_ctors
   have ctorRun₀ := shape.ctorRun
-  have hbRepCtor : Bytes.RepAddressRef Core.addrTy shape.ctorBefore b blkPtr :=
-    Bytes.repAddressRef_heapMono₂ Core.addrTy e_ctor hb_rep
+  have hbRepCtor : RepAddress64Ref Core.addrTy shape.ctorBefore b blkPtr :=
+    repAddress64Ref_heapMono₂ Core.addrTy e_ctor hb_rep
   have hblockB : recordOf E (Core.ixAddr b) = some cb := by
     rw [hb_eq]
     exact hblockE
@@ -833,7 +833,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
   exact Decl.check_positivity_later_spec (c := Ingress.traceRecordCtx ⟨E, env, t, some n⟩ cs_chk)
     (by rw [hnP]; omega) (hraw_at env).2 (hraw_at env).1 (hg_chk.sub hsub2)
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
+    (repAddress64Ref_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
 
 /-- **The constructor stage of a native block, from its walked check, with the stored constants

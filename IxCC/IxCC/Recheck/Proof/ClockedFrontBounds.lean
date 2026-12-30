@@ -2488,7 +2488,7 @@ info: 'IxCC.Anf.prune_global_simClocked' depends on axioms: [propext, Classical.
 #print axioms IxCC.Anf.prune_global_simClocked
 
 /--
-info: 'IxCC.Fir.fir_run_of_checkDepthTable' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Fir.fir_run_of_checkDepthTable' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCC.Fir.fir_run_of_checkDepthTable
@@ -2500,7 +2500,7 @@ info: 'IxCC.Fir.fir_run_of_checkStructRecFun' depends on axioms: [propext, Class
 #print axioms IxCC.Fir.fir_run_of_checkStructRecFun
 
 /--
-info: 'IxCC.Fir.fir_run_of_callBudget' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Fir.fir_run_of_callBudget' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCC.Fir.fir_run_of_callBudget

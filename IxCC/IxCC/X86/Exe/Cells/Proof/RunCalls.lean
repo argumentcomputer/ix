@@ -62,6 +62,9 @@ theorem ShellAt.term_lt (P : ShellAt) {b : Nat} (hb : b < P.prog.blocks.size) :
     simp only [Shell.terminatorMatches, Shell.targets, Bool.and_eq_true] at ht
     have := decodeAt_lt (decodes_some ht.2)
     omega
+  | externBlob _ =>
+    rw [h] at ht
+    simp [Shell.terminatorMatches] at ht
 
 section
 variable {input : X86.Exe.Input} (ce : Certified input)
@@ -110,13 +113,13 @@ private theorem cellsRet_text (b j : Nat) :
 def cellsInitDriver (s₀ : ByteEval.State) : Driver :=
   { input.layout.driverAt ce.plan.placement.textOffset (cellsRet ce 8 10)
       s₀.core.memory.bytes s₀.flags s₀.core.registers with
-    otherXmm := s₀.core.xmms }
+    otherXmm := s₀.core.xmms, otherZmm := s₀.core.zmms }
 
 /-- The root's call site at block 10 (return address: block 10's end), from the core `c` at
 block 10's start and the flags `fl` there: the registers `c`'s with `r10` and `r11` zero (the
 shell clears them). -/
 def cellsRootSite (c : Core) (fl : ByteEval.Flags) : Driver.Site :=
-  ⟨UInt64.ofNat (cellsRet ce 10 10), fl, (c.registers.set .r10 0).set .r11 0, c.xmms⟩
+  ⟨UInt64.ofNat (cellsRet ce 10 10), fl, (c.registers.set .r10 0).set .r11 0, c.xmms, c.zmms⟩
 
 theorem cellsInitDriver_ok (s₀ : ByteEval.State) :
     (cellsInitDriver ce s₀).Ok ce.plan.placement.textSize := by
@@ -267,7 +270,7 @@ theorem cells_callInit_at {core : Core} {fl : ByteEval.Flags}
     obtain ⟨offInit, hoffInit, hcallsInit⟩ := cells_callsTo ce (b := 8) (j := 9) (by decide)
       (by rw [hb8, Plain.PB.block_callInit]; rfl) (s := s₀) rfl
     have hAtInit : AtCall ce.bytes input.object Rt.Procs.initSymbol D0 [D0.size, D0.budget] D0.initBytes s₀ := by
-      refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl, rfl⟩
+      refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl, rfl, rfl⟩
       · show UInt64.ofNat (cellsRet ce 8 10) = (cellsAt ce).addr 8 9 + 5
         exact (next_addr (p := (cellsAt ce).prog) (origin := ce.plan.placement.shellOffset) (b := 8)
           (j := 9) (i := .callExport initSymbol) (by rw [hb8, Plain.PB.block_callInit]; rfl)).symm
@@ -441,7 +444,7 @@ theorem cells_callRoot_at (s₀ : ByteEval.State) {c : Core} {fl : ByteEval.Flag
               rw [read64?_value hv4, hevalSlot k7 32 hrbp (by decide)]; exact hslots 4 (by decide)
             obtain ⟨off, hoff, hcalls⟩ := cells_callsTo ce (b := 10) (j := 9) (by decide)
               (by rw [hb10, Plain.PB.block_callRoot]; rfl) (s := ⟨k11, (cellsAt ce).addr 10 9, fl⟩) rfl
-            refine .inl ⟨⟨k11, (cellsAt ce).addr 10 9, fl⟩, hrun9, ⟨off, hoff, hcalls⟩, ?_, ?_, ?_, rfl, rfl, rfl⟩
+            refine .inl ⟨⟨k11, (cellsAt ce).addr 10 9, fl⟩, hrun9, ⟨off, hoff, hcalls⟩, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
             · show UInt64.ofNat (cellsRet ce 10 10) = (cellsAt ce).addr 10 9 + 5
               exact (next_addr (p := (cellsAt ce).prog) (origin := ce.plan.placement.shellOffset) (b := 10)
                 (j := 9) (i := .callExport input.root) (by rw [hb10, Plain.PB.block_callRoot]; rfl)).symm

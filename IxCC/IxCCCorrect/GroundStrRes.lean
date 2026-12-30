@@ -552,5 +552,49 @@ theorem strObsRead_of_parts {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {s
       exact ⟨w', eBA, rfl, StrView.kreadStr_of_view hpin (StrView.strResIds?_ofBA hids) hFacts
         hcf hF hE hW, hden⟩
 
+/-- info: 'IxCC.Correct.strResStoredPB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strResStoredPB_eq
+
+/-- info: 'IxCC.Correct.strUtf8StoredPB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strUtf8StoredPB_eq
+
+/-- info: 'IxCC.Correct.rootCheckStrResPB_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.rootCheckStrResPB_eq
+
+/-- info: 'IxCC.Correct.GroundedNatALStr.sameCall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.sameCall
+
+/-- info: 'IxCC.Correct.GroundedNatALStr.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.same
+
+/-- info: 'IxCC.Correct.groundCheckAStrRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAStrRes_sound
+
+/-- info: 'IxCC.Correct.groundCheckAStrRes_soundW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAStrRes_soundW
+
+/-- info: 'IxCC.Correct.GroundedNatALStr.noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.noTrap
+
+/-- info: 'IxCC.Correct.groundCheckAStrResT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAStrResT_noTrap
+
+/-- info: 'IxCC.Correct.trapFreeAStr_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.trapFreeAStr_noTrap
+
+/-- info: 'IxCC.Correct.GroundedNatALStr.reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.reads
+
+/-- info: 'IxCC.Correct.groundCheckAStrResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAStrResR_ok
+
+/-- info: 'IxCC.Correct.strRes_readsT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strRes_readsT
+
+/-- info: 'IxCC.Correct.strResRead_of_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strResRead_of_reads
+
+/-- info: 'IxCC.Correct.strObsRead_of_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strObsRead_of_parts
 
 end IxCC.Correct

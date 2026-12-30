@@ -97,7 +97,7 @@ theorem compression_pipeline_sound
     (hrom_lt : ∀ w,
       (∑ x : Ix.Cert.MultiStark.Fp,
         (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Ix.Cert.MultiStark.Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Ix.Cert.MultiStark.Fp)) +
@@ -120,7 +120,7 @@ theorem compression_pipeline_sound
     (hdem_lt : (Aiur.Circuit.Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
         root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) → Ix.Cert.MultiStark.Fp)
     (hbal : ∀ claim ∈ Aiur.Circuit.Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
@@ -193,7 +193,7 @@ theorem compression_pipeline_folded_pairing_sound
     (hrom_lt : ∀ w,
       (∑ x : Ix.Cert.MultiStark.Fp,
         (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Ix.Cert.MultiStark.Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Ix.Cert.MultiStark.Fp)) +
@@ -216,7 +216,7 @@ theorem compression_pipeline_folded_pairing_sound
     (hdem_lt : (Aiur.Circuit.Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
         root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) → Ix.Cert.MultiStark.Fp)
     (hbal : ∀ claim ∈ Aiur.Circuit.Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))

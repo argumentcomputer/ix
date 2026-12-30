@@ -374,7 +374,7 @@ theorem toyFinalCfg_validated : validateFinalNarrowConfig toyFinalCfg toyFinalHe
     change (decide (2 ≤ 2) && (2 == 2) && decide (2 < 2 ^ 32)) = true
     decide
   have h4 : (toyFinalHeaders.length != 0 && toyFinalHeaders.all (fun h =>
-      h.tag < MultiStark.BN.modulus && h.key < MultiStark.BN.modulus && h.values != 0)) = true := by
+      h.tag < Aiur.Library.Field.BN254.modulus && h.key < Aiur.Library.Field.BN254.modulus && h.values != 0)) = true := by
     decide
   have h5 : ((toyFinalHeaders.map (·.values)).sum == 21) = true := by decide
   unfold validateFinalNarrowConfig

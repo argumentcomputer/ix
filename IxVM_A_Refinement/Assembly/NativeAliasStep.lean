@@ -178,7 +178,7 @@ structure AliasInstallOut (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (env : Ix.
   fresh : ∀ ci ∈ new, env.find? ci.name = none
   reads : ∀ x, ConstAddrOf B cb x →
     ∃ ci ∈ new, ∃ ci₀, ci.name = keyOf t x ∧ Reads t E₀ x ci₀ ∧ StoredAs ci ci₀
-  named : ∀ ci ∈ new, ∃ x, ConstAddrOf B cb x ∧ ci.name = keyOf t x ∧ x.hash.size = 32
+  named : ∀ ci ∈ new, ∃ x, ConstAddrOf B cb x ∧ ci.name = keyOf t x ∧ x.hash.size = 64
   /-- The new constants as a store that holds the block's records reads them, at any limit. -/
   install : ∀ (E : Ixon.Env) (lim : Option Nat), HoldsBlock E₀ E B cb ind →
     BlockInstall ⟨E, env, t, lim⟩ new B cb ind caps

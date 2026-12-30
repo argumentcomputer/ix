@@ -69,8 +69,7 @@ private theorem nm_get?_erase_ne {α : Type} {m : Src.NatMap α} {k k' : Nat}
 private theorem natMap_get?_succ {α : Type} (v : Option α) (z o : Src.NatMap α) (n : Nat) :
     (Src.NatMap.node v z o).get? (n + 1) =
       if (n + 1) % 2 = 0 then z.get? ((n + 1) / 2) else o.get? ((n + 1) / 2) := by
-  conv => lhs; unfold Src.NatMap.get?
-  simp
+  simp [Src.NatMap.get?_node_eq]
 
 private theorem mapFunsWithBudget_get? (f : FunId → Fun → Nat → Fun × Nat) :
     ∀ (m : Src.NatMap Fun) (base w bud key : Nat),

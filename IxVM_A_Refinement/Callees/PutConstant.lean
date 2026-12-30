@@ -23,73 +23,22 @@ namespace ProjAddrAux
 theorem repU64_mono {h h' : Heap F} {w : UInt64} {v : SourceValue F}
     (_ : Heap.Extends h h') (hr : RepU64 h w v) : RepU64 h' w v := hr
 
-theorem proj_addr_get {h : Heap F} {b : Bytes.Address} {x_a v1 : SourceValue F}
+theorem proj_addr_get {h : Heap F} {b : Address64} {x_a v1 : SourceValue F}
     (ha : RepAddr h b x_a) (ld : loadValue h x_a = .ok v1)
-    (i : Nat) (hi : i < 32) {v : SourceValue F} (hp : projectValue v1 i = .ok v) :
+    (i : Nat) (hi : i < 64) {v : SourceValue F} (hp : projectValue v1 i = .ok v) :
     v = .field (b[i].toNat : F) := by
-  obtain ⟨addr, v0, rfl, cell, hv⟩ := ha
-  have hv1 : v1 = .tuple (b.toList.map fun c => Value.field (c.toNat : F)) :=
-    (Lib.load_ptr_inv cell ld).trans hv
+  have hv1 : v1 = .tuple (Lib.addrCell64 b) := Lib.load_addr64 ha _ ld
   subst hv1
-  have hlt : i < b.toList.length := by rw [Vector.length_toList]; exact hi
-  have hget : (b.toList.map fun c => (Value.field (c.toNat : F) : SourceValue F))[i]? =
-      some (.field (b[i].toNat : F)) := by
-    rw [List.getElem?_map, List.getElem?_eq_getElem hlt]
-    simp only [Option.map_some, Option.some.injEq, Vector.getElem_toList]
-  simp only [projectValue, hget, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hp
-  exact hp.symm
+  rw [Lib.projectValue_addrCell64 b i hi] at hp
+  exact (Except.ok.inj hp).symm
 
-theorem put_address_spec {b : Bytes.Address} {x_a x_rest r : SourceValue F} {h h' : Heap F}
+theorem put_address_spec {b : Address64} {x_a x_rest r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)} {rest : List UInt8}
     (ha : RepAddr h b x_a)
     (ev : ObsFn W "IxonSerialize::put_address" [x_a, x_rest] h r h' calls)
     (hrest : RepBytes h rest x_rest) :
-    RepBytes h' ((ixAddr b).hash.data.toList ++ rest) r := by
-  cases Obs.«IxonSerialize::put_address».obs ev with
-  | run v1 m14 v28 m48 v62 m82 v96 m116 v130 m150 v164 m184 v198 m218 v232 m252 v266 m286 v300
-      m320 v334 m354 v368 m388 v402 m422 v436 m456 v470 m490 v504 m524 v538 m558 v572 m592 v606
-      m626 v640 m660 v674 m694 v708 m728 v742 m762 v776 m796 v810 m830 v844 m864 v878 m898 v912
-      m932 v946 m966 v980 m1000 v1014 m1034 v1048 v1075 ld11 hm24 pr38 hm58 pr72 hm92 pr106 hm126
-      pr140 hm160 pr174 hm194 pr208 hm228 pr242 hm262 pr276 hm296 pr310 hm330 pr344 hm364 pr378
-      hm398 pr412 hm432 pr446 hm466 pr480 hm500 pr514 hm534 pr548 hm568 pr582 hm602 pr616 hm636
-      pr650 hm670 pr684 hm704 pr718 hm738 pr752 hm772 pr786 hm806 pr820 hm840 pr854 hm874 pr888
-      hm908 pr922 hm942 pr956 hm976 pr990 hm1010 pr1024 hm1044 pr1058 he1071 hm1070 pr1085 _ =>
-    have get := proj_addr_get ha ld11
-    have s31 := repBytes_cons (get 31 (by omega) pr38)   hrest hm24   rfl
-    have s30 := repBytes_cons (get 30 (by omega) pr72)   s31   hm58   rfl
-    have s29 := repBytes_cons (get 29 (by omega) pr106)  s30   hm92   rfl
-    have s28 := repBytes_cons (get 28 (by omega) pr140)  s29   hm126  rfl
-    have s27 := repBytes_cons (get 27 (by omega) pr174)  s28   hm160  rfl
-    have s26 := repBytes_cons (get 26 (by omega) pr208)  s27   hm194  rfl
-    have s25 := repBytes_cons (get 25 (by omega) pr242)  s26   hm228  rfl
-    have s24 := repBytes_cons (get 24 (by omega) pr276)  s25   hm262  rfl
-    have s23 := repBytes_cons (get 23 (by omega) pr310)  s24   hm296  rfl
-    have s22 := repBytes_cons (get 22 (by omega) pr344)  s23   hm330  rfl
-    have s21 := repBytes_cons (get 21 (by omega) pr378)  s22   hm364  rfl
-    have s20 := repBytes_cons (get 20 (by omega) pr412)  s21   hm398  rfl
-    have s19 := repBytes_cons (get 19 (by omega) pr446)  s20   hm432  rfl
-    have s18 := repBytes_cons (get 18 (by omega) pr480)  s19   hm466  rfl
-    have s17 := repBytes_cons (get 17 (by omega) pr514)  s18   hm500  rfl
-    have s16 := repBytes_cons (get 16 (by omega) pr548)  s17   hm534  rfl
-    have s15 := repBytes_cons (get 15 (by omega) pr582)  s16   hm568  rfl
-    have s14 := repBytes_cons (get 14 (by omega) pr616)  s15   hm602  rfl
-    have s13 := repBytes_cons (get 13 (by omega) pr650)  s14   hm636  rfl
-    have s12 := repBytes_cons (get 12 (by omega) pr684)  s13   hm670  rfl
-    have s11 := repBytes_cons (get 11 (by omega) pr718)  s12   hm704  rfl
-    have s10 := repBytes_cons (get 10 (by omega) pr752)  s11   hm738  rfl
-    have s9  := repBytes_cons (get 9  (by omega) pr786)  s10   hm772  rfl
-    have s8  := repBytes_cons (get 8  (by omega) pr820)  s9    hm806  rfl
-    have s7  := repBytes_cons (get 7  (by omega) pr854)  s8    hm840  rfl
-    have s6  := repBytes_cons (get 6  (by omega) pr888)  s7    hm874  rfl
-    have s5  := repBytes_cons (get 5  (by omega) pr922)  s6    hm908  rfl
-    have s4  := repBytes_cons (get 4  (by omega) pr956)  s5    hm942  rfl
-    have s3  := repBytes_cons (get 3  (by omega) pr990)  s4    hm976  rfl
-    have s2  := repBytes_cons (get 2  (by omega) pr1024) s3    hm1010 rfl
-    have s1  := repBytes_cons (get 1  (by omega) pr1058) s2    hm1044 rfl
-    have s0  := repBytes_cons (get 0  (by omega) pr1085) s1    hm1070 he1071
-    have hhash : (ixAddr b).hash.data.toList = b.toList := rfl
-    rw [hhash, Lib.vec32_toList b]
-    exact s0
+    RepBytes h' ((ixAddr b).hash.data.toList ++ rest) r :=
+  (Lib.put_address64_spec ha hrest ev).2
 
 theorem put_sharing_nil_spec {x_list x_rest r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)} {rest : List UInt8}
@@ -119,10 +68,10 @@ theorem put_refs_nil_spec {x_list x_rest r : SourceValue F} {h h' : Heap F}
     (hrest : RepBytes h rest x_rest) :
     RepBytes h' ((tag0Bytes 0).data.toList ++ rest) r := by
   rcases Obs.«IxonSerialize::put_refs».obs ev with ⟨v1, m2, _, _, v30, m39, _, ev14, ev49, ev28, -⟩
-  rw [← Obs.Names.«WordLists::length_u64<&[Field; 32]>».symbol] at ev14
-  have hl' : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol
+  rw [← Obs.Names.«WordLists::length_u64<&[Field; 64]>».symbol] at ev14
+  have hl' : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol
       (fun _ (_ : Unit) _ => True) h [] x_list := by
-    rwa [Obs.Names.«Lists::Node<&[Field; 32]>».symbol]
+    rwa [Obs.Names.«Lists::Node<&[Field; 64]>».symbol]
   obtain ⟨rfl, hm2⟩ := length_u64_nil_spec ev14 hl'
   rw [hm2] at ev49
   cases Obs.«IxonSerialize::put_address_list».obs ev49 with
@@ -189,7 +138,7 @@ def definitionProjBytes (p : Ixon.DefinitionProj) : ByteArray :=
   tag0Bytes p.idx ++ p.block.hash
 
 theorem put_cprj_info_spec {p : Ixon.ConstructorProj} {vi vj bp x_rest r : SourceValue F}
-    {b : Bytes.Address} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
+    {b : Address64} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
     (hvi : RepU64 h p.idx vi) (hvj : RepU64 h p.cidx vj)
     (hb : RepAddr h b bp) (hblk : ixAddr b = p.block)
     (ev : ObsFn W "IxonSerialize::put_constant_info"
@@ -225,7 +174,7 @@ theorem put_cprj_info_spec {p : Ixon.ConstructorProj} {vi vj bp x_rest r : Sourc
       using s3
 
 theorem put_rprj_info_spec {p : Ixon.RecursorProj} {vi bp x_rest r : SourceValue F}
-    {b : Bytes.Address} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
+    {b : Address64} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
     (hvi : RepU64 h p.idx vi) (hb : RepAddr h b bp) (hblk : ixAddr b = p.block)
     (ev : ObsFn W "IxonSerialize::put_constant_info"
       [.construct "Ixon::ConstantInfo" "RPrj"
@@ -257,7 +206,7 @@ theorem put_rprj_info_spec {p : Ixon.RecursorProj} {vi bp x_rest r : SourceValue
       using s2
 
 theorem put_iprj_info_spec {p : Ixon.InductiveProj} {vi bp x_rest r : SourceValue F}
-    {b : Bytes.Address} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
+    {b : Address64} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
     (hvi : RepU64 h p.idx vi) (hb : RepAddr h b bp) (hblk : ixAddr b = p.block)
     (ev : ObsFn W "IxonSerialize::put_constant_info"
       [.construct "Ixon::ConstantInfo" "IPrj"
@@ -289,7 +238,7 @@ theorem put_iprj_info_spec {p : Ixon.InductiveProj} {vi bp x_rest r : SourceValu
       using s2
 
 theorem put_dprj_info_spec {p : Ixon.DefinitionProj} {vi bp x_rest r : SourceValue F}
-    {b : Bytes.Address} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
+    {b : Address64} {h h' : Heap F} {calls : List (Call F)} {rest : List UInt8}
     (hvi : RepU64 h p.idx vi) (hb : RepAddr h b bp) (hblk : ixAddr b = p.block)
     (ev : ObsFn W "IxonSerialize::put_constant_info"
       [.construct "Ixon::ConstantInfo" "DPrj"
@@ -474,7 +423,7 @@ theorem put_constant_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : 
         ProjAddrAux.put_empty_tables_spec hp1 hp2 hp3 hp4 ev118 ev97 ev76 ev55 hrest
       have sinfo := ProjAddrAux.put_cprj_info_spec
         (ProjAddrAux.repU64_mono etab hvi) (ProjAddrAux.repU64_mono etab hvj)
-        (Bytes.repAddressRef_heapMono₂ addrTy etab hb) hblk ev760 stab
+        (repAddress64Ref_heapMono₂ addrTy etab hb) hblk ev760 stab
       have stag := ProjAddrAux.put_tagn4_const_small (k := 4) (by omega) ev675 sinfo
       rw [ProjAddrAux.serConstant_empty_tables_eq (ProjAddrAux.putConstantInfo_cPrj_writes p)]
       simpa [Ixon.ConstantInfo.CONST_CPRJ, List.append_assoc] using stag
@@ -497,7 +446,7 @@ theorem put_constant_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : 
         ProjAddrAux.put_empty_tables_spec hp1 hp2 hp3 hp4 ev118 ev97 ev76 ev55 hrest
       have sinfo := ProjAddrAux.put_rprj_info_spec
         (ProjAddrAux.repU64_mono etab hvi)
-        (Bytes.repAddressRef_heapMono₂ addrTy etab hb) hblk ev881 stab
+        (repAddress64Ref_heapMono₂ addrTy etab hb) hblk ev881 stab
       have stag := ProjAddrAux.put_tagn4_const_small (k := 5) (by omega) ev796 sinfo
       rw [ProjAddrAux.serConstant_empty_tables_eq (ProjAddrAux.putConstantInfo_rPrj_writes p)]
       simpa [Ixon.ConstantInfo.CONST_RPRJ, List.append_assoc] using stag
@@ -522,7 +471,7 @@ theorem put_constant_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : 
         ProjAddrAux.put_empty_tables_spec hp1 hp2 hp3 hp4 ev118 ev97 ev76 ev55 hrest
       have sinfo := ProjAddrAux.put_iprj_info_spec
         (ProjAddrAux.repU64_mono etab hvi)
-        (Bytes.repAddressRef_heapMono₂ addrTy etab hb) hblk ev1002 stab
+        (repAddress64Ref_heapMono₂ addrTy etab hb) hblk ev1002 stab
       have stag := ProjAddrAux.put_tagn4_const_small (k := 6) (by omega) ev917 sinfo
       rw [ProjAddrAux.serConstant_empty_tables_eq (ProjAddrAux.putConstantInfo_iPrj_writes p)]
       simpa [Ixon.ConstantInfo.CONST_IPRJ, List.append_assoc] using stag
@@ -547,7 +496,7 @@ theorem put_constant_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' : 
         ProjAddrAux.put_empty_tables_spec hp1 hp2 hp3 hp4 ev118 ev97 ev76 ev55 hrest
       have sinfo := ProjAddrAux.put_dprj_info_spec
         (ProjAddrAux.repU64_mono etab hvi)
-        (Bytes.repAddressRef_heapMono₂ addrTy etab hb) hblk ev1123 stab
+        (repAddress64Ref_heapMono₂ addrTy etab hb) hblk ev1123 stab
       have stag := ProjAddrAux.put_tagn4_const_small (k := 7) (by omega) ev1038 sinfo
       rw [ProjAddrAux.serConstant_empty_tables_eq (ProjAddrAux.putConstantInfo_dPrj_writes p)]
       simpa [Ixon.ConstantInfo.CONST_DPRJ, List.append_assoc] using stag

@@ -397,10 +397,10 @@ def collectCtorCallsOpt (known : List (Nat × Key.CtorKey × Nat)) :
   | some c => collectCtorCalls known c
 end
 
-/-- Valid single-constructor record/struct predicate (`2 ≤ arity ≤ 4`, `tag = 0`, not array,
+/-- Valid single-constructor record/struct predicate (`1 ≤ arity ≤ 16`, `tag = 0`, not array,
 `Nat`, or `Bool`). -/
 def validRecordCtor (P : Program) (c : CtorInfo) : Bool :=
-  2 ≤ c.arity && c.arity ≤ 4 && c.tag == 0 && c.key != .arr &&
+  1 ≤ c.arity && c.arity ≤ 16 && c.tag == 0 && c.key != .arr &&
   P.known.natZero != some c.key && P.known.natSucc != some c.key &&
   P.known.boolFalse != some c.key && P.known.boolTrue != some c.key
 
@@ -414,7 +414,7 @@ parameter `p` at `idx` is projected as record `c` (`validRecordCtor`), strictly 
 site in `P` passes a locally constructed `c` at `(f, idx)`. -/
 def findCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.CtorKey × Nat))
     (f : FunId) (fd : Fun) : Option (Nat × CtorInfo × Bool) :=
-  if fd.params.length > 8 || funHasWrittenContracts fd || !allDistinct (fd.params.map (·.1)) then none
+  if fd.params.length > 24 || funHasWrittenContracts fd || !allDistinct (fd.params.map (·.1)) then none
   else
     let rec go : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo × Bool)
       | _, [] => none
@@ -427,7 +427,7 @@ def findCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.CtorKe
               let hasCaller := allCtorCalls.any fun (g, i, ck', ar') =>
                 g == f && i == idx && ck' == c.key && ar' == c.arity
               if validRecordCtor P c &&
-                 fd.params.length + c.arity ≤ 12 &&
+                 fd.params.length + c.arity ≤ 40 &&
                  nonEscaping f idx p c.key c.arity fd.body &&
                  hasCaller then
                 some (idx, c, entryStrictLast p c.key c.arity fd.body)

@@ -1,12 +1,12 @@
 /-
   `ix margin <export|prove|verify>`: curated 256-constant export tables and
-  compact Merkle inclusion proofs fitting Fermat's 262-byte margin note.
+  compact `B2M16` Merkle inclusion proofs fitting the 524-byte margin budget.
 
-  Default path-only wire format (`1`-byte leaf index + `depth × 32`-byte
-  siblings): 257 bytes for 256 constants (`depth = 8`, `≤ 262` B).
-  Embedded-leaf option (`--embed-leaf`, `1`-byte leaf index + `32`-byte leaf +
-  `depth × 32`-byte siblings): 257 bytes for up to 128 constants (`depth = 7`,
-  `≤ 262` B), for readers who hold only the theorem statement or a hidden proof
+  Default path-only wire format (`1`-byte leaf index + `depth × 64`-byte
+  siblings): 513 bytes for 256 constants (`depth = 8`, `≤ 524` B).
+  Embedded-leaf option (`--embed-leaf`, `1`-byte leaf index + `64`-byte leaf +
+  `depth × 64`-byte siblings): 513 bytes for up to 128 constants (`depth = 7`,
+  `≤ 524` B), for readers who hold only the theorem statement or a hidden proof
   commitment.
 -/
 module
@@ -24,13 +24,15 @@ public import Ix.Cli.ConstsFile
 public import Ix.Cli.NameResolve
 public import Ix.Cli.Options
 public import Ix.Cli.VerifyCmd
-public import Lean.Data.Json
+public import Ix.Diagnostics.Report
+public import Ix.TagRegistry
+
+set_option autoImplicit false
 
 public section
 
 namespace Ix.Cli.MarginCmd
 
-open Lean (Json)
 open Ix.Margin
 open Ix.Cli.Options
 
@@ -113,10 +115,85 @@ private def loadIxe (path : String) : IO Ixon.LazyEnvParts := do
   | .ok parts => pure parts
   | .error e => throw <| IO.userError s!"failed to deserialize {path}: {e}"
 
+/-! ## Canonical Binary `IxON` (`E9 0F 00 06 03`) `MarginTable` Codec (Zero JSON) -/
+
+/-- Mandatory byte-4 `ToolReportKind.marginReport` tag inside `0xE9 0x0F 0x00 0x06`
+identifying a `MarginTable` payload (replaces legacy colliding `'M' = 0x4D`). -/
+def marginTableMsgTag : UInt8 := Ix.Diagnostics.ToolReportKind.marginReport.toTag -- 0x03
+
+/-- Encode a `MarginTable` as canonical binary `IxON` (`[0xE9, 0x0F, 0x00, 0x06, 0x03]`). -/
+def encodeMarginTableIxon (table : MarginTable) : ByteArray :=
+  let hdr := Ix.TagRegistry.encodeHeader .toolReport Ix.IxVersion.current
+  let body := Ixon.runPut do
+    Ixon.putU8 marginTableMsgTag
+    Ixon.putU8 table.version.toUInt8
+    Ixon.putBytes table.root.hash
+    Ix.Claim.putOptAddr table.proof
+    Ixon.putTagN 0 0 table.entries.size.toUInt64
+    for e in table.entries do
+      Ixon.putBytes e.address.hash
+      match e.name with
+      | none => Ixon.putU8 0
+      | some nm =>
+        let bs := nm.toUTF8
+        Ixon.putU8 1
+        Ixon.putTagN 0 0 bs.size.toUInt64
+        Ixon.putBytes bs
+  hdr ++ body
+
+/-- Decode and strictly validate a canonical binary `IxON` `E9 0F 00 06 03` `MarginTable`,
+recomputing its canonical Merkle root via `MarginTable.build` so tampered roots,
+wrong byte-4 `ToolReportKind` tags (incl. legacy `0x4D` and `0x52`), unsorted/duplicate
+entries, invalid versions, and trailing bytes fail closed. -/
+def decodeMarginTableIxon (bytes : ByteArray) : Except String MarginTable := do
+  if bytes.size < 5 then
+    throw "MarginTable: truncated E9 0F header"
+  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false)
+      (maxMinor? := some Ix.IxVersion.current.minor) with
+  | .error e => throw s!"MarginTable: invalid E9 0F header: {repr e}"
+  | .ok h =>
+    if h.tag != .toolReport then
+      throw s!"MarginTable: expected ToolReport E9 0F, got {repr h.tag}"
+    if bytes[4]! != marginTableMsgTag then
+      throw s!"MarginTable: expected ToolReportKind.marginReport (0x03), got {bytes[4]!}"
+    let payload := bytes.extract 5 bytes.size
+    let (ver, claimedRoot, proof?, entries) ← Ixon.runGetExact (do
+      let ver ← Ixon.getU8
+      let rootBs ← Ixon.getBytes 64
+      let proof? ← Ix.Claim.getOptAddr
+      let count := (← Ixon.getTagN 0).value.toNat
+      if count == 0 || count > maxLeaves then
+        throw s!"MarginTable: entry count {count} out of range 1..{maxLeaves}"
+      let mut es : Array MarginEntry := Array.mkEmpty count
+      for _ in [0:count] do
+        let addrBs ← Ixon.getBytes 64
+        let hasName ← Ixon.getU8
+        let name ← match hasName with
+          | 0 => pure none
+          | 1 =>
+            let len := (← Ixon.getTagN 0).value.toNat
+            let bs ← Ixon.getBytes len
+            if hv : bs.IsValidUTF8 then pure (some (String.fromUTF8 bs hv))
+            else throw "MarginTable: invalid UTF-8 entry name"
+          | b => throw s!"MarginTable: invalid option byte {b}"
+        es := es.push { address := ⟨addrBs⟩, name }
+      pure (ver, (⟨rootBs⟩ : Address), proof?, es)) payload
+    if ver != 1 then
+      throw s!"MarginTable: unsupported version {ver} (expected 1)"
+    let rebuilt ← MarginTable.build entries (proof? := proof?)
+    if rebuilt.root != claimedRoot then
+      throw s!"MarginTable: root mismatch (claimed {claimedRoot}, computed {rebuilt.root})"
+    return rebuilt
+
+-- Compile-time byte-4 discriminator invariant (cross-variant decoder tests live in `Tests/Ix/Margin.lean` and `Tests/Ix/ToolReportTests.lean`).
+example : marginTableMsgTag = 0x03 := Ix.Diagnostics.ToolReportKind.toTag_marginReport
+example : marginTableMsgTag ≠ 0x4D := by
+  rw [show marginTableMsgTag = 0x03 from Ix.Diagnostics.ToolReportKind.toTag_marginReport]
+  decide
+
 private def loadTableFile (path : String) : IO MarginTable := do
-  let text ← IO.FS.readFile path
-  let j ← IO.ofExcept (Json.parse text)
-  IO.ofExcept (MarginTable.fromJson j)
+  let bytes ← IO.FS.readBinFile path
+  IO.ofExcept (decodeMarginTableIxon bytes)
 
 private def resolveNameInEnv (parts : Ixon.LazyEnvParts) (token : String) : IO MarginEntry := do
   if let some addr := Address.fromString token then
@@ -147,7 +224,7 @@ private def entriesFromFlags (p : Cli.Parsed) : IO (Array MarginEntry) := do
       throw <| IO.userError "--consts / --consts-file require --ixe"
     let toks := parseCommaTokens (p.flag! "leaves" |>.as! String)
     if toks.isEmpty then
-      throw <| IO.userError "--leaves must list at least one 64-hex address"
+      throw <| IO.userError "--leaves must list at least one 128-hex address"
     let mut entries : Array MarginEntry := Array.mkEmpty toks.size
     for tok in toks do
       entries := entries.push { address := ← addrOfHex! "leaf" tok }
@@ -188,7 +265,7 @@ to `ix margin export` or `ix margin verify` (`IX-35`), forwarding caller
 verification flags and refusing unverified, non-`CheckEnv`, or policy-violating
 proofs fail-closed. -/
 private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
-    (devMode : Bool := false) : IO (Address × Address) := do
+    (devMode : Bool := false) (hooks : BatchVerifier.Hooks := {}) : IO (Address × Address) := do
   let (proofAddr, wrapper) ← Compression.readProofInput input
   let .checkEnv _ root _ := wrapper.claim
     | throw <| IO.userError s!"proof {proofAddr} does not bundle a CheckEnv claim"
@@ -211,7 +288,8 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
       if parsed.hasFlag flag then
         throw <| IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes"
   if isDirect then
-    let rc ← if devMode then VerifyCmd.runDevVerifyCmd parsed else VerifyCmd.runVerifyCmd parsed
+    let rc ← if devMode then VerifyCmd.runDevVerifyCmdWith hooks parsed
+             else VerifyCmd.runVerifyCmdWith hooks parsed
     unless rc == 0 do
       throw <| IO.userError s!"backing IxVM proof {proofAddr} failed verification \
         (see verify error above; direct proofs must be stored at {proofAddr})"
@@ -219,7 +297,7 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
   FormalAiur.rejectIxvmACompiledConflict parsed
   FormalAiur.rejectVerifyEnvVars parsed
   let _ ← IO.ofExcept (ClaimPolicy.ofParsedChecked parsed)
-  BatchVerifier.select parsed
+  let vcfg := BatchVerifier.Config.select parsed hooks
   if parsed.hasFlag BatchVerifier.qrom64Flag && parsed.hasFlag BatchVerifier.rustFlag then
     throw <| IO.userError s!"--{BatchVerifier.qrom64Flag} cannot be combined with \
       --{BatchVerifier.rustFlag} (--{BatchVerifier.qrom64Flag} requires Lean verifier \
@@ -258,18 +336,19 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
     else
       if isShrunk then .compressed (devKeysOuter := devKeysOuter) else .aggregate
   let _ ← ClaimPolicy.admit parsed wrapper.claim (envs := pure tableEnvs) (route := prelimRoute)
+    (vcfg := vcfg)
   if isShrunk then
-    let vctx ← FormalAggregate.verifyContext parsed
+    let vctx ← FormalAggregate.verifyContext parsed vcfg
     let stmt ← ClaimPolicy.admit parsed wrapper.claim (envs := pure tableEnvs)
-      (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter))
+      (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter)) (vcfg := vcfg)
     let rc ← FormalAggregate.verifyShrunkProofWith parsed proofAddr wrapper stmt (some vctx)
     unless rc == 0 do
       throw <| IO.userError s!"backing shrunk STARK proof {proofAddr} failed verification"
   else
     FormalAiur.checkDevKeysIxvmGuard parsed
-    let vctx ← FormalAggregate.verifyContext parsed
+    let vctx ← FormalAggregate.verifyContext parsed vcfg
     let _ ← ClaimPolicy.admit parsed wrapper.claim (envs := pure tableEnvs)
-      (route := vctx.route false)
+      (route := vctx.route false) (vcfg := vcfg)
     FormalAggregate.verifyAggrWrapper vctx wrapper
   return (proofAddr, root)
 
@@ -285,7 +364,8 @@ private def readInclusionBytes (input : String) : IO ByteArray := do
 
 /-! ## `ix margin export` -/
 
-private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 := do
+private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed)
+    (hooks : BatchVerifier.Hooks := {}) : IO UInt32 := do
   try
     unless p.hasFlag "proof" do
       rejectBackingVerifyFlagsWithoutProof p
@@ -306,7 +386,8 @@ private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         throw <| IO.userError
           s!"exported table root {table.root} does not match expected --root {expected}"
     if let some proofFlag := p.flag? "proof" then
-      let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (proofFlag.as! String) (devMode := devMode)
+      let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (proofFlag.as! String)
+        (devMode := devMode) (hooks := hooks)
       if claimRoot != table.root then
         throw <| IO.userError
           s!"proof {proofAddr} commits to CheckEnv root {claimRoot}, which does not match exported table root {table.root}"
@@ -314,53 +395,50 @@ private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
     unless p.hasFlag "no-store" do
       let tree ← IO.ofExcept table.assumptionTree
       StoreIO.toIO (Store.writeAt table.root (Ix.AssumptionTree.ser tree))
-    let rendered := table.toJson.pretty ++ "\n"
+    let wire := encodeMarginTableIxon table
     match p.flag? "out" with
     | some outFlag =>
       let outPath := outFlag.as! String
-      writeAtomicString outPath rendered
+      writeAtomic outPath wire
       let d := table.depth
-      let proofBytes := 1 + 32 * d
-      if p.hasFlag "json" then
-        IO.println (Json.mkObj [
-          ("ok", Json.bool true),
-          ("entries", Lean.toJson table.entries.size),
-          ("depth", Lean.toJson d),
-          ("proofBytes", Lean.toJson proofBytes),
-          ("root", Json.str (toString table.root)),
-          ("out", Json.str outPath)
-        ]).compress
-      else
-        IO.println s!"ok: exported margin table ({table.entries.size} constants, depth {d}, proof {proofBytes} B <= {fermatMarginBudget} B, root {table.root}) -> {outPath}"
+      let proofBytes := 1 + 64 * d
+      IO.println s!"ok: exported margin table ({table.entries.size} constants, depth {d}, proof {proofBytes} B <= {fermatMarginBudget} B, root {table.root}) -> {outPath}"
     | none =>
-      IO.print rendered
+      IO.println (hexOfBytes wire)
     return exitOk
   catch err =>
     IO.eprintln s!"margin export: {err}"
     return exitError
 
+def runMarginExportWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginExportCore false p hooks
+
+def runDevMarginExportWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginExportCore true p hooks
+
 def runMarginExport (p : Cli.Parsed) : IO UInt32 :=
-  runMarginExportCore false p
+  runMarginExportWith {} p
 
 def runDevMarginExport (p : Cli.Parsed) : IO UInt32 :=
-  runMarginExportCore true p
+  runDevMarginExportWith {} p
 
-def marginExportCmd : Cli.Cmd :=
+def marginExportCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runMarginExportWith hooks
   withFlags `[Cli|
-    "export" VIA runMarginExport;
-    "Curate and export a canonical table of up to 256 constants (257 B inclusion proofs <= 262 B Fermat margin budget; use --max 128 for embedded-leaf proofs)."
+    "export" VIA handler;
+    "Curate and export a canonical table of up to 256 constants (513 B inclusion proofs <= 524 B margin budget; use --max 128 for embedded-leaf proofs)."
 
     FLAGS:
-      ixe : String; "Path to a serialized `.ixe` environment (also forwarded to bind `--proof` when supplied; direct `IXAIUR2` proofs also require `--ixes`)."
-      consts : String; "Comma-separated Lean constant names or 64-hex addresses to select from `--ixe`."
-      "consts-file" : String; "Path to a newline-delimited list of constant names or 64-hex addresses (`#` comments ignored)."
-      leaves : String; "Comma-separated 64-hex leaf addresses (direct mode, without `--ixe`)."
+      ixe : String; "Path to a serialized `.ixe` environment (also forwarded to bind `--proof` when supplied)."
+      consts : String; "Comma-separated Lean constant names or 128-hex addresses to select from `--ixe`."
+      "consts-file" : String; "Path to a newline-delimited list of constant names or 128-hex addresses (`#` comments ignored)."
+      leaves : String; "Comma-separated 128-hex leaf addresses (direct mode, without `--ixe`)."
       max : Nat; "Maximum table size (1..256, default 256; use 128 for `--embed-leaf`)."
-      root : String; "Assert that the exported canonical Merkle root equals this 64-hex root."
-      proof : String; "Verify and bind the table to a backing CheckEnv proof (64-hex store address, or aggregate/compact proof file; direct proofs must be stored; fails closed if verification fails)."
+      root : String; "Assert that the exported canonical Merkle root equals this 128-hex root."
+      proof : String; "Verify and bind the table to a backing CheckEnv proof (128-hex store address, or aggregate/compact proof file; direct proofs must be stored; fails closed if verification fails)."
       "no-store"; "Do not persist the canonical Ix.AssumptionTree into the store."
   ] (#[
-    outFlag "Write the canonical JSON export table to this path (default: stdout).",
+    outFlag "Write the canonical IxON E9 0F export table to this path (default: stdout).",
     jsonFlag
   ] ++ backingProofVerifyFlags)
 
@@ -369,7 +447,7 @@ def marginExportCmd : Cli.Cmd :=
 def runMarginProve (p : Cli.Parsed) : IO UInt32 := do
   try
     let some targetArg := p.positionalArg? "target"
-      | p.printError "error: must specify <target> (64-hex address or constant name)"; return exitUsage
+      | p.printError "error: must specify <target> (128-hex address or constant name)"; return exitUsage
     let targetStr := targetArg.as! String
     let table ← match p.flag? "table" with
       | some tf =>
@@ -397,33 +475,9 @@ def runMarginProve (p : Cli.Parsed) : IO UInt32 := do
     | some outFlag =>
       let outPath := outFlag.as! String
       writeAtomic outPath wire
-      if p.hasFlag "json" then
-        IO.println (Json.mkObj [
-          ("ok", Json.bool true),
-          ("mode", Json.str mode),
-          ("bytes", Lean.toJson wire.size),
-          ("index", Lean.toJson idx),
-          ("depth", Lean.toJson depth),
-          ("leaf", Json.str (toString targetAddr)),
-          ("root", Json.str (toString table.root)),
-          ("out", Json.str outPath)
-        ]).compress
-      else
-        IO.println s!"ok: wrote {mode} margin inclusion proof ({wire.size} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={targetAddr}, root={table.root}) -> {outPath}"
+      IO.println s!"ok: wrote {mode} margin inclusion proof ({wire.size} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={targetAddr}, root={table.root}) -> {outPath}"
     | none =>
-      if p.hasFlag "json" then
-        IO.println (Json.mkObj [
-          ("ok", Json.bool true),
-          ("mode", Json.str mode),
-          ("bytes", Lean.toJson wire.size),
-          ("index", Lean.toJson idx),
-          ("depth", Lean.toJson depth),
-          ("leaf", Json.str (toString targetAddr)),
-          ("root", Json.str (toString table.root)),
-          ("hex", Json.str (hexOfBytes wire))
-        ]).compress
-      else
-        IO.println (hexOfBytes wire)
+      IO.println (hexOfBytes wire)
     return exitOk
   catch err =>
     IO.eprintln s!"margin prove: {err}"
@@ -432,18 +486,18 @@ def runMarginProve (p : Cli.Parsed) : IO UInt32 := do
 def marginProveCmd : Cli.Cmd :=
   withFlags `[Cli|
     prove VIA runMarginProve;
-    "Generate a compact canonical Merkle inclusion proof (257 B for 256 constants; <= 262 B; --embed-leaf for <= 128 constants)."
+    "Generate a compact canonical Merkle inclusion proof (513 B for 256 constants; <= 524 B; --embed-leaf for <= 128 constants)."
 
     FLAGS:
-      table : String; "Path to a margin export table JSON produced by `ix margin export`."
+      table : String; "Path to a margin export table IxON E9 0F produced by `ix margin export`."
       ixe : String; "Path to a serialized `.ixe` environment (alternative to `--table`)."
-      consts : String; "Comma-separated constant names or 64-hex addresses (with `--ixe`)."
-      "consts-file" : String; "File of constant names or 64-hex addresses (with `--ixe`)."
-      leaves : String; "Comma-separated 64-hex leaf addresses (alternative to `--table` / `--ixe`)."
-      "embed-leaf"; "Embed the 32-byte leaf address in the proof (supports up to 128 constants, depth <= 7, <= 257 B)."
+      consts : String; "Comma-separated constant names or 128-hex addresses (with `--ixe`)."
+      "consts-file" : String; "File of constant names or 128-hex addresses (with `--ixe`)."
+      leaves : String; "Comma-separated 128-hex leaf addresses (alternative to `--table` / `--ixe`)."
+      "embed-leaf"; "Embed the 64-byte leaf address in the proof (supports up to 128 constants, depth <= 7, <= 513 B)."
 
     ARGS:
-      target : String; "Constant to prove included (64-hex address or Lean constant name in the table)."
+      target : String; "Constant to prove included (128-hex address or Lean constant name in the table)."
   ] #[
     outFlag "Write raw binary inclusion proof bytes to this file (default: print hex to stdout).",
     jsonFlag
@@ -451,30 +505,17 @@ def marginProveCmd : Cli.Cmd :=
 
 /-! ## `ix margin verify` -/
 
-private def reportMarginVerify (asJson proofVerified : Bool) (mode : String)
+private def reportMarginVerify (_asJson proofVerified : Bool) (mode : String)
     (byteCount idx depth : Nat) (leaf root : Address) : IO UInt32 := do
-  if asJson then
-    IO.println (Json.mkObj [
-      ("ok", Json.bool proofVerified),
-      ("status", Json.str (if proofVerified then "verified" else "unauthenticated")),
-      ("inclusionMatched", Json.bool true),
-      ("mode", Json.str mode),
-      ("bytes", Lean.toJson byteCount),
-      ("index", Lean.toJson idx),
-      ("depth", Lean.toJson depth),
-      ("leaf", Json.str (toString leaf)),
-      ("root", Json.str (toString root)),
-      ("proofVerified", Json.bool proofVerified)
-    ]).compress
+  let kind := if mode == "embedded-leaf" then "embedded-leaf margin inclusion" else "margin inclusion"
+  if proofVerified then
+    IO.println s!"ok: verified {kind} proof ({byteCount} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={leaf}, root={root})"
   else
-    let kind := if mode == "embedded-leaf" then "embedded-leaf margin inclusion" else "margin inclusion"
-    if proofVerified then
-      IO.println s!"ok: verified {kind} proof ({byteCount} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={leaf}, root={root})"
-    else
-      IO.println s!"unauthenticated: {kind} matches unverified root (not backed by a verified proof; {byteCount} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={leaf}, root={root})"
+    IO.println s!"unauthenticated: {kind} matches unverified root (not backed by a verified proof; {byteCount} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={leaf}, root={root})"
   return if proofVerified then exitOk else exitUnauthenticated
 
-private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 := do
+private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed)
+    (hooks : BatchVerifier.Hooks := {}) : IO UInt32 := do
   try
     let some incArg := p.positionalArg? "inclusion"
       | throw <| IO.userError "must specify <inclusion> (binary proof file path or hex string)"
@@ -488,7 +529,8 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         let r ← addrOfHex! "root" (rf.as! String)
         let mut verified := false
         if let some pf := p.flag? "proof" then
-          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String) (devMode := devMode)
+          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String)
+            (devMode := devMode) (hooks := hooks)
           if claimRoot != r then
             throw <| IO.userError
               s!"proof {proofAddr} commits to root {claimRoot}, mismatching --root {r}"
@@ -507,7 +549,7 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         pure (claimRoot, true)
       | none, none, some t => pure (t.root, false)
       | none, none, none =>
-        throw <| IO.userError "must specify --root <64-hex>, --proof <proof>, or --table <json>"
+        throw <| IO.userError "must specify --root <128-hex>, --proof <proof>, or --table <ixon>"
     unless proofVerified do
       IO.eprintln s!"warning: unauthenticated Merkle inclusion check against unverified root {root} \
         (not backed by a verified proof; pass --proof <proof> to cryptographically verify \
@@ -522,7 +564,7 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         | some _, some _ =>
           throw <| IO.userError "cannot combine --table and --ixe when resolving --const"
         | some t, none =>
-          let src := (p.flag? "table").map (·.as! String) |>.getD "<table JSON>"
+          let src := (p.flag? "table").map (·.as! String) |>.getD "<table IxON>"
           IO.eprintln s!"note: name {cname} taken from {src}, not authenticated (inclusion proofs bind the anonymous leaf address only)"
           some <$> IO.ofExcept (t.resolveTarget cname)
         | none, some ixeFlag =>
@@ -548,7 +590,7 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         bytes.size proof.index.toNat proof.depth proof.leaf root
     else
       let some leaf := explicitLeaf?
-        | throw <| IO.userError "must specify --leaf <64-hex> or --const <name> (or pass --embed-leaf for an embedded-leaf proof)"
+        | throw <| IO.userError "must specify --leaf <128-hex> or --const <name> (or pass --embed-leaf for an embedded-leaf proof)"
       let proof ← IO.ofExcept (MarginProof.de bytes)
       unless proof.verify root leaf do
         throw <| IO.userError
@@ -559,39 +601,54 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
     IO.eprintln s!"margin verify: {err}"
     return exitError
 
+def runMarginVerifyWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginVerifyCore false p hooks
+
+def runDevMarginVerifyWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginVerifyCore true p hooks
+
 def runMarginVerify (p : Cli.Parsed) : IO UInt32 :=
-  runMarginVerifyCore false p
+  runMarginVerifyWith {} p
 
 def runDevMarginVerify (p : Cli.Parsed) : IO UInt32 :=
-  runMarginVerifyCore true p
+  runDevMarginVerifyWith {} p
 
-def marginVerifyCmd : Cli.Cmd :=
+def marginVerifyCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runMarginVerifyWith hooks
   withFlags `[Cli|
-    verify VIA runMarginVerify;
+    verify VIA handler;
     "Verify a compact canonical Merkle inclusion proof (binary file or hex string) against a CheckEnv proof (exits 0), or check inclusion against an unauthenticated root or margin table (exits 6)."
 
     FLAGS:
-      root : String; "Unauthenticated 64-hex canonical Merkle root (exits 6 unless paired with --proof)."
+      root : String; "Unauthenticated 128-hex canonical Merkle root (exits 6 unless paired with --proof)."
       proof : String; "Verify the backing CheckEnv proof and use its root. Accepts a store address or an aggregate or compact proof file. Direct proofs must be stored."
-      table : String; "Margin export table JSON (supplies root if --root/--proof omitted, and resolves --const; exits 6 unless paired with --proof)."
-      leaf : String; "64-hex constant address being proved included (required unless --const or --embed-leaf is given)."
-      const : String; "Lean constant name to resolve to a 64-hex leaf via --table or --ixe."
-      ixe : String; "Path to `.ixe` environment used to resolve `--const` (also forwarded to bind `--proof` when supplied; direct `IXAIUR2` proofs also require `--ixes`)."
-      "embed-leaf"; "Decode and verify a 128-constant embedded-leaf proof ([index:1B][leaf:32B][siblings:depth*32B], depth <= 7, <= 257 B)."
+      table : String; "Margin export table IxON E9 0F (supplies root if --root/--proof omitted, and resolves --const; exits 6 unless paired with --proof)."
+      leaf : String; "128-hex constant address being proved included (required unless --const or --embed-leaf is given)."
+      const : String; "Lean constant name to resolve to a 128-hex leaf via --table or --ixe."
+      ixe : String; "Path to `.ixe` environment used to resolve `--const` (also forwarded to bind `--proof` when supplied)."
+      "embed-leaf"; "Decode and verify a 128-constant embedded-leaf proof ([index:1B][leaf:64B][siblings:depth*64B], depth <= 7, <= 513 B)."
 
     ARGS:
       inclusion : String; "Compact binary inclusion proof file path or hex-encoded proof bytes."
   ] (#[jsonFlag] ++ backingProofVerifyFlags)
 
-def devMarginExportCmd : Cli.Cmd :=
-  let c := renameCmd (withFlags marginExportCmd devBackingProofVerifyFlags) "export"
-    (some "Developer variant of `ix margin export` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
-  .init c.meta runDevMarginExport c.subCmds c.extension?
+def marginExportCmd : Cli.Cmd := marginExportCmdWith {}
 
-def devMarginVerifyCmd : Cli.Cmd :=
-  let c := renameCmd (withFlags marginVerifyCmd devBackingProofVerifyFlags) "verify"
+def marginVerifyCmd : Cli.Cmd := marginVerifyCmdWith {}
+
+def devMarginExportCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let c := renameCmd (withFlags (marginExportCmdWith hooks) devBackingProofVerifyFlags) "export"
+    (some "Developer variant of `ix margin export` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
+  .init c.meta (runDevMarginExportWith hooks) c.subCmds c.extension?
+
+def devMarginVerifyCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let c := renameCmd (withFlags (marginVerifyCmdWith hooks) devBackingProofVerifyFlags) "verify"
     (some "Developer variant of `ix margin verify` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
-  .init c.meta runDevMarginVerify c.subCmds c.extension?
+  .init c.meta (runDevMarginVerifyWith hooks) c.subCmds c.extension?
+
+def devMarginExportCmd : Cli.Cmd := devMarginExportCmdWith {}
+
+def devMarginVerifyCmd : Cli.Cmd := devMarginVerifyCmdWith {}
 
 /-! ## Top-level `ix margin` -/
 
@@ -602,21 +659,30 @@ def runMargin (p : Cli.Parsed) : IO UInt32 := do
 end Ix.Cli.MarginCmd
 
 open Ix.Cli.MarginCmd in
-def marginCmd : Cli.Cmd := `[Cli|
-  margin VIA runMargin;
-  "Curate 256-constant export tables and generate/verify compact Merkle inclusion proofs (257 B for 256 constants, fitting Fermat's 262-byte margin note; 257 B for 128 constants with --embed-leaf)."
+def marginCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let expCmd := marginExportCmdWith hooks
+  let verCmd := marginVerifyCmdWith hooks
+  `[Cli|
+    margin VIA runMargin;
+    "Curate 256-constant export tables and generate/verify compact B2M16 Merkle inclusion proofs (513 B for 256 constants, fitting the 524-byte margin budget; 513 B for 128 constants with --embed-leaf)."
 
-  SUBCOMMANDS:
-    marginExportCmd;
-    marginProveCmd;
-    marginVerifyCmd
-]
+    SUBCOMMANDS:
+      expCmd;
+      marginProveCmd;
+      verCmd
+  ]
+
+open Ix.Cli.MarginCmd in
+def marginCmd : Cli.Cmd := marginCmdWith {}
 
 open Ix.Cli.MarginCmd Ix.Cli.Options in
-def devMarginCmd : Cli.Cmd :=
+def devMarginCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   mkGroupCmd
     "margin"
     "Developer variant of `ix margin` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` on `export` and `verify` (not production-secure)."
-    #[devMarginExportCmd, devMarginVerifyCmd]
+    #[devMarginExportCmdWith hooks, devMarginVerifyCmdWith hooks]
+
+open Ix.Cli.MarginCmd Ix.Cli.Options in
+def devMarginCmd : Cli.Cmd := devMarginCmdWith {}
 
 end

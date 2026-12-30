@@ -20,6 +20,13 @@ namespace IxCC.Xv.Alloc
 
 open IxCC.Lir (VReg Label)
 
+/-- Pure register name for diagnostics (avoids `Repr`/`Std.Format` in compiler closure). -/
+def gprName : X86.GPR → String
+  | .rax => "rax" | .rcx => "rcx" | .rdx => "rdx" | .rbx => "rbx"
+  | .rsp => "rsp" | .rbp => "rbp" | .rsi => "rsi" | .rdi => "rdi"
+  | .r8 => "r8" | .r9 => "r9" | .r10 => "r10" | .r11 => "r11"
+  | .r12 => "r12" | .r13 => "r13" | .r14 => "r14" | .r15 => "r15"
+
 structure RState where
   occ : Array (Option VReg) := Array.replicate 16 none
   reg : Std.HashMap VReg X86.GPR := {}

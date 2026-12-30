@@ -235,7 +235,7 @@ theorem FoldClauseWith.consValue {L : Ix.Kernel.Env .anon → NativeFam .anon �
     (hfresh : env.find? cn.name = none) (hval : IsValueConst cn)
     (hnt : ∀ T : Ix.Kernel.Key .anon, cn.name ≠ Ix.Kernel.projTableName T)
     (hd₀ : DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d₀ ⟨cn :: env.consts⟩)
-    (hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 32)
+    (hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 64)
     (hinv' : Decl.PrefixInv.{u} E t lim ⟨cn :: env.consts⟩) :
     FoldClauseWith.{u} L t E lim ⟨cn :: env.consts⟩ Reg := by
   have hextE : Ix.Kernel.EnvExt env ⟨cn :: env.consts⟩ :=
@@ -298,7 +298,7 @@ theorem valueUnitStep_defn {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop
     intro T
     rw [hname]
     exact Decl.ne_projTableName_of_isBaseKey (Decl.isBaseKey_keyOf t A)
-  have hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 32 :=
+  have hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 64 :=
     ⟨A, hname, address_size_of_record hS hc⟩
   refine ⟨[cn], List.nodup_singleton _, ?_, ?_, ?_, ?_⟩
   · intro ci hci
@@ -454,7 +454,7 @@ theorem valueUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon →
         rw [hname]
         exact Decl.ne_projTableName_of_isBaseKey
           (Decl.isBaseKey_keyOf t (memberAddr B m (.defn d)))
-      have hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 32 :=
+      have hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 64 :=
         ⟨memberAddr B m (.defn d), hname,
           address_size_of_record hS (hS.recordOf_of_recordAt (hmem m _ hmi).2)⟩
       refine ⟨cn :: acc, ?_, ?_, ?_, ?_, ?_⟩

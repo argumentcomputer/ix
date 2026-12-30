@@ -27,7 +27,7 @@ and physical simulation through `Cfg.Rc` and `Recheck.RcReplay`. -/
 /-- info: 'IxCC.Own.Plain.checkOwnedWith_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedWith_export_reclaims
 
-/-- info: 'IxCC.Own.Plain.checkContractOwnedWith_parts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.checkContractOwnedWith_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkContractOwnedWith_parts
 
 /-- info: 'IxCC.Own.Plain.borrowsValid_leaf' depends on axioms: [propext, Quot.sound] -/
@@ -51,17 +51,17 @@ and physical simulation through `Cfg.Rc` and `Recheck.RcReplay`. -/
 /-- info: 'IxCC.Own.Plain.ReachablePreserved.alloc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.ReachablePreserved.alloc
 
-/-- info: 'IxCC.Own.Plain.ReachablePreserved.dropAll' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.ReachablePreserved.dropAll' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.ReachablePreserved.dropAll
 
 /-- info: 'IxCC.Own.Plain.ReachablePreserved.reuseCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.ReachablePreserved.reuseCell
 
-/-- info: 'IxCC.Own.Plain.ReachablePreserved.den' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.ReachablePreserved.den' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.ReachablePreserved.den
 
-/-- info: 'IxCC.Own.Plain.Certificate.decode_implies_decodeWith' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.Certificate.decode_implies_decodeWith' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.decode_implies_decodeWith
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_of_with' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_of_with' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_of_with

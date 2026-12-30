@@ -1,6 +1,8 @@
 import IxCCAiur.TypedBackward
-import IxCCAiur.KernelPrimSpec
+import IxCCAiur.KernelPrimBaseWorld
 import IxCCAiur.BigNatLower
+
+set_option linter.unusedTactic false
 
 /-! # Word-Primitive Building Blocks for a `wordCoreProgram` Extension (`IxCCAiur.TypedWordBackward`)
 

@@ -3,9 +3,10 @@ module
 import IxCK.Kernel.Semantics.IndBlockRun
 public import IxCK.Kernel.Semantics.IndRecsCore
 public import IxCK.Kernel.Model.Swap
-import IxCK.Kernel.Model.IndMembers
+public import IxCK.Kernel.Model.IotaRuleNested
+public import IxCK.Kernel.Model.IndMembers
 import IxCK.Kernel.Model.Capstone
-import IxCK.Kernel.Model.JudgeSound
+public import IxCK.Kernel.Model.JudgeSound
 public section
 
 /-!

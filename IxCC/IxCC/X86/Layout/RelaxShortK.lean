@@ -45,6 +45,7 @@ private def terminatorSizeFastK (enc : BlockEnc) (prodSize : Nat) : Terminator �
   | .branch _ _ _ _ _ .fall =>
       prodSize + (if enc.jccShort then 2 else 6)
   | .ret => 1
+  | .externBlob k => k.size
 
 private def precomputeMetaKAux (n : Nat) : Nat → List Block → List BlockMetaK → List BlockMetaK
   | _, [], accRev => accRev.reverse
@@ -127,7 +128,7 @@ private def shrinkBlockNoAlignK (startTree : OffsetTree) (m : BlockMetaK) (enc :
           | some tgt => fits8AtK (termOff + pSize + 2) tgt
           | none => false
       { jccShort := jccS, jmpShort := false, padBefore := 0 }
-  | .ret => { jccShort := false, jmpShort := false, padBefore := 0 }
+  | .ret | .externBlob _ => { jccShort := false, jmpShort := false, padBefore := 0 }
 
 private def shrinkStepNoAlignKAux (startTree : OffsetTree) :
     List BlockMetaK → List BlockEnc → List Nat → Bool → List BlockEnc → List BlockEnc × Bool
@@ -246,7 +247,7 @@ private def relaxBlockGeneralK (aligned : Nat → Bool) (alignBytes : Nat) (star
         | some tgt => fits8AtK (termOff + pSize + 2) tgt
         | none => false
       { enc with jccShort := jccS, jmpShort := false }
-  | .ret => { enc with jccShort := false, jmpShort := false }
+  | .ret | .externBlob _ => { enc with jccShort := false, jmpShort := false }
 
 private def relaxGeneralKAux (aligned : Nat → Bool) (alignBytes : Nat) (startTree : OffsetTree) :
     Nat → List BlockMetaK → List BlockEnc → List Nat → List BlockEnc → List BlockEnc
@@ -288,7 +289,7 @@ private def widenBlockK (startTree : OffsetTree) (m : BlockMetaK) (enc : BlockEn
         | some tgt => fits8AtK (termOff + pSize + 2) tgt
         | none => false
       { enc with jccShort := jccS }
-  | .ret => enc
+  | .ret | .externBlob _ => enc
 
 private def widenKAux (startTree : OffsetTree) :
     List BlockMetaK → List BlockEnc → List Nat → Bool → List BlockEnc → List BlockEnc × Bool

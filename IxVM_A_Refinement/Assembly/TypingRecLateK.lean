@@ -181,7 +181,7 @@ theorem rec_k_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ E :
       obtain ⟨-, hctor⟩ := Core.get_ci_cprj_step cS hcS ctorRun _
         ((ip.idx.toNat : Nat) : F) (0 : F) bP rfl trivial (Or.inr ⟨_, _, _, _, hfindC'⟩)
         (hsub (fun x hx => by rw [children]; simp [hx]))
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy (eK.trans e3) hbP)
+        (repAddress64Ref_heapMono₂ Core.addrTy (eK.trans e3) hbP)
       obtain ⟨v, hv, hrepC⟩ := hctor _ _ _ hfindC'
       rw [ldC] at hv
       injection hv with hv

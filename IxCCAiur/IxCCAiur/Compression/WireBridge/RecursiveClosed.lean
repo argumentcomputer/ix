@@ -36,8 +36,8 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 
 /-! ## Section 1: Decoded word bytes (`witnessBytesOk`, `openedBytesOk`) -/
 
@@ -522,7 +522,7 @@ theorem zetaOk_of_verifyShard {e : Nat} {m : SysKey} {header : StarkWire.ShardHe
     {pins : ExtGlListList}
     (hok : (verifyShardWithFloor e m header shard p input lch fch z0 pins).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
-    {s : CertiFri.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
     (hsh : shard < 2 ^ 32)
     (hsz : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -2201,7 +2201,7 @@ theorem restDerivedBQ_weak_of_root
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     restDerivedBQ (fun _ => 0) kb pb k = true := by
   obtain ⟨hpin, -, S, hS, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  have hfixed : S.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
@@ -2281,7 +2281,7 @@ theorem restDerivedBQ_weak_of_root
     omega
   have hzeta : zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta = true :=
     zetaOk_of_verifyShard hok hPrel hch2 hsh hbuf hcount
-  have hpp : CertiFri.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
+  have hpp : Cryptix.CertiFRI.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
     have hsa := verifyShard_core_sound (show (verifyShard _ _ _ _ _ _ _ _ _).ok = 1 from hok)
     have hpo1 := hsa.pinned_openings_ok
     rw [hp1] at hpo1
@@ -2325,7 +2325,7 @@ bound (`VerifierEntries.streamsFit`, enforced at compiled `StarkIO` ingress by t
 and the key passes `decodeKey`, `Pinned.keyOk`, and `FixedTables.programKeyBoundsOk`, then:
 1. CertiFRI's weak pinned byte verifier `Pinned.verifyBatchBytesPinnedWeak kb cb pb` accepts;
 2. `sysDig` and `claimDig` are the mirror's packed BLAKE3 digests of `kb` and `cb`;
-3. `packDigest8 (Address.blake3Pure kb)` and `packDigest8 (Address.blake3Pure cb)` match
+3. `packDigest8V05 (AddressV05.blake3Pure kb)` and `packDigest8V05 (AddressV05.blake3Pure cb)` match
    `digest8OfWords sysDig` and `digest8OfWords claimDig`. -/
 theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
     {sysDig claimDig : Digest32Words} {kb cb pb : ByteArray} {k : Key}
@@ -2342,8 +2342,8 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sysDig ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = claimDig ∧
-      packDigest8 (Address.blake3Pure kb) = digest8OfWords sysDig ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords claimDig := by
+      packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sysDig ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords claimDig := by
   have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hsd, hcd, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.mp hentry
   have hroot := recursionEntry_mirrorAccepts hentry
@@ -2394,8 +2394,8 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_onlyClaim
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sysDig ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = claimDig ∧
-      packDigest8 (Address.blake3Pure kb) = digest8OfWords sysDig ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords claimDig := by
+      packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sysDig ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords claimDig := by
   have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hrel, -, -, -⟩ := verifyRootBytesWithFloor_decoders (recursionEntry_mirrorAccepts hentry) hk
   exact verifyBatchBytesPinnedWeak_of_verifyRecursive hacc hfit
@@ -2449,7 +2449,7 @@ def recursiveClosedHypotheses (f : Fixture) : Bool :=
   let cd := packDigest (blake3HashBytes cb)
   (VerifierEntries.verifyRecursive sd cd kb cb pb == 1)
     && (claimsAtMostOneOk (readSystem kb).val (readClaims cb).val == 1)
-    && match CertiFri.P3.Wire.decodeKey f.key with
+    && match Cryptix.CertiFRI.P3.Wire.decodeKey f.key with
       | some k => Ix.Cert.MultiStark.Pinned.keyOk k && WireBridge.keyRowWeightsMirrorOk k
       | none => false
     && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk f.key

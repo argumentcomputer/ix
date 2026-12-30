@@ -15,7 +15,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 private theorem ite_batch_ne_zero' {c : Prop} [Decidable c] {a : VerifyBatchOut}
     (h : (if c then ({ ok := 0, claims := .nil } : VerifyBatchOut) else a).ok ≠ 0) :
@@ -121,6 +121,7 @@ theorem verifyShards_lastAcc {e : Nat} {sys : SysKey} :
   | .cons h hrest, .cons p prest, pinned, shard, input, lch, fch, z0, acc, P :: Ps, s, hrel, hs,
       hok => by
     rw [verifyShardsWithFloor] at hok ⊢
+    dsimp only at hok ⊢
     split at hok
     · cases hok
     rename_i hr

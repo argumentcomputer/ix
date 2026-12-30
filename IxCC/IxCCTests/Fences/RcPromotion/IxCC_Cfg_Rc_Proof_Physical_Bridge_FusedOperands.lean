@@ -5,10 +5,10 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedOperands
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_alloc_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_alloc_live
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_argVars_member' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_argVars_member' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_argVars_member
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_args_live' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_args_live' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_args_live
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_call_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/

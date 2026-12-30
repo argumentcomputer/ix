@@ -1,5 +1,5 @@
 import Ix.Cert.Aggr.Recursion
-import CertiFriProofs.P3.ByteLink
+import CryptixProofs.CertiFRI.P3.ByteLink
 
 set_option autoImplicit false
 
@@ -16,8 +16,8 @@ knowledge-soundness bound of that shape is a `KnowledgeSound` statement as it st
 
 namespace Ix.Cert.Aggr.Recursion
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.P3 CertiFri.P3.ByteOracle
-  CertiFri.P3.ByteLink
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle
+  Cryptix.CertiFRI.P3.ByteLink
 
 /-- The verifier computed by `verifyM` (`ComputesByteVerifier V N verifyM`), as a `RomVerifier`. -/
 def RomVerifier.ofComputes {Att : Type} {V : (DomainSep.KeyedInput → Digest) → Att → Bool}

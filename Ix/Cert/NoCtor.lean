@@ -117,11 +117,11 @@ theorem convertInductive_entries (types : Array Ix.InductiveVal) (ctors : Array 
     split at ran
     · cases ran
     · split at ran
-      · obtain ⟨ks, convertedEq, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+      · obtain ⟨ks, convertedEq, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
         obtain ⟨its, more, converted, layout, typesAt⟩ := items_facts (exprsOf_spec convertedEq)
-        obtain ⟨s₁, typesLoop, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
-        obtain ⟨s₂, ctorsLoop, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
-        obtain ⟨s₃, _, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+        obtain ⟨s₁, typesLoop, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
+        obtain ⟨s₂, ctorsLoop, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
+        obtain ⟨s₃, _, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
         simp only [pure, Except.pure, Except.ok.injEq] at rest
         subst rest
         have typesInv := forIn_inv_array EntriesTypes _ types (fun pre v post st r whole holds stepped => by
@@ -145,7 +145,7 @@ theorem convertInductive_entries (types : Array Ix.InductiveVal) (ctors : Array 
             intro pre cs post st r whole holds stepped
             obtain ⟨cursor, doneAll⟩ := holds
             rw [drop_of_append whole] at cursor
-            obtain ⟨inner, innerLoop, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok stepped
+            obtain ⟨inner, innerLoop, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok stepped
             simp only [pure, Except.pure, Except.ok.injEq] at returned
             subst returned
             have innerInv := forIn_inv_array
@@ -421,7 +421,7 @@ theorem lowerInductive_decl {md : Ix.Kernel.Mode} {st : Ix.Kernel.Reader.State m
   split at h
   all_goals generalize (_ != 0) = nested at h
   all_goals cases nested
-  all_goals try (obtain ⟨_, _, h⟩ := Ix.Sharing.Verify.except_bind_eq_ok h)
+  all_goals try (obtain ⟨_, _, h⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok h)
   all_goals cases wants
   all_goals cases gen
   all_goals (cases h <;> first
@@ -599,7 +599,8 @@ section Reading
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.ExpressionState Ix.CompileCert.InductiveReading
 open Ix.Kernel (Mode LevelParam ConstRef)
 open Ix.Kernel.Reader
-open Ix.Sharing.Verify (BlockWireTablesWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (BlockResultCodecWF)
 
 variable {md : Mode} (cx : Ctx md) (names : Ix.Name → CName md → Prop) (σ : Ix.Name → LevelParam)
   (bindings : Bindings)

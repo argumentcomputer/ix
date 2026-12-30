@@ -438,7 +438,7 @@ theorem RawCIPtrRep.mono {E₀ : Ixon.Env} {h₁ h₂ : Heap F} {ptr : SourceVal
     (ext : Heap.Extends h₁ h₂) (r : RawCIPtrRep E₀ h₁ ptr a c) :
     RawCIPtrRep E₀ h₂ ptr a c := by
   obtain ⟨v, hld, hraw⟩ := r
-  exact ⟨v, loadValue_extend ext hld, hraw.mono ext⟩
+  exact ⟨v, loadValue_extend_ix ext hld, hraw.mono ext⟩
 
 theorem LoadedRecords.mono {E₀ : Ixon.Env} {h₁ h₂ : Heap F} {ptr : SourceValue F} {bytes : ByteArray}
     (ext : Heap.Extends h₁ h₂) (r : LoadedRecords E₀ h₁ ptr bytes) :
@@ -567,10 +567,10 @@ private theorem pair_consts_hashed {cs : List (Call F)} {a b : _root_.Address}
 
 /-- Package `GetCIRawResult` into a collision-proof `E₀ : Ixon.Env` satisfying `LoadedBy cs E₀`
 and `LoadedRecords E₀ after ptr bytes`. -/
-theorem get_ci_loadedRecords_spec {a : Bytes.Address} {x_addr ptr : SourceValue F}
+theorem get_ci_loadedRecords_spec {a : Address64} {x_addr ptr : SourceValue F}
     {heap after : Heap F} {cs : List (Call F)}
     (hbounded : IxVM.Consistency.Bounded cs)
-    (ha : Bytes.RepAddressRef Core.addrTy heap a x_addr)
+    (ha : RepAddress64Ref Core.addrTy heap a x_addr)
     (ev : ObsFn W "Ingress::get_ci" [x_addr] heap ptr after cs) :
     Heap.Extends heap after ∧
       ∃ (bytes : ByteArray) (E₀ : Ixon.Env),
@@ -1354,7 +1354,7 @@ theorem LoadedRecords.toCIPtrRep (t : Ix.Kernel.RoleTable) {E₀ : Ixon.Env} {h 
 
 /-- Direct `Core.CIPtrRep` bridge for `Ingress::get_ci_iprj` (`LoadFacts.getIprj`). -/
 theorem get_ci_iprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i : F}
-    {h h' : Heap F} {cs : List (Call F)} {b : Bytes.Address}
+    {h h' : Heap F} {cs : List (Call F)} {b : Address64}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     {cx : Ix.Kernel.Reader.Ctx .anon}
     {self : Nat → Option (Ix.Kernel.Reader.ReadM Core.KKey)}
@@ -1363,7 +1363,7 @@ theorem get_ci_iprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i : F}
       Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs)
     (hg : Core.Good c cs)
-    (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (hb : RepAddress64Ref Core.addrTy h b bp)
     (hrecB : Ix.Cert.recordAt c.E (Core.ixAddr b) = some cb)
     (hcb : cb.info = .muts ms)
     (hms : ms.toList[ZMod.val i]? = some (.indc ind))
@@ -1399,7 +1399,7 @@ theorem get_ci_iprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i : F}
 
 /-- Direct `Core.CIPtrRep` bridge for `Ingress::get_ci_cprj` (`LoadFacts.getCprj`). -/
 theorem get_ci_cprj_toCIPtrRepExact {c : Core.Ctx} {bp ptr : SourceValue F} {i j : F}
-    {h h' : Heap F} {cs : List (Call F)} {b : Bytes.Address}
+    {h h' : Heap F} {cs : List (Call F)} {b : Address64}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {ind : Ixon.Inductive} {ct : Ixon.Constructor}
     {cx : Ix.Kernel.Reader.Ctx .anon}
@@ -1409,7 +1409,7 @@ theorem get_ci_cprj_toCIPtrRepExact {c : Core.Ctx} {bp ptr : SourceValue F} {i j
       Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs)
     (hg : Core.Good c cs)
-    (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (hb : RepAddress64Ref Core.addrTy h b bp)
     (hrecB : Ix.Cert.recordAt c.E (Core.ixAddr b) = some cb)
     (hcb : cb.info = .muts ms)
     (hms : ms.toList[ZMod.val i]? = some (.indc ind))
@@ -1451,7 +1451,7 @@ theorem get_ci_cprj_toCIPtrRepExact {c : Core.Ctx} {bp ptr : SourceValue F} {i j
     exact ⟨ci, hst, v, hld, hrep⟩
 
 theorem get_ci_cprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i j : F}
-    {h h' : Heap F} {cs : List (Call F)} {b : Bytes.Address}
+    {h h' : Heap F} {cs : List (Call F)} {b : Address64}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {ind : Ixon.Inductive} {ct : Ixon.Constructor}
     {cx : Ix.Kernel.Reader.Ctx .anon}
@@ -1461,7 +1461,7 @@ theorem get_ci_cprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i j : F}
       Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs)
     (hg : Core.Good c cs)
-    (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (hb : RepAddress64Ref Core.addrTy h b bp)
     (hrecB : Ix.Cert.recordAt c.E (Core.ixAddr b) = some cb)
     (hcb : cb.info = .muts ms)
     (hms : ms.toList[ZMod.val i]? = some (.indc ind))
@@ -1532,7 +1532,7 @@ theorem deConstantExact_of_uncached {lc : Ixon.LazyConstant} {cst : Ixon.Constan
 `ixAddr a` and `p.block`. -/
 theorem indRecord_of_deConstantExact {c : Core.Ctx}
     {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Bytes.Address} {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
+    {a : Address64} {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
     {xs : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hdecA : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc →
       Ixon.deConstantExact lc.rawBytes = .ok cm)
@@ -1540,17 +1540,17 @@ theorem indRecord_of_deConstantExact {c : Core.Ctx}
       Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hg : Core.Good c cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hcm : Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm)
     (hcm_info : cm.info = .iPrj p)
     (hcb : Ix.Cert.recordAt c.E p.block = some cb)
     (hcb_info : cb.info = .muts xs)
     (hxs : xs[p.idx.toNat]? = some (.indc ind)) :
-    ∃ (nl ty u blk : SourceValue F) (b : Bytes.Address),
+    ∃ (nl ty u blk : SourceValue F) (b : Address64),
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
         [nl, ty, .field (ind.params.toNat : F), .field (ind.indices.toNat : F),
          .field (ind.ctors.size : F), u, blk, .field (p.idx.toNat : F)]) ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧
       Core.ixAddr b = p.block ∧
       p.idx.toNat < 2 ^ 56 ∧
       ind.ctors.size < 2 ^ 56 := by
@@ -1585,22 +1585,22 @@ theorem indRecord_of_deConstantExact {c : Core.Ctx}
 /-- `LoadFacts.indRecord` companion (`Core/Good.lean:117-129`) under `EnvDecoded c.E`. -/
 theorem indRecord_of_get_ci {c : Core.Ctx}
     {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Bytes.Address} {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
+    {a : Address64} {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
     {xs : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hdec : EnvDecoded c.E)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hg : Core.Good c cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hcm : Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm)
     (hcm_info : cm.info = .iPrj p)
     (hcb : Ix.Cert.recordAt c.E p.block = some cb)
     (hcb_info : cb.info = .muts xs)
     (hxs : xs[p.idx.toNat]? = some (.indc ind)) :
-    ∃ (nl ty u blk : SourceValue F) (b : Bytes.Address),
+    ∃ (nl ty u blk : SourceValue F) (b : Address64),
       loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
         [nl, ty, .field (ind.params.toNat : F), .field (ind.indices.toNat : F),
          .field (ind.ctors.size : F), u, blk, .field (p.idx.toNat : F)]) ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧
       Core.ixAddr b = p.block ∧
       p.idx.toNat < 2 ^ 56 ∧
       ind.ctors.size < 2 ^ 56 := by
@@ -1629,16 +1629,16 @@ is `.iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩` AND the derivation hashed 
 block `cb` at `Core.ixAddr b` with `cb.info = .muts xs` and `xs[(ZMod.val i).toUInt64.toNat]? =
 some (.indc ind)`. -/
 theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {a : Bytes.Address}
+    {cs : List (Call F)} {a : Address64}
     {nl ty np ni nc u blk idx : SourceValue F}
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hbounded : IxVM.Consistency.Bounded cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hld_ind : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx])) :
     ∃ (rawBytes blkBytes : ByteArray) (cm cb : Ixon.Constant)
       (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
       Hashed cs rawBytes ∧
       Address.blake3Pure rawBytes = Core.ixAddr a ∧
       Ixon.deConstantExact rawBytes = .ok cm ∧
@@ -1647,7 +1647,7 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
       Address.blake3Pure blkBytes = Core.ixAddr b ∧
       Ixon.deConstantExact blkBytes = .ok cb ∧
       Ixon.deConstant blkBytes = .ok cb ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧
       idx = .field i ∧
       ZMod.val i < 2 ^ 56 ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ ∧
@@ -1660,37 +1660,37 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
   | defn d =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (ok_inj (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
+    exact absurd (ok_inj_ix (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
   | axio _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | quot _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | recr _ =>
     rw [hinfo] at hres
     obtain ⟨_, hld, _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | dPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, d, _, _, _, _, _, _, _, hld, _, _, _, _, rfl, _, _⟩ := hres
-    exact absurd (ok_inj (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
+    exact absurd (ok_inj_ix (hld.symm.trans hld_ind)) (defnValShape_ne_induct d _ _ _ _ _ _ _ _ _ _ _)
   | cPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hld,
       _, _, _, _, _, _, _, _, _, _, rfl, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | rPrj _ =>
     rw [hinfo] at hres
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hld,
       _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _⟩ := hres
-    have heq := ok_inj (hld.symm.trans hld_ind)
+    have heq := ok_inj_ix (hld.symm.trans hld_ind)
     simp at heq
   | muts _ =>
     rw [hinfo] at hres
@@ -1700,7 +1700,7 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
     obtain ⟨hidx56, blkBytes, cb, xs, ind, _,
       hhB, haB, hexB, hdeB, hcb, hxs, hld,
       _, _, _, _, _, _, _, b, hb_eq, hb_rep, rfl, _⟩ := hres
-    have hv_eq := ok_inj (hld.symm.trans hld_ind)
+    have hv_eq := ok_inj_ix (hld.symm.trans hld_ind)
     simp only [Value.construct.injEq, List.cons.injEq, and_true] at hv_eq
     rcases hv_eq with ⟨_, _, _, _, _, _, _, _, hblk_eq, hidx_eq⟩
     subst hblk_eq
@@ -1724,16 +1724,16 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
 
 /-- Compatibility without the retained projection-table guard. -/
 theorem inductRecord_raw_of_get_ci {addr ptr : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {a : Bytes.Address}
+    {cs : List (Call F)} {a : Address64}
     {nl ty np ni nc u blk idx : SourceValue F}
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hbounded : IxVM.Consistency.Bounded cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hld_ind : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx])) :
     ∃ (rawBytes blkBytes : ByteArray) (cm cb : Ixon.Constant)
       (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
       Hashed cs rawBytes ∧
       Address.blake3Pure rawBytes = Core.ixAddr a ∧
       Ixon.deConstantExact rawBytes = .ok cm ∧
@@ -1742,7 +1742,7 @@ theorem inductRecord_raw_of_get_ci {addr ptr : SourceValue F} {h h' : Heap F}
       Address.blake3Pure blkBytes = Core.ixAddr b ∧
       Ixon.deConstantExact blkBytes = .ok cb ∧
       Ixon.deConstant blkBytes = .ok cb ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧
       idx = .field i ∧
       ZMod.val i < 2 ^ 56 ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ ∧
@@ -1762,22 +1762,22 @@ under `Good c cs`, `EnvDecoded c.E`, and presence of `ixAddr a` and parent block
 with `cb.info = .muts xs` and `xs[ZMod.val i]? = some (.indc ind)`. -/
 theorem inductRecord_of_get_ci_strong {c : Core.Ctx}
     {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Bytes.Address} {nl ty np ni nc u blk idx : SourceValue F}
+    {a : Address64} {nl ty np ni nc u blk idx : SourceValue F}
     (hdec : EnvDecoded c.E)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hg : Core.Good c cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hld_ind : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]))
     (hmemA : ∀ rawBytes, Hashed cs rawBytes → Address.blake3Pure rawBytes = Core.ixAddr a →
       ∃ lcA, c.E.consts.get? (Core.ixAddr a) = some lcA)
-    (hmemB : ∀ (b : Bytes.Address) blkBytes, Hashed cs blkBytes →
+    (hmemB : ∀ (b : Address64) blkBytes, Hashed cs blkBytes →
       Address.blake3Pure blkBytes = Core.ixAddr b →
       ∃ lcB, c.E.consts.get? (Core.ixAddr b) = some lcB) :
     ∃ (cm cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
       Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧
       idx = .field i ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ ∧
       Ix.Cert.recordAt c.E (Core.ixAddr b) = some cb ∧
@@ -1805,18 +1805,18 @@ theorem inductRecord_of_get_ci_strong {c : Core.Ctx}
 /-- `LoadFacts.inductRecord` companion (`Core/Good.lean:134-140`). -/
 theorem inductRecord_of_get_ci {c : Core.Ctx}
     {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Bytes.Address} {nl ty np ni nc u blk idx : SourceValue F}
+    {a : Address64} {nl ty np ni nc u blk idx : SourceValue F}
     (hdec : EnvDecoded c.E)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hg : Core.Good c cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : RepAddress64Ref Core.addrTy h a addr)
     (hld_ind : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]))
     (hmemA : ∀ rawBytes, Hashed cs rawBytes → Address.blake3Pure rawBytes = Core.ixAddr a →
       ∃ lcA, c.E.consts.get? (Core.ixAddr a) = some lcA) :
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
       Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧
-      Bytes.RepAddressRef Core.addrTy h' b blk ∧
+      RepAddress64Ref Core.addrTy h' b blk ∧
       idx = .field i ∧
       cm.info = .iPrj ⟨(ZMod.val i).toUInt64, Core.ixAddr b⟩ := by
   obtain ⟨rawBytes, _, cm, _, _, _, b, i,
@@ -1844,28 +1844,28 @@ theorem emptyTablesConstant_wireWF {info : Ixon.ConstantInfo} :
 /-- Every projection `ConstantInfo` (`iPrj`, `cPrj`, `rPrj`, `dPrj`) over a 32-byte `Core.ixAddr b`
 trivially satisfies `(⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF` (covering the sole caller
 `DefEq/Rescue.lean:657` of `LoadFacts.canonical` unconditionally). -/
-theorem projConstant_wireWF_iPrj (idx : UInt64) (b : Bytes.Address) :
+theorem projConstant_wireWF_iPrj (idx : UInt64) (b : Address64) :
     (⟨.iPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
   rw [emptyTablesConstant_wireWF]
-  show (Core.ixAddr b).hash.size = 32
+  show (Core.ixAddr b).hash.size = 64
   exact b.size_toArray
 
-theorem projConstant_wireWF_cPrj (idx cidx : UInt64) (b : Bytes.Address) :
+theorem projConstant_wireWF_cPrj (idx cidx : UInt64) (b : Address64) :
     (⟨.cPrj ⟨idx, cidx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
   rw [emptyTablesConstant_wireWF]
-  show (Core.ixAddr b).hash.size = 32
+  show (Core.ixAddr b).hash.size = 64
   exact b.size_toArray
 
-theorem projConstant_wireWF_rPrj (idx : UInt64) (b : Bytes.Address) :
+theorem projConstant_wireWF_rPrj (idx : UInt64) (b : Address64) :
     (⟨.rPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
   rw [emptyTablesConstant_wireWF]
-  show (Core.ixAddr b).hash.size = 32
+  show (Core.ixAddr b).hash.size = 64
   exact b.size_toArray
 
-theorem projConstant_wireWF_dPrj (idx : UInt64) (b : Bytes.Address) :
+theorem projConstant_wireWF_dPrj (idx : UInt64) (b : Address64) :
     (⟨.dPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
   rw [emptyTablesConstant_wireWF]
-  show (Core.ixAddr b).hash.size = 32
+  show (Core.ixAddr b).hash.size = 64
   exact b.size_toArray
 
 /-- Core `LoadFacts.canonical` round-trip from `Ixon.Verify.deConstantExact_serConstant`. -/

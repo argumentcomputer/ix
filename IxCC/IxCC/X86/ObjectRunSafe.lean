@@ -31,8 +31,18 @@ open IxCC.Sem (Result Resource ClockMono Sim)
 theorem step_inText {text : ByteArray} {base : Word} {state next : ByteEval.State}
     (h : ByteEval.step text base state = .ok next) : (state.rip - base).toNat < text.size := by
   unfold ByteEval.step at h
+  dsimp only at h
   cases hd : Decode.decodeAt text (state.rip - base).toNat with
-  | none => rw [hd] at h; cases h
+  | none =>
+      rw [hd] at h
+      cases h512 : ByteEval.decodeAvx512At text (state.rip - base).toNat with
+      | none => rw [h512] at h; cases h
+      | some d512 =>
+          by_cases hlt : (state.rip - base).toNat < text.size
+          · exact hlt
+          · have hge : (state.rip - base).toNat ≥ text.size := Nat.le_of_not_lt hlt
+            rw [ByteEval.decodeAvx512At_none_of_ge hge] at h512
+            cases h512
   | some d =>
     by_cases hlt : (state.rip - base).toNat < text.size
     · exact hlt

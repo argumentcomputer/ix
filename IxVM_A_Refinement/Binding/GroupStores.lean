@@ -92,14 +92,19 @@ theorem storeNoCollision_of_view {calls : List (Call F)} {E₀ : Ixon.Env}
   intro hcol
   apply hno
   rcases hcol with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
+    ⟨held, bytes, hsrc, hh, hne, hpk⟩
   · exact Or.inl ⟨x, held, bytes, Or.inr (Or.inr (hanchor hsrc)), hh, hne, hblk⟩
   · exact Or.inr (Or.inl ⟨x, held, image, blk, cb, ms, Or.inr (Or.inr (hanchor hsrc)), hb, hdec,
       hms, himg, hne, hblk⟩)
-  · refine Or.inr (Or.inr ⟨bytes, Or.inr ?_, hpad⟩)
+  · refine Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr ?_, hpad⟩))
     rcases hsrc with hp | hh
     · exact (hpre hp).1
     · exact hh
+  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, Or.inr ?_, hh, hne, hpk⟩))
+    rcases hsrc with hm | hh0
+    · cases hm
+    · exact hh0
 
 /-- **A binding run that hashes no collision with a view hashes none with its store.** -/
 theorem storeNoCollision_of_binding {calls : List (Call F)} {V : View} {extra : List ByteArray}

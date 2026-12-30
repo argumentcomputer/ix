@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.WireBridge.OuterHopBudget
 import IxCCAiur.Compression.WireBridge.RecursionEntry
-import CertiFriP3.VerifyBytesPinnedWeak
+import Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 
 /-! # Outer-hop pinned byte-level acceptance (`WireBridge.OuterHopAccept`)
 
@@ -36,7 +36,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 
 /-! ## Entry-point equivalence (`verifyBatchBytesCore` ↔ `verifyRootBytesWithFloor`) -/
@@ -167,7 +167,7 @@ discharged automatically by `prepAligned_of_root_outer`). -/
 structure OuterShardPrePcsQ (qlog : Circuit Goldilocks → Nat)
     (sys : System Goldilocks Digest) (P : Wire.ShardProof)
     (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
   shape : Stark.shapeOkWith qlog sys P = true
@@ -183,7 +183,7 @@ structure OuterShardPrePcsQ (qlog : Circuit Goldilocks → Nat)
 `verifyClaimsFromTensor` (when `ma = false`). -/
 def OuterShardPcsOk (ma : Bool) (sys : System Goldilocks Digest) (P : Wire.ShardProof)
     (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop :=
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop :=
   (if ma then
       verifyClaimsFromTensorMultiArity v6InputMmcs v6FriMmcs challenger3V6Batch
         (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard))
@@ -342,7 +342,7 @@ theorem verifyBytesPinnedWith_of_root_outer {qlog : Circuit Goldilocks → Nat}
   obtain ⟨hrows, hbud, hlog⟩ := verifyBatch_rowChecks hvb
   obtain ⟨hpairs, -⟩ := verifyBatch_messageChecks hvb
   have hdm := decodeMessages_proofMessagesBytes ha (messagesWireOk_of hrelB.1.2.1 hpairs)
-  have hcl : CertiFri.P3.batchClaims a.batch = cs := by
+  have hcl : Cryptix.CertiFRI.P3.batchClaims a.batch = cs := by
     refine batchClaims_eq hrelB.1.1 hcrel ?_
     rw [← verifyBatchWithFloor_claims hvb]
     exact (assertSameClaims_eq_one_iff _ _).mp hsame

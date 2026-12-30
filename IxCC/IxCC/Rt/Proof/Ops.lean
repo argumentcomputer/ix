@@ -1,6 +1,7 @@
 import IxCC.Rt.Proof.Env
 import IxCC.Rt.Proof.Alloc
 import IxCC.Rt.Proof.Pow
+import IxCC.Rt.Proof.LowerUnfold
 import IxCC.Lam.WordSem
 
 /-!
@@ -27,9 +28,6 @@ namespace IxCC.Rt.Proof
 open IxCC.Lir (Word)
 open IxCC.Rt.Lower
 open IxCC.Src (NatMap)
-
-/-- Cfg's tables, as `Rt.lower` reads them. -/
-def ownTables (T : Tables) : Own.Tables := { ctors := T.ctors, known := T.known }
 
 /-- The Lir code between `(L, p)` and `(L', p')` of function `fn`
 implements `x := r`. -/

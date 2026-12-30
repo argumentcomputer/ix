@@ -217,7 +217,7 @@ theorem rootSoundStr_call {M : Model V env} (hL : LawsCore M)
 
 end StrUtf8
 
-/-- info: 'IxCC.Grounding.strUtf8Stored_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.strUtf8Stored_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.strUtf8Stored_of_check
 
 /-- info: 'IxCC.Grounding.rootSoundStr_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/

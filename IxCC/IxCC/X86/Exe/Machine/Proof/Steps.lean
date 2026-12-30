@@ -89,6 +89,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.step_instr (hv : Shell.Valid p image ori
   have hd := decodes_some hm'
   have hlt := decodeAt_lt hd
   unfold ByteEval.step
+  dsimp only
   rw [hrip, fetch_index (by omega), hd]
 
 /-- A linear instruction whose `execute` is known, as a step to the next instruction. -/
@@ -163,6 +164,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.run_branch (hv : Shell.Valid p image ori
   have h1 : ByteEval.step image fetchBase s = .ok ⟨core, UInt64.ofNat (fileBase +
       (origin + blockOffset p b + instrOffset blk blk.instructions.size + (Encode.encodeOp o args).size)), fl⟩ := by
     unfold ByteEval.step
+    dsimp only
     rw [hrip, fetch_index (by omega), hd]
     dsimp only
     rw [hex, hrip₁]
@@ -172,6 +174,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.run_branch (hv : Shell.Valid p image ori
         else UInt64.ofNat (fileBase + (origin + blockOffset p b + instrOffset blk blk.instructions.size +
           (Encode.encodeOp o args).size + 6)), fl⟩ := by
     unfold ByteEval.step
+    dsimp only
     rw [fetch_index (by omega), hdy]
     dsimp only
     rw [Encode.execute_branch]
@@ -189,6 +192,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.run_branch (hv : Shell.Valid p image ori
         (origin + blockOffset p b + instrOffset blk blk.instructions.size + (Encode.encodeOp o args).size + 6)), fl⟩ =
         .ok ⟨core, UInt64.ofNat (fileBase + (origin + blockOffset p no.toNat)), fl⟩ := by
       unfold ByteEval.step
+      dsimp only
       rw [fetch_index (by omega), hdn]
       dsimp only
       rw [Encode.execute_jump, hrn _ rfl]
@@ -211,6 +215,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.step_jump (hv : Shell.Valid p image orig
   obtain ⟨-, hd, hr⟩ := targets_lands hm
   have hlt := decodeAt_lt hd
   unfold ByteEval.step
+  dsimp only
   rw [hrip, fetch_index (by omega), hd]
   dsimp only
   rw [Encode.execute_jump, hr _ hrip]
@@ -231,6 +236,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.step_ret (hv : Shell.Valid p image origi
   have hd := decodes_some hm
   have hlt := decodeAt_lt hd
   unfold ByteEval.step
+  dsimp only
   rw [hrip, fetch_index (by omega), hd]
   dsimp only
   rw [Encode.execute_ret]
@@ -257,6 +263,7 @@ theorem _root_.IxCC.X86.Exe.Shell.Valid.step_call (hv : Shell.Valid p image orig
       UInt64.ofNat (fileBase + (origin + blockOffset p b + instrOffset blk (j + 1))) := by
     rw [hrip]; exact next_addr (i := .instr (.call t)) hi
   unfold ByteEval.step
+  dsimp only
   rw [hrip, fetch_index (by omega), hd]
   dsimp only
   rw [Encode.execute_call, hr _ hrip, hnext]
@@ -411,10 +418,13 @@ theorem TraceN.sys {image : ByteArray} {n : Nat} {s : ByteEval.State} {σ : List
       ∃ ev, e = some ev ∧ Syscall s ev t := by
     intro e t h
     cases h with
-    | byte h => exact absurd hd (decodes_of_step_ok h)
+    | byte h =>
+      rcases decodes_of_step_ok h with h1 | h2
+      · exact absurd hd h1
+      · exact absurd (ByteEval.decodeAvx512At_none_of_head hb.1 (by decide) (by decide)) h2
     | sys _ _ h => exact ⟨_, rfl, h⟩
     | unknown hu =>
-      rcases hu with ⟨-, hnb⟩ | ⟨c, hc⟩
+      rcases hu with ⟨-, -, hnb⟩ | ⟨c, hc⟩
       · exact absurd hb hnb
       · exact absurd hd (decodes_of_undefined hc)
   rcases ht with ⟨k, t, hk, r⟩ | ⟨k, σ₀, t, ev, hk, rfl, r, hs⟩

@@ -23,7 +23,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Ep1ClaimParity
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Ep1Claim
 
@@ -46,17 +46,19 @@ theorem u64leBytes_eq_mk_u64le (n : Nat) :
 /-- `Aggr.allowedOfDigests` on `ixvmVk.toBytes`, `ixvmEntry`, `aggrVk.toBytes`, `aggrEntry` is
 byte-for-byte identical to `Ep1Claim.ep1AllowedOf`. -/
 theorem allowedOfDigests_eq_ep1AllowedOf
-    (ixvmVk : Digest) (ixvmEntry : Nat) (aggrVk : Digest) (aggrEntry : Nat) :
+    (ixvmVk : Cryptix.CertiBlake2b.Digest64) (ixvmEntry : Nat)
+    (aggrVk : Cryptix.CertiBlake2b.Digest64) (aggrEntry : Nat) :
     Aggr.allowedOfDigests ixvmVk.toBytes ixvmEntry aggrVk.toBytes aggrEntry =
       ep1AllowedOf ixvmVk ixvmEntry aggrVk aggrEntry := by
   unfold Aggr.allowedOfDigests ep1AllowedOf
   apply ByteArray.ext
   simp only [ByteArray.data_append, u64leBytes_eq_mk_u64le]
 
-/-- `Aggr.allowedOfDigests` on the pinned `ixvm-c` and `aggregation-c` digests equals `ep1Allowed`. -/
+/-- `Aggr.allowedOfDigests` on the pinned 64-byte `B2M16` `ixvm-c` and `aggregation-c` digests
+equals `ep1Allowed`. -/
 theorem allowedOfDigests_eq_ep1Allowed :
-    Aggr.allowedOfDigests pinnedIxvmCVkDigest.toBytes pinnedIxvmCEntry
-      pinnedAggrCVkDigest.toBytes pinnedAggrCEntry = ep1Allowed :=
+    Aggr.allowedOfDigests pinnedIxvmCVkB2m16.toBytes pinnedIxvmCEntry
+      pinnedAggrCVkB2m16.toBytes pinnedAggrCEntry = ep1Allowed :=
   allowedOfDigests_eq_ep1AllowedOf _ _ _ _
 
 /-! ## Section 2: `serializeClaims` / `ep1StatementWith` Parity -/
@@ -183,96 +185,17 @@ theorem serializeClaims_buildClaim_eq_ep1StatementWith
   rw [hfc, aiurG_ofNat_val_toNat hidx]
   simp
 
-/-- Specialization to pure Lean `CertiFri.P3.blake3`, `ep1Allowed`, and `pinnedAggrCEntry`. -/
+/-- Specialization to pure Lean `Cryptix.B2M16.root`, 144-byte `ep1Allowed`, and `pinnedAggrCEntry`. -/
 theorem serializeClaims_buildClaim_blake3_eq_ep1Statement (claimBytes : ByteArray) :
     MultiStark.serializeClaims
         #[Aiur.buildClaim pinnedAggrCEntry
-          (digestGsOf (CertiFri.P3.blake3 ep1Allowed) ++
-            digestGsOf (CertiFri.P3.blake3 claimBytes)) #[]] =
+          (digestGsOf (Cryptix.B2M16.root ep1Allowed).toBytes ++
+            digestGsOf (Cryptix.B2M16.root claimBytes).toBytes) #[]] =
       ep1Statement claimBytes :=
-  serializeClaims_buildClaim_eq_ep1StatementWith CertiFri.P3.blake3 ep1Allowed claimBytes
-    (by decide)
+  serializeClaims_buildClaim_eq_ep1StatementWith
+    (fun bs => (Cryptix.B2M16.root bs).toBytes) ep1Allowed claimBytes (by decide)
 
-/-! ## Section 3: Concrete Adversarial Claim-Binding & Rust-Parity Checks (D2 §6.1) -/
-
-private def mkAddr (tag : UInt8) : Address :=
-  ⟨ByteArray.mk (Array.replicate 32 tag)⟩
-
-private def baseClaim : Ix.Claim :=
-  .checkEnv
-    { spec := mkAddr 0x11, binding := mkAddr 0x22, axioms := none,
-      bindingAssumed := false, literalClass := false }
-    (mkAddr 0x33) none
-
-private def diffRootClaim : Ix.Claim :=
-  .checkEnv
-    { spec := mkAddr 0x11, binding := mkAddr 0x22, axioms := none,
-      bindingAssumed := false, literalClass := false }
-    (mkAddr 0x34) none
-
-private def withAxiomsClaim : Ix.Claim :=
-  .checkEnv
-    { spec := mkAddr 0x11, binding := mkAddr 0x22, axioms := some (mkAddr 0x44),
-      bindingAssumed := false, literalClass := false }
-    (mkAddr 0x33) none
-
-private def withAssumptionsClaim : Ix.Claim :=
-  .checkEnv
-    { spec := mkAddr 0x11, binding := mkAddr 0x22, axioms := none,
-      bindingAssumed := false, literalClass := false }
-    (mkAddr 0x33) (some (mkAddr 0x55))
-
-private def withBindingAssumedClaim : Ix.Claim :=
-  .checkEnv
-    { spec := mkAddr 0x11, binding := mkAddr 0x22, axioms := none,
-      bindingAssumed := true, literalClass := false }
-    (mkAddr 0x33) none
-
--- Executable differential parity: `ix verify`'s Rust-BLAKE3 `Aggr.pubInput` agrees byte-for-byte
--- with pure-Lean `Ep1Claim.ep1Statement` across all 5 adversarial claim variants.
-#guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser baseClaim)) #[]] ==
-  ep1Statement (Ix.Claim.ser baseClaim)
-#guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser diffRootClaim)) #[]] ==
-  ep1Statement (Ix.Claim.ser diffRootClaim)
-#guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withAxiomsClaim)) #[]] ==
-  ep1Statement (Ix.Claim.ser withAxiomsClaim)
-#guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withAssumptionsClaim)) #[]] ==
-  ep1Statement (Ix.Claim.ser withAssumptionsClaim)
-#guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withBindingAssumedClaim)) #[]] ==
-  ep1Statement (Ix.Claim.ser withBindingAssumedClaim)
-
--- 1-hop: mutating root, axioms, assumptions, or validator byte changes `ep1OuterClaims`.
-#guard ep1OuterClaims (Ix.Claim.ser baseClaim) != ep1OuterClaims (Ix.Claim.ser diffRootClaim)
-#guard ep1OuterClaims (Ix.Claim.ser baseClaim) != ep1OuterClaims (Ix.Claim.ser withAxiomsClaim)
-#guard ep1OuterClaims (Ix.Claim.ser baseClaim) != ep1OuterClaims (Ix.Claim.ser withAssumptionsClaim)
-#guard ep1OuterClaims (Ix.Claim.ser baseClaim) != ep1OuterClaims (Ix.Claim.ser withBindingAssumedClaim)
-
--- 4-hop: mutating root, axioms, assumptions, or validator byte changes `ep1Tiling2OuterClaims`.
-#guard ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim) != ep1Tiling2OuterClaims (Ix.Claim.ser diffRootClaim)
-#guard ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim) != ep1Tiling2OuterClaims (Ix.Claim.ser withAxiomsClaim)
-#guard ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim) != ep1Tiling2OuterClaims (Ix.Claim.ser withAssumptionsClaim)
-#guard ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim) != ep1Tiling2OuterClaims (Ix.Claim.ser withBindingAssumedClaim)
-
--- 1-hop and 4-hop grounded/spec agreement on concrete serialized claims.
-#guard ep1OuterClaims32 (Ix.Claim.ser baseClaim) == ep1OuterClaims (Ix.Claim.ser baseClaim)
-#guard ep1Tiling2OuterClaims32 (Ix.Claim.ser baseClaim) == ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim)
-
--- 4-hop terminal claim bytes pass `outerClaimOkTiling2Checked` against the pinned hop chain.
-#guard outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
-  (ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim))
-  pinnedAggrCVkDigest.toBytes
-  (CertiFri.P3.blake3 (ep1Statement (Ix.Claim.ser baseClaim)))
-
--- 1-hop outer claim bytes pass `outerClaimOkWideWithEntry 0`.
-#guard outerClaimOkWideWithEntry 0
-  (ep1OuterClaims (Ix.Claim.ser baseClaim))
-  pinnedAggrCVkDigest.toBytes
-  (CertiFri.P3.blake3 (ep1Statement (Ix.Claim.ser baseClaim)))
+-- Concrete adversarial claim-binding & Rust-parity checks migrated to `Tests/Ix/FormalProdGuards.lean`.
 
 /-! ## Axiom Fences -/
 

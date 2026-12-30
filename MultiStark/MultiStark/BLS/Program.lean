@@ -1,4 +1,4 @@
-import MultiStark.BN.KzgBlake3
+import MultiStark.BLS.KzgBlake3
 import MultiStark.BLS.KzgIO
 import MultiStark.BLS.KzgTranscript
 import MultiStark.BLS.KzgDeserialize

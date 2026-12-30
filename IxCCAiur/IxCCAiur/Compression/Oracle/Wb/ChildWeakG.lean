@@ -55,13 +55,13 @@ set_option autoImplicit false
 namespace WireBridgeG.ChildWeak
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG RecursionEntryPure WireBridge
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteOracle
-  CertiFri.P3.Encoding
-open CertiFri.Exec.Stark (FixedTrace)
-open CertiFri.Oracle (Log)
-open CertiFri.Oracle.OracleComp (Outcome)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
-open CertiFri.P3.ByteLinkPinnedFixed (keyWith)
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteOracle
+  Cryptix.CertiFRI.P3.Encoding
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.Oracle (Log)
+open Cryptix.CertiFRI.Oracle.OracleComp (Outcome)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed (keyWith)
 open CallsLogBase (oracleTraceToLog aggrVerifyChildBytesGWithLog
   verifyBatchBytesCoreGWithLog verifyBatchWithFloorGWithLog)
 open Ix.Cert.MultiStark.Pinned (aiurProfile aiurProfile_keyWith keyOk keyOk_checks
@@ -293,7 +293,7 @@ theorem restDerivedBQG_weak_of_buffers (G : ByteOracleFn)
   have hzeta : zetaOk P
       (mainChallenges (challengerOf .v6Batch G) (shardStateG G k S a i) P).zeta = true :=
     FixedChild.zetaOk_of_verifyShardG G hok hPrel hch2 hsh hbuf hcount
-  have hpp : CertiFri.Stark.pinningPointOk S.fri.logBlowup P
+  have hpp : Cryptix.CertiFRI.Stark.pinningPointOk S.fri.logBlowup P
       (zOfG G (v6BatchInit k) S a).1 = true := by
     have hlbEq : S.fri.logBlowup = (readSystem (ofBytes kb.data.toList)).val.params.logBlowup := by
       rw [toPinnedSystem_fri hS, hrel.1.1]; rfl
@@ -317,7 +317,7 @@ theorem challengerBuffersOkG_of_sizeLt (G : ByteOracleFn)
     (hbounds : programKeyBoundsOk kb = true) :
     challengerBuffersOkG G pb k = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, hadm, -, -⟩ := keyOk_checks hkey
-  have hfixed : S₀.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S₀.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨a, S, ha, hS, hlenEq, hall⟩ := rows5_13_unconditional_of_rootG G hacc hk hkey
   cases Option.some.inj (hS.symm.trans hS₀)
   have hfit := Oracle.CallsLog.streamsFit_of_key_proof_lt hkb hpb
@@ -370,7 +370,7 @@ theorem restDerivedBQG_weak_of_sizeLt (G : ByteOracleFn)
 given `restDerivedBQG (fun _ => 0)` (lifts `WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted`
 to arbitrary `G`; matches `ChildWeakBridgeG G` verbatim). -/
 theorem verifyBatchBytesPinnedWeakOf_of_childAcceptedG (G : ByteOracleFn)
-    {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key} {len : Nat}
+    {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : Cryptix.CertiFRI.P3.Wire.Key} {len : Nat}
     (hacc : ∃ kind : Nat, aggrVerifyChildBytesG G kind dV dA
       (CompressWrapSpec.ofUInt8List kb.data.toList)
       (CompressWrapSpec.ofUInt8List cb.data.toList)
@@ -379,7 +379,7 @@ theorem verifyBatchBytesPinnedWeakOf_of_childAcceptedG (G : ByteOracleFn)
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (WireBridge.ofBytes cb.data.toList)).val).claim =
       len)
-    (hk : CertiFri.P3.Wire.decodeKey kb = some k)
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hwt : WireBridge.keyRowWeightsMirrorOk k = true)
@@ -583,7 +583,7 @@ theorem recursiveChildGatesG_of_childAcceptedG_closed (G : ByteOracleFn)
 /-- Unconditional instantiation of `Oracle.CallsLog.PinnedRosAgreeHookG` via
 `WireBridgeG.MirrorStrict.mirrorRosAgreeG_of_pinnedWith`. -/
 theorem pinnedRosAgreeHookG_closed (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} :
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} :
     Oracle.CallsLog.PinnedRosAgreeHookG G qlog :=
   fun hacc hpin hlb hlf hnq hn hsd hlay hz hz0 hsh hfixed hpins hLD hS2 hQ hF hS1 hFix =>
     MirrorStrict.mirrorRosAgreeG_of_pinnedWith G hacc hpin hlb hlf hnq hn hsd hlay hz hz0
@@ -591,8 +591,8 @@ theorem pinnedRosAgreeHookG_closed (G : ByteOracleFn)
 
 /-- Unconditional per-batch reduced-opening hook `Oracle.CallsLog.BatchRosHookG`. -/
 theorem batchRosHookG_closed (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
-    {k : Key} {S : CertiFri.Stark.System Goldilocks Digest}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
+    {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {m : SysKey} {mb : StarkWire.BatchProof} {a : PinnedBatch} :
     Oracle.CallsLog.BatchRosHookG G qlog k S m mb a :=
   Oracle.CallsLog.pinnedRosAgreeHookG_toBatch (pinnedRosAgreeHookG_closed G) k S m mb a
@@ -600,7 +600,7 @@ theorem batchRosHookG_closed (G : ByteOracleFn)
 /-- **Unconditional child-verifier query coverage** (no `BatchRosHookG` parameter). -/
 theorem aggrVerifyChildBytesGWithLog_covers_closed (G : ByteOracleFn) {kind : Nat}
     {ixvmVkDigest selfVkDigest : Digest32Words}
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (hk : decodeKey kb = some k) (hkey : keyOk k = true)
     (hbounds : programKeyBoundsOk kb = true)
@@ -618,7 +618,7 @@ theorem aggrVerifyChildBytesGWithLog_covers_closed (G : ByteOracleFn) {kind : Na
 
 /-- **Unconditional core byte-level verifier query coverage** (no `BatchRosHookG` parameter). -/
 theorem verifyBatchBytesCoreGWithLog_covers_closed (G : ByteOracleFn)
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (hk : decodeKey kb = some k) (hkey : keyOk k = true)
     (hbounds : programKeyBoundsOk kb = true)
@@ -635,7 +635,7 @@ theorem verifyBatchBytesCoreGWithLog_covers_closed (G : ByteOracleFn)
 
 /-- **Unconditional fixed-key leaf query coverage over `RunG`** (no `BatchRosHookG` parameter). -/
 theorem runG_covers_pinnedBatchCheckWeakQueries_closed (G : ByteOracleFn)
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (r : FixedChild.RunG G kb cb pb)
     (hk : decodeKey kb = some k) (hkey : keyOk k = true)
@@ -649,7 +649,7 @@ theorem runG_covers_pinnedBatchCheckWeakQueries_closed (G : ByteOracleFn)
 /-- **Unconditional fixed-key leaf query coverage over `verifyBatchWithFloorGWithLog G 1`**
 (no `BatchRosHookG` parameter). -/
 theorem verifyBatchWithFloorGWithLog_covers_of_fixedAccepted_closed (G : ByteOracleFn)
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (r : FixedChild.RunG G kb cb pb)
     (hok : (verifyBatchWithFloorG G 1 (WireBridge.FixedChild.sys kb)
@@ -685,7 +685,7 @@ private theorem weak_profile_and_policy_of_family {G : ByteOracleFn}
 Requires no `BatchRosHookG`, `verifyBytesPinnedWeakOf`, or `batchPolicyOk` hypothesis. -/
 theorem twoKeyEntryRecSystemWeakM_accepts_aggr_closed (G : ByteOracleFn)
     {PV : Profile} {kA kV : Key} {rootA : Digest}
-    {sysA sysV : CertiFri.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
+    {sysA sysV : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
     {idxA : Nat}
     {children : Log ByteAns → ByteNode → List ByteNode}
     {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
@@ -737,7 +737,7 @@ theorem twoKeyEntryRecSystemWeakM_accepts_aggr_closed (G : ByteOracleFn)
 `Oracle.CallsLog.twoKeyEntryRecSystemWeakM_accepts_vm_of_trace`, and `batchRosHookG_closed`. -/
 theorem twoKeyEntryRecSystemWeakM_accepts_vm_closed (G : ByteOracleFn)
     {PA : Profile} {kA kV : Key} {rootV : Digest}
-    {sysA sysV : CertiFri.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
+    {sysA sysV : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
     {idxA : Nat}
     {children : Log ByteAns → ByteNode → List ByteNode}
     {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
@@ -789,7 +789,7 @@ combines `MirrorStrict.fixedChild_pinnedWeak_of_acceptsG`,
 `batchRosHookG_closed`. -/
 theorem twoKeyEntryRecSystemWeakM_accepts_vm_of_fixedTrace_closed (G : ByteOracleFn)
     {PA : Profile} {kA kV : Key} {rootV : Digest}
-    {sysA sysV : CertiFri.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
+    {sysA sysV : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
     {idxA : Nat}
     {children : Log ByteAns → ByteNode → List ByteNode}
     {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
@@ -832,7 +832,7 @@ theorem twoKeyEntryRecSystemWeakM_accepts_vm_of_fixedTrace_closed (G : ByteOracl
 `Oracle.CallsLog.runGTrace` (no outer `verifyBatchWithFloorG` wrapper needed). -/
 theorem twoKeyEntryRecSystemWeakM_accepts_vm_of_runGTrace_closed (G : ByteOracleFn)
     {PA : Profile} {kA kV : Key} {rootV : Digest}
-    {sysA sysV : CertiFri.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
+    {sysA sysV : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
     {idxA : Nat}
     {children : Log ByteAns → ByteNode → List ByteNode}
     {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}

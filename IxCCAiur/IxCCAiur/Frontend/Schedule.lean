@@ -23,10 +23,7 @@ set_option autoImplicit false
 
 open scoped Ix.Circuit
 
-/-! ## Certified `Blake3` & `IxVM` Wire Intrinsics (Zero IO Placeholders) -/
-
-attribute [circuit_intrinsic "blake3.hash_words"]
-  IxCCAiur.IxVM.blake3PureWords
+/-! ## Certified `IxVM` Wire Intrinsics (Zero IO Placeholders) -/
 
 attribute [circuit_intrinsic "ixvm.bytes.digest_words_eq"]
   IxCCAiur.IxVM.Wire.digestWordsEq
@@ -60,27 +57,21 @@ attribute [circuit_inline]
   IxCCAiur.Frontend.ofFeDigest
   IxCCAiur.Frontend.toFeDigest
 
-/-! ## Keep `blake3.hash_words` & Blob-Trie Boundaries Outlined (Matches `IxVM/Schedule.lean`) -/
+/-! ## Keep `B2M16` & Blob-Trie Boundaries Outlined (Matches `IxVM/Schedule.lean`) -/
 
 attribute [circuit_noinline]
-  IxCCAiur.IxVM.blake3PureWords
-  IxCCAiur.IxVM.Blake3Linear.takeWord4
-  IxCCAiur.IxVM.Blake3Linear.mergeLoop
-  IxCCAiur.IxVM.Blake3Linear.finalizeStack
-  IxCCAiur.IxVM.Blake3Linear.hashBlockFast
-  IxCCAiur.IxVM.Blake3Linear.hashByteLoop
-  IxCCAiur.IxVM.Blake3Linear.compressNat
-  IxCCAiur.IxVM.Blake3Linear.roundNat
+  IxCCAiur.IxVM.b2m16PureAddr64
+  IxCCAiur.IxVM.B2M16Linear.b2m16LinearByteListWords
+  IxCCAiur.IxVM.B2M16Linear.b2m16LinearByteListAddr64
   IxCCAiur.IxVM.Store.readAuth
-  IxCCAiur.IxVM.blobTrieOfList
-  IxCCAiur.IxVM.IxonWire.blobTriePick
-  IxCCAiur.IxVM.IxonWire.blobTrieLookupAux
-  IxCCAiur.IxVM.IxonWire.blobTrieLookupLeaf
-  IxCCAiur.IxVM.IxonWire.blobTrieLookup
-  IxCCAiur.IxVM.IxonWire.blobBucketLookup
-  IxCCAiur.IxVM.IxonWire.blobTrieSplitLeaf
-  IxCCAiur.IxVM.IxonWire.blobTrieInsertLeaf
-  IxCCAiur.IxVM.IxonWire.blobTrieInsertAux
+  IxCCAiur.IxVM.keyBlobTrieOfList
+  IxCCAiur.IxVM.IxonWire.keyBlobTriePick
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieLookupAux
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieLookupLeaf
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieLookup
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieSplitLeaf
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieInsertLeaf
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieInsertAux
   IxCCAiur.Frontend.toIxvmByteList
   IxCCAiur.Frontend.blake3FeWords
   IxCCAiur.Frontend.blake3FeDigest

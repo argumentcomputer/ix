@@ -40,26 +40,27 @@ def allSlots (f : Func Lir.VReg) : Except String Output := AllSlots.run f
 
 /-- Allocate and validate one function: graph coloring first, then linear scan
 fallback, then all-slots fallback of last resort. -/
-def allocFunc (env : Xl.Env) (fi : Nat) (f : Func Lir.VReg) (chaos : Chaos) :
+def allocFunc (env : Xl.Env) (fi : Nat) (f : Func Lir.VReg) (chaos : Chaos)
+    (externs : Array X86.ExternBlob := #[]) :
     Except String (Output × Outcome) := do
   let fallback (why : Outcome) : Except String (Output × Outcome) := do
     let o ← match AllSlots.run f with
       | .ok o => pure o
       | .error e => throw s!"function {fi}: all slots failed: {e}"
-    match Validate.func env fi f o with
+    match Validate.func env fi f o externs with
     | .ok () => pure (o, why)
     | .error e => throw s!"function {fi}: all slots rejected: {e.text}"
   let tryLinearScan : Except String (Output × Outcome) := do
     match LinearScan.run env f chaos with
     | .error msg => fallback (.declined msg)
     | .ok o =>
-        match Validate.func env fi f o with
+        match Validate.func env fi f o externs with
         | .ok () => pure (o, .scan)
         | .error e => fallback (.rejected e)
   match GraphColor.run env f chaos with
   | .error _ => tryLinearScan
   | .ok o =>
-      match Validate.func env fi f o with
+      match Validate.func env fi f o externs with
       | .ok () => pure (o, .scan)
       | .error e =>
           -- Record IRC validation failure instead of silently swallowing it into `.scan`
@@ -77,17 +78,17 @@ def runLinearScan (env : Xl.Env) (p : VProgram) (chaos : Chaos := {}) : Except S
           let o ← match AllSlots.run f with
             | .ok o => pure o
             | .error e => throw s!"function {fi}: all slots failed: {e}"
-          match Validate.func env fi f o with
+          match Validate.func env fi f o p.externs with
           | .ok () => pure (o, Outcome.declined msg)
           | .error e => throw s!"function {fi}: all slots rejected: {e.text}"
       | .ok o =>
-          match Validate.func env fi f o with
+          match Validate.func env fi f o p.externs with
           | .ok () => pure (o, Outcome.scan)
           | .error e =>
               let o' ← match AllSlots.run f with
                 | .ok o' => pure o'
                 | .error e' => throw s!"function {fi}: all slots failed: {e'}"
-              match Validate.func env fi f o' with
+              match Validate.func env fi f o' p.externs with
               | .ok () => pure (o', Outcome.rejected e)
               | .error e' => throw s!"function {fi}: all slots rejected: {e'.text}"
     outs := outs.push o
@@ -100,7 +101,7 @@ def run (env : Xl.Env) (p : VProgram) (chaos : Chaos := {}) : Except String Resu
   let mut outs := #[]
   let mut outcomes := #[]
   for h : fi in [:p.funcs.size] do
-    let (o, why) ← allocFunc env fi p.funcs[fi] chaos
+    let (o, why) ← allocFunc env fi p.funcs[fi] chaos p.externs
     outs := outs.push o
     outcomes := outcomes.push why
   let program ← Validate.run env p outs.toList
@@ -114,7 +115,7 @@ program is `applyProgram`'s; `tests-recheck --producer` compares the two.
 `run` keeps the closing check, which `Backend.alloc_validated` reads. -/
 def runProducer (env : Xl.Env) (p : VProgram) (chaos : Chaos := {}) : Except String Result := do
   let tasks : Array (Task (Except String (Output × Outcome))) :=
-    p.funcs.mapIdx fun fi f => Task.spawn fun _ => allocFunc env fi f chaos
+    p.funcs.mapIdx fun fi f => Task.spawn fun _ => allocFunc env fi f chaos p.externs
   let mut outs := Array.mkEmpty p.funcs.size
   let mut outcomes := Array.mkEmpty p.funcs.size
   for t in tasks do

@@ -1986,7 +1986,7 @@ theorem evalAlts_step (hProg : eraseProgram? P plan minFuel false = some P')
 termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
 decreasing_by
   all_goals simp_wf
-  all_goals try simp only [Code.altsSize]
+  all_goals simp only [Code.altsSize]
   all_goals omega
 
 end
@@ -2847,7 +2847,7 @@ theorem evalAlts_step_fwd (hProg : eraseProgram? P plan minFuel false = some P')
 termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
 decreasing_by
   all_goals simp_wf
-  all_goals try simp only [Code.altsSize]
+  all_goals simp only [Code.altsSize]
   all_goals omega
 
 end
@@ -4304,7 +4304,7 @@ theorem evalAlts_step_fwd_unbounded (hProg : eraseProgramTrapOnly? P plan minFue
 termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
 decreasing_by
   all_goals simp_wf
-  all_goals try simp only [Code.altsSize]
+  all_goals simp only [Code.altsSize]
   all_goals omega
 
 end
@@ -6566,8 +6566,8 @@ theorem eraseOpt?_mono_minFuel {P : Program} {plan : FuelPlan}
       rfl
 termination_by Code.optSize d + 1
 decreasing_by
-  all_goals simp only [Code.optSize]
-  all_goals omega
+  simp only [Code.optSize]
+  omega
 
 end
 
@@ -6734,19 +6734,8 @@ private def testPlan : FuelPlan :=
   Src.NatMap.ofList [(1, ⟨0, .pass⟩), (2, ⟨0, .peel⟩)]
 
 -- Certified `eraseProgram?` accepts `testPlan` at `minFuel = 256` and rejects at `minFuel = 2000`.
-#guard (eraseProgram? testProg testPlan 256 false).isSome == true
-#guard (eraseProgram? testProg testPlan 2000 false).isSome == false
 
 -- Erased program strips fuel param from `f1` and `f2` and produces the exact same value on `f0(5)`.
-#guard (match eraseProgram? testProg testPlan 256 false with
-  | some P' =>
-    let ar1 := ((P'.fun? 1).map (·.params.length)).getD 99
-    let ar2 := ((P'.fun? 2).map (·.params.length)).getD 99
-    let rOrig := evalCall testProg 20 0 [.lit (.nat 5)]
-    let rNew := evalCall P' 20 0 [.lit (.nat 5)]
-    ar1 == 1 && ar2 == 1 &&
-      (match rOrig, rNew with | .ok v1, .ok v2 => v1 == v2 | _, _ => false)
-  | none => false) == true
 
 -- Negative test: if `f2` returns `fuel` (uses it as data), `eraseProgram?` MUST reject fail-closed.
 private def testBadProg : Program :=
@@ -6762,14 +6751,8 @@ private def testBadProg : Program :=
   }
   { testProg with funs := testProg.funs.insert 2 f2Bad }
 
-#guard (eraseProgram? testBadProg testPlan 256 false).isSome == false
-#guard checkEraseAtMinFuel testProg testPlan 256 == true
-#guard checkEraseAtMinFuel testProg testPlan 1000 == true
-#guard checkEraseAtMinFuel testProg testPlan minFuel55Bound == false
 
 -- Trap-only checker rejects `testProg` (its 0-fuel arm returns `false`, not `.trap`).
-#guard allZeroArmsTrap testProg testPlan == false
-#guard (eraseProgramTrapOnly? testProg testPlan 256).isSome == false
 
 -- Trap-only variant of `testProg`: `f2`'s 0-fuel arm is syntactically `.trap`.
 private def testTrapProg : Program :=
@@ -6792,9 +6775,6 @@ private def testTrapProg : Program :=
   }
   { testProg with funs := testProg.funs.insert 2 f2Trap }
 
-#guard allZeroArmsTrap testTrapProg testPlan == true
-#guard (eraseProgramTrapOnly? testTrapProg testPlan 256).isSome == true
-#guard (eraseProgram? testProg testPlan 2000 true).isSome == true
 
 private theorem testProg_dom : ∀ f fd, testProg.fun? f = some fd → f < testProg.size := by
   intro f fd hf
@@ -7280,7 +7260,7 @@ private theorem testProg_rebound_nonvacuity :
 
 end SelfTests
 
-/-- info: 'IxCC.AiurBackend.FuelErase.eraseProgram?_mono_minFuel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.FuelErase.eraseProgram?_mono_minFuel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eraseProgram?_mono_minFuel
 

@@ -301,12 +301,12 @@ theorem sentinelEnv_installed_of_good_deConstantExact {E : Ixon.Env}
 `sentinelEnv E InstalledAddr` forces `InstalledAddr (Core.ixAddr a)`. -/
 theorem sentinelEnv_installed_of_good_get_ci {E : Ixon.Env}
     {InstalledAddr : _root_.Address → Prop} {c : Core.Ctx}
-    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     (hE : c.E = sentinelEnv E InstalledAddr)
     (hmem : (E.consts.get? (Core.ixAddr a)).isSome = true)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hg : Core.Good c cs)
-    (ha : Bytes.RepAddressRef Core.addrTy h a addr) :
+    (ha : RepAddress64Ref Core.addrTy h a addr) :
     InstalledAddr (Core.ixAddr a) := by
   obtain ⟨_, rawBytes, cm, _, hh, haddr, hex, _, _, _, _⟩ := Ingress.get_ci_spec hg.2 ha ev
   exact sentinelEnv_installed_of_good_deConstantExact hE hmem hg hh haddr hex
@@ -354,7 +354,7 @@ def CanonicalAt (E : Ixon.Env) : Prop :=
 /-- Declaration-owned projection-table core facts for member `i` of native structure block `b`:
 `StoreInv` and `TableBodies` supply `tbl.numParams = nP`, `tbl.numFields = nF`, `findProj?`,
 `TowerHead`, `structProjBodies`, and `structProjGuards` automatically! -/
-def ProjTableCoreFact (c : Core.Ctx) (b : Bytes.Address) (i : F) : Prop :=
+def ProjTableCoreFact (c : Core.Ctx) (b : Address64) (i : F) : Prop :=
   ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat),
     c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) =
       some (.ctorInfo cvC nP nF) →
@@ -376,41 +376,41 @@ structure DeclStoreFacts (c : Core.Ctx) : Prop where
   tableBodies : Ix.Kernel.Model.TableBodies c.env
   decodedOnHashed : DecodedOnHashed c
   canonicalAt : CanonicalAt c.E
-  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h a addr →
+    RepAddress64Ref Core.addrTy h a addr →
       ∃ ci, c.env.find? (c.κ (Core.ixAddr a)) = some ci ∧ Core.CIPtrRep c.κ h' ptr ci
   getCprj : ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp →
+    RepAddress64Ref Core.addrTy h b bp →
       ∃ ci, c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j))) =
         some ci ∧ Core.CIPtrRep c.κ h' ptr ci
   getIprj : ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp →
+    RepAddress64Ref Core.addrTy h b bp →
       ∃ ci, c.env.find? (c.κ (Core.iprjAddr (Core.ixAddr b) (ZMod.val i))) = some ci ∧
         Core.CIPtrRep c.κ h' ptr ci
   projTablesCore : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp → ip = .field i →
+    RepAddress64Ref Core.addrTy h b bp → ip = .field i →
     ProjTableCoreFact c b i
   projTablesAtCore : ∀ (bp sap ptr nl ty np u blk : SourceValue F) (h h' h1 h2 : Heap F)
-      (cs cs1 : List (Call F)) (b s : Bytes.Address) (i : F),
+      (cs cs1 : List (Call F)) (b s : Address64) (i : F),
     ObsFn W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp →
+    RepAddress64Ref Core.addrTy h b bp →
     ObsFn W "Ingress::get_ci" [sap] h1 ptr h2 cs1 → Core.Good c cs1 →
-    Bytes.RepAddressRef Core.addrTy h1 s sap →
+    RepAddress64Ref Core.addrTy h1 s sap →
     loadValue h2 ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef Core.addrTy h2 b blk →
+    RepAddress64Ref Core.addrTy h2 b blk →
     ProjTableCoreFact c b i
   projTablesGuard : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h b bp → ip = .field i →
+    RepAddress64Ref Core.addrTy h b bp → ip = .field i →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat)
       (tbl : Ix.Kernel.ProjTable .anon),
       c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) =
@@ -424,21 +424,21 @@ structure DeclStoreFacts (c : Core.Ctx) : Prop where
           ZMod.val f < nF → us.length = tbl.levelParams.length →
           ObsFn W "KernelInfer::proj_guard" [rc, bp', .field i, .field f] hg rg hg' csg →
           Core.Good c csg → Core.RCRep c.t c.lim hg rc →
-          Bytes.RepAddressRef Core.addrTy hg b bp' →
+          RepAddress64Ref Core.addrTy hg b bp' →
           IxVM.Refinement.KernelLevels.RepKLevel hg' g rg →
           (∀ φ, Ix.Kernel.Level.eval φ
             (Ix.Kernel.Level.subst (List.range us.length) us g) = 0) →
           ∀ φ, Ix.Kernel.Level.eval φ
             (Ix.Kernel.Level.subst tbl.levelParams us (tbl.entry (ZMod.val f)).fieldSort) = 0)
-  unitLike : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
-      (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+  unitLike : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
+      (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon)
       (cvC : Ix.Kernel.ConstantVal .anon) (nPc : Nat),
     ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Core.Good c cs →
-    Bytes.RepAddressRef Core.addrTy h a ap →
+    RepAddress64Ref Core.addrTy h a ap →
     loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef Core.addrTy h' b blk →
+    RepAddress64Ref Core.addrTy h' b blk →
     c.env.find? (c.κ (Core.ixAddr a)) = some (.indInfo cvT caps) →
     Core.FewInductives c (Core.ixAddr b) →
     c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) 0)) =
@@ -446,44 +446,44 @@ structure DeclStoreFacts (c : Core.Ctx) : Prop where
     caps.unitlike = true ∧ caps.unitParams = ZMod.val p ∧
       (Ix.Kernel.reservedBasisNames.contains (c.κ (Core.ixAddr a)) = false ∨
         (ZMod.val p = 0 ∧ ∀ us, Ix.Kernel.isUnitLikeTy c.env (.const (c.κ (Core.ixAddr a)) us) = true))
-  eta : ∀ (ac b sa : Bytes.Address) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
+  eta : ∀ (ac b sa : Address64) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List Core.KLevel) (l : Core.KLevel)
       (bp ptr nl ty np u blk idx : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F)),
     c.env.find? (c.κ (Core.ixAddr ac)) = some (.ctorInfo cvc cnP cnF) →
     cvc.name = c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j) → 0 < cnF →
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h1 ptr h2 cs1 → Core.Good c cs1 →
-    Bytes.RepAddressRef Core.addrTy h1 b bp →
+    RepAddress64Ref Core.addrTy h1 b bp →
     loadValue h2 ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, idx]) →
     c.env.find? (c.κ (Core.iprjAddr (Core.ixAddr b) (ZMod.val i))) = some (.indInfo cvT caps) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_modeled" [bq] h3 (.field 0) h4 cs3 ∧ Core.Good c cs3 ∧
-        Bytes.RepAddressRef Core.addrTy h3 b bq) →
+        RepAddress64Ref Core.addrTy h3 b bq) →
     Core.piSortAt cnP (Core.posOf cvT.levelParams cvT.type) = some l →
     (¬ ∀ φ, Ix.Kernel.Level.eval φ (Ix.Kernel.Level.subst (List.range us.length) us l) = 0) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Core.Good c cs5 ∧
-        Bytes.RepAddressRef Core.addrTy h5 sa sp) →
+        RepAddress64Ref Core.addrTy h5 sa sp) →
     Core.ixAddr sa = Core.iprjAddr (Core.ixAddr b) (ZMod.val i) →
     caps.eta = true ∧ caps.etaCtor = some (c.κ (Core.ixAddr ac)) ∧ caps.etaFields = cnF ∧
       caps.etaParams = cnP ∧ cvc.levelParams = cvT.levelParams
   etaIota : ∀ (pp ptr nl ty u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-      (pa b : Bytes.Address) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
+      (pa b : Address64) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List Core.KLevel) (l : Core.KLevel),
     ObsFn W "Ingress::get_ci" [pp] h1 ptr h2 cs1 → Core.Good c cs1 →
-    Bytes.RepAddressRef Core.addrTy h1 pa pp →
+    RepAddress64Ref Core.addrTy h1 pa pp →
     loadValue h2 ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, .field m, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef Core.addrTy h2 b blk →
+    RepAddress64Ref Core.addrTy h2 b blk →
     c.env.find? (c.κ (Core.ixAddr pa)) = some (.indInfo cvT caps) →
     c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) 0)) =
       some (.ctorInfo cvc cnP cnF) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_multi" [bq] h3 (.field 0) h4 cs3 ∧ Core.Good c cs3 ∧
-        Bytes.RepAddressRef Core.addrTy h3 b bq) →
+        RepAddress64Ref Core.addrTy h3 b bq) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Core.Good c cs5 ∧
-        Bytes.RepAddressRef Core.addrTy h5 pa sp) →
+        RepAddress64Ref Core.addrTy h5 pa sp) →
     Core.piSortAt (ZMod.val m) (Core.posOf cvT.levelParams cvT.type) = some l →
     (Ix.Kernel.Level.subst (List.range us.length) us l).isNeverZero = true →
     caps.eta = true ∧
@@ -493,7 +493,7 @@ structure DeclStoreFacts (c : Core.Ctx) : Prop where
 
 /-- Upgrade `ProjTableCoreFact` to the full projection-table conclusion read by `LoadFacts.projTables`
 and `LoadFacts.projTablesAt` using `StoreInv` (`ProjOkT`) and `TableBodies`. -/
-theorem projTableFull_of_core {c : Core.Ctx} {b : Bytes.Address} {i : F}
+theorem projTableFull_of_core {c : Core.Ctx} {b : Address64} {i : F}
     (hS : Ix.Kernel.Open.StoreInv c.env)
     (hTB : Ix.Kernel.Model.TableBodies c.env)
     (hcore : ProjTableCoreFact c b i)
@@ -610,7 +610,7 @@ theorem loadFacts_of_declStoreFacts {c : Core.Ctx} (hd : DeclStoreFacts c) :
     obtain ⟨_, blkBytes, _, cb, xs, ind, b', i',
       _, _, _, _, hhB, haB, hexB, _, hb'_rep, hidx_eq, _, _, hcb_info, hxs⟩ :=
       Ingress.inductRecord_raw_of_get_ci ev hg.2 ha hld
-    have hb_eq : b' = b := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb'_rep hblk
+    have hb_eq : b' = b := repAddress64Ref_inj hb'_rep hblk
     have hi_eq : i' = i := Value.field.inj hidx_eq.symm
     subst hb_eq hi_eq
     obtain ⟨lcB, hlcB, hgetB, _, _⟩ :=
@@ -689,10 +689,10 @@ theorem canonicalAt_sentinelEnv_of_envDecoded {E : Ixon.Env}
 (every other field of `Core.LoadFacts` is independent of `c.lim`). -/
 theorem loadFacts_withLim {c : Core.Ctx} (hl : Core.LoadFacts c) (lim' : Option Nat)
     (hguard : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-        (b : Bytes.Address) (i : F),
+        (b : Address64) (i : F),
       ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs →
       Core.Good { c with lim := lim' } cs →
-      Bytes.RepAddressRef Core.addrTy h b bp → ip = .field i →
+      RepAddress64Ref Core.addrTy h b bp → ip = .field i →
       ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat)
         (tbl : Ix.Kernel.ProjTable .anon),
         c.env.find? (c.κ (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) =
@@ -706,7 +706,7 @@ theorem loadFacts_withLim {c : Core.Ctx} (hl : Core.LoadFacts c) (lim' : Option 
             ZMod.val f < nF → us.length = tbl.levelParams.length →
             ObsFn W "KernelInfer::proj_guard" [rc, bp', .field i, .field f] hg rg hg' csg →
             Core.Good { c with lim := lim' } csg → Core.RCRep c.t lim' hg rc →
-            Bytes.RepAddressRef Core.addrTy hg b bp' →
+            RepAddress64Ref Core.addrTy hg b bp' →
             IxVM.Refinement.KernelLevels.RepKLevel hg' g rg →
             (∀ φ, Ix.Kernel.Level.eval φ
               (Ix.Kernel.Level.subst (List.range us.length) us g) = 0) →

@@ -28,7 +28,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 private theorem ite_shard_ok {c : Prop} [Decidable c] {t : VerifyShardOut}
     (h : (if c then ({ ok := 0, lastAcc := extZero } : VerifyShardOut) else t).ok = 1) :
@@ -152,7 +152,7 @@ theorem constraintsOk_of_verifyShard {e : Nat} {m : SysKey} {k : Key}
     (hok : (verifyShardWithFloor e m header shard p input lch fch z0 pins).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {beta gamma : GoldilocksExt3} (hb : ExtRel lch beta) (hg : ExtRel fch gamma)
-    {s : CertiFri.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
     (hsh : shard < 2 ^ 32)
     (hsz : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)

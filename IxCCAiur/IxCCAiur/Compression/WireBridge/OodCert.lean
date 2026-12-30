@@ -17,7 +17,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3
 
 /-- An array of three coordinates as a triple. -/
 def aOf (a : Array GoldilocksExt3) : T3 := ⟨tm (a.getD 0 0), tm (a.getD 1 0), tm (a.getD 2 0)⟩

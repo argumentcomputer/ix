@@ -242,7 +242,7 @@ theorem readbackByteArrayObs_static {m : Memory} {addr : Word} {cap : Nat}
 private theorem fromUTF8?_toByteArray_self (s : String) :
     String.fromUTF8? s.toByteArray = some s := by
   have h1 : String.fromUTF8 s.toByteArray s.isValidUTF8 = s := by cases s; rfl
-  simp [String.fromUTF8?, s.isValidUTF8, h1]
+  simp [String.fromUTF8?, s.isValidUTF8]
 
 theorem readbackString_static {m : Memory} {addr : Word} {cap : Nat} {s : String}
     (h : StaticArrayCell m addr cap (.bytes s.toByteArray.data.toList)) :

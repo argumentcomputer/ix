@@ -96,7 +96,7 @@ with the block's level and parameter counts and their bounds. -/
 theorem ctorSlots_of_member_lim (hbound : Bounded calls) (hS : LoadedReads.RunStore calls E₀)
     (hrec : BlockUnitRecord E₀ B cb ind)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim) :
-    ∃ b : Bytes.Address, Core.ixAddr b = B ∧ ind.lvls.toNat < 4294967296 ∧
+    ∃ b : Address64, Core.ixAddr b = B ∧ ind.lvls.toNat < 4294967296 ∧
       ind.params.toNat < 72057594037927936 ∧ ind.ctors.size < 72057594037927936 ∧
       ∀ j < ind.ctors.size,
         CtorSlotLoaded calls b ((0 : Nat) : F) j ind.lvls.toNat ind.params.toNat := by
@@ -180,7 +180,7 @@ theorem ctorSlots_of_member_lim (hbound : Bounded calls) (hS : LoadedReads.RunSt
           (ev75_sh.heap_extends.trans ev145_sh.heap_extends)))
       have hsub_ctors : ∀ cl ∈ cs135, cl ∈ calls := fun cl hcl =>
         hsub_sh cl (by rw [hc225]; simp [hcl])
-      have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_63 hbp_m
+      have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to_63 hbp_m
       exact native_ctor_slots hnc ind.ctors.size 0 (by omega) rfl rfl hsub_ctors hbp ev137 j
         (Nat.zero_le _) hj
   | .Induct_other_other (hv1240 := hv_ind) (hne1975 := hne_u) .. =>
@@ -220,7 +220,7 @@ theorem ctorSlots_of_member_lim (hbound : Bounded calls) (hS : LoadedReads.RunSt
                 (e_1736.trans ev_rsl.heap_extends))))))))))))
     have hsub_mc : ∀ cl ∈ cs_mc, cl ∈ calls := fun cl hcl =>
       hsub_chk cl (by rw [hc]; simp [hcl])
-    have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_1688 hbp_m
+    have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to_1688 hbp_m
     exact modeled_ctor_slots hnc ind.ctors.size 0 (by omega) rfl rfl hsub_mc hbp ev_mc j
       (Nat.zero_le _) hj
 

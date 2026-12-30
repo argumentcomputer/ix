@@ -16,7 +16,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire WireBridge
-open CertiFri.P3.ByteOracle CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 /-- Everything checked locally before using the sampling guarantee. -/
 structure Execution (s : Source F) (kb : ByteArray) (tbl : FlatIxvmTables)

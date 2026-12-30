@@ -37,8 +37,8 @@ strictly `[propext, Classical.choice, Quot.sound]`.
 
 namespace Ix.Cert.Compression.StarkShrinker
 
-open CertiFri.Oracle
-open CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle
+open Cryptix.CertiFRI.Oracle.OracleComp
 open Ix.Cert.Aggr.MonolithicRom
 open Ix.Cert.Compression.Plonkish
 open Ix.Cert.Compression.Foreign
@@ -107,7 +107,7 @@ def Blake3Domain.context : Blake3Domain → Option String
   | .zkVerifyingKey     => some "multi-stark/v6-zk/vk"
 
 /-- Precomputed 8-word BLAKE3 chaining value (`BLAKE3_IV` for `plain`, or the exact
-`derive_key` context key matching `domain_blake3.rs` and `CertiFriP3/DomainSep.lean`). -/
+`derive_key` context key matching `domain_blake3.rs` and `Cryptix.CertiFRI.P3/DomainSep.lean`). -/
 def Blake3Domain.keyWords : Blake3Domain → Blake3KeyWords
   | .plain =>
     ⟨0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
@@ -404,7 +404,7 @@ theorem negControl_shrinker_v6_rejects_v5 :
 /-- Rejects quadratic extension `Fp^2` (`extDegree = 2`, which fails 128-bit field soundness). -/
 theorem negControl_shrinker_v6_rejects_fp2 :
     ¬ StarkShrinkerV6ProfileOk { v6ShrinkerUd128 with extDegree := 2 } ∧
-    CertiFri.P3.Goldilocks.order ^ 2 < 2 ^ 128 :=
+    Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 < 2 ^ 128 :=
   ⟨fun h => by have := h.2.1; simp at this, negControl_fp2_below_128.1⟩
 
 /-- Rejects 32-byte `BLAKE3-256` (classical-only) and retired 48-byte `BLAKE3-XOF48`

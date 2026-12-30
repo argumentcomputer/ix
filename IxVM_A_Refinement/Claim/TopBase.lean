@@ -573,7 +573,7 @@ theorem load_role_ctx_lim_spec {V : View} {extra : List ByteArray}
     (hb : BaseSeams.addr h x_binding b.address)
     (ev : ObsFn W "KernelRoles::load_role_ctx"
       [x_binding, x_v,
-       .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []] h r h' calls) :
+       .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧
       ((x_v = .field 3 ∧ RCLimRep t b.address (some 77) h' r) ∨

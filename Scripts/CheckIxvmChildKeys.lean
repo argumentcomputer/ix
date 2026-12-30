@@ -14,7 +14,7 @@ open Ix.Cli.FormalKeys Refine.EndToEnd.CompiledIxVMAggrExecution
 
 example : childWidth 0 = 10 ∧ childWidth 1 = 18 := by decide
 
-open CertiFri.P3.Wire Ix.Cert.MultiStark.Pinned
+open Cryptix.CertiFRI.P3.Wire Ix.Cert.MultiStark.Pinned
 
 /-- Each circuit can be checked independently. Queue every circuit before
 joining the results so one costly weight calculation cannot block the rest. -/
@@ -227,31 +227,31 @@ keys already differ in circuit count or verifying-key digest. Provably equal to
 `CompiledIxVMAggrChecks.checkKeys` for all keys. -/
 private def checkKeysFast (kA kV : Key) : Bool :=
   oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
-    (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
-    (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+    (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+    (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
     (kA.circuits.size != kV.circuits.size || kA.vkDigest != kV.vkDigest ||
-      ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
-       (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
+      ((encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+       (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
 
 theorem checkKeysFast_eq (kA kV : Key) :
     checkKeysFast kA kV = Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV := by
   unfold checkKeysFast Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys
   change
     (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
-      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
-      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
       (kA.circuits.size != kV.circuits.size || kA.vkDigest != kV.vkDigest ||
-        ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
-         (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))) =
+        ((encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+         (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default)).data))) =
     (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
-      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
-      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
-      ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
-       (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+      ((encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+       (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
   cases hca : oneCommitFast kA <;> cases hcv : oneCommitFast kV <;>
     cases hwa : kA.wireOk <;> cases hwv : kV.wireOk <;>
-    cases hka : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check <;>
-    cases hkv : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check <;>
+    cases hka : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check <;>
+    cases hkv : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check <;>
     simp only [Bool.false_and, Bool.true_and]
   apply Bool.eq_iff_iff.mpr
   constructor
@@ -259,10 +259,10 @@ theorem checkKeysFast_eq (kA kV : Key) :
     simp only [Bool.or_eq_true, bne_iff_ne] at h ⊢
     intro hEq
     have hDec := congrArg decodeKey (ByteArray.ext hEq)
-    rw [CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwa) hka default,
-        CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwv) hkv default] at hDec
-    have hKey : CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default =
-        CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default := Option.some.inj hDec
+    rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwa) hka default,
+        Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwv) hkv default] at hDec
+    have hKey : Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default =
+        Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default := Option.some.inj hDec
     rcases h with (hSz | hDig) | hNe
     · exact hSz (congrArg (fun k => k.circuits.size) hKey)
     · exact hDig (congrArg (fun k => k.vkDigest) hKey)
@@ -279,8 +279,8 @@ already validated by `decodeKey`. -/
 private def checkKeysDecodedFast (kA kV : Key) : Bool :=
   oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
     (kA.circuits.size != kV.circuits.size || kA.vkDigest != kV.vkDigest ||
-      ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
-       (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
+      ((encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+       (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
 
 private theorem checkKeysDecodedFast_eq {kA kV : Key}
     (hA : kA.check = true) (hV : kV.check = true) :
@@ -295,13 +295,13 @@ private theorem checkKeysDecodedFast_eq {kA kV : Key}
     | true =>
       obtain ⟨rA, hrA⟩ := oneCommitFast_spec hca
       obtain ⟨rV, hrV⟩ := oneCommitFast_spec hcv
-      have hchkA : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check = true := by
-        rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check kA default rA,
-            CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hrA]
+      have hchkA : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check = true := by
+        rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_check kA default rA,
+            Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hrA]
         exact hA
-      have hchkV : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check = true := by
-        rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check kV default rV,
-            CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hrV]
+      have hchkV : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check = true := by
+        rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_check kV default rV,
+            Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hrV]
         exact hV
       simp [hchkA, hchkV]
 
@@ -370,16 +370,16 @@ theorem checkStaticPolicyFast_eq (s : Source MultiStark.F) (kb vkA : ByteArray)
         unfold Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys
         change
           (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
-            (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
-            (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
-            ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
-             (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data)) =
+            (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+            (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+            ((encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+             (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default)).data)) =
           (oneCommitFast kA && oneCommitFast kV &&
             (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
-              (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
-              (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
-              ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
-               (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data)))
+              (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+              (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+              ((encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+               (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith kV default)).data)))
         cases oneCommitFast kA <;> cases oneCommitFast kV <;> simp
       rw [hFixedKey]
       conv_lhs => rw [hOne, hRead]

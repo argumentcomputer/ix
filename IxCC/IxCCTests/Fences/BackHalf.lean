@@ -59,7 +59,7 @@ verbatim. -/
 /-- info: 'IxCC.Lir.SamePerms.trans' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Lir.SamePerms.trans
 
-/-- info: 'IxCC.Lir.write?_perms' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lir.write?_perms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.write?_perms
 
 /-- info: 'IxCC.Lir.Stmt.exec_perms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -80,10 +80,10 @@ verbatim. -/
 /-- info: 'IxCC.Lir.eval_perms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.eval_perms
 
-/-- info: 'IxCC.Rt.Proof.Region.lir' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.Region.lir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.Region.lir
 
-/-- info: 'IxCC.Rt.Proof.lirRegion_at' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.lirRegion_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.lirRegion_at
 
 /-- info: 'IxCC.Rt.Proof.cxInit_cases_lir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -101,10 +101,10 @@ verbatim. -/
 /-- info: 'IxCC.Rt.lower_refines_lir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.lower_refines_lir
 
-/-- info: 'IxCC.Rt.SameReadable.read?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.SameReadable.read?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.SameReadable.read?
 
-/-- info: 'IxCC.Rt.readback_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.readback_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readback_congr
 
 /-- info: 'IxCC.Rt.Proof.lookup_map' does not depend on any axioms -/
@@ -122,7 +122,7 @@ verbatim. -/
 /-- info: 'IxCC.Rt.Proof.lower_root_conv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.lower_root_conv
 
-/-- info: 'IxCC.Rt.Proof.split_params_conv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Rt.Proof.split_params_conv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.split_params_conv
 
 /-- info: 'IxCC.Rt.Proof.function_params' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -131,16 +131,16 @@ verbatim. -/
 /-- info: 'IxCC.Rt.Proof.lower_root_func' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.lower_root_func
 
-/-- info: 'IxCC.X86.ObjectEval.call_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.ObjectEval.call_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.call_mono
 
-/-- info: 'IxCC.X86.Program.wellFormed_withEntry' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Program.wellFormed_withEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Program.wellFormed_withEntry
 
-/-- info: 'IxCC.X86.Checked.withEntry_program' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Checked.withEntry_program' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Checked.withEntry_program
 
-/-- info: 'IxCC.X86.Stream.Valid.withEntry' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Stream.Valid.withEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Stream.Valid.withEntry
 
 /-- info: 'IxCC.X86.ELF.Valid.symbol_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -158,10 +158,10 @@ verbatim. -/
 /-- info: 'IxCC.X86.ObjectEval.call_sim_of_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.call_sim_of_ends
 
-/-- info: 'IxCC.X86.Linked.call_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Linked.call_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Linked.call_mono
 
-/-- info: 'IxCC.X86.Linked.lang_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Linked.lang_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Linked.lang_run
 
 /-- info: 'IxCC.X86.Layout.Proof.reach_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -182,7 +182,7 @@ verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.transport_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.transport_at
 
-/-- info: 'IxCC.Xv.Stacking.Proof.wellFormedK_withEntry' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.wellFormedK_withEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wellFormedK_withEntry
 
 /-- info: 'IxCC.Xv.Stacking.Proof.export_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -212,10 +212,10 @@ verbatim. -/
 /-- info: 'IxCC.Backend.select_withMain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.select_withMain
 
-/-- info: 'IxCC.Backend.applyProgram_withMain' depends on axioms: [propext] -/
+/-- info: 'IxCC.Backend.applyProgram_withMain' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Backend.applyProgram_withMain
 
-/-- info: 'IxCC.Backend.validate_withMain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Backend.validate_withMain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.validate_withMain
 
 /-- info: 'IxCC.Backend.xl_sim_select' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -245,49 +245,49 @@ verbatim. -/
 /-- info: 'IxCC.Backend.select_func' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.select_func
 
-/-- info: 'IxCC.Backend.apply_func' depends on axioms: [propext] -/
+/-- info: 'IxCC.Backend.apply_func' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Backend.apply_func
 
-/-- info: 'IxCC.Backend.validate_func' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Backend.validate_func' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.validate_func
 
 /-- info: 'IxCC.Backend.xl_func' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.xl_func
 
-/-- info: 'IxCC.X86.Driver.Ok.ctx_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.Ok.ctx_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.Ok.ctx_toNat
 
-/-- info: 'IxCC.X86.Driver.Ok.ctx_sub64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.Ok.ctx_sub64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.Ok.ctx_sub64
 
-/-- info: 'IxCC.X86.Driver.Ok.ctx48_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.Ok.ctx48_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.Ok.ctx48_toNat
 
-/-- info: 'IxCC.X86.Driver.Ok.region_addr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.Ok.region_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.Ok.region_addr
 
-/-- info: 'IxCC.X86.Driver.Ok.ctx48_addr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.Ok.ctx48_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.Ok.ctx48_addr
 
-/-- info: 'IxCC.X86.Driver.Ok.sp_addr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.Ok.sp_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.Ok.sp_addr
 
-/-- info: 'IxCC.X86.Driver.regionOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.regionOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.regionOk
 
-/-- info: 'IxCC.X86.Driver.lirRegion' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.lirRegion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.lirRegion
 
-/-- info: 'IxCC.X86.Driver.mem_readable' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Driver.mem_readable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.mem_readable
 
-/-- info: 'IxCC.X86.Driver.mem_writable' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Driver.mem_writable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.mem_writable
 
 /-- info: 'IxCC.X86.Driver.slot_wordAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.slot_wordAt
 
-/-- info: 'IxCC.X86.Driver.mem_bytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.mem_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.mem_bytes
 
 /-- info: 'IxCC.X86.Driver.budget_wordAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -299,28 +299,28 @@ verbatim. -/
 /-- info: 'IxCC.X86.Driver.entryBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.entryBase
 
-/-- info: 'IxCC.X86.Driver.initBytes_budget' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.initBytes_budget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.initBytes_budget
 
 /-- info: 'IxCC.X86.Driver.entryBase_init' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.entryBase_init
 
-/-- info: 'IxCC.X86.Driver.wrapperArgs_words' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Driver.wrapperArgs_words' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.wrapperArgs_words
 
 /-- info: 'IxCC.X86.Driver.argsFit_words' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.argsFit_words
 
-/-- info: 'IxCC.X86.Driver.wrapperArgs_nat' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Driver.wrapperArgs_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.wrapperArgs_nat
 
-/-- info: 'IxCC.X86.Driver.argsFit_nat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.argsFit_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.argsFit_nat
 
-/-- info: 'IxCC.X86.Driver.exists_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Driver.exists_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Driver.exists_ok
 
-/-- info: 'IxCC.Backend.region_not_entryBase' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Backend.region_not_entryBase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Backend.region_not_entryBase
 
 /-- info: 'IxCC.Recheck.front_refines_lir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -341,7 +341,7 @@ verbatim. -/
 /-- info: 'IxCC.Recheck.run_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.run_parts
 
-/-- info: 'IxCC.Recheck.fir_exports_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.fir_exports_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.fir_exports_lt
 
 /-- info: 'IxCC.Recheck.runLir_exports_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -356,13 +356,13 @@ verbatim. -/
 /-- info: 'IxCC.Recheck.lifted_final' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.lifted_final
 
-/-- info: 'IxCC.Recheck.natWords_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.natWords_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.natWords_eq
 
 /-- info: 'IxCC.Recheck.natWords_none' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.natWords_none
 
-/-- info: 'IxCC.Recheck.observe_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.observe_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.observe_eq
 
 /-- info: 'IxCC.Recheck.call_sim_linked' depends on axioms: [propext, Classical.choice, Quot.sound] -/

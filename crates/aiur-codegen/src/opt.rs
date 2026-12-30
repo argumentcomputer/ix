@@ -2664,26 +2664,72 @@ pub(crate) fn compute_stack_plan(funcs: &[OptFunction]) -> StackPlan {
 }
 
 /// Identify functions whose memo tables or bodies are heavy enough (recursive,
-/// deep acyclic stack, or touching ROM via `Load`/`Store`) that software
-/// `prefetch_call` is worthwhile. Tiny leaf arithmetic/codec helpers whose
-/// small tables fit in L2/L3 cache are excluded so we do not waste cycles or
-/// code size hashing keys for cache-hot helpers.
+/// deep acyclic stack, touching ROM via `Load`/`Store`, executing wide-domain
+/// arithmetic hints like `BytesLe`/`IxccDivMod`, or transitively calling heavy
+/// helpers) that software `prefetch_call` is worthwhile. Tiny cache-hot leaf
+/// helpers (like 2-op field addition) stay excluded so we do not waste cycles
+/// hashing keys for L1-resident helpers.
 pub(crate) fn compute_heavy_callees(
   funcs: &[OptFunction],
   stack_plan: &StackPlan,
+  program: &aiur::Program,
 ) -> Vec<bool> {
-  funcs
+  use aiur::native::DirectHint;
+  let n = funcs.len();
+  let mut heavy: Vec<bool> = funcs
     .iter()
     .enumerate()
     .map(|(id, f)| {
-      !stack_plan.skip_grow[id]
-        || f.blocks.iter().any(|b| {
-          b.ops
-            .iter()
-            .any(|op| matches!(op, OptOp::Load { .. } | OptOp::Store { .. }))
+      if f.inputs == 0 {
+        return false;
+      }
+      if !stack_plan.skip_grow[id] {
+        return true;
+      }
+      let source_code = &program.functions[id].code;
+      f.blocks.iter().any(|b| {
+        b.ops.iter().any(|op| match op {
+          OptOp::Load { .. } | OptOp::Store { .. } => true,
+          OptOp::Hint { pc, .. } => matches!(
+            source_code.get(*pc).and_then(DirectHint::match_instruction),
+            Some(
+              DirectHint::BytesLe
+                | DirectHint::IxccDivMod
+                | DirectHint::IxccDivMod64
+                | DirectHint::U32Add
+                | DirectHint::U32Add3
+                | DirectHint::U32Sub
+                | DirectHint::U32Lt
+            )
+          ),
+          _ => false,
         })
+      })
     })
-    .collect()
+    .collect();
+
+  // Propagate heaviness to callers of heavy wide-domain functions (e.g.
+  // `divmod_56`, `xor32`, `add64_32`, `mix64_32`), keeping `inputs == 0`
+  // functions non-heavy.
+  let mut changed = true;
+  while changed {
+    changed = false;
+    for (id, f) in funcs.iter().enumerate() {
+      if heavy[id] || f.inputs == 0 {
+        continue;
+      }
+      let calls_heavy = f.blocks.iter().any(|b| {
+        b.ops.iter().any(|op| {
+          matches!(op, OptOp::Call { function, .. } if *function < n && heavy[*function])
+        })
+      });
+      if calls_heavy {
+        heavy[id] = true;
+        changed = true;
+      }
+    }
+  }
+  heavy
 }
 
 /// A prefetch scheduled to be emitted inside a basic block or call wrapper.
@@ -2722,13 +2768,14 @@ pub(crate) fn block_early_prefetches(
   let ops = &blocks[bid].ops;
   let mut early = BTreeMap::<Option<usize>, Vec<PrefetchSpec>>::new();
   let mut written = std::collections::HashMap::<usize, usize>::new();
-  let mut last_miss: Option<usize> = None;
+  let mut miss_history: Vec<usize> = Vec::new();
   let mut writes = Vec::new();
   let mut seen_ops: Vec<(PrefetchSpec, Option<usize>)> = Vec::new();
 
-  // 1. Intra-block prefetches, scheduled right before the immediately preceding
-  //    miss (`1-miss-ahead`) so prefetched lines stay hot in L1/L2 instead of
-  //    being evicted across several earlier recursive calls.
+  // 1. Intra-block prefetches: schedule independent `Call` prefetches up to
+  //    4 misses ahead (overlapping 4–5 DRAM `RowIndex` fetches in parallel in
+  //    straight-line blocks like `xor32` / `divmod_56` / `add64_32`), and
+  //    `Load` prefetches 1 miss ahead so prefetched lines stay hot in L1/L2.
   for (pos, op) in ops.iter().enumerate() {
     let (spec_opt, miss_vals): (Option<PrefetchSpec>, Option<&[Val]>) = match op
     {
@@ -2760,8 +2807,17 @@ pub(crate) fn block_early_prefetches(
         let already_seen = seen_ops.iter().any(|(prev_spec, prev_ready)| {
           spec_same_target(prev_spec, &spec) && *prev_ready == ready
         });
+        let anchor = if matches!(spec, PrefetchSpec::Call { .. }) {
+          let lookback = miss_history.len().saturating_sub(4);
+          miss_history[lookback..]
+            .iter()
+            .copied()
+            .find(|&pm| ready.is_none_or(|r| r < pm))
+        } else {
+          miss_history.last().copied()
+        };
         if !already_seen
-          && let Some(prev_miss) = last_miss
+          && let Some(prev_miss) = anchor
           && ready.is_none_or(|r| r < prev_miss)
         {
           let before_prev = prev_miss.checked_sub(1);
@@ -2778,7 +2834,7 @@ pub(crate) fn block_early_prefetches(
         }
         seen_ops.push((spec, ready));
       }
-      last_miss = Some(pos);
+      miss_history.push(pos);
     }
     op_writes_regs(op, &mut writes);
     for &r in &writes {
@@ -2786,7 +2842,7 @@ pub(crate) fn block_early_prefetches(
     }
   }
 
-  let Some(last_miss_pos) = last_miss else {
+  let Some(&last_miss_pos) = miss_history.last() else {
     return early;
   };
   let mut raw_succs = Vec::new();
@@ -2916,7 +2972,7 @@ pub(crate) fn call_wrapper_entry_prefetches(
       OptOp::Call { function, args, .. } => {
         if is_heavy[*function]
           && args.iter().all(|&v| is_entry_val(v))
-          && (args.len() == 1 || !skip_grow)
+          && (args.len() <= 2 || !skip_grow)
         {
           out.push(PrefetchSpec::Call {
             function: *function,

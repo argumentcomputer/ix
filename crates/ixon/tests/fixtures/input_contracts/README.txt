@@ -1,7 +1,7 @@
 Input-mode fixtures: six reference-free definitions in Ixon v5
 
 Each fixture is a complete .ixe envelope (version 4, no role binding) of
-131 bytes holding one record: the definition `fun (x : Prop) => x : Prop ->
+227 bytes (64-byte B2M16 addresses) holding one record: the definition `fun (x : Prop) => x : Prop ->
 Prop`, constructed directly as Ixon data (lvls 0, universe table [zero]). Its
 binder-data section has one block per root, each with one `never` node: the
 `all` binder of the type (root 0) and the `lam` binder of the value (root 1).

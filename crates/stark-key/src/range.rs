@@ -86,14 +86,14 @@ pub fn ext_bytes(value: ExtVal3) -> Vec<u8> {
 }
 
 /// A range node's statement:
-/// `tag ‖ blake3(preamble)(32) ‖ lo(u64 LE) ‖ hi(u64 LE) ‖ residual(24)`.
+/// `tag ‖ B2M16(preamble)(64) ‖ lo(u64 LE) ‖ hi(u64 LE) ‖ residual(24)`.
 pub fn range_statement(
-  preamble_digest: &[u8; 32],
+  preamble_digest: &[u8; 64],
   lo: usize,
   hi: usize,
   residual: ExtVal3,
 ) -> Vec<u8> {
-  let mut bytes = Vec::with_capacity(73);
+  let mut bytes = Vec::with_capacity(105);
   bytes.push(RANGE_STATEMENT_TAG);
   bytes.extend_from_slice(preamble_digest);
   bytes.extend((lo as u64).to_le_bytes());
@@ -109,17 +109,17 @@ mod tests {
 
   #[test]
   fn statement_layout_is_fixed_width() {
-    let digest = [7u8; 32];
+    let digest = [7u8; 64];
     let residual =
       ExtVal3::new([G::from_u64(5), G::from_u64(9), G::from_u64(13)]);
     let bytes = range_statement(&digest, 3, 11, residual);
-    assert_eq!(bytes.len(), 73);
+    assert_eq!(bytes.len(), 105);
     assert_eq!(bytes[0], RANGE_STATEMENT_TAG);
-    assert_eq!(&bytes[1..33], &digest);
-    assert_eq!(&bytes[33..41], &3u64.to_le_bytes());
-    assert_eq!(&bytes[41..49], &11u64.to_le_bytes());
-    assert_eq!(&bytes[49..57], &5u64.to_le_bytes());
-    assert_eq!(&bytes[57..65], &9u64.to_le_bytes());
-    assert_eq!(&bytes[65..73], &13u64.to_le_bytes());
+    assert_eq!(&bytes[1..65], &digest);
+    assert_eq!(&bytes[65..73], &3u64.to_le_bytes());
+    assert_eq!(&bytes[73..81], &11u64.to_le_bytes());
+    assert_eq!(&bytes[81..89], &5u64.to_le_bytes());
+    assert_eq!(&bytes[89..97], &9u64.to_le_bytes());
+    assert_eq!(&bytes[97..105], &13u64.to_le_bytes());
   }
 }

@@ -65,7 +65,7 @@ theorem natMap_get?_map {α β : Type} (f : α → β) :
     ∀ (m : Src.NatMap α) (k : Nat), (m.map f).get? k = (m.get? k).map f
   | .leaf, _ => rfl
   | .node v z o, k => by
-    unfold Src.NatMap.map Src.NatMap.get?
+    simp only [Src.NatMap.map, Src.NatMap.get?_node_eq]
     split
     · rfl
     · split

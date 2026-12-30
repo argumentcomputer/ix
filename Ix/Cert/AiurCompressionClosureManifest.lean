@@ -38,19 +38,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.AiurCompression.negControl_policy_key_and_stage_tampering,
   ``Ix.Cert.AiurCompression.negControl_bls12381_torsion_rejected,
   ``Ix.Cert.AiurCompression.compressWrapProgram_exact_pinned,
-  ``Ix.Cert.AiurCompression.compressGLProgram_exact_pinned,
-  ``Ix.Cert.AiurCompression.kzgPackedTerminal_exact_pinned,
-  ``Ix.Cert.AiurCompression.compressBN_exact_pinned,
-  ``Ix.Cert.AiurCompression.compressBNPacked_exact_pinned,
-  ``Ix.Cert.AiurCompression.kzgPackedDeserialize_exact_pinned,
-  ``Ix.Cert.AiurCompression.finalSource_ok_spec,
-  ``Ix.Cert.AiurCompression.compressGLFixedSource_exact_pinned,
-  ``Ix.Cert.AiurCompression.compressGLFixedProgram_exact_pinned,
-  ``Ix.Cert.AiurCompression.narrowFixedSource_exact_pinned,
-  ``Ix.Cert.AiurCompression.narrowFixedProgram_exact_pinned,
-  ``Ix.Cert.AiurCompression.finalNarrowSource_ok_spec,
-  ``Ix.Cert.AiurCompression.finalNarrowProgram_ok_spec,
-  ``Ix.Cert.AiurCompression.exactPin_rejects_dropped_anchor_check,
   ``Ix.Cert.AiurCompression.moduleFunctionsExactPinned_implies_digest_eq,
   ``Ix.Cert.AiurCompression.validateFinalNarrowConfig_ok_spec,
   ``Ix.Cert.AiurCompression.narrowFixedBLSSource_exact_pinned,
@@ -181,7 +168,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/aiur-compression-closure-m
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/aiur-compression-closure-manifest.txt`. -/
-def pinnedDigest : String := "79c59fc221018e5ee39ac499752aa99f44c525300414172b76d2f361d635839f"
+def pinnedDigest : String := "e63956a7cc49df4361c14a0808e322457432ab4e8adf0b0ef6b0c515abb54453"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that `roots` matches the exact set of constants

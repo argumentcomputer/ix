@@ -66,7 +66,7 @@ private def dumpPropagation (source : Generic.Source F) (entries : List String) 
   IO.FS.createDirAll directory
   for (name, symbol) in [("put_expr", "IxonSerialize::put_expr"),
       ("get_expr", "IxonDeserialize::get_expr"),
-      ("blake3_compress", "Blake3::compress")] do
+      ("blake2b512_compress", "Blake2b512::compress")] do
     let some functionDecl := inlined.program.findFunction? symbol
       | throw (IO.userError s!"missing function {name}")
     let start ← IO.monoMsNow

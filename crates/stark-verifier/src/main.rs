@@ -1,10 +1,12 @@
-//! Standalone CPU-only CLI for the Aiur recursive STARK verifier (zero CUDA or
-//! `ix-prover` linkage under default features; Protocol `v6` / `v6-zk` wrapper
-//! and statistics tooling).
+//! Standalone CPU-only CLI for the Aiur recursive STARK verifier test harness
+//! (`Scripts/CheckFormal.lean` / `IX_STARK_HOST`; zero CUDA or `ix-prover`
+//! linkage under default features).
 //!
-//! Supports `invocation`, `fixture`, `key`, `statistics`, `execute`/`test`/
-//! `prove`/`verify`, `aggr-envelope`, and `wrap-*` (`compress_wrap_cli`)
-//! subcommands.
+//! Note: Legacy Protocol `v6` (`GoldilocksBlake3V6Config`, `Fp^3` + BLAKE3) was
+//! retired for production Ix 0.6.0 proofs (use Pure Protocol `v7` `F9 00`/`F9 02`
+//! + Option D2 `CertiWHIR` `F9 04`/`F9 05` via `ix` / `ix-prover`). This binary
+//! retains legacy `v6` `fixture`/`prove`/`verify`/`wrap-*` modes solely for
+//! standalone recursive-verifier regression suites and statistics tooling.
 
 use aiur::{
   artifact::Package,
@@ -86,6 +88,9 @@ fn fixture(
     lookups: vec![Lookup::pull(one, message)],
     ..Default::default()
   }];
+  eprintln!(
+    "note: generating legacy Protocol v6 test fixture for standalone recursive-verifier checks (not a production Pure Protocol v7 proof)"
+  );
   let (system, pk) = System::new(
     GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     inputs,
@@ -619,7 +624,7 @@ fn ranges(cli: &[String]) -> Result<(), Box<dyn Error>> {
   }
   std::fs::create_dir_all(out)?;
   let preamble = preamble_bytes(&proof)?;
-  let digest = blake3::hash(&preamble);
+  let digest = ix_common::address::Address::hash(&preamble);
   std::fs::write(out.join("preamble.bin"), preamble)?;
   let mut specs = Vec::new();
   let mut layer = Vec::new();

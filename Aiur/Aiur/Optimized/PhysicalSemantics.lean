@@ -113,8 +113,9 @@ theorem Chip.agree {chip : Chip F} {a b : Var → F}
   refine ⟨and_congr constraints (forall_congr' fun lookup => forall_congr' (memory lookup)), ?_, ?_⟩
   · simp only [Chip.conclusion, List.map_congr_left inputs, output]
   · apply List.filterMap_congr
-    intro send member
-    simp only [(sends send member).1, (sends send member).2]
+    · rfl
+    · intro send member
+      simp only [(sends send member).1, (sends send member).2]
 
 omit [Field F] [DecidableEq F] in
 theorem Chip.wellFormed_variables {chip : Chip F} (formed : chip.wellFormed = true) :

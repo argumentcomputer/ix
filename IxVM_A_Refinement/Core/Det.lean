@@ -146,9 +146,9 @@ theorem bytes_det {h : Heap F} {b₁ b₂ : List UInt8} {p : SourceValue F}
     b₁ = b₂ :=
   Bytes.repByteStream_inj U32.Goldilocks.compatible r₁ r₂
 
-theorem addr_det {h : Heap F} {a₁ a₂ : Bytes.Address} {p : SourceValue F}
-    (r₁ : Bytes.RepAddressRef addrTy h a₁ p) (r₂ : Bytes.RepAddressRef addrTy h a₂ p) : a₁ = a₂ :=
-  IxVMRep.repAddressRef_det U32.Goldilocks.compatible r₁ r₂
+theorem addr_det {h : Heap F} {a₁ a₂ : Address64} {p : SourceValue F}
+    (r₁ : RepAddress64Ref addrTy h a₁ p) (r₂ : RepAddress64Ref addrTy h a₂ p) : a₁ = a₂ :=
+  repAddress64Ref_inj r₁ r₂
 
 /-- Two cells at one address are one value. -/
 theorem cell_eq {h : Heap F} {addr : Nat} {v₁ v₂ : SourceValue F}

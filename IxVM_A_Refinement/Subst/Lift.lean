@@ -69,6 +69,14 @@ theorem g_expr_lift_let (κ : _root_.Address → KKey) {args : List (SourceValue
     rw [val_succ32 hc0, show ZMod.val c + 1 + s₁ = ZMod.val c + s₁ + 1 by omega] at x3
     exact tm_store_letE ((x1.mono e2.heap_extends).mono e3.heap_extends) (x2.mono e3.heap_extends) x3
 
+/-- The comparison answered non-zero (hence `1`, so `<`). -/
+theorem ltf_ne_zero {x y : F} {v : SourceValue F}
+    (hr : v = .field (if ZMod.val x < ZMod.val y then 1 else 0)) (hne : v ≠ .field 0) :
+    ZMod.val x < ZMod.val y := by
+  by_contra h
+  simp [h] at hr
+  exact hne hr
+
 theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelSubst::expr_lift" args h r h' calls) (ih : GIH κ calls) :
@@ -76,14 +84,14 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
   intro e s c hargs bd hs
   subst hargs
   match Obs.«KernelSubst::expr_lift».obs ev with
-  | .n0 (hv14 := hv) (he16 := hr) (he17 := he) .. =>
+  | .n0 hv hr he _ =>
     subst hr he
     injection hv with hv; subst hv
     intro s₁ s₂ hsum d Γ E hE
     rw [ZMod.val_zero] at hsum
     obtain ⟨rfl, rfl⟩ : s₁ = 0 ∧ s₂ = 0 := by omega
     exact hE
-  | .other_n0 (ev36 := e1) (ev59 := e2) (he81 := hr) (he82 := he) (hc83 := hc) .. =>
+  | .other_n0 _ _ _ _ _ _ e1 e2 hr he hc =>
     subst hc hr he
     obtain ⟨rfl, sl⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', y, hc', hy, -, -, hr, rfl⟩ := ltf e2
@@ -94,13 +102,12 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     rw [hb] at hy; injection hy with hy; subst hy
     rw [val_natCast (lt_mod_of_le_idx b1)] at hge
     exact (lb (by omega)).2.2 (d + s₂) Γ (ZMod.val c + s₁) (by omega)
-  | .other_n1_BVar (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_zxuqhldl := hr)
-      (hm_jxognspy := hm) (op_ddurrpyr := op) (hc_tssuzvdf := hc) .. =>
+  | .other_other_BVar _ _ _ _ _ _ _ _ _ e1 e2 hne ld hr hm op hc =>
     subst hc hr hm
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', y, hc', hy, -, hy32, hr', rfl⟩ := ltf e2
     injection hc' with hc'; subst hc'
-    have hlt := ltf_one hr'.symm
+    have hlt := ltf_ne_zero hr' hne
     intro s₁ s₂ hsum d Γ E hE
     obtain ⟨i, rfl, hsm, hcase⟩ := Tm.bvar_of_load hE ld
     obtain ⟨-, hlbr⟩ := expr_lbr_bvar_val ld e1
@@ -112,8 +119,7 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     rcases hcase with ⟨hlt', _⟩ | ⟨hk, hd, rfl⟩
     · omega
     · exact tm_store_bvarFree_eq (by omega) (by omega) (by omega) (by rw [hv]; unfold fvIdx; omega)
-  | .other_n1_App (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_lhthkmdy := hr)
-      (hm_lkqgdqjj := hm) (ev_dldoddhd := e3) (ev_bretmskq := e4) (hc_dlddceds := hc) .. =>
+  | .other_other_App _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 e4 hc =>
     subst hc hr hm
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', _, hc', _, _, _, _, rfl⟩ := ltf e2
@@ -124,9 +130,7 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     have sa := ih.get .expr_lift lt_calls e4 _ _ _ rfl (bounded_sub sub_calls bd) hs s₁ s₂ hsum d Γ Ea
       (ha.mono e3.heap_extends)
     exact Tm.store_app (sf.mono e4.heap_extends) sa
-  | .other_n1_Lam (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_eawjwxzg := hr)
-      (hm_fjzjufvc := hm) (ev_dinjqkux := e3) (op_vzhxvrtx := op) (ev_jjaxcdue := e4)
-      (hc_zxxtlxny := hc) .. =>
+  | .other_other_Lam _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
     subst hc hr hm
     rw [add_ok op] at e4
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -139,9 +143,7 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
       (by rw [val_succ32 hc32]; exact hb.mono e3.heap_extends)
     rw [val_succ32 hc32, show ZMod.val c + 1 + s₁ = ZMod.val c + s₁ + 1 by omega] at sb
     exact tm_store_lam (st.mono e4.heap_extends) sb (hl.mono (e3.heap_extends.trans e4.heap_extends))
-  | .other_n1_Forall (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wljmpcwa := hr)
-      (hm_lnuidxgg := hm) (ev_hgsapotx := e3) (op_glxuasev := op) (ev_gssmelog := e4)
-      (hc_wnqbyufa := hc) .. =>
+  | .other_other_Forall _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
     subst hc hr hm
     rw [add_ok op] at e4
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -155,8 +157,7 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     rw [val_succ32 hc32, show ZMod.val c + 1 + s₁ = ZMod.val c + s₁ + 1 by omega] at sb
     exact tm_store_forallE (st.mono e4.heap_extends) sb
       (hl.mono (e3.heap_extends.trans e4.heap_extends))
-  | .other_n1_Let (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (ev_gowysupi := e3)
-      (hc_imonhfda := hc) .. =>
+  | .other_other_Let _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld e3 hc =>
     subst hc
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', _, hc', _, hc32, _, _, rfl⟩ := ltf e2
@@ -165,8 +166,7 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     obtain ⟨T, V, B, rfl, ht, hv, hb⟩ := Tm.letE_of_load hE ld
     exact ih.get .expr_lift_let lt_calls e3 _ _ _ _ _ rfl (bounded_sub sub_calls bd) hs hc32
       s₁ s₂ hsum d Γ T V B ht hv hb
-  | .other_n1_Proj (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wfuvnwup := hr)
-      (hm_rhzmdxhb := hm) (ev_oofnxjme := e3) (hc_ufbwpkdo := hc) .. =>
+  | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 hc =>
     subst hc hr hm
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', _, hc', _, _, _, _, rfl⟩ := ltf e2
@@ -175,18 +175,16 @@ theorem g_expr_lift (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := Tm.proj_of_load hE ld
     have : Resolved _ := ⟨hE.proj_key_ne⟩
     have : ProjPermitted _ _ := hE.proj_permitted ld ra
-    exact tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+    exact tm_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
       (ih.get .expr_lift lt_calls e3 _ _ _ rfl (bounded_sub sub_calls bd) hs s₁ s₂ hsum d Γ Es hes)
-  | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
-      (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4) (hne_pcthgpyl := n5)
-      (hne_wsdscrdh := n6) (hc_cpeakbbh := hc) .. =>
+  | .other_other_other _ _ _ _ _ _ _ _ e1 e2 hne ld n1 n2 n3 n4 n5 n6 _ _ hc =>
     subst hc
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', y, hc', hy, -, -, hr', rfl⟩ := ltf e2
     injection hc' with hc'; subst hc'
     obtain ⟨-, hlbr⟩ := expr_lbr_other_zero ld n1 n2 n3 n4 n5 n6 e1
     rw [hlbr] at hy; injection hy with hy; subst hy
-    have hlt := ltf_one hr'.symm
+    have hlt := ltf_ne_zero hr' hne
     rw [ZMod.val_zero] at hlt; omega
 
 /-! ## Lowering -/
@@ -226,14 +224,14 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
   intro e s c hargs bd
   subst hargs
   match Obs.«KernelSubst::expr_lower».obs ev with
-  | .n0 (hv14 := hv) (he16 := hr) (he17 := he) .. =>
+  | .n0 hv hr he _ =>
     subst hr he
     injection hv with hv; subst hv
     intro s₁ s₂ hsum hs₁ d Γ E hs₂ hE hn
     rw [ZMod.val_zero] at hsum
     obtain ⟨rfl, rfl⟩ : s₁ = 0 ∧ s₂ = 0 := by omega
     exact hE
-  | .other_n0 (ev36 := e1) (ev59 := e2) (he81 := hr) (he82 := he) (hc83 := hc) .. =>
+  | .other_n0 _ _ _ _ _ _ e1 e2 hr he hc =>
     subst hc hr he
     obtain ⟨rfl, sl⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', y, hc', hy, -, -, hr, rfl⟩ := ltf e2
@@ -246,13 +244,12 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
     have hI : IdxLt _ (ZMod.val c - s₁) _ :=
       idxAll_mono (idxAll_and b3 hn) (fun n i hi => by obtain ⟨h1, h2⟩ := hi; omega)
     exact (lbrLe_of_idxLt hE hI (by omega)).2.2 (d - s₂) Γ (ZMod.val c - s₁) (Nat.le_refl _)
-  | .other_n1_BVar (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_zxuqhldl := hr)
-      (hm_jxognspy := hm) (op_pfueucrn := op) (hc_tssuzvdf := hc) .. =>
+  | .other_other_BVar _ _ _ _ _ _ _ _ _ e1 e2 hne ld hr hm op hc =>
     subst hc hr hm
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', y, hc', hy, -, hy32, hr', rfl⟩ := ltf e2
     injection hc' with hc'; subst hc'
-    have hlt := ltf_one hr'.symm
+    have hlt := ltf_ne_zero hr' hne
     intro s₁ s₂ hsum hs₁ d Γ E hs₂ hE hn
     obtain ⟨i, rfl, hsm, hcase⟩ := Tm.bvar_of_load hE ld
     obtain ⟨-, hlbr⟩ := expr_lbr_bvar_val ld e1
@@ -268,8 +265,7 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
     · rw [sub_ok op]
       have hv : ZMod.val (i - s) = ZMod.val i - ZMod.val s := val_sub (by omega)
       exact tm_store_bvarFree_eq (by omega) (by omega) (by omega) (by rw [hv]; unfold fvIdx; omega)
-  | .other_n1_App (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_lhthkmdy := hr)
-      (hm_lkqgdqjj := hm) (ev_ozlepaea := e3) (ev_lnvpubyf := e4) (hc_dlddceds := hc) .. =>
+  | .other_other_App _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 e4 hc =>
     subst hc hr hm
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', _, hc', _, _, _, _, rfl⟩ := ltf e2
@@ -282,9 +278,7 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
     have sa := ih.get .expr_lower lt_calls e4 _ _ _ rfl (bounded_sub sub_calls bd) s₁ s₂ hsum hs₁
       d Γ Ea hs₂ (ha.mono e3.heap_extends) (idxAll_heap e3.heap_extends na)
     exact Tm.store_app (sf.mono e4.heap_extends) sa
-  | .other_n1_Lam (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_eawjwxzg := hr)
-      (hm_fjzjufvc := hm) (ev_thyntvrp := e3) (op_vzhxvrtx := op) (ev_vtehlont := e4)
-      (hc_zxxtlxny := hc) .. =>
+  | .other_other_Lam _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
     subst hc hr hm
     rw [add_ok op] at e4
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -302,9 +296,7 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
           exact noIdx_unbody (idxAll_heap e3.heap_extends nb) (by omega) (by omega))
     rw [val_succ32 hc32, show ZMod.val c + 1 - s₁ = ZMod.val c - s₁ + 1 by omega] at sb
     exact tm_store_lam (st.mono e4.heap_extends) sb (hl.mono (e3.heap_extends.trans e4.heap_extends))
-  | .other_n1_Forall (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wljmpcwa := hr)
-      (hm_lnuidxgg := hm) (ev_uvqcsayu := e3) (op_glxuasev := op) (ev_kogtemxp := e4)
-      (hc_wnqbyufa := hc) .. =>
+  | .other_other_Forall _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 op e4 hc =>
     subst hc hr hm
     rw [add_ok op] at e4
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -323,8 +315,7 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
     rw [val_succ32 hc32, show ZMod.val c + 1 - s₁ = ZMod.val c - s₁ + 1 by omega] at sb
     exact tm_store_forallE (st.mono e4.heap_extends) sb
       (hl.mono (e3.heap_extends.trans e4.heap_extends))
-  | .other_n1_Let (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (ev_jxykqhji := e3)
-      (hc_imonhfda := hc) .. =>
+  | .other_other_Let _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld e3 hc =>
     subst hc
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', _, hc', _, hc32, _, _, rfl⟩ := ltf e2
@@ -335,8 +326,7 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
     exact ih.get .expr_lower_let lt_calls e3 _ _ _ _ _ rfl (bounded_sub sub_calls bd) hc32
       s₁ s₂ hsum hs₁ d Γ T V B hs₂ ht hv hb nt nv
       (noIdx_unbody nb (by omega) (by omega))
-  | .other_n1_Proj (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (he_wfuvnwup := hr)
-      (hm_rhzmdxhb := hm) (ev_skxsyodm := e3) (hc_ufbwpkdo := hc) .. =>
+  | .other_other_Proj _ _ _ _ _ _ _ _ _ _ _ _ _ e1 e2 _ ld hr hm e3 hc =>
     subst hc hr hm
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', _, hc', _, _, _, _, rfl⟩ := ltf e2
@@ -345,19 +335,17 @@ theorem g_expr_lower (κ : _root_.Address → KKey) {args : List (SourceValue F)
     obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := Tm.proj_of_load hE ld
     have : Resolved _ := ⟨hE.proj_key_ne⟩
     have : ProjPermitted _ _ := hE.proj_permitted ld ra
-    exact tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e3.heap_extends ra)
+    exact tm_store_proj (repAddress64Ref_heapMono₂ addrTy e3.heap_extends ra)
       (ih.get .expr_lower lt_calls e3 _ _ _ rfl (bounded_sub sub_calls bd) s₁ s₂ hsum hs₁
         d Γ Es hs₂ hes (idxAll_proj_inv hn ld))
-  | .other_n1_other (ev36 := e1) (ev59 := e2) (ld_wtarinpb := ld) (hne_nctsiiom := n1)
-      (hne_hhkiegac := n2) (hne_mlwerijc := n3) (hne_ttyzfnqz := n4) (hne_pcthgpyl := n5)
-      (hne_wsdscrdh := n6) (hc_cpeakbbh := hc) .. =>
+  | .other_other_other _ _ _ _ _ _ _ _ e1 e2 hne ld n1 n2 n3 n4 n5 n6 _ _ hc =>
     subst hc
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨c', y, hc', hy, -, -, hr', rfl⟩ := ltf e2
     injection hc' with hc'; subst hc'
     obtain ⟨-, hlbr⟩ := expr_lbr_other_zero ld n1 n2 n3 n4 n5 n6 e1
     rw [hlbr] at hy; injection hy with hy; subst hy
-    have hlt := ltf_one hr'.symm
+    have hlt := ltf_ne_zero hr' hne
     rw [ZMod.val_zero] at hlt; omega
 
 end IxVM.Refinement.Core.SubstAux

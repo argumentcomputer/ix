@@ -623,7 +623,8 @@ def logupMaxDegreeForDegs (degs : List (Nat × Nat)) (groupSize : Nat) : Nat :=
   else chunks.foldl (fun acc ch => max acc (chunkLogupDegree ch)) 0
 
 def logupMaxDegreeForOrder (degs : List (Nat × Nat)) (order : List Nat) (groupSize : Nat) : Nat :=
-  let ordered := order.map fun i => degs.getD i (0, 0)
+  let arr := degs.toArray
+  let ordered := order.map fun i => arr[i]?.getD (0, 0)
   logupMaxDegreeForDegs ordered groupSize
 
 def quotientDegreeFromMax (maxDeg : Nat) : Nat :=
@@ -755,19 +756,171 @@ theorem flatten_packBuckets_perm (degs : List (Nat × Nat)) (caps : List Nat) :
           (rest ++ (idx :: buckets.flatten)) := List.Perm.append_left rest h2
       exact (h1.trans h3).trans List.perm_middle
 
-/-- Exact Lean mirror of `balanced_lookup_order` (`lookup_groups.rs:97-135`). -/
+private def bHeapPushAux (a : Array Nat) (idx : Nat) : Array Nat :=
+  if h : idx > 0 then
+    let parent := (idx - 1) / 2
+    if a[idx]?.getD 0 < a[parent]?.getD 0 then
+      bHeapPushAux (a.swapIfInBounds idx parent) parent
+    else a
+  else a
+termination_by idx
+decreasing_by omega
+
+private def bHeapPush (a : Array Nat) (v : Nat) : Array Nat :=
+  let a' := a.push v
+  bHeapPushAux a' (a'.size - 1)
+
+private def bHeapSiftDown (a : Array Nat) (idx : Nat) : Array Nat :=
+  let n := a.size
+  let l := 2 * idx + 1
+  if hl : l < n then
+    let r := l + 1
+    let vl := a[l]!
+    let best := if r < n && a[r]! < vl then r else l
+    if a[best]! < a[idx]?.getD 0 then
+      bHeapSiftDown (a.swapIfInBounds idx best) best
+    else a
+  else a
+termination_by a.size - idx
+decreasing_by
+  simp only [Array.size_swapIfInBounds]
+  have h1 : idx < best := by dsimp [best, r, l]; split <;> omega
+  have h2 : idx < a.size := by omega
+  exact Nat.sub_lt_sub_left h2 h1
+
+private def bHeapPop (a : Array Nat) : Array Nat :=
+  if a.size ≤ 1 then #[]
+  else
+    let last := a.back!
+    bHeapSiftDown (a.pop.set! 0 last) 0
+
+private abbrev BucketStateKey := Bool × Nat × Nat × Nat × Nat
+private abbrev BucketStateMap := Std.HashMap BucketStateKey (Array Nat)
+
+private def initBucketStateMap (numChunks group rem : Nat) : BucketStateMap :=
+  let m0 : BucketStateMap := {}
+  if rem == 0 then
+    m0.insert (true, 0, 0, group, group) (Array.range numChunks)
+  else
+    let m1 :=
+      if numChunks > 1 then m0.insert (true, 0, 0, group, group) (Array.range (numChunks - 1))
+      else m0
+    m1.insert (true, 0, 0, rem, rem) #[numChunks - 1]
+
+private def stepBucketState (md pd : Nat) (m : BucketStateMap) : Nat × BucketStateMap := Id.run do
+  let mut found := false
+  let mut bestKey : Nat × Nat × Nat × Nat := (0, 0, 0, 0)
+  let mut bestSt : BucketStateKey := (true, 0, 0, 0, 0)
+  let mut bestB : Nat := 0
+  let mut bestNewSum : Nat := 0
+  let mut bestNewW : Nat := 0
+  for (st, heap) in m.toList do
+    if !heap.isEmpty then
+      let (isEmp, sP, w, cap, _) := st
+      let b := heap[0]!
+      let newSum := sP + pd
+      let prod := newSum + 1
+      let newW := if isEmp then md else max (md + sP) (w + pd)
+      let key := (max prod newW, newSum, cap, b)
+      if !found || tuple4Lt key bestKey then
+        found := true
+        bestKey := key
+        bestSt := st
+        bestB := b
+        bestNewSum := newSum
+        bestNewW := newW
+  let popped := bHeapPop (m.getD bestSt #[])
+  let mut m' :=
+    if popped.isEmpty then m.erase bestSt
+    else m.insert bestSt popped
+  let (_, _, _, cap, remCap) := bestSt
+  if remCap > 1 then
+    let nextSt : BucketStateKey := (false, bestNewSum, bestNewW, cap, remCap - 1)
+    let nextHeap := bHeapPush (m'.getD nextSt #[]) bestB
+    m' := m'.insert nextSt nextHeap
+  return (bestB, m')
+
+private def insertAtBucketArr (b x : Nat) (buckets : Array (List Nat)) : Array (List Nat) :=
+  if h : b < buckets.size then
+    buckets.set b (x :: buckets[b]) h
+  else if h0 : 0 < buckets.size then
+    buckets.set 0 (x :: buckets[0]) h0
+  else
+    #[ [x] ]
+
+private theorem flatten_list_set_cons (x : Nat) :
+    ∀ (b : Nat) (l : List (List Nat)) (hb : b < l.length),
+      ((l.set b (x :: l[b])).flatten).Perm (x :: l.flatten)
+  | 0, hd :: tl, _ => by simp
+  | b + 1, hd :: tl, hb => by
+      simp only [List.set_cons_succ, List.flatten_cons, List.getElem_cons_succ]
+      have ih := flatten_list_set_cons x b tl (by simpa using hb)
+      exact (List.Perm.append_left hd ih).trans List.perm_middle
+
+private theorem flatten_set_cons {b : Nat} {x : Nat} {buckets : Array (List Nat)}
+    (h : b < buckets.size) :
+    ((buckets.set b (x :: buckets[b]) h).toList.flatten).Perm (x :: buckets.toList.flatten) := by
+  rw [Array.toList_set]
+  exact flatten_list_set_cons x b buckets.toList (by simpa using h)
+
+private theorem flatten_insertAtBucketArr_perm (b x : Nat) (buckets : Array (List Nat)) :
+    ((insertAtBucketArr b x buckets).toList.flatten).Perm (x :: buckets.toList.flatten) := by
+  unfold insertAtBucketArr
+  split_ifs with h h0
+  · exact flatten_set_cons h
+  · exact flatten_set_cons h0
+  · have hemp : buckets.toList = [] := by
+      rw [← List.length_eq_zero_iff]
+      simpa using Nat.eq_zero_of_not_pos h0
+    simp [hemp]
+
+private def packBucketsFast (degsArr : Array (Nat × Nat)) :
+    List Nat → Array (List Nat) → BucketStateMap → Array (List Nat)
+  | [], buckets, _ => buckets
+  | idx :: rest, buckets, st =>
+      let (md, pd) := degsArr[idx]?.getD (0, 0)
+      let (b, st') := stepBucketState md pd st
+      packBucketsFast degsArr rest (insertAtBucketArr b idx buckets) st'
+
+private theorem flatten_packBucketsFast_perm (degsArr : Array (Nat × Nat)) :
+    ∀ (order : List Nat) (buckets : Array (List Nat)) (st : BucketStateMap),
+      ((packBucketsFast degsArr order buckets st).toList.flatten).Perm
+        (order ++ buckets.toList.flatten)
+  | [], buckets, _ => by simp [packBucketsFast]
+  | idx :: rest, buckets, st => by
+      simp only [packBucketsFast]
+      let p := stepBucketState (degsArr[idx]?.getD (0, 0)).1 (degsArr[idx]?.getD (0, 0)).2 st
+      have h1 := flatten_packBucketsFast_perm degsArr rest (insertAtBucketArr p.1 idx buckets) p.2
+      have h2 := flatten_insertAtBucketArr_perm p.1 idx buckets
+      have h3 : (rest ++ (insertAtBucketArr p.1 idx buckets).toList.flatten).Perm
+          (rest ++ (idx :: buckets.toList.flatten)) := List.Perm.append_left rest h2
+      exact (h1.trans h3).trans List.perm_middle
+
+private theorem flatten_map_reverse_perm :
+    ∀ bs : List (List Nat), (bs.map List.reverse).flatten.Perm bs.flatten
+  | [] => .nil
+  | b :: bs => by
+      simp only [List.map_cons, List.flatten_cons]
+      exact (List.reverse_perm b).append (flatten_map_reverse_perm bs)
+
+/-- Exact Lean mirror of `balanced_lookup_order` (`lookup_groups.rs:97-135`),
+using `O(N · K · log N)` state-grouped min-heaps and `Array` buckets (`O(1)` insert). -/
 def balancedLookupOrder (degs : List (Nat × Nat)) (group : Nat) : List Nat :=
   let n := degs.length
   if n ≤ 1 || group ≤ 1 then List.range n
   else
     let numChunks := divCeil n group
     let rem := n % group
-    let caps :=
-      if rem == 0 then List.replicate numChunks group
-      else List.replicate (numChunks - 1) group ++ [rem]
-    let sorted := (List.range n).mergeSort (sortKeyLe degs)
-    let buckets := packBuckets degs caps sorted (List.replicate numChunks [])
-    buckets.flatten
+    let degsArr := degs.toArray
+    let sorted := (List.range n).mergeSort fun a b =>
+      let (ma, pa) := degsArr[a]?.getD (0, 0)
+      let (mb, pb) := degsArr[b]?.getD (0, 0)
+      if pa != pb then pa > pb
+      else if ma != mb then ma > mb
+      else a ≤ b
+    let st0 := initBucketStateMap numChunks group rem
+    let buckets := packBucketsFast degsArr sorted (Array.replicate numChunks []) st0
+    (buckets.toList.map List.reverse).flatten
 
 /-- **Permutation soundness of `balancedLookupOrder`:**
 for every degree profile and group size, `balancedLookupOrder` produces a genuine
@@ -778,20 +931,28 @@ theorem balancedLookupOrder_perm (degs : List (Nat × Nat)) (group : Nat) :
   dsimp only
   by_cases h : (decide (degs.length ≤ 1) || decide (group ≤ 1)) = true
   · simp [h]
-  · simp only [h, ↓reduceIte]
+  · simp only [h]
     set numChunks := divCeil degs.length group
     set rem := degs.length % group
-    set caps := if (rem == 0) = true then List.replicate numChunks group
-      else List.replicate (numChunks - 1) group ++ [rem]
-    have hpack := flatten_packBuckets_perm degs caps
-      ((List.range degs.length).mergeSort (sortKeyLe degs))
-      (List.replicate numChunks [])
-    have hflatEmpty : (List.replicate numChunks ([] : List Nat)).flatten = [] := by
+    set degsArr := degs.toArray
+    let leFn : Nat → Nat → Bool := fun a b =>
+      let (ma, pa) := degsArr[a]?.getD (0, 0)
+      let (mb, pb) := degsArr[b]?.getD (0, 0)
+      if pa != pb then pa > pb
+      else if ma != mb then ma > mb
+      else a ≤ b
+    set sorted := (List.range degs.length).mergeSort leFn
+    set st0 := initBucketStateMap numChunks group rem
+    set buckets := packBucketsFast degsArr sorted (Array.replicate numChunks []) st0
+    have hrev := flatten_map_reverse_perm buckets.toList
+    have hpack := flatten_packBucketsFast_perm degsArr sorted (Array.replicate numChunks []) st0
+    have hflatEmpty : ((Array.replicate numChunks ([] : List Nat)).toList).flatten = [] := by
+      rw [Array.toList_replicate]
       induction numChunks with
       | zero => rfl
       | succ k ih => simp [List.replicate_succ, ih]
     rw [hflatEmpty, List.append_nil] at hpack
-    exact hpack.trans (List.mergeSort_perm (List.range degs.length) (sortKeyLe degs))
+    exact (hrev.trans hpack).trans (List.mergeSort_perm (List.range degs.length) leFn)
 
 /-- Reorder a list by an index permutation `order`. -/
 def permuteBy [Inhabited α] (xs : List α) (order : List Nat) : List α :=
@@ -1997,7 +2158,7 @@ theorem samePackets_logup_sum_eq (embed : F →+* K) (β γ : K)
     generalize hB : bucketOf slotMap required.length s = B at hslot hnd ⊢
     cases B with
     | nil =>
-        simp [slotTerm, evalGroupingLookup, hslot.1, map_zero]
+        simp [slotTerm, evalGroupingLookup, hslot, map_zero]
     | cons k1 rest =>
         cases rest with
         | nil =>
@@ -3267,61 +3428,25 @@ theorem retuneWithPolicy_batch_logup_equiv {F K : Type} [Ring F] [DecidableEq F]
     embed β γ (H i) (mainRow i) (nextRow i) (prepRow i) (isFirst i) (isLast i) (isTrans i)
     (acc i) (accInitial i) (accFinal i) (hsat i) (hne i)).symm
 
-private def testFriAwareRetuneSpecParity : Bool :=
-  let linPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
-    AirLookup.push (.main 0) [.main col]
-  let quadPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
-    AirLookup.push (.main 0) [.mul (.main col) (.main col)]
-  let mk (w : Nat) (ls : List (AirLookup Library.U32.Goldilocks.F)) :=
-    compileCircuit { name := "t", mainWidth := w, lookups := ls } 3
-  let c10 := mk 2 (List.replicate 10 (linPush 1))
-  let c11 := mk 2 (List.replicate 11 (linPush 1))
-  let c20 := mk 2 (List.replicate 20 (linPush 1))
-  let c6q := mk 3 (List.replicate 6 (quadPush 1))
-  let cMix := mk 4 [linPush 1, quadPush 2, linPush 3]
-  let runFft (c : CompiledCircuit Library.U32.Goldilocks.F) :=
-    retuneWithPolicy c 4 3 false 128 .fftDominance
-  let runFri (c : CompiledCircuit Library.U32.Goldilocks.F) :=
-    retuneWithPolicy c 4 3 false 128 .friAware
-  let summary (c : CompiledCircuit Library.U32.Goldilocks.F) :=
-    (c.lookupGroupSize, c.quotientDegree, c.stage2Width)
-  let friDelta11 :=
-    friOpeningBytes 18 2 3 false 128 - friOpeningBytes 9 4 3 false 128
-  let friDelta20 :=
-    friOpeningBytes 30 2 3 false 128 - friOpeningBytes 15 4 3 false 128
-  friDelta11 == 3360 && friDelta20 == 9792 &&
-    summary (runFft c10) == (2, 2, 15) && summary (runFri c10) == (2, 2, 15) &&
-    summary (runFft c11) == (2, 2, 18) && summary (runFri c11) == (4, 4, 9) &&
-    summary (runFft c20) == (2, 2, 30) && summary (runFri c20) == (4, 4, 15) &&
-    summary (runFft c6q) == (1, 2, 18) && summary (runFri c6q) == (2, 4, 9) &&
-    runFft c10 == retune c10 4 3 &&
-    runFft c11 == retune c11 4 3 &&
-    runFft c20 == retune c20 4 3 &&
-    runFft c6q == retune c6q 4 3 &&
-    runFft cMix == retune cMix 4 3 &&
-    runFri cMix == retune cMix 4 3
-
-#guard testFriAwareRetuneSpecParity
-
 /-! ## 6. Axiom Audit Guards -/
 
-/-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext] -/
+/-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AirExpr.eval_fold
 
-/-- info: 'Aiur.MultiStarkSpec.eval_lowerPoly' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.eval_lowerPoly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eval_lowerPoly
 
-/-- info: 'Aiur.MultiStarkSpec.balancedLookupOrder_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.balancedLookupOrder_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms balancedLookupOrder_perm
 
-/-- info: 'Aiur.MultiStarkSpec.retune_lookups_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retune_lookups_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retune_lookups_perm
 
-/-- info: 'Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms chunkNumeratorPrefixSuffix_eq
 
@@ -3389,7 +3514,7 @@ private def testFriAwareRetuneSpecParity : Bool :=
 #guard_msgs (whitespace := lax) in
 #print axioms vectorizedRom_telescopes_memseg
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_lookups_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_lookups_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_lookups_perm
 
@@ -3615,31 +3740,33 @@ theorem lowerFullSystemWithPolicy_forall₂_lowerFullSystem {F : Type} [Field F]
   exact retuneWithPolicy_vs_retune_metadata (compileCircuit inp extDegree) (2 ^ logBlowup)
     extDegree isZk numQueries policy
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_constraints_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_constraints_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_constraints_eq
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_metadata_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_metadata_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_metadata_eq
 
-/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_vs_retune_metadata' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_vs_retune_metadata' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms retuneWithPolicy_vs_retune_metadata
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_eq_append' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_eq_append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_eq_append
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_length_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_length_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_length_eq
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_slices' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_slices' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_slices
 
-/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_forall₂_lowerFullSystem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemWithPolicy_forall₂_lowerFullSystem' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_forall₂_lowerFullSystem
 

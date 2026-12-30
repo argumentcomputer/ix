@@ -297,10 +297,10 @@ end IxCC.Correct
 /-- info: 'IxCC.Sem.RefinesOn.trap_or_stuck_of_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.RefinesOn.trap_or_stuck_of_trap
 
-/-- info: 'IxCC.Exe.Plain.PlainShows.refines_exeT' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Exe.Plain.PlainShows.refines_exeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Plain.PlainShows.refines_exeT
 
-/-- info: 'IxCC.Exe.Plain.PlainExeOutcomeT.goesWrong_of_other' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Exe.Plain.PlainExeOutcomeT.goesWrong_of_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Plain.PlainExeOutcomeT.goesWrong_of_other
 
 /-- info: 'IxCC.Exe.Plain.plain_exe_soundT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -324,7 +324,7 @@ end IxCC.Correct
 /-- info: 'IxCC.Correct.tier1Clauses_of_outcomeRT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.tier1Clauses_of_outcomeRT
 
-/-- info: 'IxCC.Correct.sysAllowed_of_outcomeT' depends on axioms: [propext] -/
+/-- info: 'IxCC.Correct.sysAllowed_of_outcomeT' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Correct.sysAllowed_of_outcomeT
 
 /-- info: 'IxCC.Correct.Rc.tier2_plain_shippedT' depends on axioms: [propext, Classical.choice, Quot.sound] -/

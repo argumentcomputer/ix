@@ -128,7 +128,7 @@ theorem u32leOf4_injective {a0 a1 a2 a3 b0 b1 b2 b3 : UInt8}
     UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq e3)⟩
 
 /-- Pack a 32-byte digest into 8 little-endian `u32` words, matching `Blake3::pack_digest`
-and `MultiStark.BN.PackedTerminal.digestWords`. -/
+and `MultiStark.BLS.PackedTerminal.digestWords`. -/
 def packBytes32ToU32Words (bs : List UInt8) : List Nat :=
   (List.range 8).map fun i =>
     u32leOf4 (bs.getD (4 * i) 0) (bs.getD (4 * i + 1) 0)

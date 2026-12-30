@@ -969,10 +969,10 @@ theorem hash_spec {key : CV} {bytes : List UInt8} {kp inp r : SourceValue F} {h 
   exact ⟨ext, by rw [hashModelK_spec key bytes native]⟩
 
 /-- **`StarkHash::b3_dk_hash` computes a `derive_key` domain's hash**: for a domain `d` of
-`CertiFri.P3.Blake3Domain` in `derive_key` material mode, on a key pointer to the domain's
+`Cryptix.CertiFRI.P3.Blake3Domain` in `derive_key` material mode, on a key pointer to the domain's
 context key and a byte stream holding `bytes`, the bytes of the result are those of CertiFRI's
 `d.hash bytes`. -/
-theorem hash_domain_spec (d : CertiFri.P3.Blake3Domain) (hd : d.domainFlags = 64)
+theorem hash_domain_spec (d : Cryptix.CertiFRI.P3.Blake3Domain) (hd : d.domainFlags = 64)
     {bytes : ByteArray} {kp inp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "StarkHash::b3_dk_hash" [kp, inp] h r h')
     (hk : loadValue h kp = .ok (vecV (Ix.Cert.MultiStark.digestToCV d.keyWords)))
@@ -991,10 +991,10 @@ theorem hash_domain_spec (d : CertiFri.P3.Blake3Domain) (hd : d.domainFlags = 64
 theorem hash_transcriptBatch_spec {bytes : ByteArray} {kp inp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "StarkHash::b3_dk_hash" [kp, inp] h r h')
     (hk : loadValue h kp = .ok
-      (vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)))
+      (vecV (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)))
     (hs : Leaf.Stream h bytes.data.toList inp) (native : bytes.size < 2 ^ 64) :
     Heap.Extends h h' ∧ ∃ cv, r = vecV cv ∧
-      (CertiFri.P3.Blake3Domain.transcriptBatch.hash bytes).toBytes =
+      (Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.hash bytes).toBytes =
         ByteArray.mk (_root_.Blake3.Pure.cvBytes cv).toArray :=
   hash_domain_spec _ (by decide) ev hk hs native
 
@@ -1007,7 +1007,7 @@ theorem u32_fromBytes_k {x r : SourceValue F} {h h' : Heap F} {cs : List (Call F
 
 open Aiur.Library.Blake3 (wordOfBytes) in
 theorem transcriptBatchKey_words :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.v6TranscriptBatchKey =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.v6TranscriptBatchKey =
       #v[wordOfBytes 72 85 148 86, wordOfBytes 194 178 174 11, wordOfBytes 221 40 188 176,
         wordOfBytes 153 38 190 158, wordOfBytes 130 79 178 215, wordOfBytes 77 15 71 53,
         wordOfBytes 211 24 95 6, wordOfBytes 79 153 178 243] := by
@@ -1019,7 +1019,7 @@ open Aiur.Library.Blake3 (wordOfBytes) in
 `Blake3Domain.transcriptBatch.keyWords`. -/
 theorem transcript_batch_cv_spec {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "StarkHash::v6_transcript_batch_cv" [] h r h' cs) :
-    r = vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords) ∧
+    r = vecV (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords) ∧
       h' = h := by
   obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, m1, cs1, m2, cs2, m3, cs3, m4, cs4, m5, cs5, m6, cs6,
     m7, cs7, m8, cs8, rfl, e1, e2, e3, e4, e5, e6, e7, e8, rfl, -⟩ :=
@@ -1033,7 +1033,7 @@ theorem transcript_batch_cv_spec {r : SourceValue F} {h h' : Heap F} {cs : List 
   obtain ⟨rfl, rfl⟩ := u32_fromBytes_k e7
   obtain ⟨rfl, rfl⟩ := u32_fromBytes_k e8
   refine ⟨?_, rfl⟩
-  show _ = vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.v6TranscriptBatchKey)
+  show _ = vecV (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.v6TranscriptBatchKey)
   rw [transcriptBatchKey_words]
   have e : (vecV #v[wordOfBytes 72 85 148 86, wordOfBytes 194 178 174 11,
       wordOfBytes 221 40 188 176, wordOfBytes 153 38 190 158, wordOfBytes 130 79 178 215,

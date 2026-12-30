@@ -358,8 +358,8 @@ theorem lower_good {st : State .source} (hst : StateGood (KeyScope.ofId P) st) {
       have hmg := hc m (by simpa using hm)
       exact lowerDefinition_value hst hmg.1 hmg.2 hlow e he
   | «axiom» cv =>
-    simp only [Ix.LeanIngress.lower, pure, Except.pure, Except.ok.injEq] at hl
-    subst hl
+    change Except.ok { decls := #[.axiomDecl cv] } = .ok raw at hl
+    cases hl
     refine ⟨by simp, by simp, fun d hd e he => ?_, fun d hd e he => ?_⟩
     · simp only [List.mem_singleton] at hd
       subst hd
@@ -370,8 +370,8 @@ theorem lower_good {st : State .source} (hst : StateGood (KeyScope.ofId P) st) {
       subst hd
       simp [CtxAgree.valEntries] at he
   | quot k cv =>
-    simp only [Ix.LeanIngress.lower, pure, Except.pure, Except.ok.injEq] at hl
-    subst hl
+    change Except.ok { decls := #[.quotDecl k cv] } = .ok raw at hl
+    cases hl
     refine ⟨by simp, by simp, fun d hd e he => ?_, fun d hd e he => ?_⟩
     · simp only [List.mem_singleton] at hd
       subst hd

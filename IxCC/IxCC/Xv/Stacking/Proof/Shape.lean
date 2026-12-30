@@ -122,21 +122,30 @@ def runWrappers (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Op
 def runPlaced (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Option (List ArgRep)) : List Placed :=
   (placeFuncs (withLayouts p layouts) (placeExports (exportsOf reps (withLayouts p layouts))).2).1
 
+/-- The block index immediately after all placed functions (start of placed external leaf blobs). -/
+def runFuncEnd (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Option (List ArgRep)) : Nat :=
+  (placeFuncs (withLayouts p layouts) (placeExports (exportsOf reps (withLayouts p layouts))).2).2
+
+/-- The placed external leaf blob map of a run. -/
+def runExternMap (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Option (List ArgRep)) :
+    Nat → Option (Nat × X86.ExternBlob) :=
+  externBlocksOf (runFuncEnd p layouts reps) (usedExterns p)
+
 theorem run_ok {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Option (List ArgRep)} {env : Xl.Env}
     {st : Stacked} (h : run p layouts reps env = .ok st) :
     layouts.length = p.funcs.size ∧
     (∀ x ∈ withLayouts p layouts, x.2.2.1.check x.2.2.2 = true) ∧
     (∀ x ∈ withLayouts p layouts, extraChanges p env x.1 x.2.1 x.2.2.1 x.2.2.2 = []) ∧
     (∀ x ∈ withLayouts p layouts, aritiesOk p x.1 = true) ∧
-    (placeFuncs (withLayouts p layouts) (placeExports (exportsOf reps (withLayouts p layouts))).2).2 < 2 ^ 32 ∧
+    runFuncEnd p layouts reps + (usedExterns p).length < 2 ^ 32 ∧
     ∃ (wrapperCode funcCode : List (List X86.Block)) (main : PlacedExport),
       ((runWrappers p layouts reps).zip (exportsOf reps (withLayouts p layouts))).mapM
           (fun (w, (_, _, _, f)) => wrapperOf (entriesOf (runPlaced p layouts reps)) w f) = .ok wrapperCode ∧
       (runPlaced p layouts reps).mapM (fun pl =>
-          (emitFunc (entriesOf (runPlaced p layouts reps)) 0 pl.func pl.layout pl.facts pl.start).mapError
-            (Error.func pl.fn)) = .ok funcCode ∧
+          (emitFunc (entriesOf (runPlaced p layouts reps)) 0 pl.func pl.layout pl.facts pl.start
+            (runExternMap p layouts reps)).mapError (Error.func pl.fn)) = .ok funcCode ∧
       (runWrappers p layouts reps).find? (·.fn == p.main) = some main ∧
-      st.program = { blocks := (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten).toArray,
+      st.program = { blocks := (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten ++ externBlockList (usedExterns p)).toArray,
                      entry := UInt32.ofNat main.start } ∧
       st.program.wellFormed = true := by
   unfold run at h
@@ -172,7 +181,7 @@ theorem run_ok {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Opt
                     · rename_i hwf
                       simp only [Except.ok.injEq] at h
                       subst h
-                      refine ⟨hlen, ?_, ?_, ?_, by simpa using htotal, wrapperCode, funcCode, main, hwc, hfc, hmain,
+                      refine ⟨hlen, ?_, ?_, ?_, by simpa [runFuncEnd] using htotal, wrapperCode, funcCode, main, hwc, hfc, hmain,
                         rfl, ?_⟩
                       · intro x hx
                         have := List.find?_eq_none.1 hcheck x hx
@@ -242,14 +251,14 @@ theorem foldl_insert_get {β γ : Type} (key : β → Nat) (val : β → γ) :
       by_cases h1 : off + 1 ≤ k ∧ k < off + 1 + xs.length
       · simp only [h1, and_self, ↓reduceIte, List.length_cons]
         have hk' : k - off = (k - (off + 1)) + 1 := by omega
-        rw [if_pos (by omega), hk', List.getElem?_cons_succ]
+        rw [ite_eq_left (by omega), hk', List.getElem?_cons_succ]
       · simp only [h1, ↓reduceIte, List.length_cons]
         by_cases h2 : k = off
         · subst h2
           simp
         · have hc : compare off k ≠ .eq := fun e => h2 (Nat.compare_eq_eq.1 e).symm
           simp only [hc, ↓reduceIte]
-          rw [if_neg (by omega)]
+          rw [ite_eq_right (by omega)]
 
 /-! ## Emitted lengths -/
 
@@ -285,7 +294,8 @@ theorem flatten_const_get {α : Type} {c : Nat} :
       exact flatten_const_get xs k off ys (fun z hz => hall z (.tail _ hz)) hk hoff
 
 theorem emitHeader_length {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
-    {start : Nat} {header : List X86.Block} (h : emitHeader funcs exit f l a start = .ok header) :
+    {start : Nat} {externBlocks : Nat → Option (Nat × X86.ExternBlob)} {header : List X86.Block}
+    (h : emitHeader funcs exit f l a start externBlocks = .ok header) :
     header.length = headerBlocks f l a := by
   unfold emitHeader at h
   unfold headerBlocks
@@ -316,11 +326,12 @@ theorem emitHeader_length {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func L
 
 /-- What `emitFunc` checked and emitted. -/
 theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
-    {start : Nat} {blks : List X86.Block} (h : emitFunc funcs exit f l a start = .ok blks) :
+    {start : Nat} {externBlocks : Nat → Option (Nat × X86.ExternBlob)} {blks : List X86.Block}
+    (h : emitFunc funcs exit f l a start externBlocks = .ok blks) :
     f.blocks.size ≠ 0 ∧ a.inArgsUsed ≤ a.inArgs ∧ (∀ b ∈ f.blocks.toList, 0 ∉ b.term.succs) ∧
-      ∃ header body, emitHeader funcs exit f l a start = .ok header ∧
+      ∃ header body, emitHeader funcs exit f l a start externBlocks = .ok header ∧
         f.blocks.toList.zipIdx.mapM (fun (b, lbl) =>
-          ((FnCtx.mk l a.inArgs (start + headerBlocks f l a) f.blocks.size funcs exit).block
+          ((FnCtx.mk l a.inArgs (start + headerBlocks f l a) f.blocks.size funcs exit externBlocks).block
             (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)) = .ok body ∧
         blks = header ++ body := by
   unfold emitFunc at h
@@ -350,7 +361,8 @@ theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l
   · cases h
 
 theorem emitFunc_length {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
-    {start : Nat} {blks : List X86.Block} (h : emitFunc funcs exit f l a start = .ok blks) :
+    {start : Nat} {externBlocks : Nat → Option (Nat × X86.ExternBlob)} {blks : List X86.Block}
+    (h : emitFunc funcs exit f l a start externBlocks = .ok blks) :
     blks.length = funcBlocks f l a := by
   obtain ⟨-, -, -, header, body, hhead, hbody, rfl⟩ := emitFunc_ok h
   have h1 := emitHeader_length hhead
@@ -464,8 +476,8 @@ theorem entries_get {p : LProgram} {layouts : List FrameLayout} {reps : FunId �
   rw [foldl_insert_get (fun pl : Placed => pl.fn) (fun pl => (pl.start, pl.func.params.length)) _ 0 _
     placed_fn g]
   by_cases hg : g < (runPlaced p layouts reps).length
-  · rw [if_pos ⟨Nat.zero_le _, by simpa using hg⟩]; simp
-  · rw [if_neg (by simpa using hg), List.getElem?_eq_none (by simpa using hg)]
+  · rw [ite_eq_left ⟨Nat.zero_le _, by simpa using hg⟩]; simp
+  · rw [ite_eq_right (by simpa using hg), List.getElem?_eq_none (by simpa using hg)]
     simp [Std.TreeMap.get?_eq_getElem?]
 
 /-- Each function's blocks sit at its placement. -/
@@ -474,7 +486,7 @@ theorem func_at {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Op
     (hf : p.funcs[k]? = some f) (hl : layouts[k]? = some l) :
     ∃ pl blks, (runPlaced p layouts reps)[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
       pl.facts = f.facts ∧
-      emitFunc (entriesOf (runPlaced p layouts reps)) 0 f l f.facts pl.start = .ok blks ∧
+      emitFunc (entriesOf (runPlaced p layouts reps)) 0 f l f.facts pl.start (runExternMap p layouts reps) = .ok blks ∧
       ∀ j, j < blks.length → st.program.blocks[pl.start + j]? = blks[j]? := by
   obtain ⟨hlen, -, -, -, -, wrapperCode, funcCode, main, hwc, hfc, -, hprog, -⟩ := run_ok h
   have hpl := placed_get (reps := reps) hf hl
@@ -526,9 +538,94 @@ theorem func_at {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Op
   have hpre : (exitGroup 0 ++ wrapperCode.flatten).length = (placeExports (exportsOf reps (withLayouts p layouts))).2 := by
     rw [List.length_append, flatten_length hwl, placeExports_eq]
     simp [exitGroup, exitBlocks]
-  rw [List.append_assoc, ← List.append_assoc (exitGroup 0), ← hpre, Nat.add_assoc,
-    List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, ← take_sum_eq hfl k]
-  exact flatten_getElem? funcCode k j blks hblks hj
+  have hidx := flatten_getElem? funcCode k j blks hblks hj
+  have hlt : ((funcCode.take k).map List.length).sum + j < funcCode.flatten.length :=
+    (List.getElem?_eq_some_iff.1 (hidx.trans (List.getElem?_eq_getElem hj))).1
+  rw [List.getElem?_append_left (by rw [List.length_append, hpre, ← take_sum_eq hfl k]; omega),
+    ← hpre, Nat.add_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, ← take_sum_eq hfl k]
+  exact hidx
+
+/-- Each used external leaf blob sits at its placed block after all functions, and matches `p.externs[id]?`. -/
+theorem externBlob_at {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Option (List ArgRep)} {env : Xl.Env}
+    {st : Stacked} (h : run p layouts reps env = .ok st) {id : Nat} {blk : Nat} {blob : X86.ExternBlob}
+    (hk : runExternMap p layouts reps id = some (blk, blob)) :
+    st.program.blocks[blk]? = some { instructions := #[], terminator := .externBlob blob } ∧
+      blk < 2 ^ 32 ∧ p.externs[id]? = some blob := by
+  obtain ⟨hlen, -, -, -, htot, wrapperCode, funcCode, main, hwc, hfc, -, hprog, -⟩ := run_ok h
+  simp only [runExternMap, externBlocksOf] at hk
+  cases hfi : (usedExterns p).findIdx? (fun q => q.1 == id) with
+  | none => simp [hfi] at hk
+  | some idx =>
+    simp only [hfi, Option.map_eq_some_iff] at hk
+    obtain ⟨⟨id', blob'⟩, hgetE, heq⟩ := hk
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨rfl, rfl⟩ := heq
+    have hltIdx : idx < (usedExterns p).length := (List.getElem?_eq_some_iff.1 hgetE).1
+    have hidEq : id' = id := by
+      have hspec := List.findIdx?_eq_some_iff_getElem.1 hfi
+      have hget' : (usedExterns p)[idx] = (id', blob') := (List.getElem?_eq_some_iff.1 hgetE).2
+      have hb : (usedExterns p)[idx].1 == id := hspec.2.1
+      rw [hget'] at hb
+      exact beq_iff_eq.1 hb
+    subst hidEq
+    have hmem : (id', blob') ∈ usedExterns p := List.mem_of_getElem? hgetE
+    have hmemBase : (id', blob') ∈ (p.externs.toList.zipIdx.map fun (b, i) => (i, b)) :=
+      (List.mem_filter.1 hmem).1
+    have hInExt : p.externs[id']? = some blob' := by
+      simp only [List.mem_map] at hmemBase
+      obtain ⟨⟨b0, i0⟩, hzi, hpair⟩ := hmemBase
+      simp only [Prod.mk.injEq] at hpair
+      obtain ⟨rfl, rfl⟩ := hpair
+      have hgetZ := List.mem_zipIdx_iff_getElem?.1 hzi
+      simpa using hgetZ
+    have hwl : wrapperCode.map List.length =
+        (exportsOf reps (withLayouts p layouts)).map fun e => wrapperBlocks e.2.2.1 := by
+      have := mapM_lengths (sz := fun (x : PlacedExport × (FunId × String × List ArgRep × Func Loc)) =>
+          wrapperBlocks x.1.reps)
+        (fun x ys hx => by
+          obtain ⟨w, fn, s, rs, f⟩ := x
+          have hx' : wrapperOf (entriesOf (runPlaced p layouts reps)) w f = .ok ys := hx
+          obtain ⟨-, -, _, _, -, hw⟩ := wrapperOf_ok hx'
+          exact wrapper_length hw) hwc
+      rw [this, runWrappers, placeExports_eq]
+      apply List.ext_getElem
+      · simp [List.length_zip, placeList_length]
+      · intro i h1 h2
+        simp only [List.getElem_map, List.getElem_zip]
+        have hi : i < (exportsOf reps (withLayouts p layouts)).length := by
+          simp [List.length_zip, placeList_length] at h1; omega
+        have := placeList_get (fun (e : FunId × String × List ArgRep × Func Loc) n =>
+            ({ fn := e.1, symbol := e.2.1, reps := e.2.2.1, start := n } : PlacedExport))
+          (fun e => wrapperBlocks e.2.2.1) _ exitBlocks i _ (List.getElem?_eq_getElem hi)
+        rw [List.getElem?_eq_getElem (by rwa [placeList_length])] at this
+        simp only [Option.some.injEq] at this
+        rw [this]
+    have hfl : funcCode.map List.length =
+        (withLayouts p layouts).map fun e => funcBlocks e.1 e.2.2.1 e.2.2.2 := by
+      have := mapM_lengths (sz := fun pl : Placed => funcBlocks pl.func pl.layout pl.facts)
+        (fun x ys hx => emitFunc_length (mapError_ok.1 hx)) hfc
+      rw [this, runPlaced, placeFuncs_eq]
+      apply List.ext_getElem
+      · simp [placeList_length]
+      · intro i h1 h2
+        simp only [List.getElem_map]
+        have hi : i < (withLayouts p layouts).length := by simpa [placeList_length] using h1
+        have := placeList_get (fun (e : Func Loc × FunId × FrameLayout × Facts) n =>
+            ({ func := e.1, fn := e.2.1, layout := e.2.2.1, facts := e.2.2.2, start := n } : Placed))
+          (fun e => funcBlocks e.1 e.2.2.1 e.2.2.2) _ (placeExports (exportsOf reps (withLayouts p layouts))).2 i _
+          (List.getElem?_eq_getElem hi)
+        rw [List.getElem?_eq_getElem (by rwa [placeList_length])] at this
+        simp only [Option.some.injEq] at this
+        rw [this]
+    have hpreLen : (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten).length = runFuncEnd p layouts reps := by
+      rw [List.length_append, List.length_append, flatten_length hwl, flatten_length hfl,
+          runFuncEnd, placeFuncs_eq, placeExports_eq]
+      simp [exitGroup, exitBlocks]
+    refine ⟨?_, by omega, hInExt⟩
+    rw [hprog]
+    simp only [List.getElem?_toArray]
+    rw [← hpreLen, List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
+    simp [externBlockList, hgetE]
 
 /-- The exit group's blocks come first. -/
 theorem exit_at {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Option (List ArgRep)} {env : Xl.Env}

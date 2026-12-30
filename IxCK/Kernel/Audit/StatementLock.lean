@@ -2,12 +2,13 @@ import IxCK.Kernel.MainTheorem
 import IxCK.Kernel.Admission.Theorems
 import IxCK.Kernel.Admission.TierTheorems
 import IxCK.Kernel.Admission.UserAxioms.Model
-import IxCK.Kernel.Audit.FinalAudit
-import IxCK.Kernel.Audit.NativeAudit
-import IxCK.Kernel.Audit.SilentAudit
-import IxCK.Kernel.Audit.IndexedAudit
-import IxCK.Kernel.Audit.TrieAudit
-import IxCK.Kernel.Audit.PartitionAudit
+import IxCK.Kernel.Audit.FinalCapstones
+import IxCK.Kernel.Audit.NativeCapstones
+import IxCK.Kernel.Audit.NativeSelfTest
+import IxCK.Kernel.Audit.SilentCapstones
+import IxCK.Kernel.Audit.IndexedCapstones
+import IxCK.Kernel.Audit.TrieCapstones
+import IxCK.Kernel.Model.PartitionCoherence
 import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Audit.Imports
 import IxCK.Kernel.Audit.ClosureManifest
@@ -538,7 +539,7 @@ theorem lock_nativeABI_no_proof_of_Empty :
 
 theorem lock_nativeABI_strongModel_selftest_witness :
     ∀ (V : Type u) [SetTheory V],
-      let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 176)]
+      let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 208)]
       env.failed = false ∧
       ∃ envCtx envMod : Env .anon,
         (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧

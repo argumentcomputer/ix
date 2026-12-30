@@ -1,3 +1,4 @@
+import LSpec
 import Benchmarks.Kernel.CheckIxeMeta
 import Ix.KernelDisplay.Peek
 import Tests.Ix.Kernel.Reader
@@ -29,14 +30,6 @@ namespace Tests.Ix.Kernel.Erasure
 /-- The committed prelude, read at `.meta`. -/
 def builtinPreMeta : Prelude .meta := match builtinPrelude with | .ok p => p | .error _ => default
 
-#guard builtinPre.ix.decls.size > 0
-
--- the same declared keys, up to the mode
-#guard (builtinPre.ix.decls.toList.flatMap declaredKeys).map toMeta ==
-  builtinPreMeta.ix.decls.toList.flatMap declaredKeys
--- the same terms (by their cached hashes)
-#guard builtinPre.ix.decls.toList.map fingerprint == builtinPreMeta.ix.decls.toList.map fingerprint
-
 /-- An axiom at `name` whose type is the constant `ref`. -/
 def axiomOf (name ref : Ix.Kernel.Key md) : Ix.Kernel.Declaration md :=
   .axiomDecl { name, levelParams := [], type := .const ref [] }
@@ -56,40 +49,11 @@ def anonRun (extra : Array (Ix.Kernel.Declaration .anon)) :=
 def metaRun (extra : Array (Ix.Kernel.Declaration .meta)) :=
   Ix.Kernel.Cached.checkDecls .verified [] (builtinPreMeta.ix.decls ++ extra)
 
--- the prelude is accepted at both modes
-#guard (anonRun #[]).isOk && (metaRun #[]).isOk
-#guard agree (anonRun #[]) (metaRun #[])
-
--- a failure naming keys: the same at both modes, keys mapped
-#guard (anonRun #[axiomOf (.id (address 201)) (.id (address 202))]).toOption.isNone
-#guard agree (anonRun #[axiomOf (.id (address 201)) (.id (address 202))])
-  (metaRun #[axiomOf (.id (address 201)) (.id (address 202))])
-
 /-- A display table naming the two addresses. -/
 def table : DisplayTable .meta :=
   ({} : DisplayTable .meta)
     |>.insert (.id (address 201)) ({ names := [.str (.str .anonymous "Foo") "bar"] }, address 201)
     |>.insert (.id (address 202)) ({ names := [.str .anonymous "b", .str .anonymous "a"] }, address 202)
-
-/-- info: [("reject", "unknown constant in type of Foo.bar@c9c9c9c9")] -/
-#guard_msgs in
-#eval match metaRun #[axiomOf (.id (address 201)) (.id (address 202))] with
-  | .error (e, _) => [Benchmarks.Kernel.CheckIxeStep.checkOutcome e (spellWith table)]
-  | .ok _ => []
-
-/-- info: [("reject", "unknown constant in type of #c9c9c9c9c9c9")] -/
-#guard_msgs in
-#eval match anonRun #[axiomOf (.id (address 201)) (.id (address 202))] with
-  | .error (e, _) => [Benchmarks.Kernel.CheckIxeStep.checkOutcome e]
-  | .ok _ => []
-
--- the renderer: names and address, an alias fiber's names as given, a
--- derived key's suffix, and the `.anon` spelling for a key the table lacks
-#guard spellWith table (.id (address 201)) == "Foo.bar@c9c9c9c9"
-#guard spellWith table (.id (address 202)) == "b | a@cacacaca"
-#guard spellWith table (.aux (.id (address 201)) .model) == "Foo.bar@c9c9c9c9._model"
-#guard spellWith table (.id (address 203)) == "#cbcbcbcbcbcb"
-#guard spellWith table (.role .natAdd) == "Nat.add"
 
 /-! ## Named terms
 
@@ -120,18 +84,52 @@ def badVal (n : Bool) : Ix.Kernel.Expr md :=
 def thmOf (k : Ix.Kernel.Key md) (ty v : Ix.Kernel.Expr md) : Ix.Kernel.Declaration md :=
   .thmDecl { name := k, levelParams := [], type := ty } v
 
--- the named term is its erasure
-#guard (idTy true : Ix.Kernel.Expr .meta) == idTy false
-#guard decide ((idTy true : Ix.Kernel.Expr .meta) = idTy false)
-#guard hash (idTy true : Ix.Kernel.Expr .meta) == hash (idTy false : Ix.Kernel.Expr .meta)
+def suite : LSpec.Spec := do
+  LSpec.describe "prelude and failure erasure parity" do
+    itBool "builtinPre has non-empty declarations" (decide (builtinPre.ix.decls.size > 0))
+    itBool "declared keys match up to mode"
+      ((builtinPre.ix.decls.toList.flatMap declaredKeys).map toMeta ==
+        builtinPreMeta.ix.decls.toList.flatMap declaredKeys)
+    itBool "term fingerprints match across .anon and .meta"
+      (builtinPre.ix.decls.toList.map fingerprint == builtinPreMeta.ix.decls.toList.map fingerprint)
+    itBool "prelude accepted at both .anon and .meta"
+      ((anonRun #[]).isOk && (metaRun #[]).isOk)
+    itBool "prelude runs agree" (agree (anonRun #[]) (metaRun #[]))
+    itBool "unknown constant axiom fails at .anon"
+      ((anonRun #[axiomOf (.id (address 201)) (.id (address 202))]).toOption.isNone)
+    itBool "unknown constant failure agrees across .anon and .meta"
+      (agree (anonRun #[axiomOf (.id (address 201)) (.id (address 202))])
+        (metaRun #[axiomOf (.id (address 201)) (.id (address 202))]))
+    itBool "metaRun checkOutcome formats Foo.bar@c9c9c9c9" (
+      (match metaRun #[axiomOf (.id (address 201)) (.id (address 202))] with
+        | .error (e, _) => [Benchmarks.Kernel.CheckIxeStep.checkOutcome e (spellWith table)]
+        | .ok _ => []) == [("reject", "unknown constant in type of Foo.bar@c9c9c9c9")])
+    itBool "anonRun checkOutcome formats #c9c9c9c9c9c9" (
+      (match anonRun #[axiomOf (.id (address 201)) (.id (address 202))] with
+        | .error (e, _) => [Benchmarks.Kernel.CheckIxeStep.checkOutcome e]
+        | .ok _ => []) == [("reject", "unknown constant in type of #c9c9c9c9c9c9")])
 
--- a named axiom: accepted at both modes; a named ill-typed theorem: the same
--- failure at both modes
-#guard agree (anonRun #[.axiomDecl { name := .id (address 204), levelParams := [], type := idTy false }])
-  (metaRun #[.axiomDecl { name := .id (address 204), levelParams := [], type := idTy true }])
-#guard (anonRun #[thmOf (.id (address 205)) (idTy false) (badVal false)]).toOption.isNone
-#guard agree (anonRun #[thmOf (.id (address 205)) (idTy false) (badVal false)])
-  (metaRun #[thmOf (.id (address 205)) (idTy true) (badVal true)])
+  LSpec.describe "display table renderer" do
+    itBool "spellWith single named address" (spellWith table (.id (address 201)) == "Foo.bar@c9c9c9c9")
+    itBool "spellWith alias fiber" (spellWith table (.id (address 202)) == "b | a@cacacaca")
+    itBool "spellWith derived aux key" (spellWith table (.aux (.id (address 201)) .model) == "Foo.bar@c9c9c9c9._model")
+    itBool "spellWith unknown address falls back to anon" (spellWith table (.id (address 203)) == "#cbcbcbcbcbcb")
+    itBool "spellWith role key" (spellWith table (.role .natAdd) == "Nat.add")
+
+  LSpec.describe "named terms and erasure equality" do
+    itBool "named idTy BEq anonymous idTy" ((idTy true : Ix.Kernel.Expr .meta) == idTy false)
+    itBool "named idTy propositional equality to anonymous idTy"
+      (decide ((idTy true : Ix.Kernel.Expr .meta) = idTy false))
+    itBool "named idTy hash matches anonymous idTy hash"
+      (hash (idTy true : Ix.Kernel.Expr .meta) == hash (idTy false : Ix.Kernel.Expr .meta))
+    itBool "named axiom agrees across .anon and .meta"
+      (agree (anonRun #[.axiomDecl { name := .id (address 204), levelParams := [], type := idTy false }])
+        (metaRun #[.axiomDecl { name := .id (address 204), levelParams := [], type := idTy true }]))
+    itBool "ill-typed theorem fails at .anon"
+      ((anonRun #[thmOf (.id (address 205)) (idTy false) (badVal false)]).toOption.isNone)
+    itBool "named ill-typed theorem failure agrees across .anon and .meta"
+      (agree (anonRun #[thmOf (.id (address 205)) (idTy false) (badVal false)])
+        (metaRun #[thmOf (.id (address 205)) (idTy true) (badVal true)]))
 
 /-- The named ill-typed theorem's failure. -/
 def namedFailure : Option (Ix.Kernel.CheckError .meta) :=

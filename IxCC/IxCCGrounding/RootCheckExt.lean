@@ -3289,13 +3289,13 @@ end RootSoundExt
 /-- info: 'IxCC.Grounding.foTyExt_kexpr_of_foTy' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Grounding.foTyExt_kexpr_of_foTy
 
-/-- info: 'IxCC.Grounding.foValExt_of_foVal' depends on axioms: [propext] -/
+/-- info: 'IxCC.Grounding.foValExt_of_foVal' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Grounding.foValExt_of_foVal
 
-/-- info: 'IxCC.Grounding.foArgsExt_of_foArgs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Grounding.foArgsExt_of_foArgs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Grounding.foArgsExt_of_foArgs
 
-/-- info: 'IxCC.Grounding.rootFactsExt_of_rootFacts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.rootFactsExt_of_rootFacts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootFactsExt_of_rootFacts
 
 /-- info: 'IxCC.Grounding.foTyExt_denotes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -3316,7 +3316,7 @@ end RootSoundExt
 /-- info: 'IxCC.Grounding.extTypeStored_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.extTypeStored_of_check
 
-/-- info: 'IxCC.Grounding.foValExt_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.foValExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.foValExt_of_check
 
 /-- info: 'IxCC.Grounding.rootFactsExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/

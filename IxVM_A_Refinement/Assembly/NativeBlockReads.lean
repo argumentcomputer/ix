@@ -54,9 +54,9 @@ structure BlockUnitRecord (E₀ : Ixon.Env) (B : _root_.Address) (cb : Ixon.Cons
 /-- **The native case**: every observation of the circuit's dispatch on the block in the run
 answers `0` (not mutual, not nested). -/
 def NativeRouteAt (calls : List (Call F)) (B : _root_.Address) : Prop :=
-  ∀ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+  ∀ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
     ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs →
-    (∀ cl ∈ cs, cl ∈ calls) → Bytes.RepAddressRef Core.addrTy h b bp →
+    (∀ cl ∈ cs, cl ∈ calls) → RepAddress64Ref Core.addrTy h b bp →
     Core.ixAddr b = B → r = .field 0
 
 /-- **The former is declared at its telescope**: the reading of its type is a syntactic
@@ -208,23 +208,23 @@ theorem declNonAux_indDecl_of {blk : List (ConstantInfo .anon)} {nP : Nat}
 /-- **A constructor slot the circuit loaded**: a `get_ci_cprj` run in `calls` on the block `b` at
 member `i` and slot `j`, whose `Ctor` value carries the slot, the level count and the parameter
 count the loop pinned. -/
-def CtorSlotLoaded (calls : List (Call F)) (b : Bytes.Address) (i : F) (j levels params : Nat) :
+def CtorSlotLoaded (calls : List (Call F)) (b : Address64) (i : F) (j levels params : Nat) :
     Prop :=
   ∃ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
     (nl ty pb mi sl np nf us : SourceValue F),
     ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field (j : F)] h ptr h' cs ∧
-    (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧
+    (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧
     loadValue h' ptr = .ok (.construct Core.kciEnum "Ctor" [nl, ty, pb, mi, sl, np, nf, us]) ∧
     sl = .field (j : F) ∧ nl = .field (levels : F) ∧ np = .field (params : F)
 
 /-- **The native constructor loop loads every slot from its start.** -/
-theorem native_ctor_slots {b : Bytes.Address} {n levels params : Nat} {i : F}
+theorem native_ctor_slots {b : Address64} {n levels params : Nat} {i : F}
     (hn : n < 72057594037927936) {calls : List (Call F)} :
     ∀ (m k : Nat) {rc former np ni nl blockArg sortLevel safety r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)}, m + k = n →
       np = .field (params : F) → nl = .field (levels : F) →
       (∀ cl ∈ cs, cl ∈ calls) →
-      Bytes.RepAddressRef Core.addrTy h b blockArg →
+      RepAddress64Ref Core.addrTy h b blockArg →
       ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
         [rc, former, np, ni, .field (n : F), nl, blockArg, .field i, sortLevel, safety,
           .field (k : F)] h r h' cs →
@@ -263,20 +263,20 @@ theorem native_ctor_slots {b : Bytes.Address} {n levels params : Nat} {i : F}
               .field ((k + 1 : Nat) : F)], nextHeap⟩ : Call F) ∈ cs := by
           rw [allCalls]
           simp
-        have nextBlock := Bytes.repAddressRef_heapMono₂ Core.addrTy
+        have nextBlock := repAddress64Ref_heapMono₂ Core.addrTy
           (ev.call_heap_bounds nextMember).1 hbp
         exact ih (k + 1) (by omega) hnp hnl
           (fun cl hcl => hsub cl (by rw [allCalls]; simp [hcl])) nextBlock nextRun j
           (by omega) hjn
 
 /-- **The modeled constructor loop loads every slot from its start.** -/
-theorem modeled_ctor_slots {b : Bytes.Address} {n levels params : Nat} {i : F}
+theorem modeled_ctor_slots {b : Address64} {n levels params : Nat} {i : F}
     (hn : n < 72057594037927936) {calls : List (Call F)} :
     ∀ (m k : Nat) {rc np ni nl blockArg safety r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)}, m + k = n →
       np = .field (params : F) → nl = .field (levels : F) →
       (∀ cl ∈ cs, cl ∈ calls) →
-      Bytes.RepAddressRef Core.addrTy h b blockArg →
+      RepAddress64Ref Core.addrTy h b blockArg →
       ObsFn Core.W "KernelCheck::check_modeled_ctors"
         [rc, np, ni, .field (n : F), nl, blockArg, .field i, safety, .field (k : F)] h r h' cs →
       ∀ j, k ≤ j → j < n → CtorSlotLoaded calls b i j levels params := by
@@ -313,7 +313,7 @@ theorem modeled_ctor_slots {b : Bytes.Address} {n levels params : Nat} {i : F}
               .field ((k + 1 : Nat) : F)], nextHeap⟩ : Call F) ∈ cs := by
           rw [allCalls]
           simp
-        have nextBlock := Bytes.repAddressRef_heapMono₂ Core.addrTy
+        have nextBlock := repAddress64Ref_heapMono₂ Core.addrTy
           (ev.call_heap_bounds nextMember).1 hbp
         exact ih (k + 1) (by omega) hnp hnl
           (fun cl hcl => hsub cl (by rw [allCalls]; simp [hcl])) nextBlock nextRun j
@@ -334,7 +334,7 @@ with the block's level and parameter counts and their bounds. -/
 theorem ctorSlots_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore calls E₀)
     (hrec : BlockUnitRecord E₀ B cb ind)
     (hchk : MutsMemberCheckedAtFullAt calls bAddr t B #[.indc ind] 0 n) :
-    ∃ b : Bytes.Address, Core.ixAddr b = B ∧ ind.lvls.toNat < 4294967296 ∧
+    ∃ b : Address64, Core.ixAddr b = B ∧ ind.lvls.toNat < 4294967296 ∧
       ind.params.toNat < 72057594037927936 ∧ ind.ctors.size < 72057594037927936 ∧
       ∀ j < ind.ctors.size,
         CtorSlotLoaded calls b ((0 : Nat) : F) j ind.lvls.toNat ind.params.toNat := by
@@ -418,7 +418,7 @@ theorem ctorSlots_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore 
           (ev75_sh.heap_extends.trans ev145_sh.heap_extends)))
       have hsub_ctors : ∀ cl ∈ cs135, cl ∈ calls := fun cl hcl =>
         hsub_sh cl (by rw [hc225]; simp [hcl])
-      have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_63 hbp_m
+      have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to_63 hbp_m
       exact native_ctor_slots hnc ind.ctors.size 0 (by omega) rfl rfl hsub_ctors hbp ev137 j
         (Nat.zero_le _) hj
   | .Induct_other_other (hv1240 := hv_ind) (hne1975 := hne_u) .. =>
@@ -458,7 +458,7 @@ theorem ctorSlots_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore 
                 (e_1736.trans ev_rsl.heap_extends))))))))))))
     have hsub_mc : ∀ cl ∈ cs_mc, cl ∈ calls := fun cl hcl =>
       hsub_chk cl (by rw [hc]; simp [hcl])
-    have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_1688 hbp_m
+    have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to_1688 hbp_m
     exact modeled_ctor_slots hnc ind.ctors.size 0 (by omega) rfl rfl hsub_mc hbp ev_mc j
       (Nat.zero_le _) hj
 
@@ -497,7 +497,7 @@ theorem former_reads (ht : t.check = .ok ()) (hbound : Bounded calls)
 index, level count and parameter count pinned to the slot and the block's. -/
 theorem ctorSlot_reads (ht : t.check = .ok ()) (hbound : Bounded calls)
     (hS : LoadedReads.RunStore calls E₀) (hrec : BlockUnitRecord E₀ B cb ind)
-    {b : Bytes.Address} (hb : Core.ixAddr b = B) (hlv : ind.lvls.toNat < 4294967296)
+    {b : Address64} (hb : Core.ixAddr b = B) (hlv : ind.lvls.toNat < 4294967296)
     (hnp : ind.params.toNat < 72057594037927936) {j : Nat} (hj : j < ind.ctors.size)
     (hjb : j < 72057594037927936)
     (hslot : CtorSlotLoaded calls b ((0 : Nat) : F) j ind.lvls.toNat ind.params.toNat) :

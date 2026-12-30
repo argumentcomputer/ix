@@ -1584,7 +1584,7 @@ private theorem kexpr_struct_eq_tm_aux {κ : _root_.Address → KKey} {d : Nat} 
         · exact absurd (Value.field.inj he152) one_ne_zero
         · obtain ⟨aa, usa, rfl, hra, lsa, hrlsa, husa⟩ := ha.const_of_load ld12
           obtain ⟨ab, usb, rfl, hrb, lsb, hrlsb, husb⟩ := hb.const_of_load ld183
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev215 hra hrb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev215 hra hrb
           have haeq : aa = ab := by
             by_cases hab : aa = ab
             · exact hab
@@ -1664,7 +1664,7 @@ private theorem kexpr_struct_eq_tm_aux {κ : _root_.Address → KKey} {d : Nat} 
         · obtain ⟨aa, fa, Ea₁, rfl, rfl, hra, hEa₁⟩ := ha.proj_of_load ld12
           obtain ⟨ab, fb, Eb₁, rfl, rfl, hrb, hEb₁⟩ := hb.proj_of_load ld896
           subst hc999
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev933 hra hrb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev933 hra hrb
           have haeq : aa = ab := by
             by_cases hab : aa = ab
             · exact hab

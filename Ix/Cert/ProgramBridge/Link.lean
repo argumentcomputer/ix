@@ -1,4 +1,6 @@
-import Ix.Cert.IxVMBridge.LinkFormalKey
+import Ix.Cert.IxVMBridge.KeyGraph
+import Ix.Cert.MultiStark.KeyGraphLink
+import Ix.Cert.MultiStark.KeyOfPlanSpec
 import Ix.Cert.ProgramBridge.CircuitSound
 
 set_option autoImplicit false
@@ -21,10 +23,10 @@ certificate `buildExportedOf` builds, from those facts and the key-graph theorem
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.MultiStark.Pinned (keyRomWidths keyCircuitRowWeight)

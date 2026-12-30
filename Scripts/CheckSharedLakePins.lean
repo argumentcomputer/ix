@@ -4,8 +4,9 @@ import Std.Data.HashMap
 /-! # Shared Lake pin & Rust verifier revision check (`Scripts/CheckSharedLakePins.lean`)
 
 Rejects conflicting git checkouts in any `packagesDir` shared across workspace
-Lake projects, and verifies that Lean's `certifri` / `certifri-proofs` pins in
-`lake-manifest.json` match Rust's `multi-stark` dependency in `Cargo.toml`.
+Lake projects, and verifies that Lean's `cryptix` / `cryptix-proofs` pins in
+`lake-manifest.json` match Rust's `multi-stark` dependency in `Cargo.toml`
+(either matching git URL+rev or matching relative `../Cryptix` path pins).
 
 Pure Lean 4 replacement for `Scripts/CheckSharedLakePins.py`.
 
@@ -151,11 +152,18 @@ private def parseInlineTableStrings (rhs : String) : Except String (Std.HashMap 
     | _ => pure ()
   return map
 
-/-- Extract `(git, rev)` for `[workspace.dependencies]`'s `multi-stark` entry from `Cargo.toml`. -/
-def parseCargoMultiStark (cargoToml : String) : Except String (String × String) := do
+/-- Extracted `multi-stark` dependency source from `[workspace.dependencies]` in `Cargo.toml`. -/
+inductive MultiStarkPin where
+  | git (url rev : String)
+  | path (dir : String)
+  deriving BEq, Repr
+
+/-- Extract `multi-stark` source for `[workspace.dependencies]` from `Cargo.toml`. -/
+def parseCargoMultiStark (cargoToml : String) : Except String MultiStarkPin := do
   let mut curSection := ""
   let mut subGit? : Option String := none
   let mut subRev? : Option String := none
+  let mut subPath? : Option String := none
   for rawLine in cargoToml.splitOn "\n" do
     let line := stripTomlComment rawLine
     if line.isEmpty then continue
@@ -169,11 +177,13 @@ def parseCargoMultiStark (cargoToml : String) : Except String (String × String)
         if key == "multi-stark" || key == "\"multi-stark\"" || key == "'multi-stark'" then
           let rhs := ("=".intercalate (v :: rest)).trimAscii.toString
           let fields ← parseInlineTableStrings rhs
+          if let some p := fields["path"]? then
+            return .path p
           let some git := fields["git"]?
-            | throw "Cargo.toml: [workspace.dependencies].multi-stark missing 'git'"
+            | throw "Cargo.toml: [workspace.dependencies].multi-stark missing 'git' or 'path'"
           let some rev := fields["rev"]?
             | throw "Cargo.toml: [workspace.dependencies].multi-stark missing 'rev'"
-          return (git, rev)
+          return .git git rev
       | _ => pure ()
     else if curSection == "workspace.dependencies.multi-stark" ||
             curSection == "workspace.dependencies.\"multi-stark\"" then
@@ -185,9 +195,12 @@ def parseCargoMultiStark (cargoToml : String) : Except String (String × String)
           if trailing.trimAscii.toString.isEmpty then
             if key == "git" then subGit? := some s
             else if key == "rev" then subRev? := some s
+            else if key == "path" then subPath? := some s
       | _ => pure ()
+  if let some p := subPath? then
+    return .path p
   match subGit?, subRev? with
-  | some git, some rev => return (git, rev)
+  | some git, some rev => return .git git rev
   | _, _ => throw "Cargo.toml: could not find [workspace.dependencies] multi-stark entry"
 
 /-- Normalize a filesystem path lexically (collapsing `.` and `..`), preserving leading `/`. -/
@@ -228,24 +241,39 @@ structure ManifestInput where
 /-- Pure validation of `Cargo.toml` and all discovered `lake-manifest.json` payloads. -/
 def validateManifests (cargoToml : String) (rootManifest : ManifestInput)
     (otherManifests : Array ManifestInput) : Except String Unit := do
-  let (rustGit, rustRev) ← parseCargoMultiStark cargoToml
+  let rustPin ← parseCargoMultiStark cargoToml
   let rootJson ← (Lean.Json.parse rootManifest.content).mapError fun e =>
     s!"{rootManifest.path}: invalid JSON: {e}"
   let rootPkgs ← (rootJson.getObjVal? "packages" >>= Lean.Json.getArr?).mapError fun e =>
     s!"{rootManifest.path}: packages: {e}"
-  for targetName in ["certifri", "certifri-proofs"] do
+  for targetName in ["cryptix", "cryptix-proofs"] do
     let found? := rootPkgs.find? fun item =>
       match item.getObjValAs? String "name" with
       | .ok n => stripGuillemets n == targetName
       | .error _ => false
     let some lean := found?
       | throw s!"{rootManifest.path}: missing required package '{targetName}'"
-    let leanRev ← (lean.getObjValAs? String "rev").mapError fun e =>
-      s!"{rootManifest.path}: {targetName}.rev: {e}"
-    let leanUrl ← (lean.getObjValAs? String "url").mapError fun e =>
-      s!"{rootManifest.path}: {targetName}.url: {e}"
-    if leanRev != rustRev || stripGitSuffix leanUrl != stripGitSuffix rustGit then
-      throw s!"{targetName} and Rust multi-stark must use the same repository and revision"
+    match rustPin with
+    | .git rustGit rustRev =>
+      let leanRev ← (lean.getObjValAs? String "rev").mapError fun e =>
+        s!"{rootManifest.path}: {targetName}.rev: {e}"
+      let leanUrl ← (lean.getObjValAs? String "url").mapError fun e =>
+        s!"{rootManifest.path}: {targetName}.url: {e}"
+      if leanRev != rustRev || stripGitSuffix leanUrl != stripGitSuffix rustGit then
+        throw s!"{targetName} and Rust multi-stark must use the same repository and revision"
+    | .path rustDir =>
+      let leanType ← (lean.getObjValAs? String "type").mapError fun e =>
+        s!"{rootManifest.path}: {targetName}.type: {e}"
+      if leanType != "path" then
+        throw s!"{targetName} must use a path pin when Rust multi-stark uses path '{rustDir}'"
+      let leanDir ← (lean.getObjValAs? String "dir").mapError fun e =>
+        s!"{rootManifest.path}: {targetName}.dir: {e}"
+      let expectedDir := if targetName == "cryptix" then
+        normalizePath (FilePath.mk rustDir / "..")
+      else
+        normalizePath (FilePath.mk rustDir / ".." / "Proofs")
+      if normalizePath (FilePath.mk leanDir) != expectedDir then
+        throw s!"{targetName}.dir '{leanDir}' does not match Rust multi-stark path '{rustDir}'"
   let mut pins : Std.HashMap (String × String) (String × GitPin) := {}
   let allManifests := #[rootManifest] ++ otherManifests
   for mf in allManifests do
@@ -281,25 +309,37 @@ def validateManifests (cargoToml : String) (rootManifest : ManifestInput)
           throw s!"Conflicting pins for {name} in {directory}\n  {source} pins {formatPin expected}\n  {mf.path} pins {formatPin checkout}"
 
 def selfTest : IO Unit := do
-  let goodCargo := "[workspace.dependencies]\nmulti-stark = { git = \"https://example.com/CertiFRI.git\", rev = \"aaa\" }\n"
+  let goodCargo := "[workspace.dependencies]\nmulti-stark = { git = \"https://example.com/Cryptix.git\", rev = \"aaa\" }\n"
   let goodRoot : ManifestInput := {
     path := "/repo/lake-manifest.json"
     parentAbs := "/repo"
     content := "{\"packagesDir\": \".lake/packages\", \"packages\": [" ++
-      "{\"type\": \"git\", \"name\": \"certifri\", \"url\": \"https://example.com/CertiFRI\", \"rev\": \"aaa\", \"subDir\": null}," ++
-      "{\"type\": \"git\", \"name\": \"«certifri-proofs»\", \"url\": \"https://example.com/CertiFRI\", \"rev\": \"aaa\", \"subDir\": \"Proofs\"}]}"
+      "{\"type\": \"git\", \"name\": \"cryptix\", \"url\": \"https://example.com/Cryptix\", \"rev\": \"aaa\", \"subDir\": null}," ++
+      "{\"type\": \"git\", \"name\": \"«cryptix-proofs»\", \"url\": \"https://example.com/Cryptix\", \"rev\": \"aaa\", \"subDir\": \"Proofs\"}]}"
   }
   let goodSub : ManifestInput := {
     path := "/repo/Sub/lake-manifest.json"
     parentAbs := "/repo/Sub"
     content := "{\"packagesDir\": \"../.lake/packages\", \"packages\": [" ++
-      "{\"type\": \"git\", \"name\": \"certifri\", \"url\": \"https://example.com/CertiFRI\", \"rev\": \"aaa\", \"subDir\": null}]}"
+      "{\"type\": \"git\", \"name\": \"cryptix\", \"url\": \"https://example.com/Cryptix\", \"rev\": \"aaa\", \"subDir\": null}]}"
   }
   match validateManifests goodCargo goodRoot #[goodSub] with
   | .ok () => pure ()
   | .error e => throw <| IO.userError s!"CheckSharedLakePins self-test rejected valid input: {e}"
+  -- Positive control: matching relative path pins
+  let goodPathCargo := "[workspace.dependencies]\nmulti-stark = { path = \"../Cryptix/multi-stark\" }\n"
+  let goodPathRoot : ManifestInput := {
+    path := "/repo/lake-manifest.json"
+    parentAbs := "/repo"
+    content := "{\"packagesDir\": \".lake/packages\", \"packages\": [" ++
+      "{\"type\": \"path\", \"name\": \"cryptix\", \"dir\": \"../Cryptix\"}," ++
+      "{\"type\": \"path\", \"name\": \"«cryptix-proofs»\", \"dir\": \"../Cryptix/Proofs\"}]}"
+  }
+  match validateManifests goodPathCargo goodPathRoot #[] with
+  | .ok () => pure ()
+  | .error e => throw <| IO.userError s!"CheckSharedLakePins self-test rejected valid path input: {e}"
   -- Negative control 1: Rust/Lean revision mismatch
-  let badCargo := "[workspace.dependencies]\nmulti-stark = { git = \"https://example.com/CertiFRI.git\", rev = \"bbb\" }\n"
+  let badCargo := "[workspace.dependencies]\nmulti-stark = { git = \"https://example.com/Cryptix.git\", rev = \"bbb\" }\n"
   match validateManifests badCargo goodRoot #[] with
   | .error _ => pure ()
   | .ok () => throw <| IO.userError "CheckSharedLakePins self-test missed Rust/Lean rev mismatch"
@@ -308,7 +348,7 @@ def selfTest : IO Unit := do
     path := "/repo/Sub/lake-manifest.json"
     parentAbs := "/repo/Sub"
     content := "{\"packagesDir\": \"../.lake/packages\", \"packages\": [" ++
-      "{\"type\": \"git\", \"name\": \"certifri\", \"url\": \"https://example.com/CertiFRI\", \"rev\": \"ccc\", \"subDir\": null}]}"
+      "{\"type\": \"git\", \"name\": \"cryptix\", \"url\": \"https://example.com/Cryptix\", \"rev\": \"ccc\", \"subDir\": null}]}"
   }
   match validateManifests goodCargo goodRoot #[badSub] with
   | .error _ => pure ()
@@ -318,7 +358,7 @@ def selfTest : IO Unit := do
     path := "/repo/Sub/lake-manifest.json"
     parentAbs := "/repo/Sub"
     content := "{\"packagesDir\": \".lake/packages\", \"packages\": [" ++
-      "{\"type\": \"git\", \"name\": \"certifri\", \"url\": \"https://example.com/CertiFRI\", \"rev\": \"ccc\", \"subDir\": null}]}"
+      "{\"type\": \"git\", \"name\": \"cryptix\", \"url\": \"https://example.com/Cryptix\", \"rev\": \"ccc\", \"subDir\": null}]}"
   }
   match validateManifests goodCargo goodRoot #[sepSub] with
   | .ok () => pure ()

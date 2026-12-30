@@ -35,9 +35,9 @@ def commDeterminismTests : LSpec.Spec := do
   it "serCommTagged starts with 0xE1" do
     let comm1 := Comm.mk (mkSecret1 ()) (mkPayload1 ())
     expect ((serCommTagged comm1).data[0]! == 0xE1)
-  it "serCommTagged is 65 bytes" do
+  it "serCommTagged is 129 bytes" do
     let comm1 := Comm.mk (mkSecret1 ()) (mkPayload1 ())
-    expect ((serCommTagged comm1).size == 65)
+    expect ((serCommTagged comm1).size == 129)
 
 /-! ## Claim.commit tests -/
 

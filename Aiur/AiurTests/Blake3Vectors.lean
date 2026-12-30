@@ -28,28 +28,19 @@ private def hexByte (b : UInt8) : String :=
 private def hex (d : Digest) : String :=
   String.join (d.toList.map hexByte)
 
-#guard hex (digest (pattern 0)) ==
-  "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
-#guard hex (digest (pattern 1)) ==
-  "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"
-#guard hex (digest (pattern 64)) ==
-  "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98"
-#guard hex (digest (pattern 1023)) ==
-  "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11"
-#guard hex (digest (pattern 1024)) ==
-  "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"
-#guard hex (digest (pattern 1025)) ==
-  "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"
-#guard hex (digest (pattern 2048)) ==
-  "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"
-#guard hex (digest (pattern 2049)) ==
-  "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"
-#guard hex (digest (pattern 3072)) ==
-  "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2"
-#guard hex (digest (pattern 3073)) ==
-  "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"
-#guard hex (digest (pattern 8193)) ==
-  "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b"
+private def standardVectors : Array (Nat × String) := #[
+  (0,    "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"),
+  (1,    "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"),
+  (64,   "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98"),
+  (1023, "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11"),
+  (1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"),
+  (1025, "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"),
+  (2048, "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"),
+  (2049, "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"),
+  (3072, "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2"),
+  (3073, "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"),
+  (8193, "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b")
+]
 
 /-! ## Keyed, `derive_key`, and multi-chunk domain-separated vectors -/
 
@@ -113,60 +104,58 @@ private def sampleKeyBytes : List UInt8 :=
    213,  14, 159, 189,  82, 166,  91, 107,
     33,  78,  26, 226,  89,  65, 188,  92]
 
-#guard hex (digestKeyed sampleKeyBytes [0]) ==
-  "91bbdceace8bcd8adc672341c760d21291c983fe4fd0e59d021d0c201176b5e8"
-
-#guard hex (digestDeriveKeyBytes ((List.range 16).map Nat.toUInt8) [0]) ==
-  "2239162ba4d341835a37375c445a3f8803eb34758ff69ee0b2aaead3941561b7"
-
 -- All 10 protocol `v6` and `v6-zk` `derive_key` context CVs
-#guard deriveKeyContextCV "multi-stark/v6/merkle/leaf".toUTF8.data.toList ==
-  #v[0x77042819, 0x5A1DD04F, 0x2F8D0BB8, 0x39D27832,
-     0x552A30F6, 0x546C9899, 0x8510A8EF, 0x83ECCD66]
-#guard deriveKeyContextCV "multi-stark/v6/merkle/compress".toUTF8.data.toList ==
-  #v[0xCC4D7633, 0xF8492FEC, 0x5704B1FD, 0x2D69A6B5,
-     0xA871EBB5, 0x6439610D, 0x89E86BE6, 0x02E22A34]
-#guard deriveKeyContextCV "multi-stark/v6/transcript/single".toUTF8.data.toList ==
-  #v[0x943C1E0F, 0x12B98B0B, 0x1FDA3556, 0x96ECBE49,
-     0xF5D6684E, 0xBABD2C79, 0x7E6FD057, 0x4BF1113F]
-#guard deriveKeyContextCV "multi-stark/v6/transcript/batch".toUTF8.data.toList ==
-  #v[0x56945548, 0x0BAEB2C2, 0xB0BC28DD, 0x9EBE2699,
-     0xD7B24F82, 0x35470F4D, 0x065F18D3, 0xF3B2994F]
-#guard deriveKeyContextCV "multi-stark/v6/vk".toUTF8.data.toList ==
-  #v[0xD7089665, 0x2D51B3C7, 0x1E371C33, 0x324E12A1,
-     0xB355FBFF, 0x402B8A4A, 0xD8256C89, 0xB1F439C2]
-#guard deriveKeyContextCV "multi-stark/v6-zk/merkle/leaf".toUTF8.data.toList ==
-  #v[0x8A663924, 0x051A410E, 0xB5929C7A, 0x52E6E08C,
-     0x51D3B0FA, 0x1D1687C6, 0x472E9E06, 0x5A324ECA]
-#guard deriveKeyContextCV "multi-stark/v6-zk/merkle/compress".toUTF8.data.toList ==
-  #v[0x6E9B081E, 0xBAEEB5DA, 0x18652A0D, 0xA2D1B4E1,
-     0x9E40FB01, 0xE905254D, 0x451628D5, 0x3D606842]
-#guard deriveKeyContextCV "multi-stark/v6-zk/transcript/single".toUTF8.data.toList ==
-  #v[0x89D8BDA2, 0xBDAE2046, 0x9274DB73, 0x13010FD9,
-     0xC59663AB, 0x1A374FE0, 0x9FA807DF, 0xA485833F]
-#guard deriveKeyContextCV "multi-stark/v6-zk/transcript/batch".toUTF8.data.toList ==
-  #v[0x761A4520, 0x275E7AD5, 0xAF9417AE, 0x5177E5AE,
-     0x0E64CF93, 0x68F8718A, 0x15874B68, 0x9F503445]
-#guard deriveKeyContextCV "multi-stark/v6-zk/vk".toUTF8.data.toList ==
-  #v[0x486C73BD, 0x64F0F532, 0xF4D92A23, 0xAE0C2406,
-     0x097D11FF, 0x4783BEC5, 0x55B051EF, 0x118424A1]
+private def protocolContextCVs : Array (String × Blake3.Pure.CV) := #[
+  ("multi-stark/v6/merkle/leaf",
+    #v[0x77042819, 0x5A1DD04F, 0x2F8D0BB8, 0x39D27832,
+       0x552A30F6, 0x546C9899, 0x8510A8EF, 0x83ECCD66]),
+  ("multi-stark/v6/merkle/compress",
+    #v[0xCC4D7633, 0xF8492FEC, 0x5704B1FD, 0x2D69A6B5,
+       0xA871EBB5, 0x6439610D, 0x89E86BE6, 0x02E22A34]),
+  ("multi-stark/v6/transcript/single",
+    #v[0x943C1E0F, 0x12B98B0B, 0x1FDA3556, 0x96ECBE49,
+       0xF5D6684E, 0xBABD2C79, 0x7E6FD057, 0x4BF1113F]),
+  ("multi-stark/v6/transcript/batch",
+    #v[0x56945548, 0x0BAEB2C2, 0xB0BC28DD, 0x9EBE2699,
+       0xD7B24F82, 0x35470F4D, 0x065F18D3, 0xF3B2994F]),
+  ("multi-stark/v6/vk",
+    #v[0xD7089665, 0x2D51B3C7, 0x1E371C33, 0x324E12A1,
+       0xB355FBFF, 0x402B8A4A, 0xD8256C89, 0xB1F439C2]),
+  ("multi-stark/v6-zk/merkle/leaf",
+    #v[0x8A663924, 0x051A410E, 0xB5929C7A, 0x52E6E08C,
+       0x51D3B0FA, 0x1D1687C6, 0x472E9E06, 0x5A324ECA]),
+  ("multi-stark/v6-zk/merkle/compress",
+    #v[0x6E9B081E, 0xBAEEB5DA, 0x18652A0D, 0xA2D1B4E1,
+       0x9E40FB01, 0xE905254D, 0x451628D5, 0x3D606842]),
+  ("multi-stark/v6-zk/transcript/single",
+    #v[0x89D8BDA2, 0xBDAE2046, 0x9274DB73, 0x13010FD9,
+       0xC59663AB, 0x1A374FE0, 0x9FA807DF, 0xA485833F]),
+  ("multi-stark/v6-zk/transcript/batch",
+    #v[0x761A4520, 0x275E7AD5, 0xAF9417AE, 0x5177E5AE,
+       0x0E64CF93, 0x68F8718A, 0x15874B68, 0x9F503445]),
+  ("multi-stark/v6-zk/vk",
+    #v[0x486C73BD, 0x64F0F532, 0xF4D92A23, 0xAE0C2406,
+       0x097D11FF, 0x4783BEC5, 0x55B051EF, 0x118424A1])
+]
 
 -- Multi-chunk `multi-stark/v6` `derive_key` vectors (1 block, 8 blocks, 1 chunk, 2 chunks, 5 chunks)
 private def domainPattern (n : Nat) : List UInt8 :=
   (List.range n).map fun i => ((i * 37 + 13) % 256).toUInt8
 
-#guard hex (digestDeriveKey "multi-stark/v6/merkle/leaf" (domainPattern 64)) ==
-  "4059736d0564475319baa815a76396039b1922ce8b8c51985ec1489f48e4581a"
-#guard hex (digestDeriveKey "multi-stark/v6/merkle/leaf" (domainPattern 512)) ==
-  "58ec79936d612be378b23c2cfbb876f93179b825100d3ba77c2a8fd189deae51"
-#guard hex (digestDeriveKey "multi-stark/v6/merkle/leaf" (domainPattern 1024)) ==
-  "0f237b3cbe5c88760fcf0305435c2b6d762142697aa21133b6508af2bd228e9c"
-#guard hex (digestDeriveKey "multi-stark/v6/merkle/leaf" (domainPattern 1025)) ==
-  "1efbf193b24ebcabf1c230b0f7f2c30265d0a82272db4a19341767e688849358"
-#guard hex (digestDeriveKey "multi-stark/v6/merkle/leaf" (domainPattern 4264)) ==
-  "bb19b2a12d999d55cc3bb2caf75c085e201c6b387519dfa2cb25eec6b9b54136"
-#guard hex (digestDeriveKey "multi-stark/v6/merkle/compress" ((List.range 64).map Nat.toUInt8)) ==
-  "8b14c7db6f612da11fa63c6fbec9783e35f74ab3dedf6f382fff8ace42e1b379"
+private def multiChunkDomainVectors : Array (String × List UInt8 × String) := #[
+  ("multi-stark/v6/merkle/leaf", domainPattern 64,
+    "4059736d0564475319baa815a76396039b1922ce8b8c51985ec1489f48e4581a"),
+  ("multi-stark/v6/merkle/leaf", domainPattern 512,
+    "58ec79936d612be378b23c2cfbb876f93179b825100d3ba77c2a8fd189deae51"),
+  ("multi-stark/v6/merkle/leaf", domainPattern 1024,
+    "0f237b3cbe5c88760fcf0305435c2b6d762142697aa21133b6508af2bd228e9c"),
+  ("multi-stark/v6/merkle/leaf", domainPattern 1025,
+    "1efbf193b24ebcabf1c230b0f7f2c30265d0a82272db4a19341767e688849358"),
+  ("multi-stark/v6/merkle/leaf", domainPattern 4264,
+    "bb19b2a12d999d55cc3bb2caf75c085e201c6b387519dfa2cb25eec6b9b54136"),
+  ("multi-stark/v6/merkle/compress", (List.range 64).map Nat.toUInt8,
+    "8b14c7db6f612da11fa63c6fbec9783e35f74ab3dedf6f382fff8ace42e1b379")
+]
 
 -- Multi-level `derive_key` KATs across all 10 `v6` and `v6-zk` contexts
 -- (0B, 64B, 1024B, 1025B, 2049B, 4097B, 8193B on `pattern n`, matching `blake3::derive_key`)
@@ -242,8 +231,31 @@ private def multiLevelDomainVectors : Array (String × Nat × String) := #[
   ("multi-stark/v6-zk/vk", 4097, "0e8be6694b3c5e8c7de82de4ada8fb04e7cf76f531218d5f64eaa02dba52b13f"),
   ("multi-stark/v6-zk/vk", 8193, "bb6fd10eee6bdadcdef65935a993dc3de0451b2485f31691e1cda5340faef171")]
 
-#guard multiLevelDomainVectors.size == 70
-#guard multiLevelDomainVectors.all fun (ctx, n, expected) =>
-  hex (digestDeriveKey ctx (pattern n)) == expected
+def run : IO Unit := do
+  for (n, expected) in standardVectors do
+    let actual := hex (digest (pattern n))
+    unless actual == expected do
+      throw (IO.userError s!"BLAKE3 vector len={n}: expected {expected}, got {actual}")
+  unless hex (digestKeyed sampleKeyBytes [0]) ==
+      "91bbdceace8bcd8adc672341c760d21291c983fe4fd0e59d021d0c201176b5e8" do
+    throw (IO.userError "BLAKE3 keyed vector failed")
+  unless hex (digestDeriveKeyBytes ((List.range 16).map Nat.toUInt8) [0]) ==
+      "2239162ba4d341835a37375c445a3f8803eb34758ff69ee0b2aaead3941561b7" do
+    throw (IO.userError "BLAKE3 raw derive_key vector failed")
+  for (ctx, expected) in protocolContextCVs do
+    let actual := deriveKeyContextCV ctx.toUTF8.data.toList
+    unless actual == expected do
+      throw (IO.userError s!"BLAKE3 context CV {ctx} mismatch")
+  for (ctx, bytes, expected) in multiChunkDomainVectors do
+    let actual := hex (digestDeriveKey ctx bytes)
+    unless actual == expected do
+      throw (IO.userError s!"BLAKE3 multi-chunk {ctx} len={bytes.length}: expected {expected}, got {actual}")
+  unless multiLevelDomainVectors.size == 70 do
+    throw (IO.userError s!"BLAKE3 multiLevelDomainVectors size={multiLevelDomainVectors.size}, expected 70")
+  for (ctx, n, expected) in multiLevelDomainVectors do
+    let actual := hex (digestDeriveKey ctx (pattern n))
+    unless actual == expected do
+      throw (IO.userError s!"BLAKE3 derive_key {ctx} len={n}: expected {expected}, got {actual}")
+  IO.println s!"Passed {standardVectors.size + 2 + protocolContextCVs.size + multiChunkDomainVectors.size + multiLevelDomainVectors.size} BLAKE3 known-answer vectors."
 
 end AiurBlake3Vectors

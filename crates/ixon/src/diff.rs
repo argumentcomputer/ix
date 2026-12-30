@@ -1751,7 +1751,7 @@ mod tests {
         let name = n(label);
         env
           .names
-          .insert(Address::from_blake3_hash(*name.get_hash()), name.clone());
+          .insert(*name.get_hash(), name.clone());
         env.register_name(name, Named::with_addr(addr));
       };
       let c = defn_c(Expr::var(3), value);
@@ -2349,7 +2349,7 @@ mod tests {
 
   /// Register `name`'s component in `env.names`; returns its address.
   fn register_component(env: &Env, name: &Name) -> Address {
-    let addr = Address::from_blake3_hash(*name.get_hash());
+    let addr = *name.get_hash();
     env.names.insert(addr.clone(), name.clone());
     addr
   }
@@ -2447,13 +2447,13 @@ mod tests {
   #[test]
   fn meta_sweep_ignores_name_index_shift() {
     let foo = n("Foo");
-    let foo_comp = Address::from_blake3_hash(*foo.get_hash());
+    let foo_comp = *foo.get_hash();
     // A name whose component address sorts BEFORE Foo's: its presence
     // in env B shifts Foo's §4 index, re-encoding Foo's (identical)
     // metadata over different indices.
     let extra = (0..)
       .map(|i| n(&format!("X{i}")))
-      .find(|nm| Address::from_blake3_hash(*nm.get_hash()) < foo_comp)
+      .find(|nm| *nm.get_hash() < foo_comp)
       .expect("some candidate component sorts before Foo");
     let build = |with_extra: bool| -> Vec<u8> {
       let env = Env::new();
@@ -2611,7 +2611,7 @@ mod tests {
           .expect("cursor exhausted early");
         let pretty = row.name.pretty();
         if !name_hashes.is_empty() {
-          let h = format!("{}", row.name.get_hash().to_hex());
+          let h = row.name.get_hash().hex();
           if name_hashes.contains(&h) {
             println!("name-hash {h} = {pretty}");
           }

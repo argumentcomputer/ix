@@ -276,7 +276,7 @@ theorem row_published {sub : Ix.Environment} {key : Ix.Name} {r : BlockResult}
 theorem claimed_block {cenvR : CompileEnv} {all : Ix.Set Ix.Name} {key : Ix.Name} {r : BlockResult}
     {cache : BlockState} (hr : runBlock cenvR all key = .ok (r, cache))
     {output : BlockResult} (hrec : BlockRecords.recordsOf r = BlockRecords.recordsOf output) :
-    output.blockAddr = Address.admissionHash (Ixon.ser output.block) ∧ output.blockAddr.hash.size = 32 ∧
+    output.blockAddr = Address.admissionHash (Ixon.ser output.block) ∧ output.blockAddr.hash.size = 64 ∧
       BlockLayout.Built output.block ∧ output.block.wireWF := by
   have hrec' := hrec
   simp only [BlockRecords.recordsOf, Prod.mk.injEq] at hrec'

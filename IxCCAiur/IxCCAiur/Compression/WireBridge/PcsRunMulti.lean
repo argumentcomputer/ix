@@ -38,12 +38,12 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Agreeing multi-arity queries and commitments -/
 
 /-- **The challenges of CertiFRI's multi-arity PCS run agree on the tensor weights.** -/
-theorem pcsChallengesMulti_weightsAgree (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsChallengesMulti_weightsAgree (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (arities : List Nat) (proof : PcsProof) :
     WeightsAgree params claims (pcsChallengesMulti s params claims arities proof) :=
   ⟨rfl, rfl⟩
@@ -121,7 +121,7 @@ theorem pcsCommitsAgreeMultiW_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params
     (hpin : a.pinning = 1)
     (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
@@ -140,7 +140,7 @@ theorem pcsCommitsAgreeMultiW_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params
 `pcsChallengesMulti_agree_of_schedule` with `PcsInputAgree`, `PcsQueriesAgreeMulti`, and
 `PcsCommitsAgreeMulti` along `scheduleOfShape params (claimShape claims)`. -/
 theorem pcsRunMulti_of_agree {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     (hnq0 : 0 < a.numQueries)
@@ -172,7 +172,7 @@ theorem pcsRunMulti_of_agree {a : PcsArgs} (hacc : a.Accepts)
 commit-phase agreement (`PcsQueriesAgreeMultiW`, `PcsCommitsAgreeMultiW`) and the schedule-length
 buffer check `pcsBufferOkMulti`. -/
 theorem pcsRunMulti_of_agreeW {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     (hnq0 : 0 < a.numQueries)
@@ -209,7 +209,7 @@ theorem pcsRunMulti_of_agreeW {a : PcsArgs} (hacc : a.Accepts)
 both queries (`pcsQueriesAgreeMultiW_of_rosAgree`) and commit-phase commitments
 (`pcsCommitsAgreeMultiW_of_rosAgree`). -/
 theorem pcsRunMulti_of_rosAgree {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     (hnq0 : 0 < a.numQueries)
@@ -242,7 +242,7 @@ theorem pcsRunMulti_of_rosAgree {a : PcsArgs} (hacc : a.Accepts)
 `PcsQueriesAgreeMultiW`, and `PcsCommitsAgreeMultiW` via `pcsInputAgree_of_checks`,
 `pcsQueriesAgreeMultiW_of_pinned`, and `pcsCommitsAgreeMultiW_of_pinned`. -/
 theorem pcsRunMulti_of_pinned {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {sys : System Goldilocks Digest} {P : Wire.ShardProof}
     {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)}
@@ -263,7 +263,7 @@ theorem pcsRunMulti_of_pinned {a : PcsArgs} (hacc : a.Accepts)
     (hinl : inputLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) P.openingProof = true)
     (hbytes : openedBytesOk a.opening = true) (hpin : a.pinning = 1)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
@@ -290,7 +290,7 @@ theorem pcsRunMulti_of_pinned {a : PcsArgs} (hacc : a.Accepts)
 /-- **`verifyClaimsFromTensorMultiArity` at CertiFRI's pinned opening claims directly from an
 accepted `PcsArgs` run.** -/
 theorem verifyClaimsFromTensorMultiArity_of_pinned {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {sys : System Goldilocks Digest} {P : Wire.ShardProof}
     {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)}
@@ -313,7 +313,7 @@ theorem verifyClaimsFromTensorMultiArity_of_pinned {a : PcsArgs} (hacc : a.Accep
     (hinl : inputLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) P.openingProof = true)
     (hbytes : openedBytesOk a.opening = true) (hpin : a.pinning = 1)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hS2 : RoundRel a.stage2 P.stage2Opened) (hQ : RoundRel a.qOpened P.quotientOpened)
@@ -336,7 +336,7 @@ theorem verifyClaimsFromTensorMultiArity_of_mirror_multi {m : SysKey} {k : Key}
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -387,7 +387,7 @@ theorem pcs_of_mirror_multiW {m : SysKey} {k : Key} {sys : System Goldilocks Dig
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -429,7 +429,7 @@ theorem pcs_of_mirror_multi {m : SysKey} {k : Key} {sys : System Goldilocks Dige
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -468,13 +468,13 @@ theorem pcsRunMulti_of_shard_pinned {m : SysKey} {k : Key} {sys : System Goldilo
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pinsM : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
     {z0 : GoldilocksExt3} (hz0 : ExtRel z0m z0)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active)
@@ -559,13 +559,13 @@ theorem verifyClaimsFromTensorMultiArity_of_mirror_pinned {m : SysKey} {k : Key}
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pinsM : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
     {z0 : GoldilocksExt3} (hz0 : ExtRel z0m z0)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active)
@@ -611,13 +611,13 @@ theorem pcs_of_mirror_pinned_multi {m : SysKey} {k : Key} {sys : System Goldiloc
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pinsM : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
     {z0 : GoldilocksExt3} (hz0 : ExtRel z0m z0)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active)

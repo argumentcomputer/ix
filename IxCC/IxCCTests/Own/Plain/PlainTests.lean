@@ -2,10 +2,13 @@ import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.FirOpt
 import IxCC.Own.Plain.Live
 import IxCC.Fir.ShapeInfer
+import IxCCTests.GuardRunner
 
 /-! Focused canonical-transfer controls. Expected action sequences are written
 independently; mutants exercise the safety obligations the later refinement
 must discharge. These checks do not stand in for a Fir/RC differential suite. -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.PlainTests
 
@@ -405,9 +408,10 @@ private def sinkPastProjCode : Fir.Code :=
         .mk nilKey (.ret (.var 1)),
         .mk consKey (.ret (.var 2))] none))
 
-#guard match Sink.sinkCode sinkPastProjCode with
-  | .bind 3 (.proj 0 _ 0) (.case 3 [.mk _ (.ret (.var 1)), .mk _ (.bind 2 (.ctor _ _) (.ret (.var 2)))] none) => true
-  | _ => false
+private def _guard_1 (_ : Unit) : Bool :=
+  match Sink.sinkCode sinkPastProjCode with
+    | .bind 3 (.proj 0 _ 0) (.case 3 [.mk _ (.ret (.var 1)), .mk _ (.bind 2 (.ctor _ _) (.ret (.var 2)))] none) => true
+    | _ => false
 
 -- (c) UnboxProd specializes small helpers whose parameter is scrutinized by `case` on a local ctor.
 private def unboxCaseProg : Fir.Program :=
@@ -422,7 +426,8 @@ private def unboxCaseProg : Fir.Program :=
     ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
     known := default }
 
-#guard (UnboxProd.run unboxCaseProg).size == 3
+private def _guard_2 (_ : Unit) : Bool :=
+  (UnboxProd.run unboxCaseProg).size == 3
 
 -- (e) Live.inferBorrows preserves `@borrowed` on parameters callers keep live (`kept`), while
 -- allowing parameters that callers exclusively move (`moved && !kept`) to become owned.
@@ -449,8 +454,10 @@ private def movedKeptProg : Fir.Program :=
     ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
     known := default }
 
-#guard (Live.inferBorrows movedKeptProg).getD 1 [] == [true]
-#guard (Live.inferBorrows movedKeptProg).getD 2 [] == [false]
+private def _guard_3 (_ : Unit) : Bool :=
+  (Live.inferBorrows movedKeptProg).getD 1 [] == [true]
+private def _guard_4 (_ : Unit) : Bool :=
+  (Live.inferBorrows movedKeptProg).getD 2 [] == [false]
 
 -- 9. Pillar 1 SmallInline regressions:
 mutual
@@ -499,9 +506,10 @@ private def smallChainProg : Fir.Program :=
           (.bind 2 (.prim .natAdd [.var 1, .var 1]) (.ret (.var 2))), vars := 3 }]
     size := 3, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run .leaf smallChainProg).fun? 0 with
-  | some fd => !hasCallCode fd.body && !hasJpCode fd.body
-  | none => false
+private def _guard_5 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf smallChainProg).fun? 0 with
+    | some fd => !hasCallCode fd.body && !hasJpCode fd.body
+    | none => false
 
 -- (b) Branching small helper splices via non-recursive `jp` (zero continuation duplication):
 private def branchingHelperProg : Fir.Program :=
@@ -515,9 +523,10 @@ private def branchingHelperProg : Fir.Program :=
           .mk natSuccKey (.bind 1 (.proj 0 natSuccKey 0) (.ret (.var 1)))] none, vars := 2 }]
     size := 2, exports := [0], ctors := listCtors, known := listKnown }
 
-#guard match (SmallInline.run .leaf branchingHelperProg).fun? 0 with
-  | some fd => !hasCallCode fd.body && hasJpCode fd.body
-  | none => false
+private def _guard_6 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf branchingHelperProg).fun? 0 with
+    | some fd => !hasCallCode fd.body && hasJpCode fd.body
+    | none => false
 
 -- (c) Self-recursive and mutually-recursive callees are NEVER inlined:
 private def mutRecProg : Fir.Program :=
@@ -530,9 +539,10 @@ private def mutRecProg : Fir.Program :=
         body := .tcall 1 [.var 0], vars := 1 }]
     size := 3, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run .leaf mutRecProg).fun? 0 with
-  | some fd => hasCallCode fd.body
-  | none => false
+private def _guard_7 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf mutRecProg).fun? 0 with
+    | some fd => hasCallCode fd.body
+    | none => false
 
 -- (d) Helpers containing a recursive `jp` are never inlined (prevents loop duplication & keeps clock exact):
 private def recJpHelperProg : Fir.Program :=
@@ -543,9 +553,10 @@ private def recJpHelperProg : Fir.Program :=
         body := .jp 0 [1] true (.ret (.var 1)) (.jmp 0 [.var 0]), vars := 2, joins := 1 }]
     size := 2, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run .leaf recJpHelperProg).fun? 0 with
-  | some fd => hasCallCode fd.body
-  | none => false
+private def _guard_8 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf recJpHelperProg).fun? 0 with
+    | some fd => hasCallCode fd.body
+    | none => false
 
 -- (e) Single-use internal helper (`callCount == 1 && !export`, size > 80 and ≤ 200) inlines cleanly:
 private def mkAddChain : Nat → Fir.Var → Fir.Code
@@ -560,14 +571,16 @@ private def singleUseBigProg : Fir.Program :=
         body := mkAddChain 90 0, vars := 91 }]
     size := 2, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run .leaf singleUseBigProg).fun? 0 with
-  | some fd => !hasCallCode fd.body && !hasJpCode fd.body
-  | none => false
+private def _guard_9 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf singleUseBigProg).fun? 0 with
+    | some fd => !hasCallCode fd.body && !hasJpCode fd.body
+    | none => false
 
 -- (f) Dead single-use callee is stubbed to `.trap` after inlining (keeping `P.size` & `programDomain`):
-#guard match (SmallInline.run .leaf singleUseBigProg).fun? 1 with
-  | some fd => match fd.body with | .trap => true | _ => false
-  | none => false
+private def _guard_10 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf singleUseBigProg).fun? 1 with
+    | some fd => match fd.body with | .trap => true | _ => false
+    | none => false
 
 -- (g) Single-pass Kosaraju SCC: acyclic wrapper calling a mutual cycle IS inlined,
 -- while the mutually-recursive cycle itself is NOT inlined:
@@ -583,13 +596,14 @@ private def wrapperToCycleProg : Fir.Program :=
         body := .tcall 2 [.var 0], vars := 1 }]
     size := 4, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run .leaf wrapperToCycleProg).fun? 0, (SmallInline.run .leaf wrapperToCycleProg).fun? 1 with
-  | some f0, some f1 =>
-    (match f0.body with
-      | .bind 2 (.arg (.var 0)) (.bind 1 (.call 2 [.var 2]) (.ret (.var 1))) => true
-      | _ => false) &&
-    (match f1.body with | .trap => true | _ => false)
-  | _, _ => false
+private def _guard_11 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf wrapperToCycleProg).fun? 0, (SmallInline.run .leaf wrapperToCycleProg).fun? 1 with
+    | some f0, some f1 =>
+      (match f0.body with
+        | .bind 2 (.arg (.var 0)) (.bind 1 (.call 2 [.var 2]) (.ret (.var 1))) => true
+        | _ => false) &&
+      (match f1.body with | .trap => true | _ => false)
+    | _, _ => false
 
 /-! ## Certified Literal `arrOfList` Cons-List Fusion (`ArrLitFuse`) -/
 
@@ -640,12 +654,13 @@ private def fuseEmptyBody : Fir.Code :=
   .bind 3 (.ctor nilInfo [])
     (.bind 4 (.prim (.arr .ofList) [.var 3]) (.ret (.var 4)))
 
-#guard match (ArrLitFuse.run (mkArrFuseProg fuseEmptyBody)).fun? 0 with
-  | some fd =>
-    countArrOpCode .ofList fd.body == 0 &&
-    countArrOpCode .empty fd.body == 1 &&
-    countCtorKeyCode nilKey fd.body == 0
-  | none => false
+private def _guard_12 (_ : Unit) : Bool :=
+  match (ArrLitFuse.run (mkArrFuseProg fuseEmptyBody)).fun? 0 with
+    | some fd =>
+      countArrOpCode .ofList fd.body == 0 &&
+      countArrOpCode .empty fd.body == 1 &&
+      countCtorKeyCode nilKey fd.body == 0
+    | none => false
 
 -- (b) Singleton `#[v0]` fuses to `arrReplicate 1 v0` with 0 `arrSet`, 0 `List.cons`, 0 `List.nil`:
 private def fuseSingletonBody : Fir.Code :=
@@ -653,14 +668,15 @@ private def fuseSingletonBody : Fir.Code :=
     (.bind 4 (.ctor consInfo [.var 0, .var 3])
       (.bind 5 (.prim (.arr .ofList) [.var 4]) (.ret (.var 5))))
 
-#guard match (ArrLitFuse.run (mkArrFuseProg fuseSingletonBody)).fun? 0 with
-  | some fd =>
-    countArrOpCode .ofList fd.body == 0 &&
-    countArrOpCode .replicate fd.body == 1 &&
-    countArrOpCode .set fd.body == 0 &&
-    countCtorKeyCode consKey fd.body == 0 &&
-    countCtorKeyCode nilKey fd.body == 0
-  | none => false
+private def _guard_13 (_ : Unit) : Bool :=
+  match (ArrLitFuse.run (mkArrFuseProg fuseSingletonBody)).fun? 0 with
+    | some fd =>
+      countArrOpCode .ofList fd.body == 0 &&
+      countArrOpCode .replicate fd.body == 1 &&
+      countArrOpCode .set fd.body == 0 &&
+      countCtorKeyCode consKey fd.body == 0 &&
+      countCtorKeyCode nilKey fd.body == 0
+    | none => false
 
 -- (c) 3-element `#[v0, v1, v2]` fuses to 1 `arrReplicate 3 v0` + 2 `arrSet`s, eliminating all 3 cons/nil cells,
 --     and agrees identically under `Fir.run`:
@@ -673,19 +689,21 @@ private def fuseThreeBody : Fir.Code :=
 
 private def fuseThreeProg : Fir.Program := mkArrFuseProg fuseThreeBody
 
-#guard match (ArrLitFuse.run fuseThreeProg).fun? 0 with
-  | some fd =>
-    countArrOpCode .ofList fd.body == 0 &&
-    countArrOpCode .replicate fd.body == 1 &&
-    countArrOpCode .set fd.body == 2 &&
-    countCtorKeyCode consKey fd.body == 0 &&
-    countCtorKeyCode nilKey fd.body == 0
-  | none => false
+private def _guard_14 (_ : Unit) : Bool :=
+  match (ArrLitFuse.run fuseThreeProg).fun? 0 with
+    | some fd =>
+      countArrOpCode .ofList fd.body == 0 &&
+      countArrOpCode .replicate fd.body == 1 &&
+      countArrOpCode .set fd.body == 2 &&
+      countCtorKeyCode consKey fd.body == 0 &&
+      countCtorKeyCode nilKey fd.body == 0
+    | none => false
 
-#guard match Fir.run fuseThreeProg 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)],
-             Fir.run (ArrLitFuse.run fuseThreeProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_15 (_ : Unit) : Bool :=
+  match Fir.run fuseThreeProg 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)],
+               Fir.run (ArrLitFuse.run fuseThreeProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
 -- (d) Multi-use list (`xs` also returned or consumed after `arrOfList`) is NOT fused:
 private def fuseMultiUseBody : Fir.Code :=
@@ -694,12 +712,13 @@ private def fuseMultiUseBody : Fir.Code :=
       (.bind 5 (.prim (.arr .ofList) [.var 4])
         (.bind 6 (.ctor consInfo [.var 5, .var 4]) (.ret (.var 6)))))
 
-#guard match (ArrLitFuse.run (mkArrFuseProg fuseMultiUseBody)).fun? 0 with
-  | some fd =>
-    countArrOpCode .ofList fd.body == 1 &&
-    countArrOpCode .replicate fd.body == 0 &&
-    countCtorKeyCode consKey fd.body == 2
-  | none => false
+private def _guard_16 (_ : Unit) : Bool :=
+  match (ArrLitFuse.run (mkArrFuseProg fuseMultiUseBody)).fun? 0 with
+    | some fd =>
+      countArrOpCode .ofList fd.body == 1 &&
+      countArrOpCode .replicate fd.body == 0 &&
+      countCtorKeyCode consKey fd.body == 2
+    | none => false
 
 -- (e) Shadowed element variable invalidates tracked list (preserves exact semantics!):
 private def fuseShadowedBody : Fir.Code :=
@@ -710,14 +729,16 @@ private def fuseShadowedBody : Fir.Code :=
 
 private def fuseShadowedProg : Fir.Program := mkArrFuseProg fuseShadowedBody
 
-#guard match (ArrLitFuse.run fuseShadowedProg).fun? 0 with
-  | some fd => countArrOpCode .ofList fd.body == 1
-  | none => false
+private def _guard_17 (_ : Unit) : Bool :=
+  match (ArrLitFuse.run fuseShadowedProg).fun? 0 with
+    | some fd => countArrOpCode .ofList fd.body == 1
+    | none => false
 
-#guard match Fir.run fuseShadowedProg 10 0 [.lit (.nat 7), .lit (.nat 8), .lit (.nat 9)],
-             Fir.run (ArrLitFuse.run fuseShadowedProg) 10 0 [.lit (.nat 7), .lit (.nat 8), .lit (.nat 9)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_18 (_ : Unit) : Bool :=
+  match Fir.run fuseShadowedProg 10 0 [.lit (.nat 7), .lit (.nat 8), .lit (.nat 9)],
+               Fir.run (ArrLitFuse.run fuseShadowedProg) 10 0 [.lit (.nat 7), .lit (.nat 8), .lit (.nat 9)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
 -- (f) Interleaved non-cons computation between `cons` cells still fuses cleanly and matches `Fir.run`:
 private def fuseInterleavedBody : Fir.Code :=
@@ -730,19 +751,21 @@ private def fuseInterleavedBody : Fir.Code :=
 
 private def fuseInterleavedProg : Fir.Program := mkArrFuseProg fuseInterleavedBody
 
-#guard match (ArrLitFuse.run fuseInterleavedProg).fun? 0 with
-  | some fd =>
-    countArrOpCode .ofList fd.body == 0 &&
-    countArrOpCode .replicate fd.body == 1 &&
-    countArrOpCode .set fd.body == 1 &&
-    countCtorKeyCode consKey fd.body == 0 &&
-    countCtorKeyCode nilKey fd.body == 0
-  | none => false
+private def _guard_19 (_ : Unit) : Bool :=
+  match (ArrLitFuse.run fuseInterleavedProg).fun? 0 with
+    | some fd =>
+      countArrOpCode .ofList fd.body == 0 &&
+      countArrOpCode .replicate fd.body == 1 &&
+      countArrOpCode .set fd.body == 1 &&
+      countCtorKeyCode consKey fd.body == 0 &&
+      countCtorKeyCode nilKey fd.body == 0
+    | none => false
 
-#guard match Fir.run fuseInterleavedProg 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)],
-             Fir.run (ArrLitFuse.run fuseInterleavedProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_20 (_ : Unit) : Bool :=
+  match Fir.run fuseInterleavedProg 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)],
+               Fir.run (ArrLitFuse.run fuseInterleavedProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
 /-! ## Cross-Function Constant `arrEmpty` Parameter Unsharing (`UnboxProd.splitEmptyProg`) -/
 
@@ -773,17 +796,19 @@ private def emptyParamPosProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
     ctors := listCtors, known := arrFuseKnown }
 
-#guard match (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 1,
-             (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 2 with
-  | some fd1, some fd2 =>
-    countArrOpCode .empty fd1.body == 2 &&
-    countArrOpCode .empty fd2.body == 1
-  | _, _ => false
+private def _guard_21 (_ : Unit) : Bool :=
+  match (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 1,
+               (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 2 with
+    | some fd1, some fd2 =>
+      countArrOpCode .empty fd1.body == 2 &&
+      countArrOpCode .empty fd2.body == 1
+    | _, _ => false
 
-#guard match Fir.run emptyParamPosProg 20 0 [.lit (.nat 42)],
-             Fir.run (UnboxProd.splitEmptyProg emptyParamPosProg) 20 0 [.lit (.nat 42)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2)
-  | _, _ => false
+private def _guard_22 (_ : Unit) : Bool :=
+  match Fir.run emptyParamPosProg 20 0 [.lit (.nat 42)],
+               Fir.run (UnboxProd.splitEmptyProg emptyParamPosProg) 20 0 [.lit (.nat 42)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2)
+    | _, _ => false
 
 -- (b) Negative control: mixed-capacity callers (`arrEmpty 0` vs `arrEmpty 16`) must NOT split.
 private def emptyParamMixedCapProg : Fir.Program :=
@@ -808,14 +833,16 @@ private def emptyParamMixedCapProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := listCtors, known := arrFuseKnown }
 
-#guard match (UnboxProd.splitEmptyProg emptyParamMixedCapProg).fun? 1 with
-  | some fd1 => countArrOpCode .empty fd1.body == 0
-  | none => false
+private def _guard_23 (_ : Unit) : Bool :=
+  match (UnboxProd.splitEmptyProg emptyParamMixedCapProg).fun? 1 with
+    | some fd1 => countArrOpCode .empty fd1.body == 0
+    | none => false
 
-#guard match Fir.run emptyParamMixedCapProg 20 0 [.lit (.nat 0)],
-             Fir.run (UnboxProd.splitEmptyProg emptyParamMixedCapProg) 20 0 [.lit (.nat 0)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 4)
-  | _, _ => false
+private def _guard_24 (_ : Unit) : Bool :=
+  match Fir.run emptyParamMixedCapProg 20 0 [.lit (.nat 0)],
+               Fir.run (UnboxProd.splitEmptyProg emptyParamMixedCapProg) 20 0 [.lit (.nat 0)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 4)
+    | _, _ => false
 
 -- (c) Negative control: shadowed parameter before recursive self-call must NOT split.
 private def emptyParamShadowedProg : Fir.Program :=
@@ -839,14 +866,16 @@ private def emptyParamShadowedProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := listCtors, known := arrFuseKnown }
 
-#guard match (UnboxProd.splitEmptyProg emptyParamShadowedProg).fun? 1 with
-  | some fd1 => countArrOpCode .empty fd1.body == 0
-  | none => false
+private def _guard_25 (_ : Unit) : Bool :=
+  match (UnboxProd.splitEmptyProg emptyParamShadowedProg).fun? 1 with
+    | some fd1 => countArrOpCode .empty fd1.body == 0
+    | none => false
 
-#guard match Fir.run emptyParamShadowedProg 20 0 [.lit (.nat 3)],
-             Fir.run (UnboxProd.splitEmptyProg emptyParamShadowedProg) 20 0 [.lit (.nat 3)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
-  | _, _ => false
+private def _guard_26 (_ : Unit) : Bool :=
+  match Fir.run emptyParamShadowedProg 20 0 [.lit (.nat 3)],
+               Fir.run (UnboxProd.splitEmptyProg emptyParamShadowedProg) 20 0 [.lit (.nat 3)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
+    | _, _ => false
 
 /-! ## Shared Pair Constructor Fixtures for Join-Point Unpacking (`SmallInline` + `SpecInline`) -/
 
@@ -914,14 +943,16 @@ private def selfRecNestedPairProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)).fun? 0 with
-  | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
-  | none => false
+private def _guard_27 (_ : Unit) : Bool :=
+  match (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)).fun? 0 with
+    | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
+    | none => false
 
-#guard match Fir.run selfRecNestedPairProg 30 0 [.lit (.nat 4)],
-             Fir.run (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)) 30 0 [.lit (.nat 4)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 19)
-  | _, _ => false
+private def _guard_28 (_ : Unit) : Bool :=
+  match Fir.run selfRecNestedPairProg 30 0 [.lit (.nat 4)],
+               Fir.run (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)) 30 0 [.lit (.nat 4)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 19)
+    | _, _ => false
 
 -- (b) Negative control: multi-use self-recursive helper returning a scalar `Nat` (not a
 -- constructor) must NOT be inlined into recursive `jp`s (avoids duplicating loop bodies).
@@ -947,14 +978,16 @@ private def selfRecScalarProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SmallInline.run .leaf selfRecScalarProg).fun? 0 with
-  | some fd0 => countCallsTo 1 fd0.body == 2
-  | none => false
+private def _guard_29 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf selfRecScalarProg).fun? 0 with
+    | some fd0 => countCallsTo 1 fd0.body == 2
+    | none => false
 
-#guard match Fir.run selfRecScalarProg 40 0 [.lit (.nat 4)],
-             Fir.run (SmallInline.run .leaf selfRecScalarProg) 40 0 [.lit (.nat 4)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 20)
-  | _, _ => false
+private def _guard_30 (_ : Unit) : Bool :=
+  match Fir.run selfRecScalarProg 40 0 [.lit (.nat 4)],
+               Fir.run (SmallInline.run .leaf selfRecScalarProg) 40 0 [.lit (.nat 4)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 20)
+    | _, _ => false
 
 -- (c) Negative control: non-recursive `jp` receiving mixed constructors (`pairInfoE` vs `consInfo`)
 -- must NOT unpack.
@@ -975,14 +1008,16 @@ private def jpMixedCtorProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SpecInline.unpackJpProg jpMixedCtorProg).fun? 0 with
-  | some fd0 => countCtorKeyCode pairKeyE fd0.body == 1 && countCtorKeyCode consKey fd0.body == 1
-  | none => false
+private def _guard_31 (_ : Unit) : Bool :=
+  match (SpecInline.unpackJpProg jpMixedCtorProg).fun? 0 with
+    | some fd0 => countCtorKeyCode pairKeyE fd0.body == 1 && countCtorKeyCode consKey fd0.body == 1
+    | none => false
 
-#guard match Fir.run jpMixedCtorProg 20 0 [.lit (.nat 0), .lit (.nat 7)],
-             Fir.run (SpecInline.run jpMixedCtorProg) 20 0 [.lit (.nat 0), .lit (.nat 7)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
-  | _, _ => false
+private def _guard_32 (_ : Unit) : Bool :=
+  match Fir.run jpMixedCtorProg 20 0 [.lit (.nat 0), .lit (.nat 7)],
+               Fir.run (SpecInline.run jpMixedCtorProg) 20 0 [.lit (.nat 0), .lit (.nat 7)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+    | _, _ => false
 
 -- (d) Negative control: shadowed inner `jp` with same ID must NOT unpack outer `jp`.
 private def jpShadowedProg : Fir.Program :=
@@ -998,10 +1033,11 @@ private def jpShadowedProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match Fir.run jpShadowedProg 20 0 [.lit (.nat 9)],
-             Fir.run (SpecInline.run jpShadowedProg) 20 0 [.lit (.nat 9)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 9)
-  | _, _ => false
+private def _guard_33 (_ : Unit) : Bool :=
+  match Fir.run jpShadowedProg 20 0 [.lit (.nat 9)],
+               Fir.run (SpecInline.run jpShadowedProg) 20 0 [.lit (.nat 9)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 9)
+    | _, _ => false
 
 /-! ## Dead-Arm Projection Sinking (`Sink.run`) -/
 
@@ -1025,14 +1061,16 @@ private def sinkProjPosProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (Sink.run sinkProjPosProg).fun? 0 with
-  | some fd0 => topBindCount fd0.body == 2
-  | none => false
+private def _guard_34 (_ : Unit) : Bool :=
+  match (Sink.run sinkProjPosProg).fun? 0 with
+    | some fd0 => topBindCount fd0.body == 2
+    | none => false
 
-#guard match Fir.run sinkProjPosProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
-             Fir.run (Sink.run sinkProjPosProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
-  | _, _ => false
+private def _guard_35 (_ : Unit) : Bool :=
+  match Fir.run sinkProjPosProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
+               Fir.run (Sink.run sinkProjPosProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
+    | _, _ => false
 
 -- (b) Negative control: projection used in BOTH arms must NOT sink.
 private def sinkProjBothArmsProg : Fir.Program :=
@@ -1050,14 +1088,16 @@ private def sinkProjBothArmsProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (Sink.run sinkProjBothArmsProg).fun? 0 with
-  | some fd0 => topBindCount fd0.body == 3
-  | none => false
+private def _guard_36 (_ : Unit) : Bool :=
+  match (Sink.run sinkProjBothArmsProg).fun? 0 with
+    | some fd0 => topBindCount fd0.body == 3
+    | none => false
 
-#guard match Fir.run sinkProjBothArmsProg 20 0 [.lit (.nat 1), .lit (.nat 5)],
-             Fir.run (Sink.run sinkProjBothArmsProg) 20 0 [.lit (.nat 1), .lit (.nat 5)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
-  | _, _ => false
+private def _guard_37 (_ : Unit) : Bool :=
+  match Fir.run sinkProjBothArmsProg 20 0 [.lit (.nat 1), .lit (.nat 5)],
+               Fir.run (Sink.run sinkProjBothArmsProg) 20 0 [.lit (.nat 1), .lit (.nat 5)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+    | _, _ => false
 
 -- (c) Negative control: projection read by an intervening binding before `case` must NOT sink past it.
 private def sinkProjDepProg : Fir.Program :=
@@ -1076,14 +1116,16 @@ private def sinkProjDepProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (Sink.run sinkProjDepProg).fun? 0 with
-  | some fd0 => topBindCount fd0.body == 4
-  | none => false
+private def _guard_38 (_ : Unit) : Bool :=
+  match (Sink.run sinkProjDepProg).fun? 0 with
+    | some fd0 => topBindCount fd0.body == 4
+    | none => false
 
-#guard match Fir.run sinkProjDepProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
-             Fir.run (Sink.run sinkProjDepProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 8)
-  | _, _ => false
+private def _guard_39 (_ : Unit) : Bool :=
+  match Fir.run sinkProjDepProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
+               Fir.run (Sink.run sinkProjDepProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 8)
+    | _, _ => false
 
 /-! ## External Call-Site Counting for Multi-Arm Self-Tail-Rec Helpers (`SmallInline`) -/
 
@@ -1146,15 +1188,17 @@ private def selfRecTwoExtMultiArmProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := elideCtors, known := arrFuseKnown }
 
-#guard match (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)).fun? 0 with
-  | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
-  | none => false
+private def _guard_40 (_ : Unit) : Bool :=
+  match (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)).fun? 0 with
+    | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
+    | none => false
 
-#guard match Fir.run selfRecTwoExtMultiArmProg 40 0 [.lit (.nat 3), .lit (.nat 2)],
-             Fir.run (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)) 40 0
-               [.lit (.nat 3), .lit (.nat 2)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_41 (_ : Unit) : Bool :=
+  match Fir.run selfRecTwoExtMultiArmProg 40 0 [.lit (.nat 3), .lit (.nat 2)],
+               Fir.run (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)) 40 0
+                 [.lit (.nat 3), .lit (.nat 2)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
 /-! ## Guard-Hoisted Constant-Bound Counted-Loop Specialization (`LoopUnroll`) -/
 
@@ -1222,31 +1266,35 @@ private def loopConstBoundProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, mkConstLoopFun 4 1004], size := 2, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match (LoopUnroll.run loopConstBoundProg).fun? 1 with
-  | some fd1 =>
-    startsWithZeroGuard fd1.body &&
-    match extractFastPath boolTrueKey 30 fd1.body with
-    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 4
+private def _guard_42 (_ : Unit) : Bool :=
+  match (LoopUnroll.run loopConstBoundProg).fun? 1 with
+    | some fd1 =>
+      startsWithZeroGuard fd1.body &&
+      match extractFastPath boolTrueKey 30 fd1.body with
+      | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 4
+      | none => false
     | none => false
-  | none => false
 
 -- In-bounds (`i = 0`, `len = 6`): executes unrolled fast path.
-#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 6)],
-             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 6)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
-  | _, _ => false
+private def _guard_43 (_ : Unit) : Bool :=
+  match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 6)],
+               Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 6)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
+    | _, _ => false
 
 -- OOB array (`i = 0`, `len = 2`): hoisted length guard falls back cleanly to slow path.
-#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 2)],
-             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 2)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
-  | _, _ => false
+private def _guard_44 (_ : Unit) : Bool :=
+  match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 2)],
+               Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 2)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
+    | _, _ => false
 
 -- Non-zero start (`i = 2`, `len = 6`): entry `i == 0` guard falls back cleanly to slow path.
-#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 2), .lit (.nat 6)],
-             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 2), .lit (.nat 6)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
-  | _, _ => false
+private def _guard_45 (_ : Unit) : Bool :=
+  match Fir.run loopConstBoundProg 30 0 [.lit (.nat 2), .lit (.nat 6)],
+               Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 2), .lit (.nat 6)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
+    | _, _ => false
 
 -- (b) Positive control: variable-offset (`offBound`) + `UInt8.toNat` 256-entry table-lookup
 -- 4-iteration loop unrolls straight-line (0 `tcall`s, 8 `arrGet`s) with exact parity on
@@ -1291,34 +1339,38 @@ private def loopOffTableProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match (LoopUnroll.run loopOffTableProg).fun? 1 with
-  | some fd1 =>
-    startsWithZeroGuard fd1.body &&
-    match extractFastPath boolTrueKey 50 fd1.body with
-    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 8
+private def _guard_46 (_ : Unit) : Bool :=
+  match (LoopUnroll.run loopOffTableProg).fun? 1 with
+    | some fd1 =>
+      startsWithZeroGuard fd1.body &&
+      match extractFastPath boolTrueKey 50 fd1.body with
+      | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 8
+      | none => false
     | none => false
-  | none => false
 
 -- In-bounds (`srcLen = 8`, `off = 3`, `tblLen = 256`): fast path.
-#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)],
-             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
-               [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
-  | _, _ => false
+private def _guard_47 (_ : Unit) : Bool :=
+  match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)],
+               Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+                 [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
+    | _, _ => false
 
 -- OOB offset (`srcLen = 8`, `off = 6`, `tblLen = 256`): `offBound` fallback.
-#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)],
-             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
-               [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 14)
-  | _, _ => false
+private def _guard_48 (_ : Unit) : Bool :=
+  match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)],
+               Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+                 [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 14)
+    | _, _ => false
 
 -- Short table (`srcLen = 8`, `off = 0`, `tblLen = 10`): `constBound 256` fallback.
-#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)],
-             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
-               [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
-  | _, _ => false
+private def _guard_49 (_ : Unit) : Bool :=
+  match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)],
+               Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+                 [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
+    | _, _ => false
 
 -- (c) Negative control: trip count `20 > LoopUnroll.maxUnroll` is left untouched.
 private def loopTooBigProg : Fir.Program :=
@@ -1326,9 +1378,10 @@ private def loopTooBigProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match loopTooBigProg.fun? 0, (LoopUnroll.run loopTooBigProg).fun? 0 with
-  | some orig, some after => !startsWithZeroGuard after.body && after.vars == orig.vars
-  | _, _ => false
+private def _guard_50 (_ : Unit) : Bool :=
+  match loopTooBigProg.fun? 0, (LoopUnroll.run loopTooBigProg).fun? 0 with
+    | some orig, some after => !startsWithZeroGuard after.body && after.vars == orig.vars
+    | _, _ => false
 
 -- (d) Regression control: a counted loop whose body contains an inner non-recursive `jp j0`
 -- (e.g. a conditional byte-unpack + `arrPush` loop) must NOT duplicate `jp j0` across guard
@@ -1387,20 +1440,21 @@ private def loopInnerJpU8Prog : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match (LoopUnroll.run loopInnerJpU8Prog).fun? 1 with
-  | some fd1 =>
-    startsWithZeroGuard fd1.body &&
-    allDistinctIds (collectJpIds fd1.body) &&
-    match extractFastPath boolTrueKey 40 fd1.body with
-    | some fast =>
-      countCallsTo 1 fast == 0 &&
-      countArrOpCode .replicate fast == 1 &&
-      countArrOpCode .set fast == 3 &&
-      countArrOpCode .push fast == 0
+private def _guard_51 (_ : Unit) : Bool :=
+  match (LoopUnroll.run loopInnerJpU8Prog).fun? 1 with
+    | some fd1 =>
+      startsWithZeroGuard fd1.body &&
+      allDistinctIds (collectJpIds fd1.body) &&
+      match extractFastPath boolTrueKey 40 fd1.body with
+      | some fast =>
+        countCallsTo 1 fast == 0 &&
+        countArrOpCode .replicate fast == 1 &&
+        countArrOpCode .set fast == 3 &&
+        countArrOpCode .push fast == 0
+      | none => false
     | none => false
-  | none => false
 
-#guard
+private def _guard_52 (_ : Unit) : Bool :=
   let optP := FirOpt.run .leaf loopInnerJpU8Prog
   let (cert, ok) := Fir.ShapeInfer.run optP
   let allJpsDistinct := (optP.funs.toList).all fun (_, fd) => allDistinctIds (collectJpIds fd.body)
@@ -1411,20 +1465,23 @@ private def loopInnerJpU8Prog : Fir.Program :=
   ok && allJpsDistinct && retPackedU8
 
 -- In-bounds fast path, OOB fallback, and non-zero start fallback all preserve exact `Fir.run` parity.
-#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 6)],
-             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 6)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_53 (_ : Unit) : Bool :=
+  match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 6)],
+               Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 6)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
-#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 2)],
-             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 2)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_54 (_ : Unit) : Bool :=
+  match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 2)],
+               Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 2)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
-#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 2), .lit (.nat 6)],
-             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_55 (_ : Unit) : Bool :=
+  match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 2), .lit (.nat 6)],
+               Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
 -- (e) Empty-accumulator guard fallback: calling the push loop with a non-empty accumulator array
 -- falls back cleanly via `jSlow` and preserves exact `Fir.run` parity.
@@ -1440,15 +1497,17 @@ private def loopNonEmptyAccProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 2)],
-             Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 2)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_56 (_ : Unit) : Bool :=
+  match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 2)],
+               Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 2)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 
-#guard match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 0)],
-             Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 0)] with
-  | .ok v1, .ok v2 => v1 == v2
-  | _, _ => false
+private def _guard_57 (_ : Unit) : Bool :=
+  match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 0)],
+               Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 0)] with
+    | .ok v1, .ok v2 => v1 == v2
+    | _, _ => false
 -- (g) Negative control: non-ctor self-tail-rec helpers (both variable-bound `f1` and
 -- constant-bound `f2`) remain standalone calls under `SmallInline.run` so LIR loop peeling
 -- and `LoopUnroll` can specialize them cleanly without introducing nested `jp rec` blocks.
@@ -1494,14 +1553,16 @@ private def selfRecVarBoundProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
     ctors := loopUnrollCtors, known := loopUnrollKnown }
 
-#guard match (SmallInline.run .leaf selfRecVarBoundProg).fun? 0 with
-  | some fd0 => countCallsTo 1 fd0.body == 1 && countCallsTo 2 fd0.body == 1
-  | none => false
+private def _guard_58 (_ : Unit) : Bool :=
+  match (SmallInline.run .leaf selfRecVarBoundProg).fun? 0 with
+    | some fd0 => countCallsTo 1 fd0.body == 1 && countCallsTo 2 fd0.body == 1
+    | none => false
 
-#guard match Fir.run selfRecVarBoundProg 40 0 [.lit (.nat 6), .lit (.nat 3)],
-             Fir.run (SmallInline.run .leaf selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
-  | _, _ => false
+private def _guard_59 (_ : Unit) : Bool :=
+  match Fir.run selfRecVarBoundProg 40 0 [.lit (.nat 6), .lit (.nat 3)],
+               Fir.run (SmallInline.run .leaf selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
+    | _, _ => false
 
 /-! ## Join-Point Known-Ctor Folding & Projection CSE / Pre-Call Hoisting (`ProjHoist`) -/
 
@@ -1580,19 +1641,22 @@ private def jpFoldNestedOptProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, fMain], size := 2, exports := [1],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (ProjHoist.jpFoldProg jpFoldNestedOptProg).fun? 0 with
-  | some fd0 => countCtorKeyCode optSomeKey fd0.body == 0 && countCtorKeyCode optNoneKey fd0.body == 0
-  | none => false
+private def _guard_60 (_ : Unit) : Bool :=
+  match (ProjHoist.jpFoldProg jpFoldNestedOptProg).fun? 0 with
+    | some fd0 => countCtorKeyCode optSomeKey fd0.body == 0 && countCtorKeyCode optNoneKey fd0.body == 0
+    | none => false
 
-#guard match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 2)],
-             Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 2)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
-  | _, _ => false
+private def _guard_61 (_ : Unit) : Bool :=
+  match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 2)],
+               Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 2)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+    | _, _ => false
 
-#guard match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 9)],
-             Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 9)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 1)
-  | _, _ => false
+private def _guard_62 (_ : Unit) : Bool :=
+  match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 9)],
+               Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 9)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 1)
+    | _, _ => false
 
 -- (i) Negative control (`foldCaseJpProg`): capture-avoidance — outer variable `v1` used in `j0`'s
 -- arm is rebound before `jmp j0`, so `foldCaseJpProg` must NOT inline `j0`'s arm across the shadow.
@@ -1612,10 +1676,11 @@ private def jpFoldCaptureNegProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match Fir.run jpFoldCaptureNegProg 20 0 [.lit (.nat 5)],
-             Fir.run (ProjHoist.run jpFoldCaptureNegProg) 20 0 [.lit (.nat 5)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
-  | _, _ => false
+private def _guard_63 (_ : Unit) : Bool :=
+  match Fir.run jpFoldCaptureNegProg 20 0 [.lit (.nat 5)],
+               Fir.run (ProjHoist.run jpFoldCaptureNegProg) 20 0 [.lit (.nat 5)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
+    | _, _ => false
 
 -- (j) Positive control (`hoistJpProg` + `foldCaseJpProg` + `unpackTopJpProg`): nested outer `jp j4`
 -- (`Bool`) wrapping inner `jp j5` (`Quad`) unpacks `j5` and eliminates all `Quad` allocations.
@@ -1645,19 +1710,22 @@ private def jpHoistUnpackQuadProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (ProjHoist.jpFoldProg jpHoistUnpackQuadProg).fun? 0 with
-  | some fd0 => countCtorKeyCode quadKey fd0.body == 0
-  | none => false
+private def _guard_64 (_ : Unit) : Bool :=
+  match (ProjHoist.jpFoldProg jpHoistUnpackQuadProg).fun? 0 with
+    | some fd0 => countCtorKeyCode quadKey fd0.body == 0
+    | none => false
 
-#guard match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
-             Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 13)
-  | _, _ => false
+private def _guard_65 (_ : Unit) : Bool :=
+  match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
+               Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 13)
+    | _, _ => false
 
-#guard match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
-             Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
-  | _, _ => false
+private def _guard_66 (_ : Unit) : Bool :=
+  match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
+               Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
+    | _, _ => false
 
 -- (k) Positive control (`projHoistProg`): dominated `.proj` CSE eliminates duplicate `s.0` after
 -- `call f1`, AND pre-call hoisting lifts `s.3` above `call f1`, leaving 0 post-call uses of `s`
@@ -1687,14 +1755,16 @@ private def projHoistPosProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1, fMain], size := 3, exports := [2],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (ProjHoist.projHoistProg projHoistPosProg).fun? 0 with
-  | some fd0 => !postCallUsesVar 0 fd0.body && countProjOnVar 0 fd0.body == 3
-  | none => false
+private def _guard_67 (_ : Unit) : Bool :=
+  match (ProjHoist.projHoistProg projHoistPosProg).fun? 0 with
+    | some fd0 => !postCallUsesVar 0 fd0.body && countProjOnVar 0 fd0.body == 3
+    | none => false
 
-#guard match Fir.run projHoistPosProg 30 2 [.lit (.nat 10), .lit (.nat 20)],
-             Fir.run (ProjHoist.run projHoistPosProg) 30 2 [.lit (.nat 10), .lit (.nat 20)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 140)
-  | _, _ => false
+private def _guard_68 (_ : Unit) : Bool :=
+  match Fir.run projHoistPosProg 30 2 [.lit (.nat 10), .lit (.nat 20)],
+               Fir.run (ProjHoist.run projHoistPosProg) 30 2 [.lit (.nat 10), .lit (.nat 20)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 140)
+    | _, _ => false
 
 -- (l) Negative control (`projHoistProg`): a post-call `.proj 0 quadKey 3` when `v0` was NOT
 -- previously projected or cased as `quadKey` must NOT be hoisted above `call f1` (preserves
@@ -1714,15 +1784,17 @@ private def projHoistNegUnprovenProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (ProjHoist.projHoistProg projHoistNegUnprovenProg).fun? 0 with
-  | some fd0 => postCallUsesVar 0 fd0.body
-  | none => false
+private def _guard_69 (_ : Unit) : Bool :=
+  match (ProjHoist.projHoistProg projHoistNegUnprovenProg).fun? 0 with
+    | some fd0 => postCallUsesVar 0 fd0.body
+    | none => false
 
 -- Even when `v0` is a raw `Nat` (not `quadKey`), `f1` traps BEFORE the post-call `.proj` runs.
-#guard match Fir.run projHoistNegUnprovenProg 20 0 [.lit (.nat 0), .lit (.nat 0)],
-             Fir.run (ProjHoist.run projHoistNegUnprovenProg) 20 0 [.lit (.nat 0), .lit (.nat 0)] with
-  | .trap, .trap => true
-  | _, _ => false
+private def _guard_70 (_ : Unit) : Bool :=
+  match Fir.run projHoistNegUnprovenProg 20 0 [.lit (.nat 0), .lit (.nat 0)],
+               Fir.run (ProjHoist.run projHoistNegUnprovenProg) 20 0 [.lit (.nat 0), .lit (.nat 0)] with
+    | .trap, .trap => true
+    | _, _ => false
 
 /-! ## Round 3: `Sink` past `.jp`, `arrSet`/`arrGet` Swap Reordering, and `ProjHoist` Ctor-Eta -/
 
@@ -1764,22 +1836,25 @@ private def sinkPastJpPosProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (Sink.run sinkPastJpPosProg).fun? 0 with
-  | some fd0 =>
-    match fd0.body with
-    | .bind 2 (.prim .natBeq _) k => startsWithJp k
-    | _ => false
-  | none => false
+private def _guard_71 (_ : Unit) : Bool :=
+  match (Sink.run sinkPastJpPosProg).fun? 0 with
+    | some fd0 =>
+      match fd0.body with
+      | .bind 2 (.prim .natBeq _) k => startsWithJp k
+      | _ => false
+    | none => false
 
-#guard match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
-             Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
-  | _, _ => false
+private def _guard_72 (_ : Unit) : Bool :=
+  match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
+               Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+    | _, _ => false
 
-#guard match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 5), .lit (.nat 42)],
-             Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 5), .lit (.nat 42)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
-  | _, _ => false
+private def _guard_73 (_ : Unit) : Bool :=
+  match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 5), .lit (.nat 42)],
+               Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 5), .lit (.nat 42)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
+    | _, _ => false
 
 -- (n) Negative control (`Sink` past `.jp`): when `v4` IS free in `jp j0`'s body, it MUST NOT
 -- sink past `jp j0` (preserving exact capture semantics!).
@@ -1798,17 +1873,19 @@ private def sinkPastJpNegProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (Sink.run sinkPastJpNegProg).fun? 0 with
-  | some fd0 =>
-    match fd0.body with
-    | .bind 2 (.prim .natBeq _) (.bind 4 (.ctor _ _) _) => true
-    | _ => false
-  | none => false
+private def _guard_74 (_ : Unit) : Bool :=
+  match (Sink.run sinkPastJpNegProg).fun? 0 with
+    | some fd0 =>
+      match fd0.body with
+      | .bind 2 (.prim .natBeq _) (.bind 4 (.ctor _ _) _) => true
+      | _ => false
+    | none => false
 
-#guard match Fir.run sinkPastJpNegProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
-             Fir.run (Sink.run sinkPastJpNegProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 44)
-  | _, _ => false
+private def _guard_75 (_ : Unit) : Bool :=
+  match Fir.run sinkPastJpNegProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
+               Fir.run (Sink.run sinkPastJpNegProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 44)
+    | _, _ => false
 
 -- (o) Positive control (`Sink` same-index `arrSet`/`arrGet` reordering):
 -- `arrSet a i val; arrGet a i` reorders to `arrGet a i; arrSet a i val` while preserving both
@@ -1831,19 +1908,22 @@ private def swapReorderPosProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (Sink.run swapReorderPosProg).fun? 0 with
-  | some fd0 => hasGetBeforeSet fd0.body
-  | none => false
+private def _guard_76 (_ : Unit) : Bool :=
+  match (Sink.run swapReorderPosProg).fun? 0 with
+    | some fd0 => hasGetBeforeSet fd0.body
+    | none => false
 
-#guard match Fir.run swapReorderPosProg 20 0 [.lit (.nat 0), .lit (.nat 1)],
-             Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 0), .lit (.nat 1)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2010)
-  | _, _ => false
+private def _guard_77 (_ : Unit) : Bool :=
+  match Fir.run swapReorderPosProg 20 0 [.lit (.nat 0), .lit (.nat 1)],
+               Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 0), .lit (.nat 1)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2010)
+    | _, _ => false
 
-#guard match Fir.run swapReorderPosProg 20 0 [.lit (.nat 5), .lit (.nat 1)],
-             Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 5), .lit (.nat 1)] with
-  | .trap, .trap => true
-  | _, _ => false
+private def _guard_78 (_ : Unit) : Bool :=
+  match Fir.run swapReorderPosProg 20 0 [.lit (.nat 5), .lit (.nat 1)],
+               Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 5), .lit (.nat 1)] with
+    | .trap, .trap => true
+    | _, _ => false
 
 -- (p) Negative control (`Sink` `arrSet`/`arrGet` reordering): different indices `i ≠ j` MUST NOT
 -- reorder (preserves exact trap ordering when `i` is in-bounds and `j` is out-of-bounds or vice versa!).
@@ -1859,9 +1939,10 @@ private def swapReorderNegProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (Sink.run swapReorderNegProg).fun? 0 with
-  | some fd0 => !hasGetBeforeSet fd0.body
-  | none => false
+private def _guard_79 (_ : Unit) : Bool :=
+  match (Sink.run swapReorderNegProg).fun? 0 with
+    | some fd0 => !hasGetBeforeSet fd0.body
+    | none => false
 
 -- (q) Positive control (`ProjHoist` ctor-eta + `Sink`): projecting all 4 fields of a canonical
 -- `quadInfo` value and reconstructing `quadInfo [f0, f1, f2, f3]` in the common arm collapses the
@@ -1899,19 +1980,22 @@ private def ctorEtaPosProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0, fMain], size := 2, exports := [1],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (ProjHoist.projHoistProg ctorEtaPosProg).fun? 0 with
-  | some fd0 => countCtorKeyCode quadKey fd0.body == 1
-  | none => false
+private def _guard_80 (_ : Unit) : Bool :=
+  match (ProjHoist.projHoistProg ctorEtaPosProg).fun? 0 with
+    | some fd0 => countCtorKeyCode quadKey fd0.body == 1
+    | none => false
 
-#guard match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 0), .lit (.nat 10)],
-             Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 0), .lit (.nat 10)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
-  | _, _ => false
+private def _guard_81 (_ : Unit) : Bool :=
+  match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 0), .lit (.nat 10)],
+               Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 0), .lit (.nat 10)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
+    | _, _ => false
 
-#guard match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 5), .lit (.nat 10)],
-             Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 5), .lit (.nat 10)] with
-  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 10)
-  | _, _ => false
+private def _guard_82 (_ : Unit) : Bool :=
+  match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 5), .lit (.nat 10)],
+               Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 5), .lit (.nat 10)] with
+    | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 10)
+    | _, _ => false
 
 -- (r) Negative control (`ProjHoist` ctor-eta): reordered fields `[f1, f0, f2, f3]` MUST NOT
 -- collapse to an alias of the original variable!
@@ -1932,9 +2016,10 @@ private def ctorEtaNegProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
     ctors := projHoistCtors, known := loopUnrollKnown }
 
-#guard match (ProjHoist.projHoistProg ctorEtaNegProg).fun? 0 with
-  | some fd0 => countCtorKeyCode quadKey fd0.body == 1
-  | none => false
+private def _guard_83 (_ : Unit) : Bool :=
+  match (ProjHoist.projHoistProg ctorEtaNegProg).fun? 0 with
+    | some fd0 => countCtorKeyCode quadKey fd0.body == 1
+    | none => false
 
 -- (s) Regression guard (`Live.projCanReset` / `placeFbipCore`): nested-`case` multi-ctor
 -- `tag = 1` (`List.cons`) projections MUST NOT trigger `projCanReset` or emit speculative
@@ -1987,11 +2072,101 @@ private def nestedConsProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [entry, worker]
     size := 2, exports := [0], ctors := listCtors, known := listKnown }
 
-#guard
+private def _guard_84 (_ : Unit) : Bool :=
   let (bodies, borrows, _, _, _, _) := Live.liveMapDeep nestedConsProg
   match bodies.get? 1 with
   | some c1 =>
     countResets c1 == 0 && borrows.getD 1 [] == [false, false, true]
   | none => false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.PlainTests"
+  r.check "L408" (_guard_1 ())
+  r.check "L425" (_guard_2 ())
+  r.check "L452" (_guard_3 ())
+  r.check "L453" (_guard_4 ())
+  r.check "L502" (_guard_5 ())
+  r.check "L518" (_guard_6 ())
+  r.check "L533" (_guard_7 ())
+  r.check "L546" (_guard_8 ())
+  r.check "L563" (_guard_9 ())
+  r.check "L568" (_guard_10 ())
+  r.check "L586" (_guard_11 ())
+  r.check "L643" (_guard_12 ())
+  r.check "L656" (_guard_13 ())
+  r.check "L676" (_guard_14 ())
+  r.check "L685" (_guard_15 ())
+  r.check "L697" (_guard_16 ())
+  r.check "L713" (_guard_17 ())
+  r.check "L717" (_guard_18 ())
+  r.check "L733" (_guard_19 ())
+  r.check "L742" (_guard_20 ())
+  r.check "L776" (_guard_21 ())
+  r.check "L783" (_guard_22 ())
+  r.check "L811" (_guard_23 ())
+  r.check "L815" (_guard_24 ())
+  r.check "L842" (_guard_25 ())
+  r.check "L846" (_guard_26 ())
+  r.check "L917" (_guard_27 ())
+  r.check "L921" (_guard_28 ())
+  r.check "L950" (_guard_29 ())
+  r.check "L954" (_guard_30 ())
+  r.check "L978" (_guard_31 ())
+  r.check "L982" (_guard_32 ())
+  r.check "L1001" (_guard_33 ())
+  r.check "L1028" (_guard_34 ())
+  r.check "L1032" (_guard_35 ())
+  r.check "L1053" (_guard_36 ())
+  r.check "L1057" (_guard_37 ())
+  r.check "L1079" (_guard_38 ())
+  r.check "L1083" (_guard_39 ())
+  r.check "L1149" (_guard_40 ())
+  r.check "L1153" (_guard_41 ())
+  r.check "L1225" (_guard_42 ())
+  r.check "L1234" (_guard_43 ())
+  r.check "L1240" (_guard_44 ())
+  r.check "L1246" (_guard_45 ())
+  r.check "L1294" (_guard_46 ())
+  r.check "L1303" (_guard_47 ())
+  r.check "L1310" (_guard_48 ())
+  r.check "L1317" (_guard_49 ())
+  r.check "L1329" (_guard_50 ())
+  r.check "L1390" (_guard_51 ())
+  r.check "L1403" (_guard_52 ())
+  r.check "L1414" (_guard_53 ())
+  r.check "L1419" (_guard_54 ())
+  r.check "L1424" (_guard_55 ())
+  r.check "L1443" (_guard_56 ())
+  r.check "L1448" (_guard_57 ())
+  r.check "L1497" (_guard_58 ())
+  r.check "L1501" (_guard_59 ())
+  r.check "L1583" (_guard_60 ())
+  r.check "L1587" (_guard_61 ())
+  r.check "L1592" (_guard_62 ())
+  r.check "L1615" (_guard_63 ())
+  r.check "L1648" (_guard_64 ())
+  r.check "L1652" (_guard_65 ())
+  r.check "L1657" (_guard_66 ())
+  r.check "L1690" (_guard_67 ())
+  r.check "L1694" (_guard_68 ())
+  r.check "L1717" (_guard_69 ())
+  r.check "L1722" (_guard_70 ())
+  r.check "L1767" (_guard_71 ())
+  r.check "L1774" (_guard_72 ())
+  r.check "L1779" (_guard_73 ())
+  r.check "L1801" (_guard_74 ())
+  r.check "L1808" (_guard_75 ())
+  r.check "L1834" (_guard_76 ())
+  r.check "L1838" (_guard_77 ())
+  r.check "L1843" (_guard_78 ())
+  r.check "L1862" (_guard_79 ())
+  r.check "L1902" (_guard_80 ())
+  r.check "L1906" (_guard_81 ())
+  r.check "L1911" (_guard_82 ())
+  r.check "L1935" (_guard_83 ())
+  r.check "L1990" (_guard_84 ())
+  r.finish
 
 end IxCCTests.Own.Plain.PlainTests

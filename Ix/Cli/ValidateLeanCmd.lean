@@ -261,7 +261,6 @@ def runValidateLeanCmd (p : Cli.Parsed) : IO UInt32 := do
     | .ok (out, finalization) =>
       let bound : Except String (Ixon.Env × ByteArray) := match finalization with
         | .done artifact finalizedBytes => .ok (artifact, finalizedBytes)
-        | .written _ _ => .error "unexpected streamed finalization"
         | .failed e => .error e
         | .refused => .error "the compile was not finalized"
       let added : Array Ix.Name := match bound with

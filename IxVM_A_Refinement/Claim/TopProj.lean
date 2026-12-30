@@ -135,11 +135,11 @@ private theorem tag0Bytes_size_le9 (v : UInt64) : (tag0Bytes v).size ≤ 9 := by
 
 /-- **A constructor projection record at a block address serializes to fewer than `2^32`
 bytes.** -/
-theorem serConstant_cprj_size_lt (i j : UInt64) (b : Bytes.Address) :
+theorem serConstant_cprj_size_lt (i j : UInt64) (b : Address64) :
     (Ixon.serConstant ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩).size <
       4294967296 := by
   have hb : AddressWireWF (Core.ixAddr b) := by
-    show (Core.ixAddr b).hash.size = 32
+    show (Core.ixAddr b).hash.size = 64
     exact b.size_toArray
   have hcwf : NonrecursiveConstantWireWF ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
     { info := .cPrj hb
@@ -169,7 +169,7 @@ theorem serConstant_cprj_size_lt (i j : UInt64) (b : Bytes.Address) :
   have ht4 : (tag4Bytes Ixon.Constant.FLAG Ixon.ConstantInfo.CONST_CPRJ).size = 1 := by decide
   have ht0 : (tag0Bytes 0).size = 1 := by decide
   have hbd0 : (bindersBytes #[]).size = 1 := by decide
-  have hh : (Core.ixAddr b).hash.size = 32 := hb
+  have hh : (Core.ixAddr b).hash.size = 64 := hb
   simp only [ByteArray.size_append, ByteArray.size_empty]
   omega
 
@@ -230,9 +230,9 @@ theorem BlockLoad.record {calls : List (Call F)} {E : Ixon.Env}
   omega
 
 /-- `Ingress::load_verified_constant` returning a block record. -/
-theorem load_block_head {b : Bytes.Address}
+theorem load_block_head {b : Address64}
     {x_block_addr x_members x_sh x_rf x_un x_bd : SourceValue F} {h m : Heap F}
-    {cs : List (Call F)} (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    {cs : List (Call F)} (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn Obs.W "Ingress::load_verified_constant" [x_block_addr] h
       (.construct "Ixon::Constant" "Mk"
         [.construct "Ixon::ConstantInfo" "Muts" [x_members], x_sh, x_rf, x_un, x_bd]) m cs) :
@@ -251,16 +251,16 @@ theorem load_block_head {b : Bytes.Address}
 /-! ## The projection loads, without a bound on the run -/
 
 /-- `Ingress::get_ci_dprj`: the block is loaded and its member at the index is a definition. -/
-theorem get_ci_dprj_head {b : Bytes.Address} {idx : Nat}
+theorem get_ci_dprj_head {b : Address64} {idx : Nat}
     {x_dprj_addr x_idx x_block_addr r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hidx_lt : idx < 18446744073709551616) (hx_idx : x_idx = TagN.u64Value idx)
-    (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci_dprj" [x_dprj_addr, x_idx, x_block_addr] h r h' calls) :
     ∃ cb ms d, BlockLoad calls (Core.ixAddr b) cb ms ∧ ms.toList[idx]? = some (.defn d) := by
   match Obs.«Ingress::get_ci_dprj».obs ev with
   | .run (m24 := m24) (cs34 := cs34) (x_members := x_members) (ev14 := ev14) (ev36 := ev36)
       (ev120 := ev120) (hc348 := hc) .. =>
-    have hb2 := Bytes.repAddressRef_heapMono₂ Core.addrTy ev14.heap_extends hb
+    have hb2 := repAddress64Ref_heapMono₂ Core.addrTy ev14.heap_extends hb
     obtain ⟨cb, ms, hbl, hms⟩ := load_block_head hb2 ev36
     rw [← Obs.Names.«WordLists::lookup_u64<Ixon::MutConst>».symbol] at ev120
     have hms_inst : RepList (Instance.mk "Lists::Node" [.named "Ixon::MutConst" []]).symbol
@@ -276,9 +276,9 @@ theorem get_ci_dprj_head {b : Bytes.Address} {idx : Nat}
 /-- `Ingress::get_ci_iprj`: the block is loaded, its member at the index is an inductive, and
 the returned constant is that inductive with its constructor count, its unsafe flag, block and
 index. -/
-theorem get_ci_iprj_head {b : Bytes.Address} {idx : F} {x_block_addr r : SourceValue F}
+theorem get_ci_iprj_head {b : Address64} {idx : F} {x_block_addr r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
-    (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci_iprj" [x_block_addr, .field idx] h r h' calls) :
     ∃ cb ms ind, BlockLoad calls (Core.ixAddr b) cb ms ∧
       ms.toList[idx.val]? = some (.indc ind) ∧
@@ -321,9 +321,9 @@ theorem get_ci_iprj_head {b : Bytes.Address} {idx : F} {x_block_addr r : SourceV
 /-- `Ingress::get_ci_cprj`: the block is loaded, its member at the index is an inductive, the
 constructor index is below its constructor count, and the returned constant is the constructor
 at that index with its block, its inductive's index and its unsafe flag. -/
-theorem get_ci_cprj_head {b : Bytes.Address} {idx cidx : F} {x_block_addr r : SourceValue F}
+theorem get_ci_cprj_head {b : Address64} {idx cidx : F} {x_block_addr r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
-    (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci_cprj" [x_block_addr, .field idx, .field cidx] h r h'
       calls) :
     ∃ cb ms ind, BlockLoad calls (Core.ixAddr b) cb ms ∧
@@ -363,9 +363,9 @@ theorem get_ci_cprj_head {b : Bytes.Address} {idx cidx : F} {x_block_addr r : So
 
 /-- `Ingress::get_ci_rprj`: the block is loaded, its member at the index is a recursor, and the
 returned constant is that recursor with its unsafe flag, block and index. -/
-theorem get_ci_rprj_head {b : Bytes.Address} {idx : F} {x_block_addr r : SourceValue F}
+theorem get_ci_rprj_head {b : Address64} {idx : F} {x_block_addr r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
-    (hb : Bytes.RepAddressRef Core.addrTy h b x_block_addr)
+    (hb : RepAddress64Ref Core.addrTy h b x_block_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci_rprj" [x_block_addr, .field idx] h r h' calls) :
     ∃ cb ms rc, BlockLoad calls (Core.ixAddr b) cb ms ∧
       ms.toList[idx.val]? = some (.recr rc) ∧
@@ -414,26 +414,26 @@ structure GetCIHead (calls : List (Call F)) (h : Heap F) (info : Ixon.ConstantIn
   iPrj : ∀ idx blk, info = .iPrj ⟨idx, blk⟩ →
     ∃ cb ms ind, BlockLoad calls blk cb ms ∧ ms.toList[idx.toNat]? = some (.indc ind) ∧
       idx.toNat < 72057594037927936 ∧
-      ∃ (nl ty np ni x_blk : SourceValue F) (b : Bytes.Address),
+      ∃ (nl ty np ni x_blk : SourceValue F) (b : Address64),
         loadValue h r = .ok (.construct "KernelTypes::KConstantInfo" "Induct"
           [nl, ty, np, ni, .field (ind.ctors.toList.length : F), Ingress.repBoolField ind.isUnsafe,
             x_blk, .field (idx.toNat : F)]) ∧
-        Bytes.RepAddressRef Core.addrTy h b x_blk ∧ Core.ixAddr b = blk
+        RepAddress64Ref Core.addrTy h b x_blk ∧ Core.ixAddr b = blk
   cPrj : ∀ idx cidx blk, info = .cPrj ⟨idx, cidx, blk⟩ →
     ∃ cb ms ind, BlockLoad calls blk cb ms ∧ ms.toList[idx.toNat]? = some (.indc ind) ∧
       cidx.toNat < ind.ctors.toList.length ∧
       ∃ ctor, ind.ctors.toList[cidx.toNat]? = some ctor ∧
-        ∃ (nl ty ci np nf x_blk : SourceValue F) (b : Bytes.Address),
+        ∃ (nl ty ci np nf x_blk : SourceValue F) (b : Address64),
           loadValue h r = .ok (.construct "KernelTypes::KConstantInfo" "Ctor"
             [nl, ty, x_blk, .field (idx.toNat : F), ci, np, nf, Ingress.repBoolField ctor.isUnsafe]) ∧
-          Bytes.RepAddressRef Core.addrTy h b x_blk ∧ Core.ixAddr b = blk
+          RepAddress64Ref Core.addrTy h b x_blk ∧ Core.ixAddr b = blk
   rPrj : ∀ idx blk, info = .rPrj ⟨idx, blk⟩ →
     ∃ cb ms rc, BlockLoad calls blk cb ms ∧ ms.toList[idx.toNat]? = some (.recr rc) ∧
-      ∃ (nl ty np ni nm nmin rules k x_blk : SourceValue F) (b : Bytes.Address),
+      ∃ (nl ty np ni nm nmin rules k x_blk : SourceValue F) (b : Address64),
         loadValue h r = .ok (.construct "KernelTypes::KConstantInfo" "Rec"
           [nl, ty, np, ni, nm, nmin, rules, k, Ingress.repBoolField rc.isUnsafe, x_blk,
             .field (idx.toNat : F)]) ∧
-        Bytes.RepAddressRef Core.addrTy h b x_blk ∧ Core.ixAddr b = blk
+        RepAddress64Ref Core.addrTy h b x_blk ∧ Core.ixAddr b = blk
   recr : ∀ rc, info = .recr rc →
     ∃ nl ty np ni nm nmin rules k x_a : SourceValue F,
       loadValue h r = .ok (.construct "KernelTypes::KConstantInfo" "Rec"
@@ -458,8 +458,8 @@ theorem GetCIHead.of_defn {calls : List (Call F)} {h : Heap F} {info : Ixon.Cons
 /-- **`Ingress::get_ci`, without a bound on the run**: the run hashed fewer than `2^32` bytes at
 the address that decode exactly, with valid tables, to a record `c`, and `GetCIHead` holds of
 `c.info` and the returned constant. -/
-theorem get_ci_head {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap F}
-    {calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+theorem get_ci_head {a : Address64} {x_addr r : SourceValue F} {h h' : Heap F}
+    {calls : List (Call F)} (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), rawBytes.size < 4294967296 ∧
       Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = Core.ixAddr a ∧
@@ -609,7 +609,7 @@ theorem get_ci_head {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap 
     rw [Ingress.val_cast_u56_ing hidx56] at hmem
     have hsub : ∀ x ∈ csi, x ∈ calls := by rw [hc]; intro x hx; simp [hx]
     have hbl' : BlockLoad calls blk cb ms := by rw [← hb_eq']; exact hbl.mono hsub
-    have hb_rep' := Bytes.repAddressRef_heapMono₂ Core.addrTy ev720.heap_extends hb_rep
+    have hb_rep' := repAddress64Ref_heapMono₂ Core.addrTy ev720.heap_extends hb_rep
     refine ⟨⟨bytes.toArray⟩, c, by simpa only [ByteArray.size, List.size_toArray] using hlen,
       Core.hashed_mono (by rw [hc]; intro x hx; simp [hx]) hh, haddr, hexact, htv,
       ⟨(fun _ e => nomatch hci.symm.trans e), (fun _ _ e => nomatch hci.symm.trans e), ?_,
@@ -647,7 +647,7 @@ theorem get_ci_head {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap 
     rw [Ingress.val_cast_u56_ing hcidx56] at hlt hctor
     have hsub : ∀ x ∈ csc, x ∈ calls := by rw [hc]; intro x hx; simp [hx]
     have hbl' : BlockLoad calls blk cb ms := by rw [← hb_eq']; exact hbl.mono hsub
-    have hb_rep' := Bytes.repAddressRef_heapMono₂ Core.addrTy ev800.heap_extends hb_rep
+    have hb_rep' := repAddress64Ref_heapMono₂ Core.addrTy ev800.heap_extends hb_rep
     refine ⟨⟨bytes.toArray⟩, c, by simpa only [ByteArray.size, List.size_toArray] using hlen,
       Core.hashed_mono (by rw [hc]; intro x hx; simp [hx]) hh, haddr, hexact, htv,
       ⟨(fun _ e => nomatch hci.symm.trans e), (fun _ _ e => nomatch hci.symm.trans e),
@@ -680,7 +680,7 @@ theorem get_ci_head {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap 
     rw [Ingress.val_cast_u56_ing hidx56] at hmem
     have hsub : ∀ x ∈ csr, x ∈ calls := by rw [hc]; intro x hx; simp [hx]
     have hbl' : BlockLoad calls blk cb ms := by rw [← hb_eq']; exact hbl.mono hsub
-    have hb_rep' := Bytes.repAddressRef_heapMono₂ Core.addrTy ev896.heap_extends hb_rep
+    have hb_rep' := repAddress64Ref_heapMono₂ Core.addrTy ev896.heap_extends hb_rep
     refine ⟨⟨bytes.toArray⟩, c, by simpa only [ByteArray.size, List.size_toArray] using hlen,
       Core.hashed_mono (by rw [hc]; intro x hx; simp [hx]) hh, haddr, hexact, htv,
       ⟨(fun _ e => nomatch hci.symm.trans e), (fun _ _ e => nomatch hci.symm.trans e),
@@ -701,9 +701,9 @@ the constructor loop computes the address of each constructor projection of the 
 index. -/
 theorem check_const_induct_ctors_hashed (ctx : Core.ScopedCtx)
     {rc nl ty np ni u blk ap r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {b : Bytes.Address} {n i : Nat}
+    {b : Address64} {n i : Nat}
     (hn : n < 72057594037927936) (hi : i < 72057594037927936)
-    (hb : Bytes.RepAddressRef Core.addrTy h b blk)
+    (hb : RepAddress64Ref Core.addrTy h b blk)
     (ev : ObsFn Obs.W "KernelCheck::check_const"
       [rc, .construct "KernelTypes::KConstantInfo" "Induct"
         [nl, ty, np, ni, .field (n : F), u, blk, .field (i : F)], ap] h r h' cs) :
@@ -750,7 +750,7 @@ theorem check_const_induct_ctors_hashed (ctx : Core.ScopedCtx)
         e_to_1492.trans (e_50.trans (ev14s.heap_extends.trans
           (ev75s.heap_extends.trans ev145s.heap_extends)))
       have hsub_l : ∀ cl ∈ csl, cl ∈ cs_sh := fun cl hcl => by rw [hcs]; simp [hcl]
-      have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to hb
+      have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to hb
       have hashed := Assembly.native_constructor_hashed ctx hn hi hj n 0
         (by omega) (Nat.zero_le _) hbp evl
       exact Core.hashed_mono (fun cl hcl => hsub_sh cl (hsub_l cl hcl)) hashed
@@ -783,7 +783,7 @@ theorem check_const_induct_ctors_hashed (ctx : Core.ScopedCtx)
                 (ev_fa.heap_extends.trans (ev_tele.heap_extends.trans
                   (e_1793.trans ev_rsl.heap_extends)))))))))))))
     have hsub_mc : ∀ cl ∈ cs_mc, cl ∈ cs := fun cl hcl => by rw [hc]; simp [hcl]
-    have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to hb
+    have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to hb
     have hashed := Assembly.modeled_constructor_hashed ctx hn hi hj n 0
       (by omega) (Nat.zero_le _) hbp ev_mc
     exact Core.hashed_mono hsub_mc hashed
@@ -816,7 +816,7 @@ theorem check_const_induct_ctors_hashed (ctx : Core.ScopedCtx)
                 (ev_fa.heap_extends.trans (ev_tele.heap_extends.trans
                   (e_1793.trans ev_rsl.heap_extends)))))))))))))
     have hsub_mc : ∀ cl ∈ cs_mc, cl ∈ cs := fun cl hcl => by rw [hc]; simp [hcl]
-    have hbp := Bytes.repAddressRef_heapMono₂ Core.addrTy e_to hb
+    have hbp := repAddress64Ref_heapMono₂ Core.addrTy e_to hb
     have hashed := Assembly.modeled_constructor_hashed ctx hn hi hj n 0
       (by omega) (Nat.zero_le _) hbp ev_mc
     exact Core.hashed_mono hsub_mc hashed

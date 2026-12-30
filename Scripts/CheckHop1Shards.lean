@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriP3.Blake3
+import Cryptix.CertiFRI.P3.Blake3
 
 /-!
 # Does a key force one shard? (`Scripts/CheckHop1Shards.lean`)
@@ -24,7 +24,7 @@ Exit code: `0` after printing the answer, `1` if the digest is not the expected 
 usage or decoding error.
 -/
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.Pinned
 
 namespace CheckHop1Shards
@@ -45,7 +45,7 @@ def run (path : String) (expect : Option String) : IO UInt32 := do
       return 1
   match decodeKey bytes with
   | none =>
-    IO.eprintln "the bytes do not decode as a key (CertiFri.P3.Wire.decodeKey)"
+    IO.eprintln "the bytes do not decode as a key (Cryptix.CertiFRI.P3.Wire.decodeKey)"
     return 2
   | some key =>
     let unseg := keyHasUnsegmentedRom key

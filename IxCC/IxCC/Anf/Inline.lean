@@ -328,6 +328,49 @@ def inlinable (B : Budgets) (recs : Std.HashSet GlobalId) (gd : GDef) (g : Globa
      | .byName .. | .wrapper .. => true
      | _ => false))
 
+mutual
+
+/-- Count applications whose head traces to a `glob g` (directly or through copy / partial-application
+chains), accumulating per-callee counts into `acc`. -/
+def papSiteCountsExp (env : List (Option GlobalId)) (acc : Src.NatMap Nat) :
+    Exp → Src.NatMap Nat
+  | .bind _ b e =>
+    let (acc1, g?) := papSiteCountsBind env acc b
+    papSiteCountsExp (g? :: env) acc1 e
+  | .join n _ b e =>
+    papSiteCountsExp env (papSiteCountsExp (List.replicate n none ++ env) acc b) e
+  | .case _ alts d =>
+    let acc1 := papSiteCountsAlts env acc alts
+    match d with
+    | some e => papSiteCountsExp env acc1 e
+    | none => acc1
+  | .tick e => papSiteCountsExp env acc e
+  | .jump .. | .ret _ | .trap => acc
+
+def papSiteCountsBind (env : List (Option GlobalId)) (acc : Src.NatMap Nat) :
+    Bind → Src.NatMap Nat × Option GlobalId
+  | .glob g => (acc, some g)
+  | .atom (.var i) => (acc, env.getD i none)
+  | .app (.var i) _ =>
+    match env.getD i none with
+    | some g => (acc.insert g (acc.getD g 0 + 1), some g)
+    | none => (acc, none)
+  | .fn ps b => (papSiteCountsExp (List.replicate ps.length none ++ env) acc b, none)
+  | _ => (acc, none)
+
+def papSiteCountsAlts (env : List (Option GlobalId)) (acc : Src.NatMap Nat) :
+    List Alt → Src.NatMap Nat
+  | [] => acc
+  | .mk _ n b :: rest =>
+    papSiteCountsAlts env (papSiteCountsExp (List.replicate n none ++ env) acc b) rest
+
+end
+
+/-- Function globals referenced via `glob g` and applied as the head of an `.app` inside `gd.body`,
+with per-callee application counts. -/
+def papSites (gd : GDef) : Src.NatMap Nat :=
+  papSiteCountsExp (List.replicate gd.ps.length none) .leaf gd.body
+
 /-- The default oracle's next round: for each caller, the inlinable callees
 it references, first reference first, at most `maxCertCallees` of them
 (none if nothing remains). Whether a global is inlinable is decided once
@@ -338,15 +381,16 @@ def produce (B : Budgets) (P : Program) : Round :=
     Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, inlinable B recs gd g))
   P.globalList.filterMap fun (f, gd) =>
     let sites : Std.HashSet GlobalId := gd.body.sites.foldl (·.insert ·) {}
+    let paps := papSites gd
     -- the references without repetition, in first-reference order
     let refs := (gd.body.refs.foldl (init := (({} : Std.HashSet GlobalId), ([] : List GlobalId)))
       fun (seen, acc) g => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
     let cs := refs.filter fun g =>
       g != f && (match P.global? g with
         | some gd' =>
-          -- a function `glob` is a closure, not a site: only calls and CAFs
+          -- inline CAFs, saturated call sites, and PAP-applied function globals
           inl.getD g false && inlineAllowedFor B gd.key gd'.key &&
-            (gd'.ps.isEmpty || sites.contains g)
+            (gd'.ps.isEmpty || sites.contains g || (paps.contains g && gd'.body.nodesLe 256))
         | none => false)
     -- at most the callees a certificate may list per caller (`checkCert`)
     if cs.isEmpty then none else some (f, cs.take maxCertCallees)

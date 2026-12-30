@@ -87,7 +87,11 @@ def wordEqnType (p : Program) (w : Width) (op : WordOp) : Option Term := do
     let k ← wordOpId p w .toNat
     let xm ← nop .mod x m
     pure (pi1 (eqT eqC natT (app (.const k []) ofNx) xm))
-  | .decEq | .decLt | .decLe => none
+  | .decEq | .decLt | .decLe =>
+    -- Word decisions (`UIntN.dec{Eq,Lt,Le}`) lower to `.eqn` entries via `decWordBoolRhs`,
+    -- `decWordBody`, and `checkDecWord` below (avoiding `BitVec.toNat` → `Fin.val (2^w)` → `natPow`
+    -- while keeping the 68 Stage-W1 primitive `.word` entries and downstream proofs intact).
+    none
   | _ => do
     let k ← wordOpId p w op
     let xm ← nop .mod x m
@@ -115,6 +119,88 @@ def wordEqnType (p : Program) (w : Width) (op : WordOp) : Option Term := do
     let body := eqT eqC (.const tyC' []) lhs (app (.const ofN' []) rhs)
     pure (if bin then pi1 (pi1 body) else pi1 body)
 
+/-! ## Fixed-width word decisions (`WordOp.decEq`, `decLt`, `decLe`)
+
+In Lean `v4.37.1`, `UIntN.decEq`, `UIntN.decLt`, and `UIntN.decLe` unfold through `BitVec.toNat`,
+which applies `Fin.val (2 ^ w)` and pulls `Nat.pow` (`natPow`) into every program comparing words.
+Lowering these 12 decisions through verified `.eqn` entries (`∀ a b : UIntN, UIntN.decOp a b =
+@Decidable.intro _ (boolRhs a b) _`, where `boolRhs` compares `UIntN.toNat a` and `UIntN.toNat b`
+via `Nat.beq` / `Nat.ble` / `Nat.succ`) eliminates `natPow` completely while preserving the 68
+Stage-W1 `.word` primitives and all downstream erasure/recheck/grounding invariants.
+See `IxCC.Src.Proof.WordDec` for the full `SrcEval` refinement soundness proof. -/
+
+/-- The pure `Nat`-comparison `Bool` term for a fixed-width word decision under two `UIntN`
+binders (`a = .var 1`, `b = .var 0`), using only `UIntN.toNat`, `Nat.beq`, `Nat.ble`, and
+`Nat.succ` (never `Nat.pow`, `Nat.mul`, `Nat.div`, or `Nat.mod`):
+* `.decEq` → `Nat.beq (toNat #1) (toNat #0)`
+* `.decLt` → `Nat.ble (Nat.succ (toNat #1)) (toNat #0)`
+* `.decLe` → `Nat.ble (toNat #1) (toNat #0)` -/
+def decWordBoolRhs (p : Program) (w : Width) (op : WordOp) : Option Term := do
+  let toNatC ← wordOpId p w .toNat
+  let a : Term := .app (.const toNatC []) (.var 1) .strict .rel
+  let b : Term := .app (.const toNatC []) (.var 0) .strict .rel
+  match op with
+  | .decEq =>
+    let beqC ← natOpId p .beq
+    pure (.app (.app (.const beqC []) a .strict .rel) b .strict .rel)
+  | .decLt =>
+    let bleC ← natOpId p .ble
+    let succC ← p.known.natSucc
+    pure (.app (.app (.const bleC []) (.app (.const succC []) a .strict .rel) .strict .rel) b .strict .rel)
+  | .decLe =>
+    let bleC ← natOpId p .ble
+    pure (.app (.app (.const bleC []) a .strict .rel) b .strict .rel)
+  | _ => none
+
+/-- The lowered `.eqn` body for a fixed-width word decision:
+`fun (a b : UIntN) => @Decidable.intro propTerm (decWordBoolRhs p w op) proofTerm`,
+with `.type` relevance on `propTerm` and `.prf` relevance on `proofTerm`. -/
+def decWordBody (p : Program) (w : Width) (op : WordOp) (decIntro : CId)
+    (propTerm proofTerm : Term) : Option Term := do
+  let tyC ← pinnedId p (p.known.pins.wordTypes.lookup w)
+  let tyT : Term := .const tyC []
+  let boolRhs ← decWordBoolRhs p w op
+  let rhs :=
+    Term.app
+      (Term.app
+        (Term.app (.const decIntro []) propTerm .strict .type)
+        boolRhs .strict .rel)
+      proofTerm .strict .prf
+  pure (.lam {} tyT (.lam {} tyT rhs))
+
+/-- Match a lowered decision RHS `@Decidable.intro propTerm boolTerm proofTerm` against
+`decWordBoolRhs p w op`, verifying that `decIntro` is a level-0 constructor with 1 parameter
+and 2 fields (`Decidable.intro`) and that `boolTerm` is syntactically equivalent (`Term.eqv`)
+to `decWordBoolRhs p w op`. -/
+def matchDecWordRhs (p : Program) (w : Width) (op : WordOp) (rhs : Term) :
+    Option (CId × Term × Term) := do
+  let expectedBool ← decWordBoolRhs p w op
+  match rhs.spine with
+  | (.const decIntro [], [(propTerm, _, _), (boolTerm, _, _), (proofTerm, _, _)]) =>
+    match p.table.resolveOf decIntro, p.decl? decIntro with
+    | none, some (.ctor true 0 _ 0 1 2 _) =>
+      if boolTerm.eqv expectedBool then some (decIntro, propTerm, proofTerm) else none
+    | _, _ => none
+  | _ => none
+
+/-- Check a fixed-width word decision equation `f a b = @Decidable.intro _ (boolRhs a b) _`
+for `op ∈ [.decEq, .decLt, .decLe]` at width `w`: runs `checkEqn p f thm` (verifying `f`, `thm`,
+axiom closure, binder domains, result type, and acyclicity) and confirms that the lowered body's
+RHS matches `matchDecWordRhs p w op`. -/
+def checkDecWord (p : Program) (f : CId) (w : Width) (op : WordOp) (thm : CId) :
+    Except String Resolve := do
+  unless op.isDecision do
+    throw s!"word-dec: {op.leanName w} is not a word decision operation"
+  let entry ← checkEqn p f thm
+  match entry with
+  | .eqn _ body =>
+    match peelLams 2 body with
+    | some (_, rhs) =>
+      if (matchDecWordRhs p w op rhs).isSome then pure entry
+      else throw s!"word-dec: body of {op.leanName w} does not match expected Nat.beq/ble decision form"
+    | none => throw s!"word-dec: body of {op.leanName w} does not have 2 leading binders"
+  | _ => throw "word-dec: checkEqn did not produce an eqn entry"
+
 /-! ## Limb components pinned by their statement (IxMP, stage W-a)
 
 A limb component of `WordOp` (`WordOp.limbOps`) has no constant in Lean's `Init`, so it has no
@@ -128,8 +214,26 @@ entries). Stage W-a admits `mulWideHi`, the high word of the 128-bit product; st
 carry components, with a word carry: carry in `c ≠ 0`, carry out `0` or `1`
 (`WordOp.eval3`). -/
 
-/-- The limb components a `word` entry names by statement (stages W-a and W-b), all at width 64. -/
-def statementWordOps : List WordOp := [.mulWideHi, .addCarryLo, .addCarryOut, .subBorrowLo, .subBorrowOut]
+/-- Pinned `cond` address (`IxCC.Src.Pinned.lazyPins`, shared across 32-byte `v4.34.1`/`v4.37.1`). -/
+def statementCondPin : Nat :=
+  0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0
+
+/-- Pinned `cond` addresses (32-byte legacy + 64-byte `B2M16` `v4.37.1`). -/
+def statementCondPins : List Nat :=
+  [statementCondPin,
+   0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9]
+
+/-- Pinned `Nat.log2` addresses (`v4.34.1`, `v4.37.1`, and `v4.37.1` 64-byte `B2M16` `Ixon`
+addresses; untrusted lookup verified by `Log2Stored` from the recurrence equation in grounding). -/
+def statementNatLog2Pins : List Nat :=
+  [0x2b8efe390d0cc4f042906f261b453bf3ab520913003a3d6d0dd5b06ccd834317,
+   0x9ab07a0665640537e04924cad2072e25f387788f25696cd2572303747cacf5f4,
+   0xb2a4fa65954dc3f7a28557436e9af7448aa423b17c9ebfeaabde817f6f1e8d64da334be33deadc6ea0e2eaadac2519629cfa4b538ee0484f12acb188b0119388]
+
+/-- The limb components a `word` entry names by statement (stages W-a, W-b, and W2-H.2), all at
+width 64. -/
+def statementWordOps : List WordOp :=
+  [.mulWideHi, .addCarryLo, .addCarryOut, .subBorrowLo, .subBorrowOut, .clz64, .divWideQ, .divWideR]
 
 /-- **The statement a `word .w64 op` entry for constant `k` must have**, `op` in
 `statementWordOps`, over the program's pinned constants (the shape of `wordEqnType`'s binary
@@ -157,12 +261,37 @@ def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := 
   let m : Term := .natLit (Width.size .w64)
   let ofNT := fun (t : Term) => app (.const ofN []) t
   let body := fun (lhs rhs : Term) => eqT eqC (.const tyC []) lhs (ofNT rhs)
-  if op == .mulWideHi then
+  if op == .clz64 then
+    let condC ← statementCondPins.findSome? fun n => pinnedId p (some n)
+    let log2C ← statementNatLog2Pins.findSome? fun n => pinnedId p (some n)
+    let xm ← nop .mod (.var 0) m
+    let isZero ← nop .beq xm (.natLit 0)
+    let sub63 ← nop .sub (.natLit 63) (app (.const log2C []) xm)
+    let rhs := app (app (app (app (.const condC [.succ .zero]) natT) isZero) (.natLit 64)) sub63
+    let lhs := app (.const k []) (ofNT (.var 0))
+    pure (Term.pi {} natT (body lhs rhs))
+  else if op == .mulWideHi then
     let xm ← nop .mod (.var 1) m
     let ym ← nop .mod (.var 0) m
     let rhs ← nop .div (← nop .mul xm ym) m
     let lhs := app2 (.const k []) (ofNT (.var 1)) (ofNT (.var 0))
     pure (Term.pi {} natT (Term.pi {} natT (body lhs rhs)))
+  else if op == .divWideQ || op == .divWideR then
+    let natLeC ← pinnedId p p.known.pins.natLe
+    let succC ← p.known.natSucc
+    let hiM0 ← nop .mod (.var 2) m
+    let dM0 ← nop .mod (.var 0) m
+    let bound := app2 (.const natLeC []) (app (.const succC []) hiM0) dM0
+    let hiM ← nop .mod (.var 3) m
+    let loM ← nop .mod (.var 2) m
+    let dM ← nop .mod (.var 1) m
+    let num ← nop .add (← nop .mul hiM m) loM
+    let rhs ← match op with
+      | .divWideQ => nop .div num dM
+      | .divWideR => nop .mod num dM
+      | _ => none
+    let lhs := app (app (app2 (.const k []) (ofNT (.var 3)) (ofNT (.var 2))) (ofNT (.var 1))) (.var 0)
+    pure (Term.pi {} natT (Term.pi {} natT (Term.pi {} natT (Term.pi {} bound (body lhs rhs)))))
   else
     let xm ← nop .mod (.var 2) m
     let ym ← nop .mod (.var 1) m

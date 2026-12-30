@@ -19,7 +19,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
 
 /-- A dense `v6` key (layout `7`): canonical graph digest and stage-1 pinning, one circuit of one
 node, the constant `5` written with the large-constant tag `1`, no fixed trace. -/

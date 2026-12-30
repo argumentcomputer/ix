@@ -11,22 +11,22 @@ from checked typed runs to it (`exec_exit`, `exec_running`,
 allocation and driver decompositions). Generated from the modules' public
 theorems; expected messages are preserved verbatim. -/
 
-/-- info: 'IxCC.X86.ObjectEval.runTo_stop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.ObjectEval.runTo_stop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.runTo_stop
 
-/-- info: 'IxCC.X86.ObjectEval.runTo_add' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.ObjectEval.runTo_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.runTo_add
 
-/-- info: 'IxCC.X86.ObjectEval.finish_timeout' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.ObjectEval.finish_timeout' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.finish_timeout
 
-/-- info: 'IxCC.X86.ObjectEval.exec_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.ObjectEval.exec_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.exec_mono
 
-/-- info: 'IxCC.X86.ObjectEval.step_inText' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.ObjectEval.step_inText' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.step_inText
 
-/-- info: 'IxCC.X86.ObjectEval.runTo_of_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.ObjectEval.runTo_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ObjectEval.runTo_of_run
 
 /-- info: 'IxCC.X86.ObjectEval.safeSteps_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/

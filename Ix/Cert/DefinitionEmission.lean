@@ -127,7 +127,7 @@ end Blocks
 
 /-- The record's roots read as the in-flight reader read the payload's. -/
 theorem build_reads {md : Mode} (context : Ctx md) (param : Nat → LevelParam)
-    (self : Nat → Option (ReadM (CName md))) (state : BlockState) (limits : Ix.Sharing.Exact.Limits)
+    (self : Nat → Option (ReadM (CName md))) (state : BlockState) (limits : Ix.CompileM.Limits)
     (info : Ixon.ConstantInfo) (out : Ixon.Constant)
     (ran : buildConstantWithSharing limits info state.refs state.univs = .ok out) :
     SharingRoots.erase out.info = SharingRoots.erase info ∧
@@ -167,11 +167,11 @@ theorem defns_of_erase : ∀ (ms : List Ixon.MutConst) (qs : List Ixon.Definitio
     obtain ⟨ts, rfl, hr⟩ := defns_of_erase ms qs h₂
     cases m with
     | defn t =>
-      simp only [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, Ixon.MutConst.defn.injEq,
+      simp only [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, Ixon.MutConst.defn.injEq,
         Ixon.Definition.mk.injEq] at h₁
       exact ⟨t :: ts, rfl, .cons ⟨h₁.1, h₁.2.1, h₁.2.2.1, h₁.2.2.2.1⟩ hr⟩
-    | indc i => simp [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots] at h₁
-    | recr r => simp [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots] at h₁
+    | indc i => simp [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots] at h₁
+    | recr r => simp [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots] at h₁
   | [], _ :: _, h => by simp at h
   | _ :: _, [], h => by simp at h
 
@@ -247,14 +247,14 @@ theorem defsBlock_each (σOf : MutConst → Ix.Name → LevelParam) (context : C
     cases hinfo : block.info with
     | muts ms =>
       rw [hinfo] at erased
-      simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ixon.ConstantInfo.muts.injEq] at erased
+      simp only [SharingRoots.erase, Ix.CompileM.mapRoots, Ixon.ConstantInfo.muts.injEq] at erased
       have hl : ms.toList.map SharingRoots.eraseMut = qs.map (fun q => SharingRoots.eraseMut (.defn q)) := by
         have := congrArg Array.toList erased
         simp only [Array.toList_map, List.map_toArray, List.map_map, Function.comp_def] at this
         exact this
       obtain ⟨ts, hms, hr⟩ := defns_of_erase ms.toList qs hl
       exact ⟨ts, by rw [← hms], hr⟩
-    | _ => rw [hinfo] at erased; simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at erased
+    | _ => rw [hinfo] at erased; simp [SharingRoots.erase, Ix.CompileM.mapRoots] at erased
   obtain ⟨ts, hinfo, headers⟩ := hblock
   rw [hinfo, defns_roots, defns_roots] at reads
   -- the record's roots read as the payloads' did

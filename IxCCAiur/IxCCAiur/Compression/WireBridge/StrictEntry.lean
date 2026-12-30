@@ -37,7 +37,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## At most one claim -/
 
@@ -197,7 +197,7 @@ theorem preambleClaimsOk_of_claimsAtMostOne
 open MirrorFixture in
 /-- The runnable checks of `MirrorFixture.fullAtB` other than the claims bound: the two
 challenger buffers of the preamble, equal shard counts, and `shardB` at every shard. -/
-def restAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def restAtBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) : Bool :=
   decide ((challenger3V6Batch.observeAll (v6BatchInit k)
@@ -213,7 +213,7 @@ def restAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
 /-- `restAtBQ` with the shipped shape check. -/
 abbrev restAtB := restAtBQ Stark.quotientLog
 
-theorem fullAtB_eq (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+theorem fullAtB_eq (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) :
     MirrorFixture.fullAtBQ qlog k m S mb a =
@@ -222,7 +222,7 @@ theorem fullAtB_eq (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
   rfl
 
 /-- `restAtB` on the decoded bytes, false when the batch or the system does not decode. -/
-def restRunnableBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+def restRunnableBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
     (k : Key) : Bool :=
   match decodeBatchPinned pb, k.toPinnedSystem with
   | some a, some S =>
@@ -233,7 +233,7 @@ def restRunnableBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : B
 /-- **The strict root entry**: the mirror's root verifier, at most one claim, no longer than the
 key's longest lookup message (`claimsAtMostOneOk`), and the remaining runnable checks
 (`restRunnableB`) under CertiFRI's decoding of the key. -/
-def verifyRootBytesStrictQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def verifyRootBytesStrictQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
     (kb cb pb : ByteArray) : Bool :=
   verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
@@ -253,7 +253,7 @@ abbrev verifyRootBytesStrict := verifyRootBytesStrictQ Stark.quotientLog
 /-- **The strict entry gives CertiFRI's pinned verifier, under the key check alone.** If
 `verifyRootBytesStrict` accepts `kb`, `cb`, `pb`, `decodeKey kb = some k` and `Pinned.keyOk k`,
 then `Pinned.verifyBatchBytesPinned kb cb pb` accepts. -/
-theorem verifyBatchBytesPinnedQ_of_strict {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_strict {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (h : verifyRootBytesStrictQ qlog r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
       true)

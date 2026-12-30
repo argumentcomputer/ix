@@ -16,7 +16,7 @@ requires:
 1. `outerShrinkerVkDigest key 0`, and the same digest recomputed from `decodeKey (encodeKey key)`
    (what `ix verify` computes from the key bytes), equal the `shrinker stark <profile> 1
    compiled-trace-v1` line of the keys file;
-2. `CertiFri.P3.Blake3.hash (encodeKey key)` and the verifier's own `blake3KeyDigest32` equal the
+2. `Cryptix.CertiFRI.P3.Blake3.hash (encodeKey key)` and the verifier's own `blake3KeyDigest32` equal the
    Lean pin;
 3. the key phase of the pinned verifier accepts the key bytes (`readKeyRaw32`, the profile's
    `KeyParams`, `keyCheck32`, `keyToSystem32`);
@@ -44,7 +44,7 @@ set_option compiler.extract_closed false
 
 namespace Scripts.CheckEp1PinnedKeys
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.ProgramBridge
 open Ix.Cert.MultiStark.OuterCompiled
 
@@ -159,13 +159,13 @@ def checkPinTarget (keysText : String) (out? : Option String)
   let entry := recursionSpec.entryIndex
   -- 1. The keys file.
   let shrinker := ep1HexDigest (outerShrinkerVkDigest key entry)
-  let shrinkerOfBytes := (CertiFri.P3.Wire.decodeKey vk).map fun k => ep1HexDigest (outerShrinkerVkDigest k entry)
+  let shrinkerOfBytes := (Cryptix.CertiFRI.P3.Wire.decodeKey vk).map fun k => ep1HexDigest (outerShrinkerVkDigest k entry)
   let filePin := ep1KeysFilePin keysText name
   let keysOk := filePin == some shrinker && shrinkerOfBytes == some shrinker
   IO.println s!"  shrinker_vk_digest derived {shrinker}, from the key bytes {shrinkerOfBytes.getD "(undecodable)"}, \
     keys file {filePin.getD "(no line)"}: {if keysOk then "match" else "MISMATCH"}"
   -- 2. The Lean pin.
-  let digest := CertiFri.P3.Blake3.hash vk
+  let digest := Cryptix.CertiFRI.P3.Blake3.hash vk
   let pinOk := digest == tg.pin && digestBeq (blake3KeyDigest32 vk) tg.pin
   IO.println s!"  key bytes {vk.size}, blake3 {ep1HexDigest digest}; {tg.pinName} {ep1HexDigest tg.pin}: \
     {if pinOk then "match" else "MISMATCH"}"
@@ -183,7 +183,7 @@ def checkPinTarget (keysText : String) (out? : Option String)
   let readBack ← timedStage "fixedTraceOfBytes" fun _ =>
     Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed == some T
   IO.println s!"  fixed traces {T.size} circuits, {fixed.size} bytes, blake3 \
-    {ep1HexDigest (CertiFri.P3.Blake3.hash fixed)}; read back: {readBack}"
+    {ep1HexDigest (Cryptix.CertiFRI.P3.Blake3.hash fixed)}; read back: {readBack}"
   let keyCheck ← timedStage "outerKeyCheck" fun _ =>
     Ix.Cert.MultiStark.OuterCompact.outerKeyCheck false name vk fixed
   IO.println s!"  outerKeyCheck false \"{name}\" vkBytes fixed = {keyCheck}"

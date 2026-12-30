@@ -1,11 +1,11 @@
-import CertiFriP3.WireZk
-import CertiFriP3.Blake3
+import Cryptix.CertiFRI.P3.WireZk
+import Cryptix.CertiFRI.P3.Blake3
 
 /-!
 # Field-by-field comparison of encoded verifying keys (`Scripts/KeyDiff.lean`)
 
 A diagnosis tool, no proofs. It decodes verifying keys with the decoders of the Lean verifier
-(`CertiFri.P3.Wire.key` for the transparent layout `7`, `CertiFri.P3.Wire.zkKey` for the hiding
+(`Cryptix.CertiFRI.P3.Wire.key` for the transparent layout `7`, `Cryptix.CertiFRI.P3.Wire.zkKey` for the hiding
 layout `6`), without their checks, so that a key that fails `Key.check` can still be read.
 
 * `key-diff A` describes one key: the header, every circuit record with the sizes that enter the
@@ -24,7 +24,7 @@ It imports only the wire modules of CertiFRI, so it runs interpreted against a b
 `lean --run Scripts/KeyDiff.lean A B` under that tree's `LEAN_PATH`.
 -/
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 namespace KeyDiff
 

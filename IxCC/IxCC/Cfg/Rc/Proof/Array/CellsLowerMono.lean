@@ -1191,7 +1191,7 @@ theorem bm_instrCells (f : Fir.FunId) (R : Rt.NatCells.CellTables) :
     dsimp only [Rt.NatCells.instrRaw]
     split
     · intro st b st' h hl ho
-      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      simp only [pure] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨fun _ => ⟨Grows.refl st, hl, ho⟩, fun hf => by cases hf⟩
     · refine bm_withCoercedArgsSat _ _ _ _ _ fun _ => ?_

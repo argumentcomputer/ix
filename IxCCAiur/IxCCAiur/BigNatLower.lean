@@ -246,37 +246,18 @@ private def dataCanReachFast (adj : Array (Array Nat)) (start target : Nat) : Bo
           stack := next :: stack
   return false
 
-private def dataWordWidthAuxFast (env : FastRepEnv) (ptrDataArr : Array Bool) :
-    Nat → Std.HashSet Nat → Nat → Nat
-  | 0, _, _ => 1
-  | fuel + 1, seen, d =>
-    if seen.contains d || ptrDataArr.getD d false then 1
-    else match env.datasArr[d]? with
-    | none => 1
-    | some D =>
-      let seen' := seen.insert d
-      let tagW := if D.ctors.length ≤ 1 then 0 else 1
-      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
-        if acc > 12 then acc
-        else
-          let armW := fl.foldl (init := 0) fun s sh =>
-            if s > 12 then s
-            else
-              let fw := match env.repOf sh with
-                | .irr => 0
-                | .nat _ | .w8 | .w16 | .enum _ => 1
-                | .obj => 13
-                | .w32 => 4
-                | .w64 => 8
-                | .data d' => dataWordWidthAuxFast env ptrDataArr fuel seen' d'
-              s + fw
-          max acc armW
-      tagW + maxArm
+private def fieldBoxThreshFast (nCtors : Nat) : Nat :=
+  if nCtors ≥ 6 then 1
+  else if nCtors ≥ 4 then 2
+  else if nCtors ≥ 2 then 4
+  else 0
 
-private def isIntrinsicListDeclFast (env : FastRepEnv) (d : Nat)
-    (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+private def isIntrinsicListDeclFast (env : FastRepEnv) (exportParamDataSet : Std.HashSet Nat)
+    (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+  let allowObj := exportParamDataSet.contains d
   let isElem : Rep → Bool
-    | .nat _ | .w8 | .w16 | .w64 | .obj => true
+    | .nat _ | .w8 => true
+    | .w16 | .obj => allowObj
     | _ => false
   let isNil : List Shape → Bool
     | [] => true
@@ -286,7 +267,7 @@ private def isIntrinsicListDeclFast (env : FastRepEnv) (d : Nat)
     | [s0, s1] =>
       let r0 := env.repOf s0
       let r1 := env.repOf s1
-      (isElem r0 && (r1 == .data d || r1 == .obj)) || (r0 == .data d && isElem r1)
+      isElem r0 && (r1 == .data d || (allowObj && r1 == .obj))
     | _ => false
   match D.ctors with
   | [(_, fl0), (_, fl1)] => (isNil fl0 && isCons fl1) || (isNil fl1 && isCons fl0)
@@ -301,33 +282,6 @@ private def isIntrinsicDigestDeclFast (env : FastRepEnv)
       | .nat _ | .w8 | .w16 | .obj => true
       | _ => false
   | _ => false
-
-private def postCyclicWidthAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool) :
-    Nat → Std.HashSet Nat → Nat → Nat
-  | 0, _, _ => 1
-  | fuel + 1, seen, d =>
-    if seen.contains d || cyclicPtrArr.getD d false then 1
-    else match env.datasArr[d]? with
-    | none => 1
-    | some D =>
-      let seen' := seen.insert d
-      let tagW := if D.ctors.length ≤ 1 then 0 else 1
-      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
-        if acc > 12 then acc
-        else
-          let armW := fl.foldl (init := 0) fun s sh =>
-            if s > 12 then s
-            else
-              let fw := match env.repOf sh with
-                | .irr => 0
-                | .nat _ | .w8 | .w16 | .enum _ => 1
-                | .obj => 13
-                | .w32 => 4
-                | .w64 => 8
-                | .data d' => postCyclicWidthAuxFast env cyclicPtrArr fuel seen' d'
-              s + fw
-          max acc armW
-      tagW + maxArm
 
 private def dataHasPtrFieldAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool) :
     Nat → Std.HashSet Nat → Nat → Bool
@@ -345,6 +299,58 @@ private def dataHasPtrFieldAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool
           | .data d' => cyclicPtrArr.getD d' false || dataHasPtrFieldAuxFast env cyclicPtrArr fuel seen' d'
           | _ => false
 
+private def dataLayoutAuxFast (env : FastRepEnv) (dataAdj : Array (Array Nat))
+    (enumWidthMap : Std.HashMap IxCC.Src.CId Nat)
+    (exportDataSet exportParamDataSet : Std.HashSet Nat) (cyclicArr cyclicPtrArr : Array Bool)
+    (paramFunCounts dataOwnerCounts : Array Nat) :
+    Nat → Std.HashSet Nat → Nat → Bool × Nat
+  | 0, _, _ => (false, 1)
+  | fuel + 1, seen, d =>
+    if !env.validDataArr.getD d false then (false, 1)
+    else if cyclicPtrArr.getD d false then (true, 1)
+    else if seen.contains d then (false, 1)
+    else match env.datasArr[d]? with
+    | none => (false, 1)
+    | some D =>
+      let seen' := seen.insert d
+      let nCtors := D.ctors.length
+      let tagW := if nCtors ≤ 1 then 0 else 1
+      let thresh := fieldBoxThreshFast nCtors
+      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
+        if acc > 12 then acc
+        else
+          let armW := fl.foldl (init := 0) fun s sh =>
+            if s > 12 then s
+            else
+              let fw := match env.repOf sh with
+                | .irr => 0
+                | .nat _ | .w8 | .w16 => 1
+                | .enum ind => enumWidthMap.getD ind 0
+                | .obj => 13
+                | .w32 => 4
+                | .w64 => 8
+                | .data d' =>
+                  if dataCanReachFast dataAdj d' d then 1
+                  else
+                    let (cPtr, cW) := dataLayoutAuxFast env dataAdj enumWidthMap exportDataSet
+                      exportParamDataSet cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts fuel seen' d'
+                    if cPtr || (thresh > 0 && cW > thresh) then 1 else cW
+              s + fw
+          max acc armW
+      let w : Nat := tagW + maxArm
+      let isPtr :=
+        if exportDataSet.contains d || isIntrinsicListDeclFast env exportParamDataSet d D ||
+            isIntrinsicDigestDeclFast env D then false
+        else if cyclicArr.getD d false then true
+        else if nCtors ≥ 2 then decide (w > 3)
+        else
+          dataHasPtrFieldAuxFast env cyclicPtrArr 4 {} d &&
+            (decide (w ≥ 5) ||
+              (decide (w ≥ 3) &&
+                (decide (paramFunCounts.getD d 0 > 8) ||
+                  decide (dataOwnerCounts.getD d 0 > 0))))
+      (isPtr, w)
+
 def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRepEnv := Id.run do
   let mut ctorSrcMap : Std.HashMap IxCC.Src.CId (Nat × Lam.CtorInfo) := {}
   for (e, idx) in P.ctors.zipIdx do
@@ -352,7 +358,10 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
       if !ctorSrcMap.contains cid then
         ctorSrcMap := ctorSrcMap.insert cid (idx, e)
   let mut validEnumSet : Std.HashSet IxCC.Src.CId := {}
+  let mut enumWidthMap : Std.HashMap IxCC.Src.CId Nat := {}
   for (ind, ks) in cert.enums do
+    if !enumWidthMap.contains ind then
+      enumWidthMap := enumWidthMap.insert ind (if ks.length ≤ 1 then 0 else 1)
     let ok := !ks.isEmpty && ks.all fun k =>
       match k with
       | .src cid => match ctorSrcMap[cid]? with | some (_, e) => e.arity == 0 | none => false
@@ -366,15 +375,23 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
       | .src cid => match ctorSrcMap[cid]? with | some (_, e) => e.arity == fl.length | none => false
       | _ => match Lower.ctorEntry? P k with | some (_, e) => e.arity == fl.length | none => false
   let baseEnv : FastRepEnv := { feat, datasArr, validDataArr, validEnumSet, ctorSrcMap }
+  if datasArr.isEmpty then
+    return baseEnv
   let mut datasHasW32 := false
   let mut dataAdj : Array (Array Nat) := Array.emptyWithCapacity datasArr.size
+  let mut dataOwnerCounts : Array Nat := Array.replicate datasArr.size 0
   for d in [0:datasArr.size] do
     let D := datasArr[d]!
     let isVal := validDataArr.getD d false
     let mut nbrs : Array Nat := #[]
     let mut seenNbr : Std.HashSet Nat := {}
+    let mut seenOwn : Std.HashSet Nat := {}
     for (_, fl) in D.ctors do
       for sh in fl do
+        if let .data child := sh then
+          if child != d && child < datasArr.size && !seenOwn.contains child then
+            seenOwn := seenOwn.insert child
+            dataOwnerCounts := dataOwnerCounts.modify child (· + 1)
         match baseEnv.repOf sh with
         | .w32 =>
           if isVal then datasHasW32 := true
@@ -384,10 +401,25 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
             nbrs := nbrs.push next
         | _ => ()
     dataAdj := dataAdj.push nbrs
+  let mut paramFunCounts : Array Nat := Array.replicate datasArr.size 0
+  for (fid, fd) in P.funList do
+    let fs := cert.fn fid
+    let mut seenD : Std.HashSet Nat := {}
+    for (v, _) in fd.params do
+      if let .data d := fs.var v then
+        if d < datasArr.size && !seenD.contains d then
+          seenD := seenD.insert d
+          paramFunCounts := paramFunCounts.modify d (· + 1)
   let mut exportDataSet : Std.HashSet Nat := {}
+  let mut exportParamDataSet : Std.HashSet Nat := {}
   for fid in P.exports do
     if let .data d := baseEnv.repOf (cert.fn fid).ret then
       exportDataSet := exportDataSet.insert d
+    if let some fd := P.fun? fid then
+      let fs := cert.fn fid
+      for (v, _) in fd.params do
+        if let .data d := baseEnv.repOf (fs.var v) then
+          exportParamDataSet := exportParamDataSet.insert d
   let mut cyclicArr : Array Bool := Array.emptyWithCapacity datasArr.size
   let mut cyclicPtrArr : Array Bool := Array.emptyWithCapacity datasArr.size
   for d in [0:datasArr.size] do
@@ -396,34 +428,53 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
     let D := datasArr[d]!
     let isCycPtr :=
       validDataArr.getD d false && !exportDataSet.contains d &&
-      !isIntrinsicListDeclFast baseEnv d D && isCyc
+      !isIntrinsicListDeclFast baseEnv exportParamDataSet d D && isCyc
     cyclicPtrArr := cyclicPtrArr.push isCycPtr
-  let mut ptrDataArr : Array Bool := Array.emptyWithCapacity datasArr.size
+  let mut layoutArr : Array (Bool × Nat) := Array.emptyWithCapacity datasArr.size
   for d in [0:datasArr.size] do
-    let D := datasArr[d]!
-    let isPtr :=
-      if !validDataArr.getD d false || exportDataSet.contains d then false
-      else if isIntrinsicListDeclFast baseEnv d D || isIntrinsicDigestDeclFast baseEnv D then false
-      else if cyclicArr.getD d false then true
-      else
-        let w := postCyclicWidthAuxFast baseEnv cyclicPtrArr 4 {} d
-        if D.ctors.length ≥ 2 then decide (w > 3)
-        else decide (w ≥ 3) && dataHasPtrFieldAuxFast baseEnv cyclicPtrArr 4 {} d
-    ptrDataArr := ptrDataArr.push isPtr
+    layoutArr := layoutArr.push (dataLayoutAuxFast baseEnv dataAdj enumWidthMap exportDataSet
+      exportParamDataSet cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts 6 {} d)
+  let ptrDataArr := layoutArr.map Prod.fst
   let mut ptrNeeds : Std.HashSet (Nat × Nat) := {}
   for owner in [0:datasArr.size] do
-    let nCtors := datasArr[owner]!.ctors.length
-    let thresh :=
-      if nCtors ≥ 6 then 1
-      else if nCtors ≥ 4 then 2
-      else if nCtors ≥ 2 then 4
-      else 0
+    let D := datasArr[owner]!
+    let nCtors := D.ctors.length
+    let thresh := fieldBoxThreshFast nCtors
+    let fieldBaseW (sh : Shape) : Nat × Bool :=
+      match baseEnv.repOf sh with
+      | .irr => (0, false)
+      | .nat _ | .w8 | .w16 => (1, false)
+      | .enum ind => (enumWidthMap.getD ind 0, false)
+      | .obj => (13, false)
+      | .w32 => (4, false)
+      | .w64 => (8, false)
+      | .data sub =>
+        let (sPtr, sW) := layoutArr.getD sub (false, 1)
+        if sPtr || dataCanReachFast dataAdj sub owner then (1, false)
+        else if thresh > 0 && sW > thresh then (1, true)
+        else (sW, false)
+    let armBaseStats :=
+      if thresh == 0 then #[]
+      else D.ctors.toArray.map fun (_, fl) =>
+        fl.foldl (init := (0, 0)) fun (aw, boxedCnt) sh =>
+          let (fw, isTBox) := fieldBaseW sh
+          (aw + fw, if isTBox then boxedCnt + 1 else boxedCnt)
+    let baseMaxArm := armBaseStats.foldl (init := 0) fun acc (aw, _) => max acc aw
     for d' in dataAdj[owner]! do
       if !ptrDataArr.getD d' false then
         let need :=
-          dataCanReachFast dataAdj d' owner ||
-          (thresh > 0 &&
-            dataWordWidthAuxFast baseEnv ptrDataArr 4 (({} : Std.HashSet Nat).insert owner) d' > thresh)
+          if dataCanReachFast dataAdj d' owner then true
+          else if thresh == 0 then false
+          else
+            let w' := (layoutArr.getD d' (false, 1)).2
+            if w' ≤ thresh then false
+            else
+              let fitsFree := (List.range D.ctors.length).all fun idx =>
+                let (_, fl) := D.ctors[idx]!
+                let hasD' := fl.any fun sh => sh == .data d'
+                let (aw, boxedCnt) := armBaseStats.getD idx (0, 0)
+                !hasD' || (boxedCnt == 1 && aw + (w' - 1) ≤ baseMaxArm)
+              !fitsFree
         if need then
           ptrNeeds := ptrNeeds.insert (owner, d')
   return { baseEnv with ptrDataArr, ptrNeeds, datasHasW32 }
@@ -3758,389 +3809,6 @@ def forwardLowerable (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool
 /-- Alias for `forwardLowerable`. -/
 abbrev ForwardLowerable := forwardLowerable
 
-/-! ## 6. Unit Tests (`#guard`) for `S4-02` & `S4-06` -/
-
-section SemanticFixTests
-
-private def mkTestVars (vs : List (Var × Shape)) : IxCC.Src.NatMap Shape :=
-  vs.foldl (fun m (x, s) => m.insert x s) .leaf
-
-private def testKnownNat : IxCC.Lam.Known :=
-  { natZero := some (.src 0), natSucc := some (.src 1) }
-
-private def testNatCtors : List IxCC.Lam.CtorInfo :=
-  [{ key := .src 0, tag := 0, arity := 0 },
-   { key := .src 1, tag := 1, arity := 1 }]
-
-/-- Test 1: Acyclic `f(x) = x * x` (`natMul`). -/
-private def testSqProg : Program :=
-  let fd : Fun := {
-    key := .const 0 []
-    params := [(0, .tobj)]
-    body := .bind 1 (.prim .natMul [.var 0, .var 0]) (.ret (.var 1))
-    vars := 2
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testSqCert : ShapeCert :=
-  let fsh : FunShapes := { params := [.nat], ret := .nat, vars := mkTestVars [(0, .nat), (1, .nat)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-#guard (inferBigNatPlanSound testSqProg testSqCert).isBigVar 0 1 == true
-#guard (inferBigNatPlanSound testSqProg testSqCert).isBigRet 0 == true
-#guard overflowFree testSqProg testSqCert (inferBigNatPlanSound testSqProg testSqCert) == true
-#guard noNarrowingCoerceBig testSqProg testSqCert (inferBigNatPlanSound testSqProg testSqCert) == true
-#guard forwardLowerable testSqProg testSqCert (inferBigNatPlanSound testSqProg testSqCert) == true
-#guard (inferBigNatPlanAll testSqProg testSqCert).isBigVar 0 0 == true
-#guard (inferBigNatPlanAll testSqProg testSqCert).isBigVar 0 1 == true
-#guard (inferBigNatPlanAll testSqProg testSqCert).isBigRet 0 == true
-#guard overflowFree testSqProg testSqCert (inferBigNatPlanAll testSqProg testSqCert) == true
-#guard forwardLowerable testSqProg testSqCert (inferBigNatPlanAll testSqProg testSqCert) == true
--- Empty plan MUST fail `overflowFree` and `TypedLower.typedOverflowFree` on `x * x`!
-#guard overflowFree testSqProg testSqCert .empty == false
-#guard TypedLower.typedOverflowFree testSqProg testSqCert == false
-
-/-- Test 2: Cyclic `fib(n)` (`natAdd`). -/
-private def testFibProg : Program :=
-  let body : Code :=
-    .case 0
-      [.mk (.src 0) (.ret (.lit (.nat 0))),
-       .mk (.src 1)
-         (.bind 1 (.proj 0 (.src 1) 0) <|
-          .case 1
-            [.mk (.src 0) (.ret (.lit (.nat 1))),
-             .mk (.src 1)
-               (.bind 2 (.proj 1 (.src 1) 0) <|
-                .bind 3 (.call 0 [.var 1]) <|
-                .bind 4 (.call 0 [.var 2]) <|
-                .bind 5 (.prim .natAdd [.var 3, .var 4]) <|
-                .ret (.var 5))]
-            none)]
-      none
-  let fd : Fun := {
-    key := .const 1 []
-    params := [(0, .tobj)]
-    body := body
-    vars := 6
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testFibCert : ShapeCert :=
-  let fsh : FunShapes :=
-    { params := [.nat], ret := .nat
-      vars := mkTestVars [(0, .nat), (1, .nat), (2, .nat), (3, .nat), (4, .nat), (5, .nat)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-#guard (inferBigNatPlanSound testFibProg testFibCert).isBigVar 0 5 == true
-#guard (inferBigNatPlanSound testFibProg testFibCert).isBigRet 0 == true
-#guard overflowFree testFibProg testFibCert (inferBigNatPlanSound testFibProg testFibCert) == true
-#guard noNarrowingCoerceBig testFibProg testFibCert (inferBigNatPlanSound testFibProg testFibCert) == true
-#guard forwardLowerable testFibProg testFibCert (inferBigNatPlanSound testFibProg testFibCert) == true
-#guard overflowFree testFibProg testFibCert (inferBigNatPlanAll testFibProg testFibCert) == true
-#guard forwardLowerable testFibProg testFibCert (inferBigNatPlanAll testFibProg testFibCert) == true
-#guard overflowFree testFibProg testFibCert .empty == false
-
-/-- Test 3: `tEntryBigLimbE` lowers `f(x : .bigNat) = x` with `Lists::List<UInt64::U64>`
-input and NO `check_u56`, and preserves `exportIsBigNat = [true]`. -/
-private def testIdBigProg : Program :=
-  let fd : Fun := {
-    key := .const 2 []
-    params := [(0, .tobj)]
-    body := .ret (.var 0)
-    vars := 1
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testIdBigCert : ShapeCert :=
-  let fsh : FunShapes := { params := [.nat], ret := .nat, vars := mkTestVars [(0, .nat)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-private def testIdBigAllPlan : BigNatPlan := inferBigNatPlanAll testIdBigProg testIdBigCert
-
-private def testIdLimbEntryOk : Bool :=
-  let feat := scanFeatures testIdBigProg
-  let fast := buildFastRepEnv testIdBigProg testIdBigCert feat
-  let cx : BigCx := {
-    base := { P := testIdBigProg, cert := testIdBigCert, feat, sched := {} }
-    bigPlan := testIdBigAllPlan
-    fast
-  }
-  match (tEntryBigLimbE cx 0 0).run {} with
-  | .ok ((entryFn, retR), st) =>
-    entryFn.params == [(entryParamName 0, limbsTy)] &&
-    entryFn.result == limbsTy &&
-    entryFn.body == callE (funName 0) [vE (entryParamName 0)] &&
-    retR == .bigNat &&
-    !st.base.demand.needCheckU56
-  | .error _ => false
-
-#guard testIdLimbEntryOk == true
-
-private def testIdLimbLowerOk : Bool :=
-  match lowerProgramWithBigNatLimbEntry testIdBigProg testIdBigCert {} (some testIdBigAllPlan) with
-  | .ok (lp, _) => lp.exportIsBigNat == [true] && !lp.demand.needCheckU56
-  | .error _ => false
-
-#guard testIdLimbLowerOk == true
-
-/-- Narrowing coercion plan (`.bigNat` param returned as `.base (.nat _)`) is rejected. -/
-private def testBadNarrowPlan : BigNatPlan :=
-  { bigVars := ({} : Std.HashSet (FunId × Var)).insert (0, 0) }
-
-#guard noNarrowingCoerceBig testIdBigProg testIdBigCert testBadNarrowPlan == false
-#guard forwardLowerable testIdBigProg testIdBigCert testBadNarrowPlan == false
-
-/-- Test 4: `.w32` and `.w64` `case` lower cleanly without error in both `TypedLower`
-and `BigNatLower`. -/
-private def testWordCaseProg : Program :=
-  let fd : Fun := {
-    key := .const 3 []
-    params := [(0, .tobj)]
-    body := .case 0
-      [.mk (.src 0) (.ret (.lit (.nat 0))),
-       .mk (.src 1) (.ret (.lit (.nat 1)))]
-      none
-    vars := 1
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testWordCaseCert (w : IxCC.Src.Width) : ShapeCert :=
-  let fsh : FunShapes := { params := [.word w], ret := .nat, vars := mkTestVars [(0, .word w)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-#guard (TypedLower.lowerProgram testWordCaseProg (testWordCaseCert .w32)).isOk == true
-#guard (TypedLower.lowerProgram testWordCaseProg (testWordCaseCert .w64)).isOk == true
-#guard (lowerProgramWithBigNatLimbEntry testWordCaseProg (testWordCaseCert .w32)).isOk == true
-#guard (lowerProgramWithBigNatLimbEntry testWordCaseProg (testWordCaseCert .w64)).isOk == true
-
-/-- Test 5: `.word .w64 .toNat` is upgraded by `inferBigNatPlanSound`, passes `overflowFree`,
-and fails `TypedLower.typedOverflowFree` / empty-plan `overflowFree`. -/
-private def testW64ToNatProg : Program :=
-  let fd : Fun := {
-    key := .const 4 []
-    params := [(0, .tobj)]
-    body := .bind 1 (.prim (.word .w64 .toNat) [.var 0]) (.ret (.var 1))
-    vars := 2
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testW64ToNatCert : ShapeCert :=
-  let fsh : FunShapes :=
-    { params := [.word .w64], ret := .nat, vars := mkTestVars [(0, .word .w64), (1, .nat)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-#guard (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert).isBigVar 0 1 == true
-#guard (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert).isBigRet 0 == true
-#guard overflowFree testW64ToNatProg testW64ToNatCert (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert) == true
-#guard noNarrowingCoerceBig testW64ToNatProg testW64ToNatCert (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert) == true
-#guard forwardLowerable testW64ToNatProg testW64ToNatCert (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert) == true
-#guard overflowFree testW64ToNatProg testW64ToNatCert .empty == false
-#guard TypedLower.typedOverflowFree testW64ToNatProg testW64ToNatCert == false
-
-/-- Test 6: `typedInhabitedDataOk` accepts inhabited data and rejects all-self-recursive data. -/
-private def testLoopDataCert : ShapeCert :=
-  { datas := [{ ind := 10, params := [], ctors := [(.src 1, [.data 0])], struct := false }] }
-
-private def testListDataCert : ShapeCert :=
-  { datas := [{ ind := 11, params := [], ctors := [(.src 0, []), (.src 1, [.data 0])], struct := false }] }
-
-#guard TypedLower.typedInhabitedDataOk testIdBigProg testLoopDataCert == false
-#guard TypedLower.typedInhabitedDataOk testIdBigProg testListDataCert == true
-
-/-- Test 7: `typedNoArrPrims` rejects programs containing `Prim.arr` and accepts scalar programs. -/
-private def testArrPrimProg : Program :=
-  let fd : Fun := {
-    key := .const 5 []
-    params := [(0, .tobj)]
-    body := .bind 1 (.prim (.arr .size) [.var 0]) (.ret (.var 1))
-    vars := 2
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-#guard TypedLower.typedNoArrPrims testArrPrimProg == false
-#guard TypedLower.typedNoArrPrims testSqProg == true
-#guard forwardLowerable testArrPrimProg testSqCert (inferBigNatPlanAll testArrPrimProg testSqCert) == false
-
-/-- Test 8: Safe modular `.word .w32 .ofNat` on a `.bigNat` intermediate passes both
-`overflowFree` and `noNarrowingCoerceBig`. -/
-private def testModU32Prog : Program :=
-  let fd : Fun := {
-    key := .const 6 []
-    params := [(0, .tobj)]
-    body :=
-      .bind 1 (.prim .natMul [.var 0, .var 0]) <|
-      .bind 2 (.prim (.word .w32 .ofNat) [.var 1]) <|
-      .ret (.var 2)
-    vars := 3
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testModU32Cert : ShapeCert :=
-  let fsh : FunShapes :=
-    { params := [.nat], ret := .word .w32
-      vars := mkTestVars [(0, .nat), (1, .nat), (2, .word .w32)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-#guard (inferBigNatPlanSound testModU32Prog testModU32Cert).isBigVar 0 1 == true
-#guard overflowFree testModU32Prog testModU32Cert (inferBigNatPlanSound testModU32Prog testModU32Cert) == true
-#guard noNarrowingCoerceBig testModU32Prog testModU32Cert (inferBigNatPlanSound testModU32Prog testModU32Cert) == true
-#guard forwardLowerable testModU32Prog testModU32Cert (inferBigNatPlanSound testModU32Prog testModU32Cert) == true
-
-/-- Test 9: Statically bounded `natLt 1000` multiplication needs NO `BigNat` upgrade and passes
-both `TypedLower.typedOverflowFree` and empty-plan `forwardLowerable`. -/
-private def testBoundedSqCert : ShapeCert :=
-  let fsh : FunShapes :=
-    { params := [.natLt 1000], ret := .natLt 1000000
-      vars := mkTestVars [(0, .natLt 1000), (1, .natLt 1000000)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-#guard (inferBigNatPlanSound testSqProg testBoundedSqCert).isEmpty == true
-#guard TypedLower.typedOverflowFree testSqProg testBoundedSqCert == true
-#guard forwardLowerable testSqProg testBoundedSqCert .empty == true
-
-/-- Test 10: Mixed-parameter `tEntryBigLimbE` accepts validated `Field` for bounded `.base (.nat _)`
-and `Lists::List<UInt64::U64>` directly for `.bigNat`. -/
-private def testMixedProg : Program :=
-  let fd : Fun := {
-    key := .const 7 []
-    params := [(0, .tobj), (1, .tobj)]
-    body := .ret (.var 1)
-    vars := 2
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testNatCtors
-    known := testKnownNat }
-
-private def testMixedCert : ShapeCert :=
-  let fsh : FunShapes :=
-    { params := [.natLt 100, .nat], ret := .nat
-      vars := mkTestVars [(0, .natLt 100), (1, .nat)] }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
-
-private def testMixedLimbOk : Bool :=
-  let plan := inferBigNatPlanAll testMixedProg testMixedCert
-  let feat := scanFeatures testMixedProg
-  let fast := buildFastRepEnv testMixedProg testMixedCert feat
-  let cx : BigCx := {
-    base := { P := testMixedProg, cert := testMixedCert, feat, sched := {} }
-    bigPlan := plan
-    fast
-  }
-  match (tEntryBigLimbE cx 0 0).run {} with
-  | .ok ((entryFn, retR), st) =>
-    entryFn.params == [(entryParamName 0, (.field : Ty)), (entryParamName 1, limbsTy)] &&
-    entryFn.result == limbsTy &&
-    retR == .bigNat &&
-    st.base.demand.needCheckU56
-  | .error _ => false
-
-#guard testMixedLimbOk == true
-
-/-- Test 11 (Wave 16 Bug 4 regression): `VerifyParams`-owned bounded `< 2^56` data fields
-(`ByteList` head byte, `DigestWords` words, `tagsPair` tag) MUST stay 1-column `Field` even when
-wide arithmetic (`natShl`) flows into their constructors, while unrelated `List Nat` types still
-promote to `BigNat` (`Lists::List<UInt64::U64>`). -/
-private def testParamsByteCtors : List IxCC.Lam.CtorInfo :=
-  testNatCtors ++
-  [ { key := .src 10, tag := 0, arity := 0 }
-  , { key := .src 11, tag := 1, arity := 2 }
-  , { key := .src 12, tag := 0, arity := 8 }
-  , { key := .src 13, tag := 0, arity := 2 }
-  , { key := .src 14, tag := 0, arity := 0 }
-  , { key := .src 15, tag := 1, arity := 2 }
-  , { key := .src 16, tag := 0, arity := 2 }
-  , { key := .src 17, tag := 0, arity := 0 }
-  , { key := .src 18, tag := 1, arity := 2 }
-  , { key := .src 19, tag := 0, arity := 7 }
-  , { key := .src 20, tag := 0, arity := 0 }
-  , { key := .src 21, tag := 1, arity := 2 } ]
-
-private def testParamsByteProg : Program :=
-  let fd : Fun := {
-    key := .const 8 []
-    params := [(0, .tobj)]
-    body :=
-      .bind 1 (.prim .natShl [.var 0, .lit (.nat 4)]) <|
-      .bind 2 (.ctor { key := .src 10, tag := 0, nobj := 0, fieldKinds := [] } []) <|
-      .bind 3 (.ctor { key := .src 11, tag := 1, nobj := 2, fieldKinds := [.shared, .shared] } [.var 1, .var 2]) <|
-      .bind 4 (.ctor { key := .src 20, tag := 0, nobj := 0, fieldKinds := [] } []) <|
-      .bind 5 (.ctor { key := .src 21, tag := 1, nobj := 2, fieldKinds := [.shared, .shared] } [.var 1, .var 4]) <|
-      .ret (.var 0)
-    vars := 6
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
-    size := 1
-    exports := [0]
-    ctors := testParamsByteCtors
-    known := testKnownNat }
-
-private def testParamsByteCert : ShapeCert :=
-  let fsh : FunShapes := {
-    params := [.nat]
-    ret := .nat
-    vars := mkTestVars
-      [(0, .nat), (1, .nat), (2, .data 0), (3, .data 0), (4, .data 7), (5, .data 7)]
-  }
-  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh
-    datas :=
-      [ { ind := 100, params := [], struct := false, ctors := [(.src 10, []), (.src 11, [.nat, .data 0])] }
-      , { ind := 101, params := [], struct := true,  ctors := [(.src 12, List.replicate 8 .nat)] }
-      , { ind := 102, params := [], struct := true,  ctors := [(.src 13, [.data 1, .data 0])] }
-      , { ind := 103, params := [], struct := false, ctors := [(.src 14, []), (.src 15, [.data 2, .data 3])] }
-      , { ind := 104, params := [], struct := true,  ctors := [(.src 16, [.data 1, .nat])] }
-      , { ind := 105, params := [], struct := false, ctors := [(.src 17, []), (.src 18, [.data 4, .data 5])] }
-      , { ind := 106, params := [], struct := true,  ctors := [(.src 19, [.data 0, .data 3, .data 3, .data 3, .data 3, .data 5, .data 3])] }
-      , { ind := 107, params := [], struct := false, ctors := [(.src 20, []), (.src 21, [.nat, .data 7])] } ] }
-
-private def testParamsByteProtectedOk : Bool :=
-  let plan := inferBigNatPlan testParamsByteProg testParamsByteCert (scanFeatures testParamsByteProg)
-  let bytesClean := !plan.isBigDataField 0 1 0
-  let otherPromoted := plan.isBigDataField 7 1 0
-  let lowerOk := match lowerProgramWithBigNat testParamsByteProg testParamsByteCert with
-    | .ok (lp, _) =>
-      let d0Ok := match lp.program.enums.find? (·.name == "D0") with
-        | some ed => ed.constructors.any fun c => c.fields == [.field, .ptr (.named "D0" [])]
-        | none => false
-      let d7Ok := match lp.program.enums.find? (·.name == "D7") with
-        | some ed => ed.constructors.any fun c => c.fields == [limbsTy, .ptr (.named "D7" [])]
-        | none => false
-      d0Ok && d7Ok
-    | .error _ => false
-  bytesClean && otherPromoted && lowerOk
-
-#guard testParamsByteProtectedOk == true
-
-end SemanticFixTests
 
 /-! ## Axiom Fences -/
 

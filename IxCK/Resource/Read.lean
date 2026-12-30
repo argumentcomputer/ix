@@ -252,9 +252,61 @@ def RCx.blobAt (x : RCx) (i : Nat) : Except String ByteArray := do
   let some b := x.s.blob a | throw s!"literal blob {a} is missing"
   pure b
 
-/-- The kernel's reading of `e` (an expression of this member), opened at `ctx`. -/
+/-- Convert an `Ixon.Expr` to `KExpr`, ζ-reducing `.letE` nodes with
+capture-avoiding substitution (`instantiate1Lift`) so the oracle never sees
+unannotated `.letE` nodes in local variable types pushed onto `ctx`. -/
+def convExprZeta (e : Ix.Kernel.Reader.ECx .anon)
+    (tbl : Array (Ix.Kernel.Reader.ReadM KExpr)) :
+    Ixon.Expr → Ix.Kernel.Reader.ReadM KExpr
+  | .var i => pure (Ix.Kernel.Expr.mkBvar i.toNat)
+  | .sort i => do pure (.sort (← e.level i))
+  | .ref i us => do
+    let k ← e.keyAt i
+    pure (.const k (← e.levels us))
+  | .recur i us => do
+    let some n := e.self i.toNat
+      | Ix.Kernel.Reader.malformed "recursive reference is outside its block"
+    pure (.const (← n) (← e.levels us))
+  | .prj i field v => do
+    let k ← e.keyAt i
+    pure (.proj k field.toNat (← convExprZeta e tbl v))
+  | .str i => do
+    let bytes ← e.blobAt i
+    let some s := String.fromUTF8? bytes
+      | Ix.Kernel.Reader.malformed "string literal is not valid UTF-8"
+    pure (.lit (.strVal s))
+  | .nat i => do pure (.lit (.natVal (← e.natAt i)))
+  | .app f a => do pure (.app (← convExprZeta e tbl f) (← convExprZeta e tbl a))
+  | .lam t b => do
+    pure (.lam (← convExprZeta e tbl t) (← convExprZeta e tbl b) Ix.Kernel.BinderMeta.leanNever)
+  | .all t b => do
+    pure (.forallE (← convExprZeta e tbl t) (← convExprZeta e tbl b) Ix.Kernel.BinderMeta.leanNever)
+  | .letE _ _ t v b => do
+    let _ ← convExprZeta e tbl t
+    let kv ← convExprZeta e tbl v
+    let kb ← convExprZeta e tbl b
+    pure (Ix.Kernel.Expr.instantiate1Lift kb kv)
+  | .share i =>
+    match tbl[i.toNat]? with
+    | some r => r
+    | none => Ix.Kernel.Reader.malformed "sharing reference is not to an earlier entry"
+
+/-- Build a member's expression reader whose sharing table is memoized with
+`convExprZeta` (ζ-reducing `.letE` nodes once per sharing slot). -/
+def mkMemberReaderZeta (cx : Ix.Kernel.Reader.Ctx .anon) (src : Ixon.Constant)
+    (param : Nat → Ix.Kernel.LevelParam)
+    (self : Nat → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Reader.CName .anon))) :
+    Ix.Kernel.Reader.MemberReader .anon := Id.run do
+  let ecx : Ix.Kernel.Reader.ECx .anon :=
+    ⟨cx, src, src.univs.map (Ix.Kernel.Reader.convUniv param), self⟩
+  let mut tbl : Array (Ix.Kernel.Reader.ReadM KExpr) := Array.mkEmpty src.sharing.size
+  for entry in src.sharing do
+    tbl := tbl.push (convExprZeta ecx tbl entry)
+  return ⟨ecx, tbl⟩
+
+/-- The kernel's reading of `e` (an expression of this member), ζ-reduced and opened at `ctx`. -/
 def RCx.toK (x : RCx) (ctx : List Local) (e : Ixon.Expr) : Except String KExpr :=
-  match x.mr.read e with
+  match convExprZeta x.mr.ecx x.mr.tbl e with
   | .ok k => .ok (Ix.Kernel.Expr.instantiateList k (ctx.map (·.fv)))
   | .error err => .error (toString err)
 
@@ -1081,7 +1133,7 @@ def Reading.rcx (rd : Reading) (cl : Classifier) (r : Ref) : Except String RCx :
   let rm ← recordModes c
   let self : Nat → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Reader.CName .anon)) := fun j =>
     (recurOf owner c j).map fun ref => rd.cx.memberKey ref
-  let mr := Ix.Kernel.Reader.MemberReader.mk' rd.cx c id self
+  let mr := mkMemberReaderZeta rd.cx c id self
   pure { rd, cl, owner, c, rm, mr, recur := recurOf owner c }
 
 /-- The number of roots a block member contributes, and the index of member

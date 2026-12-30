@@ -18,11 +18,11 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire (Key decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)

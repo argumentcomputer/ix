@@ -1,5 +1,4 @@
 import IxVM_A_Refinement.Ingress.Prim
-import IxVM_A.Obs.Blake3
 
 /-! # BLAKE3's compression function at source level
 
@@ -26,7 +25,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 namespace IxVM.Refinement.Ingress
 
 open IxVM_A (F)
-open IxVM.Refinement.Obs
+open IxVM.Refinement.Blake3Obs
 open Aiur.Library.Blake3 (wordOfBytes wordOfBytes_toNat)
 
 local macro "find_loc" : tactic =>
@@ -331,8 +330,8 @@ theorem g_function_spec {a b c d x y : UInt32} {r : SourceValue F} {h h' : Heap 
     {cs : List (Call F)}
     (ev : ObsFn W "Blake3::g_function" [wv a, wv b, wv c, wv d, wv x, wv y] h r h' cs) :
     r = vecV (Blake3.Pure.mix a b c d x y) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.g_function.lookup
-    (by simp [IxVM_A.Blake3.g_function, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.g_function.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.Blake3.g_function, ControlLower.hasControl]) ev
   change ObsExpr W []
     [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d), ("x", wv x), ("y", wv y)]
     gFunctionExpr h r h' cs at d0
@@ -396,7 +395,7 @@ def cijExpr : Aiur.Generic.Expr F :=
     (gStep 0 5 10 15 8 9 (gStep 1 6 11 12 10 11 (gStep 2 7 8 13 12 13 (gStep 3 4 9 14 14 15
       (.var "state"))))))))
 
-theorem cij_body : IxVM_A.Blake3.compress_inner_j.body = cijExpr := rfl
+theorem cij_body : IxVM_A_Refinement.Blake3World.Blake3.compress_inner_j.body = cijExpr := rfl
 
 theorem idx_inv {types : List (String × Aiur.Generic.Ty)} {locals : Environment F Nat}
     {st : SourceValue F} (hloc : locals.find? (·.1 == "state") = some ("state", st)) {k : Nat}
@@ -495,12 +494,12 @@ theorem cij_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
     (ev : ObsFn W "Blake3::compress_inner_j" [stateV s m] h r h' cs) :
     r = stateV (Aiur.Library.Blake3.compressInnerJ s m) m ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.compress_inner_j.lookup
-    (by first | rfl | decide | simp [IxVM_A.Blake3.compress_inner_j, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.compress_inner_j.lookup
+    (by first | rfl | decide | simp [IxVM_A_Refinement.Blake3World.Blake3.compress_inner_j, ControlLower.hasControl]) ev
   rw [cij_body] at d0
   obtain ⟨l1, k1, h1, d1⟩ := gStep_inv (s := s) (m := m) (a := 0) (b := 4) (c := 8) (d := 12)
     (jx := 0) (jy := 1) (by decide) (by decide)
-    (by first | rfl | simp [IxVM_A.Blake3.compress_inner_j]) d0
+    (by first | rfl | simp [IxVM_A_Refinement.Blake3World.Blake3.compress_inner_j]) d0
   obtain ⟨l2, k2, h2, d2⟩ := gStep_inv (a := 1) (b := 5) (c := 9) (d := 13) (jx := 2) (jy := 3)
     (by decide) (by decide) h1 d1
   obtain ⟨l3, k3, h3, d3⟩ := gStep_inv (a := 2) (b := 6) (c := 10) (d := 14) (jx := 4) (jy := 5)
@@ -573,8 +572,8 @@ theorem permute_state_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' :
     {cs : List (Call F)}
     (ev : ObsFn W "Blake3::permute_state" [stateV s m] h r h' cs) :
     r = stateV s (Aiur.Library.Blake3.permute m) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.permute_state.lookup
-    (by simp [IxVM_A.Blake3.permute_state, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.permute_state.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.Blake3.permute_state, ControlLower.hasControl]) ev
   change ObsExpr W [] [("state", stateV s m)]
     (.array (permuteStateIndices.map fun i => .index (.var "state") i)) h r h' cs at d0
   have hi32 : ∀ x ∈ permuteStateIndices, x < 32 := by decide
@@ -811,8 +810,8 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
     (ev : ObsFn W "Blake3::compress" [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)]
       h r h' cs) :
     r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.compress.lookup
-    (by simp [IxVM_A.Blake3.compress, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.compress.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.Blake3.compress, ControlLower.hasControl]) ev
   change ObsExpr W []
     [("chaining_value", vecV cv), ("block_words", vecV m), ("counter", u64v c),
      ("block_len", .field (len : F)), ("flags", .field (fl : F))]
@@ -925,8 +924,8 @@ theorem compress_init_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UI
     (ev : ObsFn W "Blake3::compress_init" [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)]
       h r h' cs) :
     r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.compress_init.lookup
-    (by simp [IxVM_A.Blake3.compress_init, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.compress_init.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.Blake3.compress_init, ControlLower.hasControl]) ev
   change ObsExpr W []
     [("chaining_value", vecV cv), ("block_words", vecV m), ("counter", u64v c),
      ("block_len", .field (len : F)), ("flags", .field (fl : F))]

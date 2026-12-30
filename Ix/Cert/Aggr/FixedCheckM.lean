@@ -1,12 +1,12 @@
 import Ix.Cert.Aggr.RelativizedRom
-import CertiFriProofs.P3.ByteFaithful
+import CryptixProofs.CertiFRI.P3.ByteFaithful
 
 set_option autoImplicit false
 set_option exponentiation.threshold 300
 
 /-! # Concrete Sequential Oracle Verifier for Pinned Fixed-Trace Batches (`Ix.Cert.Aggr.FixedCheckM`)
 
-`CertiFri.P3.ByteLink.ComputesByteVerifier V N verifyM` exposes only total-oracle functional
+`Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier V N verifyM` exposes only total-oracle functional
 equivalence (`run_eq`) and a query-count upper bound (`queryBound`), so an existentially chosen
 `verifyM` can issue arbitrary unlogged dummy queries and cannot be proved complete from a log
 recording only the verifier's actual hash evaluations.
@@ -14,9 +14,9 @@ recording only the verifier's actual hash evaluations.
 This module defines explicit, sequential `OracleComp ByteAns Bool` implementations of CertiFRI's
 pinned byte-level verifier (`pinnedBatchCheckWithM`, `pinnedBatchCheckM`, `pinnedBatchCheckWeakM`)
 and fixed-trace keyed verifier (`fixedCheckWithM`, `fixedCheckM`, `fixedCheckWeakM`), reusing
-`CertiFri.Exec.Stark.merkleRootComp`, `CertiFri.Exec.Stark.restorePathsM`,
-`CertiFri.Oracle.verifyOpeningsM`, `CertiFri.Oracle.MerkleRO.allM`, and
-`CertiFri.Oracle.OracleComp.mapQueries` directly from `CertiFriProofs`.
+`Cryptix.CertiFRI.Exec.Stark.merkleRootComp`, `Cryptix.CertiFRI.Exec.Stark.restorePathsM`,
+`Cryptix.CertiFRI.Oracle.verifyOpeningsM`, `Cryptix.CertiFRI.Oracle.MerkleRO.allM`, and
+`Cryptix.CertiFRI.Oracle.OracleComp.mapQueries` directly from `CryptixProofs.CertiFRI`.
 
 ## Main definitions and results
 
@@ -28,7 +28,7 @@ and fixed-trace keyed verifier (`fixedCheckWithM`, `fixedCheckM`, `fixedCheckWea
      `outcome_replay_of_callsLogged`, `not_outcome_of_unlogged_query`.
 2. **Concrete sequential verifier computations:**
    - `pinnedBatchCheckWithM` (and `pinnedBatchCheckM` at `Stark.quotientLog`,
-     `pinnedBatchCheckWeakM` at `fun _ => 0`) mirrors `CertiFri.P3.ByteFaithful` without
+     `pinnedBatchCheckWeakM` at `fun _ => 0`) mirrors `Cryptix.CertiFRI.P3.ByteFaithful` without
      existential `Classical.choose` quantification, supporting both binary and multi-arity FRI.
    - `fixedCheckWithM` (and `fixedCheckM`, `fixedCheckWeakM`) executes `merkleRootComp` on
      `fixedMatsF starkModel sys T`, compares the computed root with `a.1`, and executes
@@ -37,7 +37,7 @@ and fixed-trace keyed verifier (`fixedCheckWithM`, `fixedCheckM`, `fixedCheckWea
      `computesByteVerifier_fixedCheckWithM`, `computesByteVerifier_fixedCheckWeakM` (at
      `nodeQueries P sys T`).
    - `pinnedBatchCheckWithM_faithful`, `fixedCheckWithM_faithful`, `fixedCheckWeakM_faithful`
-     (matching `CertiFri.P3.ByteLinkPinnedFixed.FixedAcceptsWith`).
+     (matching `Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.FixedAcceptsWith`).
    - `pinnedBatchCheckWeakQueries`, `pinnedBatchCheckWeakCalls`, `fixedCheckWeakQueries`,
      `fixedCheckWeakCalls`, plus decomposition and query-length lemmas.
 3. **Log-completeness & negative controls:**
@@ -72,14 +72,14 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionP
 open Ix.Cert.Aggr.RecursionIx Ix.Cert.Aggr.RecursionPcdIx Ix.Cert.Aggr.RecursionPcdDepth
 open Ix.Cert.Aggr.RecursionPcdKinds
 open Ix.Cert.Aggr.MultiStarkAggrPcd Ix.Cert.Aggr.RelativizedRom
-open CertiFri CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Oracle.MerkleRO
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark CertiFri.Fri CertiFri.Merkle
-open CertiFri.P3 CertiFri.P3.Encoding CertiFri.P3.ByteOracle CertiFri.P3.ByteQueries
-open CertiFri.P3.ByteLink CertiFri.P3.ByteLinkHybrid CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteFaithful CertiFri.P3.Wire
-open CertiFri.P3.GoldilocksExt3 CertiFri.P3.TranscriptSim
-open CertiFri.P3.VerifyBytesPinnedKeyed CertiFri.P3.VerifyBytesPinnedExtractBase
-open CertiFri.P3.VerifyBytesPinnedExtractSim CertiFri.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Oracle.MerkleRO
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Merkle
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Encoding Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteQueries
+open Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkHybrid Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteFaithful Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.TranscriptSim
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 
 /-! ## 1. Deterministic Query Traces and `CallsLogged` Replay -/
 
@@ -290,7 +290,7 @@ theorem not_outcome_of_unlogged_query {X : Type*} {Y : X → Type*} [DecidableEq
 /-! ## 2. Non-Existential Faithfulness Bundle -/
 
 /-- Functional equivalence, query bound, and zero-fresh-query faithfulness for an explicit oracle
-computation `c` (non-existential counterpart of `CertiFri.P3.ByteFaithful.FQC`). -/
+computation `c` (non-existential counterpart of `Cryptix.CertiFRI.P3.ByteFaithful.FQC`). -/
 private structure FComp {α : Type} (c : OracleComp ByteAns α)
     (V : (DomainSep.KeyedInput → Digest) → α) (n : ℕ) (P : Log ByteAns → α → Prop) : Prop where
   run_eq : ∀ G, c.run G = V G
@@ -858,7 +858,7 @@ private theorem fcomp_transcriptTailTensorMultiM {InputProof CommitProof : Type}
 /-! ## 4. Concrete Sequential Merkle and Pinned Batch Verifier -/
 
 /-- Sequential `OracleComp` implementing `(prunedMmcs (hasherFrom sep enc G)).verifyMultiBatch`,
-reusing `CertiFri.Exec.Stark.restorePathsM` and `CertiFri.Oracle.verifyOpeningsM`. -/
+reusing `Cryptix.CertiFRI.Exec.Stark.restorePathsM` and `Cryptix.CertiFRI.Oracle.verifyOpeningsM`. -/
 def prunedVerifyM (sep : DomainSep) {T : Type} (enc : Array T → Array Goldilocks)
     (root : Digest) (dims : Array Dimensions) (indices : Array ℕ)
     (rows : Array (Array (Array T))) (proof : PrunedPaths Digest) : OracleComp ByteAns Bool :=

@@ -22,13 +22,13 @@ The session and I/O capstones take the whole trace as a premise; see their docst
 
 Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. -/
 
-/-- info: 'IxCC.Sys.Session.X4Performs.refines_stepMachine' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sys.Session.X4Performs.refines_stepMachine' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sys.Session.X4Performs.refines_stepMachine
 
-/-- info: 'IxCC.Sys.Session.X4Reaches.refines_stepMachine' depends on axioms: [propext] -/
+/-- info: 'IxCC.Sys.Session.X4Reaches.refines_stepMachine' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Sys.Session.X4Reaches.refines_stepMachine
 
-/-- info: 'IxCC.Sys.Session.runStepMachineAux_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sys.Session.runStepMachineAux_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sys.Session.runStepMachineAux_sound
 
 /-- info: 'IxCC.X86.Exe.NetCallSpec.netSeccompBpfCore_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -37,22 +37,22 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.X86.Exe.NetCallSpec.netSeccompBpf_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.netSeccompBpf_sound
 
-/-- info: 'IxCC.X86.Exe.NetShell.netShell_syscall_blocks_confined' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.NetShell.netShell_syscall_blocks_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetShell.netShell_syscall_blocks_confined
 
 /-- info: 'IxCC.X86.Exe.NetShell.netShell_syscalls_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetShell.netShell_syscalls_confined
 
-/-- info: 'IxCC.X86.Exe.NetShell.tcpEchoShell_syscall_blocks_confined' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.NetShell.tcpEchoShell_syscall_blocks_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetShell.tcpEchoShell_syscall_blocks_confined
 
-/-- info: 'IxCC.X86.Exe.NetShell.udpEchoShell_syscall_blocks_confined' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.NetShell.udpEchoShell_syscall_blocks_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetShell.udpEchoShell_syscall_blocks_confined
 
 /-- info: 'IxCC.X86.Exe.Session.Proof.FullSessionTrace.capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.FullSessionTrace.capstone
 
-/-- info: 'IxCC.X86.Exe.Session.Proof.SessionStartupTrace.confined_exact_order' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Session.Proof.SessionStartupTrace.confined_exact_order' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.SessionStartupTrace.confined_exact_order
 
 /-- info: 'IxCC.X86.Exe.Session.Proof.X4ExecTrace.refines_stepMachine_from' depends on axioms: [propext,
@@ -66,7 +66,9 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.X86.Exe.Session.Proof.wcSession_capstone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Session.Proof.wcSession_capstone
 
-/-- info: 'IxCC.X86.Exe.SessionShell.sessionShell_syscall_blocks_confined' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.SessionShell.sessionShell_syscall_blocks_confined' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.SessionShell.sessionShell_syscall_blocks_confined
 
 /-- info: 'IxCC.X86.Exe.Thread.Proof.threadShell_forkJoin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -78,7 +80,7 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Sys.Thread.Syscall.threadSeccompBpf_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sys.Thread.Syscall.threadSeccompBpf_sound
 
-/-- info: 'IxCC.Sys.Thread.ParSystem.forkJoin_lift_soundness' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sys.Thread.ParSystem.forkJoin_lift_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sys.Thread.ParSystem.forkJoin_lift_soundness
 
 /-- info: 'IxCC.X86.Exe.ThreadShell.checkThreadFor_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

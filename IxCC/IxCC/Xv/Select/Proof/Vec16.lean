@@ -75,10 +75,8 @@ private theorem byte64_eq_shift (v : Word) {i : Nat} (hi : i < 8) :
 
 theorem writeLittle_perms (mem : Memory) (a v : Word) (count : Nat) :
     (mem.writeLittle a v count).readable = mem.readable ∧
-    (mem.writeLittle a v count).writable = mem.writable := by
-  induction count with
-  | zero => exact ⟨rfl, rfl⟩
-  | succ n _ => simp [Memory.writeLittle, Memory.writeByte]
+    (mem.writeLittle a v count).writable = mem.writable :=
+  ⟨X86.MemWord.writeLittle_readable mem a v count, X86.MemWord.writeLittle_writable mem a v count⟩
 
 theorem writeLittle_bytes_inside (mem : Memory) (a v : Word) :
     ∀ (count : Nat), count ≤ 8 → ∀ {i : Nat}, i < count →
@@ -531,7 +529,8 @@ private theorem takeZeroStores_spec (w : Width) (dst0 : Amode VReg) :
     ∀ (k rem : Nat) (is rest : List (Inst VReg)),
       (k + rem) * w.bytes ≤ 16 →
       takeZeroStores w dst0 k rem is = some rest →
-      ∃ pfx, is = pfx ++ rest ∧ pfx.length = rem ∧ (∀ i ∈ pfx, i.isCall = false) ∧
+      ∃ pfx, is = pfx ++ rest ∧ pfx.length = rem ∧
+        (∀ i ∈ pfx, i.isCall = false ∧ ∀ id a r, i ≠ .externCall id a r) ∧
         ∀ ρ mem ctx ρ' mem' d, evalAmode ρ ctx dst0 = some d →
           execSeq ρ mem ctx pfx = some (ρ', mem') →
           ρ' = ρ ∧
@@ -565,7 +564,8 @@ private theorem takeZeroStores_spec (w : Width) (dst0 : Amode VReg) :
         split at hm <;> try cases hm
         rename_i src1 hsrc
         simp only [beq_iff_eq] at hsrc; subst src1; rfl
-      have hiCall : i.isCall = false := by rw [hiForm]; rfl
+      have hiCall : i.isCall = false ∧ ∀ id a r, i ≠ .externCall id a r := by
+        rw [hiForm]; exact ⟨rfl, fun _ _ _ h => by cases h⟩
       refine ⟨i :: pfx, rfl, by simp [hlen],
         fun j hj => by rcases List.mem_cons.mp hj with rfl | hj; exact hiCall; exact hnc j hj, ?_⟩
       intro ρ mem ctx ρ' mem' d hd0 hex
@@ -628,7 +628,7 @@ private theorem takeZeroStores_spec (w : Width) (dst0 : Amode VReg) :
 theorem tryZero16_sound {is tseg after : List (Inst VReg)}
     (h : tryZero16 is = some (tseg, after)) :
     ∃ pfx, is = pfx ++ after ∧ pfx ≠ [] ∧ tseg ≠ [] ∧
-      (∀ i ∈ pfx, i.isCall = false) ∧ (∀ i ∈ tseg, i.isCall = false) ∧
+      (∀ i ∈ pfx, i.isCall = false ∧ ∀ id a r, i ≠ .externCall id a r) ∧ (∀ i ∈ tseg, i.isCall = false) ∧
       ∀ ρ mem ctx ρ' mem',
         execSeq ρ mem ctx pfx = some (ρ', mem') →
         execSeq ρ mem ctx tseg = some (ρ', mem') := by
@@ -681,7 +681,7 @@ instruction, or a non-empty call-free window refined by a non-empty call-free
 target sequence preserving both register environment and memory identically. -/
 def SegRel (seg tseg : List (Inst VReg)) : Prop :=
   (seg = tseg ∧ tseg.length = 1) ∨
-  (seg ≠ [] ∧ tseg ≠ [] ∧ (∀ i ∈ seg, i.isCall = false) ∧ (∀ i ∈ tseg, i.isCall = false) ∧
+  (seg ≠ [] ∧ tseg ≠ [] ∧ (∀ i ∈ seg, i.isCall = false ∧ ∀ id a r, i ≠ .externCall id a r) ∧ (∀ i ∈ tseg, i.isCall = false) ∧
     ∀ ρ mem ctx ρ' mem',
       execSeq ρ mem ctx seg = some (ρ', mem') →
       execSeq ρ mem ctx tseg = some (ρ', mem'))
@@ -818,13 +818,28 @@ noncomputable def optFuncLinear_spec (f : Func VReg) : FuncOptLinear f (optFuncL
 private def xmmAfter (i : Inst VReg) (xmms : X86.Xmms) : X86.Xmms :=
   match i with
   | .vec16 .. => (xmms.clear .xmm0).clear .xmm1
+  | .externCall .. => X86.Xmms.empty
   | _ => xmms
 
 private theorem execXmm_of_exec' {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {i : Inst VReg}
-    {ρ' : Env} {mem' : Memory} (h : i.exec ρ mem ctx = some (ρ', mem')) :
-    i.execXmm ρ xmms mem ctx = some (ρ', xmmAfter i xmms, mem') := by
+    {ext : ExternSpec.ExternEnv} {ρ' : Env} {mem' : Memory} (h : i.exec ρ mem ctx ext = some (ρ', mem')) :
+    i.execXmm ρ xmms mem ctx ext = some (ρ', xmmAfter i xmms, mem') := by
   have h0 := Inst.execXmm_of_exec (xmms := xmms) h
   cases i <;> exact h0
+
+private theorem exec_of_empty {ρ ρ' : Env} {mem mem' : Memory} {ctx : Word}
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (h : i.exec ρ mem ctx = some (ρ', mem')) :
+    i.exec ρ mem ctx ext = some (ρ', mem') := by
+  cases i with
+  | externCall _ _ _ => simp [Inst.exec, ExternSpec.ExternEnv.empty] at h
+  | _ => exact h
+
+private theorem exec_to_empty {ρ ρ' : Env} {mem mem' : Memory} {ctx : Word}
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (hne : ∀ id a r, i ≠ .externCall id a r)
+    (h : i.exec ρ mem ctx ext = some (ρ', mem')) : i.exec ρ mem ctx = some (ρ', mem') := by
+  cases i with
+  | externCall _ _ _ => exact absurd rfl (hne _ _ _)
+  | _ => exact h
 
 private theorem funcHasVec_of_vec {f : Func VReg} {l : Label} {b : Block VReg} {pos : Nat} {vi : VecInst VReg}
     (hb : f.blocks[l]? = some b) (hlt : pos < b.body.size) (hvi : b.body[pos] = .vec vi) :
@@ -845,10 +860,10 @@ private theorem funcHasVec_false_ne_vec {f : Func VReg} (hno : funcHasVec f = fa
   rw [hno] at this; cases this
 
 private theorem execXmm_to_exec {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
-    {i : Inst VReg} (hnv : ∀ vi, i ≠ .vec vi)
-    (hx : Inst.execXmm ρ xmms mem ctx i = some (ρ', xmms', mem')) :
-    Inst.exec ρ mem ctx i = some (ρ', mem') ∧ xmms' = xmmAfter i xmms := by
-  cases h : Inst.exec ρ mem ctx i with
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (hnv : ∀ vi, i ≠ .vec vi)
+    (hx : Inst.execXmm ρ xmms mem ctx i ext = some (ρ', xmms', mem')) :
+    Inst.exec ρ mem ctx i ext = some (ρ', mem') ∧ xmms' = xmmAfter i xmms := by
+  cases h : Inst.exec ρ mem ctx i ext with
   | none =>
       rw [Inst.execXmm_none_of_exec_none hnv h] at hx; cases hx
   | some rm =>
@@ -856,11 +871,13 @@ private theorem execXmm_to_exec {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem'
       rw [hxm] at hx; cases hx
       exact ⟨rfl, rfl⟩
 
+private theorem optProgramLinear_externs (q : VProgram) : (optProgramLinear q).externs = q.externs := rfl
+
 private theorem step_noncall {q : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms} {fr : Frame} {rest : List Frame}
     {f : Func VReg} {b : Block VReg} (hfq : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some b)
     (hlt : fr.pos < b.body.size) (hnc : b.body[fr.pos].isCall = false) :
     Xv.step q { mem, ctx, xmms, stack := fr :: rest } =
-      match Inst.execXmm fr.env xmms mem ctx b.body[fr.pos] with
+      match Inst.execXmm fr.env xmms mem ctx b.body[fr.pos] (ExternSpec.defaultEnv q.externs) with
       | some (env, xmms', mem') => .next { mem := mem', ctx, xmms := xmms', stack := { fr with pos := fr.pos + 1, env } :: rest } false
       | none => .stuck := by
   unfold Xv.step; simp only [hfq, hb, hlt, ↓reduceDIte]
@@ -873,6 +890,7 @@ private theorem step_noncall {q : VProgram} {mem : Memory} {ctx : Word} {xmms : 
   | zero _ => rfl
   | vec16 _ _ _ _ => rfl
   | vec _ => rfl
+  | externCall _ _ _ => rfl
 
 private theorem step_body_stuck_or_next {q : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms} {fr : Frame} {rest : List Frame}
     {f : Func VReg} {b : Block VReg} (hfq : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some b)
@@ -882,13 +900,14 @@ private theorem step_body_stuck_or_next {q : VProgram} {mem : Memory} {ctx : Wor
   unfold Xv.step; simp only [hfq, hb, hlt, ↓reduceDIte]
   cases b.body[fr.pos] with
   | call g args rets => cases h : readAll fr.env args >>= Xv.enter q g <;> simp [h]
-  | op o d a => cases h : Inst.execXmm fr.env xmms mem ctx (.op o d a) <;> simp [h]
-  | fused p pa c d ca => cases h : Inst.execXmm fr.env xmms mem ctx (.fused p pa c d ca) <;> simp [h]
-  | chain parts => cases h : Inst.execXmm fr.env xmms mem ctx (.chain parts) <;> simp [h]
-  | move dst src => cases h : Inst.execXmm fr.env xmms mem ctx (.move dst src) <;> simp [h]
-  | zero x => cases h : Inst.execXmm fr.env xmms mem ctx (.zero x) <;> simp [h]
-  | vec16 vop dst s1 s2 => cases h : Inst.execXmm fr.env xmms mem ctx (.vec16 vop dst s1 s2) <;> simp [h]
-  | vec vi => cases h : Inst.execXmm fr.env xmms mem ctx (.vec vi) <;> simp [h]
+  | op o d a => cases h : Inst.execXmm fr.env xmms mem ctx (.op o d a) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | fused p pa c d ca => cases h : Inst.execXmm fr.env xmms mem ctx (.fused p pa c d ca) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | chain parts => cases h : Inst.execXmm fr.env xmms mem ctx (.chain parts) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | move dst src => cases h : Inst.execXmm fr.env xmms mem ctx (.move dst src) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | zero x => cases h : Inst.execXmm fr.env xmms mem ctx (.zero x) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | vec16 vop dst s1 s2 => cases h : Inst.execXmm fr.env xmms mem ctx (.vec16 vop dst s1 s2) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | vec vi => cases h : Inst.execXmm fr.env xmms mem ctx (.vec vi) (ExternSpec.defaultEnv q.externs) <;> simp [h]
+  | externCall k args rets => cases h : Inst.execXmm fr.env xmms mem ctx (.externCall k args rets) (ExternSpec.defaultEnv q.externs) <;> simp [h]
 
 /-- Execute a contiguous call-free instruction slice inside a block body in `0` clock ticks. -/
 private theorem xv_star_seq {q : VProgram} {f : Func VReg} {b : Block VReg}
@@ -915,7 +934,7 @@ private theorem xv_star_seq {q : VProgram} {f : Func VReg} {b : Block VReg}
         have h0 := hget 0 (by simp)
         simpa [Nat.add_zero, List.getElem_cons_zero] using h0
       have hnc0 : (b.body[pos]'hlt).isCall = false := by rw [hbi]; exact hnc inst (by simp)
-      have hxm1 := Inst.execXmm_of_exec (xmms := xmms0) h1
+      have hxm1 := Inst.execXmm_of_exec (xmms := xmms0) (exec_of_empty (ext := ExternSpec.defaultEnv q.externs) h1)
       have hstep : ∃ xmms1, Xv.step q { mem := mem0, ctx, xmms := xmms0, stack := { fr with pos, env } :: rest } =
           .next { mem := mem1, ctx, xmms := xmms1, stack := { fr with pos := pos + 1, env := env1 } :: rest } false := by
         have hs := step_noncall (q := q) (mem := mem0) (ctx := ctx) (xmms := xmms0) (fr := { fr with pos, env }) (rest := rest) hfq hb hlt hnc0
@@ -974,7 +993,7 @@ def TopRelLin (q : VProgram) (ctx : Word) (mem₁ mem₂ : Memory) (fr fr' : Fra
         1 ≤ j ∧ j < seg.length ∧
         fr.pos = segOff (hbo.segs.map Prod.fst) k + j ∧
         fr'.pos = segOff (hbo.segs.map Prod.snd) k ∧
-        tseg ≠ [] ∧ (∀ i ∈ seg, i.isCall = false) ∧ (∀ i ∈ tseg, i.isCall = false) ∧
+        tseg ≠ [] ∧ (∀ i ∈ seg, i.isCall = false ∧ ∀ id a r, i ≠ .externCall id a r) ∧ (∀ i ∈ tseg, i.isCall = false) ∧
         (∀ ρ mem ctx ρ' mem',
           execSeq ρ mem ctx seg = some (ρ', mem') →
           execSeq ρ mem ctx tseg = some (ρ', mem')) ∧
@@ -1128,7 +1147,7 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                     have hkm2 : k < (hbo.segs.map Prod.snd).length := by simp [hk]
                     have hsegRel' : (hbo.segs[k].1 = hbo.segs[k].2 ∧ hbo.segs[k].2.length = 1) ∨
                         (funcHasVec f = false ∧ hbo.segs[k].1 ≠ [] ∧ hbo.segs[k].2 ≠ [] ∧
-                          (∀ i ∈ hbo.segs[k].1, i.isCall = false) ∧ (∀ i ∈ hbo.segs[k].2, i.isCall = false) ∧
+                          (∀ i ∈ hbo.segs[k].1, i.isCall = false ∧ ∀ id a r, i ≠ .externCall id a r) ∧ (∀ i ∈ hbo.segs[k].2, i.isCall = false) ∧
                           (∀ ρ mem ctx ρ' mem',
                             execSeq ρ mem ctx hbo.segs[k].1 = some (ρ', mem') →
                             execSeq ρ mem ctx hbo.segs[k].2 = some (ρ', mem'))) := by
@@ -1185,14 +1204,14 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                                     refine ⟨hfn, hl, rfl, henv, f, f', hfq, hfq', hf, fun b0 hb0 => ?_⟩
                                     rw [hb] at hb0; cases hb0
                                     exact ⟨b', hb', hbo, k + 1, by omega, hposNext, hposNext'⟩
-                        | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ | vec16 _ _ _ _ | vec _ =>
+                        | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ | vec16 _ _ _ _ | vec _ | externCall _ _ _ =>
                             rw [hinst] at hcall; simp [Inst.isCall] at hcall
                       · have hnc' : b'.body[fr'.pos].isCall = false := Bool.eq_false_iff.mpr hcall
                         have hncS : b.body[fr.pos].isCall = false := by rw [hbEq]; exact hnc'
                         have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hncS
                         rw [hbEq] at hs1
                         have hs' := step_noncall (q := optProgramLinear q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₂) (rest := rest') hfq' hb' hposLtB' hnc'
-                        cases hex : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ b'.body[fr'.pos] with
+                        cases hex : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ b'.body[fr'.pos] (ExternSpec.defaultEnv q.externs) with
                         | none =>
                             have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by rw [hs1, hex]
                             rw [this] at hs0; cases hs0
@@ -1207,7 +1226,7 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                               subst hxmEq
                               have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
                                   .next { mem := mem₁', ctx := ctx₁, xmms := xmms₁', stack := { fr' with pos := fr'.pos + 1, env := ρ₁ } :: rest' } false := by
-                                rw [hs', henv, hex]
+                                rw [hs', optProgramLinear_externs, henv, hex]
                               refine ⟨_, Sem.Star.single hstep', rfl, (fun _ _ _ => rfl), ?_, hrest⟩
                               refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, rfl, fun b0 hb0 => ?_⟩⟩
                               rw [hb] at hb0; cases hb0
@@ -1220,7 +1239,7 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                               have hstep' : Xv.step (optProgramLinear q) { mem := mem₁, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' } =
                                   .next { mem := mem₁', ctx := ctx₁, xmms := xmmAfter b'.body[fr'.pos] xmms₂,
                                           stack := { fr' with pos := fr'.pos + 1, env := ρ₁ } :: rest' } false := by
-                                rw [hs', henv, hxm']
+                                rw [hs', optProgramLinear_externs, henv, hxm']
                               refine ⟨_, Sem.Star.single hstep', rfl,
                                 (fun f0 hf0 hv => by rw [hfq] at hf0; cases hf0; rw [hfvF] at hv; cases hv), ?_, hrest⟩
                               refine ⟨hfn, hl, hd, f, f', hfq, hfq', hf, .inl ⟨rfl, rfl, fun b0 hb0 => ?_⟩⟩
@@ -1229,9 +1248,9 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                     · -- First step of a fused `zero16` window!
                       have hnv0 : ∀ vi, b.body[fr.pos] ≠ .vec vi := funcHasVec_false_ne_vec hfvF hb hposLtB
                       have hnotCall : b.body[fr.pos].isCall = false := by
-                        rw [hbi]; exact hnc1 _ (List.getElem_mem hsegLen)
+                        rw [hbi]; exact (hnc1 _ (List.getElem_mem hsegLen)).1
                       have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hnotCall
-                      cases hex0 : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] with
+                      cases hex0 : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] (ExternSpec.defaultEnv q.externs) with
                       | none =>
                           have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
                             rw [hs1, Inst.execXmm_none_of_exec_none hnv0 hex0]
@@ -1244,8 +1263,9 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                             rw [hs1, hxm0]
                           rw [this] at hs0; cases hs0
                           rw [hbi] at hex0
+                          have hex0' := exec_to_empty (hnc1 _ (List.getElem_mem hsegLen)).2 hex0
                           have hexTake1 : execSeq fr'.env mem₁ ctx₁ (hbo.segs[k].1.take 1) = some (rm.1, rm.2) :=
-                            henv ▸ execSeq_take_succ hsegLen rfl hex0
+                            henv ▸ execSeq_take_succ hsegLen rfl hex0'
                           by_cases hlen1 : 1 < hbo.segs[k].1.length
                           · -- Enter mid-window (`j = 1`), target stutters (`Star.refl`)!
                             refine ⟨_, Sem.Star.refl _, rfl,
@@ -1347,9 +1367,9 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                 rw [this]; simp only [hbo.srcFlat, hpos]; simpa using hinstEq
               have hnvj : ∀ vi, b.body[fr.pos] ≠ .vec vi := funcHasVec_false_ne_vec hfvF hb hposLtB
               have hnotCall : b.body[fr.pos].isCall = false := by
-                rw [hbi]; exact hnc1 _ (List.getElem_mem hjlt)
+                rw [hbi]; exact (hnc1 _ (List.getElem_mem hjlt)).1
               have hs1 := step_noncall (q := q) (mem := mem₁) (ctx := ctx₁) (xmms := xmms₁) (rest := rest) hfq hb hposLtB hnotCall
-              cases hexj : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] with
+              cases hexj : Inst.exec fr.env mem₁ ctx₁ b.body[fr.pos] (ExternSpec.defaultEnv q.externs) with
               | none =>
                   have : Xv.step q { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest } = .stuck := by
                     rw [hs1, Inst.execXmm_none_of_exec_none hnvj hexj]
@@ -1362,7 +1382,8 @@ theorem optProgramLinear_lockstep (q : VProgram) :
                     rw [hs1, hxmj]
                   rw [this] at hs; cases hs
                   rw [hbi] at hexj
-                  have hexNext := execSeq_take_succ hjlt hexTake hexj
+                  have hexj' := exec_to_empty (hnc1 _ (List.getElem_mem hjlt)).2 hexj
+                  have hexNext := execSeq_take_succ hjlt hexTake hexj'
                   by_cases hmore : j + 1 < hbo.segs[k].1.length
                   · -- Still inside window: target stutters (`Star.refl`)
                     refine ⟨_, Sem.Star.refl _, rfl,
@@ -1599,12 +1620,12 @@ private theorem optProgram_eq_compose (q : VProgram) :
                     (Select.SinkJump.optProgram
                       (optProgramLinear q)))))))) := by
   cases q with
-  | mk funcs main =>
+  | mk funcs main externs =>
     simp only [optProgram, Select.Schedule.optProgram, Select.CarryChain.optProgram,
       Select.LoopXmm.optProgram, Select.RegSimdU64.optProgram, Select.RegSimdU8.optProgram,
       Select.RegSimdMulti.optProgram, Select.RegSimd.optProgram, Select.SinkJump.optProgram,
       optProgramLinear]
-    refine congrArg (fun fs => ({ funcs := fs, main := main } : VProgram)) ?_
+    refine congrArg (fun fs => ({ funcs := fs, main := main, externs := externs } : VProgram)) ?_
     apply Array.ext'
     simp only [List.map_map, Function.comp_def]
     exact List.map_congr_left fun _ _ => rfl
@@ -1647,7 +1668,8 @@ theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : W
     · exact ⟨k, by rw [optProgram_eval_eq q hst]; exact .refl (fun _ => rfl)⟩
   timeout k hk := .inl ((optProgram_eval_eq q (by dsimp only [id] at hk; rw [hk]; exact nofun)).trans hk)
 
-theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncWith isa f) :=
+theorem optFuncPreSchedWith_spec (isa : IsaTarget) (f : Func VReg) :
+    FuncOpt f (optFuncPreSchedWith isa f) :=
   let f1 := optFuncLinear f
   let f2 := Select.SinkJump.optFunc f1
   let f3 := Select.RegSimd.optFuncWith isa f2
@@ -1655,7 +1677,6 @@ theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncW
   let f5 := Select.RegSimdU8.optFunc f4
   let f6 := Select.RegSimdU64.optFunc f5
   let f7 := Select.LoopXmm.optFunc f6
-  let f8 := Select.CarryChain.optFunc f7
   let h1 := optFuncLinear_spec f
   let h2 := SinkJump.optFunc_spec f1
   let h3 := RegSimd.optFuncWith_spec isa f2
@@ -1664,37 +1685,35 @@ theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncW
   let h6 := RegSimdU64.optFunc_spec f5
   let h7 := LoopXmm.optFunc_spec f6
   let h8 := CarryChain.optFunc_spec f7
-  let h9 := Schedule.optFunc_spec f8
-  ⟨h9.1.trans (h8.1.trans (h7.1.trans (h6.1.trans (h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params))))))),
-   h9.2.1.trans (h8.2.1.trans (h7.2.1.trans (h6.2.1.trans (h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results))))))),
-   h9.2.2.trans (h8.2.2.trans (h7.2.2.trans (h6.2.2.trans (h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv)))))))⟩
+  ⟨h8.1.trans (h7.1.trans (h6.1.trans (h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params)))))),
+   h8.2.1.trans (h7.2.1.trans (h6.2.1.trans (h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results)))))),
+   h8.2.2.trans (h7.2.2.trans (h6.2.2.trans (h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv))))))⟩
 
-private theorem optProgramWith_eq_compose (isa : IsaTarget) (q : VProgram) :
-    optProgramWith isa q =
-      Select.Schedule.optProgram
-        (Select.CarryChain.optProgram
-          (Select.LoopXmm.optProgram
-            (Select.RegSimdU64.optProgram
-              (Select.RegSimdU8.optProgram
-                (Select.RegSimdMulti.optProgram
-                  (Select.RegSimd.optProgramWith isa
-                    (Select.SinkJump.optProgram
-                      (optProgramLinear q)))))))) := by
+private theorem optProgramPreSchedWith_eq_compose (isa : IsaTarget) (q : VProgram) :
+    optProgramPreSchedWith isa q =
+      Select.CarryChain.optProgram
+        (Select.LoopXmm.optProgram
+          (Select.RegSimdU64.optProgram
+            (Select.RegSimdU8.optProgram
+              (Select.RegSimdMulti.optProgram
+                (Select.RegSimd.optProgramWith isa
+                  (Select.SinkJump.optProgram
+                    (optProgramLinear q))))))) := by
   cases q with
-  | mk funcs main =>
-    simp only [optProgramWith, Select.Schedule.optProgram, Select.CarryChain.optProgram,
+  | mk funcs main externs =>
+    simp only [optProgramPreSchedWith, Select.CarryChain.optProgram,
       Select.LoopXmm.optProgram, Select.RegSimdU64.optProgram, Select.RegSimdU8.optProgram,
       Select.RegSimdMulti.optProgram, Select.RegSimd.optProgramWith, Select.SinkJump.optProgram,
       optProgramLinear]
-    refine congrArg (fun fs => ({ funcs := fs, main := main } : VProgram)) ?_
+    refine congrArg (fun fs => ({ funcs := fs, main := main, externs := externs } : VProgram)) ?_
     apply Array.ext'
     simp only [List.map_map, Function.comp_def]
     exact List.map_congr_left fun _ _ => rfl
 
-theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
+theorem optProgramPreSchedWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
     {mem : Memory} {ctx : Word} (hk : Xv.eval q k args mem ctx ≠ .stuck) :
-    Xv.eval (optProgramWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
-  rw [optProgramWith_eq_compose]
+    Xv.eval (optProgramPreSchedWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
+  rw [optProgramPreSchedWith_eq_compose]
   let q1 := optProgramLinear q
   let q2 := Select.SinkJump.optProgram q1
   let q3 := Select.RegSimd.optProgramWith isa q2
@@ -1702,7 +1721,6 @@ theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args 
   let q5 := Select.RegSimdU8.optProgram q4
   let q6 := Select.RegSimdU64.optProgram q5
   let q7 := Select.LoopXmm.optProgram q6
-  let q8 := Select.CarryChain.optProgram q7
   have h1 := optProgramLinear_eval_eq q hk
   have hk1 : Xv.eval q1 k args mem ctx ≠ .stuck := by rwa [h1]
   have h2 := (SinkJump.optProgram_eval_eq q1 hk1).trans h1
@@ -1717,7 +1735,40 @@ theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args 
   have hk6 : Xv.eval q6 k args mem ctx ≠ .stuck := by rwa [h6]
   have h7 := (LoopXmm.optProgram_eval_eq q6 hk6).trans h6
   have hk7 : Xv.eval q7 k args mem ctx ≠ .stuck := by rwa [h7]
-  have h8 := (CarryChain.optProgram_eval_eq q7 hk7).trans h7
+  exact (CarryChain.optProgram_eval_eq q7 hk7).trans h7
+
+theorem optProgramPreSchedWith_sim (isa : IsaTarget) (q : VProgram) (args : List Word)
+    (mem : Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx)
+      (fun k => Xv.eval (optProgramPreSchedWith isa q) k args mem ctx) where
+  forward k _ := by
+    by_cases hst : Xv.eval q k args mem ctx = .stuck
+    · exact ⟨0, hst ▸ .stuck⟩
+    · exact ⟨k, by rw [optProgramPreSchedWith_eval_eq isa q hst]; exact .refl (fun _ => rfl)⟩
+  timeout k hk :=
+    .inl ((optProgramPreSchedWith_eval_eq isa q (by dsimp only [id] at hk; rw [hk]; exact nofun)).trans hk)
+
+theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncWith isa f) :=
+  let h8 := optFuncPreSchedWith_spec isa f
+  let h9 := Schedule.optFunc_spec (optFuncPreSchedWith isa f)
+  ⟨h9.1.trans h8.params, h9.2.1.trans h8.results, h9.2.2.trans h8.conv⟩
+
+private theorem optProgramWith_eq_compose (isa : IsaTarget) (q : VProgram) :
+    optProgramWith isa q = Select.Schedule.optProgram (optProgramPreSchedWith isa q) := by
+  cases q with
+  | mk funcs main externs =>
+    simp only [optProgramWith, optProgramPreSchedWith, Select.Schedule.optProgram]
+    refine congrArg (fun fs => ({ funcs := fs, main := main, externs := externs } : VProgram)) ?_
+    apply Array.ext'
+    simp only [List.map_map, Function.comp_def]
+    exact List.map_congr_left fun _ _ => rfl
+
+theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
+    {mem : Memory} {ctx : Word} (hk : Xv.eval q k args mem ctx ≠ .stuck) :
+    Xv.eval (optProgramWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
+  rw [optProgramWith_eq_compose]
+  let q8 := optProgramPreSchedWith isa q
+  have h8 := optProgramPreSchedWith_eval_eq isa q hk
   have hk8 : Xv.eval q8 k args mem ctx ≠ .stuck := by rwa [h8]
   exact (Schedule.optProgram_eval_eq q8 hk8).trans h8
 

@@ -41,7 +41,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Rules.ThmBlind, `IxCK.Ke
   IxCK.Kernel.Semantics.WeakenU.Shape
   IxCK.Kernel.Semantics.WeakenU.Block
 
-#guard_kernel_axioms Ix.Kernel.k1_thm_placeholder_coherent [propext]
+#guard_kernel_axioms Ix.Kernel.k1_thm_placeholder_coherent [propext, Classical.choice]
 #guard_kernel_axioms Ix.Kernel.checkDeclTrieFinal_step_rulesJND [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Semantics.foldRulesRoutesND [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.weaken_thmBlind_indRoutes [propext, Classical.choice, Quot.sound]

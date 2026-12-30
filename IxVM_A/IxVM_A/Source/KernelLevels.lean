@@ -79,8 +79,8 @@ def glist_union := aiur_fn⟦
 
   -- Whether two binder data agree (the kernel's `m₁.pw = m₂.pw`): equal zero sets.
 
-def pw_eq := aiur_fn⟦
-  fn pw_eq(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
+def pw_eq_ne := aiur_fn⟦
+  fn pw_eq_ne(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
       let (na, sa) = zero_set(a);
       let (nb, sb) = zero_set(b);
       match na - nb {
@@ -90,6 +90,15 @@ def pw_eq := aiur_fn⟦
             _ => {  Fields::is_zero(glist_cmp(sa, sb)) } ,
           } } ,
         _ => {  0 } ,
+      }
+    }
+⟧
+
+def pw_eq := aiur_fn⟦
+  fn pw_eq(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
+      match ptr_eq(a, b) {
+        1 => {  1 } ,
+        _ => {  pw_eq_ne(a, b) } ,
       }
     }
 ⟧
@@ -682,8 +691,8 @@ def level_normalize := aiur_fn⟦
     }
 ⟧
 
-def level_leq := aiur_fn⟦
-  fn level_leq(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
+def level_leq_ne := aiur_fn⟦
+  fn level_leq_ne(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
       match level_eq(a, b) {
         1 => {  1 } ,
         0 => {
@@ -695,11 +704,29 @@ def level_leq := aiur_fn⟦
     }
 ⟧
 
-def level_equal := aiur_fn⟦
-  fn level_equal(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
+def level_leq := aiur_fn⟦
+  fn level_leq(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
+      match ptr_eq(a, b) {
+        1 => {  1 } ,
+        _ => {  level_leq_ne(a, b) } ,
+      }
+    }
+⟧
+
+def level_equal_ne := aiur_fn⟦
+  fn level_equal_ne(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
       match level_eq(a, b) {
         1 => {  1 } ,
         0 => {  nl_eq(level_normalize(a), level_normalize(b)) } ,
+      }
+    }
+⟧
+
+def level_equal := aiur_fn⟦
+  fn level_equal(a: KernelTypes::KLevel, b: KernelTypes::KLevel) -> Field {
+      match ptr_eq(a, b) {
+        1 => {  1 } ,
+        _ => {  level_equal_ne(a, b) } ,
       }
     }
 ⟧

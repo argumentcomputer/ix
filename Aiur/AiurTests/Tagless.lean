@@ -1,4 +1,5 @@
 import Aiur.Modules
+import Aiur.Optimized.Program
 import Mathlib.Algebra.Field.Rat
 import Mathlib.Algebra.Field.ZMod
 
@@ -124,7 +125,7 @@ def run : IO Unit := do
 /-- info: 'Aiur.Layout.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Layout.decode_encode
-/-- info: 'Aiur.Layout.encode_decode' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Layout.encode_decode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Layout.encode_decode
 

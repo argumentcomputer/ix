@@ -197,7 +197,7 @@ theorem extMul_base (z : ExtGl) (c : Nat) :
     extMul z { c0 := c, c1 := 0, c2 := 0 } = extScale z c := by
   apply ext_eq_of_toF3 (Refine.Pcs.extMul_ok _ _) (Refine.Pcs.extScale_ok _ _)
   rw [WireBridge.toF3_extMul, WireBridge.toF3_extScale]
-  ext <;> simp [WireBridge.toF3, CertiFri.P3.Fp3Model.embed] <;> ring
+  ext <;> simp [WireBridge.toF3, Cryptix.CertiFRI.P3.Fp3Model.embed] <;> ring
 
 theorem lit_extV :
     (Value.tuple [.field 2635249152773512046, .field 0, .field 0] : SourceValue F) =

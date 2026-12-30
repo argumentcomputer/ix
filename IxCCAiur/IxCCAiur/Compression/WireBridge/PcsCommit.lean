@@ -19,7 +19,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 theorem ext3HasherSep_eq_flatMap (sep : DomainSep) :
     ext3HasherSep sep =

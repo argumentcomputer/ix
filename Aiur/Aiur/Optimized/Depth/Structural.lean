@@ -270,16 +270,32 @@ def orders (names : List String) (keeps : List (String × String)) : Option (Lis
 calls inside the SCC. -/
 def planShape (members : List (String × Nat)) (calls : List (String × Call)) (kind : Nat)
     (width : Nat) : Option Plan := Id.run do
-  let mut choices : List (List (String × Measure)) := [[]]
+  let maxChoices : Nat := 20000
+  let maxEvals : Nat := 250000
+  let mut choices : Array (List (String × Measure)) := #[[]]
   for (name, params) in members do
-    choices := (choices.flatMap fun chosen => (measures params width kind).filterMap fun candidate =>
-      let chosen := (name, candidate) :: chosen
-      -- Prune on the calls between the members chosen so far.
-      if calls.all fun (caller, call) =>
-          match chosen.lookup caller, chosen.lookup call.callee with
+    let selfCalls := calls.filter fun (caller, call) => caller == name && call.callee == name
+    let ms := (measures params width kind).filter fun candidate =>
+      selfCalls.all fun (_, call) => Measure.move call.args candidate candidate != .unknown
+    if ms.isEmpty then return none
+    let crossCalls := calls.filter fun (caller, call) =>
+      (caller == name && call.callee != name) || (caller != name && call.callee == name)
+    let mut next : Array (List (String × Measure)) := #[]
+    let mut evals : Nat := 0
+    for chosen in choices do
+      if next.size ≥ maxChoices || evals ≥ maxEvals then break
+      for candidate in ms do
+        if next.size ≥ maxChoices || evals ≥ maxEvals then break
+        evals := evals + 1
+        let chosen' := (name, candidate) :: chosen
+        let ok := crossCalls.all fun (caller, call) =>
+          match chosen'.lookup caller, chosen'.lookup call.callee with
           | some source, some target => Measure.move call.args source target != .unknown
           | _, _ => true
-        then some chosen else none).take 20000
+        if ok then
+          next := next.push chosen'
+    choices := next
+    if choices.isEmpty then return none
   let names := members.map (·.1)
   for chosen in choices do
     let keeps := calls.filterMap fun (caller, call) =>

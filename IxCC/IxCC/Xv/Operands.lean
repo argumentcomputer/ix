@@ -117,6 +117,7 @@ def Inst.operands : Inst ρ → List (Operand ρ)
       (dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []).map (useAt .reg)
   | .vec vi => vi.operands
   | .call _ args rets => conUses Lir.Conv.argCon args ++ conDefs Lir.Conv.resultCon rets
+  | .externCall _ args rets => conUses Lir.Conv.argCon args ++ conDefs Lir.Conv.resultCon rets
 
 /-- Operands of a terminator; edge arguments excluded. -/
 def Term.operands : Term ρ → List (Operand ρ)
@@ -249,6 +250,10 @@ def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
   | .call f args rets =>
       if ls.length == args.length + rets.length then
         some (.call f (ls.take args.length) (ls.drop args.length))
+      else none
+  | .externCall k args rets =>
+      if ls.length == args.length + rets.length then
+        some (.externCall k (ls.take args.length) (ls.drop args.length))
       else none
 
 /-- A terminator with operands `ls` (as `Term.operands` orders them) and

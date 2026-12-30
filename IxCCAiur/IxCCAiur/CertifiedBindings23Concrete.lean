@@ -7431,7 +7431,7 @@ end ClockedFrontBoundsCertified23
 
 /-! ### Subsection 6.4: Mechanical Axiom Fences for All 62 Wave 16 Public Theorems & Builders (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkDepthTable_15' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkDepthTable_15' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_checkDepthTable_15
 
@@ -7439,31 +7439,31 @@ end ClockedFrontBoundsCertified23
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim15DepthTable_lookup
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_compress_o1' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_compress_o1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_compress_o1
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strByteSize' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strByteSize' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_checkStructRec_strByteSize
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strAppend' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strAppend' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_checkStructRec_strAppend
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strEq_arg0' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strEq_arg0' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_checkStructRec_strEq_arg0
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strEq_arg1' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strEq_arg1' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_checkStructRec_strEq_arg1
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valMeasure_firByteList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valMeasure_firByteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valMeasure_firByteList
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valMeasure_of_firByteListVal' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valMeasure_of_firByteListVal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valMeasure_of_firByteListVal
 
@@ -7475,11 +7475,11 @@ end ClockedFrontBoundsCertified23
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_compress_strAppend
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valCommonPrefixMeasure_firByteList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valCommonPrefixMeasure_firByteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valCommonPrefixMeasure_firByteList
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valUtf8DecodeSteps_firByteList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.valUtf8DecodeSteps_firByteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms valUtf8DecodeSteps_firByteList
 
@@ -7499,15 +7499,15 @@ end ClockedFrontBoundsCertified23
 #guard_msgs (whitespace := lax) in
 #print axioms concretePrim19Program_frontFir_forward_eq
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkDepthTable_dag' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkDepthTable_dag' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concreteBlake3LinearFirProg_checkDepthTable_dag
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_mergeLoop' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_mergeLoop' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concreteBlake3LinearFirProg_checkStructRec_mergeLoop
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_finalizeStack' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_finalizeStack' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concreteBlake3LinearFirProg_checkStructRec_finalizeStack
 
@@ -7519,7 +7519,7 @@ end ClockedFrontBoundsCertified23
 #guard_msgs (whitespace := lax) in
 #print axioms concreteBlake3LinearFirProg_callBudget
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearBudget_all4_linear' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearBudget_all4_linear' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms concreteBlake3LinearBudget_all4_linear
 

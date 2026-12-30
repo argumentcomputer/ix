@@ -167,31 +167,36 @@ def adxFunc (f : Func VReg) : Func VReg :=
     { b with body := (CarryChain.optAdxBody b.body.toList).toArray }).toArray }
 
 def retargetFunc : IsaTarget → Func VReg → Func VReg
-  | .base, f => { f with blocks := (f.blocks.toList.map (retargetBlock .base)).toArray }
-  | .modern, f => adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .modern)).toArray }
-  | .avx512, f => adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .avx512)).toArray }
+  | .base, f =>
+      Schedule.optFunc { f with blocks := (f.blocks.toList.map (retargetBlock .base)).toArray }
+  | .modern, f =>
+      Schedule.optFunc (adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .modern)).toArray })
+  | .avx512, f =>
+      Schedule.optFunc (adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .avx512)).toArray })
 
 /-- Rewrite a selected program for target `t`. -/
 def retarget (t : IsaTarget) (p : VProgram) : VProgram :=
   { p with funcs := (p.funcs.toList.map (retargetFunc t)).toArray }
 
 /-- Selection for an optional target: `select` itself when none is named.
-For `.modern` and `.avx512`, threads the target into `Vec16.optProgramWith`
-(enabling SSSE3 `pshufb` byte-aligned 4×32-bit lane rotates) before `retarget`. -/
+For a named target `t`, threads `t` into `Vec16.optProgramPreSchedWith` (enabling SSSE3
+`pshufb` byte-aligned 4×32-bit lane rotates on `.modern`/`.avx512`), applies `retarget t`
+(`mul` demotion on `.base`, BMI2/ADX upgrades on `.modern`/`.avx512`), and runs
+`Schedule.optProgram` last so DAG scheduling sees the final BMI2/ADX instructions and chains. -/
 def selectFor : Option IsaTarget → Lir.Program → Except Error VProgram
   | none, p => select p
-  | some .base, p => (select p).map (retarget .base)
   | some t, p => do
       let (funcs, _) ← (selectFuncs false p.funcs.toList.zipIdx).run {}
-      return retarget t (Vec16.optProgramWith t { funcs := funcs.toArray, main := p.main })
+      return Schedule.optProgram
+        (retarget t (Vec16.optProgramPreSchedWith t { funcs := funcs.toArray, main := p.main }))
 
 /-- `run` for an optional target, with `run`'s firing statistics. -/
 def runFor : Option IsaTarget → Lir.Program → Except Error (VProgram × Std.TreeMap String Nat compare)
   | none, p => run p
-  | some .base, p => (run p).map fun (q, fired) => (retarget .base q, fired)
   | some t, p => do
       let (funcs, fired) ← (selectFuncs true p.funcs.toList.zipIdx).run {}
-      return (retarget t (Vec16.optProgramWith t { funcs := funcs.toArray, main := p.main }), fired)
+      return (Schedule.optProgram
+        (retarget t (Vec16.optProgramPreSchedWith t { funcs := funcs.toArray, main := p.main })), fired)
 
 /-- The rule names `run` reports, in table order. -/
 def ruleNames : List String :=

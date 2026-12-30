@@ -22,8 +22,8 @@ import Ix.Aiur.Artifact
 
 Covers:
 1. Structural & soundness invariant validation of `Ix.Ledger.AcceptPaths` (`R01`–`R84`);
-2. Strictest verifier defaults (`BatchVerifier.modeRef` default `.lean`, ZK in-progress notice,
-   IXHC v2 default on `ixck check --host-out` / `ixck verify-host`);
+2. Strictest verifier defaults (`BatchVerifier.Config.mode` default `.lean`, zero module-level
+   `IO.Ref` hooks, ZK in-progress notice, IXHC v2 default on `ixck check --host-out` / `ixck verify-host`);
 3. Release vs `ix dev` CLI parse split (positive and negative tests across producers and verifiers,
    plus belt-and-suspenders runtime guard in `VerifyCmd.runVerifyCmd`);
 4. `L2` (`CheckLeanCmd.runExit`, `runStatus`, and `runExit_zero` theorem witness);
@@ -55,15 +55,24 @@ def suite : IO Spec := do
   let ledgerOk := match ledgerRes with
     | .ok s =>
       s.total == 84 &&
-      s.releaseCount > 0 &&
-      s.provedReleaseCount > 0 &&
-      s.pendingReleaseCount > 0 &&
-      s.zkInProgressCount == 1 &&
+      s.releaseCount == 41 &&
+      s.provedReleaseCount == 12 &&
+      s.partialProofReleaseCount == 29 &&
+      s.pendingReleaseCount == 0 &&
+      s.zkInProgressCount == 0 &&
       s.devCount > 0 &&
       s.relabelCount > 0 &&
       s.removeCount > 0 &&
-      s.fixedExitZeroCount ≥ 15
+      s.fixedExitZeroCount ≥ 17 &&
+      s.pendingExitZeroCount == 0
     | .error _ => false
+  let r23PartialOk := match findById? "R23" with
+    | some e => match e.theoremStatus with
+      | .partialProof _ hyps _ =>
+        hyps.contains .openPolicyBridge && hyps.contains .openTranslatorSim &&
+        hyps.contains .openPinnedKeyCheck
+      | _ => false
+    | none => false
   let allIdsFound := expectedIds.all fun id => (findById? id).isSome
   let noProverInputOnProved := acceptPaths.all fun e =>
     match e.theoremStatus with
@@ -356,8 +365,8 @@ def suite : IO Spec := do
     pure (v2Def && v1Opt && conflictRefused && verifyHostFlags)
 
   return do
-    itBool "84-accept-path theorem ledger validates cleanly (R01..R84 bijection & counts)"
-      (ledgerOk && allIdsFound && noProverInputOnProved && citedNonEmpty)
+    itBool "84-accept-path theorem ledger validates cleanly (R01..R84 bijection, 12 proved / 29 partialProof, R23 honest)"
+      (ledgerOk && r23PartialOk && allIdsFound && noProverInputOnProved && citedNonEmpty)
     itBool "ZK in-progress disclosure appears on every hiding outer notice variant"
       zkNoticesOk
     itBool "release `ix verify` and `ix legacy verify` reject bypass, prover-chosen-key, and dead flags at parse time"

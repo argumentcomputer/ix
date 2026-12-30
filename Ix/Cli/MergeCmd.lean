@@ -6,9 +6,11 @@ public import Ix.Cli.Options
 
 /-! # `ix env merge`: Materialize the Anonymous Union of `.ixe` Pieces
 
-Materializes the anonymous union of `.ixe` pieces as one ordinary v1 `.ixe` env — the derived
-single-file view of a catalog (subset), for consumers that want one file; the `.ixc` manifest
-remains the source of truth. Uses `-o, --out <path>` consistently with the rest of `ix`. -/
+Materializes the anonymous union of `.ixe` pieces as one ordinary `.ixe` env using
+binary `IxON` (`E9 04` / `E9 0F`) FFI buffers (`rs_merge_anon_ixon`,
+`rs_catalog_info_ixon`) with zero JSON marshaling or `Lean.Json.parse`. -/
+
+set_option autoImplicit false
 
 public section
 
@@ -16,8 +18,14 @@ namespace Ix.Cli.MergeCmd
 
 open Ix.Cli.Options
 
-@[extern "rs_merge_anon"]
-opaque rsMergeAnonFFI : @& String → @& String → IO String
+private def hexBytes (bs : ByteArray) : String := Id.run do
+  let digits := #['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+  let mut s := ""
+  for i in [0:bs.size] do
+    let b := bs[i]!.toNat
+    s := s.push digits[b >>> 4]!
+    s := s.push digits[b &&& 0xF]!
+  return s
 
 def runMerge (p : Cli.Parsed) : IO UInt32 := do
   let some outFlag := p.flag? "out"
@@ -29,55 +37,34 @@ def runMerge (p : Cli.Parsed) : IO UInt32 := do
   if ixc?.isNone && p.hasFlag "only" then
     p.printError "error: --only requires --ixc <cat.ixc>"
     return exitUsage
-  let asJson := p.hasFlag "json"
   try
-    let pieces : List String ← match ixc?, explicitPieces with
+    let pieces : Array String ← match ixc?, explicitPieces with
       | none, [] =>
         p.printError "error: give piece .ixe files or --ixc <cat.ixc>"
         return exitUsage
-      | none, ps => pure ps
+      | none, ps => pure ps.toArray
       | some _, _ :: _ =>
         p.printError "error: --ixc and explicit piece paths are mutually exclusive"
         return exitUsage
       | some ixc, [] => do
-        let summary ← Ix.Cli.CatalogCmd.rsCatalogInfoFFI ixc
-        let json ← match Lean.Json.parse summary with
-          | .ok j => pure j
-          | .error e => throw <| IO.userError s!"merge: bad catalog info JSON: {e}"
-        let members ← match (json.getObjVal? "members").bind (·.getArr?) with
-          | .ok ms => pure ms
-          | .error e => throw <| IO.userError s!"merge: {e}"
+        let infoBytes ← Ix.Cli.CatalogCmd.rsCatalogInfoIxonFFI ixc
+        let info ← IO.ofExcept (Ix.Cli.CatalogCmd.decodeCatalogSummaryResp infoBytes)
+        let labels := info.members.map (·.label)
         let only : Option (List String) := (p.flag? "only").map fun f =>
           ((f.as! String).splitOn ",").filter (!·.isEmpty)
-        let mut labels : List String := []
-        for m in members do
-          let label ← match (m.getObjVal? "label").bind (·.getStr?) with
-            | .ok l => pure l
-            | .error e => throw <| IO.userError s!"merge: member without label: {e}"
-          labels := labels ++ [label]
         if let some wanted := only then
           for w in wanted do
             unless labels.contains w do
-              throw <| IO.userError s!"merge: --only names `{w}`, which is not a member label of {ixc} (members: {labels})"
+              throw <| IO.userError s!"merge: --only names `{w}`, which is not a member label of {ixc} (members: {labels.toList})"
         let selected := match only with
           | none => labels
           | some wanted => labels.filter wanted.contains
         pure <| selected.map fun l => s!"{ixc}/{l}.ixe"
-    let piecesJson := Lean.Json.arr (pieces.toArray.map Lean.Json.str)
-    let summary ← rsMergeAnonFFI out piecesJson.compress
-    if asJson then
-      IO.println summary
-    else
-      match Lean.Json.parse summary with
-      | .ok json =>
-        let field (k : String) : String :=
-          ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
-        let num (k : String) : String :=
-          match (json.getObjVal? k).toOption with
-          | some v => v.compress | none => "?"
-        IO.println s!"[merge] {pieces.length} piece(s) → {out}: {num "consts"} constants, {num "blobs"} blobs, {num "bytes"} bytes"
-        IO.println s!"[merge] root {field "root"}"
-      | .error _ => IO.println summary
+    let reqBytes := Ix.Cli.CatalogCmd.encodeMergeAnonReq pieces
+    let respBytes ← Ix.Cli.CatalogCmd.rsMergeAnonIxonFFI out reqBytes
+    let resp ← IO.ofExcept (Ix.Cli.CatalogCmd.decodeMergeAnonResp respBytes)
+    IO.println s!"[merge] {pieces.size} piece(s) → {out}: {resp.consts} constants, {resp.blobs} blobs, {resp.bytes} bytes"
+    IO.println s!"[merge] root {hexBytes resp.root}"
     return exitOk
   catch e =>
     IO.eprintln s!"error: {e.toString}"
@@ -98,8 +85,7 @@ def mergeCmd : Cli.Cmd :=
     ARGS:
       ...pieces : String; "Piece .ixe files to merge (omit when using --ixc)."
   ] #[
-    outFlag "Output `.ixe` path (required; written atomically).",
-    jsonFlag
+    outFlag "Output `.ixe` path (required; written atomically)."
   ]
 
 end

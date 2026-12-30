@@ -78,6 +78,60 @@ pub const STAGE_1_PINNING_V6: usize = 1;
 /// post-quantum profile (`Goldilocks^5 = Fp[X]/(X^5 - 3)`, `p^5 ≈ 2^320`).
 pub const EXTENSION_DEGREE_V7: usize = 5;
 
+/// Minimum caller-supplied entropy seed length in bytes for Protocol `v7-zk`
+/// (`F9 02`) and `CertiWHIR` ZK (`F9 05`) leaf-salt / masking derivation
+/// (256-bit security floor).
+pub const V7_ZK_MIN_SEED_BYTES: usize = 32;
+
+/// Minimum distinct byte values required in the leading 32 bytes of a caller-supplied
+/// `zk_seed` to reject degenerate / constant / low-entropy placeholders (e.g. `[0u8; 32]`,
+/// `[0x42u8; 32]`, or 2-byte alternating patterns). For a real 32-byte OS CSPRNG draw,
+/// having fewer than 4 distinct byte values occurs with probability `< 2^-180`.
+pub const V7_ZK_MIN_SEED_DISTINCT_BYTES: usize = 4;
+
+/// Validate a caller-supplied zero-knowledge entropy seed for Protocol `v7-zk`
+/// (`F9 02`) or `CertiWHIR` ZK (`F9 05`), rejecting fail-closed:
+/// 1. seeds shorter than [`V7_ZK_MIN_SEED_BYTES`] (`32` bytes / 256 bits),
+/// 2. all-zero seeds (`[0u8; 32]`),
+/// 3. constant/repeated-byte seeds (`[b; 32]`), and
+/// 4. degenerate low-diversity seeds with fewer than [`V7_ZK_MIN_SEED_DISTINCT_BYTES`]
+///    (`4`) distinct byte values in the leading 32 bytes.
+pub fn check_v7_zk_seed(zk_seed: &[u8]) -> Result<(), String> {
+  if zk_seed.len() < V7_ZK_MIN_SEED_BYTES {
+    return Err(format!(
+      "v7-zk seed too short: {} bytes < required minimum {V7_ZK_MIN_SEED_BYTES} bytes (256-bit floor)",
+      zk_seed.len()
+    ));
+  }
+  let head = &zk_seed[..V7_ZK_MIN_SEED_BYTES];
+  if zk_seed.iter().all(|&b| b == 0) || head.iter().all(|&b| b == 0) {
+    return Err(
+      "v7-zk seed rejected: all-zero seed is forbidden; supply fresh OS CSPRNG entropy"
+        .into(),
+    );
+  }
+  if head.iter().all(|&b| b == head[0]) {
+    return Err(format!(
+      "v7-zk seed rejected: constant repeated byte 0x{:02x} is forbidden; supply fresh OS CSPRNG entropy",
+      head[0]
+    ));
+  }
+  let mut seen = [false; 256];
+  let mut distinct = 0usize;
+  for &b in head {
+    if !seen[usize::from(b)] {
+      seen[usize::from(b)] = true;
+      distinct += 1;
+    }
+  }
+  if distinct < V7_ZK_MIN_SEED_DISTINCT_BYTES {
+    return Err(format!(
+      "v7-zk seed rejected: low-diversity seed ({distinct} distinct byte values < minimum {V7_ZK_MIN_SEED_DISTINCT_BYTES}); supply fresh OS CSPRNG entropy"
+    ));
+  }
+  Ok(())
+}
+
 /// Protocol version tag for Protocol `v7` (`Goldilocks^5` + RFC 7693
 /// `BLAKE2b-512` + chained-absorb/counter-squeeze transcript + Stage-1 pinning).
 pub const PROTOCOL_VERSION_V7: usize = 7;
@@ -91,17 +145,24 @@ pub const MIN_QROM_Q1_PQ_BITS: usize = 128;
 pub const MIN_V7_RBR_BITS: usize = 261;
 
 /// Canonical Protocol `v7` inner-layer FRI parameters (IxVM, Recursion, Aggregation):
-/// `log_blowup = 3`, `num_queries = 174`, `query_proof_of_work_bits = 28`,
-/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`).
+/// `log_blowup = 3`, `num_queries = 187`, `query_proof_of_work_bits = 28`,
+/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`),
+/// harmonized for `<= 4,096` shards (`+2`-bit multi-target union bound).
 pub const V7_INNER_LOG_BLOWUP: usize = 3;
-pub const V7_INNER_NUM_QUERIES: usize = 174;
+pub const V7_INNER_NUM_QUERIES: usize = 187;
 pub const V7_INNER_QUERY_POW_BITS: usize = 28;
 
+/// Canonical Protocol `v7` inner-layer `log_blowup = 4` `CDHZ25` FRI parameters:
+/// `log_blowup = 4`, `num_queries = 142`, `query_proof_of_work_bits = 28`,
+/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`),
+/// harmonized for `<= 4,096` shards (`+2`-bit multi-target union bound).
+pub const V7_INNER_LB4_NUM_QUERIES: usize = 142;
+
 /// Canonical Protocol `v7` Endpoint 1 FRI parameters (`--stark-128` / `--stark-128-zk`):
-/// `log_blowup = 4`, `num_queries = 130`, `query_proof_of_work_bits = 28`,
+/// `log_blowup = 4`, `num_queries = 136`, `query_proof_of_work_bits = 28`,
 /// 8-ary folding (`max_log_arity = 3`), `log_final_poly_len = 8`.
 pub const V7_EP1_LOG_BLOWUP: usize = 4;
-pub const V7_EP1_NUM_QUERIES: usize = 130;
+pub const V7_EP1_NUM_QUERIES: usize = 136;
 pub const V7_EP1_QUERY_POW_BITS: usize = 28;
 pub const V7_EP1_MAX_LOG_ARITY: usize = 3;
 pub const V7_EP1_LOG_FINAL_POLY_LEN: usize = 8;
@@ -888,10 +949,9 @@ pub fn check_128_johnson(
 }
 
 /// Explicit per-`log_blowup` minimum FRI query count for CertiFRI's proved
-/// Protocol `v7` / `v7-zk` 128-bit QROM-Q1 presets (`query_pow = 28`,
-/// per-round RBR error `<= (3/4)/2^261`):
-/// - `log_blowup = 3` (inner, `θ = 401/1024`, `L = 10`): `174` queries,
-/// - `log_blowup = 4` (Endpoint 1, `θ = 287/1024`, `L = 14`): `130` queries.
+/// Protocol `v7` / `v7-zk` 128-bit QROM-Q1 `CDHZ25` presets (`query_pow = 28`):
+/// - `log_blowup = 3` (inner binary, `<= 4,096` shards): `187` queries,
+/// - `log_blowup = 4` (Endpoint 1 8-ary, 1-shard): `136` queries (inner binary `lb = 4`, `<= 4,096` shards: `142`).
 pub const fn min_queries_for_log_blowup_v7_pq(
   log_blowup: usize,
 ) -> Option<usize> {
@@ -942,13 +1002,16 @@ pub const fn v7_linear_tensor_cap(log_blowup: usize) -> Option<u128> {
 }
 
 /// Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1
-/// parameter presets:
-/// - **Inner (`log_blowup = 3`):** `cap_height = 0`, `log_final_poly_len = 0`,
-///   `max_log_arity = 1`, `num_queries >= 174`, `commit_proof_of_work_bits <= 32`,
-///   `query_proof_of_work_bits = 28` (`GoldilocksExt5JohnsonPinned.lean:358,592-595`).
-/// - **Endpoint 1 (`log_blowup = 4`):** `cap_height = 0`, `log_final_poly_len = 8`,
-///   `max_log_arity = 3`, `num_queries = 130`, `commit_proof_of_work_bits = 0`,
-///   `query_proof_of_work_bits = 28` (`GoldilocksExt5JohnsonPinnedMulti.lean:59-65,645-648`).
+/// `CDHZ25` parameter presets (strict `P1-2.3` Lean↔Rust parity):
+/// - **Inner (`log_blowup = 3`, `<= 4,096` shards):** `cap_height = 0`, `log_final_poly_len = 0`,
+///   `max_log_arity = 1`, `num_queries >= 187`, `commit_proof_of_work_bits = 0`,
+///   `query_proof_of_work_bits = 28`.
+/// - **Inner (`log_blowup = 4`, `<= 4,096` shards):** `cap_height = 0`, `log_final_poly_len = 0`,
+///   `max_log_arity = 1`, `num_queries >= 142`, `commit_proof_of_work_bits = 0`,
+///   `query_proof_of_work_bits = 28`.
+/// - **Endpoint 1 (`log_blowup = 4`, 1-shard):** `cap_height = 0`, `log_final_poly_len = 8`,
+///   `max_log_arity = 3`, `num_queries = 136`, `commit_proof_of_work_bits = 0`,
+///   `query_proof_of_work_bits = 28`.
 pub fn check_v7_proved_preset(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
@@ -961,10 +1024,12 @@ pub fn check_v7_proved_preset(
   }
   match commitment.log_blowup {
     V7_INNER_LOG_BLOWUP => {
-      if fri.max_log_arity == 1
-        && fri.log_final_poly_len == 0
+      let valid_shape = (fri.max_log_arity == 1 && fri.log_final_poly_len == 0)
+        || ((fri.max_log_arity == 3 || fri.max_log_arity == 4)
+          && fri.log_final_poly_len == 8);
+      if valid_shape
         && fri.num_queries >= V7_INNER_NUM_QUERIES
-        && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+        && fri.commit_proof_of_work_bits == 0
         && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
       {
         return Ok(());
@@ -972,7 +1037,7 @@ pub fn check_v7_proved_preset(
       Err(format!(
         "Protocol v7 inner parameters outside proved preset (lb={V7_INNER_LOG_BLOWUP}): \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
-         (lfp=0, mla=1, q>={V7_INNER_NUM_QUERIES}, cpow<={MAX_PROOF_OF_WORK_BITS}, qpow={V7_INNER_QUERY_POW_BITS})",
+         ((lfp=0, mla=1) or (lfp=8, mla in 3..=4), q>={V7_INNER_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
         fri.num_queries,
@@ -981,6 +1046,15 @@ pub fn check_v7_proved_preset(
       ))
     },
     V7_EP1_LOG_BLOWUP => {
+      let valid_lb4_inner = (fri.max_log_arity == 1 && fri.log_final_poly_len == 0)
+        || (matches!(fri.max_log_arity, 3 | 4) && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN);
+      if valid_lb4_inner
+        && fri.num_queries >= V7_INNER_LB4_NUM_QUERIES
+        && fri.commit_proof_of_work_bits == 0
+        && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
+      {
+        return Ok(());
+      }
       if fri.max_log_arity == V7_EP1_MAX_LOG_ARITY
         && fri.log_final_poly_len == V7_EP1_LOG_FINAL_POLY_LEN
         && fri.num_queries == V7_EP1_NUM_QUERIES
@@ -990,9 +1064,10 @@ pub fn check_v7_proved_preset(
         return Ok(());
       }
       Err(format!(
-        "Protocol v7 Endpoint 1 parameters outside proved preset (lb={V7_EP1_LOG_BLOWUP}): \
-         got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
-         (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla={V7_EP1_MAX_LOG_ARITY}, q={V7_EP1_NUM_QUERIES}, cpow=0, qpow={V7_EP1_QUERY_POW_BITS})",
+        "Protocol v7 lb={V7_EP1_LOG_BLOWUP} parameters outside proved CDHZ25 presets: \
+         got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected inner \
+         ((lfp=0, mla=1) or (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla in 3..=4), q>={V7_INNER_LB4_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS}) \
+         or EP1 (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla={V7_EP1_MAX_LOG_ARITY}, q={V7_EP1_NUM_QUERIES}, cpow=0, qpow={V7_EP1_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
         fri.num_queries,
@@ -1001,14 +1076,14 @@ pub fn check_v7_proved_preset(
       ))
     },
     other => Err(format!(
-      "unsupported v7 PQ log_blowup {other}: expected {V7_INNER_LOG_BLOWUP} (inner) or {V7_EP1_LOG_BLOWUP} (EP1)"
+      "unsupported v7 PQ log_blowup {other}: expected {V7_INNER_LOG_BLOWUP} (inner) or {V7_EP1_LOG_BLOWUP} (inner/EP1)"
     )),
   }
 }
 
-/// Reject parameters below the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// Reject parameters outside the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
 /// post-quantum security floor:
-/// - `extension_degree >= 5` (`Goldilocks^5`, ~320-bit field),
+/// - `extension_degree == 5` (`Goldilocks^5`, ~320-bit field; strict `P1-2.3` parity),
 /// - `protocol_version >= 7`,
 /// - `digest_bytes >= 64` (512-bit RFC 7693 `BLAKE2b-512` state),
 /// - `stage_1_pinning == true` (multi-shard Johnson-regime LogUp balance),
@@ -1023,9 +1098,9 @@ pub fn check_v7_pq_128(
   fri: &FriParameters,
   shape: ShapeLimits,
 ) -> Result<(), String> {
-  if extension_degree < EXTENSION_DEGREE_V7 {
+  if extension_degree != EXTENSION_DEGREE_V7 {
     return Err(format!(
-      "extension_degree {extension_degree} below Protocol v7 128-bit PQ floor \
+      "unsupported Protocol v7 extension_degree {extension_degree}: expected exact \
        {EXTENSION_DEGREE_V7} (Goldilocks^5)"
     ));
   }
@@ -2014,7 +2089,7 @@ mod tests {
       query_proof_of_work_bits: V7_EP1_QUERY_POW_BITS,
     };
 
-    // Proved presets pass (inner admits q >= 174 and cpow <= 32).
+    // Proved CDHZ25 presets pass (inner lb=3 q>=187, inner lb=4 q>=142, EP1 lb=4 q=136).
     check_v7_pq_128(
       EXTENSION_DEGREE_V7,
       PROTOCOL_VERSION_V7,
@@ -2032,11 +2107,21 @@ mod tests {
       true,
       &inner_cp,
       &FriParameters {
-        num_queries: 180,
-        commit_proof_of_work_bits: MAX_PROOF_OF_WORK_BITS,
+        num_queries: 190,
+        commit_proof_of_work_bits: 0,
         ..inner_fp
       },
       wide,
+    )
+    .unwrap();
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &ep1_cp,
+      &FriParameters { num_queries: V7_INNER_LB4_NUM_QUERIES, ..inner_fp },
+      ShapeLimits::BINARY,
     )
     .unwrap();
     check_v7_pq_128(
@@ -2049,12 +2134,65 @@ mod tests {
       wide,
     )
     .unwrap();
-    assert_eq!(min_queries_for_log_blowup_v7_pq(3), Some(174));
-    assert_eq!(min_queries_for_log_blowup_v7_pq(4), Some(130));
+    // Contractive high-arity lb=3 CDHZ25 presets (mla in {3, 4}, lfp=8, q>=187).
+    let wide4 = ShapeLimits { max_log_arity: 4, max_log_final_poly_len: 8 };
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &inner_cp,
+      &FriParameters {
+        log_final_poly_len: 8,
+        max_log_arity: 3,
+        ..inner_fp
+      },
+      wide,
+    )
+    .unwrap();
+    check_v7_pq_128(
+      EXTENSION_DEGREE_V7,
+      PROTOCOL_VERSION_V7,
+      DIGEST_BYTES_BLAKE2B512,
+      true,
+      &inner_cp,
+      &FriParameters {
+        log_final_poly_len: 8,
+        max_log_arity: 4,
+        ..inner_fp
+      },
+      wide4,
+    )
+    .unwrap();
+    assert_eq!(min_queries_for_log_blowup_v7_pq(3), Some(187));
+    assert_eq!(min_queries_for_log_blowup_v7_pq(4), Some(136));
     assert_eq!(min_queries_for_log_blowup_v7_pq(2), None);
 
-    // Finding 15C regression: all off-preset bypasses must be REJECTED.
-    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 11] = [
+    // Finding 15C & P1-2.3 regression: all off-preset, pre-CDHZ25, and nonzero-cpow bypasses must be REJECTED.
+    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 18] = [
+      (
+        "(lb=3, q=187, cpow=1)",
+        inner_cp,
+        FriParameters { commit_proof_of_work_bits: 1, ..inner_fp },
+      ),
+      (
+        "(lb=3, q=190, cpow=16)",
+        inner_cp,
+        FriParameters {
+          num_queries: 190,
+          commit_proof_of_work_bits: 16,
+          ..inner_fp
+        },
+      ),
+      (
+        "(lb=4, inner q=142, cpow=1)",
+        ep1_cp,
+        FriParameters {
+          num_queries: V7_INNER_LB4_NUM_QUERIES,
+          commit_proof_of_work_bits: 1,
+          ..inner_fp
+        },
+      ),
       (
         "(lb=3, q=158, qpow=32)",
         inner_cp,
@@ -2084,12 +2222,17 @@ mod tests {
         FriParameters { log_final_poly_len: 0, ..ep1_fp },
       ),
       (
-        "(lb=3, q=173, qpow=28)",
+        "(lb=3, q=185, qpow=28)",
         inner_cp,
-        FriParameters { num_queries: 173, ..inner_fp },
+        FriParameters { num_queries: 185, ..inner_fp },
       ),
       (
-        "(lb=3, q=174, qpow=32)",
+        "(lb=3, q=186, qpow=28)",
+        inner_cp,
+        FriParameters { num_queries: 186, ..inner_fp },
+      ),
+      (
+        "(lb=3, q=187, qpow=32)",
         inner_cp,
         FriParameters { query_proof_of_work_bits: 32, ..inner_fp },
       ),
@@ -2099,17 +2242,32 @@ mod tests {
         FriParameters { log_final_poly_len: 5, ..inner_fp },
       ),
       (
-        "(lb=4, q=129, qpow=28)",
+        "(lb=4, inner q=140, qpow=28)",
         ep1_cp,
-        FriParameters { num_queries: 129, ..ep1_fp },
+        FriParameters { num_queries: 140, ..inner_fp },
       ),
       (
-        "(lb=4, q=131, qpow=28)",
+        "(lb=4, inner q=141, qpow=28)",
         ep1_cp,
-        FriParameters { num_queries: 131, ..ep1_fp },
+        FriParameters { num_queries: 141, ..inner_fp },
       ),
       (
-        "(lb=4, q=130, qpow=32)",
+        "(lb=4, q=130, qpow=28)",
+        ep1_cp,
+        FriParameters { num_queries: 130, ..ep1_fp },
+      ),
+      (
+        "(lb=4, q=135, qpow=28)",
+        ep1_cp,
+        FriParameters { num_queries: 135, ..ep1_fp },
+      ),
+      (
+        "(lb=4, q=137, qpow=28)",
+        ep1_cp,
+        FriParameters { num_queries: 137, ..ep1_fp },
+      ),
+      (
+        "(lb=4, q=136, qpow=32)",
         ep1_cp,
         FriParameters { query_proof_of_work_bits: 32, ..ep1_fp },
       ),
@@ -2133,7 +2291,8 @@ mod tests {
         Ok(()) => panic!("off-preset {label} must be rejected"),
       };
       assert!(
-        err.contains("outside proved preset"),
+        err.contains("outside proved preset")
+          || err.contains("outside proved CDHZ25 presets"),
         "{label}: unexpected err: {err}"
       );
     }
@@ -2154,6 +2313,19 @@ mod tests {
     assert!(
       check_v7_pq_128(
         EXTENSION_DEGREE_V6,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &inner_cp,
+        &inner_fp,
+        wide,
+      )
+      .is_err()
+    );
+    // Strict P1-2.3 parity: `extDegree = 6` (`Fp^6`) is rejected until implemented end-to-end.
+    assert!(
+      check_v7_pq_128(
+        6,
         PROTOCOL_VERSION_V7,
         DIGEST_BYTES_BLAKE2B512,
         true,
@@ -2268,5 +2440,26 @@ mod tests {
       check_v7_linear_tensor_cap(&mk(1, 0, 128), V7_INNER_LINEAR_TENSOR_CAP)
         .is_err()
     );
+  }
+
+  #[test]
+  fn v7_zk_seed_enforces_32_byte_floor() {
+    assert!(check_v7_zk_seed(&[]).is_err());
+    assert!(check_v7_zk_seed(&[0x42; 16]).is_err());
+    assert!(check_v7_zk_seed(&[0x42; 31]).is_err());
+    // Degenerate / zero / constant / low-diversity seeds must fail closed (P1-1).
+    let zero_err = check_v7_zk_seed(&[0x00; 32]).unwrap_err();
+    assert!(zero_err.contains("all-zero"), "{zero_err}");
+    assert!(check_v7_zk_seed(&[0x42; 32]).is_err());
+    assert!(check_v7_zk_seed(&[0xFF; 64]).is_err());
+    let alt_2: Vec<u8> = (0..32).map(|i| if i % 2 == 0 { 0x00 } else { 0xFF }).collect();
+    assert!(check_v7_zk_seed(&alt_2).is_err());
+    let alt_3: Vec<u8> = (0..32).map(|i| u8::try_from(i % 3).unwrap()).collect();
+    assert!(check_v7_zk_seed(&alt_3).is_err());
+    // Non-degenerate 32-byte and 64-byte seeds accepted.
+    let ok32: [u8; 32] = core::array::from_fn(|i| u8::try_from((i * 37 + 11) & 0xFF).unwrap());
+    let ok64: [u8; 64] = core::array::from_fn(|i| u8::try_from((i * 53 + 7) & 0xFF).unwrap());
+    check_v7_zk_seed(&ok32).unwrap();
+    check_v7_zk_seed(&ok64).unwrap();
   }
 }

@@ -29,14 +29,14 @@ structure Running (fr : Lir.Frame) (fl : Xl.Frame) (regs : Xl.Regs) (f : Func VR
   hf : p.funcs[fr.fn]? = some f
   ho : outs[fr.fn]? = some o
   hg : q.funcs[fr.fn]? = some g
-  hfunc : func env fr.fn f o = .ok ()
+  hfunc : func env fr.fn f o p.externs = .ok ()
   happ : Alloc.apply f o = .ok g
   hb : f.blocks[fr.label]? = some b
   hbo : o.blocks[fr.label]? = some bo
   hbl : g.blocks[fr.label]? = some bl
-  rest : BlockRest (funcCtx env f o) (funcInfo f o) b bo bl fr.pos fl.pos a
+  rest : BlockRest (funcCtx env f o p.externs) (funcInfo f o) b bo bl fr.pos fl.pos a
   agree : a.Agree fr.env (Xl.read regs fl)
-  inArgs : fl.inArgs.size = (funcCtx env f o).stackParams
+  inArgs : fl.inArgs.size = (funcCtx env f o p.externs).stackParams
 
 end Running
 
@@ -172,9 +172,9 @@ theorem edge_sound {f : Func VReg} {o : Output} {g : Func Loc}
     {s s' : Xv.State} {fr : Lir.Frame} {rest : List Lir.Frame} {c : Bool}
     (hx : Xv.takeEdge f s fr rest ρ e = .next s' c)
     (hf : p.funcs[fr.fn]? = some f) (ho : outs[fr.fn]? = some o) (hg : q.funcs[fr.fn]? = some g)
-    (hv : func env fr.fn f o = .ok ()) (happ : Alloc.apply f o = .ok g)
+    (hv : func env fr.fn f o p.externs = .ok ()) (happ : Alloc.apply f o = .ok g)
     (hfn : fl.fn = fr.fn) (hlab : fl.label = fr.label)
-    (hin : fl.inArgs.size = (funcCtx env f o).stackParams) (t : Xl.State) (rest' : List Xl.Frame) :
+    (hin : fl.inArgs.size = (funcCtx env f o p.externs).stackParams) (t : Xl.State) (rest' : List Xl.Frame) :
     Xl.takeEdge g t fl rest' regs ⟨e.target, []⟩ =
       .next { t with regs, stack := { fl with label := e.target, pos := 0 } :: rest' } c ∧
     ∃ fr', s' = { s with stack := fr' :: rest } ∧

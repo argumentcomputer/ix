@@ -666,7 +666,7 @@ theorem rec_field_sorts_of_arm_zero {calls : List (Call F)} {t : Ix.Kernel.RoleT
       obtain ⟨-, hctor⟩ := Core.get_ci_cprj_step cS hcS cprjRun _
         ((ip.idx.toNat : Nat) : F) (0 : F) bP rfl trivial (Or.inr ⟨_, _, _, _, hfindC'⟩)
         (hsub (fun x hx => by rw [children, hcs]; simp [hx]))
-        (Bytes.repAddressRef_heapMono₂ Core.addrTy eC hbP)
+        (repAddress64Ref_heapMono₂ Core.addrTy eC hbP)
       obtain ⟨w, hw, hrepC⟩ := hctor _ _ _ hfindC'
       rw [ldC] at hw
       injection hw with hw

@@ -5,7 +5,7 @@ import Ix.CompileCert.Canon.QSort
 /-! # Preseeding keeps the primary tables on the wire
 
 A successful `preseedExprTables` leaves the primary tables representable by
-the constant wire format (`Ix.Sharing.Verify.BlockWireTablesWF`) when they
+the constant wire format (`Ix.CompileCert.WireTables.BlockWireTablesWF`) when they
 were before: the collector writes neither table nor binding
 (`collection_frame`); the reference interner refuses an address that is not
 32 bytes (`Interning.internRef_narrow`); the universe guard
@@ -17,7 +17,7 @@ interners keep the tables on the wire given those facts
 namespace Ix.CompileCert.PreseedWire
 
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.ExpressionState
-open Ix.Sharing.Verify (BlockWireTablesWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
 
 /-! ## The collector writes neither table nor binding -/
 
@@ -56,6 +56,7 @@ theorem frame_structural (context : Address) (mutualContext : MutCtx) (params : 
   all_goals
     rcases acc with ⟨refs, univs, seen⟩
     rw [collectExprTablesStructural]
+    dsimp only
     split
     · exact Preserves.pure _ _
     · with_reducible repeat' first

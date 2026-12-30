@@ -13,7 +13,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.BatchLogDeg23
 
 /-- Only the extra quotient-domain inequality. Active circuit indices
@@ -113,7 +113,7 @@ theorem restDerivedBQ_strong_of_log23 {kb pb : ByteArray} {k : Key}
   exact restDerivedBQ_strong_of_domain hweak
     (batchQuotientDomainOk_of_logCap hk hkey (by omega) hdeg)
 
-/-- info: 'WireBridge.restDerivedBQ_strong_of_domain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.restDerivedBQ_strong_of_domain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.restDerivedBQ_strong_of_domain
 

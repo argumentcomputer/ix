@@ -173,7 +173,7 @@ private def fixtures : List (String × System.FilePath × Bool) := [
 enforced in-circuit by `MultiStark.recursionProgram`. `StarkSystem.fromBytes` itself rejects a
 key with the flag set. Every pinned fixture key also validates under `StarkKey.validateV6`
 (enforcing `stage_1_pinning = 1` and the Release 0.5 security floor) and decodes under
-`CertiFri.P3.Wire.decodeKey` with `stage1Pinning = true`. -/
+`Cryptix.CertiFRI.P3.Wire.decodeKey` with `stage1Pinning = true`. -/
 def admissibilitySuite : IO Spec := do
   let loaded ← fixtures.mapM fun (name, dir, _) => do
     let sys ← IO.FS.readBinFile (dir / "system.bin")
@@ -189,12 +189,12 @@ def admissibilitySuite : IO Spec := do
           itBool s!"{name}: key passes StarkKey.validateV6 (stage_1_pinning = 1 + floor)" true
         | .error e =>
           itBool s!"{name}: StarkKey.validateV6 accepts the fixture key ({e})" false
-        match CertiFri.P3.Wire.decodeKey sys with
+        match Cryptix.CertiFRI.P3.Wire.decodeKey sys with
         | some k =>
-          itBool s!"{name}: CertiFri.P3.Wire.decodeKey sets stage1Pinning = true"
+          itBool s!"{name}: Cryptix.CertiFRI.P3.Wire.decodeKey sets stage1Pinning = true"
             k.params.stage1Pinning
         | none =>
-          itBool s!"{name}: CertiFri.P3.Wire.decodeKey accepts the fixture key" false
+          itBool s!"{name}: Cryptix.CertiFRI.P3.Wire.decodeKey accepts the fixture key" false
       match Ix.Cert.MultiStark.StarkSystem.fromBytes (withPinFlag sys 0) with
       | .ok s =>
         itBool s!"{name}: key decodes and satisfies checkSystem"
@@ -205,7 +205,7 @@ def admissibilitySuite : IO Spec := do
 section DecoderParity
 
 open Ix.Cert.MultiStark
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 private def containsSubstr (haystack needle : String) : Bool :=
   (haystack.splitOn needle).length > 1
@@ -318,17 +318,17 @@ def decoderParitySuite : IO Spec := do
     for (name, hasInactivePrep, rawSys, clmBytes, prfBytes) in fixtureData do
       let pinned := pinFlag rawSys != 0
       if pinned then
-        let hasUnsegMulti := match CertiFri.P3.Wire.decodeKey rawSys, CertiFri.P3.Wire.decodeBatchPinned prfBytes with
+        let hasUnsegMulti := match Cryptix.CertiFRI.P3.Wire.decodeKey rawSys, Cryptix.CertiFRI.P3.Wire.decodeBatchPinned prfBytes with
           | some k, some pb =>
             Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k && pb.batch.preamble.headers.size != 1
           | _, _ => false
         if hasUnsegMulti then
           itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx rejects multi-shard unsegmented ROM"
             (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true hasInactivePrep)
-          let rawOk := match CertiFri.P3.Wire.decodeKey rawSys, CertiFri.P3.Wire.pinnedBatchMessagesOf prfBytes with
+          let rawOk := match Cryptix.CertiFRI.P3.Wire.decodeKey rawSys, Cryptix.CertiFRI.P3.Wire.pinnedBatchMessagesOf prfBytes with
             | some k, some msgs =>
               (Ix.Cert.MultiStark.PinnedVerifier.runtimeProfile k hasInactivePrep true).verifyBytesPinned
-                rawSys clmBytes (CertiFri.P3.Wire.encodeMessages msgs) prfBytes
+                rawSys clmBytes (Cryptix.CertiFRI.P3.Wire.encodeMessages msgs) prfBytes
             | _, _ => false
           itBool s!"{name}: CertiFri profile verifyBytesPinned accepts when inactive prep allowed" rawOk
         else

@@ -238,6 +238,7 @@ jobs:
           launch tests-recheck-readback $bin/tests-recheck-readback
           launch tests-kernel-front $bin/tests-kernel-front
           launch tests-soundness $bin/tests-soundness
+          launch tests-guards $bin/tests-guards
           launch tests-array $bin/tests-array --require-ix --ix "$IX_BIN" "$tmpdir/array-logs"
           launch src-artifacts $bin/gen-src-artifacts --check
           launch recheck-artifacts $bin/gen-recheck-artifacts --check

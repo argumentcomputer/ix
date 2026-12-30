@@ -131,9 +131,9 @@ private def serdeUnits : LSpec.Spec := do
   itBool "Leaf body tag is 0x00" ((Ix.AssumptionTree.ser (mkLeaf ())).data[1]! == 0x00)
   itBool "Padding body tag is 0x01" ((Ix.AssumptionTree.ser (mkPad ())).data[1]! == 0x01)
   itBool "Node body tag is 0x02" ((Ix.AssumptionTree.ser (mkNode ())).data[1]! == 0x02)
-  itBool "Leaf total bytes" ((Ix.AssumptionTree.ser (mkLeaf ())).size == 1 + 1 + 32)
+  itBool "Leaf total bytes" ((Ix.AssumptionTree.ser (mkLeaf ())).size == 1 + 1 + 64)
   itBool "Padding total bytes" ((Ix.AssumptionTree.ser (mkPad ())).size == 2)
-  itBool "Node total bytes" ((Ix.AssumptionTree.ser (mkNode ())).size == 1 + 1 + (1 + 32) + (1 + 32))
+  itBool "Node total bytes" ((Ix.AssumptionTree.ser (mkNode ())).size == 1 + 1 + (1 + 64) + (1 + 64))
   -- Roundtrips
   itBool "roundtrip Leaf" (serdeRoundtrip (mkLeaf ()))
   itBool "roundtrip Padding" (serdeRoundtrip (mkPad ()))

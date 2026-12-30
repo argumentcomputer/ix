@@ -160,7 +160,7 @@ def wrapperBody (h : Head) (q : Profile) : M Term := do
   | .word w op =>
     unless I.wordUnboxAtB w && I.wordUnboxAtB (op.resultWidth w) do
       decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
-    return Term.lams modes (.prim (.word w op) ((List.range a).map fun i => cx.lvl i))
+    return Term.lams modes (.prim (.word w op) ((List.range op.arity).map fun i => cx.lvl i))
   | .array op =>
     unless I.hasArray && I.arrayPinsOkB do
       decline "erase-array" s!"{op.leanName}: array/list/bool pins are incomplete"

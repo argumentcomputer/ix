@@ -1,4 +1,5 @@
 import IxVM_A_Refinement.Lib.WordSub
+import IxVM_A.Obs.UInt32
 
 /-! # `UInt64::from_field`, over observed derivations
 
@@ -229,5 +230,87 @@ theorem u64_from_field_spec {x r : SourceValue F} {h h' : Heap F} {cs : List (Ca
   subst ht
   exact ⟨leBytes8 n0 n1 n2 n3 n4 n5 n6 n7, h56, by first | exact heq380.symm | exact heq380,
     hval.symm, rfl⟩
+
+/-! ## `UInt32` byte-tuple and field conversions -/
+
+/-- **`UInt32::to_bytes(x)`** returns its byte-tuple argument; no allocation. -/
+theorem u32_to_bytes_spec {x r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::to_bytes" [x] h r h' cs) : r = x ∧ h' = h := by
+  obtain ⟨he, hh, -⟩ := Obs.«UInt32::to_bytes».obs ev
+  exact ⟨he, hh⟩
+
+/-- **`UInt32::from_fields(x)`** range-checks four bytes and returns their 4-byte tuple; no
+allocation. -/
+theorem u32_from_fields_spec {x r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::from_fields" [x] h r h' cs) :
+    ∃ c0 c1 c2 c3 : UInt8,
+      r = .tuple [.field (c0.toNat : F), .field (c1.toNat : F),
+                  .field (c2.toNat : F), .field (c3.toNat : F)] ∧ h' = h := by
+  obtain ⟨m2, cs12, v15, v16, x_b0, x_b1, m51, cs61, v64, v65, x_b2, x_b3, pr25, pr35, ev14, pr74,
+    pr84, ev63, rfl, rfl, -⟩ := Obs.«UInt32::from_fields».obs ev
+  obtain ⟨hr1, rfl, n0, n1, hn0, hn1, rfl, rfl⟩ := KernelLevels.u8FromFields_eval_inv ev14.erase
+  obtain ⟨hr2, rfl, n2, n3, hn2, hn3, rfl, rfl⟩ := KernelLevels.u8FromFields_eval_inv ev63.erase
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr1 hr2
+  obtain ⟨rfl, rfl⟩ := hr1
+  obtain ⟨rfl, rfl⟩ := hr2
+  refine ⟨UInt8.ofNatLT n0 hn0, UInt8.ofNatLT n1 hn1,
+          UInt8.ofNatLT n2 hn2, UInt8.ofNatLT n3 hn3, ?_, rfl⟩
+  simp only [UInt8.toNat_ofNatLT]
+
+/-- **`UInt32::compact([b0, b1, b2, b3])`** packs four bytes into a Goldilocks field element;
+no allocation. -/
+theorem u32_compact_spec {b0 b1 b2 b3 : UInt8} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::compact"
+      [.tuple [.field (b0.toNat : F), .field (b1.toNat : F),
+               .field (b2.toNat : F), .field (b3.toNat : F)]] h r h' cs) :
+    r = .field ((b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) : Nat) : F) ∧
+      h' = h := by
+  obtain ⟨x1, y2, m3, x9, y10, m11, x17, y18, m19, cs28, v31, y43, cs53, v56, y68, cs78, v81, y93,
+    cs103, v106, pr40, ev30, pr65, ev55, op49, op24, pr90, ev80, op74, op16, pr115, ev105, op99,
+    op8, -⟩ := Obs.«UInt32::compact».obs ev
+  have ok_inj : ∀ {α : Type} {a b : α}, (Except.ok a : Except String α) = .ok b → a = b :=
+    fun e => Except.ok.inj e
+  obtain rfl := ok_inj (by simpa [projectValue] using pr40)
+  obtain rfl := ok_inj (by simpa [projectValue] using pr65)
+  obtain rfl := ok_inj (by simpa [projectValue] using pr90)
+  obtain rfl := ok_inj (by simpa [projectValue] using pr115)
+  obtain ⟨rfl, rfl⟩ := u8_to_field_spec ev30
+  obtain ⟨rfl, rfl⟩ := u8_to_field_spec ev55
+  obtain ⟨rfl, rfl⟩ := u8_to_field_spec ev80
+  obtain ⟨rfl, rfl⟩ := u8_to_field_spec ev105
+  simp only [evalBinOp, Except.ok.injEq] at op49; subst op49
+  simp only [evalBinOp, Except.ok.injEq] at op24; subst op24
+  simp only [evalBinOp, Except.ok.injEq] at op74; subst op74
+  simp only [evalBinOp, Except.ok.injEq] at op16; subst op16
+  simp only [evalBinOp, Except.ok.injEq] at op99; subst op99
+  simp only [evalBinOp, Except.ok.injEq] at op8; subst op8
+  refine ⟨?_, rfl⟩
+  congr 1
+  push_cast
+  ring
+
+/-- **`UInt32::from_field(x)`** unpacks a field element below `2^32` into its four little-endian
+bytes; no allocation. -/
+theorem u32_from_field_spec {x : F} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::from_field" [.field x] h r h' cs) :
+    ∃ c0 c1 c2 c3 : UInt8,
+      r = .tuple [.field (c0.toNat : F), .field (c1.toNat : F),
+                  .field (c2.toNat : F), .field (c3.toNat : F)] ∧
+      h' = h ∧
+      ZMod.val x = c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) ∧
+      ZMod.val x < 4294967296 := by
+  obtain ⟨k10, v14, m15, cs25, v47, m50, cs58, -, ev27, ev60, heq76, rfl, rfl, -⟩ :=
+    Obs.«UInt32::from_field».obs ev
+  obtain ⟨c0, c1, c2, c3, rfl, rfl⟩ := u32_from_fields_spec ev27
+  obtain ⟨rfl, rfl⟩ := u32_compact_spec ev60
+  have hlt : c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) < 4294967296 := by
+    have := c0.toNat_lt; have := c1.toNat_lt; have := c2.toNat_lt; have := c3.toNat_lt; omega
+  have hx : ((c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) : Nat) : F) = x :=
+    Value.field.inj heq76
+  have hval : ZMod.val x = c0.toNat + 256 * (c1.toNat + 256 * (c2.toNat + 256 * c3.toNat)) := by
+    rw [← hx]
+    exact ZMod.val_natCast_of_lt (lt_trans hlt (by decide))
+  exact ⟨c0, c1, c2, c3, rfl, rfl, hval, hval ▸ hlt⟩
 
 end IxVM.Refinement.Lib

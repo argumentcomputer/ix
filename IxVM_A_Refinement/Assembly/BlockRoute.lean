@@ -131,9 +131,9 @@ theorem MemberCheckedLimAt.dispatch {calls : List (Call F)} {E₀ : Ixon.Env}
     {lim : Option Nat} {ms : Array Ixon.MutConst} {i : Nat}
     (hall : ∀ m ∈ ms.toList, ∃ ind, m = Ixon.MutConst.indc ind)
     (hchk : MemberCheckedLimAt calls bAddr t B ms i lim) :
-    ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+    ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
       ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs ∧
-      (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧
+      (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧
       Core.ixAddr b = B := by
   obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, -, hsub_pa,
@@ -167,7 +167,7 @@ theorem MemberCheckedLimAt.dispatch {calls : List (Call F)} {E₀ : Ixon.Env}
   obtain ⟨before, value, after, children, obs, hext, hsubc⟩ := induct_dispatch_obs ev_chk
   exact ⟨x_blk, value, before, after, children, b, obs,
     fun cl hcl => hsub_chk cl (hsubc cl hcl),
-    Bytes.repAddressRef_heapMono₂ Core.addrTy hext hbrep, hbeq⟩
+    repAddress64Ref_heapMono₂ Core.addrTy hext hbrep, hbeq⟩
 
 section Walk
 
@@ -263,13 +263,13 @@ open Ix.Kernel (ConstantInfo ConstantVal)
 store `E`, answer alike where `E` holds every canonical record the first one hashed. -/
 def BlockRouteFunctional (E : Ixon.Env) : Prop :=
   ∀ (bq₁ bq₂ : SourceValue F) (h₁ h₁' h₂ h₂' : Heap F) (cs₁ cs₂ : List (Call F))
-    (bb₁ bb₂ : Bytes.Address) (r₁ r₂ : SourceValue F),
+    (bb₁ bb₂ : Address64) (r₁ r₂ : SourceValue F),
     ObsFn Core.W "KernelModeled::block_is_modeled" [bq₁] h₁ r₁ h₁' cs₁ →
     ObsFn Core.W "KernelModeled::block_is_modeled" [bq₂] h₂ r₂ h₂' cs₂ →
     ¬ View.HashedCollision { env := E } [] cs₁ → Bounded cs₁ →
     Ingress.CanonicalHashCoverage E cs₁ →
     ¬ View.HashedCollision { env := E } [] cs₂ → Bounded cs₂ →
-    Bytes.RepAddressRef Core.addrTy h₁ bb₁ bq₁ → Bytes.RepAddressRef Core.addrTy h₂ bb₂ bq₂ →
+    RepAddress64Ref Core.addrTy h₁ bb₁ bq₁ → RepAddress64Ref Core.addrTy h₂ bb₂ bq₂ →
     Core.ixAddr bb₁ = Core.ixAddr bb₂ → r₁ = r₂
 
 /-- A store that covers a run's canonical records covers those of a part of the run. -/
@@ -297,9 +297,9 @@ theorem nativeRouteAt_of_obs (hfun : BlockRouteFunctional c.E) (hg : Core.Good c
 /-- **One modeled observation in the run puts the block on the modeled route.** -/
 theorem modeledRouteAt_of_obs (hfun : BlockRouteFunctional c.E) (hg : Core.Good c calls)
     (hcov : Ingress.CanonicalHashCoverage c.E calls) {bp r : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {b : Bytes.Address}
+    {cs : List (Call F)} {b : Address64}
     (ev : ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs)
-    (hsub : ∀ cl ∈ cs, cl ∈ calls) (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (hsub : ∀ cl ∈ cs, cl ∈ calls) (hb : RepAddress64Ref Core.addrTy h b bp)
     (hne : r ≠ .field 0) : ModeledRouteAt calls (Core.ixAddr b) := by
   intro bp' r' h₂ h₂' cs' b' ev' hsub' hb' hB
   have g₁ := hg.sub hsub
@@ -313,9 +313,9 @@ theorem modeledRouteAt_of_obs (hfun : BlockRouteFunctional c.E) (hg : Core.Good 
 answers `0` on it. -/
 theorem modeledAt_of_obs (hfun : BlockRouteFunctional c.E) (hg : Core.Good c calls)
     (hcov : Ingress.CanonicalHashCoverage c.E calls) {bp r : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {b : Bytes.Address}
+    {cs : List (Call F)} {b : Address64}
     (ev : ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs)
-    (hsub : ∀ cl ∈ cs, cl ∈ calls) (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (hsub : ∀ cl ∈ cs, cl ∈ calls) (hb : RepAddress64Ref Core.addrTy h b bp)
     (hne : r ≠ .field 0) : ModeledAt c.E (Core.ixAddr b) := by
   rintro ⟨bq, h₂, h₂', cs', bb, ev', hnc', hbd', hrep', hB⟩
   have g₁ := hg.sub hsub
@@ -326,9 +326,9 @@ theorem modeledAt_of_obs (hfun : BlockRouteFunctional c.E) (hg : Core.Good c cal
 or modeled in the run and at the store. -/
 theorem route_cases (hfun : BlockRouteFunctional c.E) (hg : Core.Good c calls)
     (hcov : Ingress.CanonicalHashCoverage c.E calls) {B : _root_.Address}
-    (hobs : ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+    (hobs : ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
       ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs ∧
-      (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧
+      (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧
       Core.ixAddr b = B) :
     (NativeRouteAt calls B ∧ NativeAt c.E B) ∨ (ModeledRouteAt calls B ∧ ModeledAt c.E B) := by
   obtain ⟨bp, r, h, h', cs, b, ev, hsub, hb, rfl⟩ := hobs
@@ -345,9 +345,9 @@ run answers `0`. -/
 theorem modeledAt_of_route (hfun : BlockRouteFunctional c.E) (hg : Core.Good c calls)
     (hcov : Ingress.CanonicalHashCoverage c.E calls) {B : _root_.Address}
     (hroute : ModeledRouteAt calls B)
-    (hobs : ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address),
+    (hobs : ∃ (bp r : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64),
       ObsFn Core.W "KernelModeled::block_is_modeled" [bp] h r h' cs ∧
-      (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧
+      (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧
       Core.ixAddr b = B) : ModeledAt c.E B := by
   obtain ⟨bp, r, h, h', cs, b, ev, hsub, hb, rfl⟩ := hobs
   exact modeledAt_of_obs hfun hg hcov ev hsub hb (hroute bp r h h' cs b ev hsub hb rfl)

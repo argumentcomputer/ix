@@ -601,7 +601,8 @@ def anCall (P : Prog) : Nat → List ABnd → Ref → Array Term → Cls → CM 
       let skip := match d? with
         | some d => erasedAt d i
         | none => false
-      avs := avs.push (← if skip then pure none else some <$> anTerm P n env a)
+      let av ← if skip then pure none else some <$> anTerm P n env a
+      avs := avs.push av
     match d? with
     | some (.ind _) => pure { cls := .irr }
     | some (.ctor _ _ nP fields) => anCtor nP fields avs c

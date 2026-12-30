@@ -219,10 +219,10 @@ theorem mutsMember_defn (ht : t.check = .ok ()) (hbound : Bounded calls)
 its constant address.** The store holds the block, in Lean's logic, and the member's
 projection record (`hproj`: for a walked block, `mutsMember_record`). -/
 theorem get_ci_iprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
-    {b : Aiur.Library.Bytes.Address} {i : F} {bp ptr : SourceValue F} {h h' : Heap F}
+    {b : IxVM.Refinement.Address64} {i : F} {bp ptr : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {cb : Ixon.Constant} (hbound : Bounded cs)
     (hsub : ∀ cl ∈ cs, cl ∈ calls)
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b bp)
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b bp)
     (ev : ObsFn Core.W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs)
     (hrecB : Ix.Cert.recordAt E (Core.ixAddr b) = some cb) (hlogic : InLogic cb)
     (hproj : ∀ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive), cb.info = .muts ms →
@@ -271,10 +271,10 @@ projection record (`hproj`: the run hashes it when it checks the inductive,
 `Assembly.indBlockCtor_hashed_of_exact_noCollision`); the block's constructors are stored at
 their positions (`hcidx`: `Assembly.indBlockCtorIdx_of_exact_noCollision`). -/
 theorem get_ci_cprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
-    {b : Aiur.Library.Bytes.Address} {i j : F} {bp ptr : SourceValue F} {h h' : Heap F}
+    {b : IxVM.Refinement.Address64} {i j : F} {bp ptr : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {cb : Ixon.Constant} (hbound : Bounded cs)
     (hsub : ∀ cl ∈ cs, cl ∈ calls)
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b bp)
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b bp)
     (ev : ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs)
     (hrecB : Ix.Cert.recordAt E (Core.ixAddr b) = some cb) (hlogic : InLogic cb)
     (hcidx : ∀ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive) (ct : Ixon.Constructor),

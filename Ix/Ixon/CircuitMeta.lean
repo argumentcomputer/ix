@@ -134,8 +134,8 @@ private def getBinStr (ctx : String) : GetM String := do
   | none => throw s!"circuit_meta: invalid UTF-8 in {ctx}"
 
 private def putAddressChecked (ctx : String) (a : Address) : ExceptT String PutM Unit := do
-  if a.hash.size != 32 then
-    throw s!"circuit_meta: {ctx} address must be 32 bytes, got {a.hash.size}"
+  if a.hash.size != 64 then
+    throw s!"circuit_meta: {ctx} address must be 64 bytes, got {a.hash.size}"
   putBytes a.hash
 
 private def putCircuitRepr : CircuitRepr → ExceptT String PutM Unit

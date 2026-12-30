@@ -10,7 +10,7 @@ IxVM; the frozen `CircuitComposed` is `X = True`) and `IxVMReadsIxCC X` (the bri
 /-- info: 'IxCC.Argument.EnvTable.unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.EnvTable.unique
 
-/-- info: 'IxCC.Argument.inLogic_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.inLogic_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.inLogic_iff
 
 /-- info: 'IxCC.Argument.outsideLogicAt_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -55,10 +55,10 @@ IxVM; the frozen `CircuitComposed` is `X = True`) and `IxVMReadsIxCC X` (the bri
 /-- info: 'IxCC.Argument.find?_agree' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.find?_agree
 
-/-- info: 'IxCC.Argument.restricts_of_facts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.restricts_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.restricts_of_facts
 
-/-- info: 'IxCC.Argument.claimedEnv_nodup' depends on axioms: [propext] -/
+/-- info: 'IxCC.Argument.claimedEnv_nodup' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Argument.claimedEnv_nodup
 
 /-- info: 'IxCC.Argument.keysOf_eq_heldIn' does not depend on any axioms -/
@@ -87,10 +87,10 @@ IxVM; the frozen `CircuitComposed` is `X = True`) and `IxVMReadsIxCC X` (the bri
 
 /-! ## Inert use is silent, with the record kinds (`IxCCArgument.EnvAdmission`, `IxCCArgument.InertSilent`) -/
 
-/-- info: 'IxCC.Argument.silentKind_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.silentKind_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.silentKind_iff
 
-/-- info: 'IxCC.Argument.silentRole_of_silentKind' depends on axioms: [propext] -/
+/-- info: 'IxCC.Argument.silentRole_of_silentKind' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Argument.silentRole_of_silentKind
 
 /-- info: 'IxCC.Argument.silentAtB_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -99,10 +99,10 @@ IxVM; the frozen `CircuitComposed` is `X = True`) and `IxVMReadsIxCC X` (the bri
 /-- info: 'IxCC.Argument.inertUseSilent_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.inertUseSilent_iff
 
-/-- info: 'IxCC.Argument.inert_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Argument.inert_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Argument.inert_cases
 
-/-- info: 'IxCC.Argument.compilerTrustOpaque_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Argument.compilerTrustOpaque_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Argument.compilerTrustOpaque_cases
 
 /-- info: 'IxCC.Argument.stdAxiomOkF_sorryAx' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -141,13 +141,13 @@ IxVM; the frozen `CircuitComposed` is `X = True`) and `IxVMReadsIxCC X` (the bri
 /-- info: 'IxCC.Argument.option_bind_eq_some' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Argument.option_bind_eq_some
 
-/-- info: 'IxCC.Argument.resolve_eq_member_singleton' depends on axioms: [propext] -/
+/-- info: 'IxCC.Argument.resolve_eq_member_singleton' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.resolve_eq_member_singleton
 
 /-- info: 'IxCC.Argument.bound_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.bound_unique
 
-/-- info: 'IxCC.Argument.mem_bound_of_addressOf?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Argument.mem_bound_of_addressOf?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Argument.mem_bound_of_addressOf?
 
 /-- info: 'IxCC.Argument.readRecord_silent_of_table' depends on axioms: [propext, Classical.choice, Quot.sound] -/

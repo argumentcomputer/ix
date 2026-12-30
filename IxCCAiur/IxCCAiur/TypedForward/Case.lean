@@ -1,5 +1,7 @@
 import IxCCAiur.TypedForward.Prim
 
+set_option linter.unusedTactic false
+
 set_option autoImplicit false
 
 namespace IxCC.AiurBackend.TypedForward

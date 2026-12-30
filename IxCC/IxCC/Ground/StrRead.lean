@@ -1,5 +1,5 @@
 import IxCC.Ground.StrRes
-import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.TreeCore
 
 /-!
 # Reading a `String` result's observation (`IxCC.Ground.StrRead`)

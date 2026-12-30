@@ -3,26 +3,23 @@ import Ix.Ixon.Projection.Audit
 
 /-! # The authenticated entries' boundary
 
-The instantiation at BLAKE3 adds exactly one thing to the generic entries'
-compiled closures: the admission hash's substitution, `Address.admissionHash`
-executed as `Address.blake3`, with the Rust backend's foreign primitives it
-reaches. The runtime audit admits it only as the ruled assumption
-`Ix.Kernel.Audit.assumedSubstitutions`, and fails without it; the
-instantiated entries are the generic ones applied to the admission hash
-(their definitions are frozen below), so the hash argument is the only way
-the foreign primitives enter. The import closure is the root library's
-(`Ix.Address` brings `Lean`); the generic entries keep their hash-free
-import fence (`Ixon.Projection.Audit`). -/
+The instantiation at pure 64-byte `B2M16` (`Address.admissionHash = Address.b2m16Pure`)
+adds zero `@[implemented_by]` substitutions and zero foreign primitives to the
+generic entries' compiled closures: `Ix.Kernel.Audit.assumedSubstitutions` is
+empty, and the runtime audit succeeds under the kernel's plain `runtimeRulings`
+with no assumed substitutions at all. The instantiated entries are the generic
+ones applied to the admission hash (their definitions are frozen below). The
+generic entries keep their hash-free import fence (`Ixon.Projection.Audit`). -/
 
 namespace Ixon.Authenticated.Audit
 
-/-- The authenticated entries, and the admission hash itself (whose
-`implemented_by` the closure reports). -/
+/-- The authenticated entries, and the admission hash itself (pure `B2M16`,
+zero `@[implemented_by]` substitutions). -/
 def operations : Array Lean.Name :=
   #[``Ixon.Authenticated.checkBytes, ``Ixon.Authenticated.checkBytesProjection,
     ``Address.admissionHash]
 
-/-- The kernel's rulings and exactly the one assumed substitution. -/
+/-- The kernel's rulings (`assumedSubstitutions` is empty under pure `B2M16`). -/
 def rulings : Ix.Kernel.Audit.RuntimeRulings :=
   { Ix.Kernel.Audit.runtimeRulings with assumed := Ix.Kernel.Audit.assumedSubstitutions }
 
@@ -146,32 +143,27 @@ end Ixon.Authenticated.Audit
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10270 -> 11353` compiled functions, inherited csimp `14 -> 15`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+-- Cutover to pure 64-byte `B2M16` (`Address.admissionHash = Address.b2m16Pure`), Lean 4.37.1
+-- (`ctorIdx` rulings), and single-pass / RC-linear kernel updates (`e6e8efd271`) eliminate all
+-- `Blake3.Rust` FFI and `@[implemented_by]` substitutions (`inherited implemented_by 1 -> 0`,
+-- `ruled assumed 6 -> 0`) and update counts to `12743` compiled functions with zero unruled findings.
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 11353 compiled functions; inherited externs 122, implemented_by 1, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+ Address.admissionHash]: 12743 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
--- Without the assumption the closure fails on the substitution and its primitives.
-/-- error: project-level execution replacements reached from [Ixon.Authenticated.checkBytes,
+-- Under pure 64-byte `B2M16`, the closure passes under the kernel's plain `runtimeRulings`
+-- with zero assumed substitutions and zero foreign primitives.
+/-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]:
-[Address.admissionHash,
- Blake3.Rust.hasherFinalize,
- Blake3.Rust.hasherInit,
- Blake3.Rust.hasherInitDeriveKey,
- Blake3.Rust.hasherInitKeyed,
- Blake3.Rust.hasherUpdate] -/
+ Address.admissionHash]: 12743 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
-/-- info: Additional authenticated-entry externs: [Blake3.Rust.hasherFinalize,
- Blake3.Rust.hasherUpdate,
- Blake3.Rust.hasherInit,
- Blake3.Rust.hasherInitDeriveKey,
- Blake3.Rust.hasherInitKeyed]
+/-- info: Additional authenticated-entry externs: []
 ---
-info: Additional authenticated-entry implemented_by: [(Address.admissionHash, Address.blake3)]
+info: Additional authenticated-entry implemented_by: []
 ---
 info: Additional authenticated-entry unsafe: [] -/
 #guard_msgs (whitespace := lax) in
@@ -186,7 +178,7 @@ run_cmd do
 /-! ## The instantiation -/
 
 /-- info: def Address.admissionHash : ByteArray → Address :=
-fun x => Address.blake3Pure x -/
+fun x => Address.b2m16Pure x -/
 #guard_msgs (whitespace := lax) in
 #print Address.admissionHash
 
@@ -213,8 +205,8 @@ fun binding maxProjections limits records blobs hint =>
 #guard_msgs (whitespace := lax) in
 #print Ixon.Authenticated.checkBytesProjection
 
-#guard_kernel_axioms Address.admissionHash_eq [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Authenticated.admissionHash_width [propext, Quot.sound]
+#guard_kernel_axioms Address.admissionHash_eq [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Authenticated.admissionHash_width [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Authenticated.checkBytes_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Authenticated.checkBytesProjection_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Authenticated.checkBytes [propext, Classical.choice, Quot.sound]
@@ -343,7 +335,9 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10692 -> 11775` compiled functions, inherited csimp `14 -> 15`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 11775 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+-- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), and `e6e8efd271` eliminate all
+-- `Blake3.Rust` FFI (`ruled assumed 6 -> 0`) and update counts to `13166` compiled functions.
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 13166 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 

@@ -200,7 +200,7 @@ theorem Inside.read? {xm mm : Memory} (h : Inside xm mm) {w : Width} {a v : Word
     have hall' := (rangeAllowed_iff _ _ _).1 hall
     have hm : Memory.rangeAllowed mm.readable a w.bytes = true :=
       (rangeAllowed_iff _ _ _).2 fun i hi => h.readable _ (hall' i hi)
-    rw [if_pos hm, ← hr]
+    rw [ite_eq_left hm, ← hr]
     simp only [Memory.read]
     congr 1
     exact Memory.readLittle_congr _ _ _ _ fun i hi => h.bytes _ (.inl (hall' i hi))
@@ -226,7 +226,7 @@ theorem Inside.write? {xm mm : Memory} (h : Inside xm mm) {w : Width} {a v : Wor
     have hall' := (rangeAllowed_iff _ _ _).1 hall
     have hm : Memory.rangeAllowed mm.writable a w.bytes = true :=
       (rangeAllowed_iff _ _ _).2 fun i hi => h.writable _ (hall' i hi)
-    rw [if_pos hm]
+    rw [ite_eq_left hm]
     simp only [Except.ok.injEq] at hw
     subst hw
     have hperm₁ : (xm.write w a v).readable = xm.readable := write_readable _ _ _ _
@@ -274,7 +274,7 @@ theorem Inside.write_cell {xm mm : Memory} (h : Inside xm mm) {a : Word} (hc : C
 theorem Cell.read? {xm mm : Memory} {a : Word} (hc : Cell xm mm a) (w : Width) :
     mm.read? w a = .ok (w.truncate (mm.read64 a)) := by
   simp only [Memory.read?]
-  rw [if_pos ((rangeAllowed_iff _ _ _).2 fun i hi => hc.readable i (by have := width_bytes_le w; omega)),
+  rw [ite_eq_left ((rangeAllowed_iff _ _ _).2 fun i hi => hc.readable i (by have := width_bytes_le w; omega)),
     read_eq_truncate]
 
 theorem Cell.write? {xm mm : Memory} {a : Word} (hc : Cell xm mm a) (v : Word) :
@@ -508,17 +508,17 @@ theorem RelW.implicits (c : Core) :
 theorem ResW.head {w : Width} {ws : List Width} {rs₁ rs₂ : List Word} (h : ResW (w :: ws) rs₁ rs₂) :
     w.truncate (rs₁.headD 0) = w.truncate (rs₂.headD 0) := by
   have := h 0 w rfl
-  cases rs₁ <;> cases rs₂ <;> simpa using this
+  cases rs₁ <;> cases rs₂ <;> simp_all
 
 theorem ResW.tail {w : Width} {ws : List Width} {rs₁ rs₂ : List Word} (h : ResW (w :: ws) rs₁ rs₂) :
     ResW ws rs₁.tail rs₂.tail := by
   intro i v hv
   have := h (i + 1) v (by simpa using hv)
-  cases rs₁ <;> cases rs₂ <;> simpa using this
+  cases rs₁ <;> cases rs₂ <;> simp_all
 
 theorem readReg_writeReg_other (c : Core) (w : Width) {r r' : GPR} (v : Word) (h : r' ≠ r) :
     (c.writeReg w r v).readReg r' = c.readReg r' := by
-  rw [readReg_writeReg, if_neg h]
+  rw [readReg_writeReg, ite_eq_right h]
 
 theorem slotWrites_skip {s : Slot} (hs : s.role.writes = false) (a : Arg) (ss : List Slot) (as : List Arg) :
     Validate.slotWrites (s :: ss) (a :: as) = Validate.slotWrites ss as := by

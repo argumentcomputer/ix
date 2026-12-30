@@ -22,7 +22,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Lists -/
 
@@ -331,7 +331,7 @@ theorem pinnedOpenings_parts {z0 : ExtGl} {lds : NatList} {lb : Nat} {acirc : Sy
 
 /-- The sizes `shapeOk` fixes. -/
 theorem shapeOk_facts {sys : System Goldilocks Digest} {P : Wire.ShardProof}
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (h : Stark.shapeOkWith qlog sys P = true) :
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} (h : Stark.shapeOkWith qlog sys P = true) :
     P.active.size = sys.circuits.size ∧ P.logDegrees.size = (activeIndices P.active).length ∧
       P.preprocessedOpened.size = (sys.preprocessedIndices.toList.filter Option.isSome).length ∧
       P.stage1Opened.size = (activeIndices P.active).length := by
@@ -356,7 +356,7 @@ key relation, CertiFRI's `shapeOk`, and claimed values at `z₀` related to Cert
 theorem stage1ClaimsRel_of_pinnedWith {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     {p : StarkWire.ShardProof} {P : Wire.ShardProof} (hP : ShardRel p P)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (hsh : Stark.shapeOkWith qlog sys P = true)
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} (hsh : Stark.shapeOkWith qlog sys P = true)
     (hsc : (selectActiveCircuits m.circuits p.active).ok = 1)
     (hsp : (selectActivePrep m.prepIndices p.active).ok = 1)
     {pinsM : ExtGlListList} {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)

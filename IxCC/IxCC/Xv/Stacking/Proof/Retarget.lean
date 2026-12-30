@@ -217,16 +217,18 @@ theorem run_withMain {p : LProgram} {layouts : List FrameLayout} {reps : FunId â
                         rename_i main' c8'
                         obtain rfl : main' = w := Option.some.inj (c8'.symm.trans hw)
                         cases h
-                        have hsz : (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray.size < 2 ^ 32 := by
+                        have hsz : (exitGroup 0 ++ wc'.flatten ++ fc'.flatten ++ externBlockList (usedExterns p)).toArray.size < 2 ^ 32 := by
                           have := c9
                           simp only [X86.Program.wellFormedK, Bool.and_eq_true, decide_eq_true_eq] at this
                           simpa using this.1.1.2
-                        have hb' : main'.start < (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray.size := hb
-                        have hwf' : ({ blocks := (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray, entry := UInt32.ofNat main'.start } : X86.Program).wellFormedK = true := by
+                        have hb' : main'.start < (exitGroup 0 ++ wc'.flatten ++ fc'.flatten ++ externBlockList (usedExterns p)).toArray.size := hb
+                        have hwf' : ({ blocks := (exitGroup 0 ++ wc'.flatten ++ fc'.flatten ++ externBlockList (usedExterns p)).toArray, entry := UInt32.ofNat main'.start } : X86.Program).wellFormedK = true := by
                           refine wellFormedK_withEntry c9 ?_
                           show (UInt32.ofNat main'.start).toNat < _
                           rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
                           exact hb'
+                        have hix : usedExterns { funcs := p.funcs, main := g, externs := p.externs } = usedExterns p := rfl
+                        rw [hix]
                         rw [ite_eq_left_iff.mpr (fun h => absurd hwf' h)]
                         rfl
                       case h_2 hne => exact (hne w hw).elim

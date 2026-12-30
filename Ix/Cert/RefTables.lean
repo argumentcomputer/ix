@@ -362,7 +362,7 @@ theorem internRef_ok {address : Address} {context : CompileEnv × BlockEnv} {bef
   have h₂ := congrArg BlockState.blockBlobs frame
   have h₃ := congrArg BlockState.blockNameToAddr frame
   refine ⟨?_, h₂, by simp only [bindingView]; exact h₃⟩
-  by_cases wide : address.hash.size = 32
+  by_cases wide : address.hash.size = 64
   case neg =>
     obtain ⟨e, h⟩ := Interning.internRef_narrow address context before wide
     rw [h] at ran
@@ -751,7 +751,7 @@ theorem Holds.mutConsts (sources : List MutConst) (cov : ∀ c ∈ sources, MutC
 
 /-! ## The block finishers: the block's table is the state's -/
 
-theorem build_refs {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo} {refs : Array Address}
+theorem build_refs {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo} {refs : Array Address}
     {univs : Array Ixon.Univ} {c : Ixon.Constant} (h : buildConstantWithSharing limits info refs univs = .ok c) :
     c.refs = refs :=
   (SharingRoots.build_roots (md := .anon) limits info refs univs c h).2.1
@@ -779,7 +779,7 @@ theorem Holds.finishInductiveFamily (source : InductiveVal) (ind : Ixon.Inductiv
   have refs := build_refs built
   exact ⟨hI, refs⟩
 
-theorem mutual_refs {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem mutual_refs {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult} {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes payloads metas cache = .ok out) :
@@ -841,31 +841,31 @@ theorem Triple.collect (ctxKey : Address) (mutCtx : MutCtx) (params : List Ix.Na
   induction e with
   | bvar index hash =>
     rintro ⟨refs, univs, seen⟩ _
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.returns fun _ _ _ h => h
   | fvar name hash =>
     rintro ⟨refs, univs, seen⟩ _
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.throw _
   | mvar name hash =>
     rintro ⟨refs, univs, seen⟩ _
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.throw _
   | sort level hash =>
     rintro ⟨refs, univs, seen⟩ _
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.bind (Frame.triple (Frame.compileUniv level)) fun _ => Triple.returns fun _ _ _ h => h
   | const name levels hash =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · refine Triple.bind (Frame.triple (Frame.univs levels.toList univs)) fun _ => ?_
@@ -875,28 +875,28 @@ theorem Triple.collect (ctxKey : Address) (mutCtx : MutCtx) (params : List Ix.Na
       · exact Triple.returns fun _ _ _ h => h
   | app fn arg hash ihf iha =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.bind (Triple.pre (ihf _ fun env m r => cov env m (.appF r)) fun _ _ _ h => h) fun acc =>
         iha acc fun env m r => cov env m (.appA r)
   | lam name type body info hash iht ihb =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.bind (Triple.pre (iht _ fun env m r => cov env m (.lamT r)) fun _ _ _ h => h) fun acc =>
         ihb acc fun env m r => cov env m (.lamB r)
   | forallE name type body info hash iht ihb =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.bind (Triple.pre (iht _ fun env m r => cov env m (.allT r)) fun _ _ _ h => h) fun acc =>
         ihb acc fun env m r => cov env m (.allB r)
   | letE name type value body nonDep hash iht ihv ihb =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.bind (Triple.pre (iht _ fun env m r => cov env m (.letT r)) fun _ _ _ h => h) fun acc =>
@@ -904,7 +904,7 @@ theorem Triple.collect (ctxKey : Address) (mutCtx : MutCtx) (params : List Ix.Na
           ihb acc' fun env m r => cov env m (.letB r)
   | lit literal hash =>
     rintro ⟨refs, univs, seen⟩ _
-    rw [collectExprTablesStructural]
+    rw [Ix.CompileM.collectExprTablesStructural.eq_def]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · cases literal
@@ -912,13 +912,13 @@ theorem Triple.collect (ctxKey : Address) (mutCtx : MutCtx) (params : List Ix.Na
       · exact Triple.bind (Triple.blob _) fun _ => Triple.returns fun _ _ _ h => h.1.push (.inr h.2)
   | mdata data inner hash ih =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.pre (ih _ fun env m r => cov env m (.mdata r)) fun _ _ _ h => h
   | proj name field struct hash ih =>
     rintro ⟨refs, univs, seen⟩ cov
-    rw [collectExprTablesStructural]
+    rw [collectExprTablesStructural]; dsimp only
     split
     · exact Triple.returns fun _ _ _ h => h
     · exact Triple.bind (Triple.lookup name) fun a => Triple.pre (ih _ fun env m r => cov env m (.projStruct r))

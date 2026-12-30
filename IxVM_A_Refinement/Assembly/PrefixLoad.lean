@@ -69,7 +69,8 @@ theorem hashedCollision_subEnv_to_view {V : IxVM.Refinement.View} {extra : List 
     (hcol : IxVM.Refinement.View.HashedCollision { env := subEnv E₀ Keep supp } [] calls) :
     V.HashedCollision extra calls := by
   rcases hcol with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
+    ⟨held, bytes, hsrc, hh, hne, hpk⟩
   · refine Or.inl ⟨x, held, bytes, ?_, hh, hne, hblk⟩
     rcases hsrc with hpre | ⟨hmem, -⟩ | hh_held
     · rcases subEnv_preimage_to_view hload hsupp hpre with hv | hh' | ⟨hex, hblk_held, -⟩
@@ -88,10 +89,14 @@ theorem hashedCollision_subEnv_to_view {V : IxVM.Refinement.View} {extra : List 
     · exact Or.inr (Or.inr hh_held)
   · rcases hsrc with hpre | hh
     · rcases subEnv_preimage_to_view hload hsupp hpre with hv | ⟨hh', -⟩ | ⟨-, -, hne⟩
-      · exact Or.inr (Or.inr ⟨bytes, Or.inl hv, hpad⟩)
-      · exact Or.inr (Or.inr ⟨bytes, Or.inr hh', hpad⟩)
+      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inl hv, hpad⟩))
+      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh', hpad⟩))
       · exact absurd rfl hne
-    · exact Or.inr (Or.inr ⟨bytes, Or.inr hh, hpad⟩)
+    · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hpad⟩))
+  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, ?_, hh, hne, hpk⟩))
+    rcases hsrc with hmem | hh_held
+    · cases hmem
+    · exact Or.inr hh_held
 
 /-- **`Core.Good` on `subEnv E₀ Keep supp`** from `¬ V.HashedCollision extra calls` and
 `Bounded calls`. -/

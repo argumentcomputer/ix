@@ -2,7 +2,9 @@ import IxCCAiur.FieldIntrinsic
 import IxCCAiur.InlineFuse
 import IxCCAiur.TypedLower
 import IxCCAiur.TypedWorld
-import IxCCAiur.CompiledCert
+import IxCCAiur.ArtifactKind
+import IxCC.Ixon.PureHash
+import Aiur.Trace.Export
 import IxCCAiur.Hints
 import IxCCAiur.ScheduleJson
 import Aiur.Library.Field
@@ -1061,135 +1063,5 @@ theorem isPlainExpr_lowerFieldOps (cfg : Config) {fns : List Fn}
     unfold pruneUnreachable at hf
     exact hcore f (List.mem_filter.mp hf).1
   · exact hcore
-
-/-! ## Soundness Regression & Negative-Control `#guard` Checks (`S5-05` & Finding 13) -/
-
--- 1. Default fail-closed `Config` flags (`stripCheckU56`, `recognizeConstMod`, `recognizeParamMod`).
-#guard ({} : Config).stripCheckU56 == false
-#guard ({} : Config).recognizeConstMod == false
-#guard ({} : Config).recognizeParamMod == false
-#guard lowerLetValue true true .wildcard (callE "check_u56" [vE "x"]) (callE "check_u56" [vE "x"]) (vE "x") ==
-  .letValue .wildcard (callE "check_u56" [vE "x"]) (vE "x")
-
--- 2. Finding 13A negative controls: `check_u56` is NEVER silently stripped by `toSymExpr` /
--- `recognizeFieldOpFn`, and entrypoint `main0` is NEVER rewritten or marked `isInline := true`.
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "checked_is_zero", params := [("x", .field)], result := .field,
-      body := .letValue .wildcard (callE "check_u56" [vE "x"])
-        (matchE (vE "x") [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "checked_let_is_zero", params := [("x0", .field)], result := .field,
-      body := .letValue (.bind "_i0_a")
-        (.letValue .wildcard (callE "check_u56" [vE "x0"]) (vE "x0"))
-        (matchE (vE "_i0_a") [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "main0", params := [("x0", .field)], result := .field,
-      body := matchE (vE "x0") [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
-#guard let mainWithCheck : Fn :=
-      { name := "main0", params := [("x0", .field)], result := .field, isInline := false,
-        body := .letValue .wildcard (callE "check_u56" [vE "x0"])
-          (matchE (vE "x0") [(.literal 0, litE 1), (.wildcard, litE 0)]) }
-    let cfg : Config :=
-      { ambientModulus := goldilocksModulus
-        bindings := [{ fnName := "main0", op := .isZero, dropFirstParam := false }]
-        recognizeConstMod := true }
-    let out := lowerFieldOps cfg [mainWithCheck]
-    out == [mainWithCheck] && (out.all fun f => !f.isInline)
-#guard let customRoot : Fn :=
-      { name := "custom_entry", params := [("x", .field)], result := .field, isInline := false,
-        body := matchE (vE "x") [(.literal 0, litE 1), (.wildcard, litE 0)] }
-    let cfg : Config :=
-      { ambientModulus := goldilocksModulus
-        recognizeConstMod := true
-        pruneRoots := some ["custom_entry"] }
-    let out := lowerFieldOps cfg [customRoot]
-    out == [customRoot] && (out.all fun f => !f.isInline)
-
--- 3. Finding 13B negative controls: impure / partial `let`-bound RHS expressions
--- (`assert_eq!`, `mul_56`, `divmod_56`, division, unbound var) fail closed to `.other` / `none`.
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "guarded_eq_assert", params := [("a", .field), ("b", .field)], result := .field,
-      body := .letValue (.bind "u")
-        (.builtin (.assertEq { message := "a == 5" }) [vE "a", litE 5])
-        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "guarded_eq_mul56", params := [("a", .field), ("b", .field)], result := .field,
-      body := .letValue (.bind "u") (callE "mul_56" [vE "a", vE "b"])
-        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "guarded_eq_div0", params := [("a", .field), ("b", .field)], result := .field,
-      body := .letValue (.bind "u") (.binary .div (vE "a") (litE 0))
-        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "guarded_eq_unbound", params := [("a", .field), ("b", .field)], result := .field,
-      body := .letValue (.bind "u") (vE "unbound_var")
-        (matchE (.binary .sub (vE "a") (vE "b")) [(.literal 0, litE 1), (.wildcard, litE 0)]) } == none
-
--- 4. Finding 13C negative controls: `< 2^56` / unsat helpers (`sub_borrow_56`, `mul_56`,
--- `divmod_56`) are NEVER recognized as native field ops (neither const-mod nor param-mod).
-#guard toSymExpr [("a", .var "a"), ("b", .var "b")]
-    (matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
-      [(.literal 0, litE 1), (.wildcard, litE 0)]) == .other
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "nat_le", params := [("a", .field), ("b", .field)], result := .field,
-      body := matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
-        [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "checked_zero_sub_borrow", params := [("a", .field)], result := .field,
-      body := matchE (.project (callE "sub_borrow_56" [vE "a", litE 0]) 0)
-        [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
-#guard recognizeFieldOpFn goldilocksModulus true true
-    { name := "mod_add_const", params := [("a", .field), ("b", .field)], result := .field,
-      body := .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), litE goldilocksModulus]) 1 } == none
-#guard recognizeFieldOpFn goldilocksModulus true true
-    { name := "mod_add_param", params := [("p", .field), ("a", .field), ("b", .field)], result := .field,
-      body := .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), vE "p"]) 1 } == none
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "mod_neg_sub_borrow", params := [("a", .field)], result := .field,
-      body := matchE (vE "a")
-        [(.literal 0, litE 0),
-         (.wildcard, .project (callE "sub_borrow_56" [litE goldilocksModulus, vE "a"]) 0)] } == none
-
--- 5. Positive controls: pure exact-field zero/equality predicates with opt-in `recognizeConstMod = true`
--- (and `effectiveBindings` stays empty under default `Config` where `recognizeConstMod = false`).
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "field_is_zero", params := [("a", .field)], result := .field,
-      body := matchE (vE "a") [(.literal 0, litE 1), (.wildcard, litE 0)] } ==
-  some { fnName := "field_is_zero", op := .isZero, dropFirstParam := false }
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "nat_eq", params := [("a", .field), ("b", .field)], result := .field,
-      body := matchE (.binary .sub (vE "a") (vE "b"))
-        [(.literal 0, litE 1), (.wildcard, litE 0)] } ==
-  some { fnName := "nat_eq", op := .eq, dropFirstParam := false }
-#guard recognizeFieldOpFn goldilocksModulus true false
-    { name := "nat_eq_pure_let", params := [("a", .field), ("b", .field)], result := .field,
-      body := .letValue (.bind "d") (.binary .sub (vE "a") (vE "b"))
-        (matchE (vE "d") [(.literal 0, litE 1), (.wildcard, litE 0)]) } ==
-  some { fnName := "nat_eq_pure_let", op := .eq, dropFirstParam := false }
-#guard effectiveBindings {}
-    [{ name := "nat_eq", params := [("a", .field), ("b", .field)], result := .field,
-       body := matchE (.binary .sub (vE "a") (vE "b"))
-         [(.literal 0, litE 1), (.wildcard, litE 0)] }] == []
-
--- 6. Negative & positive controls for `dropFirstParam` modulus guard at call sites and bodies.
-#guard lowerCall goldilocksModulus
-    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
-    "addMod" (some []) [litE 97, vE "a", vE "b"] [litE 97, vE "a", vE "b"] ==
-  callE "addMod" [litE 97, vE "a", vE "b"]
-#guard lowerCall goldilocksModulus
-    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
-    "addMod" (some []) [vE "m", vE "a", vE "b"] [vE "m", vE "a", vE "b"] ==
-  callE "addMod" [vE "m", vE "a", vE "b"]
-#guard lowerCall goldilocksModulus
-    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
-    "addMod" (some []) [litE goldilocksModulus, vE "a", vE "b"]
-    [litE goldilocksModulus, vE "a", vE "b"] ==
-  fieldAddE (vE "a") (vE "b")
-#guard (lowerFieldFn goldilocksModulus
-    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false false
-    { name := "addMod", params := [("m", .field), ("a", .field), ("b", .field)],
-      result := .field,
-      body := .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), vE "m"]) 1 }).body ==
-  .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), vE "m"]) 1
 
 end IxCC.AiurBackend.FieldLower

@@ -269,6 +269,8 @@ private theorem encodeTerminatorK_bytes_length (terminator : Terminator) :
       simp [encodeTerminatorK, rel32K, encodeList_jmpRel32_zero, Stream.terminatorSize]
   | ret =>
       simp [encodeTerminatorK, encodeList_retZO, Stream.terminatorSize]
+  | externBlob k =>
+      simp [encodeTerminatorK, Stream.terminatorSize, ExternBlob.size]
   | branch producer args condition yes no reach =>
       cases reach with
       | rel32 =>
@@ -293,6 +295,8 @@ private theorem encodeTerminatorK_spaced (terminator : Terminator) :
       simp [encodeTerminatorK, rel32K, encodeList_jmpRel32_zero, FixupsSpaced]
   | ret =>
       simp [encodeTerminatorK, encodeList_retZO, FixupsSpaced]
+  | externBlob _ =>
+      simp [encodeTerminatorK, FixupsSpaced]
   | branch producer args condition yes no reach =>
       cases reach with
       | rel32 =>
@@ -661,7 +665,7 @@ private theorem intrinsicRelocations_shift (base : Nat) (fs : List Fixup) :
 private theorem intrinsicRelocations_terminator (t : Terminator) :
     intrinsicRelocations (encodeTerminatorK t).fixups = [] := by
   cases t with
-  | jump _ | tailCall _ | ret => rfl
+  | jump _ | tailCall _ | ret | externBlob _ => rfl
   | branch _ _ _ _ _ reach =>
       cases reach <;> rfl
 
@@ -1367,6 +1371,20 @@ theorem encode_terminatorMatches {checked : Checked} {output : Output}
         (by decide) (by decide)
       simp only [Stream.terminatorMatches, Stream.decodes, Output.ofLists]
       exact beq_iff_eq.mpr hdec
+  | externBlob k =>
+      simp only [hterm, encodeTerminatorK, shiftFixups, List.map_nil,
+        resolveK, Except.ok.injEq, Prod.mk.injEq] at hresMid
+      obtain ⟨rfl, rfl⟩ := hresMid
+      have hlenEq : len = k.size := by simp [len, hterm, Stream.terminatorSize]
+      rw [hslice1, hterm, hlenEq] at hsliceAfter
+      simp only [encodeTerminatorK] at hsliceAfter
+      simp only [Stream.terminatorMatches, Output.ofLists]
+      rw [Stream.bytesMatchList_iff]
+      intro i hi
+      have hiSz : i < k.size := by simpa [ExternBlob.size] using hi
+      have hget := congrArg (fun l => l[i]?) hsliceAfter
+      rw [List.getElem?_take_of_lt hiSz, List.getElem?_drop, List.getElem?_eq_getElem hi] at hget
+      simpa using hget
   | jump target | tailCall target =>
       have hlenEq : len = 5 := by simp [len, hterm, Stream.terminatorSize]
       rw [hlenEq] at hslice1 hsliceAfter
@@ -1712,7 +1730,7 @@ theorem encode_run_with_calls {checked : Checked} {output : Output}
     (execution : run runtime checked fuel machine = after)
     (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ count finalHoles finalState, 0 < count ∧ count ≤ 3 * fuel ∧
+    ∃ count finalHoles finalState, 0 < count ∧ count ≤ maxChain * fuel ∧
       ByteEval.run output.text base count state = .ok finalState ∧
       finalState.rip = returnAddress ∧
       Stream.CoreRelated checked.program base finalHoles []
@@ -1722,16 +1740,16 @@ theorem encode_run_with_calls {checked : Checked} {output : Output}
 
 /-! ## Axiom fences -/
 
-/-- info: 'IxCC.X86.Encode.fallValid_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.fallValid_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.fallValid_sound
 
-/-- info: 'IxCC.X86.Encode.encode_textLength' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encode_textLength' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encode_textLength
 
-/-- info: 'IxCC.X86.Encode.encode_offsets' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encode_offsets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encode_offsets
 
-/-- info: 'IxCC.X86.Encode.encode_relocations' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Encode.encode_relocations' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Encode.encode_relocations
 
 /-- info: 'IxCC.X86.Encode.encode_instructionMatches' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -1,11 +1,4 @@
-import Ix.Cert.IxVMBridge.Imported
-import Ix.Cert.IxVMBridge.TwoRun
-import Ix.Cert.IxVMBridge.Adapt
-import Ix.Cert.IxVMBridge.Messages
-import Ix.Cert.IxVMBridge.Budget
-import Ix.Cert.IxVMBridge.ShardedRom
-import Ix.Cert.IxVMBridge.ShardedCheckMemo
-import Ix.Cert.IxVMBridge.ClaimsBytes
+import Ix.Cert.IxVMBridge.KeyGraph
 import IxVM_A.CompiledCert
 import Ix.IxVM_A.Consistency.TableValid
 
@@ -57,12 +50,12 @@ verification.
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
@@ -120,25 +113,6 @@ structure IxVMLink (key : Key) (sys : System Goldilocks Digest) (T : FixedTrace 
   ctxEmpty : ∀ d, (Depth.system cert.cfg cert.prepared.system).checkContext
     (Erasure.rawROM ⟨[]⟩) (rootOf d) = .ok ()
 
-/-! ## Claims -/
-
-theorem foldl_append_claims (hs : List (CertiFri.Stark.ShardHeader Goldilocks Digest))
-    (acc : Array (Array Goldilocks)) :
-    (hs.foldl (fun acc h => acc ++ h.claims) acc).toList =
-      acc.toList ++ hs.flatMap fun h => h.claims.toList := by
-  induction hs generalizing acc with
-  | nil => simp
-  | cons h t ih => simp [ih]
-
-/-- The base-field claims of a batch are its claims (`batchClaims`, in shard order) read through
-`Goldilocks.toZMod`. -/
-theorem batchClaimsFp_eq (b : Wire.Batch) :
-    batchClaimsFp b.preamble =
-      (batchClaims b).toList.map fun c => c.toList.map Ix.Cert.MultiStark.baseToFp := by
-  simp only [batchClaimsFp, batchClaims, ← Array.foldl_toList, foldl_append_claims,
-    List.nil_append, List.map_flatMap]
-  rfl
-
 /-! ## The deterministic step -/
 
 /-- **An accepted IxVM batch statement gives the circuit statement of `verify_claim(d)`.**
@@ -152,7 +126,7 @@ key's budget, which is below `2 ^ 63` (`hlk`), and carry exactly one claim, the 
 observed derivation of `verify_claim(d)` has calls satisfying `P`. -/
 theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink key sys T idx)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOk key pre = true)
@@ -216,71 +190,6 @@ theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
       hrowsLen hmemo (L.arguments d) L.decoded
   exact ⟨value, heap, calls, hobs, hpc⟩
 
-/-! ## Acceptance in the experiment -/
-
-/-- **A batch accepted in the experiment**: some oracle agreeing with the log `l` makes the pinned
-byte-level verifier of the key's Aiur profile accept the claims, messages and proof bytes `o` for
-the key with root `d`, and the batch passes Ix's batch checks (`batchPolicyOk`, which
-`verifyBatchBytes` runs). -/
-def AcceptedIn (key : Key) (l : Log ByteAns) (d : Digest)
-    (o : ByteArray × ByteArray × ByteArray) : Prop :=
-  (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
-    (aiurProfile key).verifyBytesPinnedOf G (encodeKey (keyWith key d)) o.1 o.2.1 o.2.2 = true) ∧
-  batchPolicyOk key o.2.1 o.2.2 = true
-
-/-- **What an accepted batch gives the deterministic step**: its preamble passes the message
-policy and the row bound, its trace heights the height and two-adicity checks, its lookup rows
-the key's budget (below `2 ^ 63`), and its claims are the claims the claims bytes decode to. -/
-theorem facts_of_accepted {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} (hks : key.toPinnedSystem = some sys)
-    (hroot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
-    (hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d))
-    (hfixed : sys.FixedOk)
-    {G : DomainSep.KeyedInput → Digest} {d : Digest} {o : ByteArray × ByteArray × ByteArray}
-    (hacc : (aiurProfile key).verifyBytesPinnedOf G (encodeKey (keyWith key d)) o.1 o.2.1 o.2.2
-      = true)
-    (hpol : batchPolicyOk key o.2.1 o.2.2 = true) :
-    let pre := (pinnedBatchOf o.2.2).batch.preamble
-    messagesOk key pre.headers.size pre.messages = true ∧ batchRowsOk key pre = true ∧
-    (∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
-      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
-    (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
-    (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
-  have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
-    VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
-  have hheights := VerifyBytesPinnedKeyed.heights_of_verifyBytesPinnedOf hdecK hsys hacc
-  have htwo := VerifyBytesPinnedKeyed.twoAdic_of_verifyBytesPinnedOf hdecK hsys hfixed hacc
-  obtain ⟨-, -, key', sys', expected, msgs, pb, hk', hs', -, hc, hm, hb, -, hchk, hcl, hms, -⟩ :=
-    Profile.verifyBytesPinnedOf_accepts hacc
-  rw [hdecK d] at hk'
-  cases hk'
-  rw [hsys d] at hs'
-  cases hs'
-  have hpb : pinnedBatchOf o.2.2 = pb := by simp [pinnedBatchOf, hb]
-  simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
-  obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
-  simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := Stark.Admissible.rowBudgetOk_spec hchk.1.2
-  have hbs : Ix.Cert.MultiStark.Pinned.pinnedBuild key = some sys := by
-    unfold Key.toPinnedSystem at hks
-    split at hks
-    · exact hks
-    · cases hks
-  refine ⟨?_, ?_, hheights, htwo, ?_, ?_⟩
-  · rw [hpb, hms]; exact hmsg
-  · rw [hpb]; exact hrows
-  · rw [aiurProfile_bounds hbs] at hlk
-    have := lookupRowsBudget_lt sys (aiurSizeBounds key)
-    rw [hpb]
-    exact lt_of_le_of_lt (Nat.add_le_add_right hlk 1) this
-  · rintro idx dd ⟨cc, hdc, hcc⟩
-    rw [hc] at hdc
-    cases hdc
-    rw [hpb, batchClaimsFp_eq, hcl]
-    simp [hcc]
-
 /-! ## The two-run statement -/
 
 /-- **The consumer statement of two runs**: some observed derivation of `verify_claim(dB)` (the
@@ -296,8 +205,8 @@ def Consumer2 (dA dB : Digest8) : Prop :=
 /-- **Two statements of the circuit give the consumer statement.** -/
 theorem consumer2_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink key sys T idx)
-    (hcc : IxVM.Consistency.CircuitComposed.{0}) {B : CertiFri.Stark.BatchBounds}
-    {preB preA : CertiFri.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
+    (hcc : IxVM.Consistency.CircuitComposed.{0}) {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
     (hB : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preB)
     (hA : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preA)
     (fB : messagesOk key preB.headers.size preB.messages = true ∧ batchRowsOk key preB = true ∧
@@ -354,7 +263,7 @@ theorem ixvm_two_run_soundness {vkBytes : ByteArray} {key : Key}
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true →
         batchPolicyOk key (proofMessagesBytes proofBytes) proofBytes = true ∧
-        (aiurProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest vkBytes claimsBytes
+        (aiurProfile key).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest vkBytes claimsBytes
           (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (G : DomainSep.KeyedInput → Digest) (claimsBytes messagesBytes proofBytes : ByteArray),
       (aiurProfile key).verifyBytesPinnedOf G vkBytes claimsBytes messagesBytes proofBytes =
@@ -392,7 +301,7 @@ theorem ixvm_two_run_soundness {vkBytes : ByteArray} {key : Key}
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hreal, hcongr, hkd, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (aiurProfile key).verifyBytesPinnedOf

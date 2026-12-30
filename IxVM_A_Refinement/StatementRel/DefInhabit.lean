@@ -57,10 +57,12 @@ def defBytes : List UInt8 :=
   [208, 1, 0, 32, 0, 32, 1, 0, 2] ++ natAddr.hash.data.toList ++ zeroAddr.hash.data.toList ++
     [0, 0]
 
-/-- The BLAKE3 hash of the record's bytes. -/
+/-- The 64-byte `B2M16` hash of the record's bytes. -/
 def defAddrBytes : List UInt8 :=
-  [152, 12, 1, 57, 249, 159, 232, 66, 238, 178, 208, 163, 128, 212, 71, 251, 245, 147, 236,
-   169, 172, 28, 73, 166, 87, 231, 184, 143, 238, 90, 235, 21]
+  [72, 136, 222, 9, 213, 154, 104, 92, 67, 124, 6, 178, 250, 109, 167, 235,
+   18, 219, 179, 231, 5, 97, 84, 237, 48, 235, 224, 247, 208, 219, 22, 111,
+   71, 73, 225, 40, 31, 21, 171, 111, 55, 145, 78, 2, 14, 179, 50, 136,
+   25, 12, 166, 242, 151, 146, 154, 25, 93, 69, 93, 211, 212, 140, 104, 88]
 
 /-- **The record's address.** -/
 def defAddr : _root_.Address := mkAddr defAddrBytes
@@ -82,7 +84,9 @@ theorem defAddr_hash : Address.blake3Pure (Ixon.serConstant defRecord) = defAddr
   have h := admissionHash_of_checkHashChunks defHash_ok
   have hf : [defBytes].flatten = defBytes := by simp
   rw [hf] at h
-  rw [defRecord_ser.1, ← Address.admissionHash_eq]
+  rw [defRecord_ser.1]
+  change Address.b2m16Pure ⟨defBytes.toArray⟩ = defAddr
+  rw [← Address.admissionHash_eq]
   exact h
 
 theorem defRecord_exact : Ixon.deConstantExact (Ixon.serConstant defRecord) = .ok defRecord :=
@@ -446,11 +450,12 @@ theorem def_stored : ∀ a, (∃ ci₀, Reads committedDefaultRoleTable defStore
 
 /-- **The default table is valid, in the public sense, on the basis and quotient groups,
 with a definition in the store and in the environment.** The definition is stored as its
-record declares it, by a real reading. -/
-theorem tableShape_def :
+record declares it, by a real reading. Takes `hall` explicitly (Lean `v4.37.1` removed the five
+`compilerTrust` roles from `Init.Core`). -/
+theorem tableShape_def (hall : AllBound committedDefaultRoleTable) :
     TableShape.{u} committedDefaultRoleTable (fun g => g < 6) defStore defEnv := {
-  needsClosed := (tableShape_store.{u}).needsClosed
-  bound := (tableShape_store.{u}).bound
+  needsClosed := (tableShape_store.{u} hall).needsClosed
+  bound := (tableShape_store.{u} hall).bound
   prelude := preludePinned_default
   literals := committedDefaultRoleTable_literalSupportBound
   hashed := def_hashed

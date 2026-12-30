@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.RecursionBytes
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriProofs.P3.ByteLinkPinnedFixed
+import CryptixProofs.CertiFRI.P3.ByteLinkPinnedFixed
 
 set_option autoImplicit false
 
@@ -64,7 +64,7 @@ fresh query, `Acc` holds, and the extracted witness of `V'` is valid only if `Go
 
 namespace Ix.Cert.Aggr.Recursion
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 variable {X : Type} {Y : X → Type} [DecidableEq X] {Node : Type}
 
@@ -534,9 +534,9 @@ theorem knowledgeSoundAfter_gate {K : Type} {setup : OracleComp Y K} {V : RomVer
 
 section Pinned
 
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3 CertiFri.Stark
-  CertiFri.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Stark
+  Cryptix.CertiFRI.Exec.Stark
 
 /-- A node of the recursive tree at the byte level: verifying key, claims and proof. -/
 abbrev ByteNode : Type := ByteArray × ByteArray × ByteArray
@@ -678,7 +678,7 @@ theorem verifyBytesPinnedOf_of_pinnedBatchCheckOf {P : Profile}
 def RootIs (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (s : Log ByteAns)
     (k : Digest) : Prop :=
   ∀ G : DomainSep.KeyedInput → Digest, (∀ x y, s.dlookup x = some y → G x = y) →
-    CertiFri.Merkle.root (baseHasherOf .v6Batch G) (fixedMatsF starkModel sys T) = k
+    Cryptix.CertiFRI.Merkle.root (baseHasherOf .v6Batch G) (fixedMatsF starkModel sys T) = k
 
 /-- After the key generation, the generated root is the root of the fixed traces under every
 oracle agreeing with the log. -/

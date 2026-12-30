@@ -21,7 +21,7 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.run_sim
 
-/-- info: 'IxCC.Fir.Proof.vr_obs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.vr_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.vr_obs
 
 /-- info: 'IxCC.Fir.Proof.anf_run_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -41,13 +41,13 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.anf_run_over' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.anf_run_over
 
-/-- info: 'IxCC.Fir.Proof.applyN_vr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.applyN_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.applyN_vr
 
 /-- info: 'IxCC.Sem.entryRun_exact' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Sem.entryRun_exact
 
-/-- info: 'IxCC.Sem.entryRun_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.entryRun_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.entryRun_mono
 
 /-! The simulation at every clock (`Fir.Proof.Sim`): the step over Anf terms and `case` alternatives, calls, tail calls through ticks. -/
@@ -67,136 +67,136 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.setting_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.setting_of
 
-/-- info: 'IxCC.Fir.Proof.returnsTop_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.returnsTop_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.returnsTop_spec
 
 /-! Clock monotonicity of Fir evaluation (`Fir.Proof.Mono`). -/
 
-/-- info: 'IxCC.Fir.eval_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_mono
 
-/-- info: 'IxCC.Fir.evalAlts_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalAlts_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalAlts_mono
 
-/-- info: 'IxCC.Fir.evalCall_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalCall_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalCall_mono
 
-/-- info: 'IxCC.Fir.callFun_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.callFun_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.callFun_mono
 
-/-- info: 'IxCC.Fir.jumpTo_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.jumpTo_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.jumpTo_mono
 
-/-- info: 'IxCC.Fir.run_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.run_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.run_mono
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Unfold`. -/
 
-/-- info: 'IxCC.Fir.evalAlts_cons' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalAlts_cons' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalAlts_cons
 
-/-- info: 'IxCC.Fir.evalAlts_nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalAlts_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalAlts_nil
 
-/-- info: 'IxCC.Fir.evalArgs_cons' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalArgs_cons' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalArgs_cons
 
-/-- info: 'IxCC.Fir.evalArgs_length' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalArgs_length' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalArgs_length
 
-/-- info: 'IxCC.Fir.evalArgs_nil' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalArgs_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalArgs_nil
 
-/-- info: 'IxCC.Fir.evalCall_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalCall_eq
 
-/-- info: 'IxCC.Fir.evalCall_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalCall_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalCall_of
 
-/-- info: 'IxCC.Fir.evalRhs_arg' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalRhs_arg' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalRhs_arg
 
-/-- info: 'IxCC.Fir.evalRhs_ctor' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalRhs_ctor' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalRhs_ctor
 
-/-- info: 'IxCC.Fir.evalRhs_prim' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalRhs_prim' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalRhs_prim
 
-/-- info: 'IxCC.Fir.evalRhs_proj' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.evalRhs_proj' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.evalRhs_proj
 
-/-- info: 'IxCC.Fir.eval_bindCall' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_bindCall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_bindCall
 
-/-- info: 'IxCC.Fir.eval_bindRhs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_bindRhs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_bindRhs
 
-/-- info: 'IxCC.Fir.eval_bind_arg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_bind_arg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_bind_arg
 
-/-- info: 'IxCC.Fir.eval_bind_ctor' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_bind_ctor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_bind_ctor
 
-/-- info: 'IxCC.Fir.eval_bind_prim' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_bind_prim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_bind_prim
 
-/-- info: 'IxCC.Fir.eval_bind_proj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_bind_proj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_bind_proj
 
-/-- info: 'IxCC.Fir.eval_case' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_case' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_case
 
-/-- info: 'IxCC.Fir.eval_jmp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_jmp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_jmp
 
-/-- info: 'IxCC.Fir.eval_jmp_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_jmp_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_jmp_of
 
-/-- info: 'IxCC.Fir.eval_jp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_jp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_jp
 
-/-- info: 'IxCC.Fir.eval_ret' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_ret' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_ret
 
-/-- info: 'IxCC.Fir.eval_tcall' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_tcall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_tcall
 
-/-- info: 'IxCC.Fir.eval_trap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_trap
 
-/-- info: 'IxCC.Fir.run_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.run_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.run_eq
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Mono`. -/
 
-/-- info: 'IxCC.Fir.Agrees.later' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Agrees.later' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Agrees.later
 
 /-- info: 'IxCC.Fir.Agrees.ofOption' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Fir.Agrees.ofOption
 
-/-- info: 'IxCC.Fir.callFun_agrees_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.callFun_agrees_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.callFun_agrees_of
 
-/-- info: 'IxCC.Fir.evalAlts_agrees' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalAlts_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalAlts_agrees
 
-/-- info: 'IxCC.Fir.evalAlts_agrees_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalAlts_agrees_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalAlts_agrees_of
 
-/-- info: 'IxCC.Fir.evalCall_agrees' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalCall_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalCall_agrees
 
-/-- info: 'IxCC.Fir.evalCall_agrees_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.evalCall_agrees_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.evalCall_agrees_of
 
-/-- info: 'IxCC.Fir.eval_agrees' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_agrees
 
-/-- info: 'IxCC.Fir.eval_agrees_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.eval_agrees_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.eval_agrees_of
 
-/-- info: 'IxCC.Fir.jump_measure' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.jump_measure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.jump_measure
 
 /-! Every other public theorem of `IxCC.Sem.Forall2`. -/
@@ -210,10 +210,10 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Forall2.drop' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.Forall2.drop
 
-/-- info: 'IxCC.Sem.Forall2.get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Forall2.get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Forall2.get
 
-/-- info: 'IxCC.Sem.Forall2.get'' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.Forall2.get'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.Forall2.get'
 
 /-- info: 'IxCC.Sem.Forall2.length' depends on axioms: [propext] -/
@@ -239,31 +239,31 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.VR.brecOn_1' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.VR.brecOn_1
 
-/-- info: 'IxCC.Fir.Proof.asCtor_arity' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.asCtor_arity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.asCtor_arity
 
-/-- info: 'IxCC.Fir.Proof.asCtor_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.asCtor_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.asCtor_rel
 
-/-- info: 'IxCC.Fir.Proof.natArgs_rel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.natArgs_rel' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.natArgs_rel
 
 /-- info: 'IxCC.Fir.Proof.ofKey_key' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.ofKey_key
 
-/-- info: 'IxCC.Fir.Proof.pinOk_listed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.pinOk_listed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.pinOk_listed
 
-/-- info: 'IxCC.Fir.Proof.pinOk_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.pinOk_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.pinOk_some
 
-/-- info: 'IxCC.Fir.Proof.pinsOk_parts' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.pinsOk_parts' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.pinsOk_parts
 
-/-- info: 'IxCC.Fir.Proof.primResult_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.primResult_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.primResult_rel
 
-/-- info: 'IxCC.Fir.Proof.sem_bool' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.sem_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.sem_bool
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Lowering`. -/
@@ -301,94 +301,94 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.St.fresh_vars' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.St.fresh_vars
 
-/-- info: 'IxCC.Fir.Proof.atomVar_grows' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.atomVar_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atomVar_grows
 
-/-- info: 'IxCC.Fir.Proof.atomVar_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atomVar_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atomVar_inv
 
-/-- info: 'IxCC.Fir.Proof.atom_box' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atom_box' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atom_box
 
-/-- info: 'IxCC.Fir.Proof.atom_lit' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atom_lit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atom_lit
 
-/-- info: 'IxCC.Fir.Proof.atom_var' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atom_var' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atom_var
 
-/-- info: 'IxCC.Fir.Proof.atoms_cons' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atoms_cons' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atoms_cons
 
-/-- info: 'IxCC.Fir.Proof.atoms_length' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atoms_length' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atoms_length
 
-/-- info: 'IxCC.Fir.Proof.atoms_nil' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.atoms_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.atoms_nil
 
 /-- info: 'IxCC.Fir.Proof.except_bind_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.except_bind_ok
 
-/-- info: 'IxCC.Fir.Proof.exp_app' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_app' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_app
 
-/-- info: 'IxCC.Fir.Proof.exp_atom' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_atom' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_atom
 
-/-- info: 'IxCC.Fir.Lower.tailCall_returnsTop' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Lower.tailCall_returnsTop' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Lower.tailCall_returnsTop
 
-/-- info: 'IxCC.Fir.Proof.exp_call' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_call' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_call
 
-/-- info: 'IxCC.Fir.Proof.exp_case' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_case' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_case
 
-/-- info: 'IxCC.Fir.Proof.exp_con' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_con' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_con
 
-/-- info: 'IxCC.Fir.Proof.exp_fn' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_fn' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_fn
 
-/-- info: 'IxCC.Fir.Proof.exp_glob' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_glob' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_glob
 
-/-- info: 'IxCC.Fir.Proof.exp_grows' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.exp_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_grows
 
-/-- info: 'IxCC.Fir.Proof.exp_join' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_join' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_join
 
-/-- info: 'IxCC.Fir.Proof.exp_jump' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_jump' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_jump
 
-/-- info: 'IxCC.Fir.Proof.exp_prim' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_prim' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_prim
 
-/-- info: 'IxCC.Fir.Proof.exp_proj' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_proj' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_proj
 
-/-- info: 'IxCC.Fir.Proof.exp_ret' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_ret' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_ret
 
-/-- info: 'IxCC.Fir.Proof.exp_tick' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_tick' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_tick
 
-/-- info: 'IxCC.Fir.Proof.exp_trap' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exp_trap' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exp_trap
 
-/-- info: 'IxCC.Fir.Proof.exps_cons' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exps_cons' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exps_cons
 
-/-- info: 'IxCC.Fir.Proof.exps_grows' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.exps_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exps_grows
 
-/-- info: 'IxCC.Fir.Proof.exps_nil' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.exps_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.exps_nil
 
-/-- info: 'IxCC.Fir.Proof.function_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.function_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.function_ok
 
-/-- info: 'IxCC.Fir.Proof.functions_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.functions_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.functions_ok
 
 /-- info: 'IxCC.Fir.Proof.le_foldl_max' depends on axioms: [propext] -/
@@ -397,28 +397,28 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.le_foldl_max_of_mem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.le_foldl_max_of_mem
 
-/-- info: 'IxCC.Fir.Proof.lower_fields' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.lower_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lower_fields
 
 /-- info: 'IxCC.Fir.Proof.lower_fun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lower_fun
 
-/-- info: 'IxCC.Fir.Proof.lower_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.lower_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lower_ok
 
-/-- info: 'IxCC.Fir.Proof.opt_grows' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.opt_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.opt_grows
 
-/-- info: 'IxCC.Fir.Proof.opt_none' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.opt_none' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.opt_none
 
-/-- info: 'IxCC.Fir.Proof.opt_some' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.opt_some' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.opt_some
 
-/-- info: 'IxCC.Fir.Proof.tickDepth_ge' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.tickDepth_ge' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.tickDepth_ge
 
-/-- info: 'IxCC.Fir.Proof.tickDepth_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.tickDepth_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.tickDepth_lt
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Env`. -/
@@ -426,7 +426,7 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.EnvR.insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.EnvR.insert
 
-/-- info: 'IxCC.Fir.Proof.EnvR.mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.EnvR.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.EnvR.mono
 
 /-- info: 'IxCC.Fir.Proof.EnvR.push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -435,13 +435,13 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.EnvR.push1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.EnvR.push1
 
-/-- info: 'IxCC.Fir.Proof.JRel.after' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.JRel.after' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.JRel.after
 
-/-- info: 'IxCC.Fir.Proof.JRel.brecOn' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.JRel.brecOn' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.JRel.brecOn
 
-/-- info: 'IxCC.Fir.Proof.JRel.lookup' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.JRel.lookup' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.JRel.lookup
 
 /-- info: 'IxCC.Fir.Proof.atom_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -464,7 +464,7 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.Corr.bindTail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Corr.bindTail
 
-/-- info: 'IxCC.Fir.Proof.Corr.charge' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Corr.charge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Corr.charge
 
 /-- info: 'IxCC.Fir.Proof.Corr.congr' does not depend on any axioms -/
@@ -500,10 +500,10 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.Corr.trapv' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Corr.trapv
 
-/-- info: 'IxCC.Fir.Proof.Corr.weaken' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Corr.weaken' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Corr.weaken
 
-/-- info: 'IxCC.Fir.Proof.EnvR.arm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.EnvR.arm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.EnvR.arm
 
 /-- info: 'IxCC.Fir.Proof.projections_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -511,28 +511,28 @@ verbatim. -/
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Sim`. -/
 
-/-- info: 'IxCC.Fir.Proof.Setting.ctors' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Setting.ctors' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Setting.ctors
 
-/-- info: 'IxCC.Fir.Proof.Setting.depth' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Setting.depth' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Setting.depth
 
-/-- info: 'IxCC.Fir.Proof.Setting.funs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Setting.funs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Setting.funs
 
-/-- info: 'IxCC.Fir.Proof.Setting.known' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Setting.known' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Setting.known
 
-/-- info: 'IxCC.Fir.Proof.Setting.pins' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Setting.pins' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Setting.pins
 
-/-- info: 'IxCC.Fir.Proof.Setting.pos' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Setting.pos' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Setting.pos
 
-/-- info: 'IxCC.Fir.Proof.globVal_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.globVal_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.globVal_eq
 
-/-- info: 'IxCC.Fir.Proof.projVal_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.projVal_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.projVal_rel
 
 /-- info: 'IxCC.Fir.Proof.range_reverse_lt' depends on axioms: [propext, Quot.sound] -/
@@ -540,15 +540,15 @@ verbatim. -/
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Correct`. -/
 
-/-- info: 'IxCC.Fir.Proof.lower_global' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.lower_global' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lower_global
 
-/-- info: 'IxCC.Fir.Proof.vrs_obs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.vrs_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.vrs_obs
 
 /-! Every other public theorem of `IxCC.Sem.Entry`. -/
 
-/-- info: 'IxCC.Sem.ClockMono.runClocked' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.ClockMono.runClocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.ClockMono.runClocked
 
 /-- info: 'IxCC.Sem.Sim.bindStuck' depends on axioms: [propext] -/
@@ -563,7 +563,7 @@ verbatim. -/
 /-- info: 'IxCC.Sem.Sim.okConst' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Sem.Sim.okConst
 
-/-- info: 'IxCC.Sem.runClocked_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Sem.runClocked_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Sem.runClocked_mono
 
 /-! Every other public theorem of `IxCC.Fir.Proof.Lang`. -/
@@ -571,31 +571,31 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.vrs_lits' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.vrs_lits
 
-/-- info: 'IxCC.Fir.lang_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.lang_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.lang_run
 
 /-! DR2 Stage W2: checked word representation soundness (`IxCC.Fir.Proof.Rep`),
 Lam ternary/64-bit word semantics, and zero-alloc limb erasure (`IxCC.Lam.Erase.Limb`). -/
 
-/-- info: 'IxCC.Lam.wordSem_three' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.wordSem_three' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.wordSem_three
 
-/-- info: 'IxCC.Lam.wordSem_lt_u64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.wordSem_lt_u64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.wordSem_lt_u64
 
-/-- info: 'IxCC.Lam.Erase.Limb.primResult_clz64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Limb.primResult_clz64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_clz64
 
-/-- info: 'IxCC.Lam.Erase.Limb.primResult_mulWideLo' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Limb.primResult_mulWideLo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_mulWideLo
 
-/-- info: 'IxCC.Lam.Erase.Limb.primResult_mulWideHi' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Limb.primResult_mulWideHi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_mulWideHi
 
-/-- info: 'IxCC.Lam.Erase.Limb.primResult_divWideQ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Limb.primResult_divWideQ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_divWideQ
 
-/-- info: 'IxCC.Lam.Erase.Limb.primResult_divWideR' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Limb.primResult_divWideR' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_divWideR
 
 /-- info: 'IxCC.Lam.Erase.Limb.primResult_addCarryLo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -610,10 +610,10 @@ Lam ternary/64-bit word semantics, and zero-alloc limb erasure (`IxCC.Lam.Erase.
 /-- info: 'IxCC.Lam.Erase.Limb.primResult_subBorrowOut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_subBorrowOut
 
-/-- info: 'IxCC.Lam.Erase.Limb.primResult_wordToBool' depends on axioms: [propext] -/
+/-- info: 'IxCC.Lam.Erase.Limb.primResult_wordToBool' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Limb.primResult_wordToBool
 
-/-- info: 'IxCC.Fir.Proof.Rep.checkRhs_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.Rep.checkRhs_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Rep.checkRhs_sound
 
 /-- info: 'IxCC.Fir.Proof.Rep.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -622,8 +622,8 @@ Lam ternary/64-bit word semantics, and zero-alloc limb erasure (`IxCC.Lam.Erase.
 /-- info: 'IxCC.Fir.Proof.Rep.run_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Rep.run_sound
 
-/-- info: 'IxCC.Fir.Proof.Rep.evalRepRhs_box_word' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Rep.evalRepRhs_box_word' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Rep.evalRepRhs_box_word
 
-/-- info: 'IxCC.Fir.Proof.Rep.evalRepRhs_unbox_word' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.Rep.evalRepRhs_unbox_word' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Rep.evalRepRhs_unbox_word

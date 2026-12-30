@@ -48,8 +48,8 @@ import AiurTests.U64
 import AiurTests.U32
 import AiurTests.Goldilocks
 import AiurTests.WideFieldEncoding
-import AiurTests.BN254
 import AiurTests.LibraryInterfaces
+import AiurTests.ProdGuards
 import Mathlib.Algebra.Field.Rat
 import Mathlib.Algebra.Field.ZMod
 
@@ -242,3 +242,8 @@ def main : IO Unit := do
   AiurWideFieldEncodingTests.run
   AiurOptimizedTests.run
   AiurMultiStarkSpecTests.run
+  AiurBlake3Vectors.run
+  AiurSourceEvaluationTests.run
+  AiurDepthTests.run
+  AiurFunctionTests.run
+  AiurProdGuardTests.run

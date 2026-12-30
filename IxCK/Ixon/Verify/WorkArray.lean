@@ -59,14 +59,14 @@ theorem bytes_positive_bound (count : Nat) (positive : 0 < count) :
     exact ⟨Progress.refl start valid, by simp⟩
 
 def address : M Address := do
-  let value ← bytes 32
+  let value ← bytes 64
   charged 1 (pure ⟨value⟩)
 
 theorem address_erases : Erases address (Serialize.get : GetM Address) :=
-  (bytes_erases 32).bind fun _ => (pure_erases _).charged 1
+  (bytes_erases 64).bind fun _ => (pure_erases _).charged 1
 
 theorem address_bound : Bound address 16 0 (fun _ => 2) :=
-  (bytes_positive_bound 32 (by decide)).bind fun _ =>
+  (bytes_positive_bound 64 (by decide)).bind fun _ =>
     charged_pure_bound _ _ _ _ _ (by decide)
 
 end Ixon.Verify.Work

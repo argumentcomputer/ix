@@ -117,11 +117,27 @@ def keysField (keysText : String) (name : String) (i : Nat) : Option String :=
   | [line] => (line.splitOn " ")[i]?
   | _ => none
 
-/-- The digest bytes of a 64-hex string, empty if it is absent or malformed. -/
+/-- Decode a 64-hex (32-byte BLAKE3) digest string into raw bytes, or `ByteArray.empty` if absent
+or malformed. -/
 def digestOf (hex? : Option String) : ByteArray :=
-  match hex?.bind fun h => (CertifiedBuild.parseHexDigest64 "digest" h).toOption with
-  | some a => a.hash
+  let hexNibble (c : Char) : Option Nat :=
+    if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+    else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+    else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+    else none
+  match hex? with
   | none => ByteArray.empty
+  | some h =>
+    if h.length != 64 then ByteArray.empty
+    else
+      let cs := h.toList.toArray
+      Id.run do
+        let mut out := ByteArray.emptyWithCapacity 32
+        for i in [:32] do
+          match hexNibble cs[2 * i]!, hexNibble cs[2 * i + 1]! with
+          | some hi, some lo => out := out.push (UInt8.ofNat (hi * 16 + lo))
+          | _, _ => return ByteArray.empty
+        return out
 
 /-- The package digest the keys file pins for `ixvm-c`. -/
 def Pins.pkgDigest (pins : Pins) : ByteArray := digestOf (keysField pins.keysText "ixvm-c" 1)
@@ -138,7 +154,7 @@ authenticated against. -/
 def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
-    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : CertiFri.P3.Wire.Key)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : Cryptix.CertiFRI.P3.Wire.Key)
     (pins : Pins) : List (String × Bool) :=
   let pin := pins.pin
   -- The certified bindings allowlist, as the driver loads and checks it.
@@ -159,11 +175,11 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
   let ptrSlope := CertifiedBuild.activePtrEqSlope fir cert l.resolvedSched plan
   let ptrSlack := CertifiedBuild.activePtrEqSlack fir cert l.resolvedSched plan
   -- The key and the fixed source of the per-chip build.
-  let vkBytes := CertiFri.P3.Wire.encodeKey key
+  let vkBytes := Cryptix.CertiFRI.P3.Wire.encodeKey key
   let bc := Ix.Cert.ProgramBridge.certBytecodeOf pc.cert ex
   let fixedSrc := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val bc
-  let pkgHex := (IxCC.Ixon.Address.blake3Pure pins.packageBytes).toHex
-  let vkHex := (IxCC.Ixon.Address.blake3Pure vkBytes).toHex
+  let pkgHex := Driver.blake3Hex pins.packageBytes
+  let vkHex := Driver.blake3Hex vkBytes
   -- The committed pins: `tools/ixvm-c.pin.json` and the `ixvm-c` lines of `tools/formal-aiur.keys`.
   let pinPkgHex := (pin.getObjValAs? String "package_blake3").toOption
   let keysPkgHex := keysField pins.keysText "ixvm-c" 1
@@ -204,11 +220,11 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
       keysEntry == some entryIdx &&
         (pin.getObjValAs? Nat "entry_index").toOption == some entryIdx),
     ("keys ixvm-c-pin = BLAKE3 of the pin file",
-      keysPinHex == some (IxCC.Ixon.Address.blake3Pure pins.pinText.toUTF8).toHex),
+      keysPinHex == some (Driver.blake3Hex pins.pinText.toUTF8)),
     ("hsys: toPinnedSystem", sys?.isSome),
     ("hdec: decodeKey (encodeKey key) re-encodes to the same bytes",
-      match CertiFri.P3.Wire.decodeKey vkBytes with
-      | some k => (CertiFri.P3.Wire.encodeKey k).data == vkBytes.data
+      match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
+      | some k => (Cryptix.CertiFRI.P3.Wire.encodeKey k).data == vkBytes.data
       | none => false),
     ("hkey: Pinned.keyOk", Ix.Cert.MultiStark.Pinned.keyOk key),
     ("hbase: Pinned.keyedBaseOk", Ix.Cert.MultiStark.Pinned.keyedBaseOk key),
@@ -227,10 +243,10 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
       | some sys => Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys
           (Ix.Cert.MultiStark.FixedTables.fixedTrace sys fixedSrc.fixedTables)
       | none => false),
-    (s!"hCount: 2391 inlined functions (got {fnCount})", fnCount == 2391),
+    (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == 1710),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == 5),
-    (s!"hRom: effectiveRomDepthBound = 36791858088640512 (got {rom})",
-      rom == 36791858088640512),
+    (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
+      rom == 29295387810463744),
     ("hbl, hqn, hqpow: logBlowup 2, numQueries ≥ 128, queryPowBits 20",
       key.params.logBlowup == 2 && decide (128 ≤ key.params.numQueries) &&
         key.params.queryPowBits == 20) ]
@@ -242,7 +258,7 @@ def allHold (cs : List (String × Bool)) : Bool := cs.all (·.2)
 def ok (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
-    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : CertiFri.P3.Wire.Key)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : Cryptix.CertiFRI.P3.Wire.Key)
     (pins : Pins) : Bool :=
   allHold (checks ci fr l pc ex key pins)
 

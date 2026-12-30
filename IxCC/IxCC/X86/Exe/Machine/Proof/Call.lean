@@ -82,30 +82,43 @@ theorem step_window {text image : ByteArray} {off : Nat} (hw : ∀ i < text.size
     (hfit : off + text.size ≤ 2 ^ 64) {base : Word} (hbase : base = UInt64.ofNat (fileBase + off))
     {st st' : ByteEval.State} (h : ByteEval.step text base st = .ok st') :
     ByteEval.step image fetchBase st = .ok st' := by
+  have hidxOf : ∀ (hlt : (st.rip - base).toNat < text.size),
+      (st.rip - fetchBase).toNat = off + (st.rip - base).toNat := by
+    intro hlt
+    have he : st.rip - fetchBase = (st.rip - base) + UInt64.ofNat off := by
+      rw [hbase, UInt64.ofNat_add]
+      show st.rip - UInt64.ofNat fileBase = st.rip - (UInt64.ofNat fileBase + UInt64.ofNat off) + UInt64.ofNat off
+      generalize st.rip = r
+      generalize UInt64.ofNat off = o
+      generalize UInt64.ofNat fileBase = b
+      have h1 : r = (r - (b + o)) + (b + o) := (UInt64.sub_add_cancel _ _).symm
+      calc r - b = ((r - (b + o)) + o) + b - b := by
+            rw [UInt64.add_assoc, UInt64.add_comm o b, ← h1]
+        _ = (r - (b + o)) + o := UInt64.add_sub_cancel _ _
+    have hsz : UInt64.size = 2 ^ 64 := rfl
+    have hoff : (UInt64.ofNat off).toNat = off := UInt64.toNat_ofNat_of_lt' (by omega)
+    rw [he, UInt64.toNat_add, hoff, Nat.mod_eq_of_lt (by omega)]
+    omega
   unfold ByteEval.step at h ⊢
+  dsimp only at h ⊢
   cases hd : Decode.decodeAt text (st.rip - base).toNat with
-  | none => rw [hd] at h; cases h
   | some d =>
-    rw [hd] at h
-    have hlt := decodeAt_lt hd
-    have himg := Decode.decodeAt_window (drop_window hw) hd
-    have hidx : (st.rip - fetchBase).toNat = off + (st.rip - base).toNat := by
-      have he : st.rip - fetchBase = (st.rip - base) + UInt64.ofNat off := by
-        rw [hbase, UInt64.ofNat_add]
-        show st.rip - UInt64.ofNat fileBase = st.rip - (UInt64.ofNat fileBase + UInt64.ofNat off) + UInt64.ofNat off
-        generalize st.rip = r
-        generalize UInt64.ofNat off = o
-        generalize UInt64.ofNat fileBase = b
-        have h1 : r = (r - (b + o)) + (b + o) := (UInt64.sub_add_cancel _ _).symm
-        calc r - b = ((r - (b + o)) + o) + b - b := by
-              rw [UInt64.add_assoc, UInt64.add_comm o b, ← h1]
-          _ = (r - (b + o)) + o := UInt64.add_sub_cancel _ _
-      have hsz : UInt64.size = 2 ^ 64 := rfl
-      have hoff : (UInt64.ofNat off).toNat = off := UInt64.toNat_ofNat_of_lt' (by omega)
-      rw [he, UInt64.toNat_add, hoff, Nat.mod_eq_of_lt (by omega)]
-      omega
-    rw [hidx, himg]
-    exact h
+      rw [hd] at h
+      have hlt := decodeAt_lt hd
+      have himg := Decode.decodeAt_window (drop_window hw) hd
+      rw [hidxOf hlt, himg]
+      exact h
+  | none =>
+      rw [hd] at h
+      cases h512 : ByteEval.decodeAvx512At text (st.rip - base).toNat with
+      | none => rw [h512] at h; cases h
+      | some d512 =>
+          rw [h512] at h
+          have hlt := ByteEval.decodeAvx512At_lt h512
+          have himg512 := ByteEval.decodeAvx512At_window (drop_window hw) h512
+          have himgSc := ByteEval.decodeAt_none_of_avx512 himg512
+          rw [hidxOf hlt, himgSc, himg512]
+          exact h
 
 /-- The same for runs. -/
 theorem run_window {text image : ByteArray} {off : Nat} (hw : ∀ i < text.size, image[off + i]? = text[i]?)
@@ -199,18 +212,30 @@ def callExitXmms (object : ByteArray) (name : String) (D : Driver) (args : List 
       | .error _ => D.otherXmm
   | _, _, _ => D.otherXmm
 
+/-- The ZMM register bank a model call leaves when it stops at clock `k`. -/
+def callExitZmms (object : ByteArray) (name : String) (D : Driver) (args : List Word)
+    (bytes : Word → UInt8) (k : Nat) : ZMMRegisters :=
+  match ELFRead.text? object, ELF.symbol? object name,
+      (D.core args bytes).memory.read64? ((D.core args bytes).readReg .rsp) with
+  | some text, some offset, .ok retAddr =>
+      match ObjectEval.runTo text D.base retAddr k ⟨D.core args bytes, D.base + UInt64.ofNat offset, D.flags⟩ with
+      | .ok st => st.core.zmms
+      | .error _ => D.otherZmm
+  | _, _, _ => D.otherZmm
+
 /-- What the process does at a call whose model outcome at clock `k` is `r`:
 for a timeout, `k + 1` steps of the byte machine (so no system call); for a
 value, a resource failure or a trap, it returns within `k + 1` steps with the
-status (and, for a value, the value in `rdx`, the model's bytes, and its XMM
+status (and, for a value, the value in `rdx`, the model's bytes, and its XMM/ZMM
 registers); in each case, or it faults on a memory access first; for stuck,
 nothing. -/
 def Lifts (image : ByteArray) (D : Driver) (bytes : Word → UInt8) (s : ByteEval.State) (k : Nat)
-    (exitXmms : XMMRegisters) : Result (Word × Memory) → Prop
+    (exitXmms : XMMRegisters) (exitZmms : ZMMRegisters := D.otherZmm) : Result (Word × Memory) → Prop
   | .timeout => (∃ s', ByteEval.run image fetchBase (k + 1) s = .ok s') ∨ FaultsWithin image s (k + 1)
   | .stuck => True
   | .ok (w, mem) => (∃ m s', m ≤ k + 1 ∧ ByteEval.run image fetchBase m s = .ok s' ∧ Returned D bytes 0 s' ∧
-      s'.core.readReg .rdx = w ∧ s'.core.memory.bytes = mem.bytes ∧ s'.core.xmms = exitXmms) ∨
+      s'.core.readReg .rdx = w ∧ s'.core.memory.bytes = mem.bytes ∧ s'.core.xmms = exitXmms ∧
+      s'.core.zmms = exitZmms) ∨
       FaultsWithin image s (k + 1)
   | .resource f => (∃ m s', m ≤ k + 1 ∧ ByteEval.run image fetchBase m s = .ok s' ∧
       Returned D bytes (ObjectEval.Resource.code f) s') ∨ FaultsWithin image s (k + 1)
@@ -218,7 +243,8 @@ def Lifts (image : ByteArray) (D : Driver) (bytes : Word → UInt8) (s : ByteEva
       FaultsWithin image s (k + 1)
 
 theorem Lifts.of_faults {image : ByteArray} {D : Driver} {bytes : Word → UInt8} {s : ByteEval.State} {k : Nat}
-    {exitXmms : XMMRegisters} (h : FaultsWithin image s (k + 1)) : ∀ r, Lifts image D bytes s k exitXmms r
+    {exitXmms : XMMRegisters} {exitZmms : ZMMRegisters} (h : FaultsWithin image s (k + 1)) :
+    ∀ r, Lifts image D bytes s k exitXmms exitZmms r
   | .timeout => .inr h
   | .stuck => trivial
   | .ok _ => .inr h
@@ -321,8 +347,8 @@ theorem call_lifts {object image text : ByteArray} {textOffset : Nat}
     (hcall : CallsTo image s (D.base + UInt64.ofNat offset)) (hret : D.ret = s.rip + 5)
     (hregs : ∀ r, r ≠ .rsp → s.core.readReg r = (D.core args bytes).readReg r)
     (hrsp : s.core.readReg .rsp = D.sp + 8) (hbytes : s.core.memory.bytes = bytes)
-    (hflags : s.flags = D.flags) (hxmms : s.core.xmms = D.otherXmm) (k : Nat) :
-    Lifts image D bytes s k (callExitXmms object name D args bytes k)
+    (hflags : s.flags = D.flags) (hxmms : s.core.xmms = D.otherXmm) (hzmms : s.core.zmms = D.otherZmm) (k : Nat) :
+    Lifts image D bytes s k (callExitXmms object name D args bytes k) (callExitZmms object name D args bytes k)
       (ObjectEval.call object name D.base (D.core args bytes) D.flags k) := by
   have hslot : (D.core args bytes).memory.read64? ((D.core args bytes).readReg .rsp) = .ok D.ret :=
     mem_slot hD bytes
@@ -335,11 +361,11 @@ theorem call_lifts {object image text : ByteArray} {textOffset : Nat}
     rfl
   rw [hmodel]
   have hstep := call_step hcall
-  obtain ⟨⟨regs, ⟨b, R, W⟩, xmms⟩, rip, fl⟩ := s
-  simp only at hbytes hflags hxmms hrsp hret hstep
-  subst hbytes hflags hxmms
+  obtain ⟨⟨regs, ⟨b, R, W⟩, xmms, zmms⟩, rip, fl⟩ := s
+  simp only at hbytes hflags hxmms hzmms hrsp hret hstep
+  subst hbytes hflags hxmms hzmms
   have hrsp8 : regs .rsp - 8 = D.sp := by
-    change Core.readReg { registers := regs, memory := ⟨b, R, W⟩, xmms := D.otherXmm } .rsp - 8 = D.sp
+    change Core.readReg { registers := regs, memory := ⟨b, R, W⟩, xmms := D.otherXmm, zmms := D.otherZmm } .rsp - 8 = D.sp
     rw [hrsp]
     exact UInt64.add_sub_cancel _ _
   simp only [Core.readReg] at hstep hrsp8
@@ -365,7 +391,7 @@ theorem call_lifts {object image text : ByteArray} {textOffset : Nat}
       · simp only [Registers.set, beq_iff_eq, hr, ite_false]
         exact hregs r hr
     have hp₁ : ({
-          core := { ({ registers := regs, memory := ⟨b, R, W⟩, xmms := D.otherXmm } : Core).setReg .rsp D.sp with memory := m₁ }
+          core := { ({ registers := regs, memory := ⟨b, R, W⟩, xmms := D.otherXmm, zmms := D.otherZmm } : Core).setReg .rsp D.sp with memory := m₁ }
           rip := D.base + UInt64.ofNat offset
           flags := D.flags } : ByteEval.State) =
         (⟨D.core args b, D.base + UInt64.ofNat offset, D.flags⟩ : ByteEval.State).withPerms R W := by
@@ -380,8 +406,10 @@ theorem call_lifts {object image text : ByteArray} {textOffset : Nat}
       have hfr := ByteAgree.run_frame j hj
       have hexitXmm : callExitXmms object name D args b k = st.core.xmms := by
         simp only [callExitXmms, htext, hsym, hslot, hrun]
+      have hexitZmm : callExitZmms object name D args b k = st.core.zmms := by
+        simp only [callExitZmms, htext, hsym, hslot, hrun]
       rcases ByteAgree.OkOrF.cases hproc with hok | ⟨f, herr⟩
-      · have hrun' : ByteEval.run image fetchBase (j + 1) ⟨⟨regs, ⟨b, R, W⟩, D.otherXmm⟩, rip, D.flags⟩ =
+      · have hrun' : ByteEval.run image fetchBase (j + 1) ⟨⟨regs, ⟨b, R, W⟩, D.otherXmm, D.otherZmm⟩, rip, D.flags⟩ =
             .ok (st.withPerms R W) := by
           rw [run_succ hstep]
           exact hok
@@ -403,7 +431,7 @@ theorem call_lifts {object image text : ByteArray} {textOffset : Nat}
             by_cases h0 : st.core.readReg .rax = 0
             · rw [ite_eq_left h0]
               exact .inl ⟨j + 1, st.withPerms R W, by omega, hrun', ⟨hret', hsp, h0, hframe, hsaved⟩,
-                rfl, rfl, hexitXmm.symm⟩
+                rfl, rfl, hexitXmm.symm, hexitZmm.symm⟩
             rw [ite_eq_right h0]
             by_cases h1 : st.core.readReg .rax = 1
             · rw [ite_eq_left h1]
@@ -444,6 +472,7 @@ structure AtCall (image object : ByteArray) (name : String) (D : Driver) (args :
   bytes : s.core.memory.bytes = bytes
   flags : s.flags = D.flags
   xmms : s.core.xmms = D.otherXmm
+  zmms : s.core.zmms = D.otherZmm
 
 /-- `call_lifts` at a call site. -/
 theorem AtCall.lifts {object image text : ByteArray} {textOffset : Nat}
@@ -451,10 +480,10 @@ theorem AtCall.lifts {object image text : ByteArray} {textOffset : Nat}
     (hfit : textOffset + text.size ≤ 2 ^ 64) {name : String} {D : Driver} {n : Nat} (hD : D.Ok n)
     (hbase : D.base = UInt64.ofNat (fileBase + textOffset)) {args : List Word} {bytes : Word → UInt8}
     {s : ByteEval.State} (h : AtCall image object name D args bytes s) (k : Nat) :
-    Lifts image D bytes s k (callExitXmms object name D args bytes k)
+    Lifts image D bytes s k (callExitXmms object name D args bytes k) (callExitZmms object name D args bytes k)
       (ObjectEval.call object name D.base (D.core args bytes) D.flags k) := by
   obtain ⟨offset, hsym, hcall⟩ := h.lands
-  exact call_lifts htext hw hfit hsym hD hbase hcall h.ret h.regs h.rsp h.bytes h.flags h.xmms k
+  exact call_lifts htext hw hfit hsym hD hbase hcall h.ret h.regs h.rsp h.bytes h.flags h.xmms h.zmms k
 
 /-! ## Runs of the byte machine, composed -/
 
@@ -497,26 +526,45 @@ theorem FaultsWithin.shift {image : ByteArray} {s s₁ : ByteEval.State} {m n : 
 /-! ## A fault ends the trace -/
 
 theorem decodes_of_step_ok {image : ByteArray} {b : Word} {s u : ByteEval.State}
-    (h : ByteEval.step image b s = .ok u) : Decode.decodeAt image (s.rip - b).toNat ≠ none := by
-  intro hd
+    (h : ByteEval.step image b s = .ok u) :
+    Decode.decodeAt image (s.rip - b).toNat ≠ none ∨ ByteEval.decodeAvx512At image (s.rip - b).toNat ≠ none := by
   unfold ByteEval.step at h
-  rw [hd] at h
-  cases h
+  dsimp only at h
+  cases hd : Decode.decodeAt image (s.rip - b).toNat with
+  | some _ => exact .inl (by simp)
+  | none =>
+      rw [hd] at h
+      cases h512 : ByteEval.decodeAvx512At image (s.rip - b).toNat with
+      | none => rw [h512] at h; cases h
+      | some _ => exact .inr (by simp)
 
 theorem decodes_of_fault {image : ByteArray} {b : Word} {s : ByteEval.State} {f : MemoryFault}
-    (h : ByteEval.step image b s = .error (.memory f)) : Decode.decodeAt image (s.rip - b).toNat ≠ none := by
-  intro hd
+    (h : ByteEval.step image b s = .error (.memory f)) :
+    Decode.decodeAt image (s.rip - b).toNat ≠ none ∨ ByteEval.decodeAvx512At image (s.rip - b).toNat ≠ none := by
   unfold ByteEval.step at h
-  rw [hd] at h
-  cases h
+  dsimp only at h
+  cases hd : Decode.decodeAt image (s.rip - b).toNat with
+  | some _ => exact .inl (by simp)
+  | none =>
+      rw [hd] at h
+      cases h512 : ByteEval.decodeAvx512At image (s.rip - b).toNat with
+      | none => rw [h512] at h; cases h
+      | some _ => exact .inr (by simp)
 
 theorem decodes_of_undefined {image : ByteArray} {b : Word} {s : ByteEval.State} {c : Condition}
     (h : ByteEval.step image b s = .error (.undefinedCondition c)) :
     Decode.decodeAt image (s.rip - b).toNat ≠ none := by
   intro hd
   unfold ByteEval.step at h
+  dsimp only at h
   rw [hd] at h
-  cases h
+  cases h512 : ByteEval.decodeAvx512At image (s.rip - b).toNat with
+  | none => rw [h512] at h; cases h
+  | some d512 =>
+      rw [h512] at h
+      unfold ByteEval.executeAvx512 at h
+      dsimp only at h
+      split at h <;> cases h
 
 /-- Where the byte machine steps, it does not stop on an undefined condition. -/
 theorem defined_of_step_ok {image : ByteArray} {b : Word} {s u : ByteEval.State}
@@ -529,20 +577,26 @@ theorem defined_of_fault {image : ByteArray} {b : Word} {s : ByteEval.State} {f 
     ∀ c, ByteEval.step image b s ≠ .error (.undefinedCondition c) :=
   fun _ hc => by rw [h] at hc; cases hc
 
-/-- Where the byte decoder decodes and the byte machine does not stop on an
-undefined condition, the process's only step is the byte machine's (neither
-the `syscall` rule nor `Process.Step`'s `unknown` applies; at a memory fault or
-a divide error there is none). -/
+/-- Where the byte decoder decodes (either scalar/SSE2/BMI2/ADX or AVX-512) and
+the byte machine does not stop on an undefined condition, the process's only step
+is the byte machine's (neither the `syscall` rule nor `Process.Step`'s `unknown`
+applies; at a memory fault or a divide error there is none). -/
 theorem Step.of_decodes {image : ByteArray} {s : ByteEval.State} {e : Option Sys} {t : Option ByteEval.State}
-    (hd : Decode.decodeAt image (s.rip - fetchBase).toNat ≠ none)
+    (hd : Decode.decodeAt image (s.rip - fetchBase).toNat ≠ none ∨
+          ByteEval.decodeAvx512At image (s.rip - fetchBase).toNat ≠ none)
     (hc : ∀ c, ByteEval.step image fetchBase s ≠ .error (.undefinedCondition c)) (h : Step image s e t) :
     e = none ∧ ∃ u, ByteEval.step image fetchBase s = .ok u ∧ t = some u := by
   cases h with
   | byte h => exact ⟨rfl, _, h, rfl⟩
-  | sys hd' _ _ => exact absurd hd' hd
+  | sys hd' hb _ =>
+      rcases hd with h1 | h2
+      · exact absurd hd' h1
+      · exact absurd (ByteEval.decodeAvx512At_none_of_head hb.1 (by decide) (by decide)) h2
   | unknown hu =>
-    rcases hu with ⟨hd', -⟩ | ⟨c, hc'⟩
-    · exact absurd hd' hd
+    rcases hu with ⟨hd', h512', -⟩ | ⟨c, hc'⟩
+    · rcases hd with h1 | h2
+      · exact absurd hd' h1
+      · exact absurd h512' h2
     · exact absurd hc' (hc c)
 
 /-- **A run of the process from the start of a run of the byte machine** stops
@@ -646,6 +700,8 @@ theorem two_calls {image text : ByteArray} {textOffset : Nat} {L : LinkedAt}
     (hglue : ∀ s₁, Returned L.linked.driver L.linked.driver.initBytes 0 s₁ →
       s₁.core.xmms = callExitXmms L.linked.object L.linked.init L.linked.driver
         [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.initBytes k →
+      s₁.core.zmms = callExitZmms L.linked.object L.linked.init L.linked.driver
+        [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.initBytes k →
       (∃ s₂, ByteEval.run image fetchBase g s₁ = .ok s₂ ∧
         AtCall image L.linked.object r.symbol L.rootDriver (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂) ∨
       FaultsWithin image s₁ g) :
@@ -676,8 +732,8 @@ theorem two_calls {image text : ByteArray} {textOffset : Nat} {L : LinkedAt}
   | ok v =>
     obtain ⟨w₀, mem₀⟩ := v
     rw [hi] at h₁
-    rcases h₁ with ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁, hxmm₁⟩ | h
-    · rcases hglue s₁ hret₁ hxmm₁ with ⟨s₂, hr₂, hat⟩ | h
+    rcases h₁ with ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁, hxmm₁, hzmm₁⟩ | h
+    · rcases hglue s₁ hret₁ hxmm₁ hzmm₁ with ⟨s₂, hr₂, hat⟩ | h
       · rw [hb₁] at hat
         have h₂ := hat.lifts htext hw hfit hD' (by exact hbase) k
         have hr₁₂ := run_comp hr₁ hr₂
@@ -704,7 +760,7 @@ theorem two_calls {image text : ByteArray} {textOffset : Nat} {L : LinkedAt}
         | ok v' =>
           obtain ⟨w, mem⟩ := v'
           rw [hc] at h₂
-          rcases h₂ with ⟨m₃, s₃, hm₃, hr₃, hret₃, hrdx, hbytes, -⟩ | h
+          rcases h₂ with ⟨m₃, s₃, hm₃, hr₃, hret₃, hrdx, hbytes, -, -⟩ | h
           · exact .inl ⟨m₁ + g + m₃, s₃, w, mem, by omega, run_comp hr₁₂ hr₃,
               ⟨hret₃.rip, hret₃.rsp, hret₃.rax, hfr s₃ hret₃.frame, hret₃.saved⟩, hrdx, hbytes, rfl⟩
           · exact .inr ((h.shift hr₁₂).mono (by omega))

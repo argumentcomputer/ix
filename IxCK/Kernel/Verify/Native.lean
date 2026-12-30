@@ -1486,7 +1486,7 @@ theorem FinalHEnvAgree.of_caps {md : Mode} {env : Env md} {ctx : FinalHEnv md} {
               rfl
           cases tbl; simp only [HProjTable.toProjTable, ProjEntry.mk.injEq, true_and, and_true]; exact hbody
         · simp only [hlt, ↓reduceIte]
-      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ => rfl
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ => rfl
   findProj_wf := fun {T i e} _ hfp => by
     unfold FinalHEnv.findProj? at hfp
     cases hf : ctx.find? (projTableName T) with
@@ -1501,7 +1501,7 @@ theorem FinalHEnvAgree.of_caps {md : Mode} {env : Env md} {ctx : FinalHEnv md} {
         by_cases hlt : Nat.blt i tbl.numFields = true
         · rw [ite_eq_left hlt] at hfp; obtain rfl := Option.some.inj hfp; exact hwf i
         · rw [ite_eq_right hlt] at hfp; exact nomatch hfp
-      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ =>
         exact nomatch hfp
   projFn_of_isSome := fun {T} j his => by
     have hisT : (ctx.indexedFind? limit T).isSome = true := by
@@ -1918,12 +1918,12 @@ theorem hLiftExprIC_spec {md : Mode} {env : Env md} (e : Expr md)
     (hLiftExprIC e lc c).1.toExpr = e ∧
     (hLiftExprIC e lc c).2.1.Sound ∧
     (hLiftExprIC e lc c).2.2.Ok env := by
-  rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+  rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
   unfold hLiftExprIC; dsimp only
   obtain ⟨hW, hE, hlc1, hic1⟩ := hOfExprMemoIC_spec e lc ic hlc hc.internOk
   rcases h1 : hOfExprMemoIC e lc ic with ⟨h, lc1, ic1⟩
   rw [h1] at hW hE hlc1 hic1; dsimp only at hW hE hlc1 hic1 ⊢
-  exact ⟨hW, hE, hlc1, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+  exact ⟨hW, hE, hlc1, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
     hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk, hic1⟩⟩
 
 /-- Slotwise soundness for `UnliftCache md`: every occupied slot maps a well-formed `HExpr`
@@ -2194,12 +2194,12 @@ theorem hLiftConstInfoMemo_spec {md : Mode} (ci : ConstantInfo md) {lc : LiftCac
   | ctorInfo cv nP nF =>
     unfold hLiftConstInfoMemo
     obtain ⟨hW, hE, h1⟩ := hOfExprMemo_spec cv.type lc hlc
-    exact ⟨hW, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, hE], h1⟩
+    exact ⟨⟨hW, rfl, rfl⟩, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, hE], h1⟩
   | recInfo cv mI rP rules =>
     unfold hLiftConstInfoMemo
     obtain ⟨htW, htE, h1⟩ := hOfExprMemo_spec cv.type lc hlc
     obtain ⟨hrW, hrE, h2⟩ := hLiftRecRulesMemo_spec rules (hOfExprMemo cv.type lc).2 h1
-    exact ⟨⟨htW, hrW⟩, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, htE, hrE], h2⟩
+    exact ⟨⟨⟨htW, hrW⟩, rfl⟩, by simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, htE, hrE], h2⟩
   | projInfo tbl =>
     unfold hLiftConstInfoMemo
     have hinitSz : (((Array.emptyWithCapacity tbl.bodies.size).push (HExpr.dummy (md := md))).pop).size = 0 := by simp
@@ -2655,9 +2655,9 @@ theorem hConstsResolveAtC_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {
   · rw [ite_eq_left hsm]
     exact ⟨hConstsResolveAtFlags_sound hag hnat hstr, hc⟩
   · rw [ite_eq_right hsm]
-    rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+    rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
     obtain ⟨hok, hsm'⟩ := hConstsResolveAtMemoGo_sound hag hnat hstr heW (sm.bump_opOk (ResolveOp env) hc.substOk)
-    exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
+    exact ⟨hok, ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
       hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hsm'.baseInv, hc.internOk⟩⟩
 
 theorem hAllExprsResolveAt_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : Env md}
@@ -2885,13 +2885,13 @@ private theorem hIndShapeBlockResolveC_sound {md : Mode} {ctx : FinalHEnv md} {l
       obtain ⟨htyW, htyE, hlc1, hc1⟩ := hLiftExprIC_spec cv.type hlc hc
       rcases h1 : hLiftExprIC cv.type lc c with ⟨tyH, lc1, c1⟩
       simp only [h1] at htyW htyE hlc1 hc1 ⊢
-      rcases c1 with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
+      rcases c1 with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
       obtain ⟨hok, hsm1⟩ := hConstsResolveShapeMemoGo_sound (tag := 0) hag formers htyW
         (sm.bump_opOk (ShapeResolveOp env formers) hc1.substOk)
       rcases h2 : hConstsResolveShapeMemoGo ctx limit 0 formers tyH sm.bump with ⟨ok1, sm1⟩
       simp only [h2] at hok hsm1 ⊢
-      have hc1' : (CheckCache.mk wc wf inf iio ann deq lvl cty cval rb sm1 ic).Ok env :=
-        ⟨hc1.whnfCoreOk, hc1.whnfOk, hc1.inferOk, hc1.inferIOOk, hc1.annotOk,
+      have hc1' : (CheckCache.mk wc wcc wf inf iio ann deq lvl cty cval rb sm1 ic).Ok env :=
+        ⟨hc1.whnfCoreOk, hc1.whnfCoreCheapOk, hc1.whnfOk, hc1.inferOk, hc1.inferIOOk, hc1.annotOk,
          hc1.defeqOk, hc1.lvlEquivOk, hc1.constTyOk, hc1.constValOk, hc1.ruleBodyOk, hsm1.baseInv, hc1.internOk⟩
       cases ok1 with
       | false => exact ⟨(fun h => nomatch h), hc1', hlc1⟩
@@ -3059,7 +3059,7 @@ private theorem hNatOpStoredOk_eq {md : Mode} {ctx : FinalHEnv md} {limit : Nat}
   | some ci =>
     cases ci with
     | defnInfo cv _ _ => simp [HConstInfo.toConstInfo, HConstantVal.toConstantVal, hNatOpTyPinned_eq hag]
-    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ _ _ | recInfo _ _ _ _ _ | projInfo _ => rfl
 
 theorem hAllNatOpStoredOk_eq {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {env : Env md}
     (hag : HEnvAgree ctx limit env) (ns : List (Key md)) :
@@ -4408,14 +4408,14 @@ theorem checkBasisDeclCached_noLateAux {md : Mode} {st st' : CachedCheckState md
     (h : checkBasisDeclCached st kind = .ok st') :
     st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧
     st.limit ≤ st'.limit ∧ (HNoLateAux st.ctx st'.limit → HNoLateAux st.ctx st.limit) := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   unfold checkBasisDeclCached at h; dsimp only at h
   have hwrap : ∀ {r : SilentM md (Nat × Env md × FinalTrie md)},
       (∀ {l1 e1 t1}, r = .ok (l1, e1, t1) →
         limit ≤ l1 ∧ (HNoLateAux ctx l1 → HNoLateAux ctx limit)) →
       (match r with
         | .error _ => .error ()
-        | .ok (l1, e1, t1) => .ok ⟨ctx.refreshCaps l1, l1, e1, t1, cache, lc, uc⟩ : SilentM md _) =
+        | .ok (l1, e1, t1) => .ok ⟨ctx.refreshCaps l1, l1, e1, t1, cache, lc, uc, arena⟩ : SilentM md _) =
         .ok st' →
       st'.ctx.roles = ctx.roles ∧ st'.ctx.table = ctx.table ∧
       limit ≤ st'.limit ∧ (HNoLateAux ctx st'.limit → HNoLateAux ctx limit) := by
@@ -4447,7 +4447,7 @@ theorem checkBasisDeclCached_sound {md : Mode} {st st' : CachedCheckState md}
     st'.indTrie = mkTrieOfEnv st'.env ∧ FinalHCapsMatch st'.ctx st'.env ∧
     RecCtorsResolved st'.env ∧ st'.cache = st.cache ∧ st'.lc = st.lc ∧ st'.uc = st.uc ∧
     DeclBasisRun st.env kind st'.env := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   unfold checkBasisDeclCached at h; dsimp only at h
   simp only [basisKindIsQuotFO_eq, hOptIsEqA_eq, optIsEqAFO_eq, hag.1 eqName] at h
   have hwrap : ∀ {r : SilentM md (Nat × Env md × FinalTrie md)},
@@ -4456,7 +4456,7 @@ theorem checkBasisDeclCached_sound {md : Mode} {st st' : CachedCheckState md}
         e1.consts = kind.declsA.reverse ++ env.consts ∧ DeclBasisRun env kind e1) →
       (match r with
         | .error _ => .error ()
-        | .ok (l1, e1, t1) => .ok ⟨ctx.refreshCaps l1, l1, e1, t1, cache, lc, uc⟩ : SilentM md _) =
+        | .ok (l1, e1, t1) => .ok ⟨ctx.refreshCaps l1, l1, e1, t1, cache, lc, uc, arena⟩ : SilentM md _) =
         .ok st' →
       st'.ctx.roles = ctx.roles ∧ st'.ctx.table = ctx.table ∧ st'.ctx.natOps = ctx.natOps ∧
       limit ≤ st'.limit ∧ HEnvAgree ctx st'.limit st'.env ∧
@@ -4601,7 +4601,7 @@ theorem seqInstallBasis_sound {md : Mode} {st st' : CachedCheckState md} {kind :
     FinalHCapsMatch st'.ctx st'.env ∧ RecCtorsResolved st'.env ∧
     st'.cache = st.cache ∧ st'.lc.Sound ∧ st'.uc = st.uc ∧
     DeclBasisRun st.env kind st'.env := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   unfold seqInstallBasis at h; dsimp only at h
   simp only [basisKindIsQuotFO_eq, hOptIsEqA_eq, optIsEqAFO_eq, hag.1 eqName] at h
   by_cases hok : (!(kind == .quotK) || (env.find? eqName == some eqA)) = true
@@ -4628,6 +4628,7 @@ theorem seqInstallBasis_sound {md : Mode} {st st' : CachedCheckState md} {kind :
 
 private theorem defnTailCached_state {md : Mode} {ctx2 : FinalHEnv md} {limit2 : Nat}
     {env2 : Env md} {tr2 : FinalTrie md} {lc2 : LiftCache md} {uc2 : UnliftCache md}
+    {arena : DualArena md}
     {natStep : SilentM md (CheckCache md)} {cond : Bool}
     {divFn : CheckCache md → SilentM md (CheckCache md)} {st' : CachedCheckState md}
     (h : (match natStep with
@@ -4635,9 +4636,9 @@ private theorem defnTailCached_state {md : Mode} {ctx2 : FinalHEnv md} {limit2 :
       | .ok c5 =>
         if cond then
           match divFn c5 with
-          | .ok c6 => .ok ⟨ctx2, limit2, env2, tr2, c6, lc2, uc2⟩
+          | .ok c6 => .ok ⟨ctx2, limit2, env2, tr2, c6, lc2, uc2, arena⟩
           | .error _ => .error ()
-        else .ok ⟨ctx2, limit2, env2, tr2, c5, lc2, uc2⟩ : SilentM md (CachedCheckState md)) = .ok st') :
+        else .ok ⟨ctx2, limit2, env2, tr2, c5, lc2, uc2, arena⟩ : SilentM md (CachedCheckState md)) = .ok st') :
     st'.ctx = ctx2 ∧ st'.limit = limit2 ∧ st'.env = env2 ∧ st'.indTrie = tr2 ∧
     st'.lc = lc2 ∧ st'.uc = uc2 := by
   cases natStep with
@@ -4661,7 +4662,7 @@ theorem checkDeclNative_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Ev
     st'.ctx.roles = st.ctx.roles ∧ st'.ctx.table = st.ctx.table ∧
     st.limit ≤ st'.limit ∧
     (HNoLateAux st.ctx st'.limit → HNoLateAux st.ctx st.limit) := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   dsimp only at hinv ⊢
   unfold checkDeclNative at h; dsimp only at h
   by_cases hanc : declAnchorOkFO d = true
@@ -4869,7 +4870,7 @@ theorem checkDeclNative_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Ev
         · obtain rfl := SilentM.ok.inj h; exact ⟨rfl, rfl, Nat.le_refl _, id⟩
         · exact nomatch h
   | basisDecl kind =>
-    exact checkBasisDeclCached_noLateAux (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc⟩) hinv h
+    exact checkBasisDeclCached_noLateAux (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc, arena.resetLocal⟩) hinv h
   | indDecl block nP =>
     dsimp only at h
     rcases hsh : hIndShapeOkC ctx limit block cache.bumpIntern lc with ⟨shapeOk, cache0, lc0⟩
@@ -4880,7 +4881,7 @@ theorem checkDeclNative_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Ev
     cases hpin : basisPinHitFO block with
     | some kind =>
       simp only [hpin] at h
-      exact checkBasisDeclCached_noLateAux (st := ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩) hinv h
+      exact checkBasisDeclCached_noLateAux (st := ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena.resetLocal⟩) hinv h
     | none =>
       simp only [hpin] at h
       by_cases hnp : indParamsOkFO nP block = true
@@ -4911,7 +4912,7 @@ theorem checkDeclNative_noLateAux {md : Mode} {fuel : Nat} {pre : Bool} {ev : Ev
     dsimp only at h
     split at h
     · cases k with
-      | type => exact checkBasisDeclCached_noLateAux (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc⟩) hinv h
+      | type => exact checkBasisDeclCached_noLateAux (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc, arena.resetLocal⟩) hinv h
       | ctor | lift | ind | sound =>
         obtain rfl := SilentM.ok.inj h; exact ⟨rfl, rfl, Nat.le_refl _, id⟩
     · exact nomatch h
@@ -4970,7 +4971,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
      DeclRunJ J
        (DeclUniformRunJ J Rules.Red st.env)
        st.env d st'.env) := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   dsimp only at hinv hag hnla htrie hcaps hwf hrc hnop hc hlc huc ⊢
   have hfa : FinalHEnvAgree env ctx := FinalHEnvAgree.of_caps hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
@@ -5078,11 +5079,11 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
                             cv.name jv c5 with
                         | .ok c6 => .ok ⟨ctx.refreshCaps (limit + 1), limit + 1,
                             ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2⟩
+                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩
                         | .error _ => .error ()
                       else .ok ⟨ctx.refreshCaps (limit + 1), limit + 1,
                           ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2⟩) :
+                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩) :
                       SilentM md (CachedCheckState md)) = .ok st' := by
                   rw [hcvName] at h
                   by_cases hno : natOpNames.contains cv.name = true
@@ -5429,7 +5430,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
         · exact nomatch h
   | basisDecl kind =>
     obtain ⟨hr, ht, hno, hle, hag', htr', hcaps', hrc', hcE, hlcE, hucE, hbr⟩ :=
-      checkBasisDeclCached_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc⟩)
+      checkBasisDeclCached_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc, arena.resetLocal⟩)
         hinv hag htrie hcaps hrc h
     exact ⟨hr, ht, hno, hle, hag', htr', hcaps', hrc', hcE ▸ hcB, hlcE ▸ hlc, hucE ▸ huc, Or.inr hbr⟩
   | indDecl block nP =>
@@ -5444,7 +5445,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
     | some kind =>
       simp only [hpin] at h
       obtain ⟨hr, ht, hno, hle, hag', htr', hcaps', hrc', hcE, hlcE, hucE, hbr⟩ :=
-        checkBasisDeclCached_sound (st := ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩)
+        checkBasisDeclCached_sound (st := ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena.resetLocal⟩)
           hinv hag htrie hcaps hrc h
       refine ⟨hr, ht, hno, hle, hag', htr', hcaps', hrc', hcE ▸ hc0, hlcE ▸ hlc0, hucE ▸ huc, Or.inr ?_⟩
       show (match basisPinHit block with | some kind => DeclBasisRun env kind st'.env | none => _)
@@ -5462,7 +5463,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
               | some limit' =>
                 if hAddedRecCtorsOk ctx limit' added then
                   .ok ⟨ctx.refreshCaps limit', limit', ⟨added ++ env.consts⟩,
-                       overlayListChrono (mkTrieOfEnv env) added.reverse, cache0, lc0, uc⟩
+                       overlayListChrono (mkTrieOfEnv env) added.reverse, cache0, lc0, uc, arena.resetLocal⟩
                 else .error ()
               | none => .error ()) : SilentM md (CachedCheckState md)) = .ok st' →
           st'.ctx.roles = ctx.roles ∧ st'.ctx.table = ctx.table ∧ st'.ctx.natOps = ctx.natOps ∧
@@ -5522,7 +5523,7 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
     cases k with
     | type =>
       obtain ⟨hr, ht, hno, hle, hag', htr', hcaps', hrc', hcE, hlcE, hucE, hbr⟩ :=
-        checkBasisDeclCached_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc⟩)
+        checkBasisDeclCached_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc, arena.resetLocal⟩)
           hinv hag htrie hcaps hrc h
       exact ⟨hr, ht, hno, hle, hag', htr', hcaps', hrc', hcE ▸ hcB, hlcE ▸ hlc, hucE ▸ huc, Or.inr hbr⟩
     | ctor | lift | ind | sound =>
@@ -5581,7 +5582,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
      DeclRunJ J
        (DeclUniformRunJ J Rules.Red st.env)
        st.env d st'.env) := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   dsimp only at hinv hbd hlen hag htrie hcaps hwf hrc hnop hc hlc huc ⊢
   have hnla : HNoLateAux ctx limit := HNoLateAux.of_bound hbd
   have hfa : FinalHEnvAgree env ctx := FinalHEnvAgree.of_caps hag hnla hcaps
@@ -5709,12 +5710,12 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
                         | .ok c6 => .ok ⟨(ctx.insertSlot (UInt32.ofNat (limit + 1))
                               (.defnInfo ⟨cv.name, rcv.cv.levelParams, rcv.typeH⟩ jvH hint)).refreshCaps (limit + 1),
                             limit + 1, ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2⟩
+                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩
                         | .error _ => .error ()
                       else .ok ⟨(ctx.insertSlot (UInt32.ofNat (limit + 1))
                             (.defnInfo ⟨cv.name, rcv.cv.levelParams, rcv.typeH⟩ jvH hint)).refreshCaps (limit + 1),
                           limit + 1, ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2⟩) :
+                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩) :
                       SilentM md (CachedCheckState md)) = .ok st' := by
                   rw [hcvName] at hag2
                   by_cases hno : natOpNames.contains cv.name = true
@@ -6094,7 +6095,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
         · exact nomatch h
   | basisDecl kind =>
     obtain ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc', hcE, hlc', hucE, hbr⟩ :=
-      seqInstallBasis_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc⟩)
+      seqInstallBasis_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc, arena.resetLocal⟩)
         hinv hbd hlen hag htrie hcaps hrc hlc h
     exact ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
       hcE.symm ▸ (hcB.weaken (declBasisRun_envExt_cf hbr)), hlc', hucE ▸ huc, Or.inr hbr⟩
@@ -6110,7 +6111,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
     | some kind =>
       simp only [hpin] at h
       obtain ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc', hcE, hlc', hucE, hbr⟩ :=
-        seqInstallBasis_sound (st := ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩)
+        seqInstallBasis_sound (st := ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena.resetLocal⟩)
           hinv hbd hlen hag htrie hcaps hrc hlc0 h
       refine ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
         hcE.symm ▸ (hc0.weaken (declBasisRun_envExt_cf hbr)), hlc', hucE ▸ huc, Or.inr ?_⟩
@@ -6172,7 +6173,7 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
     cases k with
     | type =>
       obtain ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc', hcE, hlc', hucE, hbr⟩ :=
-        seqInstallBasis_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc⟩)
+        seqInstallBasis_sound (st := ⟨ctx, limit, env, indTrie, cache.bumpIntern, lc, uc, arena.resetLocal⟩)
           hinv hbd hlen hag htrie hcaps hrc hlc h
       exact ⟨hinv', hno', hle', hbd', hlen', hag', htr', hcaps', hrc',
         hcE.symm ▸ (hcB.weaken (declBasisRun_envExt_cf hbr)), hlc', hucE ▸ huc, Or.inr hbr⟩

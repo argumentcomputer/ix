@@ -20,7 +20,8 @@ Wave 11 (`Ix.Aggr.TreeOrder`), the single-leaf fidelity capstone
    - `kernelLeaves`, `VerifiedLeafEntry`, `VerifiedLeafEntry.claim_hash_eq`,
      `digestWordsOfDigest32Words`, `digest32WordsOfDigestWords`,
      `digestWordsOfDigest32Words_packDigest_blake3HashBytes`,
-     `blake3PureWords_eq_digestWordsOfAddress_blake3Pure`, `claimBytes_unique_in_table`.
+     `blake3PureWords_eq_digestWordsOfAddress_blake3Pure`,
+     `b2m16PureAddr64_lo_eq_digestWordsOfAddress_b2m16Pure`, `claimBytes_unique_in_table`.
    - Concrete, `X.find?`-backed `AddrStoredInEnv rs X a` (provably `False` on `Env.empty`,
      monotone under `EnvExt`, automatically discharged from `LeafSeedStored` + `r.seeds`).
    - `AggrOwnedFidelity`, `AggrStateValid`, `primEnableValidND_of_binding_entry`,
@@ -99,10 +100,10 @@ structure VerifiedLeafEntry where
   hKind : let hdr := parseClaimHeader p.claim
     hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding
 
-/-- Every `VerifiedLeafEntry`'s claim bytes hash under `blake3PureWords` to its exact public
-digest `e.d` (requiring no set-theoretic model). -/
+/-- Every `VerifiedLeafEntry`'s claim bytes hash under 64-byte `b2m16PureAddr64` so its low
+8 words (`lo`) equal its exact public digest `e.d` (requiring no set-theoretic model). -/
 theorem VerifiedLeafEntry.claim_hash_eq (e : VerifiedLeafEntry) :
-    blake3PureWords e.p.claim = e.d := by
+    (b2m16PureAddr64 e.p.claim).lo = e.d := by
   rcases e with ⟨p, d, r, _, hrun, _⟩
   cases d with
   | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
@@ -163,13 +164,13 @@ private theorem digestWordsOk_ofCV (cv : Blake3.Pure.CV) :
    cv[4].toNat_lt, cv[5].toNat_lt, cv[6].toNat_lt, cv[7].toNat_lt⟩
 
 /-- Exact parity between `StarkWire.packDigest (StarkWire.blake3HashBytes ...)` and
-`WireLift.digestWordsOfAddress (_root_.Address.blake3Pure ba)` on any `ByteArray` of length
-`≤ 1024 * 2^64`. -/
+`WireLift.digestWordsOfAddress ⟨(_root_.AddressV05.blake3Pure ba).hash⟩` (32-byte BLAKE3) on
+any `ByteArray` of length `≤ 1024 * 2^64`. -/
 theorem digestWordsOfDigest32Words_packDigest_blake3HashBytes (ba : ByteArray)
     (hlen : ba.size ≤ 1024 * 2 ^ 64) :
     digestWordsOfDigest32Words
         (StarkWire.packDigest (StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba))) =
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure ba) := by
+      WireLift.digestWordsOfAddress ⟨(_root_.AddressV05.blake3Pure ba).hash⟩ := by
   have hv : CompressWrapSpec.ValidBytes (AggregateSpec.byteArrayToByteList ba) :=
     validBytes_ofUInt8List ba.data.toList
   have hlen' : StarkWire.byteListLen (AggregateSpec.byteArrayToByteList ba) ≤ 1024 * 2 ^ 64 := by
@@ -182,8 +183,9 @@ theorem digestWordsOfDigest32Words_packDigest_blake3HashBytes (ba : ByteArray)
   set d := StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba)
   set cv := CompressWrapSpec.digest32ToCV d
   have hbytes : Blake3.Pure.cvBytes cv = Blake3.Pure.digest ba.data.toList := hpure
-  have haddr : _root_.Address.blake3Pure ba = ⟨ByteArray.mk (Blake3.Pure.cvBytes cv).toArray⟩ := by
-    unfold _root_.Address.blake3Pure Blake3.Pure.hash
+  have haddr : (⟨(_root_.AddressV05.blake3Pure ba).hash⟩ : _root_.Address) =
+      ⟨ByteArray.mk (Blake3.Pure.cvBytes cv).toArray⟩ := by
+    unfold _root_.AddressV05.blake3Pure Blake3.Pure.hash
     rw [hbytes]
   rw [haddr]
   unfold WireLift.digestWordsOfAddress byteListOfAddress byteListOfByteArray
@@ -194,12 +196,13 @@ theorem digestWordsOfDigest32Words_packDigest_blake3HashBytes (ba : ByteArray)
   rw [WireLift.parseAddrWords_prependDigestWords (digestWordsOk_ofCV cv) .nil]
   rfl
 
-/-- Exact parity between `blake3PureWords bs` and
-`WireLift.digestWordsOfAddress (_root_.Address.blake3Pure (byteArrayOfByteList bs))` on ALL
-`ByteList`s (unconditional, no length bound). -/
+/-- Exact parity between legacy 32-byte `blake3PureWords bs` and
+`WireLift.digestWordsOfAddress ⟨(_root_.AddressV05.blake3Pure (byteArrayOfByteList bs)).hash⟩`
+on ALL `ByteList`s (unconditional, no length bound). -/
 theorem blake3PureWords_eq_digestWordsOfAddress_blake3Pure (bs : ByteList) :
     blake3PureWords bs =
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure (byteArrayOfByteList bs)) := by
+      WireLift.digestWordsOfAddress
+        ⟨(_root_.AddressV05.blake3Pure (byteArrayOfByteList bs)).hash⟩ := by
   have hdig := Blake3Linear.blake3LinearByteList_eq_digest_all bs
   have hok : WireLift.DigestWordsOk (blake3PureWords bs) := by
     unfold blake3PureWords
@@ -215,53 +218,46 @@ theorem blake3PureWords_eq_digestWordsOfAddress_blake3Pure (bs : ByteList) :
     (parseAddrWords (prependDigestWords (blake3PureWords bs) .nil)).addr
   rw [WireLift.parseAddrWords_prependDigestWords hok .nil]
 
-/-- **Unique claim-preimage identification in any collision-free table `tbl`:**
+/-- Exact parity between `(b2m16PureAddr64 bs).lo` and
+`WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure (byteArrayOfByteList bs))` on ALL
+`ByteList`s (unconditional, 64-byte `B2M16`). -/
+theorem b2m16PureAddr64_lo_eq_digestWordsOfAddress_b2m16Pure (bs : ByteList) :
+    (b2m16PureAddr64 bs).lo =
+      WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure (byteArrayOfByteList bs)) :=
+  (WireLift.digestWordsOfAddress_b2m16Pure bs).symm
+
+/-- **Unique claim-preimage identification in any `B2M16`-prefix-collision-free table `tbl`:**
 whenever `e.d = digestWordsOfDigest32Words dig` and `byteArrayOfByteList e.p.claim ∈ tbl`, any
-bounded-length entry `ba ∈ tbl` whose `StarkWire` BLAKE3 digest equals `dig` is provably equal
-to `byteArrayOfByteList e.p.claim`. -/
+entry `ba ∈ tbl` whose 64-byte `B2M16` low-32-byte prefix digest equals
+`digestWordsOfDigest32Words dig` is provably equal to `byteArrayOfByteList e.p.claim`. -/
 theorem claimBytes_unique_in_table {tbl : List ByteArray}
     (hNoCol : ∀ a ∈ tbl, ∀ b ∈ tbl,
-      _root_.Address.blake3Pure a = _root_.Address.blake3Pure b → a = b)
+      WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure a) =
+      WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure b) → a = b)
     {e : VerifiedLeafEntry} {dig : StarkWire.Digest32Words}
     (hDig : e.d = digestWordsOfDigest32Words dig)
     (hMem : byteArrayOfByteList e.p.claim ∈ tbl) :
-    ∀ ba ∈ tbl, ba.size ≤ 1024 * 2 ^ 64 →
-      StarkWire.packDigest (StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba)) = dig →
+    ∀ ba ∈ tbl,
+      WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure ba) =
+        digestWordsOfDigest32Words dig →
       ba = byteArrayOfByteList e.p.claim := by
-  intro ba hba hsz hpack
-  have h1 : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure ba) =
-      digestWordsOfDigest32Words dig := by
-    rw [← digestWordsOfDigest32Words_packDigest_blake3HashBytes ba hsz, hpack]
+  intro ba hba hdigBa
   have h2 : WireLift.digestWordsOfAddress
-      (_root_.Address.blake3Pure (byteArrayOfByteList e.p.claim)) =
+      (_root_.Address.b2m16Pure (byteArrayOfByteList e.p.claim)) =
       digestWordsOfDigest32Words dig := by
-    rw [← blake3PureWords_eq_digestWordsOfAddress_blake3Pure, e.claim_hash_eq, hDig]
-  have hAddrEq : _root_.Address.blake3Pure ba =
-      _root_.Address.blake3Pure (byteArrayOfByteList e.p.claim) := by
-    have hSz1 : (_root_.Address.blake3Pure ba).hash.size = 32 := (Blake3.Pure.hash ba).property
-    have hSz2 : (_root_.Address.blake3Pure (byteArrayOfByteList e.p.claim)).hash.size = 32 :=
-      (Blake3.Pure.hash (byteArrayOfByteList e.p.claim)).property
-    calc _root_.Address.blake3Pure ba
-        = addressOfDigestWords (WireLift.digestWordsOfAddress (_root_.Address.blake3Pure ba)) :=
-          (WireLift.addressOfDigestWords_ofAddress hSz1).symm
-      _ = addressOfDigestWords
-            (WireLift.digestWordsOfAddress
-              (_root_.Address.blake3Pure (byteArrayOfByteList e.p.claim))) := by
-          rw [h1, h2]
-      _ = _root_.Address.blake3Pure (byteArrayOfByteList e.p.claim) :=
-          WireLift.addressOfDigestWords_ofAddress hSz2
-  exact hNoCol ba hba (byteArrayOfByteList e.p.claim) hMem hAddrEq
+    rw [WireLift.digestWordsOfAddress_b2m16Pure, e.claim_hash_eq, hDig]
+  exact hNoCol ba hba (byteArrayOfByteList e.p.claim) hMem (hdigBa.trans h2.symm)
 
 /-- **Concrete, non-vacuous address-storage predicate on a glued environment `X` backed directly
-by `X.find?`:** some leaf `r ∈ rs` either stores `keyOfAddr r.rt (digestWordsOfAddress a)`
+by `X.find?`:** some leaf `r ∈ rs` either stores `keyOfAddr r.rt (addr64OfAddress a)`
 directly in `X` (`(X.find? ...).isSome = true`), or stores every member and constructor projection
-of its loaded constant block at `digestWordsOfAddress a` in `X` (`SeedStoredInEnvOfLoaded`).
+of its loaded constant block at `addr64OfAddress a` in `X` (`SeedStoredInEnvOfLoaded`).
 Unlike an arbitrary caller-supplied `InEnv`, `AddrStoredInEnv` is provably `False` on `Env.empty`
 and always witnesses a concrete `X.find? k = some ci`. -/
 def AddrStoredInEnv (rs : List LeafRunSpec) (X : Env .anon) (a : _root_.Address) : Prop :=
   ∃ r ∈ rs,
-    (X.find? (keyOfAddr r.rt (WireLift.digestWordsOfAddress a))).isSome = true ∨
-    SeedStoredInEnvOfLoaded r.rt r.st X (WireLift.digestWordsOfAddress a)
+    (X.find? (keyOfAddr r.rt (WireLift.addr64OfAddress a))).isSome = true ∨
+    SeedStoredInEnvOfLoaded r.rt r.st X (WireLift.addr64OfAddress a)
 
 /-- Anti-vacuity: `Env.empty` never satisfies `AddrStoredInEnv`. -/
 theorem not_addrStoredInEnv_empty (rs : List LeafRunSpec) (a : _root_.Address) :
@@ -276,7 +272,7 @@ theorem addrStoredInEnv_exists_find {rs : List LeafRunSpec} {X : Env .anon} {a :
     (h : AddrStoredInEnv rs X a) :
     ∃ k ci, X.find? k = some ci := by
   rcases h with ⟨r, _, h1 | ⟨lc, _, hst⟩⟩
-  · cases hf : X.find? (keyOfAddr r.rt (WireLift.digestWordsOfAddress a)) with
+  · cases hf : X.find? (keyOfAddr r.rt (WireLift.addr64OfAddress a)) with
     | none => rw [hf] at h1; exact nomatch h1
     | some ci => exact ⟨_, ci, hf⟩
   · cases hinfo : lc.c.info with
@@ -299,7 +295,7 @@ theorem addrStoredInEnv_mono {rs : List LeafRunSpec} {X Y : Env .anon} {a : _roo
     AddrStoredInEnv rs Y a := by
   rcases h with ⟨r, hr, h1 | ⟨lc, hlk, hst⟩⟩
   · refine ⟨r, hr, Or.inl ?_⟩
-    cases hf : X.find? (keyOfAddr r.rt (WireLift.digestWordsOfAddress a)) with
+    cases hf : X.find? (keyOfAddr r.rt (WireLift.addr64OfAddress a)) with
     | none => rw [hf] at h1; exact nomatch h1
     | some ci => rw [hExt.find hf]; rfl
   · refine ⟨r, hr, Or.inr ⟨lc, hlk, ?_⟩⟩
@@ -321,26 +317,26 @@ theorem addrStoredInEnv_mono {rs : List LeafRunSpec} {X Y : Env .anon} {a : _roo
       exact ⟨ci, hExt.find hci⟩
 
 /-- Automatic discharge of `AddrStoredInEnv rs X s` from a leaf `r ∈ rs` whose `r.seeds`
-contains `digestWordsOfAddress s`. -/
+contains `addr64OfAddress s`. -/
 theorem addrStoredInEnv_of_leafSeed {rs : List LeafRunSpec} {r : LeafRunSpec} {X : Env .anon}
     {s : _root_.Address}
     (hr : r ∈ rs)
     (hx : EnvExtCoherent r.env X)
     (hSeeds : ∀ a ∈ r.seeds, LeafSeedStored r a)
-    (hs : WireLift.digestWordsOfAddress s ∈ r.seeds) :
+    (hs : WireLift.addr64OfAddress s ∈ r.seeds) :
     AddrStoredInEnv rs X s :=
   ⟨r, hr, leafSeedStored_mono_envExtCoherent hx (hSeeds _ hs)⟩
 
 /-- **Strict owned-only advice-free content fidelity of a glued multi-leaf environment `X`:**
 every non-aux constant in `X` is either a pinned basis constant (`PinnedBasis ci`) or an exact
 uniform `InstallsOwned r.env c₀ ci` installation of a constant `c₀` decoded purely from
-`(r.rt, blake3PureWords, r.st.consts, r.st.blobs)` (`PlainDecodedFrom`) in some leaf `r ∈ rs`
+`(r.rt, b2m16PureAddr64, r.st.consts, r.st.blobs)` (`PlainDecodedFrom`) in some leaf `r ∈ rs`
 (zero assumed constants are ever newly installed into `X`, and all single, mutual, and nested
 uniform inductive blocks are covered with zero channel-7 advice). -/
 def AggrOwnedFidelity (rs : List LeafRunSpec) (X : Env .anon) : Prop :=
   ∀ k ci, X.find? k = some ci → k.isAux = false →
     PinnedBasis ci ∨
-    ∃ r ∈ rs, ∃ c₀, PlainDecodedFrom r.rt blake3PureWords r.st c₀ ∧
+    ∃ r ∈ rs, ∃ c₀, PlainDecodedFrom r.rt b2m16PureAddr64 r.st c₀ ∧
       c₀.name = k ∧ InstallsOwned r.env c₀ ci
 
 theorem aggrOwnedFidelity_empty (rs : List LeafRunSpec) :
@@ -611,7 +607,7 @@ theorem aggregate_fidelity_of_inorder_VSet
 /-- **Concrete `AddrStoredInEnv`-backed tree-order fidelity fold (`aggregate_fidelity_of_inorder_stored`):**
 fixes `InEnv` permanently to `AddrStoredInEnv (leaves.map (fun l => (entryOf l).r))` (concrete
 `X.find?` storage) and discharges subject storage automatically from
-`hSubjSeed : ∀ lf ∈ leaves, ∀ s, subj lf s → WireLift.digestWordsOfAddress s ∈ (entryOf lf).r.seeds`. -/
+`hSubjSeed : ∀ lf ∈ leaves, ∀ s, subj lf s → WireLift.addr64OfAddress s ∈ (entryOf lf).r.seeds`. -/
 theorem aggregate_fidelity_of_inorder_stored (V : Type w) [SetTheory V]
     {β : Type v}
     {subj asm : β → _root_.Address → Prop} {leaves : List β} {rootS rootA : _root_.Address → Prop}
@@ -619,7 +615,7 @@ theorem aggregate_fidelity_of_inorder_stored (V : Type w) [SetTheory V]
     (hOrd : _root_.Aggr.InorderDischarged subj asm leaves rootS rootA)
     (hRootEmpty : ∀ x, ¬ rootA x)
     (hSubjSeed : ∀ lf ∈ leaves, ∀ s, subj lf s →
-      WireLift.digestWordsOfAddress s ∈ (entryOf lf).r.seeds)
+      WireLift.addr64OfAddress s ∈ (entryOf lf).r.seeds)
     (hBaseStep : ∀ lf ∈ leaves, ∀ X₀,
       AggrStateValid V (leaves.map (fun l => (entryOf l).r)) X₀ →
       (∀ a, asm lf a → AddrStoredInEnv (leaves.map (fun l => (entryOf l).r)) X₀ a) →
@@ -658,7 +654,7 @@ theorem aggregate_fidelity_of_inorder_stored_VSet
     (hOrd : _root_.Aggr.InorderDischarged subj asm leaves rootS rootA)
     (hRootEmpty : ∀ x, ¬ rootA x)
     (hSubjSeed : ∀ lf ∈ leaves, ∀ s, subj lf s →
-      WireLift.digestWordsOfAddress s ∈ (entryOf lf).r.seeds)
+      WireLift.addr64OfAddress s ∈ (entryOf lf).r.seeds)
     (hBaseStep : letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
       ∀ lf ∈ leaves, ∀ X₀,
         AggrStateValid Ix.Kernel.VSet.{u} (leaves.map (fun l => (entryOf l).r)) X₀ →
@@ -1358,7 +1354,7 @@ theorem aggrTreeWitness_inorderDischarged {tbl : List ByteArray}
 /-- **Concrete cryptographic & seed binding for a leaf of `AggregatePure.AggrTreeWitness`:**
 ties a `VerifiedLeafEntry` `e` directly to an extracted tree leaf `lf = (d, w?)`, the witness
 preimage table `tbl`, and decoder `dec`:
-1. `e.d = digestWordsOfDigest32Words lf.1` (forcing `blake3PureWords e.p.claim = digestWordsOfDigest32Words lf.1`),
+1. `e.d = digestWordsOfDigest32Words lf.1` (forcing `(b2m16PureAddr64 e.p.claim).lo = digestWordsOfDigest32Words lf.1`),
 2. `byteArrayOfByteList e.p.claim ∈ tbl` (ties `e.p.claim` directly to `tbl`), and
 3. every subject address decoded by `dec` for `lf.1` is one of `e.r.seeds` (discharging
    concrete `AddrStoredInEnv` automatically). -/
@@ -1367,7 +1363,7 @@ structure AggrTreeLeafEntryBound (tbl : List ByteArray) (dec : AggregateSpec.Agg
     (e : VerifiedLeafEntry) : Prop where
   digest_eq : e.d = digestWordsOfDigest32Words lf.1
   claim_in_tbl : byteArrayOfByteList e.p.claim ∈ tbl
-  subj_in_seeds : ∀ s, aggrStmtSubjects dec lf.1 s → WireLift.digestWordsOfAddress s ∈ e.r.seeds
+  subj_in_seeds : ∀ s, aggrStmtSubjects dec lf.1 s → WireLift.addr64OfAddress s ∈ e.r.seeds
 
 /-- **Bound Pure `verifyAggregateRoot` Tree-Order Content-Fidelity Capstone
 (`aggregate_fidelity_verifyAggregateRoot_pure`):**
@@ -1417,7 +1413,7 @@ theorem aggregate_fidelity_verifyAggregateRoot_pure (V : Type w) [SetTheory V]
     (∀ lf ∈ leaves,
       EnvExtCoherent (entryOf lf).r.env X ∧
       PublicFidelityFull (entryOf lf).r ∧
-      blake3PureWords (entryOf lf).p.claim = digestWordsOfDigest32Words lf.1 ∧
+      (b2m16PureAddr64 (entryOf lf).p.claim).lo = digestWordsOfDigest32Words lf.1 ∧
       byteArrayOfByteList (entryOf lf).p.claim ∈ tbl ∧
       (∀ w, lf.2 = some w →
         AggregateSpec.TreeUsesChild t w ∧
@@ -1452,37 +1448,38 @@ private def smokeAggrPropDefBytes : ByteList :=
   byteListOfNatList [0xD0, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00]
 
 private def smokeAggrParams : VerifyParams :=
-  let roleAddr := blake3PureWords smokeAggrEmptyRoleBytes
-  let constAddr := blake3PureWords smokeAggrPropDefBytes
+  let roleAddr := b2m16PureAddr64 smokeAggrEmptyRoleBytes
+  let constAddr := b2m16PureAddr64 smokeAggrPropDefBytes
   let claim :=
     byteListAppend (byteListOfNatList [228, 4, 3])
-      (prependDigestWords specDigestWords
-        (prependDigestWords roleAddr
-          (.cons 0 (prependDigestWords constAddr (.cons 0 .nil)))))
+      (prependAddr64 specDigest64
+        (prependAddr64 roleAddr
+          (.cons 0 (prependAddr64 constAddr (.cons 0 .nil)))))
   { claim
-    consts := [(constAddr, smokeAggrPropDefBytes)]
-    roles := [(roleAddr, smokeAggrEmptyRoleBytes)] }
+    consts := [(constAddr.lo, smokeAggrPropDefBytes)]
+    roles := [(roleAddr.lo, smokeAggrEmptyRoleBytes)] }
 
 private def smokeAggrDigest : DigestWords :=
-  blake3PureWords smokeAggrParams.claim
+  (b2m16PureAddr64 smokeAggrParams.claim).lo
 
 -- 1. Positive `aggrEnv` and concrete `X.find?` (`AddrStoredInEnv`) smoke control
 #guard match leafRun? smokeAggrParams.index
     smokeAggrDigest.w0 smokeAggrDigest.w1 smokeAggrDigest.w2 smokeAggrDigest.w3
     smokeAggrDigest.w4 smokeAggrDigest.w5 smokeAggrDigest.w6 smokeAggrDigest.w7 with
   | some r =>
-    let constAddr := blake3PureWords smokeAggrPropDefBytes
+    let constAddr := b2m16PureAddr64 smokeAggrPropDefBytes
     (aggrEnv [r]).consts.length == r.env.consts.length &&
     r.env.consts.length > 0 &&
     ((aggrEnv [r]).find? (keyOfAddr r.rt constAddr)).isSome
   | none => false
 
--- 2. Positive cross-stack BLAKE3 digest parity control (`StarkWire.packDigest` ↔ `blake3PureWords`)
+-- 2. Positive cross-stack digest parity controls (`StarkWire` BLAKE3 & 64-byte `B2M16`)
 #guard
   let ba := byteArrayOfByteList smokeAggrParams.claim
-  digestWordsOfDigest32Words
+  (digestWordsOfDigest32Words
     (StarkWire.packDigest (StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba))) ==
-  smokeAggrDigest
+   blake3PureWords smokeAggrParams.claim) &&
+  (WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure ba) == smokeAggrDigest)
 
 -- 3. Positive `aggrTreeCheckEnvLeaves` extraction control on a shape-0 wrap witness
 #guard

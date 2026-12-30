@@ -1,6 +1,8 @@
 module
 public import Lean.Data.Json
 public import FormalTiling2Keys
+public import Ix.Cert.MultiStark.OuterTiling2Meta
+public import Ix.Cert.V7.WhirEnvelope
 public import Ix.Cli.BatchVerifier
 public import Ix.Cli.FormalKeys
 public import Ix.Store
@@ -26,12 +28,51 @@ FFI bindings, envelope header decoders, and pinned-VK metadata parsers for Endpo
 public section
 namespace Ix.Cli.StarkShrinker
 
+open Ix.Cert.MultiStark
+
 /-- 9-byte magic prefix of Endpoint 1 shrunk `Fp^3` STARK envelopes (`IXSTARK6\0`). -/
 def magic : ByteArray := "IXSTARK6\x00".toUTF8
 
-/-- Whether `proof` carries an Endpoint 1 `IXSTARK6\0` shrunk STARK envelope. -/
+/-- Whether `proof` carries an Endpoint 1 `IXSTARK6\0` shrunk STARK envelope (retired in 0.6.0). -/
 def isShrunk (proof : ByteArray) : Bool :=
   proof.extract 0 magic.size == magic
+
+/-- Whether `proof` carries a Pure Protocol `v7` bound `CertiWHIR` envelope
+(`[0xF9, 0x04, 0x00, 0x06]` transparent or `[0xF9, 0x05, 0x00, 0x06]` ZOOK MSB ZK). -/
+def isCertiWhir (proof : ByteArray) : Bool :=
+  Ix.Cert.V7.isWhirEnvelopePrefix proof
+
+/-- Whether `proof` carries a hiding `CertiWHIR` ZOOK MSB ZK envelope (`[0xF9, 0x05, 0x00, 0x06]`). -/
+def isCertiWhirZk (proof : ByteArray) : Bool :=
+  Ix.Cert.V7.isWhirZkEnvelopePrefix proof
+
+/-- Release Option D2 (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`) compression FFI entrypoint:
+cryptographically verifies `innerProof` against `(innerVk, innerClaims)` in Rust
+(`multi_stark::System::verify_batch_statement`), enforces pinned `aggregation-v7{,-a,-c}-vk64`,
+proves `Hop 3` (`PROG_VERIFY_BATCH_V7`) + `Hop 4` (`WhirVerAir`), enforces strict mode-aware
+caps (`< 512,000 B` `F9 04` Transparent / `< 560,000 B` `F9 05` ZK), and self-verifies. -/
+@[extern "rs_certiwhir_compress_v7"]
+opaque compressV7CertiWhirRaw
+  (innerVk innerClaims innerProof : @& ByteArray)
+  (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
+  IO ByteArray
+
+/-- Developer Option D2 (`WHIR-in-WHIR`) compression FFI entrypoint permitting unpinned dev keys
+while STILL cryptographically verifying `innerProof` and running real bound `Hop 3` + `Hop 4`
+proving (`WhirEnvelopeHeaderV2`, zero unbound `v1` PCS stubs). -/
+@[extern "rs_certiwhir_compress_v7_diagnostic"]
+opaque compressV7CertiWhirDiagnosticRaw
+  (innerVk innerClaims innerProof : @& ByteArray)
+  (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
+  IO ByteArray
+
+/-- Rust Option D2 (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`) verifier FFI entrypoint
+(cross-check / dev helper; release `ix verify` verifies `F9 04` / `F9 05` v2 envelopes purely
+in Lean via `Ix.Cert.Whir.BoundVerifier`, zero FFI). -/
+@[extern "rs_certiwhir_verify_v7"]
+opaque verifyV7CertiWhirRaw
+  (expectedInnerVkDigest64 innerClaims envelope : @& ByteArray) :
+  IO String
 
 /-- Schema version of an `IXSTARK6\0` envelope (bytes `9..11` little-endian), or
 `none` if `proof` does not start with the `IXSTARK6\0` magic or is truncated.
@@ -130,55 +171,37 @@ structure BundledTiling2Pin where
   metaDigest : Address
 
 /-- Look up the compiled-in `lean-tiling2-v1` outer-VK and metadata pins for
-`(hops, isZk, profile)` from `Ix.FormalTiling2Keys.text`. -/
+`(hops, isZk, profile)` directly from the typed Lean `OuterTiling2Meta.committedManifest`
+(no runtime `Lean.Json.parse`). -/
 def bundledTiling2Pin (hops : Nat) (isZk : Bool) (profile : String) :
     Except String BundledTiling2Pin := do
-  let j ← Lean.Json.parse Ix.FormalTiling2Keys.text |>.mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: invalid JSON: {e}"
-  let ver ← (j.getObjValAs? Nat "version").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: version: {e}"
-  unless ver == 1 do
-    throw s!"tools/ep1-tiling2/manifest.json: unsupported version {ver} (expected 1)"
-  let pinnedHops ← (j.getObjValAs? Nat "hops").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: hops: {e}"
-  if pinnedHops == 0 then
-    throw "no bundled lean-tiling2-v1 outer VK manifest is committed yet \
-      (tools/ep1-tiling2/manifest.json has hops=0); pass --outer-vk and --outer-meta \
-      with --dev-keys for development, or populate tools/ep1-tiling2/ via \
-      `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 <BUNDLE_DIR>`"
-  unless pinnedHops == hops do
-    throw s!"tools/ep1-tiling2/manifest.json pins {pinnedHops}-hop lean-tiling2-v1, \
-      not {hops}-hop; pass --outer-vk and --outer-meta explicitly for {hops}-hop proofs"
-  let metaFile ← (j.getObjValAs? String "meta_file").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: meta_file: {e}"
-  let metaHex ← (j.getObjValAs? String "meta_blake3").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: meta_blake3: {e}"
-  let some metaDigest := Address.fromString metaHex
-    | throw s!"tools/ep1-tiling2/manifest.json: malformed meta_blake3 '{metaHex}'"
-  let entries ← (j.getObjVal? "entries").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: entries: {e}"
-  let modeName := if isZk then "stark-zk" else "stark"
-  let key := s!"{modeName}-{profile}"
-  let entry ← (entries.getObjVal? key).mapError fun _ =>
-    s!"tools/ep1-tiling2/manifest.json pins no entry for '{key}'"
-  let vkFile ← (entry.getObjValAs? String "vk_file").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_file: {e}"
-  let vkHex ← (entry.getObjValAs? String "vk_blake3").mapError fun e =>
-    s!"tools/ep1-tiling2/manifest.json: entries.{key}.vk_blake3: {e}"
-  let some vkDigest := Address.fromString vkHex
-    | throw s!"tools/ep1-tiling2/manifest.json: malformed entries.{key}.vk_blake3 '{vkHex}'"
-  let isSafeFileName (name : String) : Bool :=
-    !name.isEmpty && !name.contains '/' && !name.contains '\\' &&
-      name != "." && name != ".." && (name.splitOn "..").length == 1
-  if !isSafeFileName vkFile || !isSafeFileName metaFile then
-    throw s!"tools/ep1-tiling2/manifest.json: invalid filename '{vkFile}' / '{metaFile}' for '{key}'"
+  let (vkFile, vkBytes, metaFile, metaBytes) ←
+    OuterTiling2Meta.committedManifest.lookup hops isZk profile
+  let some vkDigest := (if vkBytes.size == 32 then some (Address.mk vkBytes) else none)
+    | throw s!"committed tiling2 manifest vkDigest for '{profile}' is not 32 bytes"
+  let some metaDigest := (if metaBytes.size == 32 then some (Address.mk metaBytes) else none)
+    | throw "committed tiling2 manifest metaDigest is not 32 bytes"
   return { vkFile, vkDigest, metaFile, metaDigest }
+
+/-- Convert a typed `OuterTiling2Meta.Tiling2OuterMeta` into `BatchVerifier.OuterTiling2ClaimCheck`. -/
+def toOuterTiling2ClaimCheck (m : OuterTiling2Meta.Tiling2OuterMeta) :
+    BatchVerifier.OuterTiling2ClaimCheck :=
+  let toSpec (s : OuterTiling2Meta.ClaimSpec) : BatchVerifier.OuterTiling2ClaimSpec :=
+    { shardWidth := s.shardWidth, requestTemplate := s.requestTemplate }
+  let hopPins := m.hopPins.toList.map fun hp =>
+    { vkDigest := hp.vkDigest
+      entryCallChannel := hp.entryCallChannel
+      entryFnIndex := hp.entryFnIndex
+      tiling2Spec? := hp.tiling2Spec?.map toSpec }
+  { spec := toSpec m.spec
+    statementRoot := m.entrypoint.isStatementRoot
+    hopPins }
 
 /-- Return the 32-byte BLAKE3 content digest pinned for `verifier` in
 `tools/formal-aiur.keys`. -/
 def pinnedVerifierDigest : IO ByteArray := do
   let pin ← FormalKeys.pinned "verifier"
-  let some addr := Address.fromString pin.identity
+  let some addr := AddressV05.fromString pin.identity
     | throw (IO.userError s!"malformed verifier artifact pin in tools/formal-aiur.keys: {pin.identity}")
   return addr.hash
 
@@ -284,7 +307,7 @@ def widePin (pins : String) (zk : Bool) (profile : String) : Except String ByteA
   match (pins.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith prefix_) with
   | [line] =>
     let digest := (line.drop prefix_.length).toString
-    let some pin := Address.fromString digest
+    let some pin := AddressV05.fromString digest
       | throw s!"invalid shrinker digest for {mode} {profile}"
     return pin.hash
   | _ => throw s!"expected one shrinker pin for {mode} {profile} 1 compiled-trace-v1"
@@ -292,13 +315,14 @@ def widePin (pins : String) (zk : Bool) (profile : String) : Except String ByteA
 /-- Check the one-hop release configuration independently of the Rust banner.
 The header digest and the digest derived from the returned key must each match
 the release pin. The entry number comes from Lean's recursion program. -/
-def pinnedWideEntry (derive : WideKeyDerivation) (envelope key : ByteArray) : Except String Nat := do
+def pinnedWideEntry (derive : WideKeyDerivation) (envelope key : ByteArray)
+    (pins : String := pinText) : Except String Nat := do
   unless envelope.size > envelopeHeaderSize && aiurEnvelopeHops envelope == some 1 &&
       aiurEnvelopeLowering envelope == some .compiledTraceV1 && envelope[134]! == 0 do
     throw "wide proofs require the pinned one-hop compiled-trace-v1 configuration"
   let some zk := aiurEnvelopeIsZk envelope | throw "invalid wide proof mode"
   let some profile := aiurEnvelopeProfile envelope | throw "invalid wide proof profile"
-  let pin ← widePin pinText zk profile
+  let pin ← widePin pins zk profile
   unless envelope.extract 38 70 == pin do
     throw "wide envelope key digest differs from tools/formal-aiur.keys"
   let some (digest, entry) := derive zk key | throw "cannot decode the returned wide verifying key"
@@ -385,17 +409,21 @@ private def parseTiling2ClaimSpecJson (label : String) (j : Lean.Json) :
     Except String BatchVerifier.OuterTiling2ClaimSpec := do
   let shardWidth ← (j.getObjValAs? Nat "shard_width").mapError fun e =>
     s!"{label}.shard_width: {e}"
+  if shardWidth == 0 then
+    throw s!"{label}.shard_width: must be > 0"
   let tmplJson ← (j.getObjVal? "request_template").mapError fun e =>
     s!"{label}.request_template: {e}"
   let requestTemplate ← parseRequestTemplate s!"{label}.request_template" tmplJson
+  for i in [0:requestTemplate.size] do
+    if requestTemplate[i]!.size != shardWidth then
+      throw s!"{label}.request_template[{i}]: row width {requestTemplate[i]!.size} != shard_width {shardWidth}"
   return { shardWidth, requestTemplate }
 
 private def parseTiling2Entrypoint (name : String) : Except String Bool :=
-  match name with
-  | "CompressWrap::verify_root" | "FixedHop::verify_root" => .ok true
-  | "MultiStark::verify_multi_stark_proof" | "FixedHop::verify_pinned" => .ok false
-  | other =>
-    .error s!"unknown lean-tiling2-v1 entrypoint `{other}` \
+  match OuterTiling2Meta.Tiling2Entrypoint.ofName? name with
+  | some ep => .ok ep.isStatementRoot
+  | none =>
+    .error s!"unknown lean-tiling2-v1 entrypoint `{name}` \
       (expected CompressWrap::verify_root, MultiStark::verify_multi_stark_proof, \
       FixedHop::verify_root, or FixedHop::verify_pinned)"
 
@@ -403,7 +431,7 @@ private def parseHopPinJson (idx : Nat) (j : Lean.Json) :
     Except String BatchVerifier.OuterHopPin := do
   let vkHex ← (j.getObjValAs? String "vk_digest").mapError fun e =>
     s!"hop_pins[{idx}].vk_digest: {e}"
-  let some vkAddr := Address.fromString vkHex
+  let some vkBytes := OuterTiling2Meta.decodeLowerHex32? vkHex
     | throw s!"hop_pins[{idx}].vk_digest: expected 64 lowercase hex digits, got '{vkHex}'"
   let entryCallChannel ← (j.getObjValAs? Nat "entry_call_channel").mapError fun e =>
     s!"hop_pins[{idx}].entry_call_channel: {e}"
@@ -413,12 +441,13 @@ private def parseHopPinJson (idx : Nat) (j : Lean.Json) :
     | .ok Lean.Json.null => pure none
     | .ok shapeJson =>
       some <$> parseTiling2ClaimSpecJson s!"hop_pins[{idx}].tiling2_claim_shape" shapeJson
-    | .error _ => pure none
-  return { vkDigest := vkAddr.hash, entryCallChannel, entryFnIndex, tiling2Spec? }
+    | .error e =>
+      throw s!"hop_pins[{idx}].tiling2_claim_shape: missing required field ({e})"
+  return { vkDigest := vkBytes, entryCallChannel, entryFnIndex, tiling2Spec? }
 
-/-- Parse `lean-tiling2-v1` pinned-VK metadata JSON (exact Lean mirror of
-`crates/ffi/src/shrinker.rs::parse_tiling2_pinned_meta`) into `BatchVerifier.OuterTiling2ClaimCheck`
-for live `OuterCompact.outerClaimOkTiling2Checked` verification across `1..=8` hops. -/
+/-- Strictly parse legacy `lean-tiling2-v1` pinned-VK metadata JSON into
+`BatchVerifier.OuterTiling2ClaimCheck`. Fails closed on any missing, `null`, or malformed
+required field (including missing or `null` `"hop_pins"` and missing `"tiling2_claim_shape"`). -/
 def parseTiling2PinnedMeta (metaJson : String) :
     Except String BatchVerifier.OuterTiling2ClaimCheck := do
   let j ← Lean.Json.parse metaJson |>.mapError fun e =>
@@ -427,15 +456,16 @@ def parseTiling2PinnedMeta (metaJson : String) :
     s!"lean-tiling2-v1 metadata entrypoint: {e}"
   let statementRoot ← parseTiling2Entrypoint entryName
   let spec ← parseTiling2ClaimSpecJson "lean-tiling2-v1 metadata" j
-  let hopPins : List BatchVerifier.OuterHopPin ← match j.getObjVal? "hop_pins" with
-    | .ok Lean.Json.null => pure []
-    | .ok arrJson =>
-      let arr ← arrJson.getArr? |>.mapError fun e => s!"lean-tiling2-v1 metadata hop_pins: {e}"
-      let mut out : Array BatchVerifier.OuterHopPin := #[]
-      for i in [0:arr.size] do
-        out := out.push (← parseHopPinJson i arr[i]!)
-      pure out.toList
-    | .error _ => pure []
+  let arrJson ← (j.getObjVal? "hop_pins").mapError fun e =>
+    s!"lean-tiling2-v1 metadata missing required 'hop_pins': {e}"
+  let arr ← match arrJson with
+    | Lean.Json.null =>
+      throw "lean-tiling2-v1 metadata 'hop_pins': must be an array, got null"
+    | other => other.getArr? |>.mapError fun e => s!"lean-tiling2-v1 metadata hop_pins: {e}"
+  let mut out : Array BatchVerifier.OuterHopPin := #[]
+  for i in [0:arr.size] do
+    out := out.push (← parseHopPinJson i arr[i]!)
+  let hopPins := out.toList
   let hops := hopPins.length + 1
   if hops > maxAiurHops then
     throw s!"lean-tiling2-v1 metadata specifies {hops} hops (maximum supported is {maxAiurHops})"
@@ -443,6 +473,17 @@ def parseTiling2PinnedMeta (metaJson : String) :
     throw s!"{hops}-hop lean-tiling2-v1 metadata requires a statement-root entrypoint \
       (`CompressWrap::verify_root` or `FixedHop::verify_root`), got `{entryName}`"
   return { spec, statementRoot, hopPins }
+
+/-- Parse `lean-tiling2-v1` outer metadata bytes, preferring canonical `IxON` `ArtifactPin`
+(`0xE9 0x12 0x00 0x06`) over legacy UTF-8 JSON (which also fails closed on missing fields). -/
+def parseTiling2PinnedMetaBytes (bytes : ByteArray) :
+    Except String (BatchVerifier.OuterTiling2ClaimCheck × Option OuterTiling2Meta.Tiling2OuterMeta) := do
+  if OuterTiling2Meta.isArtifactPinHeader bytes then
+    let typed ← OuterTiling2Meta.decodeTiling2Meta bytes
+    return (toOuterTiling2ClaimCheck typed, some typed)
+  let some metaJson := String.fromUTF8? bytes
+    | throw "lean-tiling2-v1 --outer-meta is neither IxON ArtifactPin (E9 12 00 06) nor valid UTF-8"
+  return (← parseTiling2PinnedMeta metaJson, none)
 
 /-- What an independent verifier of an accepted `IXSTARK6\0` v3 outer proof reads: whether it
 is hiding, the outer FRI profile's name (`balanced`, `fast`, `compact`), the outer verifying key

@@ -13,7 +13,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 
 /-- Scan the remaining circuit rows as in `system_rom_widths_fixed`. The
@@ -118,7 +118,7 @@ theorem fixedRomWidthsOk_with_commit (tbl : FlatIxvmTables) (k : Key)
     (pc : Option (Array Digest)) :
     fixedRomWidthsOk tbl { k with preprocessedCommit := pc } = fixedRomWidthsOk tbl k := rfl
 
-/-- info: 'WireBridge.fixedRomWidthsOk_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRomWidthsOk_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.fixedRomWidthsOk_spec
 
@@ -126,7 +126,7 @@ theorem fixedRomWidthsOk_with_commit (tbl : FlatIxvmTables) (k : Key)
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.messagesOk_of_fixed
 
-/-- info: 'WireBridge.fixedRomWidthsOk_with_commit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.fixedRomWidthsOk_with_commit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.fixedRomWidthsOk_with_commit
 

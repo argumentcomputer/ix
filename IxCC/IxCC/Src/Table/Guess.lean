@@ -43,7 +43,7 @@ theorem guessEntry_beq_eq_true_iff (a b : GuessEntry) : (a == b) = true ↔ a = 
   | mk c1 a1 t1 o1 =>
     cases b with
     | mk c2 a2 t2 o2 =>
-      cases o1 <;> cases o2 <;> simp [BEq.beq, IxCC.Src.instBEqGuessEntry.beq, Option.instBEq.beq]
+      cases o1 <;> cases o2 <;> simp [BEq.beq, IxCC.Src.instBEqGuessEntry.beq, instBEqOption.beq]
 
 /-! ## Term helpers -/
 

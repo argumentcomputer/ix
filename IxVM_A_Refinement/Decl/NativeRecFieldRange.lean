@@ -61,14 +61,14 @@ theorem peel_n_foralls_tm_bounded {κ : _root_.Address → KKey} {d : Nat} {Γ :
 
 /-- `KernelCheck::projection_addr_ctor` at member and constructor indices in the field's range
 (the function itself range-checks both with `UInt64::from_field`). -/
-theorem projection_addr_ctor_bounded {c : Ctx} {bp r : SourceValue F} {b : Bytes.Address}
+theorem projection_addr_ctor_bounded {c : Ctx} {bp r : SourceValue F} {b : Address64}
     {idx cidx : Nat} {h h' : Heap F} {cs : List (Call F)}
     (hidx : idx < 18446744069414584321) (hcidx : cidx < 18446744069414584321)
-    (hb : Bytes.RepAddressRef addrTy h b bp)
+    (hb : RepAddress64Ref addrTy h b bp)
     (hgood : Good c cs)
     (ev : ObsFn W "KernelCheck::projection_addr_ctor"
       [.field (idx : F), .field (cidx : F), bp] h r h' cs) :
-    ∃ a : Bytes.Address, Bytes.RepAddressRef addrTy h' a r ∧
+    ∃ a : Address64, RepAddress64Ref addrTy h' a r ∧
       ixAddr a = cprjAddr (ixAddr b) idx cidx := by
   have hval_idx : ZMod.val (idx : F) = idx := ZMod.val_natCast_of_lt hidx
   have hval_cidx : ZMod.val (cidx : F) = cidx := ZMod.val_natCast_of_lt hcidx

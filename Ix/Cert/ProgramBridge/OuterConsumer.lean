@@ -23,10 +23,10 @@ bounded by the circuit count, lanes and lookups times `2 ^ sys.maxLogDegree`.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System BatchPreamble ShardHeader activeIndices)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System BatchPreamble ShardHeader activeIndices)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
@@ -130,8 +130,8 @@ theorem outerMemoFacts_of_fieldPlainBase {source : Aiur.Generic.Source Fp} {entr
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : OuterLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
-    {hdr : CertiFri.Stark.ShardHeader Goldilocks Digest} {p : Pub}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {hdr : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest} {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
     (hact : hdr.active.size = sys.circuits.size)
@@ -252,8 +252,8 @@ theorem outerConsumerOf_fieldPlainBase {source : Aiur.Generic.Source Fp} {entry 
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : OuterLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
-    {hdr : CertiFri.Stark.ShardHeader Goldilocks Digest} {p : Pub}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {hdr : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest} {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
     (hact : hdr.active.size = sys.circuits.size)
@@ -286,8 +286,8 @@ theorem outerConsumerOf_fieldPlainBase_claimed {source : Aiur.Generic.Source Fp}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : OuterLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
-    {hdr : CertiFri.Stark.ShardHeader Goldilocks Digest} {p : Pub}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {hdr : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest} {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hpre : pre.headers = #[hdr]) (hmsgs : pre.messages = #[])
     (hact : hdr.active.size = sys.circuits.size)

@@ -125,7 +125,7 @@ theorem modeledBlock_step_core {L : Env .anon → NativeFam .anon → Prop}
     FoldClauseWith.{u} L t E lim ⟨P.new ++ env.consts⟩ Reg := by
   have hnotNat : ¬ NativeAt E B :=
     modeledAt_of_blockRoute_true (FamilyRecon.blockRoute_grow hR_E true P.hroute_R)
-  have hsz : ∀ x, ConstAddrOf B cb x → x.hash.size = 32 := by
+  have hsz : ∀ x, ConstAddrOf B cb x → x.hash.size = 64 := by
     intro x hx
     rcases constAddrOf_indBlock_cases hmuts hinds hx with ⟨i, _, _, rfl⟩ | ⟨i, _, j, _, _, rfl⟩
     · exact Core.projAddr_size _

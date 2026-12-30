@@ -8,9 +8,9 @@ stage-one witness. No fixed channel arity is required. -/
 
 namespace Ix.Cert.Security
 
-open CertiFri CertiFri.P3 CertiFri.P3.GoldilocksExt3 CertiFri.Stark CertiFri.Stark.Model
-  CertiFri.Exec CertiFri.Exec.Stark CertiFri.Oracle CertiFri.Oracle.OracleComp
-  CertiFri.P3.Exec CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteLinkPinned
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+  Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+  Cryptix.CertiFRI.P3.Exec Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteLinkPinned
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 
 /-- The smaller lookup-row budget follows from the shape guard, even with
@@ -100,7 +100,7 @@ theorem guardedTrimmed_of_field {k : Wire.Key} {sys : System Goldilocks Digest}
     (h : BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod
       (ixVmC2p23Bounds k) pre) :
     GuardedTrimmedStatement sys T (ixVmC2p23Bounds k) pre := by
-  let _ : CharP Fp3Model Goldilocks.order := CertiFri.P3.Exec.charP_fp3Model
+  let _ : CharP Fp3Model Goldilocks.order := Cryptix.CertiFRI.P3.Exec.charP_fp3Model
   obtain ⟨w, t, field, tables⟩ := h
   exact ⟨w, t, field, tables, field.intBalancedTrim (guarded_balance_iff.mpr hw) hu⟩
 
@@ -151,11 +151,11 @@ theorem guardedTrimmed_soundness_133 {vk : ByteArray} {k₀ : Wire.Key}
   simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   exact messagesUnitOk_of_messagesOk hpol.1.1
 
-/-- info: 'Ix.Cert.Security.guarded_balance_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.guarded_balance_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Security.guarded_balance_iff
 
-/-- info: 'Ix.Cert.Security.guarded_weight_le_of_keyedWeight' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.guarded_weight_le_of_keyedWeight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Security.guarded_weight_le_of_keyedWeight
 

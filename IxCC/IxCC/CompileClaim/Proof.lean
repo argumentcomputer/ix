@@ -347,24 +347,24 @@ theorem ofClaimBytes_toClaimBytes {c : CompileClaim} (hwf : c.WellFormed) :
   rw [Ixon.runGet_eq_ok_of_spec (getClaimM_spec hwf)]
   rfl
 
-/-- Canonical address reader inversion: every accepted 32-byte address slice equals `a.hash`. -/
+/-- Canonical address reader inversion: every accepted 64-byte address slice equals `a.hash`. -/
 theorem address_get_canonical :
     Ixon.GetCanonical (Ixon.Serialize.get : Ixon.GetM Ixon.Address) (fun a => a.hash) := by
   intro pre rest a st' h
   change (do
-    let bytes ← Ixon.getBytes 32
+    let bytes ← Ixon.getBytes 64
     match Ixon.Address.ofBytes? bytes with
     | some a => return a
-    | none => throw "internal: getBytes returned a non-32-byte address").run
+    | none => throw "internal: getBytes returned a non-64-byte address").run
       ⟨pre ++ rest, pre.size⟩ = .ok (a, st') at h
   simp only [StateT.run_bind] at h
-  cases hb : (Ixon.getBytes 32).run ⟨pre ++ rest, pre.size⟩ with
+  cases hb : (Ixon.getBytes 64).run ⟨pre ++ rest, pre.size⟩ with
   | error err => rw [hb] at h; contradiction
   | ok res =>
     rcases res with ⟨bytes, mid⟩
     rw [hb] at h
     simp only [bind, Except.bind] at h
-    obtain ⟨suffix, hrest, hmid⟩ := Ixon.getBytes_canonical 32 pre rest hb
+    obtain ⟨suffix, hrest, hmid⟩ := Ixon.getBytes_canonical 64 pre rest hb
     cases haddr : Ixon.Address.ofBytes? bytes with
     | none => rw [haddr] at h; contradiction
     | some a' =>

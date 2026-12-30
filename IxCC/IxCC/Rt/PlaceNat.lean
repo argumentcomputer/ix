@@ -1,4 +1,5 @@
-import IxCC.Rt.Rc.Proof.AllocBump
+import IxCC.Rt.Rc.Context
+import IxCC.Rt.Rc.Classes
 import IxCC.Rt.Rc.Array.Kind
 import IxCC.Nat.Basic
 

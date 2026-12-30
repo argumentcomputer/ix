@@ -70,14 +70,14 @@ inductive CtorRetHeadT (h : Heap F) : Nat → SourceValue F → Prop where
 /-- At every `get_ci_cprj` load of constructor `j` of member `idx` of the block `b₀`, the loaded
 type's first `nP + nF` binders are literal and end in a literal application spine over a literal
 `Const` cell (the body of the recursor comparison's `NatCtorRetHeadT`, verbatim). -/
-def CtorRetHeadAtT (b₀ : Bytes.Address) (idx nP : Nat)
+def CtorRetHeadAtT (b₀ : Address64) (idx nP : Nat)
     (ctors_info : List (Core.KKey × Nat × Core.KExpr × Core.KExpr × List Nat))
     (x_block : SourceValue F) (calls_bound : List (Call F)) : Prop :=
   ∀ (j : Nat), j < ctors_info.length →
     ∀ (p9 : SourceValue F) (h m2 : Heap F) (cs15 : List (Call F))
       (w45 x_cty0 w46 w47 w48 w49 x_nf w50 : SourceValue F),
       (∀ x ∈ cs15, x ∈ calls_bound) →
-      Bytes.RepAddressRef Core.addrTy h b₀ x_block →
+      RepAddress64Ref Core.addrTy h b₀ x_block →
       ObsFn Core.W "Ingress::get_ci_cprj" [x_block, .field (idx : F), .field (j : F)] h p9 m2
         cs15 →
       loadValue m2 p9 = .ok (.construct Core.kciEnum "Ctor"
@@ -191,9 +191,9 @@ theorem BlockRawRetHead.load {t : Ix.Kernel.RoleTable} {E : Ixon.Env} {B : _root
     {ind : Ixon.Inductive} {cb : Ixon.Constant} (ht : t.check = .ok ())
     (hR : BlockRawRetHead t E B ind cb)
     {cs : List (Call F)} (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b₀ : Bytes.Address} (hb₀ : Core.ixAddr b₀ = B) {x_block p9 : SourceValue F}
+    {b₀ : Address64} (hb₀ : Core.ixAddr b₀ = B) {x_block p9 : SourceValue F}
     {h m2 : Heap F} {j : Nat} (hj : j < ind.ctors.size)
-    (hrep : Bytes.RepAddressRef Core.addrTy h b₀ x_block)
+    (hrep : RepAddress64Ref Core.addrTy h b₀ x_block)
     (ev : ObsFn Core.W "Ingress::get_ci_cprj" [x_block, .field 0, .field (j : F)] h p9 m2 cs)
     {w45 x_cty0 w46 w47 w48 w49 x_nf w50 : SourceValue F}
     (hld : loadValue m2 p9 = .ok (.construct Core.kciEnum "Ctor"
@@ -237,7 +237,7 @@ whose entries carry the slots' field counts, in calls that hash no collision wit
 are bounded. -/
 theorem BlockRawRetHead.ctorRetHeadAt {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     {B : _root_.Address} {ind : Ixon.Inductive} {cb : Ixon.Constant} (ht : t.check = .ok ())
-    (hR : BlockRawRetHead t E B ind cb) {b₀ : Bytes.Address} (hb₀ : Core.ixAddr b₀ = B)
+    (hR : BlockRawRetHead t E B ind cb) {b₀ : Address64} (hb₀ : Core.ixAddr b₀ = B)
     {idx nP : Nat} (hidx : idx = 0) (hnP : nP = ind.params.toNat)
     {ctors_info : List (Core.KKey × Nat × Core.KExpr × Core.KExpr × List Nat)}
     (hinfo : ∀ (j : Nat) (info : Core.KKey × Nat × Core.KExpr × Core.KExpr × List Nat),
@@ -346,7 +346,7 @@ theorem FamRetHead.ctorRetHeadAt_of_record {t : Ix.Kernel.RoleTable} {E : Ixon.E
     (hcm : cm.info = .iPrj ip) (hblk : Ix.Cert.recordAt E ip.block = some cb)
     (hms : cb.info = .muts ms) (hmem : ms[ip.idx.toNat]? = some (.indc ind))
     (hnP : fam.p.nP = ind.params.toNat)
-    {b₀ : Bytes.Address} (hb₀ : Core.ixAddr b₀ = ip.block)
+    {b₀ : Address64} (hb₀ : Core.ixAddr b₀ = ip.block)
     {ctors_info : List (Core.KKey × Nat × Core.KExpr × Core.KExpr × List Nat)}
     (hinfo : ∀ (j : Nat) (info : Core.KKey × Nat × Core.KExpr × Core.KExpr × List Nat),
       ctors_info[j]? = some info →

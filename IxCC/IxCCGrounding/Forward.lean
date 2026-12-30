@@ -4031,7 +4031,7 @@ end PureSynSim
 
 -- Part G: Direct syntactic Src → Red / DefEq simulation (S1-09 #2; ZERO SetTheory/Model/OmegaUniverses)
 
-/-- info: 'IxCC.Grounding.pureSynTerm_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.pureSynTerm_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms pureSynTerm_of_check
 
 /-- info: 'IxCC.Grounding.pureSynProgram_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/

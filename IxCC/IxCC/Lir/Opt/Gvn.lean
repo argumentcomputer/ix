@@ -129,9 +129,184 @@ private def isSafeMagic32 (mc : Magic32) : Bool :=
   let m := match mc with | .simple m _ => m | .addShift m' _ => m'
   m != 0 && m != 1 && (findPow2 .w64 m).isNone
 
+/-! ## Unsigned 64-bit value-range lattice (`GvnRange`) for value-range GVN -/
+
+/-- Closed unsigned 64-bit interval `[lo, hi]` (`lo ≤ hi`). -/
+private structure GvnRange where
+  lo : Word
+  hi : Word
+  deriving DecidableEq, Repr, Inhabited
+
+namespace GvnRange
+
+private def full : GvnRange := ⟨0, 0xFFFFFFFFFFFFFFFF⟩
+private def const (k : Word) : GvnRange := ⟨k, k⟩
+private def ofWidth (w : Width) : GvnRange := ⟨0, w.mask⟩
+
+private def join (a b : GvnRange) : GvnRange :=
+  ⟨min a.lo b.lo, max a.hi b.hi⟩
+
+private def meet (a b : GvnRange) : GvnRange :=
+  let lo := max a.lo b.lo
+  let hi := min a.hi b.hi
+  if lo ≤ hi then ⟨lo, hi⟩ else a
+
+/-- Bit-smear mask `≥ x` of the form `2^k - 1`. -/
+private def nextMask64 (x : Word) : Word :=
+  let x1 := x ||| (x >>> 1)
+  let x2 := x1 ||| (x1 >>> 2)
+  let x3 := x2 ||| (x2 >>> 4)
+  let x4 := x3 ||| (x3 >>> 8)
+  let x5 := x4 ||| (x4 >>> 16)
+  x5 ||| (x5 >>> 32)
+
+private def isPow2Minus1 (m : Word) : Bool :=
+  (m &&& (m + 1)) == 0
+
+private def argRange (rm : Src.NatMap GvnRange) : Arg → GvnRange
+  | .imm k => const k
+  | .v x => rm.getD x full
+
+private def ofBin (o : BinOp) (w : Width) (a b : GvnRange) : GvnRange :=
+  let m := w.mask
+  match o with
+  | .and => ⟨0, min (min a.hi b.hi) m⟩
+  | .or | .xor => ⟨0, min (nextMask64 (max a.hi b.hi)) m⟩
+  | .shr =>
+      if b.lo == b.hi then
+        let s := b.lo &&& Lir.shiftMask w
+        if w == .w64 then ⟨a.lo >>> s, a.hi >>> s⟩
+        else ⟨0, (min a.hi m) >>> s⟩
+      else ⟨0, min a.hi m⟩
+  | .shl =>
+      if b.lo == b.hi && w == .w64 then
+        let s := (b.lo &&& 63).toNat
+        if a.hi.toNat * (1 <<< s) < 2 ^ 64 then
+          ⟨a.lo <<< (b.lo &&& 63), a.hi <<< (b.lo &&& 63)⟩
+        else full
+      else ofWidth w
+  | .add =>
+      if w == .w64 && a.hi.toNat + b.hi.toNat < 2 ^ 64 then ⟨a.lo + b.lo, a.hi + b.hi⟩
+      else ofWidth w
+  | .sub =>
+      if w == .w64 && a.lo ≥ b.hi then ⟨a.lo - b.hi, a.hi - b.lo⟩
+      else ofWidth w
+  | .mul =>
+      if w == .w64 && a.hi.toNat * b.hi.toNat < 2 ^ 64 then ⟨a.lo * b.lo, a.hi * b.hi⟩
+      else ofWidth w
+  | .udiv =>
+      if w == .w64 && b.lo > 0 then ⟨a.lo / b.hi, a.hi / b.lo⟩
+      else if w != .w64 then ofWidth w
+      else ⟨0, a.hi⟩
+  | .urem =>
+      if w == .w64 && b.hi > 0 then ⟨0, min a.hi (b.hi - 1)⟩
+      else ofWidth w
+  | .sar | .rol | .ror => ofWidth w
+
+private def evalCond (c : Cond) (w : Width) (a b : GvnRange) : Option Bool :=
+  if w != .w64 && !(a.hi ≤ w.mask && b.hi ≤ w.mask) then none
+  else match c with
+  | .eq =>
+      if a.lo == a.hi && b.lo == b.hi then some (a.lo == b.lo)
+      else if a.hi < b.lo || b.hi < a.lo then some false
+      else none
+  | .ne =>
+      if a.lo == a.hi && b.lo == b.hi then some (a.lo != b.lo)
+      else if a.hi < b.lo || b.hi < a.lo then some true
+      else none
+  | .ult =>
+      if a.hi < b.lo then some true
+      else if a.lo ≥ b.hi then some false
+      else none
+  | .ule =>
+      if a.hi ≤ b.lo then some true
+      else if a.lo > b.hi then some false
+      else none
+  | .ugt =>
+      if b.hi < a.lo then some true
+      else if b.lo ≥ a.hi then some false
+      else none
+  | .uge =>
+      if b.hi ≤ a.lo then some true
+      else if b.lo > a.hi then some false
+      else none
+  | .tz => if a.hi == 0 || b.hi == 0 then some true else none
+  | .tnz => if a.hi == 0 || b.hi == 0 then some false else none
+  | .slt | .sle | .sgt | .sge => none
+
+private def evalOvf (o : Ovf) (a b : GvnRange) : Option Bool :=
+  match o with
+  | .addC =>
+      if a.hi.toNat + b.hi.toNat < 2 ^ 64 then some false
+      else if a.lo.toNat + b.lo.toNat ≥ 2 ^ 64 then some true
+      else none
+  | .subB =>
+      if a.lo ≥ b.hi then some false
+      else if a.hi < b.lo then some true
+      else none
+  | .mulOvf =>
+      if a.hi.toNat * b.hi.toNat < 2 ^ 64 then some false
+      else if a.lo.toNat * b.lo.toNat ≥ 2 ^ 64 then some true
+      else none
+
+private def narrowOne (rm : Src.NatMap GvnRange) (c : Cond) (x : VReg) (rv : GvnRange) :
+    Src.NatMap GvnRange :=
+  let cur := rm.getD x full
+  let narrowed :=
+    match c with
+    | .eq => meet cur rv
+    | .ult => if rv.hi > 0 then meet cur ⟨0, rv.hi - 1⟩ else cur
+    | .ule => meet cur ⟨0, rv.hi⟩
+    | .ugt => if rv.lo < 0xFFFFFFFFFFFFFFFF then meet cur ⟨rv.lo + 1, 0xFFFFFFFFFFFFFFFF⟩ else cur
+    | .uge => meet cur ⟨rv.lo, 0xFFFFFFFFFFFFFFFF⟩
+    | .ne =>
+        if rv.lo == rv.hi then
+          if cur.lo == rv.lo && cur.lo < cur.hi then ⟨cur.lo + 1, cur.hi⟩
+          else if cur.hi == rv.lo && cur.lo < cur.hi then ⟨cur.lo, cur.hi - 1⟩
+          else cur
+        else cur
+    | _ => cur
+  rm.insert x narrowed
+
+private def flipCond : Cond → Option Cond
+  | .eq => some .eq | .ne => some .ne
+  | .ult => some .ugt | .ule => some .uge
+  | .ugt => some .ult | .uge => some .ule
+  | _ => none
+
+private def negCond : Cond → Option Cond
+  | .eq => some .ne | .ne => some .eq
+  | .ult => some .uge | .ule => some .ugt
+  | .ugt => some .ule | .uge => some .ult
+  | _ => none
+
+private def narrowByFacts (rm : Src.NatMap GvnRange) (pfs : List PFact) : Src.NatMap GvnRange :=
+  let exprRange (e : SymExpr) : GvnRange :=
+    match e with
+    | .imm k => const k
+    | .reg r => rm.getD r full
+    | _ => full
+  pfs.foldl (init := rm) fun m pf =>
+    if pf.width != .w64 then m
+    else
+      let c? := if pf.result then some pf.cond else negCond pf.cond
+      match c? with
+      | none => m
+      | some c =>
+          let m1 := match pf.lhs with
+            | .reg x => narrowOne m c x (exprRange pf.rhs)
+            | _ => m
+          match pf.rhs, flipCond c with
+          | .reg y, some cf => narrowOne m1 cf y (exprRange pf.lhs)
+          | _, _ => m1
+
+end GvnRange
+
 /-! ## Dominator-tree GVN scope and per-segment memory state -/
 
 /-- Dominating scope carried down the dominator tree. -/
+
+
 private structure GvnScope where
   /-- Copy & constant propagation table. -/
   copyMap : Src.NatMap Arg := .leaf
@@ -145,6 +320,8 @@ private structure GvnScope where
   facts : List PFact := []
   /-- Known memory-contents facts `(w, addr, val)` valid on store-free single-pred paths. -/
   memEq : List MemFact := []
+  /-- Unsigned 64-bit value-range map per dominating `VReg` (value-range GVN). -/
+  rangeMap : Src.NatMap GvnRange := .leaf
   /-- Odd parameter indices of the summarised callees: a call to one with odd arguments there
   gives odd results. -/
   oddSums : Array (Option (List Nat)) := #[]
@@ -430,7 +607,8 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
           let e := (SymExpr.select c w ea eb et ef).norm
           let folded? : Option Arg :=
             if t == f then some t
-            else match condFromFacts sc.facts c w ea eb with
+            else match (condFromFacts sc.facts c w ea eb).orElse (fun _ =>
+                GvnRange.evalCond c w (GvnRange.argRange sc.rangeMap a) (GvnRange.argRange sc.rangeMap b)) with
             | some true => some t
             | some false => some f
             | none => match e with | .imm k => some (.imm k) | _ => none
@@ -445,14 +623,16 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  let sc' := { sc with symMap := sc.symMap.insert x (capSym x e), gvnMap := (e, x) :: sc.gvnMap }
+                  let rng := GvnRange.join (GvnRange.argRange sc.rangeMap t) (GvnRange.argRange sc.rangeMap f)
+                  let sc' := { sc with symMap := sc.symMap.insert x (capSym x e), rangeMap := sc.rangeMap.insert x rng, gvnMap := (e, x) :: sc.gvnMap }
                   ([.assign x (.select c w a b t f)], sc', sg, fresh)
       | .test c w a b =>
           let ea := (argToSym (symOf sc) a).norm
           let eb := (argToSym (symOf sc) b).norm
           let e := (SymExpr.test c w ea eb).norm
           let folded? : Option Word :=
-            match condFromFacts sc.facts c w ea eb with
+            match (condFromFacts sc.facts c w ea eb).orElse (fun _ =>
+                GvnRange.evalCond c w (GvnRange.argRange sc.rangeMap a) (GvnRange.argRange sc.rangeMap b)) with
             | some true => some 1
             | some false => some 0
             | none => match e with | .imm k => some k | _ => none
@@ -466,7 +646,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                  let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 1⟩, gvnMap := (e, x) :: sc.gvnMap }
                   ([.assign x (.test c w a b)], sc', sg, fresh)
       | .bsr64 a =>
           let ea := (argToSym (symOf sc) a).norm
@@ -481,7 +661,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                  let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 63⟩, gvnMap := (e, x) :: sc.gvnMap }
                   ([.assign x (.bsr64 a)], sc', sg, fresh)
       | .load w ext m0 =>
           let m := foldAddrIndex sc sg m0
@@ -549,10 +729,14 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                     if ext == .zero && addr.isMemFree && memFactSurvivesEx sc.facts sg1.smem w addr && sc.memEq.length < 32 then
                       { sc with memEq := { width := w, addr, val := .reg x } :: sc.memEq }
                     else sc
-                  let sc2 :=
-                    if ext == .zero && (w == .w32 || w == .w8) && sc2a.facts.length < 24 then
-                      { sc2a with facts := { cond := .ule, width := .w64, lhs := .reg x, rhs := .imm w.mask, result := true } :: sc2a.facts }
+                  let sc2b :=
+                    if ext == .zero && w != .w64 then
+                      { sc2a with rangeMap := sc2a.rangeMap.insert x (GvnRange.ofWidth w) }
                     else sc2a
+                  let sc2 :=
+                    if ext == .zero && (w == .w32 || w == .w8) && sc2b.facts.length < 24 then
+                      { sc2b with facts := { cond := .ule, width := .w64, lhs := .reg x, rhs := .imm w.mask, result := true } :: sc2b.facts }
+                    else sc2b
                   ([.assign x (.load w ext m)], sc2, sg2, fresh)
       | .bin o w a b =>
           let ea := (argToSym (symOf sc) a).norm
@@ -618,7 +802,19 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                             | _, _ => none
                       else none
                     factFold?.orElse fun _ => rot?.orElse fun _ => retag?
-                  let rSimp := special?.getD (simplifyBinRhs sc sg o w a b)
+                  let ra := GvnRange.argRange sc.rangeMap a
+                  let rb := GvnRange.argRange sc.rangeMap b
+                  let rangeFold? : Option Rhs :=
+                    match o, w, b with
+                    | .and, .w64, .imm mask =>
+                        if ra.hi ≤ mask && GvnRange.isPow2Minus1 mask then some (.arg a) else none
+                    | .udiv, .w64, .imm d =>
+                        if d > 0 && ra.hi < d then some (.arg (.imm 0)) else none
+                    | .urem, .w64, .imm d =>
+                        if d > 0 && ra.hi < d then some (.arg a) else none
+                    | _, _, _ => none
+                  let rSimp := rangeFold?.getD (special?.getD (simplifyBinRhs sc sg o w a b))
+                  let sc := { sc with rangeMap := sc.rangeMap.insert x (GvnRange.ofBin o w ra rb) }
                   match rSimp with
                   | .arg aRes =>
                       let sc' := { sc with copyMap := sc.copyMap.insert x aRes, symMap := sc.symMap.insert x e }
@@ -872,7 +1068,8 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
   | .br c w a b t f =>
       let ea := (argToSym (symOf sc1) a).norm
       let eb := (argToSym (symOf sc1) b).norm
-      match condFromFactsEx sc1.facts c w ea eb with
+      match (condFromFactsEx sc1.facts c w ea eb).orElse (fun _ =>
+          GvnRange.evalCond c w (GvnRange.argRange sc1.rangeMap a) (GvnRange.argRange sc1.rangeMap b)) with
       | some true =>
           ({ blk with body := body1.toArray, term := .jump t }, sc1, [(t.target, [], t.args)], fresh1)
       | some false =>
@@ -936,7 +1133,8 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
         let edge' := substEdge sc2.copyMap edge
         ({ blk with body := (body1 ++ [xStmt]).toArray, term := .jump edge' }, sc2,
          [(edge'.target, [], edge'.args)], fresh1)
-      match ovfFromFacts sc1.facts o ea eb with
+      match (ovfFromFacts sc1.facts o ea eb).orElse (fun _ =>
+          GvnRange.evalOvf o (GvnRange.argRange sc1.rangeMap a) (GvnRange.argRange sc1.rangeMap b)) with
       | some false => emitFolded ok
       | some true => emitFolded ovf
       | none =>
@@ -1331,7 +1529,7 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
                   if preds[ch]?.getD 0 == 1 then
                     match edgeInfos.filter (fun (t, _, _) => t == ch) with
                     | [(_, pfs, eArgs)] =>
-                        let scF := if pfs.isEmpty then sc1 else { sc1 with facts := (pfs ++ sc1.facts).take 64 }
+                        let scF := if pfs.isEmpty then sc1 else { sc1 with facts := (pfs ++ sc1.facts).take 64, rangeMap := GvnRange.narrowByFacts sc1.rangeMap pfs }
                         match bsAcc[ch]? with
                         | some chBlk =>
                             if chBlk.params.length == eArgs.length then
@@ -1356,7 +1554,8 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
                     let scM :=
                       { sc1 with
                         memEq := keptMem
-                        facts := if entryFacts.isEmpty then sc1.facts else (entryFacts ++ sc1.facts).take 64 }
+                        facts := if entryFacts.isEmpty then sc1.facts else (entryFacts ++ sc1.facts).take 64
+                        rangeMap := if entryFacts.isEmpty then sc1.rangeMap else GvnRange.narrowByFacts sc1.rangeMap entryFacts }
                     let identPs := identicalMergeParams F doms defMap predsList sc1.copyMap ch
                     identPs.foldl (init := scM) fun s (p, a) =>
                       let ea := (argToSym (symOf sc1) a).norm

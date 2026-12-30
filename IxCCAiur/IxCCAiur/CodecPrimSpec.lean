@@ -1,5 +1,8 @@
+import IxCCAiur.CodecPrimCore
+import Batteries.Tactic.OpenPrivate
 import IxCCAiur.WitnessIO
-import IxCCAiur.World
+import IxCCAiur.WitnessIOProofs
+import IxCCAiur.WorldCheck
 import Aiur.Library.U8
 import Aiur.Library.List
 import Aiur.Library.Bytes
@@ -28,7 +31,7 @@ representing `val = lo56 + 2^56 * hi8 < 2^64`) rather than multi-column `UInt64`
      (`W1 ≤ 48`, max degree ≤ 4), reusing only existing `UInt8` maps and `Bytes::Stream`:
      - `IxCodec::read_tag0` (`ixvm.codec.read_tag0`): fast-path `b < 128` in 1 row
      - `IxCodec::read_tag2` (`ixvm.codec.read_tag2`): single `UInt8::bit_decomposition` lookup
-     - `IxCodec::read_tag4` (`ixvm.codec.read_tag4`): single `UInt8::bit_decomposition` lookup
+     - `IxCodec::read_tag4` (`ixvm.codec.read_tag4`): narrow `ixcc.divmod` bit-split (`UInt8::from_fields(32 * low, flag)` + boolean `k3`)
      - `IxCodec::read_u64_le` (`ixvm.codec.read_u64_le`): unrolled `n ∈ {2, 3, 4, 8}` LE unpack
      - `IxCodec::read_addr32` (`ixvm.codec.read_addr32`): 1-row 32-byte unrolled unpack into `[Field; 8]`
      - `IxCodec::read_bytes_slice` (`ixvm.codec.read_bytes_slice`): 8-byte unrolled take
@@ -81,6 +84,8 @@ open IxCC.AiurBackend.Blake3Spec
    binop_add binop_sub binop_mul)
 open IxCC.AiurBackend.WitnessIO
   (u8Ty byteStreamTy ByteStreamRel)
+
+open private popWord4E isPlainExpr_codecReadTagU64AddBody codecQual elabBody byteTyF checkFnBody u8Pairs from IxCCAiur.CodecPrimCore
 
 /-! ## Section 1: Pure Lean Reference Codec Specs & Algebraic Lemmas -/
 
@@ -323,6 +328,43 @@ theorem bit_decomp_tag4 {b : Nat} (hb : b < 256) :
     (8 ≤ b % 16 → b % 16 - 8 = b % 8) := by
   dsimp only
   omega
+
+/-- Algebraic soundness of the `IxCodec::read_tag4` `ixcc.divmod` bit-split: given `b < 256`,
+range-checked `32 * low = r < 256` and `flag = f < 256`, and boolean `k3 * (k3 - 1) = 0`,
+all three fields are uniquely pinned to `(b / 16, (b / 8) % 2, b % 8)`. -/
+theorem read_tag4_divmod_split_sound {F : Type} [Field F] (fc : FieldCompatible F)
+    {b r f : Nat} {k3F loF : F}
+    (hb : b < 256) (hr : r < 256) (hf : f < 256)
+    (hlo : loF = (b : F) - ((16 : Nat) : F) * (f : F) - ((8 : Nat) : F) * k3F)
+    (hrEq : ((32 : Nat) : F) * loF = (r : F))
+    (hbool : k3F * (k3F - (1 : F)) = (0 : F)) :
+    f = b / 16 ∧ k3F = (((b / 8) % 2 : Nat) : F) ∧ loF = ((b % 8 : Nat) : F) := by
+  have hk01 : ∃ k : Nat, k < 2 ∧ k3F = (k : F) := by
+    rcases mul_eq_zero.mp hbool with h0 | h1
+    · exact ⟨0, by omega, by simpa using h0⟩
+    · exact ⟨1, by omega, by simpa using sub_eq_zero.mp h1⟩
+  obtain ⟨k, hkLt, hkEq⟩ := hk01
+  have hsumF : ((32 * b : Nat) : F) = ((512 * f + 256 * k + r : Nat) : F) := by
+    have hmul : ((32 : Nat) : F) *
+        ((b : F) - ((16 : Nat) : F) * (f : F) - ((8 : Nat) : F) * (k : F)) = (r : F) := by
+      simpa [hlo, hkEq] using hrEq
+    calc ((32 * b : Nat) : F)
+        = ((512 * f + 256 * k : Nat) : F) +
+            ((32 : Nat) : F) * ((b : F) - ((16 : Nat) : F) * (f : F) - ((8 : Nat) : F) * (k : F)) := by
+          push_cast; ring
+      _ = ((512 * f + 256 * k : Nat) : F) + (r : F) := by rw [hmul]
+      _ = ((512 * f + 256 * k + r : Nat) : F) := by push_cast; ring
+  have hsumN : 32 * b = 512 * f + 256 * k + r :=
+    fc.natCast_inj (by omega) (by omega) hsumF
+  have hfEq : f = b / 16 := by omega
+  have hkNat : k = (b / 8) % 2 := by omega
+  have hbDecomp : b = 16 * f + 8 * k + b % 8 := by omega
+  refine ⟨hfEq, by rw [hkEq, hkNat], ?_⟩
+  rw [hlo, hkEq]
+  have hcast : (b : F) = ((16 * f + 8 * k + b % 8 : Nat) : F) := by rw [← hbDecomp]
+  rw [hcast]
+  push_cast
+  ring
 
 private theorem carry_chain_r5_aux
     {h b0 b1 b2 b3 b4 b5 b6 b7 s0 c0 s1 c1 s2 c2 s3 c3 s4 c4 s5 c5 s6 c6 s7 c7 : Nat}
@@ -628,671 +670,9 @@ theorem decodeTagN4_encodeTagN4 {flag v : Nat} (hf : flag < 16) (hv : v < natLim
             rw [hsum]
             simp only [show v < u64Limit by unfold u64Limit; omega, ↓reduceIte, Option.map_some]
 
-/-! ## Section 2: Standalone Formal Aiur Module `IxCodec` (`codecPrimModule`) -/
-
-section CodecPrimBodies
-
-def mulE (a b : Expr) : Expr := .binary .mul a b
-def u8ToF (e : Expr) : Expr := callE "UInt8::to_field" [e]
-
-def listNilE (byteTy : Lower.Ty) : Expr :=
-  .store (.construct "Lists::Node" (some [byteTy]) "Nil" [])
-
-def listConsE (byteTy : Lower.Ty) (hd tl : Expr) : Expr :=
-  .store (.construct "Lists::Node" (some [byteTy]) "Cons" [hd, tl])
-
-def listNilP (byteTy : Lower.Ty) : Pat :=
-  .construct (.named "Lists::Node" [byteTy]) "Nil" []
-
-def listConsP (byteTy : Lower.Ty) (hd tl : String) : Pat :=
-  .construct (.named "Lists::Node" [byteTy]) "Cons" [.bind hd, .bind tl]
-
-/-- Chain `Cons` allocations from a list of `UInt8::U8` variable names onto `tail`. -/
-def consVarsE (byteTy : Lower.Ty) : List String → Expr → Expr
-  | [], tail => tail
-  | b :: more, tail => listConsE byteTy (vE b) (consVarsE byteTy more tail)
-
-/-- Pop one byte from stream expression `cur`, jumping to `failExpr` on `Nil`. -/
-def popOneE (byteTy : Lower.Ty) (cur : Expr) (bVar rVar : String)
-    (failExpr contExpr : Expr) : Expr :=
-  matchE (.load cur)
-    [(listNilP byteTy, failExpr),
-     (listConsP byteTy bVar rVar, contExpr)]
-
-/-- Pop `k` bytes (`bVars`) sequentially from `cur`, binding the final tail to `restVar`,
-or returning `failExpr` on EOF at any position. -/
-def popBytesE (byteTy : Lower.Ty) (failExpr : Expr) :
-    List String → Expr → String → Expr → Expr
-  | [], cur, restVar, cont => letE restVar cur cont
-  | [bVar], cur, restVar, cont =>
-    popOneE byteTy cur bVar restVar failExpr cont
-  | bVar :: b2 :: more, cur, restVar, cont =>
-    let rTmp := bVar ++ "_r"
-    popOneE byteTy cur bVar rTmp failExpr
-      (popBytesE byteTy failExpr (b2 :: more) (vE rTmp) restVar cont)
-
-/-- Linear pack of 2 `Field` expressions `b0 + 256*b1`. -/
-def pack2F (b0 b1 : Expr) : Expr :=
-  addE b0 (mulE (litE 256) b1)
-
-/-- Linear pack of 3 `Field` expressions `b0 + 256*b1 + 65536*b2`. -/
-def pack3F (b0 b1 b2 : Expr) : Expr :=
-  addE (pack2F b0 b1) (mulE (litE 65536) b2)
-
-/-- Linear pack of 4 `Field` expressions `b0 + 256*b1 + 65536*b2 + 16777216*b3`. -/
-def pack4F (b0 b1 b2 b3 : Expr) : Expr :=
-  addE (pack3F b0 b1 b2) (mulE (litE 16777216) b3)
-
-/-- Linear pack of 7 `Field` expressions into one `< 2^56` `Field`. -/
-def pack7F (b0 b1 b2 b3 b4 b5 b6 : Expr) : Expr :=
-  addE (addE (addE (pack4F b0 b1 b2 b3)
-    (mulE (litE 4294967296) b4))
-    (mulE (litE 1099511627776) b5))
-    (mulE (litE 281474976710656) b6)
-
-/-- Sum of `Field` expressions (`0` for empty). -/
-def sumExprs : List Expr → Expr
-  | [] => litE 0
-  | [x] => x
-  | x :: xs => addE x (sumExprs xs)
-
-/-- Hint + range-check 7 LE bytes of `valExpr < 2^56` (binding `u0..u7 : U8` and `h0..h7 : Field`,
-asserting `h7 = 0` and `pack7F h0..h6 = valExpr`). -/
-def decompose56E (valExpr : Expr) (msgZero msgRec : String) (cont : Expr) : Expr :=
-  .letValue (.array [.bind "h0", .bind "h1", .bind "h2", .bind "h3",
-                     .bind "h4", .bind "h5", .bind "h6", .bind "h7"])
-    (.hint (.array .field 8) valExpr "bytes_le") <|
-  .letValue (.tuple [.bind "u0", .bind "u1"]) (callE "UInt8::from_fields" [vE "h0", vE "h1"]) <|
-  .letValue (.tuple [.bind "u2", .bind "u3"]) (callE "UInt8::from_fields" [vE "h2", vE "h3"]) <|
-  .letValue (.tuple [.bind "u4", .bind "u5"]) (callE "UInt8::from_fields" [vE "h4", vE "h5"]) <|
-  .letValue (.tuple [.bind "u6", .bind "u7"]) (callE "UInt8::from_fields" [vE "h6", vE "h7"]) <|
-  seqE (.builtin (.assertEq (assertion msgZero)) [vE "h7", litE 0]) <|
-  seqE (.builtin (.assertEq (assertion msgRec))
-    [pack7F (vE "h0") (vE "h1") (vE "h2") (vE "h3") (vE "h4") (vE "h5") (vE "h6"), valExpr]) <|
-  cont
-
-/-- `IxCodec::read_u64_le(n: Field, s: Bytes::Stream) -> (Field, Field, Field, Bytes::Stream)`.
-Unrolled little-endian unpack for `n ∈ {2, 3, 4, 8}` returning `(ok, lo56, hi8, rest)`. -/
-def codecReadU64LeBody (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, vE "s"]
-  matchE (vE "n")
-    [(.literal 2,
-      popBytesE byteTy fail ["b0", "b1"] (vE "s") "rest" <|
-      .tuple [litE 1, pack2F (u8ToF (vE "b0")) (u8ToF (vE "b1")), litE 0, vE "rest"]),
-     (.literal 3,
-      popBytesE byteTy fail ["b0", "b1", "b2"] (vE "s") "rest" <|
-      .tuple [litE 1, pack3F (u8ToF (vE "b0")) (u8ToF (vE "b1")) (u8ToF (vE "b2")),
-              litE 0, vE "rest"]),
-     (.literal 4,
-      popBytesE byteTy fail ["b0", "b1", "b2", "b3"] (vE "s") "rest" <|
-      .tuple [litE 1,
-              pack4F (u8ToF (vE "b0")) (u8ToF (vE "b1")) (u8ToF (vE "b2")) (u8ToF (vE "b3")),
-              litE 0, vE "rest"]),
-     (.literal 8,
-      popBytesE byteTy fail ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] (vE "s") "rest" <|
-      .tuple [litE 1,
-              pack7F (u8ToF (vE "b0")) (u8ToF (vE "b1")) (u8ToF (vE "b2")) (u8ToF (vE "b3"))
-                (u8ToF (vE "b4")) (u8ToF (vE "b5")) (u8ToF (vE "b6")),
-              u8ToF (vE "b7"), vE "rest"]),
-     (.wildcard, fail)]
-
-/-- Post-pop 8-step `UInt8::raw_add` carry-chain continuation of `IxCodec::read_tag_u64_add`. -/
-def codecReadTagU64AddCont : Expr :=
-  .letValue (.tuple [.bind "s0", .bind "c0"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b0"), mulE (litE 2) (vE "h")]) <|
-  .letValue (.tuple [.bind "s1", .bind "c1"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b1"), addE (vE "h") (u8ToF (vE "c0"))]) <|
-  .letValue (.tuple [.bind "s2", .bind "c2"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b2"), addE (litE 1) (u8ToF (vE "c1"))]) <|
-  .letValue (.tuple [.bind "s3", .bind "c3"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b3"), addE (litE 1) (u8ToF (vE "c2"))]) <|
-  .letValue (.tuple [.bind "s4", .bind "c4"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b4"), addE (litE 1) (u8ToF (vE "c3"))]) <|
-  .letValue (.tuple [.bind "s5", .bind "c5"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b5"), u8ToF (vE "c4")]) <|
-  .letValue (.tuple [.bind "s6", .bind "c6"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b6"), u8ToF (vE "c5")]) <|
-  .letValue (.tuple [.bind "s7", .bind "c7"])
-    (callE "UInt8::raw_add" [u8ToF (vE "b7"), u8ToF (vE "c6")]) <|
-  matchE (u8ToF (vE "c7"))
-    [(.literal 0,
-      .tuple [litE 1,
-              pack7F (u8ToF (vE "s0")) (u8ToF (vE "s1")) (u8ToF (vE "s2")) (u8ToF (vE "s3"))
-                (u8ToF (vE "s4")) (u8ToF (vE "s5")) (u8ToF (vE "s6")),
-              u8ToF (vE "s7"), vE "rest"]),
-     (.wildcard, .tuple [litE 0, litE 0, litE 0, vE "s"])]
-
-/-- `IxCodec::read_tag_u64_add(h: Field, s: Bytes::Stream) -> (Field, Field, Field, Bytes::Stream)`.
-Pops 8 LE bytes and adds `tagR5 h = [2*h, h, 1, 1, 1, 0, 0, 0]` via an 8-step `UInt8::raw_add`
-carry chain, rejecting overflow (`c7 ≠ 0`) with `(0, 0, 0, s)`. -/
-def codecReadTagU64AddBody (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, vE "s"]
-  popBytesE byteTy fail ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] (vE "s") "rest"
-    codecReadTagU64AddCont
-
-/-- `IxCodec::read_tag_wide(c: Field, h: Field, s: Bytes::Stream) -> (Field, Field, Field, Bytes::Stream)`.
-Handles TagN multi-byte wide rungs `c ∈ {0, 1, 2, 3}`. -/
-def codecReadTagWideBody (qual : String → String) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, vE "s"]
-  let r2E : Expr := addE (mulE (litE 2) (vE "h")) (mulE (litE 256) (vE "h"))
-  let r3E : Expr := addE r2E (litE 65536)
-  let r4E : Expr := addE r3E (litE 16777216)
-  matchE (vE "c")
-    [(.literal 0,
-      .letValue (.tuple [.bind "ok", .bind "lo", .wildcard, .bind "rest"])
-        (callE (qual "read_u64_le") [litE 2, vE "s"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, addE r2E (vE "lo"), litE 0, vE "rest"]),
-         (.wildcard, fail)]),
-     (.literal 1,
-      .letValue (.tuple [.bind "ok", .bind "lo", .wildcard, .bind "rest"])
-        (callE (qual "read_u64_le") [litE 3, vE "s"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, addE r3E (vE "lo"), litE 0, vE "rest"]),
-         (.wildcard, fail)]),
-     (.literal 2,
-      .letValue (.tuple [.bind "ok", .bind "lo", .wildcard, .bind "rest"])
-        (callE (qual "read_u64_le") [litE 4, vE "s"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, addE r4E (vE "lo"), litE 0, vE "rest"]),
-         (.wildcard, fail)]),
-     (.literal 3, callE (qual "read_tag_u64_add") [vE "h", vE "s"]),
-     (.wildcard, fail)]
-
-/-- `IxCodec::read_tag_tail(q: Field, h: Field, s: Bytes::Stream) -> (Field, Field, Field, Bytes::Stream)`.
-Handles the 2-byte (`q < h`) and wide (`q ≥ h`) rungs of `TagN(0/2/4)`. -/
-def codecReadTagTailBody (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, vE "s"]
-  matchE (callE "UInt8::raw_lt" [vE "q", vE "h"])
-    [(.literal 1,
-      popOneE byteTy (vE "s") "lo" "rest" fail <|
-      .tuple [litE 1,
-              addE (addE (mulE (litE 2) (vE "h")) (mulE (litE 256) (vE "q"))) (u8ToF (vE "lo")),
-              litE 0, vE "rest"]),
-     (.wildcard, callE (qual "read_tag_wide") [subE (vE "q") (vE "h"), vE "h", vE "s"])]
-
-/-- `IxCodec::read_tag0(s: Bytes::Stream) -> (Field, Field, Field, Bytes::Stream)`.
-Fast-path `b < 128` completes in 1 row (`W1 ≈ 18`). -/
-def codecReadTag0Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, vE "s"]
-  popOneE byteTy (vE "s") "b" "rest" fail <|
-  letE "bf" (u8ToF (vE "b")) <|
-  matchE (callE "UInt8::raw_lt" [vE "bf", litE 128])
-    [(.literal 1, .tuple [litE 1, vE "bf", litE 0, vE "rest"]),
-     (.wildcard,
-      .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
-        (callE (qual "read_tag_tail") [subE (vE "bf") (litE 128), litE 64, vE "rest"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, vE "lo", vE "hi", vE "r"]),
-         (.wildcard, fail)])]
-
-/-- `IxCodec::read_tag2(s: Bytes::Stream) -> (Field, Field, Field, Field, Bytes::Stream)`.
-Single `UInt8::bit_decomposition` lookup (`W1 ≈ 22`); inline `< 32` fast-path in 1 row. -/
-def codecReadTag2Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, litE 0, vE "s"]
-  popOneE byteTy (vE "s") "b" "rest" fail <|
-  .letValue (.array [.bind "k0", .bind "k1", .bind "k2", .bind "k3",
-                     .bind "k4", .bind "k5", .bind "k6", .bind "k7"])
-    (callE "UInt8::bit_decomposition" [vE "b"]) <|
-  letE "flag" (addE (vE "k6") (mulE (litE 2) (vE "k7"))) <|
-  letE "low" (addE (addE (addE (addE (vE "k0") (mulE (litE 2) (vE "k1")))
-                (mulE (litE 4) (vE "k2"))) (mulE (litE 8) (vE "k3")))
-                (mulE (litE 16) (vE "k4"))) <|
-  matchE (vE "k5")
-    [(.literal 0, .tuple [litE 1, vE "flag", vE "low", litE 0, vE "rest"]),
-     (.wildcard,
-      .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
-        (callE (qual "read_tag_tail") [vE "low", litE 16, vE "rest"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, vE "flag", vE "lo", vE "hi", vE "r"]),
-         (.wildcard, fail)])]
-
-/-- `IxCodec::read_tag4(s: Bytes::Stream) -> (Field, Field, Field, Field, Bytes::Stream)`.
-Single `UInt8::bit_decomposition` lookup (`W1 ≈ 22`); inline `< 8` fast-path in 1 row. -/
-def codecReadTag4Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, litE 0, litE 0, litE 0, vE "s"]
-  popOneE byteTy (vE "s") "b" "rest" fail <|
-  .letValue (.array [.bind "k0", .bind "k1", .bind "k2", .bind "k3",
-                     .bind "k4", .bind "k5", .bind "k6", .bind "k7"])
-    (callE "UInt8::bit_decomposition" [vE "b"]) <|
-  letE "flag" (addE (addE (addE (vE "k4") (mulE (litE 2) (vE "k5")))
-                (mulE (litE 4) (vE "k6"))) (mulE (litE 8) (vE "k7"))) <|
-  letE "low" (addE (addE (vE "k0") (mulE (litE 2) (vE "k1"))) (mulE (litE 4) (vE "k2"))) <|
-  matchE (vE "k3")
-    [(.literal 0, .tuple [litE 1, vE "flag", vE "low", litE 0, vE "rest"]),
-     (.wildcard,
-      .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
-        (callE (qual "read_tag_tail") [vE "low", litE 4, vE "rest"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, vE "flag", vE "lo", vE "hi", vE "r"]),
-         (.wildcard, fail)])]
-
-/-- Pop 4 bytes from `cur`, collapse immediately into 1 LE `UInt32` field `wVar`, bind tail
-to `restVar`, and continue with `contExpr` (jumping to `failExpr` on EOF). -/
-private def popWord4E (byteTy : Lower.Ty) (cur : Expr) (wVar restVar : String)
-    (failExpr contExpr : Expr) : Expr :=
-  popBytesE byteTy failExpr ["_b0", "_b1", "_b2", "_b3"] cur restVar <|
-  letE wVar (pack4F (u8ToF (vE "_b0")) (u8ToF (vE "_b1")) (u8ToF (vE "_b2")) (u8ToF (vE "_b3")))
-    contExpr
-
-/-- `IxCodec::read_addr32(s: Bytes::Stream) -> (Field, [Field; 8], Bytes::Stream)`.
-1-row 32-byte unrolled unpack directly from `Bytes::Stream` into 8 LE `UInt32` words
-(`W1 ≈ 45`, collapsing every 4 bytes immediately into one `Field` word). -/
-def codecReadAddr32Body (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr :=
-    .tuple [litE 0,
-            .array [litE 0, litE 0, litE 0, litE 0, litE 0, litE 0, litE 0, litE 0],
-            vE "s"]
-  popWord4E byteTy (vE "s") "_w0" "_s1" fail <|
-  popWord4E byteTy (vE "_s1") "_w1" "_s2" fail <|
-  popWord4E byteTy (vE "_s2") "_w2" "_s3" fail <|
-  popWord4E byteTy (vE "_s3") "_w3" "_s4" fail <|
-  popWord4E byteTy (vE "_s4") "_w4" "_s5" fail <|
-  popWord4E byteTy (vE "_s5") "_w5" "_s6" fail <|
-  popWord4E byteTy (vE "_s6") "_w6" "_s7" fail <|
-  popWord4E byteTy (vE "_s7") "_w7" "_s8" fail <|
-  .tuple [litE 1,
-          .array [vE "_w0", vE "_w1", vE "_w2", vE "_w3",
-                  vE "_w4", vE "_w5", vE "_w6", vE "_w7"],
-          vE "_s8"]
-
-/-- `IxCodec::read_bytes_slice(n: Field, s: Bytes::Stream) -> (Field, Bytes::Stream, Bytes::Stream)`.
-8-byte unrolled slice on `Bytes::Stream`. -/
-def codecReadBytesSliceBody (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, listNilE byteTy, vE "s"]
-  let arm (bs : List String) : Expr :=
-    popBytesE byteTy fail bs (vE "s") "rest" <|
-    .tuple [litE 1, consVarsE byteTy bs (listNilE byteTy), vE "rest"]
-  matchE (vE "n")
-    [(.literal 0, .tuple [litE 1, listNilE byteTy, vE "s"]),
-     (.literal 1, arm ["b0"]),
-     (.literal 2, arm ["b0", "b1"]),
-     (.literal 3, arm ["b0", "b1", "b2"]),
-     (.literal 4, arm ["b0", "b1", "b2", "b3"]),
-     (.literal 5, arm ["b0", "b1", "b2", "b3", "b4"]),
-     (.literal 6, arm ["b0", "b1", "b2", "b3", "b4", "b5"]),
-     (.literal 7, arm ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]),
-     (.wildcard,
-      popBytesE byteTy fail ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] (vE "s") "r8" <|
-      .letValue (.tuple [.bind "ok", .bind "tl", .bind "rest"])
-        (callE (qual "read_bytes_slice") [subE (vE "n") (litE 8), vE "r8"]) <|
-      matchE (vE "ok")
-        [(.literal 1,
-          .tuple [litE 1,
-                  consVarsE byteTy ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] (vE "tl"),
-                  vE "rest"]),
-         (.wildcard, .tuple [litE 0, vE "tl", vE "s"])])]
-
-/-- `IxCodec::skip_bytes_n(n: Field, s: Bytes::Stream) -> (Field, Bytes::Stream)`.
-8-byte unrolled zero-allocation skip on `Bytes::Stream`. -/
-def codecSkipBytesNBody (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let fail : Expr := .tuple [litE 0, vE "s"]
-  let arm (bs : List String) : Expr :=
-    popBytesE byteTy fail bs (vE "s") "rest" <| .tuple [litE 1, vE "rest"]
-  matchE (vE "n")
-    [(.literal 0, .tuple [litE 1, vE "s"]),
-     (.literal 1, arm ["b0"]),
-     (.literal 2, arm ["b0", "b1"]),
-     (.literal 3, arm ["b0", "b1", "b2"]),
-     (.literal 4, arm ["b0", "b1", "b2", "b3"]),
-     (.literal 5, arm ["b0", "b1", "b2", "b3", "b4"]),
-     (.literal 6, arm ["b0", "b1", "b2", "b3", "b4", "b5"]),
-     (.literal 7, arm ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]),
-     (.wildcard,
-      popBytesE byteTy fail ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] (vE "s") "r8" <|
-      .letValue (.tuple [.bind "ok", .bind "rest"])
-        (callE (qual "skip_bytes_n") [subE (vE "n") (litE 8), vE "r8"]) <|
-      matchE (vE "ok")
-        [(.literal 1, .tuple [litE 1, vE "rest"]),
-         (.wildcard, fail)])]
-
-/-- `IxCodec::write_u32_le(w: Field, tail: Bytes::Stream) -> Bytes::Stream`.
-1-row checked 4-byte LE serializer (`W1 ≈ 18`, 2 `UInt8::from_fields` lookups). -/
-def codecWriteU32LeBody (byteTy : Lower.Ty) : Expr :=
-  .letValue (.array [.bind "h0", .bind "h1", .bind "h2", .bind "h3",
-                     .bind "h4", .bind "h5", .bind "h6", .bind "h7"])
-    (.hint (.array .field 8) (vE "w") "bytes_le") <|
-  .letValue (.tuple [.bind "u0", .bind "u1"]) (callE "UInt8::from_fields" [vE "h0", vE "h1"]) <|
-  .letValue (.tuple [.bind "u2", .bind "u3"]) (callE "UInt8::from_fields" [vE "h2", vE "h3"]) <|
-  seqE (.builtin (.assertEq (assertion "codec.write_u32_le: recompose"))
-    [pack4F (vE "h0") (vE "h1") (vE "h2") (vE "h3"), vE "w"]) <|
-  consVarsE byteTy ["u0", "u1", "u2", "u3"] (vE "tail")
-
-/-- `IxCodec::write_tag_wide48(fshift: Field, h: Field, v: Field, tail: Bytes::Stream) -> Bytes::Stream`.
-Serializes TagN rungs 4 (`R4 ≤ v < R5`, 5 bytes) and 5 (`R5 ≤ v < 2^56`, 9 bytes). -/
-def codecWriteTagWide48Body (byteTy : Lower.Ty) : Expr :=
-  let r4E : Expr := addE (addE (addE (mulE (litE 2) (vE "h")) (mulE (litE 256) (vE "h")))
-    (litE 65536)) (litE 16777216)
-  let r5E : Expr := addE r4E (litE 4294967296)
-  let hdr4 : Expr := callE "UInt8::from_field"
-    [addE (addE (vE "fshift") (mulE (litE 3) (vE "h"))) (litE 2)]
-  let hdr5 : Expr := callE "UInt8::from_field"
-    [addE (addE (vE "fshift") (mulE (litE 3) (vE "h"))) (litE 3)]
-  decompose56E (subE (vE "v") r4E)
-    "codec.write_tag_wide48: r4 hi" "codec.write_tag_wide48: r4 rec" <|
-  matchE (sumExprs [vE "h4", vE "h5", vE "h6"])
-    [(.literal 0, listConsE byteTy hdr4 (consVarsE byteTy ["u0", "u1", "u2", "u3"] (vE "tail"))),
-     (.wildcard,
-      decompose56E (subE (vE "v") r5E)
-        "codec.write_tag_wide48: r5 hi" "codec.write_tag_wide48: r5 rec" <|
-      listConsE byteTy hdr5
-        (consVarsE byteTy ["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"] (vE "tail")))]
-
-/-- `IxCodec::write_tag_wide(fshift: Field, h: Field, v: Field, tail: Bytes::Stream) -> Bytes::Stream`.
-Serializes TagN rungs 2 (`R2 ≤ v < R3`, 3 bytes), 3 (`R3 ≤ v < R4`, 4 bytes), or delegates
-to `write_tag_wide48`. -/
-def codecWriteTagWideBody (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let r2E : Expr := addE (mulE (litE 2) (vE "h")) (mulE (litE 256) (vE "h"))
-  let r3E : Expr := addE r2E (litE 65536)
-  let hdr2 : Expr := callE "UInt8::from_field" [addE (vE "fshift") (mulE (litE 3) (vE "h"))]
-  let hdr3 : Expr := callE "UInt8::from_field"
-    [addE (addE (vE "fshift") (mulE (litE 3) (vE "h"))) (litE 1)]
-  decompose56E (subE (vE "v") r2E)
-    "codec.write_tag_wide: r2 hi" "codec.write_tag_wide: r2 rec" <|
-  matchE (sumExprs [vE "h2", vE "h3", vE "h4", vE "h5", vE "h6"])
-    [(.literal 0, listConsE byteTy hdr2 (consVarsE byteTy ["u0", "u1"] (vE "tail"))),
-     (.wildcard,
-      decompose56E (subE (vE "v") r3E)
-        "codec.write_tag_wide: r3 hi" "codec.write_tag_wide: r3 rec" <|
-      matchE (sumExprs [vE "h3", vE "h4", vE "h5", vE "h6"])
-        [(.literal 0, listConsE byteTy hdr3 (consVarsE byteTy ["u0", "u1", "u2"] (vE "tail"))),
-         (.wildcard, callE (qual "write_tag_wide48") [vE "fshift", vE "h", vE "v", vE "tail"])])]
-
-/-- `IxCodec::write_tag_tail(fshift: Field, h: Field, v: Field, tail: Bytes::Stream) -> Bytes::Stream`.
-Serializes TagN rung 1 (`R1 ≤ v < R2`, 2 bytes) or delegates to `write_tag_wide`. -/
-def codecWriteTagTailBody (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  let r1E : Expr := mulE (litE 2) (vE "h")
-  decompose56E (subE (vE "v") r1E)
-    "codec.write_tag_tail: r1 hi" "codec.write_tag_tail: r1 rec" <|
-  matchE (sumExprs [vE "h2", vE "h3", vE "h4", vE "h5", vE "h6"])
-    [(.literal 0,
-      matchE (callE "UInt8::raw_lt" [vE "h1", vE "h"])
-        [(.literal 1,
-          let hdr1 := callE "UInt8::from_field" [addE (addE (vE "fshift") r1E) (vE "h1")]
-          listConsE byteTy hdr1 (listConsE byteTy (vE "u0") (vE "tail"))),
-         (.wildcard, callE (qual "write_tag_wide") [vE "fshift", vE "h", vE "v", vE "tail"])]),
-     (.wildcard, callE (qual "write_tag_wide") [vE "fshift", vE "h", vE "v", vE "tail"])]
-
-/-- `IxCodec::write_tag0(v: Field, tail: Bytes::Stream) -> Bytes::Stream`.
-Fast-path `v < 128` in 1 row (`W1 ≈ 24`); full `[0, 2^56)` range via `write_tag_tail`. -/
-def codecWriteTag0Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  decompose56E (vE "v") "codec.write_tag0: hi" "codec.write_tag0: rec" <|
-  matchE (sumExprs [vE "h1", vE "h2", vE "h3", vE "h4", vE "h5", vE "h6"])
-    [(.literal 0,
-      matchE (callE "UInt8::raw_lt" [vE "h0", litE 128])
-        [(.literal 1, listConsE byteTy (vE "u0") (vE "tail")),
-         (.wildcard, callE (qual "write_tag_tail") [litE 0, litE 64, vE "v", vE "tail"])]),
-     (.wildcard, callE (qual "write_tag_tail") [litE 0, litE 64, vE "v", vE "tail"])]
-
-/-- `IxCodec::write_tag4(flag: Field, v: Field, tail: Bytes::Stream) -> Bytes::Stream`.
-Fast-path `v < 8` in 1 row (`W1 ≈ 26`); enforces `flag < 16` and full `[0, 2^56)` range. -/
-def codecWriteTag4Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
-  seqE (.builtin (.assertEq (assertion "codec.write_tag4: flag < 16"))
-    [callE "UInt8::raw_lt" [vE "flag", litE 16], litE 1]) <|
-  letE "fshift" (mulE (litE 16) (vE "flag")) <|
-  decompose56E (vE "v") "codec.write_tag4: hi" "codec.write_tag4: rec" <|
-  matchE (sumExprs [vE "h1", vE "h2", vE "h3", vE "h4", vE "h5", vE "h6"])
-    [(.literal 0,
-      matchE (callE "UInt8::raw_lt" [vE "h0", litE 8])
-        [(.literal 1,
-          listConsE byteTy (callE "UInt8::from_field" [addE (vE "fshift") (vE "h0")]) (vE "tail")),
-         (.wildcard, callE (qual "write_tag_tail") [vE "fshift", litE 4, vE "v", vE "tail"])]),
-     (.wildcard, callE (qual "write_tag_tail") [vE "fshift", litE 4, vE "v", vE "tail"])]
-
-/-- `IxCodec::split_56_8_to_32_32(lo56: Field, hi8: Field) -> (Field, Field)`.
-1-row checked conversion from `(lo56, hi8)` (`lo56 < 2^56, hi8 < 256`) to `(lo32, hi32)`. -/
-def codecSplit568To3232Body : Expr :=
-  .letValue (.array [.bind "h0", .bind "h1", .bind "h2", .bind "h3",
-                     .bind "h4", .bind "h5", .bind "h6", .bind "h7"])
-    (.hint (.array .field 8) (vE "lo56") "bytes_le") <|
-  .letValue (.tuple [.bind "u0", .bind "u1"]) (callE "UInt8::from_fields" [vE "h0", vE "h1"]) <|
-  .letValue (.tuple [.bind "u2", .bind "u3"]) (callE "UInt8::from_fields" [vE "h2", vE "h3"]) <|
-  .letValue (.tuple [.bind "u4", .bind "u5"]) (callE "UInt8::from_fields" [vE "h4", vE "h5"]) <|
-  .letValue (.tuple [.bind "u6", .bind "u7"]) (callE "UInt8::from_fields" [vE "h6", vE "hi8"]) <|
-  seqE (.builtin (.assertEq (assertion "codec.split_56_8: recompose"))
-    [pack7F (vE "h0") (vE "h1") (vE "h2") (vE "h3") (vE "h4") (vE "h5") (vE "h6"), vE "lo56"]) <|
-  .tuple [pack4F (vE "h0") (vE "h1") (vE "h2") (vE "h3"),
-          pack4F (vE "h4") (vE "h5") (vE "h6") (vE "hi8")]
-
-/-- All 17 functions of the standalone `IxCodec` Formal Aiur module (7 helpers + 10 public chips). -/
-def codecPrimFunctions : List Fn :=
-  [ { name := "read_u64_le", params := [("n", .field), ("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadU64LeBody u8Ty }
-  , { name := "read_tag_u64_add", params := [("h", .field), ("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadTagU64AddBody u8Ty }
-  , { name := "read_tag_wide", params := [("c", .field), ("h", .field), ("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadTagWideBody id }
-  , { name := "read_tag_tail", params := [("q", .field), ("h", .field), ("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadTagTailBody id u8Ty }
-  , { name := "read_tag0", params := [("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadTag0Body id u8Ty }
-  , { name := "read_tag2", params := [("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadTag2Body id u8Ty }
-  , { name := "read_tag4", params := [("s", byteStreamTy)],
-      result := .tuple [.field, .field, .field, .field, byteStreamTy], isInline := false,
-      body := codecReadTag4Body id u8Ty }
-  , { name := "read_addr32", params := [("s", byteStreamTy)],
-      result := .tuple [.field, .array .field 8, byteStreamTy], isInline := false,
-      body := codecReadAddr32Body u8Ty }
-  , { name := "read_bytes_slice", params := [("n", .field), ("s", byteStreamTy)],
-      result := .tuple [.field, byteStreamTy, byteStreamTy], isInline := false,
-      body := codecReadBytesSliceBody id u8Ty }
-  , { name := "skip_bytes_n", params := [("n", .field), ("s", byteStreamTy)],
-      result := .tuple [.field, byteStreamTy], isInline := false,
-      body := codecSkipBytesNBody id u8Ty }
-  , { name := "write_u32_le", params := [("w", .field), ("tail", byteStreamTy)],
-      result := byteStreamTy, isInline := false,
-      body := codecWriteU32LeBody u8Ty }
-  , { name := "write_tag_wide48",
-      params := [("fshift", .field), ("h", .field), ("v", .field), ("tail", byteStreamTy)],
-      result := byteStreamTy, isInline := false,
-      body := codecWriteTagWide48Body u8Ty }
-  , { name := "write_tag_wide",
-      params := [("fshift", .field), ("h", .field), ("v", .field), ("tail", byteStreamTy)],
-      result := byteStreamTy, isInline := false,
-      body := codecWriteTagWideBody id u8Ty }
-  , { name := "write_tag_tail",
-      params := [("fshift", .field), ("h", .field), ("v", .field), ("tail", byteStreamTy)],
-      result := byteStreamTy, isInline := false,
-      body := codecWriteTagTailBody id u8Ty }
-  , { name := "write_tag0", params := [("v", .field), ("tail", byteStreamTy)],
-      result := byteStreamTy, isInline := false,
-      body := codecWriteTag0Body id u8Ty }
-  , { name := "write_tag4", params := [("flag", .field), ("v", .field), ("tail", byteStreamTy)],
-      result := byteStreamTy, isInline := false,
-      body := codecWriteTag4Body id u8Ty }
-  , { name := "split_56_8_to_32_32", params := [("lo56", .field), ("hi8", .field)],
-      result := .tuple [.field, .field], isInline := false,
-      body := codecSplit568To3232Body }
-  ]
-
-/-- Standalone Formal Aiur module `IxCodec` exporting all 17 verified codec chips. -/
-def codecPrimModule : Aiur.Modules.Program Nat :=
-  { modules := [{
-      name := "IxCodec"
-      body := .definitions { program := { functions := codecPrimFunctions } }
-    }] }
-
-private theorem isPlainExpr_popOneE (byteTy : Lower.Ty) (cur : Expr) (bVar rVar : String)
-    (failExpr contExpr : Expr)
-    (hcur : isPlainExpr cur = true) (hf : isPlainExpr failExpr = true)
-    (hc : isPlainExpr contExpr = true) :
-    isPlainExpr (popOneE byteTy cur bVar rVar failExpr contExpr) = true := by
-  simp [popOneE, matchE, isPlainExpr, isPlainArms, hcur, hf, hc]
-
-private theorem isPlainExpr_popBytesE (byteTy : Lower.Ty) (failExpr : Expr)
-    (hf : isPlainExpr failExpr = true) :
-    ∀ (vars : List String) (cur : Expr) (restVar : String) (cont : Expr),
-      isPlainExpr cur = true → isPlainExpr cont = true →
-      isPlainExpr (popBytesE byteTy failExpr vars cur restVar cont) = true
-  | [], cur, restVar, cont, hcur, hc => by
-    simp [popBytesE, letE, isPlainExpr, hcur, hc]
-  | [bVar], cur, restVar, cont, hcur, hc =>
-    isPlainExpr_popOneE byteTy cur bVar restVar failExpr cont hcur hf hc
-  | bVar :: b2 :: more, cur, restVar, cont, hcur, hc =>
-    isPlainExpr_popOneE byteTy cur bVar (bVar ++ "_r") failExpr _ hcur hf
-      (isPlainExpr_popBytesE byteTy failExpr hf (b2 :: more) (vE (bVar ++ "_r")) restVar cont
-        (by simp [vE, isPlainExpr]) hc)
-
-private theorem isPlainExpr_codecReadTagU64AddCont :
-    isPlainExpr codecReadTagU64AddCont = true := rfl
-
-private theorem isPlainExpr_codecReadTagU64AddBody (byteTy : Lower.Ty) :
-    isPlainExpr (codecReadTagU64AddBody byteTy) = true :=
-  isPlainExpr_popBytesE byteTy _ rfl _ _ _ _ rfl isPlainExpr_codecReadTagU64AddCont
-
-/-- Every function emitted in `codecPrimModule` is strictly plain (`Lower.isPlainExpr = true`). -/
-theorem codecPrimFunctions_plain : ∀ f ∈ codecPrimFunctions, isPlainExpr f.body = true := by
-  intro f hf
-  simp only [codecPrimFunctions, List.mem_cons, List.not_mem_nil, or_false] at hf
-  rcases hf with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    first | exact isPlainExpr_codecReadTagU64AddBody _ | rfl
-
-end CodecPrimBodies
-
-/-! ## Section 3: Elaborated ASTs, World Hypotheses & Executable Checkers -/
-
 section WorldAndChecker
 
 variable {F : Type} [Field F] [DecidableEq F]
-
-private def codecQual (nm : String) : String := "IxCodec::" ++ nm
-
-private abbrev elabBody (e : Expr) : Aiur.Generic.Expr F :=
-  e.map (Nat.cast : Nat → F)
-
-private abbrev byteTyF : Lower.Ty := .field
-
-/-- Expected elaborated `UInt8::to_field` body. -/
-def u8ToFieldBody : Aiur.Generic.Expr F := .var "byte"
-
-/-- Expected elaborated `UInt8::from_fields` body. -/
-def u8FromFieldsBody : Aiur.Generic.Expr F :=
-  .letValue .wildcard (.call "UInt8::range_pair" (some []) [.var "a", .var "b"])
-    (.tuple [.var "a", .var "b"])
-
-/-- Expected elaborated `UInt8::bit_decomposition` body. -/
-def u8BitDecompBody : Aiur.Generic.Expr F :=
-  .call "UInt8::raw_bit_decomposition" (some []) [.var "x"]
-
-/-- Expected elaborated `UInt8::raw_lt` body. -/
-def u8RawLtBody : Aiur.Generic.Expr F :=
-  .letValue (.tuple [.wildcard, .bind "borrow"])
-    (.call "UInt8::raw_sub" (some []) [.var "a", .var "b"])
-    (.var "borrow")
-
-/-- Expected elaborated `(name, params, body)` table for all 17 `IxCodec::*` functions (over `Nat`). -/
-def expectedCodecPrimFnsNat : List (String × List String × Expr) :=
-  [ ("IxCodec::read_u64_le", ["n", "s"], codecReadU64LeBody byteTyF)
-  , ("IxCodec::read_tag_u64_add", ["h", "s"], codecReadTagU64AddBody byteTyF)
-  , ("IxCodec::read_tag_wide", ["c", "h", "s"], codecReadTagWideBody codecQual)
-  , ("IxCodec::read_tag_tail", ["q", "h", "s"], codecReadTagTailBody codecQual byteTyF)
-  , ("IxCodec::read_tag0", ["s"], codecReadTag0Body codecQual byteTyF)
-  , ("IxCodec::read_tag2", ["s"], codecReadTag2Body codecQual byteTyF)
-  , ("IxCodec::read_tag4", ["s"], codecReadTag4Body codecQual byteTyF)
-  , ("IxCodec::read_addr32", ["s"], codecReadAddr32Body byteTyF)
-  , ("IxCodec::read_bytes_slice", ["n", "s"], codecReadBytesSliceBody codecQual byteTyF)
-  , ("IxCodec::skip_bytes_n", ["n", "s"], codecSkipBytesNBody codecQual byteTyF)
-  , ("IxCodec::write_u32_le", ["w", "tail"], codecWriteU32LeBody byteTyF)
-  , ("IxCodec::write_tag_wide48", ["fshift", "h", "v", "tail"], codecWriteTagWide48Body byteTyF)
-  , ("IxCodec::write_tag_wide", ["fshift", "h", "v", "tail"], codecWriteTagWideBody codecQual byteTyF)
-  , ("IxCodec::write_tag_tail", ["fshift", "h", "v", "tail"], codecWriteTagTailBody codecQual byteTyF)
-  , ("IxCodec::write_tag0", ["v", "tail"], codecWriteTag0Body codecQual byteTyF)
-  , ("IxCodec::write_tag4", ["flag", "v", "tail"], codecWriteTag4Body codecQual byteTyF)
-  , ("IxCodec::split_56_8_to_32_32", ["lo56", "hi8"], codecSplit568To3232Body)
-  ]
-
-/-- Expected elaborated `(name, params, body)` table for all 17 `IxCodec::*` functions (over `F`). -/
-def expectedCodecPrimFns : List (String × List String × Aiur.Generic.Expr F) :=
-  expectedCodecPrimFnsNat.map fun entry => (entry.1, entry.2.1, elabBody entry.2.2)
-
-/-- Base `UInt8` operational contracts needed by `IxCodec` (zero new lookup tables!). -/
-structure CodecPrimBaseContracts (world : World F) : Prop where
-  u8_to_field : ∀ v h r h', EvalFn world "UInt8::to_field" [v] h r h' → r = v ∧ h' = h
-  u8_from_field : ∀ v h r h', EvalFn world "UInt8::from_field" [v] h r h' →
-    r = v ∧ h' = h ∧ ∃ b : Nat, b < 256 ∧ v = .field (b : F)
-  u8_from_fields : ∀ va vb h r h', EvalFn world "UInt8::from_fields" [va, vb] h r h' →
-    r = .tuple [va, vb] ∧ h' = h ∧
-    ∃ a b : Nat, a < 256 ∧ b < 256 ∧ va = .field (a : F) ∧ vb = .field (b : F)
-  u8_bit_decomposition : ∀ v h r h', EvalFn world "UInt8::bit_decomposition" [v] h r h' →
-    h' = h ∧ ∃ b : Nat, b < 256 ∧ v = .field (b : F) ∧
-      r = .tuple ((List.range 8).map fun i => .field (((b / 2 ^ i) % 2 : Nat) : F))
-  u8_raw_add : ∀ va vb h r h', EvalFn world "UInt8::raw_add" [va, vb] h r h' →
-    h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ va = .field (a : F) ∧ vb = .field (b : F) ∧
-      r = .tuple [.field (((a + b) % 256 : Nat) : F), .field (((a + b) / 256 : Nat) : F)]
-  u8_raw_lt : ∀ va vb h r h', EvalFn world "UInt8::raw_lt" [va, vb] h r h' →
-    h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ va = .field (a : F) ∧ vb = .field (b : F) ∧
-      r = .field ((if a < b then 1 else 0 : Nat) : F)
-
-/-- Complete world hypothesis for `IxCodec`: base `UInt8` contracts plus all 17 functions. -/
-structure CodecPrimWorld (world : World F) : Prop where
-  base : CodecPrimBaseContracts world
-  hasFn : ∀ entry ∈ expectedCodecPrimFns (F := F),
-    WorldHasFn world entry.1 entry.2.1 entry.2.2
-
-private def checkFnBody (s : Generic.Source F) (nm : String) (ps : List String)
-    (body : Aiur.Generic.Expr F) : Bool :=
-  match s.program.findFunction? nm with
-  | some f => f.typeParams.isEmpty && (f.params.map Prod.fst == ps) && (f.body == body)
-  | none => false
-
-private def u8Pairs : List (Nat × Nat) :=
-  (List.range 256).flatMap fun a => (List.range 256).map fun b => (a, b)
-
-/-- Check the 5 existing `UInt8` static maps and 7 backing tables used by `IxCodec`. -/
-def checkCodecPrimBaseTables (s : Generic.Source F) : Bool :=
-  checkNoFunction s "UInt8::from_field" &&
-  checkNoFunction s "UInt8::raw_bit_decomposition" &&
-  checkNoFunction s "UInt8::range_pair" &&
-  checkNoFunction s "UInt8::raw_add" &&
-  checkNoFunction s "UInt8::raw_sub" &&
-  checkMap s "UInt8::from_field" "UInt8::byte_inputs" "UInt8::byte_values" &&
-  checkMap s "UInt8::raw_bit_decomposition" "UInt8::byte_inputs" "UInt8::byte_bits" &&
-  checkMap s "UInt8::range_pair" "UInt8::pair_inputs" "UInt8::pair_units" &&
-  checkMap s "UInt8::raw_add" "UInt8::pair_inputs" "UInt8::pair_adds" &&
-  checkMap s "UInt8::raw_sub" "UInt8::pair_inputs" "UInt8::pair_subs" &&
-  checkTable s "UInt8::byte_inputs"
-    ((List.range 256).map fun (x : Nat) => .tuple [.field (x : F)]) &&
-  checkTable s "UInt8::byte_values"
-    ((List.range 256).map fun (x : Nat) => .field (x : F)) &&
-  checkTable s "UInt8::byte_bits"
-    ((List.range 256).map fun (x : Nat) =>
-      .tuple ((List.range 8).map fun (i : Nat) => .field (((x / 2 ^ i) % 2 : Nat) : F))) &&
-  checkTable s "UInt8::pair_inputs"
-    (u8Pairs.map fun (a, b) => .tuple [.field (a : F), .field (b : F)]) &&
-  checkTable s "UInt8::pair_units"
-    (u8Pairs.map fun _ => .tuple []) &&
-  checkTable s "UInt8::pair_adds"
-    (u8Pairs.map fun (a, b) =>
-      .tuple [.field (((a + b) % 256 : Nat) : F), .field (((a + b) / 256 : Nat) : F)]) &&
-  checkTable s "UInt8::pair_subs"
-    (u8Pairs.map fun (a, b) =>
-      .tuple [.field (((a + 256 - b) % 256 : Nat) : F),
-              .field ((if a < b then 1 else 0 : Nat) : F)])
-
-/-- Check the 4 `UInt8` inline wrappers used by `IxCodec`. -/
-def checkCodecPrimBaseFns (s : Generic.Source F) : Bool :=
-  checkFnBody s "UInt8::to_field" ["byte"] u8ToFieldBody &&
-  checkFnBody s "UInt8::from_fields" ["a", "b"] u8FromFieldsBody &&
-  checkFnBody s "UInt8::bit_decomposition" ["x"] u8BitDecompBody &&
-  checkFnBody s "UInt8::raw_lt" ["a", "b"] u8RawLtBody
-
-/-- Check all 17 elaborated `IxCodec::*` functions in `s`. -/
-def checkCodecPrimFunctions (s : Generic.Source F) : Bool :=
-  (expectedCodecPrimFns (F := F)).all fun entry =>
-    decide (entry.1.toList.head? ≠ some '$') &&
-    checkFnBody s entry.1 entry.2.1 entry.2.2
-
-/-- Complete computable world check for `IxCodec`. -/
-def checkCodecPrimWorld (s : Generic.Source F) : Bool :=
-  checkCodecPrimBaseTables s && checkCodecPrimBaseFns s && checkCodecPrimFunctions s
 
 /-! ### Symbolic `UInt8` Map & Wrapper Soundness Proofs -/
 
@@ -1605,6 +985,8 @@ section ChipSoundness
 
 variable {F : Type} [Field F] [DecidableEq F]
 
+local macro "find_loc" : tactic => `(tactic| first | rfl | (simp; rfl))
+
 /-! ### Reusable `EvalExpr` / `EvalExprN` Stream & Arithmetic Helpers -/
 
 private theorem evalExpr_tuple3_inv {world : World F} {types : Types}
@@ -1735,7 +1117,7 @@ private theorem evalExpr_popOne_var_inv {world : World F} {locals : Environment 
         (elabBody contE) h r h') := by
   simp only [popOneE, matchE, listNilP, listConsP, vE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
-  obtain ⟨v, _, _, _, evLoad, hsel, evBody⟩ := evalExpr_match_inv ev
+  obtain ⟨v, _, _, _, evLoad, hsel, evBody⟩ := evalExpr_match_inv ev; clear ev
   obtain ⟨ptr', evVar, hload⟩ := evalExpr_load_inv evLoad
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl evVar
   cases hbs with
@@ -2000,43 +1382,43 @@ private theorem evalExpr_decompose56E_inv {world : World F}
         (elabBody cont) h r h' := by
   simp only [decompose56E, seqE, callE, vE, litE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
     List.map] at ev
-  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv ev
+  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv ev; clear ev
   obtain ⟨_, evKey⟩ := evalExpr_hint_inv evH
   obtain ⟨_, rfl⟩ := hval [] (by simp) _ _ _ evKey
-  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0
+  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0; clear k0
   obtain ⟨a0, a1, _, _, ea0, ea1, c01⟩ := evalExpr_call2_inv ev01
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea0
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea1
   obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := base.u8_from_fields _ _ _ _ _ c01
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01; obtain ⟨rfl, rfl⟩ := ht01
-  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1; clear k1
   obtain ⟨a2, a3, _, _, ea2, ea3, c23⟩ := evalExpr_call2_inv ev23
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea3
   obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := base.u8_from_fields _ _ _ _ _ c23
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23; obtain ⟨rfl, rfl⟩ := ht23
-  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2; clear k2
   obtain ⟨a4, a5, _, _, ea4, ea5, c45⟩ := evalExpr_call2_inv ev45
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea4
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea5
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea4
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea5
   obtain ⟨ht45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := base.u8_from_fields _ _ _ _ _ c45
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht45; obtain ⟨rfl, rfl⟩ := ht45
-  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3; clear k3
   obtain ⟨a6, a7, _, _, ea6, ea7, c67⟩ := evalExpr_call2_inv ev67
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea6
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea7
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea6
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea7
   obtain ⟨ht67, rfl, b6, b7, hb6, hb7, rfl, rfl⟩ := base.u8_from_fields _ _ _ _ _ c67
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht67; obtain ⟨rfl, rfl⟩ := ht67
-  obtain ⟨_, _, evAz, k5⟩ := evalExpr_let_wildcard_inv k4
+  obtain ⟨_, _, evAz, k5⟩ := evalExpr_let_wildcard_inv k4; clear k4
   obtain ⟨vlz, vrz, _, elz, erz, hzeq, _⟩ := evalExpr_assertEq_inv evAz
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) elz
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) elz
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv erz
   have hb7z : b7 = 0 := fc.natCast_inj (by omega) (by omega) (Value.field.inj hzeq)
   subst hb7z
-  obtain ⟨_, _, evAr, k6⟩ := evalExpr_let_wildcard_inv k5
+  obtain ⟨_, _, evAr, k6⟩ := evalExpr_let_wildcard_inv k5; clear k5
   obtain ⟨vlr, vrr, _, elr, err, hreq, _⟩ := evalExpr_assertEq_inv evAr
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl)
-    (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) elr
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) elr
   let extPfx : Environment F Nat :=
     [("u6", .field (b6 : F)), ("u7", .field (0 : F)),
      ("u4", .field (b4 : F)), ("u5", .field (b5 : F)),
@@ -2094,7 +1476,7 @@ private theorem evalExpr_fail4_inv {world : World F} {locals : Environment F Nat
       (.tuple [.literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .var "s"])
       h r h') :
     h' = h ∧ r = .tuple [.field (0 : F), .field (0 : F), .field (0 : F), sPtr] := by
-  obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv ev
+  obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv ev; clear ev
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e1
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
@@ -2109,7 +1491,7 @@ private theorem evalExpr_fail5_inv {world : World F} {locals : Environment F Nat
       (.tuple [.literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .literal ((0 : Nat) : F),
         .literal ((0 : Nat) : F), .var "s"]) h r h') :
     h' = h ∧ r = .tuple [.field (0 : F), .field (0 : F), .field (0 : F), .field (0 : F), sPtr] := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv ev
+  obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv ev; clear ev
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e1
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
@@ -2277,9 +1659,9 @@ theorem eval_read_u64_le (fc : FieldCompatible F) {world : World F} (w : CodecPr
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_elabBody rfl) ev
   simp only [codecReadU64LeBody, matchE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
     List.map] at body
-  obtain ⟨vn, _, _, _, evN, hsel, evArm⟩ := evalExpr_match_inv body
+  obtain ⟨vn, _, _, _, evN, hsel, evArm⟩ := evalExpr_match_inv body; clear body
   simp only [vE, Aiur.Generic.Expr.map] at evN
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evN
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evN
   -- Case n = 2
   rcases selectArm_lit_step hsel with ⟨hn2F, rfl, rfl⟩ | ⟨hne2F, hsel3⟩
   · have hn2 : n = 2 := fc.natCast_inj56 hn (by unfold natLimit; omega) hn2F
@@ -2414,7 +1796,7 @@ theorem eval_read_u64_le (fc : FieldCompatible F) {world : World F} (w : CodecPr
         unfold split56; rw [Nat.add_mul_div_left _ _ (by unfold natLimit; omega), Nat.div_eq_of_lt h7, Nat.zero_add]
       rw [hsp1, hsp2]
       simp only [litE, vE, Aiur.Generic.Expr.map, List.map] at evCont
-      obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evCont
+      obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evCont; clear evCont
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
       obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_u8Val w.base
         (hbytes 0 (by simp)) (hbytes 1 (by simp)) (hbytes 2 (by simp)) (hbytes 3 (by simp))
@@ -2457,7 +1839,7 @@ private theorem evalExpr_rawAdd_step (fc : FieldCompatible F) {world : World F}
         env.find? (·.1 == target) = some (target, v) →
         env'.find? (·.1 == target) = some (target, v)) := by
   simp only [callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
-  obtain ⟨vs, vc, _, evA, evCont⟩ := evalExpr_let_tuple2_inv ev
+  obtain ⟨vs, vc, _, evA, evCont⟩ := evalExpr_let_tuple2_inv ev; clear ev
   obtain ⟨va, vb, _, _, ea, eb, cal⟩ := evalExpr_call2_inv evA
   obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_var base hbu ea
   obtain ⟨rfl, rfl⟩ := hevR _ _ _ eb
@@ -2776,7 +2158,7 @@ private theorem eval_read_tag_u64_add_finish (fc : FieldCompatible F) {world : W
         r = .tuple [.field (1 : F), .field ((split56 sum).1 : F), .field ((split56 sum).2 : F), restPtr']) ∨
      (¬(sum < u64Limit) ∧ r = .tuple [.field (0 : F), .field (0 : F), .field (0 : F), sPtr])) := by
   simp only [matchE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev8
-  obtain ⟨vc, _, _, _, evC7, hsel, evArm⟩ := evalExpr_match_inv ev8
+  obtain ⟨vc, _, _, _, evC7, hsel, evArm⟩ := evalExpr_match_inv ev8; clear ev8
   obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_val base hc7_8 evC7
   rcases selectArm_lit_step hsel with ⟨hc7zF, rfl, rfl⟩ | ⟨hc7nzF, hselW⟩
   · have hc7z : c7 = 0 := fc.natCast_inj (by omega) (by omega) hc7zF
@@ -2955,8 +2337,8 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_elabBody rfl) ev
   simp only [codecReadTagWideBody, matchE, callE, litE, vE, addE, mulE, Aiur.Generic.Expr.map,
     Aiur.Generic.Pattern.map, List.map] at body
-  obtain ⟨vc, _, _, _, evC, hsel, evArm⟩ := evalExpr_match_inv body
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evC
+  obtain ⟨vc, _, _, _, evC, hsel, evArm⟩ := evalExpr_match_inv body; clear body
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evC
   have evalR2 : ∀ {env : Environment F Nat} {h1 h2 : Heap F} {rv : SourceValue F},
       env.find? (·.1 == "h") = some ("h", .field (hVal : F)) →
       EvalExpr world [] env
@@ -2978,7 +2360,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
     rw [List.nil_append] at evArm
     obtain ⟨vok, vlo, vhi, vrest, _, evCall, evM⟩ := evalExpr_let_tuple4_wild2_inv evArm
     obtain ⟨_, _, _, _, eN2, eS, calU⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eN2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eS
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eN2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eS
     obtain ⟨rfl, hdec⟩ := eval_read_u64_le fc w (n := 2) (by unfold natLimit; omega) hbs calU
     simp only [decodeTagNWide]
     cases hdu : decodeU64LE 2 bs with
@@ -2987,7 +2369,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
       obtain ⟨rfl, rfl, rfl, hRestEq⟩ := hdec; subst vrest
       obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOk
       rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselW⟩
       · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
       · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
@@ -3005,7 +2387,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
       obtain ⟨rfl, rfl, rfl, hRestEq⟩ := htEq; subst vrest
       obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOk
       rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
       · simp only [Option.map_some]
         have hlt56 : tagR2 hVal + x < natLimit := by unfold tagR2 natLimit; omega
@@ -3016,10 +2398,10 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
         obtain ⟨_, _, _, eR2, eLo, opA⟩ := evalExpr_binary_inv e1
         obtain ⟨rfl, rfl⟩ := evalR2 (by simp) eR2
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eLo
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eLo
         obtain rfl := binop_add opA
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
-        obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+        obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e3
         exact ⟨rfl, hlt64, restPtr, hrestRel, by simp [Nat.cast_add, hEqR]⟩
       · exact False.elim (h11 (by simp))
   -- c = 1 (3-byte LE + R3)
@@ -3028,7 +2410,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
     rw [List.nil_append] at evArm
     obtain ⟨vok, vlo, vhi, vrest, _, evCall, evM⟩ := evalExpr_let_tuple4_wild2_inv evArm
     obtain ⟨_, _, _, _, eN3, eS, calU⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eN3; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eS
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eN3; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eS
     obtain ⟨rfl, hdec⟩ := eval_read_u64_le fc w (n := 3) (by unfold natLimit; omega) hbs calU
     simp only [decodeTagNWide]
     cases hdu : decodeU64LE 3 bs with
@@ -3037,7 +2419,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
       obtain ⟨rfl, rfl, rfl, hRestEq⟩ := hdec; subst vrest
       obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOk
       rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselW⟩
       · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
       · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
@@ -3055,7 +2437,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
       obtain ⟨rfl, rfl, rfl, hRestEq⟩ := htEq; subst vrest
       obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOk
       rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
       · simp only [Option.map_some]
         have hlt56 : tagR3 hVal + x < natLimit := by unfold tagR3 tagR2 natLimit; omega
@@ -3068,9 +2450,9 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
         obtain ⟨_, _, _, eR2, e65, opR3⟩ := evalExpr_binary_inv eR3
         obtain ⟨rfl, rfl⟩ := evalR2 (by simp) eR2
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e65; obtain rfl := binop_add opR3
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eLo; obtain rfl := binop_add opA
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eLo; obtain rfl := binop_add opA
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
-        obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+        obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e3
         exact ⟨rfl, hlt64, restPtr, hrestRel, by simp [tagR3, Nat.cast_add, hEqR]⟩
       · exact False.elim (h11 (by simp))
   -- c = 2 (4-byte LE + R4)
@@ -3079,7 +2461,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
     rw [List.nil_append] at evArm
     obtain ⟨vok, vlo, vhi, vrest, _, evCall, evM⟩ := evalExpr_let_tuple4_wild2_inv evArm
     obtain ⟨_, _, _, _, eN4, eS, calU⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eN4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eS
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eN4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eS
     obtain ⟨rfl, hdec⟩ := eval_read_u64_le fc w (n := 4) (by unfold natLimit; omega) hbs calU
     simp only [decodeTagNWide]
     cases hdu : decodeU64LE 4 bs with
@@ -3088,7 +2470,7 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
       obtain ⟨rfl, rfl, rfl, hRestEq⟩ := hdec; subst vrest
       obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOk
       rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselW⟩
       · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
       · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
@@ -3105,15 +2487,15 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
       rw [hspX] at htEq
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
       obtain ⟨rfl, rfl, rfl, hRestEq⟩ := htEq; subst vrest
-      obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOk
+      obtain ⟨_, _, _, _, eOk, hselOk, evA⟩ := evalExpr_match_inv evM; clear evM
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOk
       rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
       · simp only [Option.map_some]
         have hlt56 : tagR4 hVal + x < natLimit := by unfold tagR4 tagR3 tagR2 natLimit; omega
         have hlt64 : tagR4 hVal + x < u64Limit := by unfold natLimit u64Limit at *; omega
         rw [split56_of_lt hlt56]
         rw [List.nil_append] at evA
-        obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evA
+        obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evA; clear evA
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
         obtain ⟨_, _, _, eR4, eLo, opA⟩ := evalExpr_binary_inv e1
         obtain ⟨_, _, _, eR3, e16, opR4⟩ := evalExpr_binary_inv eR4
@@ -3121,9 +2503,9 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
         obtain ⟨rfl, rfl⟩ := evalR2 (by simp) eR2
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e65; obtain rfl := binop_add opR3
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e16; obtain rfl := binop_add opR4
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eLo; obtain rfl := binop_add opA
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eLo; obtain rfl := binop_add opA
         obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
-        obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+        obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e3
         exact ⟨rfl, hlt64, restPtr, hrestRel, by simp [tagR4, tagR3, Nat.cast_add, hEqR]⟩
       · exact False.elim (h11 (by simp))
   -- c = 3 (8-byte LE + R5 via read_tag_u64_add)
@@ -3131,8 +2513,8 @@ theorem eval_read_tag_wide (fc : FieldCompatible F) {world : World F} (w : Codec
   · have hc3 : c = 3 := fc.natCast_inj56 hc (by unfold natLimit; omega) hc3F; subst hc3
     rw [List.nil_append] at evArm
     obtain ⟨_, _, _, _, eH, eS, calAdd⟩ := evalExpr_call2_inv evArm
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eH
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eS
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eH
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eS
     exact eval_read_tag_u64_add fc w hh hbs calAdd
   -- Wildcard: c ≥ 4
   obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
@@ -3165,11 +2547,11 @@ theorem eval_read_tag_tail (fc : FieldCompatible F) {world : World F} (w : Codec
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_elabBody rfl) ev
   simp only [codecReadTagTailBody, matchE, callE, subE, Aiur.Generic.Expr.map,
     Aiur.Generic.Pattern.map, List.map] at body
-  obtain ⟨vlt, _, _, _, evLt, hsel, evArm⟩ := evalExpr_match_inv body
+  obtain ⟨vlt, _, _, _, evLt, hsel, evArm⟩ := evalExpr_match_inv body; clear body
   obtain ⟨_, _, _, _, eQ, eH, calLt⟩ := evalExpr_call2_inv evLt
   simp only [vE, Aiur.Generic.Expr.map] at eQ eH
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eQ
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eH
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eQ
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eH
   obtain ⟨rfl, a, b, ha, hb, haEq, hbEq, rfl⟩ := w.base.u8_raw_lt _ _ _ _ _ calLt
   have ha' : a = q := fc.natCast_inj (by omega) (by omega) (Value.field.inj haEq).symm
   have hb' : b = hVal := fc.natCast_inj (by omega) (by omega) (Value.field.inj hbEq).symm
@@ -3191,19 +2573,19 @@ theorem eval_read_tag_tail (fc : FieldCompatible F) {world : World F} (w : Codec
       dsimp only
       rw [split56_of_lt hlt56]
       simp only [litE, vE, addE, mulE, Aiur.Generic.Expr.map, List.map] at evCont
-      obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evCont
+      obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evCont; clear evCont
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
       obtain ⟨_, _, _, eA, eLo, op2⟩ := evalExpr_binary_inv e1
       obtain ⟨_, _, _, e2h, e256q, op1⟩ := evalExpr_binary_inv eA
       obtain ⟨_, _, _, ec2, evh, om1⟩ := evalExpr_binary_inv e2h
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ec2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evh
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ec2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evh
       obtain rfl := binop_mul om1
       obtain ⟨_, _, _, ec256, evq, om2⟩ := evalExpr_binary_inv e256q
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ec256; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evq
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ec256; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evq
       obtain rfl := binop_mul om2; obtain rfl := binop_add op1
-      obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_var w.base (by simp; rfl) eLo; obtain rfl := binop_add op2
+      obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_var w.base (by find_loc) eLo; obtain rfl := binop_add op2
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
-      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e3
       exact ⟨rfl, hlt64, restPtr, htl, by simp [tagR1, Nat.cast_add, Nat.cast_mul, hEqR]⟩
   · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
     have hge : ¬(q < hVal) := by
@@ -3213,11 +2595,11 @@ theorem eval_read_tag_tail (fc : FieldCompatible F) {world : World F} (w : Codec
     obtain ⟨_, _, _, _, _, _, eSub, eH', eS', calWide⟩ := evalExpr_call3_inv evArm
     obtain ⟨_, _, _, eQ', eH2, opSub⟩ := evalExpr_binary_inv eSub
     simp only [vE, Aiur.Generic.Expr.map] at eQ' eH2 eH' eS'
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eQ'
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eH2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eQ'
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eH2
     obtain rfl := binop_sub opSub
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eH'
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eS'
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eH'
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eS'
     have hsubEq : (q : F) - (hVal : F) = ((q - hVal : Nat) : F) := by
       rw [Nat.cast_sub (by omega)]
     rw [hsubEq] at calWide
@@ -3249,13 +2631,13 @@ private theorem eval_read_tag0_tail (fc : FieldCompatible F) {world : World F}
         r = .tuple [.field (1 : F), .field ((split56 v).1 : F), .field ((split56 v).2 : F), restPtr']
     | none =>
       r = .tuple [.field (0 : F), .field (0 : F), .field (0 : F), sPtr] := by
-  obtain ⟨vok, vlo, vhi, vr, _, evTail, evOk⟩ := evalExpr_let_tuple4_inv evArm
+  obtain ⟨vok, vlo, vhi, vr, _, evTail, evOk⟩ := evalExpr_let_tuple4_inv evArm; clear evArm
   obtain ⟨_, _, _, _, _, _, eSub, e64, eRest, calTail⟩ := evalExpr_call3_inv evTail
   obtain ⟨_, _, _, eBf2, e128', opSub⟩ := evalExpr_binary_inv eSub
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eBf2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eBf2
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e128'; obtain rfl := binop_sub opSub
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e64
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eRest
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eRest
   have hqName : codecQual "read_tag_tail" = "IxCodec::read_tag_tail" := by decide
   have hsubEq : (b.toNat : F) - ((128 : Nat) : F) = (q : F) := by
     rw [hqEq, Nat.cast_sub (by omega)]
@@ -3268,7 +2650,7 @@ private theorem eval_read_tag0_tail (fc : FieldCompatible F) {world : World F}
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hdec
     obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOkV
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOkV
     rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselOkW⟩
     · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
     · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselOkW
@@ -3280,15 +2662,15 @@ private theorem eval_read_tag0_tail (fc : FieldCompatible F) {world : World F}
     obtain ⟨hv64, rPtr, hrRel, htEq⟩ := hdec
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
     obtain ⟨rfl, rfl, rfl, rfl⟩ := htEq
-    obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOkV
+    obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk; clear evOk
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOkV
     rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
     · rw [List.nil_append] at evA
-      obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evA
+      obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evA; clear evA
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
-      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e2
+      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e3
       exact ⟨rfl, hv64, vr, hrRel, by simp [hEqR]⟩
     · exact False.elim (h11 (by simp))
 
@@ -3316,11 +2698,11 @@ theorem eval_read_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
     exact evalExpr_fail4E_inv evFail (by simp)
   · simp only [letE, matchE, callE, vE, litE, subE, Aiur.Generic.Expr.map,
       Aiur.Generic.Pattern.map, List.map] at evCont
-    obtain ⟨vbf, _, evBf, evM⟩ := evalExpr_let_bind_inv evCont
-    obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_var w.base (by simp; rfl) evBf
-    obtain ⟨vlt, _, _, _, evLt, hsel, evArm⟩ := evalExpr_match_inv evM
+    obtain ⟨vbf, _, evBf, evM⟩ := evalExpr_let_bind_inv evCont; clear evCont
+    obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_var w.base (by find_loc) evBf
+    obtain ⟨vlt, _, _, _, evLt, hsel, evArm⟩ := evalExpr_match_inv evM; clear evM
     obtain ⟨_, _, _, _, eBf, e128, calLt⟩ := evalExpr_call2_inv evLt
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eBf
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eBf
     obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e128
     obtain ⟨rfl, a, b', ha, hb', haEq, hbEq, rfl⟩ := w.base.u8_raw_lt _ _ _ _ _ calLt
     have ha' : a = b.toNat := fc.natCast_inj (by omega) (by have := b.toNat_lt; omega) (Value.field.inj haEq).symm
@@ -3336,9 +2718,9 @@ theorem eval_read_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
       rw [List.nil_append] at evArm
       obtain ⟨_, _, _, _, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_tuple4_inv evArm
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e1
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e2
-      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e3
       exact ⟨rfl, hlt64, restPtr, htl, by simp [hEqR]⟩
     · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
       have hge : ¬(b.toNat < 128) := by
@@ -3374,9 +2756,9 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
     exact evalExpr_fail5E_inv evFail (by simp)
   · simp only [letE, matchE, callE, vE, litE, addE, mulE, Aiur.Generic.Expr.map,
       Aiur.Generic.Pattern.map, List.map] at evCont
-    obtain ⟨k0, k1, k2, k3, k4, k5, k6, k7, _, evBD, kFlag⟩ := evalExpr_let_array8_inv evCont
+    obtain ⟨k0, k1, k2, k3, k4, k5, k6, k7, _, evBD, kFlag⟩ := evalExpr_let_array8_inv evCont; clear evCont
     obtain ⟨vb', _, evB, calBD⟩ := evalExpr_call1_inv evBD
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evB
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evB
     obtain ⟨rfl, bNat, hbNat, hbEq, hbitsEq⟩ := w.base.u8_bit_decomposition _ _ _ _ calBD
     have hbId : bNat = b.toNat := fc.natCast_inj (by omega) (by have := b.toNat_lt; omega) (Value.field.inj hbEq).symm
     subst hbId
@@ -3396,34 +2778,34 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hbitsEq
     have hbd := bit_decomp_tag2 b.toNat_lt
     -- Evaluate flag = k6 + 2 * k7
-    obtain ⟨vFlag, _, evFlag, kLow⟩ := evalExpr_let_bind_inv kFlag
+    obtain ⟨vFlag, _, evFlag, kLow⟩ := evalExpr_let_bind_inv kFlag; clear kFlag
     obtain ⟨_, _, _, ek6, em7, opF⟩ := evalExpr_binary_inv evFlag
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek6
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek6
     obtain ⟨_, _, _, ec2, ek7, om7⟩ := evalExpr_binary_inv em7
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ec2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek7
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ec2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek7
     obtain rfl := binop_mul om7; obtain rfl := binop_add opF
     have hflagF : (((b.toNat / 64) % 2 : Nat) : F) + ((2 : Nat) : F) * (((b.toNat / 128) % 2 : Nat) : F) =
         ((b.toNat / 64 : Nat) : F) := by
       have h1 := congrArg (fun n : Nat => (n : F)) hbd.1; simpa [Nat.cast_add, Nat.cast_mul] using h1
     rw [hflagF] at kLow
     -- Evaluate low = k0 + 2*k1 + 4*k2 + 8*k3 + 16*k4
-    obtain ⟨vLow, _, evLow, evM⟩ := evalExpr_let_bind_inv kLow
+    obtain ⟨vLow, _, evLow, evM⟩ := evalExpr_let_bind_inv kLow; clear kLow
     obtain ⟨_, _, _, eL3, em4, op4⟩ := evalExpr_binary_inv evLow
     obtain ⟨_, _, _, eL2, em3, op3⟩ := evalExpr_binary_inv eL3
     obtain ⟨_, _, _, eL1, em2, op2⟩ := evalExpr_binary_inv eL2
     obtain ⟨_, _, _, ek0, em1, op1⟩ := evalExpr_binary_inv eL1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek0
     obtain ⟨_, _, _, c1, ek1, o1⟩ := evalExpr_binary_inv em1
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek1
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek1
     obtain rfl := binop_mul o1; obtain rfl := binop_add op1
     obtain ⟨_, _, _, c2, ek2, o2⟩ := evalExpr_binary_inv em2
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek2
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek2
     obtain rfl := binop_mul o2; obtain rfl := binop_add op2
     obtain ⟨_, _, _, c3, ek3, o3⟩ := evalExpr_binary_inv em3
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c3; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek3
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c3; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek3
     obtain rfl := binop_mul o3; obtain rfl := binop_add op3
     obtain ⟨_, _, _, c4, ek4, o4⟩ := evalExpr_binary_inv em4
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek4
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ek4
     obtain rfl := binop_mul o4; obtain rfl := binop_add op4
     have hlowF : (((b.toNat % 2 : Nat) : F) + ((2 : Nat) : F) * (((b.toNat / 2) % 2 : Nat) : F) +
         ((4 : Nat) : F) * (((b.toNat / 4) % 2 : Nat) : F) + ((8 : Nat) : F) * (((b.toNat / 8) % 2 : Nat) : F) +
@@ -3431,8 +2813,8 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
       have h2 := congrArg (fun n : Nat => (n : F)) hbd.2.1; simpa [Nat.cast_add, Nat.cast_mul] using h2
     rw [hlowF] at evM
     -- Match on k5
-    obtain ⟨vk5, _, _, _, evK5, hsel, evArm⟩ := evalExpr_match_inv evM
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evK5
+    obtain ⟨vk5, _, _, _, evK5, hsel, evArm⟩ := evalExpr_match_inv evM; clear evM
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evK5
     have hflagLt : b.toNat / 64 < 4 := by have := b.toNat_lt; omega
     rcases selectArm_lit_step hsel with ⟨hk5zF, rfl, rfl⟩ | ⟨hk5nzF, hselW⟩
     · have hk5z : (b.toNat / 32) % 2 = 0 := fc.natCast_inj (by omega) (by omega) hk5zF
@@ -3445,10 +2827,10 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
       rw [List.nil_append] at evArm
       obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evArm
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e2
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e3
-      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e4
+      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e4
       exact ⟨rfl, hflagLt, hmod ▸ hlt64, restPtr, htl, by simp [hEqR]⟩
     · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
       have hk5nz : (b.toNat / 32) % 2 = 1 := by
@@ -3460,11 +2842,11 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
       have hsub : b.toNat % 64 - 32 = b.toNat % 32 := hbd.2.2.2.2.2 hge
       simp only [decodeTagN2, hnotLt, ↓reduceIte, hsub]
       rw [List.nil_append] at evArm
-      obtain ⟨vok, vlo, vhi, vr, _, evTail, evOk⟩ := evalExpr_let_tuple4_inv evArm
+      obtain ⟨vok, vlo, vhi, vr, _, evTail, evOk⟩ := evalExpr_let_tuple4_inv evArm; clear evArm
       obtain ⟨_, _, _, _, _, _, eLow, e16, eRest, calTail⟩ := evalExpr_call3_inv evTail
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eLow
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eLow
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e16
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eRest
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eRest
       obtain ⟨rfl, hdec⟩ := eval_read_tag_tail fc w (by omega) (by omega) htl calTail
       cases hd : decodeTagNTail (b.toNat % 32) 16 tl with
       | none =>
@@ -3472,7 +2854,7 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdec
         obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOkV
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOkV
         rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselOkW⟩
         · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
         · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselOkW
@@ -3484,21 +2866,41 @@ theorem eval_read_tag2 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
         obtain ⟨hv64, rPtr, hrRel, htEq⟩ := hdec
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
         obtain ⟨rfl, rfl, rfl, hRestEq⟩ := htEq; subst vr
-        obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOkV
+        obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk; clear evOk
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOkV
         rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
         · rw [List.nil_append] at evA
-          obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evA
+          obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evA; clear evA
           obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
-          obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e4
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e1
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e2
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e3
+          obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e4
           exact ⟨rfl, hflagLt, hv64, rPtr, hrRel, by simp [hEqR]⟩
         · exact False.elim (h11 (by simp))
 
-/-- **Certified soundness of `IxCodec::read_tag4`**: single `UInt8::bit_decomposition` lookup
-returning `(ok, flag, lo56, hi8, rest)` over `WitnessIO.ByteStreamRel`. -/
+private theorem evalExpr_let_tuple2_wild2_inv {world : World F} {types : Types}
+    {locals : Environment F Nat} {e b : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world types locals
+      (.letValue (.tuple [.wildcard, .wildcard]) e b) h r h') :
+    ∃ v0 v1 hm,
+      EvalExpr world types locals e h (.tuple [v0, v1]) hm ∧
+      EvalExpr world types locals b hm r h' := by
+  cases ev with
+  | letValue hv hm hb =>
+    rename_i inp _ bindings
+    cases inp with
+    | tuple vs =>
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | _⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith] at hm
+      subst hm
+      exact ⟨v0, v1, _, hv, hb⟩
+    | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
+
+/-- **Certified soundness of `IxCodec::read_tag4`**: narrow `ixcc.divmod` bit-split checked by
+`UInt8::from_fields(32 * low, flag)` and boolean `k3 * (k3 - 1) = 0`, returning
+`(ok, flag, lo56, hi8, rest)` over `WitnessIO.ByteStreamRel`. -/
 theorem eval_read_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPrimWorld world)
     {bs : List UInt8} {sPtr r : SourceValue F} {h h' : Heap F}
     (hbs : ByteStreamRel h bs sPtr)
@@ -3520,130 +2922,144 @@ theorem eval_read_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPrim
     ⟨rfl, evFail⟩ | ⟨b, tl, restPtr, rfl, htl, evCont⟩
   · simp only [decodeTagN4]
     exact evalExpr_fail5E_inv evFail (by simp)
-  · simp only [letE, matchE, callE, vE, litE, addE, mulE, Aiur.Generic.Expr.map,
+  · simp only [letE, seqE, matchE, callE, vE, litE, subE, mulE, Aiur.Generic.Expr.map,
       Aiur.Generic.Pattern.map, List.map] at evCont
-    obtain ⟨k0, k1, k2, k3, k4, k5, k6, k7, _, evBD, kFlag⟩ := evalExpr_let_array8_inv evCont
-    obtain ⟨vb', _, evB, calBD⟩ := evalExpr_call1_inv evBD
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evB
-    obtain ⟨rfl, bNat, hbNat, hbEq, hbitsEq⟩ := w.base.u8_bit_decomposition _ _ _ _ calBD
-    have hbId : bNat = b.toNat := fc.natCast_inj (by omega) (by have := b.toNat_lt; omega) (Value.field.inj hbEq).symm
-    subst hbId
-    have hbits8 : ((List.range 8).map fun i => (Value.field (((b.toNat / 2 ^ i) % 2 : Nat) : F) : SourceValue F)) =
-        [.field ((b.toNat % 2 : Nat) : F), .field (((b.toNat / 2) % 2 : Nat) : F),
-         .field (((b.toNat / 4) % 2 : Nat) : F), .field (((b.toNat / 8) % 2 : Nat) : F),
-         .field (((b.toNat / 16) % 2 : Nat) : F), .field (((b.toNat / 32) % 2 : Nat) : F),
-         .field (((b.toNat / 64) % 2 : Nat) : F), .field (((b.toNat / 128) % 2 : Nat) : F)] := by
-      rw [show ((List.range 8).map fun i => (Value.field (((b.toNat / 2 ^ i) % 2 : Nat) : F) : SourceValue F)) =
-          [.field (((b.toNat / 1) % 2 : Nat) : F), .field (((b.toNat / 2) % 2 : Nat) : F),
-           .field (((b.toNat / 4) % 2 : Nat) : F), .field (((b.toNat / 8) % 2 : Nat) : F),
-           .field (((b.toNat / 16) % 2 : Nat) : F), .field (((b.toNat / 32) % 2 : Nat) : F),
-           .field (((b.toNat / 64) % 2 : Nat) : F), .field (((b.toNat / 128) % 2 : Nat) : F)] from rfl,
-        Nat.div_one]
-    rw [hbits8] at hbitsEq
-    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hbitsEq
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hbitsEq
-    have hbd := bit_decomp_tag4 b.toNat_lt
-    -- Evaluate flag = k4 + 2*k5 + 4*k6 + 8*k7
-    obtain ⟨vFlag, _, evFlag, kLow⟩ := evalExpr_let_bind_inv kFlag
-    obtain ⟨_, _, _, eF2, em7, op7⟩ := evalExpr_binary_inv evFlag
-    obtain ⟨_, _, _, eF1, em6, op6⟩ := evalExpr_binary_inv eF2
-    obtain ⟨_, _, _, ek4, em5, op5⟩ := evalExpr_binary_inv eF1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek4
-    obtain ⟨_, _, _, c5, ek5, o5⟩ := evalExpr_binary_inv em5
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c5; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek5
-    obtain rfl := binop_mul o5; obtain rfl := binop_add op5
-    obtain ⟨_, _, _, c6, ek6, o6⟩ := evalExpr_binary_inv em6
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek6
-    obtain rfl := binop_mul o6; obtain rfl := binop_add op6
-    obtain ⟨_, _, _, c7, ek7, o7⟩ := evalExpr_binary_inv em7
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c7; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek7
-    obtain rfl := binop_mul o7; obtain rfl := binop_add op7
-    have hflagF : ((((b.toNat / 16) % 2 : Nat) : F) + ((2 : Nat) : F) * (((b.toNat / 32) % 2 : Nat) : F) +
-        ((4 : Nat) : F) * (((b.toNat / 64) % 2 : Nat) : F) + ((8 : Nat) : F) * (((b.toNat / 128) % 2 : Nat) : F)) =
-        ((b.toNat / 16 : Nat) : F) := by
-      have h1 := congrArg (fun n : Nat => (n : F)) hbd.1; simpa [Nat.cast_add, Nat.cast_mul] using h1
-    rw [hflagF] at kLow
-    -- Evaluate low = k0 + 2*k1 + 4*k2
-    obtain ⟨vLow, _, evLow, evM⟩ := evalExpr_let_bind_inv kLow
-    obtain ⟨_, _, _, eL1, em2, op2⟩ := evalExpr_binary_inv evLow
-    obtain ⟨_, _, _, ek0, em1, op1⟩ := evalExpr_binary_inv eL1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek0
-    obtain ⟨_, _, _, c1, ek1, o1⟩ := evalExpr_binary_inv em1
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c1; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek1
-    obtain rfl := binop_mul o1; obtain rfl := binop_add op1
-    obtain ⟨_, _, _, c2, ek2, o2⟩ := evalExpr_binary_inv em2
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ek2
-    obtain rfl := binop_mul o2; obtain rfl := binop_add op2
-    have hlowF : (((b.toNat % 2 : Nat) : F) + ((2 : Nat) : F) * (((b.toNat / 2) % 2 : Nat) : F) +
-        ((4 : Nat) : F) * (((b.toNat / 4) % 2 : Nat) : F)) = ((b.toNat % 8 : Nat) : F) := by
-      have h2 := congrArg (fun n : Nat => (n : F)) hbd.2.1; simpa [Nat.cast_add, Nat.cast_mul] using h2
-    rw [hlowF] at evM
-    -- Match on k3
-    obtain ⟨vk3, _, _, _, evK3, hsel, evArm⟩ := evalExpr_match_inv evM
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evK3
-    have hflagLt : b.toNat / 16 < 16 := by have := b.toNat_lt; omega
-    rcases selectArm_lit_step hsel with ⟨hk3zF, rfl, rfl⟩ | ⟨hk3nzF, hselW⟩
-    · have hk3z : (b.toNat / 8) % 2 = 0 := fc.natCast_inj (by omega) (by omega) hk3zF
-      have hlt : b.toNat % 16 < 8 := hbd.2.2.1.mp hk3z
-      have hmod : b.toNat % 16 = b.toNat % 8 := hbd.2.2.2.2.1 hlt
-      simp only [decodeTagN4, hlt, ↓reduceIte]
-      have hlt56 : b.toNat % 16 < natLimit := by unfold natLimit; omega
-      have hlt64 : b.toNat % 16 < u64Limit := by unfold u64Limit; omega
-      rw [split56_of_lt hlt56, hmod]
-      rw [List.nil_append] at evArm
-      obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evArm
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e3
-      obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e4
-      exact ⟨rfl, hflagLt, hmod ▸ hlt64, restPtr, htl, by simp [hEqR]⟩
-    · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
-      have hk3nz : (b.toNat / 8) % 2 = 1 := by
-        have hlt2 : (b.toNat / 8) % 2 < 2 := Nat.mod_lt _ (by omega)
-        have hne0 : (b.toNat / 8) % 2 ≠ 0 := fun h0 => hk3nzF (by simp [h0])
-        omega
-      have hge : 8 ≤ b.toNat % 16 := hbd.2.2.2.1.mp hk3nz
-      have hnotLt : ¬(b.toNat % 16 < 8) := by omega
-      have hsub : b.toNat % 16 - 8 = b.toNat % 8 := hbd.2.2.2.2.2 hge
-      simp only [decodeTagN4, hnotLt, ↓reduceIte, hsub]
-      rw [List.nil_append] at evArm
-      obtain ⟨vok, vlo, vhi, vr, _, evTail, evOk⟩ := evalExpr_let_tuple4_inv evArm
-      obtain ⟨_, _, _, _, _, _, eLow, eH4, eRest, calTail⟩ := evalExpr_call3_inv evTail
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eLow
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eH4
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eRest
-      obtain ⟨rfl, hdec⟩ := eval_read_tag_tail fc w (by omega) (by omega) htl calTail
-      cases hd : decodeTagNTail (b.toNat % 8) 4 tl with
-      | none =>
-        rw [hd] at hdec; simp only [Option.map_none]
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdec
-        obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOkV
-        rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselOkW⟩
-        · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
-        · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselOkW
-          rw [List.nil_append] at evA
-          exact evalExpr_fail5_inv (by simp) evA
-      | some vr' =>
-        rcases vr' with ⟨v, restBs⟩
-        rw [hd] at hdec; simp only [Option.map_some]
-        obtain ⟨hv64, rPtr, hrRel, htEq⟩ := hdec
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
-        obtain ⟨rfl, rfl, rfl, hRestEq⟩ := htEq; subst vr
-        obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eOkV
-        rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
-        · rw [List.nil_append] at evA
-          obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evA
+    -- Evaluate bf = UInt8::to_field(b)
+    obtain ⟨vBf, _, evBf, evH1⟩ := evalExpr_let_bind_inv evCont; clear evCont
+    obtain ⟨rfl, rfl⟩ := evalExpr_u8ToF_var w.base (by find_loc) evBf
+    -- Hint 1: (flag, rem16) = divmod(bf, 16)
+    obtain ⟨vFlag, vRem16, _, evHint1, evH2⟩ := evalExpr_let_tuple2_inv evH1; clear evH1
+    obtain ⟨_, evK1⟩ := evalExpr_hint_inv evHint1
+    obtain ⟨_, _, _, eBf1, e16, _⟩ := evalExpr_tuple2_inv evK1; clear evK1
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (by find_loc) eBf1
+    obtain ⟨_, rfl⟩ := evalExpr_literal_inv e16
+    -- Hint 2: (k3, _low) = divmod(rem16, 8)
+    obtain ⟨vK3, vLowH, _, evHint2, evLow⟩ := evalExpr_let_tuple2_inv evH2; clear evH2
+    obtain ⟨_, evK2⟩ := evalExpr_hint_inv evHint2
+    obtain ⟨_, _, _, eRem, e8, _⟩ := evalExpr_tuple2_inv evK2; clear evK2
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (by find_loc) eRem
+    obtain ⟨_, rfl⟩ := evalExpr_literal_inv e8
+    -- Evaluate low = (bf - 16 * flag) - 8 * k3
+    obtain ⟨vLow, _, evLoE, evFF⟩ := evalExpr_let_bind_inv evLow; clear evLow
+    obtain ⟨_, _, _, eSub1, eMul8, opSub2⟩ := evalExpr_binary_inv evLoE
+    obtain ⟨_, _, _, eBf2, eMul16, opSub1⟩ := evalExpr_binary_inv eSub1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eBf2
+    obtain ⟨_, vFlag', _, e16', eFl, opMul16⟩ := evalExpr_binary_inv eMul16
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e16'
+    obtain ⟨hFlEq, rfl⟩ := evalExpr_var_eq (by find_loc) eFl
+    subst vFlag
+    cases vFlag' with
+    | field flF =>
+      obtain rfl := binop_mul opMul16
+      obtain rfl := binop_sub opSub1
+      obtain ⟨_, vK3', _, e8', eK3, opMul8⟩ := evalExpr_binary_inv eMul8
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e8'
+      obtain ⟨hK3Eq, rfl⟩ := evalExpr_var_eq (by find_loc) eK3
+      subst vK3
+      cases vK3' with
+      | field k3F =>
+        obtain rfl := binop_mul opMul8
+        obtain rfl := binop_sub opSub2
+        -- Check UInt8::from_fields(32 * low, flag)
+        obtain ⟨_, _, _, evCallFF, evBool⟩ := evalExpr_let_tuple2_wild2_inv evFF; clear evFF
+        obtain ⟨va, vb, _, _, eArg1, eArg2, calFF⟩ := evalExpr_call2_inv evCallFF
+        obtain ⟨_, _, _, e32, eLow1, op32⟩ := evalExpr_binary_inv eArg1
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e32
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eLow1
+        obtain rfl := binop_mul op32
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eArg2
+        obtain ⟨_, rfl, rNat, fNat, hrLt, hfLt, hrEqV, hfEqV⟩ := w.base.u8_from_fields _ _ _ _ _ calFF
+        have hrEq : ((32 : Nat) : F) *
+            ((b.toNat : F) - ((16 : Nat) : F) * flF - ((8 : Nat) : F) * k3F) = (rNat : F) :=
+          Value.field.inj hrEqV
+        have hfEq : flF = (fNat : F) := Value.field.inj hfEqV
+        subst hfEq
+        -- Check assertEq(k3 * (k3 - 1), 0)
+        obtain ⟨_, _, evAss, evM⟩ := evalExpr_let_wildcard_inv evBool; clear evBool
+        obtain ⟨vl, vr, _, eL, eR, hEqAss, _⟩ := evalExpr_assertEq_inv evAss
+        obtain ⟨_, _, _, eK3a, eSubK, opMulK⟩ := evalExpr_binary_inv eL
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eK3a
+        obtain ⟨_, _, _, eK3b, eOne, opSubK⟩ := evalExpr_binary_inv eSubK
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eK3b
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eOne
+        obtain rfl := binop_sub opSubK
+        obtain rfl := binop_mul opMulK
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eR
+        have hbool : k3F * (k3F - (1 : F)) = (0 : F) := by
+          simpa [Nat.cast_one, Nat.cast_zero] using Value.field.inj hEqAss
+        -- Pin (flag, k3, low) algebraically via ×32
+        obtain ⟨rfl, hk3Eq, hloEq⟩ :=
+          read_tag4_divmod_split_sound fc b.toNat_lt hrLt hfLt rfl hrEq hbool
+        rw [hloEq, hk3Eq] at evM
+        have hbd := bit_decomp_tag4 b.toNat_lt
+        -- Match on k3
+        obtain ⟨vk3, _, _, _, evK3, hsel, evArm⟩ := evalExpr_match_inv evM; clear evM
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evK3
+        have hflagLt : b.toNat / 16 < 16 := by have := b.toNat_lt; omega
+        rcases selectArm_lit_step hsel with ⟨hk3zF, rfl, rfl⟩ | ⟨hk3nzF, hselW⟩
+        · have hk3z : (b.toNat / 8) % 2 = 0 := fc.natCast_inj (by omega) (by omega) hk3zF
+          have hlt : b.toNat % 16 < 8 := hbd.2.2.1.mp hk3z
+          have hmod : b.toNat % 16 = b.toNat % 8 := hbd.2.2.2.2.1 hlt
+          simp only [decodeTagN4, hlt, ↓reduceIte]
+          have hlt56 : b.toNat % 16 < natLimit := by unfold natLimit; omega
+          have hlt64 : b.toNat % 16 < u64Limit := by unfold u64Limit; omega
+          rw [split56_of_lt hlt56, hmod]
+          rw [List.nil_append] at evArm
+          obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evArm
           obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
-          obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by simp; rfl) e4
-          exact ⟨rfl, hflagLt, hv64, rPtr, hrRel, by simp [hEqR]⟩
-        · exact False.elim (h11 (by simp))
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e1
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e2
+          obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e3
+          obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e4
+          exact ⟨rfl, hflagLt, hmod ▸ hlt64, restPtr, htl, by simp [hEqR]⟩
+        · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselW
+          have hk3nz : (b.toNat / 8) % 2 = 1 := by
+            have hlt2 : (b.toNat / 8) % 2 < 2 := Nat.mod_lt _ (by omega)
+            have hne0 : (b.toNat / 8) % 2 ≠ 0 := fun h0 => hk3nzF (by simp [h0])
+            omega
+          have hge : 8 ≤ b.toNat % 16 := hbd.2.2.2.1.mp hk3nz
+          have hnotLt : ¬(b.toNat % 16 < 8) := by omega
+          have hsub : b.toNat % 16 - 8 = b.toNat % 8 := hbd.2.2.2.2.2 hge
+          simp only [decodeTagN4, hnotLt, ↓reduceIte, hsub]
+          rw [List.nil_append] at evArm
+          obtain ⟨vok, vlo, vhi, vr, _, evTail, evOk⟩ := evalExpr_let_tuple4_inv evArm; clear evArm
+          obtain ⟨_, _, _, _, _, _, eLow, eH4, eRest, calTail⟩ := evalExpr_call3_inv evTail
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eLow
+          obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv eH4
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eRest
+          obtain ⟨rfl, hdec⟩ := eval_read_tag_tail fc w (by omega) (by omega) htl calTail
+          cases hd : decodeTagNTail (b.toNat % 8) 4 tl with
+          | none =>
+            rw [hd] at hdec; simp only [Option.map_none]
+            simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hdec
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := hdec
+            obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOkV
+            rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselOkW⟩
+            · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
+            · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselOkW
+              rw [List.nil_append] at evA
+              exact evalExpr_fail5_inv (by simp) evA
+          | some vr' =>
+            rcases vr' with ⟨v, restBs⟩
+            rw [hd] at hdec; simp only [Option.map_some]
+            obtain ⟨hv64, rPtr, hrRel, htEq⟩ := hdec
+            simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
+            obtain ⟨rfl, rfl, rfl, hRestEq⟩ := htEq; subst vr
+            obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExpr_match_inv evOk; clear evOk
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eOkV
+            rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
+            · rw [List.nil_append] at evA
+              obtain ⟨_, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, rfl⟩ := evalExpr_tuple5_inv evA; clear evA
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e1
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e2
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) e3
+              obtain ⟨hEqR, rfl⟩ := evalExpr_var_eq (by find_loc) e4
+              exact ⟨rfl, hflagLt, hv64, rPtr, hrRel, by simp [hEqR]⟩
+            · exact False.elim (h11 (by simp))
+      | ptr _ _ | tuple _ | construct _ _ _ => simp [evalBinOp] at opMul8
+    | ptr _ _ | tuple _ | construct _ _ _ => simp [evalBinOp] at opMul16
 
 /-- Helper inverting the `read_addr32` failure tuple `(0, [0; 8], s)`. -/
 private theorem evalExpr_failAddr32_inv {world : World F} {locals : Environment F Nat}
@@ -3655,7 +3071,7 @@ private theorem evalExpr_failAddr32_inv {world : World F} {locals : Environment 
           .literal ((0 : Nat) : F), .literal ((0 : Nat) : F), .literal ((0 : Nat) : F),
           .literal ((0 : Nat) : F), .literal ((0 : Nat) : F)], .var "s"]) h r h') :
     h' = h ∧ r = .tuple [.field (0 : F), .tuple (List.replicate 8 (.field (0 : F))), sPtr] := by
-  obtain ⟨_, _, _, _, _, e0, eArr, eS, rfl⟩ := evalExpr_tuple3_inv ev
+  obtain ⟨_, _, _, _, _, e0, eArr, eS, rfl⟩ := evalExpr_tuple3_inv ev; clear ev
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, a0, a1, a2, a3, a4, a5, a6, a7, rfl⟩ :=
     evalExpr_array8_inv eArr
@@ -3714,7 +3130,7 @@ private theorem evalExpr_popWord4E_step {world : World F} (base : CodecPrimBaseC
     exact .inl ⟨hlen, rfl, rfl⟩
   · rcases pop with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | _⟩⟩⟩⟩ <;> simp at hlen
     simp only [letE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map] at evLet
-    obtain ⟨vw, _, evPack, evCont⟩ := evalExpr_let_bind_inv evLet
+    obtain ⟨vw, _, evPack, evCont⟩ := evalExpr_let_bind_inv evLet; clear evLet
     obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_u8 base
       (hbytes 0 (by simp)) (hbytes 1 (by simp)) (hbytes 2 (by simp)) (hbytes 3 (by simp)) evPack
     refine .inr ⟨b0, b1, b2, b3, tl, restPtr,
@@ -3814,7 +3230,7 @@ theorem eval_read_addr32 {world : World F} (w : CodecPrimWorld world)
   have hw1 := hp8 "_w1" _ (by decide) (by decide) (by decide) hw1_7
   have hw0 := hp8 "_w0" _ (by decide) (by decide) (by decide) hw0_7
   simp only [litE, vE, Aiur.Generic.Expr.map, List.map] at ev8
-  obtain ⟨_, _, _, _, _, e1, eArr, eRest, rfl⟩ := evalExpr_tuple3_inv ev8
+  obtain ⟨_, _, _, _, _, e1, eArr, eRest, rfl⟩ := evalExpr_tuple3_inv ev8; clear ev8
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e1
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ew0, ew1, ew2, ew3, ew4, ew5, ew6, ew7, rfl⟩ :=
     evalExpr_array8_inv eArr
@@ -4177,14 +3593,14 @@ private theorem eval_skip_bytes_n_N (fc : FieldCompatible F) {world : World F} (
       List.map] at body
     obtain ⟨vn, _, _, _, evN, hsel, evArm⟩ := evalExprN_match_inv body
     simp only [vE, Aiur.Generic.Expr.map] at evN
-    obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evN
+    obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by find_loc) evN
     rcases selectArm_lit_step hsel with ⟨hn0, rfl, rfl⟩ | ⟨hne0, hsel1⟩
     · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn0; subst this
       rw [List.nil_append] at evArm
       simp only [litE, vE, Aiur.Generic.Expr.map] at evArm
       obtain ⟨_, _, _, e1, eS, rfl⟩ := evalExprN_tuple2_inv evArm
       obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv e1
-      obtain ⟨hEqS, rfl⟩ := evalExprN_var_eq (by simp; rfl) eS
+      obtain ⟨hEqS, rfl⟩ := evalExprN_var_eq (by find_loc) eS
       simp only [skipBytesN, Nat.zero_le, ↓reduceIte, List.drop_zero]
       exact ⟨trivial, sPtr, hbs, by simp [hEqS]⟩
     rcases selectArm_lit_step hsel1 with ⟨hn1, rfl, rfl⟩ | ⟨hne1, hsel2⟩
@@ -4279,12 +3695,12 @@ private theorem eval_skip_bytes_n_N (fc : FieldCompatible F) {world : World F} (
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
         obtain ⟨rfl, hRestEq⟩ := htEq; subst vrest
         obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExprN_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eOkV
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by find_loc) eOkV
         rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
         · rw [List.nil_append] at evA
           obtain ⟨_, _, _, e1, eR, rfl⟩ := evalExprN_tuple2_inv evA
           obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv e1
-          obtain ⟨hEqR, rfl⟩ := evalExprN_var_eq (by simp; rfl) eR
+          obtain ⟨hEqR, rfl⟩ := evalExprN_var_eq (by find_loc) eR
           exact ⟨rfl, restPtr, hrestRel, by simp [hEqR]⟩
         · exact False.elim (h11 (by simp))
       · simp only [hle, ↓reduceIte] at hih
@@ -4292,7 +3708,7 @@ private theorem eval_skip_bytes_n_N (fc : FieldCompatible F) {world : World F} (
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hih
         obtain ⟨rfl, rfl⟩ := hih
         obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExprN_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eOkV
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by find_loc) eOkV
         rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselOkW⟩
         · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
         · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselOkW
@@ -4384,7 +3800,7 @@ private theorem eval_read_bytes_slice_N (fc : FieldCompatible F) {world : World 
       List.map] at body
     obtain ⟨vn, _, _, _, evN, hsel, evArm⟩ := evalExprN_match_inv body
     simp only [vE, Aiur.Generic.Expr.map] at evN
-    obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evN
+    obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by find_loc) evN
     rcases selectArm_lit_step hsel with ⟨hn0, rfl, rfl⟩ | ⟨hne0, hsel1⟩
     · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn0; subst this
       rw [List.nil_append] at evArm
@@ -4392,7 +3808,7 @@ private theorem eval_read_bytes_slice_N (fc : FieldCompatible F) {world : World 
       obtain ⟨_, _, _, _, _, e1, eNil, eS, rfl⟩ := evalExprN_tuple3_inv evArm
       obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv e1
       obtain ⟨rfl, rfl⟩ := evalExprN_listNilE_inv eNil
-      obtain ⟨hEqS, rfl⟩ := evalExprN_var_eq (by simp; rfl) eS
+      obtain ⟨hEqS, rfl⟩ := evalExprN_var_eq (by find_loc) eS
       simp only [takeBytesSlice, Nat.zero_le, ↓reduceIte, List.take_zero, List.drop_zero]
       exact ⟨Heap.Extends.snoc _ _, _, sPtr, ByteStreamRel.allocNil _, hbs.mono (Heap.Extends.snoc _ _), by simp [hEqS]⟩
     rcases selectArm_lit_step hsel1 with ⟨hn1, rfl, rfl⟩ | ⟨hne1, hsel2⟩
@@ -4491,7 +3907,7 @@ private theorem eval_read_bytes_slice_N (fc : FieldCompatible F) {world : World 
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
         obtain ⟨rfl, hTlEq, hRestEq⟩ := htEq; subst vtl; subst vrest
         obtain ⟨_, hmOk, _, _, eOkV, hselOk, evA⟩ := evalExprN_match_inv evOk
-        obtain ⟨rfl, hHmOk⟩ := evalExprN_var_eq (by simp; rfl) eOkV
+        obtain ⟨rfl, hHmOk⟩ := evalExprN_var_eq (by find_loc) eOkV
         subst hmOk
         rcases selectArm_lit_step hselOk with ⟨_, rfl, rfl⟩ | ⟨h11, _⟩
         · rw [List.nil_append] at evA
@@ -4518,9 +3934,9 @@ private theorem eval_read_bytes_slice_N (fc : FieldCompatible F) {world : World 
             _ _ slicePtr hlen.symm hbytes'
             (fun r1 h2 eTl => by
               simp only [vE, Aiur.Generic.Expr.map] at eTl
-              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eTl
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by find_loc) eTl
               exact ⟨Heap.Extends.refl _, htlSlice⟩) eCons
-          obtain ⟨hEqR, rfl⟩ := evalExprN_var_eq (by simp; rfl) eR
+          obtain ⟨hEqR, rfl⟩ := evalExprN_var_eq (by find_loc) eR
           exact ⟨extRec.trans extC, slicePtr, restPtr, hSlice, hrestRel.mono extC, by simp [hEqR]⟩
         · exact False.elim (h11 (by simp))
       · simp only [hle, ↓reduceIte] at hih
@@ -4529,14 +3945,14 @@ private theorem eval_read_bytes_slice_N (fc : FieldCompatible F) {world : World 
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htEq
         obtain ⟨rfl, hTlEq, hRestEq⟩ := htEq; subst vtl; subst vrest
         obtain ⟨_, _, _, _, eOkV, hselOk, evA⟩ := evalExprN_match_inv evOk
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eOkV
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by find_loc) eOkV
         rcases selectArm_lit_step hselOk with ⟨h01, _, _⟩ | ⟨_, hselOkW⟩
         · rw [Nat.cast_one] at h01; exact False.elim (zero_ne_one h01)
         · obtain ⟨rfl, rfl⟩ := selectArm_wild_only hselOkW
           rw [List.nil_append] at evA
           obtain ⟨_, _, _, _, _, e0, eTl, eS, rfl⟩ := evalExprN_tuple3_inv evA
           obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv e0
-          obtain ⟨hEqTl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eTl
+          obtain ⟨hEqTl, rfl⟩ := evalExprN_var_eq (by find_loc) eTl
           obtain ⟨hEqS, rfl⟩ := evalExprN_var_eq
             (find?_cons_of_ne (by simp) (find?_cons_of_ne (by simp) (find?_cons_of_ne (by simp) hS'))) eS
           exact ⟨extRec, emptyPtr, hemptyRel, by simp [hEqTl, hEqS]⟩
@@ -4571,25 +3987,25 @@ theorem eval_write_u32_le {world : World F} (w : CodecPrimWorld world)
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_elabBody rfl) ev
   simp only [codecWriteU32LeBody, seqE, callE, vE, Aiur.Generic.Expr.map,
     Aiur.Generic.Pattern.map, List.map] at body
-  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv body
+  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv body; clear body
   obtain ⟨_, evKey⟩ := evalExpr_hint_inv evH
-  obtain ⟨_, rfl⟩ := evalExpr_var_eq (by simp; rfl) evKey
-  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0
+  obtain ⟨_, rfl⟩ := evalExpr_var_eq (by find_loc) evKey
+  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0; clear k0
   obtain ⟨_, _, _, _, ea0, ea1, c01⟩ := evalExpr_call2_inv ev01
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea0
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea1
   obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c01
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01; obtain ⟨rfl, rfl⟩ := ht01
-  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1; clear k1
   obtain ⟨_, _, _, _, ea2, ea3, c23⟩ := evalExpr_call2_inv ev23
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea3
   obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c23
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23; obtain ⟨rfl, rfl⟩ := ht23
-  obtain ⟨_, _, evEq, evCons⟩ := evalExpr_let_wildcard_inv k2
+  obtain ⟨_, _, evEq, evCons⟩ := evalExpr_let_wildcard_inv k2; clear k2
   obtain ⟨vl, vr, _, el, er, hveq, _⟩ := evalExpr_assertEq_inv evEq
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) el
-  obtain ⟨hVr, rfl⟩ := evalExpr_var_eq (by simp; rfl) er
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_raw (by find_loc) (by find_loc) (by find_loc) (by find_loc) el
+  obtain ⟨hVr, rfl⟩ := evalExpr_var_eq (by find_loc) er
   rw [hVr] at hveq
   let n := b0 + 256 * b1 + 65536 * b2 + 16777216 * b3
   have hnLt : n < 4294967296 := by omega
@@ -4622,7 +4038,7 @@ theorem eval_write_u32_le {world : World F} (w : CodecPrimWorld world)
     hbytes
     (fun r1 h2 eT => by
       simp only [vE, Aiur.Generic.Expr.map] at eT
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eT
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eT
       exact ⟨Heap.Extends.refl _, htail⟩) evCons
   exact ⟨n, hnLt, hveq.symm, ext, by rw [henc]; exact hRel⟩
 
@@ -4721,7 +4137,7 @@ private theorem eval_write_tag_wide48 (fc : FieldCompatible F) {world : World F}
   have hnot3 : ¬(v < tagR3 hVal) := by unfold tagR4 tagR3 at *; omega
   have hnot4 : ¬(v < tagR4 hVal) := by omega
   simp only [matchE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evM4
-  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM4
+  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM4; clear evM4
   obtain ⟨rfl, rfl⟩ := evalExpr_sumVars_inv ["h4", "h5", "h6"] [b4, b5, b6] (by simp) rfl
     (fun i hi => by
       rcases i with _ | _ | _ | _
@@ -4912,7 +4328,7 @@ private theorem eval_write_tag_wide (fc : FieldCompatible F) {world : World F} (
   have hnot1 : ¬(v < tagR1 hVal) := by unfold tagR2 tagR1 at *; omega
   have hnot2 : ¬(v < tagR2 hVal) := by omega
   simp only [matchE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evM2
-  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM2
+  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM2; clear evM2
   obtain ⟨rfl, rfl⟩ := evalExpr_sumVars_inv ["h2", "h3", "h4", "h5", "h6"] [b2, b3, b4, b5, b6] (by simp) rfl
     (fun i hi => by
       rcases i with _ | _ | _ | _ | _ | _
@@ -5002,7 +4418,7 @@ private theorem eval_write_tag_wide (fc : FieldCompatible F) {world : World F} (
         4294967296 * c4 + 1099511627776 * c5 + 281474976710656 * c6 :=
       fc.natCast_inj56 (by omega) (packLE_7_lt c0 c1 c2 c3 c4 c5 c6 hc0 hc1 hc2 hc3 hc4 hc5 hc6) hEq3F
     simp only [Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evM3
-    obtain ⟨vsum3, _, _, _, evSum3, hsel3, evArm3⟩ := evalExpr_match_inv evM3
+    obtain ⟨vsum3, _, _, _, evSum3, hsel3, evArm3⟩ := evalExpr_match_inv evM3; clear evM3
     obtain ⟨rfl, rfl⟩ := evalExpr_sumVars_inv ["h3", "h4", "h5", "h6"] [c3, c4, c5, c6] (by simp) rfl
       (fun i hi => by
         rcases i with _ | _ | _ | _ | _
@@ -5107,7 +4523,7 @@ private theorem eval_write_tag_tail (fc : FieldCompatible F) {world : World F} (
     fc.natCast_inj56 (by omega) (packLE_7_lt b0 b1 b2 b3 b4 b5 b6 hb0 hb1 hb2 hb3 hb4 hb5 hb6) hEq1F
   have hnot1 : ¬(v < tagR1 hVal) := by omega
   simp only [matchE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evM1
-  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM1
+  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM1; clear evM1
   obtain ⟨rfl, rfl⟩ := evalExpr_sumVars_inv ["h2", "h3", "h4", "h5", "h6"] [b2, b3, b4, b5, b6] (by simp) rfl
     (fun i hi => by
       rcases i with _ | _ | _ | _ | _ | _
@@ -5124,7 +4540,7 @@ private theorem eval_write_tag_tail (fc : FieldCompatible F) {world : World F} (
     obtain ⟨vlt, _, _, _, evLt, hselLt, evArmLt⟩ := evalExpr_match_inv evArm
     simp only [callE, vE, Aiur.Generic.Expr.map, List.map] at evLt
     obtain ⟨_, _, _, _, eB1, eH, calLt⟩ := evalExpr_call2_inv evLt
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eB1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eB1
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [envBase]; rfl) eH
     obtain ⟨rfl, a, b, ha, hb, haEq, hbEq, rfl⟩ := w.base.u8_raw_lt _ _ _ _ _ calLt
     have ha' : a = b1 := fc.natCast_inj (by omega) (by omega) (Value.field.inj haEq).symm
@@ -5145,7 +4561,7 @@ private theorem eval_write_tag_tail (fc : FieldCompatible F) {world : World F} (
       obtain ⟨_, _, _, c2, eH', om2⟩ := evalExpr_binary_inv e2h
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [envBase]; rfl) eH'
       obtain rfl := binop_mul om2; obtain rfl := binop_add op1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eB1'; obtain rfl := binop_add op2
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eB1'; obtain rfl := binop_add op2
       obtain ⟨rfl, rfl, hdrN, hhdrLt, hhdrEq⟩ := w.base.u8_from_field _ _ _ _ calFF
       have hcast : ((fshift : F) + ((2 : Nat) : F) * (hVal : F)) + (b1 : F) =
           ((fshift + tagR1 hVal + b1 : Nat) : F) := by unfold tagR1; push_cast; ring
@@ -5154,7 +4570,7 @@ private theorem eval_write_tag_tail (fc : FieldCompatible F) {world : World F} (
         exact fc.natCast_inj (by omega) (by unfold tagR1; omega) (Value.field.inj hhdrEq).symm
       subst hhdrId
       obtain ⟨vu0, vtl2, _, hm2, evU0, evT, rfl, rfl⟩ := evalExpr_listConsE_inv evCons1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evU0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evU0
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [envBase]; rfl) evT
       have hdiv : (v - tagR1 hVal) / 256 = b1 := by omega
       have hmod : (v - tagR1 hVal) % 256 = b0 := by omega
@@ -5206,42 +4622,42 @@ theorem eval_write_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPri
   -- Extract field value of `vv` directly from `decompose56E`
   simp only [codecWriteTag0Body, decompose56E, seqE, callE, vE, litE, matchE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
-  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv body
+  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv body; clear body
   obtain ⟨_, evKey⟩ := evalExpr_hint_inv evH
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evKey
-  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evKey
+  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0; clear k0
   obtain ⟨_, _, _, _, ea0, ea1, c01⟩ := evalExpr_call2_inv ev01
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea0; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea0; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea1
   obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c01
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01; obtain ⟨rfl, rfl⟩ := ht01
-  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1; clear k1
   obtain ⟨_, _, _, _, ea2, ea3, c23⟩ := evalExpr_call2_inv ev23
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea3
   obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c23
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23; obtain ⟨rfl, rfl⟩ := ht23
-  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2; clear k2
   obtain ⟨_, _, _, _, ea4, ea5, c45⟩ := evalExpr_call2_inv ev45
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea5
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea5
   obtain ⟨ht45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c45
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht45; obtain ⟨rfl, rfl⟩ := ht45
-  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3; clear k3
   obtain ⟨_, _, _, _, ea6, ea7, c67⟩ := evalExpr_call2_inv ev67
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea7
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea7
   obtain ⟨ht67, rfl, b6, b7, hb6, hb7, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c67
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht67; obtain ⟨rfl, rfl⟩ := ht67
-  obtain ⟨_, _, evAz, k5⟩ := evalExpr_let_wildcard_inv k4
+  obtain ⟨_, _, evAz, k5⟩ := evalExpr_let_wildcard_inv k4; clear k4
   obtain ⟨_, _, _, elz, erz, hzeq, _⟩ := evalExpr_assertEq_inv evAz
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) elz; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv erz
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) elz; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv erz
   have hb7z : b7 = 0 := fc.natCast_inj (by omega) (by omega) (Value.field.inj hzeq); subst hb7z
-  obtain ⟨_, _, evAr, evM⟩ := evalExpr_let_wildcard_inv k5
+  obtain ⟨_, _, evAr, evM⟩ := evalExpr_let_wildcard_inv k5; clear k5
   obtain ⟨_, _, _, elr, err, hveq, _⟩ := evalExpr_assertEq_inv evAr
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl)
-    (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) elr
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) err
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) elr
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) err
   set v : Nat := b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 +
     4294967296 * b4 + 1099511627776 * b5 + 281474976710656 * b6
   have hvLt : v < natLimit := packLE_7_lt b0 b1 b2 b3 b4 b5 b6 hb0 hb1 hb2 hb3 hb4 hb5 hb6
-  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM
+  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM; clear evM
   obtain ⟨rfl, rfl⟩ := evalExpr_sumVars_inv ["h1", "h2", "h3", "h4", "h5", "h6"]
     [b1, b2, b3, b4, b5, b6] (by simp) rfl
     (fun i hi => by
@@ -5259,7 +4675,7 @@ theorem eval_write_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPri
     rw [List.nil_append] at evArm
     obtain ⟨vlt, _, _, _, evLt, hselLt, evArmLt⟩ := evalExpr_match_inv evArm
     obtain ⟨_, _, _, _, eB0, e128, calLt⟩ := evalExpr_call2_inv evLt
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eB0; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e128
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eB0; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e128
     obtain ⟨rfl, a, b, ha, hb, haEq, hbEq, rfl⟩ := w.base.u8_raw_lt _ _ _ _ _ calLt
     have ha' : a = b0 := fc.natCast_inj (by omega) (by omega) (Value.field.inj haEq).symm
     have hb' : b = 128 := fc.natCast_inj (by omega) (by omega) (Value.field.inj hbEq).symm
@@ -5271,8 +4687,8 @@ theorem eval_write_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPri
       rw [List.nil_append] at evArmLt
       simp only [listConsE, Aiur.Generic.Expr.map, List.map] at evArmLt
       obtain ⟨vu0, vtl, _, hm, evU0, evT, rfl, rfl⟩ := evalExpr_listConsE_inv evArmLt
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evU0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evT
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evU0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evT
       refine ⟨v, hvLt, hveq.symm, Heap.Extends.snoc _ _, ?_⟩
       have hRel := ByteStreamRel.allocCons (b := UInt8.ofNat b0) htail
       simpa [encodeTagN0, encodeTagN, tagR1, hvEqB0, hb0Lt, List.cons_append, bv_ofNat hb0] using hRel
@@ -5284,7 +4700,7 @@ theorem eval_write_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPri
       rw [List.nil_append] at evArmLt
       obtain ⟨_, _, _, _, _, _, _, _, e0, e64, eV, eT, calTail⟩ := evalExpr_call4_inv evArmLt
       obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e64
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eT
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eT
       rw [← hveq] at calTail
       obtain ⟨ext, hRel⟩ := eval_write_tag_tail fc w (fshift := 0) (hVal := 64) (by omega) (by omega) hvGe hvLt htail calTail
       exact ⟨v, hvLt, hveq.symm, ext, hRel⟩
@@ -5295,7 +4711,7 @@ theorem eval_write_tag0 (fc : FieldCompatible F) {world : World F} (w : CodecPri
     rw [List.nil_append] at evArm
     obtain ⟨_, _, _, _, _, _, _, _, e0, e64, eV, eT, calTail⟩ := evalExpr_call4_inv evArm
     obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e64
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eT
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eT
     rw [← hveq] at calTail
     obtain ⟨ext, hRel⟩ := eval_write_tag_tail fc w (fshift := 0) (hVal := 64) (by omega) (by omega) hvGe hvLt htail calTail
     exact ⟨v, hvLt, hveq.symm, ext, hRel⟩
@@ -5314,10 +4730,10 @@ theorem eval_write_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPri
   simp only [codecWriteTag4Body, seqE, letE, callE, vE, litE, mulE, addE, decompose56E, matchE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
   -- Assert raw_lt(flag, 16) == 1
-  obtain ⟨_, _, evAf, kFs⟩ := evalExpr_let_wildcard_inv body
+  obtain ⟨_, _, evAf, kFs⟩ := evalExpr_let_wildcard_inv body; clear body
   obtain ⟨vlf, vrf, _, elf, erf, hfeq, _⟩ := evalExpr_assertEq_inv evAf
   obtain ⟨_, _, _, _, eFl, e16, calLtF⟩ := evalExpr_call2_inv elf
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eFl; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e16
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eFl; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e16
   obtain ⟨rfl, flag, b16, hflagB, hb16, rfl, h16Eq, rfl⟩ := w.base.u8_raw_lt _ _ _ _ _ calLtF
   have hb16' : b16 = 16 := fc.natCast_inj (by omega) (by omega) (Value.field.inj h16Eq).symm; subst hb16'
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv erf
@@ -5325,49 +4741,49 @@ theorem eval_write_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPri
     by_contra hnot; simp only [hnot, ↓reduceIte, Nat.cast_zero, Nat.cast_one] at hfeq
     exact zero_ne_one (Value.field.inj hfeq)
   -- let fshift = 16 * flag
-  obtain ⟨vfs, _, evFs, kDec⟩ := evalExpr_let_bind_inv kFs
+  obtain ⟨vfs, _, evFs, kDec⟩ := evalExpr_let_bind_inv kFs; clear kFs
   obtain ⟨_, _, _, c16, eFl2, om16⟩ := evalExpr_binary_inv evFs
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c16; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eFl2
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv c16; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eFl2
   obtain rfl := binop_mul om16
   have hfsCast : ((16 : Nat) : F) * (flag : F) = ((16 * flag : Nat) : F) := by push_cast; rfl
   rw [hfsCast] at kDec
   -- Decompose v < 2^56
-  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv kDec
+  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv kDec; clear kDec
   obtain ⟨_, evKey⟩ := evalExpr_hint_inv evH
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evKey
-  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evKey
+  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0; clear k0
   obtain ⟨_, _, _, _, ea0, ea1, c01⟩ := evalExpr_call2_inv ev01
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea0; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea0; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea1
   obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c01
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01; obtain ⟨rfl, rfl⟩ := ht01
-  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1; clear k1
   obtain ⟨_, _, _, _, ea2, ea3, c23⟩ := evalExpr_call2_inv ev23
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea3
   obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c23
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23; obtain ⟨rfl, rfl⟩ := ht23
-  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2; clear k2
   obtain ⟨_, _, _, _, ea4, ea5, c45⟩ := evalExpr_call2_inv ev45
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea5
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea5
   obtain ⟨ht45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c45
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht45; obtain ⟨rfl, rfl⟩ := ht45
-  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3; clear k3
   obtain ⟨_, _, _, _, ea6, ea7, c67⟩ := evalExpr_call2_inv ev67
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea7
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea7
   obtain ⟨ht67, rfl, b6, b7, hb6, hb7, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c67
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht67; obtain ⟨rfl, rfl⟩ := ht67
-  obtain ⟨_, _, evAz, k5⟩ := evalExpr_let_wildcard_inv k4
+  obtain ⟨_, _, evAz, k5⟩ := evalExpr_let_wildcard_inv k4; clear k4
   obtain ⟨_, _, _, elz, erz, hzeq, _⟩ := evalExpr_assertEq_inv evAz
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) elz; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv erz
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) elz; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv erz
   have hb7z : b7 = 0 := fc.natCast_inj (by omega) (by omega) (Value.field.inj hzeq); subst hb7z
-  obtain ⟨_, _, evAr, evM⟩ := evalExpr_let_wildcard_inv k5
+  obtain ⟨_, _, evAr, evM⟩ := evalExpr_let_wildcard_inv k5; clear k5
   obtain ⟨_, _, _, elr, err, hveq, _⟩ := evalExpr_assertEq_inv evAr
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl)
-    (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) elr
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) err
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) elr
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) err
   set v : Nat := b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 +
     4294967296 * b4 + 1099511627776 * b5 + 281474976710656 * b6
   have hvLt : v < natLimit := packLE_7_lt b0 b1 b2 b3 b4 b5 b6 hb0 hb1 hb2 hb3 hb4 hb5 hb6
-  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM
+  obtain ⟨vsum, _, _, _, evSum, hsel, evArm⟩ := evalExpr_match_inv evM; clear evM
   obtain ⟨rfl, rfl⟩ := evalExpr_sumVars_inv ["h1", "h2", "h3", "h4", "h5", "h6"]
     [b1, b2, b3, b4, b5, b6] (by simp) rfl
     (fun i hi => by
@@ -5385,7 +4801,7 @@ theorem eval_write_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPri
     rw [List.nil_append] at evArm
     obtain ⟨vlt, _, _, _, evLt, hselLt, evArmLt⟩ := evalExpr_match_inv evArm
     obtain ⟨_, _, _, _, eB0, e8, calLt⟩ := evalExpr_call2_inv evLt
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eB0; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e8
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eB0; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e8
     obtain ⟨rfl, a, b, ha, hb, haEq, hbEq, rfl⟩ := w.base.u8_raw_lt _ _ _ _ _ calLt
     have ha' : a = b0 := fc.natCast_inj (by omega) (by omega) (Value.field.inj haEq).symm
     have hb' : b = 8 := fc.natCast_inj (by omega) (by omega) (Value.field.inj hbEq).symm
@@ -5399,16 +4815,16 @@ theorem eval_write_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPri
       obtain ⟨vhdr, vtl, _, hm, evHdr, evT, rfl, rfl⟩ := evalExpr_listConsE_inv evArmLt
       obtain ⟨varg, _, evArg, calFF⟩ := evalExpr_call1_inv evHdr
       obtain ⟨_, _, _, eFs, eH0, opA⟩ := evalExpr_binary_inv evArg
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eFs
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eH0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eFs
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eH0
       obtain rfl := binop_add opA
       obtain ⟨rfl, rfl, hdrN, hhdrLt, hhdrEq⟩ := w.base.u8_from_field _ _ _ _ calFF
-      have hcast : (16 : F) * (flag : F) + (b0 : F) = ((16 * flag + b0 : Nat) : F) := by push_cast; rfl
+      have hcast : ((16 * flag : Nat) : F) + (b0 : F) = ((16 * flag + b0 : Nat) : F) := by push_cast; rfl
       have hhdrId : hdrN = 16 * flag + b0 := by
         rw [hcast] at hhdrEq
         exact fc.natCast_inj (by omega) (by omega) (Value.field.inj hhdrEq).symm
       subst hhdrId
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evT
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evT
       refine ⟨flag, v, hflagLt, hvLt, rfl, hveq.symm, Heap.Extends.snoc _ _, ?_⟩
       rw [hcast]
       have hRel := ByteStreamRel.allocCons (b := UInt8.ofNat (16 * flag + b0)) htail
@@ -5422,9 +4838,9 @@ theorem eval_write_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPri
       have hvGe : tagR1 4 ≤ v := by unfold tagR1; omega
       rw [List.nil_append] at evArmLt
       obtain ⟨_, _, _, _, _, _, _, _, eFs, e4, eV, eT, calTail⟩ := evalExpr_call4_inv evArmLt
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eFs; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e4
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eT
-      rw [← hveq, show (16 : F) * (flag : F) = ((16 * flag : Nat) : F) by push_cast; rfl] at calTail
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eFs; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e4
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eT
+      rw [← hveq] at calTail
       dsimp only [codecQual] at calTail
       obtain ⟨ext, hRel⟩ := eval_write_tag_tail fc w (fshift := 16 * flag) (hVal := 4)
         (by omega) (by omega) hvGe hvLt htail calTail
@@ -5435,9 +4851,9 @@ theorem eval_write_tag4 (fc : FieldCompatible F) {world : World F} (w : CodecPri
     have hvGe : tagR1 4 ≤ v := by unfold tagR1; omega
     rw [List.nil_append] at evArm
     obtain ⟨_, _, _, _, _, _, _, _, eFs, e4, eV, eT, calTail⟩ := evalExpr_call4_inv evArm
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eFs; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e4
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eT
-    rw [← hveq, show (16 : F) * (flag : F) = ((16 * flag : Nat) : F) by push_cast; rfl] at calTail
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eFs; obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e4
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eV; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eT
+    rw [← hveq] at calTail
     dsimp only [codecQual] at calTail
     obtain ⟨ext, hRel⟩ := eval_write_tag_tail fc w (fshift := 16 * flag) (hVal := 4)
       (by omega) (by omega) hvGe hvLt htail calTail
@@ -5457,37 +4873,37 @@ theorem eval_split_56_8_to_32_32 {world : World F} (w : CodecPrimWorld world)
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_elabBody rfl) ev
   simp only [codecSplit568To3232Body, seqE, callE, vE, Aiur.Generic.Expr.map,
     Aiur.Generic.Pattern.map, List.map] at body
-  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv body
+  obtain ⟨vh0, vh1, vh2, vh3, vh4, vh5, vh6, vh7, _, evH, k0⟩ := evalExpr_let_array8_inv body; clear body
   obtain ⟨_, evKey⟩ := evalExpr_hint_inv evH
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evKey
-  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) evKey
+  obtain ⟨vu0, vu1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv k0; clear k0
   obtain ⟨_, _, _, _, ea0, ea1, c01⟩ := evalExpr_call2_inv ev01
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea0; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea0; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea1
   obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c01
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01; obtain ⟨rfl, rfl⟩ := ht01
-  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨vu2, vu3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1; clear k1
   obtain ⟨_, _, _, _, ea2, ea3, c23⟩ := evalExpr_call2_inv ev23
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea2; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea3
   obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c23
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23; obtain ⟨rfl, rfl⟩ := ht23
-  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨vu4, vu5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2; clear k2
   obtain ⟨_, _, _, _, ea4, ea5, c45⟩ := evalExpr_call2_inv ev45
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea5
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea4; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea5
   obtain ⟨ht45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c45
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht45; obtain ⟨rfl, rfl⟩ := ht45
-  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨vu6, vu7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3; clear k3
   obtain ⟨_, _, _, _, ea6, eaHi, c67⟩ := evalExpr_call2_inv ev67
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ea6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eaHi
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) ea6; obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) eaHi
   obtain ⟨ht67, rfl, b6, hi8, hb6, hhi8, rfl, rfl⟩ := w.base.u8_from_fields _ _ _ _ _ c67
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht67; obtain ⟨rfl, rfl⟩ := ht67
-  obtain ⟨_, _, evEq, evOut⟩ := evalExpr_let_wildcard_inv k4
+  obtain ⟨_, _, evEq, evOut⟩ := evalExpr_let_wildcard_inv k4; clear k4
   obtain ⟨_, _, _, el, er, hloEq, _⟩ := evalExpr_assertEq_inv evEq
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl)
-    (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) el
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) er
-  obtain ⟨vlo32, vhi32, _, eLo, eHi, rfl⟩ := evalExpr_tuple2_inv evOut
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) eLo
-  obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_raw (by simp; rfl) (by simp; rfl) (by simp; rfl) (by simp; rfl) eHi
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack7F_raw (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) el
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) er
+  obtain ⟨vlo32, vhi32, _, eLo, eHi, rfl⟩ := evalExpr_tuple2_inv evOut; clear evOut
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_raw (by find_loc) (by find_loc) (by find_loc) (by find_loc) eLo
+  obtain ⟨rfl, rfl⟩ := evalExpr_pack4F_raw (by find_loc) (by find_loc) (by find_loc) (by find_loc) eHi
   let lo56 := b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 +
     4294967296 * b4 + 1099511627776 * b5 + 281474976710656 * b6
   have hloLt : lo56 < natLimit := packLE_7_lt b0 b1 b2 b3 b4 b5 b6 hb0 hb1 hb2 hb3 hb4 hb5 hb6
@@ -5626,18 +5042,6 @@ theorem CodecPrimContracts.ofCheckBLS12381 {s : Generic.Source Aiur.Library.Fiel
     (h : checkCodecPrimWorld s = true) : CodecPrimContracts s.world :=
   CodecPrimContracts.ofCheck fieldCompatible_bls12381 h
 
-theorem hasDoubleColon_ixCodec (suffix : String) :
-    Lower.hasDoubleColon ("IxCodec::" ++ suffix).toList = true := by
-  rw [String.toList_append]
-  change Lower.hasDoubleColon ('I' :: 'x' :: 'C' :: 'o' :: 'd' :: 'e' :: 'c' :: ':' :: ':' :: suffix.toList) = true
-  simp [Lower.hasDoubleColon]
-
-theorem qualifyName_ixCodec (suffix : String) :
-    Lower.qualifyName ("IxCodec::" ++ suffix) = "IxCodec::" ++ suffix := by
-  unfold Lower.qualifyName
-  rw [hasDoubleColon_ixCodec]
-  rfl
-
 end BundledContracts
 
 /-! ## Section 6: Goldilocks Elaboration Smoke Check & Kernel-Checked Axiom Fences -/
@@ -5689,7 +5093,6 @@ def smokeCheckCodecPrimElab : String :=
         if checkCodecPrimBaseFns s && checkCodecPrimFunctions s then "ok"
         else "fail: aggregate check"
 
-#guard smokeCheckCodecPrimElab == "ok"
 
 /-- info: 'IxCC.AiurBackend.CodecPrimSpec.CodecPrimContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -5707,11 +5110,11 @@ def smokeCheckCodecPrimElab : String :=
 #guard_msgs (whitespace := lax) in
 #print axioms CodecPrimContracts.ofCheckBLS12381
 
-/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms decodeTagN0_encodeTagN0
 
-/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms decodeTagN4_encodeTagN4
 

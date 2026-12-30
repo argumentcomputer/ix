@@ -26,7 +26,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Words -/
 
@@ -892,7 +892,7 @@ theorem pcsCommitsAgreeW_of_rosAgree {a : PcsArgs} (hacc : a.Accepts)
 with the queries from `pcsQueriesAgreeW_of_rosAgree` and the commit-phase commitments from
 `pcsCommitsAgreeW_of_rosAgree`. -/
 theorem pcsRun_of_rosAgree {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}

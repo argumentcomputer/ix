@@ -262,7 +262,7 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
 #guard_msgs (whitespace := lax) in
 #print axioms MultiStarkSource.Aggregate.Keyed.hash_domain_spec
 
-/-- info: MultiStarkSource.Aggregate.Keyed.hash_domain_spec : ∀ (d : CertiFri.P3.Blake3Domain),
+/-- info: MultiStarkSource.Aggregate.Keyed.hash_domain_spec : ∀ (d : Cryptix.CertiFRI.P3.Blake3Domain),
   d.domainFlags = 64 →
     ∀ {bytes : ByteArray} {kp inp r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
       Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "StarkHash::b3_dk_hash" [kp, inp] h r h' →
@@ -288,13 +288,13 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
     Aiur.loadValue h kp =
         Except.ok
           (IxVM.Refinement.Ingress.vecV
-            (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)) →
+            (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)) →
       MultiStarkSource.Aggregate.Leaf.Stream h bytes.data.toList inp →
         bytes.size < 2 ^ 64 →
           h.Extends h' ∧
             ∃ cv,
               r = IxVM.Refinement.Ingress.vecV cv ∧
-                (CertiFri.P3.Blake3Domain.transcriptBatch.hash bytes).toBytes =
+                (Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.hash bytes).toBytes =
                   { data := (Blake3.Pure.cvBytes cv).toArray }
  -/
 #guard_msgs (whitespace := lax) in
@@ -317,7 +317,7 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
 #guard_msgs (whitespace := lax) in
 #print axioms MultiStarkSource.Aggregate.Mmcs.mmcs_compress_spec
 
-/-- info: @MultiStarkSource.Aggregate.Mmcs.mmcs_compress_spec : ∀ {a b : CertiFri.P3.Digest}
+/-- info: @MultiStarkSource.Aggregate.Mmcs.mmcs_compress_spec : ∀ {a b : Cryptix.CertiFRI.P3.Digest}
   {ap bp r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
   Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "Mmcs::mmcs_compress" [ap, bp] h r h' →
     Aiur.loadValue h ap = Except.ok (MultiStarkSource.Aggregate.Mmcs.digV (Ix.Cert.MultiStark.digestToCV a)) →
@@ -325,12 +325,12 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
         h' =
             h ++
               [MultiStarkSource.Aggregate.Mmcs.digV
-                  (Ix.Cert.MultiStark.digestToCV (CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b))] ∧
+                  (Ix.Cert.MultiStark.digestToCV (Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b))] ∧
           r =
             Aiur.Value.ptr
               (Aiur.Value.type
                 (MultiStarkSource.Aggregate.Mmcs.digV
-                  (Ix.Cert.MultiStark.digestToCV (CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b))))
+                  (Ix.Cert.MultiStark.digestToCV (Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b))))
               (List.length h)
  -/
 #guard_msgs (whitespace := lax) in
@@ -353,8 +353,8 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
             h.Extends h' ∧
               r =
                 MultiStarkSource.Aggregate.Field.egV
-                  (CertiFri.Compiled.foldRow β
-                    (CertiFri.P3.Fp3Model.embedHom
+                  (Cryptix.CertiFRI.Compiled.foldRow β
+                    (Cryptix.CertiFRI.P3.Fp3Model.embedHom
                       (MultiStarkSource.Aggregate.FriFold.expBits (MultiStarkSource.Aggregate.FriFold.tg (k + 1))
                         bits.reverse))
                     e₀ e₁)
@@ -380,15 +380,15 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
                     [Aiur.Value.tuple
                         (List.map IxVM.Refinement.Ingress.bv
                           (MultiStarkSource.Sample.sampleByteN
-                              (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch) 8
+                              (Cryptix.CertiFRI.P3.blake3Transcript Cryptix.CertiFRI.P3.DomainSep.v6Batch) 8
                               { input := { data := inp.toArray }, output := out, exhausted := e }).1),
                       i', o'] ∧
                 MultiStarkSource.Aggregate.Leaf.Stream h'
-                    (MultiStarkSource.Sample.sampleByteN (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch) 8
+                    (MultiStarkSource.Sample.sampleByteN (Cryptix.CertiFRI.P3.blake3Transcript Cryptix.CertiFRI.P3.DomainSep.v6Batch) 8
                               { input := { data := inp.toArray }, output := out, exhausted := e }).2.input.data.toList
                     i' ∧
                   MultiStarkSource.Aggregate.Leaf.Stream h'
-                    (MultiStarkSource.Sample.sampleByteN (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch) 8
+                    (MultiStarkSource.Sample.sampleByteN (Cryptix.CertiFRI.P3.blake3Transcript Cryptix.CertiFRI.P3.DomainSep.v6Batch) 8
                           { input := { data := inp.toArray }, output := out, exhausted := e }).2.output
                     o'
  -/
@@ -400,8 +400,8 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
 #guard_msgs (whitespace := lax) in
 #print axioms MultiStarkSource.Sample.sampleWord_toNat
 
-/-- info: MultiStarkSource.Sample.sampleWord_toNat : ∀ (hash : ByteArray → ByteArray) (s : CertiFri.P3.ChallengerState),
-  (CertiFri.P3.ChallengerState.sampleWord hash s).1.toNat =
+/-- info: MultiStarkSource.Sample.sampleWord_toNat : ∀ (hash : ByteArray → ByteArray) (s : Cryptix.CertiFRI.P3.ChallengerState),
+  (Cryptix.CertiFRI.P3.ChallengerState.sampleWord hash s).1.toNat =
     MultiStarkSource.Sample.leNat (MultiStarkSource.Sample.sampleByteN hash 8 s).1
  -/
 #guard_msgs (whitespace := lax) in
@@ -413,11 +413,11 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
 #print axioms MultiStarkSource.Sample.sampleBaseWith_reject
 
 /-- info: MultiStarkSource.Sample.sampleBaseWith_reject : ∀ (hash : ByteArray → ByteArray) (fuel : ℕ)
-  (s : CertiFri.P3.ChallengerState),
+  (s : Cryptix.CertiFRI.P3.ChallengerState),
   s.exhausted = false →
-    CertiFri.P3.Goldilocks.order ≤ MultiStarkSource.Sample.leNat (MultiStarkSource.Sample.sampleByteN hash 8 s).1 →
-      CertiFri.P3.ChallengerState.sampleBaseWith hash (fuel + 1) s =
-        CertiFri.P3.ChallengerState.sampleBaseWith hash fuel (MultiStarkSource.Sample.sampleByteN hash 8 s).2
+    Cryptix.CertiFRI.P3.Goldilocks.order ≤ MultiStarkSource.Sample.leNat (MultiStarkSource.Sample.sampleByteN hash 8 s).1 →
+      Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith hash (fuel + 1) s =
+        Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith hash fuel (MultiStarkSource.Sample.sampleByteN hash 8 s).2
  -/
 #guard_msgs (whitespace := lax) in
 #check @MultiStarkSource.Sample.sampleBaseWith_reject
@@ -428,12 +428,12 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
 #print axioms MultiStarkSource.Sample.sampleBaseWith_accept
 
 /-- info: MultiStarkSource.Sample.sampleBaseWith_accept : ∀ (hash : ByteArray → ByteArray) (fuel : ℕ)
-  (s : CertiFri.P3.ChallengerState),
+  (s : Cryptix.CertiFRI.P3.ChallengerState),
   s.exhausted = false →
-    MultiStarkSource.Sample.leNat (MultiStarkSource.Sample.sampleByteN hash 8 s).1 < CertiFri.P3.Goldilocks.order →
+    MultiStarkSource.Sample.leNat (MultiStarkSource.Sample.sampleByteN hash 8 s).1 < Cryptix.CertiFRI.P3.Goldilocks.order →
       ∃ a,
         a.toNat = MultiStarkSource.Sample.leNat (MultiStarkSource.Sample.sampleByteN hash 8 s).1 ∧
-          CertiFri.P3.ChallengerState.sampleBaseWith hash (fuel + 1) s =
+          Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith hash (fuel + 1) s =
             some (a, (MultiStarkSource.Sample.sampleByteN hash 8 s).2)
  -/
 #guard_msgs (whitespace := lax) in
@@ -465,10 +465,10 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
       (∀ q ∈ rs, q ≠ []) →
         (MultiStarkSource.Keyed.flatBytes rs.flatten).length < 2 ^ 64 →
           h.Extends h' ∧
-            (∀ x ∈ rs.flatten, x.toNat < CertiFri.P3.Goldilocks.order) ∧
+            (∀ x ∈ rs.flatten, x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order) ∧
               ∃ cv,
                 r = IxVM.Refinement.Ingress.vecV cv ∧
-                  (CertiFri.P3.Blake3Domain.merkleLeaf.hash
+                  (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash
                         { data := (MultiStarkSource.Keyed.flatBytes rs.flatten).toArray }).toBytes =
                     { data := (Blake3.Pure.cvBytes cv).toArray }
  -/
@@ -480,7 +480,7 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
 #guard_msgs (whitespace := lax) in
 #print axioms MultiStarkSource.Aggregate.Rows.b3_rows_goldilocks_spec
 
-/-- info: @MultiStarkSource.Aggregate.Rows.b3_rows_goldilocks_spec : ∀ {gs : List (List CertiFri.P3.Goldilocks)}
+/-- info: @MultiStarkSource.Aggregate.Rows.b3_rows_goldilocks_spec : ∀ {gs : List (List Cryptix.CertiFRI.P3.Goldilocks)}
   {rp r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
   Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "StarkHash::b3_rows" [rp] h r h' →
     MultiStarkSource.Aggregate.Rows.RowList h (List.map (fun x => List.map (fun x => x.val) x) gs) rp →
@@ -489,7 +489,7 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
           h.Extends h' ∧
             ∃ cv,
               r = IxVM.Refinement.Ingress.vecV cv ∧
-                (CertiFri.P3.Blake3Domain.merkleLeaf.hash (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
+                (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash (Cryptix.CertiFRI.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
                   { data := (Blake3.Pure.cvBytes cv).toArray }
  -/
 #guard_msgs (whitespace := lax) in
@@ -511,8 +511,8 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
               List.map (fun x => List.map (fun x => x.val) x) gs = rs ∧
                 ∃ cv,
                   r = IxVM.Refinement.Ingress.vecV cv ∧
-                    (CertiFri.P3.Blake3Domain.merkleLeaf.hash
-                          (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
+                    (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash
+                          (Cryptix.CertiFRI.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
                       { data := (Blake3.Pure.cvBytes cv).toArray }
  -/
 #guard_msgs (whitespace := lax) in
@@ -533,8 +533,8 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
           h.Extends h' ∧
             ∃ k a s' i' o',
               (∀ (fuel : ℕ),
-                  CertiFri.P3.ChallengerState.sampleBaseWith
-                      (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch) fuel
+                  Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith
+                      (Cryptix.CertiFRI.P3.blake3Transcript Cryptix.CertiFRI.P3.DomainSep.v6Batch) fuel
                       { input := { data := inp.toArray }, output := out } =
                     if k < fuel then some (a, s') else none) ∧
                 r = Aiur.Value.tuple [IxVM.Refinement.Ingress.u64v a.val, i', o'] ∧
@@ -557,12 +557,12 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
         inp.length < 2 ^ 64 →
           h.Extends h' ∧
             ∃ k0 k1 k2 a s' i' o',
-              (CertiFri.P3.ChallengerState.sampleExt3? (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch)
+              (Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (Cryptix.CertiFRI.P3.blake3Transcript Cryptix.CertiFRI.P3.DomainSep.v6Batch)
                     { input := { data := inp.toArray }, output := out } =
                   if
-                      k0 < CertiFri.P3.ChallengerState.rejectionFuel ∧
-                        k1 < CertiFri.P3.ChallengerState.rejectionFuel ∧
-                          k2 < CertiFri.P3.ChallengerState.rejectionFuel then
+                      k0 < Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel ∧
+                        k1 < Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel ∧
+                          k2 < Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel then
                     some (a, s')
                   else none) ∧
                 r =
@@ -612,7 +612,7 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
                   Except.ok
                     (MultiStarkSource.Aggregate.Mmcs.digV
                       (Ix.Cert.MultiStark.digestToCV
-                        (CertiFri.P3.Blake3Domain.merkleLeaf.hash (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray))))
+                        (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash (Cryptix.CertiFRI.P3.Hashers.rowBytes gs.flatten.toArray))))
  -/
 #guard_msgs (whitespace := lax) in
 #check @MultiStarkSource.Aggregate.LeafHash.leaf_hash_at_spec

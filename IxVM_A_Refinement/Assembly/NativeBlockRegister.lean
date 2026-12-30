@@ -211,7 +211,7 @@ def KeepsValuesKeyed (t : Ix.Kernel.RoleTable) (X : Ix.Kernel.Env .anon → Prop
     X env → env.find? ci.name = none → IsValueConst ci →
     (∀ T : Key .anon, ci.name ≠ Ix.Kernel.projTableName T) →
     DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d ⟨ci :: env.consts⟩ →
-    (∃ x : _root_.Address, ci.name = keyOf t x ∧ x.hash.size = 32) → X ⟨ci :: env.consts⟩
+    (∃ x : _root_.Address, ci.name = keyOf t x ∧ x.hash.size = 64) → X ⟨ci :: env.consts⟩
 
 theorem KeepsValuesJ.keyed {X : Ix.Kernel.Env .anon → Prop} (h : KeepsValuesJ X)
     (t : Ix.Kernel.RoleTable) : KeepsValuesKeyed t X :=
@@ -239,10 +239,10 @@ theorem keepsValuesKeyed_late {t : Ix.Kernel.RoleTable} (htwf : t.wf = true) (E 
 has 32 bytes (it is the hash of the record's bytes). -/
 theorem address_size_of_record {calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)}
     {E₀ : Ixon.Env} {A : _root_.Address} {c : Ixon.Constant}
-    (hS : LoadedReads.RunStore calls E₀) (hc : recordOf E₀ A = some c) : A.hash.size = 32 := by
+    (hS : LoadedReads.RunStore calls E₀) (hc : recordOf E₀ A = some c) : A.hash.size = 64 := by
   obtain ⟨lc, hget, -⟩ := LoadedReads.recordOf_inv hc
   obtain ⟨-, ha⟩ := hS.loaded.1 A lc hget
   rw [← ha]
-  exact (Blake3.Pure.hash _).property
+  exact Cryptix.CertiBlake2b.Digest64.toBytes_size _
 
 end IxVM.Refinement.Typing

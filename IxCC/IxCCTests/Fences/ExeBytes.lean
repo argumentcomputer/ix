@@ -13,19 +13,19 @@ lemmas. Every theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.Documented.rax_ne_zero' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.Documented.rax_ne_zero
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_read' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_read' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_read
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.read' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.read' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.read
 
-/-- info: 'IxCC.X86.Exe.Process.readInto_apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.readInto_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.readInto_apart
 
-/-- info: 'IxCC.X86.Exe.Process.readInto_data' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.readInto_data' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.readInto_data
 
-/-- info: 'IxCC.X86.Exe.Bytes.bytesDriverAt_canonicalOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.bytesDriverAt_canonicalOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.bytesDriverAt_canonicalOk
 
 /-- info: 'IxCC.X86.Exe.Bytes.byteInitDriver_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -34,13 +34,13 @@ lemmas. Every theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Bytes.byteRootDriver_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byteRootDriver_ok
 
-/-- info: 'IxCC.X86.Exe.Bytes.writeCells_snoc' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Bytes.writeCells_snoc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.writeCells_snoc
 
-/-- info: 'IxCC.X86.Exe.Bytes.writeCells_addr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.writeCells_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.writeCells_addr
 
-/-- info: 'IxCC.X86.Exe.Bytes.writeCells_outside' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.writeCells_outside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.writeCells_outside
 
 /-- info: 'IxCC.X86.Exe.Bytes.byte_confine_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -67,16 +67,16 @@ lemmas. Every theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Bytes.byte_fail_path' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byte_fail_path
 
-/-- info: 'IxCC.X86.Exe.Bytes.callBytes_nat_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.callBytes_nat_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.callBytes_nat_lt
 
-/-- info: 'IxCC.X86.Exe.Bytes.byte_nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.byte_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byte_nil
 
 /-- info: 'IxCC.X86.Exe.Bytes.byte_back_fail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byte_back_fail
 
-/-- info: 'IxCC.X86.Exe.Bytes.layList_low' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.layList_low' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.layList_low
 
 /-- info: 'IxCC.X86.Exe.Bytes.byteDriver_unmapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/

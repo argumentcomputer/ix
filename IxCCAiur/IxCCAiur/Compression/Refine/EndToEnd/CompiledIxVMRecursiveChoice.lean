@@ -10,7 +10,7 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMRecursiveQrom
 
-open CertiFri.Qrom
+open Cryptix.CertiFRI.Qrom
 open Refine.Outer
 
 noncomputable section

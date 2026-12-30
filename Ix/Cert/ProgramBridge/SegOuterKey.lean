@@ -42,7 +42,7 @@ This module holds definitions only, so a runner can evaluate the checks compiled
 namespace Ix.Cert.ProgramBridge
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.MultiStark.KeyGraph

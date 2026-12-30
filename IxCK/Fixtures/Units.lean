@@ -1,5 +1,6 @@
 import IxCK.Kernel.Units
 import IxCK.Kernel.Frontend.NatOpGround
+import IxCK.Fixtures.Check
 
 /-! # The units check on hand-built declaration lists
 
@@ -42,41 +43,10 @@ def declinedAt (ds : List (Declaration .source)) (i : Nat) (parts : List String)
     i == j && parts.all fun p => (s.splitOn p).length > 1
   | .error _ => false
 
-/-! ## Passed -/
-
-#guard passes []
-#guard passes [ax (key "A"), ax (key "B")]
--- A block's generated records, then the block: one unit.
-#guard passes [ax (key "A"), gen "T", gen "T" .tag, ax (key "T"), ax (key "B")]
-#guard unitsOf [ax (key "A"), gen "T", gen "T" .tag, ax (key "T"), ax (key "B")] ==
-  [[ax (key "A")], [gen "T", gen "T" .tag, ax (key "T")], [ax (key "B")]]
--- A front whose prelude roles the rest does not declare again.
-#guard passes [ax (.role .nat), ax (.role .bool), ax (key "A")]
-
-/-! ## Declined -/
-
--- A split block: `T`'s generated record, then `A`, then `T` (units
--- `[gen T, A]` and `[T]`): the first unit's generated record is over `T`, which
--- its closing declaration `A` does not declare.
-#guard declinedAt [gen "T", ax (key "A"), ax (key "T")] 0 ["units:", "generated record", "T"]
--- A block's generated record after the block: a run no declaration closes.
-#guard declinedAt [ax (key "T"), gen "T"] 1 ["units:", "not closed by a block"]
--- A unit base equal to a front base (`P` in the front, again in the rest).
-#guard declinedAt [ax (key "P"), ax (key "Q"), ax (key "A"), ax (key "P")] 3 ["units:", "P"]
--- A prelude-role base declared again after the front.
-#guard declinedAt [ax (.role .nat), ax (key "A"), ax (.role .nat)] 2 ["units:"]
--- The fold's own basis record in the rest.
-#guard declinedAt [ax (key "A"), .basisDecl .natK] 1 ["units:", "basis record"]
+/-! ## Fixture data -/
 
 /-- Twelve front declarations (the front is `preludeSize` long). -/
 def front12 : List (Declaration .source) := (List.range preludeSize).map fun n => ax (key s!"F{n}")
-
-#guard preludeSize == 12
--- A prelude role declared past the front (by a unit at position 12), though no
--- front declaration declares it.
-#guard declinedAt (front12 ++ [ax (.role .andIntro)]) 12 ["units:", "prelude role", "past the front"]
--- The same role in the front passes.
-#guard passes (ax (.role .andIntro) :: front12)
 
 /-! ## The ground hoist keeps units whole
 
@@ -97,21 +67,69 @@ def defn (k : Key .source) : Declaration .source := .defnDecl ⟨k, [], .sort .z
 def splitCase : List (Declaration .source) :=
   [defn natSubName, ax (.aux natPredName .model), defn natPredName]
 
--- the hoist would move `Nat.pred` (one record) out of its unit: the guard fires
-#guard Ix.Kernel.Frontend.hoistReport splitCase.toArray == (1, true)
--- and the stream stays as it was
-#guard (Ix.Kernel.Frontend.hoistNatOpGround splitCase.toArray).1.toList == splitCase
--- without the guard the move would split the unit
-#guard (Ix.Kernel.Frontend.applyHoist splitCase.toArray
-  (Ix.Kernel.Frontend.hoistTargets splitCase.toArray)).1.toList ==
-  [defn natPredName, defn natSubName, ax (.aux natPredName .model)]
-
 /-- `Nat.sub`, then an unrelated declaration, then `Nat.pred` alone. -/
 def moveCase : List (Declaration .source) := [defn natSubName, ax (key "A"), defn natPredName]
 
--- a single-declaration unit moves as before
-#guard Ix.Kernel.Frontend.hoistReport moveCase.toArray == (1, false)
-#guard (Ix.Kernel.Frontend.hoistNatOpGround moveCase.toArray).1.toList ==
-  [defn natPredName, defn natSubName, ax (key "A")]
+/-! ## Runtime checks -/
+
+set_option compiler.extract_closed false in
+def runChecks : IO (Nat × Nat) := do
+  let r ← Tests.Ix.Kernel.Fixtures.Runner.new "Units"
+  -- Passed
+  r.check "passes_empty" (passes [])
+  r.check "passes_two_axioms" (passes [ax (key "A"), ax (key "B")])
+  -- A block's generated records, then the block: one unit.
+  r.check "passes_generated_then_block"
+    (passes [ax (key "A"), gen "T", gen "T" .tag, ax (key "T"), ax (key "B")])
+  r.check "unitsOf_grouping"
+    (unitsOf [ax (key "A"), gen "T", gen "T" .tag, ax (key "T"), ax (key "B")] ==
+      [[ax (key "A")], [gen "T", gen "T" .tag, ax (key "T")], [ax (key "B")]])
+  -- A front whose prelude roles the rest does not declare again.
+  r.check "passes_front_prelude_roles"
+    (passes [ax (.role .nat), ax (.role .bool), ax (key "A")])
+  -- Declined
+  -- A split block: `T`'s generated record, then `A`, then `T` (units
+  -- `[gen T, A]` and `[T]`): the first unit's generated record is over `T`, which
+  -- its closing declaration `A` does not declare.
+  r.check "declined_split_block"
+    (declinedAt [gen "T", ax (key "A"), ax (key "T")] 0 ["units:", "generated record", "T"])
+  -- A block's generated record after the block: a run no declaration closes.
+  r.check "declined_unclosed_generated"
+    (declinedAt [ax (key "T"), gen "T"] 1 ["units:", "not closed by a block"])
+  -- A unit base equal to a front base (`P` in the front, again in the rest).
+  r.check "declined_unit_base_eq_front_base"
+    (declinedAt [ax (key "P"), ax (key "Q"), ax (key "A"), ax (key "P")] 3 ["units:", "P"])
+  -- A prelude-role base declared again after the front.
+  r.check "declined_prelude_role_repeated"
+    (declinedAt [ax (.role .nat), ax (key "A"), ax (.role .nat)] 2 ["units:"])
+  -- The fold's own basis record in the rest.
+  r.check "declined_basis_record_in_rest"
+    (declinedAt [ax (key "A"), .basisDecl .natK] 1 ["units:", "basis record"])
+  r.check "preludeSize_12" (preludeSize == 12)
+  -- A prelude role declared past the front (by a unit at position 12), though no
+  -- front declaration declares it.
+  r.check "declined_prelude_role_past_front"
+    (declinedAt (front12 ++ [ax (.role .andIntro)]) 12 ["units:", "prelude role", "past the front"])
+  -- The same role in the front passes.
+  r.check "passes_prelude_role_in_front" (passes (ax (.role .andIntro) :: front12))
+  -- Ground hoist keeps units whole
+  -- the hoist would move `Nat.pred` (one record) out of its unit: the guard fires
+  r.check "hoistReport_splitCase"
+    (Ix.Kernel.Frontend.hoistReport splitCase.toArray == (1, true))
+  -- and the stream stays as it was
+  r.check "hoistNatOpGround_splitCase_unchanged"
+    ((Ix.Kernel.Frontend.hoistNatOpGround splitCase.toArray).1.toList == splitCase)
+  -- without the guard the move would split the unit
+  r.check "applyHoist_splitCase_unguarded"
+    ((Ix.Kernel.Frontend.applyHoist splitCase.toArray
+      (Ix.Kernel.Frontend.hoistTargets splitCase.toArray)).1.toList ==
+      [defn natPredName, defn natSubName, ax (.aux natPredName .model)])
+  -- a single-declaration unit moves as before
+  r.check "hoistReport_moveCase"
+    (Ix.Kernel.Frontend.hoistReport moveCase.toArray == (1, false))
+  r.check "hoistNatOpGround_moveCase_moved"
+    ((Ix.Kernel.Frontend.hoistNatOpGround moveCase.toArray).1.toList ==
+      [defn natPredName, defn natSubName, ax (key "A")])
+  r.finish
 
 end Tests.Ix.Kernel.UnitsFixtures

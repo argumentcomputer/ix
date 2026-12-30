@@ -133,14 +133,68 @@ def alloc (t : Fns) (k : ElemKind) : Func where
     -- 7: refused, or the arena is exhausted
     { term := .fail .heap, cold := true }]
 
-/-- Copy `n` elements of kind `k` from `src` at `srcOff` to `dst` at `dstOff`, first to last:
-`k.perWord` elements (one 64-bit word) per step while a whole word remains, then one element per
-step. The memory model has no alignment rule, so the word moves need no alignment test. -/
-def copy (k : ElemKind) : Func where
-  name := s!"rt_arr_copy_{kindName k}"
+/-- Block array of the 8×-unrolled pointer-striding copy for `.packed .w64`. -/
+def copyU64Blocks : Array Block := #[
+    -- 0: sp = src + srcOff * 8 + 24, dp = dst + dstOff * 8 + 24
+    { body := #[
+        .assign 5 (.bin .shl .w64 (v 1) (i 3)),
+        .assign 6 (.bin .add .w64 (v 0) (v 5)),
+        .assign 7 (.bin .add .w64 (v 6) (i 24)),
+        .assign 8 (.bin .shl .w64 (v 3) (i 3)),
+        .assign 9 (.bin .add .w64 (v 2) (v 8)),
+        .assign 10 (.bin .add .w64 (v 9) (i 24))]
+      term := .jump (to 1 [v 7, v 10, v 4]) },
+    -- 1: sp = v11, dp = v12, rem = v13; fewer than 8 words left?
+    { params := [11, 12, 13]
+      term := .br .ult .w64 (v 13) (i 8) (to 3 [v 11, v 12, v 13]) (to 2) },
+    -- 2: 8 words (64 bytes) per iteration
+    { body := #[
+        .assign 14 (.load .w64 .zero (cellAddr 11 0)),
+        .store .w64 (cellAddr 12 0) (v 14),
+        .assign 15 (.load .w64 .zero (cellAddr 11 8)),
+        .store .w64 (cellAddr 12 8) (v 15),
+        .assign 16 (.load .w64 .zero (cellAddr 11 16)),
+        .store .w64 (cellAddr 12 16) (v 16),
+        .assign 17 (.load .w64 .zero (cellAddr 11 24)),
+        .store .w64 (cellAddr 12 24) (v 17),
+        .assign 18 (.load .w64 .zero (cellAddr 11 32)),
+        .store .w64 (cellAddr 12 32) (v 18),
+        .assign 19 (.load .w64 .zero (cellAddr 11 40)),
+        .store .w64 (cellAddr 12 40) (v 19),
+        .assign 20 (.load .w64 .zero (cellAddr 11 48)),
+        .store .w64 (cellAddr 12 48) (v 20),
+        .assign 21 (.load .w64 .zero (cellAddr 11 56)),
+        .store .w64 (cellAddr 12 56) (v 21),
+        .assign 22 (.bin .add .w64 (v 11) (i 64)),
+        .assign 23 (.bin .add .w64 (v 12) (i 64)),
+        .assign 24 (.bin .sub .w64 (v 13) (i 8))]
+      term := .jump (to 1 [v 22, v 23, v 24]) },
+    -- 3: tail loop (0..7 words): sp = v25, dp = v26, rem = v27
+    { params := [25, 26, 27]
+      term := .br .eq .w64 (v 27) (i 0) (to 5) (to 4) },
+    -- 4: 1 word
+    { body := #[
+        .assign 28 (.load .w64 .zero (cellAddr 25 0)),
+        .store .w64 (cellAddr 26 0) (v 28),
+        .assign 29 (.bin .add .w64 (v 25) (i 8)),
+        .assign 30 (.bin .add .w64 (v 26) (i 8)),
+        .assign 31 (.bin .sub .w64 (v 27) (i 1))]
+      term := .jump (to 3 [v 29, v 30, v 31]) },
+    -- 5: done
+    { term := .ret [] }]
+
+/-- Fast 8×-unrolled pointer-striding copy for 64-bit packed arrays (`ElemKind.packed .w64`):
+computes `sp = src + srcOff * 8 + 24` and `dp = dst + dstOff * 8 + 24` once, then copies 8 words
+(64 bytes, one cache line) per iteration via `[sp + disp8]` → `[dp + disp8]` with 4 live registers
+and zero SIB addressing, followed by a 1-word tail loop for the remaining `n % 8` words. -/
+def copyU64 : Func where
+  name := "rt_arr_copy_u64"
   params := [0, 1, 2, 3, 4]
   results := 0
-  blocks := #[
+  blocks := copyU64Blocks
+
+/-- Block array of the word-wise element copy for non-`w64` element kinds. -/
+def copyGeneralBlocks (k : ElemKind) : Array Block := #[
     { term := .jump (to 1 [i 0]) },
     -- 1: j = v5; fewer than `k.perWord` elements left?
     { params := [5]
@@ -164,6 +218,31 @@ def copy (k : ElemKind) : Func where
         .assign 15 (.bin .add .w64 (v 11) (i 1))]
       term := .jump (to 3 [v 15]) },
     { term := .ret [] }]
+
+/-- Word-wise element copy for non-`w64` element kinds (`k.perWord` elements per 64-bit word, then
+one element per step). -/
+def copyGeneral (k : ElemKind) : Func where
+  name := s!"rt_arr_copy_{kindName k}"
+  params := [0, 1, 2, 3, 4]
+  results := 0
+  blocks := copyGeneralBlocks k
+
+/-- Copy `n` elements of kind `k` from `src` at `srcOff` to `dst` at `dstOff`, first to last:
+for `.packed .w64`, uses the 8×-unrolled pointer-striding `copyU64` (64 bytes per step, then 1 word
+per step); for other kinds, `k.perWord` elements (one 64-bit word) per step while a whole word
+remains, then one element per step. The memory model has no alignment rule, so the word moves need
+no alignment test. -/
+def copy (k : ElemKind) : Func where
+  name := s!"rt_arr_copy_{kindName k}"
+  params := [0, 1, 2, 3, 4]
+  results := 0
+  blocks := match k with
+    | .boxed => copyGeneralBlocks .boxed
+    | .packed w => match w with
+      | .w8 => copyGeneralBlocks (.packed .w8)
+      | .w16 => copyGeneralBlocks (.packed .w16)
+      | .w32 => copyGeneralBlocks (.packed .w32)
+      | .w64 => copyU64Blocks
 
 /-- Increment the elements `from ..< to` of a boxed array, by the one increment. -/
 def incs (t : Fns) : Func where

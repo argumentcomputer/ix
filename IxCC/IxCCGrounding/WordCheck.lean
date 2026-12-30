@@ -242,9 +242,9 @@ theorem width_of {w : Width} {tk : TowKeys} (h : widthB p env κ lpsOf Sl w = tr
     · cases h2
   · cases h
 
-theorem head_of {k : KKey} {op : WordOp} (h : headB env k op = true) :
+theorem head_of {k : KKey} {w : Width} {op : WordOp} (h : headB env k w op = true) :
     ∃ ci : ConstantInfo .anon, env.find? k = some ci ∧ ci.toConstantVal.levelParams = [] ∧
-      op.arity ≤ kPis ci.toConstantVal.type := by
+      op.srcArity w ≤ kPis ci.toConstantVal.type := by
   unfold headB at h
   split at h
   · rename_i ci hf
@@ -287,13 +287,147 @@ theorem stmt3_of {kc kThm : KKey} {w : Width} {op : WordOp} {tk tk' : TowKeys}
     · cases h2
   · cases h
 
-/-- An entry's statement decided (`wordStmtB` or `wordStmt3B`): `WordStmt` or `WordStmt3`. -/
-theorem stmts_of {kc kThm : KKey} {w : Width} {op : WordOp} {tk tk' : TowKeys}
-    (h : (wordStmtB env kc kThm w op tk tk' || wordStmt3B env kc kThm w op tk tk') = true) :
-    WordStmt env kc kThm w op tk tk' ∨ WordStmt3 env kc kThm w op tk tk' := by
+theorem wordClzBool_of (h : wordClzBoolB env = true) : WordBoolBasis env := by
+  simp only [wordClzBoolB, Bool.and_eq_true] at h
+  obtain ⟨⟨hB, hF⟩, hT⟩ := h
+  refine ⟨?_, ?_, ?_⟩
+  · split at hB
+    · rename_i cv caps hf
+      obtain ⟨hl, ht⟩ := of_decide_eq_true hB
+      exact ⟨cv, caps, hf, hl, ht⟩
+    · cases hB
+  · split at hF
+    · rename_i cv hf
+      obtain ⟨hl, ht⟩ := of_decide_eq_true hF
+      exact ⟨cv, hf, hl, ht⟩
+    · cases hF
+  · split at hT
+    · rename_i cv hf
+      obtain ⟨hl, ht⟩ := of_decide_eq_true hT
+      exact ⟨cv, hf, hl, ht⟩
+    · cases hT
+
+theorem wordLog2Stored_of {kCond kLog2 kLogThm : KKey}
+    (h : wordLog2StoredB env kCond kLog2 kLogThm = true) :
+    WordLog2Stored env kCond kLog2 kLogThm := by
+  simp only [wordLog2StoredB, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hk, hble⟩, hdiv⟩, hthm⟩ := h
+  refine ⟨?_, keyStored_of hble, keyStored_of hdiv, ?_⟩
+  · split at hk
+    · rename_i ci hf
+      obtain ⟨hl, ht⟩ := of_decide_eq_true hk
+      exact ⟨ci, _, hf, hl, ht⟩
+    · cases hk
+  · split at hthm
+    · rename_i cv pf hf
+      exact ⟨cv, pf, _, hf, of_decide_eq_true hthm⟩
+    · cases hthm
+
+theorem stmtClz_of {Sl : List CId} {κ : CId → KKey} {kc kThm : KKey} {w : Width} {op : WordOp}
+    {tk tk' : TowKeys} (h : wordStmtClzB env Sl κ kc kThm w op tk tk' = true) :
+    WordStmtClz env kc kThm w op tk tk' := by
+  unfold wordStmtClzB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hhead, hops⟩, hrest⟩ := h
+  obtain ⟨hw, hop, htk⟩ := of_decide_eq_true hhead
+  split at hrest
+  · rename_i kCond kLog2 cv pf _ hfT
+    obtain ⟨hstmt, hrest1⟩ := Bool.and_eq_true_iff.mp hrest
+    obtain ⟨hrest2, hLog⟩ := Bool.and_eq_true_iff.mp hrest1
+    obtain ⟨hrest3, hCF⟩ := Bool.and_eq_true_iff.mp hrest2
+    obtain ⟨hrest4, hCT⟩ := Bool.and_eq_true_iff.mp hrest3
+    obtain ⟨hB, hkC⟩ := Bool.and_eq_true_iff.mp hrest4
+    obtain ⟨cT, _, hCT'⟩ := List.any_eq_true.mp hCT
+    obtain ⟨cF, _, hCF'⟩ := List.any_eq_true.mp hCF
+    obtain ⟨cL, _, hLog'⟩ := List.any_eq_true.mp hLog
+    have hCondStored : WordCondNatStored env kCond (κ cT) (κ cF) := by
+      refine ⟨?_, ?_, ?_⟩
+      · split at hkC
+        · rename_i ci hf
+          exact ⟨ci, hf, of_decide_eq_true hkC⟩
+        · cases hkC
+      · split at hCT'
+        · rename_i cvT pfT hfCT
+          exact ⟨cvT, pfT, _, _, hfCT, of_decide_eq_true hCT'⟩
+        · simp at hCT'
+      · split at hCF'
+        · rename_i cvF pfF hfCF
+          exact ⟨cvF, pfF, _, _, hfCF, of_decide_eq_true hCF'⟩
+        · simp at hCF'
+    exact ⟨hw, hop, htk, fun o ho => keyStored_of (List.all_eq_true.mp hops o ho),
+      wordClzBool_of hB, kCond, kLog2, κ cT, κ cF, κ cL, hCondStored, wordLog2Stored_of hLog',
+      cv, pf, _, hfT, of_decide_eq_true hstmt⟩
+  · cases hrest
+
+theorem pfHeadOk_of {kP : KKey} {ls : List Level} {nArgs : Nat}
+    (h : pfHeadOkB env kP ls nArgs = true) : PfHeadOk env kP ls nArgs := by
+  unfold pfHeadOkB at h
+  split at h
+  · rename_i ciP hfP
+    split at h
+    · split at h
+      · rename_i A1 A2 m2 m1 ht
+        obtain ⟨hl, hm1, hm2⟩ := of_decide_eq_true h
+        refine ⟨ciP, [(A1, m1), (A2, m2)], hfP, hl, ht, rfl, ?_⟩
+        intro bm hbm
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hbm
+        rcases hbm with rfl | rfl <;> assumption
+      · cases h
+    · split at h
+      · rename_i A1 A2 A3 A4 m4 m3 m2 m1 ht
+        obtain ⟨hl, hm1, hm2, hm3, hm4⟩ := of_decide_eq_true h
+        refine ⟨ciP, [(A1, m1), (A2, m2), (A3, m3), (A4, m4)], hfP, hl, ht, rfl, ?_⟩
+        intro bm hbm
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hbm
+        rcases hbm with rfl | rfl | rfl | rfl <;> assumption
+      · cases h
+    · cases h
+  · cases h
+
+theorem divWideWordPfTy_of {kc : KKey} (h : divWideWordPfTyB env kc = true) :
+    DivWideWordPfTy env kc := by
+  unfold divWideWordPfTyB at h
+  split at h
+  · rename_i ci hf
+    split at h
+    · rename_i A1 A2 A3 dom C m4 m3 m2 m1 ht
+      split at h
+      · rename_i kP ls a1 a2
+        exact ⟨ci, A1, A2, A3, C, m1, m2, m3, m4, kP, ls, [a1, a2], hf, ht, .inl rfl, pfHeadOk_of h⟩
+      · rename_i kP ls a1 a2 a3 a4
+        exact ⟨ci, A1, A2, A3, C, m1, m2, m3, m4, kP, ls, [a1, a2, a3, a4], hf, ht, .inr rfl, pfHeadOk_of h⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem stmtDivWide_of {kc kThm : KKey} {w : Width} {op : WordOp} {tk tk' : TowKeys}
+    (h : wordStmtDivWideB env kc kThm w op tk tk' = true) :
+    WordStmtDivWide env kc kThm w op tk tk' := by
+  unfold wordStmtDivWideB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hhead, hops⟩, hpf⟩, hthm⟩ := h
+  obtain ⟨hw, hop, htk⟩ := of_decide_eq_true hhead
+  refine ⟨hw, hop, htk, fun o ho => keyStored_of (List.all_eq_true.mp hops o ho),
+    divWideWordPfTy_of hpf, ?_⟩
+  split at hthm
+  · rename_i cv pf hfT
+    exact ⟨cv, pf, _, _, _, _, hfT, of_decide_eq_true hthm⟩
+  · cases hthm
+
+/-- An entry's statement decided (`wordStmtB`, `wordStmt3B`, `wordStmtClzB`, or `wordStmtDivWideB`). -/
+theorem stmts_of {Sl : List CId} {κ : CId → KKey} {kc kThm : KKey} {w : Width} {op : WordOp}
+    {tk tk' : TowKeys}
+    (h : (wordStmtB env kc kThm w op tk tk' || wordStmt3B env kc kThm w op tk tk' ||
+      wordStmtClzB env Sl κ kc kThm w op tk tk' || wordStmtDivWideB env kc kThm w op tk tk') = true) :
+    WordStmt env kc kThm w op tk tk' ∨ WordStmt3 env kc kThm w op tk tk' ∨
+    WordStmtClz env kc kThm w op tk tk' ∨ WordStmtDivWide env kc kThm w op tk tk' := by
   rcases Bool.or_eq_true_iff.mp h with h | h
-  · exact .inl (stmt_of h)
-  · exact .inr (stmt3_of h)
+  · rcases Bool.or_eq_true_iff.mp h with h | h
+    · rcases Bool.or_eq_true_iff.mp h with h | h
+      · exact .inl (stmt_of h)
+      · exact .inr (.inl (stmt3_of h))
+    · exact .inr (.inr (.inl (stmtClz_of h)))
+  · exact .inr (.inr (.inr (stmtDivWide_of h)))
 
 theorem widthTable_lookup (w : Width) :
     (widthTable p env κ lpsOf Sl).lookup w = some (widthB p env κ lpsOf Sl w) := by

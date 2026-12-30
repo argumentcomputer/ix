@@ -63,7 +63,7 @@ theorem epilogue_at {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : H
     simp [offsetOf, List.take_length]
   rw [hoffEnd] at hpc
   rw [hoffLen] at hseg
-  have hm₀ := machine_at hm.running hpc
+  have hm₀ := machine_at hm.running hm.kernel hpc
   have hfits := hcode.fits
   have hrd : ∀ r o, (r, o) ∈ l.saveOff → ∀ i < 8,
       m.core.memory.readable (a.sp + UInt64.ofNat o + UInt64.ofNat i) = true := by
@@ -175,10 +175,10 @@ theorem tail_prologue {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes :
     (by simp [Core.readReg, Core.setReg, Registers.set])
     (fun r h1 h2 h3 => by
       show (core'.setReg .rsp _).readReg r = _
-      rw [Validate.readReg_setReg, if_neg h1, h_regs r h1 h2 h3])
+      rw [Validate.readReg_setReg, ite_eq_right h1, h_regs r h1 h2 h3])
     (fun r h1 h2 => by
       show (core'.setReg .rsp _).readReg r = _
-      rw [Validate.readReg_setReg, if_neg h2, h_kept r h1 h2])
+      rw [Validate.readReg_setReg, ite_eq_right h2, h_kept r h1 h2])
     (by show mem'.readable = _; rw [hr', h_mem]) (by show mem'.writable = _; rw [hw', h_mem])
     (fun x hx => by
       show mem'.bytes x = _
@@ -326,7 +326,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
           by simp only [tailAct, hRc, hswf.inArgs_zero]; omega⟩, hact₁, hsusp₁⟩
     have hal := hact.align
     refine ⟨(epilogue l).length + 1, holes, _, tailAct a ret.returnSlot gl, by omega,
-      hepi.append hjmp, .unframed ⟨rfl, rfl, hm.returns, hm.ctx,
+      hepi.append hjmp, .unframed ⟨rfl, rfl, rfl, hm.returns, hm.ctx,
         ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
           show (inFrame core₁ (UInt32.ofNat gpl.start) 0 m.returns).pc = _
           simp [inFrame, hpos_callee]⟩, hagree, rfl, hr₁, hkeep, hnoCells,
@@ -358,7 +358,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     have hlimOk : core₁.memory.read64? (core₁.readReg .r15 - 56) = .ok W.limit := by
       rw [h15, hm₁]
       simp only [Memory.read64?, Memory.read?]
-      rw [if_pos ((rangeAllowed_iff _ _ _).2 fun j hj => by
+      rw [ite_eq_left ((rangeAllowed_iff _ _ _).2 fun j hj => by
         have hj8 : j < 8 := hj
         rw [ctx_56, UInt64.add_assoc, ← UInt64.ofNat_add]
         exact (hg.ctxCells (8 + j) (by omega)).2.2.1)]
@@ -371,14 +371,14 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     by_cases hX : (ret.returnSlot - UInt64.ofNat (gl.size + slack)).toNat < W.limit.toNat
     · -- The check fails: the exit group, status 2
       left
-      rw [if_pos hX] at hchk
+      rw [ite_eq_left hX] at hchk
       have hG₂ : Global W s.mem (inFrame (core₁.setReg .r11 (ret.returnSlot - UInt64.ofNat (gl.size + slack))) 1 0
           m.returns) holes := by
         refine Global.mono hg (by show core₁.memory.readable = _; rw [hm₁])
           (by show core₁.memory.writable = _; rw [hm₁]) (fun x _ => by show core₁.memory.bytes x = _; rw [hm₁])
           (fun x hx => .inl hx) ?_ hg.entry.outer
         show (core₁.setReg .r11 _).readReg .r15 = W.ctx
-        rw [Validate.readReg_setReg, if_neg (by decide), h15]
+        rw [Validate.readReg_setReg, ite_eq_right (by decide), h15]
       obtain ⟨n, after, -, hsafe, hexitE⟩ := Wrapper.fail_safe hexit Runtime.rejecting (k := 2) (by decide)
         (by decide) hG₂.entry rfl rfl
       refine ⟨(epilogue l).length + 1 + 2 + n, holes, after, ((hepi.append hjmp).append hchk).append hsafe,
@@ -388,13 +388,13 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       simpa using this
     · -- The check passes: the prologue
       right
-      rw [if_neg hX] at hchk
+      rw [ite_eq_right hX] at hchk
       have hXn : (ret.returnSlot - UInt64.ofNat (gl.size + slack)).toNat = ret.returnSlot.toNat - (gl.size + slack) :=
         sub_ofNat_toNat (by rw [hrs]; simp only [maxFrame, slack] at hlo hgbd ⊢; omega)
       obtain ⟨holes', m', hpro, hmatch⟩ := tail_prologue hm htop hpos hterm hnA hconvA hread henter hfg hpos0 hcl
         (core' := core₁.setReg .r11 (ret.returnSlot - UInt64.ofNat (gl.size + slack)))
-        (by rw [Validate.readReg_setReg, if_neg (by decide), hr₁])
-        (fun r h1 h2 h3 => by rw [Validate.readReg_setReg, if_neg h2, hk₁ r h1 h3])
+        (by rw [Validate.readReg_setReg, ite_eq_right (by decide), hr₁])
+        (fun r h1 h2 h3 => by rw [Validate.readReg_setReg, ite_eq_right h2, hk₁ r h1 h3])
         (fun r h1 h2 => by
           rw [Validate.readReg_setReg]
           split

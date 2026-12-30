@@ -6,7 +6,7 @@ use multi_stark::p3_adapter::zk::ZK_RANDOMIZER_WIDTH;
 use stark_key::security::min_zk_log_degree_for_arity;
 
 /// 9-byte magic prefix distinguishing shrunk native `Fp^3` STARK envelopes from
-/// `IXAIUR2\0`, `IXAGGR2\0`, and KZG/Groth16 (`IXCMP*`/`IXBN*`) payloads.
+/// `IXAIUR2\0` and `IXAGGR2\0` payloads.
 pub const ENVELOPE_MAGIC: &[u8; 9] = b"IXSTARK6\0";
 
 /// Envelope schema version for v3 Lean-compiled Aiur FRI-tailored proofs

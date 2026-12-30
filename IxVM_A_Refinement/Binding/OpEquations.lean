@@ -63,18 +63,18 @@ private theorem snoc_cell {h : Heap F} {x : SourceValue F} : (h ++ [x])[h.length
 /-- **The cells of `subst_const`'s result** (module docstring), by the same induction as
 `OpOpen.subst_const_spec`. -/
 theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr)
-    (a v : SourceValue F) (b : Bytes.Address) (val : KExpr)
+    (a v : SourceValue F) (b : Address64) (val : KExpr)
     (hinj : ∀ b', κ (ixAddr b') = κ (ixAddr b) → b' = b) :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
       (h' : Heap F) (cs : List (Call F)), ObsFn W fname args h r h' cs →
       fname = "KernelSubst::subst_const" → ∀ (e : SourceValue F) (k : Nat) (X : KExpr),
-        args = [e, a, v] → Tm κ d Γ h k X e → Bytes.RepAddressRef addrTy h b a →
+        args = [e, a, v] → Tm κ d Γ h k X e → RepAddress64Ref addrTy h b a →
         TmC κ h val v → ∀ h₂, Heap.Extends h' h₂ → ∀ x, AddrIn h₂ r x →
           AddrIn h₂ v x ∨ (AddrIn h₂ e x ∧ x ≠ b) ∨ ProjIn h₂ e x :=
   ObsFn.strong_induction (world := W)
     (fun fname args h r h' cs => fname = "KernelSubst::subst_const" →
       ∀ (e : SourceValue F) (k : Nat) (X : KExpr),
-        args = [e, a, v] → Tm κ d Γ h k X e → Bytes.RepAddressRef addrTy h b a →
+        args = [e, a, v] → Tm κ d Γ h k X e → RepAddress64Ref addrTy h b a →
         TmC κ h val v → ∀ h₂, Heap.Extends h' h₂ → ∀ x, AddrIn h₂ r x →
           AddrIn h₂ v x ∨ (AddrIn h₂ e x ∧ x ≠ b) ∨ ProjIn h₂ e x)
     (fun fname args h r h' cs ev ih hfn e k X hargs hX ha hv => by
@@ -92,15 +92,15 @@ theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat →
         intro h₂ ext x hin
         refine Or.inr (Or.inl ⟨hin, ?_⟩)
         obtain ⟨a', us, hXe, ra, -⟩ := hX.const_of_load ld
-        obtain ⟨h1, hm⟩ := Lib.address_eq_spec aeq ra ha
+        obtain ⟨h1, hm⟩ := Lib.address_eq64_spec aeq ra ha
         subst h1
         have hab : a' ≠ b := fun hab => hne (by rw [ite_eq_left hab])
         obtain ⟨addr, he, hcell⟩ := Tm.cell_of_load' hX ld
         subst he
         have ext' := extA.trans ext
         have hxr := addrIn_const_inv (ext'.getElem?_eq hcell) hin
-        have e' : a' = x := Bytes.repAddressRef_inj U32.Goldilocks.compatible
-          (Bytes.repAddressRef_heapMono₂ addrTy ext' ra) hxr
+        have e' : a' = x := repAddress64Ref_inj
+          (repAddress64Ref_heapMono₂ addrTy ext' ra) hxr
         rw [← e']
         exact hab
       | .App (m210 := m₂) (v171 := r₁) (v172 := r₂) (ld12 := ld) (he167 := hr) (hm166 := hm)
@@ -123,7 +123,7 @@ theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat →
           · exact Or.inr (Or.inl ⟨.appFn hc₂ hf', hne⟩)
           · exact Or.inr (Or.inr (.appFn hc₂ hp))
         · rcases ih _ _ _ _ _ _ lt_calls' e2 rfl _ k Ea rfl (hx.mono ext1)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
+            (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
             (ext3.trans ext) x h1 with hv' | ⟨hf', hne⟩ | hp
           · exact Or.inl hv'
           · exact Or.inr (Or.inl ⟨.appArg hc₂ hf', hne⟩)
@@ -148,7 +148,7 @@ theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat →
           · exact Or.inr (Or.inl ⟨.lamTy hc₂ hf', hne⟩)
           · exact Or.inr (Or.inr (.lamTy hc₂ hp))
         · rcases ih _ _ _ _ _ _ lt_calls' e2 rfl _ (k + 1) B rfl (hb.mono ext1)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
+            (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
             (ext3.trans ext) x h1 with hv' | ⟨hf', hne⟩ | hp
           · exact Or.inl hv'
           · exact Or.inr (Or.inl ⟨.lamBody hc₂ hf', hne⟩)
@@ -173,7 +173,7 @@ theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat →
           · exact Or.inr (Or.inl ⟨.forallTy hc₂ hf', hne⟩)
           · exact Or.inr (Or.inr (.forallTy hc₂ hp))
         · rcases ih _ _ _ _ _ _ lt_calls' e2 rfl _ (k + 1) B rfl (hb.mono ext1)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
+            (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
             (ext3.trans ext) x h1 with hv' | ⟨hf', hne⟩ | hp
           · exact Or.inl hv'
           · exact Or.inr (Or.inl ⟨.forallBody hc₂ hf', hne⟩)
@@ -199,13 +199,13 @@ theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat →
           · exact Or.inr (Or.inl ⟨.letTy hc₂ hf', hne⟩)
           · exact Or.inr (Or.inr (.letTy hc₂ hp))
         · rcases ih _ _ _ _ _ _ lt_calls' e2 rfl _ k V rfl (hvv.mono ext1)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
+            (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1) h₂
             (ext3.trans (ext4.trans ext)) x h1 with hv' | ⟨hf', hne⟩ | hp
           · exact Or.inl hv'
           · exact Or.inr (Or.inl ⟨.letVal hc₂ hf', hne⟩)
           · exact Or.inr (Or.inr (.letVal hc₂ hp))
         · rcases ih _ _ _ _ _ _ lt_calls' e3 rfl _ (k + 1) B rfl (hb.mono (ext1.trans ext2))
-            (Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) ha)
+            (repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) ha)
             (hv.mono (ext1.trans ext2)) h₂ (ext4.trans ext) x h1 with hv' | ⟨hf', hne⟩ | hp
           · exact Or.inl hv'
           · exact Or.inr (Or.inl ⟨.letBody hc₂ hf', hne⟩)
@@ -224,13 +224,13 @@ theorem subst_const_cells (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat →
         have hnew := ext.getElem?_eq (snoc_cell (h := m₂)
           (x := .construct "KernelTypes::KExprNode" "Proj" [xs, .field i, r₁]))
         have hc₂ := (ext1.trans (ext2.trans ext)).getElem?_eq hcell
-        have ra₂ := Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans (ext2.trans ext)) ra
+        have ra₂ := repAddress64Ref_heapMono₂ addrTy (ext1.trans (ext2.trans ext)) ra
         rcases addrIn_proj_inv hnew hin with h1 | h1
-        · have e' : s = x := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra₂ h1
+        · have e' : s = x := repAddress64Ref_inj ra₂ h1
           subst e'
           exact Or.inr (Or.inr (.head hc₂ ra₂))
         · rcases ih _ _ _ _ _ _ lt_calls' e1 rfl _ k Es rfl (hes.mono ext0)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext0 ha) (hv.mono ext0) h₂ (ext2.trans ext) x h1
+            (repAddress64Ref_heapMono₂ addrTy ext0 ha) (hv.mono ext0) h₂ (ext2.trans ext) x h1
             with hv' | ⟨hf', hne⟩ | hp
           · exact Or.inl hv'
           · exact Or.inr (Or.inl ⟨.projArg hc₂ hf', hne⟩)

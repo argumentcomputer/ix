@@ -93,8 +93,8 @@ private theorem convert_inductive_ne_axiom {a₁ a₂ a₃ a₄ a₅ a₆ a₇ a
 /-- **`Ingress::get_ci` returning an axiom value loaded an axiom record**: the run hashed fewer
 than `2^32` bytes at the address, which decode exactly to a record whose info is an axiom, and
 the safety field of the returned value is the axiom's unsafe flag. -/
-theorem get_ci_axiom_record {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap F}
-    {calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+theorem get_ci_axiom_record {a : Address64} {x_addr r : SourceValue F} {h h' : Heap F}
+    {calls : List (Call F)} (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls)
     {nl ty u : SourceValue F}
     (hld : loadValue h' r = .ok (.construct "KernelTypes::KConstantInfo" "Axiom" [nl, ty, u])) :

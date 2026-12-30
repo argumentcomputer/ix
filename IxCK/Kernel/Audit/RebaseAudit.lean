@@ -36,15 +36,15 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Checker.Rebase, `IxCK.Ke
 
 /-! ## Syntactic, roundtrip, and scope-bound theorems -/
 
-/-- info: 'Ix.Kernel.unrebaseFvars_rebaseFvars' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Kernel.unrebaseFvars_rebaseFvars' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.unrebaseFvars_rebaseFvars
 
-/-- info: 'Ix.Kernel.rebaseFvars_unrebaseFvars' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Kernel.rebaseFvars_unrebaseFvars' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.rebaseFvars_unrebaseFvars
 
-/-- info: 'Ix.Kernel.fvarRange_rebaseFvars_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Kernel.fvarRange_rebaseFvars_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.fvarRange_rebaseFvars_le
 
@@ -52,11 +52,11 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Checker.Rebase, `IxCK.Ke
 #guard_msgs in
 #print axioms Ix.Kernel.hasFvar_false_iff
 
-/-- info: 'Ix.Kernel.WScoped_rebaseFvars' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Kernel.WScoped_rebaseFvars' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.WScoped_rebaseFvars
 
-/-- info: 'Ix.Kernel.WScoped_unrebaseFvars' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Kernel.WScoped_unrebaseFvars' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.WScoped_unrebaseFvars
 

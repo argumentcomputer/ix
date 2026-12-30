@@ -70,7 +70,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Section 1: Pinned 4-hop `lean-tiling2-v1` outer VK digests -/
 
@@ -184,7 +184,7 @@ def verifyEp1Tiling2ZkBalancedPinnedSpec (bs : ByteArray) : Bool :=
 /-- **Exact semantic equality (`compact`, 4-hop key-pinned and strict)**:
 `verifyEp1Tiling2CompactPinned` accepts `bs` iff `bs` decodes to
 `(vkBytes, claimsBytes, compactBytes)` with
-`CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest` and
+`Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest` and
 `OuterCompact.outerAcceptsStrict false "compact" vkBytes claimsBytes compactBytes = true`. -/
 theorem verifyEp1Tiling2CompactPinned_eq :
     ∀ bs : ByteArray, verifyEp1Tiling2CompactPinned bs = verifyEp1Tiling2CompactPinnedSpec bs := by
@@ -201,7 +201,7 @@ theorem verifyEp1Tiling2CompactPinned_eq :
 /-- **Exact semantic equality (`balanced`, 4-hop key-pinned and strict)**:
 `verifyEp1Tiling2BalancedPinned` accepts `bs` iff `bs` decodes to
 `(vkBytes, claimsBytes, compactBytes)` with
-`CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest` and
+`Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest` and
 `OuterCompact.outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true`. -/
 theorem verifyEp1Tiling2BalancedPinned_eq :
     ∀ bs : ByteArray, verifyEp1Tiling2BalancedPinned bs = verifyEp1Tiling2BalancedPinnedSpec bs := by

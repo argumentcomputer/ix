@@ -207,7 +207,7 @@ private theorem quot_refs_ok_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
     ∀ (i : Nat) {idxs : List Nat} {rc rp used r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)}, i + refs.length < 8589934592 →
       RCLimRep t bAddr lim h rc →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs rp →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs rp →
       RepSortedIdxFrom h idxs i used →
       ObsFn Obs.W "KernelClaim::quot_refs_ok" [rc, rp, used, .field (i : F)] h r h' cs →
       ∀ j, (hj : j < refs.length) → i + j ∈ idxs →
@@ -217,9 +217,8 @@ private theorem quot_refs_ok_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
   | cons a rest ih =>
     intro i idxs rc rp used r h h' cs hb hrc hr hi ev
     match Obs.«KernelClaim::quot_refs_ok».obs ev with
-    | .Nil (ld_bolbylmd := ld) .. => cases Lib.rep_nil_of_load hr ld
-    | .Cons (m_sszfdvej := mSeg) (ld_bolbylmd := ld) (ev_ahqcgauk := evPop)
-        (sg_opqpxwys := seg) (op_gskedpnl := op) (ev_rajcapyd := evr) .. =>
+    | .Nil ld _ _ _ => cases Lib.rep_nil_of_load hr ld
+    | .Cons _ _ _ _ _ _ _ mSeg _ _ _ ld evPop seg op evr _ =>
       obtain ⟨_, _, he, ha, hrest⟩ := Lib.rep_cons_of_load hr ld
       injection he with he1 he2
       subst he1 he2
@@ -227,10 +226,9 @@ private theorem quot_refs_ok_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
       have hseg : Heap.Extends h mSeg ∧ (i ∈ idxs →
           Typing.Covered t a ∨ ∃ ro, quotRole ro = true ∧ t.addressOf? ro = some a) := by
         match seg with
-        | .other (hne_yeueqpng := hn) (he_eemargwo := hh) .. =>
+        | .other hn _ hh _ =>
           exact ⟨hh ▸ Heap.Extends.refl _, fun hm => (hn (hiff.mpr hm)).elim⟩
-        | .n1 (ev_akfsjgww := evw) (ev_ovoaytiw := evq)
-            (op_veoctrkq := opAdd) (heq_cbhcrbea := heq1) (he_glsulvqd := hh) .. =>
+        | .n1 _ _ _ _ _ _ _ _ evw evq opAdd heq1 _ hh _ =>
           obtain ⟨rfl, hw⟩ := addr_walked_role_lim_spec hrc ha evw
           obtain ⟨rfl, hq⟩ := addr_quot_bound_lim_spec hrc ha evq
           refine ⟨by rw [hh], fun _ => ?_⟩
@@ -512,10 +510,10 @@ theorem TopWalkCore.inertClause {calls : List (Call F)} {bAddr : _root_.Address}
 the context at `lim`. Its specification at a limit turns it into `TopWalkCore`. -/
 def EnvWalkRun (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (bAddr : _root_.Address)
     (seeds : List _root_.Address) (lim : Option Nat) : Prop :=
-  ∃ (as : List Bytes.Address) (h₁ h₂ : Heap F) (x_rc x_leaves v₁ : SourceValue F)
+  ∃ (as : List Address64) (h₁ h₂ : Heap F) (x_rc x_leaves v₁ : SourceValue F)
     (cs₁ : List (Call F)),
     seeds ≠ [] ∧ as.map ixAddr = seeds ∧ RCLimRep t bAddr lim h₁ x_rc ∧
-    RepList addrListEnum (Bytes.RepAddressRef addrTy) h₁ as x_leaves ∧
+    RepList addrListEnum (RepAddress64Ref addrTy) h₁ as x_leaves ∧
     ObsFn W "KernelClaim::walk_leaves_owned" [x_rc, x_leaves] h₁ v₁ h₂ cs₁ ∧
     (⟨"KernelClaim::walk_leaves_owned", [x_rc, x_leaves], h₁⟩ : Call F) ∈ calls ∧
     (∀ cl ∈ cs₁, cl ∈ calls)

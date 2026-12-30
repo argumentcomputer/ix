@@ -70,9 +70,9 @@ open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.Aggr.RelativizedRom Ix.Cert.Aggr.FixedCheckM
 open Ix.Cert.MultiStark.Pinned
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
 
 /-! ## 1. Post-Setup Relativized Interface and Experiments -/
 
@@ -515,7 +515,7 @@ theorem twoKeyWeakM_gated_relativized_pcd_afterSetup_bits_123
     hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   have hSimDep := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hSim.gate g)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hSim.gate g)
   have hcore := relativized_pcd_sound_afterSetup_of_sim_load (R := R)
     (Leaf := fun _ => IsVmNode kA kV) (Holds := Holds) (Witnessed := Witnessed)
     (M := 2 ^ 256) (by positivity) (fun _ => card_digest.ge)
@@ -607,7 +607,7 @@ theorem twoKeyWeakM_gated_relativized_pcd_afterSetup_logged_bits_123
     hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   have hSimDep := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hSim.gate g)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hSim.gate g)
   have hcore := relativized_pcd_sound_afterSetup_logged_of_sim_load (R := R)
     (Leaf := fun _ => IsVmNode kA kV) (Holds := Holds) (Witnessed := Witnessed)
     hRel hSimDep hAcc TreeFails d hNotFails adv hQ root hW

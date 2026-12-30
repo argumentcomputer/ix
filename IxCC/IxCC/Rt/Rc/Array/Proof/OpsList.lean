@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.OpsCopySlice
+import IxCC.Rt.Rc.Array.Proof.OpsGrow
 
 /-! # List conversion, specified (packed arrays)
 

@@ -48,7 +48,7 @@ def getOption : GetM (Option Address) := do
 def check (s : Statement) : Except String Unit := do
   let parts := match s.kind with | .logical => #[] | .tiered l t => l.toArray ++ t.toArray
   for a in #[s.hostSpecDigest, s.bindingHash, s.contentRoot] ++ s.main.toArray ++ parts do
-    unless a.hash.size == 32 do throw "host statement: address width is not 32 bytes"
+    unless a.hash.size == 64 do throw "host statement: address width is not 64 bytes"
 
 /-- IXHC,version1,object4,kind,policy,digests,content root,main,then tier roots.
 Fixed widths and option tags preserve the distinction between none and zero. -/

@@ -42,7 +42,7 @@ set_option linter.unusedVariables false
 /-- **The constructor family the loop loads, at a stage keying `κ`**: as `CtorLoadAtIndex`, with
 the stored constructor's value represented exactly under `κ` (its name is not part of that
 representation); the raw type keeps the table's keying, under which the raw scans read it. -/
-def StagedCtorLoads (κ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable) (b₀ : Bytes.Address)
+def StagedCtorLoads (κ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable) (b₀ : Address64)
     (nP : Nat) (indIndex : F) (cs_root : List (Call F)) (ctors ctorsA : List (KConstantVal × Nat))
     (ctorRawTypes : List KExpr) : Prop :=
   ctorsA.length = ctors.length ∧
@@ -52,19 +52,19 @@ def StagedCtorLoads (κ : _root_.Address → KKey) (t : Ix.Kernel.RoleTable) (b�
     IxVM.Consistency.ValStored cvCa₀ c.1 ∧
     ∀ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)),
       (∀ x ∈ cs, x ∈ cs_root) →
-      Bytes.RepAddressRef addrTy h b₀ bp →
+      RepAddress64Ref addrTy h b₀ bp →
       ObsFn W "Ingress::get_ci_cprj" [bp, .field indIndex, .field (j : F)] h ptr h' cs →
-      ∃ (nl cty cblk cnp cnf : SourceValue F) (b_c : Bytes.Address),
+      ∃ (nl cty cblk cnp cnf : SourceValue F) (b_c : Address64),
         loadValue h' ptr = .ok (.construct kciEnum "Ctor"
           [nl, cty, cblk, .field indIndex, .field (j : F), cnp, cnf, .field 0]) ∧
-        Bytes.RepAddressRef addrTy h' b_c cblk ∧
+        RepAddress64Ref addrTy h' b_c cblk ∧
         ixAddr b_c = ixAddr b₀ ∧
         (∀ d Γ, RawTmExact (keyOf t) d Γ h' 0
           (ctorRawTypes.getD j default) (posOf cvCa₀.levelParams cvCa₀.type) cty) ∧
         ValRepExact κ h' nl cty cvCa₀ ∧ cnp = .field (nP : F) ∧ cnf = .field (c.2 : F)
 
 /-- The table-keyed family is the family at the table's keying. -/
-theorem CtorLoadAtIndex.staged {t : Ix.Kernel.RoleTable} {b₀ : Bytes.Address} {nP : Nat}
+theorem CtorLoadAtIndex.staged {t : Ix.Kernel.RoleTable} {b₀ : Address64} {nP : Nat}
     {indIndex : F} {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
     (h : CtorLoadAtIndex t b₀ nP indIndex cs_root ctors ctorsA ctorRawTypes) :
@@ -86,7 +86,7 @@ record context of the run (`Ingress.traceRecordCtx`). At a structure-like propos
 those of the classifier's field loop, with its run data (module docstring). -/
 theorem native_ctor_staged_runs_checked (hLevels : IxVM.Consistency.Levels)
     {cS : ScopedCtx} (hall : ∀ call, cS.allowed call) {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {lps : List LevelParam}
+    {b₀ : Address64} {T : KKey} {lps : List LevelParam}
     {nP nIdx : Nat} {ta : KExpr} {resSort ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
@@ -117,7 +117,7 @@ theorem native_ctor_staged_runs_checked (hLevels : IxVM.Consistency.Levels)
       Good cS.toCtx cs →
       RCRep cS.t cS.lim h rc →
       Tm cS.κ 0 (fun _ => default) h 0 ta pta →
-      Bytes.RepAddressRef addrTy h b₀ bp →
+      RepAddress64Ref addrTy h b₀ bp →
       RepKLevel h ind_lvl pind →
       ObsFn W "KernelCheck::check_inductive_shape_ctors"
         [rc, pta, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),
@@ -177,7 +177,7 @@ theorem native_ctor_staged_runs_checked (hLevels : IxVM.Consistency.Levels)
           hshape_ctors hno_proj_T hstore₁ hef₁ loads rawFacts hpeer₁
           m (j + 1) (by omega) (fun x hx => hsub x (by simp [hc, hx])) hg_rec
           (hrc.mono e_to_rec) (hta.mono e_to_rec)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_to_rec hbp)
+          (repAddress64Ref_heapMono₂ addrTy e_to_rec hbp)
           (repKLevel_heapMono₂ e_to_rec hpind) ev_rec
       obtain ⟨c_j, cvCa₀, hc_j, hcA_j, hvs_j, hload_j⟩ := hcload.2 j (by omega)
       have hc_mem : c_j ∈ ctors := List.mem_of_getElem? hc_j
@@ -252,7 +252,7 @@ theorem native_ctor_staged_runs_checked (hLevels : IxVM.Consistency.Levels)
             hlps hlps_lt (by omega) (by omega) hpeer₁ rawFacts
             hg_rt (Ingress.traceRecordCtx_coverage cS.toCtx (fun x hx => hsub x (by simp [hc, hx])))
             (hcty_raw_m34.mono e_from_m34_to_m430) hnp_ca
-            (Bytes.repAddressRef_heapMono₂ addrTy e_to_rt hbp) ev_rt
+            (repAddress64Ref_heapMono₂ addrTy e_to_rt hbp) ev_rt
         obtain ⟨fvsP, crest, xFvs, idxArgs, hopP, hopF, hopAll, hidx_len⟩ :=
           ctor_openPis_residual hstrip_c hes_len
         have hres_ca : cvCa₀.type.constsResolve cS.env = true := by
@@ -337,7 +337,7 @@ theorem native_ctor_staged_runs_checked (hLevels : IxVM.Consistency.Levels)
               (Ingress.traceRecordCtx_coverage cS.toCtx
                 (fun x hx => hsub x (by simp [hc, hc_sg, hx])))
               (hcty_raw_m34.mono e_from_m34_to_m546) hnp_ca hstR_c hstrip_c
-              (Bytes.repAddressRef_heapMono₂ addrTy e_to_pos hbp) ev_pos,
+              (repAddress64Ref_heapMono₂ addrTy e_to_pos hbp) ev_pos,
               ev_pos.heap_extends⟩
         refine ⟨sorts_j :: sortss_rest, by simp [hlen_rest], fun t_idx ht => ?_⟩
         cases t_idx with
@@ -364,7 +364,7 @@ theorem native_ctor_staged_runs_checked (hLevels : IxVM.Consistency.Levels)
 data of the classifier's field loop at a structure-like proposition. -/
 theorem native_ctor_staged_checked (hLevels : IxVM.Consistency.Levels)
     {cS : ScopedCtx} (hall : ∀ call, cS.allowed call) {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {lps : List LevelParam}
+    {b₀ : Address64} {T : KKey} {lps : List LevelParam}
     {nP nIdx : Nat} {ta : KExpr} {resSort ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
@@ -393,7 +393,7 @@ theorem native_ctor_staged_checked (hLevels : IxVM.Consistency.Levels)
     (subset : ∀ call ∈ cs, call ∈ cs_root) (good : Good cS.toCtx cs)
     (roleContext : RCRep cS.t cS.lim h rc)
     (formerRep : Tm cS.κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef addrTy h b₀ bp)
+    (blockRep : RepAddress64Ref addrTy h b₀ bp)
     (sortRep : RepKLevel h ind_lvl pind)
     (observed : ObsFn W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),
@@ -415,7 +415,7 @@ theorem native_ctor_staged_checked (hLevels : IxVM.Consistency.Levels)
 /-- **The whole constructor loop at the constructor stage**, from its first slot. -/
 theorem native_ctor_staged (hLevels : IxVM.Consistency.Levels)
     {cS : ScopedCtx} (hall : ∀ call, cS.allowed call) {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {lps : List LevelParam}
+    {b₀ : Address64} {T : KKey} {lps : List LevelParam}
     {nP nIdx : Nat} {ta : KExpr} {resSort ind_lvl : KLevel}
     {cs_root : List (Call F)} {ctors ctorsA : List (KConstantVal × Nat)}
     {ctorRawTypes : List KExpr}
@@ -444,7 +444,7 @@ theorem native_ctor_staged (hLevels : IxVM.Consistency.Levels)
     (subset : ∀ call ∈ cs, call ∈ cs_root) (good : Good cS.toCtx cs)
     (roleContext : RCRep cS.t cS.lim h rc)
     (formerRep : Tm cS.κ 0 (fun _ => default) h 0 ta pta)
-    (blockRep : Bytes.RepAddressRef addrTy h b₀ bp)
+    (blockRep : RepAddress64Ref addrTy h b₀ bp)
     (sortRep : RepKLevel h ind_lvl pind)
     (observed : ObsFn W "KernelCheck::check_inductive_shape_ctors"
       [rc, pta, .field (nP : F), .field (nIdx : F), .field (ctors.length : F),

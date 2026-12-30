@@ -50,8 +50,8 @@ Zero `sorry`, zero `admit`, zero custom axioms, zero `native_decide`, zero `bv_d
 namespace Ix.Cert.ProgramBridge.ClosedLinks
 
 open Aiur.MultiStarkSpec
-open CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp checkCertiFriPlainOk)
 open Ix.Cert.MultiStark.FormalKey (toFelt rowEval CircuitRefines KeyGraphRefinesLowering
   prepIndices planKeyCheck fixedTablesCheck fixedMapsOf romWidthsOfPlan callableIndexOf
@@ -514,7 +514,7 @@ theorem permBijectionFast_perm {n : Nat} {idxs inv : List Nat}
 
 /-- `O(L log N)` `BinTrie`-backed lookup permutation matcher against `lt = braunTrie inp.lookups`. -/
 def checkLookupPermFast (nt : BinTrie (Node Goldilocks)) (lt : BinTrie (AirLookup Fp)) :
-    List CertiFri.Stark.Lookup → List (Nat × LookupCert) → Bool
+    List Cryptix.CertiFRI.Stark.Lookup → List (Nat × LookupCert) → Bool
   | [], [] => true
   | lk :: lks, (idx, lc) :: cs =>
     match lt.get idx with
@@ -530,7 +530,7 @@ private theorem checkLookupPermFast_map_eq {R : Type} [CommRing R] {ι : Goldilo
     {nodes : Array (Node Goldilocks)} (hnodes : nodes.toList.length ≤ 2 ^ BIN_TRIE_DEPTH)
     (ht : topoOk nodes = true)
     {inpLookups : List (AirLookup Fp)} (hlk : inpLookups.length ≤ 2 ^ BIN_TRIE_DEPTH) :
-    ∀ {lks : List CertiFri.Stark.Lookup} {cs : List (Nat × LookupCert)},
+    ∀ {lks : List Cryptix.CertiFRI.Stark.Lookup} {cs : List (Nat × LookupCert)},
       checkLookupPermFast (braunTrie nodes.toList) (braunTrie inpLookups) lks cs = true →
       lks.map (fun lk =>
           ((sweep ι nodes v).getD lk.multiplicity 0,
@@ -561,7 +561,7 @@ private theorem checkLookupPermFast_sound {R : Type} [CommRing R] {ι : Goldiloc
     {nodes : Array (Node Goldilocks)} (hnodes : nodes.toList.length ≤ 2 ^ BIN_TRIE_DEPTH)
     (ht : topoOk nodes = true)
     {inpLookups : List (AirLookup Fp)} (hlk : inpLookups.length ≤ 2 ^ BIN_TRIE_DEPTH)
-    {lks : List CertiFri.Stark.Lookup} {cs : List (Nat × LookupCert)}
+    {lks : List Cryptix.CertiFRI.Stark.Lookup} {cs : List (Nat × LookupCert)}
     {inv : List Nat} (hperm : permBijectionFast inpLookups.length (cs.map Prod.fst) inv = true)
     (hc : checkLookupPermFast (braunTrie nodes.toList) (braunTrie inpLookups) lks cs = true) :
     (lks.map fun lk =>
@@ -869,11 +869,11 @@ theorem fixedTableSem_of_semLowering {psrc : Aiur.Circuit.System Fp}
         tables.toList.map (Prod.snd ∘ fun t : Table => (t.width, t.height)) from hT,
       ← List.map_take, List.countP_map]
     rfl
-  have hrows : CertiFri.Exec.Stark.fixedRows (fixedTrace sys tables) (fns.length + i) =
+  have hrows : Cryptix.CertiFRI.Exec.Stark.fixedRows (fixedTrace sys tables) (fns.length + i) =
       tables[i].rows := by
     have hci' : fns.length + i < sys.circuits.size := by rw [hsc, Array.size_map]; exact hci
     rw [fixedTrace_eq]
-    unfold CertiFri.Exec.Stark.fixedRows
+    unfold Cryptix.CertiFRI.Exec.Stark.fixedRows
     rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
       List.getElem?_range hci', Option.map_some, Option.getD_some]
     simp only [hsome, ↓reduceIte]
@@ -1846,9 +1846,9 @@ structure KeyStructuralFacts (key : Key) (sys : System Goldilocks Digest)
   toPinnedSystemEq : key.toPinnedSystem = some sys
   wireOk : key.wireOk = true
   keyCheck : key.check = true
-  pinnedSysOk : CertiFri.Stark.KeyChecks.pinnedSysOk
+  pinnedSysOk : Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk
     (Ix.Cert.MultiStark.Pinned.aiurProfile key) .binary sys false true = true
-  pinnedGateOk : CertiFri.Stark.KeyChecks.pinnedGateOk
+  pinnedGateOk : Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk
     (Ix.Cert.MultiStark.Pinned.aiurProfile key) sys = true
   keyOk : Ix.Cert.MultiStark.Pinned.keyOk key = true
   keyedBaseOk : Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true
@@ -2048,7 +2048,7 @@ abbrev ns (a b : Nat) : Node Goldilocks := .sub a b
 abbrev nm (a b : Nat) : Node Goldilocks := .mul a b
 abbrev nn (a : Nat) : Node Goldilocks := .neg a
 
-abbrev klk (m : Nat) (args : Array Nat) : CertiFri.Stark.Lookup := ⟨m, args⟩
+abbrev klk (m : Nat) (args : Array Nat) : Cryptix.CertiFRI.Stark.Lookup := ⟨m, args⟩
 
 abbrev ec (n : Nat) : AirExpr Fp := .const (n : Fp)
 abbrev em (c : Nat) : AirExpr Fp := .main c

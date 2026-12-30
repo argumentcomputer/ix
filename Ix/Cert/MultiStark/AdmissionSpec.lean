@@ -3048,7 +3048,7 @@ end Ix.Cert.MultiStark.AdmissionSpec
 
 /-! ## Axiom Fences -/
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.nonneg_add_no_wrap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.nonneg_add_no_wrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.nonneg_add_no_wrap
 
 /-- info: 'Ix.Cert.MultiStark.AdmissionSpec.nonneg_mul_no_wrap' does not depend on any axioms -/
@@ -3060,7 +3060,9 @@ end Ix.Cert.MultiStark.AdmissionSpec
 /-- info: 'Ix.Cert.MultiStark.AdmissionSpec.weighted_batch_send_sum_no_wrap' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.weighted_batch_send_sum_no_wrap
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.KeyAdmitted_no_forbidden_memseg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.KeyAdmitted_no_forbidden_memseg' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs(whitespace := lax) in #print axioms Ix.Cert.MultiStark.AdmissionSpec.KeyAdmitted_no_forbidden_memseg
 
 /-- info: 'Ix.Cert.MultiStark.AdmissionSpec.disjoint_bool_add_bool' does not depend on any axioms -/
@@ -3069,29 +3071,37 @@ end Ix.Cert.MultiStark.AdmissionSpec
 /-- info: 'Ix.Cert.MultiStark.AdmissionSpec.activated_complement_bool' does not depend on any axioms -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.activated_complement_bool
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.exhaustive_bool_sum_bool
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.goldilocks_p_dvd_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.goldilocks_p_dvd_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.goldilocks_p_dvd_mul
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.uniform_bool_sum_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.uniform_bool_sum_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.uniform_bool_sum_zero
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.self_annihilating_bool_sum_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.self_annihilating_bool_sum_zero' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.self_annihilating_bool_sum_zero
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.step0_bool_sum_zero_forcing' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.step0_bool_sum_zero_forcing' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.step0_bool_sum_zero_forcing
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.one_le_circuitRowWeight
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull_of_memseg_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull_of_memseg_some' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.circuitHasUnsegmentedRomPull_of_memseg_some
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_unsegmentedRom_one_shard' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_unsegmentedRom_one_shard' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_unsegmentedRom_one_shard
 
-/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.AdmissionSpec.PreambleAdmitted_spec

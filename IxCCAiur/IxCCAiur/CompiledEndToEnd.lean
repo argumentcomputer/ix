@@ -18,7 +18,7 @@ set_option autoImplicit false
 namespace IxCC.AiurBackend.CompiledEndToEnd
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -109,7 +109,7 @@ theorem compiled_recursive_package_native_bound {front : Driver.Front} {i : Nat}
     {cert : CompiledCertOf c.linked.prepared.environment.source
       "MultiStark::verify_multi_stark_proof" id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes : ByteArray}
     {pinnedPkgDigest pinnedVkDigest : Ixon.Address}
     (hb : buildExportedOf c.linked.prepared.environment.source
@@ -162,7 +162,7 @@ theorem compiled_aggregation_package_native_bound {front : Driver.Front} {i : Na
     {cert : CompiledCertOf c.linked.prepared.environment.source
       AggrStreamABI.Entry.envelope.publicName id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes : ByteArray}
     {pinnedPkgDigest pinnedVkDigest : Ixon.Address}
     (hb : buildExportedOf c.linked.prepared.environment.source

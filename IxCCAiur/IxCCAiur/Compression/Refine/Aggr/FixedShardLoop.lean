@@ -18,7 +18,7 @@ open Aiur.Generic.Derive MultiStarkSource.Derive in
 run_cmd do
   let all := ["FixedIxvmKey::verify_shards_fixed"]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => all.contains f.name
   unless selected.length == all.length do throwError "missing fixed shard loop function"

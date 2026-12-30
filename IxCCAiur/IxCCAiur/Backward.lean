@@ -781,7 +781,7 @@ private theorem evalExprN_of_openSource {world : World F} {calls : Aiur.Generic.
     | solve | apply EvalExitN.matchBody <;> assumption
     | solve | apply EvalArgsExitN.head; assumption
     | solve | apply EvalArgsExitN.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 private theorem evalExitN_of_openSource {world : World F} {calls : Aiur.Generic.CallRelation F}
     {d : Nat}
@@ -805,7 +805,7 @@ private theorem evalExitN_of_openSource {world : World F} {calls : Aiur.Generic.
     | solve | apply EvalExitN.matchBody <;> assumption
     | solve | apply EvalArgsExitN.head; assumption
     | solve | apply EvalArgsExitN.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 /-- Convert a call-depth-bounded `Aiur.Generic.OpenSource.EvalFnBounded` derivation
 directly into `EvalFnN` at the exact same call depth `d`. -/

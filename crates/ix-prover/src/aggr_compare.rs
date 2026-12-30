@@ -32,11 +32,10 @@ use serde_json::{Value, json};
 
 use crate::{
   Field,
-  aggregate::AGGR_ENTRY,
+  aggregate::{AGGR_ENTRY, AGGR_V7_MAGIC, IXVM_V7_MAGIC},
   codegen,
   protocol::atomic_json,
   system::{ProtocolParameters, System},
-  tools::IXVM_MAGIC,
 };
 
 const USAGE: &str = "usage:\n  \
@@ -388,8 +387,23 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
     .map_err(|e| format!("read {}: {e}", cfg.vk.display()))?;
   let raw_proof_file = std::fs::read(&cfg.proof)
     .map_err(|e| format!("read {}: {e}", cfg.proof.display()))?;
-  let leaf_proof =
-    raw_proof_file.strip_prefix(IXVM_MAGIC).unwrap_or(&raw_proof_file);
+  if raw_proof_file.starts_with(b"IXAIUR2\0")
+    || raw_proof_file.starts_with(b"IXAGGR2\0")
+    || raw_proof_file.starts_with(b"IXSTARK6\0")
+    || raw_proof_file.starts_with(&[0xF8, 0x00, 0x00, 0x06])
+  {
+    return Err(crate::output::retired_v6_proof_error());
+  }
+  if raw_proof_file.starts_with(IXVM_V7_MAGIC)
+    || raw_proof_file.starts_with(AGGR_V7_MAGIC)
+    || raw_proof_file.starts_with(b"IXV7VM0\0")
+  {
+    return Err(
+      "aggr-compare is a legacy v6 tool and does not accept Pure Protocol v7 magic prefixes (IXV7LF0/IXV7AG0/IXV7VM0)"
+        .into(),
+    );
+  }
+  let leaf_proof = raw_proof_file.as_slice();
   let leaf_claims = std::fs::read(&cfg.claims)
     .map_err(|e| format!("read {}: {e}", cfg.claims.display()))?;
   let (verify_idx, claim_digest) = parse_single_ixvm_claim(&leaf_claims)?;
@@ -622,7 +636,23 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
   {
     let wp_raw =
       std::fs::read(wp).map_err(|e| format!("read {}: {e}", wp.display()))?;
-    let wp_bytes = wp_raw.strip_prefix(IXVM_MAGIC).unwrap_or(&wp_raw);
+    if wp_raw.starts_with(b"IXAIUR2\0")
+      || wp_raw.starts_with(b"IXAGGR2\0")
+      || wp_raw.starts_with(b"IXSTARK6\0")
+      || wp_raw.starts_with(&[0xF8, 0x00, 0x00, 0x06])
+    {
+      return Err(crate::output::retired_v6_proof_error());
+    }
+    if wp_raw.starts_with(IXVM_V7_MAGIC)
+      || wp_raw.starts_with(AGGR_V7_MAGIC)
+      || wp_raw.starts_with(b"IXV7VM0\0")
+    {
+      return Err(
+        "aggr-compare is a legacy v6 tool and does not accept Pure Protocol v7 magic prefixes (IXV7LF0/IXV7AG0/IXV7VM0)"
+          .into(),
+      );
+    }
+    let wp_bytes = wp_raw.as_slice();
     let wc_bytes =
       std::fs::read(wc).map_err(|e| format!("read {}: {e}", wc.display()))?;
     let wrong_k0_streams = streams::wrap_with_mode(

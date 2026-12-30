@@ -22,9 +22,9 @@ root message of `verify_claim(d)` follows from the key-graph theorems:
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping

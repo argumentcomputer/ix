@@ -1,4 +1,5 @@
 import IxCCAiur.CertifiedBindings23Concrete
+import Batteries.Tactic.OpenPrivate
 
 /-! # FIR byte operations in the linked stream program
 
@@ -12,7 +13,7 @@ namespace IxCC.AiurBackend.StreamBytes
 
 open IxCC.Fir (Program FunId Fun CtorInfo Val Code Arg Env)
 open CertifiedBindings23Concrete CodecBytesBoundSound
-open private IxCC.AiurBackend.BigNatWholeProof.evalRhs_w8_toNat from IxCCAiur.BigNatWholeProof
+open private IxCC.AiurBackend.BigNatWholeProof.evalRhs_w8_toNat from IxCCAiur.BigNatWholePrim
 
 def crumbsCode (out : CtorInfo) : Code :=
   .bind 1 (.prim (.word .w8 .toNat) [.var 0]) <|
@@ -138,7 +139,6 @@ private theorem compareAux {P : Program} {k : Nat} {J : List IxCC.Fir.JEntry}
       apply firEval_ret_var
       rw [IxCC.Src.NatMap.get?_insert_self]
       congr 2
-      exact Bool.eq_iff_iff.mpr (by simp [Nat.beq_eq])
     rw [branch (b := Nat.beq (nsA[7 - n]'hidxA) (nsB[7 - n]'hidxB)) hp
           (by simp [IxCC.Src.NatMap.get?_insert_self])]
     cases heq : Nat.beq (nsA[7 - n]'hidxA) (nsB[7 - n]'hidxB) with

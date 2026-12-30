@@ -1,0 +1,12 @@
+[package]
+name = "blackquartz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blake2b_simd = "1"
+getrandom = "0.3"
+
+[lints]
+workspace = true

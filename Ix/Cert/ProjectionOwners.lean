@@ -26,14 +26,14 @@ open Ix.Cert.BlockLayout (ResultShape ProjectsTo Built)
 /-! ## The rows of a compiled block -/
 
 /-- The canonical sharing keeps a block's info a block's. -/
-theorem built_muts {limits : Ix.Sharing.Exact.Limits} {ms : Array Ixon.MutConst} {refs : Array Address}
+theorem built_muts {limits : Ix.CompileM.Limits} {ms : Array Ixon.MutConst} {refs : Array Address}
     {univs : Array Ixon.Univ} {out : Ixon.Constant}
     (ran : buildConstantWithSharing limits (.muts ms) refs univs = .ok out) : ∃ ms', out.info = .muts ms' := by
   have erased := (SharingRoots.build_roots (md := .anon) limits (.muts ms) refs univs out ran).1
-  cases hi : out.info <;> simp_all [SharingRoots.erase, Ix.Sharing.Exact.mapRoots]
+  cases hi : out.info <;> simp_all [SharingRoots.erase, Ix.CompileM.mapRoots]
 
 /-- **A mutual build's rows are its block, or its block is a block record.** -/
-theorem buildMutual_rows {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem buildMutual_rows {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult} {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes payloads metas cache = .ok out) :

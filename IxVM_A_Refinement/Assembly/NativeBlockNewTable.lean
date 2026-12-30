@@ -79,10 +79,10 @@ variable {c : Core.Ctx} {new : List (ConstantInfo .anon)} {B : _root_.Address}
 
 /-- **A constructor load of the new family finds the stored constructor** and represents it. -/
 theorem BlockInstall.newGetCprjFound (hI : BlockInstall c new B cb ind caps)
-    {bp ptr : SourceValue F} {i j : F} {h h' : Heap F} {cs : List (Call F)} {b : Bytes.Address}
+    {bp ptr : SourceValue F} {i j : F} {h h' : Heap F} {cs : List (Call F)} {b : Address64}
     (ev : ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs)
     (hfam : FamNew (appCtx c new).stored new (Core.ixAddr b) (ZMod.val i))
-    (good : Core.Good (appCtx c new) cs) (hb : Bytes.RepAddressRef Core.addrTy h b bp) :
+    (good : Core.Good (appCtx c new) cs) (hb : RepAddress64Ref Core.addrTy h b bp) :
     ∃ ci, (appCtx c new).env.find? ((appCtx c new).stored.κ
         (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j))) = some ci ∧
       Core.CIPtrRep (appCtx c new).stored.κ h' ptr ci := by
@@ -163,12 +163,12 @@ member `0` with no index and one constructor, and a constructor stored at a cons
 the block. -/
 theorem BlockInstall.tableAt (hI : BlockInstall c new B cb ind caps) (hT : BlockTable c new B ind)
     {sap sptr nl ty np u blk : SourceValue F} {h1 h2 : Heap F} {cs1 : List (Call F)}
-    {s b : Bytes.Address} {i : F}
+    {s b : Address64} {i : F}
     (evS : ObsFn Core.W "Ingress::get_ci" [sap] h1 sptr h2 cs1) (gS : Core.Good (appCtx c new) cs1)
-    (hsS : Bytes.RepAddressRef Core.addrTy h1 s sap)
+    (hsS : RepAddress64Ref Core.addrTy h1 s sap)
     (hldS : loadValue h2 sptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]))
-    (hbS : Bytes.RepAddressRef Core.addrTy h2 b blk) (hbB : Core.ixAddr b = B)
+    (hbS : RepAddress64Ref Core.addrTy h2 b blk) (hbB : Core.ixAddr b = B)
     (hi0 : ZMod.val i = 0) {j : Nat} {cvC : ConstantVal .anon} {nP nF : Nat}
     (hctor : (appCtx c new).env.find? ((appCtx c new).stored.κ
       (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF)) :
@@ -228,21 +228,21 @@ theorem BlockInstall.tableAt (hI : BlockInstall c new B cb ind caps) (hT : Block
 /-- **`NewLoads.projTables`.** -/
 theorem BlockInstall.newProjTables (hI : BlockInstall c new B cb ind caps)
     (hT : BlockTable c new B ind) :
-    ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address) (i : F),
+    ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64) (i : F),
       ObsFn Core.W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs →
-      Core.Good (appCtx c new) cs → Bytes.RepAddressRef Core.addrTy h b bp → ip = .field i →
+      Core.Good (appCtx c new) cs → RepAddress64Ref Core.addrTy h b bp → ip = .field i →
       FamNew (appCtx c new).stored new (Core.ixAddr b) (ZMod.val i) →
       Core.ProjPermitted (appCtx c new).stored.κ (Core.iprjAddr (Core.ixAddr b) (ZMod.val i)) →
       (∃ ci, (appCtx c new).env.find? ((appCtx c new).stored.κ
           (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) 0)) = some ci ∧
         Core.CIPtrRep (appCtx c new).stored.κ h' ptr ci) ∧
       ∀ (sap sptr nl ty np u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-        (s : Bytes.Address),
+        (s : Address64),
         ObsFn Core.W "Ingress::get_ci" [sap] h1 sptr h2 cs1 → Core.Good (appCtx c new) cs1 →
-        Bytes.RepAddressRef Core.addrTy h1 s sap →
+        RepAddress64Ref Core.addrTy h1 s sap →
         loadValue h2 sptr =
           .ok (.construct Core.kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]) →
-        Bytes.RepAddressRef Core.addrTy h2 b blk →
+        RepAddress64Ref Core.addrTy h2 b blk →
         ∀ (j : Nat) (cvC : ConstantVal .anon) (nP nF : Nat),
           (appCtx c new).env.find? ((appCtx c new).stored.κ
             (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
@@ -270,7 +270,7 @@ theorem BlockInstall.newProjTables (hI : BlockInstall c new B cb ind caps)
   obtain ⟨v, mid, cs_assert, cs_load, ev_assert, _, ev_load, hcalls⟩ :=
     Obs.«KernelModeled::proj_ctor».obs ev
   have hfound := hI.newGetCprjFound ev_load hfam (good.sub fun cl hcl => by simp [hcalls, hcl])
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy ev_assert.heap_extends hb)
+    (repAddress64Ref_heapMono₂ Core.addrTy ev_assert.heap_extends hb)
   rw [ZMod.val_zero] at hfound
   refine ⟨hfound, ?_⟩
   intro sap sptr nl ty np u blk h1 h2 cs1 s evS gS hsS hldS hbS j cvC nP nF hctor hbind
@@ -280,14 +280,14 @@ theorem BlockInstall.newProjTables (hI : BlockInstall c new B cb ind caps)
 theorem BlockInstall.newProjTablesAt (hI : BlockInstall c new B cb ind caps)
     (hT : BlockTable c new B ind) :
     ∀ (bp sap ptr nl ty np u blk : SourceValue F) (h h' h1 h2 : Heap F)
-      (cs cs1 : List (Call F)) (b s : Bytes.Address) (i : F),
+      (cs cs1 : List (Call F)) (b s : Address64) (i : F),
       ObsFn Core.W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs →
-      Core.Good (appCtx c new) cs → Bytes.RepAddressRef Core.addrTy h b bp →
+      Core.Good (appCtx c new) cs → RepAddress64Ref Core.addrTy h b bp →
       ObsFn Core.W "Ingress::get_ci" [sap] h1 ptr h2 cs1 → Core.Good (appCtx c new) cs1 →
-      Bytes.RepAddressRef Core.addrTy h1 s sap →
+      RepAddress64Ref Core.addrTy h1 s sap →
       loadValue h2 ptr =
         .ok (.construct Core.kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]) →
-      Bytes.RepAddressRef Core.addrTy h2 b blk →
+      RepAddress64Ref Core.addrTy h2 b blk →
       ∀ (j : Nat) (cvC : ConstantVal .anon) (nP nF : Nat),
         (appCtx c new).env.find? ((appCtx c new).stored.κ
           (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
@@ -338,9 +338,9 @@ theorem BlockTable.newProjFire (hT : BlockTable c new B ind) :
 new table. -/
 theorem BlockInstall.newProjCtorTele (hI : BlockInstall c new B cb ind caps)
     (hT : BlockTable c new B ind) :
-    ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Bytes.Address) (i : F),
+    ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (b : Address64) (i : F),
       ObsFn Core.W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs →
-      Core.Good (appCtx c new) cs → Bytes.RepAddressRef Core.addrTy h b bp → ip = .field i →
+      Core.Good (appCtx c new) cs → RepAddress64Ref Core.addrTy h b bp → ip = .field i →
       ∀ (j : Nat) (cvC : ConstantVal .anon) (nP nF : Nat) (tbl : Ix.Kernel.ProjTable .anon),
         (appCtx c new).env.find? ((appCtx c new).stored.κ
           (Core.cprjAddr (Core.ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →

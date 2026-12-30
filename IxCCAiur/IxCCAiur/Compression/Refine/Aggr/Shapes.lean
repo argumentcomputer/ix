@@ -59,8 +59,8 @@ theorem child_range_good {R : RepIface} (L : SliceLeaves R)
     (ob : ObsFn W "Aggregation::aggr_child_range" [key, dv, da, vi, ai, ad] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_child_range».obs ob
-  all_goals try subst cs
-  all_goals good_seg_cced L, hb
+  subst cs
+  good_seg_cced L, hb
 
 theorem bridge_cert_good {R : RepIface} (L : SliceLeaves R)
     {sp bd cc dv da vi ai ad r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -68,7 +68,7 @@ theorem bridge_cert_good {R : RepIface} (L : SliceLeaves R)
       cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_verify_bridge_cert».obs ob
-  all_goals try subst cs
+  all_goals subst cs
   all_goals good_seg_cced L, hb
 
 /-- Assemble `Good` of a call list from `cced_good`, `child_range_good`, `bridge_cert_good`,
@@ -88,55 +88,55 @@ theorem wrap_good {R : RepIface} (L : SliceLeaves R)
     (ob : ObsFn W "Aggregation::aggr_wrap" [kd, dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_wrap».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem pair_good {R : RepIface} (L : SliceLeaves R)
     {lk rk dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_pair" [lk, rk, dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_pair».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem pair_structural_good {R : RepIface} (L : SliceLeaves R)
     {lk rk dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_pair_structural" [lk, rk, dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_pair_structural».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem discharge_binding_good {R : RepIface} (L : SliceLeaves R)
     {kd dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_discharge_binding" [kd, dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_discharge_binding».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem cross_binding_good {R : RepIface} (L : SliceLeaves R)
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_cross_binding" [dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_cross_binding».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem catalog_join_good {R : RepIface} (L : SliceLeaves R)
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_catalog_join" [dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_catalog_join».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem discharge_eval_good {R : RepIface} (L : SliceLeaves R)
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_discharge_eval" [dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_discharge_eval».obs ob
-  all_goals try subst cs
+  all_goals subst cs
   all_goals good_seg L, hb
 
 theorem range_join_good {R : RepIface} (L : SliceLeaves R)
@@ -144,15 +144,15 @@ theorem range_join_good {R : RepIface} (L : SliceLeaves R)
     (ob : ObsFn W "Aggregation::aggr_range_join" [dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_range_join».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 theorem range_root_good {R : RepIface} (L : SliceLeaves R)
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "Aggregation::aggr_range_root" [dv, da, vi, ai, ad, od] h r h' cs)
     (hb : FieldArgsBounded cs callBound) : Good R dv da cs := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_range_root».obs ob
-  all_goals try subst cs
-  all_goals good_seg L, hb
+  subst cs
+  good_seg L, hb
 
 end Refine.Aggr

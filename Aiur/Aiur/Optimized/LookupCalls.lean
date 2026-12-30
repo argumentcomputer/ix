@@ -43,11 +43,11 @@ theorem CallSlot.join_claims {ctx : Context F} {left right : CallSlot ctx}
   rcases left.payload.guard.boolean a valid with l | l
   · rcases right.payload.guard.boolean a valid with r | r
     · simp [CallSlot.claims, CallSlot.join, Payload.join, Guard.join, Scalar.Circuit.ArithExpr.denote, l, r]
-    · rw [CallSlot.claims, if_pos (by simpa [CallSlot.join, Payload.join, Guard.join,
+    · rw [CallSlot.claims, ite_eq_left (by simpa [CallSlot.join, Payload.join, Guard.join,
         Scalar.Circuit.ArithExpr.denote, l] using r), rightMessage r]
       simp [CallSlot.claims, l, r]
   · have r := Guard.exclusive_sound different valid (by rw [l]; exact one_ne_zero)
-    rw [CallSlot.claims, if_pos (by simp [CallSlot.join, Payload.join, Guard.join,
+    rw [CallSlot.claims, ite_eq_left (by simp [CallSlot.join, Payload.join, Guard.join,
       Scalar.Circuit.ArithExpr.denote, l, r]), leftMessage l]
     simp [CallSlot.claims, l, r]
 
@@ -100,8 +100,36 @@ theorem insertCall_claims {ctx : Context F} (right : CallSlot ctx) (calls : List
     · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
         List.Perm.append_left (left.claims a) ih
 
+private def isBranchCall {ctx : Context F} (call : CallSlot ctx) : Bool :=
+  call.payload.guard.scopes.all fun s =>
+    match ctx.logical.scopes[s]? with
+    | some sc => !sc.path.isEmpty
+    | none => false
+
+private theorem callClaims_perm {ctx : Context F} {a : Witness → F} {xs ys : List (CallSlot ctx)}
+    (h : xs.Perm ys) : (callClaims a xs).Perm (callClaims a ys) := by
+  induction h with
+  | nil => exact .nil
+  | cons x _ ih => simpa [callClaims] using List.Perm.append_left (x.claims a) ih
+  | swap x y l =>
+      simp only [callClaims, List.flatMap_cons, ← List.append_assoc]
+      exact List.Perm.append_right _ List.perm_append_comm
+  | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+private theorem partition_perm {α : Type} (p : α → Bool) :
+    ∀ xs : List α, ((xs.partition p).2 ++ (xs.partition p).1).Perm xs
+  | [] => .nil
+  | x :: xs => by
+      have ih := partition_perm p xs
+      simp only [List.partition_eq_filter_filter] at ih ⊢
+      cases hp : p x <;> simp only [List.filter_cons, Function.comp_apply, hp, Bool.not_false,
+        Bool.not_true, ↓reduceIte, Bool.false_eq_true, List.cons_append]
+      · exact List.Perm.cons x ih
+      · exact List.perm_middle.trans (List.Perm.cons x ih)
+
 def mergeCalls {ctx : Context F} (calls : List (CallSlot ctx)) : List (CallSlot ctx) :=
-  calls.foldl (fun acc call => insertCall call acc) []
+  let (branch, root) := calls.partition isBranchCall
+  root ++ branch.foldl (fun acc call => insertCall call acc) []
 
 theorem mergeCalls_claims {ctx : Context F} (calls : List (CallSlot ctx))
     {a : Witness → F} (valid : ctx.Valid a) :
@@ -116,7 +144,22 @@ theorem mergeCalls_claims {ctx : Context F} (calls : List (CallSlot ctx))
       refine (ih (insertCall call acc)).trans ?_
       simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
         List.Perm.append_right (callClaims a rest) (insertCall_claims call acc valid)
-  simpa only [mergeCalls, callClaims, List.flatMap_nil, List.nil_append] using fold calls []
+  unfold mergeCalls
+  dsimp only
+  have h1 : (callClaims a ((calls.partition isBranchCall).2 ++
+      (calls.partition isBranchCall).1.foldl (fun acc call => insertCall call acc) [])).Perm
+      (callClaims a (calls.partition isBranchCall).2 ++
+       callClaims a (calls.partition isBranchCall).1) := by
+    simp only [callClaims, List.flatMap_append]
+    apply List.Perm.append_left
+    simpa only [callClaims, List.flatMap_nil, List.nil_append] using
+      fold (calls.partition isBranchCall).1 []
+  have h2 : callClaims a (calls.partition isBranchCall).2 ++
+      callClaims a (calls.partition isBranchCall).1 =
+      callClaims a ((calls.partition isBranchCall).2 ++ (calls.partition isBranchCall).1) := by
+    simp [callClaims, List.flatMap_append]
+  rw [h2] at h1
+  exact h1.trans (callClaims_perm (partition_perm isBranchCall calls))
 
 theorem emitCalls_claims {ctx : Context F} (calls : List (CallSlot ctx)) (a : Witness → F) :
     (calls.map CallSlot.emit).filterMap (fun send =>
@@ -190,7 +233,7 @@ theorem insertCallGroup_claims {ctx : Context F} (right : CallSlot ctx)
       · rename_i shape different
         have hmap : List.flatMap (fun g => g.merged.claims a) rest =
             callClaims a (rest.map CallGroup.merged) := by
-          simp [callClaims, List.flatMap_map, Function.comp_def]
+          simp [callClaims, List.flatMap_map]
         simp only [groupClaims, List.flatMap_cons, CallGroup.join]
         rw [hmap]
         exact CallSlot.join_across_perm different shape valid
@@ -201,7 +244,8 @@ theorem insertCallGroup_claims {ctx : Context F} (right : CallSlot ctx)
 
 def mergeCallsMin {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx)) :
     List (CallSlot ctx) :=
-  (calls.foldl (fun acc call => insertCallGroup call acc) []).flatMap (CallGroup.select minSize)
+  let (branch, root) := calls.partition isBranchCall
+  root ++ (branch.foldl (fun acc call => insertCallGroup call acc) []).flatMap (CallGroup.select minSize)
 
 theorem mergeCallsMin_claims {ctx : Context F} (minSize : Nat) (calls : List (CallSlot ctx))
     {a : Witness → F} (valid : ctx.Valid a) :
@@ -227,7 +271,92 @@ theorem mergeCallsMin_claims {ctx : Context F} (minSize : Nat) (calls : List (Ca
       simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
         List.Perm.append_right (callClaims a rest) (insertCallGroup_claims call acc valid)
   unfold mergeCallsMin
-  rw [flat]
-  simpa only [groupClaims, List.flatMap_nil, List.nil_append] using fold calls []
+  dsimp only
+  have h1 : (callClaims a ((calls.partition isBranchCall).2 ++
+      ((calls.partition isBranchCall).1.foldl (fun acc call => insertCallGroup call acc) []).flatMap
+        (CallGroup.select minSize))).Perm
+      (callClaims a (calls.partition isBranchCall).2 ++
+       callClaims a (calls.partition isBranchCall).1) := by
+    simp only [callClaims, List.flatMap_append]
+    apply List.Perm.append_left
+    change (callClaims a _).Perm (callClaims a _)
+    rw [flat]
+    simpa only [groupClaims, List.flatMap_nil, List.nil_append] using
+      fold (calls.partition isBranchCall).1 []
+  have h2 : callClaims a (calls.partition isBranchCall).2 ++
+      callClaims a (calls.partition isBranchCall).1 =
+      callClaims a ((calls.partition isBranchCall).2 ++ (calls.partition isBranchCall).1) := by
+    simp [callClaims, List.flatMap_append]
+  rw [h2] at h1
+  exact h1.trans (callClaims_perm (partition_perm isBranchCall calls))
+
+def insertCallDeg1 {ctx : Context F} (right : CallSlot ctx) : List (CallSlot ctx) → List (CallSlot ctx)
+  | [] => [right]
+  | left :: rest =>
+    if left.Compatible right then
+      if different : left.payload.guard.exclusive right.payload.guard = true then
+        if left.payload.canJoinDeg1 right.payload then
+          let joined := left.join right different
+          if joined.payload.maxDegree ≤ 1 then joined :: rest
+          else left :: insertCallDeg1 right rest
+        else left :: insertCallDeg1 right rest
+      else left :: insertCallDeg1 right rest
+    else left :: insertCallDeg1 right rest
+
+theorem insertCallDeg1_claims {ctx : Context F} (right : CallSlot ctx) (calls : List (CallSlot ctx))
+    {a : Witness → F} (valid : ctx.Valid a) :
+    (callClaims a (insertCallDeg1 right calls)).Perm (callClaims a calls ++ right.claims a) := by
+  induction calls with
+  | nil => simp [insertCallDeg1, callClaims]
+  | cons left rest ih =>
+    unfold insertCallDeg1
+    split
+    · split
+      · split
+        · dsimp only
+          split
+          · exact CallSlot.join_across_perm (by assumption) (by assumption) valid
+          · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+              List.Perm.append_left (left.claims a) ih
+        · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+            List.Perm.append_left (left.claims a) ih
+      · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+          List.Perm.append_left (left.claims a) ih
+    · simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+        List.Perm.append_left (left.claims a) ih
+
+def mergeCallsDeg1 {ctx : Context F} (calls : List (CallSlot ctx)) : List (CallSlot ctx) :=
+  let (branch, root) := calls.partition isBranchCall
+  root ++ branch.foldl (fun acc call => insertCallDeg1 call acc) []
+
+theorem mergeCallsDeg1_claims {ctx : Context F} (calls : List (CallSlot ctx))
+    {a : Witness → F} (valid : ctx.Valid a) :
+    (callClaims a (mergeCallsDeg1 calls)).Perm (callClaims a calls) := by
+  have fold (rest acc : List (CallSlot ctx)) :
+      (callClaims a (rest.foldl (fun acc call => insertCallDeg1 call acc) acc)).Perm
+        (callClaims a acc ++ callClaims a rest) := by
+    induction rest generalizing acc with
+    | nil => simp [callClaims]
+    | cons call rest ih =>
+      rw [List.foldl_cons]
+      refine (ih (insertCallDeg1 call acc)).trans ?_
+      simpa only [callClaims, List.flatMap_cons, List.append_assoc] using
+        List.Perm.append_right (callClaims a rest) (insertCallDeg1_claims call acc valid)
+  unfold mergeCallsDeg1
+  dsimp only
+  have h1 : (callClaims a ((calls.partition isBranchCall).2 ++
+      (calls.partition isBranchCall).1.foldl (fun acc call => insertCallDeg1 call acc) [])).Perm
+      (callClaims a (calls.partition isBranchCall).2 ++
+       callClaims a (calls.partition isBranchCall).1) := by
+    simp only [callClaims, List.flatMap_append]
+    apply List.Perm.append_left
+    simpa only [callClaims, List.flatMap_nil, List.nil_append] using
+      fold (calls.partition isBranchCall).1 []
+  have h2 : callClaims a (calls.partition isBranchCall).2 ++
+      callClaims a (calls.partition isBranchCall).1 =
+      callClaims a ((calls.partition isBranchCall).2 ++ (calls.partition isBranchCall).1) := by
+    simp [callClaims, List.flatMap_append]
+  rw [h2] at h1
+  exact h1.trans (callClaims_perm (partition_perm isBranchCall calls))
 
 end Aiur.Optimized.LookupMerging

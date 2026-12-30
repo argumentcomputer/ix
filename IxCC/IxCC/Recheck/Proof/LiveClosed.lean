@@ -203,6 +203,17 @@ private theorem arrayForceSlots_mem {op : ArrayOp} {args : List Slot} {sα : Slo
         exact List.mem_cons_self ..
       | cons _ _ => simp [Program.arrayForceSlots] at h
 
+private theorem wordForceSlots_mem {w : Width} {op : WordOp} {args toForce : List Slot}
+    (h : Program.wordForceSlots w op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
+  unfold Program.wordForceSlots at h
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte] at h
+    rcases args with _ | ⟨sHi, _ | ⟨sLo, _ | ⟨sD, _ | ⟨sP, _ | _⟩⟩⟩⟩ <;> simp at h
+    subst h
+    intro s hs; simp at hs ⊢; rcases hs with rfl | rfl | rfl <;> simp
+  · rw [ite_eq_right hdw] at h
+    injection h with h; subst h; exact fun _ hs => hs
+
 private theorem limbForceSlots_mem {op : LimbOp} {args toForce : List Slot}
     (h : Program.limbForceSlots op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
   cases op with
@@ -993,25 +1004,29 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           have hStep : ∀ c', Step p (.fire k (.word w op) ls args) c' → SafeState p ann ch c' := by
             intro c' hstep
             cases hstep with
-            | wordArgs =>
-              have hpre' := hsp _ Step.wordArgs (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
-              exact Or.inl ⟨hpre', hsafe⟩
+            | wordArgs hfs =>
+              have hpre' := hsp _ (Step.wordArgs hfs) (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
+              exact Or.inl ⟨hpre', fun s hs => hsafe s (wordForceSlots_mem hfs s hs)⟩
           refine ⟨fun v hv => ?_, hStep⟩
           rw [fire_word] at hv
-          obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
-          obtain ⟨r0, hr0⟩ := wordValue_ok hv
-          cases r0 with
-          | word w' n =>
-            simp only [Program.wordResult] at hr0
-            cases hm : p.mkWord? w' n with
-            | none => rw [hm] at hr0; cases hr0
-            | some t =>
-              rw [hm] at hr0
-              simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
-              subst hr0
-              exact safeVal_mkWord hm
-          | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact .lit n
-          | dec b => simp [Program.wordResult] at hr0
+          cases hfs : Program.wordForceSlots w op args with
+          | none => simp [hfs] at hv
+          | some toForce =>
+            rw [hfs] at hv; dsimp only at hv
+            obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+            obtain ⟨r0, hr0⟩ := wordValue_ok hv
+            cases r0 with
+            | word w' n =>
+              simp only [Program.wordResult] at hr0
+              cases hm : p.mkWord? w' n with
+              | none => rw [hm] at hr0; cases hr0
+              | some t =>
+                rw [hm] at hr0
+                simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
+                subst hr0
+                exact safeVal_mkWord hm
+            | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact .lit n
+            | dec b => simp [Program.wordResult] at hr0
         | array op =>
           have hStep : ∀ c', Step p (.fire k (.array op) ls args) c' → SafeState p ann ch c' := by
             intro c' hstep
@@ -1265,7 +1280,7 @@ theorem natMapAll_get? {α : Type} {f : Nat → α → Bool} :
   | .leaf, _, _, _, _, _, h => by simp [NatMap.get?] at h
   | .node v z o, base, w, k, x, ha, hg => by
     simp only [natMapAll, Bool.and_eq_true] at ha
-    simp only [NatMap.get?] at hg
+    simp only [NatMap.get?_node_eq] at hg
     split at hg
     · rename_i hk0
       have hk : k = 0 := beq_iff_eq.1 hk0
@@ -3493,23 +3508,29 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
       | word w op =>
         obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.1 w op rfl
         have hStep : ∀ c', Step p (.fire k (.word w op) ls args) c' → GoodCall p ann ch c' := by
-          intro c' hstep; cases hstep; exact hargs
+          intro c' hstep
+          cases hstep with
+          | wordArgs hfs => exact fun s hs => hargs s (wordForceSlots_mem hfs s hs)
         refine ⟨fun v hv => ?_, hStep⟩
         rw [fire_word] at hv
-        obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
-        obtain ⟨r0, hr0⟩ := wordValue_ok hv
-        cases r0 with
-        | word w' n =>
-          simp only [Program.wordResult] at hr0
-          cases hm : p.mkWord? w' n with
-          | none => rw [hm] at hr0; cases hr0
-          | some t =>
-            rw [hm] at hr0
-            simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
-            subst hr0
-            exact good_mkWord (fun fin h3 => (hf.canon.finProof _ hc0 (Or.inl ⟨w, op, thm, hres⟩) fin h3).1) hm
-        | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact ⟨.lit n, sortWhole_lit⟩
-        | dec b => simp [Program.wordResult] at hr0
+        cases hfs : Program.wordForceSlots w op args with
+        | none => simp [hfs] at hv
+        | some toForce =>
+          rw [hfs] at hv; dsimp only at hv
+          obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+          obtain ⟨r0, hr0⟩ := wordValue_ok hv
+          cases r0 with
+          | word w' n =>
+            simp only [Program.wordResult] at hr0
+            cases hm : p.mkWord? w' n with
+            | none => rw [hm] at hr0; cases hr0
+            | some t =>
+              rw [hm] at hr0
+              simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
+              subst hr0
+              exact good_mkWord (fun fin h3 => (hf.canon.finProof _ hc0 (Or.inl ⟨w, op, thm, hres⟩) fin h3).1) hm
+          | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact ⟨.lit n, sortWhole_lit⟩
+          | dec b => simp [Program.wordResult] at hr0
       | array op =>
         obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.2.1 op rfl
         have hStep : ∀ c', Step p (.fire k (.array op) ls args) c' → GoodCall p ann ch c' := by

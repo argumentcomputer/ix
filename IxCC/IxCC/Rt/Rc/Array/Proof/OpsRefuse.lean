@@ -1,3 +1,4 @@
+import IxCC.Rt.Rc.Array.Proof.OpsGrow
 import IxCC.Rt.Rc.Array.Proof.OpsBoxed
 
 /-! # Refusal: an allocation the arena cannot meet is a heap failure

@@ -62,20 +62,21 @@ theorem take_succ_flatten_len {codes : List (List Instr)} {pos : Nat} {code : Li
   simp only [List.take_add_one, hc, Option.toList_some, List.flatten_append, List.flatten_cons,
     List.flatten_nil, List.append_nil, List.length_append]
 
-theorem unframed_machine_at {m : Machine} (hr : m.status = .running) {mblk off : Nat}
+theorem unframed_machine_at {m : Machine} (hr : m.status = .running) (hk : m.kernel = none) {mblk off : Nat}
     (hpc : m.pc = ⟨UInt32.ofNat mblk, UInt32.ofNat off⟩) :
     m = inFrame m.core (UInt32.ofNat mblk) off m.returns := by
-  obtain ⟨core, pc, returns, status⟩ := m
-  simp only at hr hpc
-  subst hr hpc
+  obtain ⟨core, pc, returns, status, kernel⟩ := m
+  simp only at hr hk hpc
+  subst hr hk hpc
   rfl
 
-theorem unframed_machine_next {m : Machine} (hr : m.status = .running) {mblk off : Nat} {core : Core} :
+theorem unframed_machine_next {m : Machine} (hr : m.status = .running) (hk : m.kernel = none)
+    {mblk off : Nat} {core : Core} :
     { m with core, pc := ⟨UInt32.ofNat mblk, UInt32.ofNat off⟩ } =
       inFrame core (UInt32.ofNat mblk) off m.returns := by
-  obtain ⟨core₀, pc, returns, status⟩ := m
-  simp only at hr
-  subst hr
+  obtain ⟨core₀, pc, returns, status, kernel⟩ := m
+  simp only at hr hk
+  subst hr hk
   rfl
 
 theorem UnframedTop.retSlot_toNat {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes}
@@ -203,7 +204,7 @@ theorem UnframedMatch.update {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {
     rw [← htop.retAddr]
     exact read64_keep fun j hj =>
       hkeepStack _ (hu.slot htop (by rw [hu.returns]; exact List.mem_cons_self) j hj)
-  refine ⟨hu.running, rfl, hu.returns, hu.ctx, ⟨f, l, pl, sw, ?_⟩, ?_, ?_⟩
+  refine ⟨hu.running, hu.kernel, rfl, hu.returns, hu.ctx, ⟨f, l, pl, sw, ?_⟩, ?_, ?_⟩
   · refine ⟨by simpa [hctl.fn] using hf, htop.sw,
       ⟨b', bEmit', codes', post', t', mblk', hpos', rfl⟩,
       ?_, htop.xmmsEmpty, hrsp', ?_, hnoCells', by simpa [hctl.inArgs] using htop.noInArgs,
@@ -273,7 +274,7 @@ private theorem instFrameFree_props {saved : List GPR} {x : Inst Loc}
   have hparts : (x.uses ++ x.defs).all (!·.isCell) = true ∧
       x.defs.all (fun | .reg r => !saved.contains r | _ => true) = true := by
     cases x with
-    | call _ _ _ | chain _ | vec16 _ _ _ _ | vec _ => simp [instFrameFree] at h
+    | call _ _ _ | externCall _ _ _ | chain _ | vec16 _ _ _ _ | vec _ => simp [instFrameFree] at h
     | op _ _ _ | fused _ _ _ _ _ | move _ _ | zero _ =>
         simp only [instFrameFree, Bool.and_eq_true] at h; exact h
   refine ⟨fun y hy => ?_, fun r hr => ?_⟩
@@ -304,7 +305,7 @@ private theorem unframed_step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
   obtain ⟨hseg, hfits⟩ := hpos.segment hcode
   have hsafe := hfoot.safe_unframed hu htop
   have hstep := hseg.safe_op (by simpa using hfits) Runtime.rejecting hsafe hex
-  rw [← unframed_machine_at hu.running hpc] at hstep
+  rw [← unframed_machine_at hu.running hu.kernel hpc] at hstep
   obtain ⟨hnocell, hnoforb⟩ := instFrameFree_props hff
   have hnosave : ∀ r, Loc.reg r ∈ x.defs → r ∉ l.saved := fun r hr hs => by
     have := hnoforb r hr
@@ -331,7 +332,7 @@ private theorem unframed_step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
   have hfrEq : ({ fr'' with label := fr.label, pos := fr.pos + 1 } : Xl.Frame) = { fr'' with pos := fr.pos + 1 } := by
     cases fr''; simp only at hlblEq; subst hlblEq; rfl
   rw [hfrEq] at hup
-  rw [unframed_machine_next hu.running, take_succ_flatten_len hcode] at hup
+  rw [unframed_machine_next hu.running hu.kernel, take_succ_flatten_len hcode] at hup
   exact ⟨_, _, hstep, hup⟩
 
 /-! ## Slow-path transition: deferred stack check + prologue + jump to framed `slowLbl` -/
@@ -578,7 +579,7 @@ private theorem slow_path_enter {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine
     have hpcS : (inFrame coreF (UInt32.ofNat ((ctxOf S.placed pl).labelBase + slowLbl)) 0 m.returns).pc =
         pcOf S pl slowLbl (offsetOf l slowLbl 0 codesS) := by
       simp [inFrame, pcOf, hoffS]
-    refine ⟨holes', _, hsteps, rfl, rfl, hu.returns, hu.ctx, ⟨f, l, pl, ?_⟩, hchainF, hG_F⟩
+    refine ⟨holes', _, hsteps, rfl, rfl, rfl, hu.returns, hu.ctx, ⟨f, l, pl, ?_⟩, hchainF, hG_F⟩
     refine ⟨hfn'', ⟨tb, codesS, postS, tS, hposS, hpcS⟩, ?_, hrspF, ?_, hactF,
       (fun x hx v hv => by rw [hnoCells₁ x hx] at hv; cases hv),
       hroom, by rw [hswf.inArgs_zero]; simpa [hctl.inArgs] using htop.noInArgs,
@@ -743,7 +744,7 @@ private theorem unframed_ret_step {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
     simp [Memory.read64?, Memory.read?, w64_bytes, h, Memory.read64]
   have hret := hcode.safe_ret Runtime.rejecting m.core ret (below.map (·.2.2)) holes
     htop.rsp hreadable (by rw [htop.snapshot]; exact calleeSavedMatch_of hcs)
-  rw [← hu.returns, ← unframed_machine_at hu.running hpc] at hret
+  rw [← hu.returns, ← unframed_machine_at hu.running hu.kernel hpc] at hret
   exact hret
 
 /-- Early return from the outermost activation (`below = []`): 1-step `ret` into
@@ -901,8 +902,8 @@ private theorem unframed_step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machi
           fun g hg' => h₂ g (List.mem_cons_of_mem _ hg')⟩
   have span₁ := hact₁.span htopW
   have hchain := Chain.retop (fr := fr₁) (fr' := resumed fr₁) rfl hrest
-  refine ⟨1, _, hst, rfl, rfl, by simp, hu.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁,
-    ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.insts, hpos₁.term, hpos₁.pos⟩, hcont⟩,
+  refine ⟨1, _, hst, rfl, rfl, rfl, by simp, hu.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁,
+    ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.instsRaw, hpos₁.term, hpos₁.pos⟩, hcont⟩,
     ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁,
     X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩⟩, hchain, hglob⟩
   · intro r hr v hv
@@ -1020,6 +1021,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
       exact hffB.2 x (List.mem_of_getElem? (by simpa using hx))
     cases x with
     | call _ _ _ => simp [instFrameFree] at hffX
+    | externCall _ _ _ => simp [instFrameFree] at hffX
     | chain _ => simp [instFrameFree] at hffX
     | vec16 _ _ _ _ => simp [instFrameFree] at hffX
     | vec _ => simp [instFrameFree] at hffX
@@ -1113,7 +1115,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
         have hfused := hseg.right.safe_fused (by simp [UInt32.size] at hfits ⊢; omega) Runtime.rejecting hpsafe hqsafe hp hq
         rw [List.length_map] at hfused
         have hsteps := hzero.append hfused
-        rw [← unframed_machine_at hu.running hpc] at hsteps
+        rw [← unframed_machine_at hu.running hu.kernel hpc] at hsteps
         obtain ⟨hnocell, hnoforb⟩ := instFrameFree_props hffX
         have hnosave : ∀ r, Loc.reg r ∈ (Inst.fused p pargs q defs cargs).defs → r ∉ l.saved := fun r hr hs => by
           have := hnoforb r hr
@@ -1137,7 +1139,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
         have hfrEq : ({ fr₁ with label := fr.label, pos := fr.pos + 1 } : Xl.Frame) = { fr₁ with pos := fr.pos + 1 } := by
           cases fr₁; simp only at hlblEq; subst hlblEq; rfl
         rw [hfrEq] at hup
-        rw [unframed_machine_next hu.running, take_succ_flatten_len hcode] at hup
+        rw [unframed_machine_next hu.running hu.kernel, take_succ_flatten_len hcode] at hup
         exact .inr ⟨zs.length + 1, _, _, _, a, ret, below, by simp, hsteps,
           .unframed (by simpa [Nat.add_assoc] using hup)⟩
       · trivial
@@ -1187,7 +1189,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
       · rename_i regs' fr'' xmms' mem' hexec
         cases y with
         | reg r =>
-          obtain ⟨hr, e₁, e₂, e₃, e₄⟩ := zero_sim hexec
+          obtain ⟨hr, e₁, e₂, e₃, e₄⟩ := zero_sim (ctx := sctx) hexec
           subst regs' fr'' xmms' mem'
           obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
           simp only [FnCtx.inst, bind, Except.bind, pure, Except.pure] at hinst
@@ -1281,7 +1283,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
             have hvalid : S.cs.program.hasBlock (if tk then y else n) = true := by
               rw [htarget_eq, hoff]; exact hasBlock_of hfound'
             have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
-            rw [← unframed_machine_at hu.running hpc, htarget_eq, hoff] at hbr
+            rw [← unframed_machine_at hu.running hu.kernel hpc, htarget_eq, hoff] at hbr
             obtain ⟨bP, _, _, _, _, _, _, hbP, hffP, -⟩ := hswf.pfx_ok tgtEdge.target (List.mem_of_getElem? hi')
             have hparP : bP.params = [] := by
               simp only [blockBodyFrameFree, Bool.and_eq_true] at hffP; simpa using hffP.1
@@ -1300,7 +1302,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
               hafter (holes' := nextHoles holes (.op p xs) m.core)
               (fun y hy => nextHoles_op_sub y hy) hposP
               (fun _ hc => ⟨fun h11 => hns .r11 h11 (r11_mem_forbid hc), hmemPfx⟩)
-            rw [unframed_machine_next hu.running, List.take_zero, List.flatten_nil, List.length_nil] at hup
+            rw [unframed_machine_next hu.running hu.kernel, List.take_zero, List.flatten_nil, List.length_nil] at hup
             exact .inr ⟨1, _, _, _, a, ret, below, by cases decide (tgtEdge.target ≤ fr₁.label) <;> simp, hbr, .unframed hup⟩
         | none =>
             have hnotPfx : tgtEdge.target ∉ sw.pfx := idxOf?_none hidxP
@@ -1316,7 +1318,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
                 have hvalid : S.cs.program.hasBlock (if tk then y else n) = true := by
                   rw [htarget_eq, hoff, ← Nat.add_assoc]; exact hasBlock_of hfound'
                 have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
-                rw [← unframed_machine_at hu.running hpc, htarget_eq, hoff, ← Nat.add_assoc] at hbr
+                rw [← unframed_machine_at hu.running hu.kernel hpc, htarget_eq, hoff, ← Nat.add_assoc] at hbr
                 obtain ⟨bf, _, hbf, hffF, -⟩ := hswf.fast_ok tgtEdge.target (List.mem_of_getElem? hj')
                 have hparF : bf.params = [] := by
                   simp only [blockBodyFrameFree, Bool.and_eq_true] at hffF; simpa using hffF.1
@@ -1335,7 +1337,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
                   hafter (holes' := nextHoles holes (.op p xs) m.core)
                   (fun y hy => nextHoles_op_sub y hy) hposF
                   (fun hL _ => False.elim (hnotPfx hL))
-                rw [unframed_machine_next hu.running, List.take_zero, List.flatten_nil, List.length_nil] at hup
+                rw [unframed_machine_next hu.running hu.kernel, List.take_zero, List.flatten_nil, List.length_nil] at hup
                 exact .inr ⟨1, _, _, _, a, ret, below, by cases decide (tgtEdge.target ≤ fr₁.label) <;> simp, hbr, .unframed hup⟩
             | none =>
                 have hnotFast : tgtEdge.target ∉ sw.fastRets := idxOf?_none hidxF
@@ -1363,7 +1365,7 @@ theorem step_sim_unframed {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {hol
                       · rw [ite_eq_right (by simp [hc])] at hslow; exact hasBlock_of hslow
                       · rw [ite_eq_left hc] at hslow; exact hasBlock_of hslow.1
                     have hbr := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
-                    rw [← unframed_machine_at hu.running hpc, htarget_eq, hslowStartEq] at hbr
+                    rw [← unframed_machine_at hu.running hu.kernel hpc, htarget_eq, hslowStartEq] at hbr
                     obtain ⟨hslowLt, hslowNe0⟩ := hswf.slow_ok tgtEdge.target (List.mem_of_getElem? hk')
                     obtain ⟨tb, htb⟩ : ∃ tb, f.blocks[tgtEdge.target]? = some tb := ⟨_, Array.getElem?_eq_getElem hslowLt⟩
                     obtain ⟨hparS, -⟩ := xlPos_start htop.fn htb

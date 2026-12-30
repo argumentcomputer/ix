@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.FixedTablesCore
-import CertiFriProofs.Exec.Stark.FixedKey
+import CryptixProofs.CertiFRI.Exec.Stark.FixedKey
 import Aiur.Execution.Bytecode
 
 /-! # The fixed traces of a compiled Aiur program (`Ix.Cert.MultiStark.FixedTables`)
@@ -42,8 +42,8 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.FixedTables
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The source of an Aiur bytecode program over the naturals. -/
 def Source.ofBytecode (b : Aiur.Execution.Bytecode Nat) : Source where

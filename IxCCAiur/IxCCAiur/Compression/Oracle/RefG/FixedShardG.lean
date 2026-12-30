@@ -1168,7 +1168,7 @@ theorem aggrVerifyRangeWithFloorGF_64 (G : ByteOracleFn) (enforceFloor : Nat) (S
 theorem aggrVerifyRangeWithFloorG_keyedDigest (enforceFloor : Nat) (S : SysKey)
     (headers : ShardHeaderList) (proofs : ShardProofList) (pinned : OpenedRound) (shard n : Nat)
     (input : ByteList) (lch fch z0 acc : ExtGl) :
-    aggrVerifyRangeWithFloorG CertiFri.P3.Encoding.keyedDigest enforceFloor S headers proofs pinned
+    aggrVerifyRangeWithFloorG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor S headers proofs pinned
         shard n input lch fch z0 acc =
       aggrVerifyRangeWithFloor enforceFloor S headers proofs pinned shard n input lch fch z0 acc := by
   induction n generalizing headers proofs pinned shard acc with

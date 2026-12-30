@@ -10,7 +10,7 @@ certification stack alongside the Mathlib-free executable verifier
 
 1. **Field Model & BLAKE3 Parity (`FieldModel`, `Blake3Parity`):** Concrete Goldilocks
    (`p = 2^64 - 2^32 + 1`) cubic-extension (`K = Fp[X] / (X^3 - X - 1)`) `Exec.FieldModel`,
-   `WellFormed`, and byte-for-byte parity of `CertiFri.P3.Blake3` (plain, keyed, and all 11
+   `WellFormed`, and byte-for-byte parity of `Cryptix.CertiFRI.P3.Blake3` (plain, keyed, and all 11
    `Blake3Domain` `derive_key` modes, separated Merkle hashers, salted rows, and challenger word
    sampling) against `Blake3.Pure`. (The in-circuit Aiur `StarkHash::b3_dk_*` gadgets are proved
    against keyed BLAKE3 in `Ix.Cert.MultiStarkSource.Blake3Keyed*`.)
@@ -19,7 +19,7 @@ certification stack alongside the Mathlib-free executable verifier
    soundness `soundness_dynamic_rom`, and per-round `FractionLE` bounds (including
    `fractionLE_logup_pair_or_zero_denom` covering disabled/padding zero-denominator events).
 3. **Pruned MMCS Soundness (`PrunedSoundness`):** Unconditional ROM unique-decoding soundness of
-   Plonky3's pruned MMCS (`CertiFri.P3.prunedMmcs`) via `soundness_pruned_uniqueDecoding`
+   Plonky3's pruned MMCS (`Cryptix.CertiFRI.P3.prunedMmcs`) via `soundness_pruned_uniqueDecoding`
    and base-field polynomial descent `basePoly_of_eval_c1_c2_zero`.
 4. **Small-Height Decoding & AIR Soundness (`SmallHeight`, `AirSoundness`):** Tight off-domain
    decoding at all trace heights including `ℓ = 0, 1` (`DecodeMarginOff`,
@@ -53,53 +53,53 @@ Instantiates `soundness_pruned_uniqueDecoding` at the concrete Goldilocks
 cubic-extension `goldilocksFieldModel` (`p = 2^64 - 2^32 + 1`, `K = Fp[X]/(X^3 - X - 1)`),
 eliminating all abstract field-model hypotheses. -/
 theorem goldilocks_pruned_fri_soundness
-    (params : CertiFri.FriParams) (shape : CertiFri.Fri.ClaimShape)
-    (hlog : CertiFri.Fri.logMaxHeight params.logBlowup shape ≤ 32)
-    (hheight : params.logFinalHeight ≤ CertiFri.Fri.logMaxHeight params.logBlowup shape)
+    (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape)
+    (hlog : Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape ≤ 32)
+    (hheight : params.logFinalHeight ≤ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape)
     {δ : ℝ} (hδ : 0 ≤ δ) (hrate : 2 * δ + (1 / 2) ^ params.logBlowup ≤ 1) {εmax : ℝ}
-    (hα : ((CertiFri.Fri.claimRefs params.logBlowup shape).length : ℝ) *
-        ((1 + δ) * (2 : ℝ) ^ CertiFri.Fri.logMaxHeight params.logBlowup shape) /
+    (hα : ((Cryptix.CertiFRI.Fri.claimRefs params.logBlowup shape).length : ℝ) *
+        ((1 + δ) * (2 : ℝ) ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape) /
         Fintype.card K ≤ εmax)
-    (hβ : ((1 + δ) * (2 : ℝ) ^ CertiFri.Fri.logMaxHeight params.logBlowup shape) /
+    (hβ : ((1 + δ) * (2 : ℝ) ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape) /
         Fintype.card K / 2 ^ params.commitPowBits ≤ εmax)
     (hq : (1 - δ) ^ params.numQueries / 2 ^ params.queryPowBits ≤ εmax)
     {D : Type} [DecidableEq D] [Inhabited D] [Fintype D]
     {A : Type*}
-    {adv : CertiFri.Oracle.OracleComp
-      (CertiFri.Exec.OracleAnswer (D := D) goldilocksFieldModel params shape
+    {adv : Cryptix.CertiFRI.Oracle.OracleComp
+      (Cryptix.CertiFRI.Exec.OracleAnswer (D := D) goldilocksFieldModel params shape
         (goldilocksWellFormed params shape hlog)) A}
     {Q : ℕ} (hadv : adv.QueryBound Q)
-    (attempt : A → PrunedAttempt CertiFri.P3.Goldilocks CertiFri.P3.GoldilocksExt3 D) :
-    CertiFri.Oracle.OracleComp.prob (fun res l =>
-        (∃ f : ∀ x, CertiFri.Exec.OracleAnswer (D := D) goldilocksFieldModel params shape
+    (attempt : A → PrunedAttempt Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3 D) :
+    Cryptix.CertiFRI.Oracle.OracleComp.prob (fun res l =>
+        (∃ f : ∀ x, Cryptix.CertiFRI.Exec.OracleAnswer (D := D) goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog) x,
           (∀ x y, l.dlookup x = some y → f x = y) ∧
             acceptsPruned goldilocksFieldModel params shape
               (goldilocksWellFormed params shape hlog) f (attempt res.1) = true) ∧
-        CertiFri.PcsRbr.ClaimsFail
-          (CertiFri.Exec.modelParams goldilocksFieldModel params shape
+        Cryptix.CertiFRI.PcsRbr.ClaimsFail
+          (Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog)).ldt
-          (CertiFri.Exec.modelParams goldilocksFieldModel params shape
+          (Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog)).shift (1 - δ)
-          ((CertiFri.Exec.modelParams goldilocksFieldModel params shape
+          ((Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog)).claims
-            (CertiFri.Exec.view goldilocksFieldModel params shape
-              (CertiFri.Fri.firstMessage (attempt res.1).commitments
+            (Cryptix.CertiFRI.Exec.view goldilocksFieldModel params shape
+              (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments
                 (attempt res.1).points (attempt res.1).values))
-            (CertiFri.Oracle.committedRow l)))
+            (Cryptix.CertiFRI.Oracle.committedRow l)))
       (experimentPruned goldilocksFieldModel params shape
         (goldilocksWellFormed params shape hlog) adv attempt) [] ≤
-      (Q + ((CertiFri.Exec.modelParams goldilocksFieldModel params shape
+      (Q + ((Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
           (goldilocksWellFormed params shape hlog)).rounds + 2) +
-          2 * (CertiFri.Exec.modelParams goldilocksFieldModel params shape
+          2 * (Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog)).verifierQueries) * εmax +
-        ((max ((CertiFri.Exec.modelParams goldilocksFieldModel params shape
+        ((max ((Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog)).batches +
-            (CertiFri.Exec.modelParams goldilocksFieldModel params shape
+            (Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
               (goldilocksWellFormed params shape hlog)).rounds) 3 + 3 : ℕ) : ℝ) *
-          (Q + ((CertiFri.Exec.modelParams goldilocksFieldModel params shape
+          (Q + ((Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
             (goldilocksWellFormed params shape hlog)).rounds + 2) +
-            2 * (CertiFri.Exec.modelParams goldilocksFieldModel params shape
+            2 * (Cryptix.CertiFRI.Exec.modelParams goldilocksFieldModel params shape
               (goldilocksWellFormed params shape hlog)).verifierQueries) ^ 2 /
           (4 * Fintype.card D) :=
   soundness_pruned_uniqueDecoding goldilocksFieldModel params shape

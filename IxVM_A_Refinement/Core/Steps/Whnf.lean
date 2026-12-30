@@ -531,10 +531,10 @@ which pins the record at `ixAddr a` in `c.E` to a recursor projection with `rc.k
 by `Ingress.get_ci_spec` and `load_escape`, `get_ci` then loads `kf = .field 0`, contradicting
 `kf = .field 1`. -/
 theorem recHead_of_getCI {c : ScopedCtx} (hc : ScopedCoreBase c)
-    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Address64}
     {nl recTy np ni nm nmi rules kf u blk idx : SourceValue F} {ci : Ix.Kernel.ConstantInfo .anon}
     (good : CoreGood c cs) (hres : c.κ (ixAddr a) ≠ unresolvedKey)
-    (ha : Bytes.RepAddressRef addrTy h a addr)
+    (ha : RepAddress64Ref addrTy h a addr)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hld : loadValue h' ptr = .ok (.construct kciEnum "Rec"
       [nl, recTy, np, ni, nm, nmi, rules, kf, u, blk, idx]))
@@ -633,7 +633,7 @@ private theorem const_seg_prim (c : ScopedCtx) {calls : List (Call F)} (ih : IH 
       types h (.tuple [.field t, x]) m cs)
     (hsub : ∀ z ∈ cs, z ∈ calls) (hlt : cs.length ≤ calls.length)
     (hrc : c.rc h rc) {d : Nat} {Γ : Nat → KExpr} (htypes : c.types Γ h d types)
-    {a : Bytes.Address} {us : List KLevel} {As : List KExpr}
+    {a : Address64} {us : List KLevel} {As : List KExpr}
     (ha : RepAddr h a addr) (hprim : f ≠ 0 → Specs.Whnf.PrimAt c a f o)
     (hus : LvListRep h us lvls) (hAs : c.tml d Γ h As sp) :
     ∃ E, c.tm d Γ m E x ∧ Red c.env d (Specs.Whnf.mkAppN (.const (c.κ (ixAddr a)) us) As) E := by
@@ -710,7 +710,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have e_pf := ObsFn.heap_extends ev_pf
     obtain ⟨E, hE, hred⟩ := const_seg_prim c ih good (.inl rfl) sg14
       (fun z hz => by simp [hz]) (by simp only [List.length_cons, List.length_append]; omega)
-      (RCRep.mono e_pf hrc) (types_mono e_pf htypes) (Bytes.repAddressRef_heapMono₂ addrTy e_pf ha)
+      (RCRep.mono e_pf hrc) (types_mono e_pf htypes) (repAddress64Ref_heapMono₂ addrTy e_pf ha)
       hprim (LvListRep.mono e_pf hus) (tml_mono e_pf hAs)
     have e0 := e_pf.trans (const_seg_prim_ext sg14)
     obtain ⟨E', hE', hred'⟩ := ih.get (.whnf .whnf) (by lt_calls) ev88 rc x_reduced types rfl
@@ -725,7 +725,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have e_pf := ObsFn.heap_extends ev_pf
     exact const_seg_prim c ih good (.inr rfl) sg14
       (fun z hz => by simp [hz]) (by simp only [List.length_cons, List.length_append]; omega)
-      (RCRep.mono e_pf hrc) (types_mono e_pf htypes) (Bytes.repAddressRef_heapMono₂ addrTy e_pf ha)
+      (RCRep.mono e_pf hrc) (types_mono e_pf htypes) (repAddress64Ref_heapMono₂ addrTy e_pf ha)
       hprim (LvListRep.mono e_pf hus) (tml_mono e_pf hAs)
   case other_n1_bind m_pf cs_pf x_fam x_op v1 m2 cs12 m_ea cs_ea x_ev_head cs_ws ev_pf sg14 ev_ea ev_ws hc_ea =>
     have e0 := (ObsFn.heap_extends ev_pf).trans (const_seg_prim_ext sg14)
@@ -741,7 +741,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have e2 := const_seg_proj_ext sg221
     have ext := e0.trans e1
     obtain ⟨ci, hfind, v, hld, hci⟩ := ih.get (.callees .get_ci) (by lt_calls) ev155 addr a rfl (good.allowedTop (by simp_all)) (by resolve_key)
-      (good.sub fun x hx => by simp [hx]) (Bytes.repAddressRef_heapMono₂ addrTy e0 ha)
+      (good.sub fun x hx => by simp [hx]) (repAddress64Ref_heapMono₂ addrTy e0 ha)
     rw [ld149] at hld
     injection hld with hv
     subst hv
@@ -763,7 +763,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have e3 := ObsFn.heap_extends ev330
     have ext := e0.trans e1
     obtain ⟨ci, hfind, v, hld, hci⟩ := ih.get (.callees .get_ci) (by lt_calls) ev155 addr a rfl (good.allowedTop (by simp_all)) (by resolve_key)
-      (good.sub fun x hx => by simp [hx]) (Bytes.repAddressRef_heapMono₂ addrTy e0 ha)
+      (good.sub fun x hx => by simp [hx]) (repAddress64Ref_heapMono₂ addrTy e0 ha)
     rw [ld149] at hld
     injection hld with hv
     subst hv
@@ -806,7 +806,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     have ext := e0.trans (ObsFn.heap_extends ev155)
     obtain ⟨E, hE, hred⟩ := ih.get (.whnf .try_quot_iota) (by lt_calls) ev516 rc addr lvls sp types
       rfl (good.sub fun x hx => by simp [hx]) (RCRep.mono ext hrc) d Γ (types_mono ext htypes) a
-      us As (Bytes.repAddressRef_heapMono₂ addrTy ext ha) (LvListRep.mono ext hus)
+      us As (repAddress64Ref_heapMono₂ addrTy ext ha) (LvListRep.mono ext hus)
       (tml_mono ext hAs) x_reduced rfl
     have ext' := ext.trans (ObsFn.heap_extends ev516)
     obtain ⟨E', hE', hred'⟩ := ih.get (.whnf .whnf) (by lt_calls) ev590 rc x_reduced types rfl
@@ -828,7 +828,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     obtain ⟨_, rfl⟩ := try_eval_assumption_rc_nil (RCRep.mono e0 hrc) ev_ea
     have ext := e0.trans (ObsFn.heap_extends ev155)
     obtain ⟨ci, hfind, v, hld, hci⟩ := ih.get (.callees .get_ci) (by lt_calls) ev155 addr a rfl (good.allowedTop (by simp_all)) (by resolve_key)
-      (good.sub fun x hx => by simp [hx]) (Bytes.repAddressRef_heapMono₂ addrTy e0 ha)
+      (good.sub fun x hx => by simp [hx]) (repAddress64Ref_heapMono₂ addrTy e0 ha)
     rw [ld149] at hld
     injection hld with hv
     subst hv
@@ -838,7 +838,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       (types_mono ext htypes) _ us cv mI rP rls As
       ⟨⟨hfind, ⟨_, _, _, hci⟩,
         recHead_of_getCI hc (good.sub fun x hx => by simp [hx]) (by resolve_key)
-          (Bytes.repAddressRef_heapMono₂ addrTy e0 ha) ev155 ld149 hfind⟩,
+          (repAddress64Ref_heapMono₂ addrTy e0 ha) ev155 ld149 hfind⟩,
         LvListRep.mono ext hus⟩ (Tm.mono ext hH) (tml_mono ext hAs) 1
       x_reduced rfl (.inl rfl)
     have ext' := ext.trans (ObsFn.heap_extends ev721)
@@ -853,7 +853,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     obtain ⟨_, rfl⟩ := try_eval_assumption_rc_nil (RCRep.mono e0 hrc) ev_ea
     have ext := e0.trans (ObsFn.heap_extends ev155)
     obtain ⟨ci, hfind, v, hld, hci⟩ := ih.get (.callees .get_ci) (by lt_calls) ev155 addr a rfl (good.allowedTop (by simp_all)) (by resolve_key)
-      (good.sub fun x hx => by simp [hx]) (Bytes.repAddressRef_heapMono₂ addrTy e0 ha)
+      (good.sub fun x hx => by simp [hx]) (repAddress64Ref_heapMono₂ addrTy e0 ha)
     rw [ld149] at hld
     injection hld with hv
     subst hv
@@ -863,7 +863,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       (types_mono ext htypes) _ us cv mI rP rls As
       ⟨⟨hfind, ⟨_, _, _, hci⟩,
         recHead_of_getCI hc (good.sub fun x hx => by simp [hx]) (by resolve_key)
-          (Bytes.repAddressRef_heapMono₂ addrTy e0 ha) ev155 ld149 hfind⟩,
+          (repAddress64Ref_heapMono₂ addrTy e0 ha) ev155 ld149 hfind⟩,
         LvListRep.mono ext hus⟩ (Tm.mono ext hH) (tml_mono ext hAs) 2
       _ rfl (.inr (.inl rfl))
   case other_other_Rec_n3_bind m_pf cs_pf x_fam x_op v1 m2 cs12 v_ea m_ea cs_ea m140 p147 cs153 x_rnl x_rec_ty x_nparams
@@ -874,7 +874,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     obtain ⟨_, rfl⟩ := try_eval_assumption_rc_nil (RCRep.mono e0 hrc) ev_ea
     have ext := e0.trans (ObsFn.heap_extends ev155)
     obtain ⟨ci, hfind, v, hld, hci⟩ := ih.get (.callees .get_ci) (by lt_calls) ev155 addr a rfl (good.allowedTop (by simp_all)) (by resolve_key)
-      (good.sub fun x hx => by simp [hx]) (Bytes.repAddressRef_heapMono₂ addrTy e0 ha)
+      (good.sub fun x hx => by simp [hx]) (repAddress64Ref_heapMono₂ addrTy e0 ha)
     rw [ld149] at hld
     injection hld with hv
     subst hv
@@ -884,7 +884,7 @@ theorem whnf_const_head_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       (types_mono ext htypes) _ us cv mI rP rls As
       ⟨⟨hfind, ⟨_, _, _, hci⟩,
         recHead_of_getCI hc (good.sub fun x hx => by simp [hx]) (by resolve_key)
-          (Bytes.repAddressRef_heapMono₂ addrTy e0 ha) ev155 ld149 hfind⟩,
+          (repAddress64Ref_heapMono₂ addrTy e0 ha) ev155 ld149 hfind⟩,
         LvListRep.mono ext hus⟩ (Tm.mono ext hH) (tml_mono ext hAs) 3
       x_k_reduct rfl (.inr (.inr rfl))
     have ext' := ext.trans (ObsFn.heap_extends ev721)

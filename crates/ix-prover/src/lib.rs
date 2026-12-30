@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! The formal IxVM and recursive verifier prover as a library. [`aggregate`]
 //! is the formal backend of the aggregate controller, which proves
 //! manifests, their joins and `ix aggregate` with streamed shard proving,
@@ -17,15 +18,20 @@
 pub mod aggr_compare;
 pub mod aggregate;
 pub mod codegen;
+pub mod e2e_prove;
 mod executor;
 pub mod fft_compare;
 pub mod fixed_ixvm_key;
+pub mod hop25;
 pub mod lazy_assumed;
 mod output;
 pub mod protocol;
 pub mod request;
 pub mod system;
 pub mod tools;
+pub mod v7;
+pub mod whir;
+pub mod whir_d2;
 
 use aiur::{bytecode::CheckedProgram, field::NativeField};
 use multi_stark::types::Val;
@@ -259,17 +265,14 @@ pub fn executors() -> &'static [&'static str] {
 }
 
 /// Register the compiled CUDA trace writers (`compiled-trace`) for IxVM and
-/// aggregation with `aiur::trace::stark::compiled`.
+/// Pure Protocol `v7` aggregation with `aiur::trace::stark::compiled`.
 pub(crate) fn register_compiled_traces() {
   ixvm::register_compiled_trace();
   #[cfg(feature = "compiled-trace")]
   {
-    aiur::trace::stark::compiled::register(
-      &formal_generated::cuda::aggregation::BUNDLE,
-    );
-    aiur::trace::stark::compiled::register(
-      &formal_generated::cuda::aggregation_fixed::BUNDLE,
-    );
+    for bundle in formal_generated::cuda::optional_bundles() {
+      aiur::trace::stark::compiled::register(bundle);
+    }
   }
 }
 

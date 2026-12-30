@@ -1681,9 +1681,9 @@ def sq6PtrEqSelection
 /-- Module-level anti-vacuity corollary exercising `ModulesArtifact.physical_run_complete_exact`
 directly on `sq6PtrEqProgram` given the two kernel-opaque upstream facts
 (`Generic.prepare` calls `private def finishExpr` in `Aiur.Generic.Elaborate`, and
-`Modules.Ref`'s derived `BEq` is `opaque` in `Aiur.Modules.AST`; the executable `#guard`
-check below verifies the full `Modules.prepare` + `compileOptimized` + `Physical.prepare` +
-`prepared.run` pipeline directly). -/
+`Modules.Ref`'s derived `BEq` is `opaque` in `Aiur.Modules.AST`; the runtime check
+in `AiurTests.ProdGuards` verifies the full `Modules.prepare` + `compileOptimized` +
+`Physical.prepare` + `prepared.run` pipeline directly). -/
 theorem sq6_ptrEq_modules_physical_complete_nonvacuous
     (hprep : Generic.prepare sq6PtrEqAssembly.program = .ok sq6PtrEqSource)
     (hclosed : sq6PtrEqAssembly.instances.contains (.mk "A" []) = true) :
@@ -1729,23 +1729,6 @@ theorem sq6_ptrEq_modules_physical_complete_nonvacuous
   simp only [Value.mapAddress] at hOut hRep
   exact ⟨sq6_ptrEq_ptrEqFree_false, sq6_ptrEq_physical_prepare_ok, hRun,
     encode, wires, output, rows, hArgs, hOut, hValid, hSigned, hCheck, hCells, hRep⟩
-
--- Executable compile-time smoke checks confirming the end-to-end runtime pipeline
--- (Modules.prepare + compileOptimized + Physical.prepare + ptrEqFree=false + prepared.run)
--- succeeds with both default deduplicating config `{}` and `sq6WitnessConfig`.
-#guard (match Modules.prepare sq6PtrEqProgram ["A::f"] with
-  | .error _ => false
-  | .ok prepared =>
-    match prepared.compileOptimized {} with
-    | .error _ => false
-    | .ok compiled =>
-      match Physical.prepare compiled.circuit.artifact with
-      | .error _ => false
-      | .ok _ =>
-        !compiled.specialized.program.ptrEqFree &&
-        match prepared.run "A::f" [] 20 with
-        | .ok res => decide (res = (.ptr .field 0, [.field 42]))
-        | .error _ => false)
 
 end NonVacuityWitness
 

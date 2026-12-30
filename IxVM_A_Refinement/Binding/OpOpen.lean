@@ -1,5 +1,5 @@
 import IxVM_A_Refinement.Core.Open
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.KernelSubst
 import IxVM_A.Obs.KernelRoles
 import IxCK.Kernel.Verify.BridgeWfImp
@@ -238,17 +238,17 @@ private theorem substConstAll_other {κ : _root_.Address → KKey} {d : Nat} {Γ
   | proj cell => exact absurd (load_ptr_cell cell ld) (n6 _ rfl)
 
 private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr)
-    (a v : SourceValue F) (b : Bytes.Address) (val : KExpr)
+    (a v : SourceValue F) (b : Address64) (val : KExpr)
     (hinj : ∀ b', κ (ixAddr b') = κ (ixAddr b) → b' = b) :
     ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
       (h' : Heap F) (cs : List (Call F)), ObsFn W fname args h r h' cs →
       fname = "KernelSubst::subst_const" → ∀ (e : SourceValue F) (k : Nat) (X : KExpr),
-        args = [e, a, v] → Tm κ d Γ h k X e → Bytes.RepAddressRef addrTy h b a →
+        args = [e, a, v] → Tm κ d Γ h k X e → RepAddress64Ref addrTy h b a →
         TmC κ h val v → Tm κ d Γ h' k (Expr.substConstAll (κ (ixAddr b)) val X) r :=
   ObsFn.strong_induction (world := W)
     (fun fname args h r h' cs => fname = "KernelSubst::subst_const" →
       ∀ (e : SourceValue F) (k : Nat) (X : KExpr),
-        args = [e, a, v] → Tm κ d Γ h k X e → Bytes.RepAddressRef addrTy h b a →
+        args = [e, a, v] → Tm κ d Γ h k X e → RepAddress64Ref addrTy h b a →
         TmC κ h val v → Tm κ d Γ h' k (Expr.substConstAll (κ (ixAddr b)) val X) r)
     (fun fname args h r h' cs ev ih hfn e k X hargs hX ha hv => by
       subst hfn hargs
@@ -257,7 +257,7 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         subst hr hh
         obtain ⟨a', us, hXe, ra, ls, rls, hus⟩ := hX.const_of_load ld
         subst hXe
-        obtain ⟨h1, hm⟩ := Lib.address_eq_spec aeq ra ha
+        obtain ⟨h1, hm⟩ := Lib.address_eq64_spec aeq ra ha
         subst hm
         by_cases hab : a' = b
         · have e : Obs.Names.«Lists::Node<&KernelTypes::KLevelNode>» =
@@ -278,7 +278,7 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         subst hr hh
         obtain ⟨a', us, hXe, ra, -⟩ := hX.const_of_load ld
         subst hXe
-        obtain ⟨h1, hm⟩ := Lib.address_eq_spec aeq ra ha
+        obtain ⟨h1, hm⟩ := Lib.address_eq64_spec aeq ra ha
         subst hm h1
         have hab : a' ≠ b := fun hab => hne (by rw [ite_eq_left hab])
         rw [substConstAll_const_ne val us (fun hk => hab (hinj a' hk))]
@@ -291,7 +291,7 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         have ext1 := e1.heap_extends
         have x1 := ih _ _ _ _ _ _ lt_calls e1 rfl _ k Ef rfl hf ha hv
         have x2 := ih _ _ _ _ _ _ lt_calls e2 rfl _ k Ea rfl (hx.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         exact Tm.store_app (x1.mono e2.heap_extends) x2
       | .Lam (ld12 := ld) (he272 := hr) (hm271 := hm) (ev290 := e1) (ev326 := e2)
           (hc358 := hc) .. =>
@@ -303,7 +303,7 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         have ext2 := e2.heap_extends
         have x1 := ih _ _ _ _ _ _ lt_calls e1 rfl _ k T rfl ht ha hv
         have x2 := ih _ _ _ _ _ _ lt_calls e2 rfl _ (k + 1) B rfl (hb.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         show Tm κ d Γ _ k (.lam (Expr.substConstAll (κ (ixAddr b)) val T)
           (Expr.substConstAll (κ (ixAddr b)) val B) (bmeta ℓ)) _
         exact .lam (by simp) ((x1.mono ext2).mono ext3) (x2.mono ext3)
@@ -318,7 +318,7 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         have ext2 := e2.heap_extends
         have x1 := ih _ _ _ _ _ _ lt_calls e1 rfl _ k T rfl ht ha hv
         have x2 := ih _ _ _ _ _ _ lt_calls e2 rfl _ (k + 1) B rfl (hb.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         show Tm κ d Γ _ k (.forallE (Expr.substConstAll (κ (ixAddr b)) val T)
           (Expr.substConstAll (κ (ixAddr b)) val B) (bmeta ℓ)) _
         exact .forallE (by simp) ((x1.mono ext2).mono ext3) (x2.mono ext3)
@@ -335,9 +335,9 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         have ext3 := e3.heap_extends
         have x1 := ih _ _ _ _ _ _ lt_calls e1 rfl _ k T rfl ht ha hv
         have x2 := ih _ _ _ _ _ _ lt_calls e2 rfl _ k V rfl (hvv.mono ext1)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
+          (repAddress64Ref_heapMono₂ addrTy ext1 ha) (hv.mono ext1)
         have x3 := ih _ _ _ _ _ _ lt_calls e3 rfl _ (k + 1) B rfl (hb.mono (ext1.trans ext2))
-          (Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) ha) (hv.mono (ext1.trans ext2))
+          (repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) ha) (hv.mono (ext1.trans ext2))
         rw [substConstAll_instShift hvc]
         exact .letE (by simp) (((x1.mono ext2).mono ext3).mono ext4) ((x2.mono ext3).mono ext4)
           (x3.mono ext4)
@@ -352,10 +352,10 @@ private theorem subst_const_aux (κ : _root_.Address → KKey) (d : Nat) (Γ : N
         have ext0 := aeq.heap_extends
         have ext1 := ext0.trans e1.heap_extends
         have x1 := ih _ _ _ _ _ _ lt_calls e1 rfl _ k Es rfl (hes.mono ext0)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext0 ha) (hv.mono ext0)
+          (repAddress64Ref_heapMono₂ addrTy ext0 ha) (hv.mono ext0)
         show Tm κ d Γ _ k (.proj (κ (ixAddr s)) (ZMod.val i)
           (Expr.substConstAll (κ (ixAddr b)) val Es)) _
-        exact .proj (by simp) (Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) ra)
+        exact .proj (by simp) (repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) ra)
           (x1.mono ext2)
       | .other (ld12 := ld) (hne146 := n1) (hne246 := n2) (hne359 := n3) (hne472 := n4)
           (hne614 := n5) (hne698 := n6) (he703 := hr) (he704 := hh) .. =>
@@ -369,10 +369,10 @@ that `v` represents, a successful run represents `X` with every occurrence of th
 `κ (ixAddr b)` at no universe levels replaced by `val` (`Expr.substConstAll`), at the same
 depths, when no other address has the key of `b`. -/
 theorem subst_const_spec {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
-    {h h' : Heap F} {k : Nat} {X val : KExpr} {e a v r : SourceValue F} {b : Bytes.Address}
+    {h h' : Heap F} {k : Nat} {X val : KExpr} {e a v r : SourceValue F} {b : Address64}
     {cs : List (Call F)}
     (hinj : ∀ b', κ (ixAddr b') = κ (ixAddr b) → b' = b)
-    (ha : Bytes.RepAddressRef addrTy h b a) (hv : TmC κ h val v)
+    (ha : RepAddress64Ref addrTy h b a) (hv : TmC κ h val v)
     (hX : Tm κ d Γ h k X e)
     (ev : ObsFn W "KernelSubst::subst_const" [e, a, v] h r h' cs) :
     Tm κ d Γ h' k (Expr.substConstAll (κ (ixAddr b)) val X) r ∧ Heap.Extends h h' :=
@@ -498,12 +498,12 @@ the side `l` of an equation of `natOpEquations 0 c`, `open_two_lams(e)` followed
 `subst_const(body, a, v)` represents `Expr.substConst0 c val l` at depth 2, with the context
 list of the two `Nat` variables, under a scoped ghost context. -/
 theorem op_equation_side_spec {κ : _root_.Address → KKey} {h h₁ h₂ : Heap F}
-    {e a v body types r : SourceValue F} {cs₁ cs₂ : List (Call F)} {b : Bytes.Address}
+    {e a v body types r : SourceValue F} {cs₁ cs₂ : List (Call F)} {b : Address64}
     {c : KKey} {val L l : KExpr} {m₁ m₂ : Ix.Kernel.BinderMeta} {eq : KExpr × KExpr}
     (heq : eq ∈ Ix.Kernel.natOpEquations 0 c) (hl : l = eq.1 ∨ l = eq.2)
     (hE : TmC κ h (.lam natTy (.lam natTy L m₂) m₁) e) (hL : open₂ natTy natTy L = l)
     (hc : κ (ixAddr b) = c) (hinj : ∀ b', κ (ixAddr b') = κ (ixAddr b) → b' = b)
-    (ha : Bytes.RepAddressRef addrTy h b a) (hv : TmC κ h val v)
+    (ha : RepAddress64Ref addrTy h b a) (hv : TmC κ h val v)
     (ev₁ : ObsFn W "KernelRoles::open_two_lams" [e] h (.tuple [body, types]) h₁ cs₁)
     (ev₂ : ObsFn W "KernelSubst::subst_const" [body, a, v] h₁ r h₂ cs₂) :
     Tm κ 2 (fun _ => natTy) h₂ 0 (Expr.substConst0 c val l) r ∧
@@ -513,7 +513,7 @@ theorem op_equation_side_spec {κ : _root_.Address → KKey} {h h₁ h₂ : Heap
     open_two_lams_spec (Γ := fun _ => natTy) hE rfl rfl ev₁
   cases htup
   rw [hL] at hbody
-  obtain ⟨hr, ext₂⟩ := subst_const_spec hinj (Bytes.repAddressRef_heapMono₂ addrTy ext₁ ha)
+  obtain ⟨hr, ext₂⟩ := subst_const_spec hinj (repAddress64Ref_heapMono₂ addrTy ext₁ ha)
     (hv.mono ext₁) hbody ev₂
   have hbf : binderFree l = true := by
     rcases hl with rfl | rfl

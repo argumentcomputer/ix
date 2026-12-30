@@ -68,7 +68,7 @@ def gcdLimb (x : Natural) (d : UInt64) : Natural :=
 
 /-- **`x * w`** for a limb `w`. -/
 def mulLimbN (x : Natural) (w : UInt64) : Natural :=
-  ofLimbs (Mpn.mulRow (x.limbs.push 0) x.limbs w)
+  ofLimbs (Mpn.mul1Push x.limbs w)
 
 /-- **The check of a cofactor matrix**: `1` exactly when `p s = q r + 1` (compared as 128-bit
 products). -/

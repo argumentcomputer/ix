@@ -298,7 +298,7 @@ theorem formerTele_length {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have hgS : Core.CoreGood (Core.Ctx.stored ⟨E, env, t, lim⟩) shape.sortCalls :=

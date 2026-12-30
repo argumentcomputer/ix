@@ -30,7 +30,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Sizes of byte lists -/
 
@@ -45,7 +45,7 @@ theorem byteListLen_append' (xs ys : ByteList) :
 /-- **`sampleExtN` is `sampleExtMany`**: from related states, `k` squeezes give CertiFRI's
 elements and related states; after a squeeze the input is a digest. -/
 theorem sampleExtN_bridge : ∀ (k : Nat) (st : CompressWrapPure.ChallengerState)
-    (s : CertiFri.P3.ChallengerState), ChallengerRel st s →
+    (s : Cryptix.CertiFRI.P3.ChallengerState), ChallengerRel st s →
     (st.output = .nil ∨ byteListLen st.input = 32) → (sampleExtN st k).ok = 1 →
     LRel ExtRel (extGlListToList (sampleExtN st k).vals)
         (sampleExtMany challenger3V6Batch k s).1 ∧
@@ -77,8 +77,8 @@ theorem sampleExtN_bridge : ∀ (k : Nat) (st : CompressWrapPure.ChallengerState
 /-! ## The commit phase -/
 
 /-- CertiFRI's commit phase as a recursion on the list of rounds, first round first. -/
-def commitPhaseL (bits : Nat) : List Digest → List Goldilocks → CertiFri.P3.ChallengerState →
-    List GoldilocksExt3 × Bool × CertiFri.P3.ChallengerState
+def commitPhaseL (bits : Nat) : List Digest → List Goldilocks → Cryptix.CertiFRI.P3.ChallengerState →
+    List GoldilocksExt3 × Bool × Cryptix.CertiFRI.P3.ChallengerState
   | c :: cs, w :: ws, s =>
     let pow := challenger3V6Batch.checkWitness (challenger3V6Batch.observe s (.digest c)) bits w
     let beta := challenger3V6Batch.sampleExt pow.2
@@ -87,7 +87,7 @@ def commitPhaseL (bits : Nat) : List Digest → List Goldilocks → CertiFri.P3.
   | _, _, s => ([], true, s)
 
 theorem commitPhaseL_snoc (bits : Nat) (c : Digest) (w : Goldilocks) :
-    ∀ (cs : List Digest) (ws : List Goldilocks) (s : CertiFri.P3.ChallengerState),
+    ∀ (cs : List Digest) (ws : List Goldilocks) (s : Cryptix.CertiFRI.P3.ChallengerState),
       cs.length = ws.length →
       commitPhaseL bits (cs ++ [c]) (ws ++ [w]) s =
         ((commitPhaseL bits cs ws s).1 ++
@@ -111,7 +111,7 @@ theorem commitPhaseL_snoc (bits : Nat) (c : Digest) (w : Goldilocks) :
 /-- **`commitPhase` on lists.** The first `n` rounds of CertiFRI's commit phase are
 `commitPhaseL` on the first `n` commitments and witnesses. -/
 theorem commitPhase_eq (bits : Nat) (commits : Array Digest) (witnesses : Array Goldilocks) :
-    ∀ (n : Nat) (s : CertiFri.P3.ChallengerState), n ≤ commits.size → n ≤ witnesses.size →
+    ∀ (n : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState), n ≤ commits.size → n ≤ witnesses.size →
       commitPhase challenger3V6Batch bits commits witnesses n s =
         ((commitPhaseL bits (commits.toList.take n) (witnesses.toList.take n) s).1.toArray,
           (commitPhaseL bits (commits.toList.take n) (witnesses.toList.take n) s).2.1,
@@ -133,7 +133,7 @@ theorem commitPhase_eq (bits : Nat) (commits : Array Digest) (witnesses : Array 
     simp only [hgc, hgw, List.push_toArray]
 
 /-- `pcsCheckWitness` from related states with no pending output is `checkWitness`. -/
-theorem pcsCheckWitness_bridge {input : ByteList} {s : CertiFri.P3.ChallengerState}
+theorem pcsCheckWitness_bridge {input : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := .nil } s) {bits : Nat} (hbits : bits ≤ 32)
     {w : U64Bytes} {g : Goldilocks} (hw : U64Rel w g) (hv : ValidU64Bytes w)
     (hsz : s.input.size + 8 ≤ 1024 * 2 ^ 64)
@@ -182,11 +182,11 @@ theorem pcsCheckWitness_bridge {input : ByteList} {s : CertiFri.P3.ChallengerSta
       by_contra hne
       simp [hne] at hok'
     have hck : challenger3V6Batch.checkWitness s bits g =
-        (!(CertiFri.P3.ChallengerState.sampleBits (blake3Transcript .v6Batch)
+        (!(Cryptix.CertiFRI.P3.ChallengerState.sampleBits (blake3Transcript .v6Batch)
             (s.observeBytes (obs3Bytes (.base g))) bits).2.exhausted &&
-          ((CertiFri.P3.ChallengerState.sampleBits (blake3Transcript .v6Batch)
+          ((Cryptix.CertiFRI.P3.ChallengerState.sampleBits (blake3Transcript .v6Batch)
             (s.observeBytes (obs3Bytes (.base g))) bits).1 == 0),
-          (CertiFri.P3.ChallengerState.sampleBits (blake3Transcript .v6Batch)
+          (Cryptix.CertiFRI.P3.ChallengerState.sampleBits (blake3Transcript .v6Batch)
             (s.observeBytes (obs3Bytes (.base g))) bits).2) := by
       have hk : challenger3V6Batch.ok s = true := by
         show (!s.exhausted) = true
@@ -216,7 +216,7 @@ grinding check of `commitPhaseL`, squeezes CertiFRI's folding challenges and end
 state. -/
 theorem pcsBetas_bridge (bits : Nat) (hbits : bits ≤ 32) :
     ∀ (comms : MerkleCapList) (ws : U64List) (cs : List Digest) (gs : List Goldilocks)
-      (input o : ByteList) (s : CertiFri.P3.ChallengerState),
+      (input o : ByteList) (s : Cryptix.CertiFRI.P3.ChallengerState),
       ChallengerRel { input := input, output := o } s →
       LRel CapRel (merkleCapListToList comms) cs → LRel U64Rel (u64ListToList ws) gs →
       AllValid (u64ListToList ws) →
@@ -393,7 +393,7 @@ theorem finalMessage_bytes (rounds : Nat) (fp : Array GoldilocksExt3) :
 /-- **The query indices**: from related states, the mirror's index bits of `L ≤ 32` bits are
 CertiFRI's indices, `L` valid bits each. -/
 theorem sampleQueryIndices_bridge (L : Nat) (hL : L ≤ 32) : ∀ (n : Nat)
-    (st : CompressWrapPure.ChallengerState) (s : CertiFri.P3.ChallengerState),
+    (st : CompressWrapPure.ChallengerState) (s : Cryptix.CertiFRI.P3.ChallengerState),
     ChallengerRel st s →
     LRel (fun bits i => bitsToNum bits = i) (bitListListToList (sampleQueryIndices st n L))
         (challenger3V6Batch.sampleIndices L n s) ∧
@@ -610,7 +610,7 @@ check gives CertiFRI's challenges `pcsChallenges`: every proof-of-work check pas
 opening and folding challenges are the mirror's, and the query indices are the values of the
 mirror's index bits. -/
 theorem pcsChallenges_bridge {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hF : FriRel a.opening proof)

@@ -44,7 +44,7 @@ statements over the experiment and composes them.
 
 namespace Ix.Cert.Aggr.Recursion
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 variable {X : Type} {Y : X → Type} [DecidableEq X] {Node : Type} [∀ x, Fintype (Y x)]
   [∀ x, Nonempty (Y x)]
@@ -770,7 +770,7 @@ theorem exists_prefix_stays_not_good_of_relativized {R : RecSystem Y Node}
         Outcome (R.verifier.verifyM m') l true l ∧ ¬ R.Good l m' := by
   intro p
   induction hlen : p.length using Nat.strong_induction_on generalizing p with
-  | h k ih =>
+  | ind k ih =>
     intro m hm hbad
     by_cases hp : p = []
     · subst hp

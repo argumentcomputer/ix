@@ -65,9 +65,14 @@ def WordFiresS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKe
     (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
   ∀ c w op thm, S c → p.table.resolveOf c = some (.word w op thm) →
     (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧ ci.toConstantVal.levelParams = [] ∧
-      op.arity ≤ kPis ci.toConstantVal.type) ∧
-    ∀ (φ : LevelParam → Nat) (vs : List Value) (As : List V) (v : Value),
-      RelVsS strict M p κ lpsOf S Ok vs As → p.wordValue w op vs = .ok v →
+      op.srcArity w ≤ kPis ci.toConstantVal.type) ∧
+    ∀ (φ : LevelParam → Nat) (ci : ConstantInfo .anon)
+      (ρ σ : BVarIdx → V) (R : KExpr) (As : List V) (vs : List Value) (v : Value),
+      env.find? (κ c) = some ci →
+      Fits M.cval env φ ρ ci.toConstantVal.type As σ R →
+      As.length = op.srcArity w →
+      RelVsS strict M p κ lpsOf S Ok vs (if w == .w64 && op.isDivWide then As.take 3 else As) →
+      p.wordValue w op vs = .ok v →
       RelVS strict M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
 
 /-- With no word entry in `S`, `WordFires` holds vacuously. -/

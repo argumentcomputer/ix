@@ -71,6 +71,7 @@ def terminatorTargets (p : Program) : Terminator → Bool
   | .jump target | .tailCall target => p.hasBlock target
   | .branch _ _ _ ifTrue ifFalse _ => p.hasBlock ifTrue && p.hasBlock ifFalse
   | .ret => true
+  | .externBlob _ => false
 
 def Program.valid (p : Program) : Bool :=
   !p.blocks.isEmpty && decide (p.blocks.size < 2 ^ 32) &&

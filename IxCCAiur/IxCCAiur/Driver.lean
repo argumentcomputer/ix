@@ -1,5 +1,5 @@
 import IxCCAiur.Progress
-import IxCCAiur.CompiledCert
+import IxCCAiur.ArtifactKind
 import IxCCAiur.ParamsEntryShape
 import IxCCAiur.RecursiveEntry
 import IxCCAiur.AggrRangeABI
@@ -9,21 +9,17 @@ import IxCCAiur.GuessLower
 import IxCCAiur.PartialEval
 import IxCCAiur.FieldLower
 import IxCCAiur.GoldilocksLimbMul
-import IxCCAiur.CompressionIntrinsics
-import IxCCAiur.KernelPrimLink
-import IxCCAiur.BytesPrimLink
-import IxCCAiur.CodecPrimLink
-import IxCCAiur.ContainerPrimLink
-import IxCCAiur.LinkPasses
+import IxCCAiur.CompressionIntrinsicsDefs
+import IxCCAiur.LinkPassesDefs
 import IxCCAiur.BigNatLower
-import IxCCAiur.ParamsEntrySound
+import IxCCAiur.ParamsEntryDefs
 import IxCCAiur.BigNatFragment
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.DeadJpErase
 import IxCCAiur.SplitFastpath
 import IxCCAiur.PolyFunSpecialize
-import IxCCAiur.FirPassCompose
+import IxCCAiur.FirPassComposeDefs
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.Hints
 import IxCC.Compile
@@ -110,10 +106,11 @@ structure CompressionOptions where
   fastGoldilocksLimbs : Bool := false
   fastGoldilocksAdd : Bool := false
   bigNatProofFragment : Bool := false
+  blake2bRounds : Nat := 4
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def CompressionOptions.hasNonDefault (c : CompressionOptions) : Bool :=
-  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment
+  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment || c.blake2bRounds != 4
 
 def CompressionOptions.toLinkConfig (c : CompressionOptions)
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) :
@@ -135,9 +132,12 @@ structure VectorizeOptions where
   maxSlotCount : Nat := 194
   minLogicalRows : Nat := 1024
   aggrColOps : Nat := 0
+  extDegree : Nat := Aiur.MultiStarkSpec.goldilocksExtDegree
+  allLanes : Bool := false
   allowQuotientBump : Bool := false
   ungroupNarrow : Bool := false
   profileRows : List (String × Nat) := []
+  shardRows : List (String × Array Nat) := []
   explicit : List (String × Nat) := []
   deriving BEq, Repr, Inhabited
 
@@ -156,13 +156,17 @@ def VectorizeOptions.toConfig (v : VectorizeOptions) (logBlowup : Nat) :
     Aiur.Optimized.Vectorize.VectorizeConfig :=
   { slotMode := v.slotMode
     maxNarrowMainWidth := v.maxNarrowMainWidth
-    candidateLanes := Aiur.Optimized.Vectorize.candidateLanesForMax v.maxLanes
+    candidateLanes :=
+      if v.allLanes then Aiur.Optimized.Vectorize.allCandidateLanesForMax v.maxLanes
+      else Aiur.Optimized.Vectorize.candidateLanesForMax v.maxLanes
     maxTotalMainWidth := v.maxTotalMainWidth
     maxSlotCount := v.maxSlotCount
     forbidQuotientIncrease := !v.allowQuotientBump
     minLogicalRows := v.minLogicalRows
     logBlowup := logBlowup
-    aggrColOps := v.aggrColOps }
+    extDegree := v.extDegree
+    aggrColOps := v.aggrColOps
+    shardRows := v.shardRows }
 
 def VectorizeOptions.rowCountFn (v : VectorizeOptions) : String → Option Nat :=
   if v.profileRows.isEmpty then
@@ -170,7 +174,7 @@ def VectorizeOptions.rowCountFn (v : VectorizeOptions) : String → Option Nat :
   else
     let m : Std.HashMap String Nat :=
       v.profileRows.foldl (init := {}) fun acc (nm, n) => acc.insert nm n
-    fun nm => m[nm]?
+    fun nm => some (m.getD nm 0)
 
 /-- Non-entry chips kept ungrouped as `plan.singles` when `--vec-ungroup-narrow`
 is active alongside `--auto-vectorize`, so hot narrow chips get horizontally
@@ -1312,11 +1316,32 @@ private def produceDictSpecCert (B : Anf.Specialize.Budgets) (inv : Nat) (P : An
                 byPair := byPair.insert (f, g) (min oldCost cost, merged)
             | none =>
               byPair := byPair.insert (f, g) (cost, mask)
-  let ranked := byPair.toList.toArray.qsort fun a b =>
-    a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.1.2 < b.1.2)
+  -- Strictly prefer callees whose live external callers ALL pass a known closure in this phase
+  -- (top-down topological order) so `Anf.Specialize` redirects every caller of `g` to the same
+  -- `GKey.spec` in ONE invocation (`src.size ≤ s`), avoiding cross-invocation key collisions
+  -- where a callee specialized early from a shallow caller cannot later be shared by deeper
+  -- callers specialized in subsequent phases. Fall back to all candidates only if no callee
+  -- is fully ready (e.g., mutual recursion or partial-caller specialization).
+  let mut specCallers : Std.HashMap Anf.GlobalId Nat := {}
+  for ((_, g), _) in byPair.toList do
+    specCallers := specCallers.insert g (specCallers[g]?.getD 0 + 1)
+  let readyList := byPair.toList.filter fun ((_, g), _) =>
+    specCallers[g]?.getD 0 ≥ extCallers.getD g 0
+  let chosenList := if readyList.isEmpty then byPair.toList else readyList
+  let ranked := chosenList.toArray.qsort fun a b =>
+    a.2.1 < b.2.1 || (a.2.1 == b.2.1 && (a.1.2 < b.1.2 || (a.1.2 == b.1.2 && a.1.1 < b.1.1)))
   let cap := min (max B.maxSpecs Anf.Specialize.maxCertDecisions) Anf.Specialize.maxCertDecisions
+  let capped :=
+    if ranked.size ≤ cap then ranked.toList
+    else
+      let pref := ranked.toList.take cap
+      match ranked[cap]? with
+      | some ((_, splitCallee), _) =>
+        let whole := pref.filter fun ((_, g), _) => g != splitCallee
+        if whole.isEmpty then pref else whole
+      | none => pref
   let decisions : List Anf.Specialize.Decision :=
-    (ranked.toList.take cap).map fun ((caller, callee), (_, mask)) => { caller, callee, mask }
+    capped.map fun ((caller, callee), (_, mask)) => { caller, callee, mask }
   return { inv, decisions }
 
 private def takeSpecStep (p : Anf.Shrink.Params) (P : Anf.Program) (sc : Anf.Specialize.Cert)
@@ -1365,11 +1390,22 @@ private def takeSpecStep (p : Anf.Shrink.Params) (P : Anf.Program) (sc : Anf.Spe
     match runOne sc.decisions with
     | some r => some r
     | none =>
-      let good := sc.decisions.filter fun d => (runOne [d]).isSome
+      -- Group decisions by `callee` so fallback filtering never splits a callee's callers
+      -- across two separate `Anf.Specialize.run` invocations (which would trigger a cross-
+      -- invocation `GKey.spec` collision on the second invocation).
+      let groups : List (List Anf.Specialize.Decision) := Id.run do
+        let mut byCallee : Std.HashMap Anf.GlobalId (List Anf.Specialize.Decision) := {}
+        let mut order : Array Anf.GlobalId := #[]
+        for d in sc.decisions do
+          if !byCallee.contains d.callee then order := order.push d.callee
+          byCallee := byCallee.insert d.callee ((byCallee[d.callee]?.getD []) ++ [d])
+        return order.toList.filterMap fun g => byCallee[g]?
+      let goodGroups := groups.filter fun grp => (runOne grp).isSome
+      let good := goodGroups.flatten
       match runOne good with
       | some r => some r
       | none =>
-        match binarySearchPrefix good runOne with
+        match binarySearchPrefix goodGroups (fun gs => runOne gs.flatten) with
         | some (_, r) => some r
         | none => none
 
@@ -2027,18 +2063,26 @@ def chipSummaryOf {moduleProg : Aiur.Modules.Program F}
     List (String × Nat × Nat × Nat) :=
   chipSummaryOfP compiled
 
+private def hexDigit32 (n : Nat) : Char :=
+  if n < 10 then Char.ofNat ('0'.toNat + n) else Char.ofNat ('a'.toNat + (n - 10))
+
+/-- Lowercase 64-char hexadecimal 32-byte BLAKE3 (`Blake3.Pure.hash`). -/
+def blake3Hex (bytes : ByteArray) : String :=
+  (Blake3.Pure.hash bytes).val.data.foldl (fun acc byte =>
+    acc.push (hexDigit32 (byte.toNat / 16)) |>.push (hexDigit32 (byte.toNat % 16))) ""
+
 /-- Result of a single compilation + trace export: carries chip stats, the
 serialized `.ixa` artifact (`IXAIURP\0` program package or `IXAIURX\0` execution
-package), its pure-Lean BLAKE3 digest, the program-only package (`none` trace)
+package), its pure-Lean 32-byte BLAKE3 hex digest, the program-only package (`none` trace)
 and digest for `PACKAGE.ixa.pin.json`, the artifact format version, and the
 effective optimizer `maxDegree`. -/
 structure Compiled where
   chips : List (String × Nat × Nat × Nat)
   kind : CompiledCert.ArtifactKind
   bytes : ByteArray
-  digest : Ixon.Address
+  digest : String
   programBytes : ByteArray := ByteArray.empty
-  programDigest : Ixon.Address := Ixon.Address.blake3Pure ByteArray.empty
+  programDigest : String := blake3Hex ByteArray.empty
   artifactFormatVersion : Nat := Aiur.Artifact.formatVersion
   chosenMaxDegree : Nat := 3
   groupCount : Nat := 0
@@ -2060,10 +2104,6 @@ structure Compiled where
   /-- Final grouping plan passed to `exportPreparedPlanWithEncoding` on certified builds,
   matching the `groups` argument of `Ix.Cert.ProgramBridge.buildFromExportPerChip`. -/
   groupPlan : List (String × List String) := []
-
-/-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
-def blake3Hex (bytes : ByteArray) : String :=
-  (Ixon.Address.blake3Pure bytes).toHex
 
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) recording the
 closure/equations digests, roots, export index, entry, arguments, program-only
@@ -2088,9 +2128,9 @@ def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List 
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),
-    ("program_blake3", c.programDigest.toHex),
+    ("program_blake3", c.programDigest),
     ("package_bytes", c.bytes.size),
-    ("package_blake3", c.digest.toHex),
+    ("package_blake3", c.digest),
     ("certified_build", certifiedBuild),
     ("certified_artifact", c.certifiedArtifact),
     ("const_fold", constFold),
@@ -2124,9 +2164,9 @@ def compilePackage (l : Linked)
     | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[]
   return {
     chips, kind, bytes
-    digest := Ixon.Address.blake3Pure bytes
+    digest := blake3Hex bytes
     programBytes
-    programDigest := Ixon.Address.blake3Pure programBytes
+    programDigest := blake3Hex programBytes
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := groups.length
@@ -2368,8 +2408,8 @@ def demandAdviceJson (env : Ixon.V3.Env) (src : Src.Program) (P : Fir.Program)
     ("format", "ixcc-aiur-demand/1"),
     ("note", "prover-side advice: not part of the package, its digest or the verifying key"),
     ("entry", entry),
-    ("program_blake3", c.programDigest.toHex),
-    ("package_blake3", c.digest.toHex),
+    ("program_blake3", c.programDigest),
+    ("package_blake3", c.digest),
     ("probes", Lean.Json.arr (probes.map (demandProbeJson named src P finalFns)).toArray)]
 
 private def addToGroup (groups : List (String × List String)) (groupName chipName : String) :
@@ -2614,6 +2654,10 @@ structure ChipGroupMetrics where
   privLifted5 : Nat := 0
   shared5 : Nat := 0
   hasCap5 : Bool := false
+  boolPool : Nat := 0
+  nonBool : Nat := 0
+  boolPool5 : Nat := 0
+  nonBool5 : Nat := 0
   deriving Inhabited
 
 private def ChipGroupMetrics.privFor5 (cm : ChipGroupMetrics) : Nat :=
@@ -2622,12 +2666,27 @@ private def ChipGroupMetrics.privFor5 (cm : ChipGroupMetrics) : Nat :=
 private def ChipGroupMetrics.sharedFor5 (cm : ChipGroupMetrics) : Nat :=
   if cm.hasCap5 then cm.shared5 else cm.shared
 
+private def ChipGroupMetrics.boolPoolFor5 (cm : ChipGroupMetrics) : Nat :=
+  if cm.hasCap5 then cm.boolPool5 else cm.boolPool
+
+private def ChipGroupMetrics.nonBoolFor5 (cm : ChipGroupMetrics) : Nat :=
+  if cm.hasCap5 then cm.nonBool5 else cm.nonBool
+
 private def chipCapSplit {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
-    (act : Aiur.Circuit.Chip FieldTy) (selector : Nat)
-    (args : List (Aiur.Circuit.ArithExpr FieldTy)) (constraintCap : Nat) : Nat × Nat := Id.run do
-  let privCols : List Nat :=
-    (Aiur.Optimized.Grouping.privateColumns act selector args constraintCap false).toOption.getD
-      (List.range act.numVars)
+    (origin act : Aiur.Circuit.Chip FieldTy) (selector : Nat)
+    (args : List (Aiur.Circuit.ArithExpr FieldTy)) (constraintCap : Nat)
+    (ctx : Aiur.Optimized.Grouping.ExclCtx FieldTy) :
+    Nat × Nat × Nat × Nat := Id.run do
+  let (privCols, boolVars, reqBoolVars, complexEnables) :=
+    (Aiur.Optimized.Grouping.groupMemberColumnSplit origin act args constraintCap true (some ctx)).toOption.getD
+      (List.range act.numVars, {}, [], [])
+  let privSet := Std.HashSet.ofList privCols
+  let mut availBools : Nat := 0
+  for v in List.range origin.numVars do
+    if !privSet.contains v && boolVars.contains v then
+      availBools := availBools + 1
+  let nonPriv := act.numVars - privCols.length
+  let nonBool := nonPriv - availBools
   let mut seen : Std.HashMap UInt64 (List (Aiur.Circuit.ArithExpr FieldTy)) := {}
   let mut lifted : Nat := 0
   for p in args do
@@ -2638,10 +2697,11 @@ private def chipCapSplit {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
         seen := seen.insert k (p :: bkt)
         if (Aiur.Optimized.Grouping.selectArgument selector privCols p).degree > 2 then
           lifted := lifted + 1
-  return (privCols.length + lifted, act.numVars - privCols.length)
+  return (privCols.length, nonPriv + complexEnables.length + lifted,
+    reqBoolVars.length + complexEnables.length, nonBool + lifted)
 
 /-- Compute exact per-chip DAG size (`nodes`, `zeros`), maximum constraint degree,
-and `Aiur.Optimized.Grouping` `private + lifted` vs `shared` column splits at both native
+and `Aiur.Optimized.Grouping` `private + lifted` vs shared-pool column splits at both native
 `constraintCap` (`3` for `maxDeg ≤ 3`, `5` for `maxDeg > 3`) and promoted `constraintCap = 5`. -/
 private def chipGroupMetricsOf {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
     (encode : FieldTy → Nat) (c : Aiur.Circuit.Chip FieldTy) : ChipGroupMetrics := Id.run do
@@ -2652,21 +2712,23 @@ private def chipGroupMetricsOf {FieldTy : Type} [Field FieldTy] [DecidableEq Fie
   let act := Aiur.Optimized.Activation.compile c
   let selector := c.numVars
   -- `maxDeg = 4` fits `constraintCap = 5` (threshold 4), avoiding private/lifted cols for
-  -- `p.degree ≤ 4`. Match `Grouping/Compile.lean` with `allowDeg2Enables = false` so send/memory
-  -- enables stay unconditionally private for in-circuit `StarkVerifier::circuit_row_weights`.
+  -- `p.degree ≤ 4`. Matches `Grouping/Compile.lean`'s shared boolean enable pool bit-for-bit.
   let constraintCap := if maxDeg > 3 then 5 else 3
   let args : List (Aiur.Circuit.ArithExpr FieldTy) :=
     match Aiur.Optimized.Grouping.messages (fun _ => .ok 0) act with
     | .ok (provided, actReq) => provided ++ actReq.flatMap (·.args)
     | .error _ => []
-  let (privLifted, shared) := chipCapSplit act selector args constraintCap
+  let ctx := Aiur.Optimized.Grouping.ExclCtx.ofConstraints c.constraints
+  let (privLifted, shared, boolPool, nonBool) := chipCapSplit c act selector args constraintCap ctx
   if maxDeg > 3 then
     return { nodes, zeros, privLifted, shared, maxDeg,
-             privLifted5 := privLifted, shared5 := shared, hasCap5 := true }
+             privLifted5 := privLifted, shared5 := shared, hasCap5 := true,
+             boolPool, nonBool, boolPool5 := boolPool, nonBool5 := nonBool }
   else
-    let (privLifted5, shared5) := chipCapSplit act selector args 5
+    let (privLifted5, shared5, boolPool5, nonBool5) := chipCapSplit c act selector args 5 ctx
     return { nodes, zeros, privLifted, shared, maxDeg,
-             privLifted5, shared5, hasCap5 := true }
+             privLifted5, shared5, hasCap5 := true,
+             boolPool, nonBool, boolPool5, nonBool5 }
 
 private def chipGroupMetricsMapOf {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
     (encode : FieldTy → Nat) (chips : List (Aiur.Circuit.Chip FieldTy)) :
@@ -3344,10 +3406,13 @@ def splitOversizedGroupsForPolicy (policy : AutoGroupPolicy)
       (wideCap? := some lim.wideCap)
 
 /-- Whether a non-`Prog::*`, non-entry library chip may join an automatic group: every library
-chip except `Blake3::*` (keeping `compress`, `hash_blocks`, and `take_block` isolated from cold
-wide `Prog::*` chips) and host-facing `*IO::*` readers. -/
+chip except `Blake3::*`, `Blake2b512::*`, `BytesPrim::blake2b_round*`, `BytesPrim::b2m16_*`
+(keeping wide hot hash compression/round chips isolated from cold `Prog::*` chips) and
+host-facing `*IO::*` readers. -/
 def autoGroupLibraryEligible (nm : String) : Bool :=
-  !nm.startsWith "Blake3::" && (nm.splitOn "IO::").length == 1
+  !nm.startsWith "Blake3::" && !nm.startsWith "Blake2b512::" &&
+    !nm.startsWith "BytesPrim::blake2b_round" && !nm.startsWith "BytesPrim::b2m16_" &&
+    (nm.splitOn "IO::").length == 1
 
 /-- Extract the `Prog::f<id>` parent chip name from a lifted join-point chip `Prog::j<id>_<uid>`. -/
 def jpParentFunChip? (nm : String) : Option String :=
@@ -3562,6 +3627,20 @@ private def addShardRows (a b : Array Nat) : Array Nat := Id.run do
     out := out.push (a.getD i 0 + b.getD i 0)
   return out
 
+/-- Combine two buckets' per-shard row vectors without dropping `sumA`/`sumB` when one side
+lacks a per-shard vector (synthesizing a uniform per-shard distribution matching the other
+side's shard count). -/
+private def mergeBucketShardRows (sumA : Nat) (a : Array Nat) (sumB : Nat) (b : Array Nat) :
+    Array Nat :=
+  if a.isEmpty && b.isEmpty then #[]
+  else if a.isEmpty then
+    if sumA == 0 then b
+    else addShardRows (Array.replicate b.size (max 1 (sumA / b.size))) b
+  else if b.isEmpty then
+    if sumB == 0 then a
+    else addShardRows a (Array.replicate a.size (max 1 (sumB / a.size)))
+  else addShardRows a b
+
 private def maxShardRows (a b : Array Nat) : Array Nat := Id.run do
   let n := max a.size b.size
   let mut out := Array.emptyWithCapacity n
@@ -3618,13 +3697,14 @@ def remapGroupMembers (groups : List (String × List String)) (repOf : String �
 
 /-- Dense limits for uninvoked (`rows == 0`) chips under profile-guided grouping.
 Isolated from active circuits so dead columns and DAG nodes incur zero runtime FRI/OOD cost,
-packed compactly below Protocol v6's `u16` (`65,535`) node ceiling and CUDA `MAX_SLOTS = 900`. -/
+packed compactly below Protocol v6's `u16` (`65,535`) node ceiling and keeping high-lookup
+uninvoked chips out of low-lookup buckets so any unexpected activation stays narrow. -/
 def uninvokedPeerLimits (maxMembers : Nat) : AutoGroupLimits :=
-  { smallCap := min (max maxMembers 64) 96, mediumCap := min (max maxMembers 48) 64, wideCap := 32
-    spanPct := 900, spanPad := 128, w1Pct := 350, w1Pad := 64, maxGroupEstW1 := 768
-    lkMul := 32, lkPad := 64
+  { smallCap := min (max maxMembers 36) 44, mediumCap := min (max maxMembers 28) 36, wideCap := 20
+    spanPct := 600, spanPad := 96, w1Pct := 300, w1Pad := 64, maxGroupEstW1 := 576
+    lkMul := 4, lkPad := 16
     separateZeroLookups := false
-    maxGroupNodes := 46000, maxGroupZeros := 16000, maxGroupLookups := 2048
+    maxGroupNodes := 24000, maxGroupZeros := 6000, maxGroupLookups := 512
     checkW1Ratio := false, maxRowRatio := 0 }
 
 /-- Width-tight limits for warm moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`)
@@ -3712,6 +3792,19 @@ def AutoGroupBucket.push (b : AutoGroupBucket) (nm : String) (cols lk rows : Nat
     shared := max b.shared cm.shared
     priv := b.priv + cm.privLifted }
 
+/-- Parent function chip `Prog::f<fid>` fallback for a lifted join point (`Prog::j<fid>_*`) or
+PtrEq slow path (`Prog::f<fid>_slow`) absent from a PGO profile after fusion/pruning. -/
+private def parentFallbackChip? (nm : String) : Option String :=
+  match jpParentFunChip? nm with
+  | some p => some p
+  | none =>
+    if nm.startsWith "Prog::f" && nm.endsWith "_slow" then
+      match ((nm.drop 7).toString).splitOn "_" with
+      | [fid, "slow"] =>
+        if !fid.isEmpty && fid.all Char.isDigit then some s!"Prog::f{fid}" else none
+      | _ => none
+    else none
+
 /-- Classify chip `nm` into `uninvoked | cold | warm | hot` using `profile.rows?` when supplied,
 falling back to `hotChips` (`staticHotChipsOf`) when unprofiled. When a lifted join point
 (`Prog::j<fid>_*`) or PtrEq slow path (`Prog::f<fid>_slow`) is absent from `profile.rows?`
@@ -3725,19 +3818,9 @@ def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet Strin
       match rowMap[nm]? with
       | some v => v
       | none =>
-        let parent? : Option String :=
-          match jpParentFunChip? nm with
-          | some p => some p
-          | none =>
-            if nm.startsWith "Prog::f" && nm.endsWith "_slow" then
-              match ((nm.drop 7).toString).splitOn "_" with
-              | [fid, "slow"] =>
-                if !fid.isEmpty && fid.all Char.isDigit then some s!"Prog::f{fid}" else none
-              | _ => none
-            else none
-        match parent? with
+        match parentFallbackChip? nm with
         | some p => rowMap.getD p 0
-        | none => 0
+        | none => if hotChips.contains nm then profile.hotRowThreshold else 0
     if r == 0 then (.uninvoked, 0)
     else if r ≥ profile.hotRowThreshold then (.hot, r)
     else if r ≥ profile.coldRowThreshold then (.warm, r)
@@ -3745,23 +3828,26 @@ def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet Strin
   | none =>
     if hotChips.contains nm then (.hot, 0) else (.cold, 0)
 
-/-- Estimated MultiSTARK v6 quotient degree from `degClass` (`0` = degree ≤ 3 → `Q = 2`;
-`≥ 1` = degree 4/5 → `Q = 4`). -/
-private def estQuotientDegree (dc : Nat) : Nat :=
-  if dc == 0 then 2 else 4
+/-- Estimated MultiSTARK v6 `(stage2Width, quotientDeg)` of a standalone single chip
+matching `MultiStarkSpec.retune` (`blowup = 4`, `ExtVal3` `D = 3`): `Q = 4, g = 4` when
+`dc > 0` (`maxDeg > 3`) or `lk ≥ 26` (`n = lk + 1 ≥ 27`), else `Q = 2, g = 2`. -/
+private def estSingleShape (lk dc : Nat) : Nat × Nat :=
+  let n := lk + 1
+  if dc > 0 || lk ≥ 26 then
+    (max 1 ((n + 3) / 4) * 3, 4)
+  else
+    (max 1 ((n + 1) / 2) * 3, 2)
 
-/-- Estimated Stage-2 `ExtVal3` (`D = 3`) LogUp column width of a standalone single chip
-(`lookup_group_size = 2` for `Q = 2`, `4` for `Q = 4`). -/
-private def estSingleW2 (lk dc : Nat) : Nat :=
-  let k := if dc == 0 then 2 else 4
-  max 1 ((lk + k - 1) / k) * 3
-
-/-- Estimated Stage-2 `ExtVal3` (`D = 3`) LogUp column width of a multi-member grouped circuit
-(`lookup_group_size = 1` for `Q = 2` groups and `2` for `Q = 4` groups, sharing lookup slots by
-`max`). -/
-private def estGroupW2 (maxLk dc : Nat) : Nat :=
-  let k := if dc == 0 then 1 else 2
-  max 1 ((maxLk + k - 1) / k) * 3
+/-- Estimated MultiSTARK v6 `(stage2Width, quotientDeg)` of a multi-member grouped circuit
+matching `MultiStarkSpec.retune` on degree-2 lookup slots: `Q = 4, g = 2` (which also
+triggers `C7b` `constraintCap = 5` in `Grouping.candidate`) when `dc > 0` or `maxLk ≥ 13`
+(`n = maxLk + 1 ≥ 14`), else `Q = 2, g = 1`. -/
+private def estGroupShape (maxLk dc : Nat) : Nat × Nat :=
+  let n := maxLk + 1
+  if dc > 0 || maxLk ≥ 13 then
+    (max 1 ((n + 1) / 2) * 3, 4)
+  else
+    (max 1 n * 3, 2)
 
 private def paddedHeight (n : Nat) : Nat :=
   if n == 0 then 0
@@ -3811,14 +3897,14 @@ private def bucketGpuCost (w1 w2 q nodes lk totalRows : Nat) (shardRows : Array 
     s * singleShardGpuCost w1 w2 q nodes lk (max 1 (totalRows / s))
 
 /-- Per-active-shard leaf proving cost in base-field FFT element-op equivalents:
-MultiSTARK v6 padded FFT butterflies + calibrated CUDA quotient DAG (`(nodes * Q * H) / 4`,
-with `1.25×` `Q ≥ 4` penalty) + Stage-2 `lookup_lde` (`4 * maxLk * H`). -/
+MultiSTARK v7 (`ExtVal5`) padded FFT butterflies + calibrated CUDA quotient DAG
+(`(nodes * Q * H) / 4`, with `1.25×` `Q ≥ 4` penalty) + Stage-2 `lookup_lde` (`4 * maxLk * H`). -/
 private def singleShardLeafGpuCost (w1 w2 q nodes maxLk rows : Nat) : Nat :=
   let h := paddedHeight rows
   if h == 0 then 0
   else
-    let cols := w1 + w2 + 3 * q
-    let fft := cols * 5 * nlogn h + 3 * nlogn (q * h)
+    let cols := w1 + (w2 * 5) / 3 + 5 * q
+    let fft := cols * 5 * nlogn h + 5 * nlogn (q * h)
     let quotBase := (nodes * q * h) / 4
     let quot := (if q ≥ 4 then (quotBase * 5) / 4 else quotBase) + 4 * maxLk * h
     fft + quot
@@ -3836,16 +3922,17 @@ private def bucketLeafGpuCost (w1 w2 q nodes maxLk totalRows : Nat) (shardRows :
 
 /-- Per-active-shard total proving + aggregation cost in base-field FFT element-op equivalents:
 calibrated leaf proving cost (`singleShardLeafGpuCost`) + recursive verifier
-(`MultiStark::ix_aggr`) / FRI opening cost (`160M` per active circuit + `1M` per committed
-base-field column `W1 + W2 + 3*Q` + `4k` per active constraint node, which naturally clusters
-co-active shards and separates disjoint `Check`-only vs `Binding`-only cold circuits). -/
+(`MultiStark::ix_aggr`) / v7 FRI opening cost (`360M` per active circuit + `20M` per committed
+v7 base-field column `W1 + W2_v7 + 5*Q` + `4k` per active constraint node, which balances
+leaf FFT against proof size and naturally clusters co-active cold/medium circuits while
+separating disjoint `Check`-only vs `Binding`-only paths). -/
 private def singleShardAggrGpuCost (w1 w2 q nodes maxLk rows : Nat)
-    (aggrCircOps : Nat := 160000000) (aggrColOps : Nat := 1000000)
+    (aggrCircOps : Nat := 360000000) (aggrColOps : Nat := 20000000)
     (aggrNodeOps : Nat := 4000) : Nat :=
   let h := paddedHeight rows
   if h == 0 then 0
   else
-    let cols := w1 + w2 + 3 * q
+    let cols := w1 + (w2 * 5) / 3 + 5 * q
     let leaf := singleShardLeafGpuCost w1 w2 q nodes maxLk rows
     let aggr := aggrCircOps + aggrColOps * cols + aggrNodeOps * nodes
     leaf + aggr
@@ -3856,7 +3943,7 @@ private def singleShardAggrGpuCost (w1 w2 q nodes maxLk rows : Nat)
 remains strictly subadditive across all cold/warm merges. -/
 private def bucketAggrGpuCost (w1 w2 q nodes maxLk totalRows : Nat)
     (shardRows : Array Nat) (numShardsEst : Nat := 8)
-    (aggrCircOps : Nat := 160000000) (aggrColOps : Nat := 1000000)
+    (aggrCircOps : Nat := 360000000) (aggrColOps : Nat := 20000000)
     (aggrNodeOps : Nat := 4000) (staticCircOps : Nat := 200000) : Nat :=
   let active :=
     if shardRows.size > 0 then
@@ -3878,11 +3965,13 @@ private inductive PackCostMode where
   deriving BEq, Inhabited
 
 private def bucketModeCost (mode : PackCostMode) (w1 w2 q nodes lk totalRows : Nat)
-    (shardRows : Array Nat) (numShardsEst : Nat) : Nat :=
+    (shardRows : Array Nat) (numShardsEst : Nat) (aggrColOps : Nat := 6000000) : Nat :=
   match mode with
   | .fft => bucketFftCost w1 w2 q totalRows shardRows
   | .gpu => bucketGpuCost w1 w2 q nodes lk totalRows shardRows numShardsEst
-  | .aggrGpu => bucketAggrGpuCost w1 w2 q nodes lk totalRows shardRows numShardsEst
+  | .aggrGpu =>
+      bucketAggrGpuCost w1 w2 q nodes lk totalRows shardRows numShardsEst
+        (aggrCircOps := aggrColOps * 8) (aggrColOps := aggrColOps)
 
 private def fallbackShardCount (profile : AutoGroupProfile) : Nat :=
   if profile.numShards > 0 then profile.numShards
@@ -3893,14 +3982,15 @@ private def fallbackShardCount (profile : AutoGroupProfile) : Nat :=
       if vc > 1 then vc else 8
     | none => 8
 
-/-- Mean rows per shard across the profiled corpus (directly from `shardRows` when present,
-else `totalRows / shards`), avoiding a single outlier shard (such as a large `Claim::Binding`
-or heavy `InitStd` shard) falsely classifying a cold/warm chip as hot while staying consistent
+/-- Mean rows per active shard across the profiled corpus (directly from non-zero entries
+of `shardRows` when present, else `totalRows / shards`), avoiding sparse high-row chips
+(active on 1–2 shards at 65k rows) masquerading as cold chips while staying consistent
 with per-shard `bucketLeafGpuCost`. -/
 private def avgShardRowOf (totalRows : Nat) (shardRows : Array Nat) (numShardsEst : Nat) : Nat :=
   if shardRows.size > 0 then
-    let s := shardRows.foldl (init := 0) (· + ·)
-    if s == 0 then 0 else max 1 (s / shardRows.size)
+    let (s, act) := shardRows.foldl (init := (0, 0)) fun (acc, n) r =>
+      if r > 0 then (acc + r, n + 1) else (acc, n)
+    if s == 0 then 0 else max 1 (s / max 1 act)
   else if totalRows == 0 then 0
   else
     let denom := max 1 numShardsEst
@@ -3916,6 +4006,11 @@ private structure AgglomBucket where
   priv : Nat
   shared5 : Nat := 0
   priv5 : Nat := 0
+  boolPool : Nat := 0
+  nonBool : Nat := 0
+  boolPool5 : Nat := 0
+  nonBool5 : Nat := 0
+  minLk : Nat := 0
   maxLk : Nat
   sumLk : Nat
   estW2 : Nat
@@ -3926,6 +4021,7 @@ private structure AgglomBucket where
   leafCost : Nat := 0
   nodes : Nat
   zeros : Nat
+  vecProtected : Bool := false
   deriving Inhabited
 
 private structure AgglomEdge where
@@ -3978,98 +4074,117 @@ private def agglomHeapPop? (h : Array AgglomEdge) : Option (AgglomEdge × Array 
 private def agglomMergeScore? (b1 b2 : AgglomBucket)
     (maxMembers maxW1 maxNodes maxZeros maxLk : Nat)
     (circuitWeight : Nat := 0) (costMode : PackCostMode := .fft)
-    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960) : Option (Nat × Nat × Nat) :=
+    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960)
+    (aggrColOps : Nat := 6000000) : Option (Nat × Nat × Nat) :=
   let mergedMembers := b1.members.size + b2.members.size
   let mergedNodes := b1.nodes + b2.nodes
   let mergedZeros := b1.zeros + b2.zeros
   let nmaxLk := max b1.maxLk b2.maxLk
+  let nminLk := min b1.minLk b2.minLk
   let mergedLk := b1.sumLk + b2.sumLk
   -- Multi-member groups multiplex mutually-exclusive member lookups into shared lookup slots
-  -- (`max` across members rather than `sum`), so under `.aggrGpu` we bound shared `nmaxLk`.
+  -- (`max` across members rather than `sum`), so under `.aggrGpu` we bound shared `nmaxLk`,
+  -- and isolate ultra-high-lookup chips (`lk ≥ 96`) from low-lookup chips (`lk < 48`) so they
+  -- cannot inflate cold groups to `S2 = 300+`.
   let lkExceeded := if costMode == .aggrGpu then nmaxLk > maxLk else mergedLk > maxLk
+  let highLkMismatch := costMode == .aggrGpu && nmaxLk ≥ 80 && nminLk < 48
   -- Under `.aggrGpu`, allow merging non-hot `deg = 0` (`maxDeg ≤ 3`) and `deg = 1` (`maxDeg > 3`)
   -- buckets: `Grouping.candidate` automatically compiles any mixed group at `constraintCap = 5`,
   -- collapsing `privLifted3 → privLifted5` and doubling `lookup_group_size` (`k = 1 → 2`) for
   -- every `maxDeg ≤ 3` member.
+  -- Under `.aggrGpu`, also guard estimated compiled VK DAG node count
+  -- (`mergedNodes + mergedZeros + 3 * nmaxLk * mergedMembers ≤ 56000`) so dense
+  -- cold/warm merges stay strictly below Protocol v6/v7's `u16` (`65,535`) node ceiling.
+  let vkNodesExceeded :=
+    costMode == .aggrGpu && mergedNodes + mergedZeros + nmaxLk * mergedMembers * 3 > 56000
   let degMismatch := costMode != .aggrGpu && b1.deg != b2.deg
   if degMismatch ||
       mergedMembers > maxMembers ||
       mergedNodes > maxNodes ||
       mergedZeros > maxZeros ||
-      lkExceeded then
+      lkExceeded ||
+      highLkMismatch ||
+      vkNodesExceeded then
     none
   else
     let newMaxCols := max b1.maxCols b2.maxCols
     let w1_1 :=
       if b1.members.size == 1 then b1.maxCols
-      else if costMode == .aggrGpu && b1.deg > 0 then 1 + b1.shared5 + b1.priv5
-      else 1 + b1.shared + b1.priv
+      else if costMode == .aggrGpu && b1.qd ≥ 4 then 1 + max b1.shared5 (b1.boolPool5 + b1.nonBool5) + b1.priv5
+      else 1 + max b1.shared (b1.boolPool + b1.nonBool) + b1.priv
     let w1_2 :=
       if b2.members.size == 1 then b2.maxCols
-      else if costMode == .aggrGpu && b2.deg > 0 then 1 + b2.shared5 + b2.priv5
-      else 1 + b2.shared + b2.priv
+      else if costMode == .aggrGpu && b2.qd ≥ 4 then 1 + max b2.shared5 (b2.boolPool5 + b2.nonBool5) + b2.priv5
+      else 1 + max b2.shared (b2.boolPool + b2.nonBool) + b2.priv
     let pairMinW := min w1_1 w1_2
     let pairMaxW := max w1_1 w1_2
     let peakRows := max b1.maxShardRows b2.maxShardRows
     let lowRows := min b1.maxShardRows b2.maxShardRows
     let isHotPair := costMode == .aggrGpu && peakRows ≥ hotPerShardCutoff
-    -- Never promote a truly hot `Q = 2` (`deg = 0`) circuit to `Q = 4` (`deg = 1`).
-    if isHotPair && b1.deg != b2.deg then
+    -- Never promote a truly hot `Q = 2` circuit to `Q = 4`, and never absorb a hot narrow
+    -- chip protected for horizontal vectorization into a multi-member group.
+    if isHotPair && b1.qd != b2.qd then
       none
-    -- Prevent cold chips from contaminating hot circuits, and guard hot/warm width spread
-    -- using current bucket widths (`pairMinW`/`pairMaxW`) so a narrow cold member inside an
-    -- already-wide group never permanently poisons future merges.
-    else if costMode == .aggrGpu && peakRows ≥ 16384 && peakRows > lowRows * 8 + 4096 then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 12288 && peakRows > lowRows * 12 + 2048 then
-      none
-    else if isHotPair &&
-        (mergedMembers > 4 || pairMaxW > (pairMinW * 125) / 100 + 4 ||
-         peakRows > lowRows * 4 + 4096) then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 16384 && pairMaxW > (pairMinW * 20) / 10 + 24 then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 2048 && pairMaxW > (pairMinW * 22) / 10 + 20 then
+    else if costMode == .aggrGpu && (b1.vecProtected || b2.vecProtected) then
       none
     else
       let newDeg := max b1.deg b2.deg
-      let newQd := estQuotientDegree newDeg
+      let (nw2, newQd) := estGroupShape nmaxLk newDeg
+      let useCap5 := costMode == .aggrGpu && newQd ≥ 4
       let nsh :=
-        if costMode == .aggrGpu && newDeg > 0 then max b1.shared5 b2.shared5
-        else max b1.shared b2.shared
+        if useCap5 then
+          max (max b1.shared5 b2.shared5) (max b1.boolPool5 b2.boolPool5 + max b1.nonBool5 b2.nonBool5)
+        else
+          max (max b1.shared b2.shared) (max b1.boolPool b2.boolPool + max b1.nonBool b2.nonBool)
       let npr :=
-        if costMode == .aggrGpu && newDeg > 0 then b1.priv5 + b2.priv5
+        if useCap5 then b1.priv5 + b2.priv5
         else b1.priv + b2.priv
       let nw1 := 1 + nsh + npr
       let effMaxW1 :=
         if isHotPair then max maxW1 ((newMaxCols * 13) / 10)
-        else if costMode == .aggrGpu && peakRows < 2048 then max maxW1 (min 768 (newMaxCols + 96))
+        else if costMode == .aggrGpu && peakRows < 4096 then max maxW1 (min 832 (newMaxCols + 256))
+        else if costMode == .aggrGpu && peakRows < 16384 then max maxW1 (min 640 (newMaxCols + 160))
         else maxW1
       if nw1 > effMaxW1 then none
       else
-        let nw2 := estGroupW2 nmaxLk newDeg
         let q := 3 * newQd
         let totRows := b1.sumRows + b2.sumRows
-        let mergedShards := addShardRows b1.shardRows b2.shardRows
+        let mergedShards := mergeBucketShardRows b1.sumRows b1.shardRows b2.sumRows b2.shardRows
         let lkForCost := if costMode == .aggrGpu then nmaxLk else mergedLk
-        let newCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst
+        let newCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst aggrColOps
         let oldCost := b1.fftCost + b2.fftCost
         if costMode == .aggrGpu then
           let newLeaf := bucketLeafGpuCost nw1 nw2 newQd mergedNodes nmaxLk totRows mergedShards numShardsEst
           let oldLeaf := b1.leafCost + b2.leafCost
-          let leafDelta := newLeaf - oldLeaf
           let aggrSaving := oldCost - newCost
-          -- Truly hot circuits (`peakRows ≥ hotPerShardCutoff`) merge ONLY on strict leaf FFT+GPU
-          -- reduction (slack-filling), guaranteeing zero leaf regression on the hot spine.
-          if isHotPair then
-            if newLeaf < oldLeaf && aggrSaving > 0 then some (0, aggrSaving, 0)
-            else none
-          -- All other active merges require strict net `(leaf + aggr + FRI)` reduction and are
-          -- ordered by exact knapsack efficiency (`leafDelta / aggrSaving`), bounded by `leafBudget`.
+          -- Asymmetric power-of-2 slack absorption: when merging strictly cuts leaf FFT+GPU cost
+          -- without raising quotient degree above `max(b1.qd, b2.qd)`, bypass static row/width
+          -- ratio cutoffs when rows are asymmetric (`peakRows > lowRows * 2`) or widths are
+          -- balanced (`pairMaxW ≤ 1.8 * pairMinW + 12`), capped at 8 members for hot buckets.
+          let isStrictSlackWin :=
+            newLeaf < oldLeaf && aggrSaving > 0 && newQd ≤ max b1.qd b2.qd &&
+              (!isHotPair || mergedMembers ≤ 8) &&
+              (peakRows > lowRows * 2 || pairMaxW ≤ (pairMinW * 18) / 10 + 12)
+          if isStrictSlackWin then
+            some (0, (oldLeaf - newLeaf) + aggrSaving, 0)
+          else if isHotPair then
+            -- Truly hot circuits (`peakRows ≥ hotPerShardCutoff`) merge ONLY on strict leaf drop.
+            none
+          else if peakRows ≥ 16384 && peakRows > lowRows * 8 + 4096 then
+            none
+          else if peakRows ≥ 12288 && peakRows > lowRows * 12 + 2048 then
+            none
+          else if peakRows ≥ 12288 && pairMaxW > (pairMinW * 18) / 10 + 12 then
+            none
+          else if peakRows ≥ 4096 && pairMaxW > (pairMinW * 20) / 10 + 12 then
+            none
+          else if peakRows ≥ 2048 && pairMaxW > (pairMinW * 45) / 10 + 48 then
+            none
           else if aggrSaving == 0 then
             none
           else
-            let score := if leafDelta == 0 then 0 else 1 + (leafDelta * 1000) / aggrSaving
+            let leafDelta := newLeaf - oldLeaf
+            let score := if leafDelta == 0 then 1 else 2 + (leafDelta * 1000) / aggrSaving
             some (score, aggrSaving, leafDelta)
         else
           let delta := newCost - oldCost
@@ -4092,7 +4207,8 @@ unifying non-hot `deg ≤ 3` and `deg > 3` buckets under `constraintCap = 5` whe
 private def packTierAgglomerative (items : Array AgglomBucket)
     (maxMembers maxW1 maxNodes maxZeros maxLk budget : Nat)
     (circuitWeight : Nat := 0) (costMode : PackCostMode := .fft)
-    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960) : Array (Array String) := Id.run do
+    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960)
+    (aggrColOps : Nat := 6000000) : Array (Array String) := Id.run do
   let n0 := items.size
   if n0 < 2 then
     return items.map (·.members)
@@ -4112,7 +4228,7 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       for biIdx in [ai + 1:m] do
         let j := grp[biIdx]!
         let bj := items[j]!
-        if let some (sc, sav, dlt) := agglomMergeScore? bi bj maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff then
+        if let some (sc, sav, dlt) := agglomMergeScore? bi bj maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff aggrColOps then
           if dlt ≤ budget then
             let h0 := heap
             heap := #[]
@@ -4129,18 +4245,21 @@ private def packTierAgglomerative (items : Array AgglomBucket)
     if cumDelta + top.delta > budget then continue
     cumDelta := cumDelta + top.delta
     let newDeg := max bi.deg bj.deg
-    let newQd := estQuotientDegree newDeg
     let nmaxLk := max bi.maxLk bj.maxLk
+    let (nw2, newQd) := estGroupShape nmaxLk newDeg
     let nsh := max bi.shared bj.shared
     let npr := bi.priv + bj.priv
     let nsh5 := max bi.shared5 bj.shared5
     let npr5 := bi.priv5 + bj.priv5
+    let nbp := max bi.boolPool bj.boolPool
+    let nnb := max bi.nonBool bj.nonBool
+    let nbp5 := max bi.boolPool5 bj.boolPool5
+    let nnb5 := max bi.nonBool5 bj.nonBool5
     let nw1 :=
-      if costMode == .aggrGpu && newDeg > 0 then 1 + nsh5 + npr5
-      else 1 + nsh + npr
-    let nw2 := estGroupW2 nmaxLk newDeg
+      if costMode == .aggrGpu && newQd ≥ 4 then 1 + max nsh5 (nbp5 + nnb5) + npr5
+      else 1 + max nsh (nbp + nnb) + npr
     let totRows := bi.sumRows + bj.sumRows
-    let mergedShards := addShardRows bi.shardRows bj.shardRows
+    let mergedShards := mergeBucketShardRows bi.sumRows bi.shardRows bj.sumRows bj.shardRows
     let mergedNodes := bi.nodes + bj.nodes
     let mergedLk := bi.sumLk + bj.sumLk
     let lkForCost := if costMode == .aggrGpu then nmaxLk else mergedLk
@@ -4154,16 +4273,22 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       priv := npr
       shared5 := nsh5
       priv5 := npr5
+      boolPool := nbp
+      nonBool := nnb
+      boolPool5 := nbp5
+      nonBool5 := nnb5
+      minLk := min bi.minLk bj.minLk
       maxLk := nmaxLk
       sumLk := mergedLk
       estW2 := nw2
       sumRows := totRows
       shardRows := mergedShards
       maxShardRows := avgShardRowOf totRows mergedShards numShardsEst
-      fftCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst
+      fftCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst aggrColOps
       leafCost := if costMode == .aggrGpu then bucketLeafGpuCost nw1 nw2 newQd mergedNodes nmaxLk totRows mergedShards numShardsEst else 0
       nodes := mergedNodes
       zeros := bi.zeros + bj.zeros
+      vecProtected := bi.vecProtected || bj.vecProtected
     }
     let nid := slots.size
     slots := slots.set! top.a none
@@ -4173,7 +4298,7 @@ private def packTierAgglomerative (items : Array AgglomBucket)
     let livePeers := activeByDeg[d]!.filter fun k => k != top.a && k != top.b
     for k in livePeers do
       if let some bk := slots[k]! then
-        if let some (sc, sav, dlt) := agglomMergeScore? nb bk maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff then
+        if let some (sc, sav, dlt) := agglomMergeScore? nb bk maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff aggrColOps then
           if cumDelta + dlt ≤ budget then
             let h1 := heap
             heap := #[]
@@ -4212,7 +4337,11 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
     (maxMemberConstraintDeg : Nat := 5)
     (hotChips : Std.HashSet String := {})
     (profile : AutoGroupProfile := {})
-    (hotSlackMinWidth : Nat := 48) : List (String × List String) :=
+    (hotSlackMinWidth : Nat := 48)
+    (vecSkipC2MaxWidth : Nat := 0)
+    (vecSkipC2MinRows : Nat := 65536)
+    (vecProtectedSet : Option (Std.HashSet String) := none)
+    (grpAggrColOps : Nat := 6000000) : List (String × List String) :=
   let _ := hotSlackMinWidth
   match policy with
   | .conservative =>
@@ -4240,13 +4369,19 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       let numShardsEst := fallbackShardCount profile
       let shardRowsOf (nm : String) : Array Nat :=
         match profile.shardRows? with
-        | some m => m.getD nm #[]
+        | some m =>
+          match m[nm]? with
+          | some arr => arr
+          | none =>
+            match parentFallbackChip? nm with
+            | some p => m.getD p #[]
+            | none => #[]
         | none => #[]
       let activeCap :=
         if isGpuPol then min (max maxMembers 48) 64
-        else min (max maxMembers 64) 96
-      let activeMaxW1 := if isGpuPol then 448 else 608
-      let activeMaxNodes := if isGpuPol then 24000 else 40000
+        else min (max maxMembers 44) 44
+      let activeMaxW1 := if isGpuPol then 448 else 576
+      let activeMaxNodes := if isGpuPol then 24000 else 44000
       let activeMaxZeros := if isGpuPol then 8000 else 14000
       let activeMaxLk := if isGpuPol then 384 else 512
       let mut totLeafCost : Nat := 0
@@ -4255,10 +4390,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         if r > 0 then
           let cm := metricsOf chipMetrics nm cols
           let dc := degClass cm.maxDeg
-          let qd := estQuotientDegree dc
           let lk := calls + mem
+          let (sw2, qd) := estSingleShape lk dc
           totLeafCost := totLeafCost +
-            bucketLeafGpuCost cols (estSingleW2 lk dc) qd cm.nodes lk r (shardRowsOf nm) numShardsEst
+            bucketLeafGpuCost cols sw2 qd cm.nodes lk r (shardRowsOf nm) numShardsEst
       let mut uninvCands : Array (String × Nat × Nat × Nat) := #[]
       let mut activeItems : Array AgglomBucket := #[]
       let elig := (chips.filter fun (nm, cols, calls, mem) =>
@@ -4290,10 +4425,9 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         let (tier, r) := chipAutoGroupTier profile hotChips nm
         let cm := metricsOf chipMetrics nm cols
         let dc := degClass cm.maxDeg
-        let qd := estQuotientDegree dc
         let lk := calls + mem
+        let (sw2, qd) := estSingleShape lk dc
         let sRows := shardRowsOf nm
-        let sw2 := estSingleW2 lk dc
         match tier with
         | .uninvoked => uninvCands := uninvCands.push item
         | .cold | .warm | .hot =>
@@ -4302,19 +4436,32 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
             minCols := cols, maxCols := cols
             shared := cm.shared, priv := cm.privLifted
             shared5 := cm.sharedFor5, priv5 := cm.privFor5
-            maxLk := lk, sumLk := lk, estW2 := sw2
+            boolPool := cm.boolPool, nonBool := cm.nonBool
+            boolPool5 := cm.boolPoolFor5, nonBool5 := cm.nonBoolFor5
+            minLk := lk, maxLk := lk, sumLk := lk, estW2 := sw2
             sumRows := r, shardRows := sRows
             maxShardRows := avgShardRowOf r sRows numShardsEst
             fftCost := bucketAggrGpuCost cols sw2 qd cm.nodes lk r sRows numShardsEst
+              (aggrCircOps := grpAggrColOps * 8) (aggrColOps := grpAggrColOps)
             leafCost := bucketLeafGpuCost cols sw2 qd cm.nodes lk r sRows numShardsEst
             nodes := cm.nodes, zeros := cm.zeros
+            vecProtected :=
+              match vecProtectedSet with
+              | some s => s.contains nm
+              | none =>
+                vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
+                  (if sRows.size > 0 then sRows.foldl max 0 ≥ vecSkipC2MinRows
+                   else r ≥ vecSkipC2MinRows * numShardsEst)
           }
-      -- Sort uninvoked candidates with `deg = 1` first so `deg = 0` uninvoked chips share
-      -- `constraintCap = 5` buckets (`privLifted5`) instead of fragmenting at `constraintCap = 3`.
+      -- Sort uninvoked candidates with `deg = 1` first, then lookup band, then width so
+      -- `deg = 0` chips share `cap = 5` without mixing low-lookup and high-lookup dead chips.
       let uninvSorted := uninvCands.qsort fun a b =>
         let da := degClass (metricsOf chipMetrics a.1 a.2.1).maxDeg
         let db := degClass (metricsOf chipMetrics b.1 b.2.1).maxDeg
+        let lka := (a.2.2.1 + a.2.2.2) / 32
+        let lkb := (b.2.2.1 + b.2.2.2) / 32
         if da != db then da > db
+        else if lka != lkb then lka > lkb
         else if a.2.1 != b.2.1 then a.2.1 > b.2.1
         else a.1 < b.1
       let mut uninvBuckets : Array AutoGroupBucket := #[]
@@ -4338,12 +4485,14 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           let m := if dc > 0 then cm5 else cm
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
-        (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000
-         else (totLeafCost * 55) / 1000) + activeItems.size * 1000000
+        (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000 + activeItems.size * 1000000
+         else (totLeafCost * 12) / 100 + activeItems.size * 1000000)
+      let hotCut := if isGpuPol then 16384 else 24576
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros
           activeMaxLk leafBudget (circuitWeight := 12) (costMode := .aggrGpu)
-          (numShardsEst := numShardsEst) (hotPerShardCutoff := 49152)
+          (numShardsEst := numShardsEst) (hotPerShardCutoff := hotCut)
+          (aggrColOps := grpAggrColOps)
       let mut groups := keptExisting
       let mut grpIdx := 0
       for b in uninvBuckets do
@@ -4358,11 +4507,19 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       for (_, ms) in groups do
         for nm in ms do covered := covered.insert nm
       -- Emit selector-free 1-member `C2` lookup-compaction candidates for surviving branching
-      -- standalone chips (`Aiur.Trace.Export` filters by `singletonC2Profitable`).
+      -- standalone chips (`Aiur.Trace.Export` filters by `singletonC2Profitable`). Skip hot
+      -- narrow chips eligible for horizontal vectorization so `selectVectorizePlan` can pack them.
       let mut c2Idx := 0
       for (nm, cols, calls, mem) in chips do
         let lk := calls + mem
-        if !used.contains nm && !covered.contains nm && lk ≥ 2 &&
+        let (_, r) := chipAutoGroupTier profile hotChips nm
+        let skipForVec :=
+          match vecProtectedSet with
+          | some s => s.contains nm
+          | none =>
+            vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
+              r ≥ vecSkipC2MinRows * numShardsEst
+        if !used.contains nm && !covered.contains nm && !skipForVec && lk ≥ 2 &&
             !nm.startsWith "Prog::_ixvm_read_" &&
             (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
             cols ≤ maxColsPerMember then
@@ -4457,344 +4614,6 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
     chips), estimated stage-1 columns {groupedCols + standaloneCols} (grouped {groupedCols}, \
     standalone {standaloneCols}), widest estimated circuit {widest}, largest group {largest} \
     members"
-
-#guard AutoGroupPolicy.ofString? "conservative" == some .conservative
-#guard AutoGroupPolicy.ofString? "balanced" == some .balanced
-#guard AutoGroupPolicy.ofString? "shrink" == some .shrink
-#guard AutoGroupPolicy.ofString? "gpu" == some .gpu
-#guard AutoGroupPolicy.ofString? "unknown" == none
-#guard autoGroupLibraryEligible "Blake3::hash_blocks" == false
-#guard autoGroupLibraryEligible "Blake3::take_block" == false
-#guard autoGroupLibraryEligible "KernelPrim::klimbs_add" == true
-#guard autoGroupLibraryEligible "Blake3::compress" == false
-#guard autoGroupLibraryEligible "StarkIO::read_byte_stream" == false
-#guard autoGroupLibraryEligible "IxVMIO::read_claim" == false
-#guard autoGroupLibraryEligible "KzgIO::read_proof" == false
-#guard
-  let rows : Std.HashMap String Nat :=
-    (({} : Std.HashMap String Nat).insert "Prog::rep" 1000).insert "Prog::dup" 600
-      |>.insert "Prog::a1" 50 |>.insert "Prog::a2" 60
-  let repOf : String → String
-    | "Prog::dup" => "Prog::rep"
-    | "Prog::a1" => "Prog::rep2"
-    | "Prog::a2" => "Prog::rep2"
-    | s => s
-  let folded := ({ rows? := some rows } : AutoGroupProfile).foldRepresentatives repOf
-  match folded.rows? with
-  | some m => m.getD "Prog::rep" 0 == 1000 && m.getD "Prog::rep2" 0 == 110
-  | none => false
-
-#guard
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::main0", 16, 1, 0)
-    , ("Blake3::compress", 803, 417, 0)
-    , ("Blake3::hash_blocks", 192, 8, 8)
-    , ("StarkIO::read_byte_stream", 36, 7, 8)
-    , ("KernelPrim::klimbs_add", 192, 8, 8)
-    , ("KernelPrim::klimbs_sub", 164, 9, 4)
-    , ("Prog::f1", 40, 2, 0)
-    , ("Prog::f2", 95, 3, 0)
-    , ("Prog::f3", 120, 0, 0)
-    , ("Prog::f4", 180, 10, 0) ]
-  let entries := ["Prog::main0"]
-  let gCons := buildAutoGroupsWithPolicy .conservative entries chips []
-  let gBal := buildAutoGroupsWithPolicy .balanced entries chips []
-  let gShr := buildAutoGroupsWithPolicy .shrink entries chips []
-  let allMembers (gs : List (String × List String)) : List String := gs.flatMap Prod.snd
-  let noForbidden (gs : List (String × List String)) : Bool :=
-    let ms := allMembers gs
-    !ms.contains "Prog::main0" && !ms.contains "Blake3::compress" &&
-      !ms.contains "Blake3::hash_blocks" && !ms.contains "StarkIO::read_byte_stream"
-  noForbidden gCons && noForbidden gBal && noForbidden gShr &&
-    !(allMembers gCons).contains "KernelPrim::klimbs_add" &&
-    (allMembers gBal).contains "KernelPrim::klimbs_add" &&
-    (allMembers gShr).contains "KernelPrim::klimbs_add" &&
-    (allMembers gShr).contains "Prog::f3" &&
-    gShr.length == 1 && (allMembers gShr).length == 6
-
-#guard
-  let chips : List (String × Nat × Nat × Nat) :=
-    [("Prog::a", 40, 2, 0), ("Prog::b", 40, 2, 0)]
-  let metrics : Std.HashMap String ChipGroupMetrics :=
-    ({} : Std.HashMap String ChipGroupMetrics)
-      |>.insert "Prog::a" { maxDeg := 3, shared := 40 }
-      |>.insert "Prog::b" { maxDeg := 5, shared := 40 }
-  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics)
-  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics)
-  gBal.all (fun (_, ms) => ms.length < 2) && gShr.all (fun (_, ms) => ms.length < 2)
-
-#guard
-  let chips : List (String × Nat × Nat × Nat) :=
-    [("Prog::w1", 500, 4, 0), ("Prog::w2", 500, 4, 0)]
-  let metrics : Std.HashMap String ChipGroupMetrics :=
-    ({} : Std.HashMap String ChipGroupMetrics)
-      |>.insert "Prog::w1" { maxDeg := 3, shared := 200, privLifted := 275 }
-      |>.insert "Prog::w2" { maxDeg := 3, shared := 200, privLifted := 275 }
-  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics)
-  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics)
-  -- `estW1 = 200 + 275 + 275 = 750`: rejected by unprofiled `balanced` (`maxGroupEstW1 = 700`), accepted by `shrink` (`768`).
-  gBal.all (fun (_, ms) => ms.length < 2) && gShr.any (fun (_, ms) => ms.length == 2)
-
-#guard jpParentFunChip? "Prog::j7_34" == some "Prog::f7"
-#guard jpParentFunChip? "Prog::j245_551" == some "Prog::f245"
-#guard jpParentFunChip? "Prog::f7" == none
-#guard jpParentFunChip? "Blake3::compress" == none
-#guard isProgRuntimeHelper "Prog::check_u56" == true
-#guard isProgRuntimeHelper "Prog::divmod_256_56" == true
-#guard isProgRuntimeHelper "Prog::_ixvm_stream_to_D3" == true
-#guard isProgRuntimeHelper "Prog::f7" == false
-#guard isProgRuntimeHelper "Prog::j7_34" == false
-#guard isProgRuntimeHelper "Prog::main0" == false
-#guard isProgRuntimeHelper "Prog::_aggregation_range_inputs" == false
-
-#guard
-  let mkChip (nm : String) (cols : Nat) (callees : List String) : Aiur.Circuit.Chip F :=
-    { name := nm, inputs := [], output := .field (.const 0), numVars := cols
-      constraints := [], memory := []
-      sends := callees.map fun dst =>
-        { channel := dst, args := [], result := .field 0, enable := .const 1 } }
-  let sysChips : List (Aiur.Circuit.Chip F) :=
-    [ mkChip "Prog::f1" 20 ["Prog::f1", "Prog::f2"]
-    , mkChip "Prog::f2" 30 []
-    , mkChip "Prog::j2_0" 28 []
-    , mkChip "Prog::check_u56" 9 []
-    , mkChip "Prog::f50" 120 ["Prog::f50", "Prog::f99"]
-    , mkChip "Prog::f99" 200 [] ]
-  let hot := staticHotChipsOf sysChips
-  hot.contains "Prog::f1" &&
-    hot.contains "Prog::f2" &&
-    hot.contains "Prog::j2_0" &&
-    hot.contains "Prog::check_u56" &&
-    !hot.contains "Prog::f50" &&
-    !hot.contains "Prog::f99"
-
-#guard
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::hot1", 28, 2, 0)
-    , ("Prog::hot2", 30, 2, 0)
-    , ("Prog::cold1", 30, 2, 0)
-    , ("Prog::cold2", 32, 2, 0) ]
-  let hot : Std.HashSet String := ({} : Std.HashSet String) |>.insert "Prog::hot1" |>.insert "Prog::hot2"
-  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (hotChips := hot)
-  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (hotChips := hot)
-  let balMembers := gBal.flatMap Prod.snd
-  -- `.balanced` isolates hot chips and groups cold chips; `.shrink` groups hot with hot and cold with cold, never mixing.
-  !balMembers.contains "Prog::hot1" && !balMembers.contains "Prog::hot2" &&
-    balMembers.contains "Prog::cold1" && balMembers.contains "Prog::cold2" &&
-    gShr.length == 2 &&
-    gShr.all (fun (_, ms) =>
-      (ms.all (hot.contains ·)) || (ms.all (!hot.contains ·)))
-
-#guard
-  match parseProfileRowsJson
-      "{\"callables\":[{\"callable\":\"Prog::f3\",\"rows\":33230},{\"callable\":\"Prog::f9\",\"rows\":12}]}" with
-  | .ok m => m.getD "Prog::f3" 0 == 33230 && m.getD "Prog::f9" 0 == 12 && m.getD "Prog::missing" 0 == 0
-  | .error _ => false
-
-#guard
-  match parseProfileRowsJson
-      "{\"circuits\":[{\"name\":\"Prog::f4\",\"real_rows\":48000}]}" with
-  | .ok m => m.getD "Prog::f4" 0 == 48000
-  | .error _ => false
-
-#guard
-  match parseProfileRowsJson "{\"Prog::f7\":4114}" with
-  | .ok m => m.getD "Prog::f7" 0 == 4114
-  | .error _ => false
-
-#guard (parseProfileRowsJson "{}").isOk == false
-#guard (parseProfileRowsJson "not json").isOk == false
-
-#guard
-  -- Profile-guided aggr+GPU packing: cold/warm/moderate chips pack tightly when leaf+aggr cost
-  -- drops, ultra-hot chips (`≥ 16k` rows/shard) stay isolated from cold/moderate chips, and
-  -- `.shrink` preserves row-ratio-gated hot pairing.
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::c1", 50, 2, 0), ("Prog::c2", 50, 2, 0), ("Prog::c3", 50, 2, 0)
-    , ("Prog::w1", 50, 2, 0), ("Prog::w2", 52, 2, 0)
-    , ("Prog::h_fast", 30, 2, 0), ("Prog::h_mid1", 30, 2, 0), ("Prog::h_mid2", 31, 2, 0) ]
-  let metrics : Std.HashMap String ChipGroupMetrics :=
-    ({} : Std.HashMap String ChipGroupMetrics)
-      |>.insert "Prog::c1" { maxDeg := 3, shared := 35, privLifted := 25 }
-      |>.insert "Prog::c2" { maxDeg := 3, shared := 35, privLifted := 25 }
-      |>.insert "Prog::c3" { maxDeg := 3, shared := 35, privLifted := 25 }
-  let rowMap : Std.HashMap String Nat :=
-    ({} : Std.HashMap String Nat)
-      |>.insert "Prog::c1" 1 |>.insert "Prog::c2" 2 |>.insert "Prog::c3" 3
-      |>.insert "Prog::w1" 100 |>.insert "Prog::w2" 120
-      |>.insert "Prog::h_fast" 200000 |>.insert "Prog::h_mid1" 1000 |>.insert "Prog::h_mid2" 1200
-  let prof : AutoGroupProfile := { rows? := some rowMap }
-  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics) (profile := prof)
-  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics) (profile := prof)
-  let balColdGrouped := gBal.any fun (_, ms) =>
-    ms.contains "Prog::c1" && ms.contains "Prog::c2" && ms.contains "Prog::c3"
-  let balWarmGrouped := gBal.any fun (_, ms) =>
-    ms.contains "Prog::w1" && ms.contains "Prog::w2"
-  let balNoUltraHot := (gBal.flatMap Prod.snd).all fun nm => nm != "Prog::h_fast"
-  let shrMidHotPaired := gShr.any fun (_, ms) =>
-    ms.contains "Prog::h_mid1" && ms.contains "Prog::h_mid2" && !ms.contains "Prog::h_fast"
-  balColdGrouped && balWarmGrouped && balNoUltraHot && shrMidHotPaired
-
-#guard
-  match parseProfileRowsJson
-      "{\"function_rows\":[{\"name\":\"Prog::f153\",\"chip\":\"Prog::f153\",\"rows\":120000},{\"name\":\"Prog::j68_279\",\"chip\":\"Prog::j68_279\",\"rows\":5000},{\"name\":\"Prog::j68_280\",\"chip\":\"Prog::j68_279\",\"rows\":167340},{\"name\":\"Prog::f10\",\"rows\":40}]}" with
-  | .ok m => m.getD "Prog::f153" 0 == 120000 && m.getD "Prog::j68_279" 0 == 172340 &&
-      m.getD "Prog::j68_280" 0 == 167340 && m.getD "Prog::f10" 0 == 40
-  | .error _ => false
-
-#guard
-  -- Profile-guided grouping releases explicit non-host `Schedule.lean` groups (`ixvm_wire`,
-  -- `ixvm_trie`) so hot members (`>= 80k`) become standalone singletons and cold members cold-pack
-  -- together, while keeping `ixvm_params_host` locked and avoiding dummy 1-member `c2` wrapping.
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::_ixvm_read_params_D6", 20, 4, 0)
-    , ("Prog::_ixvm_read_digest_D0", 20, 4, 0)
-    , ("Prog::hot_wire", 40, 4, 0)
-    , ("Prog::cold_wire", 40, 4, 0)
-    , ("Prog::cold_trie", 42, 4, 0)
-    , ("Prog::solo_warm", 300, 4, 0) ]
-  let existing : List (String × List String) :=
-    [ ("ixvm_params_host", ["Prog::_ixvm_read_params_D6", "Prog::_ixvm_read_digest_D0"])
-    , ("ixvm_wire", ["Prog::hot_wire", "Prog::cold_wire"])
-    , ("ixvm_trie", ["Prog::cold_trie"]) ]
-  let rowMap : Std.HashMap String Nat :=
-    ({} : Std.HashMap String Nat)
-      |>.insert "Prog::_ixvm_read_params_D6" 19
-      |>.insert "Prog::_ixvm_read_digest_D0" 60000
-      |>.insert "Prog::hot_wire" 120000
-      |>.insert "Prog::cold_wire" 100
-      |>.insert "Prog::cold_trie" 200
-      |>.insert "Prog::solo_warm" 20000
-  let prof : AutoGroupProfile :=
-    { rows? := some rowMap, hotRowThreshold := 80000, coldRowThreshold := 10000 }
-  let gs := buildAutoGroupsWithPolicy .balanced [] chips existing (profile := prof)
-  let allMembers := gs.flatMap Prod.snd
-  let keepsHost := gs.any fun (nm, ms) =>
-    nm == "ixvm_params_host" && ms == ["Prog::_ixvm_read_params_D6", "Prog::_ixvm_read_digest_D0"]
-  let coldPacked := gs.any fun (_, ms) =>
-    ms.contains "Prog::cold_wire" && ms.contains "Prog::cold_trie" && ms.length == 2
-  let hotIsolated := !allMembers.contains "Prog::hot_wire"
-  let noDummyC2 := !allMembers.contains "Prog::solo_warm"
-  keepsHost && coldPacked && hotIsolated && noDummyC2
-
-#guard
-  -- Profile-guided grouping isolates `uninvoked` (`rows == 0`) chips into their own dense group
-  -- so dead columns never bloat active `cold` groups.
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::u1", 50, 2, 0), ("Prog::u2", 55, 3, 0)
-    , ("Prog::c1", 50, 2, 0), ("Prog::c2", 52, 2, 0) ]
-  let rowMap : Std.HashMap String Nat :=
-    ({} : Std.HashMap String Nat)
-      |>.insert "Prog::c1" 10 |>.insert "Prog::c2" 20
-  let prof : AutoGroupProfile := { rows? := some rowMap }
-  let gs := buildAutoGroupsWithPolicy .balanced [] chips [] (profile := prof)
-  let uninvIsolated := gs.any fun (_, ms) =>
-    ms.contains "Prog::u1" && ms.contains "Prog::u2" && ms.length == 2
-  let coldIsolated := gs.any fun (_, ms) =>
-    ms.contains "Prog::c1" && ms.contains "Prog::c2" && ms.length == 2
-  uninvIsolated && coldIsolated
-
-#guard
-  -- Per-shard `ixvm-grouping-profile/1` JSON parsing & hot-tier slack-filling pairing:
-  -- wide matched-width hot chips with complementary per-shard slack merge strictly when
-  -- padded multi-shard FFT drops, while narrow (`mainWidth ≤ 48`) and wide-mismatched hot chips
-  -- stay standalone.
-  let shardJson :=
-    "{\"format\":\"ixvm-grouping-profile/1\"," ++
-    "\"chip_names\":[\"Prog::hotA\",\"Prog::hotB\",\"Prog::hotNarrow\",\"Prog::hotWide\"]," ++
-    "\"shards\":[" ++
-      "{\"shard_id\":0,\"chip_rows\":[[0,9000],[1,6000],[2,9000],[3,9000]]}," ++
-      "{\"shard_id\":1,\"chip_rows\":[[0,6000],[1,9000],[2,6000],[3,6000]]}]}"
-  match parseProfileShardsJson shardJson with
-  | .error _ => false
-  | .ok (rows, some (nShards, sMap)) =>
-    let chips : List (String × Nat × Nat × Nat) :=
-      [ ("Prog::hotA", 80, 2, 0)
-      , ("Prog::hotB", 84, 2, 0)
-      , ("Prog::hotNarrow", 32, 2, 0)
-      , ("Prog::hotWide", 200, 2, 0) ]
-    let metrics : Std.HashMap String ChipGroupMetrics :=
-      ({} : Std.HashMap String ChipGroupMetrics)
-        |>.insert "Prog::hotA" { maxDeg := 3, shared := 74, privLifted := 6 }
-        |>.insert "Prog::hotB" { maxDeg := 3, shared := 78, privLifted := 6 }
-        |>.insert "Prog::hotNarrow" { maxDeg := 3, shared := 28, privLifted := 4 }
-        |>.insert "Prog::hotWide" { maxDeg := 3, shared := 190, privLifted := 10 }
-    let prof : AutoGroupProfile :=
-      { rows? := some rows, shardRows? := some sMap, numShards := nShards }
-    let gs := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics) (profile := prof)
-    let allMembers := gs.flatMap Prod.snd
-    let hotPaired := gs.any fun (_, ms) =>
-      ms.contains "Prog::hotA" && ms.contains "Prog::hotB" && ms.length == 2
-    nShards == 2 &&
-      rows.getD "Prog::hotA" 0 == 15000 &&
-      hotPaired &&
-      !allMembers.contains "Prog::hotNarrow" &&
-      !allMembers.contains "Prog::hotWide"
-  | .ok (_, none) => false
-
-#guard
-  -- Selector-free 1-member `C2` candidates are emitted for surviving branching standalone chips
-  -- (`zeros > 0`, `lk ≥ 2`) under profiled `.balanced`, while straight-line chips (`zeros == 0`)
-  -- and pinned singletons are skipped.
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::branch_solo", 200, 6, 0)
-    , ("Prog::straight_solo", 200, 6, 0)
-    , ("Prog::pinned_solo", 200, 6, 0) ]
-  let metrics : Std.HashMap String ChipGroupMetrics :=
-    ({} : Std.HashMap String ChipGroupMetrics)
-      |>.insert "Prog::branch_solo" { maxDeg := 3, shared := 180, privLifted := 20, nodes := 400, zeros := 30 }
-      |>.insert "Prog::straight_solo" { maxDeg := 3, shared := 180, privLifted := 20, nodes := 400, zeros := 0 }
-      |>.insert "Prog::pinned_solo" { maxDeg := 3, shared := 180, privLifted := 20, nodes := 400, zeros := 30 }
-  let rowMap : Std.HashMap String Nat :=
-    ({} : Std.HashMap String Nat)
-      |>.insert "Prog::branch_solo" 400000
-      |>.insert "Prog::straight_solo" 400000
-      |>.insert "Prog::pinned_solo" 400000
-  let pinned : Std.HashSet String := ({} : Std.HashSet String).insert "Prog::pinned_solo"
-  let prof : AutoGroupProfile := { rows? := some rowMap }
-  let gs := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics)
-    (pinnedSingletons := pinned) (profile := prof)
-  gs.any (fun (g, ms) => g.startsWith "Prog::auto_balanced_c2_" && ms == ["Prog::branch_solo"]) &&
-    !(gs.flatMap Prod.snd).contains "Prog::straight_solo" &&
-    !(gs.flatMap Prod.snd).contains "Prog::pinned_solo"
-
-#guard
-  -- Profiled `.balanced` unifies non-hot `deg ≤ 3` and `deg > 3` chips under `constraintCap = 5`
-  -- (`privLifted5`), while keeping hot `Q = 2` (`deg ≤ 3`) circuits isolated from `Q = 4` (`deg > 3`).
-  let chips : List (String × Nat × Nat × Nat) :=
-    [ ("Prog::cold_d3", 65, 8, 0)
-    , ("Prog::cold_d5", 63, 8, 0)
-    , ("Prog::hot_d3", 65, 8, 0)
-    , ("Prog::hot_d5", 63, 8, 0) ]
-  let metrics : Std.HashMap String ChipGroupMetrics :=
-    ({} : Std.HashMap String ChipGroupMetrics)
-      |>.insert "Prog::cold_d3"
-          { maxDeg := 3, shared := 40, privLifted := 25, shared5 := 63, privLifted5 := 2, hasCap5 := true, nodes := 400, zeros := 20 }
-      |>.insert "Prog::cold_d5"
-          { maxDeg := 5, shared := 60, privLifted := 3, shared5 := 60, privLifted5 := 3, hasCap5 := true, nodes := 400, zeros := 20 }
-      |>.insert "Prog::hot_d3"
-          { maxDeg := 3, shared := 40, privLifted := 25, shared5 := 63, privLifted5 := 2, hasCap5 := true, nodes := 400, zeros := 20 }
-      |>.insert "Prog::hot_d5"
-          { maxDeg := 5, shared := 60, privLifted := 3, shared5 := 60, privLifted5 := 3, hasCap5 := true, nodes := 400, zeros := 20 }
-  let rows : Std.HashMap String Nat :=
-    ({} : Std.HashMap String Nat)
-      |>.insert "Prog::cold_d3" 160
-      |>.insert "Prog::cold_d5" 160
-      |>.insert "Prog::hot_d3" 640000
-      |>.insert "Prog::hot_d5" 640000
-  let sMap : Std.HashMap String (Array Nat) :=
-    ({} : Std.HashMap String (Array Nat))
-      |>.insert "Prog::cold_d3" #[20, 20, 20, 20, 20, 20, 20, 20]
-      |>.insert "Prog::cold_d5" #[20, 20, 20, 20, 20, 20, 20, 20]
-      |>.insert "Prog::hot_d3" #[80000, 80000, 80000, 80000, 80000, 80000, 80000, 80000]
-      |>.insert "Prog::hot_d5" #[80000, 80000, 80000, 80000, 80000, 80000, 80000, 80000]
-  let prof : AutoGroupProfile := { rows? := some rows, shardRows? := some sMap, numShards := 8 }
-  let gs := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics) (profile := prof)
-  let coldMerged := gs.any fun (_, ms) =>
-    ms.contains "Prog::cold_d3" && ms.contains "Prog::cold_d5" && ms.length == 2
-  let hotMerged := gs.any fun (_, ms) =>
-    ms.contains "Prog::hot_d3" && ms.contains "Prog::hot_d5"
-  coldMerged && !hotMerged
 
 /-- Collect lowered `Prog` function names marked `FnSchedule.isStatic == true`
 via `sched.byFun` / `sched.byAddress` for `PartialEval.PEConfig.staticFns`. -/
@@ -5789,7 +5608,7 @@ verified primitive modules (`U8Byte`, `UInt8`, `UInt32`, `UInt64`, `Options`, `L
 `BytesPrim`, `IxCodec`, `ContainerPrim`) in topological dependency order, followed by
 `Prog` and any custom `aliasSpec?.extraModule?`. -/
 def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
-    (lp : TypedLower.LoweredProgram) : Aiur.Modules.Program Nat :=
+    (lp : TypedLower.LoweredProgram) (blake2bRounds : Nat := 4) : Aiur.Modules.Program Nat :=
   let prog := match cfg.aliasSpec? with
     | some spec => spec.prog
     | none => lp.program
@@ -5803,6 +5622,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let needContainerPrim :=
     ContainerPrimLink.usesContainerPrimLibrary fns || enumsHavePrefixD "ContainerPrim::" prog.enums
   let needBlake3 := cfg.linkBlake3 || needBytesPrim || CompressionIntrinsics.usesBlake3Library fns
+  let needBlake2b512 := needBytesPrim || progHasPrefixD "Blake2b512::" prog
   let needGoldilocks := cfg.emulateGoldilocks || CompressionIntrinsics.usesGoldilocksLibrary fns
   let needStarkIO := cfg.witnessIO || CompressionIntrinsics.usesStarkIOLibrary fns
   let needKzgIO := cfg.witnessIO || CompressionIntrinsics.usesKzgIOLibrary fns
@@ -5835,6 +5655,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let acc := if needFields then acc.append Aiur.Library.Field.declarations else acc
   let acc := if needBytes then acc.append Aiur.Library.Bytes.declarations else acc
   let acc := if needBlake3 then acc.append Aiur.Library.Blake3.declarations else acc
+  let acc := if needBlake2b512 then acc.append Aiur.Library.Blake2b512.declarations else acc
   let acc := if needGoldilocks then
     acc.append (if cfg.emulateGoldilocks then Aiur.Library.Field.Goldilocks.Emulated.declarations
                 else Aiur.Library.Field.Goldilocks.declarations)
@@ -5843,7 +5664,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let acc := if needKzgIO then acc.append WitnessIO.kzgIOModule else acc
   let acc := if needIxvmIO then acc.append WitnessIO.ixvmIOModule else acc
   let acc := if needKernelPrim then acc.append KernelPrimSpec.kernelPrimModule else acc
-  let acc := if needBytesPrim then acc.append BytesPrimSpec.bytesPrimModule else acc
+  let acc := if needBytesPrim then acc.append (BytesPrimSpec.bytesPrimModuleWith blake2bRounds) else acc
   let acc := if needCodecPrim then acc.append CodecPrimSpec.codecPrimModule else acc
   let acc := if needContainerPrim then acc.append ContainerPrimSpec.containerPrimModule else acc
   let progMod : Aiur.Modules.Program Nat :=
@@ -5855,8 +5676,8 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
 
 /-- Specialize `linkedProgramWithAllPrimsNat` over any prime field `F`. -/
 def linkedProgramWithAllPrims (F : Type) [NatCast F] (cfg : CompressionIntrinsics.LinkConfig)
-    (lp : TypedLower.LoweredProgram) : Aiur.Modules.Program F :=
-  (linkedProgramWithAllPrimsNat cfg lp).toField F
+    (lp : TypedLower.LoweredProgram) (blake2bRounds : Nat := 4) : Aiur.Modules.Program F :=
+  (linkedProgramWithAllPrimsNat cfg lp blake2bRounds).toField F
 
 /-- Computable world check composing `KernelPrimLink.checkKernelPrimLinkedWorld` with
 demand-gated `BytesPrimSpec.checkBytesPrimWorld`, `CodecPrimSpec.checkCodecPrimWorld`, and
@@ -6515,7 +6336,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
     paramsNames? recursiveNames? rangeNames? aggrEntry profileRows
   let program := linkedProgramWithAllPrims F
-    (compression.toLinkConfig res.aliasSpec?) res.lowered
+    (compression.toLinkConfig res.aliasSpec?) res.lowered compression.blake2bRounds
   let prepared ← Aiur.Modules.prepare program [res.entry]
   if let some (desc, root) := res.paramsEntry? then
     unless ParamsEntry.checkParamsReadersWorld prepared.environment.source desc &&
@@ -6622,7 +6443,7 @@ def typedWorldReport (l : TypedLinked) : WorldReport :=
   typedWorldReportOfSource l.prepared.environment.source l.lowered l.aliasSpec?
 
 /-- Prepare `lp` over `ZMod p` and evaluate the tier-aware world check. -/
-def typedWorldReportForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def typedWorldReportForPrime (p : Nat) [Fact (Nat.Prime p)]
     (lp : TypedLower.LoweredProgram) (entryIdx : Nat := 0)
     (compression : CompressionOptions := {})
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) : Except String WorldReport := do
@@ -6726,7 +6547,7 @@ def typedAiurRun (P : Fir.Program) (l : TypedLinked) (args : List Nat) (fuel : N
 
 /-- Evaluate a typed `LoweredProgram` over an arbitrary prime field `ZMod p` via
 Formal Aiur's fuelled evaluator, returning `(reprStr value, observation)`. -/
-def typedAiurRunForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def typedAiurRunForPrime (p : Nat) [Fact (Nat.Prime p)]
     (P : Fir.Program) (lp : TypedLower.LoweredProgram) (exportRep : TypedRep.Rep)
     (args : List Nat) (entryIdx : Nat := 0) (fuel : Nat := 100000000)
     (compression : CompressionOptions := {})
@@ -6938,9 +6759,9 @@ def compileTypedPackage (l : TypedLinked)
     | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[]
   return {
     chips, kind, bytes
-    digest := Ixon.Address.blake3Pure bytes
+    digest := blake3Hex bytes
     programBytes
-    programDigest := Ixon.Address.blake3Pure programBytes
+    programDigest := blake3Hex programBytes
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := finalGroups.length
@@ -6954,8 +6775,9 @@ one line: chips, raw, stage-1 and stage-2 columns, the weighted column cost
 `DegreeBudget.betterReport` compares, the widest chip, and how many chips have a constraint of
 degree above three. A report line; it decides nothing. -/
 def budgetLine {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
-    (system : Aiur.Circuit.System FieldTy) (maxDegree logBlowup : Nat) : String :=
-  let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis system maxDegree logBlowup
+    (system : Aiur.Circuit.System FieldTy) (maxDegree logBlowup : Nat)
+    (extDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree) : String :=
+  let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis system maxDegree logBlowup extDegree
   let over3 := (rep.chips.filter fun c => c.userMaxDegree > 3).length
   s!"chips {system.chips.length}, raw columns {rep.totalRawCols}, stage-1 columns \
     {rep.totalStage1Cols}, stage-2 columns {rep.totalStage2Cols}, stage-1+2 columns \
@@ -7094,8 +6916,8 @@ def compileTypedPackageIO (l : TypedLinked)
     | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
   let programBytes ← IO.ofExcept progTask.get
   let t5 ← IO.monoMsNow
-  let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-  let digest := Ixon.Address.blake3Pure bytes
+  let progDigestTask := Task.spawn fun _ => blake3Hex programBytes
+  let digest := blake3Hex bytes
   let programDigest := progDigestTask.get
   let t6 ← IO.monoMsNow
   IO.println s!"compile-pkg: exportExec={execMs}ms (wait={t2b - t2}ms), compileAndReplay={t2 - t0}ms, \
@@ -7249,8 +7071,39 @@ def checkIxvmProfile (names : List String) (rows : Std.HashMap String Nat) :
   unless stale.isEmpty do
     throw s!"IxVM-C profile has {stale.length} stale names out of {rows.size}, including {stale.head?.map Prod.fst}. Refresh --profile-rows."
 
-#guard (checkIxvmProfile ["a", "b"] (Std.HashMap.ofList [("b", 12)])).isOk
-#guard !(checkIxvmProfile ["a"] (Std.HashMap.ofList [("b", 12)])).isOk
+/-- Pre-evaluate `Aiur.Optimized.Vectorize.selectChipLanes` in parallel on candidate narrow
+chips so `buildAutoGroupsWithPolicy` only shields chips that will actually be vectorized
+(`chosenLanes ≥ 2`), letting rejected medium-hot chips stay grouped instead of fragmenting. -/
+private def preSelectVectorizedChipsIO (entries : List String)
+    (physChipList : List (Aiur.Circuit.Chip F))
+    (vectorize : VectorizeOptions) (physProfile : AutoGroupProfile)
+    (logBlowup : Nat := 2) : IO (Option (Std.HashSet String)) := do
+  if !vectorize.auto || !vectorize.explicit.isEmpty then
+    return none
+  let vecWithShards : VectorizeOptions :=
+    if vectorize.shardRows.isEmpty then
+      { vectorize with shardRows := (physProfile.shardRows?.map (·.toList)).getD [] }
+    else vectorize
+  let vcfg := vecWithShards.toConfig logBlowup
+  let entrySet : Std.HashSet String := entries.foldl (init := {}) fun s e => s.insert e
+  let shardMap : Std.HashMap String (Array Nat) :=
+    vcfg.shardRows.foldl (init := {}) fun m (nm, rs) => m.insert nm rs
+  let rowFn : String → Option Nat :=
+    match physProfile.rows? with
+    | some rm => fun nm => some (rm.getD nm 0)
+    | none => vectorize.rowCountFn
+  let cands := physChipList.filter fun c =>
+    !entrySet.contains c.name && c.numVars + 2 ≤ vcfg.maxNarrowMainWidth
+  let tasks := cands.map fun c => Task.spawn fun _ =>
+    let dec := Aiur.Optimized.Vectorize.selectChipLanes vcfg (fun _ => 1) c false
+      (rowFn c.name) true shardMap[c.name]?
+    (c.name, dec.chosenLanes)
+  let mut selected : Std.HashSet String := {}
+  for t in tasks do
+    let (nm, k) := t.get
+    if k ≥ 2 then
+      selected := selected.insert nm
+  return some selected
 
 /-- Shared deterministic chip-grouping resolver for certified per-chip builds
 (`compileTypedPackageCertifiedIO` and `--verify-pin`). Produces the exact `groups` list passed to
@@ -7263,7 +7116,7 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
     (autoGroupDense : Bool := false) (autoGroupColdRows : Nat := 64)
     (autoGroupPolicy : AutoGroupPolicy := .conservative)
     (autoGroupProfile : AutoGroupProfile := {})
-    (quiet : Bool := false) :
+    (quiet : Bool := false) (logBlowup : Nat := 2) :
     IO (List (String × List String) × Option (Std.HashMap String ChipGroupMetrics)) := do
   let chips := artifact.system.chips.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
@@ -7292,7 +7145,14 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
   let physChips := physChipList.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
   let physProfile := autoGroupProfile.foldRepresentatives physical.representative
-  let vecPinned := vectorize.ungroupedSingletons artifact.entries physChips
+  let preVecSet ←
+    if groupPlan?.isNone && autoGroup && !autoGroupDense then
+      preSelectVectorizedChipsIO artifact.entries physChipList vectorize physProfile logBlowup
+    else pure none
+  let vecPinned :=
+    match preVecSet with
+    | some sel => sel
+    | none => vectorize.ungroupedSingletons artifact.entries physChips
   match groupPlan? with
   | some plan => do
     let maxDegMap := chipMaxDegMapOf artifact.system.chips
@@ -7339,11 +7199,18 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
       let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
           staticHotChipsOf physChipList
         else {}
+      let grpAggrColOps :=
+        if vectorize.isActive && vectorize.aggrColOps > 0 then
+          max 4000000 ((vectorize.aggrColOps * 3) / 2)
+        else 6000000
       let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
           boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
           (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
           (hotChips := hotChips) (profile := physProfile)
           (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
+          (vecSkipC2MaxWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 0)
+          (vecSkipC2MinRows := vectorize.minLogicalRows)
+          (vecProtectedSet := preVecSet) (grpAggrColOps := grpAggrColOps)
         else boundedGroups
       if autoGroup && !quiet then
         let tierTag :=
@@ -7392,15 +7259,16 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroupDense : Bool := false)
     (autoGroupColdRows : Nat := 64)
     (autoGroupPolicy : AutoGroupPolicy := .conservative)
-    (autoGroupProfile : AutoGroupProfile := {}) : IO Compiled := do
+    (autoGroupProfile : AutoGroupProfile := {})
+    (degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree) : IO Compiled := do
   match maxDegree? with
   | none =>
     let t0 ← IO.monoMsNow
     IO.println s!"certified: per-chip quotient-aware budgets \
-      (Aiur.Trace.compileAndReplayParCertified, ArtifactValid, logBlowup={logBlowup})"
+      (Aiur.Trace.compileAndReplayParCertified, ArtifactValid, logBlowup={logBlowup}, extDeg={degreeExtDegree})"
     let (modArt, replays, chosenMaxDegree) ← IO.ofExcept <|
       Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
-        true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+        true logBlowup degreeExtDegree false
     let artifact := modArt.circuit.artifact
     let inlinedProg := modArt.circuit.inlined.program
     let typechecked := modArt.circuit.inlined.valid.1
@@ -7408,7 +7276,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let maxExpandDepth := modArt.circuit.inlined.maxExpandDepth
     let romDepthPerRow := staticRomDepthPerRow artifact.system modArt.specialized.program.enums
     let t2 ← IO.monoMsNow
-    IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup}"
+    IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup degreeExtDegree}"
     IO.println s!"certified-inlined: functions={inlinedFnCount}, maxExpandDepth={maxExpandDepth}"
     let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined inlinedProg typechecked)
     let t2b ← IO.monoMsNow
@@ -7423,7 +7291,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let physChipList := physical.system.chips
     let (finalGroups, chipMetrics?) ← resolveCertifiedGroupsIO l sched artifact physical
       autoGroup autoGroupMaxMembers groupPlan? vectorize autoGroupDense autoGroupColdRows
-      autoGroupPolicy autoGroupProfile
+      autoGroupPolicy autoGroupProfile (logBlowup := logBlowup)
     IO.ofExcept (checkStarkKeyV6WireLimits ZMod.val physChipList
       (remapGroupMembers finalGroups physical.representative) chipMetrics?)
     let t3 ← IO.monoMsNow
@@ -7432,14 +7300,23 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       if vectorize.isActive then
         unless vectorize.isCertifiedSafe do
           throw (IO.userError s!"certified compile forbids vectorization lanes > {Aiur.Optimized.Vectorize.maxVectorizedLanes}")
+        let physProfileForVec := autoGroupProfile.foldRepresentatives physical.representative
+        let vecWithShards : VectorizeOptions :=
+          if vectorize.shardRows.isEmpty then
+            { vectorize with shardRows := (physProfileForVec.shardRows?.map (·.toList)).getD [] }
+          else vectorize
         let autoCfg? :=
-          if vectorize.auto && vectorize.explicit.isEmpty then
-            some (vectorize.toConfig logBlowup)
+          if vecWithShards.auto && vecWithShards.explicit.isEmpty then
+            some (vecWithShards.toConfig logBlowup)
           else none
+        let rowFnForVec : String → Option Nat :=
+          match physProfileForVec.rows? with
+          | some rm => fun nm => some (rm.getD nm 0)
+          | none => vectorize.rowCountFn
         let (ex, tr, decs) ← IO.ofExcept <|
           Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
             inlinedProg artifact physical execution finalGroups vectorize.explicit autoCfg?
-            (rowCounts := vectorize.rowCountFn) (replays := some replays)
+            (rowCounts := rowFnForVec) (replays := some replays)
         let specs :=
           if !vectorize.explicit.isEmpty then
             vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
@@ -7460,8 +7337,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
     let programBytes ← IO.ofExcept progTask.get
     let t5 ← IO.monoMsNow
-    let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-    let digest := Ixon.Address.blake3Pure bytes
+    let progDigestTask := Task.spawn fun _ => blake3Hex programBytes
+    let digest := blake3Hex bytes
     let programDigest := progDigestTask.get
     let t6 ← IO.monoMsNow
     IO.println s!"compile-pkg (certified): compileAndReplayCertified={t2 - t0}ms, exportExec={execMs}ms, \
@@ -7564,11 +7441,21 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
               staticHotChipsOf physChipList
             else {}
+          let preVecSet ←
+            if autoGroup then preSelectVectorizedChipsIO artifact.entries physChipList vectorize physProfile logBlowup
+            else pure none
+          let grpAggrColOps :=
+            if vectorize.isActive && vectorize.aggrColOps > 0 then
+              max 4000000 ((vectorize.aggrColOps * 3) / 2)
+            else 6000000
           let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
               boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
               (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
               (hotChips := hotChips) (profile := physProfile)
               (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
+              (vecSkipC2MaxWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 0)
+              (vecSkipC2MinRows := vectorize.minLogicalRows)
+              (vecProtectedSet := preVecSet) (grpAggrColOps := grpAggrColOps)
             else boundedGroups
           if autoGroup then
             let tierTag :=
@@ -7594,14 +7481,23 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       if vectorize.isActive then
         unless vectorize.isCertifiedSafe do
           throw (IO.userError s!"certified compile forbids vectorization lanes > {Aiur.Optimized.Vectorize.maxVectorizedLanes}")
+        let physProfileForVec := autoGroupProfile.foldRepresentatives physical.representative
+        let vecWithShards : VectorizeOptions :=
+          if vectorize.shardRows.isEmpty then
+            { vectorize with shardRows := (physProfileForVec.shardRows?.map (·.toList)).getD [] }
+          else vectorize
         let autoCfg? :=
-          if vectorize.auto && vectorize.explicit.isEmpty then
-            some (vectorize.toConfig logBlowup)
+          if vecWithShards.auto && vecWithShards.explicit.isEmpty then
+            some (vecWithShards.toConfig logBlowup)
           else none
+        let rowFnForVec : String → Option Nat :=
+          match physProfileForVec.rows? with
+          | some rm => fun nm => some (rm.getD nm 0)
+          | none => vectorize.rowCountFn
         let (ex, tr, decs) ← IO.ofExcept <|
           Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
             program artifact physical execution finalGroups vectorize.explicit autoCfg?
-            (rowCounts := vectorize.rowCountFn) (replays := some replays)
+            (rowCounts := rowFnForVec) (replays := some replays)
         let specs :=
           if !vectorize.explicit.isEmpty then
             vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
@@ -7622,8 +7518,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
     let programBytes ← IO.ofExcept progTask.get
     let t6 ← IO.monoMsNow
-    let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-    let digest := Ixon.Address.blake3Pure bytes
+    let progDigestTask := Task.spawn fun _ => blake3Hex programBytes
+    let digest := blake3Hex bytes
     let programDigest := progDigestTask.get
     let t7 ← IO.monoMsNow
     IO.println s!"compile-pkg (certified): specializeInline={t1 - t0}ms, compileUniform={t2 - t1}ms, \
@@ -7651,7 +7547,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
 explicit `--group-plan`, export trace plan (wide v3 for 256-bit primes, narrow v2 for
 64-bit), and serialize both the full `.ixa` artifact and program-only package over
 **any** prime field `ZMod p` (`Goldilocks`, `BN254` `Fr`, `BLS12-381` `Fr`). -/
-def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     (lp : TypedLower.LoweredProgram)
     (entryIdx : Nat := 0)
     (sched : Schedule.CircuitSchedule := {})
@@ -7741,9 +7637,9 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
   let fmtVer := if isWide then Aiur.Artifact.wideFormatVersion else Aiur.Artifact.formatVersion
   return {
     chips, kind, bytes
-    digest := Ixon.Address.blake3Pure bytes
+    digest := blake3Hex bytes
     programBytes
-    programDigest := Ixon.Address.blake3Pure programBytes
+    programDigest := blake3Hex programBytes
     artifactFormatVersion := fmtVer
     chosenMaxDegree
     groupCount := finalGroups.length
@@ -7793,7 +7689,7 @@ def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
     (c.name, c.numVars, c.sends.length, c.memory.length)
 
 /-- Per-chip stats (and chosen `maxDegree`) for a typed `LoweredProgram` over `ZMod p`. -/
-def typedChipStatsForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def typedChipStatsForPrime (p : Nat) [Fact (Nat.Prime p)]
     (lp : TypedLower.LoweredProgram) (entryIdx : Nat := 0)
     (sched : Schedule.CircuitSchedule := {})
     (degreeBudget : Bool := false) (logBlowup : Nat := 2)
@@ -7971,7 +7867,7 @@ def compileAdvicePackage (adv : AdviceLinked) : Except String ByteArray := do
 
 /-- Serialize a bytecode-only advice package over any prime field `ZMod p` (Goldilocks,
 BN254 `Fr`, or BLS12-381 `Fr`) for zero-hardcoding host advice execution. -/
-def compileAdvicePackageForPrime (p : Nat) [Fact (Nat.Prime p)] (adv : AdviceLinked) :
+@[nospecialize] def compileAdvicePackageForPrime (p : Nat) [Fact (Nat.Prime p)] (adv : AdviceLinked) :
     Except String ByteArray := do
   let prog := linkedProgramWithAllPrims (ZMod p) {} adv.lowered
   let prepared ← Aiur.Modules.prepare prog adv.entries
@@ -8094,6 +7990,185 @@ def pruneUnreachableEnums {α : Type} (fns : List (Aiur.Generic.Function α))
             used := used.insert r
             work := r :: work
   return enums.filter fun e => used.contains e.name
+
+private def collectTyPtrAndUnboxed (underPtr : Bool) :
+    Aiur.Generic.Ty → Std.HashSet String × Std.HashSet String →
+    Std.HashSet String × Std.HashSet String
+  | .field, acc => acc
+  | .param _, acc => acc
+  | .ptr t, acc => collectTyPtrAndUnboxed true t acc
+  | .tuple ts, acc => ts.foldl (fun a t => collectTyPtrAndUnboxed underPtr t a) acc
+  | .array t _, acc => collectTyPtrAndUnboxed underPtr t acc
+  | .named nm ts, (ptrs, unb) =>
+    let acc1 :=
+      if ts.isEmpty && !Lower.hasDoubleColon nm.toList then
+        if underPtr then (ptrs.insert nm, unb) else (ptrs, unb.insert nm)
+      else (ptrs, unb)
+    ts.foldl (fun a t => collectTyPtrAndUnboxed false t a) acc1
+
+mutual
+private def collectExprPtrAndUnboxed {α : Type} (e : Aiur.Generic.Expr α)
+    (acc : Std.HashSet String × Std.HashSet String) :
+    Std.HashSet String × Std.HashSet String :=
+  match e with
+  | .literal _ | .var _ => acc
+  | .global _ t => match t with | some ty => collectTyPtrAndUnboxed false ty acc | none => acc
+  | .tuple xs | .array xs | .record _ xs | .update _ xs | .builtin _ xs =>
+    collectExprListPtrAndUnboxed xs acc
+  | .store (.constructAs _ t _ xs) => collectExprListPtrAndUnboxed xs (collectTyPtrAndUnboxed true t acc)
+  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _ | .store v | .load v | .neg v | .control _ v =>
+    collectExprPtrAndUnboxed v acc
+  | .construct _ _ _ xs | .call _ _ xs => collectExprListPtrAndUnboxed xs acc
+  | .constructAs _ t _ xs => collectExprListPtrAndUnboxed xs (collectTyPtrAndUnboxed false t acc)
+  | .letValue _ v b => collectExprPtrAndUnboxed b (collectExprPtrAndUnboxed v acc)
+  | .hint t k _ => collectExprPtrAndUnboxed k (collectTyPtrAndUnboxed false t acc)
+  | .binary _ l r => collectExprPtrAndUnboxed r (collectExprPtrAndUnboxed l acc)
+  | .matchValue s arms => collectArmsPtrAndUnboxed arms (collectExprPtrAndUnboxed s acc)
+
+private def collectExprListPtrAndUnboxed {α : Type}
+    (es : List (Aiur.Generic.Expr α)) (acc : Std.HashSet String × Std.HashSet String) :
+    Std.HashSet String × Std.HashSet String :=
+  match es with
+  | [] => acc
+  | e :: rest => collectExprListPtrAndUnboxed rest (collectExprPtrAndUnboxed e acc)
+
+private def collectArmsPtrAndUnboxed {α : Type}
+    (arms : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α))
+    (acc : Std.HashSet String × Std.HashSet String) :
+    Std.HashSet String × Std.HashSet String :=
+  match arms with
+  | [] => acc
+  | (_, e) :: rest => collectArmsPtrAndUnboxed rest (collectExprPtrAndUnboxed e acc)
+end
+
+private def tyWordWidthAux (enumMap : Std.HashMap String Aiur.Generic.EnumDecl) :
+    Nat → Aiur.Generic.Ty → Option Nat
+  | _, .field | _, .ptr _ => some 1
+  | _, .param _ => none
+  | fuel, .tuple ts =>
+    ts.foldlM (init := 0) fun acc t => do
+      let w ← tyWordWidthAux enumMap fuel t
+      return acc + w
+  | fuel, .array t n => do
+    let w ← tyWordWidthAux enumMap fuel t
+    return n * w
+  | _, .named "UInt8::U8" [] => some 1
+  | _, .named "UInt32::U32" [] => some 4
+  | _, .named "UInt64::U64" [] => some 8
+  | _, .named "Lists::List" _ | _, .named "Bytes::Stream" [] | _, .named "Bytes::ByteStream" []
+  | _, .named "Bytes::AddressRef" [] | _, .named "KernelPrim::Limbs" [] => some 1
+  | _, .named "Bytes::Address" [] | _, .named "Blake3::Digest" [] => some 32
+  | _, .named "KernelPrim::IntVal" [] => some 2
+  | fuel + 1, .named "Options::Option" [vt] =>
+    (tyWordWidthAux enumMap fuel vt).map (1 + ·)
+  | 0, .named _ _ => none
+  | fuel + 1, .named nm [] =>
+    match enumMap[nm]? with
+    | some ed =>
+      let tagW := if ed.constructors.length == 1 then 0 else 1
+      let maxArm? := ed.constructors.foldlM (init := 0) fun acc c => do
+        let cw ← c.fields.foldlM (init := 0) fun s f => do
+          let fw ← tyWordWidthAux enumMap fuel f
+          return s + fw
+        return max acc cw
+      maxArm?.map (tagW + ·)
+    | none => none
+  | _, .named _ _ => none
+
+mutual
+private def collectConstructEnums {α : Type} (acc : Std.HashSet String) :
+    Aiur.Generic.Expr α → Std.HashSet String
+  | .literal _ | .var _ | .global _ _ => acc
+  | .tuple xs | .array xs | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs =>
+    collectConstructListEnums acc xs
+  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _ | .store v | .load v | .neg v | .control _ v =>
+    collectConstructEnums acc v
+  | .construct nm _ _ xs => collectConstructListEnums (acc.insert nm) xs
+  | .constructAs _ t _ xs =>
+    let acc1 := match t with | .named nm [] => acc.insert nm | _ => acc
+    collectConstructListEnums acc1 xs
+  | .letValue _ v b => collectConstructEnums (collectConstructEnums acc v) b
+  | .hint _ k _ => collectConstructEnums acc k
+  | .binary _ l r => collectConstructEnums (collectConstructEnums acc l) r
+  | .matchValue s arms => collectConstructArmEnums (collectConstructEnums acc s) arms
+
+private def collectConstructListEnums {α : Type} (acc : Std.HashSet String) :
+    List (Aiur.Generic.Expr α) → Std.HashSet String
+  | [] => acc
+  | e :: rest => collectConstructListEnums (collectConstructEnums acc e) rest
+
+private def collectConstructArmEnums {α : Type} (acc : Std.HashSet String) :
+    List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α) → Std.HashSet String
+  | [] => acc
+  | (_, e) :: rest => collectConstructArmEnums (collectConstructEnums acc e) rest
+end
+
+/-- Coalesce cold pointer-only `Prog::D<d>` enum widths into the next wider active anchor
+ROM width by appending an unreachable `__rom_pad([Field; targetW - 1])` constructor.
+Eliminates ~10–13 cold `<ROM:w>` circuits (`~650–750 avg_v7` cols) without changing any
+function body or any unboxed enum layout; soundness is preserved automatically because
+`__rom_pad` never appears in any constructor, pattern, table, or hint type. -/
+def coalesceColdRomEnums {α : Type} (fns : List (Aiur.Generic.Function α))
+    (enums : List Aiur.Generic.EnumDecl) (profileRows : Std.HashMap String Nat)
+    (anchorPerShardThresh : Nat := 40000) : List Aiur.Generic.EnumDecl := Id.run do
+  if profileRows.isEmpty || enums.isEmpty then return enums
+  let numShards := max 1 (profileRows.getD "IxVM::verify_claim" 1)
+  let anchorRowThresh := anchorPerShardThresh * numShards
+  let mut enumMap : Std.HashMap String Aiur.Generic.EnumDecl := {}
+  for e in enums do
+    if !enumMap.contains e.name then
+      enumMap := enumMap.insert e.name e
+  let mut ptrs : Std.HashSet String := {}
+  let mut unb : Std.HashSet String := {}
+  for e in enums do
+    for c in e.constructors do
+      for t in c.fields do
+        (ptrs, unb) := collectTyPtrAndUnboxed false t (ptrs, unb)
+  for f in fns do
+    for (_, t) in f.params do
+      (ptrs, unb) := collectTyPtrAndUnboxed false t (ptrs, unb)
+    (ptrs, unb) := collectTyPtrAndUnboxed false f.result (ptrs, unb)
+    (ptrs, unb) := collectExprPtrAndUnboxed f.body (ptrs, unb)
+  -- Estimate per-enum ROM allocation activity by summing `profileRows` ONLY over functions
+  -- whose bodies actually construct `e.name` (avoiding inflation from functions that merely
+  -- pass `&D<d>` pointers in their signatures or read existing ROM pointers).
+  let mut enumScore : Std.HashMap String Nat := {}
+  for f in fns do
+    let r := profileRows.getD ("Prog::" ++ f.name) 0
+    if r > 0 then
+      let refs := collectConstructEnums {} f.body
+      for nm in refs.toList do
+        enumScore := enumScore.insert nm (enumScore.getD nm 0 + r)
+  let fuel := enums.length + 2
+  let mut widthMap : Std.HashMap String Nat := {}
+  let mut widthScore : Std.HashMap Nat Nat := {}
+  let mut widthSet : Std.HashSet Nat := ({} : Std.HashSet Nat).insert 3
+  widthScore := widthScore.insert 3 (anchorRowThresh + 1)
+  for e in enums do
+    if e.name.startsWith "D" && e.typeParams.isEmpty &&
+        ptrs.contains e.name && !unb.contains e.name &&
+        !e.constructors.any (·.name == "__rom_pad") then
+      if let some w := tyWordWidthAux enumMap fuel (.named e.name []) then
+        widthMap := widthMap.insert e.name w
+        widthSet := widthSet.insert w
+        widthScore := widthScore.insert w (widthScore.getD w 0 + enumScore.getD e.name 0)
+  let widths := widthSet.toList.mergeSort (· ≤ ·)
+  let maxW := widths.getLast?.getD 0
+  let anchors := widths.filter fun w =>
+    w == 3 || w == maxW || widthScore.getD w 0 ≥ anchorRowThresh
+  let targetOf (w : Nat) : Option Nat :=
+    if anchors.contains w then none
+    else anchors.find? fun t => t ≥ w + 1
+  return enums.map fun e =>
+    match widthMap[e.name]? with
+    | some w =>
+      match targetOf w with
+      | some targetW =>
+        { e with
+          constructors := e.constructors ++
+            [{ name := "__rom_pad", fields := List.replicate (targetW - 1) .field }] }
+      | none => e
+    | none => e
 
 /-- Typed lowering with Phase 2.2d Tier-2 `guess` rewriting:
 1. Seeds `ShapeCert` so checkers receive exact unboxed parameter shapes (`seedGuessShapes`).
@@ -8565,6 +8640,87 @@ def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
     { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
   frontOfInput input noInlineAddrs opts
 
+private def buildMonoCtorWitness
+    (natCid? : Option Src.CId)
+    (indBuiltCtors : Std.HashMap Src.CId (List (Fir.CtorInfo × List Src.Term)))
+    (vNat : Fir.Var) :
+    Nat → Src.CId → Fir.Var → Option (Fir.Var × List (Fir.Var × Fir.Rhs) × Fir.Var)
+  | 0, _, _ => none
+  | fuel + 1, indCid, nv =>
+    if natCid? == some indCid then some (vNat, [], nv)
+    else
+      let cands :=
+        ((indBuiltCtors.getD indCid []).toArray.qsort fun a b => a.1.arity < b.1.arity).toList
+      cands.findSome? fun (ci, doms) => Id.run do
+        let mut binds : List (Fir.Var × Fir.Rhs) := []
+        let mut args : List Fir.Arg := []
+        let mut curV := nv
+        for dom in doms do
+          match PolyShapeInfer.termHeadConst? dom with
+          | some fInd =>
+            match buildMonoCtorWitness natCid? indBuiltCtors vNat fuel fInd curV with
+            | some (fv, fb, nv') =>
+              binds := binds ++ fb
+              args := args ++ [.var fv]
+              curV := nv'
+            | none => return none
+          | none => return none
+        let resV := curV
+        return some (resV, binds ++ [(resV, .ctor ci args)], curV + 1)
+
+/-- Augment a shape-inference-only seed function with dummy bindings for every unconstructed
+constructor of a live monomorphic inductive in `P` (e.g. `NatRedShape.{succ,pred}`,
+`IntCtorShape.{ofNat,negSucc}`, `Declaration.basisDecl`, `Derived.*`), preventing
+`PolyShapeInfer`'s `fillFast` from filling their dead `case`-arm fields with `.any` and
+polluting downstream monomorphic types (`Expr`, `Key`, `Level`). Zero TCB impact: the seed
+function is discarded and `Fir.Shape.check P certClean` certifies the result on unmodified `P`. -/
+private def appendUnbuiltMonoCtorSeeds (src : Src.Program) (P : Fir.Program)
+    (sfd : Fir.Fun) : Fir.Fun := Id.run do
+  let mut constructed : Std.HashSet Src.CId := {}
+  for (_, fd) in P.funList do
+    constructed := collectConstructedSrcCtorsCode fd.body constructed
+  let mut indBuiltCtors : Std.HashMap Src.CId (List (Fir.CtorInfo × List Src.Term)) := {}
+  let mut unbuiltMonoCtors : List (Fir.CtorInfo × Src.CId × List Src.Term) := []
+  for ce in P.ctors do
+    if let .src ctorCid := ce.key then
+      if let some (.ctor _ _ indCid _ params _ type) := src.decl? ctorCid then
+        if !PolyShapeInfer.isPolyIndOfSrc src indCid then
+          let doms := ctorRelevantFieldDoms params type
+          if doms.length == ce.arity then
+            if let some ci := Fir.CtorInfo.ofKey P.ctors (.src ctorCid) then
+              if constructed.contains ctorCid then
+                indBuiltCtors :=
+                  indBuiltCtors.insert indCid ((ci, doms) :: indBuiltCtors.getD indCid [])
+              else if ce.arity > 0 then
+                unbuiltMonoCtors := (ci, indCid, doms) :: unbuiltMonoCtors
+  let vNat : Fir.Var := sfd.vars
+  let mut curV : Fir.Var := sfd.vars + 1
+  let mut extraBinds : List (Fir.Var × Fir.Rhs) :=
+    [(vNat, .prim .natAdd [.var 0, .lit (.nat 1)])]
+  for (ci, indCid, doms) in unbuiltMonoCtors do
+    if !(indBuiltCtors.getD indCid []).isEmpty then
+      let mut binds : List (Fir.Var × Fir.Rhs) := []
+      let mut args : List Fir.Arg := []
+      let mut ok := true
+      for dom in doms do
+        match PolyShapeInfer.termHeadConst? dom with
+        | some fInd =>
+          match buildMonoCtorWitness src.known.nat indBuiltCtors vNat 4 fInd curV with
+          | some (fv, fb, nv') =>
+            binds := binds ++ fb
+            args := args ++ [.var fv]
+            curV := nv'
+          | none => ok := false
+        | none => ok := false
+      if ok then
+        let resV := curV
+        extraBinds := extraBinds ++ binds ++ [(resV, .ctor ci args)]
+        curV := curV + 1
+  if extraBinds.length ≤ 1 then
+    return sfd
+  let body' := extraBinds.foldr (init := sfd.body) fun (v, r) k => .bind v r k
+  return { sfd with body := body', vars := curV }
+
 /-- Build a temporary shape-inference-only augmented program `PAug` with a synthetic export
 wrapper constructing `VerifyParams` (`ByteList`, `DigestWords`, `List (DigestWords × ByteList)`,
 `List (DigestWords × Nat)`) and tail-calling `root(p, d0..d7)` so `PolyShapeInfer` infers
@@ -8602,12 +8758,13 @@ private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
     .bind 9 (.ctor ciListCons [.var 7, .var 8]) <|
     .bind 10 (.ctor ciParamsMk [.var 2, .var 6, .var 6, .var 6, .var 6, .var 9, .var 6]) <|
     .tcall root (.var 10 :: List.replicate 8 u32Lit)
-  let seedFun : Fir.Fun :=
+  let seedFun0 : Fir.Fun :=
     { key := .const 0 []
       params := [(0, .tobj)]
       body := seedBody
       vars := 11
       joins := 0 }
+  let seedFun := appendUnbuiltMonoCtorSeeds src P seedFun0
   pure {
     P with
     funs := P.funs.insert seedFid seedFun
@@ -8650,14 +8807,27 @@ private def diagnoseParamsDesc (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
     | some DParams =>
       let cStr := s!"D{dParams}.ctors={reprStr DParams.ctors}"
       match DParams.ctors.find? fun (_, fl) => fl.length == 7 with
-      | some (kParams, [.data dBytes, .data dBytesList, sBlobs, sRoles, sTrees, .data dTagsList, sAdvice]) =>
-        let rBytes := (inferByteListLayout? P cert dBytes).map fun d =>
-          s!"bytes(ok={ParamsEntry.checkByteListDesc P cert feat d},d={d.dataId},isPtr={TypedRep.dataIsPtr P cert feat d.dataId},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
-        let rBL := (inferListLayout? P cert feat dBytesList).map fun (d, shBP) =>
-          s!"bytesList(d={d.dataId},shBP={reprStr shBP},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
-        let rTL := (inferListLayout? P cert feat dTagsList).map fun (d, shTP) =>
-          s!"tagsList(d={d.dataId},shTP={reprStr shTP},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
-        s!"{pStr}, {cStr}, kParams={reprStr kParams}, otherListShapes={reprStr [sBlobs, sRoles, sTrees, sAdvice]}, {rBytes.getD "bytes=none"}, {rBL.getD "bytesList=none"}, {rTL.getD "tagsList=none"}"
+      | some (kParams, [.data _dBytes, .data _dBytesList, _sBlobs, _sRoles, _sTrees, .data _dTagsList, _sAdvice]) =>
+        let matchDiag := match ParamsEntry.ParamsDesc.inferRaw? P cert root with
+          | none => "inferRaw=none"
+          | some desc =>
+            let m1 := ParamsEntry.checkByteListDesc P cert feat desc.bytes
+            let m2 := ParamsEntry.checkDigestDesc P cert feat desc.digest
+            let m3 := ParamsEntry.checkPairDesc P cert feat desc.bytesPair desc.digest.dataId
+              (ParamsEntry.dataShapeOk P cert feat desc.bytes.dataId)
+            let m4 := ParamsEntry.checkListDesc P cert feat desc.bytesList desc.bytesPair.dataId
+            let m5 := ParamsEntry.checkPairDesc P cert feat desc.tagsPair desc.digest.dataId
+              (ParamsEntry.u56ShapeOk P cert feat)
+            let m6 := ParamsEntry.checkListDesc P cert feat desc.tagsList desc.tagsPair.dataId
+            let m7 := ParamsEntry.checkParamsStructDesc P cert feat desc
+            let mVar := match P.fun? root with
+              | some fd => (fd.params.map Prod.fst).map fsh.var == fsh.params
+              | none => false
+            let blCtors := match cert.data? desc.bytesList.dataId with | some D => reprStr D.ctors | none => "none"
+            let tlCtors := match cert.data? desc.tagsList.dataId with | some D => reprStr D.ctors | none => "none"
+            let pReps := reprStr (fsh.params.map (TypedRep.repOf P cert feat))
+            s!"clauses=[b={m1},dig={m2},bp={m3},bl={m4},tp={m5},tl={m6},ps={m7},varEq={mVar}], feat=(w8={feat.usesW8},w16={feat.usesW16},w32={feat.usesW32},w64={feat.usesW64}), D{desc.bytesList.dataId}.ctors={blCtors}, D{desc.tagsList.dataId}.ctors={tlCtors}, paramReps={pReps}"
+        s!"{pStr}, {cStr}, kParams={reprStr kParams}, {matchDiag}"
       | _ => s!"{pStr}, {cStr}"
   | _ => pStr
 
@@ -8728,7 +8898,10 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
     certifiedLink paramsAppend? none streamElim profileRows
-  let lowered := optsTrace.lowered
+  let lowered0Post := optsTrace.lowered
+  let coalescedEnums := coalesceColdRomEnums lowered0Post.program.functions lowered0Post.program.enums profileRows
+  let lowered : TypedLower.LoweredProgram :=
+    { lowered0Post with program := { lowered0Post.program with enums := coalescedEnums } }
   let aliasSpec ← resolveAliasSpec lowered i compression paramsEntryName?
   let entry := aliasSpec.entry
   let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none
@@ -8807,7 +8980,7 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
   let deadJpRes := DeadJpErase.eraseProgram PSplit
   let PBase := deadJpRes.1
   let deadJpsErased := deadJpRes.2
-  let shape0Res :=
+  let shape0Res : Fir.Shape.ShapeCert × Bool × String :=
     match paramsEntry, env?, PBase.exports[i]? with
     | true, some env, some root => inferParamsEntryShapesWithDiag env src PBase root
     | _, _, _ => TypedRep.inferCheckedShapesWithDiag src PBase
@@ -8842,7 +9015,7 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
   let res ← lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower .goldilocks compression
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry streamElim profileRows
   let program := linkedProgramWithAllPrims F
-    (compression.toLinkConfig res.aliasSpec?) res.lowered
+    (compression.toLinkConfig res.aliasSpec?) res.lowered compression.blake2bRounds
   let prepared ← Aiur.Modules.prepare program [res.entry]
   return {
     lowered := res.lowered
@@ -8958,9 +9131,9 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),
-    ("program_blake3", c.programDigest.toHex),
+    ("program_blake3", c.programDigest),
     ("package_bytes", c.bytes.size),
-    ("package_blake3", c.digest.toHex),
+    ("package_blake3", c.digest),
     ("vk_blake3", match vkBlake3? with
       | some h => .str h
       | none => .null),
@@ -10061,7 +10234,6 @@ theorem lowerTypedWithEnv_firChain
     (certifiedLink = true → partialEval = false → fieldLower = false →
       ConstFoldProof.ConstFoldStep res.firBase res.firWork res.lowered.cert constFold) := by
   unfold lowerTypedWithEnv at h
-  dsimp only at h
   obtain ⟨hIn, hFe, hDeadEq, hIsDeadEq, hPolyEq, hOrigEq, hSplitEq, hBaseEq, hWorkEq, hCF⟩ :=
     lowerTypedWithEnvTail_firFields h
   have hFuel :

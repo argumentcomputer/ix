@@ -34,7 +34,7 @@ theorem parMapM_eq_mapM (f : α → Except ε β) (xs : List α) :
       simp only [List.map_cons, List.mapM_cons, ih]
       rfl
 
-def compile [Field F] [DecidableEq F] (program : Program F) (entries : List String)
+@[nospecialize] def compile [Field F] [DecidableEq F] (program : Program F) (entries : List String)
     (config : Config := {}) : Except String (Artifact F) := do
   if config.maxDegree < 3 then throw "the optimized compiler requires a degree cap of at least three"
   let _ ← (typecheck program).mapError reprStr
@@ -222,7 +222,7 @@ end Aiur.Optimized
 
 namespace Aiur.Generic
 
-def Specialized.compileOptimized {F : Type} [Field F] [DecidableEq F]
+@[nospecialize] def Specialized.compileOptimized {F : Type} [Field F] [DecidableEq F]
     {source : Source F} {entries : List String}
     (prepared : Specialized source entries) (config : Optimized.Config := {}) :
     Except String (Optimized.GenericArtifact prepared) := do
@@ -235,7 +235,7 @@ end Aiur.Generic
 
 namespace Aiur.Modules
 
-def Prepared.compileOptimized {F : Type} [Field F] [DecidableEq F] {program : Program F}
+@[nospecialize] def Prepared.compileOptimized {F : Type} [Field F] [DecidableEq F] {program : Program F}
     (prepared : Prepared program) (config : Optimized.Config := {}) :
     Except String (Optimized.ModulesArtifact prepared) := do
   let specialized ← Generic.specialize prepared.environment.source prepared.entries

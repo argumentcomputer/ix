@@ -87,7 +87,7 @@ for no-fixed keys; single-root `preprocessedCommit` for fixed-trace keys), `Pinn
 `KeyBounds.claimLenOk` at `claimLength`, and the 124/123-bit production FRI parameters
 (`logBlowup = 2`, `numQueries ≥ 128`, `queryPowBits = 20`). -/
 def verifyTimeKeyOnlyCheck (claimLength : Nat) (vkBytes : ByteArray) : Bool :=
-  match CertiFri.P3.Wire.decodeKey vkBytes with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
   | none => false
   | some key =>
     match key.toPinnedSystem with
@@ -96,8 +96,8 @@ def verifyTimeKeyOnlyCheck (claimLength : Nat) (vkBytes : ByteArray) : Bool :=
       let prof := Pinned.aiurProfile key
       key.wireOk &&
       key.check &&
-      CertiFri.Stark.KeyChecks.pinnedSysOk prof .binary sys false true &&
-      CertiFri.Stark.KeyChecks.pinnedGateOk prof sys &&
+      Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk prof .binary sys false true &&
+      Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk prof sys &&
       (if Pinned.noFixedOk key then
         sys.preprocessedIndices.all Option.isNone
       else

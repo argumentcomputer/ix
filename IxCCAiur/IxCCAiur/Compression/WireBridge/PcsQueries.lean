@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.WireBridge.TensorWeights
-import CertiFriProofs.Exec.Stark.VerifierZkBin
+import CryptixProofs.CertiFRI.Exec.Stark.VerifierZkBin
 
 /-! # One query of CertiFRI's tensor check from the mirror's (`WireBridge.PcsQueries`)
 
@@ -22,7 +22,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Index bits -/
 
@@ -51,14 +51,13 @@ theorem verifyQueryMulti_ok01 : ∀ (openings : ExtGlListList) (folded : ExtGl) 
       maxLogArity).ok = 1
   | .nil, folded, betas, arities, domIdx, logCur, roRest, logFinal, maxLogArity => by
     unfold verifyQueryMulti
-    iterate 8 (all_goals (try dsimp only); all_goals (try split))
+    iterate 8 (all_goals ((try dsimp only); (try split)))
     all_goals first | exact Or.inl rfl | exact Or.inr rfl
   | .cons sibs rest, folded, betas, arities, domIdx, logCur, roRest, logFinal, maxLogArity => by
     unfold verifyQueryMulti
-    iterate 8 (all_goals (try dsimp only); all_goals (try split))
+    iterate 8 (all_goals ((try dsimp only); (try split)))
     all_goals first
       | exact Or.inl rfl
-      | exact Or.inr rfl
       | exact verifyQueryMulti_ok01 rest _ _ _ _ _ _ _ _
 
 /-! ## One query -/

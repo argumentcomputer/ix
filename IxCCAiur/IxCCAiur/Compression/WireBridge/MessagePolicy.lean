@@ -30,7 +30,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Exact structural conversion from `KeyCircuit` to `StarkWire.SysCircuit` -/
 
@@ -83,8 +83,6 @@ theorem sysNode_eq_of_nodeRel {m : SysNode} {n : Stark.Node Goldilocks} (h : Nod
     m = nodeToSysNode n := by
   cases m <;> cases n <;> simp only [NodeRel, nodeToSysNode] at h ⊢
   all_goals first
-    | exact absurd h id
-    | rfl
     | (subst h; rfl)
     | (obtain ⟨rfl, rfl⟩ := h; rfl)
     | (obtain ⟨rfl, rfl, rfl⟩ := h; rfl)

@@ -1030,11 +1030,11 @@ theorem kexpr_list_drop_spec' {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat
   exact hres
 
 /-- `KernelCheck::nat_none_mention` returning `.field 1` leaves the heap unchanged. -/
-theorem nat_none_mention_one_spec {κ : _root_.Address → KKey} {bT : Bytes.Address} :
+theorem nat_none_mention_one_spec {κ : _root_.Address → KKey} {bT : Address64} :
     ∀ {d : Nat} {Γ : Nat → KExpr} {k : Nat} {es : List KExpr}
       {pes pt : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       RepList kexprListEnum (fun h E p => Tm κ d Γ h k E p) h es pes →
-      Bytes.RepAddressRef addrTy h bT pt →
+      RepAddress64Ref addrTy h bT pt →
       ObsFn W "KernelCheck::nat_none_mention" [pes, pt] h (.field 1) h' cs →
       h' = h := by
   intro d Γ k es
@@ -1067,10 +1067,10 @@ theorem nat_none_mention_one_spec {κ : _root_.Address → KKey} {bT : Bytes.Add
 /-- `KernelCheck::nat_rec_idx` builds `recIdxFrom ecbs T nP nF i` and certifies that no recursive
 field index in that suffix is mentioned in the remainder of the constructor telescope. -/
 theorem nat_rec_idx_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
-    {T : KKey} {bT : Bytes.Address} {nP nIdx nF : Nat}
+    {T : KKey} {bT : Address64} {nP nIdx nF : Nat}
     {Rcty Ecty rbody ebody : KExpr} {rcbs ecbs : List (KExpr × Ix.Kernel.BinderMeta)}
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hnPF_lt : nP + nF < 18446744069414584321)
     (hsR : Rcty.stripPis (nP + nF) = some (rcbs, rbody))
     (hsE : Ecty.stripPis (nP + nF) = some (ecbs, ebody))
@@ -1079,7 +1079,7 @@ theorem nat_rec_idx_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
       i + rem = nF →
       IxVM.Consistency.Bounded cs →
       RawTm κ 0 Γ₀ h 0 Rcty Ecty pcty →
-      Bytes.RepAddressRef addrTy h bT pt →
+      RepAddress64Ref addrTy h bT pt →
       ObsFn W "KernelCheck::nat_rec_idx"
         [pcty, pt, plps, .field (nP : F), .field (nIdx : F), .field (nF : F), .field (i : F)]
         h r h' cs →
@@ -1196,7 +1196,7 @@ theorem nat_rec_idx_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
         RomBound.bounded_mono hbnd (fun x hx => by simp [hx])
       obtain ⟨hrep_tl, hunused_tl⟩ :=
         nat_rec_idx_spec hT hκ_inj hnPF_lt hsR hsE hnp_dom rem (i + 1) (by omega) hbnd_rec
-          (hRaw.mono ext_180) (Bytes.repAddressRef_heapMono₂ addrTy ext_180 hpt) ev_rec
+          (hRaw.mono ext_180) (repAddress64Ref_heapMono₂ addrTy ext_180 hpt) ev_rec
       rw [evalBinOp_add_nat nP i op405] at op397
       rw [evalBinOp_add_one (nP + i) op397] at ev_peel
       have ext_237 := ext_180.trans ev_rec.heap_extends
@@ -1224,18 +1224,18 @@ theorem nat_rec_idx_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
 /-- An observed recursive-index scan supplies the unused-later condition directly for every
 field whose unopened domain mentions the former. This extraction precedes field classification. -/
 theorem nat_rec_idx_unused_later {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
-    {T : KKey} {bT : Bytes.Address} {nP nIdx nF : Nat}
+    {T : KKey} {bT : Address64} {nP nIdx nF : Nat}
     {Rcty Ecty rbody ebody : KExpr} {rcbs ecbs : List (KExpr × Ix.Kernel.BinderMeta)}
     {pcty pt plps r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hnPF_lt : nP + nF < 18446744069414584321)
     (hsR : Rcty.stripPis (nP + nF) = some (rcbs, rbody))
     (hsE : Ecty.stripPis (nP + nF) = some (ecbs, ebody))
     (hnp_dom : ∀ i < nF, noProjAt T (ecbs.getD (nP + i) default).1 = true)
     (hbnd : IxVM.Consistency.Bounded cs)
     (hcty : RawTm κ 0 Γ₀ h 0 Rcty Ecty pcty)
-    (ht : Bytes.RepAddressRef addrTy h bT pt)
+    (ht : RepAddress64Ref addrTy h bT pt)
     (ev : ObsFn W "KernelCheck::nat_rec_idx"
       [pcty, pt, plps, .field (nP : F), .field (nIdx : F), .field (nF : F), .field 0]
       h r h' cs) :
@@ -1253,14 +1253,14 @@ theorem nat_rec_idx_unused_later {κ : _root_.Address → KKey} {Γ₀ : Nat →
 /-- Per-constructor `get_ci_cprj` load witness for native recursor checking (`nat_ctor`, `nat_minors`,
 `nat_rule_rhs`, `nat_check_rules`). Each entry `(C, nF, R₀, C₀, recIdx)` carries the constructor key,
 field count, raw constructor type `R₀`, annotated constructor type `C₀`, and recursive field indices. -/
-def NatCtorLoad (κ : _root_.Address → KKey) (b₀ : Bytes.Address) (k : Nat)
+def NatCtorLoad (κ : _root_.Address → KKey) (b₀ : Address64) (k : Nat)
     (ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat))
     (x_block : SourceValue F) (calls_bound : List (Call F)) : Prop :=
   ∀ (j : Nat), j < ctors_info.length →
     ∀ (p9 : SourceValue F) (h m2 : Heap F) (cs15 : List (Call F))
       (w45 x_cty0 w46 w47 w48 w49 x_nf w50 : SourceValue F),
       (∀ x ∈ cs15, x ∈ calls_bound) →
-      Bytes.RepAddressRef addrTy h b₀ x_block →
+      RepAddress64Ref addrTy h b₀ x_block →
       ObsFn W "Ingress::get_ci_cprj" [x_block, .field 0, .field (j : F)] h p9 m2 cs15 →
       loadValue m2 p9 = .ok (.construct kciEnum "Ctor"
         [w45, x_cty0, w46, w47, w48, w49, x_nf, w50]) →
@@ -1270,7 +1270,7 @@ def NatCtorLoad (κ : _root_.Address → KKey) (b₀ : Bytes.Address) (k : Nat)
         RawTm κ 0 (fun _ => default) m2 0
           (posOf (List.range k) info.2.2.1) (posOf (List.range k) info.2.2.2.1) x_cty0
 
-theorem NatCtorLoad.mono_calls {κ : _root_.Address → KKey} {b₀ : Bytes.Address} {k : Nat}
+theorem NatCtorLoad.mono_calls {κ : _root_.Address → KKey} {b₀ : Address64} {k : Nat}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)} {x_block : SourceValue F}
     {cs₁ cs₂ : List (Call F)} (hsub : ∀ x ∈ cs₁, x ∈ cs₂)
     (h : NatCtorLoad κ b₀ k ctors_info x_block cs₂) :
@@ -1320,19 +1320,19 @@ theorem clvls_eq_subst_params (k : Nat) (large : Bool) :
 recursor's frame `rlps`, verifies its return spine mentions `T` nowhere in its indices, and
 computes its recursive field indices `recIdx` along with `structUsedLater = false` on each. -/
 theorem nat_ctor_spec {κ : _root_.Address → KKey}
-    {T : KKey} {b₀ bT : Bytes.Address} {k nP nIdx num_ctors j : Nat} {large : Bool}
+    {T : KKey} {b₀ bT : Address64} {k nP nIdx num_ctors j : Nat} {large : Bool}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     {info : KKey × Nat × KExpr × KExpr × List Nat}
     {x_block x_t x_lps r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hj : j < ctors_info.length)
     (hinfo : ctors_info[j]? = some info)
     (hwf : NatCtorInfoWf T k large nP nIdx num_ctors info)
     (hload : NatCtorLoad κ b₀ k ctors_info x_block cs)
     (hbnd : IxVM.Consistency.Bounded cs)
-    (hb₀ : Bytes.RepAddressRef addrTy h b₀ x_block)
-    (hbT : Bytes.RepAddressRef addrTy h bT x_t)
+    (hb₀ : RepAddress64Ref addrTy h b₀ x_block)
+    (hbT : RepAddress64Ref addrTy h bT x_t)
     (hlps : RepKLevelList h
       ((List.range k).map (fun idx => Level.param ((if large then 1 else 0) + idx))) x_lps)
     (ev : ObsFn W "KernelCheck::nat_ctor"
@@ -1414,7 +1414,7 @@ theorem nat_ctor_spec {κ : _root_.Address → KKey}
   obtain ⟨_, hdrop, hm239_eq⟩ := kexpr_list_drop_spec' (by omega) ev249 hEas
   rw [hm239_eq, heq279] at ev235
   have ext_h_146 := ext_h_137.trans ev158.heap_extends
-  have hbT_146 := Bytes.repAddressRef_heapMono₂ addrTy ext_h_146 hbT
+  have hbT_146 := repAddress64Ref_heapMono₂ addrTy ext_h_146 hbT
   have hm225 := nat_none_mention_one_spec hdrop hbT_146 ev235
   rw [hm225] at ev311
   -- Step 3: `nat_rec_idx`
@@ -1461,10 +1461,10 @@ theorem nat_ctor_spec {κ : _root_.Address → KKey}
 /-- `KernelCheck::nat_minors` builds `cMinorsPis` (when `isLam = false`) or `cMinorsLams`
 (when `isLam = true`) from constructor index `j` (`o = j + 1`) upward. -/
 theorem nat_minors_spec {c : Ctx}
-    {T : KKey} {b₀ bT : Bytes.Address} {k nP nIdx : Nat} {large isLam : Bool} {ℓ : KLevel}
+    {T : KKey} {b₀ bT : Address64} {k nP nIdx : Nat} {large isLam : Bool} {ℓ : KLevel}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     (hT : keyOf c.t (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, keyOf c.t (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, keyOf c.t (ixAddr a) = T → a = bT)
     (hnCtors_lt : ctors_info.length < 4294967296)
     (hwf_all : ∀ info ∈ ctors_info,
       NatCtorInfoWf T k large nP nIdx ctors_info.length info) :
@@ -1474,8 +1474,8 @@ theorem nat_minors_spec {c : Ctx}
       NatCtorLoad (keyOf c.t) b₀ k ctors_info x_block cs →
       Good c cs →
       IxVM.Consistency.Bounded cs →
-      Bytes.RepAddressRef addrTy h b₀ x_block →
-      Bytes.RepAddressRef addrTy h bT x_t →
+      RepAddress64Ref addrTy h b₀ x_block →
+      RepAddress64Ref addrTy h bT x_t →
       RepKLevelList h
         ((List.range k).map (fun idx => Level.param ((if large then 1 else 0) + idx))) x_lps →
       RepKLevel h ℓ x_pw →
@@ -1626,7 +1626,7 @@ theorem nat_minors_spec {c : Ctx}
         subst hc_c
         exact (hload_ctor j hj_lt p9_c h m2_c cs15_c w45_c x_cty0_c w46_c w47_c w48_c w49_c
           x_nf_c w50_c (fun x hx => by simp [hx]) hb₀ ev17_c ld11_c info hinfo_get).1
-      have hb₀_33 := Bytes.repAddressRef_heapMono₂ addrTy ev_ctor.heap_extends hb₀
+      have hb₀_33 := repAddress64Ref_heapMono₂ addrTy ev_ctor.heap_extends hb₀
       have hgood_proj : Good c cs_proj :=
         hgood.sub (fun x hx => by simp [hx])
       have ev_proj' : ObsFn W "KernelCheck::projection_addr_ctor"
@@ -1657,8 +1657,8 @@ theorem nat_minors_spec {c : Ctx}
       obtain ⟨rest_out, hrest_eq, hrest_tm⟩ :=
         nat_minors_spec hT hκ_inj hnCtors_lt hwf_all rem (j + 1) (by omega)
           hload_rec hgood_rec hbnd_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hb₀)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hbT)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hb₀)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hbT)
           (RepKLevelList.mono hlps ext_h_129)
           (repKLevel_heapMono₂ ext_h_129 hpw)
           (hbody.mono ext_h_129) ev_rec
@@ -1713,7 +1713,7 @@ theorem nat_minors_spec {c : Ctx}
         subst hc_c
         exact (hload_ctor j hj_lt p9_c h m2_c cs15_c w45_c x_cty0_c w46_c w47_c w48_c w49_c
           x_nf_c w50_c (fun x hx => by simp [hx]) hb₀ ev17_c ld11_c info hinfo_get).1
-      have hb₀_33 := Bytes.repAddressRef_heapMono₂ addrTy ev_ctor.heap_extends hb₀
+      have hb₀_33 := repAddress64Ref_heapMono₂ addrTy ev_ctor.heap_extends hb₀
       have hgood_proj : Good c cs_proj :=
         hgood.sub (fun x hx => by simp [hx])
       have ev_proj' : ObsFn W "KernelCheck::projection_addr_ctor"
@@ -1744,8 +1744,8 @@ theorem nat_minors_spec {c : Ctx}
       obtain ⟨rest_out, hrest_eq, hrest_tm⟩ :=
         nat_minors_spec hT hκ_inj hnCtors_lt hwf_all rem (j + 1) (by omega)
           hload_rec hgood_rec hbnd_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hb₀)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hbT)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hb₀)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hbT)
           (RepKLevelList.mono hlps ext_h_129)
           (repKLevel_heapMono₂ ext_h_129 hpw)
           (hbody.mono ext_h_129) ev_rec
@@ -1840,7 +1840,7 @@ theorem nat_former_tele_syntactic_spec {κ : _root_.Address → KKey} {Γ₀ : N
 /-- `KernelCheck::nat_ih_apps` builds `(is.map fun i => Ix.Kernel.structIhApp ...)` at binder depth
 `nP + 1 + n + nF`. -/
 theorem nat_ih_apps_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)] {Γ₀ : Nat → KExpr}
-    {T recC : KKey} {bRec : Bytes.Address} {rlvls_c : List KLevel}
+    {T recC : KKey} {bRec : Address64} {rlvls_c : List KLevel}
     {nP n nF : Nat} {ℓ : KLevel} {Rcty Ecty rbody ebody : KExpr}
     {rcbs ecbs : List (KExpr × Ix.Kernel.BinderMeta)}
     (hRec : κ (ixAddr bRec) = recC)
@@ -1854,7 +1854,7 @@ theorem nat_ih_apps_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)]
         nP + 1 + n + nF + (Ix.Kernel.structFieldTeleOf Ecty nP nF i).length < 4294967296) →
       nP + 1 + n + nF < 4294967296 →
       IxVM.Consistency.Bounded cs →
-      Bytes.RepAddressRef addrTy h bRec x_rec →
+      RepAddress64Ref addrTy h bRec x_rec →
       RepKLevelList h rlvls_c x_rlvls →
       RepKLevel h ℓ x_pw →
       RepList fieldListEnum (fun _ (idx : Nat) v => v = .field (idx : F)) h is x_rec_idx →
@@ -2001,7 +2001,7 @@ theorem nat_ih_apps_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)]
           (.const recC rlvls_c) (.ptr (.enum kexprEnum) m498.length) := by
         rw [← hRec]
         exact .const (by rw [hm586]; simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_586 hbR)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_586 hbR)
           (RepKLevelList.mono hrlvls ext_h_586)
           (LvEqList.refl _)
       have happ_rec := nat_app_n_spec hconst_rec
@@ -2030,7 +2030,7 @@ theorem nat_ih_apps_spec {κ : _root_.Address → KKey} [∀ a, Resolved (κ a)]
           nP + 1 + n + nF + (Ix.Kernel.structFieldTeleOf Ecty nP nF k).length < 4294967296 :=
         fun k hk => hall k (List.mem_cons_of_mem _ hk)
       have hrest_ih := ih hall_rest hlt_base hbnd_rec
-        (Bytes.repAddressRef_heapMono₂ addrTy ext_h_481 hbR)
+        (repAddress64Ref_heapMono₂ addrTy ext_h_481 hbR)
         (RepKLevelList.mono hrlvls ext_h_481)
         (repKLevel_heapMono₂ ext_h_481 hpw)
         (fieldRepList_mono ext_h_481 hrest_rep)

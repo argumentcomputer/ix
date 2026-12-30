@@ -50,7 +50,7 @@ inductive RoleMapSearch (en : String) (h : Heap F) (k : F) :
       RoleMapSearch en h k (.construct en "Node" [c, .field key, v, lp, rp]) res
 
 /-- The zero address (`&[UInt8::BYTE_0; 32]`, the role → address lookup's default). -/
-def zeroAddr : Bytes.Address := Vector.ofFn fun _ => 0
+def zeroAddr : Address64 := Vector.ofFn fun _ => 0
 
 /-- `byRole` is the role → address map of the table node `tbl` points to. -/
 def ByRole (h : Heap F) (tbl byRole : SourceValue F) : Prop :=
@@ -60,12 +60,12 @@ def ByRole (h : Heap F) (tbl byRole : SourceValue F) : Prop :=
 table binds to the role; a failed search means the table binds the role to the zero address
 (what `role_is_bound`'s index test establishes for the default). -/
 def BoundAt (c : ScopedCtx) (h : Heap F) (ro : Ix.Kernel.Role) : Option (SourceValue F) → Prop
-  | some v => ∃ a : Bytes.Address, RepAddr h a v ∧ c.t.addressOf? ro = some (ixAddr a)
+  | some v => ∃ a : Address64, RepAddr h a v ∧ c.t.addressOf? ro = some (ixAddr a)
   | none => c.t.addressOf? ro = some (ixAddr zeroAddr)
 
 /-! ## Map lookups -/
 
-/-- `KernelRoles::role_map_lookup_or_default<&[Field; 32]>(key, tree, default)` (the role →
+/-- `KernelRoles::role_map_lookup_or_default<&[Field; 64]>(key, tree, default)` (the role →
 address map): the outcome of the search (`RoleMapSearch`), or the default where it finds
 nothing. -/
 def role_map_lookup_or_default_addr : SpecFn := fun _c args h r h' calls =>
@@ -83,8 +83,8 @@ map): the default, or a value whose entry is at an address equal to the key (`ca
 answers "equal" only on equal addresses) and satisfies whatever every entry satisfies. Which of
 the two is not claimed. -/
 def rbtree_map_lookup_or_default_field : SpecFn := fun _c args h r h' calls =>
-  ∀ kp tree dflt, args = [kp, tree, dflt] → ∀ a : Bytes.Address, RepAddr h a kp →
-    ∀ P : Heap F → Bytes.Address → SourceValue F → Prop, AddrMapAll addrMapEnum P h tree →
+  ∀ kp tree dflt, args = [kp, tree, dflt] → ∀ a : Address64, RepAddr h a kp →
+    ∀ P : Heap F → Address64 → SourceValue F → Prop, AddrMapAll addrMapEnum P h tree →
       r = dflt ∨ P h a r
 
 /-! ## The table and the role context -/
@@ -120,19 +120,19 @@ address the table binds to the role. -/
 def role_bound_addr : SpecFn := fun c args h r h' calls =>
   ∀ tbl (ro : Ix.Kernel.Role), args = [tbl, .field (roleNum ro)] → CoreGood c calls →
     TableRep c.t h tbl →
-      ∃ a : Bytes.Address, RepAddr h' a r ∧ c.t.addressOf? ro = some (ixAddr a)
+      ∃ a : Address64, RepAddr h' a r ∧ c.t.addressOf? ro = some (ixAddr a)
 
 /-- `KernelRoles::role_index_of(rc, a)`: `0`, or one more than the number of a role the table
 binds to `a`. -/
 def role_index_of : SpecFn := fun c args h r h' calls =>
-  ∀ rc ap (a : Bytes.Address), args = [rc, ap] → CoreGood c calls → c.rc h rc → RepAddr h a ap →
+  ∀ rc ap (a : Address64), args = [rc, ap] → CoreGood c calls → c.rc h rc → RepAddr h a ap →
     r = .field 0 ∨
       ∃ ro : Ix.Kernel.Role, r = .field (roleNum ro + 1) ∧ c.t.addressOf? ro = some (ixAddr a)
 
 /-- `KernelRoles::role_of(rc, a)`: `0` (no role, or one whose group is not yet in force), or one
 more than the number of a role the table binds to `a` and in force. -/
 def role_of : SpecFn := fun c args h r h' calls =>
-  ∀ rc ap (a : Bytes.Address), args = [rc, ap] → CoreGood c calls → c.rc h rc → RepAddr h a ap →
+  ∀ rc ap (a : Address64), args = [rc, ap] → CoreGood c calls → c.rc h rc → RepAddr h a ap →
     r = .field 0 ∨
       ∃ ro : Ix.Kernel.Role, r = .field (roleNum ro + 1) ∧ c.t.addressOf? ro = some (ixAddr a) ∧
         c.inForce ro
@@ -142,7 +142,7 @@ or `1`) means the table binds the role to `a` (`ScopedCtx.κ (ixAddr a) = .role 
 `EnvFacts.tableWf`) and the role is in force (`role_of`'s group test: its group is below the
 context's limit). Nothing is claimed for `0`. -/
 def role_is : SpecFn := fun c args h r h' calls =>
-  ∀ rc ap (a : Bytes.Address) (ro : Ix.Kernel.Role), args = [rc, ap, .field (roleNum ro)] →
+  ∀ rc ap (a : Address64) (ro : Ix.Kernel.Role), args = [rc, ap, .field (roleNum ro)] →
     CoreGood c calls → c.rc h rc → RepAddr h a ap → r ≠ .field 0 →
       c.t.addressOf? ro = some (ixAddr a) ∧ c.inForce ro
 
@@ -150,13 +150,13 @@ def role_is : SpecFn := fun c args h r h' calls =>
 (the derivation exists only if the table binds it and its group is in force). -/
 def role_addr : SpecFn := fun c args h r h' calls =>
   ∀ rc (ro : Ix.Kernel.Role), args = [rc, .field (roleNum ro)] → CoreGood c calls → c.rc h rc →
-    ∃ a : Bytes.Address, RepAddr h' a r ∧ c.t.addressOf? ro = some (ixAddr a) ∧ c.inForce ro
+    ∃ a : Address64, RepAddr h' a r ∧ c.t.addressOf? ro = some (ixAddr a) ∧ c.inForce ro
 
 /-- `KernelRoles::role_used_implicitly(rc, r)` at a role's number: `role_addr`'s address (the
 call also checks the constant there; the core reads only the address). -/
 def role_used_implicitly : SpecFn := fun c args h r h' calls =>
   ∀ rc (ro : Ix.Kernel.Role), args = [rc, .field (roleNum ro)] → CoreGood c calls → c.rc h rc →
-    ∃ a : Bytes.Address, RepAddr h' a r ∧ c.t.addressOf? ro = some (ixAddr a) ∧ c.inForce ro
+    ∃ a : Address64, RepAddr h' a r ∧ c.t.addressOf? ro = some (ixAddr a) ∧ c.inForce ro
 
 /-- `KernelRoles::role_evidence(tbl, r)` at a role's number: the table's evidence of the role, one
 for one, or the empty list (no entry found). -/
@@ -259,7 +259,7 @@ inductive Fn where
 /-- The symbol `ObsFn` names each function by. -/
 def Fn.name : Fn → String
   | .role_map_lookup_or_default_addr =>
-    Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 32]>»
+    Obs.Names.«KernelRoles::role_map_lookup_or_default<&[Field; 64]>»
   | .role_map_lookup_or_default_evidence =>
     Obs.Names.«KernelRoles::role_map_lookup_or_default<&Lists::Node<KernelRoles::RoleEvidence>>»
   | .rbtree_map_lookup_or_default_field => Obs.Names.«RBTreeMap::rbtree_map_lookup_or_default<Field>»

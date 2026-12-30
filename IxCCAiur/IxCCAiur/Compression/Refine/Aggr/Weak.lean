@@ -41,7 +41,7 @@ structure WeakLeaf (R : RepIface) : Prop where
     (readSystem (WireBridge.ofBytes l)).ok = 1 →
     R.RepSys h (readSystem (WireBridge.ofBytes l)).val sysV →
     R.BatchOk (pinOf l) B → R.RepBatch h B bv →
-    ∀ k, CertiFri.P3.Wire.decodeKey ⟨l.toArray⟩ = some k →
+    ∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey ⟨l.toArray⟩ = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
       WireBridge.restDerivedBQ (fun _ => 0) ⟨l.toArray⟩ ⟨(R.encodeProof (pinOf l) B).toArray⟩ k =
         true
@@ -64,7 +64,7 @@ theorem ix_aggr_children_weakAccepted {R : RepIface} (hG : IxAggrGood R) (W' : W
     {ad od r : SourceValue F} {h : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "MultiStark::ix_aggr" [ad, od] [] r h cs) (hb : FieldArgsBounded cs callBound) :
     ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length, ∃ len : Nat,
-      ∀ k, CertiFri.P3.Wire.decodeKey (childDec R cs i).1 = some k →
+      ∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey (childDec R cs i).1 = some k →
         Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
         WireBridge.keyRowWeightsMirrorOk k = true →

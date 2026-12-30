@@ -261,9 +261,9 @@ theorem storedLoads_cons_value {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
     (hproj : ∀ tbl, cn ≠ .projInfo tbl)
     (heta : EtaStable c.env)
     (hreload : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address),
+      (a : Address64),
       ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-      Bytes.RepAddressRef addrTy h a addr → keyOf c.t (ixAddr a) = cn.name →
+      RepAddress64Ref addrTy h a addr → keyOf c.t (ixAddr a) = cn.name →
       CIPtrRep (consCtx c cn).stored.κ h' ptr cn) :
     ScopedLoadFacts (consCtx c cn).stored := by
   have hext := consCtx_ext hfresh hnt
@@ -482,9 +482,9 @@ load, so they say nothing of a family with two constructors: a prefix that store
 falsify them. -/
 theorem structLoad_one_ctor {c : ScopedCtx} (hl : ScopedLoadFacts c)
     {sap sptr nl ty np ni u blk idx : SourceValue F} {h1 h2 : Heap F} {cs1 : List (Call F)}
-    {s : Bytes.Address}
+    {s : Address64}
     (ev : ObsFn W "Ingress::get_ci" [sap] h1 sptr h2 cs1) (hg : Good c.toCtx cs1)
-    (hs : Bytes.RepAddressRef addrTy h1 s sap)
+    (hs : RepAddress64Ref addrTy h1 s sap)
     (hld : loadValue h2 sptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, ni, .field 1, u, blk, idx]))
     {cm cb : Ixon.Constant} {p : Ixon.InductiveProj} {xs : Array Ixon.MutConst}
@@ -560,9 +560,9 @@ the keying of the prefix `env` (which stores `cn`). The statement mentions no ru
 no group limit: it is a fact about the record at that address in `E`. -/
 def ReloadsAs (E : Ixon.Env) (t : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon)
     (cn : ConstantInfo .anon) : Prop :=
-  ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+  ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good ⟨E, env, t, none⟩ cs →
-    Bytes.RepAddressRef addrTy h a addr → keyOf t (ixAddr a) = cn.name →
+    RepAddress64Ref addrTy h a addr → keyOf t (ixAddr a) = cn.name →
     CIPtrRep (Ctx.stored ⟨E, env, t, none⟩).κ h' ptr cn
 
 /-- **The standing invariant of a prefix** (module docstring). -/

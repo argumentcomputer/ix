@@ -234,11 +234,11 @@ private def isSafeDefnWithLvls (env : V3.Env) (fAddr : Ixon.Address)
         match (_root_.Ixon.getTagN 0).run { bytes, idx := 2 } with
         | .ok tag _ => tag.value == expectedLvls
         | .error _ _ => false
-    else if bytes.size ≥ 34 && bytes.get! 0 == 0xD7 then
+    else if bytes.size ≥ 66 && bytes.get! 0 == 0xD7 then
       -- Definition projection (`dPrj`) into a mutual block
       let parseProj : _root_.Ixon.GetM (Nat × Ixon.Address) := do
         let idx := (← _root_.Ixon.getTagN 0).value.toNat
-        let raw ← _root_.Ixon.getBytes 32
+        let raw ← _root_.Ixon.getBytes 64
         match Ixon.Address.ofBytes? raw with
         | some block => pure (idx, block)
         | none => throw "truncated dPrj block"
@@ -360,20 +360,26 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
-  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, and `Nat.sub` addresses for `Table.statementWordOps`. -/
+  /-- The `toNat` operation of each width (for recognizing `WordOp.decEq/decLt/decLe` equations). -/
+  wordToNat : List (Width × Ixon.Address)
+  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, `Nat.sub`, `Nat.beq`, `Nat.ble`, `Nat.succ`, and `cond` addresses. -/
   u64Type? : Option Ixon.Address
   natDiv? : Option Ixon.Address
   natMod? : Option Ixon.Address
   natSub? : Option Ixon.Address
+  natBeq? : Option Ixon.Address
+  natBle? : Option Ixon.Address
+  natSucc? : Option Ixon.Address
+  conds : List Ixon.Address
   /-- Optional project-local `IxCC.Nat.LimbOps` pins (`discoverWithLimbs`). -/
   limbOps : AddrMap LimbOp
   /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
-  the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
+  `v437`, and `v437B2M16`, the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
   arrayOps : List Ixon.Address
-  arrayToList? : Option Ixon.Address
-  /-- The pinned representation primitives `toLimbs` and `ofLimbs`. -/
-  natRepTo? : Option Ixon.Address
-  natRepOf? : Option Ixon.Address
+  arrayToLists : List Ixon.Address
+  /-- The pinned representation primitives `toLimbs` and `ofLimbs` across pin sets. -/
+  natRepTo : List Ixon.Address
+  natRepOfs : List Ixon.Address
 
 private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
@@ -381,19 +387,35 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
+  let wordToNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
+    fun m ((w, op), n) => if op == .toNat then (w, Pinned.addrOfNat n) :: m else m
   let u64Type? := (pins.wordTypes.lookup .w64).map Pinned.addrOfNat
   let natDiv? := (pins.prims.lookup .div).map Pinned.addrOfNat
   let natMod? := (pins.prims.lookup .mod).map Pinned.addrOfNat
   let natSub? := (pins.prims.lookup .sub).map Pinned.addrOfNat
+  let natBeq? := (pins.prims.lookup .beq).map Pinned.addrOfNat
+  let natBle? := (pins.prims.lookup .ble).map Pinned.addrOfNat
+  let natSucc? := pins.natSucc.map Pinned.addrOfNat
+  let conds :=
+    [ Pinned.addrOfNat 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0,
+      Pinned.addrOfNat 0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9 ]
   let limbOps := limbPins.ops.foldl (init := (AddrMap.empty : AddrMap LimbOp))
     fun m (op, n) => m.insert (Pinned.addrOfNat n) op
-  let arrayOps := Table.ArrayPins.fixed.arrayOps.filterMap fun (op, n) =>
-    if op == .mk then none else some (Pinned.addrOfNat n)
-  let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
-  let natRepTo? := (Table.ArrayPins.fixed.arrayOp? .toLimbs).map Pinned.addrOfNat
-  let natRepOf? := (Table.ArrayPins.fixed.arrayOp? .ofLimbs).map Pinned.addrOfNat
-  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, limbOps,
-    arrayOps, arrayToList?, natRepTo?, natRepOf? }
+  let arrayOps := (Table.ArrayPins.fixed.arrayOps ++ Table.ArrayPins.v437.arrayOps ++
+      Table.ArrayPins.v437B2M16.arrayOps).filterMap
+    fun (op, n) => if op == .mk then none else some (Pinned.addrOfNat n)
+  let arrayToLists :=
+    [Table.ArrayPins.fixed.arrayToList, Table.ArrayPins.v437B2M16.arrayToList].filterMap
+      (·.map Pinned.addrOfNat)
+  let natRepTo :=
+    [Table.ArrayPins.fixed.arrayOp? .toLimbs, Table.ArrayPins.v437.arrayOp? .toLimbs,
+      Table.ArrayPins.v437B2M16.arrayOp? .toLimbs].filterMap
+      (·.map Pinned.addrOfNat)
+  let natRepOfs :=
+    [Table.ArrayPins.fixed.arrayOp? .ofLimbs, Table.ArrayPins.v437B2M16.arrayOp? .ofLimbs].filterMap
+      (·.map Pinned.addrOfNat)
+  { eqAddr?, wordOps, wordOfNat, wordToNat, u64Type?, natDiv?, natMod?, natSub?,
+    natBeq?, natBle?, natSucc?, conds, limbOps, arrayOps, arrayToLists, natRepTo, natRepOfs }
 
 /-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
 left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
@@ -416,7 +438,7 @@ private def classifyArrayTheorem (pidx : PinIndex)
   let fAddr ← refAt fIdx
   if pidx.arrayOps.contains fAddr then
     return { kind := .array, subject := fAddr, theorem? := some thmAddr }
-  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  guard (pidx.arrayToLists.contains fAddr && lhsArgs.size == 2)
   let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
   let .ref gIdx _ := inner | none
   let gAddr ← refAt gIdx
@@ -430,7 +452,7 @@ statements. -/
 private def natRepEqnOf? (pidx : PinIndex)
     (resolve : UInt64 → Option _root_.Ixon.Expr)
     (refAt : UInt64 → Option Ixon.Address)
-    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option (ArrayOp × Nat) := do
+    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option (ArrayOp × Nat × Ixon.Address) := do
   guard (lvls == 0)
   let eqAddr ← pidx.eqAddr?
   let (k, body) := stripAlls resolve 2048 0 typ
@@ -440,13 +462,14 @@ private def natRepEqnOf? (pidx : PinIndex)
   let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
   let .ref fIdx _ := lhsHead | none
   let fAddr ← refAt fIdx
-  if pidx.natRepOf? == some fAddr && lhsArgs.size == 1 then
-    return (.ofLimbs, k)
-  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  if pidx.natRepOfs.contains fAddr && lhsArgs.size == 1 then
+    return (.ofLimbs, k, fAddr)
+  guard (pidx.arrayToLists.contains fAddr && lhsArgs.size == 2)
   let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
   let .ref gIdx _ := inner | none
-  guard (pidx.natRepTo?.isSome && pidx.natRepTo? == refAt gIdx)
-  return (.toLimbs, k)
+  let gAddr ← refAt gIdx
+  guard (pidx.natRepTo.contains gAddr)
+  return (.toLimbs, k, gAddr)
 
 /-- Classify one safe level-monomorphic theorem as an `.array` proposal for a representation
 primitive: the successor equation of `toLimbs` (one `∀`) or the `cons` equation of `ofLimbs`
@@ -458,12 +481,10 @@ private def classifyNatRepTheorem (pidx : PinIndex)
     (resolve : UInt64 → Option _root_.Ixon.Expr)
     (refAt : UInt64 → Option Ixon.Address)
     (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
-  let (op, k) ← natRepEqnOf? pidx resolve refAt lvls typ
-  let subject ← match op, k with
-    | .toLimbs, 1 => pidx.natRepTo?
-    | .ofLimbs, 2 => pidx.natRepOf?
-    | _, _ => none
-  return { kind := .array, subject, theorem? := some thmAddr }
+  let (op, k, subject) ← natRepEqnOf? pidx resolve refAt lvls typ
+  match op, k with
+  | .toLimbs, 1 | .ofLimbs, 2 => return { kind := .array, subject, theorem? := some thmAddr }
+  | _, _ => none
 
 /-- Check whether `(k, eqTy, lhsArgs, rhs)` matches the coarse syntactic shape of one of
 `Table.statementWordOps` at width 64 (`mulWideHi` at arity 2; `addCarryLo`, `addCarryOut`,
@@ -482,13 +503,20 @@ private def isStatementWordShape (pidx : PinIndex)
     if !eqTyOk then false
     else
       let lhsOk :=
-        if k == 2 && lhsArgs.size == 2 then
+        if k == 1 && lhsArgs.size == 1 then
+          isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 0
+        else if k == 2 && lhsArgs.size == 2 then
           isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 1 &&
             isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 0
         else if k == 3 && lhsArgs.size == 3 then
           isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 2 &&
             isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 1 &&
             isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[2]!) 0
+        else if k == 4 && lhsArgs.size == 4 then
+          isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 3 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 2 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[2]!) 1 &&
+            isVar resolve (lhsArgs[3]!) 0
         else false
       if !lhsOk then false
       else
@@ -497,11 +525,15 @@ private def isStatementWordShape (pidx : PinIndex)
           if ofUs.isEmpty && ofArgs.size == 1 && refAt ofIdx == some u64OfNat then
             match spineUnshared resolve 64 (ofArgs[0]!) [] with
             | (.ref inIdx inUs, inArgs) =>
-              if !inUs.isEmpty || inArgs.size != 2 then false
+              if k == 1 then
+                inUs.size == 1 && inArgs.size == 4 &&
+                  (match refAt inIdx with | some a => pidx.conds.contains a | none => false)
+              else if !inUs.isEmpty || inArgs.size != 2 then false
               else match refAt inIdx with
                 | none => false
                 | some inAddr =>
                   if k == 2 then pidx.natDiv? == some inAddr
+                  else if k == 4 then pidx.natDiv? == some inAddr || pidx.natMod? == some inAddr
                   else pidx.natMod? == some inAddr || pidx.natDiv? == some inAddr ||
                     pidx.natSub? == some inAddr
             | _ => false
@@ -522,6 +554,52 @@ private def pinnedStringEqns : List (Ixon.Address × Ixon.Address) :=
 
 private def isPinnedStringEqn (subject thm : Ixon.Address) : Bool :=
   pinnedStringEqns.any fun (s, t) => s == subject && t == thm
+
+/-- Check whether `e` is `toNat_w (.var idx)` for a pinned width's `toNat`. -/
+private def isToNatVar (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (toNatAddr : Ixon.Address)
+    (e : _root_.Ixon.Expr) (idx : Nat) : Bool :=
+  match spineUnshared resolve 64 e [] with
+  | (.ref rIdx us, args) =>
+    us.isEmpty && args.size == 1 &&
+      refAt rIdx == some toNatAddr && isVar resolve (args[0]!) idx
+  | _ => false
+
+/-- Check whether `e` is `Nat.beq (toNat #1) (toNat #0)`, `Nat.ble (Nat.succ (toNat #1)) (toNat #0)`,
+or `Nat.ble (toNat #1) (toNat #0)` for one of the pinned widths' `toNat`. -/
+private def isWordDecBoolExpr (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (e : _root_.Ixon.Expr) : Bool :=
+  match spineUnshared resolve 64 e [] with
+  | (.ref opIdx opUs, args) =>
+    if !opUs.isEmpty || args.size != 2 then false
+    else
+      let lhs := args[0]!
+      let rhs := args[1]!
+      let opAddr? := refAt opIdx
+      pidx.wordToNat.any fun (_, toNatAddr) =>
+        if !isToNatVar resolve refAt toNatAddr rhs 0 then false
+        else if (opAddr? == pidx.natBeq? || opAddr? == pidx.natBle?) &&
+            isToNatVar resolve refAt toNatAddr lhs 1 then true
+        else if opAddr? == pidx.natBle? then
+          match spineUnshared resolve 64 lhs [] with
+          | (.ref sIdx sUs, sArgs) =>
+            sUs.isEmpty && sArgs.size == 1 && refAt sIdx == pidx.natSucc? &&
+              isToNatVar resolve refAt toNatAddr (sArgs[0]!) 1
+          | _ => false
+        else false
+  | _ => false
+
+/-- Check whether `rhs` has the `@Decidable.intro _ boolExpr _` shape of a fixed-width word
+decision equation (`IxWordEquations.UInt{8,16,32,64}_dec{Eq,Lt,Le}`). Untrusted pre-filter:
+`Table.checkEqn` still validates every emitted `.eqn` proposal term-for-term. -/
+private def isWordDecRhs (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (rhs : _root_.Ixon.Expr) : Bool :=
+  match spineUnshared resolve 64 (stripLetBody resolve 64 rhs) [] with
+  | (.ref _ us, args) =>
+    us.isEmpty && args.size == 3 && isWordDecBoolExpr pidx resolve refAt (args[1]!)
+  | _ => false
 
 /-- One classified theorem record: either a direct proposal (`.word`, `.limb`, `.array`) or a
 candidate `.eqn` unfolding proposal paired with the constant addresses referenced in its RHS. -/
@@ -660,6 +738,8 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
   guard varsOk
   guard (isSafeDefnWithLvls env fAddr lvls)
   guard (!isUnguardedSelfRhs resolve refAt blockAddr? fAddr rhs)
+  if lvls == 0 && k == 2 && isWordDecRhs pidx resolve refAt rhs then
+    return .direct { kind := .eqn, subject := fAddr, theorem? := some thmAddr }
   let rhsRefs := collectRhsRefs resolve refAt blockAddr? numSharing numRefs fuel rhs
   let selfRef := rhsRefs.contains fAddr
   return .eqn { kind := .eqn, subject := fAddr, theorem? := some thmAddr } selfRef rhsRefs
@@ -677,7 +757,7 @@ private def scanSharingAndRefs (recordSharing : Bool) :
       offsets := offsets.push (← get).idx
     skipExpr
   let numRefs := (← _root_.Ixon.getTagN 0).value.toNat
-  _root_.Ixon.checkCount numRefs.toUInt64 32
+  _root_.Ixon.checkCount numRefs.toUInt64 64
   let refsOffset := (← get).idx
   return (offsets, refsOffset, numRefs)
 
@@ -689,13 +769,13 @@ private def shareAt (bytes : ByteArray) (offsets : Array Nat) (i : UInt64) :
   | .ok e _ => some e
   | .error _ _ => none
 
-/-- O(1) direct 32-byte slice lookup in a constant's `refs` table. -/
+/-- O(1) direct 64-byte slice lookup in a constant's `refs` table. -/
 private def refSliceAt (bytes : ByteArray) (refsOffset numRefs : Nat) (i : UInt64) :
     Option Ixon.Address :=
   if i.toNat < numRefs then
-    let start := refsOffset + i.toNat * 32
-    if start + 32 ≤ bytes.size then
-      Ixon.Address.ofBytes? (bytes.extract start (start + 32))
+    let start := refsOffset + i.toNat * 64
+    if start + 64 ≤ bytes.size then
+      Ixon.Address.ofBytes? (bytes.extract start (start + 64))
     else none
   else none
 
@@ -988,7 +1068,8 @@ def discoverNatRepEqns (env : V3.Env) (pins : Pins) : List (ArrayOp × Nat) := I
         let needShare := exprHasShare typ
         let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
         let resolve := if needShare then shareAt bytes offsets else fun _ => none
-        return natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ
+        return (natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ).map
+          fun (op, k, _) => (op, k)
       if let .ok (some e) _ := m.run { bytes, idx := 2 } then
         found := e :: found
   return found
@@ -1012,17 +1093,17 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
     (env.consts.toArray.map (·.1)).qsort fun a b => a.cmpBytes b == .lt
   let parseMeta : _root_.Ixon.GetM (Std.HashMap String Ixon.Address) := do
     let numNames := (← _root_.Ixon.getTagN 0).value
-    _root_.Ixon.checkCount numNames 33
+    _root_.Ixon.checkCount numNames 65
     let mut namesLookup : Std.HashMap Ixon.Address String := Std.HashMap.emptyWithCapacity numNames.toNat
     let mut nameRev : Array String := Array.mkEmpty numNames.toNat
     for _ in [0:numNames.toNat] do
-      let addrBytes ← _root_.Ixon.getBytes 32
+      let addrBytes ← _root_.Ixon.getBytes 64
       let some nmAddr := Ixon.Address.ofBytes? addrBytes | throw "§4 truncated name address"
       let tag ← _root_.Ixon.getU8
       let nm ← match tag with
         | 0 => pure ""
         | 1 =>
-          let pBytes ← _root_.Ixon.getBytes 32
+          let pBytes ← _root_.Ixon.getBytes 64
           let some pAddr := Ixon.Address.ofBytes? pBytes | throw "§4 truncated parent address"
           let len := (← _root_.Ixon.getTagN 0).value
           _root_.Ixon.checkCount len
@@ -1031,7 +1112,7 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
           let parent := namesLookup.getD pAddr ""
           pure (if parent.isEmpty then s else s!"{parent}.{s}")
         | 2 =>
-          let pBytes ← _root_.Ixon.getBytes 32
+          let pBytes ← _root_.Ixon.getBytes 64
           let some pAddr := Ixon.Address.ofBytes? pBytes | throw "§4 truncated parent address"
           let len := (← _root_.Ixon.getTagN 0).value
           _root_.Ixon.checkCount len
@@ -1064,8 +1145,8 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
     let st ← get
     if st.idx < st.bytes.size then
       let numComms := (← _root_.Ixon.getTagN 0).value
-      _root_.Ixon.checkCount numComms 96
-      skipBytes (numComms.toNat * 96)
+      _root_.Ixon.checkCount numComms 192
+      skipBytes (numComms.toNat * 192)
       let st6 ← get
       if st6.idx < st6.bytes.size then
         let tag ← _root_.Ixon.getTagN 4
@@ -1256,45 +1337,6 @@ def normalizeEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String :
   else
     return (j, false)
 
-section ExtractNamedMapTests
-
-private def testAddr0 : Ixon.Address := Ixon.Address.replicate 1
-
-private def testEnv (metaBytes : ByteArray) : V3.Env :=
-  { consts := (Src.AddrMap.empty : Src.AddrMap ByteArray).insert testAddr0 ByteArray.empty
-    metadata := metaBytes }
-
-private def mkTestMeta (nameIdx constRank : UInt8) (tail : ByteArray := .empty) : ByteArray :=
-  -- §4: 1 string name "f"
-  ByteArray.mk #[1] ++ (Ixon.Address.replicate 0).hash ++
-  ByteArray.mk #[1] ++ (Ixon.Address.replicate 0).hash ++
-  ByteArray.mk #[1, 0x66] ++
-  -- §5: 1 named entry (nameIdx, constRank, hint=0, metaLen=0)
-  ByteArray.mk #[1, nameIdx, constRank, 0, 0] ++
-  tail
-
--- Empty metadata returns empty map cleanly.
-#guard match extractNamedMap (testEnv .empty) with | .ok m => m.isEmpty | .error _ => false
--- Valid §4/§5 metadata extracts ("f" → testAddr0).
-#guard match extractNamedMap (testEnv (mkTestMeta 0 0)) with
-  | .ok m => m["f"]? == some testAddr0 | .error _ => false
--- Valid §4/§5 + §6 (empty comms) passes.
-#guard match extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0]))) with
-  | .ok m => m["f"]? == some testAddr0 | .error _ => false
--- Valid §4/§5 + §6 (empty comms) + framed §7 section passes.
-#guard match extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xE8, 0x10, 2, 0xAA, 0xBB]))) with
-  | .ok m => m["f"]? == some testAddr0 | .error _ => false
--- Out-of-bounds nameIdx fails closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 1 0))).isOk
--- Out-of-bounds constRank fails closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 1))).isOk
--- Unexpected trailing bytes after §5 (truncated §6) fail closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[1, 0xFF])))).isOk
--- Unexpected trailing bytes after §6 (non-§7) fail closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xFF])))).isOk
--- Unexpected trailing bytes after §7 fail closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xE8, 0x10, 1, 0xAA, 0xBB])))).isOk
-
-end ExtractNamedMapTests
+-- `ExtractNamedMapTests` live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Src.AutoHints

@@ -1652,8 +1652,8 @@ private theorem argVars_hoistArg_lt (strFns : List (String × Fir.FunId)) (fresh
     | str s =>
       unfold hoistArg
       cases hl : strFns.lookup s with
-      | none => simp [hl, Cfg.Check.argVars]
-      | some fnId => simp [hl, Cfg.Check.argVars, instrUses, Cfg.Check.rhsVars]
+      | none => simp [Cfg.Check.argVars]
+      | some fnId => simp [Cfg.Check.argVars, instrUses, Cfg.Check.rhsVars]
 
 private theorem argVars_hoistArgs_lt (strFns : List (String × Fir.FunId)) :
     ∀ (fresh bound : Nat) (as : List Fir.Arg), bound ≤ fresh →
@@ -1677,8 +1677,8 @@ private theorem argVars_hoistArgs_lt (strFns : List (String × Fir.FunId)) :
         | str s =>
           unfold hoistArg
           cases hl : strFns.lookup s with
-          | none => simp [hl, Cfg.Check.argVars]
-          | some fnId => simp [hl, Cfg.Check.argVars, show ¬ fresh < bound by omega]
+          | none => simp [Cfg.Check.argVars]
+          | some fnId => simp [Cfg.Check.argVars, show ¬ fresh < bound by omega]
     have hcons : ∀ (x : Fir.Arg) (xs : List Fir.Arg),
         Cfg.Check.argVars (x :: xs) = Cfg.Check.argVars [x] ++ Cfg.Check.argVars xs := by
       intro x xs; cases x <;> simp [Cfg.Check.argVars]
@@ -1751,8 +1751,8 @@ private theorem hoistBlock_uses_lt (T : Tables) (uses : NatMap Nat)
             | nat _ => simp [hoistArg, Cfg.Check.argVars]
             | str s =>
               unfold hoistArg; cases hl : strFns.lookup s with
-              | none => simp [hl, Cfg.Check.argVars]
-              | some _ => simp [hl, Cfg.Check.argVars, show ¬ fr < bound by omega]
+              | none => simp [Cfg.Check.argVars]
+              | some _ => simp [Cfg.Check.argVars, show ¬ fr < bound by omega]
         have hpre : ((hoistArg strFns fr a).1.flatMap instrUses).filter (· < bound) = [] := by
           apply hpre_nil
           intro y hy
@@ -1808,8 +1808,8 @@ private theorem hoistBlock_uses_lt (T : Tables) (uses : NatMap Nat)
           | nat _ => simp [hoistArg, Cfg.Check.argVars]
           | str s =>
             unfold hoistArg; cases hl : strFns.lookup s with
-            | none => simp [hl, Cfg.Check.argVars]
-            | some _ => simp [hl, Cfg.Check.argVars, show ¬ fr < bound by omega]
+            | none => simp [Cfg.Check.argVars]
+            | some _ => simp [Cfg.Check.argVars, show ¬ fr < bound by omega]
       exact ⟨hpre_nil (fun y hy => Nat.le_trans hfr ((argVars_hoistArg_lt strFns fr a).2 y hy)),
         by simpa [hoistTerm, Cfg.Check.termVars] using harg⟩
     | tcall _ as =>

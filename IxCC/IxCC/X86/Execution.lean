@@ -16,16 +16,16 @@ theorem run_of_not_running (runtime : Runtime) (checked : Checked) (fuel : Nat)
       rw [run, step_of_not_running _ _ _ finished]
       cases status : machine.status with
       | running => exact False.elim (finished status)
-      | halted result => rfl
-      | trapped fault => rfl
+      | halted result => simp [status]
+      | trapped fault => simp [status]
 
 theorem run_succ (runtime : Runtime) (checked : Checked) (fuel : Nat) (machine : Machine) :
     run runtime checked (fuel + 1) machine = run runtime checked fuel (step runtime checked machine) := by
   rw [run]
   cases status : (step runtime checked machine).status with
-  | running => rfl
-  | halted result => exact (run_of_not_running _ _ _ _ (by simp [status])).symm
-  | trapped fault => exact (run_of_not_running _ _ _ _ (by simp [status])).symm
+  | running => simp [status]
+  | halted result => simp [status, run_of_not_running]
+  | trapped fault => simp [status, run_of_not_running]
 
 theorem run_add (runtime : Runtime) (checked : Checked) (first second : Nat) (machine : Machine) :
     run runtime checked (first + second) machine =

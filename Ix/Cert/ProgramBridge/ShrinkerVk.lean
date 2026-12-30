@@ -1,5 +1,5 @@
-import CertiFriP3.WireZk
-import CertiFriP3.Blake3
+import Cryptix.CertiFRI.P3.WireZk
+import Cryptix.CertiFRI.P3.Blake3
 
 set_option autoImplicit false
 
@@ -12,7 +12,7 @@ of the recursive program's source and compilation. -/
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The callable number of the recursive verifier's entry. -/
 def recursionEntryIndex : Nat := 0

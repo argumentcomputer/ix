@@ -1,9 +1,15 @@
 import Aiur.Modules.Emit
 import IxVM_A.Field
-import Aiur.Library.Blake3.Goldilocks
+import Aiur.Library.U32.Goldilocks
+import Aiur.Library.U64
+import Aiur.Library.List
+import Aiur.Library.Field
+import Aiur.Library.Blake2b512
 import Aiur.Library.List.Word
 import Aiur.Library.Option
 import Blake3.Rust
+import IxVM_A.Source.Bytes
+import IxVM_A.Source.B2M16
 import IxVM_A.Source.RBTreeMap
 import IxVM_A.Source.Ixon
 import IxVM_A.Source.KernelTypes
@@ -39,6 +45,7 @@ open Aiur
 
 /-- Explicit composition order, stable across import ordering. -/
 def moduleNames : List Name := [
+  `IxVM_A.Bytes, `IxVM_A.B2M16,
   `IxVM_A.RBTreeMap, `IxVM_A.Ixon, `IxVM_A.KernelTypes, `IxVM_A.KernelLevels, `IxVM_A.KernelRoles,
   `IxVM_A.KernelInfer, `IxVM_A.KernelGuard, `IxVM_A.KernelClaim, `IxVM_A.IxByteStream, `IxVM_A.IxonSerialize,
   `IxVM_A.IxonDeserialize, `IxVM_A.KernelKlimbs, `IxVM_A.KernelNatPrim, `IxVM_A.Convert,
@@ -46,13 +53,78 @@ def moduleNames : List Name := [
   `IxVM_A.KernelInferOnly, `IxVM_A.KernelDefEq, `IxVM_A.KernelCheck, `IxVM_A.KernelModeled, `IxVM_A.IxVMCompat,
   `IxVM_A.KernelEval, `IxVM_A.Entry]
 
+theorem u64_compatible : Library.U64.Compatible F :=
+  Library.U64.compatible_of_charP F Library.U32.Goldilocks.modulus (by decide)
+
+mutual
+/-- Rewrite surface `ptr_eq(a, b)` calls into the typed `.builtin .ptrEq [a, b]` AST node
+before module template checking and specialization (zero changes to `Aiur/**`). -/
+def rewritePtrEqExpr : Generic.Expr Nat → Generic.Expr Nat
+  | .literal v => .literal v
+  | .var x => .var x
+  | .global n t => .global n t
+  | .tuple xs => .tuple (rewritePtrEqList xs)
+  | .array xs => .array (rewritePtrEqList xs)
+  | .repeat v n => .repeat (rewritePtrEqExpr v) n
+  | .index v i => .index (rewritePtrEqExpr v) i
+  | .slice v a b => .slice (rewritePtrEqExpr v) a b
+  | .construct n ts c xs => .construct n ts c (rewritePtrEqList xs)
+  | .constructAs ps t c xs => .constructAs ps t c (rewritePtrEqList xs)
+  | .record h xs => .record h (rewritePtrEqList xs)
+  | .member v f => .member (rewritePtrEqExpr v) f
+  | .update ps xs => .update ps (rewritePtrEqList xs)
+  | .builtin op xs => .builtin op (rewritePtrEqList xs)
+  | .project v i => .project (rewritePtrEqExpr v) i
+  | .letValue p v b => .letValue p (rewritePtrEqExpr v) (rewritePtrEqExpr b)
+  | .store v => .store (rewritePtrEqExpr v)
+  | .load v => .load (rewritePtrEqExpr v)
+  | .hint t k ch => .hint t (rewritePtrEqExpr k) ch
+  | .neg v => .neg (rewritePtrEqExpr v)
+  | .binary op l r => .binary op (rewritePtrEqExpr l) (rewritePtrEqExpr r)
+  | .call "ptr_eq" none [a, b] => .builtin .ptrEq [rewritePtrEqExpr a, rewritePtrEqExpr b]
+  | .call n ts xs => .call n ts (rewritePtrEqList xs)
+  | .matchValue s arms => .matchValue (rewritePtrEqExpr s) (rewritePtrEqArms arms)
+  | .control k b => .control k (rewritePtrEqExpr b)
+
+def rewritePtrEqList : List (Generic.Expr Nat) → List (Generic.Expr Nat)
+  | [] => []
+  | x :: xs => rewritePtrEqExpr x :: rewritePtrEqList xs
+
+def rewritePtrEqArms : List (Generic.Pattern Nat × Generic.Expr Nat) →
+    List (Generic.Pattern Nat × Generic.Expr Nat)
+  | [] => []
+  | (p, b) :: rest => (p, rewritePtrEqExpr b) :: rewritePtrEqArms rest
+end
+
+def rewritePtrEqProgram (p : Modules.Program Nat) : Modules.Program Nat :=
+  { p with
+    modules := p.modules.map fun m =>
+      match m.body with
+      | .definitions d =>
+        { m with
+          body := .definitions { d with
+            program := { d.program with
+              functions := d.program.functions.map fun f =>
+                { f with body := rewritePtrEqExpr f.body } } } }
+      | .alias _ => m }
+
 /-- Reconstruct compiler input from imported declaration metadata. -/
 def moduleProgram (env : Lean.Environment) : Except String (Modules.Program F) := do
-  let source ← Modules.declaredModules env moduleNames
-  let libraries := Library.Blake3.templates.append Library.List.Word.declarations
+  let source := rewritePtrEqProgram (← Modules.declaredModules env moduleNames)
+  let libraries := Library.U32.templates
+    |>.append Library.U64.declarations
+    |>.append Library.List.declarations
+    |>.append Library.Field.declarations
+    |>.append Library.Blake2b512.declarations
+    |>.append Library.List.Word.declarations
     |>.append Library.Option.declarations
   Modules.checkTemplates (libraries.append source)
-  return Library.Blake3.Goldilocks.program.append (Library.List.Word.declarations.toField F)
+  return Library.U32.Goldilocks.program
+    |>.append (Library.U64.specialize F u64_compatible)
+    |>.append (Library.List.declarations.toField F)
+    |>.append (Library.Field.declarations.toField F)
+    |>.append (Library.Blake2b512.declarations.toField F)
+    |>.append (Library.List.Word.declarations.toField F)
     |>.append (Library.Option.declarations.toField F)
     |>.append (source.toField F)
 

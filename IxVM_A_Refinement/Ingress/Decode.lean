@@ -1265,9 +1265,9 @@ theorem get_constant_spec {bytes : List UInt8} {i : Nat}
 hashes `bytes`, checks `Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr addr`, decodes `bytes` to `c`
 with zero trailing bytes (`Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c` and
 `Ixon.deConstant ⟨bytes.toArray⟩ = .ok c`), and returns a `RepConstant h' c r` value. -/
-theorem load_verified_constant_decode_bounded {ty : Aiur.Ty} {addr : Vector UInt8 32}
+theorem load_verified_constant_decode_bounded {ty : Aiur.Ty} {addr : Vector UInt8 64}
     {a r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ha : Aiur.Library.Bytes.RepAddressRef ty h addr a)
+    (ha : IxVM.Refinement.RepAddress64Ref ty h addr a)
     (ev : ObsFn W "Ingress::load_verified_constant" [a] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (bytes : List UInt8) (c : Ixon.Constant),
@@ -1284,7 +1284,7 @@ theorem load_verified_constant_decode_bounded {ty : Aiur.Ty} {addr : Vector UInt
   obtain ⟨bytes, inp, rest, m, cs', length, ext1, hst, hashed, haddr, hget, hrest, _⟩ :=
     load_verified_constant_addr_bounded ha ev
   have hst0 : Aiur.Library.Bytes.RepByteStream byteStreamEnum m (bytes.drop 0) inp := by
-    simpa [Stream, byteStreamEnum] using hst
+    simpa only [List.drop_zero] using hst
   obtain ⟨ext2, c, n, cVal, restPtr, hok, heq, hmax_lt, hlvls_lt, hbd_max, hbd32,
       htables, cRep, hdropRep⟩ :=
     get_constant_spec hst0 hget
@@ -1311,9 +1311,9 @@ theorem load_verified_constant_decode_bounded {ty : Aiur.Ty} {addr : Vector UInt
     hmax_lt, hlvls_lt, hbd_max, hbd32, htables, cRep⟩
 
 /-- Compatibility without the retained byte-stream size. -/
-theorem load_verified_constant_decode {ty : Aiur.Ty} {addr : Vector UInt8 32}
+theorem load_verified_constant_decode {ty : Aiur.Ty} {addr : Vector UInt8 64}
     {a r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ha : Aiur.Library.Bytes.RepAddressRef ty h addr a)
+    (ha : IxVM.Refinement.RepAddress64Ref ty h addr a)
     (ev : ObsFn W "Ingress::load_verified_constant" [a] h r h' cs) :
     Heap.Extends h h' ∧
     ∃ (bytes : List UInt8) (c : Ixon.Constant),
@@ -1415,11 +1415,11 @@ decodes (`Ixon.deConstant lc.rawBytes = .ok cst`), `load_verified_constant` unde
 returns a `ConstShapeRep h' cst r`. -/
 theorem recordShape_of_deConstant {c : Core.Ctx}
     {ap r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Aiur.Library.Bytes.Address} {cst : Ixon.Constant}
+    {a : IxVM.Refinement.Address64} {cst : Ixon.Constant}
     (hdec_a : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc → Ixon.deConstant lc.rawBytes = .ok cst)
     (ev : ObsFn W "Ingress::load_verified_constant" [ap] h r h' cs)
     (hg : Core.Good c cs)
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a ap)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a ap)
     (hrec : Ix.Cert.recordAt c.E (Core.ixAddr a) = some cst) :
     Core.Specs.Callees.ConstShapeRep h' cst r := by
   obtain ⟨_, bytes, c', hashed, haddr, _, hde, _, _, _, _, _, cRep⟩ :=
@@ -1442,11 +1442,11 @@ theorem recordShape_of_deConstant {c : Core.Ctx}
 `Ix.Cert.recordAt c.E (ixAddr a) = some cst`. -/
 theorem recordShape_of_load_verified_constant {c : Core.Ctx}
     {ap r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Aiur.Library.Bytes.Address} {cst : Ixon.Constant}
+    {a : IxVM.Refinement.Address64} {cst : Ixon.Constant}
     (hdec : EnvDecoded c.E)
     (ev : ObsFn W "Ingress::load_verified_constant" [ap] h r h' cs)
     (hg : Core.Good c cs)
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a ap)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a ap)
     (hrec : Ix.Cert.recordAt c.E (Core.ixAddr a) = some cst) :
     Core.Specs.Callees.ConstShapeRep h' cst r := by
   obtain ⟨lc, hlc, _, _, hde_lc⟩ := hdec.recordAt_deConstantExact hrec
@@ -1462,12 +1462,12 @@ theorem recordShape_of_load_verified_constant {c : Core.Ctx}
 `Ixon.deConstantExact lc.rawBytes = .ok cst`. -/
 theorem recordShape_of_load_verified_constant_uncached {c : Core.Ctx}
     {ap r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {a : Aiur.Library.Bytes.Address} {cst : Ixon.Constant}
+    {a : IxVM.Refinement.Address64} {cst : Ixon.Constant}
     (huncached : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc →
       lc.cache = none ∧ lc.off = 0 ∧ lc.len = lc.buf.size)
     (ev : ObsFn W "Ingress::load_verified_constant" [ap] h r h' cs)
     (hg : Core.Good c cs)
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a ap)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a ap)
     (hrec : Ix.Cert.recordAt c.E (Core.ixAddr a) = some cst) :
     Core.Specs.Callees.ConstShapeRep h' cst r := by
   refine recordShape_of_deConstant ?_ ev hg ha hrec

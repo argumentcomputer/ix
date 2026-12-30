@@ -9,6 +9,9 @@ import IxCK.Kernel.Semantics.Inductives.DeclSumEta
 import IxCK.Kernel.Model.Inductives.DeclSum
 public import IxCK.Kernel.Model.Inductives.DeclNative
 import IxCK.Kernel.Model.BasisFalse
+import IxCK.Kernel.Model.BasisEq
+import IxCK.Kernel.Model.BasisBlocks
+import IxCK.Kernel.Model.BasisQuot
 public section
 
 /-!

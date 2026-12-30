@@ -42,8 +42,8 @@ open IxVM.Refinement.Decl (RawExprRep RawTypeAt RawDeltaAt RawFieldTraces)
 theorem projGuardUse_runStore {c : ScopedCtx} {calls : List (Call F)} {E' : Ixon.Env}
     (hS : LoadedReads.RunStore calls E') (hcov : LoadedReads.HashedRecordsStored calls E')
     (hbound : IxVM.Consistency.Bounded calls)
-    {b : Bytes.Address} {bp : SourceValue F} {i : F} {h : Heap F}
-    (hb : Bytes.RepAddressRef addrTy h b bp)
+    {b : Address64} {bp : SourceValue F} {i : F} {h : Heap F}
+    (hb : RepAddress64Ref addrTy h b bp)
     {T : KExpr} {nP f : Nat} {g : KLevel}
     {lus : List KLevel} {flags : List Bool} {sigs : List KLevel} {S : KExpr}
     {ptr x_cty w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F} {m : Heap F} {cs₀ : List (Call F)}
@@ -126,8 +126,8 @@ disjunct of `Core.GuardWalk.proj_guard_traced_ih`. -/
 theorem isInductiveProp_one_of_table {c : ScopedCtx} (hc : ScopedCoreBase c)
     {calls : List (Call F)} (good : CoreGood c calls) (ihc : IH c calls)
     {x_rc bp ptr ity np ni n v w₁ w₅ w₆ w₇ w₈ : SourceValue F} {i : F}
-    {h m₀ m₁ m₂ : Heap F} {cs₁ cs₂ : List (Call F)} {b : Bytes.Address}
-    (hrc : c.rc h x_rc) (hb : Bytes.RepAddressRef addrTy h b bp)
+    {h m₀ m₁ m₂ : Heap F} {cs₁ cs₂ : List (Call F)} {b : Address64}
+    (hrc : c.rc h x_rc) (hb : RepAddress64Ref addrTy h b bp)
     (hres : c.FamAt (ixAddr b) (ZMod.val i)) (e0 : Heap.Extends h m₀)
     (l1 : ObsFn W "Ingress::get_ci_iprj" [bp, .field i] m₀ ptr m₁ cs₁)
     (s1 : ∀ cl ∈ cs₁, cl ∈ calls)
@@ -153,7 +153,7 @@ theorem isInductiveProp_one_of_table {c : ScopedCtx} (hc : ScopedCoreBase c)
     exact hTf
   -- the run's load of the member reads that inductive
   obtain ⟨ci, hfind, vI, hldI, hciI⟩ := hc.loads.getIprj bp ptr i m₀ m₁ cs₁ b l1
-    (good.allowedTop mem) hres (good.sub s1) (Bytes.repAddressRef_heapMono₂ addrTy e0 hb)
+    (good.allowedTop mem) hres (good.sub s1) (repAddress64Ref_heapMono₂ addrTy e0 hb)
   rw [hTf'] at hfind
   injection hfind with hci
   subst hci
@@ -197,8 +197,8 @@ theorem projGuardUse_of_run {c : ScopedCtx} (hc : ScopedCoreBase c)
     {x_rc x_block r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {i f : F}
     (hlt0 : calls.length < calls0.length) (good : CoreGood c calls)
     (ev : ObsFn W "KernelInfer::proj_guard" [x_rc, x_block, .field i, .field f] h r h' calls)
-    {b : Bytes.Address} (hrc : c.rc h x_rc)
-    (hb : Bytes.RepAddressRef addrTy h b x_block)
+    {b : Address64} (hrc : c.rc h x_rc)
+    (hb : RepAddress64Ref addrTy h b x_block)
     (hres : c.FamAt (ixAddr b) (ZMod.val i))
     {cvC : Ix.Kernel.ConstantVal .anon} {nP nF : Nat} {tbl : Ix.Kernel.ProjTable .anon}
     (hctor : c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) =

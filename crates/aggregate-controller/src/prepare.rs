@@ -6,8 +6,9 @@ use ixon::shard::{AggNode, ShardManifest};
 use ixon::{
   ClaimContext, Constant, ConstantInfo,
   merkle::merkle_root_canonical_sorted,
+  role_table::RoleTable,
   shard_claim::{
-    LitRoleIndex, inert_users, outside_logic_at, record_outside_logic,
+    LitRoleIndex, outside_logic_at, record_outside_logic, walk_edges,
     walk_edges_with_lits,
   },
 };
@@ -52,8 +53,14 @@ pub fn prepare_run(
     return Err("manifest contains no shards".into());
   }
 
-  let mut block_to_shard = FxHashMap::default();
-  let mut id_to_index = FxHashMap::default();
+  let total_blocks: usize =
+    manifest.shards.iter().map(|shard| shard.blocks.len()).sum();
+  let mut block_to_shard =
+    FxHashMap::with_capacity_and_hasher(total_blocks, Default::default());
+  let mut id_to_index = FxHashMap::with_capacity_and_hasher(
+    manifest.shards.len(),
+    Default::default(),
+  );
   for (index, shard) in manifest.shards.iter().enumerate() {
     if id_to_index.insert(shard.id, index).is_some() {
       return Err(format!("manifest repeats shard id {}", shard.id));
@@ -89,58 +96,145 @@ pub fn prepare_run(
   // No constant in Lean's logic references one, so their walk edges are not
   // part of any frontier either. The same holds for a constant that uses an
   // inert axiom (`inert_users`, Lean's `IxVM.ClaimHarness.inertUsers`).
-  let inert = inert_users(env);
-  let lit_index = LitRoleIndex::of_env(env);
-  let classified_results: Vec<Result<(usize, bool, Vec<Address>), String>> =
+  // Compute inert-axiom roots once and fuse the reverse-edge walk into the
+  // single parallel constant-parsing pass below (100% bit-identical to
+  // `ixon::shard_claim::inert_users(env)` without parsing every constant a
+  // second time single-threaded).
+  let mut root_set: FxHashSet<Address> =
+    ClaimContext::native_eval_axiom_addrs(env);
+  if let Some(binding) = &env.role_binding
+    && let Ok(table) = RoleTable::from_bytes(&binding.bytes)
+  {
+    for (r, a) in table.bound {
+      if r.is_inert() && env.consts.get(&a).is_some() {
+        root_set.insert(a);
+      }
+    }
+  }
+  let has_inert_roots = !root_set.is_empty();
+  let addr_to_idx: FxHashMap<&Address, u32> = if has_inert_roots {
     all_addresses
-      .par_iter()
-      .map(|addr| {
-        let constant = env
-          .try_get_const(addr)
-          .ok_or_else(|| {
-            format!("environment constant {} disappeared", addr.hex())
-          })?
-          .map_err(|error| {
-            format!("cannot parse environment constant {}: {error}", addr.hex())
-          })?;
-        let block = projection_block(addr, &constant);
-        let owner = block_to_shard.get(&block).copied().ok_or_else(|| {
-          format!(
-            "environment constant {} (block {}) has no owning manifest shard",
-            addr.hex(),
-            block.hex()
-          )
-        })?;
-        let outside = inert.contains(addr)
-          || if block == *addr {
-            record_outside_logic(&constant)
-          } else {
-            outside_logic_at(env, addr)
-          };
-        let mut edges = Vec::new();
-        if !outside {
-          walk_edges_with_lits(addr, &constant, &lit_index, &mut edges);
-        }
-        Ok((owner, outside, edges))
+      .iter()
+      .enumerate()
+      .map(|(i, a)| {
+        (a, u32::try_from(i).expect("environment constant count fits u32"))
       })
-      .collect();
+      .collect()
+  } else {
+    FxHashMap::default()
+  };
+  let lit_index = LitRoleIndex::of_env(env);
+  let classified_results: Vec<
+    Result<(usize, bool, Vec<Address>, Vec<u32>, bool), String>,
+  > = all_addresses
+    .par_iter()
+    .map(|addr| {
+      let constant = env
+        .try_get_const(addr)
+        .ok_or_else(|| {
+          format!("environment constant {} disappeared", addr.hex())
+        })?
+        .map_err(|error| {
+          format!("cannot parse environment constant {}: {error}", addr.hex())
+        })?;
+      let block = projection_block(addr, &constant);
+      let owner = block_to_shard.get(&block).copied().ok_or_else(|| {
+        format!(
+          "environment constant {} (block {}) has no owning manifest shard",
+          addr.hex(),
+          block.hex()
+        )
+      })?;
+      let base_outside = if block == *addr {
+        record_outside_logic(&constant)
+      } else {
+        outside_logic_at(env, addr)
+      };
+      let mut raw_edge_idxs = Vec::new();
+      let mut direct_inert_root = false;
+      if has_inert_roots {
+        let mut raw_edges = Vec::new();
+        walk_edges(&constant, &mut raw_edges);
+        raw_edge_idxs.reserve(raw_edges.len());
+        for e in raw_edges {
+          if let Some(&idx) = addr_to_idx.get(&e) {
+            raw_edge_idxs.push(idx);
+          } else if root_set.contains(&e) {
+            direct_inert_root = true;
+          }
+        }
+      }
+      let mut edges = Vec::new();
+      if !base_outside {
+        walk_edges_with_lits(addr, &constant, &lit_index, &mut edges);
+      }
+      Ok((owner, base_outside, edges, raw_edge_idxs, direct_inert_root))
+    })
+    .collect();
   // Resolve failures in canonical-address order rather than whichever Rayon
   // worker happens to finish first.
-  let classified: Vec<(usize, bool, Vec<Address>)> =
-    classified_results.into_iter().collect::<Result<_, _>>()?;
+  let mut classified =
+    classified_results.into_iter().collect::<Result<Vec<_>, _>>()?;
+  let inert = if has_inert_roots {
+    let n = all_addresses.len();
+    let mut users: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut seen = vec![false; n];
+    let mut stack: Vec<u32> = Vec::new();
+    for root in &root_set {
+      if let Some(&idx) = addr_to_idx.get(root)
+        && !seen[idx as usize]
+      {
+        seen[idx as usize] = true;
+        stack.push(idx);
+      }
+    }
+    for (i, (_, _, _, raw_edge_idxs, direct_inert_root)) in
+      classified.iter_mut().enumerate()
+    {
+      let u = u32::try_from(i).expect("environment constant count fits u32");
+      if *direct_inert_root && !seen[i] {
+        seen[i] = true;
+        stack.push(u);
+      }
+      for target in std::mem::take(raw_edge_idxs) {
+        users[target as usize].push(u);
+      }
+    }
+    while let Some(a) = stack.pop() {
+      for &u in &users[a as usize] {
+        if !seen[u as usize] {
+          seen[u as usize] = true;
+          stack.push(u);
+        }
+      }
+    }
+    let mut out = root_set;
+    for (i, is_inert) in seen.into_iter().enumerate() {
+      if is_inert {
+        out.insert(all_addresses[i].clone());
+      }
+    }
+    out
+  } else {
+    FxHashSet::default()
+  };
+  drop(addr_to_idx);
 
   let mut owned = vec![Vec::new(); manifest.shards.len()];
   let mut owned_count = vec![0usize; manifest.shards.len()];
   let mut walk_edges_by_shard = vec![Vec::new(); manifest.shards.len()];
   let mut owners_old = Vec::with_capacity(all_addresses.len());
   let mut claimable_addresses = Vec::with_capacity(all_addresses.len());
-  for (addr, (owner, outside, edges)) in all_addresses.iter().zip(classified) {
+  for (addr, (owner, base_outside, edges, _, _)) in
+    all_addresses.iter().zip(classified)
+  {
+    let outside = base_outside || inert.contains(addr);
     owned_count[owner] += 1;
     if !outside {
       owned[owner].push(addr.clone());
       claimable_addresses.push(addr.clone());
+      walk_edges_by_shard[owner].extend(edges);
     }
-    walk_edges_by_shard[owner].extend(edges);
     owners_old.push(owner);
   }
   if owners_old.len() != env.consts.len() {
@@ -177,16 +271,18 @@ pub fn prepare_run(
     .prune(&|id| retained_ids.contains(&id))
     .ok_or("pruning removed every aggregate-tree leaf")?;
 
-  let mut old_to_retained = FxHashMap::default();
+  let mut old_to_retained = FxHashMap::with_capacity_and_hasher(
+    retained_old.len(),
+    Default::default(),
+  );
   for (retained, old) in retained_old.iter().copied().enumerate() {
     old_to_retained.insert(old, retained);
   }
-  let owner_by_address: FxHashMap<Address, usize> = all_addresses
-    .iter()
-    .cloned()
-    .zip(owners_old)
-    .map(|(address, old)| (address, old_to_retained[&old]))
-    .collect();
+  let mut owner_by_address: FxHashMap<Address, usize> =
+    FxHashMap::with_capacity_and_hasher(all_addresses.len(), Default::default());
+  for (address, old) in all_addresses.iter().cloned().zip(owners_old) {
+    owner_by_address.insert(address, old_to_retained[&old]);
+  }
 
   let shard_inputs: Vec<(usize, u32, Vec<Address>, Vec<Address>)> =
     retained_old
@@ -211,46 +307,57 @@ pub fn prepare_run(
   } else {
     None
   };
-  let shard_results: Vec<Result<PreparedShard, String>> = shard_inputs
-    .into_par_iter()
-    .map(|(retained, original_id, subjects, candidates)| {
-      // Every environment constant has exactly one retained owner. Thus this
-      // is the thin-frontier predicate without rebuilding a subject hash set:
-      // retain present walk edges owned by another shard, exclude local and
-      // absent (including blob-sentinel) edges.
-      let mut frontier_set = FxHashSet::default();
-      for candidate in candidates {
-        if owner_by_address
-          .get(&candidate)
-          .is_some_and(|owner| *owner != retained)
-        {
-          frontier_set.insert(candidate);
-        }
-      }
-      let mut frontier: Vec<Address> = frontier_set.into_iter().collect();
-      frontier.sort_unstable();
-      let subject_tree = SubjectTree::canonical(
-        subjects,
-        ShardSet::singleton(retained, retained_old.len()),
-      )?;
-      let assumptions = CanonicalTree::from_sorted(frontier)?;
-      let statement = Statement::with_axioms(
-        ctx.clone(),
-        subject_tree,
-        assumptions,
-        env_axioms.clone(),
-      )?;
-      Ok(PreparedShard { original_id, statement })
-    })
-    .collect();
+  // Overlap building per-shard subject/frontier Merkle trees with the
+  // environment-wide canonical Merkle root (`claimable_addresses`) so cold
+  // startup latency on large environments (`Mathlib.ixe`) is minimized while
+  // keeping 100% deterministic outputs and error ordering.
+  let (shard_results, env_root_opt): (
+    Vec<Result<PreparedShard, String>>,
+    Option<Address>,
+  ) = rayon::join(
+    || {
+      shard_inputs
+        .into_par_iter()
+        .map(|(retained, original_id, subjects, candidates)| {
+          // Every environment constant has exactly one retained owner. Thus
+          // this is the thin-frontier predicate without rebuilding a subject
+          // hash set: retain present walk edges owned by another shard,
+          // exclude local and absent (including blob-sentinel) edges.
+          let mut frontier_set = FxHashSet::default();
+          for candidate in candidates {
+            if owner_by_address
+              .get(&candidate)
+              .is_some_and(|owner| *owner != retained)
+            {
+              frontier_set.insert(candidate);
+            }
+          }
+          let mut frontier: Vec<Address> = frontier_set.into_iter().collect();
+          frontier.sort_unstable();
+          let subject_tree = SubjectTree::canonical(
+            subjects,
+            ShardSet::singleton(retained, retained_old.len()),
+          )?;
+          let assumptions = CanonicalTree::from_sorted(frontier)?;
+          let statement = Statement::with_axioms(
+            ctx.clone(),
+            subject_tree,
+            assumptions,
+            env_axioms.clone(),
+          )?;
+          Ok(PreparedShard { original_id, statement })
+        })
+        .collect()
+    },
+    || merkle_root_canonical_sorted(&claimable_addresses),
+  );
   // Retained-shard order is stable because Vec's parallel iterator is indexed;
   // resolve any errors in that same order for deterministic diagnostics.
   let shards = shard_results.into_iter().collect::<Result<Vec<_>, _>>()?;
 
   // The root certifies exactly the constants in Lean's logic, as Lean's
   // `auditAggregateConstants` checks.
-  let env_root = merkle_root_canonical_sorted(&claimable_addresses)
-    .ok_or("cannot aggregate an empty environment")?;
+  let env_root = env_root_opt.ok_or("cannot aggregate an empty environment")?;
   let expected_shards = ShardSet(
     (0..retained_old.len().div_ceil(64))
       .map(|word| {

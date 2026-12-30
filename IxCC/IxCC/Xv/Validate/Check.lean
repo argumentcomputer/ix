@@ -127,6 +127,8 @@ structure Ctx where
   numSlots : Nat
   /-- Parameters passed in incoming cells. -/
   stackParams : Nat
+  /-- Program's certified external blob table (`p.externs`). -/
+  externs : Array X86.ExternBlob := #[]
 
 /-! ## Locations -/
 
@@ -297,6 +299,19 @@ def stepInst (c : Ctx) (a : AState) (inst : Inst VReg) (ls : List Loc) : Except 
       unless (args.zip (argLocs n)).all (fun (v, l) => a.holds l v) do throw .useMissing
       let clobbers := (c.env.clobbers g).map Loc.reg
       pure ((a.clearOutArgs).define (rets.zip (resultLocs rets.length)) clobbers)
+  | .externCall id args rets => do
+      let ops := inst.operands
+      unless ops.length == ls.length do throw .shape
+      let some blob := c.externs[id]? | throw .convention
+      unless blob.wellFormed do throw .convention
+      let n := args.length
+      unless n == blob.arity && rets.length == blob.results do throw .convention
+      unless rets.length ≤ Xl.nResultRegs do throw .convention
+      unless nodup rets do throw .alias
+      unless ls.take n == argLocs n && ls.drop n == resultLocs rets.length do throw .convention
+      unless (args.zip (argLocs n)).all (fun (v, l) => a.holds l v) do throw .useMissing
+      let clobbers := X86.SysV.callerSaved.toList.map Loc.reg
+      pure ((a.clearOutArgs).define (rets.zip (resultLocs rets.length)) clobbers)
   | .move .. => do
       match ls with
       | [src, dst] => if src.isCell && dst.isCell then throw .cellMove
@@ -417,6 +432,19 @@ def stepInstT (c : Ctx) (a : Tracked) (inst : Inst VReg) (ls : List Loc) : Excep
       unless ls.take n == argLocs n && ls.drop n == resultLocs rets.length do throw .convention
       unless (args.zip (argLocs n)).all (fun (v, l) => a.st.holds l v) do throw .useMissing
       let clobbers := (c.env.clobbers g).map Loc.reg
+      pure ((a.clearOutArgs).define (rets.zip (resultLocs rets.length)) clobbers)
+  | .externCall id args rets => do
+      let ops := inst.operands
+      unless ops.length == ls.length do throw .shape
+      let some blob := c.externs[id]? | throw .convention
+      unless blob.wellFormed do throw .convention
+      let n := args.length
+      unless n == blob.arity && rets.length == blob.results do throw .convention
+      unless rets.length ≤ Xl.nResultRegs do throw .convention
+      unless nodup rets do throw .alias
+      unless ls.take n == argLocs n && ls.drop n == resultLocs rets.length do throw .convention
+      unless (args.zip (argLocs n)).all (fun (v, l) => a.st.holds l v) do throw .useMissing
+      let clobbers := X86.SysV.callerSaved.toList.map Loc.reg
       pure ((a.clearOutArgs).define (rets.zip (resultLocs rets.length)) clobbers)
   | .move .. => do
       match ls with
@@ -593,12 +621,13 @@ def sizeOk (f : Func VReg) (o : Output) : Bool :=
   decide (o.blocks.foldl (fun n bo => n + bo.edits.length) 0 ≤ editFactor * (r + blocks.length))
 
 /-- Validate allocation `o` of function `fi` (`f`), after `sizeOk`. -/
-def func (env : Xl.Env) (fi : Nat) (f : Func VReg) (o : Output) : Except Err Unit := do
+def func (env : Xl.Env) (fi : Nat) (f : Func VReg) (o : Output)
+    (externs : Array X86.ExternBlob := #[]) : Except Err Unit := do
   unless sizeOk f o do throw { fn := fi, code := .shape }
   let blocks := f.blocks.toList
   unless blocks.length == o.blocks.length do throw { fn := fi, code := .shape }
   unless nodup f.params do throw { fn := fi, code := .params }
-  let c : Ctx := { env, numSlots := o.numSlots, stackParams := f.params.length - Xl.nArgRegs }
+  let c : Ctx := { env, numSlots := o.numSlots, stackParams := f.params.length - Xl.nArgRegs, externs }
   match o.blocks with
   | [] => throw { fn := fi, code := .shape }
   | o0 :: _ =>
@@ -611,7 +640,7 @@ def program (env : Xl.Env) (p : VProgram) (outs : List Output) : Except Err Unit
 where
   go : List (Func VReg) → List Output → Nat → Except Err Unit
     | [], [], _ => pure ()
-    | f :: fs, o :: os, i => do func env i f o; go fs os (i + 1)
+    | f :: fs, o :: os, i => do func env i f o p.externs; go fs os (i + 1)
     | _, _, i => throw { fn := i, code := .shape }
 
 /-- Whether allocation `o` of `f` is accepted (for kernel evaluation). -/

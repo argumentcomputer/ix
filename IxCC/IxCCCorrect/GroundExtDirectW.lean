@@ -1,6 +1,7 @@
 import IxCCCorrect.GroundExtDirect
 import IxCCCorrect.GroundExtResW
 import IxCC.Compile.WordArgs
+import IxCC.Shape.Src.WordRoots
 
 /-!
 # Direct data-result object theorems at word parameters (`IxCCCorrect.GroundExtDirectW`)

@@ -323,7 +323,7 @@ theorem xl_step_inst {t : Xl.State} {fl : Xl.Frame} {rest : List Xl.Frame} (ht :
     {x : Inst Loc} {more : List (Inst Loc)} (hd : bl.body.toList.drop fl.pos = x :: more)
     (hnc : ∀ g' a r, x ≠ .call g' a r)
     {regs' : Xl.Regs} {fl' : Xl.Frame} {xmms' : X86.Xmms} {mem' : X86.Memory}
-    (hx : Xl.execInst t.regs fl t.xmms t.mem t.ctx x = some (regs', fl', xmms', mem')) :
+    (hx : Xl.execInst t.regs fl t.xmms t.mem t.ctx x (ExternSpec.defaultEnv q.externs) = some (regs', fl', xmms', mem')) :
     Xl.step q env t =
       .next { t with mem := mem', regs := regs', xmms := xmms', stack := { fl' with pos := fl.pos + 1 } :: rest } false := by
   obtain ⟨hj, hx'⟩ := drop_getElem hd

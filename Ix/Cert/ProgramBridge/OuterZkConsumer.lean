@@ -26,10 +26,10 @@ are hypotheses here.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System BatchPreamble ShardHeader BatchBounds activeIndices)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System BatchPreamble ShardHeader BatchBounds activeIndices)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping

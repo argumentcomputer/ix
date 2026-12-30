@@ -80,7 +80,7 @@ theorem modeledRecs_step_core {L : Env .anon → NativeFam .anon → Prop}
     (hused₀ : Decl.UsedRefsStored t env crb)
     (hC : FoldClauseWith.{u} L t E lim env Reg) :
     FoldClauseWith.{u} L t E lim ⟨P.new ++ env.consts⟩ Reg := by
-  have hsz : ∀ x, ConstAddrOf rb crb x → x.hash.size = 32 := by
+  have hsz : ∀ x, ConstAddrOf rb crb x → x.hash.size = 64 := by
     intro x hx
     obtain ⟨k, _, _, rfl⟩ := constAddrOf_recBlock_cases_step hmuts hrecrs hx
     exact Core.projAddr_size _

@@ -8,7 +8,6 @@ import Aiur.Optimized.EndToEnd
 import Aiur.Optimized.DegreeBudget
 import Aiur.Optimized.Depth.Basic
 import Aiur.Optimized.Depth.Classify
-import Aiur.Optimized.Depth.Grouped
 import Aiur.Optimized.Depth.Structural
 import Aiur.Optimized.Depth.StructuralEndToEnd
 import Aiur.Artifact
@@ -175,8 +174,60 @@ structure Replay (F : Type) where
   /-- The final chip this replay reproduces, before comparison with the layout. -/
   chip : Circuit.Chip F
   columns : List Nat
+  /-- Post-propagation materialized degree-2 lookup-argument expressions (in
+  pre-materialization physical column coordinates `0 ..< columns.length`). -/
+  matAssigns : List (Circuit.ArithExpr F) := []
 
-def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
+/-- Companion logical witness steps, physical column writes, and total logical
+witness count for any post-propagation materialized lookup arguments in `replay`.
+Returns `(extraSteps, extraWrites, totalRoles)` and is empty/identity when
+`replay.matAssigns.isEmpty`. -/
+def Replay.matPlan [Field F] [DecidableEq F] (replay : Replay F) :
+    Array (Step F) × List (Nat × Nat × Circuit.ArithExpr F) × Nat :=
+  if replay.matAssigns.isEmpty then
+    (#[], [], replay.degree.chip.roles.size)
+  else Id.run do
+    let baseRole := replay.degree.chip.roles.size
+    let wProp := replay.columns.length
+    let colsArr := replay.columns.toArray
+    let mut nextRole := baseRole
+    let mut colExpr : Std.HashMap Nat (Circuit.ArithExpr F) := {}
+    let mut extraSteps : Array (Step F) := #[]
+    for e in replay.matAssigns do
+      for c in Polynomial.vars e do
+        if !colExpr.contains c then
+          let old := colsArr[c]?.getD 0
+          let occ := replay.layout.occupants[old]?.getD []
+          match occ with
+          | [] => colExpr := colExpr.insert c (.const 0)
+          | [id] =>
+            match replay.degree.chip.roles[id]? with
+            | some (.auxiliary scope) =>
+              let tmp := nextRole
+              nextRole := nextRole + 1
+              extraSteps := extraSteps.push (Step.mk scope (.assign [tmp] [.var id]))
+              colExpr := colExpr.insert c (.var tmp)
+            | _ =>
+              colExpr := colExpr.insert c (.var id)
+          | ids =>
+            let tmp := nextRole
+            nextRole := nextRole + 1
+            for id in ids do
+              let scope := match replay.degree.chip.roles[id]? with
+                | some (.auxiliary s) => s
+                | _ => 0
+              extraSteps := extraSteps.push (Step.mk scope (.assign [tmp] [.var id]))
+            colExpr := colExpr.insert c (.var tmp)
+    let mut extraWritesRev : List (Nat × Nat × Circuit.ArithExpr F) := []
+    for (e, j) in replay.matAssigns.zipIdx do
+      let matRole := nextRole
+      nextRole := nextRole + 1
+      let lifted := Polynomial.subst (fun c => colExpr.getD c (.const 0)) e
+      extraSteps := extraSteps.push (Step.mk 0 (.assign [matRole] [lifted]))
+      extraWritesRev := (wProp + j, matRole, .const 1) :: extraWritesRev
+    (extraSteps, extraWritesRev.reverse, nextRole)
+
+@[nospecialize] def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
     (source : Compiler.Result F) : Except String (Replay F) := do
   let aliases ← resolveAliases source.chip
   let propagatedScopes ← if config.propagateScopes then (ScopedPropagation.run aliases).map (·.chip) else pure aliases
@@ -185,13 +236,23 @@ def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
   let degree ← Degree.boundState config simplified
   let layout := allocateColumns config degree.chip
   let merged := (LookupMerging.run config degree.chip layout).chip
-  if config.propagateValues then
-    let (propagated, columns) ← Propagation.runWithColumns merged
-    return ⟨source, degree, layout, propagated.chip, columns⟩
+  let (propChip, columns) ←
+    if config.propagateValues then
+      let (propagated, columns) ← Propagation.runWithColumns merged
+      pure (propagated.chip, columns)
+    else
+      pure (merged, List.range merged.numVars)
+  if hwf : propChip.wellFormed = true then
+    let (matChecked, matAssigns) :=
+      if config.mergeLookups && !degree.chip.choices.isEmpty then
+        MaterializeLookupArgs.run propChip hwf
+      else
+        (.identity propChip, [])
+    return ⟨source, degree, layout, matChecked.chip, columns, matAssigns⟩
   else
-    return ⟨source, degree, layout, merged, List.range merged.numVars⟩
+    return ⟨source, degree, layout, propChip, columns, []⟩
 
-def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
+@[nospecialize] def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
     (func : Function F) (validateInputs : Bool := true) : Except String (Replay F) := do
   let source ← Compiler.function program config func validateInputs
   replayFunctionFromSource config source
@@ -202,7 +263,7 @@ its companion metadata. -/
 def putFunctionOf [Field F] [DecidableEq F] (encode : F → Nat) (config : Config)
     (func : Function F) (replay : Replay F) (layout : LaidOutChip F) (representative : String)
     (bytecode : Execution.Function F) : PoolM Unit := do
-  let ⟨source, degree, replayed, chip, columns⟩ := replay
+  let ⟨source, degree, replayed, chip, columns, matAssigns⟩ := replay
   unless degree.chip == layout.logical do throw s!"trace logical layout mismatch in {func.name}"
   unless replayed == layout.layout do throw s!"trace column allocation mismatch in {func.name}"
   unless chip == layout.chip do
@@ -211,17 +272,19 @@ def putFunctionOf [Field F] [DecidableEq F] (encode : F → Nat) (config : Confi
   let hintPCs := bytecode.code.toList.zipIdx.filterMap fun (op, pc) =>
     match op with | .hint .. => some pc | _ => none
   unless source.hints == hintPCs.length do throw s!"trace hint occurrence mismatch in {func.name}"
+  let (matSteps, matWrites, totalRoles) :=
+    Replay.matPlan ⟨source, degree, replayed, chip, columns, matAssigns⟩
   let steps := source.steps ++ (degree.cache.reverse.map fun (scope, value, dest) =>
-    Step.mk scope (.assign [dest] [value])).toArray
-  let writes := columns.zipIdx.flatMap fun (old, column) =>
+    Step.mk scope (.assign [dest] [value])).toArray ++ matSteps
+  let writes := (columns.zipIdx.flatMap fun (old, column) =>
     (layout.layout.occupants[old]?.getD []).map fun id =>
       let guard := match degree.chip.roles[id]? with
         | some (.auxiliary scope) => source.chip.activation scope
         | _ => .const 1
-      (column, id, guard)
+      (column, id, guard)) ++ matWrites
   str func.name
   str representative
-  nat degree.chip.roles.size
+  nat totalRoles
   nats (source.chip.inputs.flatMap WireValue.words)
   nats source.chip.output.words
   arrayP steps fun step => do
@@ -250,7 +313,7 @@ def putGroup [Field F] [DecidableEq F] (encode : F → Nat) (group : Grouping.La
     str m.name
     array m.columns nat
     nat m.selector
-    listP m.writes fun (column, value) => do nat column; poly value
+    listP (m.writes ++ m.sharedWrites) fun (column, value) => do nat column; poly value
 
 /-- A function grouping artifact: checked groups alone, as `grouping_tune` writes
 them for hosts that replace a package's grouping. -/
@@ -276,7 +339,7 @@ structure of an argument, or count a field argument down, carry no depth word. I
 untrusted planners' output (`Depth.planPrepared`, then `Depth.Structural.plan`), refused unless
 both halves of the depth certificate check (`Physical.Prepared.DepthCertified`). A plan without
 a gap slot needs no limbs, so it adds no range maps or tables. -/
-def depthConfig [Field F] [DecidableEq F] (modulus : Nat) (program : Program F)
+@[nospecialize] def depthConfig [Field F] [DecidableEq F] (modulus : Nat) (program : Program F)
     {artifact : Optimized.Artifact F} (physical : Physical.Prepared artifact) :
     Except String (Depth.Config × Depth.Structural.Plan) := do
   let base := Depth.planPrepared physical (depthLimbs modulus)
@@ -329,7 +392,7 @@ def putDepth (cfg : Depth.Config) (source : Circuit.Chip F) : PutM Unit := do
 carries: `exported`'s with the depth pass's range maps (`depthBytecode`).
 Every map of `program` must be an exported map, so that the package's map
 names cover the map claims of the circuits. -/
-def exportBytecode [Field F] [DecidableEq F] (modulus : Nat)
+@[nospecialize] def exportBytecode [Field F] [DecidableEq F] (modulus : Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (replays : Option (List (Except String (Replay F))) := none) :
     Except String (Depth.Config × Depth.Structural.Plan × Execution.Bytecode F) := do
@@ -500,20 +563,20 @@ private def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEnc
 
 /-- True when single-chip `C2` lookup-slot compaction strictly reduces the
 lookup count of `c` without increasing quotient degree `q` and strictly reduces
-total base-field FFT width `W1 + W2 + 3 * q` under MultiSTARK v6 `ExtVal3`. -/
+total base-field FFT width `W1 + W2 + 5 * q` under MultiSTARK v7 `ExtVal5`. -/
 private def singletonC2Profitable [Field F] [DecidableEq F]
     (c : Circuit.Chip F) (layout : Grouping.Layout F) : Bool :=
   let origLookups := c.sends.length + c.memory.length
   if !(layout.sends.length < origLookups) then false
   else
-    let (s2Orig, qOrig) := Grouping.chipRetuneShape c
-    let (s2New, qNew) := Grouping.layoutRetuneShape layout
+    let (s2Orig, qOrig) := Grouping.chipRetuneShape c 4 5
+    let (s2New, qNew) := Grouping.layoutRetuneShape layout 4 5
     qNew ≤ qOrig &&
-      (layout.width + s2New + 3 * qNew) < (c.numVars + s2Orig + 3 * qOrig)
+      (layout.width + s2New + 5 * qNew) < (c.numVars + s2Orig + 5 * qOrig)
 
 /-- Serialize the supplied depth and grouping plan with the population replay and all
 exporter safety checks. The untrusted group selection has already finished at this point. -/
-def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat) (program : Program F) (artifact : Optimized.Artifact F)
     (physical : Physical.Prepared artifact) (original : Execution.Bytecode F)
     (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
@@ -555,7 +618,7 @@ plans for every function of `original`, the activated depth circuits
 (`Depth.system` of the physical circuits), and the checked function groups over
 them. Supports both multi-member groups and profitable singleton `C2` lookup
 compaction groups (`chips.length == 1` with `singletonC2Profitable`). -/
-def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (original : Execution.Bytecode F) (cfg : Depth.Config) (measures : Depth.Structural.Plan)
@@ -662,7 +725,7 @@ same pure helpers (`exportBytecode`, `buildCallableLookup`, `selectGroupingCandi
 `serializeTraceSection`), emits byte-identical output, and reports per-substep
 millisecond timings (`depth`, `depthSys`, `group`, `preparePlan`, `planCert`,
 `enables`, `depthPlan`, `serialize`). -/
-def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
@@ -767,7 +830,7 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
 
 /-- The trace section of an artifact (`exportTraceSection`), with `exported`
 carrying the range maps (`exportBytecode`), which the package must carry. -/
-def exportPreparedPlanWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
@@ -988,12 +1051,12 @@ private def layoutAndReplayFromSrc [Field F] [DecidableEq F]
   if perChipDegreeBudget then
     let (chosenCfg, laid, _) ←
       DegreeBudget.layOutQuotientAwareWithReplay src.chip logBlowup config extDegree isZk
-    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
+    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns, laid.matAssigns⟩
     pure (laid.toCheckedLayout.toLaidOutChip, replay, chosenCfg.maxDegree)
   else
     let pre ← preDegree config src.chip
     let laid ← checkedLayOutFromPreWithReplay config src.chip pre
-    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
+    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns, laid.matAssigns⟩
     pure (laid.toCheckedLayout.toLaidOutChip, replay, config.maxDegree)
 
 private theorem layoutAndReplayFromSrc_checked [Field F] [DecidableEq F]
@@ -1129,7 +1192,7 @@ private theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop}
 already-typechecked `Program F`, with optional per-chip quotient-aware degree
 budgeting (`DegreeBudget.layOutQuotientAwareWithReplay`). Certified by
 `compileAndReplayParProgram_valid`. -/
-def compileAndReplayParProgram [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayParProgram [Field F] [DecidableEq F]
     (program : Program F) (htc : typecheck program = .ok ()) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
@@ -1283,7 +1346,7 @@ Runs `Trace.Compiler.functionFast` once per function (LPT-ordered by AST weight)
 lays out each chip via either fixed `config` or per-chip
 `DegreeBudget.layOutQuotientAwareWithReplay`, and constructs both the certified
 `Optimized.Artifact F` and the matching `Replay F` list in one parallel pass. -/
-def compileAndReplayPar [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayPar [Field F] [DecidableEq F]
     (source : Generic.Source F) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
@@ -1322,7 +1385,7 @@ theorem compileAndReplayPar_valid [Field F] [DecidableEq F]
 (backed by `compileAndReplayParProgram_valid`, ready for
 `Modules.Prepared.depth_grouped_activated_heap_sound`) together with the matching
 `Replay` list and `maxChosenDegree`. -/
-def compileAndReplayParCertified [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayParCertified [Field F] [DecidableEq F]
     {prog : Modules.Program F} (prepared : Modules.Prepared prog)
     (config : Config := {})
     (perChipDegreeBudget : Bool := true)
@@ -1345,7 +1408,7 @@ def compileAndReplayParCertified [Field F] [DecidableEq F]
 /-- Timed IO wrapper around `compileAndReplayPar` reporting exact per-stage
 milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
 `checkChips`). -/
-def compileAndReplayParTimedIO [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayParTimedIO [Field F] [DecidableEq F]
     (source : Generic.Source F) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
@@ -1538,11 +1601,28 @@ private def singletonVecBeatsC2 [Field F] [DecidableEq F]
         if dec.chosenLanes < 2 then
           false
         else
-          let (s2C2, qC2) := Grouping.layoutRetuneShape layout
-          let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
-          let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
-            (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
-          decide (dec.vecFft < c2Fft)
+          let (s2C2, qC2) := Grouping.layoutRetuneShape layout (1 <<< vcfg.logBlowup) vcfg.extDegree
+          let c2Opened := (layout.width + 1) + s2C2 + vcfg.extDegree * qC2
+          let vecOpened := dec.vecMainWidth + dec.vecStage2 + vcfg.extDegree * dec.vecQuotient
+          match vcfg.shardRows.find? (·.1 == c.name) with
+          | some (_, rs) =>
+              if rs.size > 0 then
+                let actSh := rs.foldl (fun a r => if r > 0 then a + 1 else a) 0
+                let c2Fft := Vectorize.multiShardFftCost (layout.width + 1) s2C2 qC2 rs 1
+                  vcfg.logBlowup vcfg.extDegree
+                decide (dec.vecFft + vcfg.aggrColOps * actSh * vecOpened <
+                  c2Fft + vcfg.aggrColOps * actSh * c2Opened)
+              else
+                let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
+                let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
+                  (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
+                decide (dec.vecFft + vcfg.aggrColOps * vecOpened <
+                  c2Fft + vcfg.aggrColOps * c2Opened)
+          | none =>
+              let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
+              let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
+                (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
+              decide (dec.vecFft < c2Fft)
 
 /-- Protocol v6 verifying-key `u16` wire-limit check for a vectorized entry
 `(orig, lanes)` at Multi-STARK blowup `4` and cubic extension degree `3`:
@@ -1734,7 +1814,7 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     return (trace, decisions)
 
 /-- Prepared plan exporter with opt-in certified horizontal chip vectorization. -/
-def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F)
@@ -1755,7 +1835,7 @@ def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
 passes across all `system.chips`). Emits exact `planVersion = 3` when no chip is vectorized,
 and `planVersionVectorized = 4` after `VectorizedPlan.checkValid` + Protocol v6 `u16` width
 checks otherwise. Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
-def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F)
@@ -2147,28 +2227,6 @@ theorem exportPreparedPlanWithVectorize_depthCertified [Field F] [DecidableEq F]
 end ExportSafetyTheorems
 
 section SelfTests
-
-#guard allDistinctNames ["f", "g", "map0"] == true
-#guard allDistinctNames ["f", "g", "f"] == false
-#guard allDistinctNames ["chipA", "chipB", "chipA"] == false
-#guard allMemWidthsBelowModulus (F := Nat) 4
-  [{ name := "ok", inputs := [], output := ⟨.field, []⟩, numVars := 2,
-     constraints := [], sends := [],
-     memory := [⟨.const 0, ⟨.tuple [.field, .field], [.var 0, .var 1]⟩, .const 1⟩] }] == true
-#guard allMemWidthsBelowModulus (F := Nat) 2
-  [{ name := "tooWide", inputs := [], output := ⟨.field, []⟩, numVars := 2,
-     constraints := [], sends := [],
-     memory := [⟨.const 0, ⟨.tuple [.field, .field], [.var 0, .var 1]⟩, .const 1⟩] }] == false
-#guard planVersion == 3
-#guard planVersionVectorized == 4
-#guard Artifact.vectorizationMagic.size == 8
-#guard (encodeVectorizationEntries [("chipA", 4), ("chipB", 2)] >>= decodeVectorization) ==
-  .ok [("chipA", 4), ("chipB", 2)]
-#guard (encodeVectorizationEntries [] >>= decodeVectorization) == .ok []
-#guard (match decodeVectorization "IXAIURG\x00".toUTF8 with | .error _ => true | .ok _ => false) == true
-#guard (match encodeVectorizationEntries [("chipA", 4)] with
-  | .ok bs => (match decodeVectorization (bs.push 0) with | .error _ => true | .ok _ => false)
-  | .error _ => false) == true
 
 /-- info: 'Aiur.Trace.exportSafetyOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

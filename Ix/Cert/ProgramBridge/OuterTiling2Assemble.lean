@@ -24,7 +24,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark GoldilocksExt3
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge
 open Aiur.Tiling hiding Circuit Lookup System

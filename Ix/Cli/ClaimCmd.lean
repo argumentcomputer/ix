@@ -16,7 +16,9 @@ public import Ix.ClaimContext
 public import Ix.Store
 public import Ix.Aggr.Host
 public import Ix.Cli.Options
-public import Lean.Data.Json
+public import Ix.TagRegistry
+
+set_option autoImplicit false
 
 public section
 
@@ -29,14 +31,8 @@ open Ix.Cli.Options
 private def addrOfHex! (label : String) (s : String) : IO Address :=
   parseHexAddrIO label s
 
-private def emitClaimDigest (p : Cli.Parsed) (kind : String) (digest : Address) : IO UInt32 := do
-  if p.hasFlag "json" then
-    IO.println (Lean.Json.mkObj [
-      ("kind", Lean.Json.str kind),
-      ("digest", Lean.Json.str (toString digest))
-    ]).compress
-  else
-    IO.println (toString digest)
+private def emitClaimDigest (_p : Cli.Parsed) (kind : String) (digest : Address) : IO UInt32 := do
+  IO.println s!"{kind} {digest}"
   return exitOk
 
 /-- Persist `claim` to the content-addressed store. Returns the
@@ -148,249 +144,67 @@ def claimContainsCmd : Cli.Cmd :=
       target : String; "32-byte hex address claimed to be present as a leaf in the tree."
   ] #[jsonFlag]
 
-/-! ## `ix claim reveal` -/
+/-! ## `ix claim reveal` (Canonical Binary `0xE6` `RevealClaim` Preimage Input, Zero JSON) -/
 
-private def rejectUnknownKeys (ctx : String) (allowed : Array String) (j : Lean.Json) :
-    Except String Unit := do
-  let obj ← j.getObj?
-  for (k, _) in obj.toList do
-    unless allowed.contains k do
-      throw s!"{ctx}: unknown field '{k}'"
+/-- Preimage sub-tag byte inside `[0xE6, 0x00, 0x06, 0x52]` identifying an `Ix.RevealConstantInfo`
+CLI input payload. Deliberately outside `0xE9 0x0F` (`ToolReport`) and distinct from full
+`ClaimV1` (`[0xE6, 0x00, 0x06, 0x00, ...]`, validator `0x00`) and legacy `Claim` v0.5
+(`[0xE6, 0x04, 0x00, ...]`). -/
+def revealInfoPreimageTag : UInt8 := 0x52 -- 'R'
 
-private def jsonUInt64 (ctx : String) (j : Lean.Json) : Except String UInt64 := do
-  let n ← j.getNat?
-  if n ≥ 2 ^ 64 then
-    throw s!"{ctx}: integer {n} out of UInt64 range"
-  return n.toUInt64
+/-- Canonical 4-byte header for `RevealConstantInfo` CLI preimage inputs:
+`[0xE6, 0x00, 0x06, 0x52]`. -/
+def revealInfoPreimageHeader : ByteArray :=
+  (Ix.TagRegistry.encodeHeader .revealClaim ++ Ix.IxVersion.current.toBytes).push
+    revealInfoPreimageTag
 
-private def jsonAddr (ctx : String) (j : Lean.Json) : Except String Address := do
-  let s ← j.getStr?
-  match Address.fromString s with
-  | some a => pure a
-  | none => throw s!"{ctx}: expected 64-char hex address, got '{s}'"
+/-- Encode `Ix.RevealConstantInfo` as canonical `0xE6` preimage bytes
+(`[0xE6, 0x00, 0x06, 0x52] || payload`). -/
+def encodeRevealConstantInfoIxon (info : Ix.RevealConstantInfo) : ByteArray :=
+  revealInfoPreimageHeader ++ Ixon.runPut (Ix.RevealConstantInfo.put info)
 
-private def optField (j : Lean.Json) (key : String)
-    (decode : Lean.Json → Except String α) : Except String (Option α) := do
-  match j.getObjVal? key with
-  | .error _ => pure none
-  | .ok .null => pure none
-  | .ok v => some <$> decode v
+/-- Decode and strictly validate a canonical `0xE6` `Ix.RevealConstantInfo` preimage buffer.
+Explicitly rejects legacy `0xE9 0x0F 0x00 0x06 0x52` (`ToolReport`), full `0xE6` claims
+(`validator = 0x00` / v0.5 `0x04`), wrong / `0xFF.*` versions, invalid reveal masks,
+and trailing bytes. -/
+def decodeRevealConstantInfoIxon (bytes : ByteArray) : Except String Ix.RevealConstantInfo := do
+  if bytes.size < 4 then
+    throw "RevealConstantInfo: truncated E6 preimage header"
+  if bytes[0]! == 0xE9 && bytes[1]! == 0x0F then
+    throw "RevealConstantInfo: legacy E9 0F ToolReport framing is rejected; expected E6 00 06 52"
+  match Ix.TagRegistry.peekHeader bytes (allowTestOnly := false)
+      (maxMinor? := some Ix.IxVersion.current.minor) with
+  | .error e => throw s!"RevealConstantInfo: invalid E6 header: {repr e}"
+  | .ok h =>
+    if h.tag != .revealClaim then
+      throw s!"RevealConstantInfo: expected RevealClaim 0xE6, got {repr h.tag}"
+    match Ix.IxVersion.ofBytesAt? bytes 1 with
+    | .error ve => throw s!"RevealConstantInfo: invalid version: {ve.toMessage}"
+    | .ok ver =>
+      match Ix.IxVersion.validateSupported ver Ix.IxVersion.current.minor with
+      | .error ve => throw s!"RevealConstantInfo: unsupported version: {ve.toMessage}"
+      | .ok _ =>
+        if bytes[3]! != revealInfoPreimageTag then
+          throw s!"RevealConstantInfo: expected preimage tag 0x52, got {bytes[3]!}"
+        let payload := bytes.extract 4 bytes.size
+        Ixon.runGetExact Ix.RevealConstantInfo.get payload
 
-private def reqField (ctx : String) (j : Lean.Json) (key : String)
-    (decode : Lean.Json → Except String α) : Except String α := do
-  match j.getObjVal? key with
-  | .error _ => throw s!"{ctx}: missing required field '{key}'"
-  | .ok v => decode v
-
-private def jsonDefKind (j : Lean.Json) : Except String Ix.DefKind := do
-  match (← j.getStr?) with
-  | "defn" => pure .defn
-  | "opaq" => pure .opaq
-  | "thm" => pure .thm
-  | s => throw s!"kind: expected 'defn', 'opaq', or 'thm', got '{s}'"
-
-private def jsonDefSafety (j : Lean.Json) : Except String Ix.DefinitionSafety := do
-  match (← j.getStr?) with
-  | "unsafe" => pure .unsaf
-  | "safe" => pure .safe
-  | "partial" => pure .part
-  | s => throw s!"safety: expected 'unsafe', 'safe', or 'partial', got '{s}'"
-
-private def jsonQuotKind (j : Lean.Json) : Except String Ix.QuotKind := do
-  match (← j.getStr?) with
-  | "type" => pure .type
-  | "ctor" => pure .ctor
-  | "lift" => pure .lift
-  | "ind" => pure .ind
-  | s => throw s!"quot kind: expected 'type', 'ctor', 'lift', or 'ind', got '{s}'"
-
-private def jsonFieldMode (j : Lean.Json) : Except String Ixon.FieldMode := do
-  match (← j.getStr?) with
-  | "inherited" => pure .inherited
-  | "shared" => pure .shared
-  | s => throw s!"fieldMode: expected 'inherited' or 'shared', got '{s}'"
-
-private def jsonFieldModes (j : Lean.Json) : Except String (Array Ixon.FieldMode) := do
-  let arr ← j.getArr?
-  arr.mapM jsonFieldMode
-
-private def jsonAllocAssert (j : Lean.Json) : Except String Ixon.AllocAssert := do
-  match (← j.getStr?) with
-  | "unrestricted" => pure .unrestricted
-  | "noRc" => pure .noRc
-  | "noAlloc" => pure .noAlloc
-  | s => throw s!"asserts.alloc: expected 'unrestricted', 'noRc', or 'noAlloc', got '{s}'"
-
-private def jsonDefAsserts (j : Lean.Json) : Except String Ixon.DefAsserts := do
-  rejectUnknownKeys "asserts" #["alloc", "boundedStack", "inPlace", "unboxed"] j
-  let alloc := (← optField j "alloc" jsonAllocAssert).getD .unrestricted
-  let boundedStack := (← optField j "boundedStack" (·.getBool?)).getD false
-  let inPlace := (← optField j "inPlace" (·.getBool?)).getD false
-  let unboxed := (← optField j "unboxed" (·.getBool?)).getD false
-  return { alloc, boundedStack, inPlace, unboxed }
-
-private def jsonRevealCtor (j : Lean.Json) : Except String Ix.RevealConstructorInfo := do
-  rejectUnknownKeys "RevealConstructorInfo"
-    #["isUnsafe", "lvls", "cidx", "params", "fields", "typ", "fieldModes"] j
-  return {
-    isUnsafe := ← optField j "isUnsafe" (·.getBool?)
-    lvls := ← optField j "lvls" (jsonUInt64 "lvls")
-    cidx := ← optField j "cidx" (jsonUInt64 "cidx")
-    params := ← optField j "params" (jsonUInt64 "params")
-    fields := ← optField j "fields" (jsonUInt64 "fields")
-    typ := ← optField j "typ" (jsonAddr "typ")
-    fieldModes := ← optField j "fieldModes" jsonFieldModes
-  }
-
-private def jsonRevealCtorEntry (j : Lean.Json) :
-    Except String (UInt64 × Ix.RevealConstructorInfo) := do
-  rejectUnknownKeys "ctor entry" #["idx", "info"] j
-  let idx ← reqField "ctor entry" j "idx" (jsonUInt64 "idx")
-  let info ← reqField "ctor entry" j "info" jsonRevealCtor
-  return (idx, info)
-
-private def jsonRevealRecRule (j : Lean.Json) : Except String Ix.RevealRecursorRule := do
-  rejectUnknownKeys "RevealRecursorRule" #["ruleIdx", "fields", "rhs"] j
-  let ruleIdx ← reqField "RevealRecursorRule" j "ruleIdx" (jsonUInt64 "ruleIdx")
-  let fields ← reqField "RevealRecursorRule" j "fields" (jsonUInt64 "fields")
-  let rhs ← reqField "RevealRecursorRule" j "rhs" (jsonAddr "rhs")
-  return { ruleIdx, fields, rhs }
-
-private def jsonRevealMutConst (j : Lean.Json) : Except String Ix.RevealMutConstInfo := do
-  let variant ← reqField "RevealMutConstInfo" j "variant" (·.getStr?)
-  match variant with
-  | "defn" =>
-    rejectUnknownKeys "RevealMutConstInfo.defn"
-      #["variant", "kind", "safety", "lvls", "typ", "value", "asserts"] j
-    return .defn
-      (← optField j "kind" jsonDefKind)
-      (← optField j "safety" jsonDefSafety)
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "typ" (jsonAddr "typ"))
-      (← optField j "value" (jsonAddr "value"))
-      (← optField j "asserts" jsonDefAsserts)
-  | "indc" =>
-    rejectUnknownKeys "RevealMutConstInfo.indc"
-      #["variant", "isUnsafe", "lvls", "params", "indices", "typ", "ctors"] j
-    let ctors ← optField j "ctors" fun cj => do
-      let arr ← cj.getArr?
-      arr.mapM jsonRevealCtorEntry
-    return .indc
-      (← optField j "isUnsafe" (·.getBool?))
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "params" (jsonUInt64 "params"))
-      (← optField j "indices" (jsonUInt64 "indices"))
-      (← optField j "typ" (jsonAddr "typ"))
-      ctors
-  | "recr" =>
-    rejectUnknownKeys "RevealMutConstInfo.recr"
-      #["variant", "k", "isUnsafe", "lvls", "params", "indices", "motives", "minors", "typ", "rules"] j
-    let rules ← optField j "rules" fun rj => do
-      let arr ← rj.getArr?
-      arr.mapM jsonRevealRecRule
-    return .recr
-      (← optField j "k" (·.getBool?))
-      (← optField j "isUnsafe" (·.getBool?))
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "params" (jsonUInt64 "params"))
-      (← optField j "indices" (jsonUInt64 "indices"))
-      (← optField j "motives" (jsonUInt64 "motives"))
-      (← optField j "minors" (jsonUInt64 "minors"))
-      (← optField j "typ" (jsonAddr "typ"))
-      rules
-  | other => throw s!"RevealMutConstInfo: unknown variant '{other}' (expected 'defn', 'indc', or 'recr')"
-
-/-- Parse a JSON object into `Ix.RevealConstantInfo`. Every variant is tagged
-    by `"variant"` (`defn`, `recr`, `axio`, `quot`, `cPrj`, `rPrj`, `iPrj`,
-    `dPrj`, `muts`); unknown fields are refused. -/
-def parseRevealConstantInfoJson (j : Lean.Json) : Except String Ix.RevealConstantInfo := do
-  let variant ← reqField "RevealConstantInfo" j "variant" (·.getStr?)
-  match variant with
-  | "defn" =>
-    rejectUnknownKeys "RevealConstantInfo.defn"
-      #["variant", "kind", "safety", "lvls", "typ", "value", "asserts"] j
-    return .defn
-      (← optField j "kind" jsonDefKind)
-      (← optField j "safety" jsonDefSafety)
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "typ" (jsonAddr "typ"))
-      (← optField j "value" (jsonAddr "value"))
-      (← optField j "asserts" jsonDefAsserts)
-  | "recr" =>
-    rejectUnknownKeys "RevealConstantInfo.recr"
-      #["variant", "k", "isUnsafe", "lvls", "params", "indices", "motives", "minors", "typ", "rules"] j
-    let rules ← optField j "rules" fun rj => do
-      let arr ← rj.getArr?
-      arr.mapM jsonRevealRecRule
-    return .recr
-      (← optField j "k" (·.getBool?))
-      (← optField j "isUnsafe" (·.getBool?))
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "params" (jsonUInt64 "params"))
-      (← optField j "indices" (jsonUInt64 "indices"))
-      (← optField j "motives" (jsonUInt64 "motives"))
-      (← optField j "minors" (jsonUInt64 "minors"))
-      (← optField j "typ" (jsonAddr "typ"))
-      rules
-  | "axio" =>
-    rejectUnknownKeys "RevealConstantInfo.axio" #["variant", "isUnsafe", "lvls", "typ"] j
-    return .axio
-      (← optField j "isUnsafe" (·.getBool?))
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "typ" (jsonAddr "typ"))
-  | "quot" =>
-    rejectUnknownKeys "RevealConstantInfo.quot" #["variant", "kind", "lvls", "typ"] j
-    return .quot
-      (← optField j "kind" jsonQuotKind)
-      (← optField j "lvls" (jsonUInt64 "lvls"))
-      (← optField j "typ" (jsonAddr "typ"))
-  | "cPrj" =>
-    rejectUnknownKeys "RevealConstantInfo.cPrj" #["variant", "idx", "cidx", "block"] j
-    return .cPrj
-      (← optField j "idx" (jsonUInt64 "idx"))
-      (← optField j "cidx" (jsonUInt64 "cidx"))
-      (← optField j "block" (jsonAddr "block"))
-  | "rPrj" =>
-    rejectUnknownKeys "RevealConstantInfo.rPrj" #["variant", "idx", "block"] j
-    return .rPrj
-      (← optField j "idx" (jsonUInt64 "idx"))
-      (← optField j "block" (jsonAddr "block"))
-  | "iPrj" =>
-    rejectUnknownKeys "RevealConstantInfo.iPrj" #["variant", "idx", "block"] j
-    return .iPrj
-      (← optField j "idx" (jsonUInt64 "idx"))
-      (← optField j "block" (jsonAddr "block"))
-  | "dPrj" =>
-    rejectUnknownKeys "RevealConstantInfo.dPrj" #["variant", "idx", "block"] j
-    return .dPrj
-      (← optField j "idx" (jsonUInt64 "idx"))
-      (← optField j "block" (jsonAddr "block"))
-  | "muts" =>
-    rejectUnknownKeys "RevealConstantInfo.muts" #["variant", "components"] j
-    let comps ← reqField "RevealConstantInfo.muts" j "components" fun cj => do
-      let arr ← cj.getArr?
-      arr.mapM fun elem => do
-        rejectUnknownKeys "muts component" #["idx", "info"] elem
-        let idx ← reqField "muts component" elem "idx" (jsonUInt64 "idx")
-        let info ← reqField "muts component" elem "info" jsonRevealMutConst
-        return (idx, info)
-    return .muts comps
-  | other =>
-    throw s!"RevealConstantInfo: unknown variant '{other}' (expected defn, recr, axio, quot, cPrj, rPrj, iPrj, dPrj, or muts)"
-
-def parseRevealConstantInfoText (text : String) : Except String Ix.RevealConstantInfo := do
-  let j ← Lean.Json.parse text
-  parseRevealConstantInfoJson j
+-- Compile-time header invariant: `0xE6 0x00 0x06 0x52` is distinct from `0xE9 0x0F`,
+-- full `ClaimV1` (`0xE6 0x00 0x06 0x00`), and legacy `Claim` v0.5 (`0xE6 0x04 0x00`).
+-- Cross-variant decoder rejection tests live in `Tests/Ix/Margin.lean` and `Tests/Ix/ToolReportTests.lean`.
+example : revealInfoPreimageHeader = ByteArray.mk #[0xE6, 0x00, 0x06, 0x52] := rfl
+example : revealInfoPreimageHeader[0]! ≠ 0xE9 := by decide
+example : revealInfoPreimageHeader[3]! ≠ 0x00 := by decide
 
 def runClaimReveal (p : Cli.Parsed) : IO UInt32 := do
   let some commArg := p.positionalArg? "comm"
     | p.printError "error: must specify <comm-hex>"; return exitUsage
   let some infoFlag := p.flag? "info"
-    | p.printError "error: must specify --info <json-file>"; return exitUsage
+    | p.printError "error: must specify --info <ixon-file>"; return exitUsage
   try
     let comm ← addrOfHex! "comm" (commArg.as! String)
-    let infoText ← IO.FS.readFile (infoFlag.as! String)
-    let info ← IO.ofExcept (parseRevealConstantInfoText infoText)
+    let infoBytes ← IO.FS.readBinFile (infoFlag.as! String)
+    let info ← IO.ofExcept (decodeRevealConstantInfoIxon infoBytes)
     let binders ← match p.flag? "binders" with
       | none => pure none
       | some flag => some <$> addrOfHex! "binders" (flag.as! String)
@@ -404,10 +218,10 @@ def runClaimReveal (p : Cli.Parsed) : IO UInt32 := do
 def claimRevealCmd : Cli.Cmd :=
   withFlags `[Cli|
     reveal VIA runClaimReveal;
-    "Build and persist a `Reveal` claim: selectively reveal fields of a committed constant <comm-hex> described by a JSON file (--info)."
+    "Build and persist a `Reveal` claim: selectively reveal fields of a committed constant <comm-hex> described by a canonical 0xE6 RevealClaim preimage file (--info)."
 
     FLAGS:
-      info : String; "Path to a JSON file encoding `Ix.RevealConstantInfo` (required)."
+      info : String; "Path to a canonical binary 0xE6 preimage file ([0xE6,0x00,0x06,0x52]) encoding `Ix.RevealConstantInfo` (required)."
       binders : String; "Optional 32-byte hex address of revealed binder data."
 
     ARGS:

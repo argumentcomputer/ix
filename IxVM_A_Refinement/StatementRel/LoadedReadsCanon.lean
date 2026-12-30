@@ -274,9 +274,9 @@ canonical annotations of the readings are defined and the returned pointer repre
 canonical constant, under every hint: under the table's keying, and under the keying of any
 prefix that stores the references the record uses. -/
 theorem get_ci_defn_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {d : Ixon.Definition} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .defn d) (hlogic : InLogic c) {ty₀ val₀ : Ix.Kernel.Expr .anon}
@@ -422,9 +422,9 @@ canonical annotations (at the member's root offset in the block) are defined and
 pointer represents the canonical constant, under every hint: under the table's keying, and
 under the keying of any prefix that stores the references the block uses. -/
 theorem get_ci_dprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.DefinitionProj} {ms : Array Ixon.MutConst} {d : Ixon.Definition}
     (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .dPrj p)
@@ -609,9 +609,9 @@ calls that hash no collision with `E`, the canonical annotation of the reading (
 is defined and the returned pointer represents the axiom of that type: under the table's
 keying, and under the keying of any prefix that stores the references the record uses. -/
 theorem get_ci_axio_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {ax : Ixon.Axiom} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .axio ax) {ty₀ : Ix.Kernel.Expr .anon}

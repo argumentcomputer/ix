@@ -68,7 +68,7 @@ def tableOf (io : Aiur.IOBuffer) : Except String Table := do
   let mut t : Table := {}
   for ((ch, key), info) in io.map do
     unless ch.n == channel do continue
-    unless key.size == 32 do throw "a binder-data stream is not keyed by an address"
+    unless key.size == 64 do throw "a binder-data stream is not keyed by an address"
     let a : Address := ⟨⟨key.map (·.val.toUInt8)⟩⟩
     let vs := (io.data.getD ch #[]).extract info.idx (info.idx + info.len)
     for b in ← decode vs do
@@ -232,7 +232,7 @@ def check (io : Aiur.IOBuffer) (env : Ixon.Env := {}) : Except String Report := 
   -- the reference is the strict kernel: what IxCK installs itself, no record put in by the
   -- annotator's lenient path (whose data are the annotator's own)
   let k ← KernelEnv.ofView v (lenient := false)
-  let core := Ix.Kernel.Cached.coreKnotI .verified k.fe Ix.Kernel.checkFuel
+  let core := Ix.KernelCheck.CachedEntryAnon.coreKnotIVerifiedAnon k.fe Ix.Kernel.checkFuel
   let mut report : Report := {}
   for a in k.owners do
     let some c := k.setup.store[a]? | continue

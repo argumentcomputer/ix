@@ -117,6 +117,12 @@ transitive dependency closure of pure `IxCCAiur.IxVM.verify` (`H11`/`C3-3`). -/
 def forbiddenPureVerifyConstants : Array Lean.Name :=
   #[``IxCCAiur.IxVM.Wire.blake3Hash,
     ``IxCCAiur.IxVM.Wire.blake3HashWords,
+    ``IxCCAiur.IxVM.blake3PureBytes,
+    ``IxCCAiur.IxVM.blake3PureWords,
+    ``IxCCAiur.IxVM.hashLeaf33Pure,
+    ``IxCCAiur.IxVM.hashNode65Pure,
+    ``IxCCAiur.IxVM.Blake3Linear.blake3LinearByteList,
+    ``IxCCAiur.IxVM.Blake3Linear.blake3LinearByteListWords,
     ``IxCCAiur.IxVM.Wire.ioReadClaim,
     ``IxCCAiur.IxVM.Wire.ioReadChannel,
     ``IxCCAiur.IxVM.Wire.ioReadTag,
@@ -131,19 +137,19 @@ def forbiddenPureVerifyConstants : Array Lean.Name :=
 
 end IxCCAiur.IxVM.RuntimeAudit
 
-/-! ## Pure Verifier Reachability Guard (`H11` / `C3-3`)
+/-! ## Pure Verifier Reachability Guard (`H11` / `C3-3` / `B2M16` Cutover)
 
-Compile-time proof that `IxCCAiur.IxVM.verify` reaches pure `blake3PureWords`
-and has ZERO transitive references to placeholder `Wire.blake3Hash`,
-`Wire.blake3HashWords`, or circuit `Wire.ioRead*` stubs. -/
+Compile-time proof that `IxCCAiur.IxVM.verify` reaches pure 64-byte `b2m16PureAddr64`
+(`B2M16Linear`) and has ZERO transitive references to legacy 32-byte `Blake3Linear`,
+`blake3PureWords`, `Wire.blake3Hash*`, or circuit `Wire.ioRead*` stubs. -/
 
 run_cmd do
   let env ← Lean.getEnv
   let st ← match Ix.Kernel.Audit.collect env ``IxCCAiur.IxVM.verify with
     | .ok st => pure st
     | .error e => Lean.throwError m!"{e}"
-  unless st.visited.contains ``IxCCAiur.IxVM.blake3PureWords do
-    Lean.throwError "sanity check failed: IxCCAiur.IxVM.verify does not reach blake3PureWords"
+  unless st.visited.contains ``IxCCAiur.IxVM.b2m16PureAddr64 do
+    Lean.throwError "sanity check failed: IxCCAiur.IxVM.verify does not reach b2m16PureAddr64"
   let mut leaked : Array Lean.Name := #[]
   for forbidden in IxCCAiur.IxVM.RuntimeAudit.forbiddenPureVerifyConstants do
     unless env.contains forbidden do
@@ -151,7 +157,7 @@ run_cmd do
     if st.visited.contains forbidden then
       leaked := leaked.push forbidden
   unless leaked.isEmpty do
-    Lean.throwError m!"placeholder/circuit constants reached from IxCCAiur.IxVM.verify: {leaked}"
+    Lean.throwError m!"placeholder/legacy-blake3/circuit constants reached from IxCCAiur.IxVM.verify: {leaked}"
 
 /-! ## Axiom Boundary Guards
 

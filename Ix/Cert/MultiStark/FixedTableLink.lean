@@ -42,7 +42,7 @@ namespace Ix.Cert.MultiStark.FormalKey
 
 section Sem
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Aiur Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling.Bridge (encode)
 
@@ -78,8 +78,8 @@ def FixedTableSem (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
 
 end Sem
 
-open CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System)
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open KeyGraph
 open FixedTables (Source fixedMapsOfBytecode)
@@ -646,11 +646,11 @@ theorem fixedTableSem_of_formalKey {params : KeyParams} {psrc : Aiur.Circuit.Sys
         tables.toList.map (Prod.snd ∘ fun t : FixedTables.Table => (t.width, t.height)) from hT,
       ← List.map_take, List.countP_map]
     rfl
-  have hrows : CertiFri.Exec.Stark.fixedRows (FixedTables.fixedTrace sys tables) (fns.length + i) =
+  have hrows : Cryptix.CertiFRI.Exec.Stark.fixedRows (FixedTables.fixedTrace sys tables) (fns.length + i) =
       tables[i].rows := by
     have hci' : fns.length + i < sys.circuits.size := by rw [hsc, Array.size_map]; exact hci
     rw [fixedTrace_eq]
-    unfold CertiFri.Exec.Stark.fixedRows
+    unfold Cryptix.CertiFRI.Exec.Stark.fixedRows
     rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
       List.getElem?_range hci', Option.map_some, Option.getD_some]
     simp only [hsome, ↓reduceIte]
@@ -835,11 +835,11 @@ theorem fixedTableSem_of_vectorizedFormalKey {params : KeyParams} {psrc : Aiur.C
         tables.toList.map (Prod.snd ∘ fun t : FixedTables.Table => (t.width, t.height)) from hT,
       ← List.map_take, List.countP_map]
     rfl
-  have hrows : CertiFri.Exec.Stark.fixedRows (FixedTables.fixedTrace sys tables) (fns.length + i) =
+  have hrows : Cryptix.CertiFRI.Exec.Stark.fixedRows (FixedTables.fixedTrace sys tables) (fns.length + i) =
       tables[i].rows := by
     have hci' : fns.length + i < sys.circuits.size := by rw [hsc, Array.size_map]; exact hci
     rw [fixedTrace_eq]
-    unfold CertiFri.Exec.Stark.fixedRows
+    unfold Cryptix.CertiFRI.Exec.Stark.fixedRows
     rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
       List.getElem?_range hci', Option.map_some, Option.getD_some]
     simp only [hsome, ↓reduceIte]
@@ -908,7 +908,7 @@ commits to nothing exactly when none of its circuits has a fixed trace (`formalK
 whose fixed tables satisfy `FixedTableSem`, either commits to the root `r` or has no lowered fixed
 table with rows. -/
 theorem commit_of_fixedTableSem {key : Key} {sys : System Goldilocks Digest}
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {source : Aiur.Circuit.System Fp}
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks} {source : Aiur.Circuit.System Fp}
     {callableId : String → Nat} {nFn : Nat} {tbls : List (CircuitInput Fp)} {r : Digest}
     (hcommit : (key.circuits.all (·.preprocessedHeight == 0) = true ∧
         key.preprocessedCommit = none) ∨

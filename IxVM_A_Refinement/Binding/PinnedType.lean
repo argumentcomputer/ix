@@ -79,9 +79,9 @@ variable {t : Ix.Kernel.RoleTable}
 record, in calls that hash no collision with the store, returns a pointer that represents the
 canonical constant exactly under the table's keying, under every hint. -/
 theorem get_ci_defn_canon_exact (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {d : Ixon.Definition} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .defn d) (hlogic : InLogic c) {ty₀ val₀ : Ix.Kernel.Expr .anon}
@@ -134,9 +134,9 @@ theorem get_ci_defn_canon_exact (ht : t.check = .ok ()) {E : Ixon.Env} {cs : Lis
 collision with the store, returns a pointer that represents the axiom with the canonical
 annotation of its read type exactly under the table's keying. -/
 theorem get_ci_axio_canon_exact (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
-    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : Aiur.Library.Bytes.Address}
+    (hnc : ¬ View.HashedCollision { env := E } [] cs) {a : IxVM.Refinement.Address64}
     {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {ax : Ixon.Axiom} (hrec : recordOf E (Core.ixAddr a) = some c)
     (hinfo : c.info = .axio ax) {ty₀ : Ix.Kernel.Expr .anon}

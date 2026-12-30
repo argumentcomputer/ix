@@ -25,9 +25,9 @@ open IxVM_A (F)
 
 /-- **The membership test of a represented address set** answers `1` only at an address of the
 set, and leaves the heap. -/
-theorem addr_set_member_set_spec {S : List _root_.Address} {b : Bytes.Address}
+theorem addr_set_member_set_spec {S : List _root_.Address} {b : Address64}
     {x_b tree r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (hb : Bytes.RepAddressRef addrTy h b x_b) (hs : RepAddrSet h S tree)
+    (hb : RepAddress64Ref addrTy h b x_b) (hs : RepAddrSet h S tree)
     (ev : ObsFn Obs.W "KernelClaim::addr_set_member" [x_b, tree] h r h' calls) :
     (r = .field 1 → ixAddr b ∈ S) ∧ h' = h := by
   obtain ⟨es, hbst, -, hmem⟩ := hs
@@ -56,20 +56,19 @@ private theorem safe_used_refs_set_seg_spec
     (hS : LoadedReads.RunStore calls E₀) (hrc : RCLimRep t bAddr lim h rc)
     (ha : BaseSeams.addr h ap a) (hiff : hit = .field 1 ↔ i ∈ idxs)
     (hex : RepAddrSet h S ex)
-    (ev : Obs.«KernelClaim::assert_safe_used_refs».Seg_fokxpuhl hit nextUsed ap rest rc refs used
+    (ev : Obs.«KernelClaim::assert_safe_used_refs».Seg_ofodvxef hit nextUsed ap rest rc refs used
       (.field (i : F)) ex h r h' cs)
     (hsub : ∀ cl ∈ cs, cl ∈ calls) :
     Heap.Extends h h' ∧ (i ∈ idxs → a ∉ S → ¬ CoveredAt t lim a → SourceSafe E₀ a) := by
   obtain ⟨ab, hab, hab'⟩ := id ha
   match ev with
-  | .n1_n1 (ev_utgbirrs := ev91) (he_xpwauxiq := hh) .. =>
+  | .n1_n1 _ _ _ ev91 _ hh _ =>
     obtain ⟨hm, rfl⟩ := addr_set_member_set_spec hab hex ev91
     refine ⟨by rw [hh], fun _ hnS _ => ?_⟩
     exact (hnS (hab' ▸ hm rfl)).elim
-  | .other (hne_yeueqpng := hn) (he_eemargwo := hh) .. =>
+  | .other hn _ hh _ =>
     exact ⟨hh ▸ Heap.Extends.refl _, fun hm _ _ => (hn (hiff.mpr hm)).elim⟩
-  | .n1_other_other (ev_utgbirrs := ev91) (ev_qtjiirzs := ev134) (ev_phyxterm := ev165)
-      (hne_ifyzjima := hn) (he_felbweqg := hh) .. =>
+  | .n1_other_other _ _ _ _ _ _ _ _ _ _ ev91 _ ev134 ev165 hn _ hh _ =>
     obtain ⟨_, rfl⟩ := addr_set_member_set_spec hab hex ev91
     have ext := ev134.heap_extends
     obtain ⟨he, hc⟩ := walk_covered_lim_spec (hrc.mono ext) (BaseSeams.addr_mono ext ha) ev165
@@ -78,10 +77,8 @@ private theorem safe_used_refs_set_seg_spec
     · rcases hc with hz | hcov
       · exact (hn hz).elim
       · exact (hnc hcov).elim
-  | .n1_other_n0 (cs_qjpwomix := csLoad) (cs_kgdddfzu := csUnsafe) (cs_kaixaukp := csOwner)
-      (ev_utgbirrs := ev91) (ev_qtjiirzs := ev134) (ev_phyxterm := ev165)
-      (ev_sbnkpoyd := ev199) (ev_qxxjnwmz := ev221) (ev_unasbjkv := ev262) (heq_jfdvmnjk := hz)
-      (ev_ytdmykjs := ev302) (heq_ppgaohtc := hzo) (he_xjkoaywn := hh) (hc_uzyocwyw := hcs) .. =>
+  | .n1_other_n0 _ _ _ _ _ _ _ _ _ _ csLoad _ _ _ _ _ csUnsafe _ _ csOwner _
+      ev91 _ ev134 ev165 ev199 ev221 ev262 hz ev302 hzo _ hh hcs =>
     have extAll := ev91.heap_extends.trans (ev134.heap_extends.trans
       (ev165.heap_extends.trans (ev199.heap_extends.trans (ev221.heap_extends.trans
         (ev262.heap_extends.trans ev302.heap_extends)))))
@@ -114,7 +111,7 @@ theorem assert_safe_used_refs_set_spec {calls : List (Call F)} {E₀ : Ixon.Env}
     ∀ (i : Nat) {idxs : List Nat} {rc rp used ex r : SourceValue F} {h h' : Heap F}
       {cs : List (Call F)}, i + refs.length < 8589934592 →
       RCLimRep t bAddr lim h rc →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs rp →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs rp →
       RepSortedIdxFrom h idxs i used →
       RepAddrSet h S ex →
       ObsFn Obs.W "KernelClaim::assert_safe_used_refs" [rc, rp, used, .field (i : F), ex] h r h' cs →
@@ -126,9 +123,8 @@ theorem assert_safe_used_refs_set_spec {calls : List (Call F)} {E₀ : Ixon.Env}
   | cons a rest ih =>
     intro i idxs rc rp used ex r h h' cs hb hrc hr hi hex ev hsub
     match Obs.«KernelClaim::assert_safe_used_refs».obs ev with
-    | .Nil (ld12 := ld) .. => cases Lib.rep_nil_of_load hr ld
-    | .Cons (cs_bixmeype := csHead) (cs353 := csTail) (ld12 := ld) (ev_ahqcgauk := evPop)
-        (sg_opqpxwys := seg) (op395 := op) (ev355 := ev355) (hc404 := hcs) .. =>
+    | .Nil ld _ _ _ => cases Lib.rep_nil_of_load hr ld
+    | .Cons _ _ _ _ _ _ _ _ csHead csTail _ ld evPop seg op ev355 hcs =>
       obtain ⟨_, _, he, ha, hrest⟩ := Lib.rep_cons_of_load hr ld
       injection he with he1 he2
       subst he1 he2
@@ -160,7 +156,7 @@ theorem assert_safe_refs_except_spec {calls : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore calls E₀) {refs : List _root_.Address} {idxs : List Nat}
     {a : _root_.Address} {rc rp used ap r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hb : refs.length < 8589934592) (hrc : RCLimRep t bAddr lim h rc)
-    (hr : RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs rp)
+    (hr : RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs rp)
     (hi : RepSortedIdx h idxs used)
     (ha : BaseSeams.addr h ap a)
     (ev : ObsFn Obs.W "KernelClaim::assert_safe_refs_except" [rc, rp, used, ap] h r h' cs)

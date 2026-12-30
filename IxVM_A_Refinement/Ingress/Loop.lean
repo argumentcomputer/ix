@@ -24,7 +24,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 namespace IxVM.Refinement.Ingress
 
 open IxVM_A (F)
-open IxVM.Refinement.Obs
+open IxVM.Refinement.Blake3Obs
 open IxVM.Refinement (byteStreamEnum)
 open Aiur.Library.Blake3 (wordOfBytes wordOfBytes_toNat)
 
@@ -418,7 +418,7 @@ def finishExpr : Aiur.Generic.Expr F :=
             (.tuple [.literal 0, .wildcard], finishArm2),
             (.tuple [.wildcard, .wildcard], finishArm3)])))
 
-theorem finish_body : IxVM_A.Blake3.finish.body = finishExpr := rfl
+theorem finish_body : IxVM_A_Refinement.Blake3World.Blake3.finish.body = finishExpr := rfl
 
 theorem m_ll_00 (h : Heap F) :
     W.matchPattern [] h (.tuple [.literal 0, .literal 0]) (.tuple [.field 0, .field 0]) =
@@ -460,7 +460,7 @@ theorem zeros_matches :
     MatchesConst W [] (.array (List.replicate 8 (.global "UInt8::BYTE_0" (some .field))))
       (.tuple (List.replicate 8 (.field 0)) : SourceValue F) := by
   have g : MatchesConst W [] (.global "UInt8::BYTE_0" (some .field)) (.field (0 : F)) :=
-    MatchesConst.global (s := IxVM_A.source) Names.c9173999864893739538
+    MatchesConst.global (s := IxVM_A_Refinement.Blake3World.source) Names.c9173999864893739538
   exact MatchesConst.array (.cons g (.cons g (.cons g (.cons g (.cons g (.cons g (.cons g
     (.cons g .nil))))))))
 
@@ -510,8 +510,8 @@ theorem finish_spec {acc : List UInt8} {k j : Nat} {c : UInt64} {cv : Blake3.Pur
     (hcv : loadValue h cvp = .ok (vecV cv)) (hl : Stack h layer.reverse lp)
     (ev : ObsFn W "Blake3::finish" [accp, .field (k : F), .field (j : F), ccp, cvp, lp] h r h' cs) :
     Heap.Extends h h' ∧ Stack h' (Aiur.Library.Blake3.finish acc k j c cv layer).reverse r := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.finish.lookup
-    (by first | rfl | decide | simp [IxVM_A.Blake3.finish, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.finish.lookup
+    (by first | rfl | decide | simp [IxVM_A_Refinement.Blake3World.Blake3.finish, ControlLower.hasControl]) ev
   rw [finish_body] at d0
   obtain ⟨v1, m1, bs1, c1, c2, dl1, mt1, d1, rfl⟩ := d0.letValue_inv
   obtain ⟨rfl, rfl, rfl⟩ := dl1.literal_inv
@@ -931,9 +931,9 @@ set_option maxHeartbeats 40000000 in
 theorem hb_obs {x_input x_block_no x_chunk_count x_cv x_layer : SourceValue F} {h h' : Heap F} {r : SourceValue F}
     {calls : List (Call F)} (ev : ObsFn W "Blake3::hash_blocks" [x_input, x_block_no, x_chunk_count, x_cv, x_layer] h r h' calls) :
     HBPath x_input x_block_no x_chunk_count x_cv x_layer h r h' calls := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Blake3.hash_blocks.lookup
-    (by simp [IxVM_A.Blake3.hash_blocks, ControlLower.hasControl]) ev
-  simp only [IxVM_A.Blake3.hash_blocks] at d0
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source) IxVM_A_Refinement.Blake3World.Blake3.hash_blocks.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.Blake3.hash_blocks, ControlLower.hasControl]) ev
+  simp only [IxVM_A_Refinement.Blake3World.Blake3.hash_blocks] at d0
   obtain ⟨v1, m2, bs3, body4, c5, c6, d7, sel8, d9, rfl⟩ := d0.matchValue_inv
   obtain ⟨vs10, m11, c12, cs13, a14, ev15, rfl⟩ := d7.call_inv
   rw [instanceName_plain_some] at ev15

@@ -1,5 +1,5 @@
 import Ix.Cert.ProgramBridge.OuterKey
-import CertiFriP3.KeygenZk
+import Cryptix.CertiFRI.P3.KeygenZk
 
 set_option autoImplicit false
 
@@ -25,7 +25,7 @@ theorem of this file links it to the program.
 namespace Ix.Cert.ProgramBridge
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 
@@ -113,7 +113,7 @@ def retuneZk (c : CompiledCircuit Fp) (blowup : Nat) (extDegree : Nat := goldilo
 /-- The least log trace height of a hiding outer circuit (`min_outer_log_height` with
 `is_zk`). -/
 def outerMinLogHeightZk (fri : FriParams) : Nat :=
-  max 1 (max (CertiFri.Stark.minZkLogDegree fri.numQueries 3 fri.maxLogArity) fri.logFinalPolyLen)
+  max 1 (max (Cryptix.CertiFRI.Stark.minZkLogDegree fri.numQueries 3 fri.maxLogArity) fri.logFinalPolyLen)
 
 /-- The fixed-table circuits of the hiding outer lowering: padded as the transparent ones, at
 lookup group size `1`. -/
@@ -149,8 +149,8 @@ def outerZkKeyOfPlan (fri : FriParams) (bc : Bytecode Fp) (callableId : String �
           circuits
           preprocessedCommit := some #[default]
           preprocessedIndices := prepIndices circuits }
-      randomizerWidth := CertiFri.Stark.zkRandomizerWidthMin
-      minLogDegree := CertiFri.Stark.minZkLogDegree fri.numQueries 3 fri.maxLogArity }
+      randomizerWidth := Cryptix.CertiFRI.Stark.zkRandomizerWidthMin
+      minLogDegree := Cryptix.CertiFRI.Stark.minZkLogDegree fri.numQueries 3 fri.maxLogArity }
   let some sys := k₀.toSystem | throw "the hiding key has no system"
   let tables := (fixedSourceOf ZMod.val bc).fixedTables (2 ^ outerMinLogHeightZk fri)
   let k := KeygenZk.zkKeyWith k₀ (KeygenZk.fixedRootZk sys (Ix.Cert.MultiStark.FixedTables.fixedTrace sys tables))

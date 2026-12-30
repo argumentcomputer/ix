@@ -1,20 +1,21 @@
-//! Export an existing aggregate root without executing or normalizing it.
-//! Artifact pins authorize the proving systems; an independently reconstructed
-//! Ix claim determines the expected public statement of the raw batch proof.
+//! Export an existing Pure Protocol `v7` aggregate root without executing or
+//! normalizing it. Artifact pins authorize the proving systems; an
+//! independently reconstructed Ix claim determines the expected public
+//! statement of the raw `V7BatchProof`.
 use aggregate_controller::{
   Identity,
   protocol::{ChildKind, WordIdentity},
   store::{decode_wrapper, read_store},
 };
-use aiur::trace::stark::fri_parameter_bytes;
 use ix_common::address::Address;
 use ix_prover::{
-  aggregate::{AGGR_ENTRY, AGGR_MAGIC},
+  aggregate::AGGR_V7_MAGIC,
   request::Environment,
-  system::{ProtocolParameters, System},
+  v7::{DEFAULT_E2E_V7_PARAMETERS, V7System},
 };
 use ixon::{Claim, shard::ShardManifest};
 use serde_json::json;
+use stark_verifier::v7::V7_AGGR_ENTRY;
 use std::{error::Error, fs, path::Path, time::Instant};
 
 const USAGE: &str = "usage:\n  export_root expected ENV MANIFEST OUTPUT [STRUCTURAL_ABOVE]\n  export_root extract IXVM_PACKAGE IXVM_ARTIFACT_BLAKE3 AGGR_PACKAGE AGGR_ARTIFACT_BLAKE3 PROOF EXPECTED_IX_CLAIM OUTPUT [STORE_DIR]\nPROOF is an Ixon proof file, or its content address when STORE_DIR is supplied.";
@@ -29,7 +30,10 @@ fn new_directory(path: &Path) -> Result<(), Box<dyn Error>> {
   Ok(())
 }
 
-fn pinned_system(path: &str, expected: &str) -> Result<System, Box<dyn Error>> {
+fn pinned_v7_system(
+  path: &str,
+  expected: &str,
+) -> Result<V7System, Box<dyn Error>> {
   let pin = blake3::Hash::from_hex(expected)?;
   let (bytes, digest) = aiur::artifact::read(path.as_ref())?;
   if &digest.0 != pin.as_bytes() {
@@ -41,7 +45,7 @@ fn pinned_system(path: &str, expected: &str) -> Result<System, Box<dyn Error>> {
   let package = aiur::artifact::Package::decode(&bytes)?;
   let (program, trace) = package.traced()?;
   let program = ix_prover::system::Program::new(program, trace, digest)?;
-  Ok(System::prepare(&program, ProtocolParameters::default())?)
+  Ok(V7System::prepare_batch(&program, DEFAULT_E2E_V7_PARAMETERS)?)
 }
 
 fn expected(args: &[String]) -> Result<(), Box<dyn Error>> {
@@ -64,9 +68,9 @@ fn expected(args: &[String]) -> Result<(), Box<dyn Error>> {
   new_directory(out)?;
   fs::write(out.join("ix-claim.bin"), &statement.claim_bytes)?;
   let report = json!({
-    "format": "ix-expected-root-v1",
-    "claim_blake3": blake3::hash(&statement.claim_bytes).to_hex().to_string(),
-    "manifest_blake3": blake3::hash(&manifest_bytes).to_hex().to_string(),
+    "format": "ix-expected-root-v7",
+    "claim_b2m16": Address::hash(&statement.claim_bytes).hex(),
+    "manifest_b2m16": Address::hash(&manifest_bytes).hex(),
     "constants": constants,
     "shards": manifest.shards.len(),
     "structural_above": structural_above,
@@ -82,7 +86,8 @@ fn proof_bytes(
   store: Option<&String>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
   if let Some(store) = store {
-    let address = Address::from_blake3_hash(blake3::Hash::from_hex(source)?);
+    let address = Address::from_hex(source)
+      .ok_or("proof address must be 128 lowercase/uppercase hex digits")?;
     let bytes = read_store(store.as_ref(), &address)?;
     if Address::hash(&bytes) != address {
       return Err("proof store object differs from its content address".into());
@@ -110,8 +115,10 @@ fn decode_expected_root(
       "aggregate root differs from the independently expected Ix claim".into(),
     );
   }
-  if !wrapper.proof.starts_with(AGGR_MAGIC) {
-    return Err("proof is not an IXAGGR2 aggregate root".into());
+  if !wrapper.proof.starts_with(AGGR_V7_MAGIC) {
+    return Err(
+      "proof is not a Pure Protocol v7 (IXV7AG0\\0) aggregate root".into(),
+    );
   }
   Ok(wrapper)
 }
@@ -121,52 +128,63 @@ fn extract(args: &[String]) -> Result<(), Box<dyn Error>> {
     return Err(USAGE.into());
   }
   let start = Instant::now();
-  let ixvm = pinned_system(&args[0], &args[1])?;
-  let aggr = pinned_system(&args[2], &args[3])?;
+  let ixvm = pinned_v7_system(&args[0], &args[1])?;
+  let aggr = pinned_v7_system(&args[2], &args[3])?;
   let expected_claim = fs::read(&args[5])?;
   let encoded = proof_bytes(&args[4], args.get(7))?;
   let wrapper = decode_expected_root(&encoded, &expected_claim)?;
   let raw = wrapper
     .proof
-    .strip_prefix(AGGR_MAGIC)
-    .ok_or("proof is not an IXAGGR2 aggregate root")?;
-  let ixvm_identity = ixvm.identity("IxVM::verify_claim", 8)?;
-  let aggr_identity = aggr.identity(AGGR_ENTRY, 16)?;
+    .strip_prefix(AGGR_V7_MAGIC)
+    .ok_or("proof is not a Pure Protocol v7 (IXV7AG0\\0) aggregate root")?;
+  let ixvm_identity = ixvm.identity(ix_prover::protocol::Kind::Ixvm)?;
+  let aggr_identity = aggr.identity(ix_prover::protocol::Kind::Recursion)?;
   if ixvm_identity.call_channel != aggr_identity.call_channel {
     return Err(
       "IxVM and aggregation artifacts use different claim channels".into(),
     );
   }
+  let p = aggr.parameters();
+  let fri_bytes = aggregate_controller::protocol::v7_fri_parameter_bytes(
+    p.log_blowup,
+    0,
+    p.log_final_poly_len,
+    p.max_log_arity,
+    p.num_queries,
+    p.commit_proof_of_work_bits,
+    p.query_proof_of_work_bits,
+  );
   let identity = WordIdentity::new(
     aggr_identity.call_channel,
     &ixvm_identity.key,
     ixvm_identity.function_index,
     &aggr_identity.key,
     aggr_identity.function_index,
-    fri_parameter_bytes(aggr.parameters().into()),
+    fri_bytes,
   );
   let outer = identity.outer_claim(ChildKind::Aggr, &expected_claim);
-  let shards = aggr.verify(AGGR_ENTRY, &outer[2..], raw)?;
+  let shards = aggr.verify_cli_proof(V7_AGGR_ENTRY, &outer[2..], raw)?;
   let claims = identity.claims_bytes(&outer);
+  let aggr_vk = aggr.vk_bytes()?;
   let out = Path::new(&args[6]);
   new_directory(out)?;
-  fs::write(out.join("root-vk.bin"), aggr.key())?;
+  fs::write(out.join("root-vk.bin"), &aggr_vk)?;
   fs::write(out.join("root-claims.bin"), &claims)?;
   fs::write(out.join("root-proof.bin"), raw)?;
   fs::write(out.join("ix-claim.bin"), &expected_claim)?;
   fs::write(out.join("backend-allowed.bin"), &identity.allowed)?;
   fs::write(out.join("ixon-proof.bin"), &encoded)?;
   let report = json!({
-    "format": "ix-raw-root-export-v1",
+    "format": "ix-raw-root-export-v7",
+    "protocol": "v7",
     "ixvm_artifact_blake3": blake3::Hash::from(*ixvm.program().identity()).to_hex().to_string(),
     "aggr_artifact_blake3": blake3::Hash::from(*aggr.program().identity()).to_hex().to_string(),
-    "ixon_proof_blake3": blake3::hash(&encoded).to_hex().to_string(),
-    "ix_claim_blake3": blake3::hash(&expected_claim).to_hex().to_string(),
-    "key_blake3": blake3::hash(aggr.key()).to_hex().to_string(),
-    "claims_blake3": blake3::hash(&claims).to_hex().to_string(),
-    "proof_blake3": blake3::hash(raw).to_hex().to_string(),
+    "ixon_proof_b2m16": Address::hash(&encoded).hex(),
+    "ix_claim_b2m16": Address::hash(&expected_claim).hex(),
+    "key_b2m16": Address::hash(&aggr_vk).hex(),
+    "claims_b2m16": Address::hash(&claims).hex(),
+    "proof_b2m16": Address::hash(raw).hex(),
     "claim_words": outer,
-    "parameters": aiur::trace::stark::Parameters::from(aggr.parameters()),
     "shards": shards,
     "proof_bytes": raw.len(),
     "normalization_performed": false,
@@ -200,31 +218,34 @@ mod tests {
     let claim = claim(b"members");
     let expected = claim.commit().1;
     let raw = [1, 2, 3, 4];
-    let mut payload = AGGR_MAGIC.to_vec();
+    let mut payload = AGGR_V7_MAGIC.to_vec();
     payload.extend_from_slice(&raw);
     let encoded = ixon::Proof::new(claim, payload.clone()).commit().1;
     let decoded = decode_expected_root(&encoded, &expected).unwrap();
     assert_eq!(decoded.proof, payload);
     assert_eq!(decoded.claim.commit().1, expected);
-    assert_eq!(decoded.proof.strip_prefix(AGGR_MAGIC).unwrap(), raw);
+    assert_eq!(decoded.proof.strip_prefix(AGGR_V7_MAGIC).unwrap(), raw);
   }
 
   #[test]
-  fn root_extraction_rejects_a_different_expected_claim_and_proof_kind() {
+  fn root_extraction_rejects_a_different_expected_claim_and_retired_v6_kind() {
     let expected = claim(b"members").commit().1;
     let encoded =
-      ixon::Proof::new(claim(b"other"), AGGR_MAGIC.to_vec()).commit().1;
+      ixon::Proof::new(claim(b"other"), AGGR_V7_MAGIC.to_vec()).commit().1;
     assert!(decode_expected_root(&encoded, &expected).is_err());
-    let encoded =
+    let retired_v6_leaf =
       ixon::Proof::new(claim(b"members"), b"IXAIUR2\0".to_vec()).commit().1;
-    assert!(decode_expected_root(&encoded, &expected).is_err());
+    assert!(decode_expected_root(&retired_v6_leaf, &expected).is_err());
+    let retired_v6_aggr =
+      ixon::Proof::new(claim(b"members"), b"IXAGGR2\0".to_vec()).commit().1;
+    assert!(decode_expected_root(&retired_v6_aggr, &expected).is_err());
   }
 
   #[test]
   fn root_extraction_rejects_trailing_envelope_or_expected_claim_bytes() {
     let expected = claim(b"members").commit().1;
     let encoded =
-      ixon::Proof::new(claim(b"members"), AGGR_MAGIC.to_vec()).commit().1;
+      ixon::Proof::new(claim(b"members"), AGGR_V7_MAGIC.to_vec()).commit().1;
     let mut trailing_proof = encoded.clone();
     trailing_proof.push(0);
     assert!(decode_expected_root(&trailing_proof, &expected).is_err());

@@ -1,5 +1,7 @@
 import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
+import IxCC.Rt.Rc.Array.Proof.OpsCopying
+import IxCC.Rt.Rc.Array.Proof.OpsToList
 import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
 import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Own.Plain.Semantics
@@ -182,7 +184,6 @@ theorem valueWord_nonloc_odd {addresses : AddressMap} {v : RVal} {w : Word}
       · cases hw
     | erased => simp only [valueWord, Option.some.injEq] at hw; subst hw; decide
   simp [Cond.holds, Width.truncate, Width.mask, hbit]
-  decide
 
 /-- Empty array immediate `.ctor0 (Fir.arrInfo 0)` has `valueWord = some 1`. -/
 theorem valueWord_emptyArr (addresses : AddressMap) :

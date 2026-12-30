@@ -1549,10 +1549,10 @@ impl Wrapper {
     data.extend(advice.metadata(
       "stark.io.address",
       &Type::Tuple {
-        items: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 32] }],
+        items: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 64] }],
       },
       None,
-      |_, key| key.len() == 32,
+      |_, key| key.len() == 64,
       false,
     )?);
     data.extend(advice.metadata(

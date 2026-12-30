@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Machine.Proof.Glue
+import IxCC.X86.Exe.Machine.Proof.WordMem
 
 /-!
 # The shell's failure report, as system calls (X0-P, third part)
@@ -316,11 +317,6 @@ theorem exit_path {s : ByteEval.State} (hrip : s.rip = UInt64.ofNat (shellAddr L
     have hax : (s.core.setReg .rax (UInt64.ofNat 60)).readReg .rax = 60 := rfl
     exact TraceN.exit (s := ⟨s.core.setReg .rax (UInt64.ofNat 60), UInt64.ofNat (shellAddr L step ce.checked 27 1),
       s.flags⟩) hd hb hax ht'
-
-theorem truncate64 (v : Word) : Width.w64.truncate v = v := by
-  apply UInt64.toBitVec_inj.mp
-  change v.toBitVec &&& BitVec.allOnes 64 = v.toBitVec
-  exact BitVec.and_allOnes
 
 theorem signedValue_w64 (v : Word) :
     Width.w64.signedValue v =

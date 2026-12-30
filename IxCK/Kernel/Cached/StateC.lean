@@ -410,40 +410,57 @@ confirmed it), so no statement sees it (`internLM_eff`). -/
 
 /-! ## Lazy stored-constant instantiations -/
 
-/-- The level-instantiated *type* of the stored constant `n`. -/
+/-- The level-instantiated *type* of the stored constant `n`.
+Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff
+(zero `(n, [])` tuple allocation, zero `constTyAt` HashMap probe/insert). -/
 @[specialize md] def constTyAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
-    (CheckCM md) (Expr md) := do
-  let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
-  match hit? with
-  | some i => pure i
-  | none =>
+    (CheckCM md) (Expr md) :=
+  match us with
+  | [] =>
     match fe.find? n with
     | some ci =>
       let cv := ci.toConstantVal
-      let i ← instLevelParamsM cv.levelParams us cv.type
-      modify fun s =>
-        let mp := s.constTyAt
-        let s := { s with constTyAt := ∅ }
-        { s with constTyAt := mp.insert (n, us) i }
-      pure i
+      instLevelParamsM cv.levelParams [] cv.type
     | none => throw (.internal "constTyAtM: unknown constant")
+  | _ :: _ => do
+    let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      match fe.find? n with
+      | some ci =>
+        let cv := ci.toConstantVal
+        let i ← instLevelParamsM cv.levelParams us cv.type
+        modify fun s =>
+          let mp := s.constTyAt
+          let s := { s with constTyAt := ∅ }
+          { s with constTyAt := mp.insert (n, us) i }
+        pure i
+      | none => throw (.internal "constTyAtM: unknown constant")
 
-/-- The level-instantiated *value* of the stored definition `n`. -/
+/-- The level-instantiated *value* of the stored definition `n`.
+Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff. -/
 @[specialize md] def constValAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
-    (CheckCM md) (Expr md) := do
-  let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
-  match hit? with
-  | some i => pure i
-  | none =>
+    (CheckCM md) (Expr md) :=
+  match us with
+  | [] =>
     match fe.find? n with
-    | some (.defnInfo cv v _) =>
-      let i ← instLevelParamsM cv.levelParams us v
-      modify fun s =>
-        let mp := s.constValAt
-        let s := { s with constValAt := ∅ }
-        { s with constValAt := mp.insert (n, us) i }
-      pure i
+    | some (.defnInfo cv v _) => instLevelParamsM cv.levelParams [] v
     | _ => throw (.internal "constValAtM: not a stored definition")
+  | _ :: _ => do
+    let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      match fe.find? n with
+      | some (.defnInfo cv v _) =>
+        let i ← instLevelParamsM cv.levelParams us v
+        modify fun s =>
+          let mp := s.constValAt
+          let s := { s with constValAt := ∅ }
+          { s with constValAt := mp.insert (n, us) i }
+        pure i
+      | _ => throw (.internal "constValAtM: not a stored definition")
 
 /-- The level-instantiated right-hand side of the rule for constructor
 `j` of the stored recursor `c`. -/

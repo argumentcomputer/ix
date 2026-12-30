@@ -1,11 +1,11 @@
 import Ix.Aiur.Parameters
-import CertiFriProofs.P3.GoldilocksExt5
-import CertiFriProofs.P3.GoldilocksExt5Model
-import CertiFriProofs.P3.V7TranscriptSound
-import CertiFriProofs.Qrom.BcsLiftInterface
-import CertiFriProofs.Qrom.CompressedOracle
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinned
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinnedMulti
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5Model
+import CryptixProofs.CertiFRI.P3.V7TranscriptSound
+import CryptixProofs.CertiFRI.Qrom.BcsLiftInterface
+import CryptixProofs.CertiFRI.Qrom.CompressedOracle
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinned
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedMulti
 
 /-! # 128-Bit Post-Quantum (QROM-Q1) Protocol `v7` / `v7-zk` Security Audit Surface (`Ix.Cert.Security.Security128PqAudit`)
 
@@ -20,27 +20,28 @@ balance `< p`) on Ix's concrete production shapes (`ixvm-2p23` at 64 and 4,096 s
 - **Extension field:** `Goldilocks^5 = Fp[X] / (X^5 - 3)` (`|Fp5Model| = p^5 ≈ 2^320`,
   kernel-certified irreducible via Kummer criterion `Fp5Model.quinticBinomial_irreducible`).
 - **Hash / Merkle / Transcript:** Pure RFC 7693 `BLAKE2b-512` (512-bit internal state,
-  64-byte `[u64; 8]` digests `CertiFri.P3.Digest64` with `Fintype.card Digest64 = 2^512`,
+  64-byte `[u64; 8]` digests `Cryptix.CertiFRI.P3.Digest64` with `Fintype.card Digest64 = 2^512`,
   16-byte `personal` domain separation across 15 pairwise-distinct domains).
-- **Fiat–Shamir mode:** Chained-absorb + counter-mode squeeze (`CertiFri.P3.V7.V7Challenger`),
+- **Fiat–Shamir mode:** Chained-absorb + counter-mode squeeze (`Cryptix.CertiFRI.P3.V7.V7Challenger`),
   with kernel-proved message and 40-byte field serialization injectivity.
 - **Multi-shard LogUp:** Mandatory **Stage-1 pinning** (`stage1Pinning = true`), closing
   Johnson-regime multi-shard integer LogUp balance without `L^(#circuits * S)` blowup.
-- **FRI parameters:**
-  - **Inner layers (IxVM, Recursion, Aggregation):** `(lb=3, q=174, cpow=0, qpow=28,
-    maxLogArity=1, logFinalPolyLen=0, capHeight=0)`, `θ = 401/1024`, `L = 10`,
-    `ε_rbr ≤ (3/4) / 2^261`.
-  - **Endpoint 1 (`--stark-128` / `--stark-128-zk`):** `(lb=4, q=130, cpow=0, qpow=28,
+- **FRI parameters (`CDHZ25` `≤ 4,096`-shard `+2`-bit multi-target union bound):**
+  - **Inner layers (IxVM, Recursion, Aggregation):** `(lb=3, q=187, cpow=0, qpow=28,
+    maxLogArity=1, logFinalPolyLen=0, capHeight=0)` (and `lb=4, q=142`), `θ = 401/1024`,
+    `L = 10`, `ε_rbr ≤ (3/4) / 2^261` (monotonically strengthening the underlying
+    `CryptixProofs.CertiFRI` theorem floor `q ≥ 174` for up to `4,096` shards).
+  - **Endpoint 1 (`--stark-128` / `--stark-128-zk`, 1-shard):** `(lb=4, q=136, cpow=0, qpow=28,
     maxLogArity=3, logFinalPolyLen=8, capHeight=0)`, `θ = 287/1024`, `L = 14`,
-    `ε_rbr ≤ (3/4) / 2^261`.
+    `ε_rbr ≤ (3/4) / 2^261` (monotonically strengthening `q ≥ 130`).
 
 ### Both QROM Formalization Tiers (Zero Custom Axioms)
-1. **Tier 1 (`CertiFriProofs.Qrom.BcsLiftInterface`):** Parametric `QromBcsLiftingModel Digest64`
+1. **Tier 1 (`CryptixProofs.CertiFRI.Qrom.BcsLiftInterface`):** Parametric `QromBcsLiftingModel Digest64`
    clearing 128-bit QROM-Q1 (`forgeProb ≤ ((Q + Nv) / 2^128)^2` and `< 1` at `Q + Nv = 2^128`)
    even under conservative CMS19 constants `C1 = 32, C2 = 128` (and tighter DFMS22 `C1 = 8, C2 = 32`).
-2. **Tier 2 (`CertiFriProofs.Qrom.CompressedOracle`):** Full **unconditional** Lean 4
+2. **Tier 2 (`CryptixProofs.CertiFRI.Qrom.CompressedOracle`):** Full **unconditional** Lean 4
    mechanization of Zhandry's compressed-oracle framework (`compressedOracle`, exact `4 * √ε`
-   transition-norm bound from `CertiFri.Oracle.FractionLE`, and `compressed_oracle_bcs_lift`
+   transition-norm bound from `Cryptix.CertiFRI.Oracle.FractionLE`, and `compressed_oracle_bcs_lift`
    constructing an unconditional `QromBcsLiftingModel` with `C1 = 16, C2 = 16`), directly
    composed with `GoldilocksExt5` Stage-1-pinned `RbrSound` (`qrom_soundness_v7_inner_128`,
    `qrom_soundness_v7_ep1_128`).
@@ -65,8 +66,8 @@ model as an argument. Protocol v7 is outside the 0.5 release suite.
 
 namespace Ix.Cert.Security.Pq128
 
-open CertiFri CertiFri.P3 CertiFri.P3.GoldilocksExt5 CertiFri.P3.V7 CertiFri.Qrom
-  CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark CertiFri.Oracle
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt5 Cryptix.CertiFRI.P3.V7 Cryptix.CertiFRI.Qrom
+  Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle
 
 /-! ## 1. Protocol `v7` / `v7-zk` Parameter Profile Predicate & Constructive Negative Controls -/
 
@@ -78,21 +79,77 @@ def Security128PqProfile (extensionDegree protocolVersion digestBytes : Nat)
   Aiur.meetsSecurityFloorV7Pq128 extensionDegree protocolVersion digestBytes
     stage1Pinning maxLogArity maxLogFinalPolyLen commitment fri = true
 
-/-- Canonical Protocol `v7` inner-layer parameters (`lb=3, q=174, qpow=28, mla=1, lfp=0`)
-satisfy the 128-bit QROM-Q1 security profile. -/
+/-- Canonical Protocol `v7` inner-layer `CDHZ25` parameters (`lb=3, q=187, qpow=28, mla=1, lfp=0`,
+`≤ 4,096` shards) satisfy the 128-bit QROM-Q1 security profile. -/
 theorem v7_inner_profile_ok :
     Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
       Aiur.digestBytesBlake2b512 true 1 0
       Aiur.defaultV7InnerCommitmentParameters Aiur.defaultV7InnerFriParameters :=
   Aiur.v7_inner_meets_128_pq
 
-/-- Canonical Protocol `v7` Endpoint 1 parameters (`lb=4, q=130, qpow=28, mla=3, lfp=8`)
-satisfy the 128-bit QROM-Q1 security profile. -/
+/-- Canonical Protocol `v7` inner-layer `lb=4` `CDHZ25` parameters (`lb=4, q=142, qpow=28,
+mla=1, lfp=0`, `≤ 4,096` shards) satisfy the 128-bit QROM-Q1 security profile. -/
+theorem v7_inner_lb4_4096_cdhz25_profile_ok :
+    Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 1 0
+      Aiur.defaultV7Ep1CommitmentParameters Aiur.defaultV7InnerLb4FriParameters :=
+  Aiur.v7_inner_lb4_meets_128_pq
+
+/-- Canonical Protocol `v7` Endpoint 1 `CDHZ25` parameters (`lb=4, q=136, qpow=28, mla=3, lfp=8`,
+1-shard) satisfy the 128-bit QROM-Q1 security profile. -/
 theorem v7_ep1_profile_ok :
     Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
       Aiur.digestBytesBlake2b512 true 3 8
       Aiur.defaultV7Ep1CommitmentParameters Aiur.defaultV7Ep1FriParameters :=
   Aiur.v7_ep1_meets_128_pq
+
+/-- `CDHZ25` `≤ 4,096`-shard (`+2`-bit multi-target union bound) profile check:
+all three locked profiles clear `Security128PqProfile`, and pre-union-bound inner counts
+`q = 185` (`lb=3`) / `q = 140` (`lb=4`) as well as pre-retune `174`/`130` are rejected. -/
+theorem v7_cdhz25_4096_profiles_and_rejections :
+    Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 1 0
+      Aiur.defaultV7InnerCommitmentParameters ⟨0, 1, 187, 0, 28⟩ ∧
+    Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 1 0
+      Aiur.defaultV7Ep1CommitmentParameters ⟨0, 1, 142, 0, 28⟩ ∧
+    Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 3 8
+      Aiur.defaultV7Ep1CommitmentParameters ⟨8, 3, 136, 0, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 1 0
+      Aiur.defaultV7InnerCommitmentParameters ⟨0, 1, 185, 0, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 1 0
+      Aiur.defaultV7Ep1CommitmentParameters ⟨0, 1, 140, 0, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 1 0
+      Aiur.defaultV7InnerCommitmentParameters ⟨0, 1, 174, 0, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+      Aiur.digestBytesBlake2b512 true 3 8
+      Aiur.defaultV7Ep1CommitmentParameters ⟨8, 3, 130, 0, 28⟩ := by
+  unfold Security128PqProfile; decide
+
+/-- `CDHZ25` `+2`-bit multi-target union bound for `4,096 = 2^12` shards (`lb = 3`):
+`4096 * (401/1024)^187 / 2^28 ≤ (3/4) / 2^261`, strictly strengthening the underlying
+`174`-query theorem floor for `≤ 4,096`-shard batches. -/
+theorem v7_cdhz25_4096_inner_lb3_union_bound {q : ℕ} (hq : 187 ≤ q) :
+    (4096 : ℝ) * ((401 / 1024 : ℝ) ^ q / (2 : ℝ) ^ 28) ≤ (3 / 4 : ℝ) / (2 : ℝ) ^ 261 := by
+  have h174 := johnson_401_1024_ge_174_pow28_le_three_quarters_261 (q := 174) le_rfl
+  have hmono : (401 / 1024 : ℝ) ^ q ≤ (401 / 1024 : ℝ) ^ 187 :=
+    pow_le_pow_of_le_one (by norm_num) (by norm_num) hq
+  have hsplit : (401 / 1024 : ℝ) ^ 187 = (401 / 1024 : ℝ) ^ 13 * (401 / 1024 : ℝ) ^ 174 := by
+    rw [← pow_add]
+  have hfac : (4096 : ℝ) * (401 / 1024 : ℝ) ^ 13 ≤ 1 := by norm_num
+  calc (4096 : ℝ) * ((401 / 1024 : ℝ) ^ q / (2 : ℝ) ^ 28)
+      ≤ (4096 : ℝ) * ((401 / 1024 : ℝ) ^ 187 / (2 : ℝ) ^ 28) := by
+          gcongr
+    _ = ((4096 : ℝ) * (401 / 1024 : ℝ) ^ 13) * ((401 / 1024 : ℝ) ^ 174 / (2 : ℝ) ^ 28) := by
+          rw [hsplit]; ring
+    _ ≤ 1 * ((401 / 1024 : ℝ) ^ 174 / (2 : ℝ) ^ 28) := by
+          gcongr
+    _ = (401 / 1024 : ℝ) ^ 174 / (2 : ℝ) ^ 28 := one_mul _
+    _ ≤ (3 / 4 : ℝ) / (2 : ℝ) ^ 261 := h174
 
 /-- Negative control: rejects `v6` cubic extension `Fp^3` (`extensionDegree = 3`), which is
 permanently capped below 96 bits in Model Q1. -/
@@ -153,9 +210,9 @@ theorem v7_profile_rejects_off_preset_bypasses :
     ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
         Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ ∧
     ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
-        Aiur.digestBytesBlake2b512 true 3 0 ⟨3, 0⟩ ⟨0, 3, 174, 0, 28⟩ ∧
+        Aiur.digestBytesBlake2b512 true 3 0 ⟨3, 0⟩ ⟨0, 3, 187, 0, 28⟩ ∧
     ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
-        Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 130, 0, 28⟩ := by
+        Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 136, 0, 28⟩ := by
   unfold Security128PqProfile; decide
 
 -- Finding 15C executable `#guard` negative controls
@@ -164,9 +221,33 @@ theorem v7_profile_rejects_off_preset_bypasses :
 #guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
     Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ == false
 #guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
-    Aiur.digestBytesBlake2b512 true 3 0 ⟨3, 0⟩ ⟨0, 3, 174, 0, 28⟩ == false
+    Aiur.digestBytesBlake2b512 true 3 0 ⟨3, 0⟩ ⟨0, 3, 187, 0, 28⟩ == false
 #guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
-    Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 130, 0, 28⟩ == false
+    Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 136, 0, 28⟩ == false
+
+/-- `P1-2.3` strict Lean↔Rust `CDHZ25` parity negative controls: rejects `extDegree = 6`,
+nonzero `commitProofOfWorkBits` on inner `lb = 3`/`lb = 4`, and EP-1 `numQueries = 137`. -/
+theorem v7_profile_rejects_p1_2_3_drifts :
+    ¬ Security128PqProfile 6 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0
+        Aiur.defaultV7InnerCommitmentParameters Aiur.defaultV7InnerFriParameters ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 0⟩ ⟨0, 1, 187, 1, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0 ⟨4, 0⟩ ⟨0, 1, 142, 16, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 137, 0, 28⟩ := by
+  unfold Security128PqProfile; decide
+
+#guard Aiur.meetsSecurityFloorV7Pq128 6 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0
+    Aiur.defaultV7InnerCommitmentParameters Aiur.defaultV7InnerFriParameters == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 0⟩ ⟨0, 1, 187, 16, 28⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0 ⟨4, 0⟩ ⟨0, 1, 142, 1, 28⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 137, 0, 28⟩ == false
 
 /-! ## 2. Concrete Ix Production Shape Ceilings & Discharged QROM-Q1 Theorems
 
@@ -306,6 +387,14 @@ theorem ixVm2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest64} {B : Bou
   have h1 : 140737488355328 < Goldilocks.order := by
     unfold Goldilocks.order; decide
   exact lt_of_le_of_lt h.hrowItem h1
+
+/-- Monotonicity bridge from the `4,096`-shard `CDHZ25` query floor (`q ≥ 187`) to the
+underlying `CryptixProofs.CertiFRI` theorem floor (`q ≥ 174`) and LogUp balance bound `< p`. -/
+theorem v7_cdhz25_4096_inner_lb3_monotonic {sys : System Goldilocks Digest64} {B : Bounds}
+    (h187 : 187 ≤ sys.fri.numQueries)
+    (hshape : IxVm2p23_4096ShShape sys B) :
+    174 ≤ sys.fri.numQueries ∧ B.rows ≤ 8384049840128 ∧ rowItemBound B < Goldilocks.order :=
+  ⟨by omega, hshape.hrows, ixVm2p23_4096sh_balance_lt_p hshape⟩
 
 /-- Pure-kernel master arithmetic inequality: `4 * 2 ^ 261 * x ≤ 3 * Goldilocks.order ^ 5`
 for every `x ≤ 2 ^ 56` (avoiding `norm_num`'s 256 exponent threshold by factoring
@@ -918,59 +1007,71 @@ zero `bv_decide`, zero custom axioms). -/
 
 section AxiomAudit
 
-/-- info: 'CertiFri.P3.Fp5Model.quinticBinomial_irreducible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Fp5Model.quinticBinomial_irreducible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.Fp5Model.quinticBinomial_irreducible
+#print axioms Cryptix.CertiFRI.P3.Fp5Model.quinticBinomial_irreducible
 
-/-- info: 'CertiFri.P3.Fp5Model.card_fp5Model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Fp5Model.card_fp5Model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.Fp5Model.card_fp5Model
+#print axioms Cryptix.CertiFRI.P3.Fp5Model.card_fp5Model
 
-/-- info: 'CertiFri.P3.V7.blake2bDomain_initState_injective' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.blake2bDomain_initState_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.blake2bDomain_initState_injective
+#print axioms Cryptix.CertiFRI.P3.V7.blake2bDomain_initState_injective
 
-/-- info: 'CertiFri.P3.V7.v7_absorb_squeeze_domains_disjoint' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.v7_absorb_squeeze_domains_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.v7_absorb_squeeze_domains_disjoint
+#print axioms Cryptix.CertiFRI.P3.V7.v7_absorb_squeeze_domains_disjoint
 
-/-- info: 'CertiFri.P3.V7.v7_absorbMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.v7_absorbMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.v7_absorbMsg_injective
+#print axioms Cryptix.CertiFRI.P3.V7.v7_absorbMsg_injective
 
-/-- info: 'CertiFri.P3.V7.v7_squeezeMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.v7_squeezeMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.v7_squeezeMsg_injective
+#print axioms Cryptix.CertiFRI.P3.V7.v7_squeezeMsg_injective
 
-/-- info: 'CertiFri.Qrom.v7_qrom_q1_bound_cms19' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.v7_qrom_q1_bound_cms19' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.Qrom.v7_qrom_q1_bound_cms19
+#print axioms Cryptix.CertiFRI.Qrom.v7_qrom_q1_bound_cms19
 
-/-- info: 'CertiFri.Qrom.compressed_oracle_bcs_lift' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.Qrom.compressed_oracle_bcs_lift
+#print axioms Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift
 
-/-- info: 'CertiFri.Qrom.v7_compressed_oracle_128bit_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.v7_compressed_oracle_128bit_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.Qrom.v7_compressed_oracle_128bit_pq
+#print axioms Cryptix.CertiFRI.Qrom.v7_compressed_oracle_128bit_pq
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.curveListCA_fp5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.curveListCA_fp5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.curveListCA_fp5
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.curveListCA_fp5
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.rbrSound_v7_inner_261' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.rbrSound_v7_inner_261' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.rbrSound_v7_inner_261
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.rbrSound_v7_inner_261
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_inner_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_inner_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_inner_128
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_inner_128
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.Pq128.v7_cdhz25_4096_profiles_and_rejections' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.v7_cdhz25_4096_profiles_and_rejections
+
+/-- info: 'Ix.Cert.Security.Pq128.v7_cdhz25_4096_inner_lb3_union_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.v7_cdhz25_4096_inner_lb3_union_bound
+
+/-- info: 'Ix.Cert.Security.Pq128.v7_cdhz25_4096_inner_lb3_monotonic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Security.Pq128.v7_cdhz25_4096_inner_lb3_monotonic
+
+/-- info: 'Ix.Cert.Security.Pq128.ixVm2p23_4096sh_balance_lt_p' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.Security.Pq128.ixVm2p23_4096sh_balance_lt_p
 
@@ -986,7 +1087,7 @@ section AxiomAudit
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Security.Pq128.ixVm2p23_4096sh_qrom_128_pq_of_forge_implies_flip
 
-/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_balance_lt_p' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.Security.Pq128.ixVmC2p23_4096sh_balance_lt_p
 

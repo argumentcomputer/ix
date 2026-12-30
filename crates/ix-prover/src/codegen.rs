@@ -15,12 +15,13 @@
 use crate::system::Program;
 
 /// The formal programs: the name their sources are filed under, and the
-/// type name of their native executor.
-pub const PROGRAMS: [(&str, &str); 4] = [
+/// type name of their native executor (Pure Protocol `v7`).
+pub const PROGRAMS: [(&str, &str); 5] = [
   ("ixvm", "Ixvm"),
-  ("verifier", "Verifier"),
-  ("aggregation", "Aggregation"),
-  ("aggregation_fixed", "AggregationFixed"),
+  ("ixvm_a", "IxvmA"),
+  ("aggregation_v7", "AggregationV7"),
+  ("aggregation_v7_fixed", "AggregationV7Fixed"),
+  ("aggregation_v7_a", "AggregationV7A"),
 ];
 
 fn hex(bytes: &[u8]) -> String {

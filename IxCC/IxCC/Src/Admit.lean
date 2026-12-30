@@ -36,7 +36,7 @@ namespace IxCC.Src
 open IxCC.Ixon
 
 structure AdmitConfig where
-  maxConsts : Nat := 1 <<< 14
+  maxConsts : Nat := 1 <<< 18
   maxNodes : Nat := 1 <<< 22
   deriving Inhabited
 

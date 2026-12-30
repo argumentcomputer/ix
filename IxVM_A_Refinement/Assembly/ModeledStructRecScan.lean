@@ -357,7 +357,7 @@ theorem se_peel_tol_tree :
 
 /-- **`se_scan_fields` on a term of shape `T`, at an answer other than `1`**: no leading domain
 mentions a member and the chain does not end in a `let`. -/
-theorem se_scan_fields_tree {ms : List Bytes.Address} :
+theorem se_scan_fields_tree {ms : List Address64} :
     ∀ (T : ScanTree) {ty xs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       TreeAt h ty T → RepList addrListEnum RepAddr h ms xs →
       ObsFn Obs.W "KernelWhnf::se_scan_fields" [ty, xs] h r h' cs → r ≠ .field 1 →
@@ -417,7 +417,7 @@ theorem se_scan_fields_tree {ms : List Bytes.Address} :
 type, of whatever shape, has a field scan answering `0` after `p` binders. -/
 theorem scan_ctors_tree (K : Nat) :
     ∀ {blk xs r : SourceValue F} {i n p j : F} {h h' : Heap F} {calls : List (Call F)}
-      {ms : List Bytes.Address},
+      {ms : List Address64},
       ZMod.val (n - j) = K →
       ObsFn Obs.W "KernelWhnf::struct_scan_ctors" [blk, .field i, .field n, .field p, xs, .field j]
         h r h' calls →
@@ -568,9 +568,9 @@ theorem struct_is_rec_one {C : Core.Ctx} (core : Core.ScopedCoreFacts (Core.Ctx.
       T.peel (ct.params.toNat + ct.fields.toNat) = some Bd ∧ (∃ a, Bd.head = .const a) ∧
       Bd.args.length = ct.params.toNat + ind.indices.toNat ∧
       ∀ k < ct.params.toNat, Bd.args[k]? = some .atom)
-    {sp v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {pa : Bytes.Address}
+    {sp v : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {pa : Address64}
     (ev : ObsFn Core.W "KernelWhnf::struct_is_rec" [sp] h v h' cs) (hv : v ≠ .field 1)
-    (good : Core.Good C cs) (hpa : Bytes.RepAddressRef Core.addrTy h pa sp)
+    (good : Core.Good C cs) (hpa : RepAddress64Ref Core.addrTy h pa sp)
     (hxa : Core.ixAddr pa = Core.iprjAddr A 0) : False := by
   obtain ⟨ct, T', Bd', hct0, hparN, hET', hpeel', hhd, hlen, hat⟩ := hshape
   have hctl : ind.ctors.toList = [ct] := by
@@ -647,7 +647,7 @@ theorem struct_is_rec_one {C : Core.Ctx} (core : Core.ScopedCoreFacts (Core.Ctx.
   obtain ⟨hh1, hh2, ptrc, csc, nlc, tyc, restc, ehc, evc, hsc, ldc, hfc⟩ :=
     scan_ctors_tree ind.ctors.size hK ev3 hxs2 hrr 0 (by omega)
   have gc := good.sub (fun x hx => hs149 x (hs3 x (hsc x hx)))
-  have hb'1 : Bytes.RepAddressRef Core.addrTy hh1 b' blkPtr := Core.se_addrRep_mono ehc hb'2
+  have hb'1 : RepAddress64Ref Core.addrTy hh1 b' blkPtr := Core.se_addrRep_mono ehc hb'2
   obtain ⟨-, -, -, blkBytes, cb₂, ms₂, ind₂, ct₂, blobs, v₂, hhB, haB, hexB, -, hcb₂, hms₂, hct₂,
     -, hldv₂, hraw₂⟩ := Ingress.get_ci_cprj_spec gc.2 hb'1 evc
   obtain ⟨lcB, hgetB, hdecB⟩ := LoadedReads.recordOf_inv hrecord

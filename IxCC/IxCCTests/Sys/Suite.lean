@@ -75,7 +75,7 @@ private def checkStepMachineParity {S : Type} (a : Assert) (label : String)
       s!"{label}: Type-0 StepMachine diverged at step {i}"
 
 private def dummyProvenance : ELF.Provenance :=
-  .ixir2 ⟨⟨Array.replicate 32 0x5a⟩, by decide⟩
+  .ixir2 (IxCC.Ixon.Address.replicate 0x5a)
 
 private def buildMinimalObject : Except String ByteArray := do
   let prog : X86.Program := {

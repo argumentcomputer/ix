@@ -2,7 +2,7 @@ import IxCCAiur.Compression.WireBridge.AdmissionBridge
 import IxCCAiur.Compression.WireBridge.StrictEntry
 import IxCCAiur.Compression.WireBridge.Accept
 import IxCCAiur.Compression.WireBridge.UnsegRomMirror
-import CertiFriP3.KeyChecks
+import Cryptix.CertiFRI.P3.KeyChecks
 
 /-! # Outer-hop row budgets, profiles, and preamble policy (`WireBridge.OuterHopBudget`)
 
@@ -34,7 +34,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 
 /-! ## Pinned system and security-floor parameter extraction -/

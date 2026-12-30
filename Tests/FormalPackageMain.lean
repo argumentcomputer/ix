@@ -4,6 +4,7 @@ import Tests.Ix.VMSource
 import Tests.Ix.IxVM.SafeReferencesWalk
 import Tests.Ix.MultiStarkVerifier
 import Tests.Ix.FixedTables
+import Tests.Ix.FormalProdGuards
 
 /-!
 Test driver for suites that import the formal `Aiur`/`IxVM`/`MultiStark`
@@ -12,8 +13,8 @@ packages (and therefore Mathlib). Kept separate from `IxTests`
 free of Mathlib.
 
 With no arguments, runs the CI checks (`instance-symbols`, `ixvm-source`,
-`multistark-verifier`, `fixed-tables`). Named arguments select individual entries (including
-`ixvm-export-safe-walk`).
+`multistark-verifier`, `fixed-tables`, `ix-formal-prod-guards`). Named arguments select
+individual entries (including `ixvm-export-safe-walk`).
 -/
 
 private def runNamed (getEnv : IO Lean.Environment) (name : String) : IO UInt32 := do
@@ -26,6 +27,8 @@ private def runNamed (getEnv : IO Lean.Environment) (name : String) : IO UInt32 
       LSpec.lspecMain (LSpec.describe "multistark-verifier" spec) []
     | "ixvm-export-safe-walk" => Tests.Ix.IxVM.SafeReferencesWalk.exportWalkArtifact
     | "fixed-tables" => Tests.Ix.FixedTables.run
+    | "ix-formal-prod-guards" =>
+      LSpec.lspecMain (LSpec.describe "ix-formal-prod-guards" Tests.Ix.FormalProdGuards.suite) []
     | other =>
       IO.eprintln s!"[formal-package-tests] unknown entry: {other}"
       return 2
@@ -38,9 +41,10 @@ private def runNamed (getEnv : IO Lean.Environment) (name : String) : IO UInt32 
 
 def main (args : List String) : IO UInt32 := do
   let selected := if args.isEmpty then
-      ["instance-symbols", "ixvm-source", "multistark-verifier", "fixed-tables"] else args
+      ["instance-symbols", "ixvm-source", "multistark-verifier", "fixed-tables",
+       "ix-formal-prod-guards"] else args
   if selected.any (fun n => n != "instance-symbols" && n != "ixvm-export-safe-walk" &&
-      n != "multistark-verifier" && n != "fixed-tables") then
+      n != "multistark-verifier" && n != "fixed-tables" && n != "ix-formal-prod-guards") then
     initLeanSearchPath
   let envRef ← IO.mkRef (none : Option Lean.Environment)
   let getEnv : IO Lean.Environment := do

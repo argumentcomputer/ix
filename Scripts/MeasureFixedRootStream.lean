@@ -1,12 +1,12 @@
 import Ix.Cert.ProgramBridge.FixedRootStream
-import CertiFriP3.Wire
-import CertiFriP3.WireZk
+import Cryptix.CertiFRI.P3.Wire
+import Cryptix.CertiFRI.P3.WireZk
 
 /-!
 # The streamed fixed-trace root, compiled (`Scripts/MeasureFixedRootStream.lean`)
 
 `Ix.Cert.ProgramBridge.FixedRootStream.fixedRootStreamed` is proved equal to
-`CertiFri.P3.FixedKeygen.fixedRoot` (`Ix.Cert.ProgramBridge.fixedRootStreamed_eq`). This runner
+`Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot` (`Ix.Cert.ProgramBridge.fixedRootStreamed_eq`). This runner
 executes it compiled, on synthetic columns of the shape of a committed key (the cost does not
 depend on the values), and reports wall time and peak memory (`VmHWM`). It decides the settings of
 the parallelism and whether a full-size root fits the machine. Nothing here is a proof.
@@ -34,8 +34,8 @@ tiling2-fixed-root-stream stream <key.vk> [--shift S] [--cols P] [--rows R] [--n
 The number of task threads is `LEAN_NUM_THREADS` (default: every core).
 -/
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.FixedKeygen
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.FixedKeygen
+open Cryptix.CertiFRI.Stark (System)
 open Ix.Cert.ProgramBridge.FixedRootStream
 
 namespace MeasureFixedRootStream
@@ -154,8 +154,8 @@ def parseOpts : Opts → List String → Except String Opts
 def stream (path : String) (o : Opts) : IO UInt32 := do
   let out ← IO.getStdout
   let (key, zk) ← readKey path
-  let circuits : Array (CertiFri.Stark.Circuit Goldilocks) := key.circuits.map fun c =>
-    { (default : CertiFri.Stark.Circuit Goldilocks) with
+  let circuits : Array (Cryptix.CertiFRI.Stark.Circuit Goldilocks) := key.circuits.map fun c =>
+    { (default : Cryptix.CertiFRI.Stark.Circuit Goldilocks) with
       preprocessedWidth := c.preprocessedWidth
       preprocessedHeight := c.preprocessedHeight >>> o.shift }
   let idx : Array (Option Nat) := Array.ofFn (n := key.circuits.size) fun i =>

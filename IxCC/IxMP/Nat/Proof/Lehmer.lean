@@ -119,11 +119,8 @@ theorem toNat_gcdLimb (x : Natural) (d : UInt64) (hd : 0 < d.toNat) :
 /-- **`mulLimbN x w` is `x * w`.** -/
 theorem toNat_mulLimbN (x : Natural) (w : UInt64) : (mulLimbN x w).toNat = x.toNat * w.toNat := by
   unfold mulLimbN
-  have hs : x.limbs.size < (x.limbs.push 0).size := by rw [Array.size_push]; omega
-  obtain ⟨h1, _, h3⟩ := Mpn.mulRow_spec (x.limbs.push 0) x.limbs w hs
-  rw [toNat_ofLimbs, natOfLimbs_toList, h1, Array.size_push, h3]
-  unfold toNat
-  rw [natOfLimbs_toList]
+  rw [toNat_ofLimbs, (Mpn.mul1Push_spec x.limbs w).2]
+  rfl
 
 /-- **An accepted cofactor matrix is unimodular**: `p s = q r + 1`. -/
 theorem matOk_spec (p q r s : UInt64) (h : matOk p q r s = 1) :

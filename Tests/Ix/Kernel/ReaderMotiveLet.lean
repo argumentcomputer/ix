@@ -1,3 +1,4 @@
+import LSpec
 import IxCK.Kernel.Admission
 import IxCK.Kernel.Cached.Installed
 import Ix.Address.Pure
@@ -86,20 +87,30 @@ def correctLevels (wrapped shared : Bool) : Except String Bool := do
 -- installer; synthetic `let`-wrapped motives still pass bare/full reading and level
 -- inference (`correctLevels`), while the uniform installer's `ClassRead` intentionally
 -- enforces canonical generated recursor syntax (no `let` wrappers inside motive types).
-#guard (check false false).toOption == some (true, true, true)
-#guard (check true false).toOption == some (true, true, false)
-#guard (check false true).toOption == some (true, true, true)
-#guard (check true true).toOption == some (true, true, false)
-#guard (check true false true).toOption == some (false, false, false)
-#guard (check true false false true).toOption == some (false, false, false)
-
-#guard (check false false (polymorphic := true)).toOption == some (true, true, true)
-#guard (check true false (polymorphic := true)).toOption == some (true, true, false)
-#guard (check false true (polymorphic := true)).toOption == some (true, true, true)
-#guard (check true true (polymorphic := true)).toOption == some (true, true, false)
-#guard (correctLevels false false).toOption == some true
-#guard (correctLevels true false).toOption == some true
-#guard (correctLevels false true).toOption == some true
-#guard (correctLevels true true).toOption == some true
+def suite : LSpec.Spec := do
+  itBool "unwrapped unshared motive passes bare, full, and checkDecls"
+    ((check false false).toOption == some (true, true, true))
+  itBool "wrapped unshared motive passes bare and full, fails ClassRead"
+    ((check true false).toOption == some (true, true, false))
+  itBool "unwrapped shared motive passes bare, full, and checkDecls"
+    ((check false true).toOption == some (true, true, true))
+  itBool "wrapped shared motive passes bare and full, fails ClassRead"
+    ((check true true).toOption == some (true, true, false))
+  itBool "wrapped unshared badK fails bare, full, and checkDecls"
+    ((check true false true).toOption == some (false, false, false))
+  itBool "wrapped unshared unsafeFlag fails bare, full, and checkDecls"
+    ((check true false false true).toOption == some (false, false, false))
+  itBool "polymorphic unwrapped unshared motive passes bare, full, and checkDecls"
+    ((check false false (polymorphic := true)).toOption == some (true, true, true))
+  itBool "polymorphic wrapped unshared motive passes bare and full, fails ClassRead"
+    ((check true false (polymorphic := true)).toOption == some (true, true, false))
+  itBool "polymorphic unwrapped shared motive passes bare, full, and checkDecls"
+    ((check false true (polymorphic := true)).toOption == some (true, true, true))
+  itBool "polymorphic wrapped shared motive passes bare and full, fails ClassRead"
+    ((check true true (polymorphic := true)).toOption == some (true, true, false))
+  itBool "correctLevels unwrapped unshared" ((correctLevels false false).toOption == some true)
+  itBool "correctLevels wrapped unshared" ((correctLevels true false).toOption == some true)
+  itBool "correctLevels unwrapped shared" ((correctLevels false true).toOption == some true)
+  itBool "correctLevels wrapped shared" ((correctLevels true true).toOption == some true)
 
 end Tests.Ix.Kernel.ReaderMotiveLet

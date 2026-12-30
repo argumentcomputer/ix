@@ -237,10 +237,10 @@ end Aiur.Tiling
 #guard_msgs in
 #print axioms Aiur.Tiling.Periodic.Sharded.circuit_of_check_replicate
 
-/-- info: 'Aiur.Tiling.Periodic.Sharded.labelTotal_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Tiling.Periodic.Sharded.labelTotal_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Tiling.Periodic.Sharded.labelTotal_eq
 
-/-- info: 'Aiur.Tiling.System.bound_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Tiling.System.bound_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Tiling.System.bound_eq

@@ -21,7 +21,7 @@ namespace Ix.Cert.ProgramBridge
 
 open Aiur
 open Ix.Cert.MultiStark (Fp)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The aggregation program's source. -/
 abbrev aggrSource : Aiur.Generic.Source Fp := MultiStarkSource.Aggregate.source

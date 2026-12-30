@@ -964,4 +964,113 @@ theorem clz_sem (x : UInt64) : WordFn.clz.sem [x.toNat] = some (clz x).toNat := 
   rw [clz_toNat]
   rfl
 
+/-! ## Pin equations of `divWideQ`, `divWideR`, and `clz`
+
+Written term-for-term with applied `Nat.*` constants and raw `nat_lit` numbers so compiler word-pin
+checks (e.g. `IxCC.Src.Table.statementWordEqnType`) can match them syntactically.
+
+Hardware lowering contract:
+* `divWideQ hi lo d h` / `divWideR hi lo d h` carry the proof `h : hi < d`, guaranteeing `d ≠ 0` and
+  quotient `< 2^64` for direct x86-64 `div r64` lowering (`rdx := hi`, `rax := lo`, divisor `d`).
+* `clz x` returns `64` on `x = 0` and `63 - Nat.log2 x` otherwise. On `.modern`/`.avx512`, `lzcnt`
+  handles `0 -> 64` natively; any `bsr`-backed fallback MUST guard `x != 0` (`clz_bsr_safe`) so
+  undefined `bsr` behavior on zero never occurs.
+-/
+
+/-- **The pin equation of `divWideQ`** (under `hi < d`, directly pinning x86 `div r64`). -/
+theorem divWideQ_eqn (hi lo d : Nat) (h : UInt64.ofNat hi < UInt64.ofNat d) :
+    divWideQ (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+      UInt64.ofNat (Nat.div (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
+        (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
+        (Nat.mod d (nat_lit 18446744073709551616))) := by
+  show divWideQ (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+    UInt64.ofNat ((hi % 2 ^ 64 * 2 ^ 64 + lo % 2 ^ 64) / (d % 2 ^ 64))
+  apply UInt64.toNat_inj.mp
+  rw [divWideQ_toNat]
+  simp only [uint64_toNat_ofNat]
+  have hlt : hi % 2 ^ 64 < d % 2 ^ 64 := by
+    have hh : (UInt64.ofNat hi).toNat < (UInt64.ofNat d).toNat := h
+    simpa only [uint64_toNat_ofNat] using hh
+  have hd : 0 < d % 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.zero_le _) hlt
+  have hlo : lo % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by decide)
+  have hq : (hi % 2 ^ 64 * 2 ^ 64 + lo % 2 ^ 64) / (d % 2 ^ 64) < 2 ^ 64 := by
+    rw [Nat.div_lt_iff_lt_mul hd]
+    have h1 : hi % 2 ^ 64 + 1 ≤ d % 2 ^ 64 := hlt
+    have h2 : (hi % 2 ^ 64 + 1) * 2 ^ 64 ≤ d % 2 ^ 64 * 2 ^ 64 := Nat.mul_le_mul_right _ h1
+    rw [Nat.add_mul, Nat.one_mul] at h2
+    exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hlo _) (by omega)
+  exact (Nat.mod_eq_of_lt hq).symm
+
+/-- **The pin equation of `divWideR`** (under `hi < d`, directly pinning x86 `div r64` remainder). -/
+theorem divWideR_eqn (hi lo d : Nat) (h : UInt64.ofNat hi < UInt64.ofNat d) :
+    divWideR (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+      UInt64.ofNat (Nat.mod (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
+        (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
+        (Nat.mod d (nat_lit 18446744073709551616))) := by
+  show divWideR (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+    UInt64.ofNat ((hi % 2 ^ 64 * 2 ^ 64 + lo % 2 ^ 64) % (d % 2 ^ 64))
+  apply UInt64.toNat_inj.mp
+  rw [divWideR_toNat]
+  simp only [uint64_toNat_ofNat]
+  have hlt : hi % 2 ^ 64 < d % 2 ^ 64 := by
+    have hh : (UInt64.ofNat hi).toNat < (UInt64.ofNat d).toNat := h
+    simpa only [uint64_toNat_ofNat] using hh
+  have hd : 0 < d % 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.zero_le _) hlt
+  have hdb : d % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by decide)
+  exact (Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ hd) hdb)).symm
+
+/-- **The syntactic pin equation of `divWideQ`** (matches `statementWordEqnType` / `limbEqnType`). -/
+theorem divWideQ_eqn_nat (hi lo d : Nat)
+    (h : Nat.le (Nat.succ (Nat.mod hi (nat_lit 18446744073709551616)))
+      (Nat.mod d (nat_lit 18446744073709551616))) :
+    divWideQ (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+      UInt64.ofNat (Nat.div (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
+        (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
+        (Nat.mod d (nat_lit 18446744073709551616))) :=
+  divWideQ_eqn hi lo d h
+
+/-- **The syntactic pin equation of `divWideR`** (matches `statementWordEqnType` / `limbEqnType`). -/
+theorem divWideR_eqn_nat (hi lo d : Nat)
+    (h : Nat.le (Nat.succ (Nat.mod hi (nat_lit 18446744073709551616)))
+      (Nat.mod d (nat_lit 18446744073709551616))) :
+    divWideR (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+      UInt64.ofNat (Nat.mod (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
+        (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
+        (Nat.mod d (nat_lit 18446744073709551616))) :=
+  divWideR_eqn hi lo d h
+
+/-- **The pin equation of `clz`** (`lzcnt` natively; guard `x != 0` on any `bsr` fallback).
+Uses `@cond Nat (Nat.beq ...)` matching `statementWordEqnType` / `limbEqnType .clz64`. -/
+theorem clz_eqn (x : Nat) :
+    clz (UInt64.ofNat x) =
+      UInt64.ofNat (@cond Nat (Nat.beq (Nat.mod x (nat_lit 18446744073709551616)) (nat_lit 0))
+        (nat_lit 64)
+        (Nat.sub (nat_lit 63) (Nat.log2 (Nat.mod x (nat_lit 18446744073709551616))))) := by
+  show clz (UInt64.ofNat x) =
+    UInt64.ofNat (cond (Nat.beq (x % 2 ^ 64) 0) 64 (63 - Nat.log2 (x % 2 ^ 64)))
+  apply UInt64.toNat_inj.mp
+  rw [clz_toNat]
+  simp only [uint64_toNat_ofNat]
+  by_cases h0 : x % 2 ^ 64 = 0
+  · rw [ite_eq_left h0, show Nat.beq (x % 2 ^ 64) 0 = true by rw [h0]; rfl, Bool.cond_true]
+  · rw [ite_eq_right h0, show Nat.beq (x % 2 ^ 64) 0 = false by
+      cases hb : Nat.beq (x % 2 ^ 64) 0
+      · rfl
+      · exact absurd (Nat.eq_of_beq_eq_true hb) h0, Bool.cond_false]
+    exact (Nat.mod_eq_of_lt (by omega)).symm
+
+/-- `bsr`-safe specification of `clz`: explicitly guards `x = 0` so `bsr` is only used on `x ≠ 0`. -/
+theorem clz_bsr_safe (x : UInt64) :
+    (clz x).toNat = if x = 0 then 64 else 63 - Nat.log2 x.toNat := by
+  rw [clz_toNat]
+  by_cases h : x = 0
+  · rw [ite_eq_left h, h, UInt64.toNat_zero, ite_eq_left rfl]
+  · have hn : x.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp (e.trans UInt64.toNat_zero.symm))
+    rw [ite_eq_right h, ite_eq_right hn]
+
+/-- For nonzero words, `clz x = 63 - Nat.log2 x` (matching `63 ^^^ bsr x`). -/
+theorem clz_ne_zero_toNat (x : UInt64) (h : x ≠ 0) :
+    (clz x).toNat = 63 - Nat.log2 x.toNat := by
+  rw [clz_bsr_safe, ite_eq_right h]
+
 end IxMP.Word

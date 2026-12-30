@@ -1,6 +1,6 @@
 import IxCC.CompileClaim
 import IxCC.X86.Exe.Cert
-import IxCC.X86.Exe.Plain.Proof.Spec
+import IxCC.X86.Exe.Plain.Decimal
 
 /-!
 # The public claim (`IxCCCorrect.Claim`)

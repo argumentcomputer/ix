@@ -63,9 +63,9 @@ theorem isEquiv_zero_false_of_subst_subst {ps₁ ps₂ : List Ix.Kernel.LevelPar
 /-- **A direct load of a one-inductive block's member**: its value is the block's inductive with
 the record's counts (the twin of `former_get_ci_value` for `Ingress::get_ci_iprj`). -/
 theorem iprj_get_ci_value {E : Ixon.Env} {bp ptr : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {b : Bytes.Address} {i : F}
+    {cs : List (Call F)} {b : Address64} {i : F}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    (hb : Bytes.RepAddressRef Core.addrTy h b bp)
+    (hb : RepAddress64Ref Core.addrTy h b bp)
     (ev : ObsFn Core.W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs)
     {cb : Ixon.Constant} {ind : Ixon.Inductive}
     (hblock : recordOf E (Core.ixAddr b) = some cb) (hmuts : cb.info = .muts #[.indc ind])
@@ -226,10 +226,10 @@ theorem NativeInstallOut.etaCaps
     {l : Ix.Kernel.Level} {us : List Ix.Kernel.Level}
     (hl : Core.piSortAt ind.params.toNat (Core.posOf (List.range ind.lvls.toNat) ty') = some l)
     (hnz : ¬ ∀ φ, Ix.Kernel.Level.eval φ (Ix.Kernel.Level.subst (List.range us.length) us l) = 0)
-    {sp v : SourceValue F} {h5 h6 : Heap F} {cs5 : List (Call F)} {sa : Bytes.Address}
+    {sp v : SourceValue F} {h5 h6 : Heap F} {cs5 : List (Call F)} {sa : Address64}
     (ev : ObsFn Core.W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5) (hv : v ≠ .field 1)
     (good : Core.Good ⟨E, env, t, some n⟩ cs5)
-    (hsa : Bytes.RepAddressRef Core.addrTy h5 sa sp)
+    (hsa : RepAddress64Ref Core.addrTy h5 sa sp)
     (hsaB : Core.ixAddr sa = Core.iprjAddr B 0)
     (c : ConstantVal .anon × Nat) (hpc : p.ctors = [c]) :
     caps.eta = true ∧ caps.etaCtor = some c.1.name ∧ caps.etaFields = c.2 ∧

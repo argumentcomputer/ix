@@ -39,10 +39,10 @@ inductive TmExact (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr) 
       (cell : h[addr]? = some (.construct kexprEnum "Srt" [lp]))
       (rl : RepKLevel h l lp) :
       TmExact κ d Γ h k (.sort l) (.ptr (.enum kexprEnum) addr)
-  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Bytes.Address} {ls : List KLevel}
+  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Address64} {ls : List KLevel}
       [res : Resolved (κ (ixAddr a))]
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (rls : RepKLevelList h ls lsp) :
+      (ra : RepAddress64Ref addrTy h a ap) (rls : RepKLevelList h ls lsp) :
       TmExact κ d Γ h k (.const (κ (ixAddr a)) ls) (.ptr (.enum kexprEnum) addr)
   | app {k addr : Nat} {fp ap : SourceValue F} {Ef Ea : KExpr}
       (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
@@ -71,10 +71,10 @@ inductive TmExact (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr) 
       (cell : h[addr]? = some (.construct kexprEnum "Lit" [.construct klitEnum "Str" [bp]]))
       (rb : Bytes.RepByteStream byteListEnum h bytes bp) (hs : StrBytes s bytes) :
       TmExact κ d Γ h k (.lit (.strVal s)) (.ptr (.enum kexprEnum) addr)
-  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Bytes.Address} {i : F} {E : KExpr}
+  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Address64} {i : F} {E : KExpr}
       [res : Resolved (κ (ixAddr a))] [perm : ProjPermitted κ (ixAddr a)]
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (re : TmExact κ d Γ h k E ep) :
+      (ra : RepAddress64Ref addrTy h a ap) (re : TmExact κ d Γ h k E ep) :
       TmExact κ d Γ h k (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) addr)
 
 def TmCExact (κ : _root_.Address → KKey) (h : Heap F) (E : KExpr) (p : SourceValue F) : Prop :=
@@ -110,7 +110,7 @@ theorem TmExact.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExp
   | bvarFree cell hs hk hd => exact .bvarFree (ext.getElem?_eq cell) hs hk hd
   | sort cell rl => exact .sort (ext.getElem?_eq cell) (rl.mono ext)
   | const cell ra rls =>
-    exact .const (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+    exact .const (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra)
       (rls.mono ext)
   | app cell _ _ ihf iha => exact .app (ext.getElem?_eq cell) ihf iha
   | lam cell _ _ rl iht ihb => exact .lam (ext.getElem?_eq cell) iht ihb (rl.mono ext)
@@ -121,7 +121,7 @@ theorem TmExact.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExp
   | litStr cell rb hs =>
     exact .litStr (ext.getElem?_eq cell) (Bytes.repByteStream_heapMono₂ _ ext rb) hs
   | proj cell ra _ ihe =>
-    exact .proj (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) ihe
+    exact .proj (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra) ihe
 
 theorem TmCExact.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {E : KExpr}
     {p : SourceValue F} (ext : Heap.Extends h₁ h₂) (rep : TmCExact κ h₁ E p) :
@@ -173,7 +173,7 @@ inductive CIRepExact (κ : _root_.Address → KKey) (h : Heap F) :
       (hcounts : ∃ nP nI nC : Nat, np = .field (nP : F) ∧ ni = .field (nI : F) ∧
         nc = .field (nC : F) ∧ nP < 72057594037927936 ∧ nI < 72057594037927936 ∧
         nC < 72057594037927936)
-      (hkey : ∃ (b : Bytes.Address) (i : F), Bytes.RepAddressRef addrTy h b blk ∧ idx = .field i ∧
+      (hkey : ∃ (b : Address64) (i : F), RepAddress64Ref addrTy h b blk ∧ idx = .field i ∧
         cv.name = κ (iprjAddr (ixAddr b) (ZMod.val i))) :
       CIRepExact κ h (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx])
         (.indInfo cv caps)
@@ -181,7 +181,7 @@ inductive CIRepExact (κ : _root_.Address → KKey) (h : Heap F) :
       {nP nF : Nat}
       (hv : ValRepExact κ h nl ty cv) (hnp : np = .field (nP : F)) (hnf : nf = .field (nF : F))
       (hcounts : nP < 72057594037927936 ∧ nF < 72057594037927936)
-      (hkey : ∃ (b : Bytes.Address) (i j : F), Bytes.RepAddressRef addrTy h b blk ∧ ind = .field i ∧
+      (hkey : ∃ (b : Address64) (i j : F), RepAddress64Ref addrTy h b blk ∧ ind = .field i ∧
         cidx = .field j ∧ cv.name = κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j))) :
       CIRepExact κ h (.construct kciEnum "Ctor" [nl, ty, blk, ind, cidx, np, nf, u])
         (.ctorInfo cv nP nF)
@@ -193,7 +193,7 @@ inductive CIRepExact (κ : _root_.Address → KKey) (h : Heap F) :
       (hmI : (mI : F) = p + m + mi + i) (hcounts : rP ≤ mI ∧ mI < 288230376151711744)
       (hrules : RulesRepExact κ h cv.levelParams 0 rules rls)
       (hk : k = .field 1 → ∃ rl, rls = [rl] ∧ rl.k = true ∧ rl.ctorParams = ZMod.val p)
-      (hkey : ∃ (b : Bytes.Address) (i : F), Bytes.RepAddressRef addrTy h b blk ∧ idx = .field i ∧
+      (hkey : ∃ (b : Address64) (i : F), RepAddress64Ref addrTy h b blk ∧ idx = .field i ∧
         (cv.name = κ (ixAddr b) ∨ cv.name = κ (rprjAddr (ixAddr b) (ZMod.val i)))) :
       CIRepExact κ h (.construct kciEnum "Rec"
         [nl, ty, np, ni, nm, nmi, rules, k, u, blk, idx]) (.recInfo cv mI rP rls)
@@ -278,15 +278,15 @@ theorem CIRepExact.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {v :
   | quot hv hk => exact .quot (hv.mono ext) hk
   | induct hv hcounts hkey =>
     obtain ⟨b, i, hb, hi, hn⟩ := hkey
-    exact .induct (hv.mono ext) hcounts ⟨b, i, Bytes.repAddressRef_heapMono₂ addrTy ext hb, hi, hn⟩
+    exact .induct (hv.mono ext) hcounts ⟨b, i, repAddress64Ref_heapMono₂ addrTy ext hb, hi, hn⟩
   | ctor hv hnp hnf hcounts hkey =>
     obtain ⟨b, i, j, hb, hi, hj, hn⟩ := hkey
     exact .ctor (hv.mono ext) hnp hnf hcounts
-      ⟨b, i, j, Bytes.repAddressRef_heapMono₂ addrTy ext hb, hi, hj, hn⟩
+      ⟨b, i, j, repAddress64Ref_heapMono₂ addrTy ext hb, hi, hj, hn⟩
   | recr hv hnp hni hnm hnmi hrP hmI hcounts hrules hk hkey =>
     obtain ⟨b, i, hb, hi, hn⟩ := hkey
     exact .recr (hv.mono ext) hnp hni hnm hnmi hrP hmI hcounts (hrules.mono ext) hk
-      ⟨b, i, Bytes.repAddressRef_heapMono₂ addrTy ext hb, hi, hn⟩
+      ⟨b, i, repAddress64Ref_heapMono₂ addrTy ext hb, hi, hn⟩
 
 theorem CIPtrRepExact.mono {κ : _root_.Address → KKey} {h₁ h₂ : Heap F} {p : SourceValue F}
     {ci : ConstantInfo .anon} (ext : Heap.Extends h₁ h₂) (r : CIPtrRepExact κ h₁ p ci) :
@@ -321,7 +321,7 @@ theorem TmExact.sort_of_load {x : SourceValue F} (rep : TmExact κ d Γ h k E p)
 
 theorem TmExact.const_of_load {ap lsp : SourceValue F} (rep : TmExact κ d Γ h k E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Const" [ap, lsp])) :
-    ∃ a ls, E = .const (κ (ixAddr a)) ls ∧ Bytes.RepAddressRef addrTy h a ap ∧
+    ∃ a ls, E = .const (κ (ixAddr a)) ls ∧ RepAddress64Ref addrTy h a ap ∧
       RepKLevelList h ls lsp := by
   cases rep with
   | const cell ra rls =>
@@ -407,9 +407,9 @@ theorem TmExact.lit_of_load {lv : SourceValue F} (rep : TmExact κ d Γ h k E p)
 
 theorem TmExact.proj_of_load {ap fp ep : SourceValue F} (rep : TmExact κ d Γ h k E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Proj" [ap, fp, ep])) :
-    ∃ (a : Bytes.Address) (i : F) (E₁ : KExpr),
+    ∃ (a : Address64) (i : F) (E₁ : KExpr),
       fp = .field i ∧ E = .proj (κ (ixAddr a)) (ZMod.val i) E₁ ∧
-      Bytes.RepAddressRef addrTy h a ap ∧ TmExact κ d Γ h k E₁ ep := by
+      RepAddress64Ref addrTy h a ap ∧ TmExact κ d Γ h k E₁ ep := by
   cases rep with
   | proj cell ra re =>
     obtain ⟨_, hxs⟩ := load_cell cell hl
@@ -445,10 +445,10 @@ inductive RawTmExact (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExp
       (cell : h[addr]? = some (.construct kexprEnum "Srt" [lp]))
       (rl : RepKLevel h l lp) :
       RawTmExact κ d Γ h k (.sort l) (.sort l) (.ptr (.enum kexprEnum) addr)
-  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Bytes.Address} {ls : List KLevel}
+  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Address64} {ls : List KLevel}
       [res : Resolved (κ (ixAddr a))]
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (rls : RepKLevelList h ls lsp) :
+      (ra : RepAddress64Ref addrTy h a ap) (rls : RepKLevelList h ls lsp) :
       RawTmExact κ d Γ h k (.const (κ (ixAddr a)) ls) (.const (κ (ixAddr a)) ls)
         (.ptr (.enum kexprEnum) addr)
   | app {k addr : Nat} {fp ap : SourceValue F} {Rf Ra Ef Ea : KExpr}
@@ -483,10 +483,10 @@ inductive RawTmExact (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExp
       (rb : Bytes.RepByteStream byteListEnum h bytes bp) (hs : StrBytes s bytes) :
       RawTmExact κ d Γ h k (.lit (.strVal s)) (.lit (.strVal s))
         (.ptr (.enum kexprEnum) addr)
-  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Bytes.Address} {i : F} {RE E : KExpr}
+  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Address64} {i : F} {RE E : KExpr}
       [res : Resolved (κ (ixAddr a))] [perm : ProjPermitted κ (ixAddr a)]
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (re : RawTmExact κ d Γ h k RE E ep) :
+      (ra : RepAddress64Ref addrTy h a ap) (re : RawTmExact κ d Γ h k RE E ep) :
       RawTmExact κ d Γ h k (.proj (κ (ixAddr a)) (ZMod.val i) RE)
         (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) addr)
 
@@ -574,7 +574,7 @@ theorem RawTmExact.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → K
   | sort cell rl => exact .sort (ext.getElem?_eq cell) (repKLevel_heapMono₂ ext rl)
   | const cell ra rls =>
     exact .const (ext.getElem?_eq cell)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext ra) (rls.mono ext)
+      (repAddress64Ref_heapMono₂ addrTy ext ra) (rls.mono ext)
   | app cell _ _ ihf iha => exact .app (ext.getElem?_eq cell) ihf iha
   | lam cell _ _ rl iht ihb =>
     exact .lam (ext.getElem?_eq cell) iht ihb (repKLevel_heapMono₂ ext rl)
@@ -588,6 +588,6 @@ theorem RawTmExact.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → K
     exact .litStr (ext.getElem?_eq cell)
       (Bytes.repByteStream_heapMono₂ byteListEnum ext rb) hs
   | proj cell ra _ ihe =>
-    exact .proj (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) ihe
+    exact .proj (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra) ihe
 
 end IxVM.Refinement.Decl

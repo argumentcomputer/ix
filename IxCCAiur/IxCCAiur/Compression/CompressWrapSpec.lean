@@ -141,14 +141,14 @@ theorem blake3HashBytesWithCv_eq_digestCVWith (keyCv : Digest32) (baseFlag : UIn
 
 /-- **Protocol `v6` Transcript Hash Equivalence (`StarkWire.v6TranscriptBatchHash`)**:
 matches two-pass pure `digestDeriveKey "multi-stark/v6/transcript/batch"` AND
-`CertiFri.P3.blake3Transcript .v6Batch` byte-for-byte. -/
+`Cryptix.CertiFRI.P3.blake3Transcript .v6Batch` byte-for-byte. -/
 theorem v6TranscriptBatchHash_eq_pure {bytes : ByteList} (hv : ValidBytes bytes)
     (hlen : byteListLen bytes ≤ 1024 * 2 ^ 64) :
     digest32ToBytes (v6TranscriptBatchHash bytes) =
       IxCC.AiurBackend.Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/transcript/batch"
         (byteListToUInt8List bytes) ∧
     byteListToByteArray (digest32Onto (v6TranscriptBatchHash bytes) .nil) =
-      CertiFri.P3.blake3Transcript .v6Batch (byteListToByteArray bytes) := by
+      Cryptix.CertiFRI.P3.blake3Transcript .v6Batch (byteListToByteArray bytes) := by
   obtain ⟨h1, h2⟩ := v6TranscriptBatchHash_eq_p3 hv hlen
   exact ⟨h1.trans (digestDeriveKey_bridge _ _).symm, h2⟩
 
@@ -169,7 +169,7 @@ theorem v6MerkleLeafHashChecked_eq_pure {rows : U64ListList}
 
 /-- **Protocol `v6` MMCS 2-to-1 Compression Equivalence (`StarkWire.v6MerkleCompress`)**:
 matches BOTH two-pass pure `digestDeriveKey "multi-stark/v6/merkle/compress"` of `a ‖ b` AND
-`(CertiFri.P3.baseHasherSep .v6Batch).compress` byte-for-byte. -/
+`(Cryptix.CertiFRI.P3.baseHasherSep .v6Batch).compress` byte-for-byte. -/
 theorem v6MerkleCompress_eq_pure {a b : DigestBytes}
     (ha : ValidDigestBytes a) (hb : ValidDigestBytes b) :
     ValidDigestBytes (v6MerkleCompress a b) ∧
@@ -177,7 +177,7 @@ theorem v6MerkleCompress_eq_pure {a b : DigestBytes}
       (IxCC.AiurBackend.Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
         (digestBytesToUInt8List a ++ digestBytesToUInt8List b)).toList ∧
     digestBytesToUInt8List (v6MerkleCompress a b) =
-      ((CertiFri.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b)).toBytes.data.toList := by
+      ((Cryptix.CertiFRI.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b)).toBytes.data.toList := by
   obtain ⟨h1, h2, h3⟩ := v6MerkleCompress_eq_p3 ha hb
   exact ⟨h1, by rw [h2, digestDeriveKey_bridge], h3⟩
 
@@ -1555,7 +1555,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.readU32LE_sound
 
-/-- info: 'CompressWrapSpec.readU64LE_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CompressWrapSpec.readU64LE_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.readU64LE_sound
 
@@ -1584,7 +1584,7 @@ section AxiomFences
 #print axioms CompressWrapSpec.readBatchProof_sound
 
 -- Section 3: Pure BLAKE3 Parity, Statement Binding & Protocol v6 Challenger
-/-- info: 'CompressWrapSpec.blake3Compress_eq_pure' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CompressWrapSpec.blake3Compress_eq_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.blake3Compress_eq_pure
 
@@ -1681,7 +1681,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.pcsFriVerify_sound
 
-/-- info: 'CompressWrapSpec.evalAtFuel_dag_invariant' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'CompressWrapSpec.evalAtFuel_dag_invariant' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.evalAtFuel_dag_invariant
 

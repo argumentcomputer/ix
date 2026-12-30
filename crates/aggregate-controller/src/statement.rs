@@ -170,6 +170,43 @@ impl SubjectTree {
     })
   }
 
+  /// Flat 4-child subject tree matching `flat(flat(c0, c1), flat(c2, c3))`
+  /// and `AggregationV7::aggr_quad_v7` (Shape 19).
+  pub fn flat_quad(children: [&Arc<Self>; 4]) -> Result<Arc<Self>, String> {
+    let mut canonical_trees = Vec::with_capacity(4);
+    for (idx, child) in children.iter().enumerate() {
+      let SubjectRepr::Canonical(tree) = &child.repr else {
+        return Err(format!("flat quad aggregate has structural child {idx}"));
+      };
+      canonical_trees.push(tree);
+    }
+    let left_leaves =
+      merge_sorted(&canonical_trees[0].leaves, &canonical_trees[1].leaves);
+    let right_leaves =
+      merge_sorted(&canonical_trees[2].leaves, &canonical_trees[3].leaves);
+    let leaves = merge_sorted(&left_leaves, &right_leaves);
+    let expected_count = children
+      .iter()
+      .fold(0usize, |acc, child| acc.saturating_add(child.count));
+    if leaves.len() != expected_count {
+      return Err("quad aggregate subject sets overlap".into());
+    }
+    let shards = children[0]
+      .shards
+      .union(&children[1].shards)
+      .union(&children[2].shards)
+      .union(&children[3].shards);
+    Self::canonical(leaves, shards)
+  }
+
+  /// Structural 4-child subject tree matching
+  /// `structural(structural(c0, c1), structural(c2, c3))` and
+  /// `AggregationV7::aggr_quad_structural_v7` (Shape 20).
+  pub fn structural_quad(children: [Arc<Self>; 4]) -> Arc<Self> {
+    let [c0, c1, c2, c3] = children;
+    Self::structural(Self::structural(c0, c1), Self::structural(c2, c3))
+  }
+
   pub fn canonical_tree(&self) -> Option<&CanonicalTree> {
     match &self.repr {
       SubjectRepr::Canonical(tree) => Some(tree),
@@ -264,6 +301,48 @@ pub fn merge_axiom_trees(
       Ok((Some(merged.root.clone()), Some(merged)))
     },
   }
+}
+
+/// A7 canonical union of four optional user-axiom sets
+/// (`AggregationV7::aggr_assert_axioms_merge_4`).
+///
+/// Fast path (no Channel-5 trees opened): all four children carry identical
+/// `Option<Address>` roots (`ax0 == ax1 == ax2 == ax3`). Slow path: at least
+/// one child differs, in which case the circuit loads every present child's
+/// canonical axiom tree plus the merged output axiom tree from Channel 5, so
+/// every `Some` child must carry its matching [`CanonicalTree`].
+pub fn merge_axiom_trees_4(
+  roots: [Option<&Address>; 4],
+  trees: [Option<&Arc<CanonicalTree>>; 4],
+) -> Result<(Option<Address>, Option<Arc<CanonicalTree>>), String> {
+  if roots[0] == roots[1] && roots[0] == roots[2] && roots[0] == roots[3] {
+    return Ok((
+      roots[0].cloned(),
+      trees.into_iter().flatten().next().cloned(),
+    ));
+  }
+  let mut present: Vec<&Arc<CanonicalTree>> = Vec::with_capacity(4);
+  for i in 0..4 {
+    if let Some(root) = roots[i] {
+      let Some(tree) = trees[i] else {
+        return Err(format!(
+          "quad aggregate child {i} has user-axiom root without a canonical axiom tree"
+        ));
+      };
+      if tree.root != *root {
+        return Err(format!(
+          "quad aggregate child {i} user-axiom tree root does not match claim context"
+        ));
+      }
+      present.push(tree);
+    }
+  }
+  let mut leaves: Vec<Address> = Vec::new();
+  for tree in present {
+    leaves = merge_sorted(&leaves, &tree.leaves);
+  }
+  let merged = CanonicalTree::from_sorted(leaves)?;
+  Ok((merged.as_ref().map(|t| t.root.clone()), merged))
 }
 
 impl Statement {
@@ -381,6 +460,92 @@ impl Statement {
     Self::with_axioms(out_ctx, subjects, assumptions, merged_axioms_tree)
   }
 
+  /// Four-child join matching `AggregationV7::aggr_quad_v7` (Shape 19, flat)
+  /// and `AggregationV7::aggr_quad_structural_v7` (Shape 20, structural),
+  /// bit-exact with `Statement::join(&Statement::join(c0, c1), &Statement::join(c2, c3))`.
+  pub fn join_quad(
+    children: [&Arc<Self>; 4],
+    structural: bool,
+    owner_by_address: &FxHashMap<Address, usize>,
+  ) -> Result<Arc<Self>, String> {
+    let base = &children[0].ctx;
+    for child in &children[1..] {
+      if child.ctx.spec != base.spec
+        || child.ctx.binding != base.binding
+        || child.ctx.binding_assumed != base.binding_assumed
+        || child.ctx.literal_class != base.literal_class
+      {
+        return Err(
+          "quad aggregate children have different claim contexts".into(),
+        );
+      }
+    }
+    let (merged_axioms_root, merged_axioms_tree) = merge_axiom_trees_4(
+      children.map(|c| c.ctx.axioms.as_ref()),
+      children.map(|c| c.axioms.as_ref()),
+    )?;
+    for i in 0..4 {
+      for j in (i + 1)..4 {
+        if !children[i].subjects.shards.is_disjoint(&children[j].subjects.shards)
+          || children[i].subjects.root == children[j].subjects.root
+        {
+          return Err("quad aggregate subject sets overlap".into());
+        }
+      }
+    }
+    let r01 = node_hash(&children[0].subjects.root, &children[1].subjects.root);
+    let r23 = node_hash(&children[2].subjects.root, &children[3].subjects.root);
+    if r01 == r23 {
+      return Err("quad aggregate pair subject roots collide".into());
+    }
+    let subjects = if structural {
+      SubjectTree::structural_quad(children.map(|c| c.subjects.clone()))
+    } else {
+      SubjectTree::flat_quad(children.map(|c| &c.subjects))?
+    };
+    let candidates =
+      merge_optional_sets_4(children.map(|c| c.assumptions.as_deref()));
+    let mut remaining = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+      let owner = owner_by_address.get(&candidate).ok_or_else(|| {
+        format!("aggregate assumption {} has no owning shard", candidate.hex())
+      })?;
+      let in_asm = children.map(|child| {
+        child
+          .assumptions
+          .as_ref()
+          .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok())
+      });
+      // Reject self-assumptions on each child AND within each left/right pair
+      // `(c0, c1)` and `(c2, c3)` so `join_quad` agrees with both binary
+      // `join(join(c0, c1), join(c2, c3))` and flat `aggr_quad_v7`'s
+      // `aggr_assert_disjoint(s01, a01)` / `aggr_assert_disjoint(s23, a23)`.
+      let self_assuming = (0..4)
+        .any(|i| in_asm[i] && children[i].subjects.shards.contains(*owner))
+        || (in_asm[0] && children[1].subjects.shards.contains(*owner))
+        || (in_asm[2] && children[3].subjects.shards.contains(*owner));
+      if self_assuming {
+        return Err(format!(
+          "aggregate child assumes its own subject {}",
+          candidate.hex()
+        ));
+      }
+      // Unidirectional DAG-ordered discharge (F52): discharged iff owned by
+      // some child strictly preceding the earliest assuming child `first_idx`.
+      let first_idx = (0..4)
+        .find(|&i| in_asm[i])
+        .expect("candidate came from at least one child assumption set");
+      let discharged = (0..first_idx)
+        .any(|target| children[target].subjects.shards.contains(*owner));
+      if !discharged {
+        remaining.push(candidate);
+      }
+    }
+    let assumptions = CanonicalTree::from_sorted(remaining)?;
+    let out_ctx = ClaimContext { axioms: merged_axioms_root, ..base.clone() };
+    Self::with_axioms(out_ctx, subjects, assumptions, merged_axioms_tree)
+  }
+
   /// The output of a binding discharge (`ix_aggr` shapes 13 and 14): the
   /// same subjects and assumptions under the same context, now validating
   /// the role binding instead of assuming it.
@@ -453,4 +618,10 @@ pub fn merge_optional_sets(
     (Some(tree), None) | (None, Some(tree)) => tree.leaves.to_vec(),
     (Some(left), Some(right)) => merge_sorted(&left.leaves, &right.leaves),
   }
+}
+
+pub fn merge_optional_sets_4(sets: [Option<&CanonicalTree>; 4]) -> Vec<Address> {
+  let left = merge_optional_sets(sets[0], sets[1]);
+  let right = merge_optional_sets(sets[2], sets[3]);
+  merge_sorted(&left, &right)
 }

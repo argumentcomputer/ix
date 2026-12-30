@@ -30,139 +30,6 @@ def chainPick (wx : Word) : List (Lir.Arg × PEdge) → PEdge → PEdge
   | [], els => els
   | (a, pe) :: rest, els => if immOf a = some wx then pe else chainPick wx rest els
 
-/-- The state after one test of a chain: the test's block closed, the next
-one open at a new label. -/
-def chainSt (st : St) (x w : Lir.Arg) (e : PEdge) : St :=
-  { closeSt { st with next := st.next + 1 } (.br .eq x w e (loc st.next)) with
-    cur := st.next, params := [], acc := [] }
-
-theorem chain_nil_run (st : St) (x : Lir.Arg) (els : PEdge) :
-    (chain x [] els).run st = .ok ((), closeSt st (.jump els)) := rfl
-
-theorem chain_one_run (st : St) (x w : Lir.Arg) (e els : PEdge) :
-    (chain x [(w, e)] els).run st = .ok ((), closeSt st (.br .eq x w e els)) := rfl
-
-theorem chain_cons_run (st : St) (x w : Lir.Arg) (e : PEdge) (t : Lir.Arg × PEdge) (rest : List (Lir.Arg × PEdge))
-    (els : PEdge) : (chain x ((w, e) :: t :: rest) els).run st = (chain x (t :: rest) els).run (chainSt st x w e) :=
-  rfl
-
-/-! ## Closing and opening blocks -/
-
-theorem grows_close {st : St} (ho : Open st) (t : PTerm) : Grows st (closeSt st t) where
-  next := Nat.le_refl _
-  fresh := Nat.le_refl _
-  done {j b} h := by
-    simp only [closeSt, NatMap.get?_insert]
-    rw [ite_eq_right (by intro e; subst e; rw [ho] at h; cases h)]
-    exact h
-  cur _ := .inr ⟨{ params := st.params, body := st.acc.reverse, term := t }, by simp [closeSt, NatMap.get?_insert],
-    rfl, List.prefix_refl _⟩
-
-theorem labels_close {st : St} (hl : Labels st) (t : PTerm) : Labels (closeSt st t) where
-  cur := hl.cur
-  done {j b} h := by
-    simp only [closeSt, NatMap.get?_insert] at h
-    split at h
-    · rename_i hj; subst hj; exact hl.cur
-    · exact hl.done h
-
-theorem not_open_close (st : St) (t : PTerm) : ¬ Open (closeSt st t) := by
-  simp [Open, closeSt, NatMap.get?_insert]
-
-theorem grows_chainSt {st : St} (_ : Labels st) (ho : Open st) (x w : Lir.Arg) (e : PEdge) :
-    Grows st (chainSt st x w e) where
-  next := by simp [chainSt, closeSt]
-  fresh := Nat.le_refl _
-  done {j b} h := by
-    simp only [chainSt, closeSt, NatMap.get?_insert]
-    rw [ite_eq_right (by intro e; subst e; rw [ho] at h; cases h)]
-    exact h
-  cur _ := .inr ⟨{ params := st.params, body := st.acc.reverse, term := .br .eq x w e (loc st.next) },
-    by simp [chainSt, closeSt, NatMap.get?_insert], rfl, List.prefix_refl _⟩
-
-theorem labels_chainSt {st : St} (hl : Labels st) (x w : Lir.Arg) (e : PEdge) : Labels (chainSt st x w e) where
-  cur := by simp [chainSt, closeSt]
-  done {j b} h := by
-    simp only [chainSt, closeSt, NatMap.get?_insert] at h
-    show j < st.next + 1
-    split at h
-    · have := hl.cur; omega
-    · have := hl.done h; omega
-
-theorem open_chainSt {st : St} (hl : Labels st) (x w : Lir.Arg) (e : PEdge) : Open (chainSt st x w e) := by
-  simp only [Open, chainSt, closeSt, NatMap.get?_insert]
-  rw [ite_eq_right (by have := hl.cur; omega)]
-  cases h : st.done.get? st.next with
-  | none => rfl
-  | some b => have := hl.done h; omega
-
-/-! ## Chains -/
-
-/-- A chain finishes every block it opens. -/
-theorem chain_grows {x : Lir.Arg} {els : PEdge} :
-    ∀ {tests : List (Lir.Arg × PEdge)} {st st' : St}, (chain x tests els).run st = .ok ((), st') → Labels st →
-      Open st → Grows st st' ∧ Labels st' ∧ ¬ Open st' ∧ st'.fresh = st.fresh
-  | [], st, st', h, hl, ho => by
-    rw [chain_nil_run] at h
-    cases h
-    exact ⟨grows_close ho _, labels_close hl _, not_open_close _ _, rfl⟩
-  | [(w, e)], st, st', h, hl, ho => by
-    rw [chain_one_run] at h
-    cases h
-    exact ⟨grows_close ho _, labels_close hl _, not_open_close _ _, rfl⟩
-  | (w, e) :: t :: rest, st, st', h, hl, ho => by
-    rw [chain_cons_run] at h
-    obtain ⟨hg, hl', ho', hf⟩ := chain_grows h (labels_chainSt hl x w e) (open_chainSt hl x w e)
-    exact ⟨(grows_chainSt hl ho x w e).trans hg, hl', ho', hf⟩
-
-/-- The labels a chain finishes: its first block's and new ones. -/
-def NewKeys (st st' : St) : Prop :=
-  ∀ {j : Nat} {b : PBlock}, st'.done.get? j = some b → st.done.get? j = some b ∨ j = st.cur ∨ st.next ≤ j
-
-theorem chain_keys {x : Lir.Arg} {els : PEdge} :
-    ∀ {tests : List (Lir.Arg × PEdge)} {st st' : St}, (chain x tests els).run st = .ok ((), st') →
-      NewKeys st st'
-  | [], st, st', h, j, b, hj => by
-    rw [chain_nil_run] at h
-    cases h
-    simp only [closeSt, NatMap.get?_insert] at hj
-    split at hj
-    · exact .inr (.inl (by assumption))
-    · exact .inl hj
-  | [(w, e)], st, st', h, j, b, hj => by
-    rw [chain_one_run] at h
-    cases h
-    simp only [closeSt, NatMap.get?_insert] at hj
-    split at hj
-    · exact .inr (.inl (by assumption))
-    · exact .inl hj
-  | (w, e) :: t :: rest, st, st', h, j, b, hj => by
-    rw [chain_cons_run] at h
-    rcases chain_keys h hj with hj | rfl | hj
-    · simp only [chainSt, closeSt, NatMap.get?_insert] at hj
-      split at hj
-      · exact .inr (.inl (by assumption))
-      · exact .inl hj
-    · exact .inr (.inr (by simp [chainSt]))
-    · exact .inr (.inr (by simp [chainSt, closeSt] at hj; omega))
-
-theorem chainOr_keys {x : Lir.Arg} {tests : List (Lir.Arg × PEdge)} {dd : Option PEdge} {st st' : St}
-    (h : (chainOr x tests dd).run st = .ok ((), st')) : NewKeys st st' := by
-  cases dd with
-  | some d => exact chain_keys h
-  | none =>
-    simp only [chainOr] at h
-    split at h
-    · exact chain_keys h
-    · have : (close .trap).run st = .ok ((), closeSt st .trap) := rfl
-      rw [this] at h
-      cases h
-      intro j b hj
-      simp only [closeSt, NatMap.get?_insert] at hj
-      split at hj
-      · exact .inr (.inl (by assumption))
-      · exact .inl hj
-
 /-- **A chain takes `chainPick`'s edge.** -/
 theorem chain_reaches {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Func} {off : Nat}
     {starts : NatMap Nat} {C : List PBlock} (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -253,24 +120,6 @@ theorem chain_reaches {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Fun
 
 /-! ## Chains with a default -/
 
-/-- The last element and the ones before it. -/
-theorem unsnoc_eq {α : Type} : ∀ {l : List α} {init : List α} {last : α}, unsnoc l = some (init, last) →
-    l = init ++ [last]
-  | [a], init, last, h => by simp [unsnoc] at h; obtain ⟨rfl, rfl⟩ := h; rfl
-  | a :: b :: l, init, last, h => by
-    simp only [unsnoc, Option.map_eq_some_iff, Prod.mk.injEq] at h
-    obtain ⟨⟨i, la⟩, hu, rfl, rfl⟩ := h
-    rw [unsnoc_eq hu]
-    rfl
-  | [], _, _, h => by simp [unsnoc] at h
-
-theorem unsnoc_none {α : Type} : ∀ {l : List α}, unsnoc l = none → l = []
-  | [], _ => rfl
-  | [a], h => by simp [unsnoc] at h
-  | a :: b :: l, h => by
-    simp only [unsnoc, Option.map_eq_none_iff] at h
-    exact absurd (unsnoc_none h) (by simp)
-
 /-- The edge `chainOr` takes: `none` for its `trap` (no tests, no default). -/
 def chainOrPick (wx : Word) (tests : List (Lir.Arg × PEdge)) : Option PEdge → Option PEdge
   | some d => some (chainPick wx tests d)
@@ -278,20 +127,6 @@ def chainOrPick (wx : Word) (tests : List (Lir.Arg × PEdge)) : Option PEdge →
     match unsnoc tests with
     | some (init, (_, last)) => some (chainPick wx init last)
     | none => none
-
-theorem chainOr_grows {x : Lir.Arg} {tests : List (Lir.Arg × PEdge)} {dd : Option PEdge} {st st' : St}
-    (h : (chainOr x tests dd).run st = .ok ((), st')) (hl : Labels st) (ho : Open st) :
-    Grows st st' ∧ Labels st' ∧ ¬ Open st' ∧ st'.fresh = st.fresh := by
-  cases dd with
-  | some d => exact chain_grows h hl ho
-  | none =>
-    simp only [chainOr] at h
-    split at h
-    · exact chain_grows h hl ho
-    · have : (close .trap).run st = .ok ((), closeSt st .trap) := rfl
-      rw [this] at h
-      cases h
-      exact ⟨grows_close ho _, labels_close hl _, not_open_close _ _, rfl⟩
 
 /-- **`chainOr` takes `chainOrPick`'s edge**, or traps where it has none. -/
 theorem chainOr_reaches {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Func} {off : Nat}

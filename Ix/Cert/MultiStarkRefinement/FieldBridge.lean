@@ -6,7 +6,7 @@ import Aiur.Library.Field.Goldilocks
 
 Refines every Goldilocks base-field and degree-2 extension operation in
 `Aiur.Library.Field.Goldilocks` and `MultiStark.Source.starkVerifier`
-onto `CertiFri.P3.{Goldilocks, GoldilocksExt}` and `Ix.Cert.MultiStark.{Fp, K}`:
+onto `Cryptix.CertiFRI.P3.{Goldilocks, GoldilocksExt}` and `Ix.Cert.MultiStark.{Fp, K}`:
 - `gl_val` / `gl_lt_p` / `gl_to_bytes` canonical 8-byte little-endian encoding & uniqueness,
 - `gl_inverse` and `eg_inverse` witness-constraint specifications (`x * (x*iv - 1) = 0 ∧ iv * (x*iv - 1) = 0`),
 - `eg_add`, `eg_sub`, `eg_neg`, `eg_mul`, `eg_div`, `eg_eq`, `ext_is_zero`,
@@ -20,7 +20,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 
 namespace Ix.Cert.MultiStarkRefinement
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. Canonical 8-Byte Little-Endian Goldilocks Encoding (`gl_val`, `gl_lt_p`, `gl_to_bytes`) -/
@@ -225,21 +225,21 @@ theorem eg_div_nonzero_spec {a b : K} {ninv : Fp}
   obtain ⟨hb_ne, hinv⟩ := eg_inv_nonzero_spec h
   exact ⟨hb_ne, by rw [hinv]⟩
 
-/-- `Pcs::eg3_add` refines `CertiFri.P3.GoldilocksExt3.add` in `K`. -/
+/-- `Pcs::eg3_add` refines `Cryptix.CertiFRI.P3.GoldilocksExt3.add` in `K`. -/
 theorem eg_add_refines (a b : EF) :
     (⟨baseToFp a.c0 + baseToFp b.c0, baseToFp a.c1 + baseToFp b.c1,
       baseToFp a.c2 + baseToFp b.c2⟩ : K) =
       extToModel (a.add b) :=
   (goldilocksExtRefines.map_add a b).symm
 
-/-- `Pcs::eg3_sub` refines `CertiFri.P3.GoldilocksExt3.sub` in `K`. -/
+/-- `Pcs::eg3_sub` refines `Cryptix.CertiFRI.P3.GoldilocksExt3.sub` in `K`. -/
 theorem eg_sub_refines (a b : EF) :
     (⟨baseToFp a.c0 - baseToFp b.c0, baseToFp a.c1 - baseToFp b.c1,
       baseToFp a.c2 - baseToFp b.c2⟩ : K) =
       extToModel (a.sub b) :=
   (goldilocksExtRefines.map_sub a b).symm
 
-/-- `Pcs::eg3_neg` refines `CertiFri.P3.GoldilocksExt3.neg` in `K`. -/
+/-- `Pcs::eg3_neg` refines `Cryptix.CertiFRI.P3.GoldilocksExt3.neg` in `K`. -/
 theorem eg_neg_refines (a : EF) :
     (⟨(0 : Fp) - baseToFp a.c0, (0 : Fp) - baseToFp a.c1, (0 : Fp) - baseToFp a.c2⟩ : K) =
       extToModel a.neg := by
@@ -248,7 +248,7 @@ theorem eg_neg_refines (a : EF) :
   ext <;> (simp only [extToModel, GoldilocksExt3.toModel, Fp3Model.neg_c0, Fp3Model.neg_c1,
     Fp3Model.neg_c2, zero_sub]; rfl)
 
-/-- `Pcs::eg3_mul` refines `CertiFri.P3.GoldilocksExt3.mul` in `K`. -/
+/-- `Pcs::eg3_mul` refines `Cryptix.CertiFRI.P3.GoldilocksExt3.mul` in `K`. -/
 theorem eg_mul_refines (a b : EF) :
     (⟨baseToFp a.c0 * baseToFp b.c0 + baseToFp a.c1 * baseToFp b.c2 + baseToFp a.c2 * baseToFp b.c1,
       baseToFp a.c0 * baseToFp b.c1 + baseToFp a.c1 * baseToFp b.c0 +
@@ -270,7 +270,7 @@ private lemma extToModel_mul (a b : EF) : extToModel (a.mul b) = extToModel a * 
 private lemma extToModel_inv (a : EF) : extToModel a.inv = (extToModel a)⁻¹ :=
   goldilocksExtRefines.map_inv a
 
-/-- `Pcs::eg3_div_nonzero` refines `CertiFri.P3.GoldilocksExt3.mul a b.inv` in `K`. -/
+/-- `Pcs::eg3_div_nonzero` refines `Cryptix.CertiFRI.P3.GoldilocksExt3.mul a b.inv` in `K`. -/
 theorem eg_div_refines (a b : EF) :
     extToModel a * (extToModel b)⁻¹ = extToModel (a.mul b.inv) := by
   rw [extToModel_mul, extToModel_inv]

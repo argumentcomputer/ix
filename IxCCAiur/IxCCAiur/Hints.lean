@@ -135,7 +135,7 @@ def dispatcherWithIxvmIO {F : Type} [NatCast F] (toNat : F → Nat)
     | "ixvm.io.tag", .tuple [.field ch, .tuple keyBs] =>
       match fieldListToNats toNat keyBs with
       | some bs =>
-        if bs.length == 32 then
+        if bs.length == 32 || bs.length == 64 then
           match streams.tags.find? (fun e => e.1 == toNat ch && e.2.1 == bs) with
           | some (_, _, tag) => .ok (.field (tag : F))
           | none => .error (.message "missing ixvm.io.tag entry")

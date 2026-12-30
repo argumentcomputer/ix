@@ -2,9 +2,12 @@ module
 
 public import IxCK.Kernel.Model.AxiomPin
 public import IxCK.Kernel.Model.BasisEq
+public import IxCK.Kernel.Model.BasisBlocks
+public import IxCK.Kernel.Model.BasisEmpty
 public import IxCK.Kernel.Model.BasisFalse
+public import IxCK.Kernel.Model.BasisQuot
+public import IxCK.Kernel.Model.Harvest
 public import IxCK.Kernel.Model.ThmVal
-public import IxCK.Kernel.Model.FoldBase
 
 public section
 

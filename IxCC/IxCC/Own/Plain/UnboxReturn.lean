@@ -36,10 +36,10 @@ open IxCC.Fir (Var FunId JoinId Arg Rhs Code Alt Fun Program CtorInfo)
 
 /-! ## Tuning bounds (untrusted oracle heuristics) -/
 
-def maxArity : Nat := 4
-def maxCalleeCost : Nat := 160
-def maxCallerSize : Nat := 1600
-def minProgGrowth : Nat := 4096
+def maxArity : Nat := 16
+def maxCalleeCost : Nat := 320
+def maxCallerSize : Nat := 1000
+def minProgGrowth : Nat := 8192
 
 /-! ## Basic variable, join-ID, and scope helpers -/
 

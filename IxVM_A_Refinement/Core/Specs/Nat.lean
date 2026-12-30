@@ -63,7 +63,7 @@ def natPrimOp : Ix.Kernel.Role → Option Nat
 /-- **The address `a` is bound to the `Nat` operation with code `o`, a role in force**, by the
 run's table (what `KernelWhnf::prim_family` reads before it dispatches: `role_index_of`'s binding
 and `role_of`'s group test). -/
-def NatOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def NatOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, natPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- **The `Int` primitive a role is**: its operation code in `KernelRoleSpec::role_prim_family`
@@ -82,7 +82,7 @@ def intPrimOp : Ix.Kernel.Role → Option Nat
   | _ => none
 
 /-- **The address `a` is bound to the `Int` operation with code `o`, a role in force.** -/
-def IntOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def IntOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, intPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- **The `String`/`Char` primitive a role is**: its operation code in family `2`, by role. -/
@@ -97,7 +97,7 @@ def strPrimOp : Ix.Kernel.Role → Option Nat
   | _ => none
 
 /-- **The address `a` is bound to the `String`/`Char` operation with code `o`, a role in force.** -/
-def StrOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def StrOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, strPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- **The `BitVec` primitive a role is**: its operation code in family `3`, by role. -/
@@ -107,7 +107,7 @@ def bvPrimOp : Ix.Kernel.Role → Option Nat
   | _ => none
 
 /-- **The address `a` is bound to the `BitVec` operation with code `o`, a role in force.** -/
-def BvOpAt (c : ScopedCtx) (a : Bytes.Address) (o : Nat) : Prop :=
+def BvOpAt (c : ScopedCtx) (a : Address64) (o : Nat) : Prop :=
   ∃ r, bvPrimOp r = some o ∧ c.t.addressOf? r = some (ixAddr a) ∧ c.inForce r
 
 /-- The signed integer represented by a sign bit `s ∈ {0, 1}` and magnitude `m : Nat`:
@@ -181,6 +181,12 @@ def divmod_256 : SpecFn := fun c args h r h' calls =>
     r = .tuple [.field (((ZMod.val x) % 256 : Nat) : F),
       .field (q + (((ZMod.val x) / 256 : Nat) : F))] ∧ h' = h
 
+/-- `klimbs_mul_nzb(a, b)`: `a * b` (helper called by `klimbs_mul` after stripping trailing zero
+limbs of `b`). -/
+def klimbs_mul_nzb : SpecFn := fun c args h r h' calls =>
+  ∀ a b, args = [a, b] → CoreGood c calls →
+    ∀ n m, RepLimbs h n a → RepLimbs h m b → RepLimbs h' (n * m) r
+
 /-- `klimbs_mul(a, b)`: `a * b` (not canonical: a zero factor can leave zero limbs). -/
 def klimbs_mul : SpecFn := fun c args h r h' calls =>
   ∀ a b, args = [a, b] → CoreGood c calls →
@@ -219,6 +225,11 @@ def klimbs_mod : SpecFn := fun c args h r h' calls =>
 def klimbs_gcd : SpecFn := fun c args h r h' calls =>
   ∀ a b, args = [a, b] → CoreGood c calls →
     ∀ n m, RepLimbs h n a → RepLimbs h m b → RepLimbs h' (Nat.gcd n m) r
+
+/-- `klimbs_div2(n)`: `(n / 2, n % 2)` by right-shifting each 64-bit limb by 1 bit. -/
+def klimbs_div2 : SpecFn := fun c args h r h' calls =>
+  ∀ a, args = [a] → CoreGood c calls → ∀ n, RepLimbs h n a →
+    ∃ q, r = .tuple [q, .field ((n % 2 : Nat) : F)] ∧ RepLimbs h' (n / 2) q
 
 /-- `klimbs_pow(base, exp)`: `base ^ exp`, at every exponent (square and multiply). -/
 def klimbs_pow : SpecFn := fun c args h r h' calls =>
@@ -817,9 +828,9 @@ def try_bitvec_dispatch : SpecFn := fun c args h r h' calls =>
 /-- The functions of the family. -/
 inductive Fn where
   | klimbs_succ | klimbs_add_carry | klimbs_add | klimbs_sub_borrow | klimbs_normalize
-  | klimbs_sub | klimbs_le | klimbs_dec | divmod_256 | klimbs_mul
+  | klimbs_sub | klimbs_le | klimbs_dec | divmod_256 | klimbs_mul_nzb | klimbs_mul
   | klimbs_mul_single | klimbs_is_zero | klimbs_div_mod | klimbs_div
-  | klimbs_mod | klimbs_gcd | klimbs_pow | klimbs_land | klimbs_lor | klimbs_xor_op
+  | klimbs_mod | klimbs_gcd | klimbs_div2 | klimbs_pow | klimbs_land | klimbs_lor | klimbs_xor_op
   | klimbs_shl | klimbs_shr
   | divide_grow | ordinary_div_mod
   | mk_bool | mk_nat_lit | np_apply_spine | lvls_empty | split_u32 | klimbs_from_g
@@ -852,6 +863,7 @@ def Fn.name : Fn → String
   | .klimbs_le => "KernelKlimbs::klimbs_le"
   | .klimbs_dec => "KernelKlimbs::klimbs_dec"
   | .divmod_256 => "KernelKlimbs::divmod_256"
+  | .klimbs_mul_nzb => "KernelKlimbs::klimbs_mul_nzb"
   | .klimbs_mul => "KernelKlimbs::klimbs_mul"
   | .klimbs_mul_single => "KernelKlimbs::klimbs_mul_single"
   | .klimbs_is_zero => "KernelKlimbs::klimbs_is_zero"
@@ -859,6 +871,7 @@ def Fn.name : Fn → String
   | .klimbs_div => "KernelKlimbs::klimbs_div"
   | .klimbs_mod => "KernelKlimbs::klimbs_mod"
   | .klimbs_gcd => "KernelKlimbs::klimbs_gcd"
+  | .klimbs_div2 => "KernelKlimbs::klimbs_div2"
   | .klimbs_pow => "KernelKlimbs::klimbs_pow"
   | .klimbs_land => "KernelKlimbs::klimbs_land"
   | .klimbs_lor => "KernelKlimbs::klimbs_lor"
@@ -941,6 +954,7 @@ def Fn.spec : Fn → SpecFn
   | .klimbs_le => Specs.Nat.klimbs_le
   | .klimbs_dec => Specs.Nat.klimbs_dec
   | .divmod_256 => Specs.Nat.divmod_256
+  | .klimbs_mul_nzb => Specs.Nat.klimbs_mul_nzb
   | .klimbs_mul => Specs.Nat.klimbs_mul
   | .klimbs_mul_single => Specs.Nat.klimbs_mul_single
   | .klimbs_is_zero => Specs.Nat.klimbs_is_zero
@@ -948,6 +962,7 @@ def Fn.spec : Fn → SpecFn
   | .klimbs_div => Specs.Nat.klimbs_div
   | .klimbs_mod => Specs.Nat.klimbs_mod
   | .klimbs_gcd => Specs.Nat.klimbs_gcd
+  | .klimbs_div2 => Specs.Nat.klimbs_div2
   | .klimbs_pow => Specs.Nat.klimbs_pow
   | .klimbs_land => Specs.Nat.klimbs_land
   | .klimbs_lor => Specs.Nat.klimbs_lor

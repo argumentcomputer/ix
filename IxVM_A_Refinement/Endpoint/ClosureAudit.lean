@@ -63,8 +63,8 @@ def proofClosure (env : Environment) (root : Name) : Except String (Array Consta
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def escapes : List Name :=
-  [``sorryAx, ``Lean.ofReduceBool, ``Lean.ofReduceNat, ``Lean.trustCompiler, ``Lean.reduceBool,
-   ``Lean.reduceNat]
+  [``sorryAx, `Lean.ofReduceBool, `Lean.ofReduceNat, `Lean.trustCompiler, `Lean.reduceBool,
+   `Lean.reduceNat]
 
 def isUnsafeConst : ConstantInfo → Bool
   | .axiomInfo v => v.isUnsafe
@@ -162,7 +162,7 @@ example {calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {E₀ : Ixon
       {h h' : Aiur.Heap IxVM_A.F} {cs : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)},
       i + refs.length < 8589934592 →
       IxVM.Refinement.Claim.RCLimRep t bAddr lim h rc →
-      Aiur.Library.List.RepList IxVM.Refinement.Obs.Names.«Lists::Node<&[Field; 32]>»
+      Aiur.Library.List.RepList IxVM.Refinement.Obs.Names.«Lists::Node<&[Field; 64]>»
         IxVM.Refinement.Claim.RepAddrElem h refs rp →
       IxVM.Refinement.Claim.RepSortedIdxFrom h idxs i used →
       Aiur.Generic.SourceSemantics.ObsFn IxVM.Refinement.Obs.W "KernelClaim::assert_safe_used_refs"

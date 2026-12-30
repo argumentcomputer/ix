@@ -53,9 +53,9 @@ theorem few_not_multi {c : Core.Ctx} {B : _root_.Address} (hm : MultiAt c.E B)
 /-- An observation of `block_is_modeled` with the run's goodness gives `NativeAt` when it answers
 `0`. -/
 theorem nativeAt_of_obs {c : Core.Ctx} {bq : SourceValue F} {h h' : Heap F}
-    {cs : List (Call F)} {b : Bytes.Address}
+    {cs : List (Call F)} {b : Address64}
     (ev : ObsFn Core.W "KernelModeled::block_is_modeled" [bq] h (.field 0) h' cs)
-    (hg : Core.Good c cs) (hb : Bytes.RepAddressRef Core.addrTy h b bq) :
+    (hg : Core.Good c cs) (hb : RepAddress64Ref Core.addrTy h b bq) :
     NativeAt c.E (Core.ixAddr b) :=
   ⟨bq, h, h', cs, b, ev, hg.1, hg.2, hb, rfl⟩
 
@@ -79,10 +79,10 @@ theorem modeledAt_of_multi (hinv : Decl.PrefixInv.{u} E t lim env) {B : _root_.A
 /-- **At a block of two or more inductives no good run answers `block_is_multi = 0`.** -/
 theorem multi_not_zero (hinv : Decl.PrefixInv.{u} E t lim env) {B : _root_.Address}
     (hm : MultiAt E B) {bq : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {bb : Bytes.Address}
+    {bb : Address64}
     (ev : ObsFn Core.W "KernelModeled::block_is_multi" [bq] h (.field 0) h' cs)
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbd : Bounded cs)
-    (hrep : Bytes.RepAddressRef Core.addrTy h bb bq) (hB : Core.ixAddr bb = B) : False := by
+    (hrep : RepAddress64Ref Core.addrTy h bb bq) (hB : Core.ixAddr bb = B) : False := by
   obtain ⟨cb, ms, hrec, hms, h2⟩ := hm
   have hspec := Core.Registry.spec _ (Core.scoped_steps _ hinv.scopedCoreFacts) _ _ _ _ _ _ ev
     (.callees .block_is_multi) rfl
@@ -109,10 +109,10 @@ structure NestedGate (E : Ixon.Env) (B : _root_.Address) (ind : Ixon.Inductive) 
   noUnit : ind.indices.toNat = 0 → ind.ctors.size = 1 →
     ∀ ct, ind.ctors[0]? = some ct → ct.fields.toNat ≠ 0
   recursive : ind.ctors.size = 1 →
-    ∀ (sp v : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (s : Bytes.Address),
+    ∀ (sp v : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (s : Address64),
       ObsFn Core.W "KernelWhnf::struct_is_rec" [sp] h v h' cs →
       ¬ View.HashedCollision { env := E } [] cs → Bounded cs →
-      Bytes.RepAddressRef Core.addrTy h s sp → Core.ixAddr s = Core.iprjAddr B 0 → v = .field 1
+      RepAddress64Ref Core.addrTy h s sp → Core.ixAddr s = Core.iprjAddr B 0 → v = .field 1
 
 /-- **The block's shape on the constructors-only route**: two or more inductive types, or one
 inductive type with the facts `NestedGate` names. -/

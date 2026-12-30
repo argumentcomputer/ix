@@ -17,7 +17,7 @@ set_option autoImplicit false
 
 namespace WireBridge
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- The coordinates of a list of cubic-extension elements. -/
 def coords3 (xs : List GoldilocksExt3) : List Goldilocks :=

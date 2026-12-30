@@ -36,9 +36,9 @@ theorem numeric_selectBorrowed_reachable (H : Own.Heap nc) (external : Nat → N
     ∀ (bs : List Bool) (numbers : List Nat) (v : Own.RVal),
       v ∈ Own.Plain.selectBorrowedVals bs (Own.litArgs numbers) →
       Own.Plain.ReachableFrom H external v
-  | [], [], _, hv => by simp [Own.Plain.selectBorrowedVals, Own.litArgs] at hv
-  | [], _ :: _, _, hv => by simp [Own.Plain.selectBorrowedVals, Own.litArgs] at hv
-  | _ :: _, [], _, hv => by simp [Own.Plain.selectBorrowedVals, Own.litArgs] at hv
+  | [], [], _, hv => by simp [Own.litArgs] at hv
+  | [], _ :: _, _, hv => by simp [Own.litArgs] at hv
+  | _ :: _, [], _, hv => by simp [Own.litArgs] at hv
   | false :: bs, _ :: numbers, v, hv =>
     numeric_selectBorrowed_reachable H external bs numbers v
       (by simpa [Own.Plain.selectBorrowedVals, Own.litArgs] using hv)

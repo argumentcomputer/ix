@@ -9,12 +9,18 @@ import Std.Sync.Mutex
 
 public section
 
+/-- Semantic release version of `ix` (`0.6.0`). -/
+def Ix.releaseVersion : String := "0.6.0"
+
+/-- Release codename (`0.5` Archimedes → `0.6` Bourbaki → `0.7` Gauss → `0.8` Dedekind → `0.9` Euler → ...). -/
+def Ix.releaseCodename : String := "Bourbaki"
+
 /-- The `ix` tool version string, `<lean version>|<ix version>` — e.g.
-    `4.34.1|0.5.0`. Printed by `ix --version` and recorded in
+    `4.37.1|0.6.0`. Printed by `ix --version` and recorded in
     `ix compile --report`; external consumers gate their toolchain match
     on the Lean half, so keep the format stable. -/
 def Ix.versionString : String :=
-  s!"{Lean.versionString}|0.5.0"
+  s!"{Lean.versionString}|{Ix.releaseVersion}"
 
 def compareList [Ord α] : List α -> List α -> Ordering
 | a::as, b::bs => match compare a b with
@@ -285,7 +291,8 @@ def Environment.getDelta (env : Environment)
 
 def Environment.getConstMap (env : Environment)
   : Std.HashMap Name ConstantInfo :=
-  env.constants.map₁.filter (fun n _ => !n.isInternal)
+  env.constants.map₁.fold (init := {}) fun acc n ci =>
+    if !n.isInternal then acc.insert n ci else acc
 
 /--
 Sets the directories where `olean` files can be found.
@@ -465,7 +472,7 @@ where
     all.foldlM (init := acc) fun acc name => do
       if (← get).contains name then pure acc
       else
-        let const := consts.find! name
+        let const := (consts.find? name).get!
         collectDependenciesAux const consts $ (name, const) :: acc
   goExpr (consts : Lean.ConstMap) (acc : ConstList) : Lean.Expr → CollectM ConstList
     | .bvar _ | .fvar _ | .mvar _ | .sort _ | .lit _ => pure acc
@@ -473,7 +480,7 @@ where
       let visited ← get
       if visited.contains name then pure acc
       else
-        let const := consts.find! name
+        let const := (consts.find? name).get!
         collectDependenciesAux const consts $ (name, const) :: acc
     | .app f a => do
       let acc ← goExpr consts acc f
@@ -488,7 +495,7 @@ where
     | .mdata _ e | .proj _ _ e => goExpr consts acc e
 
 def collectDependencies (name : Lean.Name) (consts : Lean.ConstMap) : ConstList :=
-  let const := consts.find! name
+  let const := (consts.find? name).get!
   let (constList, _) := collectDependenciesAux const consts [(name, const)] default
   constList
 

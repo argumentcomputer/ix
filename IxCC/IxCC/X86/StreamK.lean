@@ -321,10 +321,36 @@ def instructionMatchesK (w : WalkK) (rest : List UInt8) (offset size : Nat) (ins
   | .chain first parts => rowsMatchK rest (first :: parts)
   | _ => decodesK rest (Encode.instructionOperation instruction) size
 
+/-- Exact byte-slice match over the remaining text list. -/
+def bytesMatchRestK : List UInt8 → List UInt8 → Bool
+  | _, [] => true
+  | a :: rest, b :: bs => a == b && bytesMatchRestK rest bs
+  | [], _ :: _ => false
+
+theorem bytesMatchRestK_eq (text : ByteArray) :
+    ∀ (offset : Nat) (bs : List UInt8),
+      bytesMatchRestK (text.data.toList.drop offset) bs = bytesMatchList text offset bs
+  | offset, [] => by cases text.data.toList.drop offset <;> rfl
+  | offset, b :: bs => by
+      simp only [bytesMatchList]
+      cases h : text.data[offset]? with
+      | none =>
+          have hge : text.data.size ≤ offset := Array.getElem?_eq_none_iff.mp h
+          rw [List.drop_eq_nil_of_le (by simpa using hge)]
+          rfl
+      | some a =>
+          have hlt : offset < text.data.size := (Array.getElem?_eq_some_iff.mp h).1
+          have hval : text.data.toList[offset]'(by simpa using hlt) = a := by
+            have := (Array.getElem?_eq_some_iff.mp h).2
+            simpa using this
+          rw [List.drop_eq_getElem_cons (by simpa using hlt), hval]
+          simp only [bytesMatchRestK, bytesMatchRestK_eq text (offset + 1) bs]
+
 /-- `terminatorMatches`, where `rest` is the text from `offset` on. -/
 def terminatorMatchesK (w : WalkK) (rest : List UInt8) (offset : Nat) : Terminator → Bool
   | .jump target | .tailCall target => targetsK w rest offset .jump 5 target
   | .ret => decodesK rest .ret 1
+  | .externBlob k => bytesMatchRestK rest k.bytesList
   | .branch producer args condition yes no .rel32 =>
       let size := (Encode.encodeList producer args).length
       decodesK rest (.op producer args) size &&
@@ -647,6 +673,7 @@ theorem terminatorMatchesK_eq {w : WalkK} {program : Program} (fits : w.Fits pro
   | jump target => exact targetsK_eq fits text offset _ 5 target
   | tailCall target => exact targetsK_eq fits text offset _ 5 target
   | ret => exact decodesK_eq text offset _ 1
+  | externBlob k => exact bytesMatchRestK_eq text offset k.bytesList
   | branch producer args condition yes no reach =>
     cases reach <;> unfold terminatorMatchesK terminatorMatches <;>
       simp only [List.drop_drop, ← Nat.add_assoc] <;>

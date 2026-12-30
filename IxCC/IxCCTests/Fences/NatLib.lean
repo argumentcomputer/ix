@@ -29,28 +29,28 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatLib.subBorrow64_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.NatLib.subBorrow64_spec
 
-/-- info: 'IxCC.NatLib.mulWide64_spec' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.mulWide64_spec' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatLib.mulWide64_spec
 
-/-- info: 'IxCC.NatLib.divWide64_fst' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.divWide64_fst' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatLib.divWide64_fst
 
-/-- info: 'IxCC.NatLib.divWide64_snd' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.divWide64_snd' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatLib.divWide64_snd
 
-/-- info: 'IxCC.NatLib.divWide64_spec' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.divWide64_spec' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatLib.divWide64_spec
 
 /-- info: 'IxCC.NatLib.clz64_zero' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.NatLib.clz64_zero
 
-/-- info: 'IxCC.NatLib.clz64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.clz64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.clz64_spec
 
-/-- info: 'IxCC.NatLib.clz64_shift_norm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.clz64_shift_norm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.clz64_shift_norm
 
-/-- info: 'IxCC.NatLib.mulAddCarry64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.mulAddCarry64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.mulAddCarry64_spec
 
 /-! ### Basic (14 fences) -/
@@ -67,7 +67,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatLib.wf_normalize' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.wf_normalize
 
-/-- info: 'IxCC.NatLib.toNat_normalize' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.toNat_normalize' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.toNat_normalize
 
 /-- info: 'IxCC.NatLib.normalize_of_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -76,25 +76,25 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatLib.wf_ofUInt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.wf_ofUInt64
 
-/-- info: 'IxCC.NatLib.toNat_ofUInt64' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.toNat_ofUInt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.toNat_ofUInt64
 
 /-- info: 'IxCC.NatLib.wf_ofSmall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.wf_ofSmall
 
-/-- info: 'IxCC.NatLib.toNat_ofSmall' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.toNat_ofSmall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.toNat_ofSmall
 
-/-- info: 'IxCC.NatLib.wf_ofNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.wf_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.wf_ofNat
 
-/-- info: 'IxCC.NatLib.toNat_ofNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.toNat_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.toNat_ofNat
 
 /-- info: 'IxCC.NatLib.toSmall?_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.toSmall?_spec
 
-/-- info: 'IxCC.NatLib.testBit_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatLib.testBit_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.testBit_toNat
 
 /-! ### Representation primitives `toLimbs` / `ofLimbs` (`IxCC.Nat.Rep`, 54 fences) -/
@@ -126,61 +126,61 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatRep.limbsFuel_succ_of_ne' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsFuel_succ_of_ne
 
-/-- info: 'IxCC.NatRep.div_limbBase_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.div_limbBase_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.div_limbBase_le
 
-/-- info: 'IxCC.NatRep.natOfLimbs_limbsFuel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.natOfLimbs_limbsFuel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.natOfLimbs_limbsFuel
 
 /-- info: 'IxCC.NatRep.limbsFuel_lt' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsFuel_lt
 
-/-- info: 'IxCC.NatRep.limbsFuel_ne_nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsFuel_ne_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsFuel_ne_nil
 
-/-- info: 'IxCC.NatRep.limbsFuel_getLast' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsFuel_getLast' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsFuel_getLast
 
-/-- info: 'IxCC.NatRep.canonical_limbsFuel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.canonical_limbsFuel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.canonical_limbsFuel
 
-/-- info: 'IxCC.NatRep.natOfLimbs_pos' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.natOfLimbs_pos' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.natOfLimbs_pos
 
 /-- info: 'IxCC.NatRep.canonical_tail' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.NatRep.canonical_tail
 
-/-- info: 'IxCC.NatRep.limbsFuel_natOfLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsFuel_natOfLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsFuel_natOfLimbs
 
-/-- info: 'IxCC.NatRep.limbsBijection' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsBijection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsBijection
 
-/-- info: 'IxCC.NatRep.natOfLimbs_limbsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.natOfLimbs_limbsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.natOfLimbs_limbsOf
 
-/-- info: 'IxCC.NatRep.canonical_limbsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.canonical_limbsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.canonical_limbsOf
 
-/-- info: 'IxCC.NatRep.limbsOf_natOfLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsOf_natOfLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsOf_natOfLimbs
 
-/-- info: 'IxCC.NatRep.limbsFuel_eq_limbsOf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsFuel_eq_limbsOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsFuel_eq_limbsOf
 
 /-- info: 'IxCC.NatRep.limbsOf_zero' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsOf_zero
 
-/-- info: 'IxCC.NatRep.limbsOf_of_ne' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.limbsOf_of_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbsOf_of_ne
 
-/-- info: 'IxCC.NatRep.natOfLimbs_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.natOfLimbs_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.natOfLimbs_inj
 
-/-- info: 'IxCC.NatRep.natOfLimbs_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.natOfLimbs_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.natOfLimbs_lt
 
-/-- info: 'IxCC.NatRep.le_natOfLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.le_natOfLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.le_natOfLimbs
 
 /-- info: 'IxCC.NatRep.toLimbsFuel_zero' does not depend on any axioms -/
@@ -207,7 +207,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatRep.map_ofNat_map_toNat' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.map_ofNat_map_toNat
 
-/-- info: 'IxCC.NatRep.toLimbs_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.toLimbs_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.toLimbs_spec
 
 /-- info: 'IxCC.NatRep.ofLimbs_mk_nil' does not depend on any axioms -/
@@ -225,34 +225,34 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatRep.limbs_lt' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.limbs_lt
 
-/-- info: 'IxCC.NatRep.canonical_toLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.canonical_toLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.canonical_toLimbs
 
-/-- info: 'IxCC.NatRep.ofLimbs_toLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.ofLimbs_toLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.ofLimbs_toLimbs
 
-/-- info: 'IxCC.NatRep.toLimbs_ofLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.toLimbs_ofLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.toLimbs_ofLimbs
 
-/-- info: 'IxCC.NatRep.toLimbs_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.toLimbs_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.toLimbs_inj
 
 /-- info: 'IxCC.NatRep.toLimbs_zero' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.NatRep.toLimbs_zero
 
-/-- info: 'IxCC.NatRep.toList_toLimbs_of_ne' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.toList_toLimbs_of_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.toList_toLimbs_of_ne
 
-/-- info: 'IxCC.NatRep.lt_pow_size_toLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.lt_pow_size_toLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.lt_pow_size_toLimbs
 
-/-- info: 'IxCC.NatRep.pow_size_toLimbs_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.pow_size_toLimbs_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.pow_size_toLimbs_le
 
-/-- info: 'IxCC.NatRep.size_toLimbs_le_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.size_toLimbs_le_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.size_toLimbs_le_iff
 
-/-- info: 'IxCC.NatRep.toLimbs_eqn' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatRep.toLimbs_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatRep.toLimbs_eqn
 
 /-- info: 'IxCC.NatRep.ofLimbs_nil_eqn' does not depend on any axioms -/
@@ -266,28 +266,28 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatEntry.getLimb_mk_cons_zero' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.NatEntry.getLimb_mk_cons_zero
 
-/-- info: 'IxCC.NatEntry.getLimb_mk_cons_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.getLimb_mk_cons_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.getLimb_mk_cons_succ
 
-/-- info: 'IxCC.NatEntry.toNatPrefix_mk_cons' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.toNatPrefix_mk_cons' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.toNatPrefix_mk_cons
 
-/-- info: 'IxCC.NatEntry.toNat_mk_cons' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.toNat_mk_cons' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.toNat_mk_cons
 
-/-- info: 'IxCC.NatEntry.ofLimbs_eq_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.ofLimbs_eq_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.ofLimbs_eq_toNat
 
-/-- info: 'IxCC.NatEntry.toLimbsFuel_eq_ofNatLoop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.toLimbsFuel_eq_ofNatLoop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.toLimbsFuel_eq_ofNatLoop
 
-/-- info: 'IxCC.NatEntry.toLimbs_eq_ofNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.toLimbs_eq_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.toLimbs_eq_ofNat
 
-/-- info: 'IxCC.NatEntry.wf_toLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.wf_toLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.wf_toLimbs
 
-/-- info: 'IxCC.NatEntry.toNat_toLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.toNat_toLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.toNat_toLimbs
 
 /-- info: 'IxCC.NatEntry.toLimbs_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -299,19 +299,19 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatEntry.canonical_of_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.canonical_of_wf
 
-/-- info: 'IxCC.NatEntry.wf_of_canonical' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.wf_of_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.wf_of_canonical
 
 /-- info: 'IxCC.NatEntry.wf_iff_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.wf_iff_canonical
 
-/-- info: 'IxCC.NatEntry.add_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.add_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.add_eq
 
-/-- info: 'IxCC.NatEntry.sub_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.sub_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.sub_eq
 
-/-- info: 'IxCC.NatEntry.pred_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.pred_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.pred_eq
 
 /-- info: 'IxCC.NatEntry.mul_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -329,40 +329,40 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatEntry.gcd_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.gcd_eq
 
-/-- info: 'IxCC.NatEntry.cmp_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.cmp_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.cmp_eq
 
-/-- info: 'IxCC.NatEntry.beq_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.beq_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.beq_eq
 
-/-- info: 'IxCC.NatEntry.ble_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.ble_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.ble_eq
 
-/-- info: 'IxCC.NatEntry.blt_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.blt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.blt_eq
 
-/-- info: 'IxCC.NatEntry.land_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.land_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.land_eq
 
-/-- info: 'IxCC.NatEntry.lor_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.lor_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.lor_eq
 
-/-- info: 'IxCC.NatEntry.xor_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.xor_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.xor_eq
 
-/-- info: 'IxCC.NatEntry.shiftLeft_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.shiftLeft_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.shiftLeft_eq
 
-/-- info: 'IxCC.NatEntry.shiftLeft_eq_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.shiftLeft_eq_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.shiftLeft_eq_mul
 
-/-- info: 'IxCC.NatEntry.shiftRight_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.shiftRight_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.shiftRight_eq
 
-/-- info: 'IxCC.NatEntry.shiftRight_eq_div' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.shiftRight_eq_div' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.shiftRight_eq_div
 
-/-- info: 'IxCC.NatEntry.log2_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.log2_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.log2_eq
 
 /-- info: 'IxCC.NatEntry.toDecimal_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -385,7 +385,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatEntry.mod_eq_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.mod_eq_sem
 
-/-- info: 'IxCC.NatEntry.shiftRight_eq_sem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.NatEntry.shiftRight_eq_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.shiftRight_eq_sem
 
 /-- info: 'IxCC.NatEntry.primEntry_eq_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -397,7 +397,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatEntry.primEntry_isSome' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatEntry.primEntry_isSome
 
-/-- info: 'IxCC.NatEntry.primEntryName_isSome' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatEntry.primEntryName_isSome' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatEntry.primEntryName_isSome
 
 /-! ### `IxCC.NatLib.Bootstrap` `LimbOps` Word Equation Fences -/
@@ -405,10 +405,10 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.NatLib.Bootstrap.clz64_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.NatLib.Bootstrap.clz64_eqn
 
-/-- info: 'IxCC.NatLib.Bootstrap.mulWide64_eqn' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.Bootstrap.mulWide64_eqn' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatLib.Bootstrap.mulWide64_eqn
 
-/-- info: 'IxCC.NatLib.Bootstrap.divWide64_eqn' depends on axioms: [propext] -/
+/-- info: 'IxCC.NatLib.Bootstrap.divWide64_eqn' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.NatLib.Bootstrap.divWide64_eqn
 
 /-- info: 'IxCC.NatLib.Bootstrap.addCarry64_eqn' depends on axioms: [propext] -/
@@ -464,33 +464,33 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Rt.readbackBig_nat_eq_readback_of_odd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readbackBig_nat_eq_readback_of_odd
 
-/-- info: 'IxCC.Rt.readWordsList_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.readWordsList_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readWordsList_congr
 
-/-- info: 'IxCC.Rt.readbackNatWord_congr_read64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.readbackNatWord_congr_read64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readbackNatWord_congr_read64
 
-/-- info: 'IxCC.Rt.readbackBig_congr_read64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.readbackBig_congr_read64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readbackBig_congr_read64
 
 /-! ### `IxCC.Rt.NatCells.Cell` Kernel-Evaluable `.rodata` `*K` & Readback Equivalence Fences -/
 
-/-- info: 'IxCC.Rt.NatCells.encodeStaticLimbArrayK_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.NatCells.encodeStaticLimbArrayK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.encodeStaticLimbArrayK_eq
 
-/-- info: 'IxCC.Rt.NatCells.encodeNatLibLiteralK_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.NatCells.encodeNatLibLiteralK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.encodeNatLibLiteralK_eq
 
-/-- info: 'IxCC.Rt.NatCells.addNatLibLiteralK_toRodataTable' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.NatCells.addNatLibLiteralK_toRodataTable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.addNatLibLiteralK_toRodataTable
 
-/-- info: 'IxCC.Rt.NatCells.readWordsList_eq_readWordsRange' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.NatCells.readWordsList_eq_readWordsRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.readWordsList_eq_readWordsRange
 
-/-- info: 'IxCC.Rt.NatCells.limbsToNatList_eq_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.NatCells.limbsToNatList_eq_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.limbsToNatList_eq_toNat
 
-/-- info: 'IxCC.Rt.NatCells.isCanonicalLimbsList_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.NatCells.isCanonicalLimbsList_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.isCanonicalLimbsList_iff
 
 /-- info: 'IxCC.Rt.NatCells.isCanonicalLimbsList_eq_isCanonicalNatCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -502,8 +502,8 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Rt.NatCells.NatVal.readbackBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.NatCells.NatVal.readbackBig
 
-/-- info: 'IxCC.Rt.readbackBig_arr_even' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.readbackBig_arr_even' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readbackBig_arr_even
 
-/-- info: 'IxCC.Rt.readbackBig_arr_odd' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.readbackBig_arr_odd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.readbackBig_arr_odd

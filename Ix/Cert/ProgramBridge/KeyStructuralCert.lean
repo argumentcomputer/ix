@@ -20,7 +20,7 @@ Zero `sorry`, zero `admit`, zero custom axioms, zero `native_decide`, zero `bv_d
 
 namespace Ix.Cert.ProgramBridge.KeyStructuralCert
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark
 
 /-- Bundle of all verifying-key structural, admissibility, wire-roundtrip, and verify-time

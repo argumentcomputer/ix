@@ -489,12 +489,12 @@ def compileClaims (a : Assert) : IO String := do
       CompilePolicy.ofUInt8? 3 == none)
     "CompilePolicy: wire tag round-trip"
   let vecClaim : CompileClaim := {
-    env := ⟨ByteArray.mk (Array.replicate 32 0x11), by decide⟩
+    env := ⟨ByteArray.mk (Array.replicate 64 0x11), by decide⟩
     roleTable := none
-    target := ⟨ByteArray.mk (Array.replicate 32 0x22), by decide⟩
+    target := ⟨ByteArray.mk (Array.replicate 64 0x22), by decide⟩
     policy := .plainRc
     abiArity := 3
-    elfHash := ⟨ByteArray.mk (Array.replicate 32 0x33), by decide⟩
+    elfHash := ⟨ByteArray.mk (Array.replicate 64 0x33), by decide⟩
   }
   -- The claim names the role table (`roleTable`, validator `07`). ix's `Tests/Ix/Claim.lean`
   -- pins the same vectors: `00` after `env` for an unbound environment, `01` and the
@@ -502,45 +502,45 @@ def compileClaims (a : Assert) : IO String := do
   -- table) is refused.
   let expectedVecBytes : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++
-      Array.replicate 32 0x11 ++ #[0x00] ++
-      Array.replicate 32 0x22 ++
+      Array.replicate 64 0x11 ++ #[0x00] ++
+      Array.replicate 64 0x22 ++
       #[0x02, 0x03] ++
-      Array.replicate 32 0x33)
+      Array.replicate 64 0x33)
   let boundVecClaim : CompileClaim :=
-    { vecClaim with roleTable := some ⟨ByteArray.mk (Array.replicate 32 0x44), by decide⟩ }
+    { vecClaim with roleTable := some ⟨ByteArray.mk (Array.replicate 64 0x44), by decide⟩ }
   let expectedBoundVecBytes : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++
-      Array.replicate 32 0x11 ++ #[0x01] ++ Array.replicate 32 0x44 ++
-      Array.replicate 32 0x22 ++
+      Array.replicate 64 0x11 ++ #[0x01] ++ Array.replicate 64 0x44 ++
+      Array.replicate 64 0x22 ++
       #[0x02, 0x03] ++
-      Array.replicate 32 0x33)
+      Array.replicate 64 0x33)
   let formerVecBytes : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x06] ++
-      Array.replicate 32 0x11 ++
-      Array.replicate 32 0x22 ++
+      Array.replicate 64 0x11 ++
+      Array.replicate 64 0x22 ++
       #[0x02, 0x03] ++
-      Array.replicate 32 0x33)
+      Array.replicate 64 0x33)
   expect a (vecClaim.toClaimBytes == expectedVecBytes &&
-      vecClaim.toClaimBytes.size == 103 &&
+      vecClaim.toClaimBytes.size == 199 &&
       CompileClaim.ofClaimBytes vecClaim.toClaimBytes == some vecClaim &&
       CompileClaim.ofPayloadBytes vecClaim.toPayloadBytes == some vecClaim)
-    "CompileClaim: deterministic 103-byte wire vector (#[0xE8, 0x05, 0x04, 0x07, ...], no role table) and roundtrip"
+    "CompileClaim: deterministic 199-byte wire vector (#[0xE8, 0x05, 0x04, 0x07, ...], no role table) and roundtrip"
   expect a (boundVecClaim.toClaimBytes == expectedBoundVecBytes &&
-      boundVecClaim.toClaimBytes.size == 135 &&
+      boundVecClaim.toClaimBytes.size == 263 &&
       CompileClaim.ofClaimBytes boundVecClaim.toClaimBytes == some boundVecClaim &&
       CompileClaim.ofPayloadBytes boundVecClaim.toPayloadBytes == some boundVecClaim)
-    "CompileClaim: deterministic 135-byte wire vector with a role table, and roundtrip"
+    "CompileClaim: deterministic 263-byte wire vector with a role table, and roundtrip"
   expect a (CompileClaim.ofClaimBytes formerVecBytes == none &&
       CompileClaim.ofClaimBytes (formerVecBytes.set! 3 0x07) == none &&
       CompileClaim.ofClaimBytes (expectedVecBytes.set! 3 0x06) == none &&
-      CompileClaim.ofClaimBytes (expectedVecBytes.set! 36 0x02) == none)
+      CompileClaim.ofClaimBytes (expectedVecBytes.set! 68 0x02) == none)
     "CompileClaim: the former format (validator 06, no role table), either header over the other payload, and an invalid role-table tag are refused"
   -- `abiArity` is ix's `N0` code. ix's `Tests/Ix/Claim.lean` pins the same
   -- vectors: one byte below 128, then the TagN rungs; `80 80` is 256 (IxCC's former
   -- Tag0 spelling of 128); the invalid code `C4` and the code of `2 ^ 64` are refused.
   let arityClaimBytes (arity : List UInt8) : ByteArray :=
-    ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++ Array.replicate 32 0x11 ++ #[0x00] ++
-      Array.replicate 32 0x22 ++ #[0x02] ++ arity.toArray ++ Array.replicate 32 0x33)
+    ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++ Array.replicate 64 0x11 ++ #[0x00] ++
+      Array.replicate 64 0x22 ++ #[0x02] ++ arity.toArray ++ Array.replicate 64 0x33)
   let arityVectors : List (Nat × List UInt8) := [
     (0, [0x00]), (5, [0x05]), (6, [0x06]), (127, [0x7F]), (128, [0x80, 0x00]),
     (256, [0x80, 0x80]), (16511, [0xBF, 0xFF]), (16512, [0xC0, 0x00, 0x00]),
@@ -708,12 +708,51 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
   let in3Path : FilePath := "fixtures/annotations/IN3P.ixe"
   let in3Ixe := in3Path.toString
   let in3Inp ← ingressFile in3Path []
-  -- `--isa avx512` is refused on Mode `0x03` (`--nat-cells --embed-cert`), never silently folded to `.modern`.
+  -- `--isa avx512 --exe` emits and self-verifies a Mode `0x04` `.ix.cert` carrying `IsaTarget` + `requiredFeatures`.
+  let m04Exe := w / "in3.avx512.m04.exe"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "--isa", "avx512",
-    "--exe", (w / "in3.avx512.exe").toString]
-  expectEq a code 2 s!"IN3 --nat-cells --isa avx512 --embed-cert: expected exit 2 ({msg})"
-  expect a (has msg "Mode 0x03" && has msg "--isa base" && has msg "--isa modern")
-    s!"IN3 --nat-cells --isa avx512 refusal message: {msg}"
+    "--exe", m04Exe.toString]
+  expectEq a code 0 s!"IN3 --nat-cells --isa avx512 Mode 0x04 compile: exit code ({msg})"
+  expect a (has msg "mode 0x04" && has msg "certification: grounded" && !has msg "trap-allowing")
+    s!"IN3 --nat-cells --isa avx512 Mode 0x04 compile output: {msg}"
+  let (code, msg) ← cliCapture t ["verify-exe", m04Exe.toString]
+  expectEq a code 0 s!"IN3 Mode 0x04 verify-exe: exit code ({msg})"
+  expect a (has msg "mode 0x04" && has msg "isa x86_64-avx512" && has msg "features 0x" &&
+      has msg "certification: grounded")
+    s!"IN3 Mode 0x04 verify-exe output: {msg}"
+  let m04Bytes ← IO.FS.readBinFile m04Exe
+  -- Tampered `requiredFeatures` inside Mode `0x04` trailer must be rejected.
+  match X86.Exe.Cert.extractTrailer m04Bytes with
+  | .error e => expect a false s!"IN3 Mode 0x04 extractTrailer: {e.render}"
+  | .ok (coreSz, m04PayloadBytes) =>
+    match Exe.Cert.CellsGroundedPayloadV4.decode m04PayloadBytes with
+    | .error e => expect a false s!"IN3 Mode 0x04 payload decode: {e.render}"
+    | .ok m04P =>
+      let coreBytes := X86.Exe.Cert.zeroShdr (m04Bytes.extract 0 coreSz)
+      let badFeatP := { m04P with requiredFeatures := m04P.requiredFeatures ||| 0x00000200 }
+      let badFeatExe ← IO.ofExcept ((Exe.Cert.attachCellsGroundedTrailerV4 coreBytes badFeatP).mapError (·.render))
+      match Exe.Cert.verifyCellsExeBytesGroundedV4 badFeatExe with
+      | .ok _ => expect a false "verifyCellsExeBytesGroundedV4 accepted tampered requiredFeatures"
+      | .error e =>
+        expect a (e.code == "exe.cert.isa")
+          s!"Mode 0x04 tampered features expected exe.cert.isa, got {e.code}: {e.message}"
+      let badIsaP := { m04P with isaTarget := .modern, requiredFeatures := 0x00000200 }
+      let badIsaExe ← IO.ofExcept ((Exe.Cert.attachCellsGroundedTrailerV4 coreBytes badIsaP).mapError (·.render))
+      match Exe.Cert.verifyCellsExeBytesGroundedV4 badIsaExe with
+      | .ok _ => expect a false "verifyCellsExeBytesGroundedV4 accepted avx512f feature bit under modern"
+      | .error e =>
+        expect a (e.code == "exe.cert.isa")
+          s!"Mode 0x04 modern+avx512f expected exe.cert.isa, got {e.code}: {e.message}"
+  -- Extra smuggled `PT_LOAD` segment (RWX flags = 7 on PT_LOAD[1]) rejected by `extractTrailerStrict` and `verifyCellsExeBytesGroundedV4`.
+  let m04Rwx := m04Bytes.set! 124 7
+  match Exe.Cert.extractTrailerStrict m04Rwx with
+  | .ok _ => expect a false "extractTrailerStrict accepted smuggled RWX PT_LOAD"
+  | .error _ => pure ()
+  match Exe.Cert.verifyCellsExeBytesGroundedV4 m04Rwx with
+  | .ok _ => expect a false "verifyCellsExeBytesGroundedV4 accepted smuggled RWX PT_LOAD"
+  | .error e =>
+    expect a (e.code == "exe.cert.trailer")
+      s!"smuggled RWX PT_LOAD expected exe.cert.trailer, got {e.code}: {e.message}"
   -- Grounded direct-object (`-o`, no `--exe`) via `Compile/CellsDirect.lean`.
   let in3DirectO := w / "in3.direct.o"
   let (code, msg) ← cliCapture t ["compile", in3Ixe, "--nat-cells", "-o", in3DirectO.toString]
@@ -997,12 +1036,14 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
-  -- `thread-exe` is refused
+  -- `thread-exe` is wired to `IxCC.Cli.Thread.runThreadExe` (help succeeds; missing inputs fail closed)
+  let (codeHelp, msgHelp) ← cliCapture t ["threads", "--help"]
+  expectEq a codeHelp 0 s!"threads --help: exit code ({msgHelp})"
+  expect a (has msgHelp "ixcc thread-exe") s!"threads --help: missing usage: {msgHelp}"
   for args in [["thread-exe", "--obj", (w / "worker.o").toString, "-o", (w / "t.elf").toString],
-      ["thread-exe", "verify", (w / "t.elf").toString], ["threads", "--help"]] do
+      ["thread-exe", "verify", (w / "t.elf").toString]] do
     let (code, msg) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code ({msg})"
-    expect a (has msg "thread-exe is not available") s!"{args}: the refusal does not say why: {msg}"
     expect a (!(← (w / "t.elf").pathExists)) s!"{args}: wrote an executable"
   for (label, flags) in [("default", ["--opt", "--grounded"]), ("rc-on", ["--opt", "--grounded", "--rc", "on"])] do
     let gOptExe := w / s!"in3p.opt.{label}.exe"

@@ -61,12 +61,42 @@ open IxCC.Shape
 open IxCC.Fir (Var FunId JoinId Arg Rhs Code Alt Program CtorInfo)
 open IxCC.Fir.Shape
 
+/-- Signature tag for dynamic single-constructor struct specialization. An enumeration field
+(`enum`, e.g. a `Bool`) has its own tag, so that two structures of one constructor that differ
+there (`Array UInt64 × Bool` and `Array UInt64 × UInt64`) get two entries: joined into one entry,
+the field would be `any`, and a value projected out of it and stored into a limb array would make
+that array boxed, and with it every array it flows to (rule R2, lane W's B3). -/
+inductive FieldTag where
+  | other
+  | arr (k : ElemKind)
+  | arrNested (k : ElemKind)
+  | data (d : Nat)
+  | enum
+  | nat
+  | natPack
+  deriving BEq, Inhabited
+
+/-- Dynamic data entry specialized by `(ctorKey, fieldTags)` (for single-ctor structs and
+`autoOptions` single-payload sum types). -/
+structure DynData where
+  key : Key.CtorKey
+  sig : List FieldTag
+  fields : List (Option Shape)
+  nullaries : List Key.CtorKey := []
+  optGroup? : Option Nat := none
+  deriving Inhabited
+
 /-- What the producer is told. -/
 structure Config where
   /-- The inductive of a source constructor, where known. -/
   indOf : Src.CId → Option Src.CId := fun _ => none
   /-- The shape assumed of each parameter of an export. -/
   rootParam : Shape := .any
+  /-- Per-export parameter shape overrides (`f ↦ [σ_0, ...]`), falling back to `rootParam`. -/
+  rootParams : Src.NatMap (List Shape) := .leaf
+  /-- Pre-seeded `DynData` entries (placed at `dynBase t + 0 ..< dynBase t + seedDynDatas.length`)
+  for cross-export packed struct boundaries. -/
+  seedDynDatas : List DynData := []
   /-- The most rounds the analysis runs. -/
   rounds : Nat := 96
   /-- From this round on, a bound that changes is widened to `nat`. -/
@@ -165,8 +195,8 @@ def addCtor (ind : Src.CId) (k : Key.CtorKey) (arity : Nat) : List Group → Lis
 structure Tables where
   enums : List (Src.CId × List Key.CtorKey) := []
   datas : List Group := []
-  /-- When `Fir.listCtors P.ctors P.known = some (nilC, consC)`, the base index of the 6
-  specialized `List` entries (`[w8, w16, w32, w64, any, bot]`) placed right after `datas`. -/
+  /-- When `Fir.listCtors P.ctors P.known = some (nilC, consC)`, the base index of the 7
+  specialized `List` entries (`[w8, w16, w32, w63, w64, any, bot]`) placed right after `datas`. -/
   listBase : Option Nat := none
   listNil : Option Key.CtorKey := none
   listCons : Option Key.CtorKey := none
@@ -180,34 +210,45 @@ structure Tables where
   narrow : Bool := true
   maxDynDatas : Nat := 512
   natPackTags : Bool := false
+  seedDynLen : Nat := 0
   deriving Inhabited
+
+def listShapeIdx (e : Shape) : Nat :=
+  if e == emptyElem then 6
+  else match e.elemKind with
+  | .packed .w8 => 0
+  | .packed .w16 => 1
+  | .packed .w32 => 2
+  | .packed .w64 => if e.le (.natLt (2 ^ 63)) then 3 else 4
+  | .boxed => 5
 
 def listKindIdx : ElemKind → Nat
   | .packed .w8 => 0
   | .packed .w16 => 1
   | .packed .w32 => 2
-  | .packed .w64 => 3
-  | .boxed => 4
+  | .packed .w64 => 4
+  | .boxed => 5
 
 def listElemOfIdx : Nat → Shape
   | 0 => .natLt (2 ^ 8)
   | 1 => .natLt (2 ^ 16)
   | 2 => .natLt (2 ^ 32)
-  | 3 => .natLt (2 ^ 64)
+  | 3 => .natLt (2 ^ 63)
+  | 4 => .natLt (2 ^ 64)
   | _ => .any
 
 def isListData (t : Tables) (d : Nat) : Option Nat :=
   match t.listBase with
-  | some base => if base ≤ d && d < base + 6 then some (d - base) else none
+  | some base => if base ≤ d && d < base + 7 then some (d - base) else none
   | none => none
 
 def joinListIdx : Nat → Nat → Nat
-  | 5, k => k
-  | k, 5 => k
+  | 6, k => k
+  | k, 6 => k
   | a, b => max a b
 
 def optBase (t : Tables) : Nat :=
-  t.datas.length + (if t.listBase.isSome then 6 else 0)
+  t.datas.length + (if t.listBase.isSome then 7 else 0)
 
 def isOptBot (t : Tables) (d : Nat) : Option Nat :=
   let b := optBase t
@@ -300,7 +341,8 @@ def tables (P : Program) (cfg : Config) : Tables :=
     autoOptions
     narrow := cfg.narrow
     maxDynDatas := cfg.maxDynDatas
-    natPackTags := cfg.natPackTags }
+    natPackTags := cfg.natPackTags
+    seedDynLen := cfg.seedDynDatas.length }
 
 def keyIndex (k : Key.CtorKey) : List (Key.CtorKey × Nat) → Nat → Option Nat
   | [], _ => none
@@ -356,31 +398,6 @@ def classify (t : Tables) (k : Key.CtorKey) : Kind :=
 
 /-! ## The analysis state -/
 
-/-- Signature tag for dynamic single-constructor struct specialization. An enumeration field
-(`enum`, e.g. a `Bool`) has its own tag, so that two structures of one constructor that differ
-there (`Array UInt64 × Bool` and `Array UInt64 × UInt64`) get two entries: joined into one entry,
-the field would be `any`, and a value projected out of it and stored into a limb array would make
-that array boxed, and with it every array it flows to (rule R2, lane W's B3). -/
-inductive FieldTag where
-  | other
-  | arr (k : ElemKind)
-  | arrNested (k : ElemKind)
-  | data (d : Nat)
-  | enum
-  | nat
-  | natPack
-  deriving BEq, Inhabited
-
-/-- Dynamic data entry specialized by `(ctorKey, fieldTags)` (for single-ctor structs and
-`autoOptions` single-payload sum types). -/
-structure DynData where
-  key : Key.CtorKey
-  sig : List FieldTag
-  fields : List (Option Shape)
-  nullaries : List Key.CtorKey := []
-  optGroup? : Option Nat := none
-  deriving Inhabited
-
 /-- What has been seen so far: a missing variable, result or `none` slot is "no value yet". -/
 structure St where
   vars : Src.NatMap (Src.NatMap Shape) := .leaf
@@ -407,6 +424,7 @@ structure Cx where
   widen : Bool
   f : FunId
   jps : Src.NatMap (List Var)
+  jpsAll : Src.NatMap (List (List Var)) := .leaf
   /-- Frozen live functions that dead-function inference must not mutate. -/
   frozen : Src.NatMap Bool := .leaf
   /-- When `true`, do not widen static `fields` or live `dynDatas` (`idx < liveDynLimit`). -/
@@ -582,7 +600,7 @@ private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
   | none :: _ => true
   | some (.arr (.arr e' _) _) :: rest => e' == emptyElem || hasUnresolvedDynArg t rest
   | some (.arr e _) :: rest => e == emptyElem || hasUnresolvedDynArg t rest
-  | some (.data d) :: rest => isListData t d == some 5 || hasUnresolvedDynArg t rest
+  | some (.data d) :: rest => isListData t d == some 6 || hasUnresolvedDynArg t rest
   | _ :: rest => hasUnresolvedDynArg t rest
 
 def findDynData (k : Key.CtorKey) (sig : List FieldTag) :
@@ -590,30 +608,54 @@ def findDynData (k : Key.CtorKey) (sig : List FieldTag) :
   | [], _ => none
   | dd :: rest, i => if dd.key == k && dd.sig == sig then some i else findDynData k sig rest (i + 1)
 
+private def fieldFitsSeed (aShape : Option Shape) (seedShape : Option Shape) : Bool :=
+  match aShape, seedShape with
+  | some a, some s =>
+    a == s ||
+    match a, s with
+    | .arr ae _, .arr se _ =>
+      ae == emptyElem || (ae.le se && se.elemKind != .boxed)
+    | _, _ => a.le s && fieldSigOf true (some a) == fieldSigOf true (some s)
+  | _, _ => false
+
+private def findSeedDynData (k : Key.CtorKey) (nullaries : List Key.CtorKey)
+    (aShapes : List (Option Shape)) (seedLen : Nat) : List DynData → Nat → Option Nat
+  | [], _ => none
+  | dd :: rest, i =>
+    if i ≥ seedLen then none
+    else if dd.key == k && dd.nullaries == nullaries &&
+        dd.fields.length == aShapes.length &&
+        (aShapes.zip dd.fields).all (fun (a, s) => fieldFitsSeed a s) then
+      some i
+    else findSeedDynData k nullaries aShapes seedLen rest (i + 1)
+
 def joinDynStruct (cx : Cx) (w : W) (k : Key.CtorKey) (as : List Arg)
     (nullaries : List Key.CtorKey := []) (optGroup? : Option Nat := none) : Option Shape × W :=
   let aShapes := as.map (argShape? w.vm)
   if hasUnresolvedDynArg cx.t aShapes then (none, w)
   else
-    let sig := aShapes.map (fieldSigOf cx.t.natPackTags)
     let base := dynBase cx.t
-    match findDynData k sig w.st.dynDatas 0 with
-    | some idx =>
-      let cur := (w.st.dynDatas[idx]?).map (·.fields) |>.getD []
-      let new := joinListT cx.t w.st.dynDatas cx.widen cur aShapes
-      if new == cur then (some (.data (base + idx)), w)
-      else if cx.deadMode && idx < cx.liveDynLimit then (some .any, w)
-      else
-        let dd' := { key := k, sig, fields := new, nullaries, optGroup? : DynData }
-        (some (.data (base + idx)),
-          { w with st := { w.st with dynDatas := updAt w.st.dynDatas idx (fun _ => dd'), changed := true } })
+    match findSeedDynData k nullaries aShapes cx.t.seedDynLen w.st.dynDatas 0 with
+    | some idx => (some (.data (base + idx)), w)
     | none =>
-      if w.st.dynDatas.length < cx.t.maxDynDatas then
-        let idx := w.st.dynDatas.length
-        let dd : DynData := { key := k, sig, fields := aShapes, nullaries, optGroup? }
-        (some (.data (base + idx)),
-          { w with st := { w.st with dynDatas := w.st.dynDatas ++ [dd], changed := true } })
-      else (some .any, w)
+      let sig := aShapes.map (fieldSigOf cx.t.natPackTags)
+      match findDynData k sig w.st.dynDatas 0 with
+      | some idx =>
+        let cur := (w.st.dynDatas[idx]?).map (·.fields) |>.getD []
+        let new := joinListT cx.t w.st.dynDatas cx.widen cur aShapes
+        if new == cur then (some (.data (base + idx)), w)
+        else if cx.deadMode && idx < cx.liveDynLimit then (some .any, w)
+        else
+          let dd' := { key := k, sig, fields := new, nullaries, optGroup? : DynData }
+          (some (.data (base + idx)),
+            { w with st := { w.st with dynDatas := updAt w.st.dynDatas idx (fun _ => dd'), changed := true } })
+      | none =>
+        if w.st.dynDatas.length < cx.t.maxDynDatas then
+          let idx := w.st.dynDatas.length
+          let dd : DynData := { key := k, sig, fields := aShapes, nullaries, optGroup? }
+          (some (.data (base + idx)),
+            { w with st := { w.st with dynDatas := w.st.dynDatas ++ [dd], changed := true } })
+        else (some .any, w)
 
 /-- A shape joined into the result of the function being walked. -/
 def joinRet (cx : Cx) (w : W) (r : Option Shape) : W :=
@@ -652,14 +694,12 @@ def arrInferShape (cx : Cx) (dynDatas : List DynData) (op : Src.ArrOp) (σs : Li
   | .copySlice, [.arr e _, _, .arr e' _, _, _] => some (.arr (joinT cx.t dynDatas cx.widen e e') none)
   | .ofList, [.data d] =>
     match isListData cx.t d with
-    | some 5 => some (.arr emptyElem none)
+    | some 6 => some (.arr emptyElem none)
     | some k => some (.arr (listElemOfIdx k) none)
     | none => some (.arr .any none)
   | .toList, [.arr e _] =>
     match cx.t.listBase with
-    | some base =>
-      if e == emptyElem then some (.data (base + 5))
-      else some (.data (base + listKindIdx e.elemKind))
+    | some base => some (.data (base + listShapeIdx e))
     | none => some .any
   | op, σs => some (arrShape op σs)
 
@@ -675,7 +715,7 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
       else (some .any, w)
     | .listNil =>
       match cx.t.listBase with
-      | some base => if as.isEmpty then (some (.data (base + 5)), w) else (some .any, w)
+      | some base => if as.isEmpty then (some (.data (base + 6)), w) else (some .any, w)
       | none => (some .any, w)
     | .listCons =>
       match cx.t.listBase, as with
@@ -684,7 +724,7 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
         | some shd, some (.data dtl) =>
           match isListData cx.t dtl with
           | some ktl =>
-            let khd := if shd == emptyElem then 5 else listKindIdx shd.elemKind
+            let khd := listShapeIdx shd
             (some (.data (base + joinListIdx khd ktl)), w)
           | none => joinDynStruct cx w c.key as
         | some _, some _ => joinDynStruct cx w c.key as
@@ -704,7 +744,7 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
       match isListData cx.t d with
       | some k =>
         if cx.t.listCons == some c then
-          if i == 0 then (some (if k == 5 then emptyElem else listElemOfIdx k), w)
+          if i == 0 then (some (if k == 6 then emptyElem else listElemOfIdx k), w)
           else if i == 1 then (some (.data d), w)
           else (some .any, w)
         else (some .any, w)
@@ -750,6 +790,8 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
         match aop with
         | .empty => (some (.arr emptyElem (some 0)), w)
         | _ => (none, w)
+    | .word wd wop =>
+      (some (.natLt (wop.resultWidth wd).size), w)
     | _ =>
       if isBoolPrim op then
         match boolEnum? cx.P cx.t with
@@ -785,7 +827,9 @@ def goCode (cx : Cx) : Code → W → W
     let w2 : W := { vm, st := w1.st.touch ch }
     goCode cx k w2
   | .jp _ _ _ body k, w => goCode cx k (goCode cx body w)
-  | .jmp j as, w => jmpArgs cx.t cx.widen (cx.jps.getD j []) as w
+  | .jmp j as, w =>
+    (cx.jpsAll.getD j [cx.jps.getD j []]).foldl (init := w) fun wAcc ps =>
+      jmpArgs cx.t cx.widen ps as wAcc
   | .case _ alts d, w => goOpt cx d (goAlts cx alts w)
   | .ret a, w => joinRet cx w (argShape? w.vm a)
   | .tcall g as, w =>
@@ -844,14 +888,40 @@ def joinsOfOpt : Option Code → Src.NatMap (List Var) → Src.NatMap (List Var)
 
 end
 
+mutual
+
+/-- All parameter lists of every `.jp j ps` occurrence in a body (preserves sibling join points
+that share a `JoinId`). -/
+private def joinsAllOf : Code → Src.NatMap (List (List Var)) → Src.NatMap (List (List Var))
+  | .bind _ _ k, m => joinsAllOf k m
+  | .jp j ps _ b k, m =>
+    let cur := m.getD j []
+    joinsAllOf k (joinsAllOf b (m.insert j (ps :: cur)))
+  | .case _ alts d, m => joinsAllOfOpt d (joinsAllOfAlts alts m)
+  | .jmp .., m | .ret _, m | .tcall .., m | .trap, m => m
+
+private def joinsAllOfAlts :
+    List Alt → Src.NatMap (List (List Var)) → Src.NatMap (List (List Var))
+  | [], m => m
+  | .mk _ b :: rest, m => joinsAllOfAlts rest (joinsAllOf b m)
+
+private def joinsAllOfOpt :
+    Option Code → Src.NatMap (List (List Var)) → Src.NatMap (List (List Var))
+  | none, m => m
+  | some c, m => joinsAllOf c m
+
+end
+
 /-- A function with the parameters of its join points. -/
 structure FunInfo where
   f : FunId
   fd : Fir.Fun
   jps : Src.NatMap (List Var)
+  jpsAll : Src.NatMap (List (List Var)) := .leaf
 
 def funInfos (P : Program) : List FunInfo :=
-  P.funs.toList.map fun e => { f := e.1, fd := e.2, jps := joinsOf e.2.body .leaf }
+  P.funs.toList.map fun e =>
+    { f := e.1, fd := e.2, jps := joinsOf e.2.body .leaf, jpsAll := joinsAllOf e.2.body .leaf }
 
 def paramVars (t : Tables) (dynDatas : List DynData) (widen : Bool) :
     List Var → List (Option Shape) → Src.NatMap Shape × Bool → Src.NatMap Shape × Bool
@@ -862,7 +932,7 @@ def paramVars (t : Tables) (dynDatas : List DynData) (widen : Bool) :
 
 /-- One function, once. -/
 def funPass (P : Program) (t : Tables) (widen : Bool) (st : St) (fi : FunInfo) : St :=
-  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps }
+  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll }
   let (vm, ch) := paramVars t st.dynDatas widen (fi.fd.params.map (·.1)) (st.params.getD fi.f [])
     (st.vars.getD fi.f .leaf, false)
   let w := goCode cx fi.fd.body { vm, st := st.touch ch }
@@ -884,7 +954,8 @@ def fillParams (funs : List FunInfo) (st : St) : St :=
 def fillJoins (funs : List FunInfo) (st : St) : St :=
   funs.foldl (init := st) fun st fi =>
     let vm := st.vars.getD fi.f .leaf
-    let missing := (fi.jps.toList.flatMap (·.2)).filter fun p => (vm.get? p).isNone
+    let allJoinParams := fi.jpsAll.toList.flatMap fun (_, pss) => pss.flatten
+    let missing := allJoinParams.filter fun p => (vm.get? p).isNone
     if missing.isEmpty then st
     else
       { st with
@@ -930,12 +1001,19 @@ def loop (P : Program) (t : Tables) (cfg : Config) (funs : List FunInfo) : Nat �
       let st2 := fill funs st1
       if st2.changed then loop P t cfg funs fuel (i + 1) st2 else st1
 
+private def exportParamSeeds (P : Program) (cfg : Config) (fi : FunInfo) : List (Option Shape) :=
+  if P.exports.contains fi.f then
+    match cfg.rootParams.get? fi.f with
+    | some ss => (List.range fi.fd.params.length).map fun i => some (ss.getD i cfg.rootParam)
+    | none => List.replicate fi.fd.params.length (some cfg.rootParam)
+  else List.replicate fi.fd.params.length none
+
 def initial (P : Program) (cfg : Config) (t : Tables) (funs : List FunInfo) : St :=
   let params := funs.foldl (init := (.leaf : Src.NatMap (List (Option Shape)))) fun m fi =>
-    m.insert fi.f
-      (List.replicate fi.fd.params.length
-        (if P.exports.contains fi.f then some cfg.rootParam else none))
-  { params, fields := t.datas.map fun g => g.ctors.map fun e => List.replicate e.2 none }
+    m.insert fi.f (exportParamSeeds P cfg fi)
+  { params
+    fields := t.datas.map fun g => g.ctors.map fun e => List.replicate e.2 none
+    dynDatas := cfg.seedDynDatas }
 
 /-! ## Backward propagation for polymorphic `arrEmpty`, `List`, `autoOptions`, and deferred structs -/
 
@@ -981,7 +1059,7 @@ private def pushBackArg (t : Tables) (st : St) (vm : Src.NatMap Shape) (a : Arg)
     | some (.data d1), .data d2 =>
       match t.listBase, isListData t d1, isListData t d2 with
       | some base, some k1, some k2 =>
-        if k2 < 5 && (k1 == 5 || k1 < k2) then (vm.insert y (.data (base + k2)), true)
+        if k2 < 5 && (k1 == 6 || k1 < k2) then (vm.insert y (.data (base + k2)), true)
         else (vm, false)
       | _, _, _ =>
         match isOptBot t d1, optGroupOf t st.dynDatas d2 with
@@ -1036,7 +1114,11 @@ private def backpropCode (t : Tables) (st : St) (fi : FunInfo) :
       | .prim (.arr .ofList) [a] =>
         match t.listBase, sx with
         | some base, .arr e _ =>
-          if e != emptyElem then pushBackArg t st vm a (.data (base + listKindIdx e.elemKind))
+          if e != emptyElem then
+            let targetK := match e.elemKind with
+              | .packed .w64 => 3
+              | _ => listShapeIdx e
+            pushBackArg t st vm a (.data (base + targetK))
           else (vm, false)
         | _, _ => (vm, false)
       | .call g as =>
@@ -1046,8 +1128,8 @@ private def backpropCode (t : Tables) (st : St) (fi : FunInfo) :
     backpropCode t st fi k (vm1, ch || ch1)
   | .jp _ _ _ b k, acc => backpropCode t st fi k (backpropCode t st fi b acc)
   | .jmp j as, (vm, ch) =>
-    let ps := (fi.jps.getD j []).map fun p => vm.getD p .any
-    pushBackArgs t st as ps (vm, ch)
+    (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := (vm, ch)) fun acc ps =>
+      pushBackArgs t st as (ps.map fun p => acc.1.getD p .any) acc
   | .case _ alts d, acc => backpropOpt t st fi d (backpropAlts t st fi alts acc)
   | .ret a, (vm, ch) =>
     let (vm1, ch1) := pushBackArg t st vm a (st.rets.getD fi.f .any)
@@ -1156,7 +1238,8 @@ private def arrEdgesCode (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
     arrEdgesCode fiMap fi k (here ++ acc)
   | .jp _ _ _ b k, acc => arrEdgesCode fiMap fi k (arrEdgesCode fiMap fi b acc)
   | .jmp j as, acc =>
-    argVarEdges fi.f (fun i => ((fi.jps.getD j [])[i]?).map (.var fi.f)) 0 as ++ acc
+    (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := acc) fun acc' ps =>
+      argVarEdges fi.f (fun i => (ps[i]?).map (.var fi.f)) 0 as ++ acc'
   | .case _ alts d, acc => arrEdgesOpt fiMap fi d (arrEdgesAlts fiMap fi alts acc)
   | .ret (.var y), acc => (.var fi.f y, .ret fi.f) :: acc
   | .ret _, acc => acc
@@ -1222,7 +1305,7 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
     | .arr e _ => some (if e == emptyElem then none else some e)
     | .data d =>
       match isListData t d with
-      | some 5 => some none
+      | some 6 => some none
       | some k => some (some (listElemOfIdx k))
       | none => none
     | _ => none
@@ -1261,7 +1344,14 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
           match j.elemKind with
           | .packed _ =>
             let raised (q : APos) : Shape := match posShape st q, t.listBase with
-              | some (.data _), some base => .data (base + listKindIdx j.elemKind)
+              | some (.data d), some base =>
+                match isListData t d with
+                | some k =>
+                  let targetK := match j.elemKind with
+                    | .packed .w64 => if k ≤ 3 || k == 6 then 3 else 4
+                    | _ => listShapeIdx j
+                  .data (base + targetK)
+                | none => .arr j none
               | _, _ => .arr j none
             (done, members.map (fun q => (q, raised q)) ++ out)
           | .boxed => (done, out)
@@ -1418,7 +1508,10 @@ private def deadDemandCode (t : Tables) (liveDynEnd : Nat) (st : St) (fi : FunIn
       match t.listBase, sx with
       | some base, .arr e _ =>
         if e != emptyElem then
-          let (vm', ch') := deadDemandArg liveDynEnd acc1.vm a (.data (base + listKindIdx e.elemKind))
+          let targetK := match e.elemKind with
+            | .packed .w64 => 3
+            | _ => listShapeIdx e
+          let (vm', ch') := deadDemandArg liveDynEnd acc1.vm a (.data (base + targetK))
           { acc1 with vm := vm', changed := acc1.changed || ch' }
         else acc1
       | _, _ => acc1
@@ -1450,9 +1543,10 @@ private def deadDemandCode (t : Tables) (liveDynEnd : Nat) (st : St) (fi : FunIn
     let acc1 := deadDemandCode t liveDynEnd st fi b acc
     deadDemandCode t liveDynEnd st fi k acc1
   | .jmp j as, acc =>
-    let ps := (fi.jps.getD j []).map fun p => acc.vm.getD p .any
-    let (vm', ch') := deadDemandArgs liveDynEnd as ps (acc.vm, false)
-    { acc with vm := vm', changed := acc.changed || ch' }
+    (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := acc) fun acc' ps =>
+      let (vm', ch') := deadDemandArgs liveDynEnd as (ps.map fun p => acc'.vm.getD p .any)
+        (acc'.vm, false)
+      { acc' with vm := vm', changed := acc'.changed || ch' }
   | .case _ alts d, acc =>
     deadDemandOpt t liveDynEnd st fi d (deadDemandAlts t liveDynEnd st fi alts acc)
   | .ret a, acc =>
@@ -1569,7 +1663,9 @@ private def deadDemandLoop (P : Program) (t : Tables) (liveDynLimit : Nat)
 
 private def deadFunPass (P : Program) (t : Tables) (frozen : Src.NatMap Bool)
     (liveDynLimit : Nat) (widen : Bool) (st : St) (fi : FunInfo) : St :=
-  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps, frozen, deadMode := true, liveDynLimit }
+  let cx : Cx :=
+    { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll, frozen, deadMode := true,
+      liveDynLimit }
   let (vm, ch) := paramVars t st.dynDatas widen (fi.fd.params.map (·.1)) (st.params.getD fi.f [])
     (st.vars.getD fi.f .leaf, false)
   let w := goCode cx fi.fd.body { vm, st := st.touch ch }
@@ -1659,9 +1755,32 @@ def cleanShape (t : Tables) : Shape → Shape
   | .arr e n => .arr (cleanShape t e) n
   | .data d =>
     match t.listBase, isListData t d with
-    | some base, some 5 => .data (base + 4)
+    | some base, some 6 => .data (base + 5)
     | _, _ => .data d
   | σ => σ
+
+/-- Synchronize `vars` and `joins` for every `JoinId` of `fi`: when sibling join points share a
+`JoinId` (with matching arity), every copy's parameter variables receive the pairwise join of all
+copies' shapes so `Fir.Shape.paramsOk` holds for every `.jp j ps` occurrence. -/
+private def syncJoinShapes (joinFn : Shape → Shape → Shape) (fi : FunInfo)
+    (vars : Src.NatMap Shape) : Src.NatMap Shape × Src.NatMap (List Shape) :=
+  let getV (m : Src.NatMap Shape) (x : Var) : Shape := m.getD x .any
+  fi.jpsAll.toList.foldl (init := (vars, (.leaf : Src.NatMap (List Shape)))) fun (vm, jm) (j, pss) =>
+    match pss with
+    | [] => (vm, jm)
+    | [ps] => (vm, jm.insert j (ps.map (getV vm)))
+    | ps0 :: rest =>
+      let initShapes := ps0.map (getV vm)
+      let joined := rest.foldl (init := initShapes) fun acc ps =>
+        if ps.length == acc.length then
+          (acc.zip ps).map fun (s, p) => joinFn s (getV vm p)
+        else acc
+      let vm' := pss.foldl (init := vm) fun m ps =>
+        if ps.length == joined.length then
+          (ps.zip joined).foldl (init := m) fun m' (p, s) =>
+            if s == .any then m'.erase p else m'.insert p s
+        else m
+      (vm', jm.insert j joined)
 
 /-- The certificate a state stands for: what is unseen is `any`. -/
 def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
@@ -1671,11 +1790,10 @@ def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
     -- a parameter's variable is listed at the parameter's shape, whatever was seen of it
     let vm := ((fi.fd.params.map (·.1)).zip ps).foldl (init := vm) fun m e =>
       m.insert e.1 (cleanShape t (e.2.getD .any))
-    let vars := vm.toList.foldl (init := (.leaf : Src.NatMap Shape)) fun m e =>
+    let vars0 := vm.toList.foldl (init := (.leaf : Src.NatMap Shape)) fun m e =>
       let s := cleanShape t e.2
       if s == .any then m else m.insert e.1 s
-    let joins := fi.jps.toList.foldl (init := (.leaf : Src.NatMap (List Shape))) fun m e =>
-      m.insert e.1 (e.2.map fun p => vars.getD p .any)
+    let (vars, joins) := syncJoinShapes (joinT t st.dynDatas false) fi vars0
     m.insert fi.f
       { params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
         ret := cleanShape t ((st.rets.get? fi.f).getD .any)
@@ -1688,7 +1806,7 @@ def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
   let listDatas : List (DataDecl Key.CtorKey) :=
     match t.listBase, t.listNil, t.listCons with
     | some base, some nilK, some consK =>
-      (List.range 6).map fun k =>
+      (List.range 7).map fun k =>
         { ind := 900000 + k, params := []
           ctors := [(nilK, []), (consK, [listElemOfIdx k, .data (base + k)])]
           struct := false }
@@ -2020,7 +2138,8 @@ private def demoteRhsFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f
           | .var y => demoteTarget tbl { vars := [(f, y)] } (fs.var y)
           | _ => {}
         let dDst : FlowDemote := match dst with
-          | .data d => { datas := [d] }
+          | .data d =>
+            if tbl.getD d false then { anyVars := [(f, x)] } else { datas := [d] }
           | _ => demoteTarget tbl { vars := [(f, x)] } dst
         dArr.add dDst
     | .replicate, [_, v] =>
@@ -2069,22 +2188,22 @@ private def demoteOptFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f
   | some c => demoteCodeFlow P cert tbl f fs c
 end
 
-private def dataRefsInShape : Shape → List Nat → List Nat
-  | .data d, acc => if acc.contains d then acc else d :: acc
-  | .arr e _, acc => dataRefsInShape e acc
-  | .inter a b, acc => dataRefsInShape b (dataRefsInShape a acc)
+private def dataRefsInShape (tbl : Array Bool) : Shape → List Nat → List Nat
+  | .data d, acc => if tbl.getD d false || acc.contains d then acc else d :: acc
+  | .arr e _, acc => dataRefsInShape tbl e acc
+  | .inter a b, acc => dataRefsInShape tbl b (dataRefsInShape tbl a acc)
   | _, acc => acc
 
-private def expandDemoteDatas (cert : ShapeCert) : Nat → List Nat → List Nat
+private def expandDemoteDatas (cert : ShapeCert) (tbl : Array Bool) : Nat → List Nat → List Nat
   | 0, ds => ds
   | fuel + 1, ds =>
     let ds' := ds.foldl (init := ds) fun acc d =>
       match cert.data? d with
       | some D =>
         D.ctors.foldl (init := acc) fun acc2 (_, fl) =>
-          fl.foldl (init := acc2) fun acc3 s => dataRefsInShape s acc3
+          fl.foldl (init := acc2) fun acc3 s => dataRefsInShape tbl s acc3
       | none => acc
-    if ds'.length == ds.length then ds else expandDemoteDatas cert fuel ds'
+    if ds'.length == ds.length then ds else expandDemoteDatas cert tbl fuel ds'
 
 private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCert)
     (d : FlowDemote) : ShapeCert :=
@@ -2106,8 +2225,12 @@ private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCer
     | some p => demoteVar m g p.1
     | none => m
   let funs3 := d.joinIdxs.foldl (init := funs2) fun m (f, j, i) =>
-    match (fiMap.get? f).bind fun fi => (fi.jps.getD j [])[i]? with
-    | some p => demoteVar m f p
+    match fiMap.get? f with
+    | some fi =>
+      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := m) fun m' ps =>
+        match ps[i]? with
+        | some p => demoteVar m' f p
+        | none => m'
     | none => m
   let funs4 := d.rets.foldl (init := funs3) fun m f =>
     let fs := m.getD f {}
@@ -2116,17 +2239,17 @@ private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCer
   -- Keep `params` and `joins` synchronized with `vars`
   let funs5 := funs.foldl (init := funs4) fun m fi =>
     let fs := m.getD fi.f {}
-    let params := (fi.fd.params.map (·.1)).map fun x => fs.var x
-    let joins := fi.jps.toList.foldl (init := (.leaf : Src.NatMap (List Shape))) fun jm e =>
-      jm.insert e.1 (e.2.map fun p => fs.var p)
-    m.insert fi.f { fs with params, joins }
-  let allDatas := expandDemoteDatas cert (cert.datas.length + 1) d.datas
+    let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+    let params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
+    m.insert fi.f { fs with vars, params, joins }
+  let tbl := allBoxedTable cert
+  let allDatas := expandDemoteDatas cert tbl (cert.datas.length + 1) d.datas
   let fieldDemoteDatas : List Nat :=
     d.dataFields.foldl (init := []) fun acc (idx, ck, fi) =>
       match (cert.data? idx).bind fun D => (ctorFields D ck).bind fun fl => fl[fi]? with
-      | some (.data d') => if acc.contains d' then acc else d' :: acc
+      | some (.data d') => if tbl.getD d' false || acc.contains d' then acc else d' :: acc
       | _ => acc
-  let allDatas := expandDemoteDatas cert (cert.datas.length + 1) (allDatas ++ fieldDemoteDatas)
+  let allDatas := expandDemoteDatas cert tbl (cert.datas.length + 1) (allDatas ++ fieldDemoteDatas)
   let datas' := cert.datas.zipIdx.map fun (D, idx) =>
     let D1 := if allDatas.contains idx then demoteDataDecl P cert idx D else D
     let hits := d.dataFields.filter (·.1 == idx)
@@ -2218,8 +2341,12 @@ private def applyCheckWiden (funs : List FunInfo) (cert : ShapeCert) (w : CheckW
     | some p => widenVar m g p.1
     | none => m
   let funs3 := w.joinIdxs.foldl (init := funs2) fun m (f, j, i) =>
-    match (fiMap.get? f).bind fun fi => (fi.jps.getD j [])[i]? with
-    | some p => widenVar m f p
+    match fiMap.get? f with
+    | some fi =>
+      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := m) fun m' ps =>
+        match ps[i]? with
+        | some p => widenVar m' f p
+        | none => m'
     | none => m
   let funs4 := w.rets.foldl (init := funs3) fun m f =>
     let orig := (cert.fn f).ret
@@ -2230,10 +2357,9 @@ private def applyCheckWiden (funs : List FunInfo) (cert : ShapeCert) (w : CheckW
     if orig == .any || fs.ret == next then m else m.insert f { fs with ret := next }
   let funs5 := funs.foldl (init := funs4) fun m fi =>
     let fs := m.getD fi.f {}
-    let params := (fi.fd.params.map (·.1)).map fun x => fs.var x
-    let joins := fi.jps.toList.foldl (init := (.leaf : Src.NatMap (List Shape))) fun jm e =>
-      jm.insert e.1 (e.2.map fun p => fs.var p)
-    m.insert fi.f { fs with params, joins }
+    let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+    let params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
+    m.insert fi.f { fs with vars, params, joins }
   { cert with funs := funs5 }
 
 private def settleFlows (P : Program) (funs : List FunInfo) : Nat → ShapeCert → ShapeCert
@@ -2252,37 +2378,39 @@ private def settleFlows (P : Program) (funs : List FunInfo) : Nat → ShapeCert 
       else settleFlows P funs fuel (applyCheckWiden funs cert w)
     else cert
 
-private def isTransientDyn (t : Tables) : Shape → Bool
+private def isTransientDyn (t : Tables) (seedLen : Nat := 0) : Shape → Bool
   | .any => true
   | .arr e _ => e == .any
-  | .data d => dynBase t ≤ d || isListData t d == some 4
+  | .data d => dynBase t + seedLen ≤ d || isListData t d == some 5
   | _ => false
 
 /-- Reset dynamic struct entries and `.any`/dynData-typed slots after the first converged live pass
 so structs constructed from arrays/scalars that grew during early rounds get clean, unpolluted
-`DynData` specializations on the second pass. -/
+`DynData` specializations on the second pass. Preserves pre-seeded `cfg.seedDynDatas`. -/
 private def resetTransientDyn (P : Program) (cfg : Config) (t : Tables) (funs : List FunInfo)
     (st : St) : St :=
+  let seedLen := cfg.seedDynDatas.length
   let vars' := funs.foldl (init := (.leaf : Src.NatMap (Src.NatMap Shape))) fun m fi =>
     let vm := st.vars.getD fi.f .leaf
     let vm' := vm.toList.foldl (init := (.leaf : Src.NatMap Shape)) fun acc (x, s) =>
-      if isTransientDyn t s then acc else acc.insert x s
+      if isTransientDyn t seedLen s then acc else acc.insert x s
     m.insert fi.f vm'
   let params' := funs.foldl (init := (.leaf : Src.NatMap (List (Option Shape)))) fun m fi =>
     let ps :=
       if P.exports.contains fi.f then
-        List.replicate fi.fd.params.length (some cfg.rootParam)
+        exportParamSeeds P cfg fi
       else
         (st.params.getD fi.f (List.replicate fi.fd.params.length none)).map fun o =>
           match o with
-          | some s => if isTransientDyn t s then none else some s
+          | some s => if isTransientDyn t seedLen s then none else some s
           | none => none
     m.insert fi.f ps
   let fields' := st.fields.map fun g => g.map fun fl => fl.map fun o =>
     match o with
-    | some s => if isTransientDyn t s then none else some s
+    | some s => if isTransientDyn t seedLen s then none else some s
     | none => none
-  { vars := vars', params := params', rets := .leaf, fields := fields', dynDatas := [], changed := true }
+  { vars := vars', params := params', rets := .leaf, fields := fields',
+    dynDatas := cfg.seedDynDatas, changed := true }
 
 /-- Pre-`settleFlows` certificate (for diagnostics). -/
 def inferPreSettle (P : Program) (cfg : Config := {}) : ShapeCert :=
@@ -2428,12 +2556,232 @@ private def settleFlowsCells (P : Program) (funs : List FunInfo) : Nat → Shape
       else settleFlowsCells P funs fuel (applyCheckWiden funs cert w)
     else cert
 
-/-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
-array they flow into or from (`settleFlowsCells`), when the certificate passes `check` and
-`flowsOkArr` afterwards; otherwise the settled certificate. -/
-def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
+mutual
+/-- Check whether every construction of `List` entry `d` (either `consC hd _` or `arrToList a`)
+in `code` only supplies elements certified `≤ .natLt (2 ^ 63)`. -/
+private def list63WritersCode (consK : Key.CtorKey) (d : Nat) (fs : FunShapes) : Code → Bool
+  | .bind x (.ctor c (hd :: _)) k =>
+    let ok := !(c.key == consK && fs.var x == .data d) || (argShape fs hd).le (.natLt (2 ^ 63))
+    ok && list63WritersCode consK d fs k
+  | .bind x (.prim (.arr .toList) (a :: _)) k =>
+    let ok := !(fs.var x == .data d) ||
+      match argShape fs a with
+      | .arr e _ => e.le (.natLt (2 ^ 63))
+      | _ => false
+    ok && list63WritersCode consK d fs k
+  | .bind _ _ k => list63WritersCode consK d fs k
+  | .jp _ _ _ b k => list63WritersCode consK d fs b && list63WritersCode consK d fs k
+  | .case _ alts def? =>
+    list63WritersAlts consK d fs alts && list63WritersOpt consK d fs def?
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+private def list63WritersAlts (consK : Key.CtorKey) (d : Nat) (fs : FunShapes) :
+    List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => list63WritersCode consK d fs b && list63WritersAlts consK d fs rest
+private def list63WritersOpt (consK : Key.CtorKey) (d : Nat) (fs : FunShapes) :
+    Option Code → Bool
+  | none => true
+  | some c => list63WritersCode consK d fs c
+end
+
+/-- Narrow any specialized `List` entry whose element shape was raised to `natLt (2^64)` (e.g.
+`List.replicate n 0` from `Array.replicate n 0` meeting a limb array) down to `natLt (2^63)` when
+every `consC`/`toList` writer into it is certified `≤ natLt (2^63)`, keeping it `.packed .w64`
+while certifying every element is an immediate (never a cell). Re-checked via `check` and
+`flowsOkArr`. -/
+private def narrowPacked64Lists (P : Program) (cert : ShapeCert) : ShapeCert :=
+  match Fir.listCtors P.ctors P.known with
+  | none => cert
+  | some (_, consC) =>
+    let datas' := cert.datas.zipIdx.map fun (D, d) =>
+      match listDataElem? P cert d with
+      | some e =>
+        if e == .natLt (2 ^ 64) &&
+            P.funs.toList.all fun (f, fd) => list63WritersCode consC.key d (cert.fn f) fd.body then
+          { D with ctors := D.ctors.map fun (k, fl) =>
+              if k == consC.key then
+                match fl with
+                | [_, tl] => (k, [.natLt (2 ^ 63), tl])
+                | _ => (k, fl)
+              else (k, fl) }
+        else D
+      | none => D
+    let cand := { cert with datas := datas' }
+    if check P cand && flowsOkArr P cand then cand else cert
+
+/-! ## Kernel-reducible export boundary traversal helpers -/
+
+/-- Collect all `DataId`s transitively referenced from `σ` through `cert.datas`. -/
+def collectShapeDatas (cert : ShapeCert) : Nat → Shape → List Nat → List Nat
+  | 0, _, acc => acc
+  | fuel + 1, .data d, acc =>
+    if acc.contains d then acc
+    else
+      let acc1 := d :: acc
+      match cert.data? d with
+      | some D =>
+        D.ctors.foldl (init := acc1) fun a (_, fl) =>
+          fl.foldl (init := a) fun a' s => collectShapeDatas cert fuel s a'
+      | none => acc1
+  | fuel + 1, .arr e _, acc => collectShapeDatas cert fuel e acc
+  | fuel + 1, .inter a b, acc =>
+    collectShapeDatas cert fuel b (collectShapeDatas cert fuel a acc)
+  | _ + 1, _, acc => acc
+
+/-- Whether `σ` transitively contains `.any` (with visited `seen` guarding recursive `DataDecl`s). -/
+def shapeHasAny (cert : ShapeCert) : Nat → List Nat → Shape → Bool
+  | 0, _, _ => true
+  | _ + 1, _, .any => true
+  | fuel + 1, seen, .arr e _ => shapeHasAny cert fuel seen e
+  | fuel + 1, seen, .inter a b => shapeHasAny cert fuel seen a || shapeHasAny cert fuel seen b
+  | fuel + 1, seen, .data d =>
+    if seen.contains d then false
+    else match cert.data? d with
+    | some D => D.ctors.any fun (_, fl) => fl.any (shapeHasAny cert fuel (d :: seen))
+    | none => true
+  | _ + 1, _, _ => false
+
+/-- Fuel-bounded structurally recursive function reachability from `roots` via `calleesCode`. -/
+def reachFromFuns (P : Program) : Nat → List FunId → List FunId
+  | 0, seen => seen
+  | fuel + 1, seen =>
+    let next := seen.foldl (init := seen) fun acc f =>
+      match P.fun? f with
+      | none => acc
+      | some fd =>
+        (calleesCode fd.body []).foldl (init := acc) fun a g =>
+          if a.contains g then a else g :: a
+    if next.length == seen.length then seen else reachFromFuns P fuel next
+
+mutual
+/-- Whether `code` allocates constructor `k` into a variable whose shape is not `.data d`. -/
+def codeCtorAllocsMismatch (k : Key.CtorKey) (d : Nat) (fs : FunShapes) : Code → Bool
+  | .bind x (.ctor c _) rest =>
+    (c.key == k && fs.var x != .data d) || codeCtorAllocsMismatch k d fs rest
+  | .bind _ _ rest => codeCtorAllocsMismatch k d fs rest
+  | .jp _ _ _ b rest =>
+    codeCtorAllocsMismatch k d fs b || codeCtorAllocsMismatch k d fs rest
+  | .case _ alts def? =>
+    altsCtorAllocsMismatch k d fs alts || optCtorAllocsMismatch k d fs def?
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+def altsCtorAllocsMismatch (k : Key.CtorKey) (d : Nat) (fs : FunShapes) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeCtorAllocsMismatch k d fs b || altsCtorAllocsMismatch k d fs rest
+
+def optCtorAllocsMismatch (k : Key.CtorKey) (d : Nat) (fs : FunShapes) : Option Code → Bool
+  | none => false
+  | some c => codeCtorAllocsMismatch k d fs c
+end
+
+private def isArrProducerOp : Src.ArrOp → Bool
+  | .size | .get | .toList | .ofLimbs => false
+  | _ => true
+
+mutual
+/-- Whether `code` produces any boxed/unknown array (an array-producing op with all-boxed dst). -/
+def codeHasBoxedArrAlloc (tbl : Array Bool) (fs : FunShapes) : Code → Bool
+  | .bind x (.prim (.arr op) _) rest =>
+    (isArrProducerOp op && shapeAllBoxed tbl (fs.var x)) || codeHasBoxedArrAlloc tbl fs rest
+  | .bind _ _ rest => codeHasBoxedArrAlloc tbl fs rest
+  | .jp _ _ _ b rest => codeHasBoxedArrAlloc tbl fs b || codeHasBoxedArrAlloc tbl fs rest
+  | .case _ alts def? => altsHasBoxedArrAlloc tbl fs alts || optHasBoxedArrAlloc tbl fs def?
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+def altsHasBoxedArrAlloc (tbl : Array Bool) (fs : FunShapes) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeHasBoxedArrAlloc tbl fs b || altsHasBoxedArrAlloc tbl fs rest
+
+def optHasBoxedArrAlloc (tbl : Array Bool) (fs : FunShapes) : Option Code → Bool
+  | none => false
+  | some c => codeHasBoxedArrAlloc tbl fs c
+end
+
+mutual
+private def paramProjKeysCode (P : Program) (step : Var → Code → List Key.CtorKey → List Key.CtorKey)
+    (p : Var) : Code → List Key.CtorKey → List Key.CtorKey
+  | .bind _ (.proj y ck _) k, acc =>
+    let acc' := if y == p && !acc.contains ck then ck :: acc else acc
+    paramProjKeysCode P step p k acc'
+  | .bind _ (.call g as) k, acc =>
+    let acc' := as.zipIdx.foldl (init := acc) fun a (arg, i) =>
+      if arg == .var p then
+        match P.fun? g with
+        | some fd => match fd.params[i]? with | some (gp, _) => step gp fd.body a | none => a
+        | none => a
+      else a
+    paramProjKeysCode P step p k acc'
+  | .bind _ _ k, acc => paramProjKeysCode P step p k acc
+  | .jp _ _ _ b k, acc => paramProjKeysCode P step p k (paramProjKeysCode P step p b acc)
+  | .case _ alts d, acc => paramProjKeysOpt P step p d (paramProjKeysAlts P step p alts acc)
+  | .tcall g as, acc =>
+    as.zipIdx.foldl (init := acc) fun a (arg, i) =>
+      if arg == .var p then
+        match P.fun? g with
+        | some fd => match fd.params[i]? with | some (gp, _) => step gp fd.body a | none => a
+        | none => a
+      else a
+  | .jmp .., acc | .ret _, acc | .trap, acc => acc
+private def paramProjKeysAlts (P : Program) (step : Var → Code → List Key.CtorKey → List Key.CtorKey)
+    (p : Var) : List Alt → List Key.CtorKey → List Key.CtorKey
+  | [], acc => acc
+  | .mk _ b :: rest, acc => paramProjKeysAlts P step p rest (paramProjKeysCode P step p b acc)
+private def paramProjKeysOpt (P : Program) (step : Var → Code → List Key.CtorKey → List Key.CtorKey)
+    (p : Var) : Option Code → List Key.CtorKey → List Key.CtorKey
+  | none, acc => acc
+  | some c, acc => paramProjKeysCode P step p c acc
+end
+
+/-- Structurally recursive constructor-projection key collector for an export parameter. -/
+def exportParamProjKeys (P : Program) :
+    Nat → Var → Code → List Key.CtorKey → List Key.CtorKey
+  | 0, _, _, acc => acc
+  | fuel + 1, p, code, acc => paramProjKeysCode P (exportParamProjKeys P fuel) p code acc
+
+mutual
+private def paramArrUseCode (P : Program) (step : Var → Code → Bool) (p : Var) : Code → Bool
+  | .bind _ (.prim (.arr op) as) k =>
+    let hit := match op, as with
+      | .size, a :: _ | .get, a :: _ | .set, a :: _ | .push, a :: _
+      | .pop, a :: _ | .extract, a :: _ | .toList, a :: _ | .ofLimbs, a :: _ => a == .var p
+      | .append, [a, b] => a == .var p || b == .var p
+      | .copySlice, [a, _, b, _, _] => a == .var p || b == .var p
+      | _, _ => false
+    hit || paramArrUseCode P step p k
+  | .bind _ (.call g as) k =>
+    let hit := as.zipIdx.any fun (arg, i) =>
+      arg == .var p && match P.fun? g with
+        | some fd => match fd.params[i]? with | some (gp, _) => step gp fd.body | none => false
+        | none => false
+    hit || paramArrUseCode P step p k
+  | .bind _ _ k => paramArrUseCode P step p k
+  | .jp _ _ _ b k => paramArrUseCode P step p b || paramArrUseCode P step p k
+  | .case _ alts d => paramArrUseAlts P step p alts || paramArrUseOpt P step p d
+  | .tcall g as =>
+    as.zipIdx.any fun (arg, i) =>
+      arg == .var p && match P.fun? g with
+        | some fd => match fd.params[i]? with | some (gp, _) => step gp fd.body | none => false
+        | none => false
+  | .jmp .. | .ret _ | .trap => false
+private def paramArrUseAlts (P : Program) (step : Var → Code → Bool) (p : Var) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => paramArrUseCode P step p b || paramArrUseAlts P step p rest
+private def paramArrUseOpt (P : Program) (step : Var → Code → Bool) (p : Var) : Option Code → Bool
+  | none => false
+  | some c => paramArrUseCode P step p c
+end
+
+/-- Structurally recursive array-use detector for an export parameter. -/
+def exportParamArrUse (P : Program) : Nat → Var → Code → Bool
+  | 0, _, _ => false
+  | fuel + 1, p, code => paramArrUseCode P (exportParamArrUse P fuel) p code
+
+private def runCellsCore (P : Program) (rootParams : Src.NatMap (List Shape))
+    (seedDynDatas : List DynData := []) (cfg : Config := {}) : ShapeCert × Bool :=
   let cellsCfg : Config :=
     { cfg with
+      rootParams
+      seedDynDatas
       rounds := max cfg.rounds 256
       maxDynDatas := max cfg.maxDynDatas 2048
       natPackTags := true }
@@ -2448,12 +2796,399 @@ def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
     else
       let cert2 := settleFlowsCells P funs settleFuel (demoteAllPacked P cert0)
       if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
+  let cert := if ok then narrowPacked64Lists P cert else cert
   let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
     acc ++ cellArraysCode P cert f fd.body
   if !ok || xs.isEmpty then (cert, ok)
   else
     let cert2 := settleFlowsCells P funs settleFuel (applyFlowDemote P funs cert { vars := xs })
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (cert, ok)
+
+/-- Detect cross-export packed representation conflicts in `cert` and return a `FlowDemote` that
+boxes conflicting `DataId`s and top-level export arrays so all exports agree on one global layout. -/
+private def exportConflictDemote (P : Program) (cert : ShapeCert) : FlowDemote :=
+  let tbl := allBoxedTable cert
+  let fuel := cert.datas.length + 1
+  let expDatas : List Nat := P.exports.foldl (init := []) fun acc f =>
+    let acc1 := collectShapeDatas cert fuel (cert.fn f).ret acc
+    match P.fun? f with
+    | none => acc1
+    | some fd =>
+      fd.params.foldl (init := acc1) fun a (p, _) =>
+        collectShapeDatas cert fuel ((cert.fn f).var p) a
+  let packedDatas := expDatas.filter fun d => !(tbl.getD d false)
+  let anyRetReach : List FunId := P.exports.foldl (init := []) fun acc f =>
+    if shapeHasAny cert fuel [] (cert.fn f).ret then
+      (reachFromFuns P (P.size + 1) [f]).foldl (init := acc) fun a g =>
+        if a.contains g then a else g :: a
+    else acc
+  let conflictDatas : List Nat := packedDatas.filter fun d =>
+    match cert.data? d with
+    | none => true
+    | some D =>
+      D.ctors.any fun (k, _) =>
+        expDatas.any (fun d' =>
+          d' != d && match cert.data? d' with
+          | some D' => D'.ctors.any (·.1 == k)
+          | none => false) ||
+        anyRetReach.any (fun g =>
+          match P.fun? g with
+          | some gd => codeCtorAllocsMismatch k d (cert.fn g) gd.body
+          | none => false) ||
+        P.exports.any (fun g =>
+          match P.fun? g with
+          | none => false
+          | some gd =>
+            gd.params.any fun (p, _) =>
+              (cert.fn g).var p != .data d &&
+                (exportParamProjKeys P 6 p gd.body []).contains k)
+  let expRetArrs : List (FunId × Shape) := P.exports.filterMap fun f =>
+    match (cert.fn f).ret with
+    | .arr e _ => some (f, e)
+    | _ => none
+  let expParamArrs : List (FunId × Var × Shape) := P.exports.foldl (init := []) fun acc g =>
+    match P.fun? g with
+    | none => acc
+    | some gd =>
+      gd.params.foldl (init := acc) fun a (p, _) =>
+        match (cert.fn g).var p with
+        | .arr e _ => (g, p, e) :: a
+        | _ => a
+  let hasAnyArrParam : Bool := P.exports.any fun g =>
+    match P.fun? g with
+    | none => false
+    | some gd =>
+      gd.params.any fun (p, _) =>
+        (cert.fn g).var p == .any && exportParamArrUse P 6 p gd.body
+  let hasArrConsumer : Bool := hasAnyArrParam || !expParamArrs.isEmpty
+  let arrConflict : Bool :=
+    if !hasArrConsumer then false
+    else
+      let allElems := expRetArrs.map (·.2) ++ expParamArrs.map (·.2.2)
+      let anyPacked := allElems.any fun e => e.elemKind != .boxed
+      if !anyPacked then false
+      else
+        let kindsMismatch := match allElems with
+          | [] => false
+          | e0 :: rest => rest.any fun e =>
+              e.elemKind != e0.elemKind || !flowOkRep tbl e e0 || !flowOkRep tbl e0 e
+        let paramMismatch := expRetArrs.any fun (_, er) =>
+          expParamArrs.any fun (_, _, ep) => !(er.le ep && flowOkRep tbl er ep)
+        let anyRetBoxedArr := P.exports.any fun f =>
+          (cert.fn f).ret == .any &&
+            (reachFromFuns P (P.size + 1) [f]).any fun g =>
+              match P.fun? g with
+              | some gd => codeHasBoxedArrAlloc tbl (cert.fn g) gd.body
+              | none => false
+        hasAnyArrParam || kindsMismatch || paramMismatch || anyRetBoxedArr
+  let conflictRets : List FunId :=
+    if arrConflict then expRetArrs.filterMap fun (f, e) =>
+      if e.elemKind != .boxed then some f else none
+    else []
+  let conflictVars : List (FunId × Var) :=
+    if arrConflict then expParamArrs.filterMap fun (g, p, e) =>
+      if e.elemKind != .boxed then some (g, p) else none
+    else []
+  { datas := conflictDatas, rets := conflictRets, vars := conflictVars }
+
+private def settleExportConflicts (P : Program) (funs : List FunInfo) :
+    Nat → ShapeCert → ShapeCert
+  | 0, cert => cert
+  | fuel + 1, cert =>
+    let d := exportConflictDemote P cert
+    if d.isEmpty then cert
+    else
+      let cert2 := settleFlowsCells P funs 1024 (applyFlowDemote P funs cert d)
+      if check P cert2 && flowsOkArr P cert2 then
+        settleExportConflicts P funs fuel cert2
+      else cert
+
+/-- `run` for the cells layout with explicit per-export parameter seeds and optional pre-seeded
+`DynData` entries (`runCells` is the `.leaf`/`[]` case). Enforces global representation
+agreement across all exports by demoting any remaining cross-export packed conflicts to `.boxed`. -/
+def runCellsWith (P : Program) (rootParams : Src.NatMap (List Shape))
+    (seedDynDatas : List DynData := []) (cfg : Config := {}) : ShapeCert × Bool :=
+  let (cert, ok) := runCellsCore P rootParams seedDynDatas cfg
+  if !ok then (cert, false)
+  else (settleExportConflicts P (funInfos P) 4 cert, true)
+
+/-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
+array they flow into or from (`settleFlowsCells`), when the certificate passes `check` and
+`flowsOkArr` afterwards; otherwise the settled certificate. -/
+def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
+  runCellsCore P .leaf [] cfg
+
+/-! ## Cross-export packed parameter inference (untrusted) -/
+
+/-- Canonical upper bound of a packed element shape matching its `ElemKind` (and preserving
+`≤ 2^63` immediate bounds for `.w64` when already certified `< 2^63`). -/
+private def canonicalPackedElem (e : Shape) : Shape :=
+  match e.elemKind with
+  | .packed .w8 => .natLt (2 ^ 8)
+  | .packed .w16 => .natLt (2 ^ 16)
+  | .packed .w32 => .natLt (2 ^ 32)
+  | .packed .w64 => if e.le (.natLt (2 ^ 63)) then .natLt (2 ^ 63) else .natLt (2 ^ 64)
+  | .boxed => .any
+
+private structure ExportScanAcc where
+  ctorObs : List (Key.CtorKey × List Shape) := []
+  boxedCtors : List Key.CtorKey := []
+  retArrElems : List Shape := []
+  boxedRetArr : Bool := false
+
+private def addBoxedCtor (acc : ExportScanAcc) (k : Key.CtorKey) : ExportScanAcc :=
+  if acc.boxedCtors.contains k then acc else { acc with boxedCtors := k :: acc.boxedCtors }
+
+private def scanExportShape (cert1 : ShapeCert) (tbl1 : Array Bool)
+    (consumesCtor : Key.CtorKey → Bool) :
+    Nat → List Nat → Shape → ExportScanAcc → ExportScanAcc
+  | 0, _, _, acc => acc
+  | fuel + 1, seen, .data d, acc =>
+    if seen.contains d then acc
+    else match cert1.data? d with
+    | none => acc
+    | some D =>
+      match D.ctors with
+      | [(k, fl)] =>
+        if tbl1.getD d true then
+          if consumesCtor k then acc else addBoxedCtor acc k
+        else
+          let acc1 := { acc with ctorObs := (k, fl) :: acc.ctorObs }
+          fl.foldl (init := acc1) fun a s =>
+            scanExportShape cert1 tbl1 consumesCtor fuel (d :: seen) s a
+      | ctors =>
+        ctors.foldl (init := acc) fun a (k, fl) =>
+          let a1 := if consumesCtor k then a else addBoxedCtor a k
+          fl.foldl (init := a1) fun a' s =>
+            scanExportShape cert1 tbl1 consumesCtor fuel (d :: seen) s a'
+  | fuel + 1, seen, .arr e _, acc =>
+    scanExportShape cert1 tbl1 consumesCtor fuel seen e acc
+  | fuel + 1, seen, .inter a b, acc =>
+    scanExportShape cert1 tbl1 consumesCtor fuel seen b
+      (scanExportShape cert1 tbl1 consumesCtor fuel seen a acc)
+  | _ + 1, _, _, acc => acc
+
+mutual
+private def scanCtorAllocsCode (cert1 : ShapeCert) (tbl1 : Array Bool)
+    (consumesCtor : Key.CtorKey → Bool) (fs : FunShapes) :
+    Code → ExportScanAcc → ExportScanAcc
+  | .bind x (.ctor c _) rest, acc =>
+    let acc1 :=
+      if consumesCtor c.key then acc
+      else match fs.var x with
+      | .data d =>
+        if tbl1.getD d true then addBoxedCtor acc c.key
+        else match cert1.data? d with
+        | some D => match D.ctors with
+          | [(k, fl)] =>
+            if k == c.key then { acc with ctorObs := (k, fl) :: acc.ctorObs }
+            else addBoxedCtor acc c.key
+          | _ => addBoxedCtor acc c.key
+        | none => addBoxedCtor acc c.key
+      | _ => addBoxedCtor acc c.key
+    scanCtorAllocsCode cert1 tbl1 consumesCtor fs rest acc1
+  | .bind _ _ rest, acc => scanCtorAllocsCode cert1 tbl1 consumesCtor fs rest acc
+  | .jp _ _ _ b rest, acc =>
+    scanCtorAllocsCode cert1 tbl1 consumesCtor fs rest
+      (scanCtorAllocsCode cert1 tbl1 consumesCtor fs b acc)
+  | .case _ alts def?, acc =>
+    scanCtorAllocsOpt cert1 tbl1 consumesCtor fs def?
+      (scanCtorAllocsAlts cert1 tbl1 consumesCtor fs alts acc)
+  | .jmp .., acc | .ret _, acc | .tcall .., acc | .trap, acc => acc
+
+private def scanCtorAllocsAlts (cert1 : ShapeCert) (tbl1 : Array Bool)
+    (consumesCtor : Key.CtorKey → Bool) (fs : FunShapes) :
+    List Alt → ExportScanAcc → ExportScanAcc
+  | [], acc => acc
+  | .mk _ b :: rest, acc =>
+    scanCtorAllocsAlts cert1 tbl1 consumesCtor fs rest
+      (scanCtorAllocsCode cert1 tbl1 consumesCtor fs b acc)
+
+private def scanCtorAllocsOpt (cert1 : ShapeCert) (tbl1 : Array Bool)
+    (consumesCtor : Key.CtorKey → Bool) (fs : FunShapes) :
+    Option Code → ExportScanAcc → ExportScanAcc
+  | none, acc => acc
+  | some c, acc => scanCtorAllocsCode cert1 tbl1 consumesCtor fs c acc
+end
+
+private def singleCtorKeyOf (cert1 : ShapeCert) (d : Nat) : Option Key.CtorKey :=
+  match cert1.data? d with
+  | some D => match D.ctors with | [(k, _)] => some k | _ => none
+  | none => none
+
+private def joinFieldShapes (cert1 : ShapeCert) (db : Nat) (s1 s2 : Shape) : Shape :=
+  match s1, s2 with
+  | .arr e1 _, .arr e2 _ =>
+    let ej := join true e1 e2
+    if ej.elemKind != .boxed then .arr (canonicalPackedElem ej) none else .arr .any none
+  | .data d1, .data d2 =>
+    if d1 == d2 then .data d1
+    else if d1 < db || d2 < db then .any
+    else match singleCtorKeyOf cert1 d1, singleCtorKeyOf cert1 d2 with
+    | some k1, some k2 => if k1 == k2 then .data d1 else .any
+    | _, _ => .any
+  | _, _ => join true s1 s2
+
+private def normalizeFieldShape : Shape → Shape
+  | .arr e _ =>
+    if e.elemKind != .boxed then .arr (canonicalPackedElem e) none else .arr .any none
+  | s => s
+
+private def shapeHasPackedSeed (packedIds : List Nat) : Shape → Bool
+  | .arr e _ => e.elemKind != .boxed || shapeHasPackedSeed packedIds e
+  | .data d => packedIds.contains d
+  | .inter a b => shapeHasPackedSeed packedIds a || shapeHasPackedSeed packedIds b
+  | _ => false
+
+/-- Build a single unified `DynData` entry for constructor `k` from ALL observations in `ctorObs`,
+widening packed array fields across producers and rejecting any constructor in `boxedCtors`. -/
+private def buildUnifiedCtor (cert1 : ShapeCert) (db : Nat)
+    (ctorObs : List (Key.CtorKey × List Shape)) (boxedCtors : List Key.CtorKey) :
+    Nat → Key.CtorKey → List (Key.CtorKey × Nat) → List DynData →
+    Option (Nat × List (Key.CtorKey × Nat) × List DynData)
+  | 0, _, _, _ => none
+  | fuel + 1, k, built, dyns =>
+    if boxedCtors.contains k then none
+    else match built.find? (·.1 == k) with
+    | some (_, id) => some (id, built, dyns)
+    | none =>
+      let obs := ctorObs.filterMap fun (k', fl) => if k' == k then some fl else none
+      match obs with
+      | [] => none
+      | fl0 :: rest =>
+        if rest.any (·.length != fl0.length) then none
+        else
+          let joined : List Shape := rest.foldl (init := fl0.map normalizeFieldShape) fun acc fl =>
+            (acc.zip fl).map fun (a, b) => joinFieldShapes cert1 db a b
+          let resolveField : List Shape × List (Key.CtorKey × Nat) × List DynData → Shape →
+              Option (List Shape × List (Key.CtorKey × Nat) × List DynData) :=
+            fun (acc, b, d) s =>
+              match s with
+              | .data sub =>
+                if sub < db then some (.data sub :: acc, b, d)
+                else match singleCtorKeyOf cert1 sub with
+                | some kSub =>
+                  if kSub == k then none
+                  else match buildUnifiedCtor cert1 db ctorObs boxedCtors fuel kSub b d with
+                  | some (sub', b', d') => some (.data sub' :: acc, b', d')
+                  | none => none
+                | none => none
+              | .arr (.data sub) len =>
+                if sub < db then some (.arr (.data sub) len :: acc, b, d)
+                else match singleCtorKeyOf cert1 sub with
+                | some kSub =>
+                  if kSub == k then none
+                  else match buildUnifiedCtor cert1 db ctorObs boxedCtors fuel kSub b d with
+                  | some (sub', b', d') => some (.arr (.data sub') len :: acc, b', d')
+                  | none => none
+                | none => none
+              | .arr e _ =>
+                if shapeHasPackedSeed [] (.arr e none) then
+                  some (.arr (canonicalPackedElem e) none :: acc, b, d)
+                else some (.arr .any none :: acc, b, d)
+              | _ => some (s :: acc, b, d)
+          match joined.foldlM resolveField ([], built, dyns) with
+          | none => none
+          | some (flRev, built', dyns') =>
+            let fl' := flRev.reverse
+            let packedIds := built'.map (·.2)
+            if !(fl'.any (shapeHasPackedSeed packedIds)) then none
+            else
+              let newId := db + dyns'.length
+              let sig := fl'.map fun s => fieldSigOf true (some s)
+              let dd : DynData := { key := k, sig, fields := fl'.map some }
+              some (newId, built' ++ [(k, newId)], dyns' ++ [dd])
+
+/-- Two-pass untrusted inference of packed array/struct parameter shapes across multi-root exports
+(e.g. `envBuild → Table32 → envProbe`): runs `runCells`, collects constraints across ALL exports
+(never first-export-wins: poisons any constructor with a boxed/multi-ctor/`.any` producer and
+widens multi-width packed producers into one unified `DynData` entry), seeds matching consumer
+export parameters, and verifies Pass 2 preserves every seeded parameter shape. -/
+def inferPackedExportParams (P : Program) (cfg : Config := {}) :
+    Src.NatMap (List Shape) × List DynData :=
+  let cellsCfg : Config :=
+    { cfg with
+      rounds := max cfg.rounds 256
+      maxDynDatas := max cfg.maxDynDatas 2048
+      natPackTags := true }
+  let t := tables P cellsCfg
+  let db := dynBase t
+  let (cert1, ok1) := runCells P cfg
+  if !ok1 then (.leaf, [])
+  else
+    let tbl1 := allBoxedTable cert1
+    let fuel := cert1.datas.length + 1
+    let exportConsumesCtor (f : FunId) (k : Key.CtorKey) : Bool :=
+      match P.fun? f with
+      | none => false
+      | some fd => fd.params.any fun (p, _) => (exportParamProjKeys P 6 p fd.body []).contains k
+    let exportConsumesArr (f : FunId) : Bool :=
+      match P.fun? f with
+      | none => false
+      | some fd => fd.params.any fun (p, _) => exportParamArrUse P 6 p fd.body
+    let scan := P.exports.foldl (init := ({} : ExportScanAcc)) fun acc f =>
+      let ret := (cert1.fn f).ret
+      let acc1 := match ret with
+        | .arr e _ =>
+          if e.elemKind == .boxed then
+            if exportConsumesArr f then acc else { acc with boxedRetArr := true }
+          else { acc with retArrElems := e :: acc.retArrElems }
+        | _ => acc
+      let acc2 := scanExportShape cert1 tbl1 (exportConsumesCtor f) fuel [] ret acc1
+      if shapeHasAny cert1 fuel [] ret then
+        let reach := reachFromFuns P (P.size + 1) [f]
+        reach.foldl (init := acc2) fun a g =>
+          match P.fun? g with
+          | none => a
+          | some gd =>
+            let a1 := scanCtorAllocsCode cert1 tbl1 (exportConsumesCtor f) (cert1.fn g) gd.body a
+            if ret == .any && !exportConsumesArr f &&
+                codeHasBoxedArrAlloc tbl1 (cert1.fn g) gd.body then
+              { a1 with boxedRetArr := true }
+            else a1
+      else acc2
+    let uniqKeys := scan.ctorObs.foldl (init := ([] : List Key.CtorKey)) fun ks (k, _) =>
+      if ks.contains k then ks else ks ++ [k]
+    let (builtCtors, seedDyns) := uniqKeys.foldl
+      (init := (([] : List (Key.CtorKey × Nat)), ([] : List DynData)))
+      fun (built, dyns) k =>
+        match buildUnifiedCtor cert1 db scan.ctorObs scan.boxedCtors 8 k built dyns with
+        | some (_, built', dyns') => (built', dyns')
+        | none => (built, dyns)
+    let ctorShapes : List (Key.CtorKey × Shape) := builtCtors.map fun (k, id) => (k, .data id)
+    let retArrShape? : Option Shape :=
+      if scan.boxedRetArr || scan.retArrElems.isEmpty then none
+      else
+        let ej := scan.retArrElems.foldl (join true) emptyElem
+        if ej.elemKind != .boxed && scan.retArrElems.all (·.elemKind == ej.elemKind) then
+          some (.arr (canonicalPackedElem ej) none)
+        else none
+    if retArrShape?.isNone && ctorShapes.isEmpty then (.leaf, [])
+    else
+      let rootParams := P.exports.foldl (init := (.leaf : Src.NatMap (List Shape))) fun m g =>
+        match P.fun? g with
+        | none => m
+        | some fd =>
+          let ps := fd.params.map fun (p, _) =>
+            let ks := exportParamProjKeys P 6 p fd.body []
+            match ks.findSome? fun k => (ctorShapes.find? (·.1 == k)).map (·.2) with
+            | some σ => σ
+            | none =>
+              if exportParamArrUse P 6 p fd.body then
+                retArrShape?.getD .any
+              else .any
+          if ps.any (· != .any) then m.insert g ps else m
+      if rootParams.toList.isEmpty then (.leaf, [])
+      else
+        -- Verify Pass 2 preserves every seeded parameter shape after conflict settlement.
+        let (cert2, ok2) := runCellsWith P rootParams seedDyns cfg
+        let paramsPreserved := ok2 && rootParams.toList.all fun (g, ps) =>
+          match P.fun? g with
+          | none => true
+          | some fd =>
+            (fd.params.zipIdx).all fun (p, idx) =>
+              (cert2.fn g).var p.1 == ps.getD idx .any
+        if paramsPreserved then (rootParams, seedDyns) else (.leaf, [])
 
 /-! ## Reading a refusal -/
 

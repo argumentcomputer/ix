@@ -343,7 +343,7 @@ fn run_exec_case(
   program: &CheckedProgram<NativeField<Val>>,
   invocation: &Invocation,
   advice_program: Option<&Program>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
   info_observer: Option<Arc<ixvm::InfoKeyObserver>>,
   exec_samples: usize,
 ) -> Result<ExecOutcome, Box<dyn Error>> {
@@ -496,7 +496,7 @@ fn prove_one(
   backend: &Backend<'_, '_, NativeField<Val>>,
   invocation: &Invocation,
   advice_program: Option<&Program>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
   run_controls: bool,
   wrap_check_bin: Option<&Path>,
   out_prefix: &Path,
@@ -1116,7 +1116,7 @@ pub(super) fn run(
   }
 
   let mut parity_rows = Vec::with_capacity(cases.len());
-  let mut case_needed: Vec<Option<Arc<HashSet<[u8; 32]>>>> =
+  let mut case_needed: Vec<Option<Arc<HashSet<[u8; 64]>>>> =
     Vec::with_capacity(cases.len());
   for case in &cases {
     let info_obs =

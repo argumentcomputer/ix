@@ -5433,11 +5433,11 @@ end Finding44Controls
 
 end Ix.Kernel
 
-/-- info: 'Ix.Kernel.posControl_prod_nonProp_constCoherent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Kernel.posControl_prod_nonProp_constCoherent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.posControl_prod_nonProp_constCoherent
 
 /-- info: 'Ix.Kernel.posControl_prod_nonProp_coherentAssumed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.posControl_prod_nonProp_coherentAssumed
 
-/-- info: 'Ix.Kernel.negControl_prop_guards_not_constCoherent' depends on axioms: [propext] -/
+/-- info: 'Ix.Kernel.negControl_prop_guards_not_constCoherent' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Kernel.negControl_prop_guards_not_constCoherent

@@ -19,6 +19,19 @@ use std::{
 /// of the rest.
 pub const RESERVED_PERCENT: usize = 20;
 
+/// Default per-lane upper cap (48 GiB) on a prover process's automatic
+/// host-RAM budget when `--max-ram` is omitted.
+///
+/// Prevents a single-GPU run on a large (256–512 GiB) server from claiming
+/// ~200+ GiB of host RSS before record admission throttles. Callers needing a
+/// larger budget pass `--max-ram` explicitly, or set [`DEFAULT_BUDGET_CAP_GIB_ENV`].
+pub const DEFAULT_MAX_BUDGET_BYTES: usize = 48 << 30;
+
+/// Optional environment variable overriding [`DEFAULT_MAX_BUDGET_BYTES`] per
+/// lane (in GiB; `"0"` / `"unlimited"` disables the cap and uses the full
+/// `100 - RESERVED_PERCENT` fraction of host memory).
+pub const DEFAULT_BUDGET_CAP_GIB_ENV: &str = "IX_DEFAULT_MAX_RAM_GIB";
+
 fn meminfo_bytes(meminfo: &str, field: &str) -> Option<usize> {
   let rest = meminfo.lines().find_map(|l| l.strip_prefix(field))?;
   let kib: usize = rest.trim().strip_suffix("kB")?.trim().parse().ok()?;
@@ -104,10 +117,61 @@ pub fn total_memory() -> Option<usize> {
   })
 }
 
-/// The default host budget for one prover process: effective total memory less
-/// [`RESERVED_PERCENT`].
+fn parse_default_budget_cap(raw: Option<&str>) -> Option<usize> {
+  match raw.map(str::trim).filter(|s| !s.is_empty()) {
+    None => Some(DEFAULT_MAX_BUDGET_BYTES),
+    Some(value)
+      if value == "0"
+        || value.eq_ignore_ascii_case("off")
+        || value.eq_ignore_ascii_case("none")
+        || value.eq_ignore_ascii_case("unlimited") =>
+    {
+      None
+    },
+    Some(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&gib| gib > 0)
+      .map(|gib| gib.saturating_mul(1usize << 30))
+      .or(Some(DEFAULT_MAX_BUDGET_BYTES)),
+  }
+}
+
+fn configured_default_budget_cap() -> Option<usize> {
+  match std::env::var(DEFAULT_BUDGET_CAP_GIB_ENV) {
+    Ok(value) => parse_default_budget_cap(Some(&value)),
+    Err(_) => Some(DEFAULT_MAX_BUDGET_BYTES),
+  }
+}
+
+/// Compute the automatic host budget for `total_bytes` of effective memory and
+/// `lanes` proving lanes, honoring `per_lane_cap` when present.
+pub fn default_budget_for_total(
+  total_bytes: usize,
+  lanes: usize,
+  per_lane_cap: Option<usize>,
+) -> usize {
+  let pct_budget = total_bytes / 100 * (100 - RESERVED_PERCENT);
+  match per_lane_cap {
+    Some(cap) => pct_budget.min(cap.saturating_mul(lanes.max(1))),
+    None => pct_budget,
+  }
+}
+
+/// The default host budget for a prover process with `lanes` proving lanes:
+/// effective total memory less [`RESERVED_PERCENT`], capped at
+/// `lanes * DEFAULT_MAX_BUDGET_BYTES` (48 GiB/lane) unless overridden via
+/// `--max-ram` or [`DEFAULT_BUDGET_CAP_GIB_ENV`].
+pub fn default_budget_for_lanes(lanes: usize) -> Option<usize> {
+  let cap = configured_default_budget_cap();
+  total_memory().map(|bytes| default_budget_for_total(bytes, lanes, cap))
+}
+
+/// The default host budget for one prover process (1 lane): effective total
+/// memory less [`RESERVED_PERCENT`], capped at [`DEFAULT_MAX_BUDGET_BYTES`]
+/// (48 GiB) so single-GPU runs on 256+ GiB hosts do not balloon to ~200 GiB.
 pub fn default_budget() -> Option<usize> {
-  total_memory().map(|bytes| bytes / 100 * (100 - RESERVED_PERCENT))
+  default_budget_for_lanes(1)
 }
 
 #[cfg(test)]
@@ -190,5 +254,34 @@ mod tests {
     );
 
     let _ = fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn default_budget_caps_large_hosts_and_scales_per_lane() {
+    let gib = 1usize << 30;
+    // 249 GiB server, 1 lane: capped at 48 GiB instead of 80% = 199.2 GiB.
+    assert_eq!(
+      default_budget_for_total(249 * gib, 1, Some(DEFAULT_MAX_BUDGET_BYTES)),
+      48 * gib
+    );
+    // 249 GiB server, 4 lanes: scales cleanly to 4 * 48 = 192 GiB (<= 199.2 GiB).
+    assert_eq!(
+      default_budget_for_total(249 * gib, 4, Some(DEFAULT_MAX_BUDGET_BYTES)),
+      192 * gib
+    );
+    // 32 GiB host stays at 80% = 25.6 GiB (never exceeds physical reserve).
+    assert_eq!(
+      default_budget_for_total(32 * gib, 1, Some(DEFAULT_MAX_BUDGET_BYTES)),
+      (32 * gib) / 100 * (100 - RESERVED_PERCENT)
+    );
+    // Unlimited override restores full 80% behavior.
+    assert_eq!(parse_default_budget_cap(None), Some(DEFAULT_MAX_BUDGET_BYTES));
+    assert_eq!(parse_default_budget_cap(Some("64")), Some(64 * gib));
+    assert_eq!(parse_default_budget_cap(Some("0")), None);
+    assert_eq!(parse_default_budget_cap(Some("unlimited")), None);
+    assert_eq!(
+      default_budget_for_total(249 * gib, 1, None),
+      (249 * gib) / 100 * (100 - RESERVED_PERCENT)
+    );
   }
 }

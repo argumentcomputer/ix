@@ -2,6 +2,8 @@ import Ix.Cert.Aggr.EndToEnd
 import Ix.Cert.Aggr.MonolithicRom
 import Ix.Cert.MultiStark.Security128Audit
 
+set_option maxRecDepth 8000
+
 /-! # 128-Bit Certified Aggregation Security Audit (`Ix.Cert.Aggr.Security128Audit`)
 
 Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 64-byte
@@ -205,15 +207,15 @@ def BatchRules128Ok (vkBytes proofBytes : ByteArray) : Prop :=
   (∃ sys batch, StarkSystem.fromBytes vkBytes = .ok sys ∧
       BatchProof.fromBytes proofBytes = .ok batch ∧
       unpinnedShardsOk sys batch.preamble.headers.size = true) ∨
-    (∃ key, CertiFri.P3.Wire.decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
+    (∃ key, Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
       Pinned.keyOk key = true ∧
       ∃ sys pb, key.toPinnedSystem = some sys ∧
-        CertiFri.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
+        Cryptix.CertiFRI.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
         pb.batch.preamble.headers.size ≤ MAX_BATCH_SHARDS ∧
         (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ sys.maxLogDegree) ∧
-        CertiFri.Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤
+        Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤
           Pinned.rowsBudget ∧
-        CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys
+        Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys
             pb.batch.preamble ≤ Pinned.lookupRowsBudget sys (Pinned.aiurSizeBounds key))
 
 /-- Every batch `verifyBatchBytes` accepts satisfies the batch rules. -/
@@ -366,7 +368,7 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
-/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
@@ -410,11 +412,11 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.securityEnvelope128Ok_implies_v5
 
-/-- info: 'Ix.Cert.Aggr.Security128.securityEnvelope128Ok_iff_profile' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.securityEnvelope128Ok_iff_profile' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.securityEnvelope128Ok_iff_profile
 
-/-- info: 'Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok
 
@@ -442,7 +444,7 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_48b_xof
 
-/-- info: 'Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_weak_envelope' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_weak_envelope' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.negControl_aggr128_rejects_weak_envelope
 

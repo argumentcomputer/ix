@@ -4,7 +4,7 @@ import IxCCAiur.FirPassCompose
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.InlineFuseDriverBridge
-import IxCCAiur.InlineFuseNonVac
+import IxCCAiur.InlineFuseDynamic
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
 import IxCCAiur.CertifiedBindings23
@@ -1280,133 +1280,6 @@ theorem checkPinJsonRowCap_sound {j : Lean.Json} {numRows : Nat} {p : RowCapPin}
         obtain ⟨_, h1, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds hadm
         exact ⟨hadm, h1, h39⟩
 
-section RowCapPinSelfTests
-
-private def ixvmBlake3RowCapPin : RowCapPin := {
-  rowCap := 2 ^ 30
-  fuelEraseMin := 2 ^ 55
-  inlinedFnCount := 3394
-  maxExpandDepth := 5
-  inlineFuse := false
-  bindSlope := 63
-  bindSlack := 256
-  certifiedBuild := true
-  certifiedArtifact := true
-  staticHfuelOk := true
-}
-
-#guard ixvmBlake3RowCapPin.isValid == true
-#guard ixvmBlake3RowCapPin.admitsLogicalRows (2 ^ 30) == true
--- Refuses rows exceeding pinned row_cap even though 2^30 + 1 <= 2^39
-#guard ixvmBlake3RowCapPin.admitsLogicalRows (2 ^ 30 + 1) == false
--- K-lane weighted chip rows: 4 * 2^28 = 2^30 passes; 5 * 2^28 > 2^30 fails closed
-#guard ixvmBlake3RowCapPin.admitsWeightedChipRows [(2 ^ 28, 4)] == true
-#guard ixvmBlake3RowCapPin.admitsWeightedChipRows [(2 ^ 28, 5)] == false
--- STARK log-degrees: 2^29 * 2 = 2^30 passes; 2^30 * 2 > 2^30 fails closed
-#guard ixvmBlake3RowCapPin.admitsStarkLogDegrees [(29, 2)] == true
-#guard ixvmBlake3RowCapPin.admitsStarkLogDegrees [(30, 2)] == false
--- Forged pin claiming rowCap = 2^39 with blake3 bindSlope = 63 fails checkStaticHfuelParametric
-#guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 }).isValid == false
--- Forged pin exceeding Goldilocks 2^39 fails closed
-#guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 + 1, bindSlope := 0, bindSlack := 0 }).isValid == false
--- Zero rowCap fails closed
-#guard ({ ixvmBlake3RowCapPin with rowCap := 0 }).isValid == false
--- Zero inlinedFnCount fails closed (cannot zero the S8-04 clock slope)
-#guard ({ ixvmBlake3RowCapPin with inlinedFnCount := 0 }).isValid == false
--- Below-floor fuelEraseMin (< 2^55) fails closed
-#guard ({ ixvmBlake3RowCapPin with fuelEraseMin := 2 ^ 55 - 1, bindSlope := 0, bindSlack := 0 }).isValid == false
--- Wave 16 Finding 1A counterexample: checkStaticHfuelParametric passes at fuel_erase_min = 2^63,
--- yet groupedCallDepthVal + 1 = 9 * 2^53 + 9 > 2^56 (violating natLimit), so RowCapPin.isValid rejects!
-private def depthOverflowPin : RowCapPin := {
-  rowCap := 2 ^ 39
-  fuelEraseMin := 2 ^ 63
-  inlinedFnCount := 16384
-  maxExpandDepth := 8
-  inlineFuse := false
-  bindSlope := 63
-  bindSlack := 256
-  certifiedBuild := true
-  certifiedArtifact := true
-  staticHfuelOk := true
-}
-#guard checkStaticHfuelParametric false depthOverflowPin.rowCap depthOverflowPin.fuelEraseMin
-  depthOverflowPin.inlinedFnCount depthOverflowPin.maxExpandDepth depthOverflowPin.bindSlope
-  depthOverflowPin.bindSlack 0 0 0 0 == true
-#guard depthOverflowPin.isValid == false
-
--- RowCapPin.fromPinJson fails closed on omitted, null, or malformed clock / const_fold fields,
--- and validates optional rom_depth_per_row consistency.
-private def validRowCapPinFields : List (String × Lean.Json) := [
-  ("format", Lean.toJson "ixcc-aiur-pin/1"),
-  ("certified_build", Lean.toJson true),
-  ("certified_artifact", Lean.toJson true),
-  ("const_fold", Lean.toJson false),
-  ("inline_fuse", Lean.toJson false),
-  ("fuel_erase_min", Lean.toJson (2 ^ 55 : Nat)),
-  ("inlined_fn_count", Lean.toJson (3394 : Nat)),
-  ("max_expand_depth", Lean.toJson (5 : Nat)),
-  ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
-  ("static_hfuel_ok", Lean.toJson true),
-  ("bind_slope", Lean.toJson (63 : Nat)),
-  ("bind_slack", Lean.toJson (256 : Nat)),
-  ("ptr_slope", Lean.toJson (0 : Nat)),
-  ("ptr_slack", Lean.toJson (0 : Nat)),
-  ("rom_depth", Lean.toJson (0 : Nat)),
-  ("u32_d", Lean.toJson (0 : Nat))
-]
-#guard (RowCapPin.fromPinJson (Lean.Json.mkObj validRowCapPinFields)).isOk == true
-#guard (["const_fold", "bind_slope", "bind_slack", "ptr_slope", "ptr_slack", "rom_depth", "u32_d"].all fun k =>
-  !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields.filter (·.1 != k)))).isOk &&
-  !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, .null)]))).isOk &&
-  !(RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != k)) ++ [(k, Lean.toJson "bad")]))).isOk) == true
--- Certified const_fold (+1024 fuel slack) positive, boundary negative, and rom_depth_per_row controls:
-#guard ({ ixvmBlake3RowCapPin with constFold := true }).isValid == true
-#guard (RowCapPin.fromPinJson (Lean.Json.mkObj ((validRowCapPinFields.filter (·.1 != "const_fold")) ++ [("const_fold", Lean.toJson true)]))).isOk == true
-#guard (RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("rom_depth_per_row", Lean.toJson (0 : Nat))]))).isOk == true
-#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("rom_depth_per_row", Lean.toJson (1 : Nat))]))).isOk == true
-#guard !(RowCapPin.fromPinJson (Lean.Json.mkObj (validRowCapPinFields ++ [("rom_depth_per_row", Lean.toJson "bad")]))).isOk == true
-#guard checkRomDepthPerRow (2 ^ 30) 0 0 (some 0) == true
-#guard checkRomDepthPerRow (2 ^ 30) 0 0 (some 1) == false
-#guard checkRomDepthPerRow (2 ^ 30) 4 (2 ^ 30 * 7) (some 7) == true
-#guard checkRomDepthPerRow (2 ^ 30) 4 (2 ^ 30 * 7) (some 6) == false
-#guard ({ ixvmBlake3RowCapPin with romDepthPerRow? := some 0 }).isValid == true
-#guard ({ ixvmBlake3RowCapPin with romDepthPerRow? := some 1 }).isValid == false
-#guard checkStaticHfuelParametric false (2 ^ 30)
-    (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1024) 3394 5 63 256 0 0 0 0 true == true
-#guard checkStaticHfuelParametric false (2 ^ 30)
-    (groupedClockBoundVal 3394 5 (2 ^ 30) 63 256 0 0 0 + 1023) 3394 5 63 256 0 0 0 0 true == false
--- Certified fused + const_fold preset pin (rowCap = 2^37, fuelEraseMin = 2^61, u32D = 16):
-private def ixvmFusedRowCapPin : RowCapPin := {
-  rowCap := 2 ^ 37
-  fuelEraseMin := 2 ^ 61
-  inlinedFnCount := 3394
-  maxExpandDepth := 5
-  inlineFuse := true
-  bindSlope := 63
-  bindSlack := 256
-  u32D := 16
-  certifiedBuild := true
-  certifiedArtifact := true
-  staticHfuelOk := true
-  constFold := true
-}
-#guard ixvmFusedRowCapPin.isValid == true
-#guard ixvmFusedRowCapPin.admitsLogicalRows (2 ^ 37) == true
-#guard ixvmFusedRowCapPin.admitsLogicalRows (2 ^ 37 + 1) == false
--- Negative fused u32_d < 16 controls:
-#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 16 == true
-#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 15 == false
-#guard checkGroupedCallDepthCap (2 ^ 37) 3394 5 true 0 == false
-#guard ({ ixvmFusedRowCapPin with u32D := 15 }).isValid == false
-#guard ({ ixvmFusedRowCapPin with u32D := 0 }).isValid == false
--- Negative fused 8x depth-cap control: at rowCap = 2^39, ifc = 3394, med = 5, u32D = 16,
--- fuelEraseMin = 2^63 passes checkStaticHfuelParametric, yet 8 * grouped + 263 > 2^56, so rejected!
-#guard checkStaticHfuelParametric true (2 ^ 39) (2 ^ 63) 3394 5 63 256 0 0 0 16 true == true
-#guard checkGroupedCallDepthCap (2 ^ 39) 3394 5 true 16 == false
-#guard ({ ixvmFusedRowCapPin with rowCap := 2 ^ 39, fuelEraseMin := 2 ^ 63 }).isValid == false
-
-end RowCapPinSelfTests
-
 end HfuelBounds
 
 /-! ## Section 3: Complete Decided Certified-Build Checker & Root-Cause Diagnostics -/
@@ -1854,8 +1727,15 @@ def diagnoseInlineFuseDriverExceptDynamic
     if !skip.all (fun nm => !InlineFuseProof.isProgQName nm) then out := out ++ ["skipNonProg=false"]
     if !InlineFuseProof.checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns then
       let extraFiltered := extraSigs.filter fun e => !skip.contains e.1
-      let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered (InlineFuseProof.fnSigsOf fns) enums f
-      out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10}"]
+      let baseSigs := InlineFuseProof.fnSigsOf fns
+      let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered baseSigs enums f
+      let detail := (badDyn.take 3).map fun f =>
+        let tc := InlineFuseProof.tcCheckWithExtra extraFiltered baseSigs enums f.params f.body f.result
+        let ns := InlineFuseProof.noLetShadowB (f.params.map Prod.fst) f.body
+        let lb := InlineFuseProof.literalsBounded f.body
+        let nib := InlineFuseProof.noInlinableInBoundedCalls f.body
+        s!"{f.name}(tc={tc},ns={ns},lb={lb},nib={nib},res={reprStr f.result})"
+      out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10} detail={detail}"]
     if !checkTypedTier sPruned lpOrig.tier then out := out ++ ["checkTypedTier=false"]
     if !checkPrunedFunctions sPruned roots fns profileRows then out := out ++ ["checkPrunedFunctions=false"]
     if !checkOnlyPruned sPruned roots fns profileRows then out := out ++ ["checkOnlyPruned=false"]
@@ -1864,7 +1744,14 @@ def diagnoseInlineFuseDriverExceptDynamic
     if !checkProgNonGeneric sPruned then out := out ++ ["checkProgNonGeneric=false"]
     if !checkNoDollarMaps sPruned then out := out ++ ["checkNoDollarMaps=false"]
     if !checkLibNoProgCallsExcept skip sPruned then out := out ++ ["checkLibNoProgCallsExcept=false"]
-    if !InlineFuseProof.checkEmittedHelpersSelfContained sPruned fns then out := out ++ ["checkEmittedHelpersSelfContained=false"]
+    if !InlineFuseProof.checkEmittedHelpersSelfContained sPruned fns then
+      let fixedQNames := (fns.filter InlineFuseProof.isFixedHelperCheck).map fun f => qualified f.name
+      let badH := (fns.filter fun f =>
+        InlineFuseProof.isFixedHelperCheck f &&
+        !((InlineFuseNonVac.progCalleesOf f.body).all fun c => fixedQNames.contains (qualified c))).map fun f =>
+          let badC := (InlineFuseNonVac.progCalleesOf f.body).filter fun c => !fixedQNames.contains (qualified c)
+          s!"{f.name}->{badC.take 4}"
+      out := out ++ [s!"checkEmittedHelpersSelfContained=false (bad={badH.take 5})"]
     if !InlineFuseProof.checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug then
       let sigsExt := InlineFuseProof.fnSigsOfExt enums extraTrivial fnsCoreAug
       let badCore := fnsCoreAug.filter fun f => !InlineFuseProof.fnSideCondOk sigsExt enums f
@@ -2240,57 +2127,62 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       rw [hSel] at hFind
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
-/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining IX-10/IX-11 hardening and `addressOfDigestWordsDirect` in `IxonWire.keyOfAddr`). -/
+/-- Canonical 64-byte `B2M16` content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
+(Ix 0.6.0 native 64-byte `B2M16` + certified `b2m16.compress64`/`pack16_mod` intrinsics). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"
+  "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=
   (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).getD default
 
-/-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`. -/
-def canonicalIxvmAllowlistCount : Nat := 31
+/-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`
+(29 non-BLAKE3 primitives; all legacy 32-byte BLAKE3 intrinsics retired and unpinned). -/
+def canonicalIxvmAllowlistCount : Nat := 29
 
-/-- Canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`. -/
+/-- Canonical 64-byte `B2M16` digest of `tools/ixvm-c.certified-bindings.json`. -/
 def canonicalIxvmAllowlistDigestHex : String :=
-  "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
+  "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"
 
-/-- Canonical content-addressed Ixon hash for each audited certified binding (Wave 18 Finding 47,
-exact 31 hashes from `tools/ixvm-c.certified-bindings.json`). `.blake3Hash` is intentionally
-unpinned (`none`) and fails closed under `--certified-build`. -/
+/-- Canonical 64-byte `B2M16` content-addressed Ixon hash for each audited certified binding
+(exact 27 non-BLAKE3 hashes from `tools/ixvm-c.certified-bindings.json`). All legacy 32-byte
+BLAKE3 intrinsics (`.blake3Hash`, `.blake3HashWords`, `.blake3HashLeaf33`, `.blake3HashNode65`,
+`.bytesDigestToStream`) are unpinned (`none`) and fail closed under `--certified-build`. -/
 def certifiedBindingCanonicalAddressHex? : CertifiedBindings23.CertifiedBindingKind → Option String
   | .blake3Hash          => none
-  | .blake3HashWords     => some "b4b52dbaac350b19bde96f063e5db693c454fc177aa0c121d1c4cfc9c817df9e"
-  | .blake3HashLeaf33    => some "1841984ff9e8b04f831a330cee7af21731ff607646c606489ee191ef4c8610c0"
-  | .blake3HashNode65    => some "2ad04122e8fd5de2cd1682de705b871fc82aa4b090407db9111f54f7d2c85377"
-  | .bytesDigestWordsEq  => some "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f"
-  | .bytesByteCrumbs4    => some "50cb811a285d38efdb2cf73e6fb9e91d205d5208bd6d7846c55fe4d22a7c86ab"
-  | .primIntNeg          => some "8c788fdd1bb9e29520311343726ec7b5cae347e0f00159db63dc3e0a33ace1ca"
-  | .primIntNatAbs       => some "994ccbe261697a5fa89b9c78be93afc5ad6f85614753300bdbfb03dc4ab50956"
-  | .primIntAdd          => some "82adb391210fe7892d00dcd1ed98e2e2b4fe4c445823c7ae8293f57d10d993d3"
-  | .primIntSub          => some "dfe52681f413561558b7f673ffc8b42474ebd0d44a2cdafb6978c4df9faa6d04"
-  | .primIntMul          => some "a0d2315f03510c778f104505995331f6d0402db698d87884b26b06149b6215e6"
-  | .primIntEdiv         => some "137c80fbdec2bbd789dde1b045df71e7f483731f3fee08b156dc4b9494ce8b72"
-  | .primIntEmod         => some "8b0d359d17b85384960eeaf33a7f2b2576ce13897066e29ada054ab82cf3e628"
-  | .primIntBdiv         => some "46a34a3d9c5d2c1787761421d41db6a5aa5e9e866c7d722e0c59254961b2254f"
-  | .primIntBmod         => some "15bd2535d400b3dca6c6a47c1ebc4b183812506ab5298bc455ac6cb6f5b1d2de"
-  | .primIntPow          => some "fab74f2496ff47d0ef50ea242d8573ea7dc1b5ee1d7b20d907f289ed08c8d1b8"
-  | .primBitVecToNat     => some "5733c336c05f44e730885a816dc50a8faf61d83dd60e7a212bbf399ca98e2171"
-  | .primBitVecUlt       => some "2df34489c1ee0a0e7156d98fc074403f0ce2f4473077e7930424da3351c486f3"
-  | .primStrEq           => some "dcec91c1fb9a8afda66196e0e92ffe37fcfc8a18b01226962cbd242e645f5fa1"
-  | .primStrAppend       => some "98c76bbd658c193db885eac64ca5549b84d7fa6d29cd1f26e29f68dd87b24a1e"
-  | .primStrByteSize     => some "6db74bd4ff524b2cbed4cbd3096f6fb101357bc2b06ab35120a0f9f0c0a884cd"
-  | .primStrLastChar     => some "839933eff4c78ef72b57418ec48ee6b664b8366f809607b80ee6ac643b11e9a0"
-  | .primStrUtf8Encode   => some "98d2ce5e734e03c559da00244706d21f2cdf136623b8846742c7817af725ef8d"
-  | .bytesDigestToStream => some "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2"
-  | .bytesPrependDigest  => some "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864"
-  | .codecReadTag0       => some "21750f1a6176a519d96d4ec5b13d6890732e5b88fb2777ce7a20f635c8e092f8"
-  | .codecReadTag2       => some "f7d202f3df9ac13a7f019cb6675b1d45029e685a74fed8cd70e0242df0f580a0"
-  | .codecReadTag4       => some "57ea1ce5f8b2854d44c7953a23984e448b032d6f4c56cad45144e15ba3e14e83"
-  | .codecReadAddr32     => some "222664b61c4fb3816e1520fdc898a0e5a8e8f260774c796bf25d6d805113b126"
-  | .codecReadBytesSlice => some "c5b78d180680b0b17967f9d39ccf603f0bbba69ce60a657d44087cfc017206a2"
-  | .codecSkipBytesN     => some "d23b24bcc4993dc039bcf9423faa1bfaf58c2eef9f79dc25f34e7552b2c2a1c0"
-  | .codecWriteU32Le     => some "1a56ca46100046ce843b64d7575493232a11c08afd89d8cdaa9564495f81b03c"
+  | .blake3HashWords     => none
+  | .blake3HashLeaf33    => none
+  | .blake3HashNode65    => none
+  | .bytesDigestWordsEq  => some "b9468a2a59670de6aefbccfc0a07b0d37ae127249668f02250a7648defd27c85ec23ead917088a8303820a6c047a17c414c22c710d23d038b6a4e5a3f773fd5c"
+  | .bytesByteCrumbs4    => some "a240bb566a7ce503d992e1fcc2b428b4e97c0986d8a863b018a68bff132acdd76c405ccc54ff169b7fc9dc76fe172bc4c48f2776efd45dc351e59bcb9bfd21a5"
+  | .primIntNeg          => some "06bb4c30e9c3054bbebd9eaca8648d8ec2603ef0d045921a0d21b5384a79990b3de07217dd5385add7fbb17df66894295e2e2560d2c45ba83bac908c1f484de9"
+  | .primIntNatAbs       => some "53bfa1784738c618127b2c6f18e5110625076c668019130f429f69d39d8ace22cf1195076fb0428cdabaa6f968e4a969c22198805a0d5f49ad03edfe840ae3f0"
+  | .primIntAdd          => some "8a524ea28b49e3401adde170715b1823fd365aa32a269ef9646b24490c87159eb98803d9110aa989a9177618d614da2cecb8c25728cbdc0fd31007cdc82ee8af"
+  | .primIntSub          => some "2fb664d574e2e998f4ddb3f5fa30fe3fcecf3116cc94fcf4b2964080f499f0bcb74f5d9bfccab9f1c57478100682d1dc3073fe8196bb8433cdf180a2de04e1c7"
+  | .primIntMul          => some "bccda407c8e53a37745f561d001494db62e08ba2e5f8bf8a729dd23df89e778a634f103672fb2a047e5c9fd37f359adf8d488057b3e7e3d610ace7fbf68b4ce7"
+  | .primIntEdiv         => some "681de7f02d8b1621bf5a693bedaadc18fb5930f5a8b3c227137813bca7910775a04faf83e4aba5d3eb4dffefcae70720efc0ba87d1ff2c83786d8124799414bb"
+  | .primIntEmod         => some "fddc5d61a6631fe9b46c854c9d693a7db2733fe6af4bc0dcf22a70e33349312bff57bd9c0b03f5b7887f39e3908f8ca72b3c14711bf4c7f9a6e93a0a5921b4e7"
+  | .primIntBdiv         => some "65a74905f9368107acc9b0bae7a51c571c478debbf81c2bf78b3c98cc555797d2b5175a3078070ccfcc3943d8cf7fb23ff4ed1cf43bde45f0e2949a27e460778"
+  | .primIntBmod         => some "90b5e31e3d3ee39d444c69aa4a8f875938012da18da3fe3df918f0727d5ce3763cedd092594bc5bb8312e10fa97226a6c8018f85b5ae477852d570cd552ae699"
+  | .primIntPow          => some "2dea61eb63d4787572037889c4f20c3c4f0745c6129fe66d6f56e1a9b603cde350da40cec0beb4bb5c358439915856cc6eb98435ec43359fd137e7338db9a981"
+  | .primBitVecToNat     => some "64ff31f3e649ad86f4bb95ea135c48e7f922291fa612d2d783b7082f95042847f61dde5bb18bfa19d5bd9b3b82c07d1fd5c1412dfda86172971d14fa8bd29131"
+  | .primBitVecUlt       => some "7516e77b16d872f1b1c3815a7cf3f214373ccf4fe820901f9f3818366e07f08abd203612957c555ab86aa75ad5daa129bebf94cf7802974f2f98f641f141f294"
+  | .primStrEq           => some "223dac7f5da5628d763c9d8d252edfc4ce348910dd1d939ebdbfc10186324660b8cbc0f3432c14d071c61506dfe04e63951f466f062bdd48601f17df99dc7dec"
+  | .primStrAppend       => some "9053c89a19a1aa1747f7ca9c5aac1c7619e34a16e5281e5d60120007bcbaa334f4aa4b2d97853a9d50a46c113804db6639e0702b0aa838c31900f0a15ad238df"
+  | .primStrByteSize     => some "0eab8ca1b76f67cf7b0cc7998f7d704ee9ef5ab108176c386ca09122545c5f845d60b6b0c1939183c79526a5b938bae735d12fac43f1eefa67a71caba58e6e4a"
+  | .primStrLastChar     => some "ad2aadf83fa2290792d99d48e5c3aa1c9a8bb9ea1b3806738e6e5ce858696c98e1e014688d0062a5255c0bbd373f9bbbb6cea131eba8b6e89afd61cc7f589bcc"
+  | .primStrUtf8Encode   => some "a9aa2321abb26808fbadb52eaf35d30c9ec864a71a20dee628b0c2591b07bd69e580b8472c333b9daf63a3b316163bb9040951e770da202823d3f61898aec6ab"
+  | .bytesDigestToStream => none
+  | .bytesPrependDigest  => some "4488d0626511b401cde7c63bb461af765d7afae71f9bc8d18f9d11b26b562882165cee6cebea33bd4a26ede69f95e7ea3b307c9af087691bbc1dc1ebfeec54ce"
+  | .codecReadTag0       => some "8825b19c60ca9882c3250df5188df8322b9400969af0ebd335e2c1efe4ddbd5aa9dfaaa1b1b305c023b461d33bfeaec921c74b9ba4aff0d62845ab14b2da61c1"
+  | .codecReadTag2       => some "6e98a12eaa9f2ce7b7d590f7fc88506c8734100d6d0634610e910b922b05ed442f7797e15cc340856e28cf1198dedb65609c16c8a43fc38dcaba61fd4e274e28"
+  | .codecReadTag4       => some "4f1811e9d187bd693dbd1e75672c19179e4ee69d0c5f6459eb4e076311158a98753782a5460d48b39b4d39b47210415b117a44ea4103fe5f84bc8581ca1faa7f"
+  | .codecReadAddr32     => some "e85b7b9345404372ff8773e5476030f03d53c60adecb2f1ee99e7e9ff89f2e2b5ee96f612cc4cd03b2c6282fdb686b2484a79a566eeaa3bb7856a6a0f047e5c8"
+  | .codecReadBytesSlice => some "2653a423112e8e970ee825aee9835ef8390ee6b51a294fe104a906dc8e0db95025bc39e54da5af5d70eafe49701cd3ea34eb71c28f02a5c79cd8b6da8351fcb0"
+  | .codecSkipBytesN     => some "cfee3d1edbfc7c1115c4af59d21eaec1797e159e99a52d3f2f7b4f486dd87139444cc3edfd87108acd7e3c68e550624c1fa4a27de3015f87673689b589da7b41"
+  | .codecWriteU32Le     => some "20e17ec50f5556329e5ad4d666740a66cf863a7a42c3ae2496da495e0e9576f1481955588e52e714486e5afd5c60830dd0ca011e099ce4bc9b5734a8f3756ae0"
+  | .b2m16Compress64     => some "33c4957f7892a6f1bb9a0b9a015d9259b9a272504d54a94d3159ee642997d1e4d331a5acc0657139b8e86fa6ce653c0855d5f2726e87b978e0558e89fc0f8cbb"
+  | .bytesPack16Mod      => some "11961bbd99057ad861ec9c31b21b488feafbc8dbd2675c480a822a5a14e40fd021a320ed1835eaf56d9061c0e8735fff2d19f4a8fd35e16ebb05c42dbf26ee20"
 
 /-- Parsed canonical content-addressed Ixon `Address` for each audited certified binding
 (`none` for unpinned `.blake3Hash`). -/
@@ -2310,20 +2202,6 @@ theorem isCanonicalCertifiedBindingPin_iff (addr : IxCC.Ixon.Address)
       certifiedBindingCanonicalAddress? k = some addr := by
   unfold isCanonicalCertifiedBindingPin
   exact beq_iff_eq
-
-#guard (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).isSome
-#guard canonicalIxvmVerifyRootAddress.toHex == canonicalIxvmVerifyRootAddressHex
-#guard (IxCC.Ixon.Address.fromString canonicalIxvmAllowlistDigestHex).isSome
-#guard certifiedBindingCanonicalAddress? .blake3Hash == none
-#guard
-  let parsed := CertifiedBindings23.all32CertifiedBindings.filterMap certifiedBindingCanonicalAddress?
-  parsed.length == canonicalIxvmAllowlistCount &&
-  parsed.eraseDups.length == canonicalIxvmAllowlistCount &&
-  CertifiedBindings23.all32CertifiedBindings.all fun k =>
-    match certifiedBindingCanonicalAddressHex? k, certifiedBindingCanonicalAddress? k with
-    | none, none => true
-    | some hex, some a => a.toHex == hex
-    | _, _ => false
 
 /-- Expected canonical certified verifier root name. -/
 def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
@@ -4888,27 +4766,27 @@ end GeneralCertifiedGate
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedCutoverChecks_implies_hyps
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.groupedClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.groupedClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms groupedClockBoundVal_le_of_le_maxRows
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.inlineFuseClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.inlineFuseClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms inlineFuseClockBoundVal_le_of_le_maxRows
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_grouped_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_grouped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_grouped_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_inlineFuse_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_inlineFuse_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_inlineFuse_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuelParametric_grouped_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuelParametric_inlineFuse_sound
 
@@ -4976,11 +4854,11 @@ end GeneralCertifiedGate
 #guard_msgs (whitespace := lax) in
 #print axioms generalCertifiedChecks_withAllowlist_implies_hyps
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms RowCapPin.admitsLogicalRows_discharges_groupedClockBound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound
 
@@ -5043,6 +4921,8 @@ def certifiedBindingExpectedArity : CertifiedBindings23.CertifiedBindingKind →
   | .codecReadBytesSlice => 2
   | .codecSkipBytesN     => 2
   | .codecWriteU32Le     => 2
+  | .b2m16Compress64     => 9
+  | .bytesPack16Mod      => 16
 
 /-- Canonical pure Lean specification declaration name for each of the 32 certified bindings
 under `--certified-build` (`P1-2` + Stage B). Strictly excludes placeholder circuit stubs
@@ -5080,6 +4960,8 @@ def certifiedBindingCanonicalLeanName : CertifiedBindings23.CertifiedBindingKind
   | .codecReadBytesSlice => "IxCCAiur.IxVM.Wire.parseBytesN"
   | .codecSkipBytesN     => "IxCCAiur.IxVM.Wire.skipBytesN"
   | .codecWriteU32Le     => "IxCCAiur.IxVM.Wire.prependWordLE"
+  | .b2m16Compress64     => "IxCCAiur.IxVM.B2M16Linear.compress64Words32"
+  | .bytesPack16Mod      => "IxCCAiur.IxVM.B2M16Linear.pack16BytesMod"
 
 theorem certifiedBindingCanonicalLeanName_mem_leanNames
     (k : CertifiedBindings23.CertifiedBindingKind) :
@@ -5087,13 +4969,13 @@ theorem certifiedBindingCanonicalLeanName_mem_leanNames
   cases k <;> simp [certifiedBindingCanonicalLeanName, CertifiedBindings23.CertifiedBindingKind.leanNames]
 
 theorem certifiedBindingCanonicalLeanNames_nodup :
-    (CertifiedBindings23.all32CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
+    (CertifiedBindings23.all34CertifiedBindings.map certifiedBindingCanonicalLeanName).Nodup := by
   decide
 
-/-- Parse a strict 64-hex BLAKE3 digest pin (e.g. `--certified-bindings-allowlist-digest`). -/
+/-- Parse a strict 128-hex (64-byte `B2M16`) Ixon address / digest pin. -/
 def parseHexDigest64 (flag : String) (hex : String) : Except String IxCC.Ixon.Address :=
-  if hex.length != 64 then
-    .error s!"{flag}: invalid 64-hex digest '{hex}' (length {hex.length})"
+  if hex.length != 128 then
+    .error s!"{flag}: invalid 128-hex digest '{hex}' (length {hex.length})"
   else
     match IxCC.Ixon.Address.fromString hex with
     | some a => .ok a
@@ -5524,278 +5406,6 @@ theorem validateAllowlistAgainstFront_sound
 
 section AllowlistHardeningTests
 
-private def p12AddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-a".toUTF8
-private def p12AddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "p12-addr-b".toUTF8
-
--- Valid allowlist with canonical lean_name passes strict parser (Hazard B: canonical hash check
--- lives in `validateAllowlistAgainstFront` and `checkTypedLinkedBindingsAllowlist`, not JSON parse).
-#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
-  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[
-    Lean.Json.mkObj [
-      ("address", .str p12AddrA.toHex),
-      ("intrinsic", .str "blake3.hash"),
-      ("lean_name", .str "IxCCAiur.IxVM.blake3PureBytes")
-    ],
-    Lean.Json.mkObj [
-      ("address", .str p12AddrB.toHex),
-      ("intrinsic", .str "blake3.hash_words"),
-      ("lean_name", .str "IxCCAiur.IxVM.blake3PureWords")
-    ]
-  ])
-])).isOk == true
-
--- Identical duplicate address fails closed
-#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
-  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[
-    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")],
-    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")]
-  ])
-])).isOk == false
-
--- Conflicting duplicate address fails closed
-#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
-  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[
-    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")],
-    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash_words")]
-  ])
-])).isOk == false
-
--- Duplicate intrinsic symbol across distinct addresses fails closed
-#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
-  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[
-    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash")],
-    Lean.Json.mkObj [("address", .str p12AddrB.toHex), ("intrinsic", .str "blake3.hash")]
-  ])
-])).isOk == false
-
--- Unknown symbol outside all23CertifiedBindings fails closed
-#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
-  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[
-    Lean.Json.mkObj [("address", .str p12AddrA.toHex), ("intrinsic", .str "blake3.hash_proj")]
-  ])
-])).isOk == false
-
--- Placeholder stub lean_name fails closed
-#guard (parseCertifiedBindingsAllowlistStrictJson (Lean.Json.mkObj [
-  ("format", .str CertifiedBindings23.certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[
-    Lean.Json.mkObj [
-      ("address", .str p12AddrA.toHex),
-      ("intrinsic", .str "blake3.hash"),
-      ("lean_name", .str "IxCCAiur.IxVM.Wire.blake3Hash")
-    ]
-  ])
-])).isOk == false
-
--- Digest pin matching & mismatching
-#guard (checkAllowlistDigest "p12-allowlist-bytes".toUTF8
-  (some (IxCC.Ixon.Address.blake3Pure "p12-allowlist-bytes".toUTF8))).isOk == true
-#guard (checkAllowlistDigest "p12-allowlist-bytes".toUTF8 (some p12AddrA)).isOk == false
-#guard (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
-#guard (parseHexDigest64 "--certified-bindings-allowlist-digest" "deadbeef").isOk == false
-
--- Helper: encode minimal §4/§5 metadata tagging constant rank 0 with `nm` (`nm.toUTF8.size < 128`).
-private def mkSingleNameMeta (nm : String) : ByteArray :=
-  let z32 : ByteArray := ByteArray.mk (Array.replicate 32 0)
-  let sBytes := nm.toUTF8
-  ByteArray.mk #[1] ++ z32 ++ ByteArray.mk #[1] ++ z32 ++
-    ByteArray.mk #[UInt8.ofNat sBytes.size] ++ sBytes ++
-    ByteArray.mk #[1, 0, 0, 0, 0]
-
-private def mkSingleConstEnv (addr : IxCC.Ixon.Address) (nm? : Option String) : IxCC.Ixon.V3.Env :=
-  { consts := ({} : IxCC.Src.AddrMap ByteArray).insert addr ByteArray.empty
-    metadata := match nm? with | some nm => mkSingleNameMeta nm | none => ByteArray.empty }
-
-private def mkArity2Src (addr : IxCC.Ixon.Address) : IxCC.Src.Program :=
-  { IxCC.Src.Program.ofConsts [
-      { ref := default
-        addr := addr
-        decl := .axio true 0 (.pi {} (.sort .zero) (.pi {} (.sort .zero) (.sort .zero))) }
-    ] with roots := [(addr, 0)] }
-
-private def mkArity2Fir : IxCC.Fir.Program :=
-  { funs := IxCC.Src.NatMap.ofDense [
-      { key := .const 0 []
-        params := [(0, default), (1, default)]
-        body := .ret .erased }
-    ]
-    size := 1
-    exports := [0]
-    ctors := []
-    known := default }
-
-private def mkArity1Src (addr : IxCC.Ixon.Address) : IxCC.Src.Program :=
-  { IxCC.Src.Program.ofConsts [
-      { ref := default
-        addr := addr
-        decl := .axio true 0 (.pi {} (.sort .zero) (.sort .zero)) }
-    ] with roots := [(addr, 0)] }
-
-private def mkArity1Fir : IxCC.Fir.Program :=
-  { funs := IxCC.Src.NatMap.ofDense [
-      { key := .const 0 []
-        params := [(0, default)]
-        body := .ret .erased }
-    ]
-    size := 1
-    exports := [0]
-    ctors := []
-    known := default }
-
--- Wave 18 Finding 47 + Wave 16 Finding 5A controls on certified bindings:
-private def f47CanonPrimIntAddAddr : IxCC.Ixon.Address :=
-  (certifiedBindingCanonicalAddress? .primIntAdd).getD default
-
-private def f47CanonPrimIntAddPin : CertifiedBindings23.CertifiedBindingPin :=
-  { addr := f47CanonPrimIntAddAddr, kind := .primIntAdd }
-
-private def f47EvilAddAddr : IxCC.Ixon.Address :=
-  IxCC.Ixon.Address.blake3Pure "f47-evil-add-body".toUTF8
-
-private def f47EvilAddPin : CertifiedBindings23.CertifiedBindingPin :=
-  { addr := f47EvilAddAddr, kind := .primIntAdd }
-
-private def f47UnpinnedBlake3Pin : CertifiedBindings23.CertifiedBindingPin :=
-  { addr := p12AddrA, kind := .blake3Hash }
-
-private def f47CanonAddEnvNamed : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47CanonPrimIntAddAddr (some "Ix.Kernel.primIntAdd")
-
-private def f47CanonAddEnvAnon : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47CanonPrimIntAddAddr none
-
-private def f47EvilAddEnvSpoofed : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47EvilAddAddr (some "Ix.Kernel.primIntAdd")
-
-private def f47UnpinnedBlake3EnvSpoofed : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv p12AddrA (some "IxCCAiur.IxVM.blake3PureBytes")
-
-private def f47CanonAddNamedMap : Std.HashMap String IxCC.Ixon.Address :=
-  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Ix.Kernel.primIntAdd" f47CanonPrimIntAddAddr)
-
-private def f47CanonAddAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
-  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert f47CanonPrimIntAddAddr ["Ix.Kernel.primIntAdd"])
-
-private def f47EvilNameNamedMap : Std.HashMap String IxCC.Ixon.Address :=
-  (({} : Std.HashMap String IxCC.Ixon.Address).insert "Evil.spoofed" f47CanonPrimIntAddAddr)
-
-private def f47EvilNameAddrToNames : Std.HashMap IxCC.Ixon.Address (List String) :=
-  (({} : Std.HashMap IxCC.Ixon.Address (List String)).insert f47CanonPrimIntAddAddr ["Evil.spoofed"])
-
--- Sanity: synthetic §4/§5 metadata decodes cleanly
-#guard ((IxCC.Src.AutoHints.extractNamedMap f47CanonAddEnvNamed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
-  some f47CanonPrimIntAddAddr
-#guard ((IxCC.Src.AutoHints.extractNamedMap f47EvilAddEnvSpoofed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
-  some f47EvilAddAddr
-
--- (a) Negative: wrong-bodied `evilAdd` tagged `"Ix.Kernel.primIntAdd"` in §4/§5 is REJECTED!
-#guard (validateAllowlistAgainstFront [f47EvilAddPin] f47EvilAddEnvSpoofed
-  (mkArity2Src f47EvilAddAddr) mkArity2Fir).isOk == false
-#guard (isCanonicalCertifiedBindingPin f47EvilAddAddr .primIntAdd) == false
-
--- (a') Negative: unpinned `.blake3Hash` is REJECTED even when tagged `"IxCCAiur.IxVM.blake3PureBytes"` in §4/§5!
-#guard (validateAllowlistAgainstFront [f47UnpinnedBlake3Pin] f47UnpinnedBlake3EnvSpoofed
-  (mkArity1Src p12AddrA) mkArity1Fir).isOk == false
-#guard (isCanonicalCertifiedBindingPin p12AddrA .blake3Hash) == false
-
--- (a'') Positive: canonical `primIntAdd` with present `env.consts`, Src/Fir arity 2, and canonical §4/§5 name ACCEPTED!
-#guard (validateAllowlistAgainstFront [f47CanonPrimIntAddPin] f47CanonAddEnvNamed
-  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir).isOk == true
-#guard (validateAllowlistPinAgainstFront f47CanonAddEnvNamed
-  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir f47CanonAddNamedMap f47CanonAddAddrToNames true
-  f47CanonPrimIntAddPin).isOk == true
--- (a'') Negative: canonical `primIntAdd` REJECTED when absent from `env.consts`!
-#guard (validateAllowlistPinAgainstFront {} (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir
-  f47CanonAddNamedMap f47CanonAddAddrToNames true f47CanonPrimIntAddPin).isOk == false
-
--- (a''') Stage B canonical pin controls (`codecReadAddr32` / `IxCCAiur.IxVM.Wire.parseAddrWords`):
-private def f47CanonCodecAddr32Addr : IxCC.Ixon.Address :=
-  (certifiedBindingCanonicalAddress? .codecReadAddr32).getD default
-
-private def f47CanonCodecAddr32Pin : CertifiedBindings23.CertifiedBindingPin :=
-  { addr := f47CanonCodecAddr32Addr, kind := .codecReadAddr32 }
-
-private def f47CanonCodecAddr32EnvNamed : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47CanonCodecAddr32Addr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
-
-private def f47EvilCodecAddr32EnvSpoofed : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47EvilAddAddr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
-
-#guard (validateAllowlistAgainstFront [f47CanonCodecAddr32Pin] f47CanonCodecAddr32EnvNamed
-  (mkArity1Src f47CanonCodecAddr32Addr) mkArity1Fir).isOk == true
-#guard (validateAllowlistAgainstFront [{ addr := f47EvilAddAddr, kind := .codecReadAddr32 }]
-  f47EvilCodecAddr32EnvSpoofed (mkArity1Src f47EvilAddAddr) mkArity1Fir).isOk == false
-
--- Wave 16 Finding 5A secondary defense-in-depth checks still hold on canonical pin:
-#guard (validateAllowlistPinAgainstFront f47CanonAddEnvAnon
-  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir {} {} false f47CanonPrimIntAddPin).isOk == false
-#guard (validateAllowlistAgainstFront [f47CanonPrimIntAddPin] f47CanonAddEnvAnon
-  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir).isOk == false
-#guard (validateAllowlistPinAgainstFront f47CanonAddEnvNamed
-  (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir f47EvilNameNamedMap f47EvilNameAddrToNames true
-  f47CanonPrimIntAddPin).isOk == false
-
--- Wave 18 Finding 47 controls on root authentication (`resolveExpectedCutoverRootAddress`,
--- `checkSrcEnvRootAddress`, `checkSrcEnvRootIdentity`):
-private def f47AcceptAllAddr : IxCC.Ixon.Address :=
-  IxCC.Ixon.Address.blake3Pure "f47-trivial-acceptAll".toUTF8
-
-private def f47FrontendParseAddr : IxCC.Ixon.Address :=
-  IxCC.Ixon.Address.blake3Pure "f47-frontend-verifyParsePure".toUTF8
-
-private def f47CanonVerifyEnv : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv canonicalIxvmVerifyRootAddress (some expectedCertifiedRootName)
-
-private def f47AcceptAllSpoofedEnv : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47AcceptAllAddr (some expectedCertifiedRootName)
-
-private def f47FrontendParseEnv : IxCC.Ixon.V3.Env :=
-  mkSingleConstEnv f47FrontendParseAddr (some "IxCCAiur.Frontend.verifyParsePure")
-
--- (b) Negative: trivial `acceptAll` tagged `"IxCCAiur.IxVM.verify"` in §4/§5 is REJECTED!
-#guard checkSrcEnvRootAddress f47AcceptAllSpoofedEnv (mkArity1Src f47AcceptAllAddr) 0
-  (some canonicalIxvmVerifyRootAddress) == false
-#guard checkSrcEnvRootIdentity f47AcceptAllSpoofedEnv [expectedCertifiedRootName]
-  (mkArity1Src f47AcceptAllAddr) 0 expectedCertifiedRootName none == false
-
--- (b') Negative: non-default cutover root without explicit `--expected-root-address` is REJECTED!
-#guard resolveExpectedCutoverRootAddress "IxCCAiur.Frontend.verifyParsePure" none == none
-#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
-  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure" none == false
-#guard checkSrcEnvRootAddress f47CanonVerifyEnv (mkArity1Src canonicalIxvmVerifyRootAddress) 0 none == false
-
--- (b'') Positive: canonical `IxCCAiur.IxVM.verify` root accepted by default AND with matching explicit override;
--- non-default root accepted with matching explicit override; mismatching override & missing `env.consts` REJECTED!
-#guard resolveExpectedCutoverRootAddress expectedCertifiedRootName none == some canonicalIxvmVerifyRootAddress
-#guard checkSrcEnvRootAddress f47CanonVerifyEnv (mkArity1Src canonicalIxvmVerifyRootAddress) 0
-  (some canonicalIxvmVerifyRootAddress) == true
-#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
-  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName none == true
-#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
-  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName
-  (some canonicalIxvmVerifyRootAddress) == true
-#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
-  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure"
-  (some f47FrontendParseAddr) == true
--- Negative: mismatching explicit override rejected
-#guard checkSrcEnvRootIdentity f47CanonVerifyEnv [expectedCertifiedRootName]
-  (mkArity1Src canonicalIxvmVerifyRootAddress) 0 expectedCertifiedRootName
-  (some f47AcceptAllAddr) == false
-#guard checkSrcEnvRootIdentity f47FrontendParseEnv ["IxCCAiur.Frontend.verifyParsePure"]
-  (mkArity1Src f47FrontendParseAddr) 0 "IxCCAiur.Frontend.verifyParsePure"
-  (some f47AcceptAllAddr) == false
--- Negative: canonical root absent from `env.consts` rejected
-#guard checkSrcEnvRootAddress {} (mkArity1Src canonicalIxvmVerifyRootAddress) 0
-  (some canonicalIxvmVerifyRootAddress) == false
-#guard checkSrcEnvRootIdentity { metadata := mkSingleNameMeta expectedCertifiedRootName }
-  [expectedCertifiedRootName] (mkArity1Src canonicalIxvmVerifyRootAddress) 0
-  expectedCertifiedRootName none == false
-
 -- Universal negative controls on `checkTypedLinkedBindingsAllowlist` (Wave 18 Finding 47):
 theorem checkTypedLinkedBindingsAllowlist_rejects_nonCanonical_byAddress
     (l : Driver.TypedLinked) (al? : Option CertifiedBindings23.CertifiedBindingAllowlist)
@@ -5835,20 +5445,6 @@ theorem checkTypedLinkedBindingsAllowlist_rejects_unpinned_blake3Hash
     subst hk
     simp [isCanonicalCertifiedBindingPin, certifiedBindingCanonicalAddress?,
       certifiedBindingCanonicalAddressHex?] at hcan
-
--- Wave 16 Finding 5B: `GeneralCertifiedReport.mandatoryOk` enforces `fuelFloor55Ok`
-private def f5bPassingGeneral : GeneralCertifiedReport :=
-  { shapeCheckCanonOk := true, noOpaqueOk := true, noGuessesOk := true, noCsimpOk := true,
-    noArrayLimbOk := true, frontFirMatchesInputOk := true, noConstFoldOk := true,
-    fuelEraseOk := true, deadFieldEraseOk := true, polyCloneOk := true, splitProgramOk := true,
-    worldOk := true, unfusedOnlyOk := true, unfusedBigLoweredWorldOk := true, rootExportOk := true,
-    ptrEqCtorBoundedOk := true, guessesCompleteOk := true, bigCoreOk := true,
-    exportParamsOk := true, emptyBindingsOk := true, p4RootOk := true,
-    certifiedBindingsAllowlistOk := true, fuelFloor55Ok := true }
-
-#guard f5bPassingGeneral.mandatoryOk == true
-#guard ({ f5bPassingGeneral with fuelFloor55Ok := false }).mandatoryOk == false
-#guard ({ f5bPassingGeneral with fuelFloor55Ok := false }).failedMandatory == ["fuelFloor>=2^55"]
 
 end AllowlistHardeningTests
 

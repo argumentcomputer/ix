@@ -976,11 +976,11 @@ theorem basis_getCI_of_quot {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisSt
     (lim : Option Nat)
     (hq : ∀ r ∈ quotRoles, ∀ pin, basisEnv.find? (Key.role r) = some pin →
       Decl.ReloadsAs E ctab basisEnv pin) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (bctx E lim).stored.allowedTop "Ingress::get_ci" [addr] h →
       (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey → CoreGood (bctx E lim).stored cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
       ∃ ci, (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr a)) = some ci ∧
         CIPtrRep (bctx E lim).stored.κ h' ptr ci := by
   intro addr ptr h h' cs a ev _ hres hg ha
@@ -1077,11 +1077,11 @@ open IxVM.Refinement.Core
 stored key represents the pin stored there. -/
 theorem basis_getCI {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E)
     (lim : Option Nat) :
-    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+    ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (bctx E lim).stored.allowedTop "Ingress::get_ci" [addr] h →
       (bctx E lim).stored.κ (ixAddr a) ≠ unresolvedKey → CoreGood (bctx E lim).stored cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
       ∃ ci, (bctx E lim).stored.env.find? ((bctx E lim).stored.κ (ixAddr a)) = some ci ∧
         CIPtrRep (bctx E lim).stored.κ h' ptr ci :=
   basis_getCI_of_quot hE lim fun r hr _ hpin =>

@@ -42,8 +42,8 @@ hiding root `KeygenZk.fixedRootZk` has no streamed function). The number of task
 -/
 
 open Aiur
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.ProgramBridge.FixedRootStream (StreamPar fixedRootStreamed)
 

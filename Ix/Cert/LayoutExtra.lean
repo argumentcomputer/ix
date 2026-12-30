@@ -640,7 +640,7 @@ theorem finishInductive_rows (i : Ix.InductiveVal) (ind : Ixon.Inductive) (indMe
     split
     rfl
 
-theorem buildMutual_rows {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem buildMutual_rows {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult} {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes payloads metas cache = .ok out) :
@@ -1120,7 +1120,7 @@ def MutDefnOut (classes : List MutConst) (out : BlockResult) : Prop :=
     ∃ x, classes = [x] ∧ srcKind x = some .defn ∧
       out.projections ≠ #[] ∧ ∀ p ∈ out.projections, p.1 ∈ classes.map MutConst.name
 
-theorem buildMutual_defn {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem buildMutual_defn {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult}
     (kinds : payloads.toList.map payloadKind = classes.map srcKind)

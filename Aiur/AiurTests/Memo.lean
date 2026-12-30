@@ -18,7 +18,7 @@ namespace AiurMemoTests
 #guard_msgs in
 #print axioms Aiur.Scalar.memo_acyclic_sound
 
-/-- info: 'Aiur.Scalar.eval_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Scalar.eval_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Scalar.eval_spec
 

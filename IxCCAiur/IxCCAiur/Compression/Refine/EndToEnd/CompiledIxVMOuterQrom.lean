@@ -6,9 +6,9 @@ import Ix.Cert.Security.SecurityAudit
 import Ix.Cert.ProgramBridge.OuterSourceSound
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.EndToEnd
-import CertiFriProofs.P3.GoldilocksExt3QromFull
-import CertiFriProofs.P3.GoldilocksExt3Qrom64
-import CertiFriProofs.P3.GoldilocksExt3QromFixed
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3QromFull
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3Qrom64
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3QromFixed
 
 /-!
 # Post-Quantum Standard-QRO Multi-Circuit E2E Soundness: EP1 Outer STARK, Compiled Aggregator
@@ -114,10 +114,10 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Pruned CertiFri.P3.GoldilocksExt3 CertiFri.Qrom
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System BatchBounds Profile ShardHeader BatchPreamble secondMessage)
-open CertiFri.P3.Wire (Key decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Pruned Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Qrom
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System BatchBounds Profile ShardHeader BatchPreamble secondMessage)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -607,8 +607,8 @@ private theorem stdQro61_5_ep1_fixedKeygenFieldBase_dom_core
     (hcap : 0 < sys.fri.maxLogArity)
     (hlb : sys.fri.logBlowup = 4)
     (hadm : sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 L B sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 L B sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hT : fixedTraceOk sys T = true)
     (hθ0 : 0 < θ) (hθ1 : θ ≤ 1)
     (hgap : (1 / 2 : ℝ) ^ 4 < θ ^ 2)
@@ -664,8 +664,8 @@ private theorem stdQro61_5_ep1_fixedKeygenFieldBase_dom_core
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   classical
   intro NT
-  obtain ⟨hC, hZ, hpin, hβ, hγ, hN, hNp⟩ := CertiFri.Stark.Admissible.pinningOk_sound hpinOk
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hC, hZ, hpin, hβ, hγ, hN, hNp⟩ := Cryptix.CertiFRI.Stark.Admissible.pinningOk_sound hpinOk
+  obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   set Pd : ∀ d : Digest, PinPcsState starkModel (sys.withFixedCommit d) fslots slots width :=
     fun d => pinPcs true starkModel (sys.withFixedCommit d) θ
   have hmain := stdQro_verifyBatchPinned_fixedKeygenFieldBase_dom_aux
@@ -682,7 +682,7 @@ private theorem stdQro61_5_ep1_fixedKeygenFieldBase_dom_core
     (fun d γ i proof hi => batchVariant_shard starkModel.base (sys.withFixedCommit d) B.toBounds
       (Fp3Model.natCast_inj_le hNp) γ (hi.le.trans hN.shards) (secondMessage proof))
     (fun c hc => hplain c (Array.mem_toList_iff.mp hc))
-    (CertiFri.Stark.Admissible.mainWidthOk_sound hmainOk)
+    (Cryptix.CertiFRI.Stark.Admissible.mainWidthOk_sound hmainOk)
     hfixed hheightOk hθ0 hθ1 (by rw [hlb]; exact hgap) (by positivity)
     (fun d msgs chals hlen hd m_msg =>
       (fractionLE_sdoomedPinnedL (Pd := Pd d) (L := L) (by positivity) hθ0 hθ1
@@ -749,7 +749,7 @@ variable
   {D_out W_aux : Type} [Fintype W_aux]
   (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (B : BatchBounds)
   (hadm : sys.admissible = true)
-  (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+  (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
   (hT : fixedTraceOk sys T = true)
   (hstepMax : pinnedSpongeMaxSteps B.toBounds 32 ≤ stepMax)
   (hchunkMax : pinnedSpongeChunkMax sys B.toBounds 3 32 ≤ chunkMax)
@@ -793,7 +793,7 @@ include hadm hmainOk hT hstepMax hchunkMax hrowMax d0 hNT_all hkg_proj hfslots h
 **ZERO `balanceKeyOk`**, **ZERO `statementOk`**, and **ZERO `BatchLogDegLE`**. -/
 theorem ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared
     (hfri : sys.fri = FriParams.compact400KBBalanced)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
     (hslots : 59 ≤ slots) :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -836,7 +836,7 @@ theorem ep1Balanced_fixedKeygenFieldBase_stdQro61_5_shared
 **ZERO `balanceKeyOk`**, **ZERO `statementOk`**, and **ZERO `BatchLogDegLE`**. -/
 theorem ep1Fast_fixedKeygenFieldBase_stdQro61_5_shared
     (hfri : sys.fri = FriParams.compact400KBFast)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 7 B sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 7 B sys = true)
     (hslots : 63 ≤ slots) :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -880,7 +880,7 @@ theorem ep1Fast_fixedKeygenFieldBase_stdQro61_5_shared
 **ZERO `BatchLogDegLE`**. -/
 theorem ep1Compact_fixedKeygenFieldBase_stdQro61_5_shared
     (hfri : sys.fri = FriParams.ultraCompact400KBZk)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 10 B sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 10 B sys = true)
     (hslots : 56 ≤ slots) :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -931,7 +931,7 @@ theorem ep1Balanced_fixedKeygenFieldBase_stdQro64_shared
     (s₀ : Digest) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (B : BatchBounds)
     (hfri : sys.fri = FriParams.compact400KBBalanced)
     (hadm : sys.admissible = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hT : fixedTraceOk sys T = true)
     (hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ 23)
     (hC : 4 * 2 ^ 133 * (13 * (constraintBound sys 3 - 1)) ≤ 3 * Goldilocks.order ^ 3)
@@ -940,7 +940,7 @@ theorem ep1Balanced_fixedKeygenFieldBase_stdQro64_shared
     (hγ : 4 * 2 ^ 133 * (2 * rowItemBound B.toBounds * lenBound sys B.toBounds) ≤
       3 * Goldilocks.order ^ 3)
     (hpin : 4 * 2 ^ 133 * (78 * B.toBounds.rows) ≤ 3 * Goldilocks.order ^ 3)
-    (hNp : CertiFri.Stark.Admissible.boundsMax sys B < Goldilocks.order)
+    (hNp : Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B < Goldilocks.order)
     (hstepMax : pinnedSpongeMaxSteps B.toBounds 32 ≤ stepMax)
     (hchunkMax : pinnedSpongeChunkMax sys B.toBounds 3 32 ≤ chunkMax)
     (hrowMax : pinnedSpongeRowMax sys 3 3 ≤ rowMax)
@@ -991,17 +991,17 @@ theorem ep1Balanced_fixedKeygenFieldBase_stdQro64_shared
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
   classical
   intro NT
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
-  have hmainW := CertiFri.Stark.Admissible.mainWidthOk_sound hmainOk
+  obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
+  have hmainW := Cryptix.CertiFRI.Stark.Admissible.mainWidthOk_sound hmainOk
   have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
   have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
-  have hN : BoundsLE sys B.toBounds (CertiFri.Stark.Admissible.boundsMax sys B) :=
-    ⟨by dsimp [CertiFri.Stark.Admissible.boundsMax]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega⟩
+  have hN : BoundsLE sys B.toBounds (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B) :=
+    ⟨by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega⟩
   have hL13 : ((289 / 1024 : ℝ) - (1 / 2 : ℝ) ^ sys.fri.logBlowup) /
       ((289 / 1024 : ℝ) ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) < (13 : ℕ) + 1 := by
     rw [hlb]; norm_num
@@ -1009,14 +1009,14 @@ theorem ep1Balanced_fixedKeygenFieldBase_stdQro64_shared
     s₀ sys T (289 / 1024) B true hstepMax hchunkMax hrowMax
     keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj (fun _ => hcap)
     (sdoomedPinnedFamMultiH sys 23 32 (289 / 1024) B.toBounds
-      (CertiFri.Stark.Admissible.boundsMax sys B))
+      (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B))
     (keyedFamily_sdoomedPinnedFamMultiH sys 23 32 (289 / 1024) B.toBounds
-      (CertiFri.Stark.Admissible.boundsMax sys B))
+      (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B))
     (fun d => maxLogDegVariant (sys.withFixedCommit d) B.toBounds
-      (CertiFri.Stark.Admissible.boundsMax sys B) 23)
+      (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B) 23)
     (fun d => pinPcsMultiH (sys.withFixedCommit d) (23 + sys.fri.logBlowup) 32 (289 / 1024))
     (fun d msgs chals h => sdoomedPinnedL_pinPcsMulti_of_pinPcsMultiH_k32 (sys.withFixedCommit d)
-      B.toBounds (CertiFri.Stark.Admissible.boundsMax sys B) 23 (289 / 1024) hpreH msgs chals h)
+      B.toBounds (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B) 23 (289 / 1024) hpreH msgs chals h)
     (fun _ _ _ => Iff.rfl)
     (BatchLogDegLE 23)
     (fun d a _ hdeg hpre => by
@@ -1385,16 +1385,16 @@ theorem aggr2p22_16sh_fixedKeygenFieldBase_stdQro64_shared
   classical
   intro NT
   obtain ⟨hpreH, hk, hC, hZ, hβ, hγ, hpin⟩ := aggr2p22_16sh_hypotheses hshape
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hshape.hadm
-  have hmainW := CertiFri.Stark.Admissible.mainWidthOk_sound hshape.hmainOk
+  obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hshape.hadm
+  have hmainW := Cryptix.CertiFRI.Stark.Admissible.mainWidthOk_sound hshape.hmainOk
   have hbl := hshape.hlogBlowup
-  have hN : BoundsLE sys B.toBounds (CertiFri.Stark.Admissible.boundsMax sys B) :=
-    ⟨by dsimp [CertiFri.Stark.Admissible.boundsMax]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
-     by dsimp [CertiFri.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega⟩
+  have hN : BoundsLE sys B.toBounds (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B) :=
+    ⟨by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega,
+     by dsimp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, BatchBounds.toBounds]; omega⟩
   have hL7 : ((553 / 1024 : ℝ) - (1 / 2 : ℝ) ^ sys.fri.logBlowup) /
       ((553 / 1024 : ℝ) ^ 2 - (1 / 2 : ℝ) ^ sys.fri.logBlowup) < (7 : ℕ) + 1 := by
     rw [hbl]; norm_num
@@ -1402,14 +1402,14 @@ theorem aggr2p22_16sh_fixedKeygenFieldBase_stdQro64_shared
     s₀ sys T (553 / 1024) B false hstepMax hchunkMax hrowMax
     keygenComp d0 projD (NT + NT_aux) hNT_all hkg_proj
     (fun h => absurd h Bool.false_ne_true)
-    (sdoomedPinnedFamH sys (553 / 1024) B.toBounds (CertiFri.Stark.Admissible.boundsMax sys B))
+    (sdoomedPinnedFamH sys (553 / 1024) B.toBounds (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B))
     (keyedFamily_sdoomedPinnedFamH sys (553 / 1024) B.toBounds
-      (CertiFri.Stark.Admissible.boundsMax sys B))
+      (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B))
     (fun d => maxLogDegVariant (sys.withFixedCommit d) B.toBounds
-      (CertiFri.Stark.Admissible.boundsMax sys B) 23)
+      (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B) 23)
     (fun d => pinPcsBinH (sys.withFixedCommit d) 25 26 (553 / 1024))
     (fun d msgs chals h => sdoomedPinnedL_pinPcsBin_of_pinPcsBinH (sys.withFixedCommit d)
-      B.toBounds (CertiFri.Stark.Admissible.boundsMax sys B) (553 / 1024) hbl hpreH hk msgs chals h)
+      B.toBounds (Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B) (553 / 1024) hbl hpreH hk msgs chals h)
     (fun _ _ _ => Iff.rfl)
     (BatchLogDegLE 23)
     (fun d a _ hdeg hpre => by
@@ -1476,7 +1476,7 @@ private theorem ep1OuterFacts_of_qrom_shared_fieldBase
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     (hQacc : QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sys B H d pa)
     (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
@@ -1526,7 +1526,7 @@ private theorem ep1OuterFacts_of_qrom_shared_fieldBase
   have htwo' := twoAdic_of_verifyBatchPinned (sys := sys.withFixedCommit d) hfixed
     (by rw [batchPinnedPrunedSpongeAccepts] at hacc; exact hacc)
   have htwo : ∀ q ∈ shardPairs pa.batch.preamble,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks) :=
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks) :=
     fun q hq => by
       have := htwo' q hq
       omega
@@ -1547,7 +1547,7 @@ theorem outerMirrorLenientHolds_of_qrom_ep1_fieldBase
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (hretO : retainedOkB retainedNamesRec LO.cert = true)
     (hfixedO : sysO.FixedOk)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {s₀ d : Digest} {BO : BatchBounds}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
@@ -1583,7 +1583,7 @@ theorem outerTiling2SingleNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hfixedO : sysO.FixedOk)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {s₀ d : Digest} {BO : BatchBounds}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
@@ -1619,13 +1619,13 @@ theorem outerTiling2MixedNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hfixedO : sysO.FixedOk)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {s₀ d : Digest} {BO : BatchBounds}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hQacc : QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H d pa)
-    (hfixedAct : CertiFri.Stark.Admissible.fixedActiveOk sysO pa.batch.preamble = true)
+    (hfixedAct : Cryptix.CertiFRI.Stark.Admissible.fixedActiveOk sysO pa.batch.preamble = true)
     (hFB : BatchStatementHoldsFieldBase starkModel sysO TO BO pa.batch.preamble) :
     OuterTiling2NarrowMirrorLenientHolds LO.base pa.batch.preamble := by
   obtain ⟨hdr, hhdrEq, hmsgs, hact, hheights, hdeg, hFPB⟩ :=
@@ -1652,13 +1652,13 @@ theorem compiledAggrStepWitness_of_qrom_shared_fieldBase
     (unitA : linkA.result = .tuple [])
     (hEntryA : CompiledAggrEntrySound sourceA entryA)
     (hfixedA : sysA.FixedOk)
-    (hplainCA : CertiFri.Stark.Admissible.constraintsPlainOk sysA = true)
+    (hplainCA : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysA = true)
     (hTA : fixedTraceOk sysA TA = true)
     {s₀ d : Digest} {BA : BatchBounds}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hQacc : QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H d pa)
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysA
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysA
       pa.batch.preamble + 1 < 2 ^ 63)
     {a b : Digest8}
     (hcl : batchClaimsFp pa.batch.preamble = [claimFpOf idxA (tupleWords (digestPair a b))])
@@ -1675,7 +1675,7 @@ theorem compiledAggrStepWitness_of_qrom_shared_fieldBase
   have htwo' := twoAdic_of_verifyBatchPinned (sys := sysA.withFixedCommit d) hfixedA
     (by rw [batchPinnedPrunedSpongeAccepts] at hacc; exact hacc)
   have htwo : ∀ q ∈ shardPairs pa.batch.preamble,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks) :=
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks) :=
     fun q hq => by
       have := htwo' q hq
       omega
@@ -1962,7 +1962,7 @@ private theorem programLink_of_cert_exact_outerQrom
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -2040,7 +2040,7 @@ private theorem constraintsPlainOk_of_keyedPlainOk_outerQrom
     (hcommit : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false) :
-    CertiFri.Stark.Admissible.constraintsPlainOk sys = true := by
+    Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true := by
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
@@ -2052,10 +2052,10 @@ private theorem lookupRows_lt_of_aiurProfile_outerQrom
     (hbs : Pinned.pinnedBuild key = some sys)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) (Pinned.aiurProfile key).bounds.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ (Pinned.aiurProfile key).bounds.lookupRows at hlk
   rw [Pinned.aiurProfile_bounds hbs] at hlk
   have hlt := lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key)
@@ -2066,13 +2066,13 @@ private theorem lookupRows_lt_of_ixVm2p23_outerQrom
     (hshape : IxVm2p23_4096ShShape sys B)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ B.lookupRows at hlk
   have hitem := hshape.hrowItem
-  dsimp only [CertiFri.Exec.Stark.rowItemBound, CertiFri.Stark.BatchBounds.toBounds] at hitem
+  dsimp only [Cryptix.CertiFRI.Exec.Stark.rowItemBound, Cryptix.CertiFRI.Stark.BatchBounds.toBounds] at hitem
   omega
 
 private theorem lookupRows_lt_of_aggr2p22_outerQrom
@@ -2080,13 +2080,13 @@ private theorem lookupRows_lt_of_aggr2p22_outerQrom
     (hshape : Aggr2p22_16ShShape sys B)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ B.lookupRows at hlk
   have hitem := hshape.hrowItem
-  dsimp only [CertiFri.Exec.Stark.rowItemBound, CertiFri.Stark.BatchBounds.toBounds] at hitem
+  dsimp only [Cryptix.CertiFRI.Exec.Stark.rowItemBound, Cryptix.CertiFRI.Stark.BatchBounds.toBounds] at hitem
   omega
 
 private structure DriverIxVMSetup
@@ -2110,7 +2110,7 @@ private structure DriverIxVMSetup
   hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
   hUnit : L.result = .tuple []
   hfixedOk : sys.FixedOk
-  hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true
+  hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true
   hbs : Pinned.pinnedBuild key = some sys
   hcpow : sys.fri.commitPowBits ≤ 32
 
@@ -2210,7 +2210,7 @@ private theorem exists_driverIxVMSetup
     L := L
     hProgL := hProgL
     hUnit := hLUnit
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
     hplainC := hplainC
     hbs := hbs
     hcpow := hcpow }⟩
@@ -2319,7 +2319,7 @@ private theorem exists_driverIxVMSetup_fused_stream_fromExport_perChip
     L := L
     hProgL := hProgL
     hUnit := hLUnit
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
     hplainC := hplainC
     hbs := hbs
     hcpow := hcpow }⟩
@@ -2347,7 +2347,7 @@ private structure FrontendSetup
     (fun d => (List.ofFn d).map .field) LF.cert
   hUnit : LF.result = .tuple []
   hfixedOk : sysF.FixedOk
-  hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sysF = true
+  hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysF = true
   hbs : Pinned.pinnedBuild keyF = some sysF
   hcpow : sysF.fri.commitPowBits ≤ 32
 
@@ -2411,7 +2411,7 @@ private theorem exists_frontendSetup
     LF := LF
     hProgF := hProgF
     hUnit := hLUnitF
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadmF).1
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmF).1
     hplainC := hplainCF
     hbs := hbsF
     hcpow := hcpowF }⟩
@@ -2501,9 +2501,9 @@ theorem compiled_ixvm_ep1_balanced_outer_mirror_qrom61_strict_withCap
     (hretO : retainedOkB retainedNamesRec LO.cert = true)
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -2582,7 +2582,7 @@ theorem compiled_ixvm_ep1_balanced_outer_mirror_qrom61_strict_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -2633,7 +2633,7 @@ theorem compiled_ixvm_ep1_outerRec_outer_mirror_qrom63_5_strict_withCap
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (hretO : retainedOkB retainedNamesRec LO.cert = true)
     (hshapeO : Ep1V6OuterRecShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {BV : BatchBounds}
     (hshapeV : IxVm2p23_4096ShShape sysV BV) :
@@ -2717,7 +2717,7 @@ theorem compiled_ixvm_ep1_outerRec_outer_mirror_qrom63_5_strict_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -2774,9 +2774,9 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_narrow_qrom61_strict_withCap
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -2855,7 +2855,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_narrow_qrom61_strict_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -2914,9 +2914,9 @@ theorem compiled_ixvm_ep1_balanced_tiling2_mixed_strict_narrow_qrom61_strict_wit
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -2961,7 +2961,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_mixed_strict_narrow_qrom61_strict_wit
           let ds := (dO_H, dV_H)
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
-          CertiFri.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
+          Cryptix.CertiFRI.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           ∃ dV : Digest8,
@@ -2979,7 +2979,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_mixed_strict_narrow_qrom61_strict_wit
             let ds := (dO_H, dV_H)
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
-            CertiFri.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
+            Cryptix.CertiFRI.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             ∃ dV : Digest8,
@@ -2997,7 +2997,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_mixed_strict_narrow_qrom61_strict_wit
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -3056,7 +3056,7 @@ theorem compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {BV : BatchBounds}
     (hshapeV : IxVm2p23_4096ShShape sysV BV) :
@@ -3140,7 +3140,7 @@ theorem compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -3198,7 +3198,7 @@ theorem compiled_ixvm_ep1_tiling2_mixed_strict_narrow_qrom63_5_strict_withCap
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hshapeO : Ep1V6Tiling2MixedShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {BV : BatchBounds}
     (hshapeV : IxVm2p23_4096ShShape sysV BV) :
@@ -3245,7 +3245,7 @@ theorem compiled_ixvm_ep1_tiling2_mixed_strict_narrow_qrom63_5_strict_withCap
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
-          CertiFri.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
+          Cryptix.CertiFRI.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
@@ -3265,7 +3265,7 @@ theorem compiled_ixvm_ep1_tiling2_mixed_strict_narrow_qrom63_5_strict_withCap
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
-            CertiFri.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
+            Cryptix.CertiFRI.Stark.Admissible.fixedActiveOk sysO (attemptO ds a).batch.preamble = true ∧
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
@@ -3284,7 +3284,7 @@ theorem compiled_ixvm_ep1_tiling2_mixed_strict_narrow_qrom63_5_strict_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -3345,9 +3345,9 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_narrow_qrom61_strict_w
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
@@ -3432,7 +3432,7 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_narrow_qrom61_strict_w
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptB attemptA _ => ?_⟩
@@ -3496,7 +3496,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {BV : BatchBounds}
     (hshapeV : IxVm2p23_4096ShShape sysV BV) :
@@ -3588,7 +3588,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_strict_withCap
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptB attemptA _ => ?_⟩
@@ -3693,9 +3693,9 @@ theorem compiled_frontend_ixvm_ep1_balanced_outer_mirror_qrom61_5_strict_withCap
     (hretO : retainedOkB retainedNamesRec LO.cert = true)
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
     let TF := FixedTables.fixedTrace sysF
@@ -3792,7 +3792,7 @@ theorem compiled_frontend_ixvm_ep1_balanced_outer_mirror_qrom61_5_strict_withCap
     hrootF hpinF hDepthCapF hHfuelF
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SF.hPinFacts, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvF NvV NvO hQF hQV hQO hNvF hNvV hNvO attemptF attemptV attemptO _ => ?_⟩
@@ -3867,9 +3867,9 @@ theorem compiled_frontend_ixvm_ep1_balanced_tiling2_single_narrow_qrom61_5_stric
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
     let TF := FixedTables.fixedTrace sysF
@@ -3966,7 +3966,7 @@ theorem compiled_frontend_ixvm_ep1_balanced_tiling2_single_narrow_qrom61_5_stric
     hrootF hpinF hDepthCapF hHfuelF
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SF.hPinFacts, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvF NvV NvO hQF hQV hQO hNvF hNvV hNvO attemptF attemptV attemptO _ => ?_⟩
@@ -4038,7 +4038,7 @@ theorem compiled_frontend_ixvm_ep1_outerRec_outer_mirror_qrom64_strict_withCap
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (hretO : retainedOkB retainedNamesRec LO.cert = true)
     (hshapeO : Ep1V6OuterRecShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
     let TF := FixedTables.fixedTrace sysF
@@ -4139,7 +4139,7 @@ theorem compiled_frontend_ixvm_ep1_outerRec_outer_mirror_qrom64_strict_withCap
     hrootF hpinF hDepthCapF hHfuelF
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SF.hPinFacts, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvF NvV NvO hQF hQV hQO hNvF hNvV hNvO attemptF attemptV attemptO _ => ?_⟩
@@ -4217,7 +4217,7 @@ theorem compiled_frontend_ixvm_ep1_tiling2_single_narrow_qrom64_strict_withCap
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact lV.prepared) ∧
     let TF := FixedTables.fixedTrace sysF
@@ -4318,7 +4318,7 @@ theorem compiled_frontend_ixvm_ep1_tiling2_single_narrow_qrom64_strict_withCap
     hrootF hpinF hDepthCapF hHfuelF
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SF.hPinFacts, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvF NvV NvO hQF hQV hQO hNvF hNvV hNvO attemptF attemptV attemptO _ => ?_⟩
@@ -4394,7 +4394,7 @@ variable
   (hEntryA : CompiledAggrEntrySound sourceA entryA)
   (hsysA : kA.toPinnedSystem = some sysA)
   (hkeyA : Pinned.keyOk kA = true)
-  (hplainCA : CertiFri.Stark.Admissible.constraintsPlainOk sysA = true)
+  (hplainCA : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysA = true)
   (hTA : fixedTraceOk sysA TA = true)
 
 include linkA unitA hEntryA hsysA hkeyA hplainCA hTA
@@ -4496,7 +4496,7 @@ private theorem twoKey_aggr_ixvm_twoRun_qrom61_core
   obtain ⟨_, _, sysA', hsysA', hbsA, -, hadmA, _, _⟩ := Pinned.keyOk_checks hkeyA
   rw [hsysA] at hsysA'
   cases hsysA'
-  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hadmA).1
+  have hfixedA : sysA.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmA).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvA NvV hQA hQV hNvA hNvV attemptA attemptB attemptV _ => ?_⟩
@@ -4647,7 +4647,7 @@ private theorem twoKey_aggr_ixvm_twoRun_qrom63_5_core
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   obtain ⟨_, _, _, hcpowA, _, _, _⟩ := keyOk_to_innerV6_checked hkeyA hsysA
-  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeA.hadm).1
+  have hfixedA : sysA.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeA.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvA NvV hQA hQV hNvA hNvV attemptA attemptB attemptV _ => ?_⟩
@@ -5490,7 +5490,7 @@ private theorem threeKey_frontend_ixvm_aggr_qrom61_5_core
   obtain ⟨_, _, sysA', hsysA', hbsA, -, hadmA, _, _⟩ := Pinned.keyOk_checks hkeyA
   rw [hsysA] at hsysA'
   cases hsysA'
-  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hadmA).1
+  have hfixedA : sysA.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmA).1
   refine ⟨SV.hMod, SF.hPinFacts, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvF NvV NvA hQF hQV hQA hNvF hNvV hNvA attemptF attemptV attemptA _ => ?_⟩
@@ -5912,7 +5912,7 @@ variable
   (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
   (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
   (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-  (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+  (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
   (hTO : fixedTraceOk sysO TO = true)
 
 include LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO
@@ -5920,8 +5920,8 @@ include LO prepO hmO hsrcO hfindO hresO hretO hplainCO hTO
 private theorem threeKey_ixvm_aggr_ep1_qrom61_5_core
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
     {AggrConcl : Digest8 → Digest8 → Prop}
     (hLiftA : ∀ {a b : Digest8} {w : AggregatePure.AggrStepWitness},
       CompiledAggrStepWitness sourceA entryA a b w → AggrConcl a b) :
@@ -6022,8 +6022,8 @@ private theorem threeKey_ixvm_aggr_ep1_qrom61_5_core
   obtain ⟨_, _, sysA', hsysA', hbsA, -, hadmA, _, _⟩ := Pinned.keyOk_checks hkeyA
   rw [hsysA] at hsysA'
   cases hsysA'
-  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hadmA).1
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hadmO).1
+  have hfixedA : sysA.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmA).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmO).1
   refine ⟨SV.hMod, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvA NvV NvO hQA hQV hQO hNvA hNvV hNvO attemptA attemptV attemptO _ => ?_⟩
@@ -6187,8 +6187,8 @@ private theorem threeKey_ixvm_aggr_ep1_tiling2_single_qrom64_core
   obtain ⟨SV⟩ := exists_driverIxVMSetup hFrontDrvV hLinkDrvV hStrictV hBindV hRunTransV c23V
     hBindFidsV hbV hexV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   obtain ⟨_, _, _, hcpowA, _, _, _⟩ := keyOk_to_innerV6_checked hkeyA hsysA
-  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeA.hadm).1
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedA : sysA.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeA.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvA NvV NvO hQA hQV hQO hNvA hNvV hNvO attemptA attemptV attemptO _ => ?_⟩
@@ -6251,8 +6251,8 @@ Aggregator (Shape-16 `Catalog`) + Constructive Bridge-Free EP1 `LeanTiling2V1` O
 theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom61_5_strict_withCap
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
       Ix.DynamicLink.LinkedCircuitEntry}
@@ -6365,8 +6365,8 @@ Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`!).** -/
 theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_vset_qrom61_5_strict_withCap
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
     {accepts : Ix.DynamicLink.TraceRelation}
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -6479,8 +6479,8 @@ Headline (ZERO `ChildKnowledgeAfter`, ZERO `MirrorBridge`!).** -/
 theorem compiled_ixvm_aggr_ep1_tiling2_single_linkedCheckEnv_vset_qrom61_5_strict_withCap
     (hfriO : sysO.fri = FriParams.compact400KBBalanced)
     (hadmO : sysO.admissible = true)
-    (hpinOkO : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
-    (hmainOkO : CertiFri.Stark.Admissible.mainWidthOk sysO = true)
+    (hpinOkO : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 BO sysO = true)
+    (hmainOkO : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysO = true)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
       Ix.DynamicLink.LinkedCircuitEntry}
@@ -7038,7 +7038,7 @@ theorem compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fr
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {BV : BatchBounds}
     (hshapeV : IxVm2p23_4096ShShape sysV BV) :
@@ -7122,7 +7122,7 @@ theorem compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_stream_fr
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup_fused_stream_fromExport_perChip hFrontDrvV hLinkDrvV hStrictV
     hBindV hRunTransV hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptV _ => ?_⟩
@@ -7180,7 +7180,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_s
     (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
     (hshapeO : Ep1V6Tiling2SingleShape sysO BO)
-    (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+    (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
     (hTO : fixedTraceOk sysO TO = true)
     {BV : BatchBounds}
     (hshapeV : IxVm2p23_4096ShShape sysV BV) :
@@ -7272,7 +7272,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_narrow_qrom63_5_withCap_fused_s
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨SV⟩ := exists_driverIxVMSetup_fused_stream_fromExport_perChip hFrontDrvV hLinkDrvV hStrictV
     hBindV hRunTransV hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts, SV.hClaimLen, SV.hImported,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvO NvV hQO hQV hNvO hNvV attemptO attemptB attemptA _ => ?_⟩
@@ -7330,7 +7330,7 @@ variable
   (hEntryA : CompiledAggrEntrySound sourceA entryA)
   (hsysA : kA.toPinnedSystem = some sysA)
   (hkeyA : Pinned.keyOk kA = true)
-  (hplainCA : CertiFri.Stark.Admissible.constraintsPlainOk sysA = true)
+  (hplainCA : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysA = true)
   (hTA : fixedTraceOk sysA TA = true)
   {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks} {BO : BatchBounds}
   (LO : OuterTiling2SingleLink sysO TO)
@@ -7342,7 +7342,7 @@ variable
   (hfindO : prepO.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some selO)
   (hresO : selO.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
   (hretO : tiling2RetainedOkB retainedNamesRec LO.base = true)
-  (hplainCO : CertiFri.Stark.Admissible.constraintsPlainOk sysO = true)
+  (hplainCO : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysO = true)
   (hTO : fixedTraceOk sysO TO = true)
 
 include linkA unitA hEntryA hsysA hkeyA hplainCA hTA
@@ -7455,8 +7455,8 @@ private theorem threeKey_ixvm_aggr_ep1_tiling2_single_qrom64_core_perChip
   obtain ⟨SV⟩ := exists_driverIxVMSetup_fused_stream_fromExport_perChip hFrontDrvV hLinkDrvV hStrictV
     hBindV hRunTransV hLinkedV hClockV hbV hkV hsysV hdecV hkeyV hplainV hfixedV hrootV hpinV hDepthCapV hHfuelV
   obtain ⟨_, _, _, hcpowA, _, _, _⟩ := keyOk_to_innerV6_checked hkeyA hsysA
-  have hfixedA : sysA.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeA.hadm).1
-  have hfixedO : sysO.FixedOk := (CertiFri.Stark.System.admissible_sound hshapeO.hadm).1
+  have hfixedA : sysA.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeA.hadm).1
+  have hfixedO : sysO.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hshapeO.hadm).1
   refine ⟨SV.hMod, SV.hPinFacts,
     fun s₀ fslots slots width hfslots hslots hwidth W_aux _ advU hAdvU ψ0 hψ0
       Q NvA NvV NvO hQA hQV hQO hNvA hNvV hNvO attemptA attemptV attemptO _ => ?_⟩

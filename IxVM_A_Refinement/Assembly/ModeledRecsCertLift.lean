@@ -6045,94 +6045,30 @@ private theorem liftLooseBVars_of_looseBVarsBounded (s : Nat) :
   | c, b, .proj _ _ x, hlb, hle => by
     simp [Expr.liftLooseBVars, liftLooseBVars_of_looseBVarsBounded s c b x hlb hle]
 
-/-- **Algebraic parameter-lifting theorem**: if an auxiliary flat entry `e` mentions the block in
-some parameter `s ∈ e.params` (and all its parameters are bounded by `nP`), and `specPrefix`
-matches `e.params` lifted by `i` against `leafArgs` which are `ExprEqPW`-equivalent to
-`shiftExpr off (concArgs[p].liftLooseBVars (tl + i) 0)` where every block-mentioning `concArgs[p]`
-contains `.bvar (nP - 1)` when `0 < nP`, then:
-1. `0 < nP → tl = 0` (so `tl = 0 ∨ ∀ s ∈ e.params, s.looseBVarsBounded 0 = true`), AND
-2. `∀ p < e.params.length, ExprEqPW (shiftExpr off (concArgs.getD p default)) (e.params.getD p default)`. -/
-theorem specPrefix_aux_implies_tl_zero_or_closed
-    {memberNames : List KKey} {off nP i tl : Nat} {e : FlatEntry}
+/-- **Algebraic parameter-lifting theorem**: if `specPrefix` matches `e.params` lifted by
+`i + tl` against `leafArgs` which are `ExprEqPW`-equivalent to
+`shiftExpr off (concArgs[p].liftLooseBVars (i + tl) 0)`, then
+`∀ p < e.params.length, ExprEqPW (shiftExpr off (concArgs.getD p default)) (e.params.getD p default)`. -/
+theorem specPrefix_aux_eq_params
+    {off i tl : Nat} {e : FlatEntry}
     {concArgs leafArgs : List KExpr}
-    (hmentions : ∃ s ∈ e.params, exprMemberFree memberNames s = false)
-    (hparams_lb : ∀ s ∈ e.params, s.looseBVarsBounded nP = true)
-    (hconc_len : concArgs.length = e.params.length)
-    (hconc_ok : ∀ p < concArgs.length,
-      (concArgs.getD p default).looseBVarsBounded nP = true ∧
-      (0 < nP → exprMemberFree memberNames (concArgs.getD p default) = false →
-        (concArgs.getD p default).looseBVarsBounded (nP - 1) = false))
-    (hsp : specPrefix e.params leafArgs i = true)
+    (hsp : specPrefix e.params leafArgs (i + tl) = true)
     (hleaf : ∀ p < e.params.length,
-      ExprEqPW (shiftExpr off ((concArgs.getD p default).liftLooseBVars (tl + i) 0))
+      ExprEqPW (shiftExpr off ((concArgs.getD p default).liftLooseBVars (i + tl) 0))
         (leafArgs.getD p default)) :
-    (0 < nP → tl = 0) ∧
-    (tl = 0 ∨ ∀ s ∈ e.params, s.looseBVarsBounded 0 = true) ∧
-    (∀ p < e.params.length,
-      ExprEqPW (shiftExpr off (concArgs.getD p default)) (e.params.getD p default)) := by
-  have htl0 : 0 < nP → tl = 0 := by
-    intro hnP
-    obtain ⟨s0, hs0_mem, hs0_mf⟩ := hmentions
-    obtain ⟨p0, hp0, hs0_get⟩ := List.mem_iff_getElem.mp hs0_mem
-    have hs0_getD : e.params.getD p0 default = s0 := by
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hp0, Option.getD_some, hs0_get]
-    have ha0_get := specPrefix_getElem? e.params leafArgs i p0 s0 hsp
-      (by rw [List.getElem?_eq_getElem hp0, hs0_get])
-    have ha0_getD : leafArgs.getD p0 default = s0.liftLooseBVars i 0 := by
-      rw [List.getD_eq_getElem?_getD, ha0_get, Option.getD_some]
-    have heq0 := hleaf p0 hp0
-    rw [ha0_getD] at heq0
-    have hmf_conc : exprMemberFree memberNames (concArgs.getD p0 default) = false := by
-      have h1 := exprEqPW_exprMemberFree memberNames heq0
-      rw [exprMemberFree_shiftExpr, exprMemberFree_liftLooseBVars, exprMemberFree_liftLooseBVars] at h1
-      exact h1.trans hs0_mf
-    have hlb_conc_false : (concArgs.getD p0 default).looseBVarsBounded (nP - 1) = false :=
-      (hconc_ok p0 (hconc_len.symm ▸ hp0)).2 hnP hmf_conc
-    have hlb_lhs_false : (shiftExpr off ((concArgs.getD p0 default).liftLooseBVars (tl + i) 0)).looseBVarsBounded
-        ((nP - 1) + (tl + i)) = false := by
-      rw [shiftExpr_looseBVarsBounded,
-        liftLooseBVars_looseBVarsBounded_eq (tl + i) 0 (nP - 1) _ (Nat.zero_le _)]
-      exact hlb_conc_false
-    have hlb_rhs_true : (s0.liftLooseBVars i 0).looseBVarsBounded (nP + i) = true := by
-      rw [liftLooseBVars_looseBVarsBounded_eq i 0 nP _ (Nat.zero_le _)]
-      exact hparams_lb s0 hs0_mem
-    by_contra htl_ne
-    have hle : nP + i ≤ (nP - 1) + (tl + i) := by omega
-    have hlb_lhs_true : (shiftExpr off ((concArgs.getD p0 default).liftLooseBVars (tl + i) 0)).looseBVarsBounded
-        (nP + i) = true := by
-      rw [exprEqPW_looseBVarsBounded heq0 (nP + i)]
-      exact hlb_rhs_true
-    have hmono := Expr.looseBVarsBounded_mono hle hlb_lhs_true
-    rw [hlb_lhs_false] at hmono
-    cases hmono
-  refine ⟨htl0, ?_, ?_⟩
-  · by_cases hnP : 0 < nP
-    · exact Or.inl (htl0 hnP)
-    · have hn0 : nP = 0 := by omega
-      subst hn0
-      exact Or.inr hparams_lb
-  · intro p hp
-    have heq_p := hleaf p hp
-    have hap_get := specPrefix_getElem? e.params leafArgs i p (e.params[p]'hp) hsp (List.getElem?_eq_getElem hp)
-    have hap_getD : leafArgs.getD p default = (e.params[p]'hp).liftLooseBVars i 0 := by
-      rw [List.getD_eq_getElem?_getD, hap_get, Option.getD_some]
-    have hep_getD : e.params.getD p default = e.params[p]'hp := by
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hp, Option.getD_some]
-    rw [hap_getD] at heq_p
-    rw [hep_getD]
-    by_cases hnP : 0 < nP
-    · have h0 := htl0 hnP
-      subst h0
-      rw [Nat.zero_add, ← shiftExpr_liftLooseBVars] at heq_p
-      exact exprEqPW_of_liftLooseBVars i 0 heq_p
-    · have hn0 : nP = 0 := by omega
-      subst hn0
-      have hlbC : (concArgs.getD p default).looseBVarsBounded 0 = true :=
-        (hconc_ok p (hconc_len.symm ▸ hp)).1
-      have hlbE : (e.params[p]'hp).looseBVarsBounded 0 = true := hparams_lb _ (List.getElem_mem hp)
-      rw [liftLooseBVars_of_looseBVarsBounded (tl + i) 0 0 _ hlbC (Nat.zero_le _),
-        liftLooseBVars_of_looseBVarsBounded i 0 0 _ hlbE (Nat.zero_le _)] at heq_p
-      exact heq_p
+    ∀ p < e.params.length,
+      ExprEqPW (shiftExpr off (concArgs.getD p default)) (e.params.getD p default) := by
+  intro p hp
+  have heq_p := hleaf p hp
+  have hap_get := specPrefix_getElem? e.params leafArgs (i + tl) p (e.params[p]'hp) hsp (List.getElem?_eq_getElem hp)
+  have hap_getD : leafArgs.getD p default = (e.params[p]'hp).liftLooseBVars (i + tl) 0 := by
+    rw [List.getD_eq_getElem?_getD, hap_get, Option.getD_some]
+  have hep_getD : e.params.getD p default = e.params[p]'hp := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hp, Option.getD_some]
+  rw [hap_getD] at heq_p
+  rw [hep_getD]
+  rw [← shiftExpr_liftLooseBVars] at heq_p
+  exact exprEqPW_of_liftLooseBVars (i + tl) 0 heq_p
 
 /-! ### Section 4C.1: `abstract1`, `targets_lb_pred`, `stripPis`/`peelAll`, `RKeysAt`, and `RecFieldK53J` -/
 
@@ -6732,9 +6668,11 @@ theorem isRecField_none_of_exprMemberFree
           · cases hbad
           · obtain ⟨s, hs_mem, hs_mf⟩ := haux_mentions et (List.getElem_mem ht_lt) haux
             obtain ⟨p, hp_lt, hs_eq⟩ := List.mem_iff_getElem.mp hs_mem
-            have harg_p := specPrefix_getElem? et.params (peelAll nd).2.getAppArgs i p s hsp.1
+            have harg_p := specPrefix_getElem? et.params (peelAll nd).2.getAppArgs
+              (i + (peelAll nd).1.length) p s hsp.1
               (by rw [List.getElem?_eq_getElem hp_lt, hs_eq])
-            have harg_mf := hargs_mf (s.liftLooseBVars i 0) (List.mem_of_getElem? harg_p)
+            have harg_mf := hargs_mf (s.liftLooseBVars (i + (peelAll nd).1.length) 0)
+              (List.mem_of_getElem? harg_p)
             rw [exprMemberFree_liftLooseBVars, hs_mf] at harg_mf
             cases harg_mf
     | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
@@ -8078,7 +8016,6 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
                 ct.lvls.map (Level.eval φ)) ∧
           leafR.getAppArgs.take ct.nPc =
             (List.range ct.nPc).map fun p => .bvar (ctxL.spec.nP + i + tele - 1 - p)) ∧
-        (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true) ∧
         (∀ dfvs' wRef nd0,
           i ≤ dfvs'.length →
           nd = shiftExpr ctxL.off nd0 →
@@ -8507,7 +8444,7 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
             have := Option.some.inj (heF_t.symm.trans heF_m)
             rw [hci_lvls, this, heFm_lvls, hus_m]
           refine ⟨hnf_nd, ht_lt, ⟨calleeCls, htl_eq ▸ hcall_get, hcall_m⟩, htele_mf,
-            hct_eq ▸ hleaf_alen, hct_eq ▸ hleaf_idxmf, ?_, ?_, ?_⟩
+            hct_eq ▸ hleaf_alen, hct_eq ▸ hleaf_idxmf, ?_, ?_⟩
           · intro _
             refine ⟨fun k' us' hfn' => ?_, hct_eq ▸ hleaf_par⟩
             rw [hfn_r] at hfn'; injection hfn' with _ hus'; subst hus'
@@ -8515,7 +8452,6 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
             rw [hct_eq, hlvls_ci]
             exact eval_invPosLevel_eq_of_shiftLevel_eval ctxL.hoff
               (by rw [← hlvls_ci, hci_lvls]; exact hlv_t_lpd) hus_l_ev
-          · intro hbad; rw [het_aux] at hbad; cases hbad
           · -- `RecFieldK53J` for root target `t < k`
             intro dfvs' wRef nd0 hi_le hnd_sh hwRef_eq
             have hmf_nd : exprMemberFree ctxL.spec.memberNames nd = false := by
@@ -8573,9 +8509,8 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
             have hleaf_alen : (peelAll nd).2.getAppArgs.length = ci_t.nPc + ci_t.nIdx := by
               rw [← hargs_eqpw.length_eq, List.length_append, List.length_map, List.length_map,
                 hdims.1, hdims.2]
-            have hleaf_sp := specPrefix_aux_implies_tl_zero_or_closed
-              (ctxL.hflat_aux_mentions et (List.getElem_mem ht_lt) het_aux)
-              hparams_lb hconc_len hconc_ok hsp (fun p hp => by
+            have hleaf_sp := specPrefix_aux_eq_params (off := ctxL.off) (concArgs := concArgs_l)
+              (htl_eq ▸ hsp) (fun p hp => by
                 have hp_c : p < concArgs_l.length := hconc_len.symm ▸ hp
                 have hidx_l : p < ((concArgs_l.map (fun a => shiftExpr ctxL.off (a.liftLooseBVars (i + tl_c) 0))) ++
                     idxArgs_l.map (shiftExpr ctxL.off)).length := by simp; omega
@@ -8584,7 +8519,7 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
                 rw [List.getElem_append_left (by simp [hp_c]), List.getElem_map] at hget
                 rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD,
                   List.getElem?_eq_getElem hp_c, List.getElem?_eq_getElem hidx_r,
-                  Option.getD_some, Option.getD_some, Nat.add_comm]
+                  Option.getD_some, Option.getD_some]
                 exact hget)
             have hus_ev_et : ∀ φ : LevelParam → Nat,
                 (us_l.map (shiftLevel ctxL.off)).map (Level.eval φ) = et.levels.map (Level.eval φ) := by
@@ -8592,7 +8527,7 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
             have hus_len_et : us_l.length = et.levels.length := by
               rw [hlv_eq]; simpa using hus_l_len
             have hcall_t : calleeCls t :=
-              hcall_cont t ht_lt et het_get het_aux hkey_cKey hus_len_et hus_ev_et hconc_len hleaf_sp.2.2
+              hcall_cont t ht_lt et het_get het_aux hkey_cKey hus_len_et hus_ev_et hconc_len hleaf_sp
             have hleaf_idxmf : ∀ a ∈ (peelAll nd).2.getAppArgs.drop ci_t.nPc,
                 exprMemberFree ctxL.spec.memberNames a = true := by
               intro a ha
@@ -8610,8 +8545,7 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
               exact hidx_mf _ (List.getElem_mem hq_i)
             refine ⟨hnf_nd, ht_lt, ⟨calleeCls, htl_eq ▸ hcall_get, hcall_t⟩, htele_mf,
               hct_eq ▸ hleaf_alen, hct_eq ▸ hleaf_idxmf,
-              (fun hbad => by rw [het_aux] at hbad; cases hbad),
-              (fun _ => htl_eq ▸ hleaf_sp.2.1), ?_⟩
+              (fun hbad => by rw [het_aux] at hbad; cases hbad), ?_⟩
             -- `RecFieldK53J` for container target `t ≥ k`
             intro dfvs' wRef nd0 hi_le hnd_sh hwRef_eq
             have hmf_nd : exprMemberFree ctxL.spec.memberNames nd = false := by
@@ -8649,7 +8583,7 @@ theorem certTelePost_extract_fields {J : JudgementsW .anon} {ctxL : CertRecLiftC
               (fun p hp => by
                 have hp_et : p < et.params.length := hparams_len_eq.symm ▸ hp
                 have hp_eF : p < eF_t.params.length := by simpa [het_eq_sh, shiftFlatEntry] using hp_et
-                have h1 := hleaf_sp.2.2 p hp_et
+                have h1 := hleaf_sp p hp_et
                 have hget_et : et.params.getD p default = shiftExpr ctxL.off (eF_t.params.getD p default) := by
                   rw [het_eq_sh, shiftFlatEntry, List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD,
                     List.getElem?_map, List.getElem?_eq_getElem hp_eF]; rfl
@@ -9610,7 +9544,7 @@ theorem certPosContCtor_to_recPos {J : JudgementsW .anon} (ctxL : CertRecLiftCtx
     | some t' =>
       rw [hir] at hki
       injection hki with ht_eq htl_eq; subst htl_eq; subst ht_eq
-      obtain ⟨_, ht_lt, hcall_ok, _, _, _, _, _, hk53⟩ := hextract.2.2.2.2.2 i nd t' hnd_get hir
+      obtain ⟨_, ht_lt, hcall_ok, _, _, _, _, hk53⟩ := hextract.2.2.2.2.2 i nd t' hnd_get hir
       obtain ⟨nd0, hnd_sh, hws_eq⟩ := hws_nd0 dfvs' dres' ws' hopen hws' i nd hnd_get (by rw [hir]; rfl)
       have hdfvs_len : dfvs'.length = x'.nF := openPisAtFvars_len hopen
       have hi_le : i ≤ dfvs'.length := by
@@ -9894,8 +9828,7 @@ theorem recRootCtorWalkJ_of_cert {J : JudgementsW .anon} (ctxL : CertRecLiftCtx 
                 (us_fn.map (invPosLevel (recLevelParams ctxL.bnl ctxL.off))).map (Level.eval φ) =
                   ct.lvls.map (Level.eval φ)) ∧
             leafR.getAppArgs.take ct.nPc =
-              (List.range ct.nPc).map fun p => .bvar (ctxL.spec.nP + i + tele - 1 - p)) ∧
-          (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true)) ∧
+              (List.range ct.nPc).map fun p => .bvar (ctxL.spec.nP + i + tele - 1 - p))) ∧
       (∀ dfvs ws,
         dfvs.length = x.nF →
         (∀ i < x.nF, ∃ e0,
@@ -9987,9 +9920,9 @@ theorem recRootCtorWalkJ_of_cert {J : JudgementsW .anon} (ctxL : CertRecLiftCtx 
   refine ⟨domNfs', fieldCalls, hpost.len_nfs', hextract.2.1, hextract.2.2.1, hextract.2.2.2.1,
     hextract.2.2.2.2.1 hm, ?_, ?_⟩
   · intro i nd t hnd_get hir
-    obtain ⟨_, ht_lt, _, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok, _⟩ :=
+    obtain ⟨_, ht_lt, _, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, _⟩ :=
       hextract.2.2.2.2.2 i nd t hnd_get hir
-    exact ⟨ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok⟩
+    exact ⟨ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok⟩
   · intro dfvs ws hdfvs_len hws_match
     refine ⟨holes0, openedCur, tyC, sC, ords, domNfs', resArgs, fieldCalls,
       hholes_len, hholes_ok, hcrest, hcur_sc.1, hopen_ws, hopen_lpd, hopen_res,
@@ -10131,8 +10064,7 @@ theorem auxSeed_of_cert {J : JudgementsW .anon} (ctxL : CertRecLiftCtx J)
                 (us_fn.map (invPosLevel (recLevelParams ctxL.bnl ctxL.off))).map (Level.eval φ) =
                   ct.lvls.map (Level.eval φ)) ∧
             leafR.getAppArgs.take ct.nPc =
-              (List.range ct.nPc).map fun p => .bvar (ctxL.spec.nP + i + tele - 1 - p)) ∧
-          (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true))) := by
+              (List.range ct.nPc).map fun p => .bvar (ctxL.spec.nP + i + tele - 1 - p)))) := by
   have hA_root := CertFrameAligned.rootFrame ctxL
   let rootTargets := certRootHoleTargets ctxL.spec.memberNames ((List.range ctxL.bnl).map .param) ctxL.spec.nP
   obtain ⟨eF', ci', indD', heF', hci', hind', hci_ind, hci_nPc, hci_nIdx, hci_lvls, _, _, hauxT⟩ :=
@@ -10329,9 +10261,9 @@ theorem auxSeed_of_cert {J : JudgementsW .anon} (ctxL : CertRecLiftCtx J)
             simpa [List.getD_eq_getElem?_getD] using hdims.2
         have hextract := certTelePost_extract_fields hA_push (hhi_push ▸ hpost) hc_lt hci hcur_after hfc hpfNorm_cr hafter_keys hret_target
         refine ⟨hextract.2.2.1, hextract.2.2.2.1, fun i nd t hnd_get hir => ?_⟩
-        obtain ⟨_, ht_lt, _, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok, _⟩ :=
+        obtain ⟨_, ht_lt, _, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, _⟩ :=
           hextract.2.2.2.2.2 i nd t hnd_get hir
-        exact ⟨ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok⟩
+        exact ⟨ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok⟩
 
 end CertPosAlgebra
 

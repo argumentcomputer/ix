@@ -46,7 +46,7 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 
 /-! ## Certified `--opt` replay (`IxCC.Recheck.OptReplay`) -/
 
-/-- info: 'IxCC.Lir.Opt.run_sameIface' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.run_sameIface' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.run_sameIface
 
 /-- info: 'IxCC.Lir.Opt.run_withMain' depends on axioms: [propext, Classical.choice, Quot.sound] -/

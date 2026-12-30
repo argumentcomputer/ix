@@ -954,7 +954,7 @@ theorem modeled_proj_eligible_one_facts {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     {B : _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {pos bnl nP : Nat} {ind : Ixon.Inductive} {ty₀ ty' : Core.KExpr}
     {bs : List (Core.KExpr × BinderMeta)} {s resSort : Level}
-    {b₂ : Bytes.Address} {bp₂ : SourceValue F} {h₂ h₂' : Heap F} {cs₂ : List (Call F)}
+    {b₂ : Address64} {bp₂ : SourceValue F} {h₂ h₂' : Heap F} {cs₂ : List (Call F)}
     (ht : t.check = .ok ())
     (hrec : recordOf E B = some cb) (hmuts : cb.info = .muts ms)
     (hpos_lt : pos < ms.size) (hpos_56 : pos < 72057594037927936)
@@ -972,7 +972,7 @@ theorem modeled_proj_eligible_one_facts {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
     (hstrip : ty'.stripPis (nP + ind.indices.toNat) = some (bs, .sort s))
     (hlvEq : Core.LvEq s resSort)
     (hnc : ¬ View.HashedCollision { env := E } [] cs₂) (hbd : Bounded cs₂)
-    (hb₂ : Bytes.RepAddressRef Core.addrTy h₂ b₂ bp₂) (hb₂_eq : Core.ixAddr b₂ = B)
+    (hb₂ : RepAddress64Ref Core.addrTy h₂ b₂ bp₂) (hb₂_eq : Core.ixAddr b₂ = B)
     (ev : ObsFn Core.W "KernelModeled::modeled_proj_eligible"
       [bp₂, .field (pos : F)] h₂ (.field 1) h₂' cs₂) :
     ind.indices.toNat = 0 ∧ ind.ctors.size = 1 ∧
@@ -1067,7 +1067,7 @@ theorem modeled_proj_eligible_one_facts {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
       have hnc₁ : ¬ View.HashedCollision { env := E } [] cs₁ := fun h => hnc (Core.collision_mono hsub₁ h)
       have hbd₁ : Bounded cs₁ := RomBound.bounded_mono hbd hsub₁
       obtain ⟨-, -, -, blkBytes, cb', ms', ind', ct', _, _, hhB, haB, hexB, -, hcb', hms', hct', -⟩ :=
-        Ingress.get_ci_cprj_spec hbd₁ (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb₂) ev₁
+        Ingress.get_ci_cprj_spec hbd₁ (repAddress64Ref_heapMono₂ Core.addrTy hext hb₂) ev₁
       obtain ⟨lcB, hgetB, hdecB⟩ := LoadedReads.recordOf_inv hrec
       rw [← hb₂_eq] at hgetB
       have hbB := Core.load_escape hgetB hnc₁ blkBytes hhB haB
@@ -1097,7 +1097,7 @@ theorem modeled_proj_eligible_one_facts {t : Ix.Kernel.RoleTable} {E : Ixon.Env}
       have hbd₁ : Bounded cs₁ := RomBound.bounded_mono hbd hsub₁
       obtain ⟨-, -, -, blkBytes, cb', ms', ind', ct', _, v, hhB, haB, hexB, -, hcb', hms', hct',
         -, hld, hraw⟩ :=
-        Ingress.get_ci_cprj_spec hbd₁ (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb₂) ev₁
+        Ingress.get_ci_cprj_spec hbd₁ (repAddress64Ref_heapMono₂ Core.addrTy hext hb₂) ev₁
       obtain ⟨lcB, hgetB, hdecB⟩ := LoadedReads.recordOf_inv hrec
       rw [← hb₂_eq] at hgetB
       have hbB := Core.load_escape hgetB hnc₁ blkBytes hhB haB
@@ -1905,14 +1905,7 @@ theorem ModeledBlockPrepared.loadCtx {t : Ix.Kernel.RoleTable} {E₀ R_use E : I
         Core.Ctx.stored_key_of_find (c := ⟨E, env, t, lim⟩) ho
       have hres_iprj := hloads.ctorIndRes B i j cv nP nF hbh (by rw [hκ₀]; exact ho)
       obtain ⟨ci_iprj, hci_iprj⟩ := Core.Ctx.stored_key_ne (c := ⟨E, env, t, lim⟩) hres_iprj
-        (Core.not_isProjMarker_of_size (by
-          unfold Core.iprjAddr Core.projAddr
-          cases hba : Ixon.serConstant ⟨Ixon.ConstantInfo.iPrj ⟨i.toUInt64, B⟩, #[], #[], #[], #[]⟩ with
-          | mk arr =>
-            have h := Ingress.blake3Pure_eq arr.toList
-            simp only [Array.toArray_toList] at h
-            rw [h]
-            exact (Blake3.Pure.digest arr.toList).size_toArray))
+        (Core.not_isProjMarker_of_size (Core.projAddr_size _))
       dsimp only at hci_iprj
       rw [hfresh_mems i hi_lt] at hci_iprj
       cases hci_iprj
@@ -3555,7 +3548,7 @@ theorem modeledBlock_prepare {L : Env .anon → NativeFam .anon → Prop}
     rw [S.hmn_eq] at hT
     obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hT
     exact hfresh_mems i (List.mem_range.mp hi)
-  have hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (Core.ixAddr a) ≠ Core.unresolvedKey →
+  have hfresh_κ₀ : ∀ a : Address64, cS₀.κ (Core.ixAddr a) ≠ Core.unresolvedKey →
       S.memberNames.contains (cS₀.κ (Core.ixAddr a)) = false := by
     intro a hne
     obtain ⟨ci, hci⟩ := Core.Ctx.stored_key_ne (c := ⟨Ec, env, t, lim⟩) hne (Core.ixAddr_not_marker a)
@@ -3567,7 +3560,7 @@ theorem modeledBlock_prepare {L : Env .anon → NativeFam .anon → Prop}
     | true =>
       have hmem : Core.keyOf t (Core.ixAddr a) ∈ S.memberNames := List.mem_of_elem_eq_true h
       rw [hfresh_mems_list _ hmem] at hci; cases hci
-  have haddrOk_κ₀ : ∀ a : Bytes.Address, cS₀.κ (Core.ixAddr a) ≠ Core.unresolvedKey →
+  have haddrOk_κ₀ : ∀ a : Address64, cS₀.κ (Core.ixAddr a) ≠ Core.unresolvedKey →
       Binding.FamilyRecon.KeyIn (Held R_use) (Core.keyOf t) (Core.keyOf t (Core.ixAddr a)) := by
     intro a hne z hz
     obtain ⟨ci, hci⟩ := Core.Ctx.stored_key_ne (c := ⟨Ec, env, t, lim⟩) hne (Core.ixAddr_not_marker a)
@@ -3727,7 +3720,7 @@ theorem modeledBlock_prepare {L : Env .anon → NativeFam .anon → Prop}
       hrec₀.muts hb_pa_rep (by simpa using ev_bo)
   obtain ⟨n_nw, derivedF, hnw_eq, hderivedF_rep⟩ :=
     FamilyRecon.nested_walk_spec ht htwf hS hH hbd hR_agree hR_cl hR_lv
-      (i := 0) (Nat.zero_le _) hsub_nw_all (Bytes.repAddressRef_heapMono₂ Core.addrTy e_pa_bo hb_pa_rep)
+      (i := 0) (Nat.zero_le _) hsub_nw_all (repAddress64Ref_heapMono₂ Core.addrTy e_pa_bo hb_pa_rep)
       hosF_rep
       (fun e he => ⟨(hosF_inv e he).2.2.1, fun p hp => by rw [(hosF_inv e he).2.1] at hp; cases hp⟩)
       (by simpa using ev_nw)

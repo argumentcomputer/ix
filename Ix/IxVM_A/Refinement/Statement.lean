@@ -104,12 +104,12 @@ def verifyClaim : String := "IxVM::verify_claim"
 
 /-! ## The escape: what the derivation hashed -/
 
-/-- **The program's BLAKE3**: `Blake3::hash(input: ByteStream)`. Every hash
-the program computes is a call to it: `Blake3::verify_bytes_against`
-(records, blobs, the role table), `Blake3::bytes_to_addr` (assumption-tree
+/-- **The program's content hash**: `B2M16::hash(input: Bytes::Stream)`. Every hash
+the program computes is a call to it: `B2M16::verify_bytes_against`
+(records, blobs, the role table), `B2M16::bytes_to_addr` (assumption-tree
 nodes, revealed expressions and binder-data sections) and
 `KernelClaim::run_claim` (the claim's bytes). -/
-def blake3Hash : String := "Blake3::hash"
+def blake3Hash : String := "B2M16::hash"
 
 /-- **The byte-stream enum** of the prepared program: the instance symbol of
 `Lists::Node<UInt8::U8>` (`UInt8::U8` is an opaque `Field`), the enum
@@ -153,8 +153,12 @@ def View.HashedCollision (V : View) (extra : List ByteArray) (calls : List (Call
         ∃ i j : UInt64,
           image = Ixon.serConstant ⟨.cPrj ⟨i, j, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩) ∧
       image ≠ held ∧ Address.blake3Pure image = x) ∨
-  ∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
-    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
+  (∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
+    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
+  ∃ held bytes : ByteArray,
+    (held ∈ extra ∨ Hashed calls held) ∧
+    Hashed calls bytes ∧ bytes ≠ held ∧
+    packDigest (Address.blake3Pure bytes) = packDigest (Address.blake3Pure held)
 
 /-! ## What acceptance means -/
 

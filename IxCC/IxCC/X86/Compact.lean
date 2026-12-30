@@ -230,6 +230,7 @@ def terminatorSizeWith (enc : BlockEnc) : Terminator → Nat
   | .branch producer args _ _ _ .fall =>
       (Encode.encodeOp producer args).size + (if enc.jccShort then 2 else 6)
   | .ret => 1
+  | .externBlob k => k.size
 
 def blockBodySizeWith (enc : BlockEnc) (block : Block) : Nat :=
   (Stream.instructionSizes block).sum + terminatorSizeWith enc block.terminator
@@ -269,6 +270,7 @@ theorem terminatorSizeWith_pos_of_ne_fall (enc : BlockEnc) (terminator : Termina
     · exact absurd rfl (hne t)
   | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith]
   | ret => simp [terminatorSizeWith]
+  | externBlob k => exact k.size_pos
   | branch _ _ _ _ _ reach =>
     cases reach <;> cases jccShort <;> cases jmpShort <;> simp [terminatorSizeWith] <;> omega
 
@@ -479,6 +481,7 @@ def encodeTerminatorWith (enc : BlockEnc) : Terminator → Chunk
         else rel32Chunk (Op.jccRel32 condition) (.block ifTrue)
       (Chunk.raw (encodeOp producer args)).append jcc
   | .ret => Chunk.raw (encodeOp Op.retZO [])
+  | .externBlob k => Chunk.raw k.bytes
 
 def encodeBlockWith (enc : BlockEnc) (block : Block) : Chunk :=
   let pad := Chunk.raw (nopPadBytes enc.padBefore)
@@ -606,6 +609,7 @@ def terminatorMatchesWith (program : Program) (plan : EncodingPlan) (enc : Block
       if enc.jmpShort then targets8 program plan text offset .jump8 target
       else targets32 program plan text offset .jump 5 target
   | .ret => decodes text offset .ret 1
+  | .externBlob k => bytesMatchList text offset k.bytesList
   | .branch producer args condition yes no .rel32 =>
       let size := (Encode.encodeOp producer args).size
       let jccLen := if enc.jccShort then 2 else 6
@@ -715,7 +719,7 @@ theorem Valid.pcOffsetWith_small {program : Program} {plan : EncodingPlan} {outp
         have hb := Compact.terminator_bound_with (plan := plan) blockFound
         have hp := Compact.terminatorSizeWith_pos_of_ne_fall (plan.at pc.block.toNat) block.terminator (.inl hfall)
         omega
-    | tailCall _ | ret | branch _ _ _ _ _ _ =>
+    | tailCall _ | ret | externBlob _ | branch _ _ _ _ _ _ =>
       have hb := Compact.terminator_bound_with (plan := plan) blockFound
       have hp := Compact.terminatorSizeWith_pos_of_ne_fall (plan.at pc.block.toNat) block.terminator (.inr (by rw [hterm]; intro _; simp))
       omega
@@ -914,6 +918,7 @@ private def terminatorIndexedWith (program : Program) (idx : CompactIndex) (enc 
       if enc.jmpShort then targets8Indexed program idx text offset .jump8 target
       else targets32Indexed program idx text offset .jump 5 target
   | .ret => decodesFast text offset .ret 1
+  | .externBlob k => bytesMatchList text offset k.bytesList
   | .branch producer args condition yes no .rel32 =>
       let size := (Encode.encodeOp producer args).size
       let jccLen := if enc.jccShort then 2 else 6
@@ -1029,6 +1034,7 @@ private theorem terminatorIndexedWith_eq :
   | tailCall _ =>
       cases enc.jmpShort <;> simp [terminatorIndexedWith, terminatorMatchesWith, targets8Indexed_eq, targets32Indexed_eq]
   | ret => simp [terminatorIndexedWith, terminatorMatchesWith, decodesFast_eq]
+  | externBlob _ => rfl
   | branch _ _ _ _ _ reach =>
       cases reach <;> cases enc.jccShort <;> cases enc.jmpShort <;>
         simp [terminatorIndexedWith, terminatorMatchesWith, targets8Indexed_eq, targets32Indexed_eq,
@@ -1080,6 +1086,7 @@ private theorem relocationsIndexedWith_eq :
   have position := compactBlock_position (plan := plan) found (Nat.le_of_lt inner)
   cases instruction <;> simp [position]
 
+set_option maxHeartbeats 400000 in
 private theorem blockIndexedWith_eq :
     blockIndexedWith program plan (buildCompactIndex program plan) output externals blockIndex =
       blockMatchesWith program plan output externals blockIndex := by
@@ -1161,6 +1168,7 @@ def checkWithK (program : Program) (plan : EncodingPlan) (output : Encode.Output
     | .tailCall target =>
         if enc.jmpShort then t8 offset .jump8 target else t32 offset .jump 5 target
     | .ret => dec output.text offset .ret 1
+    | .externBlob k => bytesMatchList output.text offset k.bytesList
     | .branch producer args condition yes no .rel32 =>
         let size := (Encode.encodeOp producer args).size
         let jccLen := if enc.jccShort then 2 else 6

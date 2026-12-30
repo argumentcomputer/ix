@@ -75,7 +75,7 @@ theorem mapAirD_support {L : Nat} {claims : List (List F)} (nonempty : claims �
   split at h
   · rename_i e
     have mem := padRow_mem nonempty i
-    rw [← e, ← len _ mem, map_getD_range]
+    rw [e, ← len _ mem, map_getD_range]
     exact mem
   · exact absurd rfl h
 

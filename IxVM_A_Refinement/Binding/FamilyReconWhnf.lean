@@ -356,10 +356,10 @@ def AddrOf (κ : _root_.Address → KKey) (V : ReconView) : Prop :=
 on addresses in `S`. -/
 def DefnAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop)
     (κ : _root_.Address → KKey) (V : ReconView) : Prop :=
-  ∀ {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Bytes.Address},
+  ∀ {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Address64},
     (∀ c ∈ cs, c ∈ rootCalls) →
     S (ixAddr a) →
-    Bytes.RepAddressRef addrTy h a xa →
+    RepAddress64Ref addrTy h a xa →
     ObsFn W "Ingress::get_ci" [xa] h p m cs → loadValue m p = .ok ci →
     (∀ xnl xty xval xsf xh,
       ci = .construct "KernelTypes::KConstantInfo" "Defn" [xnl, xty, xval, xsf, xh] →
@@ -376,21 +376,21 @@ def DefnAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop)
 on addresses in `S`. -/
 def IndAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop)
     (κ : _root_.Address → KKey) (V : ReconView) : Prop :=
-  ∀ {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Bytes.Address},
+  ∀ {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Address64},
     (∀ c ∈ cs, c ∈ rootCalls) →
     S (ixAddr a) →
-    Bytes.RepAddressRef addrTy h a xa →
+    RepAddress64Ref addrTy h a xa →
     ObsFn W "Ingress::get_ci" [xa] h p m cs → loadValue m p = .ok ci →
     (∀ xnl xty xnp xni xnc xrec xblk xidx,
       ci = .construct "KernelTypes::KConstantInfo" "Induct"
         [xnl, xty, xnp, xni, xnc, xrec, xblk, xidx] →
-      ∃ (d : IndData) (ba : Bytes.Address),
+      ∃ (d : IndData) (ba : Address64),
         V.ind (ixAddr a) = some (some d) ∧
         d.nl < 4294967296 ∧ d.np < 72057594037927936 ∧ d.ni < 72057594037927936 ∧
         d.nctors < 72057594037927936 ∧ d.idx < 72057594037927936 ∧
         xnl = .field (d.nl : F) ∧ TmOExact κ m d.ty xty ∧ AddrIn S κ d.ty ∧ S d.blk ∧
         xnp = .field (d.np : F) ∧ xni = .field (d.ni : F) ∧ xnc = .field (d.nctors : F) ∧
-        ixAddr ba = d.blk ∧ Bytes.RepAddressRef addrTy m ba xblk ∧ xidx = .field (d.idx : F)) ∧
+        ixAddr ba = d.blk ∧ RepAddress64Ref addrTy m ba xblk ∧ xidx = .field (d.idx : F)) ∧
     ((∀ vs : List (SourceValue F), vs.length = 8 →
         ci ≠ .construct "KernelTypes::KConstantInfo" "Induct" vs) →
       V.ind (ixAddr a) = some none)
@@ -398,19 +398,19 @@ def IndAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop)
 /-- **`Ingress::get_ci` matches `V.ctorOf` on `Ctor` vs non-`Ctor`**, for calls within `rootCalls`
 on addresses in `S`. -/
 def CtorOfAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop) (V : ReconView) : Prop :=
-  ∀ {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Bytes.Address},
+  ∀ {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Address64},
     (∀ c ∈ cs, c ∈ rootCalls) →
     S (ixAddr a) →
-    Bytes.RepAddressRef addrTy h a xa →
+    RepAddress64Ref addrTy h a xa →
     ObsFn W "Ingress::get_ci" [xa] h p m cs → loadValue m p = .ok ci →
     (∀ xnl xty xblk xind xcidx xnp xnf xuns,
       ci = .construct "KernelTypes::KConstantInfo" "Ctor"
         [xnl, xty, xblk, xind, xcidx, xnp, xnf, xuns] →
-      ∃ (d : CtorData) (ba : Bytes.Address),
+      ∃ (d : CtorData) (ba : Address64),
         V.ctorOf (ixAddr a) = some (some d) ∧
         d.nl < 4294967296 ∧ d.ind < 72057594037927936 ∧ d.np < 72057594037927936 ∧
         d.nf < 72057594037927936 ∧
-        xnl = .field (d.nl : F) ∧ ixAddr ba = d.blk ∧ Bytes.RepAddressRef addrTy m ba xblk ∧
+        xnl = .field (d.nl : F) ∧ ixAddr ba = d.blk ∧ RepAddress64Ref addrTy m ba xblk ∧
         xind = .field (d.ind : F) ∧ xnp = .field (d.np : F) ∧ xnf = .field (d.nf : F)) ∧
     ((∀ vs : List (SourceValue F), vs.length = 8 →
         ci ≠ .construct "KernelTypes::KConstantInfo" "Ctor" vs) →
@@ -419,10 +419,10 @@ def CtorOfAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop) (V :
 /-- **`KernelModeled::block_is_modeled` matches `V.modeled`**, for calls within `rootCalls` on
 addresses in `S`. -/
 def ModeledAnswers (rootCalls : List (Call F)) (S : _root_.Address → Prop) (V : ReconView) : Prop :=
-  ∀ {xblk r : SourceValue F} {h m : Heap F} {cs : List (Call F)} {ba : Bytes.Address},
+  ∀ {xblk r : SourceValue F} {h m : Heap F} {cs : List (Call F)} {ba : Address64},
     (∀ c ∈ cs, c ∈ rootCalls) →
     S (ixAddr ba) →
-    Bytes.RepAddressRef addrTy h ba xblk →
+    RepAddress64Ref addrTy h ba xblk →
     ObsFn W "KernelModeled::block_is_modeled" [xblk] h r m cs →
     ∃ b : Bool, V.modeled (ixAddr ba) = some b ∧ r = .field (if b then 1 else 0)
 
@@ -453,9 +453,9 @@ preserving `AddrIn S κ`. -/
 theorem red_unfold_spec {rootCalls : List (Call F)} {S : _root_.Address → Prop} {V : ReconView}
     (hD : DefnAnswers rootCalls S κ V)
     {xa xl p ci v : SourceValue F} {h m m' : Heap F} {cs₁ cs₂ : List (Call F)}
-    {a : Bytes.Address} {us : List KLevel}
+    {a : Address64} {us : List KLevel}
     (hsub₁ : ∀ c ∈ cs₁, c ∈ rootCalls) (hSa : S (ixAddr a))
-    (ra : Bytes.RepAddressRef addrTy h a xa) (rus : RepKLevelList m us xl)
+    (ra : RepAddress64Ref addrTy h a xa) (rus : RepKLevelList m us xl)
     (evg : ObsFn W "Ingress::get_ci" [xa] h p m cs₁) (ldci : loadValue m p = .ok ci)
     (evu : ObsFn W "KernelWhnf::red_unfold" [ci, xl] m v m' cs₂)
     (bd : IxVM.Consistency.Bounded cs₂) :
@@ -540,7 +540,7 @@ private theorem is_zero_nat {a : Nat} (ha : a < 18446744069414584321)
     rw [ite_eq_right hne, hbf]; rfl
 
 private theorem red_proj_gate_eval
-    {cd : CtorData} {sd : IndData} {ba_c ba_s : Bytes.Address}
+    {cd : CtorData} {sd : IndData} {ba_c ba_s : Address64}
     {cus : List KLevel} {args : List KExpr} {i : F}
     (hcb : ixAddr ba_c = cd.blk) (hsb : ixAddr ba_s = sd.blk)
     (hcd_nl : cd.nl < 4294967296) (hcd_ind : cd.ind < 72057594037927936)
@@ -553,8 +553,8 @@ private theorem red_proj_gate_eval
     {v_eq v_sub1 y_z1 x_m1 v_sub2 y_z2 v_g1 y_z3 v_sub3 y_z4 x_m2 v_sub4 y_z5 v_g2
      x_alen y_add v_sub5 x_z6 x_llen v_sub6 y_z7 v_g3 x_m3 x_m4 y_lt v_out : SourceValue F}
     {cs1 cs2 cs3 cs4 cs5 cs6 cs7 cs8 cs9 cs10 cs11 : List (Call F)}
-    (r_cblk : Bytes.RepAddressRef addrTy h ba_c xcblk)
-    (r_sblk : Bytes.RepAddressRef addrTy h ba_s xsblk)
+    (r_cblk : RepAddress64Ref addrTy h ba_c xcblk)
+    (r_sblk : RepAddress64Ref addrTy h ba_s xsblk)
     (r_args : RepList kexprListEnum (TmOExact κ) h args xargs)
     (r_clvls : RepKLevelList h cus xclvls)
     (hargs_lt : args.length < 2 ^ 39) (hclvls_lt : cus.length < 2 ^ 39)
@@ -586,7 +586,7 @@ private theorem red_proj_gate_eval
     (op15 : evalBinOp .mul x_m4 y_lt = .ok v_out) :
     v_out = .field (if projGate cd sd cus args i.val then 1 else 0) ∧ m11 = h ∧
       i.val < 4294967296 := by
-  obtain ⟨hv_eq, rfl⟩ := Lib.address_eq_spec ev1 r_cblk r_sblk
+  obtain ⟨hv_eq, rfl⟩ := Lib.address_eq64_spec ev1 r_cblk r_sblk
   have hblk_eq : (if ba_c = ba_s then (1 : F) else 0) = if cd.blk == sd.blk then 1 else 0 := by
     rw [← hcb, ← hsb]
     by_cases hba : ba_c = ba_s
@@ -633,9 +633,9 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
     (hA : AddrOf κ V) (hI : IndAnswers rootCalls S κ V) (hC : CtorOfAnswers rootCalls S V)
     (hM : ModeledAnswers rootCalls S V)
     {xs xw v : SourceValue F} {i : F} {h m' : Heap F} {cs : List (Call F)}
-    {a : Bytes.Address} {W0 : KExpr}
+    {a : Address64} {W0 : KExpr}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSa : S (ixAddr a)) (hWin : AddrIn S κ W0)
-    (ra : Bytes.RepAddressRef addrTy h a xs) (hW : TmOExact κ h W0 xw)
+    (ra : RepAddress64Ref addrTy h a xs) (hW : TmOExact κ h W0 xw)
     (bd : IxVM.Consistency.Bounded cs)
     (ev : ObsFn W "KernelWhnf::red_proj_zeta" [xs, .field i, xw] h v m' cs) :
     (∀ xf, v = .tuple [.field 1, xf] →
@@ -691,7 +691,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
       have hfnIn := addrIn_getAppFn hWin; rw [hfn_eq] at hfnIn; exact hfnIn (ixAddr ca) rfl
     obtain ⟨cd, _, hcd, -⟩ :=
       (hC (rsub fun c hc' => by rw [hc]; simp [hc']) hSca rca evg1 ld1).1 _ _ _ _ _ _ _ _ rfl
-    have ra2 := Bytes.repAddressRef_heapMono₂ addrTy (evsp.heap_extends.trans evg1.heap_extends) ra
+    have ra2 := repAddress64Ref_heapMono₂ addrTy (evsp.heap_extends.trans evg1.heap_extends) ra
     have hind_none := (hI (rsub fun c hc' => by rw [hc]; simp [hc']) hSa ra2 evg2 ld2).2 hneI
     refine ⟨fun xf hxf => ?_, fun _ => ?_⟩
     · injection hxf with hp; injection hp with h0 _
@@ -724,7 +724,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
     obtain ⟨sd, bas, hsd, hsd_nl, hsd_np, hsd_ni, hsd_nc, hsd_idx, rfl, -, -, -, rfl, rfl, rfl,
         hsb, r_sblk, rfl⟩ :=
       (hI (rsub fun c hc' => by rw [hc]; simp [hc']) hSa
-        (Bytes.repAddressRef_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
+        (repAddress64Ref_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
     have ext_g12 := evg1.heap_extends.trans evg2.heap_extends
     have hargs3 := tmOExactList_mono ext_g12 hargs
     have hcl3 := rcl.mono ext_g12
@@ -740,7 +740,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
             (ev7.heap_extends.trans ev8.heap_extends))))))))
     obtain ⟨hgate, -, -⟩ := red_proj_gate_eval hcb hsb hcd_nl hcd_ind hcd_np hcd_nf
       hsd_nl hsd_np hsd_ni hsd_nc hsd_idx
-      (Bytes.repAddressRef_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
+      (repAddress64Ref_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
       hargs_lt hclvls_lt ev1 op1 ev2 op2 op3 ev3 op4 ev4 op5 ev5 op6 op7 ev6 op8 ev7 op9 op10 ev8
       ev9 op11 ev10 op12 op13 op14 ev11 op15
     have hgf : projGate cd sd cus W0.getAppArgs i.val = false := by
@@ -778,7 +778,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
     obtain ⟨sd, bas, hsd, hsd_nl, hsd_np, hsd_ni, hsd_nc, hsd_idx, rfl, -, -, hSblk, rfl, rfl, rfl,
         hsb, r_sblk, rfl⟩ :=
       (hI (rsub fun c hc' => by rw [hc]; simp [hc']) hSa
-        (Bytes.repAddressRef_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
+        (repAddress64Ref_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
     have ext_g12 := evg1.heap_extends.trans evg2.heap_extends
     have hargs3 := tmOExactList_mono ext_g12 hargs
     have hcl3 := rcl.mono ext_g12
@@ -794,7 +794,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
             (ev7.heap_extends.trans ev8.heap_extends))))))))
     obtain ⟨hgate, hm_eq, -⟩ := red_proj_gate_eval hcb hsb hcd_nl hcd_ind hcd_np hcd_nf
       hsd_nl hsd_np hsd_ni hsd_nc hsd_idx
-      (Bytes.repAddressRef_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
+      (repAddress64Ref_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
       hargs_lt hclvls_lt ev1 op1 ev2 op2 op3 ev3 op4 ev4 op5 ev5 op6 op7 ev6 op8 ev7 op9 op10 ev8
       ev9 op11 ev10 op12 op13 op14 ev11 op15
     subst hm_eq
@@ -842,7 +842,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
     obtain ⟨sd, bas, hsd, hsd_nl, hsd_np, hsd_ni, hsd_nc, hsd_idx, rfl, hsty, -, hSblk, rfl, rfl,
         rfl, hsb, r_sblk, rfl⟩ :=
       (hI (rsub fun c hc' => by rw [hc]; simp [hc']) hSa
-        (Bytes.repAddressRef_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
+        (repAddress64Ref_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
     have ext_g12 := evg1.heap_extends.trans evg2.heap_extends
     have hargs3 := tmOExactList_mono ext_g12 hargs
     have hcl3 := rcl.mono ext_g12
@@ -858,7 +858,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
             (ev7.heap_extends.trans ev8.heap_extends))))))))
     obtain ⟨hgate, hm_eq, -⟩ := red_proj_gate_eval hcb hsb hcd_nl hcd_ind hcd_np hcd_nf
       hsd_nl hsd_np hsd_ni hsd_nc hsd_idx
-      (Bytes.repAddressRef_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
+      (repAddress64Ref_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
       hargs_lt hclvls_lt ev1 op1 ev2 op2 op3 ev3 op4 ev4 op5 ev5 op6 op7 ev6 op8 ev7 op9 op10 ev8
       ev9 op11 ev10 op12 op13 op14 ev11 op15
     subst hm_eq
@@ -913,7 +913,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
     obtain ⟨sd, bas, hsd, hsd_nl, hsd_np, hsd_ni, hsd_nc, hsd_idx, rfl, hsty, -, hSblk, rfl, rfl,
         rfl, hsb, r_sblk, rfl⟩ :=
       (hI (rsub fun c hc' => by rw [hc]; simp [hc']) hSa
-        (Bytes.repAddressRef_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
+        (repAddress64Ref_heapMono₂ addrTy ext12 ra) evg2 ld2).1 _ _ _ _ _ _ _ _ rfl
     have ext_g12 := evg1.heap_extends.trans evg2.heap_extends
     have hargs3 := tmOExactList_mono ext_g12 hargs
     have hcl3 := rcl.mono ext_g12
@@ -929,7 +929,7 @@ theorem red_proj_zeta_spec {rootCalls : List (Call F)} {S : _root_.Address → P
             (ev7.heap_extends.trans ev8.heap_extends))))))))
     obtain ⟨hgate, hm_eq, hi32⟩ := red_proj_gate_eval hcb hsb hcd_nl hcd_ind hcd_np hcd_nf
       hsd_nl hsd_np hsd_ni hsd_nc hsd_idx
-      (Bytes.repAddressRef_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
+      (repAddress64Ref_heapMono₂ addrTy evg2.heap_extends r_cblk) r_sblk hargs3 hcl3
       hargs_lt hclvls_lt ev1 op1 ev2 op2 op3 ev3 op4 ev4 op5 ev5 op6 op7 ev6 op8 ev7 op9 op10 ev8
       ev9 op11 ev10 op12 op13 op14 ev11 op15
     subst hm_eq
@@ -990,15 +990,15 @@ theorem HnfTo.done {V : ReconView} {e e' : KExpr} {sp : List KExpr}
   exact hdone m
 
 private theorem tmExact_proj_resolved {d : Nat} {Γ : Nat → KExpr} {h : Heap F} {k : Nat}
-    {E : KExpr} {p x y z : SourceValue F} {a : Bytes.Address} (rep : TmExact κ d Γ h k E p)
+    {E : KExpr} {p x y z : SourceValue F} {a : Address64} (rep : TmExact κ d Γ h k E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Proj" [x, y, z]))
-    (ha : Bytes.RepAddressRef addrTy h a x) : Resolved (κ (ixAddr a)) := by
+    (ha : RepAddress64Ref addrTy h a x) : Resolved (κ (ixAddr a)) := by
   cases rep with
   | @proj _ _ _ _ a' _ _ res _ cell ra re =>
     obtain ⟨-, hxs⟩ := IxVM.Refinement.Core.load_cell cell hl
     injection hxs with hx
     subst hx
-    have e : a' = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ha
+    have e : a' = a := repAddress64Ref_inj ra ha
     rw [← e]
     exact res
   | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ | const cell _ _ | app cell _ _
@@ -1153,7 +1153,7 @@ theorem recon_whnf_spine_spec {rootCalls : List (Call F)} {S : _root_.Address �
       have exta := extd.trans extw
       obtain ⟨hyes, -⟩ := red_proj_zeta_spec hA hI hC hM
         (rsub fun c hc' => by rw [hc]; simp [hc']) hSa hWin
-        (Bytes.repAddressRef_heapMono₂ addrTy exta ra) hW
+        (repAddress64Ref_heapMono₂ addrTy exta ra) hW
         (sub fun c hc' => by rw [hc]; simp [hc']) evp
       obtain ⟨y, hy, hyr, hyIn⟩ := hyes xfield rfl
       have extx := exta.trans evp.heap_extends
@@ -1189,7 +1189,7 @@ theorem recon_whnf_spine_spec {rootCalls : List (Call F)} {S : _root_.Address �
       have exta := extd.trans extw
       obtain ⟨-, hno⟩ := red_proj_zeta_spec hA hI hC hM
         (rsub fun c hc' => by rw [hc]; simp [hc']) hSa hWin
-        (Bytes.repAddressRef_heapMono₂ addrTy exta ra) hW
+        (repAddress64Ref_heapMono₂ addrTy exta ra) hW
         (sub fun c hc' => by rw [hc]; simp [hc']) evp
       have hps := hno hnt
       have extx := evp.heap_extends
@@ -1201,7 +1201,7 @@ theorem recon_whnf_spine_spec {rootCalls : List (Call F)} {S : _root_.Address �
           (.proj (κ (ixAddr a)) (ZMod.val i) W0)
           (.ptr (.enum "KernelTypes::KExprNode") mx.length) :=
         ⟨kW, .proj (by simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy ((exta.trans extx).trans extc) ra)
+          (repAddress64Ref_heapMono₂ addrTy ((exta.trans extx).trans extc) ra)
           (rW.mono (extx.trans extc))⟩
       have hnlP : NotLet (mx ++ [.construct "KernelTypes::KExprNode" "Proj" [xs, .field i, vw]])
           (.ptr (.enum "KernelTypes::KExprNode") mx.length) :=

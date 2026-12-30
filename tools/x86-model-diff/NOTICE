@@ -1,0 +1,28 @@
+Vendored off-TCB differential-oracle slice from `x86-model/x86/lean`
+(Copyright 2026 Anthropic PBC, SPDX-License-Identifier: Apache-2.0),
+toolchain bumped from `leanprover/lean4:v4.33.1` to `leanprover/lean4:v4.34.1`
+with zero edits to the vendored `.lean` modules. Original upstream NOTICE follows
+verbatim (with relative license paths adjusted from `../third_party` to
+`third_party`):
+
+---
+The opcode maps in X86/Decode/Map and X86/Encode/Map were adapted from the data files of Intel XED
+v2024.05.20, Copyright (c) 2016-2024 Intel Corporation, licensed under the Apache License,
+Version 2.0 (third_party/xed/LICENSE). They are modified: the encodings were filtered, regrouped,
+extended and rewritten in Lean and AnTT. One fact (bf16Sae in X86/Decode/SimdField) is from XED
+v2026.07.15, Copyright (c) 2026 Intel Corporation.
+
+X86/Init and X86/Std in AnTT restate definitions of the core library of Lean 4.33.1, Copyright (c)
+Microsoft Corporation, Lean FRO, LLC and other contributors, licensed under the Apache License,
+Version 2.0 (third_party/lean4/LICENSE). The AnTT proofs, above all X86/Proofs/Basics, also
+state some of its lemmas.
+
+Some formula shapes in X86/Chip/AmdFunctions follow the Cephes Mathematical Library (Stephen L.
+Moshier), whose terms are in third_party/cephes/readme. The constants were fitted to the
+outputs of chips.
+
+Some facts about chips, errata and what hypervisors assume are from the source of Linux with KVM,
+Xen and kvm-unit-tests (GPL-2.0), VirtualBox (GPL-3.0), illumos (CDDL), and FreeBSD, NetBSD and
+OpenBSD (BSD licenses). The documents in docs name the project at many of them.
+
+The files from XED and Lean are in third_party, and links to them stand in their places here.

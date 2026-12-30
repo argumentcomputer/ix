@@ -82,9 +82,9 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
       ((Nat × Ix.Kernel.FEnv .anon × Array (Ix.Kernel.Cached.PendingCheck .anon)) ×
         Ix.Kernel.Cached.CState .anon) :=
   if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .anon) ev p d cs
+    Ix.KernelCheck.CachedEntryAnon.annotDeclStepWithUserAxiomsVerifiedAnon ev p d cs
   else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .anon) ev p d cs
+    Ix.KernelCheck.CachedEntryAnon.annotDeclStepVerifiedAnon ev p d cs
 
 @[noinline] def runAnnotStepMeta (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .meta)
     (p : Nat × Ix.Kernel.FEnv .meta × Array (Ix.Kernel.Cached.PendingCheck .meta))
@@ -93,9 +93,9 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
       ((Nat × Ix.Kernel.FEnv .meta × Array (Ix.Kernel.Cached.PendingCheck .meta)) ×
         Ix.Kernel.Cached.CState .meta) :=
   if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .meta) ev p d cs
+    Ix.KernelCheck.CachedEntryMeta.annotDeclStepWithUserAxiomsVerifiedMeta ev p d cs
   else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .meta) ev p d cs
+    Ix.KernelCheck.CachedEntryMeta.annotDeclStepVerifiedMeta ev p d cs
 
 @[noinline] def runAnnotStepSource (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .source)
     (p : Nat × Ix.Kernel.FEnv .source × Array (Ix.Kernel.Cached.PendingCheck .source))
@@ -104,9 +104,9 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
       ((Nat × Ix.Kernel.FEnv .source × Array (Ix.Kernel.Cached.PendingCheck .source)) ×
         Ix.Kernel.Cached.CState .source) :=
   if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .source) ev p d cs
+    Ix.KernelCheck.CachedEntrySource.annotDeclStepWithUserAxiomsVerifiedSource ev p d cs
   else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .source) ev p d cs
+    Ix.KernelCheck.CachedEntrySource.annotDeclStepVerifiedSource ev p d cs
 
 @[inline] def runAnnotStep : {md : Ix.Kernel.Mode} → Bool → Ix.Kernel.Evidences md →
     (Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md)) →
@@ -211,21 +211,21 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
 @[noinline] def checkPendingAnon (fe : Ix.Kernel.FEnv .anon)
     (pc : Ix.Kernel.Cached.PendingCheck .anon) (core : Ix.Kernel.Cached.CoreConfig) :
     Option (Ix.Kernel.CheckError .anon) :=
-  match Ix.Kernel.Cached.checkPending .verified (md := .anon) fe pc { core } with
+  match Ix.KernelCheck.CachedEntryAnon.checkPendingVerifiedAnon fe pc { core } with
   | .ok _ => none
   | .error e => some e
 
 @[noinline] def checkPendingMeta (fe : Ix.Kernel.FEnv .meta)
     (pc : Ix.Kernel.Cached.PendingCheck .meta) (core : Ix.Kernel.Cached.CoreConfig) :
     Option (Ix.Kernel.CheckError .meta) :=
-  match Ix.Kernel.Cached.checkPending .verified (md := .meta) fe pc { core } with
+  match Ix.KernelCheck.CachedEntryMeta.checkPendingVerifiedMeta fe pc { core } with
   | .ok _ => none
   | .error e => some e
 
 @[noinline] def checkPendingSource (fe : Ix.Kernel.FEnv .source)
     (pc : Ix.Kernel.Cached.PendingCheck .source) (core : Ix.Kernel.Cached.CoreConfig) :
     Option (Ix.Kernel.CheckError .source) :=
-  match Ix.Kernel.Cached.checkPending .verified (md := .source) fe pc { core } with
+  match Ix.KernelCheck.CachedEntrySource.checkPendingVerifiedSource fe pc { core } with
   | .ok _ => none
   | .error e => some e
 
@@ -265,26 +265,32 @@ def checkOne (fe : Ix.Kernel.FEnv md) (pend : Array (Ix.Kernel.Cached.PendingChe
     | none => some (.internal s!"check phase: no recorded check {k}")
   return (r, ((← IO.monoNanosNow) - t0) / 1000)
 
-/-- A worker: claim a small batch (`poolBatchSize`) of checks off `next` until it
-is past the checks, updating its watchdog slot once per batch. -/
+/-- A worker: claim guided batches off `next` until it is past the checks,
+updating its watchdog slot once per batch. -/
 def worker (fe : Ix.Kernel.FEnv md) (pend : Array (Ix.Kernel.Cached.PendingCheck md))
-    (owners : Array Address) (next : IO.Ref Nat) (slot : Slot)
+    (owners : Array Address) (next : IO.Ref Nat) (slot : Slot) (workers : Nat)
     (core : Ix.Kernel.Cached.CoreConfig := {})
     (resolveThmVal : Option (Address → Option (Except ReadError (Ix.Kernel.Expr md))) := none) :
     (fuel : Nat) → Array (Nat × Option (Ix.Kernel.CheckError md) × Nat) →
       IO (Array (Nat × Option (Ix.Kernel.CheckError md) × Nat))
   | 0, acc => pure acc
   | fuel + 1, acc => do
-    let lo ← next.modifyGet fun a => (a, a + poolBatchSize)
-    if lo < pend.size then
-      let hi := Nat.min pend.size (lo + poolBatchSize)
+    let total := pend.size
+    let (lo, hi) ← next.modifyGet fun cur =>
+      if cur ≥ total then ((total, total), total)
+      else
+        let rem := total - cur
+        let batch := Nat.max 1 (Nat.min poolBatchSize (rem / (Nat.max 1 workers * 8)))
+        let hi := Nat.min total (cur + batch)
+        ((cur, hi), hi)
+    if lo < hi then
       if let some a := owners[lo]? then slot.set (some (a, ← IO.monoMsNow))
       let mut acc := acc
       for k in [lo:hi] do
         let (r, micros) ← checkOne fe pend owners k core resolveThmVal
         acc := acc.push (k, r, micros)
       slot.set none
-      worker fe pend owners next slot core resolveThmVal fuel acc
+      worker fe pend owners next slot workers core resolveThmVal fuel acc
     else pure acc
 
 /-- Phase B on one dedicated worker thread per slot: every check's failure,
@@ -295,10 +301,11 @@ def pool (fe : Ix.Kernel.FEnv md) (pend : Array (Ix.Kernel.Cached.PendingCheck m
     (resolveThmVal : Option (Address → Option (Except ReadError (Ix.Kernel.Expr md))) := none) :
     IO (Array (Option (Ix.Kernel.CheckError md) × Nat)) := do
   let next ← IO.mkRef 0
+  let numWorkers := slots.size
   let mut tasks := #[]
   for slot in slots do
     tasks := tasks.push (← IO.asTask (prio := .dedicated)
-      (worker fe pend owners next slot core resolveThmVal (pend.size + 1) #[]))
+      (worker fe pend owners next slot numWorkers core resolveThmVal (pend.size + 1) #[]))
   let mut table : Array (Option (Ix.Kernel.CheckError md) × Nat) :=
     Array.replicate pend.size (some (.internal "check phase: check never ran"), 0)
   for t in tasks do
@@ -314,6 +321,9 @@ per-record check's order; stage lines go to `log`. Returns the actual record out
 and failed-root map. When `tier` is supplied, tier records are deferred during
 Phase A and checked in staged order against the checked logical environment
 after Phase B. -/
+local instance : Nonempty ({md : Ix.Kernel.Mode} → Ix.Kernel.FEnv md → BaseIO (Ix.Kernel.FEnv md)) :=
+  ⟨fun x => pure x⟩
+
 def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md) (names : Address → Array String)
     (addresses : Array Address) (skip : Std.HashSet String) (slots : Array Slot)
     (emit : Row → IO Unit) (log : String → IO Unit)
@@ -404,7 +414,7 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
   -- are marked persistent (`markPersistent` is `unsafe` because persistent
   -- objects are never freed)
   if persist then
-    let _ ← unsafe Runtime.markPersistent fe
+    let _ ← unsafe Runtime.markPersistent fe.idx
     let _ ← unsafe Runtime.markPersistent pend
     let _ ← unsafe Runtime.markPersistent owners
     log s!"installed environment marked persistent in {(← IO.monoMsNow) - tM} ms"

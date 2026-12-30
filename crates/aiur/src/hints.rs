@@ -32,7 +32,7 @@ pub type HintFunction<F = u64> =
   dyn Fn(&[F], &mut [F]) -> Result<(), String> + Send + Sync;
 
 /// Backing immutable arena slices for unobserved stream read hints
-/// (`ixvm.io.read`, `stark.io.read{1,8,64}`, `kzg.io.read{1,4}`), enabling
+/// (`ixvm.io.read`, `stark.io.read{1,8,64}`), enabling
 /// direct inline slice reads inside the native executor runtime without
 /// copying payload storage.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]

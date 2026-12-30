@@ -37,6 +37,7 @@ Strict proof hygiene: ONLY `[propext, Classical.choice, Quot.sound]`, zero `sorr
 `native_decide`/`bv_decide`, zero warnings. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 set_option maxRecDepth 100000
 
 namespace Refine.Outer
@@ -48,8 +49,8 @@ open Refine.Pcs
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
-open CertiFri.P3 (Goldilocks GoldilocksExt3)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size)
+open Cryptix.CertiFRI.P3 (Goldilocks GoldilocksExt3)
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 
@@ -2214,7 +2215,7 @@ private theorem fold_schedule_from_narrow_obs : ∀ (fuel : Nat) {lfh mla cur : 
 for any heap-represented `NatList` `hs`, final height `lfh < 2^32`, and positive arity cap
 `1 ≤ mla < 2^32`, every observed execution of `Pcs::fold_schedule(hs, lfh, mla)` returns
 a heap-represented `NatList` whose elements coincide identically with
-`WireBridge.foldScheduleNat hs.toL lfh mla` (matching `CertiFri.foldSchedule`). -/
+`WireBridge.foldScheduleNat hs.toL lfh mla` (matching `Cryptix.CertiFRI.foldSchedule`). -/
 theorem fold_schedule_refines {hs : NatList} {lfh mla : Nat}
     {vhs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hhs : RepNatList h hs vhs)
@@ -3064,7 +3065,7 @@ private theorem outerHopRowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeader
     exact Or.inl (Or.inr (by omega))
 
 /-- Strict outer-hop parameter preset gate matching `StarkVerifierOuterHop::verify_shard` and
-`CertiFri.Stark.Preset.pinned`:
+`Cryptix.CertiFRI.Stark.Preset.pinned`:
 * `Preset.binary` (`L = 5`): `lb = 2, lfp = 0, mla = 1, 128 ≤ q, cpow ≤ 32, qpow = 20`,
 * `Preset.balanced` (`L = 8`): `lb = 4, lfp = 8, mla = 3, q = 58, cpow = 0, qpow = 28`,
 * `Preset.ultraZk` (`L = 10`): `lb = 4, lfp = 8, mla = 3, q = 55, cpow = 0, qpow = 30`.
@@ -3106,7 +3107,7 @@ def outerHopCanonicalScheduleOk (p : SysParams) : ShardProofList → Bool
 1. Strict pinned presets (`Preset.binary`, `Preset.balanced`, `Preset.ultraZk`; rejects `Preset.fast`),
 2. Exact preset pinned row budget `floor(ROUND_BUDGET / C(L, 2))` for `L ∈ {5, 8, 10}`,
 3. Unified unsegmented-ROM 1-shard gate (`sysHasUnsegmentedRom → shards = 1`),
-4. Canonical Plonky3 / `CertiFri.foldSchedule` per-round FRI fold schedule across every shard. -/
+4. Canonical Plonky3 / `Cryptix.CertiFRI.foldSchedule` per-round FRI fold schedule across every shard. -/
 def OuterHopBatchOk (S : SysKey) (B : BatchProof) : Prop :=
   outerHopPresetOk S.params = true ∧
   outerHopRowBudgetOk S B.headers = 1 ∧
@@ -3216,9 +3217,9 @@ def RecursionEntryMirrorOuterHopLenient (a b : Digest8) : Prop :=
   ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
     kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
     packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-    packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+    packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
     packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-    packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
     (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -5165,7 +5166,7 @@ private theorem narrow_stream_hash_pack {tag xidx xlen : F} {dig : Digest8}
       Heap.Extends h m3 ∧
       ba.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes ba.data.toList)) = dw ∧
-      packDigest8 (Address.blake3Pure ba) = dig ∧
+      packDigest8V05 (AddressV05.blake3Pure ba) = dig ∧
       digest8OfWords dw = dig ∧
       Refine.RepBytes m3 (ofBytes ba.data.toList) bytesV := by
   obtain ⟨e1, l, hlLen, hst⟩ := read_byte_stream_bounded evRbs hfb
@@ -5177,7 +5178,7 @@ private theorem narrow_stream_hash_pack {tag xidx xlen : F} {dig : Digest8}
     simpa [ba, ByteArray.size] using hlLen
   have hba64 : ba.size < 2 ^ 64 := lt_of_le_of_lt hbaSize (by decide)
   have hdwDig : digest8OfWords dw = dig := nDigest8OfWords_of_digestWV_eq hdwEq
-  have hbaDig : packDigest8 (Address.blake3Pure ba) = dig := by
+  have hbaDig : packDigest8V05 (AddressV05.blake3Pure ba) = dig := by
     rw [packDigest8_blake3Pure_eq ba hba64]
     simpa [ba] using hdwDig
   refine ⟨ba, dw, e1.trans e2, hbaSize, by simp [ba, dw], hbaDig, hdwDig, ?_⟩
@@ -5198,9 +5199,9 @@ theorem verify_multi_stark_proof_narrow_refinesF_outerHop {fuel : Nat} {a b : Di
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
       kb.size ≤ 8 * Refine.callBound + 7 ∧ cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -5266,9 +5267,9 @@ theorem verify_multi_stark_proof_narrow_refinesF {fuel : Nat} {a b : Digest8}
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
       kb.size ≤ 8 * Refine.callBound + 7 ∧ cb.size ≤ 8 * Refine.callBound + 7 ∧
       packDigest (blake3HashBytes (ofBytes kb.data.toList)) = sd ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
-      packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
       (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
@@ -5336,9 +5337,9 @@ theorem verify_multi_stark_proof_narrow_strict64 {a b : Digest8}
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     RecursionEntryMirror a b ∨
-      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   obtain ⟨kb, cb, sd, cd, hkb, -, -, -, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ :=
     verify_multi_stark_proof_narrow_refinesF ob hb h64
   by_cases heq : cb = cb₀
@@ -5348,7 +5349,7 @@ theorem verify_multi_stark_proof_narrow_strict64 {a b : Digest8}
     exact .inl ⟨kb, cb, pb, sd, cd, lt_of_le_of_lt hkb (by decide),
       lt_of_lt_of_le hcb₀ (by decide), hsda, hcdb, hp⟩
   · exact .inr ⟨cb, heq,
-      packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
+      packDigest8V05_inj (addressV05_blake3Pure_size cb) (addressV05_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
 
 section NarrowPrepared
 
@@ -5384,9 +5385,9 @@ include hm hres ob hb in
 theorem verify_multi_stark_proof_narrow_prepared_strict64
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     RecursionEntryMirror a b ∨
-      (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) := by
+      (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) := by
   obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
   rw [hres entry hfind] at obW
   exact verify_multi_stark_proof_narrow_strict64 obW hb h64 cb₀ hcb₀ hb₀
@@ -5395,12 +5396,12 @@ end NarrowPrepared
 
 section OuterSourceNarrow
 
-variable {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks} {idx : ℕ}
+variable {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks} {idx : ℕ}
   {L : OuterLink NarrowRec.source MultiStark.StarkShrinkNarrow.recursionEntry key sys T idx
     (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))}
   (hret : retainedOkB retainedNamesRec L.cert = true)
-  {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+  {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
   (h : OuterSourceHolds L pre) {a b : Digest8}
   (hclaims : Ix.Cert.IxVMBridge.batchClaimsFp pre =
     [(1 : Fp) :: (idx : Fp) :: (List.ofFn a ++ List.ofFn b)])
@@ -5420,14 +5421,14 @@ include hret h hclaims in
 produces either full lenient mirror acceptance on `cb₀` or a concrete 256-bit BLAKE3 collision. -/
 theorem outerSource_narrow_knownClaims
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (ofBytes kb.data.toList) (ofBytes cb₀.data.toList) (ofBytes pb.data.toList) = 1) ∨
-    (∃ cb : ByteArray, cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀) :=
+    (∃ cb : ByteArray, cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀) :=
   knownClaims_of_lenient (outerSource_narrow_lenient hret h hclaims) cb₀ hcb₀ hb₀
 
 end OuterSourceNarrow

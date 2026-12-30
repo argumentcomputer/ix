@@ -2220,6 +2220,36 @@ private theorem arrayValue_relRefines (hPQ : Program.RelRefines p q) {op : Array
       | nil => simp at ha
     | extract | copySlice | swap => simp at ha
 
+private theorem wordForceSlots_relRefines {w : Width} {op : WordOp} {args args' : List Slot}
+    {toForce : List Slot} (hargs : SlotsIrrSim p q args args')
+    (h : Program.wordForceSlots w op args = some toForce) :
+    ∃ toForce', Program.wordForceSlots w op args' = some toForce' ∧
+      SlotsIrrSim p q toForce toForce' := by
+  unfold Program.wordForceSlots at h ⊢
+  by_cases hdw : (w == .w64 && op.isDivWide) = true
+  · simp only [hdw, ↓reduceIte] at h ⊢
+    cases hargs with
+    | cons h1 h2 =>
+      cases h2 with
+      | cons h3 h4 =>
+        cases h4 with
+        | cons h5 h6 =>
+          cases h6 with
+          | cons _ h7 =>
+            cases h7 with
+            | nil =>
+              simp only [Option.some.injEq] at h
+              subst h
+              exact ⟨_, rfl, .cons h1 (.cons h3 (.cons h5 .nil))⟩
+            | cons _ _ => simp at h
+          | nil => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | nil => simp at h
+  · simp only [hdw, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h ⊢
+    subst h
+    exact ⟨args', rfl, hargs⟩
+
 private theorem limbForceSlots_relRefines {op : LimbOp} {args args' : List Slot}
     {toForce : List Slot} (hargs : SlotsIrrSim p q args args')
     (h : Program.limbForceSlots op args = some toForce) :
@@ -2894,12 +2924,17 @@ private theorem fire_rel_of {h : Head} {ls : Levels} {args args' : List Slot} {v
     · exact .inr ⟨k', by rw [fire_prim, hst, rel_bind_stuck]⟩
   | word w op =>
     rw [fire_word] at hf
-    obtain ⟨vs, hfa, hwv⟩ := rel_bind_eq_ok hf
-    rcases forceAll_rel_of ih hargs hfa with ⟨k', vs', hfa', hvsSim⟩ | ⟨k', hst⟩
-    · rcases wordValue_relRefines hPQ hvsSim hwv with hwv' | hwv'
-      · exact .inl ⟨k', v, by rw [fire_word, hfa', rel_bind_ok, hwv'], ValIrrSim.refl p q v⟩
-      · exact .inr ⟨k', by rw [fire_word, hfa', rel_bind_ok, hwv']⟩
-    · exact .inr ⟨k', by rw [fire_word, hst, rel_bind_stuck]⟩
+    cases hfs : Program.wordForceSlots w op args with
+    | none => rw [hfs] at hf; cases hf
+    | some toForce =>
+      rw [hfs] at hf
+      obtain ⟨vs, hfa, hwv⟩ := rel_bind_eq_ok hf
+      obtain ⟨toForce', hfs', htfSim⟩ := wordForceSlots_relRefines hargs hfs
+      rcases forceAll_rel_of ih htfSim hfa with ⟨k', vs', hfa', hvsSim⟩ | ⟨k', hst⟩
+      · rcases wordValue_relRefines hPQ hvsSim hwv with hwv' | hwv'
+        · exact .inl ⟨k', v, by simp only [fire_word, hfs', hfa', rel_bind_ok, hwv'], ValIrrSim.refl p q v⟩
+        · exact .inr ⟨k', by simp only [fire_word, hfs', hfa', rel_bind_ok, hwv']⟩
+      · exact .inr ⟨k', by simp only [fire_word, hfs', hst, rel_bind_stuck]⟩
   | array op =>
     rw [fire_array] at hf
     cases hfs : Program.arrayForceSlots op args with

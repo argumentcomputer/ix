@@ -6,7 +6,7 @@ import IxCK.Kernel.Ixon.ShapeSpec
 namespace Ix.CompileCert.ShapeSharing
 
 open Ix.Kernel.Reader
-open Ix.Sharing.Verify.SharingExact (substShares SharesIn)
+open Ix.CompileCert.SharingRoots (substShares SharesIn)
 
 def TableMeaning (expand : Nat → Ixon.Expr) (table : Array (Option Shape.Term)) : Prop :=
   ∀ (i : Nat), i < table.size → table[i]? = some (Shape.convert #[] (expand i))

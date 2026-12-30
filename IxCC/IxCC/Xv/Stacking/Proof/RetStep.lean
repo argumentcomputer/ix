@@ -86,7 +86,7 @@ theorem ret_steps {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     simp [offsetOf, List.take_length]
   rw [hoffEnd] at hpc
   rw [hoffLen] at hseg
-  have hm₀ := machine_at hm.running hpc
+  have hm₀ := machine_at hm.running hm.kernel hpc
   have hfits := hcode.fits
   -- The epilogue
   have hrd : ∀ r o, (r, o) ∈ l.saveOff → ∀ i < 8, m.core.memory.readable (a.sp + UInt64.ofNat o + UInt64.ofNat i) = true := by

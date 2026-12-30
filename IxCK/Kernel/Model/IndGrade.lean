@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.IndRename
+public import IxCK.Kernel.Model.IndTele
 public section
 
 /-!

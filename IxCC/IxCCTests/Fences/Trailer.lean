@@ -36,19 +36,19 @@ import IxCC.Exe.Plain.Kept
 /-- info: 'IxCC.X86.Exe.Cert.restoreHeaderState_file_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.restoreHeaderState_file_bytes
 
-/-- info: 'IxCC.X86.Exe.Cert.restoreHeaderState_argBlock' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Cert.restoreHeaderState_argBlock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.restoreHeaderState_argBlock
 
 /-- info: 'IxCC.X86.Exe.Cert.decodeAt_transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.decodeAt_transfer
 
-/-- info: 'IxCC.X86.Exe.Cert.syscallAt_transfer' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Cert.syscallAt_transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.syscallAt_transfer
 
-/-- info: 'IxCC.X86.Exe.Cert.execute_mono_perms' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Cert.execute_mono_perms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.execute_mono_perms
 
-/-- info: 'IxCC.X86.Exe.Cert.execute_equiv_of_strict' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Cert.execute_equiv_of_strict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.execute_equiv_of_strict
 
 /-- info: 'IxCC.X86.Exe.Cert.Run.through_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -63,7 +63,7 @@ import IxCC.Exe.Plain.Kept
 /-- info: 'IxCC.X86.Exe.Cert.two_calls_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.two_calls_safe
 
-/-- info: 'IxCC.X86.Exe.Cert.SafeRunResult.toTrace' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Cert.SafeRunResult.toTrace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cert.SafeRunResult.toTrace
 
 /-- info: 'IxCC.Exe.Plain.plain_shell_kept_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/

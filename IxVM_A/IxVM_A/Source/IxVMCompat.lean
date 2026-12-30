@@ -20,7 +20,7 @@ aiur_module IxVMCompat where
   -- a dependency of a safe constant the first always holds, since a safe constant
   -- references only safe ones.
 def check_owned := aiur_fn⟦
-  fn check_owned(binding: [UInt8::U8; 32], validator: Field, bytes: [UInt8::U8; 32]) -> () {
+  fn check_owned(binding: [UInt8::U8; 64], validator: Field, bytes: [UInt8::U8; 64]) -> () {
       let rc = KernelRoles::role_ctx_for_validator((&(binding)), validator);
       KernelClaim::assert_claimable(rc, (&(bytes)));
       KernelClaim::env_walk_all(rc, (&(bytes)))
@@ -28,8 +28,8 @@ def check_owned := aiur_fn⟦
 ⟧
 
 def io_get_info := aiur_fn⟦
-  inline fn io_get_info(channel: Field, key: [UInt8::U8; 32]) -> (Field, Field) {
-      hint::<(Field, Field)>("ixvm.io.info", (channel, Blake3::address_to_fields(key)))
+  inline fn io_get_info(channel: Field, key: [UInt8::U8; 64]) -> (Field, Field) {
+      hint::<(Field, Field)>("ixvm.io.info", (channel, B2M16::address_to_fields(key)))
   }
 ⟧
 
@@ -74,14 +74,22 @@ def stream_equal := aiur_fn⟦
 
 def default_binding_addr := aiur_fn⟦
   fn default_binding_addr() -> Bytes::AddressRef {
-      (&([UInt8::BYTE_198, UInt8::BYTE_13, UInt8::BYTE_211, UInt8::BYTE_18,
-             UInt8::BYTE_110, UInt8::BYTE_134, UInt8::BYTE_254, UInt8::BYTE_109,
-             UInt8::BYTE_82, UInt8::BYTE_33, UInt8::BYTE_245, UInt8::BYTE_20,
-             UInt8::BYTE_162, UInt8::BYTE_41, UInt8::BYTE_86, UInt8::BYTE_154,
-             UInt8::BYTE_48, UInt8::BYTE_209, UInt8::BYTE_193, UInt8::BYTE_7,
-             UInt8::BYTE_95, UInt8::BYTE_136, UInt8::BYTE_243, UInt8::BYTE_178,
-             UInt8::BYTE_50, UInt8::BYTE_67, UInt8::BYTE_223, UInt8::BYTE_130,
-             UInt8::BYTE_218, UInt8::BYTE_129, UInt8::BYTE_148, UInt8::BYTE_183]))
+      (&([UInt8::BYTE_79, UInt8::BYTE_9, UInt8::BYTE_162, UInt8::BYTE_235,
+             UInt8::BYTE_211, UInt8::BYTE_185, UInt8::BYTE_81, UInt8::BYTE_144,
+             UInt8::BYTE_149, UInt8::BYTE_114, UInt8::BYTE_217, UInt8::BYTE_17,
+             UInt8::BYTE_95, UInt8::BYTE_119, UInt8::BYTE_236, UInt8::BYTE_61,
+             UInt8::BYTE_159, UInt8::BYTE_23, UInt8::BYTE_236, UInt8::BYTE_93,
+             UInt8::BYTE_142, UInt8::BYTE_171, UInt8::BYTE_178, UInt8::BYTE_53,
+             UInt8::BYTE_158, UInt8::BYTE_136, UInt8::BYTE_24, UInt8::BYTE_18,
+             UInt8::BYTE_75, UInt8::BYTE_126, UInt8::BYTE_25, UInt8::BYTE_165,
+             UInt8::BYTE_111, UInt8::BYTE_2, UInt8::BYTE_166, UInt8::BYTE_11,
+             UInt8::BYTE_216, UInt8::BYTE_45, UInt8::BYTE_244, UInt8::BYTE_139,
+             UInt8::BYTE_62, UInt8::BYTE_87, UInt8::BYTE_71, UInt8::BYTE_61,
+             UInt8::BYTE_156, UInt8::BYTE_8, UInt8::BYTE_39, UInt8::BYTE_235,
+             UInt8::BYTE_101, UInt8::BYTE_18, UInt8::BYTE_235, UInt8::BYTE_216,
+             UInt8::BYTE_100, UInt8::BYTE_229, UInt8::BYTE_235, UInt8::BYTE_20,
+             UInt8::BYTE_202, UInt8::BYTE_220, UInt8::BYTE_45, UInt8::BYTE_104,
+             UInt8::BYTE_172, UInt8::BYTE_11, UInt8::BYTE_149, UInt8::BYTE_8]))
   }
 ⟧
 

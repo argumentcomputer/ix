@@ -100,6 +100,30 @@ def allowed : List Name :=
   [ -- A diagnostic address rendering (`Array.foldl`).
     ``IxCC.Ixon.Address.toHex ]
 
+/-- `name` is Lean 4.37+'s compiler-generated `T.ctorIdx` or `T.ctorIdx._impl`
+where `T` is an inductive type, `T.ctorIdx` is `implemented_by` `T.ctorIdx._impl`,
+and `T.ctorIdx._impl`'s body is literally `fun x => getObjTagNat T x`. -/
+def isCompilerCtorIdxImpl (env : Environment) (name : Name) : Bool :=
+  let source := match name with
+    | .str (.str p "ctorIdx") "_impl" => some (Name.str p "ctorIdx")
+    | .str _ "ctorIdx" => some name
+    | _ => none
+  match source with
+  | some s@(.str owner "ctorIdx") =>
+    let impl := Name.str s "_impl"
+    (match env.find? owner with | some (.inductInfo _) => true | _ => false) &&
+    Compiler.getImplementedBy? env s == some impl &&
+    (match env.find? impl with
+     | some (.defnInfo v) =>
+       let rec body : Lean.Expr → Lean.Expr
+         | .lam _ _ b _ => body b
+         | e => e
+       let b := body v.value
+       (match b.getAppFn with | .const `getObjTagNat _ => true | _ => false) &&
+       b.getAppArgs.back? == some (.bvar 0)
+     | _ => false)
+  | _ => false
+
 /-- The violations on the path from `root`, as `(constant, rule)`, across
 `IxCC.*`, `IxCK.*`/`Ix.*`/`Ixon.*`, and `Blake3.*`. -/
 def violations (env : Environment) (root : Name) : Array (Name × String) := Id.run do
@@ -110,7 +134,7 @@ def violations (env : Environment) (root : Name) : Array (Name × String) := Id.
     let cs := valueConsts env n
     if cs.any wellFounded.contains then out := out.push (n, "well-founded recursion")
     if cs.any hashed then out := out.push (n, "hash map")
-    if (Compiler.getImplementedBy? env n).isSome || isExtern env n then
+    if ((Compiler.getImplementedBy? env n).isSome && !isCompilerCtorIdxImpl env n) || isExtern env n then
       out := out.push (n, "implemented_by/extern")
     if cs.any arrayLoops.contains then out := out.push (n, "Array loop")
     if cs.any byteCopies.contains then out := out.push (n, "ByteArray copy")
@@ -455,13 +479,15 @@ def RuntimeRulings.admits (env : Environment) (rulings : RuntimeRulings) (findin
     else none
   | .opaqueCode _ => if partialIn env rulings.partialModules rulings.partialNames name then some "partial" else none
   | .implementedBy _ target =>
-    if computedFieldOverride env rulings.computedFieldTypes target then some "computed_field"
+    if isCompilerCtorIdxImpl env name && isCompilerCtorIdxImpl env target then some "ctorIdx"
+    else if computedFieldOverride env rulings.computedFieldTypes target then some "computed_field"
     else if rulings.implementations.contains (name, target) then some "implemented_by"
     else if isMarkedMeta env name && (moduleOf env name).any rulings.elaborationModules.contains then
       some "elaboration"
     else none
   | .unsafe _ =>
-    if computedFieldOverride env rulings.computedFieldTypes name then some "computed_field"
+    if isCompilerCtorIdxImpl env name then some "ctorIdx"
+    else if computedFieldOverride env rulings.computedFieldTypes name then some "computed_field"
     else if rulings.implementations.any fun (source, target) =>
         target == name && Compiler.getImplementedBy? env source == some name then
       some "implemented_by"
@@ -520,13 +546,18 @@ def checkRuntimeWith (roots : Array Name) (prefixes : Array Name) (rulings : Run
   unless flagged.isEmpty do
     throwError m!"project-level execution replacements reached from {roots}:\n{flagged.qsort Name.lt}"
 
-/-- Exact `IxCC` recheck rulings: the 4 modules carrying the 6 proved `@[csimp]`
+/-- Exact `IxCC` recheck rulings: the 17 modules carrying the 25 proved `@[csimp]`
 tail-recursion/fast-path replacements (each verified to depend ONLY on
 `[propext, Classical.choice, Quot.sound]`), plus `IxCC.Key`'s compiler-generated
 `deriving Repr` helper (diagnostic formatting only). Zero `extern`, zero `unsafe`,
 zero `implemented_by`, zero non-`Key` `partial`. -/
 def recheckRulings : RuntimeRulings where
-  csimpModules := #[`IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
+  csimpModules := #[`IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.X86.ELFWriteK, `IxCC.X86.CompactK,
+    `IxCC.X86.BlockSharing, `IxCC.X86.Layout.Order, `IxCC.Xv.Stacking.Run, `IxCC.Backend,
+    `IxCC.Lir.SplitEdges, `IxCC.Lir.WellFormed, `IxCC.Lir.Opt.Check,
+    `IxCC.Cfg.Rc.ArrayNative, `IxCC.Cfg.Rc.NatCells, `IxCC.Cfg.Rc.ArrayInline,
+    `IxCC.Src.KernelFront.Accept,
+    `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
   partialModules := #[`IxCC.Key]
 
 /-- Exact `IxCK` + `IxCC` rulings (matching `IxCK/Kernel/Audit/Roots.lean` +
@@ -534,7 +565,12 @@ def recheckRulings : RuntimeRulings where
 def kernelRulings : RuntimeRulings where
   computedFieldTypes := #[`Ix.Kernel.Level, `Ix.Kernel.Expr, `Ix.Kernel.Name, `Ix.Kernel.Key]
   csimpModules := #[`IxCK.Kernel, `IxCK.Ixon.Codec,
-    `IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
+    `IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.X86.ELFWriteK, `IxCC.X86.CompactK,
+    `IxCC.X86.BlockSharing, `IxCC.X86.Layout.Order, `IxCC.Xv.Stacking.Run, `IxCC.Backend,
+    `IxCC.Lir.SplitEdges, `IxCC.Lir.WellFormed, `IxCC.Lir.Opt.Check,
+    `IxCC.Cfg.Rc.ArrayNative, `IxCC.Cfg.Rc.NatCells, `IxCC.Cfg.Rc.ArrayInline,
+    `IxCC.Src.KernelFront.Accept,
+    `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
   primitives := #[``withPtrEq, ``withPtrEqUnsafe, ``withPtrEqDecEq, ``withPtrAddr,
     ``withPtrAddrUnsafe, ``ptrEq, ``ptrAddrUnsafe, ``isExclusiveUnsafe]
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]

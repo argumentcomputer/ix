@@ -40,7 +40,7 @@ def StageSortsCheckedLim (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E : 
     (isRec : Bool) (sortss : List (List Ix.Kernel.Level)) : Prop :=
   p₀.ctors.length = 1 → p₀.nIdx = 0 →
   (∀ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ p₀.resSort = 0) →
-  ∃ (b : Bytes.Address) (u : Ix.Kernel.Level) (cA : ConstantVal .anon × Nat)
+  ∃ (b : Address64) (u : Ix.Kernel.Level) (cA : ConstantVal .anon × Nat)
     (sorts : List Ix.Kernel.Level),
     Core.ixAddr b = B ∧ ctorsA = [cA] ∧ sortss = [sorts] ∧
     Core.ScopedCoreFacts (Decl.ctorStage ⟨E, env, t, lim⟩ cvS
@@ -253,15 +253,15 @@ theorem ctorOuts_of_member_named_checked_lim {calls : List (Call F)} {t : Ix.Ker
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have e_sort : Heap.Extends m_chk native.before := native.initialToShape
   have e_ctor : Heap.Extends m_chk shape.ctorBefore :=
     native.initialToShape.trans shape.initial_to_ctors
   have ctorRun₀ := shape.ctorRun
-  have hbRepCtor : Bytes.RepAddressRef Core.addrTy shape.ctorBefore b blkPtr :=
-    Bytes.repAddressRef_heapMono₂ Core.addrTy e_ctor hb_rep
+  have hbRepCtor : RepAddress64Ref Core.addrTy shape.ctorBefore b blkPtr :=
+    repAddress64Ref_heapMono₂ Core.addrTy e_ctor hb_rep
   have hblockB : recordOf E (Core.ixAddr b) = some cb := by
     rw [hb_eq]
     exact hblockE
@@ -658,7 +658,7 @@ theorem ctorOuts_of_member_named_checked_lim {calls : List (Call F)} {t : Ix.Ker
   exact Decl.check_positivity_later_spec (c := Ingress.traceRecordCtx ⟨E, env, t, lim⟩ cs_chk)
     (by rw [hnP]; omega) (hraw_at env).2 (hraw_at env).1 (hg_chk.sub hsub2)
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
+    (repAddress64Ref_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
 
 

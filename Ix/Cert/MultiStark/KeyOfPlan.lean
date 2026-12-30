@@ -23,7 +23,7 @@ namespace Ix.Cert.MultiStark.FormalKey
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling.Bridge (checkChipEnables)
 open Aiur.Tiling.Grouped (allChips circuitNames)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark.Pinned (keyRomWidths keyCircuitRowWeight)
 
 /-- The chips the exporter groups (`Trace.exportTraceSection`): for each named group, the

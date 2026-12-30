@@ -777,36 +777,57 @@ structure Residual where
 
 mutual
 
-def countFn : Exp → Nat × Nat × List GlobalId
+/-- Linear-time accumulator for `countFn`, avoiding quadratic list appends. -/
+private def countFnGo (fns apps : Nat) (gs : List GlobalId) : Exp → Nat × Nat × List GlobalId
   | .bind _ b e =>
-    let (a, c, gs) := countFnBind b
-    let (a', c', gs') := countFn e
-    (a + a', c + c', gs ++ gs')
+    let (fns, apps, gs) := countFnBindGo fns apps gs b
+    countFnGo fns apps gs e
   | .join _ _ b e =>
-    let (a, c, gs) := countFn b
-    let (a', c', gs') := countFn e
-    (a + a', c + c', gs ++ gs')
+    let (fns, apps, gs) := countFnGo fns apps gs b
+    countFnGo fns apps gs e
   | .case _ alts d =>
-    let (a, c, gs) := countFnAlts alts
-    let (a', c', gs') := match d with
-      | some e => countFn e
-      | none => (0, 0, [])
-    (a + a', c + c', gs ++ gs')
-  | .tick e => countFn e
-  | .jump .. | .ret _ | .trap => (0, 0, [])
+    let (fns, apps, gs) := countFnAltsGo fns apps gs alts
+    match d with
+    | some e => countFnGo fns apps gs e
+    | none => (fns, apps, gs)
+  | .tick e => countFnGo fns apps gs e
+  | .jump .. | .ret _ | .trap => (fns, apps, gs)
 
-def countFnBind : Bind → Nat × Nat × List GlobalId
-  | .fn _ b => let (a, c, gs) := countFn b; (a + 1, c, gs)
-  | .app .. => (0, 1, [])
-  | .glob g => (0, 0, [g])
-  | _ => (0, 0, [])
+private def countFnBindGo (fns apps : Nat) (gs : List GlobalId) : Bind → Nat × Nat × List GlobalId
+  | .fn _ b => countFnGo (fns + 1) apps gs b
+  | .app .. => (fns, apps + 1, gs)
+  | .glob g => (fns, apps, g :: gs)
+  | _ => (fns, apps, gs)
 
-def countFnAlts : List Alt → Nat × Nat × List GlobalId
-  | [] => (0, 0, [])
+private def countFnAltsGo (fns apps : Nat) (gs : List GlobalId) : List Alt → Nat × Nat × List GlobalId
+  | [] => (fns, apps, gs)
   | .mk _ _ b :: as =>
-    let (a, c, gs) := countFn b
-    let (a', c', gs') := countFnAlts as
-    (a + a', c + c', gs ++ gs')
+    let (fns, apps, gs) := countFnGo fns apps gs b
+    countFnAltsGo fns apps gs as
+
+end
+
+def countFn (e : Exp) : Nat × Nat × List GlobalId :=
+  let (fns, apps, gs) := countFnGo 0 0 [] e
+  (fns, apps, gs.reverse)
+
+mutual
+
+/-- Count local `.fn` nodes in `e` without allocating a `GlobalId` list. -/
+def countFnOnly : Exp → Nat
+  | .bind _ b e => countFnOnlyBind b + countFnOnly e
+  | .join _ _ b e => countFnOnly b + countFnOnly e
+  | .case _ alts d => countFnOnlyAlts alts + match d with | some e => countFnOnly e | none => 0
+  | .tick e => countFnOnly e
+  | .jump .. | .ret _ | .trap => 0
+
+def countFnOnlyBind : Bind → Nat
+  | .fn _ b => 1 + countFnOnly b
+  | _ => 0
+
+def countFnOnlyAlts : List Alt → Nat
+  | [] => 0
+  | .mk _ _ b :: as => countFnOnly b + countFnOnlyAlts as
 
 end
 

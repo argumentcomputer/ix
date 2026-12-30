@@ -4,7 +4,7 @@ import Ix.CompileCert.PreseedWire
 /-! # Successful compilation keeps the primary tables on the wire
 
 The primary reference and universe tables of a block are representable by
-the constant wire format (`Ix.Sharing.Verify.BlockWireTablesWF`) after every
+the constant wire format (`Ix.CompileCert.WireTables.BlockWireTablesWF`) after every
 successful run of the expression compiler and of every payload emitter,
 when they were before and the preseed has finalized the universe table
 (`Valid`):
@@ -24,7 +24,7 @@ well-founded expression compiler, with a successful preseed establishing
 namespace Ix.CompileCert.EmissionWire
 
 open Ix.CompileM Ix.CompileCert
-open Ix.Sharing.Verify (BlockWireTablesWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
 
 
 

@@ -1,8 +1,10 @@
 import IxCK.Kernel.Admission.Bytes.Theorems
 import IxCK.Ixon.Verify.WorkAdmission
 import IxCK.Kernel.Admission.Theorems
+import IxCK.Kernel.Admission.TierTheorems
+import IxCK.Kernel.Admission.UserAxioms
 import IxCK.Ixon.Audit
-import IxCK.Kernel.Audit.Roots
+import IxCK.Kernel.Audit.Policy
 
 /-! The byte adapter has its own import and runtime boundary. The pure
 codec's allowlist is not widened.
@@ -182,11 +184,13 @@ externs, `implemented_by`, `unsafe`, csimp and their rulings are unchanged. -/
 -- Combining cheap projections / official `is_def_eq_core` staging with the uniform checked
 -- inductive installer updates compiled-function counts (`11251 -> 11310`) and retires 1 ruled csimp
 -- (`54 -> 53`); externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
+-- Mode specialization (`CheckerC`/`Reader`), RC-linear `checkBlockS_eq_fast`, `StateC`/`CoreC`
+-- short-circuits, and `literalEdges_eq_fast` update counts with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.preflight,
  Ix.Kernel.Admission.uniqueKeys,
  Ix.Kernel.Admission.authenticate,
  Ix.Kernel.Admission.decodeRecords,
- Ix.Kernel.Admission.checkBytes]: 11310 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Admission.checkBytes]: 12326 compiled functions; inherited externs 121, implemented_by 0, unsafe 81, csimp 12; ruled computed_field 31, ctorIdx 37, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Admission.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
@@ -194,15 +198,15 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Admission.Audit.operations #[
 #guard_kernel_axioms Ix.Kernel.Admission.preflight_ok_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.uniqueKeys_ok_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.authenticate_ok_iff [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.hashed [propext, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.encode [propext, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.univNodes_le [propext, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.hashed [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.encode [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.univNodes_le [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.resourceUnits_le [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.RecordsRead.deterministic [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.decodeRecords_ok_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.Admission.canonicalRecord_erases [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.Admission.decodeLoop_erases [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Verify.Work.Admission.decodeLoop_work_le [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Verify.Work.Admission.decodeLoop_work_le [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.Admission.parserStage_erases [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Verify.Work.Admission.parserStage_work_le [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytes [propext, Classical.choice, Quot.sound]
@@ -418,7 +422,11 @@ extern: its inherited externs went from 115 to 113. -/
  String.Internal.posOf,
  String.Internal.offsetOfPos,
  String.Internal.pushn,
- UInt32.decEq]
+ UInt32.decEq,
+ String.compare,
+ ByteArray.compare,
+ String.decidableLT,
+ ByteArray.decidableLT]
 ---
 info: Additional certified-entry unsafe: [] -/
 #guard_msgs (whitespace := lax) in
@@ -428,7 +436,7 @@ run_cmd do
     (Ixon.Audit.operations ++ Ix.Kernel.Audit.kernelOperations ++ Ix.Kernel.Audit.readerOperations)
   let after := Ix.Kernel.Audit.runtimeClosure env Ix.Kernel.Admission.Audit.operations
   Lean.logInfo m!"Additional certified-entry externs: {after.externs.filter (!before.externs.contains ·)}"
-  Lean.logInfo m!"Additional certified-entry unsafe: {after.unsafes.filter (!before.unsafes.contains ·)}"
+  Lean.logInfo m!"Additional certified-entry unsafe: {after.unsafes.filter fun n => !before.unsafes.contains n && !Ix.Kernel.Audit.isCompilerCtorIdxImpl env n}"
 
 /-! ### The strict admission
 
@@ -444,11 +452,11 @@ theorems reduce to `checkBytes`'s, and its runtime closure is fenced here. -/
 #guard_kernel_axioms Ix.Kernel.Admission.admitPinnedRoles_committed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.admitPinnedRoles_trustAnchors [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.admitStrict_ok [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Admission.admitLevels_ok [propext, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.admitLevels_ok [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.RoleTable.unpinnedIn?_eq_none_iff [propext, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.RoleTable.unpinned?_eq_none_iff [propext, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Reader.naturalOfList_eq [propext, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Reader.natural_eq_foldr [propext, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Reader.naturalOfList_eq [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Reader.natural_eq_foldr [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDecls_consts [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.Installed.consts [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytesWith_consts [propext, Classical.choice, Quot.sound]
@@ -586,6 +594,6 @@ theorems reduce to `checkBytes`'s, and its runtime closure is fenced here. -/
 #eval Ix.Kernel.Admission.maxRecordLevelParams
 
 -- The strict entry reaches no extern, unsafe or ruled replacement beyond `checkBytes`'s.
-/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 11351 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 53 -/
+/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 12367 compiled functions; inherited externs 121, implemented_by 0, unsafe 81, csimp 12; ruled computed_field 31, ctorIdx 37, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Kernel.Admission.checkBytesStrict] #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings

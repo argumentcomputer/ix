@@ -17,7 +17,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Fold the three coordinates of a triple with `α`, first coordinate first. -/
 def emit3 (alpha a : Fp3Model) (t : T3) : Fp3Model := ((a * alpha + t.y0) * alpha + t.y1) * alpha + t.y2

@@ -49,7 +49,8 @@ theorem hashedCollision_mono {V : View} {extra : List ByteArray} {cs₁ cs₂ : 
     (hsub : ∀ c ∈ cs₁, c ∈ cs₂) (hc : V.HashedCollision extra cs₁) :
     V.HashedCollision extra cs₂ := by
   rcases hc with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
+    ⟨held, bytes, hsrc, hh, hne, hpk⟩
   · refine .inl ⟨x, held, bytes, ?_, hashed_mono hsub hh, hne, hblk⟩
     rcases hsrc with hp | hex | ⟨hh0, hb0⟩
     · exact .inl hp
@@ -61,10 +62,14 @@ theorem hashedCollision_mono {V : View} {extra : List ByteArray} {cs₁ cs₂ : 
     · exact .inl hp
     · exact .inr (.inl hex)
     · exact .inr (.inr ⟨hashed_mono hsub hh0, hb0⟩)
-  · refine .inr (.inr ⟨bytes, ?_, hpad⟩)
+  · refine .inr (.inr (.inl ⟨bytes, ?_, hpad⟩))
     rcases hsrc with hp | hh
     · exact .inl hp
     · exact .inr (hashed_mono hsub hh)
+  · refine .inr (.inr (.inr ⟨held, bytes, ?_, hashed_mono hsub hh, hne, hpk⟩))
+    rcases hsrc with hex | hh0
+    · exact .inl hex
+    · exact .inr (hashed_mono hsub hh0)
 
 /-! ## Admission & canonical encoding facts -/
 
@@ -170,11 +175,11 @@ theorem mem_bound_of_addressOf_eq_some {t : Ix.Kernel.RoleTable}
 /-- `byAddr` holds a valid `RBTreeBST` of `IndexEntry t` pairs covering `seen`. -/
 def ByAddrInv (t : Ix.Kernel.RoleTable) (seen : List (Ix.Kernel.Role × _root_.Address))
     (h : Heap F) (byAddr : SourceValue F) : Prop :=
-  ∃ es : List (Bytes.Address × SourceValue F),
+  ∃ es : List (Address64 × SourceValue F),
     RBTreeBST .field h es byAddr ∧
     (∀ p ∈ es, IndexEntry t h p.1 p.2) ∧
     (∀ ro a, (ro, a) ∈ seen →
-      ∃ b : Bytes.Address, ixAddr b = a ∧ (b, .field (roleNum ro + 1)) ∈ es)
+      ∃ b : Address64, ixAddr b = a ∧ (b, .field (roleNum ro + 1)) ∈ es)
 
 theorem ByAddrInv.mono {t : Ix.Kernel.RoleTable} {seen : List (Ix.Kernel.Role × _root_.Address)}
     {h₁ h₂ : Heap F} {byAddr : SourceValue F}
@@ -184,7 +189,7 @@ theorem ByAddrInv.mono {t : Ix.Kernel.RoleTable} {seen : List (Ix.Kernel.Role ×
   exact ⟨es, hbst.mono ext, fun p hp => hie p hp, hmem⟩
 
 theorem addrMapAll_of_rbtreeEntries {t : Ix.Kernel.RoleTable} {h : Heap F}
-    {es : List (Bytes.Address × SourceValue F)} {tree : SourceValue F}
+    {es : List (Address64 × SourceValue F)} {tree : SourceValue F}
     (hent : RBTreeEntries .field h es tree)
     (hie : ∀ p ∈ es, IndexEntry t h p.1 p.2) :
     AddrMapAll addrMapEnum (IndexEntry t) h tree :=
@@ -214,10 +219,10 @@ theorem TableFullRep.mono {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
     TableFullRep t bAddr h₂ tbl := by
   obtain ⟨hwf, bp, byRole, byAddr, ev, hl, ⟨ab, hab, hix⟩, hbr, hba, hev⟩ := ht
   refine ⟨hwf, bp, byRole, byAddr, ev, ext.loadValue_eq hl,
-    ⟨ab, Bytes.repAddressRef_heapMono₂ addrTy ext hab, hix⟩, ?_, hba.mono ext, ?_⟩
+    ⟨ab, repAddress64Ref_heapMono₂ addrTy ext hab, hix⟩, ?_, hba.mono ext, ?_⟩
   · refine RoleMapAll.mono ?_ ext hbr
     intro _ _ _ _ ext' ⟨r, a, hk, ha, hb⟩
-    exact ⟨r, a, hk, Bytes.repAddressRef_heapMono₂ addrTy ext' ha, hb⟩
+    exact ⟨r, a, hk, repAddress64Ref_heapMono₂ addrTy ext' ha, hb⟩
   · refine RoleMapAll.mono ?_ ext hev
     intro _ _ _ _ ext' ⟨r, es, hk, hm, hl'⟩
     exact ⟨r, es, hk, hm, repList_heapMono₂ evListEnum evRep_heapMono₂ ext' hl'⟩
@@ -253,27 +258,27 @@ private theorem toUInt8_toNat_of_lt {n : Nat} (hn : n < 256) : n.toUInt8.toNat =
   change n % 256 = n
   exact Nat.mod_eq_of_lt hn
 
-private theorem encAddr_length {a : _root_.Address} (hsz : a.hash.size = 32) :
-    (Ix.Kernel.RoleTable.encAddr a).length = 32 := by
+private theorem encAddr_length {a : _root_.Address} (hsz : a.hash.size = 64) :
+    (Ix.Kernel.RoleTable.encAddr a).length = 64 := by
   unfold Ix.Kernel.RoleTable.encAddr
   rw [Array.length_toList]
   exact hsz
 
-private theorem drop32_encAddr_append {a : _root_.Address} (hsz : a.hash.size = 32)
+private theorem drop32_encAddr_append {a : _root_.Address} (hsz : a.hash.size = 64)
     (tail : List UInt8) :
-    (Ix.Kernel.RoleTable.encAddr a ++ tail).drop 32 = tail := by
+    (Ix.Kernel.RoleTable.encAddr a ++ tail).drop 64 = tail := by
   have hl := encAddr_length hsz
   rw [← hl]
   exact List.drop_left' rfl
 
-private theorem ixAddr_takeAddress_encAddr {a : _root_.Address} (hsz : a.hash.size = 32)
+private theorem ixAddr_takeAddress_encAddr {a : _root_.Address} (hsz : a.hash.size = 64)
     (tail : List UInt8)
-    (hlen : 32 ≤ (Ix.Kernel.RoleTable.encAddr a ++ tail).length) :
+    (hlen : 64 ≤ (Ix.Kernel.RoleTable.encAddr a ++ tail).length) :
     ixAddr (Deserialize.takeAddress (Ix.Kernel.RoleTable.encAddr a ++ tail) hlen) = a := by
   have hl := encAddr_length hsz
   unfold ixAddr Deserialize.takeAddress
   dsimp only
-  have htake : (Ix.Kernel.RoleTable.encAddr a ++ tail).take 32 = a.hash.data.toList := by
+  have htake : (Ix.Kernel.RoleTable.encAddr a ++ tail).take 64 = a.hash.data.toList := by
     rw [← hl, List.take_left' rfl]
     rfl
   rw [htake]
@@ -321,8 +326,8 @@ private theorem count_halves {count : Nat} (hpos : 0 < count) (hlt : count < 256
     linear_combination -e
   exact ⟨hm59, rfl, congrArg Value.field hrem⟩
 
-private theorem mem_insSorted_of_ne {a b : Bytes.Address} {v w : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)}
+private theorem mem_insSorted_of_ne {a b : Address64} {v w : SourceValue F}
+    {es : List (Address64 × SourceValue F)}
     (hbw : (b, w) ∈ es) (hne : b ≠ a) :
     (b, w) ∈ insSorted a v es := by
   induction es with
@@ -365,14 +370,14 @@ theorem read_evidence_entries_spec (es : List (Ix.Kernel.Evidence _root_.Address
     (hwide : ∀ e ∈ es, Ix.Kernel.RoleTable.Evidence.wide e = true)
     (hlt : es.length < 256)
     {rest : List UInt8} {x_s r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (hs : Ingress.Stream h (es.flatMap Ix.Kernel.RoleTable.encEvidence ++ rest) x_s)
+    (hs : Ingress.Stream64 h (es.flatMap Ix.Kernel.RoleTable.encEvidence ++ rest) x_s)
     (ev : ObsFn W "KernelRoles::read_evidence_entries"
       [x_s, .field (es.length : F)] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ entriesPtr restPtr,
       r = .tuple [entriesPtr, restPtr] ∧
       RepList evListEnum EvRep h' es entriesPtr ∧
-      Ingress.Stream h' rest restPtr := by
+      Ingress.Stream64 h' rest restPtr := by
   induction es generalizing h x_s r h' calls with
   | nil =>
     rcases Obs.«KernelRoles::read_evidence_entries».obs ev with
@@ -436,7 +441,7 @@ theorem read_evidence_entries_spec (es : List (Ix.Kernel.Evidence _root_.Address
         obtain ⟨heq, _⟩ := Lib.u8_to_field_spec ev96
         simp at heq
     | proof a =>
-      have hsz : a.hash.size = 32 := by
+      have hsz : a.hash.size = 64 := by
         simpa [Ix.Kernel.RoleTable.Evidence.wide] using hwide_e
       simp only [List.flatMap_cons, Ix.Kernel.RoleTable.encEvidence, List.cons_append,
         List.append_assoc, List.length_cons] at hs ev
@@ -482,9 +487,9 @@ theorem read_evidence_entries_spec (es : List (Ix.Kernel.Evidence _root_.Address
         let node := Value.construct evListEnum "Cons"
           [.construct evEnum "Proof" [x_a], x_rest]
         have ext2 := Heap.Extends.snoc m248 node
-        have haddr_rep' : Bytes.RepAddressRef addrTy (m248 ++ [node])
+        have haddr_rep' : RepAddress64Ref addrTy (m248 ++ [node])
             (Deserialize.takeAddress _ hlen) x_a :=
-          Bytes.repAddressRef_heapMono₂ addrTy (ext_rec.trans ext2) haddr_rep
+          repAddress64Ref_heapMono₂ addrTy (ext_rec.trans ext2) haddr_rep
         refine ⟨ext_addr.trans (ext_rec.trans ext2), _, x_s_288, rfl, ?_, hs'.mono ext2⟩
         exact .cons List.getElem?_concat_length
           (.inr ⟨_, x_a, by rw [hix], rfl, haddr_rep'⟩)
@@ -496,13 +501,13 @@ private theorem read_role_evidence_aux (t : Ix.Kernel.RoleTable) :
       (∀ p ∈ l, p ∈ t.evidence.toList) →
       (∀ p ∈ l, p.2.size < 256 ∧ ∀ e ∈ p.2.toList, Ix.Kernel.RoleTable.Evidence.wide e = true) →
       ∀ {rest : List UInt8} {x_s x_next r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
-        Ingress.Stream h (l.flatMap Ix.Kernel.RoleTable.encEntry ++ rest) x_s →
+        Ingress.Stream64 h (l.flatMap Ix.Kernel.RoleTable.encEntry ++ rest) x_s →
         ObsFn W "KernelRoles::read_role_evidence" [x_s, .field (n : F), x_next] h r h' calls →
         Heap.Extends h h' ∧
         ∃ evMap next' restPtr,
           r = .tuple [evMap, next', restPtr] ∧
           RoleMapAll roleEvMapEnum (EvidenceEntry t) h' evMap ∧
-          Ingress.Stream h' rest restPtr := by
+          Ingress.Stream64 h' rest restPtr := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -596,9 +601,9 @@ private theorem read_role_evidence_aux (t : Ix.Kernel.RoleTable) :
         have extPost := extSnoc1.trans extSnoc2
         let hfinal := (m459 ++ [x_left]) ++ [x_right]
         have ldL : loadValue hfinal (.ptr x_left.type m459.length) = .ok x_left :=
-          extSnoc2.loadValue_eq (Ingress.loadValue_snoc m459 x_left)
+          extSnoc2.loadValue_eq (Ingress.loadValue_snoc_ix m459 x_left)
         have ldR : loadValue hfinal (.ptr x_right.type (m459 ++ [x_left]).length) = .ok x_right :=
-          Ingress.loadValue_snoc (m459 ++ [x_left]) x_right
+          Ingress.loadValue_snoc_ix (m459 ++ [x_left]) x_right
         have hmapL' : RoleMapAll roleEvMapEnum (EvidenceEntry t) hfinal x_left := by
           refine RoleMapAll.mono ?_ (extE.trans (extR.trans extPost)) hmapL
           intro _ _ _ _ ext' ⟨r', es', hk, hm, hl'⟩
@@ -617,11 +622,11 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
     ∀ (n : Nat) (l : List (Ix.Kernel.Role × _root_.Address)),
       l.length = n → n < 256 →
       (∀ p ∈ l, p ∈ t.bound.toList) →
-      (∀ p ∈ l, p.2.hash.size = 32) →
+      (∀ p ∈ l, p.2.hash.size = 64) →
       ∀ (seen : List (Ix.Kernel.Role × _root_.Address)) {rest : List UInt8}
         {x_s x_next x_by_addr r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
         ByAddrInv t seen h x_by_addr →
-        Ingress.Stream h (l.flatMap Ix.Kernel.RoleTable.encBound ++ rest) x_s →
+        Ingress.Stream64 h (l.flatMap Ix.Kernel.RoleTable.encBound ++ rest) x_s →
         ObsFn W "KernelRoles::read_role_bindings"
           [x_s, .field (n : F), x_next, x_by_addr] h r h' calls →
         Heap.Extends h h' ∧
@@ -629,7 +634,7 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
           r = .tuple [roleMap, byAddr', next', restPtr] ∧
           RoleMapAll roleAddrMapEnum (BoundEntry t) h' roleMap ∧
           ByAddrInv t (seen ++ l) h' byAddr' ∧
-          Ingress.Stream h' rest restPtr := by
+          Ingress.Stream64 h' rest restPtr := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -685,7 +690,7 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupL
         obtain ⟨rfl, rfl, rfl, rfl⟩ := htupL
         rcases p with ⟨ro, a⟩
-        have ha_sz : a.hash.size = 32 := hsz (ro, a) hp_mem
+        have ha_sz : a.hash.size = 64 := hsz (ro, a) hp_mem
         have ha_of : t.addressOf? ro = some a :=
           addressOf_eq_some_of_mem_bound hchk (hsub (ro, a) hp_mem)
         simp only [Ix.Kernel.RoleTable.encBound, List.cons_append, List.append_assoc] at hsL
@@ -742,7 +747,7 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
           ih ((n' + 1) - (m + 1)) (by omega) l₂ hl2_len (by omega)
             (fun q hq => hsub q (by rw [hl_split]; simp [hq]))
             (fun q hq => hsz q (by rw [hl_split]; simp [hq]))
-            (seen ++ l₁ ++ [(ro, a)]) hinvM (Ingress.Stream.mono ext_ins hs2) ev537
+            (seen ++ l₁ ++ [(ro, a)]) hinvM (Ingress.Stream64.mono ext_ins hs2) ev537
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupR
         obtain ⟨rfl, rfl, rfl, rfl⟩ := htupR
         have extSnoc1 := Heap.Extends.snoc m525 x_left
@@ -750,20 +755,20 @@ private theorem read_role_bindings_aux (t : Ix.Kernel.RoleTable) (hchk : t.check
         have extPost := extSnoc1.trans extSnoc2
         let hfinal := (m525 ++ [x_left]) ++ [x_right]
         have ldL : loadValue hfinal (.ptr x_left.type m525.length) = .ok x_left :=
-          extSnoc2.loadValue_eq (Ingress.loadValue_snoc m525 x_left)
+          extSnoc2.loadValue_eq (Ingress.loadValue_snoc_ix m525 x_left)
         have ldR : loadValue hfinal (.ptr x_right.type (m525 ++ [x_left]).length) = .ok x_right :=
-          Ingress.loadValue_snoc (m525 ++ [x_left]) x_right
+          Ingress.loadValue_snoc_ix (m525 ++ [x_left]) x_right
         have hmapL' : RoleMapAll roleAddrMapEnum (BoundEntry t) hfinal x_left := by
           refine RoleMapAll.mono ?_ (ext_addr.trans (ext_ins.trans (extR.trans extPost))) hmapL
           intro _ _ _ _ ext' ⟨r', ab, hk, hab, hbof⟩
-          exact ⟨r', ab, hk, Bytes.repAddressRef_heapMono₂ addrTy ext' hab, hbof⟩
+          exact ⟨r', ab, hk, repAddress64Ref_heapMono₂ addrTy ext' hab, hbof⟩
         have hmapR' : RoleMapAll roleAddrMapEnum (BoundEntry t) hfinal x_right := by
           refine RoleMapAll.mono ?_ extPost hmapR
           intro _ _ _ _ ext' ⟨r', ab, hk, hab, hbof⟩
-          exact ⟨r', ab, hk, Bytes.repAddressRef_heapMono₂ addrTy ext' hab, hbof⟩
+          exact ⟨r', ab, hk, repAddress64Ref_heapMono₂ addrTy ext' hab, hbof⟩
         have hbound_mid : BoundEntry t hfinal (ro.idx : F) x_a :=
           ⟨ro, a', rfl,
-            Bytes.repAddressRef_heapMono₂ addrTy (ext_ins.trans (extR.trans extPost)) haddr_rep,
+            repAddress64Ref_heapMono₂ addrTy (ext_ins.trans (extR.trans extPost)) haddr_rep,
             by rw [hix]; exact ha_of⟩
         have hinv_final : ByAddrInv t (seen ++ l) hfinal x_by_addr_598 := by
           have heq_seen : seen ++ l₁ ++ [(ro, a)] ++ l₂ = seen ++ l := by
@@ -799,12 +804,12 @@ theorem load_role_table_spec {V : View} {extra : List ByteArray}
     ld11, ev26, ev68, ev105, ev135, ev181, _, ev210, ev257, _,
     ev286, ev333, ev353, _, ev368, ev427, ev404, ev488, ev546, ev524,
     ev594, ld613, hm629, ev678, rfl, rfl, hc636⟩ := Obs.«KernelRoles::load_role_table».obs ev
-  have hv1 : v1 = Ingress.digestV ab := Ingress.load_repAddressRef hab ld11
+  have hv1 : v1 = Ingress.digestV64 ab := Ingress.load_repAddressRef hab ld11
   obtain ⟨bytes, _, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev26 ev68 ev105
   have hhashed : Hashed calls ⟨bytes.toArray⟩ :=
     Ingress.hashed_of_call (by rw [hc636]; simp [hcall]) hst
   have hblk : Address.blake3Pure ⟨bytes.toArray⟩ = b.address := by
-    rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hv1 hproj]
+    rw [Ingress.blake3Pure_eq, Ingress.digest64_eq_of_proj hv1 hproj]
     exact hix_b
   by_cases heq_bytes : (⟨bytes.toArray⟩ : ByteArray) = b.bytes
   case neg =>
@@ -816,7 +821,7 @@ theorem load_role_table_spec {V : View} {extra : List ByteArray}
       congrArg (fun x : ByteArray => x.data.toList) heq_bytes
     simpa [hlist] using this
   subst hbytes_eq
-  have hst0 : Ingress.Stream m93 t.encode v55 := hst.mono ext2
+  have hst0 : Ingress.Stream64 m93 t.encode v55 := hst.mono ext2
   unfold Ix.Kernel.RoleTable.encode at hst0
   obtain ⟨rfl, _, _, _, hb0, hst1, ht0⟩ := Deserialize.readByte_refines hst0 ev135.erase
   injection ht0 with ht0'; simp only [List.cons.injEq, and_true] at ht0'; obtain ⟨rfl, rfl⟩ := ht0'
@@ -874,11 +879,11 @@ theorem load_role_table_spec {V : View} {extra : List ByteArray}
       (.ptr (.enum "KernelRoles::RoleTableNode") m582.length) := by
     refine ⟨hwf, x_binding, x_by_role, x_by_addr, x_evidence,
       loadValue_snoc_construct m582 rtEnum "Mk" [x_binding, x_by_role, x_by_addr, x_evidence],
-      ⟨ab, Bytes.repAddressRef_heapMono₂ addrTy extAll hab, hix_b⟩, ?_,
+      ⟨ab, repAddress64Ref_heapMono₂ addrTy extAll hab, hix_b⟩, ?_,
       hinvB.mono (extE.trans (extEv.trans extSnoc)), ?_⟩
     · refine RoleMapAll.mono ?_ (extE.trans (extEv.trans extSnoc)) hmapRole
       intro _ _ _ _ ext' ⟨ro', ab', hk, hab', hbof⟩
-      exact ⟨ro', ab', hk, Bytes.repAddressRef_heapMono₂ addrTy ext' hab', hbof⟩
+      exact ⟨ro', ab', hk, repAddress64Ref_heapMono₂ addrTy ext' hab', hbof⟩
     · refine RoleMapAll.mono ?_ (extEv.trans extSnoc) hmapEv
       intro _ _ _ _ ext' ⟨ro', es', hk, hm, hl'⟩
       exact ⟨ro', es', hk, hm, repList_heapMono₂ evListEnum evRep_heapMono₂ ext' hl'⟩
@@ -892,7 +897,7 @@ theorem load_role_ctx_spec {V : View} {extra : List ByteArray}
     (hb : BaseSeams.addr h x_binding b.address)
     (ev : ObsFn W "KernelRoles::load_role_ctx"
       [x_binding, .field 3,
-       .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []] h r h' calls) :
+       .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧ RCFullRep t b.address 77 h' r) := by
   rcases Obs.«KernelRoles::load_role_ctx».obs ev with

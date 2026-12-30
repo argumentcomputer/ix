@@ -1,6 +1,7 @@
 import Aiur.Optimized.ReferenceState
 import Aiur.Optimized.BranchFacts
 import Aiur.Circuit.EncodingWitness
+import Aiur.Circuit.InactiveBasics
 
 namespace Aiur.Optimized.Compiler
 

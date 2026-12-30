@@ -171,7 +171,7 @@ theorem readSysCircuit_ok {s : ByteList} (h : (readSysCircuit s).ok ≠ 0) :
   unfold readSysCircuit at h ⊢
   dsimp only at h ⊢
   split_ifs at h ⊢ with h1 h2
-  all_goals first | (simp at h; done) | skip
+  all_goals try (simp at h; done)
   all_goals
     dsimp only
     simp only [Bool.or_eq_true, beq_iff_eq, Nat.mul_eq_zero, not_or] at h2

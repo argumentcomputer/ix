@@ -26,7 +26,7 @@ theorem run_known (P : Program) : (run P).known = P.known := rfl
 private theorem natMap_get?_succ {α : Type} (v : Option α) (z o : Src.NatMap α) (n : Nat) :
     (Src.NatMap.node v z o).get? (n + 1) =
       if (n + 1) % 2 == 0 then z.get? ((n + 1) / 2) else o.get? ((n + 1) / 2) := by
-  simp [Src.NatMap.get?]
+  simp [Src.NatMap.get?_node_eq]
 
 private theorem mapFunsIdx_get? (f : FunId → Fun → Fun) :
     ∀ (m : Src.NatMap Fun) (base w key : Nat),

@@ -9,37 +9,37 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.probe_core' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.probe_core
 
-/-- info: 'IxCC.X86.Exe.Process.probe_advance' does not depend on any axioms -/
+/-- info: 'IxCC.X86.Exe.Process.probe_advance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.probe_advance
 
-/-- info: 'IxCC.X86.Exe.Process.execute_rip' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.execute_rip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.execute_rip
 
-/-- info: 'IxCC.X86.Exe.Process.execute_of_advance' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.execute_of_advance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.execute_of_advance
 
-/-- info: 'IxCC.X86.Exe.Process.execute_of_trap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.execute_of_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.execute_of_trap
 
 /-- info: 'IxCC.X86.Exe.Process.merge_unchanged' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.merge_unchanged
 
-/-- info: 'IxCC.X86.Exe.Process.execute_flags' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.execute_flags' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.execute_flags
 
 /-- info: 'IxCC.X86.Exe.Process.exec_mov' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.exec_mov
 
-/-- info: 'IxCC.X86.Exe.Process.exec_lea' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.exec_lea' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.exec_lea
 
 /-- info: 'IxCC.X86.Exe.Process.exec_load64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.exec_load64
 
-/-- info: 'IxCC.X86.Exe.Process.exec_store64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.exec_store64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.exec_store64
 
-/-- info: 'IxCC.X86.Exe.Process.exec_store8' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.exec_store8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.exec_store8
 
 /-- info: 'IxCC.X86.Exe.Process.exec_load8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -51,7 +51,7 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.exec_test' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.exec_test
 
-/-- info: 'IxCC.X86.Exe.Process.test_ne_self' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.test_ne_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.test_ne_self
 
 /-- info: 'IxCC.X86.Exe.Process.exec_compare' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -63,16 +63,16 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.ne_call_of_op' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.ne_call_of_op
 
-/-- info: 'IxCC.X86.Exe.Process.fetch_index' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.fetch_index' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.fetch_index
 
-/-- info: 'IxCC.X86.Exe.Process.instrOffset_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.instrOffset_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.instrOffset_zero
 
-/-- info: 'IxCC.X86.Exe.Process.instrOffset_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.instrOffset_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.instrOffset_succ
 
-/-- info: 'IxCC.X86.Exe.Process.next_addr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.next_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.next_addr
 
 /-- info: 'IxCC.X86.Exe.Process.decodes_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -87,7 +87,7 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Shell.Valid.step_fault' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.Valid.step_fault
 
-/-- info: 'IxCC.X86.Exe.Process.addr_add' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.addr_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.addr_add
 
 /-- info: 'IxCC.X86.Exe.Process.targets_lands' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -111,43 +111,43 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Shell.Valid.syscall_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.Valid.syscall_at
 
-/-- info: 'IxCC.X86.Exe.Process.Run.toN' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.Run.toN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.Run.toN
 
-/-- info: 'IxCC.X86.Exe.Process.RunN.toRun' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.RunN.toRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.RunN.toRun
 
-/-- info: 'IxCC.X86.Exe.Process.Trace.toN' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.Trace.toN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.Trace.toN
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.toTrace' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.toTrace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.toTrace
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.mono
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.through' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.through' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.through
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.nil_of_faults' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.nil_of_faults' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.nil_of_faults
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.sys' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.sys' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.sys
 
 /-- info: 'IxCC.X86.Exe.Process.blocks_get' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.blocks_get
 
-/-- info: 'IxCC.X86.Exe.Process.shell_size' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.shell_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.shell_size
 
-/-- info: 'IxCC.X86.Exe.Process.shellAddr_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.shellAddr_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.shellAddr_zero
 
-/-- info: 'IxCC.X86.Exe.Process.shell_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.shell_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.shell_get
 
-/-- info: 'IxCC.X86.Exe.Process.shell_valid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.shell_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.shell_valid
 
 /-- info: 'IxCC.X86.Exe.Process.file_fit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -180,154 +180,154 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.msyscall_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.msyscall_at
 
-/-- info: 'IxCC.X86.Exe.Process.block_start' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_start' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_start
 
-/-- info: 'IxCC.X86.Exe.Process.block_seccomp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_seccomp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_seccomp
 
-/-- info: 'IxCC.X86.Exe.Process.block_args' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_args' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_args
 
-/-- info: 'IxCC.X86.Exe.Process.block_argsNone' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_argsNone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_argsNone
 
-/-- info: 'IxCC.X86.Exe.Process.block_argsSome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_argsSome' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_argsSome
 
-/-- info: 'IxCC.X86.Exe.Process.block_setup' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_setup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_setup
 
-/-- info: 'IxCC.X86.Exe.Process.block_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_loop
 
-/-- info: 'IxCC.X86.Exe.Process.block_initBack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_initBack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_initBack
 
-/-- info: 'IxCC.X86.Exe.Process.block_callStep' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_callStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_callStep
 
-/-- info: 'IxCC.X86.Exe.Process.block_stepBack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_stepBack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_stepBack
 
-/-- info: 'IxCC.X86.Exe.Process.block_decode' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_decode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_decode
 
-/-- info: 'IxCC.X86.Exe.Process.block_split' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_split' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_split
 
-/-- info: 'IxCC.X86.Exe.Process.block_kindArg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_kindArg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_kindArg
 
-/-- info: 'IxCC.X86.Exe.Process.block_kind1' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_kind1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_kind1
 
-/-- info: 'IxCC.X86.Exe.Process.block_kind2' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_kind2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_kind2
 
-/-- info: 'IxCC.X86.Exe.Process.block_kind3' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_kind3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_kind3
 
-/-- info: 'IxCC.X86.Exe.Process.block_arg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_arg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_arg
 
-/-- info: 'IxCC.X86.Exe.Process.block_noMore' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_noMore' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_noMore
 
-/-- info: 'IxCC.X86.Exe.Process.block_argByte' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_argByte' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_argByte
 
-/-- info: 'IxCC.X86.Exe.Process.block_argNext' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_argNext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_argNext
 
-/-- info: 'IxCC.X86.Exe.Process.block_argEnd' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_argEnd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_argEnd
 
-/-- info: 'IxCC.X86.Exe.Process.block_out' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_out' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_out
 
-/-- info: 'IxCC.X86.Exe.Process.block_err' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_err' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_err
 
-/-- info: 'IxCC.X86.Exe.Process.block_write1' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_write1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_write1
 
-/-- info: 'IxCC.X86.Exe.Process.block_written' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_written
 
-/-- info: 'IxCC.X86.Exe.Process.block_notWritten' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_notWritten' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_notWritten
 
-/-- info: 'IxCC.X86.Exe.Process.block_exitCode' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_exitCode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_exitCode
 
-/-- info: 'IxCC.X86.Exe.Process.block_exit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_exit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_exit
 
-/-- info: 'IxCC.X86.Exe.Process.block_fail1' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_fail1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_fail1
 
-/-- info: 'IxCC.X86.Exe.Process.block_fail2' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_fail2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_fail2
 
-/-- info: 'IxCC.X86.Exe.Process.block_fail3' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_fail3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_fail3
 
-/-- info: 'IxCC.X86.Exe.Process.block_fail4' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_fail4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_fail4
 
-/-- info: 'IxCC.X86.Exe.Process.block_report' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_report' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_report
 
-/-- info: 'IxCC.X86.Exe.Process.block_write' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_write
 
-/-- info: 'IxCC.X86.Exe.Process.block_writeSys' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_writeSys' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_writeSys
 
-/-- info: 'IxCC.X86.Exe.Process.block_writeAdv' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_writeAdv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_writeAdv
 
-/-- info: 'IxCC.X86.Exe.Process.block_writeRet' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_writeRet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_writeRet
 
-/-- info: 'IxCC.X86.Exe.Process.block_writeErr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_writeErr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_writeErr
 
-/-- info: 'IxCC.X86.Exe.Process.block_heap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_heap
 
-/-- info: 'IxCC.X86.Exe.Process.block_stack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_stack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_stack
 
-/-- info: 'IxCC.X86.Exe.Process.block_natOverflow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_natOverflow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_natOverflow
 
-/-- info: 'IxCC.X86.Exe.Process.block_trap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_trap
 
-/-- info: 'IxCC.X86.Exe.Process.block_abi' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_abi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_abi
 
-/-- info: 'IxCC.X86.Exe.Process.block_notValue' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_notValue' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_notValue
 
-/-- info: 'IxCC.X86.Exe.Process.block_request' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_request' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_request
 
-/-- info: 'IxCC.X86.Exe.Process.block_confine' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_confine' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_confine
 
 /-- info: 'IxCC.X86.Exe.Process.message_index' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.message_index
 
-/-- info: 'IxCC.X86.Exe.Process.block_message' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.block_message' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.block_message
 
-/-- info: 'IxCC.X86.Exe.Process.run_one' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.run_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.run_one
 
-/-- info: 'IxCC.X86.Exe.Process.read64?_value' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.read64?_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.read64?_value
 
 /-- info: 'IxCC.X86.Exe.Process.layout_numbers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -372,7 +372,7 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.iteration_calls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.iteration_calls
 
-/-- info: 'IxCC.X86.Exe.planFor_facts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.planFor_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.planFor_facts
 
 /-- info: 'IxCC.X86.Exe.byteArray_getElem?' depends on axioms: [propext] -/
@@ -381,7 +381,7 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.slice_getElem?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.slice_getElem?
 
-/-- info: 'IxCC.X86.Exe.le_alignUp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.le_alignUp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.le_alignUp
 
 /-- info: 'IxCC.X86.Exe.Machine.fileFacts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -389,43 +389,43 @@ theorem's axiom set, exactly. -/
 
 /-! ### The failure report, the loop's paths and the loop -/
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_write' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_write' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_write
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_exit' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_exit' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_exit
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_prctl' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_prctl' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_prctl
 
-/-- info: 'IxCC.X86.Exe.Process.syscall_seccomp' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Process.syscall_seccomp' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.syscall_seccomp
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.write' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.write
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.exit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.exit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.exit
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.prctl' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.prctl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.prctl
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.seccomp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.seccomp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.seccomp
 
-/-- info: 'IxCC.X86.Exe.Process.TraceN.nil_of_step_fault' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.TraceN.nil_of_step_fault' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.TraceN.nil_of_step_fault
 
-/-- info: 'IxCC.X86.Exe.Process.slice_drop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.slice_drop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.slice_drop
 
 /-- info: 'IxCC.X86.Exe.Process.slice_length' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.slice_length
 
-/-- info: 'IxCC.X86.Exe.Process.ByteArray.toList_eq_data' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.ByteArray.toList_eq_data' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.ByteArray.toList_eq_data
 
-/-- info: 'IxCC.X86.Exe.Process.text_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.text_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.text_length
 
 /-- info: 'IxCC.X86.Exe.Process.messageOf_status' depends on axioms: [propext] -/
@@ -434,19 +434,19 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.failure_split' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.failure_split
 
-/-- info: 'IxCC.X86.Exe.Process.flatMap_text_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.flatMap_text_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.flatMap_text_length
 
 /-- info: 'IxCC.X86.Exe.Process.filter_prefix_length' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.filter_prefix_length
 
-/-- info: 'IxCC.X86.Exe.Process.messageAt_fst' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.messageAt_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.messageAt_fst
 
-/-- info: 'IxCC.X86.Exe.Process.message_end_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.message_end_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.message_end_le
 
-/-- info: 'IxCC.X86.Exe.Process.dataBytes_message' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.dataBytes_message' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.dataBytes_message
 
 /-- info: 'IxCC.X86.Exe.Process.getElem!_of_getElem?' depends on axioms: [propext] -/
@@ -479,13 +479,13 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.report' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.report
 
-/-- info: 'IxCC.X86.Exe.Process.toNat_add_small' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.toNat_add_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.toNat_add_small
 
 /-- info: 'IxCC.X86.Exe.Process.ne_of_toNat' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.ne_of_toNat
 
-/-- info: 'IxCC.X86.Exe.Process.eval_at' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.eval_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.eval_at
 
 /-- info: 'IxCC.X86.Exe.Process.exec_shr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -503,34 +503,34 @@ theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Process.load8_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.load8_toNat
 
-/-- info: 'IxCC.X86.Exe.Process.read64_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.read64_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.read64_congr
 
-/-- info: 'IxCC.X86.Exe.Process.write_bytes_apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.write_bytes_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.write_bytes_apart
 
-/-- info: 'IxCC.X86.Exe.Process.write_read64_apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.write_read64_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.write_read64_apart
 
 /-- info: 'IxCC.X86.Exe.Process.write_read64_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.write_read64_same
 
-/-- info: 'IxCC.X86.Exe.Process.write?_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.Process.write?_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.write?_ok
 
 /-- info: 'IxCC.X86.Exe.Process.write_twice_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.write_twice_bytes
 
-/-- info: 'IxCC.X86.Exe.Process.inside_stack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.inside_stack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.inside_stack
 
-/-- info: 'IxCC.X86.Exe.Process.inside_region' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.inside_region' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.inside_region
 
 /-- info: 'IxCC.X86.Exe.Process.Kept.refl' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.Kept.refl
 
-/-- info: 'IxCC.X86.Exe.Process.Kept.write' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Process.Kept.write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Process.Kept.write
 
 /-- info: 'IxCC.X86.Exe.Process.numbers' depends on axioms: [propext, Classical.choice, Quot.sound] -/

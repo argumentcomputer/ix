@@ -52,9 +52,9 @@ def projBlock : Ixon.ConstantInfo → Option _root_.Address
 /-- **The store holds the block of every projection record the run loads** (module
 docstring). -/
 def LoadParentsHeld (calls : List (Call F)) (E : Ixon.Env) : Prop :=
-  ∀ (a : Bytes.Address) (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
+  ∀ (a : Address64) (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
     (c : Ixon.Constant) (B : _root_.Address),
-    (∀ cl ∈ cs, cl ∈ calls) → Bytes.RepAddressRef addrTy h a ap →
+    (∀ cl ∈ cs, cl ∈ calls) → RepAddress64Ref addrTy h a ap →
     ObsFn W "Ingress::get_ci" [ap] h ptr h' cs →
     Ix.Cert.recordAt E (ixAddr a) = some c → projBlock c.info = some B →
     (E.consts.get? B).isSome
@@ -156,10 +156,10 @@ loaded address, and the payload the load returned as that record's raw conversio
 store. -/
 theorem get_ci_rawCIRep_runStore {calls : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore calls E₀) (hcov : LoadedReads.HashedRecordsStored calls E₀)
-    (hpar : LoadParentsHeld calls E₀) {address : Bytes.Address} {ap ptr value : SourceValue F}
+    (hpar : LoadParentsHeld calls E₀) {address : Address64} {ap ptr value : SourceValue F}
     {before loaded : Heap F} {loadCalls : List (Call F)}
     (hbound : IxVM.Consistency.Bounded loadCalls) (hsub : ∀ cl ∈ loadCalls, cl ∈ calls)
-    (addressRep : Bytes.RepAddressRef addrTy before address ap)
+    (addressRep : RepAddress64Ref addrTy before address ap)
     (load : ObsFn W "Ingress::get_ci" [ap] before ptr loaded loadCalls)
     (node : loadValue loaded ptr = .ok value) :
     ∃ record, recordOf E₀ (ixAddr address) = some record ∧
@@ -243,10 +243,10 @@ its metadata erased. -/
 theorem ctorRaw_runStore {calls cs₀ : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore calls E₀) (hcov : LoadedReads.HashedRecordsStored calls E₀)
     (hbound : IxVM.Consistency.Bounded cs₀) (hsub : ∀ cl ∈ cs₀, cl ∈ calls)
-    {b : Bytes.Address} {i : F} {bp ptr p w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F}
+    {b : Address64} {i : F} {bp ptr p w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F}
     {h₀ m h : Heap F}
     (load : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field 0] h₀ ptr m cs₀)
-    (hb : Bytes.RepAddressRef addrTy h₀ b bp)
+    (hb : RepAddress64Ref addrTy h₀ b bp)
     (ld : loadValue m ptr = .ok (.construct kciEnum "Ctor" [w₁, p, w₃, w₄, w₅, w₆, w₇, w₈]))
     (hext : Heap.Extends m h) {k : Nat} {R : KExpr}
     (physical : RawExprRep (Core.keyOf GuardRaw.addressTable) h k R p) :
@@ -308,7 +308,7 @@ checked: the constructor's raw telescope read from `E`, the classifier's signatu
 fields over `E`'s raw dictionary, and the zero-set agreement of each sort with its field's
 signature. These are the hypotheses of `Guard.projGuardCert_of_checkNativeTable`. -/
 def CheckedSortsReadingAt (calls : List (Call F)) (E : Ixon.Env) : Prop :=
-  ∀ (c : ScopedCtx) {b : Bytes.Address} {i : F} {nP nF : Nat} {cty : KExpr} {u : KLevel}
+  ∀ (c : ScopedCtx) {b : Address64} {i : F} {nP nF : Nat} {cty : KExpr} {u : KLevel}
     {sorts : List KLevel},
     GuardData.CheckedFieldsAt c calls b i nP nF cty u sorts →
     ∃ (sigs : List KLevel) (fuel : Nat) (raw : KExpr),
@@ -357,7 +357,7 @@ the loops whose block is `B`. A store that holds `B` and what the loops at `B` l
 whatever it lacks of the records the loops at other blocks load. -/
 def CheckedSortsReadingAtBlock (calls : List (Call F)) (E : Ixon.Env) (B : _root_.Address) :
     Prop :=
-  ∀ (c : ScopedCtx) {b : Bytes.Address} {i : F} {nP nF : Nat} {cty : KExpr} {u : KLevel}
+  ∀ (c : ScopedCtx) {b : Address64} {i : F} {nP nF : Nat} {cty : KExpr} {u : KLevel}
     {sorts : List KLevel},
     GuardData.CheckedFieldsAt c calls b i nP nF cty u sorts → Core.ixAddr b = B →
     ∃ (sigs : List KLevel) (fuel : Nat) (raw : KExpr),

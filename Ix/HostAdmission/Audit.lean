@@ -92,46 +92,34 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`12189 -> 13272` in v1, `13578 -> 14661` in v2; inherited csimp `+1`, ruled csimp `-1`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+-- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), `b9867ac1e2`, `e6e8efd271`,
+-- K16 retirement (`40b14a21cc`), canonical V2 DAG sharing (`a842404d78`, +1 ruled csimp
+-- `Ix.CompileM.dagShareRoots_eq_memo`), and `3737fb3230` eliminate `Blake3.Rust`
+-- (`ruled assumed 6 -> 0`, V2 `ruled implemented_by 2 -> 1`, V2 `ruled csimp 77 -> 59`)
+-- with zero unruled findings.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 13272 compiled functions; inherited externs 132, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.HostAdmission.verifyAddressed]: 15417 compiled functions; inherited externs 125, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
     #[`Init, `Std] Ix.RoleBinding.Artifact.Audit.rulings
 
--- Pin the exact generated implementation pair of the sharing interner's
--- pointer hint. The hint selects a bucket. A hit also requires structural
--- equality of the retained expression (Ix.Sharing.Exact.ExprCache.get?).
--- Check the implementing body itself, including the argument and result,
--- so this exception cannot cover any other code under the same name.
--- Sparse incremental greedy sharing (`Ix.Sharing.Family{Context,Parallel}`) added 70 compiled
--- functions (`14661 -> 14731`); batch-32 UInt32 ancestor/closure passes, O(L+D) stamp Kahn dedup,
--- lazy O(1) `ReIndex.lookup`, counter-based `pinnedOrderFast`, and RC=1 loop twins in
--- `Ix.Sharing.*` add 54 compiled functions (`14731 -> 14785`) and 1 `Init` `UInt32` extern
--- (`136 -> 137`); `implemented_by`, `unsafe`, `csimp`, `assumed`, and `computed_field` counts
--- are unchanged.
+-- V2 normalizes constants via backward-share expansion followed by
+-- `Ix.CompileM.dagShareRoots`, whose proved `@[csimp]` replacement
+-- `Ix.CompileM.dagShareRoots_eq_memo` is audited in `Ix.CompileCert.ReadingAudit`.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 14785 compiled functions; inherited externs 137, implemented_by 0, unsafe 44, csimp 23; ruled assumed 6, computed_field 31, implemented_by 2, csimp 77 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 15744 compiled functions; inherited externs 125, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 59 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
-  let env ← getEnv
-  let base := mkPrivateNameCore `Ix.Sharing.Exact.Basic ``Ix.Sharing.Exact.exprPtr
-  let source := base.str "unsafe_impl_2"
-  let target := base.str "unsafe_1"
-  let ty := mkConst ``Ixon.Expr
-  let body := mkLambda `e .default ty (mkApp2 (mkConst ``ptrAddrUnsafe [.zero]) ty (mkBVar 0))
-  unless Compiler.getImplementedBy? env source == some target &&
-      ((env.find? target).bind (·.value?)) == some body do
-    throwError "sharing cache selector differs from the audited pointer hint"
   let r := Ix.RoleBinding.Artifact.Audit.rulings
+  let r := { r with csimpModules := r.csimpModules.push `Ix.CompileM }
   Ix.Kernel.Audit.checkRuntimeWith
-    #[``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed] #[`Init, `Std]
-    { r with csimpModules := r.csimpModules.push `Ix.Sharing
-             implementations := r.implementations.push (source, target) }
+    #[``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed] #[`Init, `Std] r
 
-#guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Quot.sound]
-#guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Quot.sound]
+#guard_kernel_axioms Ix.CompileM.dagShareRoots_eq_memo [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.bindingAndMain [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.logicalModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.authentic [propext, Classical.choice, Quot.sound]

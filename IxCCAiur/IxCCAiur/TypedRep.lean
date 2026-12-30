@@ -274,12 +274,23 @@ def dataIsCyclic (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : 
         | .data next => dataCanReach cert P feat next d
         | _ => false
 
+private def isExportParamData (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  P.exports.any fun fid =>
+    match P.fun? fid with
+    | some fd => fd.params.any fun (v, _) => repOf P cert feat ((cert.fn fid).var v) == .data d
+    | none => false
+
 /-- Exclusion for 2-constructor byte/limb list data types (`ByteList`, `DataLimbList`)
-matched as unboxed `.named nm []` by `CompressionIntrinsics` / `KernelPrimLink`. -/
+matched as unboxed `.named nm []` by `CompressionIntrinsics` / `KernelPrimLink`.
+Boxed `.obj` head/tail and `.w16` elements are only kept unboxed for direct export
+parameters (required by `AggrEnvelope`), so internal `List Any` / `List UInt16` /
+`List UInt64` lists in `IxVM` are pointer-boxed. -/
 def isIntrinsicListDecl (P : Program) (cert : ShapeCert) (feat : Features)
     (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+  let allowObj := isExportParamData P cert feat d
   let isElem : Rep → Bool
-    | .nat _ | .w8 | .w16 | .w64 | .obj => true
+    | .nat _ | .w8 => true
+    | .w16 | .obj => allowObj
     | _ => false
   let isNil : List Shape → Bool
     | [] => true
@@ -289,7 +300,7 @@ def isIntrinsicListDecl (P : Program) (cert : ShapeCert) (feat : Features)
     | [s0, s1] =>
       let r0 := repOf P cert feat s0
       let r1 := repOf P cert feat s1
-      (isElem r0 && (r1 == .data d || r1 == .obj)) || (r0 == .data d && isElem r1)
+      isElem r0 && (r1 == .data d || (allowObj && r1 == .obj))
     | _ => false
   match D.ctors with
   | [(_, fl0), (_, fl1)] => (isNil fl0 && isCons fl1) || (isNil fl1 && isCons fl0)
@@ -316,33 +327,28 @@ private def isCyclicPtrData (P : Program) (cert : ShapeCert) (feat : Features) (
   | none => false
   | some D => !isIntrinsicListDecl P cert feat d D && dataIsCyclic P cert feat d
 
-/-- Bounded word width of `DataDecl` `d` treating pointer-boxed cyclic data types as 1 column. -/
-private def postCyclicWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → IxCC.Src.NatSet → Nat → Nat
-  | 0, _, _ => 1
-  | fuel + 1, seen, d =>
-    if seen.contains d || isCyclicPtrData P cert feat d then 1
-    else match cert.data? d with
-    | none => 1
-    | some D =>
-      let seen' := IxCC.Src.NatSet.insert seen d
-      let tagW := if D.ctors.length ≤ 1 then 0 else 1
-      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
-        if acc > 12 then acc
-        else
-          let armW := fl.foldl (init := 0) fun s sh =>
-            if s > 12 then s
-            else
-              let fw := match repOf P cert feat sh with
-                | .irr => 0
-                | .nat _ | .w8 | .w16 | .enum _ => 1
-                | .obj => 13
-                | .w32 => 4
-                | .w64 => 8
-                | .data d' => postCyclicWidthAux cert P feat fuel seen' d'
-              s + fw
-          max acc armW
-      tagW + maxArm
+/-- Word width of a validated enum type (`0` for 1-constructor unit enums, `1` otherwise). -/
+private def enumWordWidth (cert : ShapeCert) (ind : IxCC.Src.CId) : Nat :=
+  if ((cert.enum? ind).getD []).length ≤ 1 then 0 else 1
+
+/-- Field-boxing width threshold for a multi-constructor data declaration with `nCtors` arms. -/
+private def fieldBoxThresh (nCtors : Nat) : Nat :=
+  if nCtors ≥ 6 then 1
+  else if nCtors ≥ 4 then 2
+  else if nCtors ≥ 2 then 4
+  else 0
+
+/-- Number of FIR functions taking `DataDecl` `d` as a parameter (using exact `.data d`
+shape equality, equivalent to `repOf == .data d` whenever `validData P cert d`). -/
+private def paramFunCount (P : Program) (cert : ShapeCert) (d : Nat) : Nat :=
+  P.funList.foldl (init := 0) fun acc (fid, fd) =>
+    if fd.params.any fun (v, _) => (cert.fn fid).var v == .data d then acc + 1 else acc
+
+/-- Number of distinct other `DataDecl`s (`owner ≠ d`) that embed `DataDecl` `d` as a field. -/
+private def dataOwnerCount (cert : ShapeCert) (d : Nat) : Nat :=
+  (cert.datas.zipIdx).foldl (init := 0) fun acc (D, owner) =>
+    if owner == d then acc
+    else if D.ctors.any fun (_, fl) => fl.any fun sh => sh == .data d then acc + 1 else acc
 
 /-- Whether `DataDecl` `d` transitively holds an `.obj` or pointer-boxed cyclic `.data` field
 (provably `false` for pointer-free structs like `DigestWords`, `SplitQuad`, `QuotRem`). -/
@@ -362,46 +368,28 @@ private def dataHasPtrFieldAux (cert : ShapeCert) (P : Program) (feat : Features
           | .data d' => isCyclicPtrData P cert feat d' || dataHasPtrFieldAux cert P feat fuel seen' d'
           | _ => false
 
-/-- Whether `DataDecl` `d` is passed by 1-column ROM pointer (`&D<d>`) everywhere rather than
-by-value:
-* Excludes export return types and 2-ctor byte/limb list shapes (`ByteList`, `DataLimbList`).
-* Boxes all remaining cyclic ADTs (`Expr`, `Level`, `Key`, `List *`, `*Trie`, `WExpr`, etc.).
-* Boxes non-cyclic multi-constructor sums wider than 3 words (`ConstantInfo`, `Declaration`)
-  and non-cyclic pointer-bearing 1-constructor structs of width ≥ 3 (`FinalTrie`, `ConstantVal`,
-  `ShareTables`, `RecRule`), keeping pointer-free structs (`DigestWords`, `SplitQuad`, `QuotRem`)
-  and small ≤3-word wrappers (`Option`, `SilentM`, pairs) unboxed. -/
-def dataIsPtr (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
-  if !validData P cert d || isExportData P cert feat d then false
-  else match cert.data? d with
-  | none => false
-  | some D =>
-    if isIntrinsicListDecl P cert feat d D || isIntrinsicDigestDecl P cert feat D then false
-    else if dataIsCyclic P cert feat d then true
-    else
-      let w := postCyclicWidthAux cert P feat 4 .leaf d
-      if D.ctors.length ≥ 2 then decide (w > 3)
-      else decide (w ≥ 3) && dataHasPtrFieldAux cert P feat 4 .leaf d
-
-/-- The Formal Aiur type of a `Rep` under `(P, cert, feat)` (using `&D<d>` when `dataIsPtr`). -/
-def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
-  | .data d =>
-    if dataIsPtr P cert feat d then .ptr (.named (dataName d) [])
-    else .named (dataName d) []
-  | r => r.aiurTy
-
-/-- Bounded, cycle-safe unboxed word width of `DataDecl` `d`, short-circuiting above `12`.
-Pointer-boxed data types (`dataIsPtr = true`) occupy 1 column (`&D<d>`), so they never
-inflate a wrapper struct's width into spurious `<ROM:1>` double-boxing. -/
-private def dataWordWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → IxCC.Src.NatSet → Nat → Nat
-  | 0, _, _ => 1
+/-- Cycle-safe bottom-up `(isPtr, unboxedWidth)` layout for `DataDecl` `d`:
+* Treats already-pointer-boxed non-cyclic children (`child.1 = true`), cyclic back-edges,
+  and threshold-boxed fields as 1 word so small wrappers (`Option`, `SilentM`, `BinderMeta`,
+  2-word pairs) around pointer-boxed types never suffer spurious `<ROM:1>` double-boxing.
+* Treats 1-constructor unit enums as 0 words (matching `Aiur.Optimized.Layout.enumParts`).
+* Keeps high-fan-in / embedded pointer-bearing 1-constructor structs (`FinalEnv`, `ConstantVal`,
+  `ShareTables`, `RecRule`) boxed while unboxing return-only `w = 3..4` 1-constructor structs
+  (`paramFunCount ≤ 8 && dataOwnerCount == 0`, e.g. `ParseWDef`, `ParseWExpr`, `ParseWUnivList`). -/
+private def dataLayoutAux (cert : ShapeCert) (P : Program) (feat : Features) :
+    Nat → IxCC.Src.NatSet → Nat → Bool × Nat
+  | 0, _, _ => (false, 1)
   | fuel + 1, seen, d =>
-    if seen.contains d || dataIsPtr P cert feat d then 1
+    if !validData P cert d then (false, 1)
+    else if isCyclicPtrData P cert feat d then (true, 1)
+    else if seen.contains d then (false, 1)
     else match cert.data? d with
-    | none => 1
+    | none => (false, 1)
     | some D =>
       let seen' := IxCC.Src.NatSet.insert seen d
-      let tagW := if D.ctors.length ≤ 1 then 0 else 1
+      let nCtors := D.ctors.length
+      let tagW := if nCtors ≤ 1 then 0 else 1
+      let thresh := fieldBoxThresh nCtors
       let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
         if acc > 12 then acc
         else
@@ -410,35 +398,97 @@ private def dataWordWidthAux (cert : ShapeCert) (P : Program) (feat : Features) 
             else
               let fw := match repOf P cert feat sh with
                 | .irr => 0
-                | .nat _ | .w8 | .w16 | .enum _ => 1
+                | .nat _ | .w8 | .w16 => 1
+                | .enum ind => enumWordWidth cert ind
                 | .obj => 13
                 | .w32 => 4
                 | .w64 => 8
-                | .data d' => dataWordWidthAux cert P feat fuel seen' d'
+                | .data d' =>
+                  if dataCanReach cert P feat d' d then 1
+                  else
+                    let (cPtr, cW) := dataLayoutAux cert P feat fuel seen' d'
+                    if cPtr || (thresh > 0 && cW > thresh) then 1 else cW
               s + fw
           max acc armW
-      tagW + maxArm
+      let w : Nat := tagW + maxArm
+      let isPtr :=
+        if isExportData P cert feat d || isIntrinsicListDecl P cert feat d D ||
+            isIntrinsicDigestDecl P cert feat D then false
+        else if dataIsCyclic P cert feat d then true
+        else if nCtors ≥ 2 then decide (w > 3)
+        else
+          dataHasPtrFieldAux cert P feat 4 .leaf d &&
+            (decide (w ≥ 5) ||
+              (decide (w ≥ 3) &&
+                (decide (paramFunCount P cert d > 8) ||
+                  decide (dataOwnerCount cert d > 0))))
+      (isPtr, w)
+
+/-- Whether `DataDecl` `d` is passed by 1-column ROM pointer (`&D<d>`) everywhere rather than
+by-value:
+* Excludes export return types and 2-ctor byte/limb list shapes (`ByteList`, `DataLimbList`).
+* Boxes all remaining cyclic ADTs (`Expr`, `Level`, `Key`, `List *`, `*Trie`, `WExpr`, etc.).
+* Boxes non-cyclic multi-constructor sums whose true post-boxing width exceeds 3 words
+  (`ConstantInfo`, `Declaration`), and pointer-bearing 1-constructor structs of width ≥ 5
+  or high-fan-in / embedded width 3..4 (`FinalEnv`, `ConstantVal`, `ShareTables`, `RecRule`),
+  while keeping pointer-free structs, small ≤3-word wrappers (`Option`, `SilentM`, pairs),
+  and return-only 3..4-word parser structs unboxed. -/
+def dataIsPtr (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  (dataLayoutAux cert P feat 6 .leaf d).1
+
+/-- The Formal Aiur type of a `Rep` under `(P, cert, feat)` (using `&D<d>` when `dataIsPtr`). -/
+def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
+  | .data d =>
+    if dataIsPtr P cert feat d then .ptr (.named (dataName d) [])
+    else .named (dataName d) []
+  | r => r.aiurTy
 
 /-- Whether data entry `owner`'s field of representation `r` must be stored behind a
 ROM pointer (`&D<d>`). Pointer-boxed types (`dataIsPtr d' = true`) are already 1-column
 `&D<d'>` pointers so they never get double-boxed (`&&D<d'>`). For unboxed sub-data fields,
-cyclic references always use pointer indirection and multi-constructor sums use tiered
-width thresholds. -/
+cyclic references always use pointer indirection, and multi-constructor sums use tiered
+width thresholds with arm-headroom awareness (inlining `d'` for free whenever every arm
+mentioning `d'` has `d'` as its sole threshold-boxed field and still fits within `owner`'s
+existing widest arm). -/
 def dataFieldNeedsPtr (P : Program) (cert : ShapeCert) (feat : Features)
     (owner : Nat) (r : Rep) : Bool :=
   match r with
   | .data d' =>
     if dataIsPtr P cert feat d' then false
+    else if dataCanReach cert P feat d' owner then true
     else
-      dataCanReach cert P feat d' owner ||
-        let nCtors := dataCtorCount cert owner
-        let thresh :=
-          if nCtors ≥ 6 then 1
-          else if nCtors ≥ 4 then 2
-          else if nCtors ≥ 2 then 4
-          else 0
-        thresh > 0 &&
-          dataWordWidthAux cert P feat 4 (IxCC.Src.NatSet.insert .leaf owner) d' > thresh
+      let nCtors := dataCtorCount cert owner
+      let thresh := fieldBoxThresh nCtors
+      if thresh == 0 then false
+      else
+        let w' := (dataLayoutAux cert P feat 6 .leaf d').2
+        if w' ≤ thresh then false
+        else
+          match cert.data? owner with
+          | none => true
+          | some D =>
+            let fieldBaseW (sh : Shape) : Nat × Bool :=
+              match repOf P cert feat sh with
+              | .irr => (0, false)
+              | .nat _ | .w8 | .w16 => (1, false)
+              | .enum ind => (enumWordWidth cert ind, false)
+              | .obj => (13, false)
+              | .w32 => (4, false)
+              | .w64 => (8, false)
+              | .data sub =>
+                let (sPtr, sW) := dataLayoutAux cert P feat 6 .leaf sub
+                if sPtr || dataCanReach cert P feat sub owner then (1, false)
+                else if sW > thresh then (1, true)
+                else (sW, false)
+            let armStats := D.ctors.map fun (_, fl) =>
+              fl.foldl (init := (0, 0, false)) fun (aw, boxedCnt, hasD') sh =>
+                let (fw, isTBox) := fieldBaseW sh
+                let isMatch := sh == .data d'
+                (aw + fw, if isTBox then boxedCnt + 1 else boxedCnt, hasD' || isMatch)
+            let baseMaxArm := armStats.foldl (init := 0) fun acc (aw, _, _) => max acc aw
+            let fitsFree := armStats.all fun (aw, boxedCnt, hasD') =>
+              !hasD' || (boxedCnt == 1 && aw + (w' - 1) ≤ baseMaxArm)
+            !fitsFree
   | _ => false
 
 /-! ## Library Linking Tiers -/
@@ -871,62 +921,5 @@ def inferCheckedShapes (src : Src.Program) (P : Program) : ShapeCert × Bool :=
   let (cert, ok, _) := inferCheckedShapesWithDiag src P
   (cert, ok)
 
-section Q2BGuardTests
-
-private def mkTestBinds : Nat → Code → Code
-  | 0, tail => tail
-  | n + 1, tail => .bind (n + 1) (.arg (.var 0)) (mkTestBinds n tail)
-
-private def mkSingleStepK (j : JoinId) : Code :=
-  mkTestBinds 27 (.case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (.jmp j [])] none)
-
-private def mkSingleChain : Nat → Code
-  | 0 => mkTestBinds 29 (.ret (.var 0))
-  | d + 1 => .jp (d + 1) [] false (mkSingleChain d) (mkSingleStepK (d + 1))
-
-private def mkTwoJumpK (j : JoinId) : Code :=
-  .case 0 [.mk (.src 0) (.jmp j []), .mk (.src 1) (.jmp j [])] none
-
--- 1. Long single-jump chains break cleanly at `singleCap = 240` effective nodes and
---    immediately resume inlining outer 30-node steps instead of turning them into lockstep chips.
-#guard !(shouldInlineJp {} 9 false (mkSingleChain 8) (mkSingleStepK 9))
-#guard shouldInlineJp {} 10 false (mkSingleChain 9) (mkSingleStepK 10)
-
--- 2. Multi-arm switch jumping to a small 1-call / tail-call continuation inlines cleanly.
-#guard shouldInlineJp {} 0 false
-  (.bind 1 (.call 1 [.var 0]) (.ret (.var 1)))
-  (.case 0 [
-    .mk (.src 0) (.jmp 0 []), .mk (.src 1) (.jmp 0 []),
-    .mk (.src 2) (.jmp 0 []), .mk (.src 3) (.jmp 0 [])
-  ] none)
-
--- 3. 2-jump value-merge continuation (31 nodes, 1 call) inlines cleanly.
-#guard shouldInlineJp {} 0 false (mkTestBinds 30 (.tcall 1 [.var 0])) (mkTwoJumpK 0)
-
--- 4. Nested multi-jump chains never trigger transitive `k₁ × k₂` exponential blowup.
-#guard !(shouldInlineJp {} 1 false
-  (.jp 2 [] false (.tcall 1 [.var 0]) (mkTwoJumpK 2))
-  (mkTwoJumpK 1))
-
--- 5. Free jumps to outer join points and indirect jumps inside nested `.jp` bodies are rejected
---    for multi-jump inlining.
-#guard !(shouldInlineJp {} 1 false (.jmp 99 []) (mkTwoJumpK 1))
-#guard !(shouldInlineJp {} 1 false
-  (mkTestBinds 25 (.tcall 1 [.var 0]))
-  (.jp 2 [] false (.jmp 1 [])
-    (.case 0 [.mk (.src 0) (.jmp 2 []), .mk (.src 1) (.jmp 1 [])] none)))
-
--- 6. Recursive join points, `SplitFastpath` wrappers, and wide `splitFastpath` bodies stay outlined.
-#guard !(shouldInlineJp {} 0 true (.ret (.var 0)) (.jmp 0 []))
-#guard !(shouldInlineJp {} 0 false (.ret (.var 0)) (.jmp 0 []))
-#guard !(shouldInlineJp {} 0 false (mkTestBinds 30 (.ret (.var 0))) (mkSingleStepK 0) true)
-
--- 7. A huge non-inlined `SplitFastpath` cold wrapper inside a tiny 2-jump continuation counts as
---    a single call rather than inflating the outer continuation's effective size.
-#guard shouldInlineJp {} 1 false
-  (.bind 1 (.arg (.var 0)) (.jp 9 [] false (mkTestBinds 300 (.ret (.var 0))) (.jmp 9 [])))
-  (mkTwoJumpK 1)
-
-end Q2BGuardTests
 
 end IxCC.AiurBackend.TypedRep

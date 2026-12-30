@@ -24,12 +24,12 @@ namespace NativeCtorLoad
 /-- The serialized constructor of a one-member family with no parameters or fields. -/
 def nullary : Ixon.Constructor := ⟨false, 0, 0, 0, 0, .inherited, .recur 0 #[]⟩
 
-def nullaryVal (t : Ix.Kernel.RoleTable) (b : Bytes.Address) : KConstantVal :=
+def nullaryVal (t : Ix.Kernel.RoleTable) (b : Address64) : KConstantVal :=
   ⟨keyOf t (cprjAddr (ixAddr b) 0 0), [], .const (keyOf t (iprjAddr (ixAddr b) 0)) []⟩
 
 /-- The canonical block fixes every repeated raw read of its nullary constructor. Only
 collision freedom for the actual enclosing trace is used; no constructor lookup is assumed. -/
-theorem nullary_of_record {c : Ctx} {b₀ : Bytes.Address} {cb : Ixon.Constant}
+theorem nullary_of_record {c : Ctx} {b₀ : Address64} {cb : Ixon.Constant}
     {ind : Ixon.Inductive} {order : List _root_.Address} {cs_root : List (Call F)}
     (hcan : Ix.Cert.Stream.StoredCanonical c.E order)
     (horder : ixAddr b₀ ∈ order)
@@ -96,7 +96,7 @@ theorem nullary_of_record {c : Ctx} {b₀ : Bytes.Address} {cb : Ixon.Constant}
 
 /-- The scoped raw constructor-load result is constructible at a fresh constructor of the
 canonical nullary family. Installed agreement is vacuous exactly because the key is fresh. -/
-theorem nullary_fresh {c : ScopedCtx} [c.TableKeyed] {b₀ : Bytes.Address} {cb : Ixon.Constant}
+theorem nullary_fresh {c : ScopedCtx} [c.TableKeyed] {b₀ : Address64} {cb : Ixon.Constant}
     {ind : Ixon.Inductive} {order : List _root_.Address} {cs_root cs : List (Call F)}
     {bp ptr : SourceValue F} {h h' : Heap F}
     (hcan : Ix.Cert.Stream.StoredCanonical c.E order)
@@ -105,7 +105,7 @@ theorem nullary_fresh {c : ScopedCtx} [c.TableKeyed] {b₀ : Bytes.Address} {cb 
     (hblock : cb.info = .muts #[.indc ind])
     (hctors : ind.ctors = #[nullary])
     (hgood : Good c.toCtx cs_root) (hsub : ∀ cl ∈ cs, cl ∈ cs_root)
-    (hbp : Bytes.RepAddressRef addrTy h b₀ bp)
+    (hbp : RepAddress64Ref addrTy h b₀ bp)
     (ev : ObsFn W "Ingress::get_ci_cprj" [bp, .field 0, .field 0] h ptr h' cs)
     (hfresh : c.env.find? (c.κ (cprjAddr (ixAddr b₀) 0 0)) = none) :
     (∃ ci, CIPtrRep c.κ h' ptr ci) ∧

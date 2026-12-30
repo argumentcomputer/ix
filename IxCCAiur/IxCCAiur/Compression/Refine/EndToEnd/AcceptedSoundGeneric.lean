@@ -52,13 +52,13 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.AcceptedSoundGeneric
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.VerifyBytesPinnedWeak
-open CertiFri.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
-open CertiFri.P3.GoldilocksExt3 (starkModel)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
+open Cryptix.CertiFRI.P3.GoldilocksExt3 (starkModel)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
@@ -200,7 +200,7 @@ theorem childResult_weakAccepted {ap : AllowedParams} {ad : Digest32Words} {c : 
         familyGateWeak (aiurProfile k) k proofMessagesBytes c = true ∧
         batchPolicyOk k (proofMessagesBytes c.2.2) c.2.2 = true ∧
         (kind = 1 → checkEntry ap.aggrIdx c = true) ∧
-        (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+        (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
           c.1 c.2.1 (proofMessagesBytes c.2.2) c.2.2 = true) := by
   have hkeq : c.1 = encodeKey k := (encodeKey_of_decodeKey hk).symm
   obtain ⟨kind, dig, hcl, hfam⟩ := ChildResult.family h hkeq hk hr
@@ -232,7 +232,7 @@ theorem generic_child_weakAccepted {source : Generic.Source Fp} {entry : String}
             familyGateWeak (aiurProfile k) k proofMessagesBytes c = true ∧
             batchPolicyOk k (proofMessagesBytes c.2.2) c.2.2 = true ∧
             (kind = 1 → checkEntry ap.aggrIdx c = true) ∧
-            (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+            (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
               c.1 c.2.1 (proofMessagesBytes c.2.2) c.2.2 = true) :=
   fun c hc _ _ hk hr => childResult_weakAccepted (children_of_execution exec whole c hc) hk hr
 
@@ -255,7 +255,7 @@ theorem generic_child_weakAccepted_of_sizeLt {ap : AllowedParams} {ad dig : Dige
     familyGateWeak (aiurProfile k) k proofMessagesBytes c = true ∧
     batchPolicyOk k (proofMessagesBytes c.2.2) c.2.2 = true ∧
     (kind = 1 → checkEntry ap.aggrIdx c = true) ∧
-    (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+    (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
       c.1 c.2.1 (proofMessagesBytes c.2.2) c.2.2 = true := by
   simp only [checkChildKey, hk, Bool.and_eq_true, Bool.not_eq_true'] at hchk
   obtain ⟨⟨⟨⟨hkey, hunseg⟩, hwt⟩, hbounds⟩, hclaimLen⟩ := hchk
@@ -332,7 +332,7 @@ theorem generic_child_weakAccepted_rangeJoin {source : Generic.Source Fp} {entry
             familyGateWeak (aiurProfile k) k proofMessagesBytes c = true ∧
             batchPolicyOk k (proofMessagesBytes c.2.2) c.2.2 = true ∧
             (kind = 1 → checkEntry ap.aggrIdx c = true) ∧
-            (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+            (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
               c.1 c.2.1 (proofMessagesBytes c.2.2) c.2.2 = true) := by
   have hnw : ¬ WholeBatch s := by simp [WholeBatch, hs]
   obtain ⟨_, hfacts⟩ := nonWholeBatch_shape_of_execution exec hnw
@@ -360,7 +360,7 @@ theorem generic_child_weakAccepted_rangeRoot_left {source : Generic.Source Fp} {
         batchPolicyOk k (proofMessagesBytes (childNode s.child0).2.2)
           (childNode s.child0).2.2 = true ∧
         (kind = 1 → checkEntry ap.aggrIdx (childNode s.child0) = true) ∧
-        (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+        (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
           (childNode s.child0).1 (childNode s.child0).2.1
           (proofMessagesBytes (childNode s.child0).2.2) (childNode s.child0).2.2 = true) := by
   have hnw : ¬ WholeBatch s := by simp [WholeBatch, hs]
@@ -961,7 +961,7 @@ theorem generic_aggr_relativized_pcd_bits_123
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier

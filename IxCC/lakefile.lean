@@ -11,13 +11,8 @@ package «ix-cc» where
         "-lleanshared_2", "-lleanshared_1", "-lInit_shared"]
     | none => #[]
 
-/- Blake3. IxCC imports only its pure Lean `Blake3.Pure` (every address IxCC
-computes is pure BLAKE3); the trust ledger refuses an import of the package's
-Rust or C backend. Keep this revision in lockstep with ix's (`../lakefile.lean`),
-the repository flake's `blake3-lean` input and `lake-manifest.json`. -/
-require Blake3 from git
-  "https://github.com/argumentcomputer/Blake3.lean" @
-  "3f8b805614a0bae1c033469ff893a8f0ee85f601"
+/- Content hashing uses the pure-`Init` `IxCC.Crypto.B2M16` module (`64 B`
+`BLAKE2b-512` `B2M16`, zero external dependencies). `Blake3` is retired. -/
 
 /- Ix's certified-kernel package (`IxCK/`, no dependencies, no Rust). Its
 pure Ixon v5 codec (`IxCK.Ixon.Canonical`) is imported by the ingress wire
@@ -40,6 +35,13 @@ require «ix-ck» from "../IxCK"
 @[default_target]
 lean_lib IxCC where
   roots := #[`IxCC]
+
+/- Self-hosted 32-stage decoupled pure-Ix compiler modules (`IxCC.Bootstrap.SelfHost.*`),
+kept as a separate library target so core `IxCC`/`ixcc` builds remain lean while every
+on-disk module under `IxCC/IxCC/Bootstrap/SelfHost/` is audited by `check-build-graph`
+and `check-trusted-externs`. -/
+lean_lib IxCCSelfHost where
+  roots := #[`IxCC.Bootstrap.SelfHost]
 
 /- The compiler: `ixcc compile CLOSURE.ixe --equations EQ.json
 --root NAME -o OUT.o` runs ingress, `produce` and `Recheck.run` and writes the
@@ -66,6 +68,7 @@ program build imports either
 closures by the required check `ixcc-grounding`. -/
 lean_lib IxCCGrounding where
   roots := #[`IxCCGrounding]
+  moreLeancArgs := #["-O0"]
 
 /- The target statements (`IxCCCorrect`): the public claim, the proposition
 `Correct` an accepted argument has to establish about a shipped file, the two
@@ -77,6 +80,7 @@ a shared program imports it (`check-build-graph`). Built, with its axiom fence
 grounding library's build. -/
 lean_lib IxCCCorrect where
   roots := #[`IxCCCorrect]
+  moreLeancArgs := #["-O0"]
 
 /- The proof-producing translator (docs/certification-design.md, CD3): the relation between Lean
 values and SrcEval values, the lemmas that evaluate SrcEval one rule at a time, and the
@@ -97,6 +101,25 @@ the compiler and the compiler imports the library: the production library (`IxCC
 lean_lib IxMP where
   roots := #[`IxMP]
   globs := #[.andSubmodules `IxMP]
+
+/- IxFP, the single-carrier deterministic IEEE-754 and ML floating-point library (`IxFP/`):
+its specification `IxFP.Spec` imports nothing beyond Lean's `Init` (checked at build time by
+`IxCCTests.Fences.IxFPGuards`); the word layer `IxFP.Word` provides pure `UInt64`/`UInt32`
+SoftFloat proved equivalent to `IxFP.Spec`; `IxFP.Transcendental` provides branchless pure-Lean
+FMA polynomials and CORE-MATH `expf`; and `IxFP.Bridge` aligns bit patterns and `TensorDType`
+codes with `IxCC` and `crates/ixon/src/tensor_blob.rs`. Every module under `IxFP/` is built
+with it. -/
+lean_lib IxFP where
+  roots := #[`IxFP]
+  globs := #[.andSubmodules `IxFP]
+
+/- IxNN, the deterministic batch-invariant neural-network kernel and proof library (`IxNN/`):
+built directly over `IxFP` (zero Mathlib, zero duplicate float carrier), proving bit-exact
+batch/thread/chunk/prefix-cache invariance and whole-net finiteness for argument-carrying
+`ELF64 || E9 09` (`fpContract = 0x01`) executables. Every module under `IxNN/` is built with it. -/
+lean_lib IxNN where
+  roots := #[`IxNN]
+  globs := #[.andSubmodules `IxNN]
 
 lean_exe «translate-dump» where
   root := `IxCCTranslate.Tools.DumpMain
@@ -304,6 +327,12 @@ lean_exe «tests-kernel-front» where
 lean_exe «tests-soundness» where
   root := `IxCCTests.Soundness.Main
 
+/- Compiled native runner for `#guard` and `#eval` suites migrated out of production `IxCC`,
+`IxCCTests.Checks`, and `IxCCTests.Own.Plain.Suite`. -/
+lean_exe «tests-guards» where
+  root := `IxCCTests.GuardsMain
+  moreLinkArgs := if System.Platform.isLinux then #["-Wl,--gc-sections"] else #[]
+
 /- The IxMP harness: certified-route build with `verify-exe`, the differential test against the
 `Nat` and GMP twins, timing against GMP, and IR dumps, for `benchmarks/fixtures/ixmp-*`. -/
 lean_exe «tests-ixmp» where
@@ -396,6 +425,33 @@ lean_exe «check-tools-tests» where
 
 lean_exe «check-build-graph» where
   root := `IxCCTests.Scripts.CheckBuildGraph
+
+/- Standalone zero-Rust verifier executables (`IxCC.Verifiers.*`).
+Keeping them as standalone `lean_exe` targets keeps `IxCK` (imported by
+`IxCC.Verifiers.IxckVerifySelfHost`) outside the `IxCC` production library closure. -/
+lean_exe «verify-black-quartz» where
+  root := `IxCC.Verifiers.BlackQuartzMain
+
+lean_exe «verify-certifri-v7» where
+  root := `IxCC.Verifiers.CertiFriV7Main
+
+lean_exe «verify-exe-arg» where
+  root := `IxCC.Verifiers.ExeArgMain
+
+lean_exe «verify-ixck-self-host» where
+  root := `IxCC.Verifiers.IxckVerifyMain
+
+lean_exe «verify-ixon» where
+  root := `IxCC.Verifiers.IxonMain
+
+lean_exe «verify-recheck-self-host» where
+  root := `IxCC.Verifiers.RecheckMain
+
+lean_exe «emit-con-ix» where
+  root := `IxCC.X86.Exe.Thread.ConIxNativeElf
+
+lean_exe «verify-con-ix» where
+  root := `IxCC.Verifiers.ConIxMain
 
 /- Admission census over an Ixon v4 closure: first rejecting stage per constant. -/
 lean_exe census where

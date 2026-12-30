@@ -149,7 +149,7 @@ def IGroup.ofLayout (g : Optimized.Grouping.Layout F) : IGroup F where
   constraints := g.constraints
   receive := g.receive
   sends := g.sends.map fun s => (s.enable, s.args)
-  members := g.members.map fun m => ⟨m.name, m.columns, m.selector, m.writes⟩
+  members := g.members.map fun m => ⟨m.name, m.columns, m.selector, m.writes ++ m.sharedWrites⟩
 
 theorem putGroup_eq (g : Optimized.Grouping.Layout F) :
     putGroup encode g = putIGroup encode (IGroup.ofLayout g) := by

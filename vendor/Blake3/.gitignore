@@ -1,0 +1,10 @@
+# Lean
+/.lake
+
+# Rust
+**/target
+
+# Nix
+result*
+.direnv/
+

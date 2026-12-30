@@ -2,7 +2,7 @@ module
 
 public import Ix.Ixon
 public import Ix.Ixon.ReduceUniverse
-public import Batteries.Recycling.RBTree.Basic
+public import RBTree.Basic
 
 /-!
 Universe-level canonicalization (canonicity §10.6).

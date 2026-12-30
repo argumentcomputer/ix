@@ -259,8 +259,11 @@ private theorem cdtScan_aux_eq (t : UInt16) (hT : t.toNat < 32768) :
 theorem cdtScan_eq_cdtCount {t : UInt16} (hT : t.toNat < 32768) :
     cdtScan t = UInt16.ofNat (cdtCount t) := by
   unfold cdtScan cdtCount
-  have hall : ∀ x ∈ cdtTable, x.toNat < 32768 := by decide
-  have hlen : 0 + cdtTable.length < 65536 := by decide
+  have hall : ∀ x ∈ cdtTable, x.toNat < 32768 := by
+    intro x hx
+    simp only [cdtTable, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  have hlen : 0 + cdtTable.length < 65536 := by simp [cdtTable]
   simpa using cdtScan_aux_eq t hT cdtTable 0 hall hlen
 
 /-- Exact specification of `sampleCdt1344`: signed threshold count in `cdtTable` mod `2^16`. -/

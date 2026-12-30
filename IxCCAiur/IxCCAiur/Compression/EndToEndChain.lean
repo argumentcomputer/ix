@@ -4263,11 +4263,11 @@ section AxiomFences
 #print axioms loweredStark_compressGL_stage2_sound_bls12381
 
 -- Section 3: Lowered-STARK → Key-Bound KzgPacked & Optimal Ate PairingCheck (BN254 & BLS12-381)
-/-- info: 'IxCCAiur.Compression.EndToEndChain.kzg_policyDigest_binds_for_or_collision' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.EndToEndChain.kzg_policyDigest_binds_for_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms kzg_policyDigest_binds_for_or_collision
 
-/-- info: 'IxCCAiur.Compression.EndToEndChain.kzg_policyDigest_binds_or_collision' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Compression.EndToEndChain.kzg_policyDigest_binds_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms kzg_policyDigest_binds_or_collision
 

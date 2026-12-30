@@ -1847,7 +1847,6 @@ def runAnnotatedCompileSuite : IO (Array String) := do
             errs := errs.push "surface contracts: strip/apply roundtrip changed serialized bytes"
   | .ok (out, .refused) =>
     errs := errs.push s!"surface contracts (finalized): refused: {Ix.CompileM.recordedFailures out.failures.toMap}"
-  | .ok (_, .written ..) => errs := errs.push "surface contracts (finalized): unexpected streaming write"
   | .ok (_, .failed e) => errs := errs.push s!"surface contracts (finalized): finalization failed: {e}"
   -- Post-binder-data (`.post`: finalized without binder data, then `BinderData.apply`, which
   -- re-addresses the records in place) must be refused by the mode check of the finalized artifact:
@@ -1858,9 +1857,10 @@ def runAnnotatedCompileSuite : IO (Array String) := do
   match ← Ix.CompileM.compileAndFinalize senv posConsts 2 false
       (binderData := .post) (modeCheck := Ix.ModeCheck.checkArtifact) with
   | .ok (_, .failed e) =>
-    unless hasSubstr e "is not pinned to the committed default table" do
-      errs := errs.push s!"surface contracts (.post): expected the pinned-prelude refusal, got: {e}"
-  | .ok (_, .done ..) | .ok (_, .written ..) =>
+    unless hasSubstr e "is not pinned to the committed default table" ||
+        hasSubstr e "a published role name is not at its role's address in the role table" do
+      errs := errs.push s!"surface contracts (.post): expected the pinned-prelude / role-binding refusal, got: {e}"
+  | .ok (_, .done ..) =>
     errs := errs.push "surface contracts (.post): a re-addressed prelude was finalized and accepted"
   | .ok (out, .refused) =>
     errs := errs.push s!"surface contracts (.post): refused: {Ix.CompileM.recordedFailures out.failures.toMap}"

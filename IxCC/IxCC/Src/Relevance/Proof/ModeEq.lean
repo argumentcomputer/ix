@@ -724,6 +724,7 @@ private theorem headReadsWith_eq (hme : Program.ModeEq p₀ p) (h : Head) (i : N
       dsimp only
       decl_me p₀ p hme r <;> rfl
     · rfl
+  | word w op => cases w <;> cases op <;> rfl
   | array op => cases op <;> rfl
   | limb op => cases op <;> rfl
   | _ => rfl

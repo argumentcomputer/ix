@@ -238,15 +238,15 @@ theorem ctorOuts_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have e_sort : Heap.Extends m_chk native.before := native.initialToShape
   have e_ctor : Heap.Extends m_chk shape.ctorBefore :=
     native.initialToShape.trans shape.initial_to_ctors
   have ctorRun₀ := shape.ctorRun
-  have hbRepCtor : Bytes.RepAddressRef Core.addrTy shape.ctorBefore b blkPtr :=
-    Bytes.repAddressRef_heapMono₂ Core.addrTy e_ctor hb_rep
+  have hbRepCtor : RepAddress64Ref Core.addrTy shape.ctorBefore b blkPtr :=
+    repAddress64Ref_heapMono₂ Core.addrTy e_ctor hb_rep
   have hblockB : recordOf E (Core.ixAddr b) = some cb := by
     rw [hb_eq]
     exact hblockE
@@ -608,7 +608,7 @@ theorem ctorOuts_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
   exact Decl.check_positivity_later_spec (c := Ingress.traceRecordCtx ⟨E, env, t, some n⟩ cs_chk)
     (by rw [hnP]; omega) (hraw_at env).2 (hraw_at env).1 (hg_chk.sub hsub2)
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
+    (repAddress64Ref_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
 
 end IxVM.Refinement.Typing

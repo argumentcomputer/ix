@@ -2,8 +2,8 @@ import IxCCAiur.Compression.Refine.EndToEnd.SegFirstHopE2E
 import IxCCAiur.Compression.Refine.EndToEnd.MatchesOfBEq
 import Ix.Cert.ProgramBridge.SegOuterLinkKey
 import Ix.Cert.ProgramBridge.SegOuterProfile
-import CertiFriProofs.P3.KeyCanonical
-import CertiFriProofs.P3.FixedKeygenEq
+import CryptixProofs.CertiFRI.P3.KeyCanonical
+import CryptixProofs.CertiFRI.P3.FixedKeygenEq
 
 /-!
 # The shipped segmented first hop, from what a run computes (`Refine.EndToEnd.ShippedSegFirstHopE2E`)
@@ -39,13 +39,13 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.SegFirstHopE2E
 
 open Aiur
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Encoding (keyedDigest)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Encoding (keyedDigest)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (callableIndexFast callableIndexFast_eq)
@@ -233,12 +233,12 @@ theorem segPinnedKey_run_keyedDigest {P : Profile} {pre : Preset} {balance plain
     (hkc : P.keyChecksPinnedImported pre vkBytes T balance plain = true) :
     encodeKey (keyWith key ((keygenRoot sys T).run keyedDigest)) = vkBytes := by
   obtain ⟨k', sys', hdec', hsys', -, -, -, hroot, -⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
-  rw [CertiFri.P3.FixedKeygenEq.run_keygenRoot,
-    CertiFri.P3.VerifyBytesPinnedImported.keyWith_eq_self hroot]
-  exact CertiFri.P3.Wire.encodeKey_of_decodeKey hdec
+  rw [Cryptix.CertiFRI.P3.FixedKeygenEq.run_keygenRoot,
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedImported.keyWith_eq_self hroot]
+  exact Cryptix.CertiFRI.P3.Wire.encodeKey_of_decodeKey hdec
 
 /-- **The key bytes of the segmented hop are the key of its specification at keyed BLAKE3.** -/
 theorem CompressWrapSegPinnedHop.toStated_pinnedKey (h : CompressWrapSegPinnedHop) :

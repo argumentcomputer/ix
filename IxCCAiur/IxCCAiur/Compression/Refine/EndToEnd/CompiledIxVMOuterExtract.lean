@@ -75,23 +75,23 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch
    compactSingleOf decodeKey_encodeKey)
-open CertiFri.P3.ByteFaithful (ZkSingleAttempt)
+open Cryptix.CertiFRI.P3.ByteFaithful (ZkSingleAttempt)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStarkRefinement
-  (packDigest8 address_blake3Pure_size packDigest8_inj certifri_blake3_eq_address_blake3Pure)
+  (packDigest8V05 addressV05_blake3Pure_size packDigest8V05_inj certifri_blake3_eq_address_blake3Pure)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp callableIndexFast)
@@ -277,7 +277,7 @@ theorem outerTransparent_outcome_accepts_implies_true
     {Pf : Profile} {kO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (hdec : ∀ d, decodeKey (encodeKey (keyWith kO d)) = some (keyWith kO d))
     (hsys : ∀ d, (keyWith kO d).toSystem = some (sysO.withFixedCommit d))
-    {verifyM : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {verifyM : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf kO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -508,7 +508,7 @@ the outer preamble satisfies `OuterMirrorLenientHolds`, AND for every target `(a
 the outer preamble (`batchClaimsFp pre = [1 :: recursionEntryIndex :: (a ++ b)]`), the extracted
 inner `ByteNode` `innerRoot = (kb, cb, pb)` satisfies:
 - `kb.size < 2^64`, `cb.size < 2^64`,
-- `packDigest8 (Address.blake3Pure kb) = a`, `packDigest8 (Address.blake3Pure cb) = b`,
+- `packDigest8V05 (AddressV05.blake3Pure kb) = a`, `packDigest8V05 (AddressV05.blake3Pure cb) = b`,
 - whenever `cb.size < 2^35`, `verifyMultiStarkProofPureF fuel sd cd kb cb pb = 1` with `(sd, cd)`
   matching `(a, b)`. -/
 def OuterCompactStepWitnessed
@@ -519,8 +519,8 @@ def OuterCompactStepWitnessed
     batchClaimsFp (preambleOf cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)] →
     innerRoot.1.size < 2 ^ 64 ∧ innerRoot.2.1.size < 2 ^ 64 ∧
-    packDigest8 (_root_.Address.blake3Pure innerRoot.1) = a ∧
-    packDigest8 (_root_.Address.blake3Pure innerRoot.2.1) = b ∧
+    packDigest8V05 (_root_.AddressV05.blake3Pure innerRoot.1) = a ∧
+    packDigest8V05 (_root_.AddressV05.blake3Pure innerRoot.2.1) = b ∧
     (innerRoot.2.1.size < 2 ^ 35 →
       ∃ (fuel : Nat) (sd cd : StarkWire.Digest32Words),
         digest8OfWords sd = a ∧ digest8OfWords cd = b ∧
@@ -564,27 +564,27 @@ theorem outerCompactStepWitnessed_knownTarget
     {vk₀ cb₀ : ByteArray} (hcb₀ : cb₀.size < 2 ^ 35)
     (hcl : batchClaimsFp (preambleOf cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (packDigest8 (_root_.Address.blake3Pure vk₀)) ++
-         List.ofFn (packDigest8 (_root_.Address.blake3Pure cb₀)))]) :
+        (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure vk₀)) ++
+         List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure cb₀)))]) :
     (innerRoot.1 = vk₀ ∧ innerRoot.2.1 = cb₀ ∧
       ∃ (fuel : Nat) (sd cd : StarkWire.Digest32Words),
-        digest8OfWords sd = packDigest8 (_root_.Address.blake3Pure vk₀) ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure cb₀) ∧
+        digest8OfWords sd = packDigest8V05 (_root_.AddressV05.blake3Pure vk₀) ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes vk₀.data.toList)
           (WireBridge.ofBytes cb₀.data.toList)
           (WireBridge.ofBytes innerRoot.2.2.data.toList) = 1) ∨
-    (∃ x : ByteArray, x ≠ vk₀ ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure vk₀) ∨
-    (∃ x : ByteArray, x ≠ cb₀ ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb₀) := by
+    (∃ x : ByteArray, x ≠ vk₀ ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vk₀) ∨
+    (∃ x : ByteArray, x ≠ cb₀ ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb₀) := by
   obtain ⟨hkb, hcb, hka, hcbB, hacc⟩ := hw.2 _ _ hcl
   by_cases hvkEq : innerRoot.1 = vk₀
   · by_cases hcbEq : innerRoot.2.1 = cb₀
     · rw [hvkEq, hcbEq] at hacc
       exact Or.inl ⟨hvkEq, hcbEq, hacc hcb₀⟩
     · exact Or.inr (Or.inr ⟨innerRoot.2.1, hcbEq,
-        packDigest8_inj (address_blake3Pure_size _) (address_blake3Pure_size _) hcbB⟩)
+        packDigest8V05_inj (addressV05_blake3Pure_size _) (addressV05_blake3Pure_size _) hcbB⟩)
   · exact Or.inr (Or.inl ⟨innerRoot.1, hvkEq,
-      packDigest8_inj (address_blake3Pure_size _) (address_blake3Pure_size _) hka⟩)
+      packDigest8V05_inj (addressV05_blake3Pure_size _) (addressV05_blake3Pure_size _) hka⟩)
 
 /-- **Concrete extracted child witness for a `CompressWrap`/`FixedHop` statement-root hop:**
 `bn = (kb, cb, pb)` hashes under `"ix/compress-wrap/v1\0"` to `stmtDig`, passes `readSystem` and
@@ -626,63 +626,63 @@ theorem compressWrapNodeWitnesses_iff_lenient {stmtDig : Digest8} :
     rw [← hsd, ← hcd] at hp
     exact ⟨fuel, pb, hp⟩
 
-private theorem addr_eq_of_hash_eq {a b : _root_.Address} (h : a.hash = b.hash) : a = b := by
-  cases a; cases b; exact congrArg _root_.Address.mk h
+private theorem addr_eq_of_hash_eq {a b : _root_.AddressV05} (h : a.hash = b.hash) : a = b := by
+  cases a; cases b; exact congrArg _root_.AddressV05.mk h
 
 /-- **Known-target unchaining directly on an extracted `ByteNode` (`CompressWrapNodeWitnesses`):**
 when `bn` witnesses `compressWrapStmtDigest vkDig₀ cb₀` (`vkDig₀.size = 32`, `cb₀.size < 2^35`),
-EITHER `bn` has exact VK digest `(Address.blake3Pure bn.1).hash = vkDig₀`, exact claims bytes
+EITHER `bn` has exact VK digest `(AddressV05.blake3Pure bn.1).hash = vkDig₀`, exact claims bytes
 `bn.2.1 = cb₀`, and passes `verifyMultiStarkProofPureF = 1`, OR a concrete target-scoped 256-bit
 BLAKE3 second-preimage collision `CompressWrapStatementSecondPreimage vkDig₀ cb₀` exists! -/
 theorem compressWrapNodeWitnesses_knownTarget {vkDig₀ cb₀ : ByteArray} {bn : ByteNode}
     (hvk32 : vkDig₀.size = 32) (hcb₀ : cb₀.size < 2 ^ 35)
     (hw : CompressWrapNodeWitnesses (compressWrapStmtDigest vkDig₀ cb₀) bn) :
     (bn.1.size < 2 ^ 64 ∧
-      (_root_.Address.blake3Pure bn.1).hash = vkDig₀ ∧
+      (_root_.AddressV05.blake3Pure bn.1).hash = vkDig₀ ∧
       bn.2.1 = cb₀ ∧
       ∃ (fuel : Nat) (sd cd : StarkWire.Digest32Words),
-        digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure cb₀) ∧
+        digest8OfWords sd = packDigest8V05 ⟨vkDig₀⟩ ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes bn.1.data.toList)
           (WireBridge.ofBytes cb₀.data.toList)
           (WireBridge.ofBytes bn.2.2.data.toList) = 1) ∨
     CompressWrapStatementSecondPreimage vkDig₀ cb₀ := by
   obtain ⟨hkb, hcb, hstmt, _, _, _, hacc⟩ := hw
-  let kd := (_root_.Address.blake3Pure bn.1).hash
-  let cdB := (_root_.Address.blake3Pure bn.2.1).hash
+  let kd := (_root_.AddressV05.blake3Pure bn.1).hash
+  let cdB := (_root_.AddressV05.blake3Pure bn.2.1).hash
   let p' := compressWrapStatementDomain ++ kd ++ cdB
-  let p₀ := compressWrapStatementDomain ++ vkDig₀ ++ (_root_.Address.blake3Pure cb₀).hash
-  have hstmt' : packDigest8 (_root_.Address.blake3Pure p') =
-      packDigest8 (_root_.Address.blake3Pure p₀) := by
+  let p₀ := compressWrapStatementDomain ++ vkDig₀ ++ (_root_.AddressV05.blake3Pure cb₀).hash
+  have hstmt' : packDigest8V05 (_root_.AddressV05.blake3Pure p') =
+      packDigest8V05 (_root_.AddressV05.blake3Pure p₀) := by
     rw [← digest8OfWords_computeStatementDigest_eq bn.1 bn.2.1 hkb hcb]
     exact hstmt
-  have hpHash : _root_.Address.blake3Pure p' = _root_.Address.blake3Pure p₀ :=
-    packDigest8_inj (address_blake3Pure_size p') (address_blake3Pure_size p₀) hstmt'
+  have hpHash : _root_.AddressV05.blake3Pure p' = _root_.AddressV05.blake3Pure p₀ :=
+    packDigest8V05_inj (addressV05_blake3Pure_size p') (addressV05_blake3Pure_size p₀) hstmt'
   by_cases hpEq : p' = p₀
   · have hlist :
         Ix.Cert.AiurCompression.compressWrapPreimage kd.data.toList cdB.data.toList =
         Ix.Cert.AiurCompression.compressWrapPreimage vkDig₀.data.toList
-          (_root_.Address.blake3Pure cb₀).hash.data.toList := by
+          (_root_.AddressV05.blake3Pure cb₀).hash.data.toList := by
       have h := congrArg (fun b : ByteArray => b.data.toList) hpEq
       simpa only [p', p₀, ByteArray.data_append, Array.toList_append,
         compressWrapStatementDomain_toList, Ix.Cert.AiurCompression.compressWrapPreimage] using h
     have hkdLen : kd.data.toList.length = 32 := by
-      rw [Array.length_toList]; exact address_blake3Pure_size bn.1
+      rw [Array.length_toList]; exact addressV05_blake3Pure_size bn.1
     have hvkLen : vkDig₀.data.toList.length = 32 := by
       rw [Array.length_toList]; exact hvk32
     obtain ⟨hkList, hcList⟩ :=
       Ix.Cert.AiurCompression.compressWrapPreimage_injective hkdLen hvkLen hlist
-    have hkdEq : (_root_.Address.blake3Pure bn.1).hash = vkDig₀ :=
+    have hkdEq : (_root_.AddressV05.blake3Pure bn.1).hash = vkDig₀ :=
       ByteArray.ext (Array.toList_inj.mp hkList)
-    have hcdEq : (_root_.Address.blake3Pure bn.2.1).hash = (_root_.Address.blake3Pure cb₀).hash :=
+    have hcdEq : (_root_.AddressV05.blake3Pure bn.2.1).hash = (_root_.AddressV05.blake3Pure cb₀).hash :=
       ByteArray.ext (Array.toList_inj.mp hcList)
     by_cases hcbEq : bn.2.1 = cb₀
     · obtain ⟨fuel, sd, cd, hsd, hcd, hp⟩ := hacc (hcbEq ▸ hcb₀)
-      have hsda : digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ := by
+      have hsda : digest8OfWords sd = packDigest8V05 ⟨vkDig₀⟩ := by
         rw [← hsd, ← WireBridge.packDigest8_blake3Pure_eq bn.1 hkb]
-        exact congrArg packDigest8 (addr_eq_of_hash_eq hkdEq)
-      have hcdb : digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure cb₀) := by
+        exact congrArg packDigest8V05 (addr_eq_of_hash_eq hkdEq)
+      have hcdb : digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) := by
         rw [← hcd, ← WireBridge.packDigest8_blake3Pure_eq bn.2.1 hcb, hcbEq]
       rw [hcbEq] at hp
       exact Or.inl ⟨hkb, hkdEq, hcbEq, fuel, sd, cd, hsda, hcdb, hp⟩
@@ -750,7 +750,7 @@ concrete target-scoped 256-bit BLAKE3 second-preimage collision
 def MidHopStepWitnessed (pin : OuterHopPin) (bn childBn : ByteNode) : Prop :=
   ∀ (prevVk prevCb : ByteArray),
     prevVk.size = 32 → prevCb.size < 2 ^ 35 →
-    outerHopPinClaimsBytes pin prevVk (CertiFri.P3.blake3 prevCb) = some bn.2.1 →
+    outerHopPinClaimsBytes pin prevVk (Cryptix.CertiFRI.P3.blake3 prevCb) = some bn.2.1 →
     CompressWrapNodeWitnesses (compressWrapStmtDigest prevVk prevCb) childBn ∨
       CompressWrapStatementSecondPreimage prevVk prevCb
 
@@ -759,18 +759,18 @@ uniquely determines `compressWrapStmtDigest` and the lenient mirror holds on `bn
 theorem exists_midHopStepWitnessed_of_lenient (pin : OuterHopPin) {bn : ByteNode}
     (hMir : ∀ prevVk prevCb : ByteArray,
       prevVk.size = 32 → prevCb.size < 2 ^ 35 →
-      outerHopPinClaimsBytes pin prevVk (CertiFri.P3.blake3 prevCb) = some bn.2.1 →
+      outerHopPinClaimsBytes pin prevVk (Cryptix.CertiFRI.P3.blake3 prevCb) = some bn.2.1 →
       CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigest prevVk prevCb))
     (hUniq : ∀ prevVk₁ prevCb₁ prevVk₂ prevCb₂ : ByteArray,
       prevVk₁.size = 32 → prevCb₁.size < 2 ^ 35 →
       prevVk₂.size = 32 → prevCb₂.size < 2 ^ 35 →
-      outerHopPinClaimsBytes pin prevVk₁ (CertiFri.P3.blake3 prevCb₁) = some bn.2.1 →
-      outerHopPinClaimsBytes pin prevVk₂ (CertiFri.P3.blake3 prevCb₂) = some bn.2.1 →
+      outerHopPinClaimsBytes pin prevVk₁ (Cryptix.CertiFRI.P3.blake3 prevCb₁) = some bn.2.1 →
+      outerHopPinClaimsBytes pin prevVk₂ (Cryptix.CertiFRI.P3.blake3 prevCb₂) = some bn.2.1 →
       compressWrapStmtDigest prevVk₁ prevCb₁ = compressWrapStmtDigest prevVk₂ prevCb₂) :
     ∃ childBn : ByteNode, MidHopStepWitnessed pin bn childBn := by
   by_cases hEx : ∃ prevVk prevCb : ByteArray,
       prevVk.size = 32 ∧ prevCb.size < 2 ^ 35 ∧
-      outerHopPinClaimsBytes pin prevVk (CertiFri.P3.blake3 prevCb) = some bn.2.1
+      outerHopPinClaimsBytes pin prevVk (Cryptix.CertiFRI.P3.blake3 prevCb) = some bn.2.1
   · obtain ⟨vk₀, cb₀, hvk₀, hcb₀, hstep₀⟩ := hEx
     obtain ⟨childBn, hchild⟩ :=
       compressWrapNodeWitnesses_iff_lenient.mp (hMir vk₀ cb₀ hvk₀ hcb₀ hstep₀)
@@ -892,7 +892,7 @@ binds EVERY intermediate hop `hops 0 .. hops (m - 1)` AND the final hop `hops (F
    baked predecessor key `predKey` equals `(hops i.castSucc).vkBytes`. -/
 def ShippedHopsBindPins {m : ℕ} (kA : Key)
     (hops : Fin (m + 1) → ShippedNarrowHop) (pins : Fin m → OuterHopPin) : Prop :=
-  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = (pins i).vkDigest) ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = (pins i).vkDigest) ∧
   (∀ i : Fin m,
     match (pins i).tiling2Spec? with
     | some spec =>
@@ -921,7 +921,7 @@ theorem ShippedHopsBindPins.pin_vkDigest_size {m : ℕ} {kA : Key}
     (h : ShippedHopsBindPins kA hops pins) (i : Fin m) :
     (pins i).vkDigest.size = 32 := by
   rw [← h.1 i]
-  exact address_blake3Pure_size _
+  exact addressV05_blake3Pure_size _
 
 end KeyBindingAndActiveAggr
 
@@ -1063,7 +1063,7 @@ def OuterExtractedInnerFails {progA : Aiur.Modules.Program Fp}
         (∀ b : Digest8,
           batchClaimsFp (preambleOf cp) =
             [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-              (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
+              (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey kA))) ++
                List.ofFn b)] →
           (rootInner.1 = encodeKey kA ∧
             IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
@@ -1072,7 +1072,7 @@ def OuterExtractedInnerFails {progA : Aiur.Modules.Program Fp}
               preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf rootInner.2.1) value heap calls ∧
               execChildren calls (projectInnerCh ch l rootInner))) ∨
           (∃ x : ByteArray, x ≠ encodeKey kA ∧
-            _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA))) ∧
+            _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA))) ∧
         ¬ InnerFails (projectInnerCh ch) rootInner d l)
   | .inner _ => False
 
@@ -1120,7 +1120,7 @@ theorem not_outerExtractedInnerFails_of_valid
       ∀ b : Digest8,
         batchClaimsFp (preambleOf cp) =
           [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-            (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
+            (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey kA))) ++
              List.ofFn b)] →
         (rootInner.1 = encodeKey kA ∧
           IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
@@ -1129,7 +1129,7 @@ theorem not_outerExtractedInnerFails_of_valid
             preparedA.ObsFn Ix.Cert.Aggr.ixAggrEntry (argsOf rootInner.2.1) value heap calls ∧
             execChildren calls (projectInnerCh ch l rootInner))) ∨
         (∃ x : ByteArray, x ≠ encodeKey kA ∧
-          _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) := by
+          _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) := by
     intro b hcl
     obtain ⟨_, _, hka, _, _⟩ := hStep.2 _ b hcl
     by_cases hEq : rootInner.1 = encodeKey kA
@@ -1142,7 +1142,7 @@ theorem not_outerExtractedInnerFails_of_valid
       exact Or.inl ⟨hEq, hAggr, hNotVm,
         aggrWitnessedRelFor_active_of_isAggrNode hAggr hAggrWit⟩
     · exact Or.inr ⟨rootInner.1, hEq,
-        packDigest8_inj (address_blake3Pure_size _) (address_blake3Pure_size _) hka⟩
+        packDigest8V05_inj (addressV05_blake3Pure_size _) (addressV05_blake3Pure_size _) hka⟩
   have hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV
       (projectInnerCh ch) rootInner d l := by
     refine not_compiledIxVMVSetFullConsumerFails_of_valid hΩ
@@ -1293,11 +1293,11 @@ inductive ShippedFinalOnlyClaimWitness {m : ℕ} (hLast : ShippedNarrowHop)
       (hdecK : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
       (hacc : P.verifyCompactSingleBytesOf G (encodeKey (keyWith k d)) finalCp.1 finalCp.2 = true)
       (hclaim : outerClaimOkTiling2Checked spec true (List.ofFn pins) finalCp.1
-        (vkDig 0) (CertiFri.P3.blake3 (cb 0)) = true)
+        (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) = true)
       (hmatch : Tiling2ClaimSpecMatches hLast.toCompressWrapNarrowHop.base.S
         hLast.toCompressWrapNarrowHop.base.idOf R.root.channel 16 spec)
       (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-        (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))).map
+        (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))).map
           (Nat.cast : Nat → Fp))
   | zk
       {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : ZkKey} {d : Digest}
@@ -1309,26 +1309,26 @@ inductive ShippedFinalOnlyClaimWitness {m : ℕ} (hLast : ShippedNarrowHop)
       (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k d))
         finalCp.1 finalCp.2 = true)
       (hclaim : outerClaimOkTiling2Checked spec true (List.ofFn pins) finalCp.1
-        (vkDig 0) (CertiFri.P3.blake3 (cb 0)) = true)
+        (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) = true)
       (hmatch : Tiling2ClaimSpecMatches hLast.toCompressWrapNarrowHop.base.S
         hLast.toCompressWrapNarrowHop.base.idOf R.root.channel 16 spec)
       (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-        (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))).map
+        (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))).map
           (Nat.cast : Nat → Fp))
 
 /-- **Single-final-proof live claim bundle (`ShippedFinalOnlyLiveClaimHolds`):**
 only the SINGLE final proof `finalCp` is checked by `outerClaimOkTiling2Checked` against the static
 `m`-hop pin list `pins` and pinned inner aggregator VK digest
-`vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash` + inner claims `cb 0`. -/
+`vkDig 0 = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash` + inner claims `cb 0`. -/
 def ShippedFinalOnlyLiveClaimHolds {m : ℕ} (kA : Key) (hLast : ShippedNarrowHop)
     (finalCp : ByteArray × ByteArray) (pins : Fin m → OuterHopPin)
     (vkDig cb : Fin (m + 1) → ByteArray)
     (R : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base) : Prop :=
-  vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
+  vkDig 0 = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash ∧
   (∀ i : Fin m, (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin m, vkDig i.succ = (pins i).vkDigest) ∧
   (∀ i : Fin m,
-    outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+    outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
       some (cb i.succ)) ∧
   (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
   R.name = hLast.toCompressWrapNarrowHop.extName ∧
@@ -1343,11 +1343,11 @@ theorem ShippedFinalOnlyClaimWitness.batchClaimsFp_eq {m : ℕ} {hLast : Shipped
     {vkDig cb : Fin (m + 1) → ByteArray}
     (hvkStep : ∀ i : Fin m, vkDig i.succ = (pins i).vkDigest)
     (hcbStep : ∀ i : Fin m,
-      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
         some (cb i.succ))
     (w : ShippedFinalOnlyClaimWitness hLast finalCp pins R vkDig cb) :
-    HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
-      (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
+    HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
+      (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
     batchClaimsFp (hLast.toCompressWrapNarrowHop.preambleOf finalCp) =
       requestClaimRows hLast.toCompressWrapNarrowHop.base.S
         hLast.toCompressWrapNarrowHop.base.idOf R.root := by
@@ -1357,7 +1357,7 @@ theorem ShippedFinalOnlyClaimWitness.batchClaimsFp_eq {m : ℕ} {hLast : Shipped
       batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
         hdecK hacc hclaim hmatch
     have hdet := ((chainHopStatementsChecked_eq_some_iff (List.ofFn pins)
-      (vkDig 0) (CertiFri.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
+      (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
       (chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep)
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdet)
     simp only [↓reduceIte] at hargsEq
@@ -1369,7 +1369,7 @@ theorem ShippedFinalOnlyClaimWitness.batchClaimsFp_eq {m : ℕ} {hLast : Shipped
       batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk
         hw hrw hml hck hacc hclaim hmatch
     have hdet := ((chainHopStatementsChecked_eq_some_iff (List.ofFn pins)
-      (vkDig 0) (CertiFri.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
+      (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
       (chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep)
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdet)
     simp only [↓reduceIte] at hargsEq
@@ -1384,23 +1384,23 @@ holds iff a distinct second preimage exists for at least one fixed chain target:
 2. the pinned inner aggregator key `encodeKey kA`, or
 3. an intermediate hop verifying key `(hops j.castSucc).vkBytes` (`j : Fin m`).
 
-Unlike a closed existential `∃ x y, x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y`, no
+Unlike a closed existential `∃ x y, x ≠ y ∧ AddressV05.blake3Pure x = AddressV05.blake3Pure y`, no
 disjunct is provable by pigeonhole alone; every disjunct targets a concrete chain input. -/
 def MultiHopExtractSecondPreimage {m : ℕ}
     (hops : Fin (m + 1) → ShippedNarrowHop) (kA : Key)
     (vkDig cb : Fin (m + 1) → ByteArray) : Prop :=
   (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i)) ∨
   (∃ x : ByteArray, x ≠ encodeKey kA ∧
-    _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) ∨
+    _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) ∨
   (∃ (j : Fin m) (x : ByteArray), x ≠ (hops j.castSucc).vkBytes ∧
-    _root_.Address.blake3Pure x = _root_.Address.blake3Pure (hops j.castSucc).vkBytes)
+    _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (hops j.castSucc).vkBytes)
 
 /-- **Complete extracted `(m + 1)`-hop chain + inner aggregation soundness conclusion
 (`MultiHopExtractedChainValid`):**
 from ONLY the single final outer STARK proof at `n₀ = .finalHop ko finalCp`:
 1. `ShippedHopsBindPins kA hops pins` binds ALL `m + 1` hops (`hops 0 .. hops (m - 1)` + final hop)
-   to `pins 0 .. pins (m - 1)` and `kA`, with `vkDig 0 = (Address.blake3Pure (encodeKey kA)).hash`
-   and `∀ i : Fin m, (Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`,
+   to `pins 0 .. pins (m - 1)` and `kA`, with `vkDig 0 = (AddressV05.blake3Pure (encodeKey kA)).hash`
+   and `∀ i : Fin m, (AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ`,
 2. `HopChainValid`, `chainHopStatementsChecked`, and `tiling2ExpectedArgs` hold on `pins`,
 3. There exists an extracted inner aggregation root `rootInner : ByteNode` sitting at exact path
    `List.replicate (m + 1) 0` (`nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner)`),
@@ -1428,31 +1428,31 @@ def MultiHopExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp}
     (ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m))
     (n₀ : MultiHopExtractNode m) (d : ℕ) (l : Log ByteAns) : Prop :=
   ShippedHopsBindPins kA hops pins ∧
-  vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
-  HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
-    (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
-  chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
-    some (vkDig (Fin.last m), CertiFri.P3.blake3 (cb (Fin.last m))) ∧
-  tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
-    some (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))) ∧
+  vkDig 0 = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
+  HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
+    (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
+  chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
+    some (vkDig (Fin.last m), Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
+  tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
+    some (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))) ∧
   ∃ rootInner : ByteNode,
     nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner) ∧
     Valid l (.inner rootInner) ∧
     (((∀ i : Fin (m + 1),
         ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
           kb.size < 2 ^ 64 ∧
-          (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+          (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
           (∀ j : Fin m, i = j.succ → kb = (hops j.castSucc).vkBytes) ∧
           (i = 0 → kb = encodeKey kA) ∧
-          digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-          digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+          digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+          digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
           verifyMultiStarkProofPureF fuel sd cd
             (WireBridge.ofBytes kb.data.toList)
             (WireBridge.ofBytes (cb i).data.toList)
             (WireBridge.ofBytes pb.data.toList) = 1) ∧
       rootInner.1 = encodeKey kA ∧
-      (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+      (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
       rootInner.2.1 = cb 0 ∧
       IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
       (∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
@@ -1529,7 +1529,7 @@ private theorem multiHop_mid_unwind {m : ℕ} {progA : Aiur.Modules.Program Fp}
     {l : Log ByteAns} {vkDig cb : Fin (m + 1) → ByteArray}
     (hvkSz : ∀ i : Fin (m + 1), (vkDig i).size = 32)
     (hcbStep : ∀ i : Fin m,
-      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
         some (cb i.succ))
     (hcbSz : ∀ i : Fin (m + 1), (cb i).size < 2 ^ 35)
     (hwit : ∀ n, Valid l n → ¬ MultiHopExtractLeaf m kA kV n →
@@ -1543,14 +1543,14 @@ private theorem multiHop_mid_unwind {m : ℕ} {progA : Aiur.Modules.Program Fp}
         (((∀ j : Fin (m + 1), j.val ≤ k →
             ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
               kb.size < 2 ^ 64 ∧
-              (_root_.Address.blake3Pure kb).hash = vkDig j ∧
-              digest8OfWords sd = packDigest8 ⟨vkDig j⟩ ∧
-              digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb j)) ∧
+              (_root_.AddressV05.blake3Pure kb).hash = vkDig j ∧
+              digest8OfWords sd = packDigest8V05 ⟨vkDig j⟩ ∧
+              digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb j)) ∧
               verifyMultiStarkProofPureF fuel sd cd
                 (WireBridge.ofBytes kb.data.toList)
                 (WireBridge.ofBytes (cb j).data.toList)
                 (WireBridge.ofBytes pb.data.toList) = 1) ∧
-          (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+          (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
           rootInner.2.1 = cb 0) ∨
         (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i))) := by
   intro k
@@ -1565,7 +1565,7 @@ private theorem multiHop_mid_unwind {m : ℕ} {progA : Aiur.Modules.Program Fp}
     · simp [List.replicate, nodeAt, hch]
     · rcases hbn with hcbEq | hCol
       · have hstep0 : outerHopPinClaimsBytes (pins ⟨0, hk⟩) (vkDig 0)
-            (CertiFri.P3.blake3 (cb 0)) = some bn.2.1 := by
+            (Cryptix.CertiFRI.P3.blake3 (cb 0)) = some bn.2.1 := by
           rw [hcbEq]
           exact hcbStep ⟨0, hk⟩
         rcases hMid (vkDig 0) (cb 0) (hvkSz 0) (hcbSz 0) hstep0 with hCW | hCol
@@ -1592,11 +1592,11 @@ private theorem multiHop_mid_unwind {m : ℕ} {progA : Aiur.Modules.Program Fp}
       exact hn
     have hstepNext :
         (childBn.1.size < 2 ^ 64 ∧
-          (_root_.Address.blake3Pure childBn.1).hash = vkDig ⟨k' + 1, by omega⟩ ∧
+          (_root_.AddressV05.blake3Pure childBn.1).hash = vkDig ⟨k' + 1, by omega⟩ ∧
           childBn.2.1 = cb ⟨k' + 1, by omega⟩ ∧
           ∃ (fuel : Nat) (sd cd : StarkWire.Digest32Words),
-            digest8OfWords sd = packDigest8 ⟨vkDig ⟨k' + 1, by omega⟩⟩ ∧
-            digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb ⟨k' + 1, by omega⟩)) ∧
+            digest8OfWords sd = packDigest8V05 ⟨vkDig ⟨k' + 1, by omega⟩⟩ ∧
+            digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb ⟨k' + 1, by omega⟩)) ∧
             verifyMultiStarkProofPureF fuel sd cd
               (WireBridge.ofBytes childBn.1.data.toList)
               (WireBridge.ofBytes (cb ⟨k' + 1, by omega⟩).data.toList)
@@ -1604,7 +1604,7 @@ private theorem multiHop_mid_unwind {m : ℕ} {progA : Aiur.Modules.Program Fp}
         (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i)) := by
       rcases hbn with hcbEq | hCol
       · have hstep : outerHopPinClaimsBytes (pins ⟨k' + 1, hk⟩)
-            (vkDig ⟨k' + 1, by omega⟩) (CertiFri.P3.blake3 (cb ⟨k' + 1, by omega⟩)) =
+            (vkDig ⟨k' + 1, by omega⟩) (Cryptix.CertiFRI.P3.blake3 (cb ⟨k' + 1, by omega⟩)) =
             some bn.2.1 := by
           rw [hcbEq]
           exact hcbStep ⟨k' + 1, hk⟩
@@ -1650,7 +1650,7 @@ private theorem multiHop_extract_raw {m : ℕ} {progA : Aiur.Modules.Program Fp}
     {l : Log ByteAns} {ko : Digest} {finalCp : ByteArray × ByteArray} {d : ℕ}
     (hvkSz : ∀ i : Fin (m + 1), (vkDig i).size = 32)
     (hcbStep : ∀ i : Fin m,
-      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
         some (cb i.succ))
     (hcbSz : ∀ i : Fin (m + 1), (cb i).size < 2 ^ 35)
     (hRname : R.name = hLast.toCompressWrapNarrowHop.extName)
@@ -1669,14 +1669,14 @@ private theorem multiHop_extract_raw {m : ℕ} {progA : Aiur.Modules.Program Fp}
       (((∀ i : Fin (m + 1),
           ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
             kb.size < 2 ^ 64 ∧
-            (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-            digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-            digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+            (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+            digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+            digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
             verifyMultiStarkProofPureF fuel sd cd
               (WireBridge.ofBytes kb.data.toList)
               (WireBridge.ofBytes (cb i).data.toList)
               (WireBridge.ofBytes pb.data.toList) = 1) ∧
-        (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+        (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
         rootInner.2.1 = cb 0) ∨
       (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i))) := by
   have hRootVal : Valid l (.finalHop ko finalCp) := hall [] _ (Nat.zero_le _) rfl
@@ -1775,10 +1775,10 @@ theorem not_multiHopExtractedFails_of_valid
   obtain ⟨hvk0Eq, hpinSz, hvkStep, hcbStep, hcbSz, hRname, hRargs, hWitClaim⟩ := hLive
   have hvk0 : (vkDig 0).size = 32 := by
     rw [hvk0Eq]
-    exact address_blake3Pure_size _
+    exact addressV05_blake3Pure_size _
   have hvkSz := vkDig_size_32 hvk0 hpinSz hvkStep
   have hHopVkBind : ∀ i : Fin m,
-      (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ :=
+      (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ :=
     fun i => (hHopsPins.1 i).trans (hvkStep i).symm
   obtain ⟨hHopValid, hClaimsEq⟩ := hWitClaim.batchClaimsFp_eq hvkStep hcbStep
   have hChk := chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep
@@ -1806,14 +1806,14 @@ theorem not_multiHopExtractedFails_of_valid
   · have hNoStmt : ∀ i : Fin (m + 1), ¬ CompressWrapStatementSecondPreimage (vkDig i) (cb i) :=
       fun i hi => hCol (Or.inl ⟨i, hi⟩)
     have hNoKa : ∀ x : ByteArray,
-        (_root_.Address.blake3Pure x).hash = (_root_.Address.blake3Pure (encodeKey kA)).hash →
+        (_root_.AddressV05.blake3Pure x).hash = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash →
         x = encodeKey kA := by
       intro x hx
       by_contra hne
       exact hCol (Or.inr (Or.inl ⟨x, hne, addr_eq_of_hash_eq hx⟩))
     have hNoHop : ∀ (j : Fin m) (x : ByteArray),
-        (_root_.Address.blake3Pure x).hash =
-          (_root_.Address.blake3Pure (hops j.castSucc).vkBytes).hash →
+        (_root_.AddressV05.blake3Pure x).hash =
+          (_root_.AddressV05.blake3Pure (hops j.castSucc).vkBytes).hash →
         x = (hops j.castSucc).vkBytes := by
       intro j x hx
       by_contra hne
@@ -1879,7 +1879,7 @@ def SingleHopTransparentExtractConclusion
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
     fun cp => (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble
   InnerAggrKeyBound progA kA ∧
-  ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+  ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
         OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
     let specO := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
@@ -8010,7 +8010,7 @@ tampering with ANY intermediate hop `hops i.castSucc` VK or ANY `(pins i).vkDige
 theorem not_shippedHopsBindPins_of_tampered_pinDigest {m : ℕ} {kA : Key}
     {hops : Fin (m + 1) → ShippedNarrowHop} {pins : Fin m → OuterHopPin}
     (i : Fin m)
-    (hne : (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash ≠ (pins i).vkDigest) :
+    (hne : (_root_.AddressV05.blake3Pure (hops i.castSucc).vkBytes).hash ≠ (pins i).vkDigest) :
     ¬ ShippedHopsBindPins kA hops pins :=
   fun h => hne (h.1 i)
 
@@ -8099,11 +8099,11 @@ theorem outerExtractedInnerFails_of_not_isAggrNode
     {b : Digest8}
     (hcl : batchClaimsFp (preambleOf cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
+        (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey kA))) ++
          List.ofFn b)])
     (hNotAggr : ¬ IsAggrNode kA kV rootInner)
     (hNoCol : ¬ ∃ x : ByteArray, x ≠ encodeKey kA ∧
-      _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) :
+      _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) :
     OuterExtractedInnerFails preambleOf preparedA argsOf execChildren kA kV InnerFails
       Valid ch (.outer ko cp) d l := by
   rintro ⟨r', hch', -, -, hAct, -⟩
@@ -8166,7 +8166,7 @@ theorem not_multiHopExtractedChainValid_of_not_isAggrNode {m : ℕ}
   · exact hNoCol hCol
 
 /-- **Anti-Vacuity / Tamper Control 3M (`kA` is live in `MultiHopExtractedChainValid`):**
-tampering with `kA` so `vkDig 0 ≠ (Address.blake3Pure (encodeKey kA)).hash` refutes
+tampering with `kA` so `vkDig 0 ≠ (AddressV05.blake3Pure (encodeKey kA)).hash` refutes
 `MultiHopExtractedChainValid`. -/
 theorem not_multiHopExtractedChainValid_of_tampered_kA {m : ℕ}
     {progA : Aiur.Modules.Program Fp}
@@ -8179,7 +8179,7 @@ theorem not_multiHopExtractedChainValid_of_tampered_kA {m : ℕ}
     {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
     {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
     {n₀ : MultiHopExtractNode m} {d : ℕ} {l : Log ByteAns}
-    (hne : vkDig 0 ≠ (_root_.Address.blake3Pure (encodeKey kA)).hash) :
+    (hne : vkDig 0 ≠ (_root_.AddressV05.blake3Pure (encodeKey kA)).hash) :
     ¬ MultiHopExtractedChainValid hops pins preparedA argsOf execChildren kA kV vkDig cb
         InnerFails Valid ch n₀ d l :=
   fun h => hne h.2.1
@@ -8555,9 +8555,9 @@ end AxiomAuditFences
 1. `PcdCatalogVSetFails`, `PcdDynamicLinkVSetFails`, and `PcdLinkedCheckEnvVSetFails` are
    definitionally `PcdCompiledLeafShardedTopoFails`, so `hWf`, `hStep`, and `hDLTrace` are
    discharged unconditionally without dead binders.
-2. At the shipped `ixvm-c` dimensions (`rowCap = 2 ^ 39`, `inlined.functions.length = 2391`,
+2. At the shipped `ixvm-c` dimensions (`rowCap = 2 ^ 39`, `inlined.functions.length = 1710`,
    `maxExpandDepth = 5`, `fuelEraseMin = 4611686018427387903`, `constFold = true`,
-   `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`), `hClock`, `hDepthCap`, and
+   `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 29295387810463744`), `hClock`, `hDepthCap`, and
    `hHfuel` are discharged directly by `by decide`, mirroring `StreamDriverFixedE2E`.
 3. Every theorem below states all hypotheses explicitly (zero section `variable`s). -/
 
@@ -8620,7 +8620,7 @@ theorem not_pcdLinkedCheckEnvVSetFails_of_not_fullFails_uncond
 
 /-- **Pinned-Dimension Transparent 1-Hop `OuterCompact` Per-Chip Extraction Core** (`R19` K2 / G7):
 discharges `hClock`, `hDepthCap`, and `hHfuel` by `by decide` at the shipped `ixvm-c` dimensions
-(`rowCap = 2 ^ 39`, `2391`, `5`, `4611686018427387903`, `1`, `54`, `36791858088640512`). -/
+(`rowCap = 2 ^ 39`, `2335`, `3`, `4611686018427387903`, `1`, `54`, `36338859297996800`). -/
 theorem outerCompact_transparent_extract_innerFails_core_pinned_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {profile : String} {Pf : Profile} {pre : Preset}
@@ -8666,14 +8666,14 @@ theorem outerCompact_transparent_extract_innerFails_core_pinned_perChip
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -8744,14 +8744,14 @@ theorem outerCompact_zk_pinnedVk_extract_innerFails_core_pinned_perChip
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -8816,14 +8816,14 @@ theorem shipped_multihop_extract_innerFails_core_pinned_perChip
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
     (hImp : ∀ chI n₀ d l,
       ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
@@ -8880,14 +8880,14 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_pin
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     {profile : String} {Pf : Profile} {pre : Preset}
     (hP : outerProfile false profile = some Pf) (hpre : outerPreset profile = some pre)
     {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
@@ -8961,14 +8961,14 @@ theorem compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_dynamicLink_vset
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     {profile : String} {vkBytesO claims proof : ByteArray}
     {keyO : ZkKey} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (LO : OuterLink recursionSource recursionEntry keyO.key sysO TO recursionEntryIndex
@@ -9047,14 +9047,14 @@ theorem compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vs
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
       Ix.DynamicLink.LinkedCircuitEntry}
@@ -9122,14 +9122,14 @@ theorem compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pin
     (hfixedV : Pinned.noFixedOk kV = false)
     (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 2391)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
     {progA : Aiur.Modules.Program Fp}
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)

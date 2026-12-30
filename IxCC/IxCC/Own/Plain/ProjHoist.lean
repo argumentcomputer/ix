@@ -97,10 +97,10 @@ def hoistJpProg (P : Program) : Program :=
 
 /-! ## Stage 1B: Known-constructor `jp` case-inlining (`foldCaseJpProg`) -/
 
-/-- Extended `CtorEnv` binding allowing arity `0 .. 8` (including nullary enums like `Bool`/`Option.none`). -/
+/-- Extended `CtorEnv` binding allowing arity `0 .. 16` (including nullary enums and 16-field structs). -/
 def cenvBindAny (known : Lam.Known) (cenv : CtorEnv) (x : Var) (ci : CtorInfo) (es : List Arg) : CtorEnv :=
   let cenv1 := cenvKill cenv x
-  if !argsUseVar x es && es.length == ci.arity && ci.arity ≤ 8 &&
+  if !argsUseVar x es && es.length == ci.arity && ci.arity ≤ 16 &&
       ci.key != .arr && isNonNatCtor known ci then
     (x, ci, es) :: cenv1
   else cenv1
@@ -381,7 +381,7 @@ def findTopUnpackParamAux (known : Lam.Known) (cenv : CtorEnv) (j : JoinId) (nPa
     if usesVar p b then
       match inferJpCtor known j nParams idx cenv k with
       | some ci =>
-        if ci.arity ≥ 1 && ci.arity ≤ 4 && ci.key != .arr && isNonNatCtor known ci &&
+        if ci.arity ≥ 1 && ci.arity ≤ 16 && ci.key != .arr && isNonNatCtor known ci &&
             onlyDestructured p ci b && checkJmps known j nParams idx ci cenv k then
           some (idx, p, ci)
         else findTopUnpackParamAux known cenv j nParams b k (idx + 1) rest
@@ -489,7 +489,7 @@ def addCInfoIfCanonical (P : Program) (cinfo : CInfoEnv) (y : Var) (ck : Key.Cto
     | none => cinfo
 
 /-- Maximum projections hoisted above a single call site. -/
-def maxHoistPerCall : Nat := 8
+def maxHoistPerCall : Nat := 16
 
 abbrev HoistCand := Var × Key.CtorKey × Nat
 

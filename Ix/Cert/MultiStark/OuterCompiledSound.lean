@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.OuterCompiled
 import Ix.Cert.MultiStark.OuterSound
-import CertiFriProofs.P3.VerifyBytesOneShardCompactBits
+import CryptixProofs.CertiFRI.P3.VerifyBytesOneShardCompactBits
 
 /-! # Certified 124-Bit Soundness of the Compiled EP1 Balanced Verifier (`Ix.Cert.MultiStark.OuterCompiledSound`)
 
@@ -12,9 +12,9 @@ verifyEp1BalancedSpecStrict bs`, enforcing `Admissible.fixedActiveOk` via
 - `OuterCompact.outerVerify_sound` and `outerVerify_strict_sound` (`Ix.Cert.MultiStark.OuterSound`),
   giving CertiFRI's tight random-oracle bound `tightBound 1 NT N SQ Q W`, and
 - CertiFRI's 124-bit checked compact single-proof soundness theorems
-  `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124`
+  `Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124`
   (imported key with fixed traces `T`) and
-  `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124`
+  `Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124`
   (key without fixed traces).
 
 This module deliberately lives separately from `Ix.Cert.MultiStark.OuterCompiled` so that
@@ -46,16 +46,16 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
   ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
   VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
 open Ix.Cert.MultiStark.OuterCompact
 
 /-- **124-bit soundness statement for an imported outer key with fixed traces `T`**
-(matching `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124`). -/
+(matching `Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124`). -/
 def OuterSoundImportedBits124 (P : Profile) (vkBytes : ByteArray) (k : Key)
     (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) : Prop :=
   keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
@@ -88,7 +88,7 @@ def OuterSoundImportedBits124 (P : Profile) (vkBytes : ByteArray) (k : Key)
           (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124
 
 /-- **124-bit soundness statement for an outer key without fixed traces**
-(matching `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124`). -/
+(matching `Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124`). -/
 def OuterSoundNoFixedBits124 (P : Profile) (vkBytes : ByteArray) (k : Key)
     (sys : System Goldilocks Digest) : Prop :=
   (∀ (G : DomainSep.KeyedInput → Digest) (claimsBytes compactBytes : ByteArray),
@@ -176,11 +176,11 @@ theorem verifyEp1BalancedCompiled_sound_bits_124 {bs vkBytes claimsBytes compact
   refine ⟨P, hP, hv, ?_⟩
   rcases hcase with hnf | ⟨T, hT, himp⟩
   · obtain ⟨sys, hks, hs⟩ :=
-      CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124
+      Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124
         hd hnf
     exact Or.inr ⟨k, sys, hd, hks, hs⟩
   · obtain ⟨k', sys, hd', hks, hs⟩ :=
-      CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124
+      Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124
         himp
     exact Or.inl ⟨T, k', sys, hT, hd', hks, hs⟩
 
@@ -244,17 +244,17 @@ theorem outerSoundImportedBits124_of_check {P : Profile} {pre : Preset} {vkBytes
     ∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
       OuterSoundImportedBits124 P vkBytes k sys T := by
   rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124
       hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_checked_plain_field_base_bits_124
       hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_checked_plain_field_base_bits_124
       hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1BalancedLb5_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1BalancedLb5_checked_plain_field_base_bits_124
       hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_checked_plain_field_base_bits_124
       hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1FastLb5_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1FastLb5_checked_plain_field_base_bits_124
       hchk
 
 /-- CertiFRI's 124-bit checked compact single-proof soundness for a key without fixed traces, at
@@ -266,17 +266,17 @@ theorem outerSoundNoFixedBits124_of_check {P : Profile} {pre : Preset} {vkBytes 
     (hdec : decodeKey vkBytes = some k) (hchk : P.keyChecksOneShardNoFixed pre k true = true) :
     ∃ sys, k.toSystem = some sys ∧ OuterSoundNoFixedBits124 P vkBytes k sys := by
   rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124
       hdec hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_noFixed_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_noFixed_checked_plain_field_base_bits_124
       hdec hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_noFixed_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_noFixed_checked_plain_field_base_bits_124
       hdec hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1BalancedLb5_noFixed_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1BalancedLb5_noFixed_checked_plain_field_base_bits_124
       hdec hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_noFixed_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_noFixed_checked_plain_field_base_bits_124
       hdec hchk
-  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1FastLb5_noFixed_checked_plain_field_base_bits_124
+  · exact Cryptix.CertiFRI.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1FastLb5_noFixed_checked_plain_field_base_bits_124
       hdec hchk
 
 /-- **124-bit soundness of strict transparent outer acceptance (`outerAcceptsStrict false`)**:

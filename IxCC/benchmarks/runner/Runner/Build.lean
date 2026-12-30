@@ -145,12 +145,13 @@ def compileClosure (o : Options) (out : FilePath) (fixture : Fixture) (arity : N
   let closure := o.closures / s!"{fixture.name}.ixe"
   unless ← closure.pathExists do return .error s!"no frozen closure {closure}"
   let rootSpec ← resolveClosureRoot o.closures fixture
+  let limitArgs ← closureLimitArgs closure
   let dir := out / "ixcc"
   IO.FS.createDirAll dir
   let obj := dir / s!"{fixture.name}.o"
   let sig := dir / s!"{fixture.name}.sig.json"
   let common := ["compile", closure.toString, "--root", rootSpec,
-    "-o", obj.toString]
+    "-o", obj.toString] ++ limitArgs
   let cmd := o.ixcc.headD "ixcc"
   let lead := o.ixcc.drop 1
   let start ← IO.monoNanosNow

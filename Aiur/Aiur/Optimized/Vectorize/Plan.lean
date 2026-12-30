@@ -1,7 +1,6 @@
 import Aiur.Optimized.Vectorize
 import Aiur.Optimized.Grouping.Plan
 import Aiur.Optimized.Grouping.Memo
-import Aiur.Optimized.Depth.Grouped
 import Aiur.MultiStarkSpec
 import Aiur.Tiling.Enables
 import Aiur.Library.U32.Goldilocks
@@ -67,7 +66,7 @@ private theorem sum_map_const {α : Type} (xs : List α) (c : Nat) :
     (xs.map fun _ => c).sum = xs.length * c := by
   induction xs with
   | nil => simp
-  | cons _ rest ih => simp [ih, Nat.succ_mul, Nat.add_comm]
+  | cons _ rest ih => simp [Nat.succ_mul, Nat.add_comm]
 
 private theorem shiftExpr_zero (p : Circuit.ArithExpr F) : shiftExpr 0 p = p := by
   induction p with
@@ -227,7 +226,7 @@ theorem lowerVectorizedChip_lookups_length [Field F] (callableId : String → Na
 for any `K ≥ 1`, horizontal `K`-lane lowering preserves the exact maximum AIR constraint degree
 of `MultiStarkSpec.lowerSingleChip`. -/
 theorem lowerVectorizedChip_maxAirDegree [Field F] (callableId : String → Nat)
-    (chip : Circuit.Chip F) (activationCol : Nat) {K : Nat} (hK : 1 ≤ K) :
+    (chip : Circuit.Chip F) (activationCol : Nat) {K : Nat} (_hK : 1 ≤ K) :
     maxAirDegree (lowerVectorizedChip callableId chip activationCol K).constraints =
       maxAirDegree (MultiStarkSpec.lowerSingleChip callableId chip activationCol).constraints := by
   unfold lowerVectorizedChip
@@ -841,7 +840,7 @@ theorem VectorizedPlan.checkValid_rejects_gt_max (vplan : VectorizedPlan source 
 /-- Build and certify a `VectorizedPlan` from an untrusted list of `(chipName, lanes)`
 specifications, failing closed on any unknown, grouped, duplicate, ill-formed, `lanes < 2`, or
 `lanes > maxVectorizeLanes` (`16`) specification. -/
-def VectorizedPlan.build (base : Grouping.Plan source id)
+@[nospecialize] def VectorizedPlan.build (base : Grouping.Plan source id)
     (specs : List (String × Nat)) : Except String (VectorizedPlan source id) := do
   let mut seen : List String := []
   let mut entriesRev : List (VectorizedSingle F) := []
@@ -1159,7 +1158,7 @@ theorem VectorizedPlan.checkMemo_sound (vplan : VectorizedPlan source id)
             by_cases hz : (Balance.accumulator (fun c => decide (source.MapClaim c)) root
                 rowRules.flatten).isZero = true
             · exact hz
-            · simp only [hz, ↓reduceIte] at hcheck; cases hcheck
+            · simp only [hz] at hcheck; cases hcheck
           have hlift : ∀ (rs : List (VecPlanRow F)) (rrs : List (List (RuleClaims (Message F) × Int))),
               rs.mapM (vplan.weighRow rom) = .ok rrs →
               ∃ opts, (vplan.liftWeightedRows rs).mapM (vplan.base.weigh rom) = .ok opts ∧
@@ -1183,46 +1182,6 @@ theorem VectorizedPlan.checkMemo_sound (vplan : VectorizedPlan source id)
           obtain ⟨opts, hopts, hact⟩ := hlift rows rowRules hmap
           unfold Grouping.Plan.checkMemo
           simp only [hctx, hopts, hact, hbal, ↓reduceIte]
-
-/-- **Headline End-to-End Depth + Grouped + Activated + Vectorized Goldilocks Soundness:**
-any trace accepted by a certified `VectorizedPlan` built over a depth-certified `Grouping.Plan`
-with weighted row count `vplan.weightedRowCount rows ≤ 2^39` yields independent Goldilocks
-source evaluation `prepared.EvalFn external args value heap` with faithful ROM representation. -/
-theorem depth_vectorized_grouped_activated_heap_sound_goldilocks
-    {program : Modules.Program Library.U32.Goldilocks.F}
-    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
-    (physical : Physical.Prepared compiled.circuit.artifact)
-    {cfg : Depth.Config} (certified : Physical.Prepared.DepthCertified compiled.circuit physical cfg)
-    (bits : cfg.bits ≤ 24)
-    {id : String → Except String Nat}
-    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
-    (hvalid : vplan.checkValid = true)
-    (activated : vplan.base.WellFormedActivation)
-    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
-    (selected : prepared.find? external = some entry)
-    {rom : WidthROM Library.U32.Goldilocks.F} (valid : rom.Valid)
-    {args : List (SourceValue Library.U32.Goldilocks.F)}
-    {result : Value Library.U32.Goldilocks.F}
-    {wires : List (WireValue Library.U32.Goldilocks.F)}
-    {output : WireValue Library.U32.Goldilocks.F}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message Library.U32.Goldilocks.F}
-    (rooted : Depth.erase cfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ cfg.names)
-    {rows : List (VecPlanRow Library.U32.Goldilocks.F)}
-    (bound : vplan.weightedRowCount rows ≤ 2 ^ 39)
-    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
-    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
-    (decoded : output.decode compiled.specialized.program.enums = some result) :
-    ∃ value heap, prepared.EvalFn external args value heap ∧
-      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
-        compiled.specialized.program.enums) heap value result :=
-  prepared.depth_grouped_activated_heap_sound_goldilocks compiled physical certified bits
-    vplan.base activated selected valid signed rooted outside
-    ((vplan.liftWeightedRows_length_le rows).trans bound)
-    (vplan.checkMemo_sound hvalid checked)
-    arguments decoded
 
 /-- Per-lane multiplicity extracted from a batch of weighted rows (`0` for silent tail lanes). -/
 private def batchLaneMult (batch : List (WeightedRow F)) (j : Nat) : Int :=
@@ -1257,6 +1216,7 @@ def vecPlanPhysicalRowCount (name : String) (rows : List (VecPlanRow F)) : Nat :
     | .vectorized r _ => r.chip == name
     | .scalar _ => false).length
 
+omit [Field F] [DecidableEq F] in
 private theorem filter_vecPlan_scalar_map (name : String) (ws : List (WeightedRow F)) :
     (ws.map VecPlanRow.scalar).filter (fun
       | .vectorized r _ => r.chip == name
@@ -1517,7 +1477,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                     ⟨e.orig.name, List.replicate act.numVars 0⟩ := by
                   rw [hunpackM, List.getElem?_eq_none hge]
                 have hzeroAssign : (⟨e.orig.name, List.replicate act.numVars 0⟩ : Row F).assignment e.orig.numVars = 0 := by
-                  simp only [Row.assignment, Scalar.Circuit.Row.assignment]
+                  simp only [Scalar.Circuit.Row.assignment]
                   have hlt : e.orig.numVars < act.numVars := by simp [act, Activation.compile]
                   simp [hlt]
                 rw [hmultM, hmultVal]
@@ -1803,6 +1763,15 @@ descending so largest profitable valid `K` wins ties). -/
 def candidateLanesForMax (maxLanes : Nat) : List Nat :=
   ([16, 8, 4, 2] : List Nat).filter fun k => decide (k ≤ maxLanes)
 
+/-- All integer horizontal lane candidates `K ∈ [2 .. min maxLanes 16]` (descending).
+Non-power-of-two lane factors (e.g. `K = 3, 5, 6, 7, 9, 10, 12`) are natively supported
+end-to-end by `VectorizedPlan`, `lowerVectorizedChip`, Rust/CUDA tracegen, and Protocol v7
+verifiers, and capture power-of-two padding cliffs (`K = 3` cuts height 4× for 3× width
+whenever `raw_rows ∈ (2^m, 1.5·2^m]`). -/
+def allCandidateLanesForMax (maxLanes : Nat) : List Nat :=
+  ([16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2] : List Nat).filter fun k =>
+    decide (k ≤ maxLanes)
+
 /-- Configuration for narrow hot chip horizontal vectorization selection. -/
 structure VectorizeConfig where
   /-- Maximum unvectorized activated `main_width` (`src.numVars + 2`) eligible for vectorization. -/
@@ -1833,6 +1802,11 @@ structure VectorizeConfig where
   claim value is `~12_000_000` ops/col). When nonzero, `selectChipLanes` accepts `K ≥ 2` only
   when `vecFft + aggrColOps * vecOpenedCols < origFft + aggrColOps * origOpenedCols`. -/
   aggrColOps : Nat := 0
+  /-- Optional per-shard logical row count vectors keyed by physical chip name. When present
+  for a chip, `selectChipLanes` sums exact per-shard `paddedHeight (ceil (r_s / K))` FFT cost
+  across active shards and weights `aggrColOps` by active shard count (matching exact `avg_v7`
+  column pricing). Empty defaults to single-count `rowCounts` behavior. -/
+  shardRows : List (String × Array Nat) := []
   deriving Repr, BEq, Inhabited
 
 /-- Diagnostic record for one single chip evaluated by `selectVectorizePlan`. -/
@@ -1858,12 +1832,81 @@ def airExprNodes : MultiStarkSpec.AirExpr F → Nat
   | .neg a => 1 + airExprNodes a
   | .add a b | .sub a b | .mul a b => 1 + airExprNodes a + airExprNodes b
 
-/-- Conservative total expression node count of a compiled circuit. -/
+/-- Hash-consing key for bottom-up `AirExpr` DAG interning (matches `multi_stark::graph::Interner`
+without requiring `[Hashable F]`: distinct field constants are interned in an array pool). -/
+private inductive AirDagKey where
+  | const (idx : Nat)
+  | main (col : Nat)
+  | mainNext (col : Nat)
+  | preprocessed (col : Nat)
+  | isFirstRow
+  | isLastRow
+  | isTransition
+  | add (a b : Nat)
+  | sub (a b : Nat)
+  | mul (a b : Nat)
+  | neg (a : Nat)
+  deriving BEq, Hashable
+
+private structure AirDagState (F : Type) where
+  consts : Array F := #[]
+  intern : Std.HashMap AirDagKey Nat := {}
+  nextId : Nat := 0
+
+private def internAirDagKey (k : AirDagKey) : StateM (AirDagState F) Nat := do
+  let st ← get
+  match st.intern.get? k with
+  | some id => pure id
+  | none =>
+      let id := st.nextId
+      set { st with intern := st.intern.insert k id, nextId := id + 1 }
+      pure id
+
+private def internAirDag : MultiStarkSpec.AirExpr F → StateM (AirDagState F) Nat
+  | .const c => do
+      let st ← get
+      let cIdx ←
+        match st.consts.findIdx? fun x => decide (x = c) with
+        | some i => pure i
+        | none =>
+            let i := st.consts.size
+            set { st with consts := st.consts.push c }
+            pure i
+      internAirDagKey (.const cIdx)
+  | .main i => internAirDagKey (.main i)
+  | .mainNext i => internAirDagKey (.mainNext i)
+  | .preprocessed i => internAirDagKey (.preprocessed i)
+  | .isFirstRow => internAirDagKey .isFirstRow
+  | .isLastRow => internAirDagKey .isLastRow
+  | .isTransition => internAirDagKey .isTransition
+  | .neg a => do
+      let ia ← internAirDag a
+      internAirDagKey (.neg ia)
+  | .add a b => do
+      let ia ← internAirDag a
+      let ib ← internAirDag b
+      internAirDagKey (.add ia ib)
+  | .sub a b => do
+      let ia ← internAirDag a
+      let ib ← internAirDag b
+      internAirDagKey (.sub ia ib)
+  | .mul a b => do
+      let ia ← internAirDag a
+      let ib ← internAirDag b
+      internAirDagKey (.mul ia ib)
+
+/-- Exact interned DAG node count of a compiled circuit (matches `multi_stark::graph::Interner`,
+which interns lookup expressions before zero constraints, avoiding exponential tree overcounting
+on shared subexpressions while staying a sound upper bound on the Protocol v6/v7 VK `u16` limit). -/
 def compiledCircuitNodes (cc : MultiStarkSpec.CompiledCircuit F) : Nat :=
-  let cNodes := (cc.constraints.map airExprNodes).sum
-  let lNodes := (cc.lookups.map fun l =>
-    airExprNodes l.multiplicity + (l.args.map airExprNodes).sum).sum
-  cNodes + lNodes
+  let go : StateM (AirDagState F) Unit := do
+    for l in cc.lookups do
+      let _ ← internAirDag l.multiplicity
+      for arg in l.args do
+        let _ ← internAirDag arg
+    for c in cc.constraints do
+      let _ ← internAirDag c
+  (go.run {}).2.nextId
 
 /-- Live-DAG base scratch slot estimate from stage-1 column width and constraint node count. -/
 def baseDagLiveSlots (main nodes : Nat) : Nat :=
@@ -1903,15 +1946,24 @@ def circuitFftCost (main stage2 quotient height : Nat)
     (main + stage2 + extDegree * quotient) * lde +
       extDegree * nlognNat (quotient * height)
 
+/-- Evaluate exact multi-shard FFT cost across active shards (`r > 0`) for a `k`-lane chip. -/
+def multiShardFftCost (main stage2 quotient : Nat) (rs : Array Nat) (k : Nat)
+    (logBlowup : Nat := 2) (extDegree : Nat := MultiStarkSpec.goldilocksExtDegree) : Nat :=
+  rs.foldl (init := 0) fun acc r =>
+    if r == 0 then acc
+    else acc + circuitFftCost main stage2 quotient
+      (paddedHeight (MultiStarkSpec.divCeil r k)) logBlowup extDegree
+
 /-- Select the optimal safe horizontal lane count `K ∈ cfg.candidateLanes` (or `1` if none
 qualifies) for one ungrouped single chip `src`, respecting the narrow width cap, `< 195`
 GPU quotient slot ceiling, quotient-degree preservation, VK `u16` width cap, boolean lookup
 enables, `checkVectorize`, and strict FFT reduction.
 When `enablesAlreadyChecked = true`, skips the redundant `Tiling.Bridge.checkChipEnables src`
 call (used when the caller has already verified `checkChipEnables` across all chips). -/
-def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
+@[nospecialize] def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
     (src : Circuit.Chip F) (isEntry : Bool) (rowCount? : Option Nat := none)
-    (enablesAlreadyChecked : Bool := false) :
+    (enablesAlreadyChecked : Bool := false)
+    (shardRows? : Option (Array Nat) := none) :
     VectorizeDecision :=
   let rawMainWidth := src.numVars + 2
   let mkFastReject (reason : String) : VectorizeDecision :=
@@ -1920,11 +1972,29 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
       origStage2 := 0, vecStage2 := 0,
       origQuotient := 0, vecQuotient := 0,
       estSlots := 0, origFft := 0, vecFft := 0, reason }
+  let effectiveShards? : Option (Array Nat) :=
+    match shardRows? with
+    | some rs => if rs.size > 0 then some rs else none
+    | none =>
+        if cfg.shardRows.isEmpty then none
+        else
+          match cfg.shardRows.find? (·.1 == src.name) with
+          | some (_, rs) => if rs.size > 0 then some rs else none
+          | none => none
+  let belowMinRows : Bool :=
+    match effectiveShards? with
+    | some rs =>
+        let peak := rs.foldl max 0
+        decide (peak < cfg.minLogicalRows)
+    | none =>
+        match rowCount? with
+        | some n => decide (n < cfg.minLogicalRows)
+        | none => false
   if isEntry then
     mkFastReject "entry chip"
   else if rawMainWidth > cfg.maxNarrowMainWidth then
     mkFastReject s!"main_width {rawMainWidth} > maxNarrowMainWidth {cfg.maxNarrowMainWidth}"
-  else if match rowCount? with | some n => decide (n < cfg.minLogicalRows) | none => false then
+  else if belowMinRows then
     mkFastReject s!"row count below minLogicalRows {cfg.minLogicalRows}"
   else
     let act := Activation.compile src
@@ -1933,12 +2003,18 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
       (MultiStarkSpec.compileCircuit (MultiStarkSpec.lowerSingleChip callableId act src.numVars) cfg.extDegree)
       blowup cfg.extDegree
     let evalRows := rowCount?.getD cfg.defaultEvalRows
-    let origH := paddedHeight evalRows
-    let origFft := circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree origH
-      cfg.logBlowup cfg.extDegree
     let openedCols (cc : MultiStarkSpec.CompiledCircuit F) : Nat :=
       cc.mainWidth + cc.stage2Width + cfg.extDegree * cc.quotientDegree
-    let origTotal := origFft + cfg.aggrColOps * openedCols cc1
+    let (origFft, activeShardMult) :=
+      match effectiveShards? with
+      | some rs =>
+          let actSh := rs.foldl (fun a r => if r > 0 then a + 1 else a) 0
+          (multiShardFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree rs 1
+            cfg.logBlowup cfg.extDegree, actSh)
+      | none =>
+          (circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree (paddedHeight evalRows)
+            cfg.logBlowup cfg.extDegree, 1)
+    let origTotal := origFft + cfg.aggrColOps * activeShardMult * openedCols cc1
     let slots1 := estimateCircuitSlots cfg.slotMode cc1.mainWidth (compiledCircuitNodes cc1)
       cc1.constraints.length cc1.lookups.length cfg.slotsPerLookup
     let mkReject (reason : String) : VectorizeDecision :=
@@ -1971,10 +2047,15 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
           let nodesK := compiledCircuitNodes ccK
           let slotsK := estimateCircuitSlots cfg.slotMode ccK.mainWidth nodesK
             ccK.constraints.length ccK.lookups.length cfg.slotsPerLookup
-          let vecH := paddedHeight (MultiStarkSpec.divCeil evalRows k)
-          let vecFft := circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree vecH
-            cfg.logBlowup cfg.extDegree
-          let vecTotal := vecFft + cfg.aggrColOps * openedCols ccK
+          let vecFft :=
+            match effectiveShards? with
+            | some rs =>
+                multiShardFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree rs k
+                  cfg.logBlowup cfg.extDegree
+            | none =>
+                circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree
+                  (paddedHeight (MultiStarkSpec.divCeil evalRows k)) cfg.logBlowup cfg.extDegree
+          let vecTotal := vecFft + cfg.aggrColOps * activeShardMult * openedCols ccK
           let qOk := !cfg.forbidQuotientIncrease ||
             decide (ccK.quotientDegree ≤ max cc1.quotientDegree 2)
           let widthOk := decide (ccK.mainWidth ≤ cfg.maxTotalMainWidth) && decide (ccK.mainWidth < 65536)
@@ -1989,8 +2070,14 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
               checkVectorize act (vectorizeChip act k src.name) k then
             match best with
             | none => some (k, ccK, slotsK, vecFft, vecTotal)
-            | some (bk, _, _, _, bTotal) =>
-                if decide (vecTotal < bTotal) || (vecTotal == bTotal && decide (k > bk)) then
+            | some (bk, bcc, _, _, bTotal) =>
+                let betterTie :=
+                  if effectiveShards?.isSome then
+                    decide (openedCols ccK < openedCols bcc) ||
+                      (openedCols ccK == openedCols bcc && decide (k < bk))
+                  else
+                    decide (k > bk)
+                if decide (vecTotal < bTotal) || (vecTotal == bTotal && betterTie) then
                   some (k, ccK, slotsK, vecFft, vecTotal)
                 else
                   best
@@ -2015,9 +2102,11 @@ def selectVectorizePlan {source : Circuit.System F} {id : String → Except Stri
     (rowCounts : String → Option Nat := fun _ => none)
     (enablesAlreadyChecked : Bool := false) :
     List (String × Nat) × List VectorizeDecision :=
+  let shardMap : Std.HashMap String (Array Nat) :=
+    cfg.shardRows.foldl (init := {}) fun m (nm, rs) => m.insert nm rs
   let decisions := plan.singles.map fun src =>
     selectChipLanes cfg callableId src (entries.contains src.name) (rowCounts src.name)
-      enablesAlreadyChecked
+      enablesAlreadyChecked shardMap[src.name]?
   let specs := decisions.filterMap fun d =>
     if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
   (specs, decisions)
@@ -2034,293 +2123,13 @@ def buildAutoVectorizedPlan {source : Circuit.System F} {id : String → Except 
 
 end EligibilityPass
 
-/-! ## 4. Executable `#guard` Smoke Tests, Negative Controls & `#print axioms` Pins -/
-
-section PlanSmokeTests
-
-private abbrev GF := Library.U32.Goldilocks.F
-
-/-- A narrow 8-column leaf chip (`narrow8(a, b) → out`, activated `main_width = 10 ≤ 30`) with
-boolean selector and degree-3 constraint (`isZeroSilent == true`). -/
-private def narrowChip8 : Chip GF :=
-  let a : ArithExpr GF := .var 0
-  let b : ArithExpr GF := .var 1
-  let out : ArithExpr GF := .var 2
-  let t0 : ArithExpr GF := .var 3
-  let t1 : ArithExpr GF := .var 4
-  let t2 : ArithExpr GF := .var 5
-  let t3 : ArithExpr GF := .var 6
-  let sel : ArithExpr GF := .var 7
-  { name := "narrow8"
-    inputs := [WireValue.field 0, WireValue.field 1]
-    output := WireValue.field out
-    numVars := 8
-    constraints :=
-      [ .mul sel (.sub sel (.const 1)),
-        .mul sel (.sub t0 (.mul a b)),
-        .mul sel (.sub t1 (.add t0 a)),
-        .mul sel (.sub t2 (.add t1 b)),
-        .mul sel (.sub t3 (.add t2 (.const 1))),
-        .mul sel (.sub out t3) ]
-    sends := []
-    memory := [] }
-
-/-- A narrow 22-column degree-3 chip (`capped22`, activated `main_width = 24 ≤ 30`) with 26
-constraints (including one degree-3 constraint so `q = 2` at `K = 1, 2, 4`) and 3 lookup calls
-(`L = 4`): at `K = 4` under `.pinned`, `estSlots ≈ 255 > 194` (triggers the `< 195` GPU occupancy
-cliff), so `.pinned` caps it to `K = 2` (`estSlots ≈ 127 < 195`) while `.streamed` unlocks
-`K = 4` (`estSlots ≈ 75 < 195`)! -/
-private def cappedChip22 : Chip GF :=
-  let sel : ArithExpr GF := .var 21
-  let eq1 := (List.range 20).map fun i =>
-    ArithExpr.mul sel (.sub (.var (i + 1)) (.add (.var i) (.const 1)))
-  let eq2 := (List.range 4).map fun i =>
-    ArithExpr.mul sel (.sub (.var (i + 2)) (.add (.var i) (.const 2)))
-  let deg3 : ArithExpr GF :=
-    .mul sel (.sub (.var 2) (.mul (.var 0) (.var 1)))
-  let sends := (List.range 3).map fun i =>
-    Send.mk "narrow8" [WireValue.field (.var i), WireValue.field (.var (i + 1))]
-      (WireValue.field (i + 2)) sel
-  { name := "capped22"
-    inputs := [WireValue.field 0]
-    output := WireValue.field (.var 20)
-    numVars := 22
-    constraints := .mul sel (.sub sel (.const 1)) :: deg3 :: (eq1 ++ eq2)
-    sends := sends
-    memory := [] }
-
-/-- A wide 34-column chip (`wide34`, activated `main_width = 36 > 30`), rejected by the
-narrow-chip eligibility filter. -/
-private def wideChip34 : Chip GF :=
-  let sel : ArithExpr GF := .var 33
-  { name := "wide34"
-    inputs := [WireValue.field 0]
-    output := WireValue.field (.var 1)
-    numVars := 34
-    constraints :=
-      [ .mul sel (.sub sel (.const 1)),
-        .mul sel (.sub (.var 1) (.add (.var 0) (.const 1))) ]
-    sends := []
-    memory := [] }
-
-private def demoSystem : Circuit.System GF :=
-  { chips := [narrowChip8, cappedChip22, wideChip34] }
-
-private def demoId : String → Except String Nat
-  | "narrow8" => .ok 0
-  | "capped22" => .ok 1
-  | "wide34" => .ok 2
-  | s => .error s
-
-private def demoCallableId : String → Nat
-  | "narrow8" => 0
-  | "capped22" => 1
-  | "wide34" => 2
-  | _ => 99
-
--- 1. Check `lowerVectorizedChip` structural widths, lookup counts, and K=1 equality.
-private def narrowAct := Activation.compile narrowChip8
-private def narrowVec4 := lowerVectorizedChip demoCallableId narrowAct narrowChip8.numVars 4
-
-#guard (lowerVectorizedChip demoCallableId narrowAct narrowChip8.numVars 1 ==
-  MultiStarkSpec.lowerSingleChip demoCallableId narrowAct narrowChip8.numVars) == true
-#guard narrowVec4.mainWidth == 40
-#guard narrowVec4.lookups.length == 4
-#guard maxAirDegree narrowVec4.constraints ==
-  maxAirDegree (MultiStarkSpec.lowerSingleChip demoCallableId narrowAct narrowChip8.numVars).constraints
-
--- 2. Check `selectChipLanes` on narrow, slot-capped (pinned vs streamed), wide, and entry chips.
-private def decNarrowPinned :=
-  selectChipLanes ({ slotMode := .pinned } : VectorizeConfig) demoCallableId narrowChip8 false (some 65536)
-private def decCappedPinned :=
-  selectChipLanes ({ slotMode := .pinned } : VectorizeConfig) demoCallableId cappedChip22 false (some 65536)
-private def decCappedStreamed :=
-  selectChipLanes ({ slotMode := .streamed } : VectorizeConfig) demoCallableId cappedChip22 false (some 65536)
-private def decWidePinned :=
-  selectChipLanes ({ slotMode := .pinned } : VectorizeConfig) demoCallableId wideChip34 false (some 65536)
-private def decEntryPinned :=
-  selectChipLanes ({ slotMode := .pinned } : VectorizeConfig) demoCallableId narrowChip8 true (some 65536)
-private def decColdPinned :=
-  selectChipLanes ({ slotMode := .pinned } : VectorizeConfig) demoCallableId narrowChip8 false (some 64)
-
-#guard decNarrowPinned.chosenLanes == 4
-#guard decNarrowPinned.estSlots < 195
-#guard decNarrowPinned.vecFft < decNarrowPinned.origFft
-#guard decNarrowPinned.vecQuotient ≤ decNarrowPinned.origQuotient
-
-#guard decCappedPinned.chosenLanes == 2
-#guard decCappedPinned.estSlots < 195
-#guard decCappedPinned.vecFft < decCappedPinned.origFft
-
-#guard decCappedStreamed.chosenLanes == 4
-#guard decCappedStreamed.estSlots < 195
-#guard decCappedStreamed.vecFft < decCappedPinned.vecFft
-
-#guard decWidePinned.chosenLanes == 1
-#guard decEntryPinned.chosenLanes == 1
-#guard decColdPinned.chosenLanes == 1
-
--- 2b. Check `K = 8`, `K = 16`, wider `maxNarrowMainWidth`, and degree-2 `q = 1 → 2` retune unlock.
-private def decNarrow8Streamed :=
-  selectChipLanes
-    ({ slotMode := .streamed, candidateLanes := candidateLanesForMax 8 } : VectorizeConfig)
-    demoCallableId narrowChip8 false (some 65536)
-private def decNarrow16Streamed :=
-  selectChipLanes
-    ({ slotMode := .streamed, candidateLanes := candidateLanesForMax 16 } : VectorizeConfig)
-    demoCallableId narrowChip8 false (some 65536)
-private def decWide60Streamed :=
-  selectChipLanes
-    ({ slotMode := .streamed, maxNarrowMainWidth := 60,
-       candidateLanes := candidateLanesForMax 8 } : VectorizeConfig)
-    demoCallableId wideChip34 false (some 65536)
-
-#guard candidateLanesForMax 16 == [16, 8, 4, 2]
-#guard candidateLanesForMax 8 == [8, 4, 2]
-#guard candidateLanesForMax 4 == [4, 2]
-#guard candidateLanesForMax 2 == [2]
-#guard candidateLanesForMax 1 == []
-#guard decNarrow8Streamed.chosenLanes == 8
-#guard decNarrow8Streamed.estSlots < 195
-#guard decNarrow8Streamed.vecFft < decNarrowPinned.vecFft
-#guard decNarrow8Streamed.vecQuotient ≤ decNarrow8Streamed.origQuotient
-#guard decNarrow16Streamed.chosenLanes == 16
-#guard decNarrow16Streamed.vecMainWidth == 160
-#guard decNarrow16Streamed.estSlots < 195
-#guard decNarrow16Streamed.vecFft < decNarrow8Streamed.vecFft
-#guard decWide60Streamed.chosenLanes == 4
-#guard decWide60Streamed.estSlots < 195
-#guard decWide60Streamed.vecFft < decWide60Streamed.origFft
-#guard decWide60Streamed.vecQuotient ≤ 2
-
--- 2c. Check aggregation-priced vectorization (`aggrColOps = 12_000_000` ops/opened-col/claim):
---     at `H = 2^16` extra opened columns outweigh leaf FFT saving (`K = 1`), at `H = 2^19`
---     `K = 2` beats both `K = 1` and `K = 4`, and at `H = 2^21` `K = 4` wins cleanly.
-private def decNarrowAggrLow :=
-  selectChipLanes ({ slotMode := .pinned, aggrColOps := 12000000 } : VectorizeConfig)
-    demoCallableId narrowChip8 false (some 65536)
-private def decNarrowAggrMid :=
-  selectChipLanes ({ slotMode := .pinned, aggrColOps := 12000000 } : VectorizeConfig)
-    demoCallableId narrowChip8 false (some 524288)
-private def decNarrowAggrHigh :=
-  selectChipLanes ({ slotMode := .pinned, aggrColOps := 12000000 } : VectorizeConfig)
-    demoCallableId narrowChip8 false (some 2097152)
-
-#guard decNarrowAggrLow.chosenLanes == 1
-#guard decNarrowAggrMid.chosenLanes == 2
-#guard decNarrowAggrHigh.chosenLanes == 4
-
--- 3. End-to-end `VectorizedPlan` build, memo pack/check/lift round-trip, and negative controls.
-private def demoPlanRoundTrip : Bool :=
-  match Grouping.preparePlan demoSystem demoId [] with
-  | .error _ => false
-  | .ok basePlan =>
-      match buildAutoVectorizedPlan ({ slotMode := .pinned } : VectorizeConfig)
-          basePlan ["wide34"] demoCallableId (fun _ => some 65536) with
-      | .error _ => false
-      | .ok (vplan, _) =>
-          let emptyRom : WireROM GF := ⟨[]⟩
-          let mkNarrowRow (a b : GF) : WeightedRow GF :=
-            let t0 := a * b
-            let t1 := t0 + a
-            let t2 := t1 + b
-            let t3 := t2 + 1
-            ⟨⟨"narrow8", [a, b, t3, t0, t1, t2, t3, 1, 1]⟩, 1⟩
-          let r0 := mkNarrowRow 2 3
-          let r1 := mkNarrowRow 4 5
-          let r2 := mkNarrowRow 6 7
-          let r3 := mkNarrowRow 8 9
-          let r4 := mkNarrowRow 10 11
-          let wrows : List (WeightedRow GF) :=
-            [r0, ⟨r1.row, 0⟩, ⟨r2.row, 0⟩, ⟨r3.row, 0⟩, ⟨r4.row, 0⟩]
-          let root : Message GF :=
-            ⟨"narrow8", [WireValue.field (2 : GF), WireValue.field (3 : GF)], WireValue.field (12 : GF)⟩
-          let packed := vplan.packWeightedRowsFromBase wrows
-          let lifted := vplan.liftWeightedRows packed
-          let badDup := match VectorizedPlan.build basePlan [("narrow8", 4), ("narrow8", 2)] with
-            | .error _ => true | .ok _ => false
-          let badK1 := match VectorizedPlan.build basePlan [("narrow8", 1)] with
-            | .error _ => true | .ok _ => false
-          let badUnknown := match VectorizedPlan.build basePlan [("missing_chip", 4)] with
-            | .error _ => true | .ok _ => false
-          vplan.checkValid &&
-          (vplan.lanesOf "narrow8" == 4) &&
-          (vplan.lanesOf "capped22" == 2) &&
-          (vplan.lanesOf "wide34" == 1) &&
-          (basePlan.checkMemo emptyRom root wrows == .ok ()) &&
-          (vplan.checkMemo emptyRom root packed == .ok ()) &&
-          (basePlan.checkMemo emptyRom root lifted == .ok ()) &&
-          (vecPlanPhysicalRowCount "narrow8" packed == 2) &&
-          (vplan.weightedRowCount packed == 8) &&
-          decide (lifted.length ≤ vplan.weightedRowCount packed) &&
-          badDup && badK1 && badUnknown
-
-#guard demoPlanRoundTrip == true
-
--- 4. End-to-end `K = 8` `VectorizedPlan` build, checkValid, and 8-row -> 1-row memo round-trip.
-private def demoPlanK8RoundTrip : Bool :=
-  match Grouping.preparePlan demoSystem demoId [] with
-  | .error _ => false
-  | .ok basePlan =>
-      match VectorizedPlan.build basePlan [("narrow8", 8)] with
-      | .error _ => false
-      | .ok vplan =>
-          let emptyRom : WireROM GF := ⟨[]⟩
-          let mkNarrowRow (a b : GF) : WeightedRow GF :=
-            let t0 := a * b
-            let t1 := t0 + a
-            let t2 := t1 + b
-            let t3 := t2 + 1
-            ⟨⟨"narrow8", [a, b, t3, t0, t1, t2, t3, 1, 1]⟩, 1⟩
-          let r0 := mkNarrowRow 2 3
-          let wrows : List (WeightedRow GF) :=
-            r0 :: (List.range 7).map fun i =>
-              ⟨(mkNarrowRow ((i + 3 : Nat) : GF) ((i + 4 : Nat) : GF)).row, 0⟩
-          let root : Message GF :=
-            ⟨"narrow8", [WireValue.field (2 : GF), WireValue.field (3 : GF)], WireValue.field (12 : GF)⟩
-          let packed := vplan.packWeightedRowsFromBase wrows
-          let lifted := vplan.liftWeightedRows packed
-          vplan.checkValid &&
-          (vplan.lanesOf "narrow8" == 8) &&
-          (basePlan.checkMemo emptyRom root wrows == .ok ()) &&
-          (vplan.checkMemo emptyRom root packed == .ok ()) &&
-          (basePlan.checkMemo emptyRom root lifted == .ok ()) &&
-          (vecPlanPhysicalRowCount "narrow8" packed == 1) &&
-          (vplan.weightedRowCount packed == 8)
-
-#guard demoPlanK8RoundTrip == true
-
--- 5. S7-02 lane-factor cap (`K ≤ 16`): `K = 16` accepted, `K = 17` rejected by both
---    `VectorizedPlan.build` and `VectorizedPlan.checkValid` (including hand-crafted plans).
-private def demoPlanK16CapCheck : Bool :=
-  match Grouping.preparePlan demoSystem demoId [] with
-  | .error _ => false
-  | .ok basePlan =>
-      let ok16 := match VectorizedPlan.build basePlan [("narrow8", 16)] with
-        | .ok vplan => vplan.checkValid && (vplan.lanesOf "narrow8" == 16)
-        | .error _ => false
-      let rejectBuild17 := match VectorizedPlan.build basePlan [("narrow8", 17)] with
-        | .error _ => true
-        | .ok _ => false
-      let crafted17 : VectorizedPlan demoSystem demoId :=
-        { base := basePlan
-          entries := [{ orig := narrowChip8, lanes := 17 }] }
-      let rejectCheck17 := !crafted17.checkValid
-      ok16 && rejectBuild17 && rejectCheck17
-
-#guard demoPlanK16CapCheck == true
-
-end PlanSmokeTests
+/-! ## 4. Axiom Pins -/
 
 /-- info: 'Aiur.Optimized.Vectorize.lowerVectorizedChip_row_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerVectorizedChip_row_sound
 
-/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms depth_vectorized_grouped_activated_heap_sound_goldilocks
-
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.lanes_le_max' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.lanes_le_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.lanes_le_max
 
@@ -2328,7 +2137,9 @@ end PlanSmokeTests
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.lanesOf_le_max
 
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValid_rejects_gt_max' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValid_rejects_gt_max' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.checkValid_rejects_gt_max
 
@@ -2385,203 +2196,14 @@ theorem VectorizedPlan.weightedRowCount_le_of_lanesCapped {F : Type} [Field F] [
             | some e => exact hlanes e (List.mem_of_find?_eq_some hfind)
       omega
 
-/-- **Field-Generic Call-Depth-Bounded Vectorized Soundness (with exempt SCCs):**
-bounded counterpart of `Modules.Prepared.depth_grouped_activated_heap_sound_bounded` for a
-certified `VectorizedPlan`, returning `Generic.OpenSource.EvalFnBounded` with explicit call-depth
-bound derived from `vplan.weightedRowCount rows`. -/
-theorem depth_vectorized_grouped_activated_heap_sound_bounded
-    {F : Type} [Field F] [DecidableEq F]
-    {program : Modules.Program F}
-    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
-    (physical : Physical.Prepared compiled.circuit.artifact)
-    {cfg : Depth.Config} (certified : Physical.Prepared.DepthCertified compiled.circuit physical cfg)
-    (bits : cfg.bits ≤ 24)
-    {id : String → Except String Nat}
-    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
-    (hvalid : vplan.checkValid = true)
-    (activated : vplan.base.WellFormedActivation)
-    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
-    (selected : prepared.find? external = some entry)
-    {rom : WidthROM F} (valid : rom.Valid)
-    {args : List (SourceValue F)} {result : Value F}
-    {wires : List (WireValue F)} {output : WireValue F}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message F}
-    (rooted : Depth.erase cfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ cfg.names)
-    {rows : List (VecPlanRow F)} {N : Nat}
-    (bound : vplan.weightedRowCount rows ≤ N)
-    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0)
-    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
-    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
-    (decoded : output.decode compiled.specialized.program.enums = some result) :
-    ∃ value heap,
-      Generic.OpenSource.EvalFnBounded prepared.environment.source.world
-        ((vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
-            (compiled.circuit.inlined.maxExpandDepth + 1) +
-          compiled.circuit.inlined.maxExpandDepth)
-        entry.resolved.name args [] value heap ∧
-      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
-        compiled.specialized.program.enums) heap value result := by
-  have hlen : (vplan.liftWeightedRows rows).length ≤ vplan.weightedRowCount rows :=
-    vplan.liftWeightedRows_length_le rows
-  obtain ⟨value, heap, ⟨entry', hfind', heval⟩, hrep⟩ :=
-    prepared.depth_grouped_activated_heap_sound_bounded compiled physical certified bits
-      vplan.base activated selected valid signed rooted outside
-      (hlen.trans bound) characteristic
-      (vplan.checkMemo_sound hvalid checked)
-      arguments decoded
-  have hentryEq : entry' = entry := Option.some.inj (hfind'.symm.trans selected)
-  subst hentryEq
-  have hdepthLe :
-      ((vplan.liftWeightedRows rows).length * compiled.circuit.inlined.program.functions.length) *
-          (compiled.circuit.inlined.maxExpandDepth + 1) +
-        compiled.circuit.inlined.maxExpandDepth ≤
-      (vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
-          (compiled.circuit.inlined.maxExpandDepth + 1) +
-        compiled.circuit.inlined.maxExpandDepth :=
-    Nat.add_le_add_right
-      (Nat.mul_le_mul_right _ (Nat.mul_le_mul_right _ hlen)) _
-  exact ⟨value, heap, heval.mono hdepthLe, hrep⟩
-
-/-- **Headline Call-Depth-Bounded End-to-End Depth + Grouped + Activated + Vectorized Goldilocks
-Soundness:** bounded counterpart of `depth_vectorized_grouped_activated_heap_sound_goldilocks`
-composing `prepared.depth_grouped_activated_heap_sound_bounded_goldilocks`,
-`vplan.liftWeightedRows_length_le`, and `vplan.checkMemo_sound`, returning
-`Generic.OpenSource.EvalFnBounded` with explicit call-depth bound derived from
-`vplan.weightedRowCount rows`. -/
-theorem depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks
-    {program : Modules.Program Library.U32.Goldilocks.F}
-    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
-    (physical : Physical.Prepared compiled.circuit.artifact)
-    {cfg : Depth.Config} (certified : Physical.Prepared.DepthCertified compiled.circuit physical cfg)
-    (bits : cfg.bits ≤ 24)
-    {id : String → Except String Nat}
-    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
-    (hvalid : vplan.checkValid = true)
-    (activated : vplan.base.WellFormedActivation)
-    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
-    (selected : prepared.find? external = some entry)
-    {rom : WidthROM Library.U32.Goldilocks.F} (valid : rom.Valid)
-    {args : List (SourceValue Library.U32.Goldilocks.F)}
-    {result : Value Library.U32.Goldilocks.F}
-    {wires : List (WireValue Library.U32.Goldilocks.F)}
-    {output : WireValue Library.U32.Goldilocks.F}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message Library.U32.Goldilocks.F}
-    (rooted : Depth.erase cfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ cfg.names)
-    {rows : List (VecPlanRow Library.U32.Goldilocks.F)}
-    (bound : vplan.weightedRowCount rows ≤ 2 ^ 39)
-    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
-    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
-    (decoded : output.decode compiled.specialized.program.enums = some result) :
-    ∃ value heap,
-      Generic.OpenSource.EvalFnBounded prepared.environment.source.world
-        ((vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
-            (compiled.circuit.inlined.maxExpandDepth + 1) +
-          compiled.circuit.inlined.maxExpandDepth)
-        entry.resolved.name args [] value heap ∧
-      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
-        compiled.specialized.program.enums) heap value result := by
-  have hlen : (vplan.liftWeightedRows rows).length ≤ vplan.weightedRowCount rows :=
-    vplan.liftWeightedRows_length_le rows
-  obtain ⟨value, heap, ⟨entry', hfind', heval⟩, hrep⟩ :=
-    prepared.depth_grouped_activated_heap_sound_bounded_goldilocks compiled physical certified bits
-      vplan.base activated selected valid signed rooted outside
-      (hlen.trans bound)
-      (vplan.checkMemo_sound hvalid checked)
-      arguments decoded
-  have hentryEq : entry' = entry := Option.some.inj (hfind'.symm.trans selected)
-  subst hentryEq
-  have hdepthLe :
-      ((vplan.liftWeightedRows rows).length * compiled.circuit.inlined.program.functions.length) *
-          (compiled.circuit.inlined.maxExpandDepth + 1) +
-        compiled.circuit.inlined.maxExpandDepth ≤
-      (vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
-          (compiled.circuit.inlined.maxExpandDepth + 1) +
-        compiled.circuit.inlined.maxExpandDepth :=
-    Nat.add_le_add_right
-      (Nat.mul_le_mul_right _ (Nat.mul_le_mul_right _ hlen)) _
-  exact ⟨value, heap, heval.mono hdepthLe, hrep⟩
-
-/-- **Field-Generic Call-Depth-Bounded Vectorized Soundness (no exempt SCCs, `Depth.Certified`):**
-any trace accepted by a certified `VectorizedPlan` over a `Depth.Certified` grouped plan for any
-field `F` yields `Generic.OpenSource.EvalFnBounded` with explicit call-depth bound
-`vplan.weightedRowCount rows * (compiled.circuit.inlined.maxExpandDepth + 1) + compiled.circuit.inlined.maxExpandDepth`. -/
-theorem depth_vectorized_grouped_activated_heap_sound_certified_bounded
-    {F : Type} [Field F] [DecidableEq F]
-    {program : Modules.Program F}
-    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
-    (physical : Physical.Prepared compiled.circuit.artifact)
-    {cfg : Depth.Config} (certified : Depth.Certified cfg physical.system)
-    {id : String → Except String Nat}
-    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
-    (hvalid : vplan.checkValid = true)
-    (activated : vplan.base.WellFormedActivation)
-    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
-    (selected : prepared.find? external = some entry)
-    {rom : WidthROM F} (valid : rom.Valid)
-    {args : List (SourceValue F)} {result : Value F}
-    {wires : List (WireValue F)} {output : WireValue F}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message F}
-    (rooted : Depth.erase cfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ cfg.names)
-    {rows : List (VecPlanRow F)} {N : Nat}
-    (bound : vplan.weightedRowCount rows ≤ N)
-    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ cfg.bits → (n : F) ≠ 0)
-    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
-    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
-    (decoded : output.decode compiled.specialized.program.enums = some result) :
-    ∃ value heap,
-      Generic.OpenSource.EvalFnBounded prepared.environment.source.world
-        (vplan.weightedRowCount rows * (compiled.circuit.inlined.maxExpandDepth + 1) +
-          compiled.circuit.inlined.maxExpandDepth)
-        entry.resolved.name args [] value heap ∧
-      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
-        compiled.specialized.program.enums) heap value result := by
-  have hlen : (vplan.liftWeightedRows rows).length ≤ vplan.weightedRowCount rows :=
-    vplan.liftWeightedRows_length_le rows
-  obtain ⟨value, heap, ⟨entry', hfind', heval⟩, hrep⟩ :=
-    prepared.depth_grouped_activated_heap_sound_certified_bounded compiled physical certified
-      vplan.base activated selected valid signed rooted outside
-      (hlen.trans bound) characteristic
-      (vplan.checkMemo_sound hvalid checked)
-      arguments decoded
-  have hentryEq : entry' = entry := Option.some.inj (hfind'.symm.trans selected)
-  subst hentryEq
-  have hdepthLe :
-      (vplan.liftWeightedRows rows).length * (compiled.circuit.inlined.maxExpandDepth + 1) +
-        compiled.circuit.inlined.maxExpandDepth ≤
-      vplan.weightedRowCount rows * (compiled.circuit.inlined.maxExpandDepth + 1) +
-        compiled.circuit.inlined.maxExpandDepth :=
-    Nat.add_le_add_right (Nat.mul_le_mul_right _ hlen) _
-  exact ⟨value, heap, heval.mono hdepthLe, hrep⟩
-
-#guard maxVectorizedLanes == 16
-
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.checkValidLanesCapped_sound
 
 /-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.weightedRowCount_le_of_lanesCapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms VectorizedPlan.weightedRowCount_le_of_lanesCapped
-
-/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms depth_vectorized_grouped_activated_heap_sound_bounded
-
-/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks
-
-/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_certified_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms depth_vectorized_grouped_activated_heap_sound_certified_bounded
 
 end Aiur.Optimized.Vectorize

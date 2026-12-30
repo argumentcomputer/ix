@@ -8,7 +8,7 @@ import Aiur.Library.Blake3.Correctness
 
 Refines the wire decoders and digest checks in `MultiStark.recursionProgram`:
 - `SystemDeserialize::lookup_groups_count` → `SysCircuit.logupGroupCount`, `stage2Width`, `constraintCount`,
-- `Blake3::pack_digest (Blake3::hash bytes)` → `packDigest8 (Address.blake3Pure bytes)` and `CertiFri.P3.blake3`,
+- `Blake3::pack_digest (Blake3::hash bytes)` → `packDigest8 (Address.blake3Pure bytes)` and `Cryptix.CertiFRI.P3.blake3`,
 - `SystemDeserialize::read_system` → `Ix.Cert.MultiStark.StarkSystem.fromBytes`,
 - `StarkVerifier::read_claims` → `Ix.Cert.MultiStark.decodeClaims`,
 - `ProofDeserialize::read_batch` → `Ix.Cert.MultiStark.BatchProof.fromBytes`,
@@ -20,7 +20,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 
 namespace Ix.Cert.MultiStarkRefinement
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. `SystemDeserialize::lookup_groups_count` & Circuit Width/Constraint Counts -/
@@ -101,16 +101,16 @@ theorem stage2_width_refines (c : SysCircuit) :
 theorem constraint_count_refines (c : SysCircuit) :
     c.zeros.size + c.stage2Width = c.constraintCount := rfl
 
-/-! ## 2. BLAKE3 Hash & Digest Packing Parity (`Blake3::hash` ↔ `CertiFri.P3.blake3` ↔ `Address.blake3Pure`) -/
+/-! ## 2. BLAKE3 Hash & Digest Packing Parity (`Blake3::hash` ↔ `Cryptix.CertiFRI.P3.blake3` ↔ `Address.blake3Pure`) -/
 
-/-- `CertiFri.P3.blake3` agrees byte-for-byte with `Address.blake3Pure`. -/
+/-- `Cryptix.CertiFRI.P3.blake3` agrees byte-for-byte with `AddressV05.blake3Pure`. -/
 theorem certifri_blake3_eq_address_blake3Pure (bytes : ByteArray) :
-    CertiFri.P3.blake3 bytes = (Address.blake3Pure bytes).hash := by
+    Cryptix.CertiFRI.P3.blake3 bytes = (AddressV05.blake3Pure bytes).hash := by
   rw [Ix.Cert.MultiStark.blake3_eq_pure]
   rfl
 
 /-- `Blake3::pack_digest` on the 8 `UInt32` words of `Blake3.Pure.digest` equals
-`packDigest8 (Address.blake3Pure bytes)`. -/
+`packDigest8V05 (AddressV05.blake3Pure bytes)`. -/
 theorem blake3_pack_digest_eq_packDigest8 (bytes : ByteArray) (i : Fin 8) :
     let d := Blake3.Pure.digest bytes.data.toList
     let w := Aiur.Library.Blake3.wordOfBytes
@@ -118,10 +118,10 @@ theorem blake3_pack_digest_eq_packDigest8 (bytes : ByteArray) (i : Fin 8) :
       (d.toArray.getD (4 * i.val + 1) 0)
       (d.toArray.getD (4 * i.val + 2) 0)
       (d.toArray.getD (4 * i.val + 3) 0)
-    (w.toNat : Fp) = packDigest8 (Address.blake3Pure bytes) i := by
+    (w.toNat : Fp) = packDigest8V05 (AddressV05.blake3Pure bytes) i := by
   dsimp only
   rw [Aiur.Library.Blake3.wordOfBytes_toNat]
-  unfold Aiur.Library.U32.pack packDigest8 Address.blake3Pure
+  unfold Aiur.Library.U32.pack packDigest8V05 AddressV05.blake3Pure
   rfl
 
 /-! ## 3. Wire Decoder Refinement Specifications (`read_system`, `read_claims`, `read_batch`) -/
@@ -142,10 +142,10 @@ structure WireDecodingWitness
     (sbytes cbytes proofBytes : ByteArray)
     (sys : StarkSystem) (expectedClaims : Array (Array F)) (batch : BatchProof) : Prop where
   sbytes_hashed : HashedInMultiStark calls sbytes
-  sbytes_digest : packDigest8 (Address.blake3Pure sbytes) = systemDigest
+  sbytes_digest : packDigest8V05 (AddressV05.blake3Pure sbytes) = systemDigest
   sys_decoded : StarkSystem.fromBytes sbytes = .ok sys
   cbytes_hashed : HashedInMultiStark calls cbytes
-  cbytes_digest : packDigest8 (Address.blake3Pure cbytes) = claimsDigest
+  cbytes_digest : packDigest8V05 (AddressV05.blake3Pure cbytes) = claimsDigest
   claims_decoded : decodeClaims cbytes = .ok expectedClaims
   batch_decoded : BatchProof.fromBytes proofBytes = .ok batch
 
@@ -160,17 +160,17 @@ theorem wire_decoding_authentic_or_collision
     {vkBytes claimsBytes sbytes cbytes proofBytes : ByteArray}
     {sys : StarkSystem} {expectedClaims : Array (Array F)} {batch : BatchProof}
     (w : WireDecodingWitness calls
-      (packDigest8 (Address.blake3Pure vkBytes))
-      (packDigest8 (Address.blake3Pure claimsBytes))
+      (packDigest8V05 (AddressV05.blake3Pure vkBytes))
+      (packDigest8V05 (AddressV05.blake3Pure claimsBytes))
       sbytes cbytes proofBytes sys expectedClaims batch) :
-    MultiStarkCollision [vkBytes, claimsBytes] calls ∨
+    MultiStarkCollisionV05 [vkBytes, claimsBytes] calls ∨
       (sbytes = vkBytes ∧ cbytes = claimsBytes ∧
        StarkSystem.fromBytes vkBytes = .ok sys ∧
        decodeClaims claimsBytes = .ok expectedClaims ∧
        BatchProof.fromBytes proofBytes = .ok batch) := by
-  rcases hashed_eq_or_collision (anchors := [vkBytes, claimsBytes]) (a := vkBytes) (b := sbytes)
+  rcases hashed_eq_or_collision_v05 (anchors := [vkBytes, claimsBytes]) (a := vkBytes) (b := sbytes)
       (by simp) w.sbytes_hashed w.sbytes_digest with hsEq | hcol
-  · rcases hashed_eq_or_collision (anchors := [vkBytes, claimsBytes]) (a := claimsBytes) (b := cbytes)
+  · rcases hashed_eq_or_collision_v05 (anchors := [vkBytes, claimsBytes]) (a := claimsBytes) (b := cbytes)
         (by simp) w.cbytes_hashed w.cbytes_digest with hcEq | hcol
     · refine Or.inr ⟨hsEq, hcEq, ?_, ?_, w.batch_decoded⟩
       · rw [← hsEq]; exact w.sys_decoded

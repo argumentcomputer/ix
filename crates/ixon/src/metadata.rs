@@ -523,10 +523,10 @@ fn put_address_raw(addr: &Address, buf: &mut Vec<u8>) {
 
 /// Deserialize a raw 32-byte address.
 fn get_address_raw(buf: &mut &[u8]) -> Result<Address, String> {
-  if buf.len() < 32 {
-    return Err(format!("get_address_raw: need 32 bytes, have {}", buf.len()));
+  if buf.len() < 64 {
+    return Err(format!("get_address_raw: need 64 bytes, have {}", buf.len()));
   }
-  let (bytes, rest) = buf.split_at(32);
+  let (bytes, rest) = buf.split_at(64);
   *buf = rest;
   Address::from_slice(bytes)
     .map_err(|_e| "get_address_raw: invalid".to_string())
@@ -1344,9 +1344,9 @@ mod tests {
   #[test]
   fn test_constant_meta_indexed_roundtrip() {
     // Create test addresses
-    let addr1 = Address::from_slice(&[1u8; 32]).unwrap();
-    let addr2 = Address::from_slice(&[2u8; 32]).unwrap();
-    let addr3 = Address::from_slice(&[3u8; 32]).unwrap();
+    let addr1 = Address::from_slice(&[1u8; 64]).unwrap();
+    let addr2 = Address::from_slice(&[2u8; 64]).unwrap();
+    let addr3 = Address::from_slice(&[3u8; 64]).unwrap();
 
     // Build index
     let mut idx = NameIndex::new();
@@ -1405,7 +1405,7 @@ mod tests {
 
   #[test]
   fn test_muts_aux_layout_roundtrip() {
-    let addr = Address::from_slice(&[7u8; 32]).unwrap();
+    let addr = Address::from_slice(&[7u8; 64]).unwrap();
     // The unified encoding serializes `evaporated` verbatim under one
     // Some tag (no all-false special case): all-false, mixed, and empty
     // flag vectors each roundtrip exactly.
@@ -1435,7 +1435,7 @@ mod tests {
 
   #[test]
   fn test_expr_meta_arena_roundtrip() {
-    let addr1 = Address::from_slice(&[1u8; 32]).unwrap();
+    let addr1 = Address::from_slice(&[1u8; 64]).unwrap();
 
     let mut idx = NameIndex::new();
     idx.insert(addr1.clone(), 0);
@@ -1462,8 +1462,8 @@ mod tests {
   /// Names for the arena byte vectors: index 0 and 1 (one-byte indices in
   /// every integer code).
   fn vec_names() -> (Address, Address, NameIndex, NameReverseIndex) {
-    let a = Address::from_slice(&[1u8; 32]).unwrap();
-    let b = Address::from_slice(&[2u8; 32]).unwrap();
+    let a = Address::from_slice(&[1u8; 64]).unwrap();
+    let b = Address::from_slice(&[2u8; 64]).unwrap();
     let mut idx = NameIndex::new();
     idx.insert(a.clone(), 0);
     idx.insert(b.clone(), 1);

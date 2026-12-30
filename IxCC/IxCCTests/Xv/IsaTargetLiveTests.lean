@@ -4,6 +4,7 @@ import IxCC.Xv.Alloc.Driver
 import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Live target selection (`IxCCTests.Xv.IsaTargetLiveTests`)
@@ -18,6 +19,8 @@ and a widening multiply:
   x86 program passes `.base` admission;
 - every target computes the Lir program's result.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.IsaTargetLiveTests
 
@@ -83,72 +86,80 @@ private def evalsLikeLir (vp : VProgram) : Bool :=
 
 /-! ## No target: `select` -/
 
-#guard match selectFor none prog, select prog with
-  | .ok a, .ok b => countOp a isBmi2 == countOp b isBmi2 && a.funcs.size == b.funcs.size
-  | _, _ => false
+private def _guard_1 (_ : Unit) : Bool :=
+  match selectFor none prog, select prog with
+    | .ok a, .ok b => countOp a isBmi2 == countOp b isBmi2 && a.funcs.size == b.funcs.size
+    | _, _ => false
 
-#guard match selectFor none prog with
-  | .ok vp => countOp vp (· == X86.Op.mulxVRM .w64) == 1 && !progAllowsIsa .base vp && evalsLikeLir vp
-  | .error _ => false
+private def _guard_2 (_ : Unit) : Bool :=
+  match selectFor none prog with
+    | .ok vp => countOp vp (· == X86.Op.mulxVRM .w64) == 1 && !progAllowsIsa .base vp && evalsLikeLir vp
+    | .error _ => false
 
 /-! ## `.modern` / `.avx512`: BMI2 rows -/
 
-#guard match selectFor (some .modern) prog with
-  | .ok vp =>
-      countOp vp (·.mn == .rorx) == 2 &&
-      countOp vp (·.mn == .shlx) == 1 &&
-      countOp vp (·.mn == .shrx) == 1 &&
-      countOp vp (·.mn == .sarx) == 1 &&
-      countOp vp (· == X86.Op.mulxVRM .w64) == 1 &&
-      countOp vp (· == X86.Op.mulM .w64) == 0 &&
-      progAllowsIsa .modern vp && progAllowsIsa .avx512 vp && !progAllowsIsa .base vp &&
-      evalsLikeLir vp
-  | .error _ => false
+private def _guard_3 (_ : Unit) : Bool :=
+  match selectFor (some .modern) prog with
+    | .ok vp =>
+        countOp vp (·.mn == .rorx) == 2 &&
+        countOp vp (·.mn == .shlx) == 1 &&
+        countOp vp (·.mn == .shrx) == 1 &&
+        countOp vp (·.mn == .sarx) == 1 &&
+        countOp vp (· == X86.Op.mulxVRM .w64) == 1 &&
+        countOp vp (· == X86.Op.mulM .w64) == 0 &&
+        progAllowsIsa .modern vp && progAllowsIsa .avx512 vp && !progAllowsIsa .base vp &&
+        evalsLikeLir vp
+    | .error _ => false
 
-#guard match selectFor (some .modern) prog with
-  | .ok vp =>
-      match lowerTyped vp 3 with
-      | some x => IsaTarget.modern.programAllows x && IsaTarget.avx512.programAllows x &&
-          !IsaTarget.base.programAllows x &&
-          programAllowsIsa (some .modern) x && programAllowsIsa (some .avx512) x &&
-          !programAllowsIsa (some .base) x && programAllowsIsa none x &&
-          IsaTarget.programFeatures x != 0
-      | none => false
-  | .error _ => false
+private def _guard_4 (_ : Unit) : Bool :=
+  match selectFor (some .modern) prog with
+    | .ok vp =>
+        match lowerTyped vp 3 with
+        | some x => IsaTarget.modern.programAllows x && IsaTarget.avx512.programAllows x &&
+            !IsaTarget.base.programAllows x &&
+            programAllowsIsa (some .modern) x && programAllowsIsa (some .avx512) x &&
+            !programAllowsIsa (some .base) x && programAllowsIsa none x &&
+            IsaTarget.programFeatures x != 0
+        | none => false
+    | .error _ => false
 
-#guard match selectFor (some .avx512) prog with
-  | .ok vp =>
-      countOp vp (·.mn == .rorx) == 2 &&
-      countOp vp (· == X86.Op.mulxVRM .w64) == 1 &&
-      progAllowsIsa .avx512 vp && !progAllowsIsa .base vp &&
-      evalsLikeLir vp
-  | .error _ => false
+private def _guard_5 (_ : Unit) : Bool :=
+  match selectFor (some .avx512) prog with
+    | .ok vp =>
+        countOp vp (·.mn == .rorx) == 2 &&
+        countOp vp (· == X86.Op.mulxVRM .w64) == 1 &&
+        progAllowsIsa .avx512 vp && !progAllowsIsa .base vp &&
+        evalsLikeLir vp
+    | .error _ => false
 
 /-! ## `.base`: portable rows only -/
 
-#guard match selectFor (some .base) prog with
-  | .ok vp =>
-      countOp vp isBmi2 == 0 &&
-      countOp vp (· == X86.Op.mulM .w64) == 1 &&
-      progAllowsIsa .base vp &&
-      evalsLikeLir vp
-  | .error _ => false
+private def _guard_6 (_ : Unit) : Bool :=
+  match selectFor (some .base) prog with
+    | .ok vp =>
+        countOp vp isBmi2 == 0 &&
+        countOp vp (· == X86.Op.mulM .w64) == 1 &&
+        progAllowsIsa .base vp &&
+        evalsLikeLir vp
+    | .error _ => false
 
-#guard match selectFor (some .base) prog with
-  | .ok vp =>
-      match lowerTyped vp 3 with
-      | some x => IsaTarget.base.programAllows x && programAllowsIsa (some .base) x &&
-          IsaTarget.programFeatures x == 0
-      | none => false
-  | .error _ => false
+private def _guard_7 (_ : Unit) : Bool :=
+  match selectFor (some .base) prog with
+    | .ok vp =>
+        match lowerTyped vp 3 with
+        | some x => IsaTarget.base.programAllows x && programAllowsIsa (some .base) x &&
+            IsaTarget.programFeatures x == 0
+        | none => false
+    | .error _ => false
 
 /-! ## `runFor` agrees with `selectFor` -/
 
-#guard (([none, some .base, some .modern, some .avx512] : List (Option IsaTarget)).all fun isa =>
-  match runFor isa prog, selectFor isa prog with
-  | .ok (a, _), .ok b => countOp a isBmi2 == countOp b isBmi2 &&
-      countOp a (· == X86.Op.mulM .w64) == countOp b (· == X86.Op.mulM .w64)
-  | _, _ => false)
+private def _guard_8 (_ : Unit) : Bool :=
+  (([none, some .base, some .modern, some .avx512] : List (Option IsaTarget)).all fun isa =>
+    match runFor isa prog, selectFor isa prog with
+    | .ok (a, _), .ok b => countOp a isBmi2 == countOp b isBmi2 &&
+        countOp a (· == X86.Op.mulM .w64) == countOp b (· == X86.Op.mulM .w64)
+    | _, _ => false)
 
 /-! ## SSSE3 `pshufb` vector rotates on `.modern` / `.avx512`, SSE2 fallback on `.base` -/
 
@@ -239,38 +250,58 @@ private def arxMatchesRef (vp : VProgram) : Bool :=
   | .ok (v1, m1), .ok (v2, m2) => v1 == v2 && sameArxMem m1 m2
   | _, _ => false
 
-#guard match selectFor (some .base) arxPshufbProg with
-  | .ok vp =>
-      countPshufb vp == 0 &&
-      progAllowsIsa .base vp &&
-      arxMatchesRef vp &&
-      match lowerTyped vp 1 with
-      | some x => IsaTarget.base.programAllows x
-      | none => false
-  | .error _ => false
+private def _guard_9 (_ : Unit) : Bool :=
+  match selectFor (some .base) arxPshufbProg with
+    | .ok vp =>
+        countPshufb vp == 0 &&
+        progAllowsIsa .base vp &&
+        arxMatchesRef vp &&
+        match lowerTyped vp 1 with
+        | some x => IsaTarget.base.programAllows x
+        | none => false
+    | .error _ => false
 
-#guard match selectFor (some .modern) arxPshufbProg with
-  | .ok vp =>
-      countPshufb vp == 16 &&
-      !progAllowsIsa .base vp &&
-      progAllowsIsa .modern vp &&
-      arxMatchesRef vp &&
-      match lowerTyped vp 1 with
-      | some x => IsaTarget.modern.programAllows x && !IsaTarget.base.programAllows x
-      | none => false
-  | .error _ => false
+private def _guard_10 (_ : Unit) : Bool :=
+  match selectFor (some .modern) arxPshufbProg with
+    | .ok vp =>
+        countPshufb vp == 16 &&
+        !progAllowsIsa .base vp &&
+        progAllowsIsa .modern vp &&
+        arxMatchesRef vp &&
+        match lowerTyped vp 1 with
+        | some x => IsaTarget.modern.programAllows x && !IsaTarget.base.programAllows x
+        | none => false
+    | .error _ => false
 
-#guard match selectFor (some .avx512) arxPshufbProg with
-  | .ok vp =>
-      countPshufb vp == 16 &&
-      progAllowsIsa .avx512 vp &&
-      arxMatchesRef vp
-  | .error _ => false
+private def _guard_11 (_ : Unit) : Bool :=
+  match selectFor (some .avx512) arxPshufbProg with
+    | .ok vp =>
+        countPshufb vp == 16 &&
+        progAllowsIsa .avx512 vp &&
+        arxMatchesRef vp
+    | .error _ => false
 
 /-- info: 'IxCC.Xv.Select.selectFor_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.selectFor_sim
 
 /-- info: 'IxCC.Xv.Select.runFor_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.runFor_sim
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.IsaTargetLiveTests"
+  r.check "L86" (_guard_1 ())
+  r.check "L90" (_guard_2 ())
+  r.check "L96" (_guard_3 ())
+  r.check "L108" (_guard_4 ())
+  r.check "L119" (_guard_5 ())
+  r.check "L129" (_guard_6 ())
+  r.check "L137" (_guard_7 ())
+  r.check "L147" (_guard_8 ())
+  r.check "L242" (_guard_9 ())
+  r.check "L252" (_guard_10 ())
+  r.check "L263" (_guard_11 ())
+  r.finish
 
 end IxCCTests.Xv.IsaTargetLiveTests

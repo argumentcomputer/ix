@@ -6,7 +6,7 @@ import IxCC.Xv.Select.IsaTarget
 # Certified Post-Selection Carry-Chain Fusion (`CarryChain`)
 
 Fuses consecutive 64-bit carry/borrow chains produced by `addCarry64` and
-`subBorrow64` into a single `Inst.chain` (up to `X86.maxChain = 16` rows):
+`subBorrow64` into a single `Inst.chain` (up to `X86.maxChain = 64` rows):
 
 ```
   .chain (p1 ++ [(setb, [c], [])])
@@ -56,7 +56,8 @@ def boundNeed : Bound VReg → Nat
 
 /-- Whether every row in `parts` is a valid non-SIMD, stack-free, fixed-free,
 memory-free chain row and the combined chain satisfies `Inst.check` and stays
-within `X86.maxChain` and scratch budget `≤ 11` (leaving allocator headroom). -/
+within `X86.maxChain = 64` and scratch budget `≤ 11` (leaving 3 GPRs headroom
+out of `Xv.scratch.length = 14`; `≤ 12` is also `Placer`-sound). -/
 def chainSpliceOk (parts : List (X86.Op × List VReg × List (XArg VReg))) : Bool :=
   match bindParts parts with
   | none => false
@@ -108,10 +109,38 @@ def trySplice (parts1 : List (X86.Op × List VReg × List (XArg VReg))) (z : VRe
 def regsDisjoint (xs ys : List VReg) : Bool :=
   xs.all fun x => !ys.contains x
 
+/-- Maximum instruction window scanned when fusing carry/ADX chains (`X86.maxChain = 64`). -/
+def scanWindowLimit : Nat := X86.maxChain
+
+/-- Whether an `XArg` accesses memory. -/
+def isMemArg : XArg VReg → Bool
+  | .m _ => true
+  | _ => false
+
 /-- Whether an instruction is a pure register/memory-access instruction
 (`.op`, `.move`, `.zero`) that can safely commute past a memory-free `.chain`. -/
 def isSimpleInst : Inst VReg → Bool
   | .op .. | .move .. | .zero .. => true
+  | _ => false
+
+/-- Whether an instruction is a stack-free `.op` load (writes ≥ 1 register and reads a `.m` operand,
+including load-form `mulx`). -/
+def isMemLoad : Inst VReg → Bool
+  | .op o (_ :: _) args => (X86.desc o).stack == .none && args.any isMemArg
+  | _ => false
+
+/-- Whether an instruction is a `mulx` widening multiply row. -/
+def isMulxInst : Inst VReg → Bool
+  | .op o _ _ => o.mn == .mulx
+  | _ => false
+
+/-- Whether an instruction is a memory-free, stack-free, non-SIMD defining instruction
+(e.g. register-only `mulx`, `.move`, `.zero`, or register-only ALU `.op`) that can safely
+hoist past earlier pure stores when its defs are disjoint from those stores' uses. -/
+def isRegOnlyHoist : Inst VReg → Bool
+  | .move .. | .zero .. => true
+  | .op o (_ :: _) args =>
+      (X86.desc o).stack == .none && (X86.desc o).vecSem.isNone && args.all fun a => !isMemArg a
   | _ => false
 
 /-- Whether `i` is a pure store (`.op` with `defs = []`, so it leaves the
@@ -163,6 +192,9 @@ def scanWindow (parts1 : List (X86.Op × List VReg × List (XArg VReg)))
   | limit + 1, inSink, hoistRev, sinkRev, i :: rest =>
       if !inSink && canHoistBefore c1Uses c1Defs i then
         scanWindow parts1 c1Uses c1Defs limit false (i :: hoistRev) sinkRev rest
+      else if inSink && isRegOnlyHoist i && canHoistBefore c1Uses c1Defs i &&
+              regsDisjoint i.defs (sinkRev.flatMap Inst.uses) then
+        scanWindow parts1 c1Uses c1Defs limit true (i :: hoistRev) sinkRev rest
       else if isPureStore i then
         scanWindow parts1 c1Uses c1Defs limit true hoistRev (i :: sinkRev) rest
       else none
@@ -173,7 +205,7 @@ def fuseStep : List (Inst VReg) → Option (List (Inst VReg) × List VReg)
   | [] => none
   | .chain parts1 :: rest =>
       let c1 : Inst VReg := .chain parts1
-      match scanWindow parts1 c1.uses c1.defs 12 false [] [] rest with
+      match scanWindow parts1 c1.uses c1.defs scanWindowLimit false [] [] rest with
       | some m =>
           some (m.hoist ++ (.chain m.fused :: m.sink) ++ m.after, [m.deadCarry, m.deadZero])
       | none =>
@@ -356,24 +388,40 @@ def tryDualAdx (zeroReg? : Option VReg)
 
 /-- Result of matching one ADX dual-carry fusion window starting at `.chain parts1`. -/
 structure AdxMatch where
+  mid : List (Inst VReg)
   hoist : List (Inst VReg)
   fused : List (X86.Op × List VReg × List (XArg VReg))
   sink : List (Inst VReg)
   after : List (Inst VReg)
   parts2 : List (X86.Op × List VReg × List (XArg VReg))
 
+/-- Scan past a bounded prefix of non-store simple instructions (loads, `mulx`, moves, ALU ops)
+that do not overwrite `z`, locating `.chain p1` seeded by an earlier `.zero z`. -/
+def scanAdxZeroPrefix (z : VReg) : Nat → List (Inst VReg) → List (Inst VReg) →
+    Option (List (Inst VReg) × List (X86.Op × List VReg × List (XArg VReg)) × List (Inst VReg))
+  | 0, _, _ => none
+  | _ + 1, preRev, .chain p1 :: rest => some (preRev.reverse, p1, rest)
+  | lim + 1, preRev, i :: rest =>
+      if isSimpleInst i && !isPureStore i && !i.defs.contains z then
+        scanAdxZeroPrefix z lim (i :: preRev) rest
+      else none
+  | _ + 1, _, [] => none
+
 /-- Scan a bounded window after `.chain parts1` collecting:
-- `hoist`: non-store simple instructions independent of `c1` (loads, `mulx`, moves, ALU ops),
+- `mid`: the exact un-reordered intervening instructions,
+- `hoist`: non-store simple instructions independent of `c1` (memory loads, `mulx`, moves, ALU ops),
+  including memory-free `isRegOnlyHoist` instructions (e.g. register-only `mulx`) after earlier pure
+  stores whose uses are disjoint from `i.defs`,
 - `sink`: pure stores (`defs = []`),
 terminated by `.chain parts2 :: after` where `tryDualAdx zeroReg? parts1 parts2` succeeds,
 `hoist` does not overwrite `zeroReg?`, and `sink` does not read any definition of `parts2`. -/
 def scanAdxWindow (zeroReg? : Option VReg)
     (parts1 : List (X86.Op × List VReg × List (XArg VReg)))
     (c1Uses c1Defs : List VReg) :
-    Nat → Bool → List (Inst VReg) → List (Inst VReg) → List (Inst VReg) →
+    Nat → Bool → List (Inst VReg) → List (Inst VReg) → List (Inst VReg) → List (Inst VReg) →
     Option AdxMatch
-  | 0, _, _, _, _ => none
-  | _ + 1, _, hoistRev, sinkRev, .chain parts2 :: after =>
+  | 0, _, _, _, _, _ => none
+  | _ + 1, _, midRev, hoistRev, sinkRev, .chain parts2 :: after =>
       match tryDualAdx zeroReg? parts1 parts2 with
       | some fused =>
           let hoist := hoistRev.reverse
@@ -384,36 +432,43 @@ def scanAdxWindow (zeroReg? : Option VReg)
             | none => true
             | some z => !(hoist.flatMap Inst.defs).contains z
           if hoistZeroOk && regsDisjoint sinkUses p2Defs then
-            some { hoist, fused, sink, after, parts2 }
+            some { mid := midRev.reverse, hoist, fused, sink, after, parts2 }
           else none
       | none => none
-  | limit + 1, inSink, hoistRev, sinkRev, i :: rest =>
+  | limit + 1, inSink, midRev, hoistRev, sinkRev, i :: rest =>
       if !inSink && canHoistBefore c1Uses c1Defs i then
-        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit false (i :: hoistRev) sinkRev rest
+        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit false (i :: midRev) (i :: hoistRev) sinkRev rest
+      else if inSink && isRegOnlyHoist i && canHoistBefore c1Uses c1Defs i &&
+              regsDisjoint i.defs (sinkRev.flatMap Inst.uses) then
+        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit true (i :: midRev) (i :: hoistRev) sinkRev rest
       else if isPureStore i then
-        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit true hoistRev (i :: sinkRev) rest
+        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit true (i :: midRev) hoistRev (i :: sinkRev) rest
       else none
-  | _ + 1, _, _, _, [] => none
+  | _ + 1, _, _, _, _, [] => none
 
 /-- Perform one bounded-window ADX dual-carry fusion step at the head of `xs`,
 returning `(consumedSrc, emittedTgt, remaining)` or `none` when `xs = []`. -/
 def optAdxStep : List (Inst VReg) →
     Option (List (Inst VReg) × List (Inst VReg) × List (Inst VReg))
   | [] => none
-  | .zero z :: .chain p1 :: rest =>
-      let c1 : Inst VReg := .chain p1
-      match scanAdxWindow (some z) p1 c1.uses c1.defs 12 false [] [] rest with
-      | some m =>
-          some (.zero z :: .chain p1 :: m.hoist ++ m.sink ++ [.chain m.parts2],
-                .zero z :: m.hoist ++ (.chain m.fused :: m.sink),
-                m.after)
+  | .zero z :: rest =>
+      match scanAdxZeroPrefix z scanWindowLimit [] rest with
+      | some (pre, p1, rest1) =>
+          let c1 : Inst VReg := .chain p1
+          match scanAdxWindow (some z) p1 c1.uses c1.defs scanWindowLimit false [] [] [] rest1 with
+          | some m =>
+              some (.zero z :: pre ++ (.chain p1 :: m.mid ++ [.chain m.parts2]),
+                    .zero z :: pre ++ (m.hoist ++ (.chain m.fused :: m.sink)),
+                    m.after)
+          | none =>
+              some ([.zero z], [.zero z], rest)
       | none =>
-          some ([.zero z], [.zero z], .chain p1 :: rest)
+          some ([.zero z], [.zero z], rest)
   | .chain p1 :: rest =>
       let c1 : Inst VReg := .chain p1
-      match scanAdxWindow none p1 c1.uses c1.defs 12 false [] [] rest with
+      match scanAdxWindow none p1 c1.uses c1.defs scanWindowLimit false [] [] [] rest with
       | some m =>
-          some (.chain p1 :: m.hoist ++ m.sink ++ [.chain m.parts2],
+          some (.chain p1 :: m.mid ++ [.chain m.parts2],
                 m.hoist ++ (.chain m.fused :: m.sink),
                 m.after)
       | none =>
@@ -430,7 +485,7 @@ def optAdxBodyGo : Nat → List (Inst VReg) → List (Inst VReg)
 
 /-- Rewrite carry chains inside a block body into interleaved ADX `adcx`/`adox`
 dual-carry chains, hoisting independent simple instructions and sinking pure
-stores across bounded windows (up to 12 instructions). -/
+stores across bounded windows (up to `scanWindowLimit = 64` instructions). -/
 def optAdxBody (xs : List (Inst VReg)) : List (Inst VReg) :=
   optAdxBodyGo xs.length xs
 

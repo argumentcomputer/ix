@@ -191,12 +191,12 @@ def divmod_256 := aiur_fn⟦
     }
 ⟧
 
-def klimbs_mul := aiur_fn⟦
-  fn klimbs_mul(a: KernelTypes::KLimbs, b: KernelTypes::KLimbs) -> KernelTypes::KLimbs {
+def klimbs_mul_nzb := aiur_fn⟦
+  fn klimbs_mul_nzb(a: KernelTypes::KLimbs, b: KernelTypes::KLimbs) -> KernelTypes::KLimbs {
       match (*(a)) {
         Lists::Node::Nil => {  a } ,
         Lists::Node::Cons(a_limb, rest) => {
-          let hi = klimbs_mul(rest, b);
+          let hi = klimbs_mul_nzb(rest, b);
           match UInt64::is_zero(a_limb) {
             1 => {
               match (*(hi)) {
@@ -211,6 +211,24 @@ def klimbs_mul := aiur_fn⟦
                   let shifted = (&(Lists::Node::Cons([UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], hi)));
                   klimbs_add(prod, shifted) } ,
               } } ,
+          } } ,
+      }
+    }
+⟧
+
+def klimbs_mul := aiur_fn⟦
+  fn klimbs_mul(a: KernelTypes::KLimbs, b: KernelTypes::KLimbs) -> KernelTypes::KLimbs {
+      match (*(b)) {
+        Lists::Node::Nil => {  b } ,
+        Lists::Node::Cons(b_limb, b_rest) => {
+          match UInt64::is_zero(b_limb) {
+            1 => {
+              let hi = klimbs_mul(a, b_rest);
+              match (*(hi)) {
+                Lists::Node::Nil => {  hi } ,
+                _ => {  (&(Lists::Node::Cons([UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], hi))) } ,
+              } } ,
+            0 => {  klimbs_mul_nzb(a, b) } ,
           } } ,
       }
     }
@@ -302,17 +320,60 @@ def klimbs_gcd := aiur_fn⟦
     }
 ⟧
 
+def klimbs_div2 := aiur_fn⟦
+  fn klimbs_div2(n: KernelTypes::KLimbs) -> (KernelTypes::KLimbs, Field) {
+      match (*(n)) {
+        Lists::Node::Nil => {  ((&(Lists::Node::Nil)), 0) } ,
+        Lists::Node::Cons(limb, rest) => {
+          let (q_rest, carry_in) = klimbs_div2(rest);
+          let [x0, x1, x2, x3, x4, x5, x6, x7] = limb;
+          let [a0, a1, a2, a3, a4, a5, a6, a7] = UInt8::bit_decomposition(x0);
+          let [b0, b1, b2, b3, b4, b5, b6, b7] = UInt8::bit_decomposition(x1);
+          let [c0, c1, c2, c3, c4, c5, c6, c7] = UInt8::bit_decomposition(x2);
+          let [d0, d1, d2, d3, d4, d5, d6, d7] = UInt8::bit_decomposition(x3);
+          let [e0, e1, e2, e3, e4, e5, e6, e7] = UInt8::bit_decomposition(x4);
+          let [f0, f1, f2, f3, f4, f5, f6, f7] = UInt8::bit_decomposition(x5);
+          let [g0, g1, g2, g3, g4, g5, g6, g7] = UInt8::bit_decomposition(x6);
+          let [h0, h1, h2, h3, h4, h5, h6, h7] = UInt8::bit_decomposition(x7);
+          let (s0, s1) = UInt8::from_fields(
+            a1 + 2 * a2 + 4 * a3 + 8 * a4 + 16 * a5 + 32 * a6 + 64 * a7 + 128 * b0,
+            b1 + 2 * b2 + 4 * b3 + 8 * b4 + 16 * b5 + 32 * b6 + 64 * b7 + 128 * c0);
+          let (s2, s3) = UInt8::from_fields(
+            c1 + 2 * c2 + 4 * c3 + 8 * c4 + 16 * c5 + 32 * c6 + 64 * c7 + 128 * d0,
+            d1 + 2 * d2 + 4 * d3 + 8 * d4 + 16 * d5 + 32 * d6 + 64 * d7 + 128 * e0);
+          let (s4, s5) = UInt8::from_fields(
+            e1 + 2 * e2 + 4 * e3 + 8 * e4 + 16 * e5 + 32 * e6 + 64 * e7 + 128 * f0,
+            f1 + 2 * f2 + 4 * f3 + 8 * f4 + 16 * f5 + 32 * f6 + 64 * f7 + 128 * g0);
+          let (s6, s7) = UInt8::from_fields(
+            g1 + 2 * g2 + 4 * g3 + 8 * g4 + 16 * g5 + 32 * g6 + 64 * g7 + 128 * h0,
+            h1 + 2 * h2 + 4 * h3 + 8 * h4 + 16 * h5 + 32 * h6 + 64 * h7 + 128 * carry_in);
+          let s = [s0, s1, s2, s3, s4, s5, s6, s7];
+          match (*(q_rest)) {
+            Lists::Node::Nil => {
+              match UInt64::is_zero(s) {
+                1 => {  ((&(Lists::Node::Nil)), a0) } ,
+                0 => {  ((&(Lists::Node::Cons(s, (&(Lists::Node::Nil))))), a0) } ,
+              } } ,
+            _ => {  ((&(Lists::Node::Cons(s, q_rest))), a0) } ,
+          } } ,
+      }
+    }
+⟧
+
 def klimbs_pow := aiur_fn⟦
   fn klimbs_pow(base: KernelTypes::KLimbs, exp: KernelTypes::KLimbs) -> KernelTypes::KLimbs {
       match klimbs_is_zero(exp) {
         1 => {  (&(Lists::Node::Cons([UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil))))) } ,
         0 => {
-          let two = (&(Lists::Node::Cons([UInt8::BYTE_2, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil)))));
-          let (half, r) = klimbs_div_mod(exp, two);
-          let sq = klimbs_pow(klimbs_normalize(klimbs_mul(base, base)), klimbs_normalize(half));
-          match klimbs_is_zero(r) {
-            1 => {  sq } ,
-            0 => {  klimbs_mul(base, sq) } ,
+          let (half, r) = klimbs_div2(exp);
+          match klimbs_is_zero(half) {
+            1 => {  base } ,
+            0 => {
+              let sq = klimbs_pow(klimbs_normalize(klimbs_mul(base, base)), half);
+              match r {
+                0 => {  sq } ,
+                _ => {  klimbs_mul(base, sq) } ,
+              } } ,
           } } ,
       }
     }

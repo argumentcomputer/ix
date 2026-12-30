@@ -82,11 +82,11 @@ theorem ciRep_induct_inv {κ : _root_.Address → KKey} {h : Heap F}
     {nl ty np ni nc u blk idx : SourceValue F} {ci : Ix.Kernel.ConstantInfo .anon}
     (hci : CIRep κ h (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) ci) :
     ∃ (cv : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon)
-      (nP nI nC : Nat) (b : Bytes.Address) (i_idx : F),
+      (nP nI nC : Nat) (b : Address64) (i_idx : F),
       ci = .indInfo cv caps ∧
       np = .field (nP : F) ∧ ni = .field (nI : F) ∧ nc = .field (nC : F) ∧
       nP < 72057594037927936 ∧ nI < 72057594037927936 ∧ nC < 72057594037927936 ∧
-      Bytes.RepAddressRef addrTy h b blk ∧ idx = .field i_idx ∧
+      RepAddress64Ref addrTy h b blk ∧ idx = .field i_idx ∧
       cv.name = κ (iprjAddr (ixAddr b) (ZMod.val i_idx)) := by
   generalize hv_eq :
     (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx] : SourceValue F) = v0 at hci

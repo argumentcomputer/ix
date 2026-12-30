@@ -224,7 +224,7 @@ impl<'a> Cur<'a> {
   }
 
   fn addr(&mut self) -> Result<Address, String> {
-    Address::from_slice(self.take(32)?)
+    Address::from_slice(self.take(64)?)
       .map_err(|_e| "bad address in .ixc".to_string())
   }
 
@@ -506,11 +506,7 @@ mod host {
       index.consts.iter().map(|c| c.addr.clone()).collect();
     let env_root =
       merkle_root_canonical_sorted(&addrs).unwrap_or_else(zero_address);
-    let file_hash = {
-      let mut hasher = blake3::Hasher::new();
-      hasher.update(&mmap);
-      Address::from_blake3_hash(hasher.finalize())
-    };
+    let file_hash = Address::hash(&mmap);
     let file_bytes = mmap.len() as u64;
     Ok(OpenPiece {
       path: path.to_path_buf(),
@@ -1264,7 +1260,7 @@ mod tests {
 
     // Flipped member env root breaks the recomputed members_root.
     let mut bad = good.clone();
-    let member_root_off = 8 + 4 + 4 + 2 + 32 + 32 + 4;
+    let member_root_off = 8 + 4 + 4 + 2 + 64 + 64 + 4;
     bad[member_root_off] ^= 0xFF;
     assert!(Catalog::from_bytes(&bad).unwrap_err().contains("members_root"));
 
@@ -1278,7 +1274,7 @@ mod tests {
 
     // A preimage tag other than 0 or 1. With one member, it is the byte
     // before the fat storage row (file hash and size).
-    let tag_off = good.len() - 32 - 8 - 1;
+    let tag_off = good.len() - 64 - 8 - 1;
     assert_eq!(good[tag_off], 0);
     let mut bad = good.clone();
     bad[tag_off] = 2;

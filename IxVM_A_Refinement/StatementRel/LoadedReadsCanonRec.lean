@@ -319,8 +319,8 @@ table's keying, and under the keying of any prefix that stores the references th
 and the record's own key. -/
 theorem get_ci_recr_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Aiur.Library.Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : IxVM.Refinement.Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c : Ixon.Constant}
     {rc : Ixon.Recursor} (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .recr rc)
     {ps : List Ix.Kernel.LevelParam} (hlen : ps.length = rc.lvls.toNat)
@@ -472,8 +472,8 @@ under the table's keying, and under the keying of any prefix that stores the ref
 block uses and the block's members. -/
 theorem get_ci_rprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Aiur.Library.Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : IxVM.Refinement.Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.RecursorProj} {ms : Array Ixon.MutConst} {rc : Ixon.Recursor}
     (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .rPrj p)

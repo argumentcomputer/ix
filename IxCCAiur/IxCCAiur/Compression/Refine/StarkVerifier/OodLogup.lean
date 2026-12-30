@@ -1,5 +1,7 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.OodEval
 
+set_option linter.unusedTactic false
+
 /-! # The lookup constraints at the out-of-domain point (`Refine.StarkVerifier`)
 
 `StarkVerifier::logup_steps_fold` walks a circuit's lookups in groups of `k`, keeping the

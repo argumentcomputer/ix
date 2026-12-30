@@ -179,23 +179,63 @@ def executeTrace (decoded : Decode.Decoded) (state : ByteEval.State) :
          varTimeOperands := varTime, shiftCount := sc,
          outcome := .next next.rip }, some next)
 
+/-- Memory reads and writes observed when executing one decoded AVX-512 instruction. -/
+def avx512ObsFields (decoded : ByteEval.DecodedAvx512) (state : ByteEval.State) :
+    List Access × List Access :=
+  let core := state.core
+  match decoded with
+  | .core (.vmovdqu64Load _ addr) _ | .core (.vmovdqa64Load _ addr) _ =>
+      ([⟨addr.eval core, 64⟩], [])
+  | .core (.vmovdqu64Store addr _) _ | .core (.vmovdqa64Store addr _) _ =>
+      ([], [⟨addr.eval core, 64⟩])
+  | .core (.vpbroadcastqMem _ addr) _ => ([⟨addr.eval core, 8⟩], [])
+  | .core (.vpbroadcastdMem _ addr) _ => ([⟨addr.eval core, 4⟩], [])
+  | .core (.vpbroadcastbMem _ addr) _ => ([⟨addr.eval core, 1⟩], [])
+  | .ext (.vinserti64x2Mem _ _ addr _) _ => ([⟨addr.eval core, 16⟩], [])
+  | _ => ([], [])
+
+/-- Execute one decoded AVX-512 instruction directly via `ByteEval.executeAvx512`,
+returning both its microarchitectural observation `CtObs` and the next machine state. -/
+def executeAvx512Trace (decoded : ByteEval.DecodedAvx512) (state : ByteEval.State) :
+    CtObs × Option ByteEval.State :=
+  let (reads, writes) := avx512ObsFields decoded state
+  match ByteEval.executeAvx512 decoded state with
+  | .error fault =>
+      ({ rip := state.rip, memReads := reads, memWrites := writes,
+         varTimeOperands := [], shiftCount := none,
+         outcome := .fault fault }, none)
+  | .ok next =>
+      ({ rip := state.rip, memReads := reads, memWrites := writes,
+         varTimeOperands := [], shiftCount := none,
+         outcome := .next next.rip }, some next)
+
 /-- Fetch, decode, and execute one x86-64 instruction from compiled machine code
 bytes `text` mapped at `textBase`, recording its microarchitectural observation. -/
 def stepTrace (text : ByteArray) (textBase : Word) (state : ByteEval.State) :
     CtObs × Option ByteEval.State :=
-  match Decode.decodeAt text (state.rip - textBase).toNat with
-  | none =>
-      ({ rip := state.rip, memReads := [], memWrites := [],
-         varTimeOperands := [], shiftCount := none,
-         outcome := .fault (.decode state.rip) }, none)
+  let off := (state.rip - textBase).toNat
+  match Decode.decodeAt text off with
   | some decoded => executeTrace decoded state
+  | none =>
+      match ByteEval.decodeAvx512At text off with
+      | some decoded512 => executeAvx512Trace decoded512 state
+      | none =>
+          ({ rip := state.rip, memReads := [], memWrites := [],
+             varTimeOperands := [], shiftCount := none,
+             outcome := .fault (.decode state.rip) }, none)
 
 /-- `stepTrace` computes the exact same state transition as `ByteEval.step`. -/
 theorem stepTrace_snd_eq_byteEval (text : ByteArray) (textBase : Word) (state : ByteEval.State) :
     (stepTrace text textBase state).2 = (ByteEval.step text textBase state).toOption := by
   unfold stepTrace ByteEval.step
+  dsimp only
   cases hdec : Decode.decodeAt text (state.rip - textBase).toNat with
-  | none => rfl
+  | none =>
+      cases h512 : ByteEval.decodeAvx512At text (state.rip - textBase).toNat with
+      | none => rfl
+      | some decoded512 =>
+          simp only [executeAvx512Trace]
+          cases ByteEval.executeAvx512 decoded512 state <;> rfl
   | some decoded =>
       simp only [executeTrace]
       cases hexec : ByteEval.execute decoded state <;> rfl

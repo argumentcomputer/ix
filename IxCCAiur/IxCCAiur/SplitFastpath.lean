@@ -1516,10 +1516,19 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
   | .case x alts d => do
     let alts1 ← splitAltsRecM coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes isExplicit autoSplit alts
     let d1 ← splitOptRecM coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes isExplicit autoSplit d
+    let inArmSizes := alts1.map (fun a => inChipSize a.body) ++ match d1 with | some c => [inChipSize c] | none => []
+    let inArmWeights := alts1.map (fun a => inChipWeight a.body) ++ match d1 with | some c => [inChipWeight c] | none => []
+    let minInArmSz := inArmSizes.foldl (init := inArmSizes.headD 0) min
+    let maxInArmSz := inArmSizes.foldl (init := 0) max
+    let minInArmW := inArmWeights.foldl (init := inArmWeights.headD 0) min
+    let explicitBothHeavyTwo :=
+      isExplicit && inArmSizes.length == 2 && minInArmSz ≥ 10 && minInArmW ≥ 18 && maxInArmSz ≥ 24
+    let explicitAsymTwo :=
+      isExplicit && inArmSizes.length == 2 && minInArmSz > coldMinSize && maxInArmSz ≥ minInArmSz + 10
     let explicitOutline :=
       if isExplicit then
         let armSizes := alts.map (fun a => a.body.size) ++ match d with | some c => [c.size] | none => []
-        armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)
+        (armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)) || explicitAsymTwo || explicitBothHeavyTwo
       else false
     let caseWeight := 2 + inChipAltsWeight alts1 + inChipOptWeight d1
     let autoMinArm := 450
@@ -1561,7 +1570,11 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
             return .case x hotAlts coldWrap
         else
           return .case x hotAlts coldWrap
-    let minArm := if explicitOutline then min coldMinSize 40 else autoMinArm
+    let minArm :=
+      if explicitBothHeavyTwo then 9
+      else if explicitAsymTwo then max (min coldMinSize 40) (minInArmSz + 4)
+      else if explicitOutline then min coldMinSize 40
+      else autoMinArm
     let (alts2, d2) ←
       if explicitOutline then do
         let a' ← outlineHeavyAltsM minArm alts1
@@ -1641,66 +1654,6 @@ def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
       if checkSplitProgram P P' then (P', totalOutlined)
       else (P, 0)
 
-section PlannerGuardTests
-
-private def mkCallChain : Nat → Code
-  | 0 => .ret (.var 0)
-  | n + 1 => .bind (n + 1) (.call 0 [.var n]) (mkCallChain n)
-
-private def mkTestProg (body : Code) : Program :=
-  let fd : Fun := { (default : Fun) with params := [(0, .word)], body := body }
-  let base : Program := default
-  { base with funs := base.funs.insert 0 fd, size := 1, exports := [0] }
-
--- 1. Medium bind chains (e.g. 200 sequential binds) are NOT sliced into lockstep join points.
-private def testBindChainNotSplit : Bool :=
-  let P := mkTestProg (mkCallChain 200)
-  let (_, cnt) := runSplitFastpath P {}
-  cnt == 0
-
-#guard testBindChainNotSplit
-
--- 2. Early-exit 2-arm case (`| err => ret | ok => heavy` with `caseWeight > 960`) is NOT
---    auto-outlined even when `autoSplit = true`, preventing lockstep `.ok` continuation chains.
-private def testEarlyExitNotAutoOutlined : Bool :=
-  let body : Code := .case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (mkCallChain 200)] none
-  let P := mkTestProg body
-  let (_, cnt) := runSplitFastpath P {} 32 50 48 2400
-  cnt == 0
-
-#guard testEarlyExitNotAutoOutlined
-
--- 3. Genuinely huge multi-branch switch (`≥ 2` heavy arms > 360 weight, `caseWeight > 960`)
---    IS auto-outlined when `autoSplit = true` and passes `checkSplitProgram`.
-private def testMultiHeavyAutoOutlined : Bool :=
-  let body : Code :=
-    .case 0 [.mk (.src 0) (mkCallChain 100), .mk (.src 1) (mkCallChain 100)] none
-  let P := mkTestProg body
-  let (P', cnt) := runSplitFastpath P {} 32 50 48 2400
-  cnt == 2 && checkSplitProgram P P'
-
-#guard testMultiHeavyAutoOutlined
-
--- 4. Explicit `@[circuit_split_fastpath]` continues to outline cold arms and passes checker.
-private def testExplicitStillSplits : Bool :=
-  let body : Code :=
-    .case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (mkCallChain 50)] none
-  let P := mkTestProg body
-  let sched : Schedule.CircuitSchedule := { byFun := [(0, { splitFastpath := true })] }
-  let (P', cnt) := runSplitFastpath P sched
-  cnt == 1 && checkSplitProgram P P'
-
-#guard testExplicitStillSplits
-
--- 5. Dropping a function from `P.funs` is rejected by `checkSplitProgram` (S3-9 completeness check).
-private def testDroppedFunRejected : Bool :=
-  let P := mkTestProg (.ret (.var 0))
-  let PEmpty : Program := { P with funs := .leaf }
-  !checkSplitProgram P PEmpty
-
-#guard testDroppedFunRejected
-
-end PlannerGuardTests
 
 /-! ## 4. Axiom Audit (`#print axioms`) -/
 

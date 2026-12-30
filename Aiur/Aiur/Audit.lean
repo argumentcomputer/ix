@@ -33,6 +33,7 @@ import Aiur.Memory.WidthBridge
 import Aiur.Optimized.ExactCompleteness
 import Aiur.Optimized.Grouping.Exclusions
 import Aiur.Optimized.Vectorize.Plan
+import Aiur.Optimized.Vectorize.DepthSound
 import Aiur.Optimized.Depth.Completeness
 import Aiur.Optimized.Depth.ForwardCompleteness
 import Aiur.Optimized.Grouping.Completeness
@@ -304,22 +305,22 @@ info: @compiler_heap_complete_finite : ∀ {F : Type} [inst : Field F] [inst_1 :
 #guard_msgs in
 #print axioms Aiur.compiler_heap_complete_finite
 
-/-- info: 'Aiur.HeapValueEq.mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.HeapValueEq.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.HeapValueEq.mono
-/-- info: 'Aiur.HeapValueEq.load' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.HeapValueEq.load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.HeapValueEq.load
-/-- info: 'Aiur.HeapValueEq.eq_of_pointerFree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.HeapValueEq.eq_of_pointerFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.HeapValueEq.eq_of_pointerFree
-/-- info: 'Aiur.Represents.heapValueEq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Represents.heapValueEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Represents.heapValueEq
-/-- info: 'Aiur.evalExpr_spec_exact' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_spec_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_spec_exact
-/-- info: 'Aiur.evalExpr_ptrEq_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_ptrEq_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_ptrEq_iff
 /-- info: 'Aiur.EvalFn.toExact_of_ptrEqFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1071,7 +1072,7 @@ info: @Optimized.Physical.Prepared.derives_iff : ∀ {F : Type} [inst : Field F]
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Physical.Prepared.derives_iff
-/-- info: 'Aiur.Optimized.Physical.Prepared.derives_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Physical.Prepared.derives_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Physical.Prepared.derives_iff
 
@@ -1234,7 +1235,7 @@ info: @Optimized.Grouping.Plan.activatedLocalRule_iff : ∀ {F : Type} [inst : F
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Grouping.Plan.activatedLocalRule_iff
-/-- info: 'Aiur.Optimized.Grouping.Plan.activatedLocalRule_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.Plan.activatedLocalRule_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.Plan.activatedLocalRule_iff
 
@@ -1258,7 +1259,7 @@ info: @Optimized.Grouping.Plan.activatedDerives_iff : ∀ {F : Type} [inst : Fie
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Grouping.Plan.activatedDerives_iff
-/-- info: 'Aiur.Optimized.Grouping.Plan.activatedDerives_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.Plan.activatedDerives_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.Plan.activatedDerives_iff
 
@@ -1277,7 +1278,7 @@ info: @Optimized.Activation.active_rule_iff : ∀ {F : Type} [inst : Field F] [i
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Activation.active_rule_iff
-/-- info: 'Aiur.Optimized.Activation.active_rule_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Activation.active_rule_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Activation.active_rule_iff
 
@@ -1290,7 +1291,7 @@ info: @Optimized.Activation.activeRule_iff : ∀ {F : Type} [inst : Field F] [in
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Activation.activeRule_iff
-/-- info: 'Aiur.Optimized.Activation.activeRule_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Activation.activeRule_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Activation.activeRule_iff
 
@@ -1448,7 +1449,7 @@ info: @Optimized.Depth.compileChip_localRule : ∀ {F : Type} [inst : Field F] [
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Depth.compileChip_localRule
-/-- info: 'Aiur.Optimized.Depth.compileChip_localRule' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.compileChip_localRule' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.compileChip_localRule
 
@@ -1474,7 +1475,7 @@ info: @Optimized.Depth.compileChip_lift : ∀ {F : Type} [inst : Field F] [inst_
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Depth.compileChip_lift
-/-- info: 'Aiur.Optimized.Depth.compileChip_lift' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.compileChip_lift' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.compileChip_lift
 
@@ -1540,7 +1541,7 @@ info: Optimized.Depth.goldilocks_characteristic : ∀ (n : ℕ), 0 < n → n ≤
 -/
 #guard_msgs in
 #check @Aiur.Optimized.Depth.goldilocks_characteristic
-/-- info: 'Aiur.Optimized.Depth.goldilocks_characteristic' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.goldilocks_characteristic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.goldilocks_characteristic
 
@@ -2195,28 +2196,28 @@ info: @Library.Carry.mapEntries_iff : ∀ {F : Type} [inst : Field F] (base coun
 /-- info: Library.U8.nat_xor_and_sum : ∀ (n m : ℕ), n + m = n.xor m + 2 * n.land m -/
 #guard_msgs in
 #check @Aiur.Library.U8.nat_xor_and_sum
-/-- info: 'Aiur.Library.U8.nat_xor_and_sum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.nat_xor_and_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.nat_xor_and_sum
 
 /-- info: Library.U8.nat_xor_or_sum : ∀ (n m : ℕ), 2 * n.lor m = n + m + n.xor m -/
 #guard_msgs in
 #check @Aiur.Library.U8.nat_xor_or_sum
-/-- info: 'Aiur.Library.U8.nat_xor_or_sum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.nat_xor_or_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.nat_xor_or_sum
 
 /-- info: Library.U8.xor_and_sum : ∀ (a b : BitVec 8), a.toNat + b.toNat = (a ^^^ b).toNat + 2 * (a &&& b).toNat -/
 #guard_msgs in
 #check @Aiur.Library.U8.xor_and_sum
-/-- info: 'Aiur.Library.U8.xor_and_sum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.xor_and_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.xor_and_sum
 
 /-- info: Library.U8.xor_or_sum : ∀ (a b : BitVec 8), 2 * (a ||| b).toNat = a.toNat + b.toNat + (a ^^^ b).toNat -/
 #guard_msgs in
 #check @Aiur.Library.U8.xor_or_sum
-/-- info: 'Aiur.Library.U8.xor_or_sum' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.xor_or_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.xor_or_sum
 
@@ -2243,28 +2244,28 @@ info: @Library.U8.or_field : ∀ {F : Type u_1} [inst : Field F],
 /-- info: @Library.U8Facts.xor_lt_256 : ∀ {a b : ℕ}, a < 256 → b < 256 → a.xor b < 256 -/
 #guard_msgs in
 #check @Aiur.Library.U8Facts.xor_lt_256
-/-- info: 'Aiur.Library.U8Facts.xor_lt_256' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8Facts.xor_lt_256' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8Facts.xor_lt_256
 
 /-- info: Library.U8Facts.xor_and_identity : ∀ (a b : ℕ), a + b = a.xor b + 2 * a.land b -/
 #guard_msgs in
 #check @Aiur.Library.U8Facts.xor_and_identity
-/-- info: 'Aiur.Library.U8Facts.xor_and_identity' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8Facts.xor_and_identity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8Facts.xor_and_identity
 
 /-- info: Library.U8Facts.xor_or_identity : ∀ (a b : ℕ), 2 * a.lor b = a + b + a.xor b -/
 #guard_msgs in
 #check @Aiur.Library.U8Facts.xor_or_identity
-/-- info: 'Aiur.Library.U8Facts.xor_or_identity' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8Facts.xor_or_identity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8Facts.xor_or_identity
 
 /-- info: @Library.U8Facts.land_128_div : ∀ {a : ℕ}, a < 256 → a.land 128 / 128 = a / 128 -/
 #guard_msgs in
 #check @Aiur.Library.U8Facts.land_128_div
-/-- info: 'Aiur.Library.U8Facts.land_128_div' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U8Facts.land_128_div' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8Facts.land_128_div
 
@@ -2433,7 +2434,7 @@ info: @Library.U64.eq_sound : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.U64.eq_sound
-/-- info: 'Aiur.Library.U64.eq_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U64.eq_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U64.eq_sound
 
@@ -2484,7 +2485,7 @@ info: @Library.U64.add_sound : ∀
 -/
 #guard_msgs in
 #check @Aiur.Library.U64.add_sound
-/-- info: 'Aiur.Library.U64.add_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U64.add_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U64.add_sound
 
@@ -2513,7 +2514,7 @@ info: @Library.U64.wrapping_succ_sound : ∀ {b0 b1 b2 b3 b4 b5 b6 b7 : ℕ},
 -/
 #guard_msgs in
 #check @Aiur.Library.U64.wrapping_succ_sound
-/-- info: 'Aiur.Library.U64.wrapping_succ_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U64.wrapping_succ_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U64.wrapping_succ_sound
 
@@ -2542,7 +2543,7 @@ info: @Library.U64.wrapping_succ_bytes_sound : ∀ {b0 b1 b2 b3 b4 b5 b6 b7 : �
 -/
 #guard_msgs in
 #check @Aiur.Library.U64.wrapping_succ_bytes_sound
-/-- info: 'Aiur.Library.U64.wrapping_succ_bytes_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U64.wrapping_succ_bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U64.wrapping_succ_bytes_sound
 
@@ -2571,7 +2572,7 @@ info: @Library.U64.saturating_pred_sound : ∀ {b0 b1 b2 b3 b4 b5 b6 b7 : ℕ},
 -/
 #guard_msgs in
 #check @Aiur.Library.U64.saturating_pred_sound
-/-- info: 'Aiur.Library.U64.saturating_pred_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U64.saturating_pred_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U64.saturating_pred_sound
 
@@ -2669,7 +2670,7 @@ info: @Library.U64.mul_column_sound : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.U64.mul_column_sound
-/-- info: 'Aiur.Library.U64.mul_column_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.U64.mul_column_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U64.mul_column_sound
 
@@ -2985,7 +2986,7 @@ info: Library.Blake3.g_function_spec : ∀ (a b c d mx my : UInt32),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.g_function_spec
-/-- info: 'Aiur.Library.Blake3.g_function_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.g_function_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.g_function_spec
 
@@ -3008,7 +3009,7 @@ info: Library.Blake3.g_spec : ∀ (state : Blake3.Pure.Block) (j : Fin 8) (mx my
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.g_spec
-/-- info: 'Aiur.Library.Blake3.g_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.g_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.g_spec
 
@@ -3018,7 +3019,7 @@ info: Library.Blake3.round_spec : ∀ (state m : Blake3.Pure.Block),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.round_spec
-/-- info: 'Aiur.Library.Blake3.round_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.round_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.round_spec
 
@@ -3028,7 +3029,7 @@ info: Library.Blake3.permute_spec : ∀ (m : Blake3.Pure.Block) (r : Fin 7) (k :
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.permute_spec
-/-- info: 'Aiur.Library.Blake3.permute_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.permute_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.permute_spec
 
@@ -3039,7 +3040,7 @@ info: Library.Blake3.compress_inner_i_spec : ∀ (state m : Blake3.Pure.Block),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.compress_inner_i_spec
-/-- info: 'Aiur.Library.Blake3.compress_inner_i_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.compress_inner_i_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.compress_inner_i_spec
 
@@ -3052,7 +3053,7 @@ info: Library.Blake3.counter_split_spec : ∀ (c0 c1 c2 c3 c4 c5 c6 c7 : UInt8),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.counter_split_spec
-/-- info: 'Aiur.Library.Blake3.counter_split_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.counter_split_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.counter_split_spec
 
@@ -3065,7 +3066,7 @@ info: Library.Blake3.compress_spec : ∀ (cv : Blake3.Pure.CV) (message : Blake3
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.compress_spec
-/-- info: 'Aiur.Library.Blake3.compress_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.compress_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.compress_spec
 
@@ -3085,7 +3086,7 @@ info: Library.Blake3.bytes_to_block_spec : ∀ (acc : List UInt8),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.bytes_to_block_spec
-/-- info: 'Aiur.Library.Blake3.bytes_to_block_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.bytes_to_block_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.bytes_to_block_spec
 
@@ -3095,7 +3096,7 @@ info: Library.Blake3.chunk_single_root_spec : ∀ (input : List UInt8),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.chunk_single_root_spec
-/-- info: 'Aiur.Library.Blake3.chunk_single_root_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.chunk_single_root_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.chunk_single_root_spec
 
@@ -3106,7 +3107,7 @@ info: Library.Blake3.next_layer_pair_spec : ∀ (left right : Blake3.Pure.CV) (r
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.next_layer_pair_spec
-/-- info: 'Aiur.Library.Blake3.next_layer_pair_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.next_layer_pair_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.next_layer_pair_spec
 
@@ -3157,7 +3158,7 @@ info: @Library.Blake3.pack_digest_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.pack_digest_inj
-/-- info: 'Aiur.Library.Blake3.pack_digest_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.pack_digest_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.pack_digest_inj
 
@@ -3167,7 +3168,7 @@ info: @Library.Blake3.address_to_fields_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.address_to_fields_inj
-/-- info: 'Aiur.Library.Blake3.address_to_fields_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.address_to_fields_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.address_to_fields_inj
 
@@ -3180,7 +3181,7 @@ info: @Library.Blake3.verify_bytes_against_iff : ∀ {F : Type} [inst : Field F]
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.verify_bytes_against_iff
-/-- info: 'Aiur.Library.Blake3.verify_bytes_against_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.verify_bytes_against_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.verify_bytes_against_iff
 
@@ -3197,7 +3198,7 @@ info: Blake3.Pure.mergeLevels_chunkOutputs : ∀ (counter : ℕ) (input : List U
 -/
 #guard_msgs in
 #check @Blake3.Pure.mergeLevels_chunkOutputs
-/-- info: 'Blake3.Pure.mergeLevels_chunkOutputs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Blake3.Pure.mergeLevels_chunkOutputs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Blake3.Pure.mergeLevels_chunkOutputs
 
@@ -3207,7 +3208,7 @@ info: Blake3.Pure.digest_eq_mergeLevels : ∀ (input : List UInt8),
 -/
 #guard_msgs in
 #check @Blake3.Pure.digest_eq_mergeLevels
-/-- info: 'Blake3.Pure.digest_eq_mergeLevels' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Blake3.Pure.digest_eq_mergeLevels' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Blake3.Pure.digest_eq_mergeLevels
 
@@ -3293,7 +3294,7 @@ info: @Heap.Extends.getElem?_eq : ∀ {F : Type} {h₁ h₂ : Heap F} {i : ℕ} 
 -/
 #guard_msgs in
 #check @Aiur.Heap.Extends.getElem?_eq
-/-- info: 'Aiur.Heap.Extends.getElem?_eq' depends on axioms: [propext] -/
+/-- info: 'Aiur.Heap.Extends.getElem?_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Heap.Extends.getElem?_eq
 
@@ -3303,7 +3304,7 @@ info: @Heap.Extends.loadValue_eq : ∀ {F : Type} {h₁ h₂ : Heap F} {ptr v : 
 -/
 #guard_msgs in
 #check @Aiur.Heap.Extends.loadValue_eq
-/-- info: 'Aiur.Heap.Extends.loadValue_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Heap.Extends.loadValue_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Heap.Extends.loadValue_eq
 
@@ -3314,7 +3315,7 @@ info: @EvalExpr.heap_extends : ∀ {F : Type} [inst : Field F] [inst_1 : Decidab
 -/
 #guard_msgs in
 #check @Aiur.EvalExpr.heap_extends
-/-- info: 'Aiur.EvalExpr.heap_extends' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.EvalExpr.heap_extends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.EvalExpr.heap_extends
 
@@ -3325,7 +3326,7 @@ info: @EvalArgs.heap_extends : ∀ {F : Type} [inst : Field F] [inst_1 : Decidab
 -/
 #guard_msgs in
 #check @Aiur.EvalArgs.heap_extends
-/-- info: 'Aiur.EvalArgs.heap_extends' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.EvalArgs.heap_extends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.EvalArgs.heap_extends
 
@@ -3336,7 +3337,7 @@ info: @EvalFn.heap_extends : ∀ {F : Type} [inst : Field F] [inst_1 : Decidable
 -/
 #guard_msgs in
 #check @Aiur.EvalFn.heap_extends
-/-- info: 'Aiur.EvalFn.heap_extends' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.EvalFn.heap_extends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.EvalFn.heap_extends
 
@@ -3488,14 +3489,14 @@ info: @HeapMono.derefTyped : ∀ {F : Type} {ty : Ty} {P : Heap F → SourceValu
 -/
 #guard_msgs in
 #check @Aiur.HeapMono.derefTyped
-/-- info: 'Aiur.HeapMono.derefTyped' depends on axioms: [propext] -/
+/-- info: 'Aiur.HeapMono.derefTyped' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.HeapMono.derefTyped
 
 /-- info: @HeapMono.deref : ∀ {F : Type} {P : Heap F → SourceValue F → Prop}, HeapMono P → HeapMono (Deref P) -/
 #guard_msgs in
 #check @Aiur.HeapMono.deref
-/-- info: 'Aiur.HeapMono.deref' depends on axioms: [propext] -/
+/-- info: 'Aiur.HeapMono.deref' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.HeapMono.deref
 
@@ -3505,7 +3506,7 @@ info: @Represents.heapMono : ∀ {F : Type} (rom : ROM F) (source : SourceValue 
 -/
 #guard_msgs in
 #check @Aiur.Represents.heapMono
-/-- info: 'Aiur.Represents.heapMono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Represents.heapMono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Represents.heapMono
 
@@ -3519,7 +3520,7 @@ info: @RepLinkedList.mono : ∀ {F : Type} {α : Type u_1} {enumName nilCtor con
 -/
 #guard_msgs in
 #check @Aiur.RepLinkedList.mono
-/-- info: 'Aiur.RepLinkedList.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.RepLinkedList.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.RepLinkedList.mono
 
@@ -3530,7 +3531,7 @@ info: @HeapMono.repLinkedList : ∀ {F : Type} {α : Type u_1} (enumName nilCtor
 -/
 #guard_msgs in
 #check @Aiur.HeapMono.repLinkedList
-/-- info: 'Aiur.HeapMono.repLinkedList' depends on axioms: [propext] -/
+/-- info: 'Aiur.HeapMono.repLinkedList' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.HeapMono.repLinkedList
 
@@ -3544,7 +3545,7 @@ info: @RepBinaryTree.mono : ∀ {F : Type} {α : Type u_1} {enumName leafCtor br
 -/
 #guard_msgs in
 #check @Aiur.RepBinaryTree.mono
-/-- info: 'Aiur.RepBinaryTree.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.RepBinaryTree.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.RepBinaryTree.mono
 
@@ -3555,7 +3556,7 @@ info: @HeapMono.repBinaryTree : ∀ {F : Type} {α : Type u_1} (enumName leafCto
 -/
 #guard_msgs in
 #check @Aiur.HeapMono.repBinaryTree
-/-- info: 'Aiur.HeapMono.repBinaryTree' depends on axioms: [propext] -/
+/-- info: 'Aiur.HeapMono.repBinaryTree' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.HeapMono.repBinaryTree
 
@@ -3575,7 +3576,7 @@ info: @Library.repU8_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.repU8_inj
-/-- info: 'Aiur.Library.repU8_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.repU8_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.repU8_inj
 
@@ -3622,7 +3623,7 @@ info: @Library.List.repList_heapMono : ∀ {F : Type} {α : Type u_1} (enumName 
 -/
 #guard_msgs in
 #check @Aiur.Library.List.repList_heapMono
-/-- info: 'Aiur.Library.List.repList_heapMono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.List.repList_heapMono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.repList_heapMono
 
@@ -3635,7 +3636,7 @@ info: @Library.List.repList_inj : ∀ {F : Type} {α : Type u_1} {enumName : Str
 -/
 #guard_msgs in
 #check @Aiur.Library.List.repList_inj
-/-- info: 'Aiur.Library.List.repList_inj' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.List.repList_inj' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.repList_inj
 
@@ -3656,7 +3657,7 @@ info: @Library.List.allocNil_rep : ∀ {F : Type} {α : Type u_1} (enumName : St
 -/
 #guard_msgs in
 #check @Aiur.Library.List.allocNil_rep
-/-- info: 'Aiur.Library.List.allocNil_rep' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.List.allocNil_rep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.allocNil_rep
 
@@ -3681,7 +3682,7 @@ info: @Library.List.allocCons_rep : ∀ {F : Type} {α : Type u_1} (enumName : S
 -/
 #guard_msgs in
 #check @Aiur.Library.List.allocCons_rep
-/-- info: 'Aiur.Library.List.allocCons_rep' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.List.allocCons_rep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.allocCons_rep
 
@@ -3705,7 +3706,7 @@ info: @Library.List.allocValues_rep : ∀ {F : Type} {α : Type u_1} (enumName :
 -/
 #guard_msgs in
 #check @Aiur.Library.List.allocValues_rep
-/-- info: 'Aiur.Library.List.allocValues_rep' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.List.allocValues_rep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.allocValues_rep
 
@@ -3715,7 +3716,7 @@ info: @Library.List.is_empty_spec : ∀ {F : Type} {α : Type u_1} [inst : Field
 -/
 #guard_msgs in
 #check @Aiur.Library.List.is_empty_spec
-/-- info: 'Aiur.Library.List.is_empty_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.List.is_empty_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.is_empty_spec
 
@@ -3725,7 +3726,7 @@ info: @Library.List.is_empty_one_iff : ∀ {F : Type} {α : Type u_1} [inst : Fi
 -/
 #guard_msgs in
 #check @Aiur.Library.List.is_empty_one_iff
-/-- info: 'Aiur.Library.List.is_empty_one_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.List.is_empty_one_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.is_empty_one_iff
 
@@ -3735,7 +3736,7 @@ info: @Library.List.is_empty_zero_iff : ∀ {F : Type} {α : Type u_1} [inst : F
 -/
 #guard_msgs in
 #check @Aiur.Library.List.is_empty_zero_iff
-/-- info: 'Aiur.Library.List.is_empty_zero_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.List.is_empty_zero_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.is_empty_zero_iff
 
@@ -3865,7 +3866,7 @@ info: @Library.Bytes.repAddressRef_heapMono : ∀ {F : Type} [inst : NatCast F] 
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.repAddressRef_heapMono
-/-- info: 'Aiur.Library.Bytes.repAddressRef_heapMono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.Bytes.repAddressRef_heapMono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.repAddressRef_heapMono
 
@@ -3875,7 +3876,7 @@ info: @Library.Bytes.repByteStream_heapMono : ∀ {F : Type} [inst : NatCast F] 
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.repByteStream_heapMono
-/-- info: 'Aiur.Library.Bytes.repByteStream_heapMono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.Bytes.repByteStream_heapMono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.repByteStream_heapMono
 
@@ -3887,7 +3888,7 @@ info: @Library.Bytes.repAddress_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.repAddress_inj
-/-- info: 'Aiur.Library.Bytes.repAddress_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.repAddress_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.repAddress_inj
 
@@ -3899,7 +3900,7 @@ info: @Library.Bytes.repAddressRef_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.repAddressRef_inj
-/-- info: 'Aiur.Library.Bytes.repAddressRef_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.repAddressRef_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.repAddressRef_inj
 
@@ -3911,7 +3912,7 @@ info: @Library.Bytes.repByteStream_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.repByteStream_inj
-/-- info: 'Aiur.Library.Bytes.repByteStream_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.repByteStream_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.repByteStream_inj
 
@@ -3961,7 +3962,7 @@ info: Library.Bytes.read_byte_stream_getElem : ∀ (stream : ℕ → UInt8) (idx
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.read_byte_stream_getElem
-/-- info: 'Aiur.Library.Bytes.read_byte_stream_getElem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.read_byte_stream_getElem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.read_byte_stream_getElem
 
@@ -3983,7 +3984,7 @@ info: @Library.Bytes.alloc_byte_stream_rep : ∀ {F : Type} [inst : NatCast F] (
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.alloc_byte_stream_rep
-/-- info: 'Aiur.Library.Bytes.alloc_byte_stream_rep' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.alloc_byte_stream_rep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.alloc_byte_stream_rep
 
@@ -3996,7 +3997,7 @@ info: @Library.Bytes.read_byte_stream_spec : ∀ {F : Type} [inst : NatCast F] (
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.read_byte_stream_spec
-/-- info: 'Aiur.Library.Bytes.read_byte_stream_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.read_byte_stream_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.read_byte_stream_spec
 
@@ -4023,7 +4024,7 @@ info: @evalExpr_literal_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decidabl
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_literal_iff
-/-- info: 'Aiur.evalExpr_literal_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_literal_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_literal_iff
 
@@ -4035,7 +4036,7 @@ info: @evalExpr_var_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq 
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_var_iff
-/-- info: 'Aiur.evalExpr_var_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_var_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_var_iff
 
@@ -4047,7 +4048,7 @@ info: @evalExpr_tuple_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableE
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_tuple_iff
-/-- info: 'Aiur.evalExpr_tuple_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_tuple_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_tuple_iff
 
@@ -4060,7 +4061,7 @@ info: @evalExpr_construct_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decida
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_construct_iff
-/-- info: 'Aiur.evalExpr_construct_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_construct_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_construct_iff
 
@@ -4072,7 +4073,7 @@ info: @evalExpr_project_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decidabl
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_project_iff
-/-- info: 'Aiur.evalExpr_project_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_project_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_project_iff
 
@@ -4087,7 +4088,7 @@ info: @evalExpr_letValue_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decidab
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_letValue_iff
-/-- info: 'Aiur.evalExpr_letValue_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_letValue_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_letValue_iff
 
@@ -4101,7 +4102,7 @@ info: @evalExpr_store_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableE
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_store_iff
-/-- info: 'Aiur.evalExpr_store_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_store_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_store_iff
 
@@ -4113,7 +4114,7 @@ info: @evalExpr_load_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_load_iff
-/-- info: 'Aiur.evalExpr_load_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_load_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_load_iff
 
@@ -4128,7 +4129,7 @@ info: @evalExpr_hint_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_hint_iff
-/-- info: 'Aiur.evalExpr_hint_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_hint_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_hint_iff
 
@@ -4140,7 +4141,7 @@ info: @evalExpr_neg_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq 
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_neg_iff
-/-- info: 'Aiur.evalExpr_neg_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_neg_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_neg_iff
 
@@ -4155,7 +4156,7 @@ info: @evalExpr_assertEq_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decidab
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_assertEq_iff
-/-- info: 'Aiur.evalExpr_assertEq_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_assertEq_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_assertEq_iff
 
@@ -4170,7 +4171,7 @@ info: @evalExpr_binary_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decidable
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_binary_iff
-/-- info: 'Aiur.evalExpr_binary_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_binary_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_binary_iff
 
@@ -4183,7 +4184,7 @@ info: @evalExpr_call_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_call_iff
-/-- info: 'Aiur.evalExpr_call_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_call_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_call_iff
 
@@ -4196,7 +4197,7 @@ info: @evalFn_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F] {pr
 -/
 #guard_msgs in
 #check @Aiur.evalFn_iff
-/-- info: 'Aiur.evalFn_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalFn_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalFn_iff
 
@@ -4245,7 +4246,7 @@ info: @evalExpr_matchValue_iff : ∀ {F : Type} [inst : Field F] [inst_1 : Decid
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_matchValue_iff
-/-- info: 'Aiur.evalExpr_matchValue_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_matchValue_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_matchValue_iff
 
@@ -4256,7 +4257,7 @@ info: @evalArgs_nil_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq 
 -/
 #guard_msgs in
 #check @Aiur.evalArgs_nil_iff
-/-- info: 'Aiur.evalArgs_nil_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalArgs_nil_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalArgs_nil_iff
 
@@ -4271,7 +4272,7 @@ info: @evalArgs_cons_iff : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq
 -/
 #guard_msgs in
 #check @Aiur.evalArgs_cons_iff
-/-- info: 'Aiur.evalArgs_cons_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalArgs_cons_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalArgs_cons_iff
 
@@ -4288,7 +4289,7 @@ info: @evalExpr_let_hint_invariance : ∀ {F : Type} [inst : Field F] [inst_1 : 
 -/
 #guard_msgs in
 #check @Aiur.evalExpr_let_hint_invariance
-/-- info: 'Aiur.evalExpr_let_hint_invariance' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.evalExpr_let_hint_invariance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.evalExpr_let_hint_invariance
 
@@ -4705,7 +4706,7 @@ info: @Library.RBTreeMap.LawfulCmp.trichotomous : ∀ {K : Type u_1} {cmp : K �
 /-- info: Library.RBTreeMap.lawfulCmp_nat : Library.RBTreeMap.LawfulCmp compare -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.lawfulCmp_nat
-/-- info: 'Aiur.Library.RBTreeMap.lawfulCmp_nat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.lawfulCmp_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.lawfulCmp_nat
 
@@ -4716,7 +4717,7 @@ info: Library.RBTreeMap.canonOrdThen_assoc : ∀ (a b c : Ordering),
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canonOrdThen_assoc
-/-- info: 'Aiur.Library.RBTreeMap.canonOrdThen_assoc' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.RBTreeMap.canonOrdThen_assoc' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canonOrdThen_assoc
 
@@ -4736,7 +4737,7 @@ info: @Library.RBTreeMap.lexCmpNat_append : ∀ {xs₁ ys₁ : List ℕ},
 /-- info: Library.RBTreeMap.lawfulCmp_lexCmpNat : Library.RBTreeMap.LawfulCmp Library.RBTreeMap.lexCmpNat -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.lawfulCmp_lexCmpNat
-/-- info: 'Aiur.Library.RBTreeMap.lawfulCmp_lexCmpNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.lawfulCmp_lexCmpNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.lawfulCmp_lexCmpNat
 
@@ -4747,21 +4748,21 @@ info: Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat : ∀ (x0 x1 x2 x3 y0 y1 y
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat
-/-- info: 'Aiur.Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat
 
 /-- info: Library.RBTreeMap.lawfulCmp_canonAddrCmp : Library.RBTreeMap.LawfulCmp Library.RBTreeMap.canonAddrCmp -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.lawfulCmp_canonAddrCmp
-/-- info: 'Aiur.Library.RBTreeMap.lawfulCmp_canonAddrCmp' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.lawfulCmp_canonAddrCmp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.lawfulCmp_canonAddrCmp
 
 /-- info: Library.RBTreeMap.canon_addr_cmp_refl : ∀ (x : Library.Bytes.Address), Library.RBTreeMap.canonAddrCmp x x = Ordering.eq -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_refl
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_refl' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_refl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_refl
 
@@ -4771,14 +4772,14 @@ info: Library.RBTreeMap.canon_addr_cmp_eq_iff : ∀ (x y : Library.Bytes.Address
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_eq_iff
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_eq_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_eq_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_eq_iff
 
 /-- info: Library.RBTreeMap.canon_addr_cmp_irrefl : ∀ (x : Library.Bytes.Address), ¬Library.RBTreeMap.canonAddrLt x x -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_irrefl
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_irrefl' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_irrefl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_irrefl
 
@@ -4788,7 +4789,7 @@ info: @Library.RBTreeMap.canon_addr_cmp_trans : ∀ {x y z : Library.Bytes.Addre
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_trans
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_trans' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_trans' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_trans
 
@@ -4798,7 +4799,7 @@ info: @Library.RBTreeMap.canon_addr_cmp_asymm : ∀ {x y : Library.Bytes.Address
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_asymm
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_asymm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_asymm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_asymm
 
@@ -4808,7 +4809,7 @@ info: Library.RBTreeMap.canon_addr_cmp_trichotomous : ∀ (x y : Library.Bytes.A
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_trichotomous
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_trichotomous' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_trichotomous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_trichotomous
 
@@ -4818,7 +4819,7 @@ info: Library.RBTreeMap.canon_addr_cmp_gt_iff : ∀ (x y : Library.Bytes.Address
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.canon_addr_cmp_gt_iff
-/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_gt_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.canon_addr_cmp_gt_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.canon_addr_cmp_gt_iff
 
@@ -4853,7 +4854,7 @@ info: @Library.RBTreeMap.RepRBTreePtr.mono : ∀ {F : Type} {K : Type u_1} {V : 
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.RepRBTreePtr.mono
-/-- info: 'Aiur.Library.RBTreeMap.RepRBTreePtr.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.RBTreeMap.RepRBTreePtr.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.RepRBTreePtr.mono
 
@@ -4866,7 +4867,7 @@ info: @Library.RBTreeMap.HeapMono.repRBTreePtr : ∀ {F : Type} {K : Type u_1} {
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.HeapMono.repRBTreePtr
-/-- info: 'Aiur.Library.RBTreeMap.HeapMono.repRBTreePtr' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.RBTreeMap.HeapMono.repRBTreePtr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.HeapMono.repRBTreePtr
 
@@ -4897,7 +4898,7 @@ info: @Library.RBTreeMap.balanceFix_cases : ∀ {K : Type u_1} {V : Type u_2} (k
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.balanceFix_cases
-/-- info: 'Aiur.Library.RBTreeMap.balanceFix_cases' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.balanceFix_cases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.balanceFix_cases
 
@@ -4920,7 +4921,7 @@ info: @Library.RBTreeMap.allKeys_balanceFix : ∀ {K : Type u_1} {V : Type u_2} 
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.allKeys_balanceFix
-/-- info: 'Aiur.Library.RBTreeMap.allKeys_balanceFix' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.allKeys_balanceFix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.allKeys_balanceFix
 
@@ -4932,7 +4933,7 @@ info: @Library.RBTreeMap.allKeys_balance : ∀ {K : Type u_1} {V : Type u_2} (P 
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.allKeys_balance
-/-- info: 'Aiur.Library.RBTreeMap.allKeys_balance' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.allKeys_balance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.allKeys_balance
 
@@ -4959,7 +4960,7 @@ info: @Library.RBTreeMap.rbtree_bst_balance : ∀ {K : Type u_1} {V : Type u_2} 
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.rbtree_bst_balance
-/-- info: 'Aiur.Library.RBTreeMap.rbtree_bst_balance' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.rbtree_bst_balance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.rbtree_bst_balance
 
@@ -5001,7 +5002,7 @@ info: @Library.RBTreeMap.balance_lookup_eq : ∀ {K : Type u_1} {V : Type u_2} {
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.balance_lookup_eq
-/-- info: 'Aiur.Library.RBTreeMap.balance_lookup_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.balance_lookup_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.balance_lookup_eq
 
@@ -5114,7 +5115,7 @@ info: @Library.RBTreeMap.toList_buildBalancedTree : ∀ {K : Type u_1} {V : Type
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.toList_buildBalancedTree
-/-- info: 'Aiur.Library.RBTreeMap.toList_buildBalancedTree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.toList_buildBalancedTree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.toList_buildBalancedTree
 
@@ -5126,7 +5127,7 @@ info: @Library.RBTreeMap.bst_buildBalancedTree : ∀ {K : Type u_1} {V : Type u_
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.bst_buildBalancedTree
-/-- info: 'Aiur.Library.RBTreeMap.bst_buildBalancedTree' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.bst_buildBalancedTree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.bst_buildBalancedTree
 
@@ -5140,7 +5141,7 @@ info: @Library.RBTreeMap.role_tree_get_eq_some_iff : ∀ {K : Type u_1} {V : Typ
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.role_tree_get_eq_some_iff
-/-- info: 'Aiur.Library.RBTreeMap.role_tree_get_eq_some_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.role_tree_get_eq_some_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.role_tree_get_eq_some_iff
 
@@ -5155,7 +5156,7 @@ info: @Library.RBTreeMap.role_tree_get_eq_none_iff : ∀ {K : Type u_1} {V : Typ
 -/
 #guard_msgs in
 #check @Aiur.Library.RBTreeMap.role_tree_get_eq_none_iff
-/-- info: 'Aiur.Library.RBTreeMap.role_tree_get_eq_none_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.RBTreeMap.role_tree_get_eq_none_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.RBTreeMap.role_tree_get_eq_none_iff
 
@@ -5167,7 +5168,7 @@ info: @Library.IxVMRep.nat_lt_256_inj : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.nat_lt_256_inj
-/-- info: 'Aiur.Library.IxVMRep.nat_lt_256_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.nat_lt_256_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.nat_lt_256_inj
 
@@ -5201,7 +5202,7 @@ info: @Library.IxVMRep.repAddress_det : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repAddress_det
-/-- info: 'Aiur.Library.IxVMRep.repAddress_det' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.repAddress_det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repAddress_det
 
@@ -5213,7 +5214,7 @@ info: @Library.IxVMRep.repAddressRef_det : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repAddressRef_det
-/-- info: 'Aiur.Library.IxVMRep.repAddressRef_det' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.repAddressRef_det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repAddressRef_det
 
@@ -5241,7 +5242,7 @@ info: @Library.IxVMRep.repLinkedList_det : ∀ {F : Type} {α : Type u_1} {enumN
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repLinkedList_det
-/-- info: 'Aiur.Library.IxVMRep.repLinkedList_det' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repLinkedList_det' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repLinkedList_det
 
@@ -5254,7 +5255,7 @@ info: @Library.IxVMRep.repList_det : ∀ {F : Type} {α : Type u_1} {enumName : 
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repList_det
-/-- info: 'Aiur.Library.IxVMRep.repList_det' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repList_det' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repList_det
 
@@ -5269,7 +5270,7 @@ info: @Library.IxVMRep.repBinaryTree_det : ∀ {F : Type} {α : Type u_1} {enumN
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repBinaryTree_det
-/-- info: 'Aiur.Library.IxVMRep.repBinaryTree_det' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repBinaryTree_det' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repBinaryTree_det
 
@@ -5284,7 +5285,7 @@ info: @Library.IxVMRep.repRBTreePtr_det : ∀ {F : Type} {K : Type u_1} {V : Typ
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repRBTreePtr_det
-/-- info: 'Aiur.Library.IxVMRep.repRBTreePtr_det' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repRBTreePtr_det' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repRBTreePtr_det
 
@@ -5294,7 +5295,7 @@ info: @Library.IxVMRep.RepIxVMUniv.mono : ∀ {F : Type} [inst : NatCast F] {h�
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepIxVMUniv.mono
-/-- info: 'Aiur.Library.IxVMRep.RepIxVMUniv.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepIxVMUniv.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepIxVMUniv.mono
 
@@ -5304,7 +5305,7 @@ info: @Library.IxVMRep.HeapMono.repIxVMUniv : ∀ {F : Type} [inst : NatCast F] 
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.HeapMono.repIxVMUniv
-/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMUniv' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMUniv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.HeapMono.repIxVMUniv
 
@@ -5327,7 +5328,7 @@ info: @Library.IxVMRep.RepIxVMIExpr.mono : ∀ {F : Type} [inst : NatCast F] {u6
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepIxVMIExpr.mono
-/-- info: 'Aiur.Library.IxVMRep.RepIxVMIExpr.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepIxVMIExpr.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepIxVMIExpr.mono
 
@@ -5337,7 +5338,7 @@ info: @Library.IxVMRep.HeapMono.repIxVMIExpr : ∀ {F : Type} [inst : NatCast F]
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.HeapMono.repIxVMIExpr
-/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMIExpr' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMIExpr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.HeapMono.repIxVMIExpr
 
@@ -5359,14 +5360,14 @@ info: @Library.IxVMRep.RepIxVMKUniv.mono : ∀ {F : Type} {h₁ h₂ : Heap F} {
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepIxVMKUniv.mono
-/-- info: 'Aiur.Library.IxVMRep.RepIxVMKUniv.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepIxVMKUniv.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepIxVMKUniv.mono
 
 /-- info: @Library.IxVMRep.repIxVMKUniv_heapMono₂ : ∀ {F : Type}, HeapMono₂ Library.IxVMRep.RepIxVMKUniv -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repIxVMKUniv_heapMono₂
-/-- info: 'Aiur.Library.IxVMRep.repIxVMKUniv_heapMono₂' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repIxVMKUniv_heapMono₂' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repIxVMKUniv_heapMono₂
 
@@ -5376,7 +5377,7 @@ info: @Library.IxVMRep.HeapMono.repIxVMKUniv : ∀ {F : Type} (u : Library.IxVMR
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.HeapMono.repIxVMKUniv
-/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMKUniv' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMKUniv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.HeapMono.repIxVMKUniv
 
@@ -5386,7 +5387,7 @@ info: @Library.IxVMRep.RepIxVMKUniv.det : ∀ {F : Type} {h : Heap F} {u₁ u₂
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepIxVMKUniv.det
-/-- info: 'Aiur.Library.IxVMRep.RepIxVMKUniv.det' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepIxVMKUniv.det' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepIxVMKUniv.det
 
@@ -5400,7 +5401,7 @@ info: @Library.IxVMRep.RepIxVMKExpr.mono : ∀ {F : Type} [inst : NatCast F] {ad
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepIxVMKExpr.mono
-/-- info: 'Aiur.Library.IxVMRep.RepIxVMKExpr.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepIxVMKExpr.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepIxVMKExpr.mono
 
@@ -5411,7 +5412,7 @@ info: @Library.IxVMRep.HeapMono.repIxVMKExpr : ∀ {F : Type} [inst : NatCast F]
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.HeapMono.repIxVMKExpr
-/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMKExpr' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.HeapMono.repIxVMKExpr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.HeapMono.repIxVMKExpr
 
@@ -5436,7 +5437,7 @@ info: @Library.IxVMRep.RepRoleEvidence.mono : ∀ {F : Type} [inst : NatCast F] 
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepRoleEvidence.mono
-/-- info: 'Aiur.Library.IxVMRep.RepRoleEvidence.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepRoleEvidence.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepRoleEvidence.mono
 
@@ -5446,7 +5447,7 @@ info: @Library.IxVMRep.repRoleEvidence_heapMono₂ : ∀ {F : Type} [inst : NatC
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repRoleEvidence_heapMono₂
-/-- info: 'Aiur.Library.IxVMRep.repRoleEvidence_heapMono₂' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repRoleEvidence_heapMono₂' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repRoleEvidence_heapMono₂
 
@@ -5458,7 +5459,7 @@ info: @Library.IxVMRep.RepRoleEvidence.det : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepRoleEvidence.det
-/-- info: 'Aiur.Library.IxVMRep.RepRoleEvidence.det' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.RepRoleEvidence.det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepRoleEvidence.det
 
@@ -5478,7 +5479,7 @@ info: @Library.IxVMRep.repRoleAddrLabel_heapMono₂ : ∀ {F : Type} [inst : Nat
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repRoleAddrLabel_heapMono₂
-/-- info: 'Aiur.Library.IxVMRep.repRoleAddrLabel_heapMono₂' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.repRoleAddrLabel_heapMono₂' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repRoleAddrLabel_heapMono₂
 
@@ -5492,7 +5493,7 @@ info: @Library.IxVMRep.repRoleAddrLabel_det : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.repRoleAddrLabel_det
-/-- info: 'Aiur.Library.IxVMRep.repRoleAddrLabel_det' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.repRoleAddrLabel_det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.repRoleAddrLabel_det
 
@@ -5509,7 +5510,7 @@ info: @Library.IxVMRep.RepRoleCtx.mono : ∀ {F : Type} [inst : NatCast F] {addr
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepRoleCtx.mono
-/-- info: 'Aiur.Library.IxVMRep.RepRoleCtx.mono' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.RepRoleCtx.mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepRoleCtx.mono
 
@@ -5524,7 +5525,7 @@ info: @Library.IxVMRep.HeapMono.repRoleCtx : ∀ {F : Type} [inst : NatCast F] (
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.HeapMono.repRoleCtx
-/-- info: 'Aiur.Library.IxVMRep.HeapMono.repRoleCtx' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.HeapMono.repRoleCtx' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.HeapMono.repRoleCtx
 
@@ -5542,7 +5543,7 @@ info: @Library.IxVMRep.RepRoleCtx.det : ∀ {F : Type} [inst : Field F],
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.RepRoleCtx.det
-/-- info: 'Aiur.Library.IxVMRep.RepRoleCtx.det' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.RepRoleCtx.det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.RepRoleCtx.det
 
@@ -5561,7 +5562,7 @@ info: @Library.IxVMRep.ingress_verify_stream_sound : ∀ {F : Type} [inst : Fiel
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.ingress_verify_stream_sound
-/-- info: 'Aiur.Library.IxVMRep.ingress_verify_stream_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.ingress_verify_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.ingress_verify_stream_sound
 
@@ -5619,7 +5620,7 @@ info: Library.IxVMRep.u64ValLeBytes_lt : ∀ (bytes : List UInt8), Library.IxVMR
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.u64ValLeBytes_lt
-/-- info: 'Aiur.Library.IxVMRep.u64ValLeBytes_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.u64ValLeBytes_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.u64ValLeBytes_lt
 
@@ -5629,14 +5630,14 @@ info: Library.IxVMRep.toNat_u64OfLeBytes : ∀ (bytes : List UInt8),
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.toNat_u64OfLeBytes
-/-- info: 'Aiur.Library.IxVMRep.toNat_u64OfLeBytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.toNat_u64OfLeBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.toNat_u64OfLeBytes
 
 /-- info: Library.IxVMRep.u64OfLeBytes_nil : (Library.IxVMRep.u64OfLeBytes []).toNat = 0 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.u64OfLeBytes_nil
-/-- info: 'Aiur.Library.IxVMRep.u64OfLeBytes_nil' depends on axioms: [propext] -/
+/-- info: 'Aiur.Library.IxVMRep.u64OfLeBytes_nil' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.u64OfLeBytes_nil
 
@@ -5673,59 +5674,65 @@ info: Library.IxVMRep.tagn_tail_two_byte_spec : ∀ (lo v0 : UInt8) (q h carry :
 
 /-! ### Formal Depth/Activation Certificates and Multi-STARK Lowering Spec -/
 
-/-- info: 'Aiur.Optimized.Depth.certify_iff' depends on axioms: [propext] -/
+/-- info: 'Aiur.Optimized.Depth.certify_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.certify_iff
-/-- info: 'Aiur.Optimized.Depth.certify_sound' depends on axioms: [propext] -/
+/-- info: 'Aiur.Optimized.Depth.certify_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.certify_sound
-/-- info: 'Aiur.Optimized.Depth.certify_facts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.certify_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.certify_facts
-/-- info: 'Aiur.Optimized.Depth.checkGoldilocks_iff' depends on axioms: [propext] -/
+/-- info: 'Aiur.Optimized.Depth.checkGoldilocks_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.checkGoldilocks_iff
-/-- info: 'Aiur.Optimized.Depth.checkGoldilocks_sound' depends on axioms: [propext] -/
+/-- info: 'Aiur.Optimized.Depth.checkGoldilocks_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.checkGoldilocks_sound
-/-- info: 'Aiur.Optimized.Depth.checkGoldilocksPlan_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.checkGoldilocksPlan_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.checkGoldilocksPlan_iff
-/-- info: 'Aiur.Optimized.Depth.checkGoldilocksPlan_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Depth.checkGoldilocksPlan_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Depth.checkGoldilocksPlan_sound
-/-- info: 'Aiur.Optimized.Grouping.checkPlanCertificate_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.checkPlanCertificate_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.checkPlanCertificate_iff
-/-- info: 'Aiur.Optimized.Grouping.checkPlanCertificate_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.checkPlanCertificate_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.checkPlanCertificate_sound
-/-- info: 'Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_iff
-/-- info: 'Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_sound
-/-- info: 'Aiur.Optimized.Grouping.Plan.wellFormedActivation_decide_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.Plan.wellFormedActivation_decide_iff' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.Plan.wellFormedActivation_decide_iff
-/-- info: 'Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_eq_decide' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_eq_decide' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_eq_decide
 
-/-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext] -/
+/-- info: 'Aiur.MultiStarkSpec.AirExpr.eval_fold' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms Aiur.MultiStarkSpec.AirExpr.eval_fold
-/-- info: 'Aiur.MultiStarkSpec.eval_lowerPoly' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.eval_lowerPoly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.MultiStarkSpec.eval_lowerPoly
-/-- info: 'Aiur.MultiStarkSpec.balancedLookupOrder_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.balancedLookupOrder_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.MultiStarkSpec.balancedLookupOrder_perm
-/-- info: 'Aiur.MultiStarkSpec.retune_lookups_perm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.retune_lookups_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.MultiStarkSpec.retune_lookups_perm
-/-- info: 'Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.MultiStarkSpec.chunkNumeratorPrefixSuffix_eq
 /-- info: 'Aiur.MultiStarkSpec.chunk_constraint_iff_sum_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -6503,15 +6510,15 @@ set_option pp.deepTerms true in
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Inlining.Prepared.entry_exact_complete
 
-/-- info: 'Aiur.WidthROM.ofHeapEncode_valid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.WidthROM.ofHeapEncode_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.WidthROM.ofHeapEncode_valid
 
-/-- info: 'Aiur.Circuit.Erasure.derives_of_ofHeap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Circuit.Erasure.derives_of_ofHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Circuit.Erasure.derives_of_ofHeap
 
-/-- info: 'Aiur.Optimized.Physical.Prepared.derives_forward' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Physical.Prepared.derives_forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.Physical.Prepared.derives_forward
 
@@ -6569,7 +6576,9 @@ set_option pp.deepTerms true in
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.Grouping.ExclCtx.ofConstraints_valid
 
-/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound
 
@@ -6657,7 +6666,7 @@ set_option pp.deepTerms true in
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridge.stage2_schwartz_zippel_bad_beta_bound
 
-/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff
 
@@ -6874,5 +6883,107 @@ set_option pp.deepTerms true in
 /-- info: 'Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous
+
+
+/-! ## Section 6: Axiom Audit Guards
+
+Pins every flagship theorem across Sections 1–5 strictly to standard Lean axioms
+(`[propext, Classical.choice, Quot.sound]` or a subset thereof). -/
+
+section AxiomAudit
+
+/-- info: 'Aiur.MultiStarkBridge.goldilocks_smallCast_modulus' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
+
+/-- info: 'Aiur.MultiStarkBridge.fixedTablesValid_of_lowerFixedTables' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.fixedTablesValid_of_lowerFixedTables
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_discharged_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_discharged_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.card_rlcEval_bad_gamma_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.card_rlcEval_bad_gamma_le
+
+/-- info: 'Aiur.MultiStarkBridge.stage2_schwartz_zippel_bad_beta_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.stage2_schwartz_zippel_bad_beta_bound
+
+/-- info: 'Aiur.MultiStarkBridge.circuitRowSatisfied_retuneWithPolicy_compile_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.circuitRowSatisfied_retuneWithPolicy_compile_iff
+
+/-- info: 'Aiur.MultiStarkBridge.circuitRowLedger_retuneWithPolicy_compile_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.circuitRowLedger_retuneWithPolicy_compile_eq
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_ledger_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_ledger_eq
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_segmented_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerVectorizedFullSystem_satisfied_implies_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerVectorizedFullSystem_satisfied_implies_checkMemo
+
+/-- info: 'Aiur.MultiStarkBridge.lowerVectorizedFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerVectorizedFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.trimmed_balance_implies_stage2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.trimmed_balance_implies_stage2
+
+/-- info: 'Aiur.MultiStarkBridge.loweredSystemSatisfied_implies_stage2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.loweredSystemSatisfied_implies_stage2
+
+/-- info: 'Aiur.MultiStarkBridge.checkMemo_implies_lowerFullSystem_satisfied' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.checkMemo_implies_lowerFullSystem_satisfied
+
+/-- info: 'Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact
+
+/-- info: 'Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact_noGap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact_noGap
+
+end AxiomAudit
 
 end Aiur.Audit

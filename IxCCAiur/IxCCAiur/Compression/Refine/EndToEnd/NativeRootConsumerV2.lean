@@ -35,9 +35,9 @@ open StarkWire CompressWrapPure
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.Exec.Stark (FixedTrace)
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.Stark (System)
 
 /-- **On runnable IxVM batches, whole or range-assembled, the heuristic's content is the
 base-field statement.** As `vmChildStatement_of_runnable`, for a node the circuit accepts as an

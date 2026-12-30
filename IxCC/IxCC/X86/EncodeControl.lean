@@ -329,6 +329,7 @@ def terminatorOperations : Terminator → List Decode.Operation
   | .branch producer args condition _ _ .rel32 => [.op producer args, .branch condition 0, .jump 0]
   | .branch producer args condition _ _ .fall => [.op producer args, .branch condition 0]
   | .ret => [.ret]
+  | .externBlob _ => []
 
 /-- A well-formed branch's producer is a listed row with operands of its
 slot kinds, linear, reading no flags, and setting every flag the condition
@@ -360,7 +361,8 @@ theorem compare_list_decode (comparison : Compare) (rest : List UInt8) :
       some (.op comparison.row.1 comparison.row.2, rest) :=
   row_decode _ _ (Compare.row_ok comparison).1 (Compare.row_ok comparison).2 rest
 
-theorem terminator_decode (terminator : Terminator) (wf : terminator.wellFormed = true) (rest : List UInt8) :
+theorem terminator_decode (terminator : Terminator) (wf : terminator.wellFormed = true)
+    (std : terminator.isStandard = true) (rest : List UInt8) :
     Decode.sequence (terminatorOperations terminator).length
       ((encodeTerminator terminator).bytes.data.toList ++ rest) =
         some (terminatorOperations terminator, rest) := by
@@ -369,6 +371,7 @@ theorem terminator_decode (terminator : Terminator) (wf : terminator.wellFormed 
       simp [terminatorOperations, encodeTerminator, rel32_bytes, encodeOp, Decode.sequence, jump_placeholder]
   | ret =>
       simp [terminatorOperations, encodeTerminator, Chunk.raw, encodeOp, Decode.sequence, ret_row]
+  | externBlob _ => simp [Terminator.isStandard] at std
   | branch producer args condition yes no reach =>
       obtain ⟨row, _, _, ok, _⟩ := wellFormed_branch wf
       cases reach <;>

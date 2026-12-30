@@ -32,7 +32,7 @@ Composes the Track C4 4-hop `<500 KiB` Goldilocks shrinker programs using:
   and outer multi-arity `balanced` / `ultraZk` `lb = 4, lfp = 8, mla = 3, cpow = 0,
   (q, qpow) ∈ {(58, 28), (55, 30)}` (`L ∈ {8, 10}`), with preset row budgets and
   unified unsegmented-ROM 1-shard enforcement),
-* `FixedHopKey` (mirroring `MultiStark.CompressGLFixed`, embedding a
+* `FixedHopKey` (embedding a
   predecessor hop's verifying key bytes and digest in fixed tables to eliminate
   in-circuit key-stream hashing on Hop 3 / Hop 4).
 
@@ -109,7 +109,7 @@ def compileVerifierPackage (trace : Bool := true)
 
 /-! ## `FixedHopKey` — predecessor hop VK pinned in fixed tables
 
-Follows `MultiStark.CompressGLFixed`: embeds a predecessor hop's verifying key
+Embeds a predecessor hop's verifying key
 bytes (`key : ByteArray`) and its BLAKE3 digest in fixed tables, eliminating
 runtime IO-channel-1 reading and BLAKE3 hashing of the predecessor key on
 Hop 3 / Hop 4.

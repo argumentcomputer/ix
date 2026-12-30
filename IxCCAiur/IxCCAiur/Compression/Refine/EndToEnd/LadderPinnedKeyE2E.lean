@@ -1,8 +1,8 @@
 import IxCCAiur.Compression.Refine.EndToEnd.LadderSpecE2E
-import CertiFriProofs.P3.KeyCanonical
-import CertiFriProofs.P3.ZkKeyCanonical
-import CertiFriProofs.P3.FixedKeygenEq
-import CertiFriProofs.P3.KeygenZkEq
+import CryptixProofs.CertiFRI.P3.KeyCanonical
+import CryptixProofs.CertiFRI.P3.ZkKeyCanonical
+import CryptixProofs.CertiFRI.P3.FixedKeygenEq
+import CryptixProofs.CertiFRI.P3.KeygenZkEq
 
 /-!
 # The pinned key bytes of a ladder hop and the key of its specification
@@ -44,17 +44,17 @@ under that oracle); CertiFRI has that form for the one-hop experiment
 set_option autoImplicit false
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch compactSingleOf)
-open CertiFri.P3.ByteFaithful (ZkSingleAttempt)
-open CertiFri.P3.Encoding (keyedDigest)
+open Cryptix.CertiFRI.P3.ByteFaithful (ZkSingleAttempt)
+open Cryptix.CertiFRI.P3.Encoding (keyedDigest)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.ProgramBridge
@@ -80,9 +80,9 @@ theorem key_run_keyedDigest {vkBytes : ByteArray} {key : Key}
     (hdec : decodeKey vkBytes = some key)
     (hRoot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
     encodeKey (keyWith key ((keygenRoot sys T).run keyedDigest)) = vkBytes := by
-  rw [CertiFri.P3.FixedKeygenEq.run_keygenRoot,
-    CertiFri.P3.VerifyBytesPinnedImported.keyWith_eq_self hRoot]
-  exact CertiFri.P3.Wire.encodeKey_of_decodeKey hdec
+  rw [Cryptix.CertiFRI.P3.FixedKeygenEq.run_keygenRoot,
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedImported.keyWith_eq_self hRoot]
+  exact Cryptix.CertiFRI.P3.Wire.encodeKey_of_decodeKey hdec
 
 /-- **A pinned key that passes the imported key checks, at keyed BLAKE3**: the key checks
 recompute the fixed root from `T`, so `key_run_keyedDigest` applies. -/
@@ -93,7 +93,7 @@ theorem pinnedKey_run_keyedDigest {P : Profile} {pre : Preset} {balance plain : 
     (hkc : P.keyChecksPinnedImported pre vkBytes T balance plain = true) :
     encodeKey (keyWith key ((keygenRoot sys T).run keyedDigest)) = vkBytes := by
   obtain ⟨k', sys', hdec', hsys', -, -, -, hroot, -⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   exact key_run_keyedDigest hdec hroot
@@ -105,9 +105,9 @@ theorem zkKey_run_keyedDigest {vkBytes : ByteArray} {key : ZkKey}
     (hRoot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
     encodeZkKey (KeygenZk.zkKeyWith key ((keygenRootZk sys T).run keyedDigest)) = vkBytes := by
   have hrun : (keygenRootZk sys T).run keyedDigest = KeygenZk.fixedRootZk sys T :=
-    CertiFri.P3.KeygenZkEq.run_keygenRootZk sys T
-  rw [hrun, CertiFri.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hRoot]
-  exact CertiFri.P3.Wire.encodeZkKey_of_decodeZkKey hdec
+    Cryptix.CertiFRI.P3.KeygenZkEq.run_keygenRootZk sys T
+  rw [hrun, Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hRoot]
+  exact Cryptix.CertiFRI.P3.Wire.encodeZkKey_of_decodeZkKey hdec
 
 /-- The pinned key of a wide pinned hop is the key of its specification at keyed BLAKE3. -/
 theorem pinnedKeyIsModelKey_wide (h : CompressWrapWidePinnedHop) :

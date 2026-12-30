@@ -63,7 +63,7 @@ structure Plan (source : Circuit.System F) (id : String → Except String Nat) w
   groups : List (Packed F id)
   certificate : PlanCertificate source singles groups
 
-def preparePlan (source : Circuit.System F) (id : String → Except String Nat)
+@[nospecialize] def preparePlan (source : Circuit.System F) (id : String → Except String Nat)
     (groups : List (Packed F id)) : Except String (Plan source id) := do
   let names := groups.flatMap fun p => p.sources.map Chip.name
   let singles := source.chips.filter fun c => !names.contains c.name

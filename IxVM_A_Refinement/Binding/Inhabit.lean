@@ -102,14 +102,15 @@ theorem shapes_below_six (env : Ix.Kernel.Env .anon) : Shapes (· < 6) env := by
     eqns := fun _ h46 h => absurd (show _ < 6 from h) (by omega) }
 
 /-- **The boundary invariant below group 6, at the default table, the basis store and the
-environment of the pins.** -/
-theorem bnd_basis
+environment of the pins.** Takes `hall` explicitly (Lean `v4.37.1` removed the five
+`compilerTrust` roles from `Init.Core`). -/
+theorem bnd_basis (hall : AllBound ctab)
     {X : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop}
     (hX : X ctab (· < 6) basisStore basisEnv) :
     Bnd.{u} X ctab (· < 6) basisStore basisEnv := by
   obtain ⟨hpin, hnone⟩ := opsPinned_of_names basisEnv_names ops_not_basis
   exact {
-    shape := StoreInhabit.tableShape_store
+    shape := StoreInhabit.tableShape_store hall
     facts := {
       inv := fun E hE lim _ hlim => basis_facts.inv E hE lim hlim
       whole := basis_facts.{0}.whole
@@ -121,12 +122,13 @@ theorem bnd_basis
     extra := hX }
 
 /-- **The basis hypothesis of the fold holds of every run at the default table whose store after
-the basis groups is the basis store** (an inhabitant of `BasisBase`). -/
-theorem basisBase_default :
+the basis groups is the basis store** (an inhabitant of `BasisBase`). Takes `hall` explicitly
+(Lean `v4.37.1` removed the five `compilerTrust` roles from `Init.Core`). -/
+theorem basisBase_default (hall : AllBound ctab) :
     BasisBase.{u} (fun _ _ _ _ => True) (fun t _ Rs => t = ctab ∧ Rs 6 = basisStore) := by
   rintro t ρ Rs ⟨rfl, hR⟩ -
   rw [hR]
-  exact ⟨basisEnv, bnd_basis trivial⟩
+  exact ⟨basisEnv, bnd_basis hall trivial⟩
 
 /-! ## The admission of the `Bool` group -/
 
@@ -361,10 +363,11 @@ theorem admits_bool : Admits boolRun ctab 6 basisStore boolStore where
     cases h
   loaded := fun _ _ h => h
   loadedBlobs := fun _ _ h => h
-  hashed := BoolInhabit.tableShape_bool.{0}.hashed
-  usedClosed := BoolInhabit.tableShape_bool.{0}.usedClosed
-  committed := BoolInhabit.tableShape_bool.{0}.committed
-  zeroFree := BoolInhabit.tableShape_bool.{0}.zeroFree
+  hashed := RowsStore.hashed BoolInhabit.boolRows_committed
+  usedClosed := RowsStore.usedClosed BoolInhabit.boolRows_committed BoolInhabit.bool_projs_found
+    BoolInhabit.bool_owners BoolInhabit.bool_refs
+  committed := RowsStore.committed BoolInhabit.boolRows_committed
+  zeroFree := RowsStore.zeroFree BoolInhabit.bool_zero
   rankUsed := by
     intro a x hnew hused
     obtain ⟨c, hmem, hc⟩ := new_bool hnew
@@ -605,7 +608,7 @@ basis store and the environment of the pins to the store of 29 rows and the envi
 IxCK's native check of the `Bool` block installs. Every field is proved but two of the internal
 invariant at the `Bool` environment, the prefix invariant at the carried limits within groups
 0–6 and block wholeness, which are the hypotheses (producer: the native-block step). -/
-theorem bool_step_instance
+theorem bool_step_instance (hall : AllBound ctab)
     (hinv : ∀ E, RecordsFor boolStore E → ∀ lim, Carried lim →
       LimWithin (fun k => k < 6 ∨ k = 6) ctab lim → Decl.PrefixInv.{u} E ctab lim boolEnv)
     (hwhole : ∀ E, RecordsFor boolStore E →
@@ -615,18 +618,18 @@ theorem bool_step_instance
         cb.info = .muts ms → BlockStored ctab boolEnv B ms) :
     StepInstance.{u} (fun _ _ _ _ => True) boolRun ctab (· < 6) 6 basisStore boolStore
       basisEnv boolEnv where
-  bound := fun r _ => ClosedFacts.defaultTable_allBound r
+  bound := fun r _ => hall r
   needs := fun r hr => by
     rw [groupNeeded_six] at hr
     cases hr
   limWithin := limWithin_below ctab 6
-  pre := bnd_basis trivial
+  pre := bnd_basis hall trivial
   admits := admits_bool
   ext := fun ci h => by
     rw [BoolInhabit.boolEnv_split]
     exact List.mem_append_right _ h
   post := {
-    shape := BoolInhabit.tableShape_bool
+    shape := BoolInhabit.tableShape_bool hall
     facts := bool_bfacts hinv hwhole
     extra := trivial }
 

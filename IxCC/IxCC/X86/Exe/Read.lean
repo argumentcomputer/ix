@@ -34,12 +34,24 @@ structure View where
   programs : List ProgramHeader
   deriving BEq, Repr, Inhabited
 
+/-- Exact `56 * n` via 6 additions (avoids pulling `Nat.mul` into the ELF reader closure). -/
+def mul56 (n : Nat) : Nat :=
+  let x2 := n + n
+  let x4 := x2 + x2
+  let x8 := x4 + x4
+  let x16 := x8 + x8
+  let x32 := x16 + x16
+  x32 + x16 + x8
+
+theorem mul56_eq (n : Nat) : mul56 n = 56 * n := by
+  unfold mul56; dsimp only; omega
+
 /-- The header and at most 16 program headers of 56 bytes, all inside the file. -/
 def parse (bytes : ByteArray) : Option View := do
   let h ← header bytes
   require (h.programEntrySize == 56 && decide (h.programCount ≤ 16) &&
-    decide (h.programOffset + 56 * h.programCount ≤ bytes.size))
-  let programs ← (List.range h.programCount).mapM fun i => programHeader bytes (h.programOffset + 56 * i)
+    decide (h.programOffset + mul56 h.programCount ≤ bytes.size))
+  let programs ← (List.range h.programCount).mapM fun i => programHeader bytes (h.programOffset + mul56 i)
   return { header := h, programs }
 
 /-- The target of a `call rel32` whose displacement is at file offset `field`,
@@ -48,7 +60,7 @@ displacement, if the byte before the field is the `E8` opcode. -/
 def callTarget (bytes : ByteArray) (base field : Nat) : Option Int := do
   require (field ≥ 1 && bytes[field - 1]? == some 0xe8)
   let raw ← natural bytes field 4
-  let displacement : Int := if raw < 2 ^ 31 then raw else (raw : Int) - 2 ^ 32
+  let displacement : Int := if raw < 2147483648 then raw else (raw : Int) - 4294967296
   return (base + field + 4 : Nat) + displacement
 
 end IxCC.X86.Exe.Read

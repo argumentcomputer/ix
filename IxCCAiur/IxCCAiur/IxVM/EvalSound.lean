@@ -2,7 +2,7 @@ import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import Ix.DynamicLink.Soundness
 import IxCK.Kernel.Verify.Circuit
 import IxCK.Kernel.Verify.FinalCheck

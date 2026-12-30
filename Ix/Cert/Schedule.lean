@@ -186,7 +186,7 @@ theorem foldWaves_eq (blocks : Ix.CondensedBlocks) (sched : FoldSchedule) (width
 /-- **The driver, sequentially**: `compileEnvFold` with its waves
 sequential (`foldWavesSeq`). It has no `width` and no `dbg`. -/
 def compileEnvFoldSeq (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
-    (sharingLimits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (sharingLimits : Ix.CompileM.Limits := compilerSharingLimits)
     : Except String (Ixon.Env × Nat × CompileEnv) := do
   if let some msg := missingBlockRefs? blocks then throw msg
   validateInductiveFlags env
@@ -203,7 +203,7 @@ every `width` and `dbg`: within each wave, every ready block's outcome is
 computed against the wave's snapshot and the outcomes are applied one by
 one in block-key order. -/
 theorem compileEnvFold_eq_seq (env : Ix.Environment) (blocks : Ix.CondensedBlocks) (dbg : Bool)
-    (sharingLimits : Ix.Sharing.Exact.Limits) (width : Nat) :
+    (sharingLimits : Ix.CompileM.Limits) (width : Nat) :
     compileEnvFold env blocks dbg sharingLimits width =
       compileEnvFoldSeq env blocks sharingLimits := by
   unfold compileEnvFold compileEnvFoldSeq
@@ -216,7 +216,7 @@ tasks per wave) and `dbg` (the per-wave trace) change nothing. So
 pipeline's (width `4 * numWorkers`, its options' trace) are one function of
 the environment, the condensation and the sharing limits. -/
 theorem compileEnvFold_width (env : Ix.Environment) (blocks : Ix.CondensedBlocks) (dbg dbg' : Bool)
-    (sharingLimits : Ix.Sharing.Exact.Limits) (width width' : Nat) :
+    (sharingLimits : Ix.CompileM.Limits) (width width' : Nat) :
     compileEnvFold env blocks dbg sharingLimits width =
       compileEnvFold env blocks dbg' sharingLimits width' := by
   rw [compileEnvFold_eq_seq, compileEnvFold_eq_seq]

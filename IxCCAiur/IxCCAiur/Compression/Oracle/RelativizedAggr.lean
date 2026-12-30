@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.Oracle.RelativizedAggrCore
+import IxCCAiur.Compression.Oracle.FixedExecDischarge
 import IxCCAiur.Compression.Oracle.Wb.ChildWeakG
 import IxCCAiur.Compression.Oracle.RefG.CombineG
 import IxCCAiur.Compression.Refine.EndToEnd.OuterRelEp1Claim
@@ -64,7 +65,7 @@ retains the single-claim predicate `(aggrOnlyClaim (readClaims ...).val).ok = 1`
 * **In-circuit oracle instantiation (cryptographic heuristic):** replacing the three in-circuit
   Protocol `v6` oracle gates (`Transcript::ch_sample8`, `Pcs::leaf_hash_at`, `Mmcs::mmcs_compress`)
   of `toOracleGateWorld MultiStarkSource.Aggregate.source` with concrete keyed BLAKE3
-  (`CertiFri.P3.Encoding.keyedDigest`) in the shipped aggregation circuit.
+  (`Cryptix.CertiFRI.P3.Encoding.keyedDigest`) in the shipped aggregation circuit.
 * **AIR-to-`ObsFnV6` extraction contract (`OracleGateExtract`):** in
   `ixAggr_oracleGate_pcd_bits_123_closed` and `ixAggr_oracleGate_pcd_logged_bits_123_closed`, the
   bridge from an accepted `twoKeyGood` base-field witness of `kA^O` to a log-consistent
@@ -159,17 +160,17 @@ open Refine.EndToEnd.OuterRelEp1Claim
   (aggrWeakHvM vmWeakHvM midHopsSetup multiHopAfterTailErr
    OuterRelativizedAfter MultiHopRelativizedAfter)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec.Stark (FixedTrace SAttemptPruned fixedRootQueries)
-open CertiFri.Stark (Profile System BatchPreamble Preset)
-open CertiFri.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
-open CertiFri.P3.ByteOracle (ByteAns)
-open CertiFri.P3.ByteLink (ComputesByteVerifier)
-open CertiFri.P3.ByteLinkPinnedFixed (keyWith fixedCheckOf)
-open CertiFri.P3.GoldilocksExt3 (starkModel)
-open CertiFri.P3.TranscriptSim (transcriptLoad)
-open CertiFri.P3.VerifyBytesCompactSingle (fixedSingleCheckOf)
-open CertiFri.P3.Wire (Key PinnedBatch decodeKey encodeKey compactSingleOf)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace SAttemptPruned fixedRootQueries)
+open Cryptix.CertiFRI.Stark (Profile System BatchPreamble Preset)
+open Cryptix.CertiFRI.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
+open Cryptix.CertiFRI.P3.ByteOracle (ByteAns)
+open Cryptix.CertiFRI.P3.ByteLink (ComputesByteVerifier)
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed (keyWith fixedCheckOf)
+open Cryptix.CertiFRI.P3.GoldilocksExt3 (starkModel)
+open Cryptix.CertiFRI.P3.TranscriptSim (transcriptLoad)
+open Cryptix.CertiFRI.P3.VerifyBytesCompactSingle (fixedSingleCheckOf)
+open Cryptix.CertiFRI.P3.Wire (Key PinnedBatch decodeKey encodeKey compactSingleOf)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.OuterCompact (outerProfile outerPreset OuterHopPin)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes)
@@ -445,14 +446,14 @@ private theorem oracleGated_simKnowledgeSoundDepAfterLoad
   intro V RS NS
   have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
     queryBound_pairSetup
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
   have hSim0 := twoKeyWeakM_simKnowledgeSoundLoad proofMessagesBytes
     hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
     hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   have hSimDep0 := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
     (hSim0.gate (aggrEntryGate kA kV idxA))
   intro A' adv' Q' W' hQ' root' hW'
   refine (prob_mono_of_outcome
@@ -511,7 +512,7 @@ theorem ixAggr_oracleGate_pcd_bits_123_closed
     (Leaf := fun _ => IsVmNode kA kV)
     (Holds := fun _ => LeafHolds kV (sysV.withFixedCommit default) TV)
     (Witnessed := OracleGatedInnerWitnessed aggrRepIface kA kV idxA)
-    (M := 2 ^ 256) (by positivity) (fun _ => CertiFri.P3.card_digest.ge)
+    (M := 2 ^ 256) (by positivity) (fun _ => Cryptix.CertiFRI.P3.card_digest.ge)
     hRel hSimDep hAcc TreeFails d
     (fun k l n₀ hall hleaf hinner _ => by
       have hp : pruneLeaves (IsVmNode kA kV) (RS k).children = (RS k).children :=
@@ -1100,7 +1101,7 @@ theorem outer_relativizedAfter_extract_fixed_ixvm_aggr_of_oracleGate.{u}
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (hret : retainedOkB retainedNamesRec LO.cert = true)
     (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
-    (hrootO : keyO.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sysO TO])
+    (hrootO : keyO.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sysO TO])
     (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
     {progA : Aiur.Modules.Program Fp} (preparedA : Aiur.Modules.Prepared progA)
     {s : Aiur.Generic.Source Fp} (hsrc : preparedA.environment.source = s)
@@ -1122,7 +1123,7 @@ theorem outer_relativizedAfter_extract_fixed_ixvm_aggr_of_oracleGate.{u}
       ¬ InnerFails chI n₀ d l)
     (s₀ : Digest) :
     let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
-    let NO := CertiFri.P3.ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+    let NO := Cryptix.CertiFRI.P3.ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
     let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
       fun cp => (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble
     let setupI := twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV
@@ -1422,11 +1423,11 @@ theorem not_relativizedAfter_of_unlogged_child_query
       (c.1 = setupVkA kA k ∧
         x ∈ pinnedBatchCheckWeakQueries (aiurProfile kA) (keyWith kA k.1)
           ((sysA.withFixedCommit default).withFixedCommit k.1) G
-          (CertiFri.P3.ByteLinkPinned.pinnedBatchOf c.2.2)) ∨
+          (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf c.2.2)) ∨
       (IsVmNode kA kV c ∧ c.1 = setupVkV kV k ∧
         x ∈ pinnedBatchCheckWeakQueries (aiurProfile kV) (keyWith kV k.2)
           ((sysV.withFixedCommit default).withFixedCommit k.2) G
-          (CertiFri.P3.ByteLinkPinned.pinnedBatchOf c.2.2))) :
+          (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf c.2.2))) :
     ¬ RelativizedAfter (templateSetup sysA TA sysV TV)
       fun k' => twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
         proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
@@ -1683,5 +1684,261 @@ theorem generic_aggr_fidelity_capstone_of_oracleGate_closed.{u}
 /-- info: 'Oracle.RelativizedAggr.generic_aggr_fidelity_capstone_of_oracleGate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Oracle.RelativizedAggr.generic_aggr_fidelity_capstone_of_oracleGate_closed
+
+/-! ## Section 8: `hExec`-Eliminated Fixed-Key Wrappers (`Oracle.FixedExecDischarge`) -/
+
+/-- Witness that a fixed-key `MultiStark::ix_aggr` parent execution under `ObsFnV6` (across all 19
+shapes `0..18`) covers every child in `children k l n`, enabling
+`Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG` to eliminate `hExec`. -/
+def FixedParentObservedG (kA kV : Key) (idxA : ℕ)
+    (children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (k : Digest × Digest) (l : Log ByteAns) (n : ByteNode) : Prop :=
+  ∃ (s : Aiur.Generic.Source F) (G : ByteOracleFn) (kb : ByteArray) (tbl : FlatIxvmTables)
+    (ad od : Digest32Words) (r : SourceValue F) (t : Heap F)
+    (cs : List (Call F)) (log : List Oracle.ObsFnGBridge.V6Entry),
+    Refine.Aggr.FixedParent.check s = true ∧
+    Refine.Aggr.FixedVerifier.programChecks s kb tbl = true ∧
+    Oracle.ObsFnGBridge.fnsFreeOfV6 s RefineG.FixedDispatch.fixedPolicyFns = true ∧
+    Oracle.ObsFnGBridge.fnsFreeOfV6 s RefineG.FixedShard.fixedChallengeFns = true ∧
+    Oracle.ObsFnGBridge.fnsFreeOfV6 s RefineG.FixedShard.fixedShardFns = true ∧
+    WireBridge.FixedChild.checkKey kb = true ∧
+    WireBridge.FixedChild.tableFor kb = some tbl ∧
+    kb.size < 2 ^ 40 ∧
+    kb = setupVkV kV k ∧
+    (∀ (cb pb : ByteArray), IsVmNode kA kV (kb, cb, pb)) ∧
+    Refine.Aggr.WordsCanon ad ∧ Refine.Aggr.WordsCanon od ∧
+    ObsFnV6 s.world G "MultiStark::ix_aggr"
+      [Refine.Aggr.wordsV ad, Refine.Aggr.wordsV od] [] r t cs log ∧
+    Refine.FieldArgsBounded cs Refine.callBound ∧
+    RefineG.Transcript.SampleBoundG G 64 cs ∧
+    Oracle.RelativizedAggrCore.AllowedBlobPins kA kV k ad ∧
+    (∀ blob : List UInt8, blob.length = 80 → ad = Refine.Aggr.keyDigest blob →
+      (Refine.Aggr.FixedAllowed.params blob).aggrIdx = idxA) ∧
+    (∀ (ck cb pb : ByteArray) (cd : Digest32Words),
+      Refine.Aggr.keyDigest ck.data.toList = Refine.Aggr.keyDigest (setupVkA kA k).data.toList →
+      BoundClaim idxA (ck, cb, pb) ad cd →
+      Oracle.FixedExecDischarge.FixedSlotSideConds kA idxA k (ck, cb, pb)) ∧
+    (∀ (B : StarkWire.BatchProof),
+      (Refine.Aggr.FixedBatch.encoded B).size = Refine.ProofDes.szBatch 1 B →
+      Refine.ProofDes.szBatch 1 B < 2 ^ 40) ∧
+    (∀ (blob : List UInt8) (shape : Nat) (recChildren : List ByteNode),
+      blob.length = 80 → ad = Refine.Aggr.keyDigest blob → shape < 19 → recChildren.length ≤ 2 →
+      (∀ rc ∈ recChildren, ∃ childTr : OracleTrace,
+        Oracle.RelativizedAggrCore.FixedAggrChildExec kA kV idxA k G rc childTr ∧
+        (∀ e ∈ childTr, e ∈ log)) →
+      ∀ c ∈ children k l n, c ∈ recChildren) ∧
+    (∀ c ∈ children k l n,
+      (∀ x y, (calls k l n c).dlookup x = some y → G x = y) ∧
+      CallsLogged (oracleTraceToLog log) (calls k l n c))
+
+/-- Discharge `oracleGatedFixedGood` directly from `FixedParentObservedG` via
+`Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG` (all 19 shapes `0..18`). -/
+theorem oracleGatedFixedGood_of_fixedParentObservedG {kA kV : Key} {idxA : ℕ}
+    {children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode}
+    {calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    {k : Digest × Digest} {l : Log ByteAns} {n : ByteNode}
+    (h : FixedParentObservedG kA kV idxA children calls k l n) :
+    oracleGatedFixedGood kA kV idxA children calls k l n := by
+  obtain ⟨s, G, kb, tbl, ad, od, r, t, cs, log,
+    hShapes, hChecks, hPolFree, hChFree, hShardFree, hValid, hTable, hKlen, hkbV, hvm,
+    hAuth, hOut, hOb, hBound, hSamp, hPins, hIdxA, hRecSide, hLeafSize,
+    hSub, hLog⟩ := h
+  obtain ⟨blob, shape, recChildren, hblen, had, hlt, hlen2, hrec⟩ :=
+    Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG
+      hShapes hChecks hPolFree hChFree hShardFree hValid hTable hKlen hkbV hvm
+      hAuth hOut hOb hBound hSamp hPins hIdxA hRecSide hLeafSize
+  have hcon := obsFnG_v6_traceConsistent hOb
+  exact Oracle.FixedExecDischarge.oracleGatedFixedGood_of_parent_observedG (fun c hc =>
+    let ⟨hG, hlogged⟩ := hLog c hc
+    ⟨G, log, hcon, hG, hrec c (hSub blob shape recChildren hblen had hlt hlen2 hrec c hc), hlogged⟩)
+
+/-- `hExec`-eliminated twin of `relativizedAfter_ixAggr_fixed_of_children_closed`. -/
+theorem relativizedAfter_ixAggr_fixed_of_parent_observedG {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV)
+    (children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hParent : ∀ k l₀ l n,
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA (children k) (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      FixedParentObservedG kA kV idxA children calls k l n) :
+    RelativizedAfter (templateSetup sysA TA sysV TV)
+      fun k => twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA (children k) (calls k) :=
+  relativizedAfter_ixAggr_fixed_of_children_closed hkA hwtA hkV children calls
+    (fun k l₀ l n h1 h2 h3 h4 =>
+      oracleGatedFixedGood_of_fixedParentObservedG (hParent k l₀ l n h1 h2 h3 h4))
+
+/-- `hExec`-eliminated twin of `relativizedAfter_ixAggr_fixed_obligation_closed`. -/
+def relativizedAfter_ixAggr_fixed_obligation_of_parent_observedG
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    (s₀ : Digest)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk vkV kV sysV TV)
+    (children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hParent : ∀ k l₀ l n,
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA (children k) (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      FixedParentObservedG kA kV idxA children calls k l n) :
+    RelativizedAggrObligation vkA vkV kA kV TA TV sysA sysV idxA children :=
+  relativizedAfter_ixAggr_fixed_obligation_closed s₀ hkA hwtA hkV children calls
+    (fun k l₀ l n h1 h2 h3 h4 =>
+      oracleGatedFixedGood_of_fixedParentObservedG (hParent k l₀ l n h1 h2 h3 h4))
+
+/-- `hExec`-eliminated twin of `fixed_aggr_capstone_of_oracleGate_closed`. -/
+theorem fixed_aggr_capstone_of_parent_observedG
+    {s : Aiur.Generic.Source F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : ℕ} {blob : List UInt8}
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk kb kV sysV TV)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hParent : ∀ k l₀ l n,
+      let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P hkA.chk hkA.sys_eq linkA
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA sel.children (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      FixedParentObservedG kA kV idxA (fun _ => sel.children) calls k l n)
+    (TreeFails : Digest × Digest → (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ →
+      Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (k : Digest × Digest) (l : Log ByteAns) (n₀ : ByteNode),
+      let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P hkA.chk hkA.sys_eq linkA
+      let ob := relativizedAfter_ixAggr_fixed_obligation_of_parent_observedG s₀ hkA hwtA hkV
+        (fun _ => sel.children) calls hParent
+      (∀ p n, p.length ≤ d → nodeAt sel.children l n₀ p = some n →
+        RelativizedValid (ob.recSystem k) l n) →
+      (∀ l' n, RelativizedValid (ob.recSystem k) l' n → IsVmNode kA kV n →
+        Ix.Cert.Aggr.MultiStarkAggrPcd.VmChildStatementWithCap MAX_BATCH_ROWS
+          kA kV sysV TV idxV n) →
+      (∀ l' n, RelativizedValid (ob.recSystem k) l' n → ¬ IsVmNode kA kV n →
+        FixedInnerWitnessed s kb tbl linkA.cert kA kV idxA n (sel.children l' n)) →
+      ¬ TreeFails k sel.children n₀ d l)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P hkA.chk hkA.sys_eq linkA
+    let ob := relativizedAfter_ixAggr_fixed_obligation_of_parent_observedG s₀ hkA hwtA hkV
+      (fun _ => sel.children) calls hParent
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (ob.recSystem rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        TreeFails rl.1.1.1 sel.children (root rl.1.1) d rl.2)
+      (resolveTreeAfter ob.recSystem d (fun r => r.1.1) (fun r => root r.1)
+        (experiment ob.verifier (afterSetup ob.setup adv) root)) [] ≤
+      (((ob.setupQueries + Q) + ob.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 :=
+  fixed_aggr_capstone_of_oracleGate_closed P hkA hwtA hkV linkA s₀ calls
+    (fun k l₀ l n h1 h2 h3 h4 =>
+      oracleGatedFixedGood_of_fixedParentObservedG (hParent k l₀ l n h1 h2 h3 h4))
+    TreeFails d hNotFails adv hQ root hW
+
+/-- `hExec`-eliminated twin of `fixed_aggr_fidelity_capstone_of_oracleGate_closed`. -/
+theorem fixed_aggr_fidelity_capstone_of_parent_observedG.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Aiur.Generic.Source F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : ℕ} {blob : List UInt8}
+    (P : Refine.Aggr.FixedTraversalRel.StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk kb kV sysV TV)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hParent : ∀ k l₀ l n,
+      let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA sel.children (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      FixedParentObservedG kA kV idxA (fun _ => sel.children) calls k l n)
+    (d : ℕ)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+    let ob := relativizedAfter_ixAggr_fixed_obligation_of_parent_observedG s₀ hkA hwtA hkV
+      (fun _ => sel.children) calls hParent
+    prob (fun rl l' => rl.1.2 = true ∧
+        (∃ G : ByteOracleFn, (∀ x y, l'.dlookup x = some y → G x = y) ∧
+          ValidTreeOracleConsistent (ob.recSystem rl.1.1.1) rl.2 (root rl.1.1) d G) ∧
+        Refine.EndToEnd.RelativizedAggrCapstone.FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV)
+          P hkA.chk hkA.sys_eq linkA calls rl.1.1.1 sel.children (root rl.1.1) d rl.2)
+      (resolveTreeAfter ob.recSystem d (fun r => r.1.1) (fun r => root r.1)
+        (experiment ob.verifier (afterSetup ob.setup adv) root)) [] ≤
+      (((ob.setupQueries + Q) + ob.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+        1 / (2 : ℝ) ^ 256 :=
+  fixed_aggr_fidelity_capstone_of_oracleGate_closed hΩ P hkA hwtA hkV linkA s₀ calls
+    (fun k l₀ l n h1 h2 h3 h4 =>
+      oracleGatedFixedGood_of_fixedParentObservedG (hParent k l₀ l n h1 h2 h3 h4))
+    d adv hQ root hW
+
+/-- `hExec`-eliminated twin of `fixed_aggr_fidelity_logged_capstone_of_oracleGate_closed`. -/
+theorem fixed_aggr_fidelity_logged_capstone_of_parent_observedG.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {s : Aiur.Generic.Source F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
+    {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {rootA rootV : Digest}
+    {idxA idxV : ℕ} {blob : List UInt8}
+    (P : Refine.Aggr.FixedTraversalRel.StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hkA : KeyFamilyOk vkA kA sysA TA) (hwtA : keyRowWeightsMirrorOk kA = true)
+    (hkV : KeyFamilyOk kb kV sysV TV)
+    (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
+    (s₀ : Digest)
+    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hParent : ∀ k l₀ l n,
+      let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+      let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
+        proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)
+        TA TV idxA sel.children (calls k)
+      Outcome (templateSetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts Rk.verifier l n → Rk.Good l n →
+      FixedParentObservedG kA kV idxA (fun _ => sel.children) calls k l n)
+    (d : ℕ)
+    {A : Type} (adv : Digest × Digest → OracleComp ByteAns A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : (Digest × Digest) × A → ByteNode)
+    {W : Bool → ℕ}
+    (hW : LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root) :
+    let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P.toStaticPolicy hkA.chk hkA.sys_eq linkA
+    let ob := relativizedAfter_ixAggr_fixed_obligation_of_parent_observedG s₀ hkA hwtA hkV
+      (fun _ => sel.children) calls hParent
+    prob (fun r l => r.2 = true ∧ ValidTreeCallsLogged (ob.recSystem r.1.1) l (root r.1) d ∧
+        Refine.EndToEnd.RelativizedAggrCapstone.FixedTreeFidelityFails hΩ (sysV := sysV) (TV := TV)
+          P hkA.chk hkA.sys_eq linkA calls r.1.1 sel.children (root r.1) d l)
+      (experiment ob.verifier (afterSetup ob.setup adv) root) [] ≤
+      (((ob.setupQueries + Q) + ob.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 :=
+  fixed_aggr_fidelity_logged_capstone_of_oracleGate_closed hΩ P hkA hwtA hkV linkA s₀ calls
+    (fun k l₀ l n h1 h2 h3 h4 =>
+      oracleGatedFixedGood_of_fixedParentObservedG (hParent k l₀ l n h1 h2 h3 h4))
+    d adv hQ root hW
+
+/-- info: 'Oracle.RelativizedAggr.relativizedAfter_ixAggr_fixed_of_parent_observedG' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggr.relativizedAfter_ixAggr_fixed_of_parent_observedG
+
+/-- info: 'Oracle.RelativizedAggr.fixed_aggr_fidelity_capstone_of_parent_observedG' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.RelativizedAggr.fixed_aggr_fidelity_capstone_of_parent_observedG
 
 end Oracle.RelativizedAggr

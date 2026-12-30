@@ -350,12 +350,13 @@ def flatFindMatching (es : List FlatEntry) (a : _root_.Address) (us : List KLeve
     e.addr == a && (!e.aux || (specPrefix e.params args liftBy && e.levels == us))
 
 /-- **`is_rec_field_peel`**: a head-normalized field telescope ends in an entry of the flattened
-family, at the position returned. -/
+family, at the position returned. Each peeled `Forall` binder shifts the lift depth by `1`. -/
 def isRecField (V : ReconView) (es : List FlatEntry) (liftBy : Nat) (e : KExpr) : Option Nat :=
   match Ix.Kernel.Expr.getAppFn (peelAll e).2 with
   | .const k us =>
     match V.addr k with
-    | some a => flatFindMatching es a us (Ix.Kernel.Expr.getAppArgs (peelAll e).2) liftBy
+    | some a => flatFindMatching es a us (Ix.Kernel.Expr.getAppArgs (peelAll e).2)
+        (liftBy + (peelAll e).1.length)
     | none => none
   | _ => none
 

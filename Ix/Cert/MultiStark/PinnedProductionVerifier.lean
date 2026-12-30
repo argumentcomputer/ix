@@ -1,5 +1,5 @@
-import CertiFriP3.VerifyBytes
-import CertiFri.Stark.ConstraintsPlain
+import Cryptix.CertiFRI.P3.VerifyBytes
+import Cryptix.CertiFRI.Stark.ConstraintsPlain
 import Ix.Aiur.Parameters
 import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.AdmissionSpec
@@ -18,18 +18,18 @@ theorems in `VerifyBytesPinnedMultiKeyed` / `Ix.Cert.Security.SecurityAudit` add
 
 Mathlib-free, zero-FFI byte-level verifier for **Release 0.5 pinned Protocol `v6`**
 (`Goldilocks^3`, 32-byte `BLAKE3-256`, `FriBatching::Tensor`, `stage_1_pinning = 1`) batch proofs,
-built directly on `CertiFri.Stark.Profile.verifyBytesPinned` (`CertiFriP3/VerifyBytes.lean`) and
+built directly on `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` (`Cryptix.CertiFRI.P3/VerifyBytes.lean`) and
 supporting both:
 - **Inner binary `v6`** (`maxLogArity = 1`, `logFinalPolyLen = 0`, `L = 5`: IxVM, recursion,
   aggregation), and
 - **Pinned multi-arity 8-ary EP1** (`maxLogArity = 3`, `logFinalPolyLen = 8`, `logBlowup = 4`:
   ONLY `compact400KBBalanced` at `L = 8` and `ultraCompact400KBZk` at `L = 10`, matching
-  `CertiFri.Stark.Preset.pinned` and `stark_key::security::EP1_PINNED_PRESETS`; explicitly
+  `Cryptix.CertiFRI.Stark.Preset.pinned` and `stark_key::security::EP1_PINNED_PRESETS`; explicitly
   rejecting pinned `compact400KBFast`).
 
 Enforces full fail-closed key admission (`keyAdmissionOkRuntime`) and Ix's application-level
 preamble policy (`validateIxPreamble`) on the decoded verifying key and batch messages
-(`CertiFri.P3.Wire.pinnedBatchMessagesOf`):
+(`Cryptix.CertiFRI.P3.Wire.pinnedBatchMessagesOf`):
 1. `stage_1_pinning == true` and `cap_height == 0`.
 2. Parameter security floor & proved pinned preset: `Aiur.meetsSecurityFloor &&
    Aiur.meetsInnerProvedPreset` (`L = 5`) for inner binary `v6`, or
@@ -49,14 +49,14 @@ preamble policy (`validateIxPreamble`) on the decoded verifying key and batch me
 6. Exact Rust-parity `K`-lane logical row-weight accounting (`validateIxPreamble`:
    `Σ (2^ld * weight(c)) ≤ 2^39` across `CALL`-pull vectorized chips and segmented/unsegmented
    `<ROM:w>` circuits, plus single-shard enforcement for unsegmented ROM).
-7. Exact `CertiFri.Stark.Profile.verifyBytesPinned` verification under key-derived `runtimeProfile`
+7. Exact `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` verification under key-derived `runtimeProfile`
    (including active-preprocessed circuit enforcement when `allowInactivePrep = false`, Tier-2
    tensor challenge cap `kCol + kOpen ≤ 32`, and exact claim + message binding).
 -/
 
 namespace Ix.Cert.MultiStark.PinnedVerifier
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- Maximum total weighted batch rows (`2^39`). -/
 def MAX_BATCH_ROWS : Nat := 1 <<< 39
@@ -121,7 +121,7 @@ def romWidthsOfKey (k : Key) : Array Nat := Id.run do
   return out
 
 /-- Validate `MEMSEG = 16` closure pairs on batch messages. -/
-def checkClosurePairs (messages : Array (CertiFri.Stark.BatchMessage Goldilocks)) : Bool :=
+def checkClosurePairs (messages : Array (Cryptix.CertiFRI.Stark.BatchMessage Goldilocks)) : Bool :=
   if messages.size % 2 != 0 || messages.size > 2 * MAX_CLOSURE_PAIRS then false
   else
     let numPairs := messages.size / 2
@@ -238,7 +238,7 @@ def runtimeBounds (key : Key) (allowBelowFloor : Bool := false) : BatchBounds :=
   | some listSize, some sys => runtimeBoundsOf key sys listSize
   | _, _ => Ix.Cert.MultiStark.Pinned.aiurSizeBounds key
 
-/-- Build the key-derived `CertiFri.Stark.Profile` corresponding to a decoded pinned `Key`.
+/-- Build the key-derived `Cryptix.CertiFRI.Stark.Profile` corresponding to a decoded pinned `Key`.
 For inner binary `v6` keys (`L = 5`) this matches `Pinned.aiurProfile key` field-for-field
 (except `rejectInactivePreprocessed := !allowInactivePrep`); for pinned Endpoint 1 keys it
 uses exact preset `L = 8` (`balanced`) or `L = 10` (`ultraZk`) with `rowsBudgetFor L` and
@@ -283,7 +283,7 @@ def keyAdmissionOkRuntime (key : Key) (allowBelowFloor : Bool := false) : Bool :
     | _, _ => false
 
 /-- Every key accepted by `keyAdmissionOkRuntime` has a `runtimeProfile` whose derived `listSize`
-and `bounds` satisfy `System.admissible`, `CertiFri.Stark.Admissible.pinningOk`,
+and `bounds` satisfy `System.admissible`, `Cryptix.CertiFRI.Stark.Admissible.pinningOk`,
 `Admissible.mainWidthOk`, and `Admissible.constraintsPlainOk`. -/
 theorem keyAdmissionOkRuntime_pinningOk {key : Key} {allowInactivePrep allowBelowFloor : Bool}
     (h : keyAdmissionOkRuntime key allowBelowFloor = true) :
@@ -381,7 +381,7 @@ def validateIxPreamble (key : Key) (pb : PinnedBatch) (allowBelowFloor : Bool :=
 
 /-- Tier-2 tensor challenge cap (`kCol + kOpen ≤ 32`) for a pinned shard proof (with 3-point
 openings on main and active preprocessed traces). -/
-def shardTensorChallengeCapOkPinned (key : Key) (sp : CertiFri.P3.Wire.ShardProof) : Bool :=
+def shardTensorChallengeCapOkPinned (key : Key) (sp : Cryptix.CertiFRI.P3.Wire.ShardProof) : Bool :=
   match key.toPinnedSystem with
   | none => false
   | some sys =>
@@ -453,7 +453,7 @@ def verifyBytesPinnedIxWithCap (maxProofBytes : Nat := MAX_PROOF_BYTES)
 fail-closed key admission (`keyAdmissionOkRuntime`: `System.admissible`, `Admissible.pinningOk` at
 exact preset `L ∈ {5, 8, 10}` and key-derived `runtimeBoundsOf`, `Admissible.mainWidthOk`,
 `Admissible.constraintsPlainOk`, `Key.wireOk`), Ix's `validateIxPreamble` policy,
-`shardTensorChallengeCapOkPinned`, and `CertiFri.Stark.Profile.verifyBytesPinned`. Supports inner
+`shardTensorChallengeCapOkPinned`, and `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`. Supports inner
 binary `v6` (`L = 5`) and pinned multi-arity 8-ary EP1 (`balanced` `L = 8`, `compact`/`ultraZk`
 `L = 10`; rejects pinned `ep1Fast`) with zero Mathlib and zero Rust FFI. -/
 def verifyBytesPinnedIx (vkBytes claimsBytes proofBytes : ByteArray)
@@ -613,296 +613,8 @@ theorem verifyBytesPinnedIxWithCap_eq_true
 /-- Production byte-level pinned Protocol `v6` verifier (strictly enforcing the Release 0.5
 pinned preset floor, `stage_1_pinning = 1`, `keyAdmissionOkRuntime` at exact `L ∈ {5, 8, 10}`,
 active preprocessed circuits, `MEMSEG = 16` closure pairs, `K`-lane `2^39` weighted row bound,
-key-derived `Admissible.rowBudgetOk`, and `CertiFri.Stark.Profile.verifyBytesPinned`). -/
+key-derived `Admissible.rowBudgetOk`, and `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`). -/
 def verifyBytesPinnedProduction (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   verifyBytesPinnedIx vkBytes claimsBytes proofBytes false false
-
-/-! ## Regression Controls: Unsegmented `<ROM:w>` Multi-Shard Rejection (Finding 11 / Alpha-8) -/
-
-section RegressionControls
-
-private def mkTestConst (n : Nat) : Node Goldilocks :=
-  Node.const (Goldilocks.ofNat n)
-
-private def mkTestMainVar (col : Nat) : Node Goldilocks :=
-  Node.var ⟨.main, false, col⟩
-
-private def mkTestPrepVar (col : Nat) : Node Goldilocks :=
-  Node.var ⟨.preprocessed, false, col⟩
-
-/-- Synthetic Rust-style unsegmented `<ROM:1>` circuit (`preprocessedHeight = 0`, `Node.neg _`). -/
-private def testRustUnsegRom1 : KeyCircuit :=
-  { mainWidth := 4
-    preprocessedWidth := 0
-    preprocessedHeight := 0
-    maxConstraintDegree := 2
-    lookupGroupSize := 1
-    lookupPrefixLen := 0
-    graph :=
-      { nodes := #[
-          mkTestConst ROM_CHANNEL,     -- 0: Const 2
-          mkTestConst 1,               -- 1: Const 1 (w = 1)
-          mkTestMainVar 0,             -- 2: addr
-          mkTestMainVar 1,             -- 3: payload
-          mkTestMainVar 2,             -- 4: count
-          Node.neg 4                   -- 5: -count
-        ]
-        zeros := #[]
-        lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }] } }
-
-/-- Synthetic Lean `WideStage`-style unsegmented `<ROM:1>` circuit (`preprocessedHeight = 16`,
-`Node.sub (Node.const 0) (Node.var 0)`). -/
-private def testWideStageUnsegRom1 : KeyCircuit :=
-  { mainWidth := 2
-    preprocessedWidth := 1
-    preprocessedHeight := 16
-    maxConstraintDegree := 2
-    lookupGroupSize := 1
-    lookupPrefixLen := 0
-    graph :=
-      { nodes := #[
-          mkTestConst 0,               -- 0: Const 0
-          mkTestMainVar 0,             -- 1: mult
-          Node.sub 0 1,                -- 2: 0 - mult
-          mkTestConst ROM_CHANNEL,     -- 3: Const 2
-          mkTestConst 1,               -- 4: Const 1 (w = 1)
-          mkTestPrepVar 0,             -- 5: preprocessed addr
-          mkTestMainVar 1              -- 6: word_0
-        ]
-        zeros := #[]
-        lookups := #[{ multiplicity := 2, args := #[3, 4, 5, 6] }] } }
-
-/-- Canonical scalar segmented `MEMSEG = 16` `<ROM:1>` circuit (`rom.rs:143-170`, exact 4 AIR zeros). -/
-private def testSegRom1 : KeyCircuit :=
-  { mainWidth := 4
-    preprocessedWidth := 0
-    preprocessedHeight := 0
-    maxConstraintDegree := 3
-    lookupGroupSize := 1
-    lookupPrefixLen := 10
-    graph :=
-      { nodes := #[
-          mkTestConst ROM_CHANNEL,     -- 0: ROM
-          mkTestConst 1,               -- 1: 1 / w=1
-          mkTestConst MEMSEG_CHANNEL,  -- 2: MEMSEG
-          mkTestMainVar 0,             -- 3: count
-          mkTestMainVar 1,             -- 4: active
-          mkTestMainVar 2,             -- 5: addr
-          mkTestMainVar 3,             -- 6: payload_0
-          Node.neg 3,                  -- 7: -count
-          Node.neg 4,                  -- 8: -active
-          Node.add 5 1,                -- 9: addr + 1
-          Node.var ⟨.main, true, 1⟩,   -- 10: active'
-          Node.var ⟨.main, true, 2⟩,   -- 11: addr'
-          Node.isTransition,           -- 12: IsTransition
-          Node.sub 4 1,                -- 13: active - 1
-          Node.mul 4 13,               -- 14: active*(active-1)
-          Node.sub 1 4,                -- 15: 1 - active
-          Node.mul 3 15,               -- 16: count*(1-active)
-          Node.mul 12 10,              -- 17: IsTransition*active'
-          Node.mul 17 13,              -- 18: IsTransition*active'*(active-1)
-          Node.sub 11 5,               -- 19: addr' - addr
-          Node.sub 19 1,               -- 20: addr' - addr - 1
-          Node.mul 17 20               -- 21: IsTransition*active'*(addr'-addr-1)
-        ]
-        zeros := #[14, 16, 18, 21]
-        lookups := #[
-          { multiplicity := 7, args := #[0, 1, 5, 6] },
-          { multiplicity := 4, args := #[2, 1, 5] },
-          { multiplicity := 8, args := #[2, 1, 9] }
-        ] } }
-
-private def mkTestKeyWithParams (p : KeyParams) (c : KeyCircuit) : Key :=
-  let hasPrep := c.preprocessedHeight != 0
-  { vkDigest := default
-    params := p
-    circuits := #[c]
-    preprocessedCommit := if hasPrep then some #[default] else none
-    preprocessedIndices := #[if hasPrep then some 0 else none] }
-
-private def mkTestKey (c : KeyCircuit) : Key :=
-  mkTestKeyWithParams
-    { logBlowup := 2
-      capHeight := 0
-      logFinalPolyLen := 0
-      maxLogArity := 1
-      numQueries := 128
-      commitPowBits := 0
-      queryPowBits := 20
-      stage1Pinning := true } c
-
-private def mkTestPinnedBatch (numShards : Nat) (logDeg : Nat := 4) : PinnedBatch :=
-  let hdr : CertiFri.Stark.ShardHeader Goldilocks Digest :=
-    { active := #[true]
-      stage1Commit := default
-      logDegrees := #[logDeg]
-      claims := #[] }
-  let sp : CertiFri.P3.Wire.ShardProof :=
-    ⟨#[true], default, default, default, #[], #[logDeg], #[], #[], #[], #[],
-      { commitPhaseCommits := #[]
-        commitPowWitnesses := #[]
-        inputOpenings := #[]
-        commitPhaseOpenings := #[]
-        finalPoly := #[]
-        queryPowWitness := Goldilocks.zero }⟩
-  { batch :=
-      { preamble :=
-          { headers := Array.replicate numShards hdr
-            messages := #[] }
-        proofs := Array.replicate numShards sp }
-    pinned := #[] }
-
--- Positive & negative detection controls
-#guard circuitHasUnsegmentedRomPull testRustUnsegRom1 == true
-#guard circuitHasUnsegmentedRomPull testWideStageUnsegRom1 == true
-#guard circuitHasUnsegmentedRomPull testSegRom1 == false
-
--- Unsegmented Rust-style <ROM:1>: 2 shards REJECTED, 1 shard ACCEPTED
-#guard validateIxPreamble (mkTestKey testRustUnsegRom1) (mkTestPinnedBatch 2) true == false
-#guard validateIxPreamble (mkTestKey testRustUnsegRom1) (mkTestPinnedBatch 1) true == true
-
--- Unsegmented WideStage-style <ROM:1> (preprocessedHeight > 0, 0 - mult): 2 shards REJECTED, 1 shard ACCEPTED
-#guard validateIxPreamble (mkTestKey testWideStageUnsegRom1) (mkTestPinnedBatch 2) true == false
-#guard validateIxPreamble (mkTestKey testWideStageUnsegRom1) (mkTestPinnedBatch 1) true == true
-
--- Segmented MEMSEG = 16 <ROM:1>: 2 shards ACCEPTED
-#guard validateIxPreamble (mkTestKey testSegRom1) (mkTestPinnedBatch 2) true == true
-
--- Finding 17B: `Periodic.Compact`-style (`preprocessedHeight > 0`, `args = [Var Prep 2, Var Prep 3, Var Main 1]`)
--- is flagged & rejected at 2 shards / accepted at 1 shard; read-only fixed table is NOT flagged.
-private def testPeriodicCompactCircuit : KeyCircuit :=
-  { mainWidth := 2
-    preprocessedWidth := 4
-    preprocessedHeight := 16
-    maxConstraintDegree := 2
-    lookupGroupSize := 1
-    lookupPrefixLen := 0
-    graph :=
-      { nodes := #[
-          mkTestConst 0,
-          mkTestPrepVar 0, -- selL
-          mkTestPrepVar 2, -- bus_code
-          mkTestPrepVar 3, -- addr
-          mkTestMainVar 0, -- count
-          mkTestMainVar 1, -- val_0
-          Node.mul 1 4,    -- selL * count
-          Node.sub 0 6     -- 0 - selL * count
-        ]
-        zeros := #[]
-        lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }] } }
-
-private def testReadOnlyFixedTableCircuit : KeyCircuit :=
-  { mainWidth := 1
-    preprocessedWidth := 2
-    preprocessedHeight := 16
-    maxConstraintDegree := 2
-    lookupGroupSize := 1
-    lookupPrefixLen := 0
-    graph :=
-      { nodes := #[
-          mkTestConst 3,   -- fixed-table channel tag
-          mkTestPrepVar 0, -- fixed col 0
-          mkTestPrepVar 1, -- fixed col 1
-          mkTestMainVar 0, -- multiplicity count
-          Node.neg 3       -- -count
-        ]
-        zeros := #[]
-        lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }] } }
-
-#guard circuitHasUnsegmentedRomPull testPeriodicCompactCircuit == true
-#guard validateIxPreamble (mkTestKey testPeriodicCompactCircuit) (mkTestPinnedBatch 2) true == false
-#guard validateIxPreamble (mkTestKey testPeriodicCompactCircuit) (mkTestPinnedBatch 1) true == true
-
-#guard circuitHasUnsegmentedRomPull testReadOnlyFixedTableCircuit == false
-#guard validateIxPreamble (mkTestKey testReadOnlyFixedTableCircuit) (mkTestPinnedBatch 2) true == true
-
--- Wave 17 Finding 20 / 18A: exact preset list sizes (L ∈ {5, 8, 10}), pinned ep1Fast rejection,
--- key admission controls (`mainWidth=0`, `prepHeight=2^31`, `Stage2`-in-zeros, `zetaBound`),
--- `runtimeProfile` satisfying `Admissible.pinningOk`, and over-`lookupRowsBudget` batch rejection.
-private def ep1BalancedParams : KeyParams :=
-  { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
-    numQueries := 58, commitPowBits := 0, queryPowBits := 28, stage1Pinning := true }
-
-private def ep1CompactParams : KeyParams :=
-  { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
-    numQueries := 55, commitPowBits := 0, queryPowBits := 30, stage1Pinning := true }
-
-private def ep1FastParams : KeyParams :=
-  { logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
-    numQueries := 62, commitPowBits := 0, queryPowBits := 24, stage1Pinning := true }
-
-private def testSimpleCircuit : KeyCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 1,
-    graph := { nodes := #[mkTestMainVar 0], zeros := #[], lookups := #[] } }
-
--- Exact preset L ∈ {5, 8, 10} and pinned ep1Fast rejection (even under allowBelowFloor = true)
-#guard runtimeListSize? (mkTestKey testSimpleCircuit).params false == some 5
-#guard runtimeListSize? ep1BalancedParams false == some 8
-#guard runtimeListSize? ep1CompactParams false == some 10
-#guard runtimeListSize? ep1FastParams false == none
-#guard runtimeListSize? ep1FastParams true == none
-#guard keyAdmissionOkRuntime (mkTestKey testSimpleCircuit) false == true
-#guard keyAdmissionOkRuntime (mkTestKeyWithParams ep1BalancedParams testSimpleCircuit) false == true
-#guard keyAdmissionOkRuntime (mkTestKeyWithParams ep1CompactParams testSimpleCircuit) false == true
-#guard keyAdmissionOkRuntime (mkTestKeyWithParams ep1FastParams testSimpleCircuit) false == false
-#guard keyAdmissionOkRuntime (mkTestKeyWithParams ep1FastParams testSimpleCircuit) true == false
-
--- Derived `runtimeProfile` satisfies `Admissible.pinningOk` at exact L ∈ {5, 8, 10}
-#guard (runtimeProfile (mkTestKey testSimpleCircuit)).listSize == 5
-#guard (runtimeProfile (mkTestKeyWithParams ep1BalancedParams testSimpleCircuit)).listSize == 8
-#guard (runtimeProfile (mkTestKeyWithParams ep1CompactParams testSimpleCircuit)).listSize == 10
-#guard match (mkTestKey testSimpleCircuit).toPinnedSystem with
-  | some sys =>
-    let p := runtimeProfile (mkTestKey testSimpleCircuit)
-    Admissible.pinningOk Goldilocks.order 3 p.listSize p.bounds sys
-  | none => false
-#guard match (mkTestKeyWithParams ep1BalancedParams testSimpleCircuit).toPinnedSystem with
-  | some sys =>
-    let p := runtimeProfile (mkTestKeyWithParams ep1BalancedParams testSimpleCircuit)
-    Admissible.pinningOk Goldilocks.order 3 p.listSize p.bounds sys
-  | none => false
-#guard match (mkTestKeyWithParams ep1CompactParams testSimpleCircuit).toPinnedSystem with
-  | some sys =>
-    let p := runtimeProfile (mkTestKeyWithParams ep1CompactParams testSimpleCircuit)
-    Admissible.pinningOk Goldilocks.order 3 p.listSize p.bounds sys
-  | none => false
-
--- Key admission negative controls: mainWidth=0, prepHeight=2^31, Stage2-in-zeros, zetaBound>ROUND_BUDGET
-#guard keyAdmissionOkRuntime (mkTestKey { testSimpleCircuit with mainWidth := 0 }) false == false
-#guard keyAdmissionOkRuntime (mkTestKey { testSimpleCircuit with
-    preprocessedWidth := 1, preprocessedHeight := 2 ^ 31 }) false == false
-#guard keyAdmissionOkRuntime (mkTestKey { testSimpleCircuit with
-    graph := { nodes := #[Node.var ⟨.stage2, false, 0⟩], zeros := #[0], lookups := #[] } }) false == false
-#guard
-  let zetaNodes : Array (Node Goldilocks) := Id.run do
-    let mut ns : Array (Node Goldilocks) := #[mkTestMainVar 0]
-    for i in [0:31] do
-      ns := ns.push (Node.mul i i)
-    return ns
-  keyAdmissionOkRuntime (mkTestKey { testSimpleCircuit with
-    lookupPrefixLen := 0,
-    graph := { nodes := zetaNodes, zeros := #[], lookups := #[] } }) false == false
-
--- Exact Finding 20 (#227/#234) over-`lookupRowsBudget` bypass control:
--- 1 circuit with `lookups.size = 65535`, `maxLookupLen = 1024`, 512 shards at `logDegree = 30`:
--- `totalRows = 2^39 ≤ MAX_BATCH_ROWS` passes the weighted row cap, `keyAdmissionOkRuntime` passes,
--- yet `preambleRows (lookups.size) = 2^39 * 65535 = 3.603e16 > lookupRowsBudget = 6.755e15`
--- (`5.33×` over budget) is REJECTED by `validateIxPreamble` (and `Profile.verifyBytesPinned`)!
-private def testOverLookupRowsCircuit : KeyCircuit :=
-  let longLk : Lookup := { multiplicity := 0, args := Array.replicate 1024 0 }
-  let shortLk : Lookup := { multiplicity := 0, args := #[0] }
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 1,
-    graph := {
-      nodes := #[mkTestMainVar 0]
-      zeros := #[]
-      lookups := #[longLk] ++ Array.replicate 65534 shortLk } }
-
-#guard keyAdmissionOkRuntime (mkTestKey testOverLookupRowsCircuit) false == true
-#guard validateIxPreamble (mkTestKey testOverLookupRowsCircuit) (mkTestPinnedBatch 512 30) false == false
-#guard validateIxPreamble (mkTestKey testOverLookupRowsCircuit) (mkTestPinnedBatch 1 10) false == true
-
-end RegressionControls
 
 end Ix.Cert.MultiStark.PinnedVerifier

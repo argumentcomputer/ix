@@ -136,7 +136,7 @@ def makeFrame (keys : String) (input key : ByteArray)
   unless frameHex (env.extract 38 70) == shrinkerPin do
     throw s!"header shrinker key digest {frameHex (env.extract 38 70)} is not the keys-file \
       pin {shrinkerPin}"
-  unless CertiFri.P3.Blake3.hash key == pin do
+  unless Cryptix.CertiFRI.P3.Blake3.hash key == pin do
     throw s!"BLAKE3 of the key is not the Lean pin of {profile} (wrong key file?)"
   unless env.size == frameHeaderSize + frameLe env 135 8 do
     throw "the header's payload length differs from the envelope size"
@@ -169,13 +169,13 @@ def makeFrame (keys : String) (input key : ByteArray)
     let pinnedAggrHex := Ep1Claim.pinnedAggrCVkDigest.toHex
     unless innerVkHex == pinnedAggrHex do
       throw s!"claim-binding frame requires pinned aggregation-c inner key {pinnedAggrHex}, got {innerVkHex}"
-    let expectedStmtDigest := CertiFri.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
+    let expectedStmtDigest := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
     let expectedStmtHex := frameHex expectedStmtDigest
     unless claimDigestHex == expectedStmtHex do
       throw s!"header claim digest {claimDigestHex} does not match BLAKE3(ep1Statement(claim)) = {expectedStmtHex}"
     unless Ep1Claim.ep1OuterClaims claimBytes == claims do
       throw "internal: Ep1Claim.ep1OuterClaims(claim) differs from header outer claims"
-    let rawClaimHex := frameHex (CertiFri.P3.blake3 claimBytes)
+    let rawClaimHex := frameHex (Cryptix.CertiFRI.P3.blake3 claimBytes)
     return (s!"{profile} (claim-binding): inner key digest {innerVkHex}{innerLabel}, \
       claim_blake3={rawClaimHex}, stmt_digest={claimDigestHex}, claim {claimBytes.size} bytes, \
       proof {payload.size} bytes", frameBytes key claimBytes payload)
@@ -192,14 +192,16 @@ private structure CliOpts where
   explicitInnerKey : Bool := false
   allowUnpinned : Bool := false
   allowUnpinnedClaim : Bool := false
+  devAllowUnpinned : Bool := false
+  releaseMode : Bool := false
   expectedClaim? : Option String := none
   claimFile? : Option String := none
   positional : List String := []
 
 private def usage : String :=
-  "usage: lake env lean --run Scripts/Ep1/MakeEp1Frame.lean " ++
+  "usage: lake env lean --run Scripts/Ep1/MakeEp1Frame.lean [--release] " ++
   "[--claim-file FILE] [--inner-key NAME|HEX] [--expected-claim-digest HEX] " ++
-  "[--allow-unpinned-inner-vk] [--allow-unpinned-claim-digest] ENVELOPE KEY FRAME [KEYS]"
+  "[--dev-allow-unpinned --allow-unpinned-inner-vk|--allow-unpinned-claim-digest] ENVELOPE KEY FRAME [KEYS]"
 
 private def parseCliArgs : List String → CliOpts → Except String CliOpts
   | [], opts =>
@@ -207,10 +209,14 @@ private def parseCliArgs : List String → CliOpts → Except String CliOpts
       .error "--inner-key and --allow-unpinned-inner-vk cannot be combined"
     else if opts.expectedClaim?.isSome && opts.allowUnpinnedClaim then
       .error "--expected-claim-digest and --allow-unpinned-claim-digest cannot be combined"
-    else if opts.claimFile?.isSome && (opts.allowUnpinned || opts.allowUnpinnedClaim) then
-      .error "--claim-file cannot be combined with --allow-unpinned-*"
+    else if opts.claimFile?.isSome && (opts.allowUnpinned || opts.allowUnpinnedClaim || opts.devAllowUnpinned) then
+      .error "--claim-file cannot be combined with --allow-unpinned-* or --dev-allow-unpinned"
     else
       .ok { opts with positional := opts.positional.reverse }
+  | "--release" :: rest, opts =>
+    parseCliArgs rest { opts with releaseMode := true }
+  | "--dev-allow-unpinned" :: rest, opts =>
+    parseCliArgs rest { opts with devAllowUnpinned := true }
   | "--allow-unpinned-inner-vk" :: rest, opts =>
     parseCliArgs rest { opts with innerKeySpec? := none, allowUnpinned := true }
   | "--allow-unpinned-claim-digest" :: rest, opts =>
@@ -218,29 +224,40 @@ private def parseCliArgs : List String → CliOpts → Except String CliOpts
   | ["--claim-file"], _ =>
     .error "--claim-file requires a path"
   | "--claim-file" :: v :: rest, opts =>
-    if v.startsWith "--" then .error s!"--claim-file requires a path, got flag {v}"
+    if opts.claimFile?.isSome then .error "duplicate --claim-file flag"
+    else if v.startsWith "--" then .error s!"--claim-file requires a path, got flag {v}"
     else parseCliArgs rest { opts with claimFile? := some v }
   | ["--inner-key"], _ =>
     .error "--inner-key requires a value"
   | "--inner-key" :: v :: rest, opts =>
-    if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
+    if opts.explicitInnerKey then .error "duplicate --inner-key flag"
+    else if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
     else parseCliArgs rest { opts with innerKeySpec? := some v, explicitInnerKey := true }
   | ["--expected-claim-digest"], _ =>
     .error "--expected-claim-digest requires a value"
   | "--expected-claim-digest" :: v :: rest, opts =>
-    if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
+    if opts.expectedClaim?.isSome then .error "duplicate --expected-claim-digest flag"
+    else if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
     else parseCliArgs rest { opts with expectedClaim? := some v }
   | a :: rest, opts =>
     if a.startsWith "--" then .error s!"unknown flag {a}"
     else parseCliArgs rest { opts with positional := a :: opts.positional }
 
 def main (args : List String) : IO UInt32 := do
+  let envRelease := (← IO.getEnv "IX_RELEASE") == some "1"
   let opts ← match parseCliArgs args {} with
     | .ok o => pure o
     | .error e =>
       IO.eprintln s!"MakeEp1Frame: {e}"
       IO.eprintln usage
       return 2
+  if (opts.releaseMode || envRelease) &&
+      (opts.allowUnpinned || opts.allowUnpinnedClaim || opts.devAllowUnpinned) then
+    IO.eprintln "MakeEp1Frame: unpinned flags (--allow-unpinned-*, --dev-allow-unpinned) are forbidden in release mode"
+    return 2
+  if (opts.allowUnpinned || opts.allowUnpinnedClaim) && !opts.devAllowUnpinned then
+    IO.eprintln "MakeEp1Frame: --allow-unpinned-inner-vk/--allow-unpinned-claim-digest require explicit --dev-allow-unpinned (refused fail-closed by default)"
+    return 2
   let (envPath, keyPath, outPath, keysPath) ← match opts.positional with
     | [e, k, o] => pure (e, k, o, "tools/formal-aiur.keys")
     | [e, k, o, f] => pure (e, k, o, f)

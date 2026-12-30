@@ -44,26 +44,36 @@ def appendSymToWire : Sym → ByteList → ByteList
   | .nil, tail => tail
   | .cons b rest, tail => .cons (unboxByte b) (appendSymToWire rest tail)
 
-/-- 8 little-endian 32-bit words representing a 32-byte BLAKE3 digest. -/
+/-- 16 little-endian 32-bit words representing a 64-byte `B2M16` digest. -/
 structure DigestWords where
-  w0 : Nat
-  w1 : Nat
-  w2 : Nat
-  w3 : Nat
-  w4 : Nat
-  w5 : Nat
-  w6 : Nat
-  w7 : Nat
+  w0  : Nat
+  w1  : Nat
+  w2  : Nat
+  w3  : Nat
+  w4  : Nat
+  w5  : Nat
+  w6  : Nat
+  w7  : Nat
+  w8  : Nat
+  w9  : Nat
+  w10 : Nat
+  w11 : Nat
+  w12 : Nat
+  w13 : Nat
+  w14 : Nat
+  w15 : Nat
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def zeroDigestWords : DigestWords :=
-  { w0 := 0, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  { w0 := 0, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0
+    w8 := 0, w9 := 0, w10 := 0, w11 := 0, w12 := 0, w13 := 0, w14 := 0, w15 := 0 }
 
-/-- Structural equality on frontend `DigestWords`. Compares words `w7..w0` so its Ixon content
-    address stays distinct from `IxCCAiur.IxVM.Wire.digestWordsEq` (`w0..w7`), preventing
-    alpha-dedup from merging `IxonLite` list/table lookups into the `ixvm.bytes.digest_words_eq`
-    intrinsic binding. -/
+/-- Structural equality on frontend `DigestWords` (16 little-endian `u32` words = 64 B `B2M16`).
+    Compares words `w15..w0` so its Ixon content address stays distinct from
+    `IxCCAiur.IxVM.Wire.digestWordsEq` (`w0..w7`). -/
 def digestWordsEq (a b : DigestWords) : Bool :=
+  Nat.beq a.w15 b.w15 && Nat.beq a.w14 b.w14 && Nat.beq a.w13 b.w13 && Nat.beq a.w12 b.w12 &&
+  Nat.beq a.w11 b.w11 && Nat.beq a.w10 b.w10 && Nat.beq a.w9 b.w9 && Nat.beq a.w8 b.w8 &&
   Nat.beq a.w7 b.w7 && Nat.beq a.w6 b.w6 && Nat.beq a.w5 b.w5 && Nat.beq a.w4 b.w4 &&
   Nat.beq a.w3 b.w3 && Nat.beq a.w2 b.w2 && Nat.beq a.w1 b.w1 && Nat.beq a.w0 b.w0
 
@@ -116,7 +126,9 @@ def digestWordsOfAddress (a : Address) : DigestWords :=
     let b3 := (a.hash.data.getD (4 * i + 3) 0).toNat
     b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
   { w0 := rd 0, w1 := rd 1, w2 := rd 2, w3 := rd 3
-    w4 := rd 4, w5 := rd 5, w6 := rd 6, w7 := rd 7 }
+    w4 := rd 4, w5 := rd 5, w6 := rd 6, w7 := rd 7
+    w8 := rd 8, w9 := rd 9, w10 := rd 10, w11 := rd 11
+    w12 := rd 12, w13 := rd 13, w14 := rd 14, w15 := rd 15 }
 
 /-- Real pure BLAKE3 digest over `ByteList` (`Address.blake3Pure`, 8 LE 32-bit words).
     Zero fake placeholder stub; matches `IxCCAiur.IxVM.blake3PureWords` (which binds to
@@ -137,20 +149,30 @@ def popWordLE : ByteList → ParseU32
     { ok := true, val := w, rest }
   | s => { ok := false, val := 0, rest := s }
 
-/-- Consume a 32-byte address into flat `DigestWords` (`@[circuit_intrinsic "ixvm.codec.read_addr32"]`). -/
+/-- Consume a 64-byte `B2M16` address into flat 16-word `DigestWords`. -/
 def parseAddrWords (s : ByteList) : ParseAddrWords :=
-  let p0 := popWordLE s
-  let p1 := popWordLE p0.rest
-  let p2 := popWordLE p1.rest
-  let p3 := popWordLE p2.rest
-  let p4 := popWordLE p3.rest
-  let p5 := popWordLE p4.rest
-  let p6 := popWordLE p5.rest
-  let p7 := popWordLE p6.rest
-  { ok := p7.ok
+  let p0  := popWordLE s
+  let p1  := popWordLE p0.rest
+  let p2  := popWordLE p1.rest
+  let p3  := popWordLE p2.rest
+  let p4  := popWordLE p3.rest
+  let p5  := popWordLE p4.rest
+  let p6  := popWordLE p5.rest
+  let p7  := popWordLE p6.rest
+  let p8  := popWordLE p7.rest
+  let p9  := popWordLE p8.rest
+  let p10 := popWordLE p9.rest
+  let p11 := popWordLE p10.rest
+  let p12 := popWordLE p11.rest
+  let p13 := popWordLE p12.rest
+  let p14 := popWordLE p13.rest
+  let p15 := popWordLE p14.rest
+  { ok := p15.ok
     addr := { w0 := p0.val, w1 := p1.val, w2 := p2.val, w3 := p3.val,
-              w4 := p4.val, w5 := p5.val, w6 := p6.val, w7 := p7.val }
-    rest := p7.rest }
+              w4 := p4.val, w5 := p5.val, w6 := p6.val, w7 := p7.val,
+              w8 := p8.val, w9 := p9.val, w10 := p10.val, w11 := p11.val,
+              w12 := p12.val, w13 := p13.val, w14 := p14.val, w15 := p15.val }
+    rest := p15.rest }
 
 /-- Read `k` little-endian bytes (`k ≤ 4`) as a `Nat`. -/
 def readBytesLEAux : Nat → Nat → Nat → ByteList → ParseU32
@@ -875,7 +897,9 @@ def encodeWordLE32 (w : Nat) (tail : ByteList) : ByteList :=
 
 def encodeDigestWordsAcc (d : DigestWords) (tail : ByteList) : ByteList :=
   encodeWordLE32 d.w0 (encodeWordLE32 d.w1 (encodeWordLE32 d.w2 (encodeWordLE32 d.w3
-    (encodeWordLE32 d.w4 (encodeWordLE32 d.w5 (encodeWordLE32 d.w6 (encodeWordLE32 d.w7 tail)))))))
+    (encodeWordLE32 d.w4 (encodeWordLE32 d.w5 (encodeWordLE32 d.w6 (encodeWordLE32 d.w7
+      (encodeWordLE32 d.w8 (encodeWordLE32 d.w9 (encodeWordLE32 d.w10 (encodeWordLE32 d.w11
+        (encodeWordLE32 d.w12 (encodeWordLE32 d.w13 (encodeWordLE32 d.w14 (encodeWordLE32 d.w15 tail)))))))))))))))
 
 def encodeExportsListWithAcc? (hashWords : ByteList → DigestWords) :
     List (Ix.Name × Ix.ConstantInfo) → ByteList → Option ByteList

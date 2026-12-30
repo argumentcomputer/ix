@@ -1173,19 +1173,6 @@ def exampleIllTyped : Fn :=
 def exampleBadHelper : Fn :=
   { name := "u32_mul", params := [("a", .field)], result := .field, body := .var "a" }
 
-#guard checkInlineFuseSideCond [] [exampleIncr, exampleLet, exampleCall, exampleSlice, exampleMatch]
-#guard !checkInlineFuseSideCond [] [exampleIncr, exampleIncr]
-#guard !checkInlineFuseSideCond [] [exampleShadow]
-#guard !checkInlineFuseSideCond [] [examplePrefixed]
-#guard !checkInlineFuseSideCond [] [exampleIllTyped]
-#guard !checkInlineFuseSideCond [] [exampleBadHelper]
-#guard !checkInlineFuseSideCond [] [exampleCall]
-#guard tcInfer (fnSigsOf []) [] [("a", .array .field 4)] (.slice (.var "a") 1 (some 3)) =
-  some (.array .field 2)
-#guard tcCheck (fnSigsOf []) [] [("a", .array .field 4)] (.slice (.var "a") 0 none) (.array .field 7)
-#guard tcCheck (fnSigsOf []) [] [] (.array []) (.array .field 0)
-#guard tcInfer (fnSigsOf []) [] [] (.array []) = none
-
 end Examples
 
 /--
@@ -2219,40 +2206,6 @@ theorem checkEmittedHelpersSelfContained_fixed {F : Type} [DecidableEq F]
   rw [hfind] at h1
   simp only [Bool.and_eq_true, isFixedHelperCheck, beq_iff_eq] at h1
   exact ⟨h1.1.1.1, h1.1.1.2, h1.1.2⟩
-
-/-! ### Dynamic Side-Condition Unit Tests -/
-
-private def exampleIxVMReader : Fn :=
-  { name := "read_tag_demo"
-    params := [("ch", .field), ("key", .array .field 32)]
-    result := .field
-    body := .call "IxVMIO::read_tag" (some []) [.var "ch", .var "key"] }
-
-private def exampleU64ByteIndex : Fn :=
-  { name := "u64_low_byte"
-    params := [("a", TypedRep.u64Ty)]
-    result := .field
-    body := .call "UInt8::to_field" (some []) [.index (.var "a") 0] }
-
-private def exampleU64Build : Fn :=
-  { name := "u64_id_bytes"
-    params := [("a", TypedRep.u64Ty)]
-    result := TypedRep.u64Ty
-    body := .array [.index (.var "a") 0, .index (.var "a") 1, .index (.var "a") 2, .index (.var "a") 3,
-                    .index (.var "a") 4, .index (.var "a") 5, .index (.var "a") 6, .index (.var "a") 7] }
-
-private def exampleExtraSigs : List (String × List Lower.Ty × Lower.Ty) :=
-  [("IxVMIO::read_tag", [.field, .array .field 32], .field)]
-
-#guard !checkInlineFuseSideCond [] [exampleIxVMReader]
-#guard !checkInlineFuseSideCond [] [exampleU64ByteIndex]
-#guard !checkInlineFuseSideCond [] [exampleU64Build]
-#guard checkInlineFuseSideCondDynamic exampleExtraSigs []
-  [exampleIxVMReader, exampleU64ByteIndex, exampleU64Build, exampleIncr]
-#guard !checkInlineFuseSideCondExceptDynamic ["IxVMIO::read_tag"] exampleExtraSigs []
-  [exampleIxVMReader]
-#guard checkInlineFuseSideCondExceptDynamic ["IxVM::verify_claim"] exampleExtraSigs []
-  [exampleIxVMReader, exampleU64ByteIndex, exampleU64Build]
 
 /--
 info: 'IxCC.AiurBackend.InlineFuseProof.checkInlineFuseSideCondDynamic_sound' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -642,14 +642,19 @@ theorem hashedCollision_mono {V : View} {extra extra' : List ByteArray}
       · exact Or.inr (Or.inr ⟨h2, hx'⟩)
     · exact Or.inr (Or.inr ⟨hashed_mono hc hh', hx'⟩)
   rcases h with ⟨x, held, bytes, hheld, hh, hne, hx⟩ |
-    ⟨x, held, image, blk, cb, ms, hheld, hblk, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hb, hp⟩
+    ⟨x, held, image, blk, cb, ms, hheld, hblk, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hb, hp⟩ |
+    ⟨held, bytes, hheld, hh, hne, hpk⟩
   · exact Or.inl ⟨x, held, bytes, hanchor hheld, hashed_mono hc hh, hne, hx⟩
   · exact Or.inr (Or.inl ⟨x, held, image, blk, cb, ms, hanchor hheld, hashed_mono hc hblk, hdec,
       hms, himg, hne, hx⟩)
-  · refine Or.inr (Or.inr ⟨bytes, ?_, hp⟩)
+  · refine Or.inr (Or.inr (Or.inl ⟨bytes, ?_, hp⟩))
     rcases hb with hpre | hh
     · exact Or.inl hpre
     · exact Or.inr (hashed_mono hc hh)
+  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, ?_, hashed_mono hc hh, hne, hpk⟩))
+    rcases hheld with hmem | hh'
+    · exact he held hmem
+    · exact Or.inr (hashed_mono hc hh')
 
 /-- **A binding run discharges a typing run's premise**: the two halves give the composed
 statement, for any `Facts`. -/

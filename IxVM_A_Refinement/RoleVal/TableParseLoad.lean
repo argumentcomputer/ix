@@ -24,7 +24,7 @@ set_option linter.unnecessarySimpa false
 
 /-- **The table the load parses**: its version, the pairs read (at their addresses), the
 evidence read. -/
-def parsedTable (ver : Nat) (lb : List (Ix.Kernel.Role × Bytes.Address))
+def parsedTable (ver : Nat) (lb : List (Ix.Kernel.Role × Address64))
     (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address))) :
     Ix.Kernel.RoleTable :=
   ⟨ver, (lb.map fun p => (p.1, ixAddr p.2)).toArray, (le.map fun p => (p.1, p.2.toArray)).toArray⟩
@@ -33,10 +33,10 @@ def parsedTable (ver : Nat) (lb : List (Ix.Kernel.Role × Bytes.Address))
 map with exactly the pairs `lb`, its address index with exactly one entry per pair, its evidence
 map with exactly the entries `le`. -/
 def LoadedNode (h : Heap F) (tbl : SourceValue F) (a : _root_.Address)
-    (lb : List (Ix.Kernel.Role × Bytes.Address))
+    (lb : List (Ix.Kernel.Role × Address64))
     (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address))) : Prop :=
   ∃ (bp byRole byAddr ev : SourceValue F) (ents : List (Nat × SourceValue F))
-    (es : List (Bytes.Address × SourceValue F)) (evEnts : List (Nat × SourceValue F)),
+    (es : List (Address64 × SourceValue F)) (evEnts : List (Nat × SourceValue F)),
     loadValue h tbl = .ok (.construct rtEnum "Mk" [bp, byRole, byAddr, ev]) ∧
     BaseSeams.addr h bp a ∧
     RoleMapEntries roleAddrMapEnum h ents byRole ∧ BoundEntriesOf h lb ents ∧
@@ -44,7 +44,7 @@ def LoadedNode (h : Heap F) (tbl : SourceValue F) (a : _root_.Address)
     RoleMapEntries roleEvMapEnum h evEnts ev ∧ EvidenceEntriesOf h le evEnts
 
 theorem LoadedNode.mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) {tbl : SourceValue F}
-    {a : _root_.Address} {lb : List (Ix.Kernel.Role × Bytes.Address)}
+    {a : _root_.Address} {lb : List (Ix.Kernel.Role × Address64)}
     {le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address))}
     (hn : LoadedNode h₁ tbl a lb le) : LoadedNode h₂ tbl a lb le := by
   obtain ⟨bp, byRole, byAddr, ev, ents, es, evEnts, hl, hbp, hent, hbnd, hbst, hidx, hevm,
@@ -72,7 +72,7 @@ theorem ascending_of_pairwise {α : Type} :
 theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
     {cs : List (Call F)} {a : _root_.Address} (ha : BaseSeams.addr h x_a a)
     (ev : ObsFn W "KernelRoles::load_role_table" [x_a] h x_tbl h₁ cs) :
-    ∃ (bytes : List UInt8) (lb : List (Ix.Kernel.Role × Bytes.Address))
+    ∃ (bytes : List UInt8) (lb : List (Ix.Kernel.Role × Address64))
       (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address)))
       (hE : Heap F) (evMap v : SourceValue F) (hE' : Heap F) (csE : List (Call F))
       (evEnts : List (Nat × SourceValue F)),
@@ -97,14 +97,14 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
     ev286, ev333, ev353, heq354, ev368, ev427, ev404, ev488, ev546, ev524,
     ev594, ld613, hm629, ev678, rfl, rfl, hc636⟩ := Obs.«KernelRoles::load_role_table».obs ev
   obtain ⟨ab, hab, hix_b⟩ := ha
-  have hv1 : v1 = Ingress.digestV ab := Ingress.load_repAddressRef hab ld11
+  have hv1 : v1 = Ingress.digestV64 ab := Ingress.load_repAddressRef hab ld11
   obtain ⟨bytes, _, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev26 ev68 ev105
   have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
     Ingress.hashed_of_call (by rw [hc636]; simp [hcall]) hst
   have hblk : Address.blake3Pure ⟨bytes.toArray⟩ = a := by
-    rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hv1 hproj]
+    rw [Ingress.blake3Pure_eq, Ingress.digest64_eq_of_proj hv1 hproj]
     exact hix_b
-  have hst0 : Ingress.Stream m93 bytes v55 := hst.mono ext2
+  have hst0 : Ingress.Stream64 m93 bytes v55 := hst.mono ext2
   -- the header
   obtain ⟨rfl, b0, r0, p0, rfl, hs0, ht0⟩ := Deserialize.readByte_refines hst0 ev135.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht0
@@ -156,7 +156,7 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
   obtain ⟨rfl, -, rfl⟩ := htupE
   subst hbsE
   -- the end of the stream
-  rcases Ingress.stream_inv (hsE.mono ev594.heap_extends) ld613 with ⟨rfl, -⟩ | ⟨x, xs, tl, -, hv, -⟩
+  rcases Ingress.stream64_inv (hsE.mono ev594.heap_extends) ld613 with ⟨rfl, -⟩ | ⟨x, xs, tl, -, hv, -⟩
   swap
   · injection hv with _ hc _
     exact absurd hc (by decide)

@@ -1,3 +1,4 @@
+import LSpec
 import IxCK.Kernel.Admission
 import IxCK.Kernel.Cached.Installed
 import Ix.Address.Pure
@@ -79,19 +80,20 @@ private def groupsInOrder (pureRec : Bool) : Except String Bool := do
   pure (groups.toList.map (fun group => group.toList.map Prod.fst) ==
     [[.member (address constant) first], [.member (address constant) (first + 1)]])
 
-#guard (checkOriginal false).toOption == some true
-#guard (checkOriginal true).toOption == some true
-#guard (readsBare false 0).toOption == some true
-#guard (readsBare false 1).toOption == some true
-#guard (readsBare false 2).toOption == some true
-#guard (readsBare true 0).toOption == some true
-#guard (readsBare true 1).toOption == some true
-#guard (readsBare true 2).toOption == some true
-#guard (groupsInOrder false).toOption == some true
-#guard (groupsInOrder true).toOption == some true
-#guard (readsBare false 2 true).toOption == some false
-#guard (readsBare true 2 true).toOption == some false
-#guard (readsBare false 2 false true).toOption == some false
-#guard (readsBare true 2 false true).toOption == some false
+def suite : LSpec.Spec := do
+  itBool "checkOriginal mixed inductive" ((checkOriginal false).toOption == some true)
+  itBool "checkOriginal pure recursor" ((checkOriginal true).toOption == some true)
+  itBool "readsBare mixed extra=0" ((readsBare false 0).toOption == some true)
+  itBool "readsBare mixed extra=1" ((readsBare false 1).toOption == some true)
+  itBool "readsBare mixed extra=2" ((readsBare false 2).toOption == some true)
+  itBool "readsBare pureRec extra=0" ((readsBare true 0).toOption == some true)
+  itBool "readsBare pureRec extra=1" ((readsBare true 1).toOption == some true)
+  itBool "readsBare pureRec extra=2" ((readsBare true 2).toOption == some true)
+  itBool "groupsInOrder mixed" ((groupsInOrder false).toOption == some true)
+  itBool "groupsInOrder pureRec" ((groupsInOrder true).toOption == some true)
+  itBool "readsBare mixed extra=2 unsafeFlag rejected" ((readsBare false 2 true).toOption == some false)
+  itBool "readsBare pureRec extra=2 unsafeFlag rejected" ((readsBare true 2 true).toOption == some false)
+  itBool "readsBare mixed extra=2 badK rejected" ((readsBare false 2 false true).toOption == some false)
+  itBool "readsBare pureRec extra=2 badK rejected" ((readsBare true 2 false true).toOption == some false)
 
 end Tests.Ix.Kernel.ReaderTwinFamilies

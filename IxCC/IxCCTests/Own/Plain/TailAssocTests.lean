@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.TailAssoc
 import IxCC.Own.Plain.Proof.TailAssoc
 import IxCC.Fir.WellFormed
+import IxCCTests.GuardRunner
 
 /-! # Compile-time `#guard` tests for `IxCC.Own.Plain.TailAssoc`
 
@@ -24,6 +25,8 @@ Every positive test checks:
 * exact `Fir.run` value parity across concrete inputs. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.TailAssocTests
 
@@ -145,14 +148,21 @@ private def fibFun : Fun := {
 private def fibProg : Program := mkProg [fibFun]
 private def fibOpt : Program := TailAssoc.run fibProg
 
-#guard Fir.wellFormed fibProg
-#guard Fir.wellFormed fibOpt
-#guard fibOpt.size == 2
-#guard (fibOpt.fun? 0).map (fun fd => hasTcallTo 1 fd.body) == some true
-#guard (fibOpt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
-#guard [0, 1, 2, 3, 5, 8, 10, 12].all fun n =>
-  resEq (Fir.run fibProg 64 0 [.lit (.nat n)]) (Fir.run fibOpt 64 0 [.lit (.nat n)])
-#guard resEq (Fir.run fibOpt 64 0 [.lit (.nat 10)]) (.ok (.lit (.nat 55)))
+private def _guard_1 (_ : Unit) : Bool :=
+  Fir.wellFormed fibProg
+private def _guard_2 (_ : Unit) : Bool :=
+  Fir.wellFormed fibOpt
+private def _guard_3 (_ : Unit) : Bool :=
+  fibOpt.size == 2
+private def _guard_4 (_ : Unit) : Bool :=
+  (fibOpt.fun? 0).map (fun fd => hasTcallTo 1 fd.body) == some true
+private def _guard_5 (_ : Unit) : Bool :=
+  (fibOpt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
+private def _guard_6 (_ : Unit) : Bool :=
+  [0, 1, 2, 3, 5, 8, 10, 12].all fun n =>
+    resEq (Fir.run fibProg 64 0 [.lit (.nat n)]) (Fir.run fibOpt 64 0 [.lit (.nat n)])
+private def _guard_7 (_ : Unit) : Bool :=
+  resEq (Fir.run fibOpt 64 0 [.lit (.nat 10)]) (.ok (.lit (.nat 55)))
 
 /-! ## 2. `Tree.check`: `1 + check l + check r` -/
 
@@ -205,21 +215,33 @@ private def treeOptA  : Program := TailAssoc.run treeProgA
 private def treeProgB : Program := mkProg [treeCheckB]
 private def treeOptB  : Program := TailAssoc.run treeProgB
 
-#guard Fir.wellFormed treeProgA
-#guard Fir.wellFormed treeOptA
-#guard treeOptA.size == 2
-#guard (treeOptA.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
-#guard [0, 1, 2, 3, 4].all fun d =>
-  resEq (Fir.run treeProgA 64 0 [mkTree d]) (Fir.run treeOptA 64 0 [mkTree d])
-#guard resEq (Fir.run treeOptA 64 0 [mkTree 4]) (.ok (.lit (.nat 31)))
+private def _guard_8 (_ : Unit) : Bool :=
+  Fir.wellFormed treeProgA
+private def _guard_9 (_ : Unit) : Bool :=
+  Fir.wellFormed treeOptA
+private def _guard_10 (_ : Unit) : Bool :=
+  treeOptA.size == 2
+private def _guard_11 (_ : Unit) : Bool :=
+  (treeOptA.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
+private def _guard_12 (_ : Unit) : Bool :=
+  [0, 1, 2, 3, 4].all fun d =>
+    resEq (Fir.run treeProgA 64 0 [mkTree d]) (Fir.run treeOptA 64 0 [mkTree d])
+private def _guard_13 (_ : Unit) : Bool :=
+  resEq (Fir.run treeOptA 64 0 [mkTree 4]) (.ok (.lit (.nat 31)))
 
-#guard Fir.wellFormed treeProgB
-#guard Fir.wellFormed treeOptB
-#guard treeOptB.size == 2
-#guard (treeOptB.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
-#guard [0, 1, 2, 3, 4].all fun d =>
-  resEq (Fir.run treeProgB 64 0 [mkTree d]) (Fir.run treeOptB 64 0 [mkTree d])
-#guard resEq (Fir.run treeOptB 64 0 [mkTree 4]) (.ok (.lit (.nat 31)))
+private def _guard_14 (_ : Unit) : Bool :=
+  Fir.wellFormed treeProgB
+private def _guard_15 (_ : Unit) : Bool :=
+  Fir.wellFormed treeOptB
+private def _guard_16 (_ : Unit) : Bool :=
+  treeOptB.size == 2
+private def _guard_17 (_ : Unit) : Bool :=
+  (treeOptB.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
+private def _guard_18 (_ : Unit) : Bool :=
+  [0, 1, 2, 3, 4].all fun d =>
+    resEq (Fir.run treeProgB 64 0 [mkTree d]) (Fir.run treeOptB 64 0 [mkTree d])
+private def _guard_19 (_ : Unit) : Bool :=
+  resEq (Fir.run treeOptB 64 0 [mkTree 4]) (.ok (.lit (.nat 31)))
 
 /-! ## 3. `listSum`: `hd + listSum tl` (`SafetyMode.decSafe`, 0 non-tail calls!) -/
 
@@ -247,13 +269,19 @@ private def listSumFun : Fun := {
 private def listSumProg : Program := mkProg [listSumFun]
 private def listSumOpt  : Program := TailAssoc.run listSumProg
 
-#guard Fir.wellFormed listSumProg
-#guard Fir.wellFormed listSumOpt
-#guard listSumOpt.size == 2
-#guard (listSumOpt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 0) == some true
-#guard [[], [7], [1, 2, 3, 4, 5], [10, 20, 30, 40]].all fun xs =>
-  resEq (Fir.run listSumProg 64 0 [mkNatList xs]) (Fir.run listSumOpt 64 0 [mkNatList xs])
-#guard resEq (Fir.run listSumOpt 64 0 [mkNatList [10, 20, 30, 40]]) (.ok (.lit (.nat 100)))
+private def _guard_20 (_ : Unit) : Bool :=
+  Fir.wellFormed listSumProg
+private def _guard_21 (_ : Unit) : Bool :=
+  Fir.wellFormed listSumOpt
+private def _guard_22 (_ : Unit) : Bool :=
+  listSumOpt.size == 2
+private def _guard_23 (_ : Unit) : Bool :=
+  (listSumOpt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 0) == some true
+private def _guard_24 (_ : Unit) : Bool :=
+  [[], [7], [1, 2, 3, 4, 5], [10, 20, 30, 40]].all fun xs =>
+    resEq (Fir.run listSumProg 64 0 [mkNatList xs]) (Fir.run listSumOpt 64 0 [mkNatList xs])
+private def _guard_25 (_ : Unit) : Bool :=
+  resEq (Fir.run listSumOpt 64 0 [mkNatList [10, 20, 30, 40]]) (.ok (.lit (.nat 100)))
 
 /-! ## 4. `wordXorTree`: `UInt64.xor` over a binary tree (+ `UInt64.mul` & `UInt32.land`) -/
 
@@ -285,12 +313,17 @@ private def wordXorTreeFun : Fun := {
 private def wordXorProg : Program := mkProg [wordXorTreeFun]
 private def wordXorOpt  : Program := TailAssoc.run wordXorProg
 
-#guard Fir.wellFormed wordXorProg
-#guard Fir.wellFormed wordXorOpt
-#guard wordXorOpt.size == 2
-#guard (wordXorOpt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
-#guard [0, 1, 2, 3].all fun d =>
-  resEq (Fir.run wordXorProg 64 0 [mkWTree d 17]) (Fir.run wordXorOpt 64 0 [mkWTree d 17])
+private def _guard_26 (_ : Unit) : Bool :=
+  Fir.wellFormed wordXorProg
+private def _guard_27 (_ : Unit) : Bool :=
+  Fir.wellFormed wordXorOpt
+private def _guard_28 (_ : Unit) : Bool :=
+  wordXorOpt.size == 2
+private def _guard_29 (_ : Unit) : Bool :=
+  (wordXorOpt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 1) == some true
+private def _guard_30 (_ : Unit) : Bool :=
+  [0, 1, 2, 3].all fun d =>
+    resEq (Fir.run wordXorProg 64 0 [mkWTree d 17]) (Fir.run wordXorOpt 64 0 [mkWTree d 17])
 
 -- Also test `word .w32 .land` (non-zero identity `2^32 - 1`) and `word .w64 .mul` (identity `1`)
 private def listAnd32Fun : Fun := {
@@ -313,12 +346,17 @@ private def listAnd32Fun : Fun := {
 private def listAnd32Prog : Program := mkProg [listAnd32Fun]
 private def listAnd32Opt  : Program := TailAssoc.run listAnd32Prog
 
-#guard Fir.wellFormed listAnd32Prog
-#guard Fir.wellFormed listAnd32Opt
-#guard listAnd32Opt.size == 2
-#guard (listAnd32Opt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 0) == some true
-#guard [[], [0xFF0F], [0xFFFF, 0x0FF0, 0x0F0F]].all fun xs =>
-  resEq (Fir.run listAnd32Prog 64 0 [mkNatList xs]) (Fir.run listAnd32Opt 64 0 [mkNatList xs])
+private def _guard_31 (_ : Unit) : Bool :=
+  Fir.wellFormed listAnd32Prog
+private def _guard_32 (_ : Unit) : Bool :=
+  Fir.wellFormed listAnd32Opt
+private def _guard_33 (_ : Unit) : Bool :=
+  listAnd32Opt.size == 2
+private def _guard_34 (_ : Unit) : Bool :=
+  (listAnd32Opt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 0) == some true
+private def _guard_35 (_ : Unit) : Bool :=
+  [[], [0xFF0F], [0xFFFF, 0x0FF0, 0x0F0F]].all fun xs =>
+    resEq (Fir.run listAnd32Prog 64 0 [mkNatList xs]) (Fir.run listAnd32Opt 64 0 [mkNatList xs])
 
 private def listMul64Fun : Fun := {
   key := .const 7 []
@@ -340,13 +378,19 @@ private def listMul64Fun : Fun := {
 private def listMul64Prog : Program := mkProg [listMul64Fun]
 private def listMul64Opt  : Program := TailAssoc.run listMul64Prog
 
-#guard Fir.wellFormed listMul64Prog
-#guard Fir.wellFormed listMul64Opt
-#guard listMul64Opt.size == 2
-#guard (listMul64Opt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 0) == some true
-#guard [[], [3], [2, 3, 5, 7]].all fun xs =>
-  resEq (Fir.run listMul64Prog 64 0 [mkNatList xs]) (Fir.run listMul64Opt 64 0 [mkNatList xs])
-#guard resEq (Fir.run listMul64Opt 64 0 [mkNatList [2, 3, 5, 7]]) (.ok (.lit (.nat 210)))
+private def _guard_36 (_ : Unit) : Bool :=
+  Fir.wellFormed listMul64Prog
+private def _guard_37 (_ : Unit) : Bool :=
+  Fir.wellFormed listMul64Opt
+private def _guard_38 (_ : Unit) : Bool :=
+  listMul64Opt.size == 2
+private def _guard_39 (_ : Unit) : Bool :=
+  (listMul64Opt.fun? 1).map (fun fd => hasTcallTo 1 fd.body && countNonTailCalls fd.body == 0) == some true
+private def _guard_40 (_ : Unit) : Bool :=
+  [[], [3], [2, 3, 5, 7]].all fun xs =>
+    resEq (Fir.run listMul64Prog 64 0 [mkNatList xs]) (Fir.run listMul64Opt 64 0 [mkNatList xs])
+private def _guard_41 (_ : Unit) : Bool :=
+  resEq (Fir.run listMul64Opt 64 0 [mkNatList [2, 3, 5, 7]]) (.ok (.lit (.nat 210)))
 
 /-! ## 5. Negative controls (MUST remain untouched!) -/
 
@@ -369,8 +413,10 @@ private def listSubFun : Fun := {
 }
 
 private def listSubProg : Program := mkProg [listSubFun]
-#guard Fir.wellFormed listSubProg
-#guard (TailAssoc.run listSubProg).size == 1
+private def _guard_42 (_ : Unit) : Bool :=
+  Fir.wellFormed listSubProg
+private def _guard_43 (_ : Unit) : Bool :=
+  (TailAssoc.run listSubProg).size == 1
 
 -- 5b. Non-tail potentially trapping side effect (`arrGet`) after recursive call must NOT be transformed
 private def listTrapAfterCallFun : Fun := {
@@ -392,8 +438,10 @@ private def listTrapAfterCallFun : Fun := {
 }
 
 private def listTrapProg : Program := mkProg [listTrapAfterCallFun]
-#guard Fir.wellFormed listTrapProg
-#guard (TailAssoc.run listTrapProg).size == 1
+private def _guard_44 (_ : Unit) : Bool :=
+  Fir.wellFormed listTrapProg
+private def _guard_45 (_ : Unit) : Bool :=
+  (TailAssoc.run listTrapProg).size == 1
 
 -- 5c. Non-decreasing untyped `proj` loop (passes `0` instead of `tl`, neither `domSafe` nor `decSafe`)
 private def nonDecLoopFun : Fun := {
@@ -413,8 +461,10 @@ private def nonDecLoopFun : Fun := {
 }
 
 private def nonDecProg : Program := mkProg [nonDecLoopFun]
-#guard Fir.wellFormed nonDecProg
-#guard (TailAssoc.run nonDecProg).size == 1
+private def _guard_46 (_ : Unit) : Bool :=
+  Fir.wellFormed nonDecProg
+private def _guard_47 (_ : Unit) : Bool :=
+  (TailAssoc.run nonDecProg).size == 1
 
 /-! ## 6. Axiom and theorem-signature fences -/
 
@@ -439,5 +489,58 @@ example (P : Program) : Sem.Refines P (TailAssoc.run P) :=
 example (P : Program) (i : Nat × List Nat) :
     Sem.Sim Eq (TailAssoc.clockMap P i) (Fir.firRun P i) (Fir.firRun (TailAssoc.run P) i) :=
   TailAssoc.tailAssoc_sim P i
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.TailAssocTests"
+  r.check "L148" (_guard_1 ())
+  r.check "L149" (_guard_2 ())
+  r.check "L150" (_guard_3 ())
+  r.check "L151" (_guard_4 ())
+  r.check "L152" (_guard_5 ())
+  r.check "L153" (_guard_6 ())
+  r.check "L155" (_guard_7 ())
+  r.check "L208" (_guard_8 ())
+  r.check "L209" (_guard_9 ())
+  r.check "L210" (_guard_10 ())
+  r.check "L211" (_guard_11 ())
+  r.check "L212" (_guard_12 ())
+  r.check "L214" (_guard_13 ())
+  r.check "L216" (_guard_14 ())
+  r.check "L217" (_guard_15 ())
+  r.check "L218" (_guard_16 ())
+  r.check "L219" (_guard_17 ())
+  r.check "L220" (_guard_18 ())
+  r.check "L222" (_guard_19 ())
+  r.check "L250" (_guard_20 ())
+  r.check "L251" (_guard_21 ())
+  r.check "L252" (_guard_22 ())
+  r.check "L253" (_guard_23 ())
+  r.check "L254" (_guard_24 ())
+  r.check "L256" (_guard_25 ())
+  r.check "L288" (_guard_26 ())
+  r.check "L289" (_guard_27 ())
+  r.check "L290" (_guard_28 ())
+  r.check "L291" (_guard_29 ())
+  r.check "L292" (_guard_30 ())
+  r.check "L316" (_guard_31 ())
+  r.check "L317" (_guard_32 ())
+  r.check "L318" (_guard_33 ())
+  r.check "L319" (_guard_34 ())
+  r.check "L320" (_guard_35 ())
+  r.check "L343" (_guard_36 ())
+  r.check "L344" (_guard_37 ())
+  r.check "L345" (_guard_38 ())
+  r.check "L346" (_guard_39 ())
+  r.check "L347" (_guard_40 ())
+  r.check "L349" (_guard_41 ())
+  r.check "L372" (_guard_42 ())
+  r.check "L373" (_guard_43 ())
+  r.check "L395" (_guard_44 ())
+  r.check "L396" (_guard_45 ())
+  r.check "L416" (_guard_46 ())
+  r.check "L417" (_guard_47 ())
+  r.finish
 
 end IxCCTests.Own.Plain.TailAssocTests

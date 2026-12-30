@@ -23,8 +23,8 @@ namespace Ix.Cert.ProgramBridge
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling.Bridge (checkChipEnables)
 open Aiur.Tiling.Grouped (allChips circuitNames)
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.IxVMBridge (callableIndexFast callableIndexFast_eq)

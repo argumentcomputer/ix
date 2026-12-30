@@ -31,14 +31,6 @@ fn nested_failure() -> Field { debug!(\"before assertion\", 1); fields(1, 2) }
 fn reduced() -> () { assert_eq!(0, 7); }
 "
 
-#guard (source.findFunction? "fields").any fun f => match f.body with
-  | .letValue _ (.builtin (.assertEq ⟨some "fields differ", true⟩) [_, _]) _ => true
-  | _ => false
-
-#guard (source.findFunction? "constrained").any fun f => match f.body with
-  | .letValue _ (.builtin (.assertEq ⟨some "fields differ", false⟩) [_, _]) _ => true
-  | _ => false
-
 def inner (x y : Rat) : SourceValue Rat := .construct "Inner" "Pair" [.field x, .field y]
 def outer (x y : Rat) : SourceValue Rat := .construct "Outer" "Some" [inner x y, .tuple [3, 4]]
 def empty : SourceValue Rat := .construct "Outer" "Empty" []
@@ -116,9 +108,15 @@ def checkRows : Except String Unit := do
     if (c.check {} ⟨"constrained_arrays", [left, right], unit⟩ [bad]).isOk then
       throw "deferred equality accepted an unequal circuit row"
 
-#guard checkRows == .ok ()
-
 def run : IO Unit := do
+  unless (source.findFunction? "fields").any fun f => match f.body with
+      | .letValue _ (.builtin (.assertEq ⟨some "fields differ", true⟩) [_, _]) _ => true
+      | _ => false do
+    throw (IO.userError "fields assertEq AST mismatch")
+  unless (source.findFunction? "constrained").any fun f => match f.body with
+      | .letValue _ (.builtin (.assertEq ⟨some "fields differ", false⟩) [_, _]) _ => true
+      | _ => false do
+    throw (IO.userError "constrained assertEq AST mismatch")
   let .ok s := Generic.prepare (source.toField Rat) | throw (IO.userError "assertion source failed to check")
   for (name, args, expected) in checks do
     let actual := s.run name args

@@ -55,15 +55,6 @@ fn pointer_input(p: Pointers) -> Field { *p.first }
 fn pointer_internal() -> Field { pointer_input(allocate()) }
 "
 
-#guard source.structs.length == 6
-#guard source.aliases.length == 2
-#guard source.consts.length == 2
-#guard (source.findFunction? "make").any fun definition => match definition.body with
-  | .record head [.var "y", .var "x"] => head.fields == ["y", "x"] && head.slots == some [some 1, some 0]
-  | _ => false
-#guard (source.toField Rat).structs == source.structs
-#guard (source.findFunction? "field").any fun definition => match definition.body with | .member _ _ => true | _ => false
-
 def point (x y : Rat) : SourceValue Rat := .construct "Point" Generic.structConstructor [.field x, .field y]
 def ptrs : SourceValue Rat := .construct "Pointers" Generic.structConstructor [.ptr .field 1, .ptr .field 0]
 abbrev Result := Except String (SourceValue Rat × Heap Rat)
@@ -96,8 +87,6 @@ def checkExecutions : Except String Unit := do
   let malformed : SourceValue Rat := .construct "Point" Generic.structConstructor [1]
   if (s.run "ordered" [malformed]).isOk then throw "malformed struct input accepted"
 
-#guard checkExecutions == .ok ()
-
 def tables : Generic.Program Nat := aiur% "
 struct Point { x: Field, y: Field }
 type P = Point;
@@ -111,36 +100,7 @@ map lookup(p: Point) -> Field = keys => results;
 fn main(x: Field) -> Field { lookup(get(x)) }
 "
 
-#guard (do
-  let s ← Generic.prepare (tables.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  let _ ← q.compile
-  if s.run "main" [0] != Except.ok (8, []) then throw "struct map source"
-  if q.coreRun "main" [1] != Except.ok (9, []) then throw "struct map core"
-  pure ()) == .ok ()
-
--- Provider values validate the entire nested nominal shape.
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let q ← Generic.specialize s ["hinted"]
-  let _ ← q.compile
-  let value : Constant Rat := .construct "Response" Generic.structConstructor
-    [.construct "Point" Generic.structConstructor [3, 4], .construct (Generic.Instance.mk "Option" [.field]).symbol "Some" [5]]
-  let provider := fun (_ : String) (_ : Constant Rat) => (Except.ok value : Except HintError (Constant Rat))
-  if s.run "hinted" [0] 256 (s.checkedHints provider) != Except.ok (4, []) then throw "struct hint source"
-  if q.coreRun "hinted" [0] 256 (HintProvider.checked q.program.enums provider) != Except.ok (4, []) then throw "struct hint core"
-  let bad : Constant Rat := .construct "Response" Generic.structConstructor
-    [.construct "Point" Generic.structConstructor [3, 4], .construct (Generic.Instance.mk "Option" [.field]).symbol "Bad" []]
-  let invalid := fun (_ : String) (_ : Constant Rat) => (Except.ok bad : Except HintError (Constant Rat))
-  if (s.run "hinted" [0] 256 (s.checkedHints invalid)).isOk then throw "invalid nested hint accepted"
-  pure ()) == .ok ()
-
 instance : Fact (Nat.Prime 101) := ⟨by decide⟩
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["named", "recursive", "pointers", "early"]
-  let _ ← q.compile
-  q.coreRun "pointers" []) == .ok (12, [2, 1])
 
 def rowSource : Generic.Program Nat := aiur% "
 struct Point { x: Field, y: Field }
@@ -169,17 +129,10 @@ def checkRows : Except String Unit := do
   let short : WireValue Rat := ⟨.enum "Point", [3]⟩
   if (c.checkMemo {} ⟨"first", [short], 3⟩ [⟨firstRow, 1⟩]).isOk then throw "short struct root accepted"
 
-#guard checkRows == .ok ()
-
 def duplicate : Generic.Program Nat := aiur% "
 struct S { x: Field, y: Field }
 fn f(s: S) -> Field { match s { S { x: 0, y: a } => a, S { y: b, x: 0 } => b } }
 "
-#guard !(do
-  let s ← Generic.prepare (duplicate.toField Rat)
-  let q ← Generic.specialize s ["f"]
-  let _ ← q.compile
-  pure () : Except String Unit).isOk
 
 run_cmd do
   let env ← Lean.getEnv
@@ -218,9 +171,54 @@ run_cmd do
 #guard_msgs in
 #print axioms Generic.StructLowering.member_iff
 
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"struct check failed: {label}")
+
 def run : IO Unit := do
+  let guardChecks : List (String × Bool) := [
+    ("structs length", source.structs.length == 6),
+    ("aliases length", source.aliases.length == 2),
+    ("consts length", source.consts.length == 2),
+    ("make record AST", (source.findFunction? "make").any fun definition => match definition.body with
+      | .record head [.var "y", .var "x"] => head.fields == ["y", "x"] && head.slots == some [some 1, some 0]
+      | _ => false),
+    ("toField preserves structs", (source.toField Rat).structs == source.structs),
+    ("field member AST", (source.findFunction? "field").any fun definition => match definition.body with | .member _ _ => true | _ => false),
+    ("tables", (do
+      let s ← Generic.prepare (tables.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      let _ ← q.compile
+      if s.run "main" [0] != Except.ok (8, []) then throw "struct map source"
+      if q.coreRun "main" [1] != Except.ok (9, []) then throw "struct map core"
+      pure ()) == .ok ()),
+    ("nested hints", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let q ← Generic.specialize s ["hinted"]
+      let _ ← q.compile
+      let value : Constant Rat := .construct "Response" Generic.structConstructor
+        [.construct "Point" Generic.structConstructor [3, 4], .construct (Generic.Instance.mk "Option" [.field]).symbol "Some" [5]]
+      let provider := fun (_ : String) (_ : Constant Rat) => (Except.ok value : Except HintError (Constant Rat))
+      if s.run "hinted" [0] 256 (s.checkedHints provider) != Except.ok (4, []) then throw "struct hint source"
+      if q.coreRun "hinted" [0] 256 (HintProvider.checked q.program.enums provider) != Except.ok (4, []) then throw "struct hint core"
+      let bad : Constant Rat := .construct "Response" Generic.structConstructor
+        [.construct "Point" Generic.structConstructor [3, 4], .construct (Generic.Instance.mk "Option" [.field]).symbol "Bad" []]
+      let invalid := fun (_ : String) (_ : Constant Rat) => (Except.ok bad : Except HintError (Constant Rat))
+      if (s.run "hinted" [0] 256 (s.checkedHints invalid)).isOk then throw "invalid nested hint accepted"
+      pure ()) == .ok ()),
+    ("compile ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["named", "recursive", "pointers", "early"]
+      let _ ← q.compile
+      q.coreRun "pointers" []) == .ok (12, [2, 1])),
+    ("duplicate rejected", !(do
+      let s ← Generic.prepare (duplicate.toField Rat)
+      let q ← Generic.specialize s ["f"]
+      let _ ← q.compile
+      pure () : Except String Unit).isOk)
+  ]
+  for (label, ok) in guardChecks do expect label ok
   match checkExecutions *> checkRows with
-  | .ok () => IO.println s!"Passed {3 * checks.length} struct execution checks and {checks.length} compilations."
+  | .ok () => IO.println s!"Passed {3 * checks.length + guardChecks.length} struct execution checks and {checks.length} compilations."
   | .error e => throw (IO.userError e)
 
 end AiurStructTests

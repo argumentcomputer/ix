@@ -1,6 +1,6 @@
 import Ix.CompileCert.UniverseEval
 import Init.Internal.Order.While
-import Batteries.Recycling.RBTree.Lemmas
+import RBTree.Lemmas
 import Std.Data.HashSet.Lemmas
 
 /-! Correctness of cached universe normalization and the production emission
@@ -535,7 +535,7 @@ theorem normalizeAux_mono (ρ : UInt64 → Nat) (level : Univ) (path : CPath) (o
     (state : NState) :
     normEval ρ state.acc ≤ normEval ρ (normalizeAux level path offset state).acc := by
   let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
-  rw [normalizeAux]
+  rw [normalizeAux.eq_def]
   split
   · exact Nat.le_refl _
   · cases level with
@@ -591,7 +591,7 @@ theorem normalizeImaxDispatch_mono (ρ : UInt64 → Nat) (first second : Univ)
     (path : CPath) (offset : Nat) (state : NState) :
     normEval ρ state.acc ≤ normEval ρ (normalizeImaxDispatch first second path offset state).acc := by
   let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
-  rw [normalizeImaxDispatch]
+  rw [normalizeImaxDispatch.eq_def]
   split
   · exact Nat.le_refl _
   · cases second with
@@ -629,7 +629,7 @@ theorem normalizeAux_le (ρ : UInt64 → Nat) (level : Univ) (path : CPath) (off
     (state : NState) : normEval ρ (normalizeAux level path offset state).acc ≤
       max (normEval ρ state.acc) (pathValue ρ path (univEval ρ level + offset)) := by
   let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
-  rw [normalizeAux]
+  rw [normalizeAux.eq_def]
   split
   · exact Nat.le_max_left _ _
   · cases level with
@@ -704,7 +704,7 @@ theorem normalizeImaxDispatch_le (ρ : UInt64 → Nat) (first second : Univ)
     normEval ρ (normalizeImaxDispatch first second path offset state).acc ≤
       max (normEval ρ state.acc) (pathValue ρ path (univEval ρ (.imax first second) + offset)) := by
   let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
-  rw [normalizeImaxDispatch]
+  rw [normalizeImaxDispatch.eq_def]
   split
   · exact Nat.le_max_left _ _
   · cases second with
@@ -829,7 +829,7 @@ theorem normalizeAux_newWithin (level : Univ) (path : CPath) (offset : Nat) (sta
     NewWithin state (normalizeAux level path offset state) (3 * level.size) := by
   let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
   have mark := NewWithin.markAux state (level, path, offset) (3 * level.size) (Nat.le_refl _)
-  rw [normalizeAux]
+  rw [normalizeAux.eq_def]
   split
   · exact NewWithin.refl _ _
   · cases level with
@@ -879,7 +879,7 @@ theorem normalizeImaxDispatch_newWithin (first second : Univ) (path : CPath) (of
   let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
   have mark := NewWithin.markDispatch state (first, second, path, offset)
     (3 * (first.size + second.size) + 2) (Nat.le_refl _)
-  rw [normalizeImaxDispatch]
+  rw [normalizeImaxDispatch.eq_def]
   split
   · exact NewWithin.refl _ _
   · cases second with
@@ -1079,7 +1079,7 @@ theorem call_lower (call : NormalizeCall) :
       change pathValue ρ path (univEval ρ level + offset) ≤ normEval ρ (normalizeAux level path offset state).acc ∧
         SeenSound ρ (3 * level.size + 1) (normalizeAux level path offset state)
       by_cases hit : state.seenAux.contains (level, path, offset) = true
-      · rw [normalizeAux, ite_eq_left hit]
+      · rw [normalizeAux.eq_def, ite_eq_left hit]
         exact ⟨cache.1 (level, path, offset) (by simp [auxRank]) hit, cache⟩
       · let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
         have below : SeenSound ρ (3 * level.size) marked :=
@@ -1089,7 +1089,7 @@ theorem call_lower (call : NormalizeCall) :
             SeenSound ρ (3 * level.size) (normalizeAux level path offset state) ∧
             NewWithin marked (normalizeAux level path offset state) (3 * level.size - 1) := by
           generalize ran : normalizeAux level path offset state = after
-          rw [normalizeAux, ite_eq_right hit] at ran
+          rw [normalizeAux.eq_def, ite_eq_right hit] at ran
           cases level with
           | zero =>
             dsimp only at ran
@@ -1177,7 +1177,7 @@ theorem call_lower (call : NormalizeCall) :
         SeenSound ρ (3 * (first.size + second.size) + 3)
           (normalizeImaxDispatch first second path offset state)
       by_cases hit : state.seenDispatch.contains (first, second, path, offset) = true
-      · rw [normalizeImaxDispatch, ite_eq_left hit]
+      · rw [normalizeImaxDispatch.eq_def, ite_eq_left hit]
         exact ⟨cache.2 (first, second, path, offset) (by simp [dispatchRank]) hit, cache⟩
       · let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
         have below : SeenSound ρ (3 * (first.size + second.size) + 2) marked :=
@@ -1190,7 +1190,7 @@ theorem call_lower (call : NormalizeCall) :
             NewWithin marked (normalizeImaxDispatch first second path offset state)
               (3 * (first.size + second.size) + 2 - 1) := by
           generalize ran : normalizeImaxDispatch first second path offset state = after
-          rw [normalizeImaxDispatch, ite_eq_right hit] at ran
+          rw [normalizeImaxDispatch.eq_def, ite_eq_right hit] at ran
           cases second with
           | zero =>
             dsimp only at ran
@@ -1384,7 +1384,7 @@ theorem normalizeAux_selfGated (level : Univ) (path : CPath) (offset : Nat)
     (state : NState) (sound : SelfGated state.acc) :
     SelfGated (normalizeAux level path offset state).acc := by
   let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
-  rw [normalizeAux]
+  rw [normalizeAux.eq_def]
   split
   · exact sound
   · cases level with
@@ -1440,7 +1440,7 @@ theorem normalizeImaxDispatch_selfGated (first second : Univ) (path : CPath) (of
     (state : NState) (sound : SelfGated state.acc) :
     SelfGated (normalizeImaxDispatch first second path offset state).acc := by
   let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
-  rw [normalizeImaxDispatch]
+  rw [normalizeImaxDispatch.eq_def]
   split
   · exact sound
   · cases second with

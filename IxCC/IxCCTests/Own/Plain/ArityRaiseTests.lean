@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.ArityRaise
 import IxCC.Own.Plain.Proof.ArityRaise
+import IxCCTests.GuardRunner
 
 /-! # Certified Worker/Wrapper Arity Raising Tests (`IxCCTests.Own.Plain.ArityRaiseTests`)
 
@@ -18,6 +19,8 @@ Verifies `IxCC.Own.Plain.ArityRaise`:
    contract functions. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.ArityRaiseTests
 
@@ -147,33 +150,48 @@ private def stateLoopProg : Program :=
 private def stateLoopOpt : Program := ArityRaise.run stateLoopProg
 
 -- Worker `go_flat` (Fun 2) is created; 0 `.ctor` allocations remain in `main` and `go_flat`.
-#guard stateLoopOpt.size == 3
-#guard (stateLoopOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
-#guard (stateLoopOpt.fun? 2).map (fun fd => countAllCtors fd.body) == some 0
-#guard (stateLoopOpt.fun? 2).map (fun fd => fd.params.length) == some 4
+private def _guard_1 (_ : Unit) : Bool :=
+  stateLoopOpt.size == 3
+private def _guard_2 (_ : Unit) : Bool :=
+  (stateLoopOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_3 (_ : Unit) : Bool :=
+  (stateLoopOpt.fun? 2).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_4 (_ : Unit) : Bool :=
+  (stateLoopOpt.fun? 2).map (fun fd => fd.params.length) == some 4
 -- Thin wrapper `go` (Fun 1) keeps original arity 2 and allocates 0 constructors.
-#guard (stateLoopOpt.fun? 1).map (fun fd => fd.params.length) == some 2
-#guard (stateLoopOpt.fun? 1).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_5 (_ : Unit) : Bool :=
+  (stateLoopOpt.fun? 1).map (fun fd => fd.params.length) == some 2
+private def _guard_6 (_ : Unit) : Bool :=
+  (stateLoopOpt.fun? 1).map (fun fd => countAllCtors fd.body) == some 0
 
 -- Exact `Fir.run` parity on `main` and via the exported thin wrapper `go`.
-#guard resTag (Fir.run stateLoopProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 0]) ==
-  resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 0])
-#guard resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 0]) == "ok:nat:6"
+private def _guard_7 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 0]) ==
+    resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 0])
+private def _guard_8 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 0]) == "ok:nat:6"
 
-#guard resTag (Fir.run stateLoopProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 5]) ==
-  resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 5])
-#guard resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 5]) == "ok:nat:36"
+private def _guard_9 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 5]) ==
+    resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 5])
+private def _guard_10 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 5]) == "ok:nat:36"
 
-#guard resTag (Fir.run stateLoopProg 100 0 [natVal 10, natVal 20, natVal 30, natVal 10]) ==
-  resTag (Fir.run stateLoopOpt 100 0 [natVal 10, natVal 20, natVal 30, natVal 10])
-#guard resTag (Fir.run stateLoopOpt 100 0 [natVal 10, natVal 20, natVal 30, natVal 10]) == "ok:nat:120"
+private def _guard_11 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopProg 100 0 [natVal 10, natVal 20, natVal 30, natVal 10]) ==
+    resTag (Fir.run stateLoopOpt 100 0 [natVal 10, natVal 20, natVal 30, natVal 10])
+private def _guard_12 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopOpt 100 0 [natVal 10, natVal 20, natVal 30, natVal 10]) == "ok:nat:120"
 
 -- Calling exported `go` directly through its thin wrapper with a constructed `State`.
-#guard resTag (Fir.run stateLoopProg 100 1 [.ctor stateCtor [natVal 1, natVal 2, natVal 3], natVal 5]) ==
-  resTag (Fir.run stateLoopOpt 100 1 [.ctor stateCtor [natVal 1, natVal 2, natVal 3], natVal 5])
+private def _guard_13 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopProg 100 1 [.ctor stateCtor [natVal 1, natVal 2, natVal 3], natVal 5]) ==
+    resTag (Fir.run stateLoopOpt 100 1 [.ctor stateCtor [natVal 1, natVal 2, natVal 3], natVal 5])
 -- Ill-typed input to strict wrapper remains `.stuck` in both programs.
-#guard resTag (Fir.run stateLoopProg 100 1 [natVal 99, natVal 5]) == "stuck"
-#guard resTag (Fir.run stateLoopOpt 100 1 [natVal 99, natVal 5]) == "stuck"
+private def _guard_14 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopProg 100 1 [natVal 99, natVal 5]) == "stuck"
+private def _guard_15 (_ : Unit) : Bool :=
+  resTag (Fir.run stateLoopOpt 100 1 [natVal 99, natVal 5]) == "stuck"
 
 /-! ## 3. Suite 2: Two-record parameter function (two-round flattening) -/
 
@@ -216,16 +234,23 @@ private def twoRecProg : Program :=
 private def twoRecOpt : Program := ArityRaise.run twoRecProg
 
 -- Round 1 raises `p1` (Fun 2); Round 2 raises `p2` on Fun 2 (creating Fun 3, 5 scalar params, 0 ctors).
-#guard twoRecOpt.size == 4
-#guard (twoRecOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
-#guard (twoRecOpt.fun? 3).map (fun fd => fd.params.length) == some 5
-#guard (twoRecOpt.fun? 3).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_16 (_ : Unit) : Bool :=
+  twoRecOpt.size == 4
+private def _guard_17 (_ : Unit) : Bool :=
+  (twoRecOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_18 (_ : Unit) : Bool :=
+  (twoRecOpt.fun? 3).map (fun fd => fd.params.length) == some 5
+private def _guard_19 (_ : Unit) : Bool :=
+  (twoRecOpt.fun? 3).map (fun fd => countAllCtors fd.body) == some 0
 
-#guard resTag (Fir.run twoRecProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 0]) ==
-  resTag (Fir.run twoRecOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 0])
-#guard resTag (Fir.run twoRecProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 5]) ==
-  resTag (Fir.run twoRecOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 5])
-#guard resTag (Fir.run twoRecOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 5]) == "ok:nat:38"
+private def _guard_20 (_ : Unit) : Bool :=
+  resTag (Fir.run twoRecProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 0]) ==
+    resTag (Fir.run twoRecOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 0])
+private def _guard_21 (_ : Unit) : Bool :=
+  resTag (Fir.run twoRecProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 5]) ==
+    resTag (Fir.run twoRecOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 5])
+private def _guard_22 (_ : Unit) : Bool :=
+  resTag (Fir.run twoRecOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 4, natVal 5]) == "ok:nat:38"
 
 /-! ## 4. Suite 3: Two-level nested record `Outer (Inner x y) z` (two-round flattening) -/
 
@@ -267,16 +292,23 @@ private def nestedProg : Program :=
 private def nestedOpt : Program := ArityRaise.run nestedProg
 
 -- Round 1 flattens `Outer` (Fun 2); Round 2 flattens `Inner` (Fun 3, 4 scalar params, 0 ctors).
-#guard nestedOpt.size == 4
-#guard (nestedOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
-#guard (nestedOpt.fun? 3).map (fun fd => fd.params.length) == some 4
-#guard (nestedOpt.fun? 3).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_23 (_ : Unit) : Bool :=
+  nestedOpt.size == 4
+private def _guard_24 (_ : Unit) : Bool :=
+  (nestedOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_25 (_ : Unit) : Bool :=
+  (nestedOpt.fun? 3).map (fun fd => fd.params.length) == some 4
+private def _guard_26 (_ : Unit) : Bool :=
+  (nestedOpt.fun? 3).map (fun fd => countAllCtors fd.body) == some 0
 
-#guard resTag (Fir.run nestedProg 100 0 [natVal 2, natVal 3, natVal 10, natVal 0]) ==
-  resTag (Fir.run nestedOpt 100 0 [natVal 2, natVal 3, natVal 10, natVal 0])
-#guard resTag (Fir.run nestedProg 100 0 [natVal 2, natVal 3, natVal 10, natVal 4]) ==
-  resTag (Fir.run nestedOpt 100 0 [natVal 2, natVal 3, natVal 10, natVal 4])
-#guard resTag (Fir.run nestedOpt 100 0 [natVal 2, natVal 3, natVal 10, natVal 4]) == "ok:nat:49"
+private def _guard_27 (_ : Unit) : Bool :=
+  resTag (Fir.run nestedProg 100 0 [natVal 2, natVal 3, natVal 10, natVal 0]) ==
+    resTag (Fir.run nestedOpt 100 0 [natVal 2, natVal 3, natVal 10, natVal 0])
+private def _guard_28 (_ : Unit) : Bool :=
+  resTag (Fir.run nestedProg 100 0 [natVal 2, natVal 3, natVal 10, natVal 4]) ==
+    resTag (Fir.run nestedOpt 100 0 [natVal 2, natVal 3, natVal 10, natVal 4])
+private def _guard_29 (_ : Unit) : Bool :=
+  resTag (Fir.run nestedOpt 100 0 [natVal 2, natVal 3, natVal 10, natVal 4]) == "ok:nat:49"
 
 /-! ## 5. Suite 4: Non-entry-strict guarded function (`wrapOrig = false`) -/
 
@@ -314,16 +346,24 @@ private def lazyProg : Program :=
 
 private def lazyOpt : Program := ArityRaise.run lazyProg
 
-#guard (ArityRaise.discoverSpecs lazyProg).map (·.wrapOrig) == [false]
-#guard lazyOpt.size == 3
-#guard (lazyOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
-#guard (lazyOpt.fun? 2).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_30 (_ : Unit) : Bool :=
+  (ArityRaise.discoverSpecs lazyProg).map (·.wrapOrig) == [false]
+private def _guard_31 (_ : Unit) : Bool :=
+  lazyOpt.size == 3
+private def _guard_32 (_ : Unit) : Bool :=
+  (lazyOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 0
+private def _guard_33 (_ : Unit) : Bool :=
+  (lazyOpt.fun? 2).map (fun fd => countAllCtors fd.body) == some 0
 -- Calling `lazyGo` with a non-record `42` when `n = 0` STILL returns `0`!
-#guard resTag (Fir.run lazyProg 100 1 [natVal 42, natVal 0]) == "ok:nat:0"
-#guard resTag (Fir.run lazyOpt 100 1 [natVal 42, natVal 0]) == "ok:nat:0"
-#guard resTag (Fir.run lazyProg 100 0 [natVal 7, natVal 9, natVal 4]) ==
-  resTag (Fir.run lazyOpt 100 0 [natVal 7, natVal 9, natVal 4])
-#guard resTag (Fir.run lazyOpt 100 0 [natVal 7, natVal 9, natVal 4]) == "ok:nat:28"
+private def _guard_34 (_ : Unit) : Bool :=
+  resTag (Fir.run lazyProg 100 1 [natVal 42, natVal 0]) == "ok:nat:0"
+private def _guard_35 (_ : Unit) : Bool :=
+  resTag (Fir.run lazyOpt 100 1 [natVal 42, natVal 0]) == "ok:nat:0"
+private def _guard_36 (_ : Unit) : Bool :=
+  resTag (Fir.run lazyProg 100 0 [natVal 7, natVal 9, natVal 4]) ==
+    resTag (Fir.run lazyOpt 100 0 [natVal 7, natVal 9, natVal 4])
+private def _guard_37 (_ : Unit) : Bool :=
+  resTag (Fir.run lazyOpt 100 0 [natVal 7, natVal 9, natVal 4]) == "ok:nat:28"
 
 /-! ## 6. Suite 5: Negative controls -/
 
@@ -338,8 +378,10 @@ private def escapeRetFn : Fun :=
     vars := 3 }
 
 private def escapeRetProg : Program := mkProg [escapeRetFn] [0] [pairCtor]
-#guard ArityRaise.discoverSpecs escapeRetProg == []
-#guard (ArityRaise.run escapeRetProg).size == escapeRetProg.size
+private def _guard_38 (_ : Unit) : Bool :=
+  ArityRaise.discoverSpecs escapeRetProg == []
+private def _guard_39 (_ : Unit) : Bool :=
+  (ArityRaise.run escapeRetProg).size == escapeRetProg.size
 
 -- Control B: escaping parameter (stored inside another constructor) → declined.
 private def escapeStoreFn : Fun :=
@@ -352,8 +394,10 @@ private def escapeStoreFn : Fun :=
     vars := 3 }
 
 private def escapeStoreProg : Program := mkProg [escapeStoreFn] [0] [pairCtor, outerCtor]
-#guard ArityRaise.discoverSpecs escapeStoreProg == []
-#guard (ArityRaise.run escapeStoreProg).size == escapeStoreProg.size
+private def _guard_40 (_ : Unit) : Bool :=
+  ArityRaise.discoverSpecs escapeStoreProg == []
+private def _guard_41 (_ : Unit) : Bool :=
+  (ArityRaise.run escapeStoreProg).size == escapeStoreProg.size
 
 -- Control C: multi-constructor sum parameter (`case p [Left => ..., Right => ...]`) → declined.
 private def sumFn : Fun :=
@@ -367,8 +411,10 @@ private def sumFn : Fun :=
     vars := 3 }
 
 private def sumProg : Program := mkProg [sumFn] [0] [sumLeftCtor, sumRightCtor]
-#guard ArityRaise.discoverSpecs sumProg == []
-#guard (ArityRaise.run sumProg).size == sumProg.size
+private def _guard_42 (_ : Unit) : Bool :=
+  ArityRaise.discoverSpecs sumProg == []
+private def _guard_43 (_ : Unit) : Bool :=
+  (ArityRaise.run sumProg).size == sumProg.size
 
 -- Control D: mismatched constructor key at call site (`otherStateCtor` passed to `stateLoopGo`).
 -- Call site MUST NOT be rewritten to `stateLoopGo`'s worker; exact `.stuck` parity preserved.
@@ -384,14 +430,73 @@ private def mismatchProg : Program :=
   mkProg [mismatchCaller, stateLoopGo] [0] [stateCtor, otherStateCtor]
 
 private def mismatchOpt : Program := ArityRaise.run mismatchProg
-#guard (mismatchOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 1
-#guard resTag (Fir.run mismatchProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 2]) == "stuck"
-#guard resTag (Fir.run mismatchOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 2]) == "stuck"
+private def _guard_44 (_ : Unit) : Bool :=
+  (mismatchOpt.fun? 0).map (fun fd => countAllCtors fd.body) == some 1
+private def _guard_45 (_ : Unit) : Bool :=
+  resTag (Fir.run mismatchProg 100 0 [natVal 1, natVal 2, natVal 3, natVal 2]) == "stuck"
+private def _guard_46 (_ : Unit) : Bool :=
+  resTag (Fir.run mismatchOpt 100 0 [natVal 1, natVal 2, natVal 3, natVal 2]) == "stuck"
 
 -- Control E: function with non-default surface contract (`contracts := [.unique, .many]`) → declined.
 private def uniqueContractProg : Program :=
   mkProg [stateLoopMain, { stateLoopGo with contracts := [.unique, .many] }] [0] [stateCtor]
-#guard ArityRaise.discoverSpecs uniqueContractProg == []
-#guard (ArityRaise.run uniqueContractProg).size == uniqueContractProg.size
+private def _guard_47 (_ : Unit) : Bool :=
+  ArityRaise.discoverSpecs uniqueContractProg == []
+private def _guard_48 (_ : Unit) : Bool :=
+  (ArityRaise.run uniqueContractProg).size == uniqueContractProg.size
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.ArityRaiseTests"
+  r.check "L150" (_guard_1 ())
+  r.check "L151" (_guard_2 ())
+  r.check "L152" (_guard_3 ())
+  r.check "L153" (_guard_4 ())
+  r.check "L155" (_guard_5 ())
+  r.check "L156" (_guard_6 ())
+  r.check "L159" (_guard_7 ())
+  r.check "L161" (_guard_8 ())
+  r.check "L163" (_guard_9 ())
+  r.check "L165" (_guard_10 ())
+  r.check "L167" (_guard_11 ())
+  r.check "L169" (_guard_12 ())
+  r.check "L172" (_guard_13 ())
+  r.check "L175" (_guard_14 ())
+  r.check "L176" (_guard_15 ())
+  r.check "L219" (_guard_16 ())
+  r.check "L220" (_guard_17 ())
+  r.check "L221" (_guard_18 ())
+  r.check "L222" (_guard_19 ())
+  r.check "L224" (_guard_20 ())
+  r.check "L226" (_guard_21 ())
+  r.check "L228" (_guard_22 ())
+  r.check "L270" (_guard_23 ())
+  r.check "L271" (_guard_24 ())
+  r.check "L272" (_guard_25 ())
+  r.check "L273" (_guard_26 ())
+  r.check "L275" (_guard_27 ())
+  r.check "L277" (_guard_28 ())
+  r.check "L279" (_guard_29 ())
+  r.check "L317" (_guard_30 ())
+  r.check "L318" (_guard_31 ())
+  r.check "L319" (_guard_32 ())
+  r.check "L320" (_guard_33 ())
+  r.check "L322" (_guard_34 ())
+  r.check "L323" (_guard_35 ())
+  r.check "L324" (_guard_36 ())
+  r.check "L326" (_guard_37 ())
+  r.check "L341" (_guard_38 ())
+  r.check "L342" (_guard_39 ())
+  r.check "L355" (_guard_40 ())
+  r.check "L356" (_guard_41 ())
+  r.check "L370" (_guard_42 ())
+  r.check "L371" (_guard_43 ())
+  r.check "L387" (_guard_44 ())
+  r.check "L388" (_guard_45 ())
+  r.check "L389" (_guard_46 ())
+  r.check "L394" (_guard_47 ())
+  r.check "L395" (_guard_48 ())
+  r.finish
 
 end IxCCTests.Own.Plain.ArityRaiseTests

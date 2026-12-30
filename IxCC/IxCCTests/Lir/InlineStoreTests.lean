@@ -8,6 +8,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Store-Helper Inlining & Low-GPR Coloring Bias Tests (`IxCCTests.Lir.InlineStoreTests`)
@@ -25,6 +26,8 @@ End-to-end `#guard` suites exercising:
    7-vreg (`allowRbp`), and 2-cross-call (`allowRbp`) functions, and produces strictly smaller encoded
    x86-64 `.text` bytes than legacy `r8..r14` preference order!
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Lir.InlineStoreTests
 
@@ -188,7 +191,7 @@ private def sampleMem4 : X86.Memory :=
 
 -- Test 1: Hot-loop non-RC-store helper IS inlined by `findHelperCallSite` / `inlineHelpersLoop` / `Lir.Opt.run`,
 -- exposes the inlined store `[ptr + 0]` to `Gvn` store-to-load forwarding, and preserves `Lir.eval` bit-for-bit.
-#guard
+private def _guard_1 (_ : Unit) : Bool :=
   let p0 := storeHelperLoopProg
   let siteOk := (Lir.Opt.findHelperCallSite p0 0).isSome
   let rawGvnOk :=
@@ -258,7 +261,7 @@ private def tailStoreWrapperProg : Lir.Program :=
   { funcs := #[wrapper, helper], main := 0 }
 
 -- Test 2: Entry wrapper `.tail` into small store-bearing helper IS inlined and preserves `Lir.eval`.
-#guard
+private def _guard_2 (_ : Unit) : Bool :=
   let p0 := tailStoreWrapperProg
   let pTail := Lir.Opt.inlineTailLoop .leaf 4 p0
   let origEval := Lir.eval p0 500 [Region.heap, 5] sampleMem4 Region.ctx
@@ -279,7 +282,7 @@ another caller leaves the site alone. -/
 private def denyInto (callee caller : Nat) : Lir.Opt.CopyDeny :=
   (.leaf : Src.NatMap Src.NatSet).insert callee (Src.NatSet.insert .leaf caller)
 
-#guard
+private def _guard_3 (_ : Unit) : Bool :=
   let p0 := storeHelperLoopProg
   let D := denyInto 1 0
   let pRun := Lir.Opt.run p0 D
@@ -292,7 +295,7 @@ private def denyInto (callee caller : Nat) : Lir.Opt.CopyDeny :=
   countCalls pRun.funcs[0]! == 1 &&
   sameDoneMem Region.heap 4 runEval origEval
 
-#guard
+private def _guard_4 (_ : Unit) : Bool :=
   let p0 := tailStoreWrapperProg
   let D := denyInto 1 0
   let pRun := Lir.Opt.run p0 D
@@ -316,7 +319,7 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
                   term := .ret [.v (10 + nExtra)] }] }
 
 -- Test 3a: Oversized store helper (56 stmts > 48 cap) in a hot loop MUST NOT be inlined.
-#guard
+private def _guard_5 (_ : Unit) : Bool :=
   let bigHelper := mkSizedStoreHelper "big_store_helper" 54
   let pBig : Lir.Program := { funcs := #[storeHelperLoopProg.funcs[0]!, bigHelper], main := 0 }
   pBig.wellFormed &&
@@ -324,7 +327,7 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
   Lir.Opt.inlineHelpersLoop .leaf 4 pBig == pBig
 
 -- Test 3b: Small non-RC-store helper called OUTSIDE any loop MUST NOT be inlined.
-#guard
+private def _guard_6 (_ : Unit) : Bool :=
   let callerNoLoop : Lir.Func := {
     name := "straight_caller", conv := .sysvExport "straight_caller",
     params := [0, 1], results := 1,
@@ -336,7 +339,7 @@ private def mkSizedStoreHelper (name : String) (nExtra : Nat) : Lir.Func :=
   Lir.Opt.inlineHelpersLoop .leaf 4 pNoLoop == pNoLoop
 
 -- Test 3c: Oversized store tail-helper (72 stmts > 64 wrapper cap) MUST NOT be tail-inlined.
-#guard
+private def _guard_7 (_ : Unit) : Bool :=
   let bigTailHelper := mkSizedStoreHelper "big_tail_store" 70
   let wrap : Lir.Func := {
     name := "big_tail_wrap", conv := .sysvExport "big_tail_wrap",
@@ -406,7 +409,7 @@ private def sampleMem8 : X86.Memory :=
 
 -- Test 3d: a read-only leaf loop at a hot site IS inlined into a caller past the general
 -- 200-block budget, and `Lir.Opt.run` keeps `Lir.eval`.
-#guard
+private def _guard_8 (_ : Unit) : Bool :=
   let p0 := bigLoopCaller 210 searchLeaf
   let pInl := Lir.Opt.inlineHelpersLoop .leaf 4 p0
   let pRun := Lir.Opt.run p0
@@ -419,12 +422,12 @@ private def sampleMem8 : X86.Memory :=
   sameDone (Lir.eval pRun 40000 [Region.heap, 8, 10] sampleMem8 Region.ctx) orig
 
 -- Test 3e: the same callee is NOT inlined once the caller would pass `maxLoopLeafCallerBlocks`.
-#guard
+private def _guard_9 (_ : Unit) : Bool :=
   let p0 := bigLoopCaller Lir.Opt.maxLoopLeafCallerBlocks searchLeaf
   p0.wellFormed && (Lir.Opt.findHelperCallSite p0 0).isNone
 
 -- Test 3f: a loop-free read-only callee keeps the 200-block caller budget.
-#guard
+private def _guard_10 (_ : Unit) : Bool :=
   let p0 := bigLoopCaller 210 probeLeaf
   p0.wellFormed && (Lir.Opt.findHelperCallSite p0 0).isNone
 
@@ -475,7 +478,7 @@ private def mkMultiVreg32Prog (name : String) (k rounds : Nat) : Lir.Program := 
 -- `GraphColor` assigns ONLY low legacy GPRs (`rax..rdi`, `rbx`; ZERO `r8..r14`),
 -- passes `Xv.Validate`, produces strictly smaller encoded x86 bytes than `LinearScan`
 -- (which picks `r8` before `rbx`), and matches `Lir.eval` bit-for-bit!
-#guard
+private def _guard_11 (_ : Unit) : Bool :=
   let lp := mkMultiVreg32Prog "mix6_w32" 6 4
   match Xv.Select.select lp with
   | .error _ => false
@@ -498,7 +501,7 @@ private def mkMultiVreg32Prog (name : String) (k rounds : Nat) : Lir.Program := 
 -- `GraphColor` assigns ONLY low legacy GPRs (`rax..rdi`, `rbx`, `rbp`; ZERO `r8..r14`),
 -- passes `Xv.Validate`, produces strictly smaller encoded x86 bytes than `LinearScan`,
 -- and matches `Lir.eval` bit-for-bit!
-#guard
+private def _guard_12 (_ : Unit) : Bool :=
   let env : Xl.Env := { allowRbp := true }
   let lp := mkMultiVreg32Prog "mix7_w32" 7 4
   match Xv.Select.select lp with
@@ -522,7 +525,7 @@ private def mkMultiVreg32Prog (name : String) (k rounds : Nat) : Lir.Program := 
 -- `GraphColor` prefers low callee-saved `rbx, rbp` over extended `r12..r14` (ZERO `r8..r14`),
 -- passes `Xv.Validate`, produces strictly smaller encoded x86 bytes than `LinearScan`
 -- (which picks `r12` before `rbp`), and matches `Lir.eval` bit-for-bit!
-#guard
+private def _guard_13 (_ : Unit) : Bool :=
   let env : Xl.Env := { allowRbp := true }
   let callee : Lir.Func := {
     name := "bump", conv := .internal, params := [0], results := 1,
@@ -562,5 +565,24 @@ private def mkMultiVreg32Prog (name : String) (k rounds : Nat) : Lir.Program := 
           sameDone (Xl.eval gcLp env 500 [13, 29] (Region.initial 1) Region.ctx)
                    (Lir.eval lp 500 [13, 29] (Region.initial 1) Region.ctx)
       | _, _ => false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Lir.InlineStoreTests"
+  r.check "L191" (_guard_1 ())
+  r.check "L261" (_guard_2 ())
+  r.check "L282" (_guard_3 ())
+  r.check "L295" (_guard_4 ())
+  r.check "L319" (_guard_5 ())
+  r.check "L327" (_guard_6 ())
+  r.check "L339" (_guard_7 ())
+  r.check "L409" (_guard_8 ())
+  r.check "L422" (_guard_9 ())
+  r.check "L427" (_guard_10 ())
+  r.check "L478" (_guard_11 ())
+  r.check "L501" (_guard_12 ())
+  r.check "L525" (_guard_13 ())
+  r.finish
 
 end IxCCTests.Lir.InlineStoreTests

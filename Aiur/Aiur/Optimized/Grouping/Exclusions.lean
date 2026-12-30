@@ -1377,7 +1377,7 @@ private theorem indexParentEdges_sound {edges : List (Polynomial F × Polynomial
     · exact hedges (c, p) hcp (by simpa [linearNorm_denote] using hactive)
 
 /-- Build the pre-normalized exclusion context once for a chip's constraints `cs`. -/
-def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
+@[nospecialize] def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
   let zeroNF := Polynomial.normalForm (.const (0 : F))
   let oneNF := Polynomial.normalForm (.const (1 : F))
   let normCs := buildKeyMap (cs.flatMap normEntriesFor)

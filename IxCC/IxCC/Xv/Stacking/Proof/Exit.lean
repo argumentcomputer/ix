@@ -1,6 +1,6 @@
 import IxCC.Xv.Stacking.Proof.Shape
 import IxCC.Xv.Stacking.Proof.Steps
-import IxCC.X86.SafeStepsObject
+import IxCC.X86.StreamSafeDefs
 
 /-!
 # The failure exit
@@ -332,10 +332,10 @@ restored. -/
 theorem Wrapper.fail_safe {cs : Checked} (hexit : ExitGroupAt cs) (runtime : Runtime) {ctx entrySp retAddr : Word}
     {core₀ : Core} {s : Machine} {holes : Holes} {k : Nat} (hk1 : 1 ≤ k) (hk4 : k ≤ 4)
     (ef : EntryFrame ctx entrySp core₀ retAddr s holes) (pc : s.pc = ⟨UInt32.ofNat (k - 1), 0⟩)
-    (running : s.status = .running) :
+    (running : s.status = .running) (hkernel : s.kernel = none := by rfl) :
     ∃ n after, n ≤ 13 ∧ SafeSteps runtime cs n holes s holes after ∧ Exit core₀ retAddr (UInt64.ofNat k) 0 after := by
   have hs : s = inFrame s.core (UInt32.ofNat (k - 1)) 0 s.returns := by
-    rw [inFrame_eq running, pc]; rfl
+    rw [inFrame_eq running hkernel, pc]; rfl
   have fcode := hexit.fail hk1 hk4
   have xcode := hexit.failExit
   have h4 : cs.program.hasBlock (UInt32.ofNat 4) = true := xcode.hasBlock
@@ -385,7 +385,7 @@ theorem Wrapper.fail_safe {cs : Checked} (hexit : ExitGroupAt cs) (runtime : Run
       simp only [c₃, c₂, c₁, Core.writeReg, readReg_setReg']
       simp only [reduceCtorEq, ↓reduceIte]
       exact Encode.truncate32_of_small _ (by rw [UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)]; omega)
-    refine ⟨by simp [inFrame, hrax], ?_, ?_, ?_, ?_⟩
+    refine ⟨by simp [hrax], ?_, ?_, ?_, ?_⟩
     · show c₄.readReg .rdx = 0
       rw [hc₄other .rdx (by decide) (by decide)]
       simp [c₃, Core.writeReg, readReg_setReg', AluOp.eval, Width.truncate]

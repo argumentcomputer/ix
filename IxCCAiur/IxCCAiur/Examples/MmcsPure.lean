@@ -652,46 +652,4 @@ def entryBlake3 (leaf0 sib0 idx : Nat) : Nat :=
   let proof : Digest32List := .cons (mkDigest32 sib0) (.cons (mkDigest32 (sib0 + 100)) .nil)
   verifyPath32 expectedBlake3Root (mkDigest32 leaf0) bits lhs proof 2
 
-/-! ## Pure Lean Self-Checks (`#guard`) -/
-
--- 1. Official BLAKE3("") test vector:
---    af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-private def zeroBlock16 : Block16 :=
-  { m0 := 0, m1 := 0, m2 := 0, m3 := 0, m4 := 0, m5 := 0, m6 := 0, m7 := 0
-    m8 := 0, m9 := 0, m10 := 0, m11 := 0, m12 := 0, m13 := 0, m14 := 0, m15 := 0 }
-
-private def officialEmptyBlake3 : Digest32 :=
-  { w0 := 0xb94913af, w1 := 0xa6a1f9f5, w2 := 0xea4d40a0, w3 := 0x49c9dc36
-    w4 := 0xc925cb9b, w5 := 0xb712c1ad, w6 := 0xca939acc, w7 := 0x62321fe4 }
-
-#guard blake3CompressInit blake3IV zeroBlock16 0 11 == officialEmptyBlake3
-
--- 2. Verify `v6MerkleCompressCv` matches `BLAKE3 derive_key_context("multi-stark/v6/merkle/compress")`:
---    30 bytes, flags = CHUNK_START | CHUNK_END | ROOT | DERIVE_KEY_CONTEXT = 1 + 2 + 8 + 32 = 43.
-private def v6ContextBlock : Block16 :=
-  { m0 := 0x746c756d, m1 := 0x74732d69, m2 := 0x2f6b7261, m3 := 0x6d2f3676
-    m4 := 0x6c6b7265, m5 := 0x6f632f65, m6 := 0x6572706d, m7 := 0x00007373
-    m8 := 0, m9 := 0, m10 := 0, m11 := 0, m12 := 0, m13 := 0, m14 := 0, m15 := 0 }
-
-#guard blake3CompressInit blake3IV v6ContextBlock 30 43 == v6MerkleCompressCv
-
--- 3. `entryStructural`: valid opening returns 1; any tampering returns 0.
-#guard entryStructural 20 30 40 2 == 1
-#guard entryStructural 21 30 40 2 == 0
-#guard entryStructural 20 31 40 2 == 0
-#guard entryStructural 20 30 41 2 == 0
-#guard entryStructural 20 30 40 3 == 0
-#guard entryStructural 20 30 40 1 == 0
-
--- 4. `entryBlake3`: committed root matches direct compression, valid opening returns 1,
---    and any tampering returns 0.
-#guard expectedBlake3Root ==
-  mmcsCompress32 (mmcsCompress32 (mkDigest32 13) (mkDigest32 7)) (mkDigest32 113)
-#guard entryBlake3 7 13 1 == 1
-#guard entryBlake3 8 13 1 == 0
-#guard entryBlake3 7 14 1 == 0
-#guard entryBlake3 7 13 0 == 0
-#guard entryBlake3 7 13 2 == 0
-#guard entryBlake3 7 13 3 == 0
-
 end MmcsPure

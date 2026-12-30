@@ -6,6 +6,9 @@ public import IxCK.Kernel.Cached.Installed
 public import IxCK.Kernel.Admission
 public import IxCK.Kernel.Admission.Tier
 public import Ix.Ixon.CheckOrder
+public import Ix.KernelCheck.CachedEntryAnon
+public import Ix.KernelCheck.CachedEntryMeta
+public import Ix.KernelCheck.CachedEntrySource
 
 @[expose] public section
 
@@ -52,20 +55,46 @@ structure Checker (md : Ix.Kernel.Mode) where
 
 instance : Inhabited (Checker md) := ⟨{}⟩
 
+/-- Dispatch Phase A declaration step to the monomorphic `@[noinline]` entry
+points so `Step.lean` does not duplicate `@[specialize mode md]` codegen. -/
+def annotDeclStepDispatch : {md : Ix.Kernel.Mode} → Bool → Ix.Kernel.Evidences md →
+    (Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md)) →
+    Ix.Kernel.Declaration md → Ix.Kernel.Cached.CState md →
+    Except (Ix.Kernel.CheckError md × Nat)
+      ((Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md)) ×
+        Ix.Kernel.Cached.CState md)
+  | .anon, true, ev, p, d, cs =>
+    Ix.KernelCheck.CachedEntryAnon.annotDeclStepWithUserAxiomsVerifiedAnon ev p d cs
+  | .anon, false, ev, p, d, cs =>
+    Ix.KernelCheck.CachedEntryAnon.annotDeclStepVerifiedAnon ev p d cs
+  | .meta, true, ev, p, d, cs =>
+    Ix.KernelCheck.CachedEntryMeta.annotDeclStepWithUserAxiomsVerifiedMeta ev p d cs
+  | .meta, false, ev, p, d, cs =>
+    Ix.KernelCheck.CachedEntryMeta.annotDeclStepVerifiedMeta ev p d cs
+  | .source, true, ev, p, d, cs =>
+    Ix.KernelCheck.CachedEntrySource.annotDeclStepWithUserAxiomsVerifiedSource ev p d cs
+  | .source, false, ev, p, d, cs =>
+    Ix.KernelCheck.CachedEntrySource.annotDeclStepVerifiedSource ev p d cs
+
+/-- Dispatch Phase B pending-list checking to the monomorphic `@[noinline]`
+entry points. -/
+def checkPendingListDispatch : {md : Ix.Kernel.Mode} → Ix.Kernel.FEnv md →
+    List (Ix.Kernel.Cached.PendingCheck md) → Ix.Kernel.Cached.CoreConfig →
+    Except (Ix.Kernel.CheckError md × Nat) Unit
+  | .anon, fe, pcs, core => Ix.KernelCheck.CachedEntryAnon.checkPendingListVerifiedAnon fe pcs core
+  | .meta, fe, pcs, core => Ix.KernelCheck.CachedEntryMeta.checkPendingListVerifiedMeta fe pcs core
+  | .source, fe, pcs, core => Ix.KernelCheck.CachedEntrySource.checkPendingListVerifiedSource fe pcs core
+
 /-- Install and check one declaration; on failure, the state before it. -/
 def Checker.step (ev : Ix.Kernel.Evidences md) (c : Checker md) (d : Ix.Kernel.Declaration md)
     (allowUserAxioms : Bool := false) :
     Checker md × Option (Ix.Kernel.CheckError md) :=
   let ⟨fe, cs, pos⟩ := c
   let before := fe.env
-  let stepFn := if allowUserAxioms then
-      Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified ev
-    else
-      Ix.Kernel.Cached.annotDeclStep .verified ev
-  match stepFn (pos, fe, #[]) d cs with
+  match annotDeclStepDispatch allowUserAxioms ev (pos, fe, #[]) d cs with
   | .error (e, _) => (⟨Ix.Kernel.mkFEnv before, cs.reset, pos + 1⟩, some e)
   | .ok ((pos', fe', pend), cs') =>
-    match Ix.Kernel.Cached.checkPendingList .verified fe' pend.toList cs'.core with
+    match checkPendingListDispatch fe' pend.toList cs'.core with
     | .ok () => (⟨fe', cs', pos'⟩, none)
     | .error (e, _) => (⟨Ix.Kernel.mkFEnv before, cs.reset, pos'⟩, some e)
 

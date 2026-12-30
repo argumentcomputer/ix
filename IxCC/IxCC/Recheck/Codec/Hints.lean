@@ -25,8 +25,8 @@ open IxCC.Src (Hints Proposal ProposalKind)
 def putAddress (a : Ixon.Address) : List UInt8 := a.hash.data.toList
 
 def getAddress : Dec Ixon.Address := fun bs =>
-  let h : ByteArray := ⟨(bs.take 32).toArray⟩
-  if hs : h.size = 32 then some (⟨h, hs⟩, bs.drop 32) else none
+  let h : ByteArray := ⟨(bs.take 64).toArray⟩
+  if hs : h.size = 64 then some (⟨h, hs⟩, bs.drop 64) else none
 
 def putName (s : String) : List UInt8 := putList (fun b => [b]) s.toUTF8.data.toList
 
@@ -167,13 +167,13 @@ def _root_.IxCC.Src.Hints.fits (h : Hints) : Bool :=
     decide (h.proposals.size < natBound) && h.proposals.toList.all proposalFits &&
     decide (h.proposals.toList.Pairwise fun p q => group p.kind ≤ group q.kind)
 
-theorem putAddress_length (a : Ixon.Address) : (putAddress a).length = 32 := by
+theorem putAddress_length (a : Ixon.Address) : (putAddress a).length = 64 := by
   unfold putAddress; rw [Array.length_toList]; exact a.hash_size
 
 theorem getAddress_putAddress (a : Ixon.Address) (r : List UInt8) :
     getAddress (putAddress a ++ r) = some (a, r) := by
   obtain ⟨⟨d⟩, hs⟩ := a
-  have hl : d.toList.length = 32 := by rw [Array.length_toList]; exact hs
+  have hl : d.toList.length = 64 := by rw [Array.length_toList]; exact hs
   unfold getAddress putAddress
   simp only [List.take_left' hl, List.drop_left' hl, Array.toArray_toList,
     dite_eq_left_of_eq_true (eq_true hs)]
@@ -363,38 +363,6 @@ theorem _root_.IxCC.Src.Hints.ofBytes_encode (h : Hints) (hf : h.fits = true) :
     Src.Hints.ofBytes h.encode = .ok h := by
   simp [Src.Hints.ofBytes, Src.Hints.decode_encode h hf]
 
-private def addr (b : UInt8) : Ixon.Address :=
-  ⟨⟨(List.replicate 32 b).toArray⟩, by simp [ByteArray.size]⟩
-
-private def sample : Hints :=
-  { roots := #[(addr 1, some "main"), (addr 2, none)]
-    proposals := #[
-      { kind := .eqn, subject := addr 3, theorem? := some (addr 4), name? := some "f" },
-      { kind := .limb, subject := addr 5, theorem? := some (addr 6) },
-      { kind := .csimp, subject := addr 11, target? := some (addr 12),
-        theorem? := some (addr 13), name? := some "c" },
-      { kind := .guess, subject := addr 7, checker? := some (addr 8), theorem? := some (addr 9),
-        comp? := some (addr 10), name? := some "g" }] }
-
-#guard (Src.Hints.decode (Src.Hints.encode sample)).map (putHints ·) == some (putHints sample)
-#guard (Src.Hints.decode (Src.Hints.encode sample)).map (·.proposals.size) == some 4
-#guard (Src.Hints.decode (Src.Hints.encode {})).map (·.roots.size) == some 0
-#guard (Src.Hints.decode ⟨(Src.Hints.encode sample).data.push 0⟩).isNone
-#guard (Src.Hints.decode ⟨(Src.Hints.encode sample).data.pop⟩).isNone
-#guard Src.Hints.fits sample
-#guard (Src.Hints.ofBytes (Src.Hints.encode sample)).toOption.map (putHints ·) ==
-  some (putHints sample)
-#guard (Src.Hints.ofBytes (Src.Hints.encode sample)).toOption.map
-  (fun h => h.proposals[2]?.map fun p => (p.kind, p.target? == some (addr 12))) ==
-  some (some (.csimp, true))
-#guard !proposalFits { kind := .csimp, subject := addr 11, theorem? := some (addr 13) }
-#guard !(Src.Hints.ofBytes ⟨(Src.Hints.encode sample).data.push 0⟩ matches .ok _)
-#guard !Src.Hints.fits { sample with proposals := sample.proposals.reverse }
-#guard (getAddress (List.replicate 31 0)).isNone
-#guard getTheoremKind (putTheoremKind .csimp) == some (.csimp, [])
-#guard getTheoremKind [3] == some (.csimp, [])
-#guard (getTheoremKind [4]).isNone
-#guard (getName [2, 0xC3, 0x28]).isNone
-#guard (getName [2, 0x68, 0x69]).map (·.1) == some "hi"
+-- Hints codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.Codec

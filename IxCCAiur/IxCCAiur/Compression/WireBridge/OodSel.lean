@@ -19,7 +19,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3
 
 /-! ## The generator -/
 
@@ -142,7 +142,7 @@ def chunkM (row : Array GoldilocksExt3) (i : Nat) : Fp3Model :=
 
 theorem tm_fromExtBasis_extract (row : Array GoldilocksExt3) (i : Nat)
     (hi : 3 * i + 3 ≤ row.size) :
-    tm (CertiFri.Stark.fromExtBasis Goldilocks (row.extract (i * 3) ((i + 1) * 3))) =
+    tm (Cryptix.CertiFRI.Stark.fromExtBasis Goldilocks (row.extract (i * 3) ((i + 1) * 3))) =
       chunkM row i := by
   have hsz : (row.extract (i * 3) ((i + 1) * 3)).size = 3 := by
     rw [Array.size_extract]; omega
@@ -153,7 +153,7 @@ theorem tm_fromExtBasis_extract (row : Array GoldilocksExt3) (i : Nat)
         Array.getElem?_eq_getElem (by rw [hsz]; exact hj), Array.getElem?_eq_getElem (by omega),
         Array.getElem_extract]
   obtain ⟨h0, h1, h2⟩ := tm_basisElem3
-  unfold CertiFri.Stark.fromExtBasis
+  unfold Cryptix.CertiFRI.Stark.fromExtBasis
   rw [hsz]
   show tm (((0 + _ * _) + _ * _) + _ * _) = _
   rw [hget 0 (by decide), hget 1 (by decide), hget 2 (by decide)]
@@ -164,11 +164,11 @@ theorem tm_fromExtBasis_extract (row : Array GoldilocksExt3) (i : Nat)
 theorem quotientValue_fold (row : Array GoldilocksExt3) (z : GoldilocksExt3) :
     ∀ (q : Nat) (a p : GoldilocksExt3), 3 * q ≤ row.size →
       tm ((List.range q).foldl (fun (acc : GoldilocksExt3 × GoldilocksExt3) i =>
-          (acc.1 + acc.2 * CertiFri.Stark.fromExtBasis Goldilocks
+          (acc.1 + acc.2 * Cryptix.CertiFRI.Stark.fromExtBasis Goldilocks
             (row.extract (i * 3) ((i + 1) * 3)), acc.2 * z)) (a, p)).1 =
         tm a + tm p * ∑ i ∈ Finset.range q, tm z ^ i * chunkM row i ∧
       tm ((List.range q).foldl (fun (acc : GoldilocksExt3 × GoldilocksExt3) i =>
-          (acc.1 + acc.2 * CertiFri.Stark.fromExtBasis Goldilocks
+          (acc.1 + acc.2 * Cryptix.CertiFRI.Stark.fromExtBasis Goldilocks
             (row.extract (i * 3) ((i + 1) * 3)), acc.2 * z)) (a, p)).2 = tm p * tm z ^ q
   | 0, a, p, _ => by simp
   | q + 1, a, p, hq => by

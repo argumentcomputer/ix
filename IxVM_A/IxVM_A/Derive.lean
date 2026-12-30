@@ -28,8 +28,23 @@ open Aiur.Generic
 read (a hint whose value the mirror computes, a read of several stream cells), each with
 the definitions its lemma unfolds besides it. Re-exported from
 `Aiur.Generic.Derive.MirrorOverrides`. -/
-abbrev mirrorOverrides : List (String × String × List String) :=
-  Aiur.Generic.Derive.mirrorOverrides
+def mirrorOverrides : List (String × String × List String) :=
+  ("IxonDeserialize::get_bytes16",
+    "def «IxonDeserialize::get_bytes16» : Nat → Heap F → SourceValue F → Option (SourceValue F × Heap F)\n" ++
+    "  | 0, _, _ => none\n" ++
+    "  | _ + 1, h, x_stream =>\n" ++
+    "      (readStreamBytes 16 h x_stream).map fun p =>\n" ++
+    "        (.tuple [.tuple p.1, p.2], h)\n",
+    ["readStreamBytes"]) ::
+  ("IxonDeserialize::get_address",
+    "def «IxonDeserialize::get_address» : Nat → Heap F → SourceValue F → Option (SourceValue F × Heap F)\n" ++
+    "  | 0, _, _ => none\n" ++
+    "  | _ + 1, h, x_stream =>\n" ++
+    "      (readStreamBytes 64 h x_stream).map fun p =>\n" ++
+    "        let v : SourceValue F := .tuple p.1\n" ++
+    "        (.tuple [.ptr v.type h.length, p.2], h ++ [v])\n",
+    ["readStreamBytes"]) ::
+  (Aiur.Generic.Derive.mirrorOverrides.filter fun e => e.1 != "IxonDeserialize::get_address")
 
 /-- How the derived declarations name the IxVM program. -/
 instance target : Derive.Target F where

@@ -6,13 +6,13 @@ Discharges the full PCS refinement of residual **C6** directly from `buildPcsInp
 `Fri.shapeOk`, `shardFriChallenges`, and `verifyFriTensorWith`:
 
 1. `buildPcsInputs?_eq_openingClaims`: `buildPcsInputsWithOpts? ... false` produces the exact
-   `claimShape`, commitments, `claimPoints`, and `claimValues` of `CertiFri.Stark.openingClaims`,
+   `claimShape`, commitments, `claimPoints`, and `claimValues` of `Cryptix.CertiFRI.Stark.openingClaims`,
    `widthsUniform` holds, and `shardPcsShape sys p = claimShape`.
 2. `shardFriChallenges_refines_transcriptFromTensor`: `shardFriChallenges` derives the same
-   tensor schedule, folding betas, and query indices as `CertiFri.Fri.transcriptFromTensor`,
+   tensor schedule, folding betas, and query indices as `Cryptix.CertiFRI.Fri.transcriptFromTensor`,
    and refines `powOk`.
 3. `verifyFriTensorWith_refines_verifyWithTensor`: `verifyFriTensorWith` over `prunedMmcs`
-   implies `CertiFri.Fri.verifyWithTensor`, deriving CertiFRI's `widthsOk` row-width check
+   implies `Cryptix.CertiFRI.Fri.verifyWithTensor`, deriving CertiFRI's `widthsOk` row-width check
    directly from the `prunedMmcs` Merkle opening checks in `Fri.inputChecks`
    (`prunedMmcs_accepts` + `Merkle.verifyOpening_eq_true`).
 4. `shard_verifyClaimsFromTensor` & `shard_tensorCapOk`: full `verifyClaimsFromTensor` plus
@@ -22,16 +22,16 @@ Discharges the full PCS refinement of residual **C6** directly from `buildPcsInp
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 section PcsRefinement
 
-/-! ### 1. `buildPcsInputsWithOpts?` matches `CertiFri.Stark.openingClaims` -/
+/-! ### 1. `buildPcsInputsWithOpts?` matches `Cryptix.CertiFRI.Stark.openingClaims` -/
 
 private theorem rowsOk_two_elim {rows : Array (Array EF)} {w : Nat}
-    (h : CertiFri.Stark.rowsOk rows 2 w = true) :
+    (h : Cryptix.CertiFRI.Stark.rowsOk rows 2 w = true) :
     ∃ r0 r1, rows.toList = [r0, r1] ∧ r0.size = w ∧ r1.size = w := by
-  unfold CertiFri.Stark.rowsOk at h
+  unfold Cryptix.CertiFRI.Stark.rowsOk at h
   rw [Bool.and_eq_true, beq_iff_eq, Array.all_eq_true] at h
   obtain ⟨hsz, hall⟩ := h
   have h0 : 0 < rows.size := by omega
@@ -43,9 +43,9 @@ private theorem rowsOk_two_elim {rows : Array (Array EF)} {w : Nat}
   interval_cases i <;> simp
 
 private theorem rowsOk_one_elim {rows : Array (Array EF)} {w : Nat}
-    (h : CertiFri.Stark.rowsOk rows 1 w = true) :
+    (h : Cryptix.CertiFRI.Stark.rowsOk rows 1 w = true) :
     ∃ r0, rows.toList = [r0] ∧ r0.size = w := by
-  unfold CertiFri.Stark.rowsOk at h
+  unfold Cryptix.CertiFRI.Stark.rowsOk at h
   rw [Bool.and_eq_true, beq_iff_eq, Array.all_eq_true] at h
   obtain ⟨hsz, hall⟩ := h
   have h0 : 0 < rows.size := by omega
@@ -57,28 +57,28 @@ private theorem rowsOk_one_elim {rows : Array (Array EF)} {w : Nat}
   simp
 
 private theorem matrixOpening_two_props (k : Nat) (p0 p1 : EF) (rows : Array (Array EF)) (w : Nat)
-    (h : CertiFri.Stark.rowsOk rows 2 w = true) :
-    let m := CertiFri.Stark.matrixOpening k [p0, p1] rows
+    (h : Cryptix.CertiFRI.Stark.rowsOk rows 2 w = true) :
+    let m := Cryptix.CertiFRI.Stark.matrixOpening k [p0, p1] rows
     Fri.claimedWidth m = w ∧
     m.points.size = 2 ∧
     m.points.all (fun pt => pt.values.size == Fri.claimedWidth m) = true ∧
     m.points.toList.map (·.point) = [p0, p1] ∧
     m.points.toList.flatMap (·.values.toList) = rows.toList.flatMap Array.toList := by
   obtain ⟨r0, r1, hlist, hw0, hw1⟩ := rowsOk_two_elim h
-  dsimp only [CertiFri.Stark.matrixOpening]
+  dsimp only [Cryptix.CertiFRI.Stark.matrixOpening]
   rw [hlist]
   simp [Fri.claimedWidth, hw0, hw1]
 
 private theorem matrixOpening_one_props (k : Nat) (p0 : EF) (rows : Array (Array EF)) (w : Nat)
-    (h : CertiFri.Stark.rowsOk rows 1 w = true) :
-    let m := CertiFri.Stark.matrixOpening k [p0] rows
+    (h : Cryptix.CertiFRI.Stark.rowsOk rows 1 w = true) :
+    let m := Cryptix.CertiFRI.Stark.matrixOpening k [p0] rows
     Fri.claimedWidth m = w ∧
     m.points.size = 1 ∧
     m.points.all (fun pt => pt.values.size == Fri.claimedWidth m) = true ∧
     m.points.toList.map (·.point) = [p0] ∧
     m.points.toList.flatMap (·.values.toList) = rows.toList.flatMap Array.toList := by
   obtain ⟨r0, hlist, hw0⟩ := rowsOk_one_elim h
-  dsimp only [CertiFri.Stark.matrixOpening]
+  dsimp only [Cryptix.CertiFRI.Stark.matrixOpening]
   rw [hlist]
   simp [Fri.claimedWidth, hw0]
 
@@ -144,13 +144,13 @@ private theorem filterMap_flatMap_eq_flatten {α β γ : Type} (l : List α) (f 
     cases f a <;> simp [ih]
 
 /-- Full correspondence between `buildPcsInputsWithOpts? ... false` and CertiFRI's
-`CertiFri.Stark.openingClaims`, including `widthsUniform`, `claimShape`, commitments,
+`Cryptix.CertiFRI.Stark.openingClaims`, including `widthsUniform`, `claimShape`, commitments,
 `claimPoints`, `claimValues`, and `shardPcsShape`. -/
 theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {zeta : EF}
     {shape : Fri.ClaimShape} {commits : Array D} {points values : Array EF}
     (hpcs : buildPcsInputsWithOpts? sys (activeCircuitIndices p.active) p zeta false =
       some (shape, commits, points, values)) :
-    let claims := CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta
+    let claims := Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta
     Fri.widthsUniform claims = true ∧
     Fri.claimShape claims = shape ∧
     claims.map (·.commitment) = commits ∧
@@ -159,19 +159,19 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     shardPcsShape sys p = shape := by
   have hspec := buildPcsInputsWithOpts?_spec hpcs
   have hvalsList := buildPcsInputsWithOpts?_values_toList hpcs
-  set act := CertiFri.Stark.activeIndices p.active
-  set twoPts : Nat → List EF := fun k => [zeta, CertiFri.Stark.nextPoint (F := F) k zeta]
+  set act := Cryptix.CertiFRI.Stark.activeIndices p.active
+  set twoPts : Nat → List EF := fun k => [zeta, Cryptix.CertiFRI.Stark.nextPoint (F := F) k zeta]
   set m1 : Array (MatrixOpening EF) :=
     (act.zipIdx.map fun (_, pos) =>
-      CertiFri.Stark.matrixOpening (p.logDegrees.getD pos 0)
+      Cryptix.CertiFRI.Stark.matrixOpening (p.logDegrees.getD pos 0)
         (twoPts (p.logDegrees.getD pos 0)) (p.stage1OpenedValues.getD pos #[])).toArray
   set m2 : Array (MatrixOpening EF) :=
     (act.zipIdx.map fun (_, pos) =>
-      CertiFri.Stark.matrixOpening (p.logDegrees.getD pos 0)
+      Cryptix.CertiFRI.Stark.matrixOpening (p.logDegrees.getD pos 0)
         (twoPts (p.logDegrees.getD pos 0)) (p.stage2OpenedValues.getD pos #[])).toArray
   set mq : Array (MatrixOpening EF) :=
     (act.zipIdx.map fun (_, pos) =>
-      CertiFri.Stark.matrixOpening (p.logDegrees.getD pos 0)
+      Cryptix.CertiFRI.Stark.matrixOpening (p.logDegrees.getD pos 0)
         [zeta] (p.quotientOpenedValues.getD pos #[])).toArray
   -- Helper properties for rounds 0, 1, 2
   have hm1_unif : m1.all (fun m => m.points.all fun pt => pt.values.size == Fri.claimedWidth m) = true := by
@@ -181,7 +181,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[i]? = some act[i] := List.getElem?_eq_getElem hi'
     have hrows := hspec.s1_rows i act[i] hci
     have hprops := matrixOpening_two_props (p.logDegrees.getD i 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD i 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD i 0) zeta)
       (p.stage1OpenedValues.getD i #[]) (sys.circuits.getD act[i] default).mainWidth hrows
     simpa [m1, twoPts] using hprops.2.2.1
   have hm2_unif : m2.all (fun m => m.points.all fun pt => pt.values.size == Fri.claimedWidth m) = true := by
@@ -191,7 +191,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[i]? = some act[i] := List.getElem?_eq_getElem hi'
     have hrows := hspec.s2_rows i act[i] hci
     have hprops := matrixOpening_two_props (p.logDegrees.getD i 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD i 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD i 0) zeta)
       (p.stage2OpenedValues.getD i #[]) (sys.circuits.getD act[i] default).stage2Width hrows
     simpa [m2, twoPts] using hprops.2.2.1
   have hmq_unif : mq.all (fun m => m.points.all fun pt => pt.values.size == Fri.claimedWidth m) = true := by
@@ -211,7 +211,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[pos]? = some ci := by
       simpa using List.mem_zipIdx_iff_getElem?.mp hmem
     have hprops := matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
       (p.stage1OpenedValues.getD pos #[]) (sys.circuits.getD ci default).mainWidth
       (hspec.s1_rows pos ci hci)
     dsimp only [Function.comp_apply, twoPts]
@@ -224,7 +224,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[pos]? = some ci := by
       simpa using List.mem_zipIdx_iff_getElem?.mp hmem
     have hprops := matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
       (p.stage2OpenedValues.getD pos #[]) (sys.circuits.getD ci default).stage2Width
       (hspec.s2_rows pos ci hci)
     dsimp only [Function.comp_apply, twoPts]
@@ -248,7 +248,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[pos]? = some ci := by
       simpa using List.mem_zipIdx_iff_getElem?.mp hmem
     exact (matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
       (p.stage1OpenedValues.getD pos #[]) (sys.circuits.getD ci default).mainWidth
       (hspec.s1_rows pos ci hci)).2.2.2.1
   have hm2_pts : m2.toList.flatMap (fun m => m.points.toList.map (·.point)) = twoPointsOf p zeta := by
@@ -258,7 +258,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[pos]? = some ci := by
       simpa using List.mem_zipIdx_iff_getElem?.mp hmem
     exact (matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
       (p.stage2OpenedValues.getD pos #[]) (sys.circuits.getD ci default).stage2Width
       (hspec.s2_rows pos ci hci)).2.2.2.1
   have hmq_pts : mq.toList.flatMap (fun m => m.points.toList.map (·.point)) = qPointsOf p zeta := by
@@ -279,7 +279,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[pos]? = some ci := by
       simpa using List.mem_zipIdx_iff_getElem?.mp hmem
     exact (matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
       (p.stage1OpenedValues.getD pos #[]) (sys.circuits.getD ci default).mainWidth
       (hspec.s1_rows pos ci hci)).2.2.2.2
   have hm2_vals : m2.toList.flatMap (fun m => m.points.toList.flatMap (·.values.toList)) =
@@ -291,7 +291,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hci : act[pos]? = some ci := by
       simpa using List.mem_zipIdx_iff_getElem?.mp hmem
     exact (matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-      (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+      (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
       (p.stage2OpenedValues.getD pos #[]) (sys.circuits.getD ci default).stage2Width
       (hspec.s2_rows pos ci hci)).2.2.2.2
   have hmq_vals : mq.toList.flatMap (fun m => m.points.toList.flatMap (·.values.toList)) =
@@ -312,11 +312,11 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
   · -- Case 1: no preprocessed commitment
     have hpcCert : sys.toCertiFri.preprocessedCommit = none := by
       unfold StarkSystem.toCertiFri; simp [hpc]
-    have hclaims : CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta =
+    have hclaims : Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta =
         #[{ commitment := p.toCertiFri.stage1Commit, matrices := m1 },
           { commitment := p.toCertiFri.stage2Commit, matrices := m2 },
           { commitment := p.toCertiFri.quotientCommit, matrices := mq }] := by
-      unfold CertiFri.Stark.openingClaims
+      unfold Cryptix.CertiFRI.Stark.openingClaims
       rw [hpcCert]
       rfl
     dsimp only
@@ -349,29 +349,29 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
       ((List.range sys.circuits.size).filterMap fun ci =>
         if (sys.preprocessedIndices.getD ci none).isNone then none
         else
-          let rows := CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci
+          let rows := Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci
           match act.idxOf? ci with
           | some pos =>
             let k := p.logDegrees.getD pos 0
-            some (CertiFri.Stark.matrixOpening k (twoPts k) rows)
+            some (Cryptix.CertiFRI.Stark.matrixOpening k (twoPts k) rows)
           | none =>
-            some (CertiFri.Stark.matrixOpening
+            some (Cryptix.CertiFRI.Stark.matrixOpening
               (Nat.log2 (sys.toCertiFri.circuits.getD ci default).preprocessedHeight)
               [zeta] rows)).toArray
-    have hclaims : CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta =
+    have hclaims : Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta =
         #[{ commitment := p.toCertiFri.stage1Commit, matrices := m1 },
           { commitment := p.toCertiFri.stage2Commit, matrices := m2 },
           { commitment := p.toCertiFri.quotientCommit, matrices := mq },
           { commitment := prepCap.getD 0 default, matrices := mFixed }] := by
-      unfold CertiFri.Stark.openingClaims
+      unfold Cryptix.CertiFRI.Stark.openingClaims
       rw [hpcCert]
       have hszMap : sys.toCertiFri.circuits.size = sys.circuits.size := Array.size_map ..
       simp only [hszMap]
       rfl
     have hprepRowsEq : ∀ ci slot, sys.preprocessedIndices.getD ci none = some slot →
-        CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci = prepOpened.getD slot #[] := by
+        Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci = prepOpened.getD slot #[] := by
       intro ci slot hslot
-      unfold CertiFri.Stark.preprocessedRows
+      unfold Cryptix.CertiFRI.Stark.preprocessedRows
       show (match sys.preprocessedIndices.getD ci none with
         | some s => (p.preprocessedOpenedValues.getD #[]).getD s #[]
         | none => #[]) = _
@@ -395,7 +395,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
           hprepRowsEq ci slot hslot, Option.some.injEq] at hfm
         rw [← hfm]
         exact (matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-          (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+          (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
           (prepOpened.getD slot #[]) (sys.circuits.getD ci default).preprocessedWidth hrows).2.2.1
     have hmF_shape : mFixed.toList.map (fun m => (⟨m.logDegree, Fri.claimedWidth m, m.points.size⟩ : Fri.MatrixShape)) =
         prepShapeOf sys p := by
@@ -410,7 +410,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
         obtain ⟨_, pos, hpos, _, _, hrows⟩ := hprepAll ci hci slot hslot
         have hpos' : act.idxOf? ci = some pos := hpos
         have hprops := matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-          (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+          (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
           (prepOpened.getD slot #[]) (sys.circuits.getD ci default).preprocessedWidth hrows
         simp only [Option.isNone_some, Bool.false_eq_true, ↓reduceIte, hpos, hpos',
           hprepRowsEq ci slot hslot, Option.map_some, Option.some.injEq, twoPts]
@@ -429,7 +429,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
         obtain ⟨_, pos, hpos, _, _, hrows⟩ := hprepAll ci hci slot hslot
         have hpos' : act.idxOf? ci = some pos := hpos
         have hprops := matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-          (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+          (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
           (prepOpened.getD slot #[]) (sys.circuits.getD ci default).preprocessedWidth hrows
         simp only [Option.isNone_some, Bool.false_eq_true, ↓reduceIte, hpos, hpos',
           hprepRowsEq ci slot hslot, Option.map_some, Option.some.injEq, twoPts]
@@ -437,7 +437,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
     have hmF_rowsList : ∀ k, k ≤ sys.circuits.size →
         ((List.range k).filterMap fun ci =>
           if (sys.preprocessedIndices.getD ci none).isNone then none
-          else some (CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci)) =
+          else some (Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci)) =
         prepOpened.toList.take ((sys.preprocessedIndices.toList.take k).filter Option.isSome).length := by
       intro k
       induction k with
@@ -480,7 +480,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
         prepOpened.toList.flatMap (fun mat => mat.toList.flatMap Array.toList) := by
       have h1 : ((List.range sys.circuits.size).filterMap fun ci =>
           if (sys.preprocessedIndices.getD ci none).isNone then none
-          else some (CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci)) =
+          else some (Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci)) =
           prepOpened.toList := by
         have hrr := hmF_rowsList sys.circuits.size (Nat.le_refl _)
         have htk1 : sys.preprocessedIndices.toList.take sys.circuits.size = sys.preprocessedIndices.toList :=
@@ -500,7 +500,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
         obtain ⟨_, pos, hpos, _, _, hrows⟩ := hprepAll ci hci slot hslot
         have hpos' : act.idxOf? ci = some pos := hpos
         have hprops := matrixOpening_two_props (p.logDegrees.getD pos 0) zeta
-          (CertiFri.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
+          (Cryptix.CertiFRI.Stark.nextPoint (F := F) (p.logDegrees.getD pos 0) zeta)
           (prepOpened.getD slot #[]) (sys.circuits.getD ci default).preprocessedWidth hrows
         simp only [Option.isNone_some, Bool.false_eq_true, ↓reduceIte, hpos',
           hprepRowsEq ci slot hslot, Option.map_some, Option.some.injEq, twoPts]
@@ -525,7 +525,7 @@ theorem buildPcsInputs?_eq_openingClaims {sys : StarkSystem} {p : ShardProof} {z
       rw [hpc, Option.bind_some, hcap0, activeCircuitIndices_toList]
       exact hshapeEq.symm
 
-/-! ### 2. `shardFriChallenges` refines `CertiFri.Fri.transcriptFromTensor` -/
+/-! ### 2. `shardFriChallenges` refines `Cryptix.CertiFRI.Fri.transcriptFromTensor` -/
 
 private theorem foldl_observe3_ext_clear_output (s : ChallengerState) (vals : Array EF)
     (hne : vals.size ≠ 0) :
@@ -738,7 +738,7 @@ theorem shardFriChallenges_refines_transcriptFromTensor {postZeta : ChallengerSt
   rw [Bool.and_eq_true] at hp ⊢
   exact ⟨hPowImp hp.1, hqPowImp hp.2⟩
 
-/-! ### 3. `verifyFriTensorWith` refines `CertiFri.Fri.verifyWithTensor` (`widthsOk` from `prunedMmcs`) -/
+/-! ### 3. `verifyFriTensorWith` refines `Cryptix.CertiFRI.Fri.verifyWithTensor` (`widthsOk` from `prunedMmcs`) -/
 
 private theorem widthsMatch_getElem? {T : Type} :
     ∀ {dims : List Dimensions} {rows : List (Array T)},
@@ -910,11 +910,11 @@ private theorem values_nonempty_of_active {sys : StarkSystem} {p : ShardProof} {
     values.size ≠ 0 := by
   have hspec := buildPcsInputsWithOpts?_spec hpcs
   have hvals := buildPcsInputsWithOpts?_values_toList hpcs
-  have hactLen : (CertiFri.Stark.activeIndices p.active).length ≠ 0 := by
+  have hactLen : (Cryptix.CertiFRI.Stark.activeIndices p.active).length ≠ 0 := by
     rwa [← activeCircuitIndices_size_eq]
-  have h0lt : 0 < (CertiFri.Stark.activeIndices p.active).length := Nat.pos_of_ne_zero hactLen
-  set ci := (CertiFri.Stark.activeIndices p.active)[0]
-  have hci : (CertiFri.Stark.activeIndices p.active)[0]? = some ci := List.getElem?_eq_getElem h0lt
+  have h0lt : 0 < (Cryptix.CertiFRI.Stark.activeIndices p.active).length := Nat.pos_of_ne_zero hactLen
+  set ci := (Cryptix.CertiFRI.Stark.activeIndices p.active)[0]
+  have hci : (Cryptix.CertiFRI.Stark.activeIndices p.active)[0]? = some ci := List.getElem?_eq_getElem h0lt
   obtain ⟨r0, r1, hrlist, hr0, _⟩ := rowsOk_two_elim (hspec.s2_rows 0 ci hci)
   have hs2pos : 0 < p.stage2OpenedValues.size := by rw [hspec.s2_size]; exact h0lt
   have hs20 : p.stage2OpenedValues.getD 0 #[] = p.stage2OpenedValues[0] := by
@@ -944,7 +944,7 @@ private theorem values_nonempty_of_active {sys : StarkSystem} {p : ShardProof} {
 
 /-- **C6 PCS check discharged.** Every shard accepted by `buildPcsInputsWithOpts? ... false`,
 `Fri.shapeOk`, `shardFriChallenges`, and `verifyFriTensorWith` passes CertiFRI's
-`Fri.verifyClaimsFromTensor` on `CertiFri.Stark.openingClaims`, satisfies `logMaxHeight ≤ 32`,
+`Fri.verifyClaimsFromTensor` on `Cryptix.CertiFRI.Stark.openingClaims`, satisfies `logMaxHeight ≤ 32`,
 and matches `shardPcsShape`. -/
 theorem shard_verifyClaimsFromTensor {sys : StarkSystem} {p : ShardProof}
     {postZeta : ChallengerState} {zeta : EF}
@@ -961,7 +961,7 @@ theorem shard_verifyClaimsFromTensor {sys : StarkSystem} {p : ShardProof}
     (hvFri : verifyFriTensorWith (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) sys.params.toFriParams shape commits points values
       p.openingProof friCh = true) :
-    let claims := CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta
+    let claims := Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta
     Fri.verifyClaimsFromTensor (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch postZeta sys.toCertiFri.fri
       claims p.toCertiFri.openingProof = true ∧
@@ -993,16 +993,16 @@ theorem shard_verifyClaimsFromTensor {sys : StarkSystem} {p : ShardProof}
 
 /-- Given `logMaxHeight ≤ 32` (already discharged from `Fri.shapeOk`) and
 `shardTensorChallengeCapOk sys p = true` (`kCol + kOpen ≤ 32`), CertiFRI's
-`CertiFri.Stark.tensorCapOk` holds. -/
+`Cryptix.CertiFRI.Stark.tensorCapOk` holds. -/
 theorem shard_tensorCapOk {sys : StarkSystem} {p : ShardProof} {zeta : EF}
     (hlogH : Fri.logMaxHeight sys.toCertiFri.fri.logBlowup
-      (Fri.claimShape (CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) ≤ 32)
+      (Fri.claimShape (Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) ≤ 32)
     (hsh : shardPcsShape sys p =
-      Fri.claimShape (CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta))
+      Fri.claimShape (Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta))
     (hcap : shardTensorChallengeCapOk sys p = true) :
-    CertiFri.Stark.tensorCapOk sys.toCertiFri.fri
-      (Fri.claimShape (CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) = true := by
-  unfold CertiFri.Stark.tensorCapOk CertiFri.Stark.defaultTensorChallengeCap
+    Cryptix.CertiFRI.Stark.tensorCapOk sys.toCertiFri.fri
+      (Fri.claimShape (Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) = true := by
+  unfold Cryptix.CertiFRI.Stark.tensorCapOk Cryptix.CertiFRI.Stark.defaultTensorChallengeCap
   unfold shardTensorChallengeCapOk at hcap
   rw [hsh] at hcap
   rw [Bool.and_eq_true]

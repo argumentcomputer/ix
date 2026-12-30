@@ -1,6 +1,5 @@
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 import IxCCAiur.Compression.Refine.Aggr.FixedRecursive
-import IxCCAiur.Compression.Refine.Aggr.Cced
 import IxCCAiur.Compression.Refine.Transcript.Header
 import IxCCAiur.Compression.Refine.StarkVerifier.OodLists
 import IxCCAiur.Compression.Refine.StarkVerifier.BoundsWidths
@@ -125,6 +124,17 @@ open StarkWire CompressWrapPure WireBridge Refine.Lenient Refine.StarkVerifier
 
 variable {h m n h' : Heap F} {cs ls : List (Call F)} {r v : SourceValue F}
 
+private theorem u64ListList_eq_single {xss : U64ListList} {x : U64List} (h : xss.toL = [x]) :
+    xss = .cons x .nil := by
+  cases xss with
+  | nil => simp [U64ListList.toL] at h
+  | cons y ys =>
+    simp only [U64ListList.toL, List.cons.injEq] at h
+    obtain ⟨rfl, h2⟩ := h
+    cases ys with
+    | nil => rfl
+    | cons _ _ => simp [U64ListList.toL] at h2
+
 theorem only_claim {xss : U64ListList} (rows : RepU64ListList h xss r)
     (one : ObsFn W "Aggregation::aggr_only_claim" [r] h v m cs) :
     m = h ∧ ∃ c, xss = .cons c .nil ∧ RepU64List h c v := by
@@ -198,8 +208,10 @@ theorem reject_empty {s : Source F} (shared : check s = true)
 
 open AggregatePure CompressWrapSpec
 open Ix.Cert.ProgramBridge
+open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
+open Refine.Aggr.B2M16 (RepAddr64 AllowedParams64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMAggrExtract
-open Refine.EndToEnd.CompiledIxVMAggrExecution (ChildResult)
+open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open Refine.EndToEnd.CompiledIxVMOuterAggrExtract
 open RecursionEntryPure
 
@@ -242,13 +254,13 @@ theorem leaf {s : Source F} {idx : Nat} {cb : ByteArray} {out : SourceValue F}
 /-- The controller calls on one recursive slot determine the public digest
 and the single 18-word claim. No representation of the returned list or
 equality between the decoded fields and the public inputs is assumed. -/
-theorem recursive {s : Source F} {ap : AllowedParams} {ad : Digest32Words}
-    {sys key allowed unit out : SourceValue F} {mid child a b d e : Heap F}
+theorem recursive {s : Source F} {ap : AllowedParams64} {ad : Digest32Words}
+    {dv da sys key allowed unit out : SourceValue F} {mid child a b d e : Heap F}
     {loadCalls childCalls chCalls entryCalls digestCalls assertCalls outCalls : List (Call F)}
     (shared : FixedSource.check s = true) (claims : check s = true)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+    (hda : RepAddr64 h ap.selfVkAddr da) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (load : ObsFn s.world "Aggregation::aggr_load_sys"
-      [.field 1, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest] h sys mid loadCalls)
+      [.field 1, dv, da] h sys mid loadCalls)
     (verify : ObsFn s.world "Aggregation::aggr_verify_child" [sys, key] mid r child childCalls)
     (one : ObsFn s.world "Aggregation::aggr_only_claim" [r] child v m cs)
     (channel : ObsFn s.world "Aggregation::aggr_claim_field" [v, natV 0] m (natV 1) n chCalls)
@@ -260,12 +272,11 @@ theorem recursive {s : Source F} {ap : AllowedParams} {ad : Digest32Words}
     (loads : FieldArgsBounded loadCalls callBound) (calls : FieldArgsBounded childCalls callBound)
     (sample : SampleBound 64 childCalls) :
     ∃ digest, out = wordsV digest ∧ WordsCanon digest ∧
-      ∃ kb cb pb : ByteArray, keyDigest kb.data.toList = ap.selfVkDigest ∧ cb.size = 160 ∧
+      ∃ kb cb pb : ByteArray, b2m16Addr kb.data.toList = ap.selfVkAddr ∧ cb.size = 160 ∧
       BoundClaim ap.aggrIdx (kb, cb, pb) ad digest ∧
-      aggrVerifyChildBytes 1 ap.ixvmVkDigest ap.selfVkDigest
-        (ofUInt8List kb.data.toList) (ofUInt8List cb.data.toList) (ofUInt8List pb.data.toList) = 1 ∧
-      (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → ChildResult ap ad (kb, cb, pb)) := by
-  obtain ⟨_, kb, _, ok, rep, _⟩ := FixedLoader.load_sys_one
+      (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → checkChildKey kb 18 = true →
+        verifyBatchBytesPinnedWeak kb cb pb = true) := by
+  obtain ⟨_, kb, _, ok, rep, _⟩ := FixedLoader.load_sys_one hda
     (FixedSource.transfer shared (by decide +kernel) load) loads
   obtain ⟨_, seen⟩ := verify_child_observedF (kb := kb)
     (FixedSource.transfer shared (by decide +kernel) verify) calls ok rep sample
@@ -283,7 +294,7 @@ theorem recursive {s : Source F} {ap : AllowedParams} {ad : Digest32Words}
     (transfer claims (by decide +kernel) compare)
   obtain ⟨_, hout, co⟩ := claim_digest (by unfold Canon; decide) hc
     (transfer claims (by decide +kernel) output)
-  exact ⟨_, hout, co, FixedRecursive.result shared canon load verify loads calls sample row width
+  exact ⟨_, hout, co, FixedRecursive.result shared hda load verify loads calls sample row width
     (natCast_inj cch (by unfold Canon; decide) (Value.field.inj hch.symm))
     (natCast_inj cent idx (Value.field.inj hent.symm)) (proj8_wordsV can adOk eq)⟩
 

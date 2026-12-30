@@ -1,4 +1,4 @@
-import IxCC.X86.StreamEffects
+import IxCC.X86.ExternStep
 
 /-!
 # Rows on two related cores, and what a row leaves alone
@@ -26,7 +26,8 @@ open IxCC.X86.Stream
 /-- The outcome of a row on two related cores: the same fault, or the same
 flags and related cores under the next mask. -/
 def ExecPair (holes : Holes) : Except ExecFault (Core × ByteEval.Flags) → Except ExecFault (Core × ByteEval.Flags) → Prop
-  | .ok (c, f), .ok (c', f') => f' = f ∧ c'.registers = c.registers ∧ c'.xmms = c.xmms ∧ MemoryRelated holes c.memory c'.memory
+  | .ok (c, f), .ok (c', f') =>
+      f' = f ∧ c'.registers = c.registers ∧ c'.xmms = c.xmms ∧ c'.zmms = c.zmms ∧ MemoryRelated holes c.memory c'.memory
   | .error e, .error e' => e' = e
   | _, _ => False
 
@@ -36,12 +37,12 @@ theorem OperationSafe.noFrames {holes : Holes} {frames : List ReturnFrame} {op :
 
 /-- E2's `run_pair` with no active frames, for `Op.exec`. -/
 theorem exec_pair {holes : Holes} {core core' : Core} (registers : core'.registers = core.registers)
-    (xmms : core'.xmms = core.xmms)
+    (xmms : core'.xmms = core.xmms) (zmms : core'.zmms = core.zmms)
     (memory : MemoryRelated holes core.memory core'.memory) (o : Op) (args : List Arg) (flags : ByteEval.Flags)
     {frames : List ReturnFrame} (safe : OperationSafe holes frames (.op o args) core) :
     ExecPair (nextHoles holes (.op o args) core) (o.exec args core flags) (o.exec args core' flags) := by
   have related : CoreRelated default 0 holes [] core core' :=
-    ⟨registers.symm, xmms.symm, memory, fun frame member => by simp at member⟩
+    ⟨registers.symm, xmms.symm, zmms.symm, memory, fun frame member => by simp at member⟩
   have pair := run_pair related o args (flags.restrict (desc o).flagsIn) (OperationSafe.noFrames safe)
   unfold Op.exec
   cases h : o.run args core (flags.restrict (desc o).flagsIn) <;>
@@ -54,7 +55,7 @@ theorem exec_pair {holes : Holes} {core core' : Core} (registers : core'.registe
     obtain ⟨same, rel⟩ := pair
     subst same
     simp only [bind, Except.bind, pure, Except.pure, ExecPair]
-    exact ⟨trivial, rel.registers.symm, rel.xmms.symm, rel.memory⟩
+    exact ⟨trivial, rel.registers.symm, rel.xmms.symm, rel.zmms.symm, rel.memory⟩
 
 /-! ## Bytes a row does not write -/
 

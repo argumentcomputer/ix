@@ -1,4 +1,4 @@
-import IxCC.X86.ELFWriteK
+import IxCC.X86.ELF
 import IxCC.X86.Memory
 
 /-!

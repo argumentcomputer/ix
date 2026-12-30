@@ -132,6 +132,9 @@ inductive Ent where
   environment, arity and body, and its number (`fresh`), by which the walk tells
   its first expansion, a move, from later ones, copies (`betaFires`). -/
   | fn (lvl : Option Nat) (σ : List Ent) (arity : Nat) (body : Exp) (id : Nat)
+  /-- A function global in `Cfg.inline`, emitted at target level `lvl` and also
+  inlined at its applications (including under-saturated PAPs) behind a `tick`. -/
+  | inlGlob (lvl : Nat) (ps : List V3.BinderMode) (body : Exp)
 
 instance : Inhabited Ent := ⟨.opd .box⟩
 
@@ -468,6 +471,7 @@ def resolve (env : Env) : Atom → M Opd
     match env.σ[i]? with
     | some (.opd o) => pure o
     | some (.fn (some l) ..) => pure (.lvl l)
+    | some (.inlGlob l ..) => pure (.lvl l)
     | some (.fn none ..) => throw s!"walk: inlined local function #{i} used as a value"
     | none => throw s!"walk: variable #{i} out of scope"
   | .lit l => pure (.lit l)
@@ -878,7 +882,6 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
         { here with d := here.d + 1, facts } body k
       pure (Exp.bind c b' e)
     let skip := fun (ent : Ent) => walk C fuel { env with σ := ent :: env.σ } here body k
-    let dead := C.shrink && body.occ 0 == 0
     match b with
     | .atom a => do
       let o ← resolve env a
@@ -886,7 +889,7 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
       else emit (.atom (o.atom here.d)) none
     | .con cc as => do
       let os ← resolveList env as
-      if dead then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
+      if C.shrink && body.occ 0 == 0 then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
       else emit (.con cc (atoms here.d os)) (some (.ctor cc os))
     | .proj cc i x => do
       let xo ← resolve env x
@@ -898,7 +901,7 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
       match hit with
       | some o => do fire fun f => { f with projKnown := f.projKnown + 1 }; skip (.opd o)
       | none =>
-        if dead then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
+        if C.shrink && body.occ 0 == 0 then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
         else emit (.proj cc i (xo.atom here.d)) none
     | .prim p as => do
       let os ← resolveList env as
@@ -909,13 +912,13 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
         match (if v then K.boolTrue else K.boolFalse) with
         | some key => do
           fire fun f => { f with fold := f.fold + 1 }
-          if dead then skip (.opd .box) else emit (.con key []) (some (.ctor key []))
+          if C.shrink && body.occ 0 == 0 then skip (.opd .box) else emit (.con key []) (some (.ctor key []))
         | none => emit (.prim p (atoms here.d os)) fact
       | none =>
         match (if C.shrink then (foldArr K here.facts p os).orElse fun _ => knownPrim here.facts p os here.d else none) with
         | some o => do fire fun f => { f with fold := f.fold + 1 }; skip (.opd o)
         | none =>
-          if dead && !p.mayTrap then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
+          if C.shrink && body.occ 0 == 0 && !p.mayTrap then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
           else
             match (if C.shrink then succBle here.facts p os else none) with
             | some os' => do
@@ -933,7 +936,12 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
             return .tick (← walk { C with inline := [], redirect := none } fuel {} here gd.body k')
           else emit (.glob g) none
         | _ :: _ =>
-          if dead then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
+          if C.shrink && body.occ 0 == 0 then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
+          else if C.inline.contains g then do
+            let facts := here.facts.insert here.d (.glob g)
+            let e ← walk C fuel { env with σ := .inlGlob here.d gd.ps gd.body :: env.σ }
+              { here with d := here.d + 1, facts } body k
+            pure (Exp.bind c (.glob g) e)
           else emit (.glob g) (some (.glob g))
       | none => throw s!"walk: global {g} out of range"
     | .call g as => do
@@ -1002,39 +1010,68 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
           let e ← walk C fuel { env with σ := .opd (.lvl here.d) :: env.σ }
             { here with d := here.d + 1 } body k
           return .tick (.bind c (.fn (List.replicate m .many) fb') e)
-      | none => do
-        let fo ← resolve env f
-        match (if C.shrink then knownHead here fo else none) with
-        | some (g, as0) =>
-          let n := (P.arity? g).getD 0
-          let all := as0 ++ os
-          if all.length == n then do
-            fire fun f => { f with knownCall := f.knownCall + 1 }
-            emit (.call g (atoms here.d all)) none
-          else if all.length > n then do
-            fire fun f => { f with knownCall := f.knownCall + 1 }
-            let e ← walk C fuel { env with σ := .opd (.lvl (here.d + 1)) :: env.σ }
-              { here with d := here.d + 2 } body k
-            pure (.bind freshLet (.call g (atoms here.d (all.take n)))
-              (.bind c (.app (.var 0) (atoms (here.d + 1) (all.drop n))) e))
-          else if dead then do
-            fire fun f => { f with deadPap := f.deadPap + 1 }
-            return .tick (← skip (.opd .box))
-          else emit (.app (fo.atom here.d) (atoms here.d os)) (some (.pap g all))
-        | none => emit (.app (fo.atom here.d) (atoms here.d os)) none
+      | none =>
+        let inlGlob? := match f with
+          | .var i =>
+            match env.σ[i]? with
+            | some (.inlGlob _ ps fb) => some (ps, fb)
+            | _ => none
+          | _ => none
+        match inlGlob? with
+        | some (ps, fb) =>
+          let n := ps.length
+          if os.length ≥ n then do
+            fire fun f => { f with inline := f.inline + 1, copied := f.copied + copyCost fb }
+            let rest := os.drop n
+            let k' ← if rest.isEmpty then after C fuel env body k
+              else pure (.cont fun here' o => do
+                let e ← walk C fuel { env with σ := .opd (.lvl here'.d) :: env.σ }
+                  { here' with d := here'.d + 1 } body k
+                pure (.bind c (.app (o.atom here'.d) (atoms here'.d rest)) e))
+            return .tick (← walk { C with inline := [], redirect := none } fuel
+              { σ := entsOf (os.take n).reverse } here fb k')
+          else do
+            fire fun f => { f with inline := f.inline + 1, copied := f.copied + copyCost fb }
+            let m := n - os.length
+            let fb' ← walk { C with inline := [], redirect := none } fuel
+              { σ := entsOf (os ++ fieldOpds here.d m).reverse }
+              { here with d := here.d + m, dj := 0 } fb .ret
+            let e ← walk C fuel { env with σ := .opd (.lvl here.d) :: env.σ }
+              { here with d := here.d + 1 } body k
+            return .tick (.bind c (.fn (ps.drop os.length) fb') e)
+        | none => do
+          let fo ← resolve env f
+          match (if C.shrink then knownHead here fo else none) with
+          | some (g, as0) =>
+            let n := (P.arity? g).getD 0
+            let all := as0 ++ os
+            if all.length == n then do
+              fire fun f => { f with knownCall := f.knownCall + 1 }
+              emit (.call g (atoms here.d all)) none
+            else if all.length > n then do
+              fire fun f => { f with knownCall := f.knownCall + 1 }
+              let e ← walk C fuel { env with σ := .opd (.lvl (here.d + 1)) :: env.σ }
+                { here with d := here.d + 2 } body k
+              pure (.bind freshLet (.call g (atoms here.d (all.take n)))
+                (.bind c (.app (.var 0) (atoms (here.d + 1) (all.drop n))) e))
+            else if C.shrink && body.occ 0 == 0 then do
+              fire fun f => { f with deadPap := f.deadPap + 1 }
+              return .tick (← skip (.opd .box))
+            else emit (.app (fo.atom here.d) (atoms here.d os)) (some (.pap g all))
+          | none => emit (.app (fo.atom here.d) (atoms here.d os)) none
     | .fn ps fb =>
       let n := ps.length
-      if dead then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
+      if C.shrink && body.occ 0 == 0 then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
       else if C.shrink && body.occ 0 == body.headOcc 0 1 &&
           (body.occ 0 == 1 ||
-            (body.occ 0 == body.headOcc 0 n && fb.nodesLe 64 &&
+            (fb.nodesLe 64 &&
               decide (body.occ 0 * fb.nodesUpTo 65 ≤ 4096))) then do
         let id ← fresh
         skip (.fn none env.σ n fb id)
       else do
         let fb' ← walk C fuel { σ := entsOf (paramOpds here.d n) ++ env.σ }
           { here with d := here.d + n, dj := 0 } fb .ret
-        let hc := body.headOcc 0 n
+        let hc := body.headOcc 0 1
         if C.shrink && decide (hc > 0) && fb.nodesLe 64 &&
             decide (hc * fb.nodesUpTo 65 ≤ 4096) then do
           let id ← freshExpanded
@@ -1066,7 +1103,7 @@ def walkJoin (C : Cfg) : Nat → Env → Here → Nat → Bool → Exp → Exp �
               match known C.prog.known here o with
               | some (c, fs) => m.insert (d - 1 - i) (c, fs.length)
               | none => m
-            | .fn .. => m) .leaf
+            | .fn .. | .inlGlob .. => m) .leaf
           pure (C.pendForce.getD (pendOk C d seed b body))
         else pure false
       if pend then

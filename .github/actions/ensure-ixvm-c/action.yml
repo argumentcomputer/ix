@@ -77,6 +77,7 @@ runs:
       shell: bash
       env:
         OUT_DIR: ${{ steps.resolve.outputs.out_dir }}
+        IX_CARGO_PROFILE: release-fast
       run: |
         set -euo pipefail
         lake build --wfail ix-compile
@@ -110,11 +111,18 @@ runs:
             --hot-row-threshold 160000
             --cold-row-threshold 20000
             --auto-group-max-members 64
+            --degree-ext-degree 5
+            --auto-vectorize
+            --vec-all-lanes
+            --vec-max-lanes 16
+            --vec-ext-degree 5
+            --vec-aggr-col-ops 1300000
           )
         fi
         lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
           "$tmp/pureVerify.ixe" \
           --preset ixvm --certified-build --stream-elim \
+          --blake2b-rounds 6 \
           --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
           --certified-bindings-allowlist-digest "$allowlist_blake3" \
           --expected-root-address "$root_address" \

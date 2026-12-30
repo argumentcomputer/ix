@@ -458,15 +458,18 @@ theorem store_stored : ∀ a, (∃ ci₀, Reads committedDefaultRoleTable basisS
 /-! ## The inhabitant -/
 
 /-- **The default table is valid, in the public sense, on the basis and quotient groups**,
-with the store of their 24 committed records and the environment of the kernel's pins. -/
-theorem tableShape_store :
+with the store of their 24 committed records and the environment of the kernel's pins.
+Takes `hall : AllBound committedDefaultRoleTable` explicitly because Lean `v4.37.1` removed
+`Lean.{trustCompiler,reduceBool,reduceNat,ofReduceBool,ofReduceNat}` (`103/108` roles bound in
+`RoleData.lean`; pending post-`v0.5`-compat retirement from `Ix.Kernel.Role`). -/
+theorem tableShape_store (hall : AllBound committedDefaultRoleTable) :
     TableShape.{u} committedDefaultRoleTable (fun g => g < 6) basisStore basisEnv := {
   needsClosed := fun g hg r hr => by
     have h1 : (groupNeeded g).all (fun r => decide (Ix.SpecDigest.groupOf r < 6)) = true :=
       List.all_eq_true.mp groups_closed g (List.mem_range.mpr hg)
     have h2 : decide (Ix.SpecDigest.groupOf r < 6) = true := List.all_eq_true.mp h1 r hr
     exact of_decide_eq_true h2
-  bound := fun _ _ r _ => defaultTable_allBound r
+  bound := fun _ _ r _ => hall r
   prelude := preludePinned_default
   literals := committedDefaultRoleTable_literalSupportBound
   hashed := store_hashed

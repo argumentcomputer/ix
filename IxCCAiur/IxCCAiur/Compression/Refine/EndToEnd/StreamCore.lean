@@ -38,7 +38,7 @@ open CertifiedBindings23Concrete
 open IxCCAiur.IxVM.Wire
 open private CertifiedBindings23.byteListLen_ofUInt8List from IxCCAiur.CertifiedBindings23
 open private StreamElimStageBBridge.unfusedWorldExcept_prepare_nonProg_sub_ab
-  from IxCCAiur.StreamElimStageBBridge
+  from IxCCAiur.StreamElimStageBSub
 
 variable {F : Type} [Field F] [DecidableEq F]
 

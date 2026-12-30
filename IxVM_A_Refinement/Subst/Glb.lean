@@ -41,6 +41,51 @@ theorem succ_small {c : F} (hc0 : ZMod.val c < 4294967296) (hy : ZMod.val (c + 1
   · rw [e] at hy; exact hy
   · omega
 
+theorem g_expr_glb_let (κ : _root_.Address → KKey) {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
+    (ev : ObsFn W "KernelSubst::expr_glb_let" args h r h' calls) (ih : GIH κ calls) :
+    G.expr_glb_let κ args h r h' calls := by
+  intro ty val body c hargs bd hc1
+  subst hargs
+  have hc0 : ZMod.val c < 4294967296 := by omega
+  match Obs.«KernelSubst::expr_glb_let».obs ev with
+  | .n0 _ _ e1 hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e1 _ _ rfl (bounded_sub sub_calls bd) hc0
+    exact ⟨rfl, 0, by simp, by decide, fun d Γ T V B ht hv hb =>
+      ⟨noIdx_of_le ht (by omega), noIdx_of_le hv (by omega), noIdx_of_le hb (by omega)⟩⟩
+  | .bind_n0 _ _ _ _ _ e1 _ e2 hr he hc =>
+    subst hc hr he
+    obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e1 _ _ rfl (bounded_sub sub_calls bd) hc0
+    obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e2 _ _ rfl (bounded_sub sub_calls bd) hc0
+    exact ⟨rfl, 0, by simp, by decide, fun d Γ T V B ht hv hb =>
+      ⟨noIdx_of_le ht (by omega), noIdx_of_le hv (by omega), noIdx_of_le hb (by omega)⟩⟩
+  | .bind_bind _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 _ e2 _ e3 op2 e4 e5 hc =>
+    subst hc
+    rw [add_ok op2] at e4
+    obtain ⟨rfl, gt, rfl, gt1, st⟩ :=
+      ih.get .expr_glb lt_calls e1 _ _ rfl (bounded_sub sub_calls bd) hc0
+    obtain ⟨rfl, gv, rfl, gv1, sv⟩ :=
+      ih.get .expr_glb lt_calls e2 _ _ rfl (bounded_sub sub_calls bd) hc0
+    obtain ⟨x, y', hx, hy', -, -, hr1, rfl⟩ := lbr_min_obs e3
+    injection hx with hx; injection hy' with hy'; subst hx hy'
+    obtain ⟨rfl, gb, rfl, gb1, sb⟩ :=
+      ih.get .expr_glb lt_calls e4 _ _ rfl (bounded_sub sub_calls bd)
+        (by rw [val_succ_small hc1]; exact hc1)
+    obtain ⟨x2, y2, hx2, hy2, -, -, hr, rfl⟩ := lbr_min_obs e5
+    have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
+    obtain ⟨g1, hg1, g11, g12, g13⟩ := min_spec (a := gt) (b := gv) (by omega) (by omega)
+    rw [hr1, hg1] at hx2
+    injection hx2 with hx2; injection hy2 with hy2; subst hx2 hy2
+    obtain ⟨g, hg, g21, g22, g23⟩ := min_spec (a := g1) (b := gb) (by omega) (by omega)
+    rw [hg] at hr
+    refine ⟨rfl, g, hr, by omega, fun d Γ T V B ht hv hb => ?_⟩
+    have n3 := sb d Γ B (by rw [val_succ_small hc1]; exact hb)
+    rw [val_succ_small hc1] at n3
+    exact ⟨idxAll_mono (st d Γ T ht) (fun n i hi => by omega),
+      idxAll_mono (sv d Γ V hv) (fun n i hi => by omega),
+      idxAll_mono n3 (fun n i hi => by omega)⟩
+
 theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "KernelSubst::expr_glb" args h r h' calls) (ih : GIH κ calls) :
@@ -48,7 +93,7 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
   intro e c hargs bd hc0
   subst hargs
   match Obs.«KernelSubst::expr_glb».obs ev with
-  | .n1 (ev29 := e1) (op51 := op) (ev15 := e2) (he57 := hr) (he58 := he) (hc59 := hc) .. =>
+  | .n1 _ _ _ _ _ _ e1 op e2 hr he hc =>
     subst hc hr he
     rw [add_ok op] at e2
     obtain ⟨rfl, sl⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -61,8 +106,7 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     rw [hb] at hx; injection hx with hx; subst hx
     rw [val_natCast (lt_mod_of_le_idx b1)] at hlt
     exact idxAll_mono b3 (fun n i hi => by omega)
-  | .other_BVar (ev29 := e1) (op51 := op) (ev15 := e2) (hne60 := hne) (ld_hdultwxn := ld)
-      (he_mmdvwhwq := he) (op_fbjhqzum := op2) (hc_tcnvhvza := hc) .. =>
+  | .other_BVar _ _ _ _ _ _ _ _ e1 op e2 hne ld he op2 hc =>
     subst hc he
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -76,16 +120,14 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     refine ⟨rfl, ZMod.val i - ZMod.val c, ?_, by omega, fun d Γ E hE =>
       idxAll_bvar_of_load ld (by show _ ∨ ZMod.val c + (ZMod.val i - ZMod.val c) + 0 ≤ ZMod.val i; omega)⟩
     rw [sub_ok op2, Nat.cast_sub hci, natCast_val, natCast_val]
-  | .other_App_n0 (ev29 := e1) (op51 := op) (ev15 := e2) (ev_trlqlrtc := e3)
-      (he_ecwwvclb := hr) (he_mrkpbyhr := he) (hc_lejojgqf := hc) .. =>
+  | .other_App_n0 _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ _ e3 hr he hc =>
     subst hc hr he
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e2
     obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e3 _ _ rfl (bounded_sub sub_calls bd) hc0
     exact ⟨rfl, 0, by simp, by decide, fun d Γ E hE => noIdx_of_le hE (by omega)⟩
-  | .other_App_bind (ev29 := e1) (op51 := op) (ev15 := e2) (ld_hdultwxn := ld)
-      (ev_trlqlrtc := e3) (ev_kjdsfvam := e4) (ev_oitnqhwn := e5) (hc_vvdtocog := hc) .. =>
+  | .other_App_bind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ ld e3 _ e4 e5 hc =>
     subst hc
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -104,17 +146,14 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     obtain ⟨Ef, Ea, rfl, hf, ha⟩ := Tm.app_of_load hE ld
     exact idxAll_app_of_load ld (idxAll_mono (sf d Γ Ef hf) (fun n i hi => by omega))
       (idxAll_mono (sa d Γ Ea ha) (fun n i hi => by omega))
-  | .other_Lam_n0 (ev29 := e1) (op51 := op) (ev15 := e2) (ev_nmzxcqbr := e3)
-      (he_ephaivvx := hr) (he_lkwvradl := he) (hc_kheyegem := hc) .. =>
+  | .other_Lam_n0 _ _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ _ e3 hr he hc =>
     subst hc hr he
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e2
     obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e3 _ _ rfl (bounded_sub sub_calls bd) hc0
     exact ⟨rfl, 0, by simp, by decide, fun d Γ E hE => noIdx_of_le hE (by omega)⟩
-  | .other_Lam_bind (ev29 := e1) (op51 := op) (ev15 := e2) (ld_hdultwxn := ld)
-      (ev_nmzxcqbr := e3) (op_vwdfsoru := op2) (ev_xuosqwsl := e4) (ev_gzvmutwb := e5)
-      (hc_nugjkglr := hc) .. =>
+  | .other_Lam_bind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ ld e3 _ op2 e4 e5 hc =>
     subst hc
     rw [add_ok op] at e2
     rw [add_ok op2] at e4
@@ -139,17 +178,14 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     exact idxAll_lam_of_load ld
       (idxAll_mono (st d Γ T ht) (fun n i hi => by omega))
       (idxAll_imp n2 (fun n i hi => by omega))
-  | .other_Forall_n0 (ev29 := e1) (op51 := op) (ev15 := e2) (ev_miacmjtk := e3)
-      (he_govkfifr := hr) (he_abcirwwj := he) (hc_tjboffvc := hc) .. =>
+  | .other_Forall_n0 _ _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ _ e3 hr he hc =>
     subst hc hr he
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e2
     obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e3 _ _ rfl (bounded_sub sub_calls bd) hc0
     exact ⟨rfl, 0, by simp, by decide, fun d Γ E hE => noIdx_of_le hE (by omega)⟩
-  | .other_Forall_bind (ev29 := e1) (op51 := op) (ev15 := e2) (ld_hdultwxn := ld)
-      (ev_miacmjtk := e3) (op_fnwtvxee := op2) (ev_yrlaucgi := e4) (ev_xfqbjtis := e5)
-      (hc_iklcezni := hc) .. =>
+  | .other_Forall_bind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ ld e3 _ op2 e4 e5 hc =>
     subst hc
     rw [add_ok op] at e2
     rw [add_ok op2] at e4
@@ -174,59 +210,20 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     exact idxAll_forallE_of_load ld
       (idxAll_mono (st d Γ T ht) (fun n i hi => by omega))
       (idxAll_imp n2 (fun n i hi => by omega))
-  | .other_Let_n0 (ev29 := e1) (op51 := op) (ev15 := e2) (ev_hiqskhkq := e3)
-      (he_xfdsatmk := hr) (he_akwmkycs := he) (hc_sdtmxbxm := hc) .. =>
-    subst hc hr he
-    rw [add_ok op] at e2
-    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
-    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e2
-    obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e3 _ _ rfl (bounded_sub sub_calls bd) hc0
-    exact ⟨rfl, 0, by simp, by decide, fun d Γ E hE => noIdx_of_le hE (by omega)⟩
-  | .other_Let_bind_n0 (ev29 := e1) (op51 := op) (ev15 := e2) (ev_hiqskhkq := e3)
-      (ev_fxcwdgkk := e4) (he_uhlpzaxy := hr) (he_nmrjwnkr := he) (hc_usteapca := hc) .. =>
-    subst hc hr he
-    rw [add_ok op] at e2
-    obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
-    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := ltf e2
-    obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e3 _ _ rfl (bounded_sub sub_calls bd) hc0
-    obtain ⟨rfl, -⟩ := ih.get .expr_glb lt_calls e4 _ _ rfl (bounded_sub sub_calls bd) hc0
-    exact ⟨rfl, 0, by simp, by decide, fun d Γ E hE => noIdx_of_le hE (by omega)⟩
-  | .other_Let_bind_bind (ev29 := e1) (op51 := op) (ev15 := e2) (ld_hdultwxn := ld)
-      (ev_hiqskhkq := e3) (ev_fxcwdgkk := e4) (ev_cavkthrj := e5) (op_zgjfocek := op2)
-      (ev_zcesmlfw := e6) (ev_ikcnbycm := e7) (hc_psxrvywh := hc) .. =>
+  | .other_Let _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ ld e_let hc =>
     subst hc
     rw [add_ok op] at e2
-    rw [add_ok op2] at e6
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
     obtain ⟨_, y, _, hy, -, hy32, _, rfl⟩ := ltf e2
     injection hy with hy; subst hy
     have hc1 := succ_small hc0 hy32
-    obtain ⟨rfl, gt, rfl, gt1, st⟩ :=
-      ih.get .expr_glb lt_calls e3 _ _ rfl (bounded_sub sub_calls bd) hc0
-    obtain ⟨rfl, gv, rfl, gv1, sv⟩ :=
-      ih.get .expr_glb lt_calls e4 _ _ rfl (bounded_sub sub_calls bd) hc0
-    obtain ⟨x, y', hx, hy', -, -, hr1, rfl⟩ := lbr_min_obs e5
-    injection hx with hx; injection hy' with hy'; subst hx hy'
-    obtain ⟨rfl, gb, rfl, gb1, sb⟩ :=
-      ih.get .expr_glb lt_calls e6 _ _ rfl (bounded_sub sub_calls bd)
-        (by rw [val_succ_small hc1]; exact hc1)
-    obtain ⟨x2, y2, hx2, hy2, -, -, hr, rfl⟩ := lbr_min_obs e7
-    have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
-    obtain ⟨g1, hg1, g11, g12, g13⟩ := min_spec (a := gt) (b := gv) (by omega) (by omega)
-    rw [hr1, hg1] at hx2
-    injection hx2 with hx2; injection hy2 with hy2; subst hx2 hy2
-    obtain ⟨g, hg, g21, g22, g23⟩ := min_spec (a := g1) (b := gb) (by omega) (by omega)
-    rw [hg] at hr
-    refine ⟨rfl, g, hr, by omega, fun d Γ E hE => ?_⟩
+    obtain ⟨rfl, g, hr, g1, sl⟩ :=
+      ih.get .expr_glb_let lt_calls e_let _ _ _ _ rfl (bounded_sub sub_calls bd) hc1
+    refine ⟨rfl, g, hr, g1, fun d Γ E hE => ?_⟩
     obtain ⟨T, V, B, rfl, ht, hv, hb⟩ := Tm.letE_of_load hE ld
-    have n3 := sb d Γ B (by rw [val_succ_small hc1]; exact hb)
-    rw [val_succ_small hc1] at n3
-    exact idxAll_letE_of_load ld
-      (idxAll_mono (st d Γ T ht) (fun n i hi => by omega))
-      (idxAll_mono (sv d Γ V hv) (fun n i hi => by omega))
-      (idxAll_imp n3 (fun n i hi => by omega))
-  | .other_Proj (ev29 := e1) (op51 := op) (ev15 := e2) (ld_hdultwxn := ld)
-      (ev_zykxeexd := e3) (hc_kzchhfit := hc) .. =>
+    obtain ⟨n1, n2, n3⟩ := sl d Γ T V B ht hv hb
+    exact idxAll_letE_of_load ld n1 n2 (idxAll_imp n3 (fun n i hi => by omega))
+  | .other_Proj _ _ _ _ _ _ _ _ _ _ _ e1 op e2 _ ld e3 hc =>
     subst hc
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)
@@ -236,10 +233,7 @@ theorem g_expr_glb (κ : _root_.Address → KKey) {args : List (SourceValue F)}
     refine ⟨rfl, g, hr, g1, fun d Γ E hE => ?_⟩
     obtain ⟨a, i, Es, -, rfl, -, hes⟩ := Tm.proj_of_load hE ld
     exact idxAll_proj_of_load ld (s1 d Γ Es hes)
-  | .other_other (ev29 := e1) (op51 := op) (ev15 := e2) (ld_hdultwxn := ld)
-      (hne_axudrchy := n1) (hne_oxuiduak := n2) (hne_zroyktgg := n3)
-      (hne_ljsnsmib := n4) (hne_vuprrkrb := n5) (hne_hbwjspbe := n6)
-      (he_lhxtzule := hr) (he_xhtrolce := he) (hc_bmwtsztg := hc) .. =>
+  | .other_other _ _ _ _ _ _ _ _ e1 op e2 _ ld n1 n2 n3 n4 n5 n6 hr he hc =>
     subst hc hr he
     rw [add_ok op] at e2
     obtain ⟨rfl, -⟩ := ih.get .expr_lbr lt_calls e1 _ rfl (bounded_sub sub_calls bd)

@@ -1,24 +1,37 @@
 import Ix.Address.Pure
+import Ix.IxVM_A.Refinement.Address64
 
-/-! # The address of 32 bytes, and the pure BLAKE3 address as a digest
+/-! # Native 64-byte `B2M16` addresses for `IxVM_A_Refinement.Ingress`
 
-`ixAddr` reads 32 bytes as an `Address`; `blake3Pure_eq` states `Address.blake3Pure` as
-`Blake3.Pure.digest` of the bytes. Both are facts about the pure definitions only (`Ix.Address.Pure`,
-the Blake3 package's `Blake3.Pure`), with nothing of the circuit, so a module that needs them
-(the committed role data's codec) does not depend on the circuit's program. `Ingress.Hashed` uses them
-for the loaders' addresses. -/
+`ixAddr` reads 64 bytes (`Vector UInt8 64`) as a live `Address`;
+`blake3Pure_eq` relates `Address.blake3Pure` (`= Address.b2m16Pure`) to
+`Cryptix.B2M16.root` without depending on any circuit program. -/
 
 namespace IxVM.Refinement.Ingress
 
-/-- The address with these 32 bytes. -/
-def ixAddr (d : Vector UInt8 32) : Address := ⟨⟨d.toArray⟩⟩
+/-- The 64-byte `B2M16` address with these bytes. -/
+def ixAddr (d : Vector UInt8 64) : Address := ⟨⟨d.toArray⟩⟩
 
-/-- `Address.blake3Pure` is `Blake3.Pure.digest` of the bytes. -/
+/-- Every `ixAddr` carries exact width 64 bytes. -/
+theorem ixAddr_size (d : Vector UInt8 64) : (ixAddr d).hash.size = 64 :=
+  d.size_toArray
+
+/-- `ixAddr` is injective on 64-byte vectors. -/
+theorem ixAddr_inj {a b : Vector UInt8 64} (h : ixAddr a = ixAddr b) : a = b := by
+  cases a with | mk da ha =>
+  cases b with | mk db hb =>
+  have harr : da = db := congrArg (fun x => x.hash.data) h
+  subst harr
+  rfl
+
+/-- Convert a `Cryptix.CertiBlake2b.Digest64` into its 64-byte vector. -/
+def digest64ToVec (d : Cryptix.CertiBlake2b.Digest64) : Vector UInt8 64 :=
+  ⟨d.toBytes.data, d.toBytes_size⟩
+
+/-- `Address.blake3Pure` (`= Address.b2m16Pure`) is `ixAddr` of the pure 64-byte `B2M16` digest. -/
 theorem blake3Pure_eq (bytes : List UInt8) :
-    Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr (Blake3.Pure.digest bytes) := by
-  first
-  | rfl
-  | (simp [Address.blake3Pure, Blake3.Pure.hash, ixAddr]; done)
-  | (unfold Address.blake3Pure Blake3.Pure.hash ixAddr; simp)
+    Address.blake3Pure ⟨bytes.toArray⟩ =
+      ixAddr (digest64ToVec (Cryptix.B2M16.root ⟨bytes.toArray⟩)) :=
+  rfl
 
 end IxVM.Refinement.Ingress

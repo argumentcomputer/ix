@@ -1300,19 +1300,21 @@ inductive ConvertAnnotatedPath
       (hr : r = .tuple [.ptr (.enum Core.kexprEnum) m6.length, x_n3])
       (hh' : h' = m6 ++ [.construct Core.kexprEnum "Let" [x_kt2, x_kv2, x_kb2]])
       (hcs : calls =
-        (⟨"Convert::convert_expr",
+        (⟨"Convert::convert_annotated_let",
+            [x_ty, x_val, x_body, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs, x_tbl, x_nodes], h⟩ : Call F) ::
+        ((⟨"Convert::convert_expr",
             [x_ty, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs], h⟩ : Call F) :: cs1 ++
         ((⟨"Convert::convert_expr",
             [x_val, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs], m1⟩ : Call F) :: cs2) ++
         ((⟨"Convert::convert_expr",
             [x_body, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs], m2⟩ : Call F) :: cs3) ++
-        cs4 ++ cs5 ++ cs6)
+        cs4 ++ cs5 ++ cs6))
   | Prj
       (x_tidx x_fidx x_inner v_tidx x_taddr x_ki x_n1 v_fidx : SourceValue F)
       (m1 m2 m3 m4 : Heap F) (cs1 cs2 cs3 cs4 : List (Call F))
       (ld_e : loadValue h x_e = .ok (.construct "Ixon::Expr" "Prj" [x_tidx, x_fidx, x_inner]))
       (ev_tf : ObsFn W "UInt64::to_field" [x_tidx] h v_tidx m1 cs1)
-      (ev_lk : ObsFn W Names.«Lists::lookup<&[Field; 32]>» [x_refs, v_tidx] m1 x_taddr m2 cs2)
+      (ev_lk : ObsFn W Names.«Lists::lookup<&[Field; 64]>» [x_refs, v_tidx] m1 x_taddr m2 cs2)
       (ev_in : ObsFn W "Convert::convert_annotated"
         [x_inner, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs, x_tbl, x_nodes]
         m2 (.tuple [x_ki, x_n1]) m3 cs3)
@@ -1320,12 +1322,14 @@ inductive ConvertAnnotatedPath
       (hr : r = .tuple [.ptr (.enum Core.kexprEnum) m4.length, x_n1])
       (hh' : h' = m4 ++ [.construct Core.kexprEnum "Proj" [x_taddr, v_fidx, x_ki]])
       (hcs : calls =
-        (⟨"UInt64::to_field", [x_tidx], h⟩ : Call F) :: cs1 ++
-        ((⟨Names.«Lists::lookup<&[Field; 32]>», [x_refs, v_tidx], m1⟩ : Call F) :: cs2) ++
+        (⟨"Convert::convert_annotated_prj",
+            [x_tidx, x_fidx, x_inner, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs, x_tbl, x_nodes], h⟩ : Call F) ::
+        ((⟨"UInt64::to_field", [x_tidx], h⟩ : Call F) :: cs1 ++
+        ((⟨Names.«Lists::lookup<&[Field; 64]>», [x_refs, v_tidx], m1⟩ : Call F) :: cs2) ++
         ((⟨"Convert::convert_annotated",
             [x_inner, x_sharing, x_bound, x_refs, x_recur_addrs, x_univs, x_tbl, x_nodes], m2⟩ :
             Call F) :: cs3) ++
-        ((⟨"UInt64::to_field", [x_fidx], m3⟩ : Call F) :: cs4))
+        ((⟨"UInt64::to_field", [x_fidx], m3⟩ : Call F) :: cs4)))
   | Share
       (x_idx x_n p_drop x_s w_tail x_node x_n1 x_variant v_var x_enodes x_k : SourceValue F)
       (m1 m2 m3 m4 m5 : Heap F) (cs1 cs2 cs3 cs4 cs5 : List (Call F))
@@ -1577,7 +1581,23 @@ theorem convert_annotated_obs
     obtain ⟨x_body, _, _, _, rfl, mt3d, ml3e, rfl⟩ := matchListWith_cons_inv ml3d
     obtain rfl := matchPattern_bind_inv mt3d
     obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml3e
-    ca_let_conv_expr d_arm x_kt x_bt m1 cs1 ev_t d1
+    obtain ⟨_, _, _, cs_let, a_l0, ev_let, rfl⟩ := d_arm.call_inv
+    rw [instanceName_plain_some] at ev_let
+    ca_arg_var a_l0 a_l1
+    ca_arg_var a_l1 a_l2
+    ca_arg_var a_l2 a_l3
+    ca_arg_var a_l3 a_l4
+    ca_arg_var a_l4 a_l5
+    ca_arg_var a_l5 a_l6
+    ca_arg_var a_l6 a_l7
+    ca_arg_var a_l7 a_l8
+    ca_arg_var a_l8 a_l9
+    ca_arg_var a_l9 a_l10
+    obtain ⟨rfl, rfl, rfl⟩ := a_l10.nil_inv
+    have d_let := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Convert.convert_annotated_let.lookup
+      (by simp [IxVM_A.Convert.convert_annotated_let, ControlLower.hasControl]) ev_let
+    simp only [IxVM_A.Convert.convert_annotated_let] at d_let
+    ca_let_conv_expr d_let x_kt x_bt m1 cs1 ev_t d1
     ca_let_conv_expr d1 x_kv x_bv m2 cs2 ev_v d2
     ca_let_conv_expr d2 x_kb x_bb m3 cs3 ev_b d3
     ca_let_annot_branch d3 x_ty x_kt x_bt x_nodes m3 x_kt2 x_n1 m4 cs4 br_t d4
@@ -1610,10 +1630,26 @@ theorem convert_annotated_obs
     obtain ⟨x_inner, _, _, _, rfl, mt4c, ml4d, rfl⟩ := matchListWith_cons_inv ml4c
     obtain rfl := matchPattern_bind_inv mt4c
     obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml4d
+    obtain ⟨_, _, _, cs_prj, a_p0, ev_prj, rfl⟩ := d_arm.call_inv
+    rw [instanceName_plain_some] at ev_prj
+    ca_arg_var a_p0 a_p1
+    ca_arg_var a_p1 a_p2
+    ca_arg_var a_p2 a_p3
+    ca_arg_var a_p3 a_p4
+    ca_arg_var a_p4 a_p5
+    ca_arg_var a_p5 a_p6
+    ca_arg_var a_p6 a_p7
+    ca_arg_var a_p7 a_p8
+    ca_arg_var a_p8 a_p9
+    ca_arg_var a_p9 a_p10
+    obtain ⟨rfl, rfl, rfl⟩ := a_p10.nil_inv
+    have d_prj := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Convert.convert_annotated_prj.lookup
+      (by simp [IxVM_A.Convert.convert_annotated_prj, ControlLower.hasControl]) ev_prj
+    simp only [IxVM_A.Convert.convert_annotated_prj] at d_prj
     -- `let type_addr = Lists::lookup(refs, UInt64::to_field(type_ref_idx));`
-    obtain ⟨x_taddr, _, _, _, _, d_lk, mt_lk, d1, rfl⟩ := d_arm.letValue_inv
+    obtain ⟨x_taddr, _, _, _, _, d_lk, mt_lk, d1, rfl⟩ := d_prj.letValue_inv
     obtain ⟨_, _, _, cs2, a_lk0, ev_lk, rfl⟩ := d_lk.call_inv
-    rw [Names.n16119986092388975791] at ev_lk
+    rw [Names.n1601991582551719342] at ev_lk
     ca_arg_var a_lk0 a_lk1
     obtain ⟨v_tidx, _, _, _, _, rfl, d_tf, a_lk2, rfl⟩ := a_lk1.cons_inv
     obtain ⟨_, _, _, cs1, a_tf0, ev_tf, rfl⟩ := d_tf.call_inv
@@ -1655,7 +1691,7 @@ theorem convert_annotated_obs
     exact ConvertAnnotatedPath.Prj _ _ _ _ _ _ _ _
       _ _ _ _ _ _ _ _ ld_e ev_tf ev_lk ev_in ev_ff (by simp [Value.type]) hm_st
       (by simp only [List.append_assoc, List.cons_append, List.nil_append, List.append_nil,
-        instanceName_plain_some, Names.n16119986092388975791])
+        instanceName_plain_some, Names.n1601991582551719342])
   -- Arm 6: Share(idx)
   rcases selectArm_cons_inv sel5 with ⟨mt5, rfl⟩ | ⟨_, sel6⟩
   · obtain ⟨_, hv5, -, ml5⟩ := matchPattern_construct_inv mt5
@@ -1805,11 +1841,11 @@ inductive RawConvExpr (refs recurAddrs : List _root_.Address) (univs : List Ixon
       RawConvExpr refs recurAddrs univs sharing blobs h bound (.sort uIdx)
         (.ptr (.enum Core.kexprEnum) addr)
   | ref {bound addr : Nat} {rIdx : UInt64} {uIdxs : Array UInt64}
-      {a : _root_.Address} {d : Bytes.Address} {ap lsp : SourceValue F} {ls : List Core.KLevel}
+      {a : _root_.Address} {d : Address64} {ap lsp : SourceValue F} {ls : List Core.KLevel}
       (hrIdx : rIdx.toNat < 72057594037927936)
       (href : refs[rIdx.toNat]? = some a)
       (hd : Core.ixAddr d = a)
-      (ra : Bytes.RepAddressRef Core.addrTy h d ap)
+      (ra : RepAddress64Ref Core.addrTy h d ap)
       (hls : uIdxs.toList.mapM (fun i => univs[i.toNat]?.map (Ix.Kernel.Reader.convUniv id)) =
         some ls)
       (rls : RawKLevelList h ls lsp)
@@ -1817,11 +1853,11 @@ inductive RawConvExpr (refs recurAddrs : List _root_.Address) (univs : List Ixon
       RawConvExpr refs recurAddrs univs sharing blobs h bound (.ref rIdx uIdxs)
         (.ptr (.enum Core.kexprEnum) addr)
   | recur {bound addr : Nat} {rIdx : UInt64} {uIdxs : Array UInt64}
-      {a : _root_.Address} {d : Bytes.Address} {ap lsp : SourceValue F} {ls : List Core.KLevel}
+      {a : _root_.Address} {d : Address64} {ap lsp : SourceValue F} {ls : List Core.KLevel}
       (hrIdx : rIdx.toNat < 72057594037927936)
       (hrec : recurAddrs[rIdx.toNat]? = some a)
       (hd : Core.ixAddr d = a)
-      (ra : Bytes.RepAddressRef Core.addrTy h d ap)
+      (ra : RepAddress64Ref Core.addrTy h d ap)
       (hls : uIdxs.toList.mapM (fun i => univs[i.toNat]?.map (Ix.Kernel.Reader.convUniv id)) =
         some ls)
       (rls : RawKLevelList h ls lsp)
@@ -1829,12 +1865,12 @@ inductive RawConvExpr (refs recurAddrs : List _root_.Address) (univs : List Ixon
       RawConvExpr refs recurAddrs univs sharing blobs h bound (.recur rIdx uIdxs)
         (.ptr (.enum Core.kexprEnum) addr)
   | prj {bound addr : Nat} {tIdx fIdx : UInt64} {inner : Ixon.Expr}
-      {a : _root_.Address} {d : Bytes.Address} {ap ip : SourceValue F}
+      {a : _root_.Address} {d : Address64} {ap ip : SourceValue F}
       (htIdx : tIdx.toNat < 72057594037927936)
       (hfIdx : fIdx.toNat < 72057594037927936)
       (href : refs[tIdx.toNat]? = some a)
       (hd : Core.ixAddr d = a)
-      (ra : Bytes.RepAddressRef Core.addrTy h d ap)
+      (ra : RepAddress64Ref Core.addrTy h d ap)
       (rin : RawConvExpr refs recurAddrs univs sharing blobs h bound inner ip)
       (cell : h[addr]? = some (.construct Core.kexprEnum "Proj"
         [ap, .field (fIdx.toNat : F), ip])) :
@@ -1909,13 +1945,13 @@ theorem RawConvExpr.mono {refs recurAddrs : List _root_.Address} {univs : List I
   | var hidx cell => exact .var hidx (ext.getElem?_eq cell)
   | sort huIdx hu rl cell => exact .sort huIdx hu (rl.mono ext) (ext.getElem?_eq cell)
   | ref hrIdx href hd ra hls rls cell =>
-    exact .ref hrIdx href hd (Bytes.repAddressRef_heapMono₂ _ ext ra) hls (rls.mono ext)
+    exact .ref hrIdx href hd (repAddress64Ref_heapMono₂ _ ext ra) hls (rls.mono ext)
       (ext.getElem?_eq cell)
   | recur hrIdx hrec hd ra hls rls cell =>
-    exact .recur hrIdx hrec hd (Bytes.repAddressRef_heapMono₂ _ ext ra) hls (rls.mono ext)
+    exact .recur hrIdx hrec hd (repAddress64Ref_heapMono₂ _ ext ra) hls (rls.mono ext)
       (ext.getElem?_eq cell)
   | prj htIdx hfIdx href hd ra _ cell ih =>
-    exact .prj htIdx hfIdx href hd (Bytes.repAddressRef_heapMono₂ _ ext ra) ih
+    exact .prj htIdx hfIdx href hd (repAddress64Ref_heapMono₂ _ ext ra) ih
       (ext.getElem?_eq cell)
   | str hbIdx href hmem rbs hs cell =>
     exact .str hbIdx href (hsub _ hmem) (Bytes.repByteStream_heapMono₂ _ ext rbs) hs
@@ -1932,12 +1968,12 @@ theorem RawConvExpr.mono {refs recurAddrs : List _root_.Address} {univs : List I
 /-! ## Operational proofs for `convert_expr`, `convert_annotated`, `convert_block`, `convert_root` -/
 
 private theorem addrList_inst_eq :
-    (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol = addressListEnum := by
+    (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol = addressListEnum := by
   decide +kernel
 
 private theorem addrLookup_inst_eq :
-    (Instance.mk "Lists::lookup" [.ptr (.array .field 32)]).symbol =
-      Names.«Lists::lookup<&[Field; 32]>» := by
+    (Instance.mk "Lists::lookup" [.ptr (.array .field 64)]).symbol =
+      Names.«Lists::lookup<&[Field; 64]>» := by
   decide +kernel
 
 private theorem exprList_inst_eq :
@@ -1953,11 +1989,11 @@ private theorem lookup_addr_spec {addrs : List _root_.Address} {listPtr r : Sour
     {idx : UInt64} {h h' : Heap F} {cs : List (Call F)}
     (hidx : idx.toNat < 72057594037927936)
     (hlist : RepList addressListEnum RepIxonAddressRef h addrs listPtr)
-    (ev : ObsFn W Names.«Lists::lookup<&[Field; 32]>» [listPtr, .field (idx.toNat : F)] h r h' cs) :
-    h' = h ∧ ∃ (a : _root_.Address) (d : Bytes.Address),
-      addrs[idx.toNat]? = some a ∧ Core.ixAddr d = a ∧ Bytes.RepAddressRef Core.addrTy h d r := by
+    (ev : ObsFn W Names.«Lists::lookup<&[Field; 64]>» [listPtr, .field (idx.toNat : F)] h r h' cs) :
+    h' = h ∧ ∃ (a : _root_.Address) (d : Address64),
+      addrs[idx.toNat]? = some a ∧ Core.ixAddr d = a ∧ RepAddress64Ref Core.addrTy h d r := by
   rw [← addrLookup_inst_eq] at ev
-  have hlist' : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 32)]).symbol
+  have hlist' : RepList (Instance.mk "Lists::Node" [.ptr (.array .field 64)]).symbol
       RepIxonAddressRef h addrs listPtr := by
     rwa [addrList_inst_eq]
   obtain ⟨⟨a, hget, d, rfl, hd⟩, hh'⟩ := Lib.Lists.lookup_spec ev hlist'
@@ -2040,26 +2076,16 @@ private theorem convert_expr_go (fuel : Nat) :
         ev247, he268, hm278, he304, _⟩ |
       ⟨x_ridx, x_uidxs, v323, m324, _, v338, m347, _, v366, m367, _, m402, ld12, ev357, ev336,
         ev379, he400, hm410, he436, _⟩ |
-      ⟨x_tidx, x_fidx, x_inner, m461, cs471, x_ki, v549, m550, _, v564, m573, _, m598, v611,
-        m621, _, ld12, ev473, ev583, ev562, he596, hm606, ev631, he653, hc654⟩ |
-      ⟨x_tidx, x_fidx, x_inner, m461, cs471, x_ki, x_bi, ld12, ev473, hne655, he663, he677,
-        hc678⟩ |
-      ⟨x_bidx, v691, m692, cs702, v706, m715, cs723, v734, m735, cs745, v756, m757, cs767, m784,
-        ld12, ev725, ev704, ev747, ev769, he782, hm792, he820, hc821⟩ |
-      ⟨x_bidx, v834, m835, cs845, v849, m858, cs866, v877, m878, cs888, v899, m900, cs910, v921,
-        m922, cs932, m949, ld12, ev868, ev847, ev890, ev912, ev934, he947, hm957, he985, hc986⟩ |
+      ⟨x_tidx, x_fidx, x_inner, cs_prj, ld12, ev_prj, hc_prj⟩ |
+      ⟨x_bidx, cs_str, ld12, ev_str, hc_str⟩ |
+      ⟨x_bidx, cs_nat, ld12, ev_nat, hc_nat⟩ |
       ⟨x_f, x_a, m1005, cs1015, x_kf, x_bf, m1080, cs1090, x_ka, x_ba, m1183, ld12, ev1017,
         ev1092, op1170, he1181, hm1191, he1217, hc1218⟩ |
       ⟨x_f, x_a, m1005, cs1015, x_kf, x_bf, m1080, cs1090, x_ka, x_ba, v1154, ld12, ev1017,
         ev1092, op1170, hne1219, he1227, he1241, hc1242⟩ |
       ⟨_, _, m1268, ld12, he1266, hm1276, he1293, _⟩ |
       ⟨_, _, m1320, ld12, he1318, hm1328, he1345, _⟩ |
-      ⟨_, x_ty, x_val, x_body, m1376, cs1386, x_kt, x_bt, m1451, cs1461, x_kv, x_bv, m1526,
-        cs1536, x_kb, x_bb, x1609, m1638, ld12, ev1388, ev1463, ev1538, op1624, op1616, he1636,
-        hm1646, he1680, hc1681⟩ |
-      ⟨_, x_ty, x_val, x_body, m1376, cs1386, x_kt, x_bt, m1451, cs1461, x_kv, x_bv, m1526,
-        cs1536, x_kb, x_bb, v1600, x1609, ld12, ev1388, ev1463, ev1538, op1624, op1616, hne1682,
-        he1690, he1704, hc1705⟩ |
+      ⟨_, x_ty, x_val, x_body, cs_let, ld12, ev_let, hc_let⟩ |
       ⟨x_idx, v1718, m1719, _, v1751, m1754, _, m1789, p1796, _, x_s, w1824, cs1838, ld12,
         ev1731, ev1764, heq1787, ev1804, ld1798, ev1840, hc1889⟩
     · -- Srt
@@ -2110,7 +2136,7 @@ private theorem convert_expr_go (fuel : Nat) :
         have ext_fin := Heap.Extends.snoc m235 (.construct Core.kexprEnum "Const" [v191, v234])
         exact ⟨ext1.trans ext_fin, .ref, _, 0, [], .inl rfl, rfl, .nil,
           (by simp [needsBinderAt, binderFlag]), .const (by simp <;> repeat' constructor), fun _ => .ref hlt href_get hd_eq
-            (Bytes.repAddressRef_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
+            (repAddress64Ref_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
             hls (rls.mono ext_fin) (by simp)⟩
       | sort cell | var cell | recur cell _ | prj cell _ | str cell | nat cell
       | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
@@ -2129,70 +2155,77 @@ private theorem convert_expr_go (fuel : Nat) :
         have ext_fin := Heap.Extends.snoc m367 (.construct Core.kexprEnum "Const" [v323, v366])
         exact ⟨ext1.trans ext_fin, .recur, _, 0, [], .inl rfl, rfl, .nil,
           (by simp [needsBinderAt, binderFlag]), .const (by simp <;> repeat' constructor), fun _ => .recur hlt hrec_get hd_eq
-            (Bytes.repAddressRef_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
+            (repAddress64Ref_heapMono₂ _ (ext1.trans ext_fin) ha_rep)
             hls (rls.mono ext_fin) (by simp)⟩
       | sort cell | var cell | ref cell _ | prj cell _ | str cell | nat cell
       | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
         exact (Core.load_cell_ne cell ld12 (by decide)).elim
-    · -- Prj_n0
-      cases hep with
-      | @prj tIdx fIdx _ _ _ cell valRep =>
-        have hxs := (Core.load_cell cell ld12).2
-        simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨rfl, rfl, rfl⟩
-        have hlen1 : cs471.length ≤ fuel := by
-          rw [hc654] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        obtain ⟨ext1, hpre_in, kp_in, b_in, blobs_in, hb_in, hr_in, hhp_in, hneed_in, hlevels_in, hraw_in⟩ :=
-          ih hlen1 hbound valRep hsh hrefs hrecs hunivs ev473
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr_in
-        obtain ⟨hkp_eq, hb0_eq⟩ := hr_in
-        subst x_ki
-        have hb0 : b_in = 0 := by
-          rcases hb_in with rfl | rfl
-          · rfl
-          · simp only [Nat.cast_one, Value.field.injEq] at hb0_eq
-            exact absurd hb0_eq zero_ne_one
-        obtain ⟨ht_lt, hv564, hm573⟩ :=
-          Lib.u64_to_field_spec (Deserialize.repU64_u64Value m461 tIdx) ev583
-        subst v564 m573
-        obtain ⟨hm550, a, d, href_get, hd_eq, ha_rep⟩ :=
-          lookup_addr_spec ht_lt (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrefs) ev562
-        subst m550
-        obtain ⟨hf_lt, hv611, hm621⟩ :=
-          Lib.u64_to_field_spec (Deserialize.repU64_u64Value m461 fIdx) ev631
-        subst v611 m621; subst m598; subst r h'
-        have ext_fin := Heap.Extends.snoc m461
-          (.construct Core.kexprEnum "Proj" [v549, .field (fIdx.toNat : F), kp_in])
-        have hhp' : HashedPairs calls blobs_in :=
-          hhp_in.sub (by rw [hc654]; intro c hc; simp [hc])
-        exact ⟨ext1.trans ext_fin, .prj hpre_in, _, 0, blobs_in, .inl rfl, rfl, hhp',
-          (by simpa only [needsBinderAt] using hb0.symm.trans hneed_in),
-          .proj (by simp <;> repeat' constructor) (HeapBinderLevels.mono ext_fin hlevels_in), fun _ => .prj ht_lt hf_lt href_get hd_eq
-            (Bytes.repAddressRef_heapMono₂ _ ext_fin ha_rep)
-            ((hraw_in hb0).mono ext_fin (fun _ h => h)) (by simp)⟩
-      | sort cell | var cell | ref cell _ | recur cell _ | str cell | nat cell
-      | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
-        exact (Core.load_cell_ne cell ld12 (by decide)).elim
-    · -- Prj_other
-      cases hep with
-      | prj cell valRep =>
-        have hxs := (Core.load_cell cell ld12).2
-        simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨rfl, rfl, rfl⟩
-        have hlen1 : cs471.length ≤ fuel := by
-          rw [hc678] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        obtain ⟨ext1, hpre_in, kp_in, b_in, blobs_in, hb_in, hr_in, hhp_in, hneed_in, hlevels_in, _⟩ :=
-          ih hlen1 hbound valRep hsh hrefs hrecs hunivs ev473
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr_in
-        obtain ⟨hptr, hbit⟩ := hr_in
-        subst x_ki
-        have hnonzero : (.field (b_in : F) : SourceValue F) ≠ .field 0 :=
-          fun zero => hne655 (hbit.trans zero)
-        subst r h'
-        exact ⟨ext1, .prj hpre_in, _, 1, blobs_in, .inr rfl, rfl,
-          hhp_in.sub (by rw [hc678]; intro c hc; simp [hc]), (by simpa only [needsBinderAt] using binderFlag_nonzero hneed_in hnonzero), hlevels_in, fun h0 => nomatch h0⟩
-      | sort cell | var cell | ref cell _ | recur cell _ | str cell | nat cell
-      | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
-        exact (Core.load_cell_ne cell ld12 (by decide)).elim
+    · -- Prj
+      rcases «Convert::convert_expr_prj».obs ev_prj with
+        ⟨m461, cs471, x_ki, v549, m550, _, v564, m573, _, m598, v611, m621, _,
+          ev473, ev583, ev562, he596, hm606, ev631, he653, hc654⟩ |
+        ⟨m461, cs471, x_ki, x_bi, ev473, hne655, he663, he677, hc678⟩
+      · -- Prj_n0
+        cases hep with
+        | @prj tIdx fIdx _ _ _ cell valRep =>
+          have hxs := (Core.load_cell cell ld12).2
+          simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨rfl, rfl, rfl⟩
+          have hlen1 : cs471.length ≤ fuel := by
+            rw [hc_prj, hc654] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          obtain ⟨ext1, hpre_in, kp_in, b_in, blobs_in, hb_in, hr_in, hhp_in, hneed_in, hlevels_in, hraw_in⟩ :=
+            ih hlen1 hbound valRep hsh hrefs hrecs hunivs ev473
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr_in
+          obtain ⟨hkp_eq, hb0_eq⟩ := hr_in
+          subst x_ki
+          have hb0 : b_in = 0 := by
+            rcases hb_in with rfl | rfl
+            · rfl
+            · simp only [Nat.cast_one, Value.field.injEq] at hb0_eq
+              exact absurd hb0_eq zero_ne_one
+          obtain ⟨ht_lt, hv564, hm573⟩ :=
+            Lib.u64_to_field_spec (Deserialize.repU64_u64Value m461 tIdx) ev583
+          subst v564 m573
+          obtain ⟨hm550, a, d, href_get, hd_eq, ha_rep⟩ :=
+            lookup_addr_spec ht_lt (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrefs) ev562
+          subst m550
+          obtain ⟨hf_lt, hv611, hm621⟩ :=
+            Lib.u64_to_field_spec (Deserialize.repU64_u64Value m461 fIdx) ev631
+          subst v611 m621; subst m598; subst r h'
+          have ext_fin := Heap.Extends.snoc m461
+            (.construct Core.kexprEnum "Proj" [v549, .field (fIdx.toNat : F), kp_in])
+          have hhp' : HashedPairs calls blobs_in :=
+            hhp_in.sub (by rw [hc_prj, hc654]; intro c hc; simp [hc])
+          exact ⟨ext1.trans ext_fin, .prj hpre_in, _, 0, blobs_in, .inl rfl, rfl, hhp',
+            (by simpa only [needsBinderAt] using hb0.symm.trans hneed_in),
+            .proj (by simp <;> repeat' constructor) (HeapBinderLevels.mono ext_fin hlevels_in), fun _ => .prj ht_lt hf_lt href_get hd_eq
+              (repAddress64Ref_heapMono₂ _ ext_fin ha_rep)
+              ((hraw_in hb0).mono ext_fin (fun _ h => h)) (by simp)⟩
+        | sort cell | var cell | ref cell _ | recur cell _ | str cell | nat cell
+        | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
+          exact (Core.load_cell_ne cell ld12 (by decide)).elim
+      · -- Prj_other
+        cases hep with
+        | prj cell valRep =>
+          have hxs := (Core.load_cell cell ld12).2
+          simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨rfl, rfl, rfl⟩
+          have hlen1 : cs471.length ≤ fuel := by
+            rw [hc_prj, hc678] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          obtain ⟨ext1, hpre_in, kp_in, b_in, blobs_in, hb_in, hr_in, hhp_in, hneed_in, hlevels_in, _⟩ :=
+            ih hlen1 hbound valRep hsh hrefs hrecs hunivs ev473
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr_in
+          obtain ⟨hptr, hbit⟩ := hr_in
+          subst x_ki
+          have hnonzero : (.field (b_in : F) : SourceValue F) ≠ .field 0 :=
+            fun zero => hne655 (hbit.trans zero)
+          subst r h'
+          exact ⟨ext1, .prj hpre_in, _, 1, blobs_in, .inr rfl, rfl,
+            hhp_in.sub (by rw [hc_prj, hc678]; intro c hc; simp [hc]), (by simpa only [needsBinderAt] using binderFlag_nonzero hneed_in hnonzero), hlevels_in, fun h0 => nomatch h0⟩
+        | sort cell | var cell | ref cell _ | recur cell _ | str cell | nat cell
+        | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
+          exact (Core.load_cell_ne cell ld12 (by decide)).elim
     · -- Str
+      obtain ⟨v691, m692, cs702, v706, m715, cs723, v734, m735, cs745, v756, m757, cs767, m784,
+        ev725, ev704, ev747, ev769, he782, hm792, he820, hc821⟩ := «Convert::convert_expr_str».obs ev_str
       cases hep with
       | @str bIdx _ cell =>
         have hxs := (Core.load_cell cell ld12).2
@@ -2203,15 +2236,14 @@ private theorem convert_expr_go (fuel : Nat) :
         obtain ⟨hm692, a, d, href_get, hd_eq, ha_rep⟩ := lookup_addr_spec hb_lt hrefs ev704
         subst m692
         obtain ⟨ext_blob, bs, hst, hhashed, hblake⟩ := load_verified_blob_addr ha_rep ev747
-        have hst' : Bytes.RepByteStream Core.byteListEnum m735 bs v734 := by
-          simpa [Stream, byteStreamEnum_eq] using hst
+        have hst' : Bytes.RepByteStream Core.byteListEnum m735 bs v734 := hst
         obtain ⟨hm757, s, hs⟩ := utf8_validate_spec hst' ev769
         subst m757; subst m784; subst r h'
         have ext_fin := Heap.Extends.snoc m735
           (.construct Core.kexprEnum "Lit" [.construct Core.klitEnum "Str" [v734]])
         have hhashed_calls : Hashed calls ⟨bs.toArray⟩ := by
           obtain ⟨cl, hcl, rest⟩ := hhashed
-          exact ⟨cl, by rw [hc821]; simp [hcl], rest⟩
+          exact ⟨cl, by rw [hc_str, hc821]; simp [hcl], rest⟩
         have hhp : HashedPairs calls [(a, ⟨bs.toArray⟩)] := by
           intro p hp
           simp only [List.mem_singleton] at hp; subst hp
@@ -2223,6 +2255,9 @@ private theorem convert_expr_go (fuel : Nat) :
       | app cell _ _ | lam cell _ _ | all cell _ _ | letE cell _ _ _ | share cell =>
         exact (Core.load_cell_ne cell ld12 (by decide)).elim
     · -- Nat
+      obtain ⟨v834, m835, cs845, v849, m858, cs866, v877, m878, cs888, v899, m900, cs910, v921,
+        m922, cs932, m949, ev868, ev847, ev890, ev912, ev934, he947, hm957, he985, hc986⟩ :=
+        «Convert::convert_expr_nat».obs ev_nat
       cases hep with
       | @nat bIdx _ cell =>
         have hxs := (Core.load_cell cell ld12).2
@@ -2233,8 +2268,7 @@ private theorem convert_expr_go (fuel : Nat) :
         obtain ⟨hm835, a, d, href_get, hd_eq, ha_rep⟩ := lookup_addr_spec hb_lt hrefs ev847
         subst m835
         obtain ⟨ext_blob, bs, hst, hhashed, hblake⟩ := load_verified_blob_addr ha_rep ev890
-        have hst' : Bytes.RepByteStream Core.byteListEnum m878 bs v877 := by
-          simpa [Stream, byteStreamEnum_eq] using hst
+        have hst' : Bytes.RepByteStream Core.byteListEnum m878 bs v877 := hst
         obtain ⟨hcanon, hm900⟩ := assert_nat_blob_canonical_spec hst' ev912
         subst m900
         obtain ⟨ext_limbs, limbs, rlimbs, hlast, hval⟩ := bytes_to_limbs_spec hst' ev934
@@ -2243,7 +2277,7 @@ private theorem convert_expr_go (fuel : Nat) :
           (.construct Core.kexprEnum "Lit" [.construct Core.klitEnum "Nat" [v921]])
         have hhashed_calls : Hashed calls ⟨bs.toArray⟩ := by
           obtain ⟨cl, hcl, rest⟩ := hhashed
-          exact ⟨cl, by rw [hc986]; simp [hcl], rest⟩
+          exact ⟨cl, by rw [hc_nat, hc986]; simp [hcl], rest⟩
         have hhp : HashedPairs calls [(a, ⟨bs.toArray⟩)] := by
           intro p hp
           simp only [List.mem_singleton] at hp; subst hp
@@ -2342,118 +2376,124 @@ private theorem convert_expr_go (fuel : Nat) :
       | sort cell | var cell | ref cell _ | recur cell _ | prj cell _ | str cell | nat cell
       | app cell _ _ | lam cell _ _ | letE cell _ _ _ | share cell =>
         exact (Core.load_cell_ne cell ld12 (by decide)).elim
-    · -- Let_n0
-      cases hep with
-      | letE cell tyRep valRep bodyRep =>
-        have hxs := (Core.load_cell cell ld12).2
-        simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨_, rfl, rfl, rfl⟩
-        have hlen1 : cs1386.length ≤ fuel := by
-          rw [hc1681] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        have hlen2 : cs1461.length ≤ fuel := by
-          rw [hc1681] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        have hlen3 : cs1536.length ≤ fuel := by
-          rw [hc1681] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        obtain ⟨ext1, hpre_t, kt, bt, blobs_t, hbt, hrt, hhp_t, hneed_t, hlevels_t, hraw_t⟩ :=
-          ih hlen1 hbound tyRep hsh hrefs hrecs hunivs ev1388
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrt
-        obtain ⟨hkt_eq, hbt_eq⟩ := hrt; subst x_kt x_bt
-        obtain ⟨ext2, hpre_v, kv, bv, blobs_v, hbv, hrv, hhp_v, hneed_v, hlevels_v, hraw_v⟩ :=
-          ih hlen2 hbound (valRep.mono ext1) (RepShareVec.mono ext1 hsh)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrefs)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrecs)
-            (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext1 hunivs) ev1463
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrv
-        obtain ⟨hkv_eq, hbv_eq⟩ := hrv; subst x_kv x_bv
-        have ext12 := ext1.trans ext2
-        obtain ⟨ext3, hpre_b, kb, bb, blobs_b, hbb, hrb, hhp_b, hneed_b, hlevels_b, hraw_b⟩ :=
-          ih hlen3 hbound (bodyRep.mono ext12) (RepShareVec.mono ext12 hsh)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrefs)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrecs)
-            (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext12 hunivs) ev1538
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrb
-        obtain ⟨hkb_eq, hbb_eq⟩ := hrb; subst x_kb x_bb
-        obtain ⟨hbtv0, s12, hs12, hs12_le⟩ := add_zero_one_eq_zero hbt hbv op1624
-        subst x1609
-        simp only [evalBinOp, Except.ok.injEq, Value.field.injEq] at op1616
-        have hs_all0 : s12 = 0 ∧ bb = 0 := by
-          rcases hbb with rfl | rfl
-          · simp only [Nat.cast_zero, add_zero] at op1616
-            exact ⟨(natCast_eq_zero_iff (by omega)).mp op1616, rfl⟩
-          · have hcast : ((s12 : F) + (1 : Nat)) = ((s12 + 1 : Nat) : F) := by push_cast; rfl
-            rw [hcast] at op1616
-            have hz := congrArg ZMod.val op1616
-            rw [val_cast_u56 (by omega), ZMod.val_zero] at hz
-            omega
-        obtain ⟨hbt0, hbv0⟩ := hbtv0 (by rw [hs_all0.1, Nat.cast_zero])
-        subst m1638; subst r h'
-        have ext_fin := Heap.Extends.snoc m1526 (.construct Core.kexprEnum "Let" [kt, kv, kb])
-        have hhp : HashedPairs calls ((blobs_t ++ blobs_v) ++ blobs_b) :=
-          HashedPairs.append
-            (HashedPairs.append
-              (hhp_t.sub (by rw [hc1681]; intro c hc; simp [hc]))
-              (hhp_v.sub (by rw [hc1681]; intro c hc; simp [hc])))
-            (hhp_b.sub (by rw [hc1681]; intro c hc; simp [hc]))
-        exact ⟨((ext1.trans ext2).trans ext3).trans ext_fin, .letE hpre_t hpre_v hpre_b,
-          _, 0, (blobs_t ++ blobs_v) ++ blobs_b, .inl rfl, rfl, hhp,
-          (by simpa only [needsBinderAt] using binderFlag_three_zero hneed_t hneed_v hneed_b hbt0 hbv0 hs_all0.2),
-          .letE (by simp) (HeapBinderLevels.mono ((ext2.trans ext3).trans ext_fin) hlevels_t)
-            (HeapBinderLevels.mono (ext3.trans ext_fin) hlevels_v)
-            (HeapBinderLevels.mono ext_fin hlevels_b), fun _ => .letE
-            ((hraw_t hbt0).mono ((ext2.trans ext3).trans ext_fin)
-              (fun _ hm => List.mem_append_left _ (List.mem_append_left _ hm)))
-            ((hraw_v hbv0).mono (ext3.trans ext_fin)
-              (fun _ hm => List.mem_append_left _ (List.mem_append_right _ hm)))
-            ((hraw_b hs_all0.2).mono ext_fin
-              (fun _ hm => List.mem_append_right _ hm)) (by simp)⟩
-      | sort cell | var cell | ref cell _ | recur cell _ | prj cell _ | str cell | nat cell
-      | app cell _ _ | lam cell _ _ | all cell _ _ | share cell =>
-        exact (Core.load_cell_ne cell ld12 (by decide)).elim
-    · -- Let_other
-      cases hep with
-      | letE cell tyRep valRep bodyRep =>
-        have hxs := (Core.load_cell cell ld12).2
-        simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨_, rfl, rfl, rfl⟩
-        have hlen1 : cs1386.length ≤ fuel := by
-          rw [hc1705] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        have hlen2 : cs1461.length ≤ fuel := by
-          rw [hc1705] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        have hlen3 : cs1536.length ≤ fuel := by
-          rw [hc1705] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
-        obtain ⟨ext1, hpre_t, kt, bt, blobs_t, hbt, hrt, hhp_t, hneed_t, hlevels_t, _⟩ :=
-          ih hlen1 hbound tyRep hsh hrefs hrecs hunivs ev1388
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrt
-        obtain ⟨hkt_eq, hbt_eq⟩ := hrt
-        subst x_kt x_bt
-        obtain ⟨ext2, hpre_v, kv, bv, blobs_v, hbv, hrv, hhp_v, hneed_v, hlevels_v, _⟩ :=
-          ih hlen2 hbound (valRep.mono ext1) (RepShareVec.mono ext1 hsh)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrefs)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrecs)
-            (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext1 hunivs) ev1463
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrv
-        obtain ⟨hkv_eq, hbv_eq⟩ := hrv
-        subst x_kv x_bv
-        have ext12 := ext1.trans ext2
-        obtain ⟨ext3, hpre_b, kb, bb, blobs_b, hbb, hrb, hhp_b, hneed_b, hlevels_b, _⟩ :=
-          ih hlen3 hbound (bodyRep.mono ext12) (RepShareVec.mono ext12 hsh)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrefs)
-            (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrecs)
-            (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext12 hunivs) ev1538
-        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrb
-        obtain ⟨hkb_eq, hbb_eq⟩ := hrb
-        subst x_kb x_bb
-        subst r h'
-        have hhp : HashedPairs calls ((blobs_t ++ blobs_v) ++ blobs_b) :=
-          HashedPairs.append
-            (HashedPairs.append
-              (hhp_t.sub (by rw [hc1705]; intro c hc; simp [hc]))
-              (hhp_v.sub (by rw [hc1705]; intro c hc; simp [hc])))
-            (hhp_b.sub (by rw [hc1705]; intro c hc; simp [hc]))
-        exact ⟨(ext1.trans ext2).trans ext3, .letE hpre_t hpre_v hpre_b,
-          _, 1, (blobs_t ++ blobs_v) ++ blobs_b, .inr rfl, rfl, hhp, (by simpa only [needsBinderAt] using binderFlag_three_nonzero hneed_t hneed_v hneed_b op1624 op1616 hne1682),
-          HeapBinderLevels.mono (ext2.trans ext3) hlevels_t, fun h0 => nomatch h0⟩
-      | sort cell | var cell | ref cell _ | recur cell _ | prj cell _ | str cell | nat cell
-      | app cell _ _ | lam cell _ _ | all cell _ _ | share cell =>
-        exact (Core.load_cell_ne cell ld12 (by decide)).elim
+    · -- Let
+      rcases «Convert::convert_expr_let».obs ev_let with
+        ⟨m1376, cs1386, x_kt, x_bt, m1451, cs1461, x_kv, x_bv, m1526, cs1536, x_kb, x_bb,
+          x1609, m1638, ev1388, ev1463, ev1538, op1624, op1616, he1636, hm1646, he1680, hc1681⟩ |
+        ⟨m1376, cs1386, x_kt, x_bt, m1451, cs1461, x_kv, x_bv, m1526, cs1536, x_kb, x_bb,
+          v1600, x1609, ev1388, ev1463, ev1538, op1624, op1616, hne1682, he1690, he1704, hc1705⟩
+      · -- Let_n0
+        cases hep with
+        | letE cell tyRep valRep bodyRep =>
+          have hxs := (Core.load_cell cell ld12).2
+          simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨_, rfl, rfl, rfl⟩
+          have hlen1 : cs1386.length ≤ fuel := by
+            rw [hc_let, hc1681] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          have hlen2 : cs1461.length ≤ fuel := by
+            rw [hc_let, hc1681] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          have hlen3 : cs1536.length ≤ fuel := by
+            rw [hc_let, hc1681] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          obtain ⟨ext1, hpre_t, kt, bt, blobs_t, hbt, hrt, hhp_t, hneed_t, hlevels_t, hraw_t⟩ :=
+            ih hlen1 hbound tyRep hsh hrefs hrecs hunivs ev1388
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrt
+          obtain ⟨hkt_eq, hbt_eq⟩ := hrt; subst x_kt x_bt
+          obtain ⟨ext2, hpre_v, kv, bv, blobs_v, hbv, hrv, hhp_v, hneed_v, hlevels_v, hraw_v⟩ :=
+            ih hlen2 hbound (valRep.mono ext1) (RepShareVec.mono ext1 hsh)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrefs)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrecs)
+              (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext1 hunivs) ev1463
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrv
+          obtain ⟨hkv_eq, hbv_eq⟩ := hrv; subst x_kv x_bv
+          have ext12 := ext1.trans ext2
+          obtain ⟨ext3, hpre_b, kb, bb, blobs_b, hbb, hrb, hhp_b, hneed_b, hlevels_b, hraw_b⟩ :=
+            ih hlen3 hbound (bodyRep.mono ext12) (RepShareVec.mono ext12 hsh)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrefs)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrecs)
+              (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext12 hunivs) ev1538
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrb
+          obtain ⟨hkb_eq, hbb_eq⟩ := hrb; subst x_kb x_bb
+          obtain ⟨hbtv0, s12, hs12, hs12_le⟩ := add_zero_one_eq_zero hbt hbv op1624
+          subst x1609
+          simp only [evalBinOp, Except.ok.injEq, Value.field.injEq] at op1616
+          have hs_all0 : s12 = 0 ∧ bb = 0 := by
+            rcases hbb with rfl | rfl
+            · simp only [Nat.cast_zero, add_zero] at op1616
+              exact ⟨(natCast_eq_zero_iff (by omega)).mp op1616, rfl⟩
+            · have hcast : ((s12 : F) + (1 : Nat)) = ((s12 + 1 : Nat) : F) := by push_cast; rfl
+              rw [hcast] at op1616
+              have hz := congrArg ZMod.val op1616
+              rw [val_cast_u56 (by omega), ZMod.val_zero] at hz
+              omega
+          obtain ⟨hbt0, hbv0⟩ := hbtv0 (by rw [hs_all0.1, Nat.cast_zero])
+          subst m1638; subst r h'
+          have ext_fin := Heap.Extends.snoc m1526 (.construct Core.kexprEnum "Let" [kt, kv, kb])
+          have hhp : HashedPairs calls ((blobs_t ++ blobs_v) ++ blobs_b) :=
+            HashedPairs.append
+              (HashedPairs.append
+                (hhp_t.sub (by rw [hc_let, hc1681]; intro c hc; simp [hc]))
+                (hhp_v.sub (by rw [hc_let, hc1681]; intro c hc; simp [hc])))
+              (hhp_b.sub (by rw [hc_let, hc1681]; intro c hc; simp [hc]))
+          exact ⟨((ext1.trans ext2).trans ext3).trans ext_fin, .letE hpre_t hpre_v hpre_b,
+            _, 0, (blobs_t ++ blobs_v) ++ blobs_b, .inl rfl, rfl, hhp,
+            (by simpa only [needsBinderAt] using binderFlag_three_zero hneed_t hneed_v hneed_b hbt0 hbv0 hs_all0.2),
+            .letE (by simp) (HeapBinderLevels.mono ((ext2.trans ext3).trans ext_fin) hlevels_t)
+              (HeapBinderLevels.mono (ext3.trans ext_fin) hlevels_v)
+              (HeapBinderLevels.mono ext_fin hlevels_b), fun _ => .letE
+              ((hraw_t hbt0).mono ((ext2.trans ext3).trans ext_fin)
+                (fun _ hm => List.mem_append_left _ (List.mem_append_left _ hm)))
+              ((hraw_v hbv0).mono (ext3.trans ext_fin)
+                (fun _ hm => List.mem_append_left _ (List.mem_append_right _ hm)))
+              ((hraw_b hs_all0.2).mono ext_fin
+                (fun _ hm => List.mem_append_right _ hm)) (by simp)⟩
+        | sort cell | var cell | ref cell _ | recur cell _ | prj cell _ | str cell | nat cell
+        | app cell _ _ | lam cell _ _ | all cell _ _ | share cell =>
+          exact (Core.load_cell_ne cell ld12 (by decide)).elim
+      · -- Let_other
+        cases hep with
+        | letE cell tyRep valRep bodyRep =>
+          have hxs := (Core.load_cell cell ld12).2
+          simp only [List.cons.injEq, and_true] at hxs; rcases hxs with ⟨_, rfl, rfl, rfl⟩
+          have hlen1 : cs1386.length ≤ fuel := by
+            rw [hc_let, hc1705] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          have hlen2 : cs1461.length ≤ fuel := by
+            rw [hc_let, hc1705] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          have hlen3 : cs1536.length ≤ fuel := by
+            rw [hc_let, hc1705] at hfuel; simp only [List.length_cons, List.length_append] at hfuel; omega
+          obtain ⟨ext1, hpre_t, kt, bt, blobs_t, hbt, hrt, hhp_t, hneed_t, hlevels_t, _⟩ :=
+            ih hlen1 hbound tyRep hsh hrefs hrecs hunivs ev1388
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrt
+          obtain ⟨hkt_eq, hbt_eq⟩ := hrt
+          subst x_kt x_bt
+          obtain ⟨ext2, hpre_v, kv, bv, blobs_v, hbv, hrv, hhp_v, hneed_v, hlevels_v, _⟩ :=
+            ih hlen2 hbound (valRep.mono ext1) (RepShareVec.mono ext1 hsh)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrefs)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext1 hrecs)
+              (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext1 hunivs) ev1463
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrv
+          obtain ⟨hkv_eq, hbv_eq⟩ := hrv
+          subst x_kv x_bv
+          have ext12 := ext1.trans ext2
+          obtain ⟨ext3, hpre_b, kb, bb, blobs_b, hbb, hrb, hhp_b, hneed_b, hlevels_b, _⟩ :=
+            ih hlen3 hbound (bodyRep.mono ext12) (RepShareVec.mono ext12 hsh)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrefs)
+              (repList_heapMono₂ _ repIxonAddressRef_heapMono₂ ext12 hrecs)
+              (repList_heapMono₂ _ repUnivPtr_heapMono₂ ext12 hunivs) ev1538
+          simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrb
+          obtain ⟨hkb_eq, hbb_eq⟩ := hrb
+          subst x_kb x_bb
+          subst r h'
+          have hhp : HashedPairs calls ((blobs_t ++ blobs_v) ++ blobs_b) :=
+            HashedPairs.append
+              (HashedPairs.append
+                (hhp_t.sub (by rw [hc_let, hc1705]; intro c hc; simp [hc]))
+                (hhp_v.sub (by rw [hc_let, hc1705]; intro c hc; simp [hc])))
+              (hhp_b.sub (by rw [hc_let, hc1705]; intro c hc; simp [hc]))
+          exact ⟨(ext1.trans ext2).trans ext3, .letE hpre_t hpre_v hpre_b,
+            _, 1, (blobs_t ++ blobs_v) ++ blobs_b, .inr rfl, rfl, hhp, (by simpa only [needsBinderAt] using binderFlag_three_nonzero hneed_t hneed_v hneed_b op1624 op1616 hne1682),
+            HeapBinderLevels.mono (ext2.trans ext3) hlevels_t, fun h0 => nomatch h0⟩
+        | sort cell | var cell | ref cell _ | recur cell _ | prj cell _ | str cell | nat cell
+        | app cell _ _ | lam cell _ _ | all cell _ _ | share cell =>
+          exact (Core.load_cell_ne cell ld12 (by decide)).elim
     · -- Share
       cases hep with
       | @share idx _ cell =>
@@ -3007,7 +3047,7 @@ private theorem convert_annotated_go (fuel : Nat) :
             repList_heapMono₂ _ repBinderNode_heapMono₂ ext_fin hns1, hplt1,
             hhp_in.sub (by rw [hcs]; intro c hc; simp [hc]),
             .prj ht_lt hf_lt href_get hd_eq
-              (Bytes.repAddressRef_heapMono₂ _ (ext3.trans ext_fin) ha_rep)
+              (repAddress64Ref_heapMono₂ _ (ext3.trans ext_fin) ha_rep)
               (hraw_in.mono ext_fin (fun _ hm => hm)) (by simp), ?_⟩
           intro tree represented
           obtain ⟨plan, planned, levels⟩ := trace_in tree represented

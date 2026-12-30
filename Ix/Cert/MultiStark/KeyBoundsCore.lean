@@ -12,7 +12,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.KeyBounds
 
-open CertiFri CertiFri.Fri CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark
 
 /-- **The tensor bound of a system**: the widest matrix and nine openings per circuit need at
 most `32` tensor challenges, and the tallest supported trace under the blowup fits `2^32`
@@ -24,7 +24,7 @@ def tensorKeyOk {F D : Type} (sys : System F D) (d : Nat) : Bool :=
 
 /-- **The claim length of a key**: a claim of `len` words is within CertiFRI's claims bound
 (`max 3 (maxLookupLen k)` words). -/
-def claimLenOk (k : CertiFri.P3.Wire.Key) (len : Nat) : Bool :=
+def claimLenOk (k : Cryptix.CertiFRI.P3.Wire.Key) (len : Nat) : Bool :=
   decide (len ≤ max 3 (Ix.Cert.MultiStark.Pinned.maxLookupLen k))
 
 /-- **The quotient domain of a system at heights up to `2^h`**: every circuit's quotient domain,

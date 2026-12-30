@@ -276,9 +276,14 @@ structure ProgWF (I : Input) : Prop where
     {rules : List Src.Rule} {ty : Src.Term} {w : Src.PropWhen} {srcs : List Src.FieldSrc},
     I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
     I.recKind.get? r = some (.subsingleton w srcs) → 0 < nmin
+  /-- `Decidable.isFalse`/`isTrue` is either a constructor at index 0/1
+  (Lean ≤ 4.36) or a safe definition wrapper (Lean ≥ 4.37, where `Decidable`
+  is a structure wrapping `Bool`). -/
   decIsFalse : ∀ {c : CId}, I.known.decIsFalse = some c →
-    ∃ sf lv D np nf ty, I.decl? c = some (.ctor sf lv D 0 np nf ty)
+    (∃ sf lv D np nf ty, I.decl? c = some (.ctor sf lv D 0 np nf ty)) ∨
+    (∃ lv ty v, I.decl? c = some (.defn .defn .safe lv ty v))
   decIsTrue : ∀ {c : CId}, I.known.decIsTrue = some c →
-    ∃ sf lv D np nf ty, I.decl? c = some (.ctor sf lv D 1 np nf ty)
+    (∃ sf lv D np nf ty, I.decl? c = some (.ctor sf lv D 1 np nf ty)) ∨
+    (∃ lv ty v, I.decl? c = some (.defn .defn .safe lv ty v))
 
 end IxCC.Lam.Erase.Proof

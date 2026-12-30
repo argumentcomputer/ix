@@ -59,13 +59,21 @@ def k_infer := aiur_fn⟦
 
 def k_infer_rebase := aiur_fn⟦
   fn k_infer_rebase(rc: KernelRoles::RoleCtx, e: KernelTypes::KExpr, types: Lists::List<KernelTypes::KExpr>, base: Field) -> KernelTypes::KExpr {
-      let g = KernelSubst::lbr_min(KernelSubst::expr_glb(e, 0), Lists::length(types));
-      match g {
-        0 => {  k_infer_core(rc, e, KernelSubst::ctx_trim(types, base)) } ,
+      match base {
+        1 => {  k_infer_core(rc, e, KernelSubst::ctx_trim(types, 1)) } ,
         _ => {
-          let t = k_infer_core(rc, KernelSubst::expr_lower(e, g, 0),
-                      KernelSubst::ctx_trim(Lists::drop(types, g), base - g));
-          KernelSubst::expr_lift(t, g, 0) } ,
+          match KernelSubst::expr_glb(e, 0) {
+            0 => {  k_infer_core(rc, e, KernelSubst::ctx_trim(types, base)) } ,
+            ge => {
+              let g = KernelSubst::lbr_min(ge, Lists::length(types));
+              match g {
+                0 => {  k_infer_core(rc, e, KernelSubst::ctx_trim(types, base)) } ,
+                _ => {
+                  let t = k_infer_core(rc, KernelSubst::expr_lower(e, g, 0),
+                              KernelSubst::ctx_trim(Lists::drop(types, g), base - g));
+                  KernelSubst::expr_lift(t, g, 0) } ,
+              } } ,
+          } } ,
       }
     }
 ⟧

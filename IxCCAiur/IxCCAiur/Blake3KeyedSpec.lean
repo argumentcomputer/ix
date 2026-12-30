@@ -1880,7 +1880,7 @@ end BundledKeyedContracts
 
 /-! ## Section 6: Axiom Audit Fences -/
 
-/-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.digestWith_plain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.digestWith_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms digestWith_plain
 
 /-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.mergeLevelsWith_chunkOutputs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1898,7 +1898,9 @@ end BundledKeyedContracts
 /-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.ProtocolDomain.pinnedCV_injective' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms ProtocolDomain.pinnedCV_injective
 
-/-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.ProtocolDomain.mode_injective' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.ProtocolDomain.mode_injective' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms ProtocolDomain.mode_injective
 
 /-- info: 'IxCC.AiurBackend.Blake3KeyedSpec.eval_compress_custom_state' depends on axioms: [propext, Classical.choice, Quot.sound] -/

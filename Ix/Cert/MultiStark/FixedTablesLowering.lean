@@ -31,7 +31,7 @@ a map names, up to the row count of its input table, to have the width of its ta
 
 namespace Ix.Cert.MultiStark.FixedTables
 
-open CertiFri.P3 (Goldilocks)
+open Cryptix.CertiFRI.P3 (Goldilocks)
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 
 /-! ## The map metadata of a bytecode program -/

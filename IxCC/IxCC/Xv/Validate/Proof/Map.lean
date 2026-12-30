@@ -69,6 +69,7 @@ def Inst.map (f : α → β) : Inst α → Inst β
   | .vec16 vop dst s1 s2 => .vec16 vop (dst.map f) (s1.map (Amode.map f)) (s2.map (Amode.map f))
   | .vec vi => .vec (vi.map f)
   | .call g args rets => .call g (args.map f) (rets.map f)
+  | .externCall k args rets => .externCall k (args.map f) (rets.map f)
 
 /-- An operand with its register renamed. -/
 def opMap (f : α → β) (o : Operand α) : Operand β := ⟨f o.v, o.kind, o.pos, o.con⟩
@@ -349,6 +350,7 @@ theorem Inst.operands_map (f : α → β) (i : Inst α) :
       simp [Inst.map, Inst.operands, VecInst.map, VecInst.operands, Amode.regs_map,
         useAt, defAt, opMap, List.map_map, Function.comp_def]
   | call g args rets => simp [Inst.map, Inst.operands, conUses_map, conDefs_map]
+  | externCall k args rets => simp [Inst.map, Inst.operands, conUses_map, conDefs_map]
 
 /-! ## Substitution commutes with renaming -/
 
@@ -494,6 +496,9 @@ theorem Inst.substitute_map (g : σ → γ) (i : Inst α) (ls : List σ) :
   | call f args rets =>
     by_cases h : ls.length = args.length + rets.length <;>
       simp [Inst.substitute, Inst.map, h, List.map_take, List.map_drop]
+  | externCall k args rets =>
+    by_cases h : ls.length = args.length + rets.length <;>
+      simp [Inst.substitute, Inst.map, h, List.map_take, List.map_drop]
 
 /-! ## What substitution consumes -/
 
@@ -514,6 +519,7 @@ def Inst.consumed : Inst α → List α
   | .vec16 _ dst s1 s2 => dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []
   | .vec vi => vi.consumed
   | .call _ args rets => args ++ rets
+  | .externCall _ args rets => args ++ rets
 
 theorem Amode.substitute_eq {a : Amode α} {ls : List σ} {a' : Amode σ} {rest : List σ}
     (h : a.substitute ls = some (a', rest)) : a'.regs ++ rest = ls ∧ a'.regs.length = a.regs.length ∧
@@ -749,6 +755,14 @@ theorem Inst.substitute_consumed {i : Inst α} {ls : List σ} {i' : Inst σ}
       simp only [beq_iff_eq] at hl
       simp [Inst.consumed, hl]
     · simp at h
+  | externCall k args rets =>
+    simp only [Inst.substitute] at h
+    split at h
+    · rename_i hl
+      cases h
+      simp only [beq_iff_eq] at hl
+      simp [Inst.consumed, hl]
+    · simp at h
 
 theorem Amode.substitute_self (a : Amode α) (rest : List α) :
     a.substitute (a.regs ++ rest) = some (a, rest) := by
@@ -826,6 +840,7 @@ theorem Inst.substitute_self (i : Inst α) : i.substitute i.consumed = some i :=
       simp [Inst.substitute, Inst.consumed, VecInst.substitute, VecInst.consumed, h0, guard]
     | _ => simp [Inst.substitute, Inst.consumed, VecInst.substitute, VecInst.consumed, guard]
   | call f args rets => simp [Inst.substitute, Inst.consumed]
+  | externCall k args rets => simp [Inst.substitute, Inst.consumed]
 
 /-- An instruction and its substitution are the two projections of one
 instruction over pairs, whose operands pair each original operand with its

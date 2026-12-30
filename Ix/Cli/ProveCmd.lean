@@ -94,6 +94,7 @@ def runProveEnvCmd (p : Cli.Parsed) : IO UInt32 := do
       try
         let setup ← Ix.Cli.CompressCmd.preflight p opts
         Ix.Cli.CompressCmd.checkTiling2Bundle opts
+        Ix.Cli.CompressCmd.checkCertiWhirCompressAdmissible p false
         IO.eprintln s!"Compression will use {setup}."
         pure (some opts)
       catch e =>

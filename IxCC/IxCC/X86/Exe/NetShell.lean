@@ -837,7 +837,7 @@ theorem netShell_syscall_blocks_confined (kind : NetKind) (cfg : NetServerConfig
 /-! ## Standalone ELF64 Frame & Certified Emitter -/
 
 private def netShellProvenance : ELF.Provenance :=
-  .ixir2 ⟨⟨Array.replicate 32 0x5c⟩, by decide⟩
+  .ixir2 ⟨⟨Array.replicate 64 0x5c⟩, by decide⟩
 
 /-- Minimal dummy ELF64 object (zero relocations, zero exports required) carrying a fixed
 provenance note for self-contained `NetShell` standalone executables. -/

@@ -27,7 +27,7 @@ namespace MultiStarkSource.Aggregate.Field
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open Ix.Cert.MultiStark (K)
-open CertiFri.P3 (Fp3Model)
+open Cryptix.CertiFRI.P3 (Fp3Model)
 
 /-- An extension element as a value: its three coefficients. -/
 def egV (x : K) : SourceValue F :=

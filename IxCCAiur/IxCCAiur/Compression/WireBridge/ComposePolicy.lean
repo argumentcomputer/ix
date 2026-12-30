@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.WireBridge.Compose
 import IxCCAiur.Compression.WireBridge.BatchRows
-import CertiFriProofs.P3.WireRoundTrip
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 
 /-! # Ix's batch checks, from the bytes (`WireBridge.ComposePolicy`)
 
@@ -27,7 +27,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## The messages -/
 

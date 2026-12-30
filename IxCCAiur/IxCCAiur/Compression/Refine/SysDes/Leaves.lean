@@ -239,7 +239,7 @@ theorem le8_split (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
 
 /-- The mirror's canonical reader on eight bytes of a canonical word. -/
 theorem readGlCanonical_bytes {b0 b1 b2 b3 b4 b5 b6 b7 : UInt8} (l : List UInt8)
-    (hlt : le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order) :
+    (hlt : le8 b0 b1 b2 b3 b4 b5 b6 b7 < Cryptix.CertiFRI.P3.Goldilocks.order) :
     readGlCanonical (ofBytes (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l)) =
       { ok := 1, val := le8 b0 b1 b2 b3 b4 b5 b6 b7, rest := ofBytes l } := by
   have hv : glValBytes (wordOf b0 b1 b2 b3 b4 b5 b6 b7) = le8 b0 b1 b2 b3 b4 b5 b6 b7 := by
@@ -253,7 +253,7 @@ theorem read_field_step_big {l : List UInt8} {s x s' : SourceValue F} {h m : Hea
     m = h ∧ ∃ b0 b1 b2 b3 b4 b5 b6 b7 l',
       l = b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l' ∧
       65535 < le8 b0 b1 b2 b3 b4 b5 b6 b7 ∧
-      le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order ∧
+      le8 b0 b1 b2 b3 b4 b5 b6 b7 < Cryptix.CertiFRI.P3.Goldilocks.order ∧
       x = natV (le8 b0 b1 b2 b3 b4 b5 b6 b7) ∧ Stream h l' s' := by
   obtain ⟨m1, _, xu, xj, vlt, m2, _, v, m3, xa6, t7, m6, xa5, t6, m5, xa4, t5, m4, xa3, t4, m3b,
     t2, t3, m2b, _, u2, _, u3, _, u4, _, u5, _, u6, _, u7, viz, miz, _, vval, mval, _,
@@ -302,7 +302,7 @@ theorem read_field_step {l : List UInt8} {s x s' : SourceValue F} {h m : Heap F}
     (ev : ObsFn W "SystemDeserialize::read_field" [s] h (.tuple [x, s']) m cs) :
     m = h ∧ ∃ b0 b1 b2 b3 b4 b5 b6 b7 l',
       l = b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l' ∧
-      le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order ∧
+      le8 b0 b1 b2 b3 b4 b5 b6 b7 < Cryptix.CertiFRI.P3.Goldilocks.order ∧
       x = natV (le8 b0 b1 b2 b3 b4 b5 b6 b7) ∧ Stream h l' s' := by
   obtain ⟨hm, b0, b1, b2, b3, b4, b5, b6, b7, l', hl, _, hlt, hx, q⟩ := read_field_step_big hs ev
   exact ⟨hm, b0, b1, b2, b3, b4, b5, b6, b7, l', hl, hlt, hx, q⟩

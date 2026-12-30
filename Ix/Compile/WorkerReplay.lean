@@ -91,7 +91,7 @@ theorem runBlock_success (left right : CompileEnv) (same : SameInputs left right
 /-- Inputs that stay fixed while the driver publishes blocks. -/
 structure FixedInput where
   env : Ix.Environment
-  sharingLimits : Ix.Sharing.Exact.Limits
+  sharingLimits : Limits
 
 def FixedInput.ofEnv (env : CompileEnv) : FixedInput := ⟨env.env, env.sharingLimits⟩
 
@@ -156,12 +156,16 @@ def memberSetDec {α : Type} [BEq α] [Hashable α] [DecidableEq α]
     cases equal
     exact same ⟨rfl, rfl⟩
 
+/-- Monomorphic pointer-confirmed equality for `Ix.Set Ix.Name`. -/
+@[inline] def memberSetPtrDec (left right : Ix.Set Ix.Name) : Decidable (left = right) :=
+  withPtrEqDecEq (@withPtrEq (Ix.Set Ix.Name)) (fun _ _ _ _ => rfl) left right
+    (fun _ => memberSetDec left right)
+
 /-- Exact source identity and successful read-frame checks justify reuse.
 Every failure or mismatch reruns the original worker against this wave. -/
 def checkedOutcome (input : FixedInput) (actual : CompileEnv) (key : Ix.Name)
     (members : Ix.Set Ix.Name) (candidate : Candidate input) : AuxBlockOutcome :=
-  letI : DecidableEq (Ix.Set Ix.Name) := fun left right =>
-    withPtrEqDecEq left right (fun _ => memberSetDec left right)
+  letI : DecidableEq (Ix.Set Ix.Name) := memberSetPtrDec
   if candidate.key = key then
     if candidate.members = members then
       match candidate.compiled with
@@ -231,7 +235,7 @@ def initialReady (blocks : Ix.CondensedBlocks) (sched : FoldSchedule) (st : Fold
           if !auxDependencyReady blocks.lowLinks.contains st.acc.cenv st.settled name then return false
         return true
       if valid then ready := ready.push (blockKey rep all, rep, all)
-  return ready.qsort fun a b => Ix.nameCompare a.1 b.1 == .lt
+  return ready.qsort fun a b => nameLtFast a.1 b.1
 
 /-- Only the counters predict future work. Readiness and settlement of the
 real driver remain authoritative; predictions may miss and then fall back. -/
@@ -250,7 +254,7 @@ def predictedNext (blocks : Ix.CondensedBlocks) (sched : FoldSchedule)
             next := next.push (blockKey waiter members, waiter, members)
         | some count => unmet := unmet.insert waiter (count - 1)
         | none => pure ()
-  return (unmet, next.qsort fun a b => Ix.nameCompare a.1 b.1 == .lt)
+  return (unmet, next.qsort fun a b => nameLtFast a.1 b.1)
 
 /-- A few source-dependency levels, with a fixed extra-result budget. -/
 structure WindowConfig where
@@ -777,7 +781,7 @@ theorem foldWaves_eq_windowed : @foldWaves = @foldWavesWindowed := by
 publication, finalization and returned environment are the original driver's. -/
 def compileEnvFoldWindowedWith (config : WindowConfig) (env : Ix.Environment)
     (blocks : Ix.CondensedBlocks) (dbg : Bool := false)
-    (sharingLimits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (sharingLimits : Limits := compilerSharingLimits)
     (width : Nat := foldWaveTasks) : Except String (Ixon.Env × Nat × CompileEnv) := do
   if let some message := missingBlockRefs? blocks then throw message
   validateInductiveFlags env
@@ -791,7 +795,7 @@ def compileEnvFoldWindowedWith (config : WindowConfig) (env : Ix.Environment)
   return (artifact, bytes, { final with env })
 
 theorem compileEnvFoldWindowedWith_eq (config : WindowConfig) (env : Ix.Environment)
-    (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Ix.Sharing.Exact.Limits) (width : Nat) :
+    (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Limits) (width : Nat) :
     compileEnvFoldWindowedWith config env blocks dbg sharingLimits width =
       compileEnvFold env blocks dbg sharingLimits width := by
   unfold compileEnvFoldWindowedWith compileEnvFold
@@ -799,7 +803,7 @@ theorem compileEnvFoldWindowedWith_eq (config : WindowConfig) (env : Ix.Environm
   rfl
 
 def compileEnvFoldWindowed (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
-    (dbg : Bool := false) (sharingLimits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (dbg : Bool := false) (sharingLimits : Limits := compilerSharingLimits)
     (width : Nat := foldWaveTasks) : Except String (Ixon.Env × Nat × CompileEnv) :=
   compileEnvFoldWindowedWith {} env blocks dbg sharingLimits width
 

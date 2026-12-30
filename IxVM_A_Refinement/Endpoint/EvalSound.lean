@@ -674,7 +674,7 @@ private theorem eval_nf_mutual (c : ScopedCtx) (hc : ScopedCoreFacts c) :
           refine ⟨ext1.trans ext2, .proj (c.κ (ixAddr a)) (ZMod.val i) E₀', ?_, ?_⟩
           · rw [hr]
             exact @Tm.proj c.κ d Γ h' 0 m162.length x_addr v146 a i E₀' hres hperm hcell_proj
-              (Bytes.repAddressRef_heapMono₂ addrTy (ext1.trans ext2) ha) (hE₀'.mono ext2)
+              (repAddress64Ref_heapMono₂ addrTy (ext1.trans ext2) ha) (hE₀'.mono ext2)
           · intro E₂ hsem
             cases hsem with
             | proj hsemE =>
@@ -1289,9 +1289,9 @@ private theorem check_block_member_kinds_load {blk : _root_.Address}
 standalone `.defn` record or a definition-projection `.dPrj` record (and in the `.dPrj` case,
 ran `KernelCheck::check_block_member_kinds` on the parent block). -/
 private theorem get_ci_evalBody_record_shape
-    {a : Bytes.Address} {x_addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    {a : Address64} {x_addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     {tag : String} {vs : List (SourceValue F)}
-    (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+    (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h ptr h' cs)
     (hld : loadValue h' ptr = .ok (.construct kciEnum tag vs))
     (htag : IsEvalBodyTag tag) :
@@ -1632,9 +1632,9 @@ theorem eval_output_seed_facts {output : _root_.Address}
     subst m185
     have ext_nil : Heap.Extends m2 m213 := by rw [hm213]; exact Heap.Extends.snoc m2 _
     have hrecs : List.RepList Deserialize.addressListEnum Ingress.RepIxonAddressRef m213 []
-        (.ptr (.enum Obs.Names.«Lists::Node<&[Field; 32]>») m2.length) := by
+        (.ptr (.enum Obs.Names.«Lists::Node<&[Field; 64]>») m2.length) := by
       rw [Ingress.addressListEnum_eq, hm213]
-      exact Lib.rep_store_nil (en := Obs.Names.«Lists::Node<&[Field; 32]>») m2
+      exact Lib.rep_store_nil (en := Obs.Names.«Lists::Node<&[Field; 64]>») m2
     obtain ⟨ext_tbl, tree, built, represented, _, htbl⟩ :=
       Ingress.binder_table_data_bounded_spec
         (hbd.mono Deserialize.repBinderBlock_heapMono₂ ext_nil) hbd32 ev238
@@ -1777,7 +1777,7 @@ theorem run_eval_sound
     (hin : BaseSeams.addr h x_in input)
     (hout : BaseSeams.addr h x_out output)
     (ev : ObsFn Obs.W "KernelEval::run_eval"
-      [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
+      [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []]
       h r h' cs_re) :
     EvalSoundConclusion.{u} callsA t R envT input output := by
   cases Obs.«KernelEval::run_eval».obs ev with
@@ -2473,13 +2473,8 @@ def InScopeEval : Ix.Claim → Prop
   | _ => False
 
 private theorem es_blake3Pure_hash_size (b : ByteArray) :
-    (Address.blake3Pure b).hash.size = 32 := by
-  cases b with
-  | mk arr =>
-    have h := Ingress.blake3Pure_eq arr.toList
-    simp only [Array.toArray_toList] at h
-    rw [h]
-    exact (Blake3.Pure.digest arr.toList).size_toArray
+    (Address.blake3Pure b).hash.size = 64 :=
+  Cryptix.CertiBlake2b.Digest64.toBytes_size _
 
 set_option linter.unusedSimpArgs false in
 private theorem es_getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : Nat}
@@ -2616,7 +2611,7 @@ theorem verify_claim_decode_eval_spec
       BaseSeams.addr h₁ x_in input ∧
       BaseSeams.addr h₁ x_out output ∧
       ObsFn Obs.W "KernelEval::run_eval"
-        [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
+        [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []]
         h₁ v_re h₂ cs_re ∧
       (∀ cl ∈ cs_re, cl ∈ calls) := by
   obtain ⟨cs_run, ev_run, hc_top⟩ := Obs.«IxVM::verify_claim».obs ev
@@ -2647,7 +2642,7 @@ theorem verify_claim_decode_eval_spec
   obtain ⟨rfl, rfl, rfl⟩ := a_read3.nil_inv
   obtain rfl := matchPattern_bind_inv mt_read
   obtain ⟨_, rawBytes, hraw_lt, -, hst_raw⟩ := Ingress.read_finite_byte_stream_spec ev_read
-  -- 3. `let h = Blake3::hash(bytes);`
+  -- 3. `let h = B2M16::hash(bytes);`
   obtain ⟨x_h, m_hash, bs_hash, c_hash, c3, d_hash, mt_hash, d3, rfl⟩ := d2.letValue_inv
   obtain ⟨_, _, _, cs_hash, a_hash, ev_hash, rfl⟩ := d_hash.call_inv
   rw [instanceName_plain_some] at ev_hash
@@ -2655,11 +2650,10 @@ theorem verify_claim_decode_eval_spec
   obtain ⟨l_h0, rfl, rfl⟩ := d_h0.var_inv; simp at l_h0; subst l_h0
   obtain ⟨rfl, rfl, rfl⟩ := a_hash1.nil_inv
   obtain rfl := matchPattern_bind_inv mt_hash
-  obtain ⟨ext_hash, rfl, hcv_raw⟩ :=
-    Ingress.hash_digest_spec hst_raw (Ingress.native_of_lt hraw_lt) ev_hash
+  obtain ⟨ext_hash, rfl⟩ := Ingress.b2m16_hash_spec hst_raw (by omega) ev_hash
   have hhashed_raw : Hashed calls ⟨rawBytes.toArray⟩ :=
     Ingress.hashed_of_call (hsub_run _ (by simp [instanceName_plain_some])) hst_raw
-  -- 4. `assert_eq!(Blake3::pack_digest(h), digest, ...);`
+  -- 4. `assert_eq!(B2M16::pack_digest(h), digest, ...);`
   obtain ⟨_, m_eq1, bs_eq1, c_eq1, c4, d_eq1, mt_eq1, d4, rfl⟩ := d3.letValue_inv
   obtain ⟨_, a_eq1, ap_eq1⟩ := d_eq1.builtin_inv
   obtain ⟨v_pd, _, m_pd, _, _, rfl, d_pd, a_eq1', rfl⟩ := a_eq1.cons_inv
@@ -2673,18 +2667,17 @@ theorem verify_claim_decode_eval_spec
   obtain ⟨rfl, rfl, rfl⟩ := a_eq1''.nil_inv
   obtain ⟨heq_pd, rfl⟩ := Builtin.assertEq_inv ap_eq1
   obtain rfl := matchPattern_wildcard_inv mt_eq1
-  obtain ⟨hv_pd, rfl⟩ := Claim.pack_digest_spec ev_pd
-  rw [hv_pd, hcv_raw] at heq_pd
-  have hblk_eq : Address.blake3Pure ⟨rawBytes.toArray⟩ = Address.blake3Pure bytes := by
-    apply Claim.packDigest_inj (es_blake3Pure_hash_size _) (es_blake3Pure_hash_size _)
+  obtain ⟨hv_pd, rfl⟩ := Ingress.b2m16_pack_digest_spec ev_pd
+  rw [hv_pd] at heq_pd
+  have hpk_eq : packDigest (Address.blake3Pure ⟨rawBytes.toArray⟩) =
+      packDigest (Address.blake3Pure bytes) := by
     have hp := Claim.digestValue_inj heq_pd
     rw [← hpack] at hp
-    rw [Ingress.blake3Pure_eq]
     exact hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inl ⟨Address.blake3Pure bytes, bytes, ⟨rawBytes.toArray⟩,
-      .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, hblk_eq⟩)
+    exact .inl (.inr (.inr (.inr ⟨bytes, ⟨rawBytes.toArray⟩,
+      .inl (by simp), hhashed_raw, heq_bytes, hpk_eq⟩)))
   rw [← heq_bytes] at hde
   have hget_top : ∃ st_end,
       Ix.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok (.eval ctx input output none) st_end := by
@@ -2712,7 +2705,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_s0
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_tagn2
   obtain ⟨rfl, tag, n1, restPtr1, hok_tag, hs_n1, htagn_tup⟩ :=
-    TagN.getTagN4_refines_at (i := 0) (by simpa using Ingress.Stream.mono ext_hash hst_raw) ev_tagn.erase
+    TagN.getTagN4_refines_at (i := 0) (by simpa using Ingress.Stream64.mono ext_hash hst_raw) ev_tagn.erase
   simp only [Nat.zero_add] at hok_tag hs_n1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htagn_tup
   obtain ⟨rfl, rfl⟩ := htagn_tup
@@ -2785,7 +2778,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_xs1
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_fmt2
   obtain ⟨rfl, fmtByte, restFmt, _, hcons_fmt, hs_fmt, htup_fmt⟩ :=
-    Deserialize.readByte_refines (Ingress.Stream.mono (ext_eq2.trans ext_eq3) hs_n1) ev_fmt.erase
+    Deserialize.readByte_refines (Ingress.Stream64.mono (ext_eq2.trans ext_eq3) hs_n1) ev_fmt.erase
   injection htup_fmt with htup_fmt'; simp only [List.cons.injEq, and_true] at htup_fmt'
   obtain ⟨rfl, rfl⟩ := htup_fmt'
   obtain ⟨hu8_fmt, hdrop_fmt, -⟩ := Deserialize.getU8_of_drop_cons hcons_fmt
@@ -2809,7 +2802,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_xs2
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_val2
   obtain ⟨rfl, valByte, restVal, _, hcons_val, hs_val, htup_val⟩ :=
-    Deserialize.readByte_refines (Ingress.Stream.mono ext_eq4 hs_fmt) ev_val.erase
+    Deserialize.readByte_refines (Ingress.Stream64.mono ext_eq4 hs_fmt) ev_val.erase
   injection htup_val with htup_val'; simp only [List.cons.injEq, and_true] at htup_val'
   obtain ⟨rfl, rfl⟩ := htup_val'
   obtain ⟨hu8_val, hdrop_val, -⟩ := Deserialize.getU8_of_drop_cons hcons_val
@@ -2836,7 +2829,7 @@ theorem verify_claim_decode_eval_spec
   obtain ⟨_, _, _, _, _, rfl, d_sc0, a_sc1, rfl⟩ := a_scrut.cons_inv
   obtain ⟨l_sc0, rfl, rfl⟩ := d_sc0.var_inv; simp at l_sc0; subst l_sc0
   obtain ⟨rfl, rfl, rfl⟩ := a_sc1.nil_inv
-  obtain ⟨hv_scrut, hm_scrut⟩ := Ingress.u8_toField ev_scrut
+  obtain ⟨hv_scrut, hm_scrut⟩ := Ingress.u8_toField_ix ev_scrut
   subst v_scrut m_scrut
   have hsub_arm : ∀ cl ∈ c_arm, cl ∈ calls := fun cl hcl =>
     hsub_run cl (by simp [hcl])
@@ -2871,7 +2864,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_bind_inv mt_xs3
   obtain ⟨rfl, rfl⟩ := matchListWith_nil_inv ml_ctx3
   obtain ⟨ext_ctx, ctx₀, kCtx, _, _, _, hget_ctx, htup_ctx, haddr_bind, hax_none, hs_ctx⟩ :=
-    Claim.get_claim_context_spec (Ingress.Stream.mono ext_eqv hs_val) ev_ctx
+    Claim.get_claim_context_spec (Ingress.Stream64.mono ext_eqv hs_val) ev_ctx
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_ctx
   obtain ⟨rfl, rfl, rfl⟩ := htup_ctx
   -- `let rc = KernelRoles::load_role_ctx(binding, 3, axioms);`
@@ -2951,7 +2944,7 @@ theorem verify_claim_decode_eval_spec
   -- Align `Claim.getPayload 3 valByte` with the decoded fields
   have ext_rc0 := ev_rc.heap_extends
   obtain ⟨ext_in, hlen_in, _, _, htup_in, haddr_in, hs_in⟩ :=
-    Deserialize.getAddress_refines (Ingress.Stream.mono ext_rc0 hs_ctx) ev_in.erase
+    Deserialize.getAddress_refines (Ingress.Stream64.mono ext_rc0 hs_ctx) ev_in.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_in
   obtain ⟨rfl, rfl⟩ := htup_in
   rw [List.drop_drop] at hs_in
@@ -2990,8 +2983,8 @@ theorem verify_claim_decode_eval_spec
     subst hopt_asm
     refine .inr ⟨_, m_re, x_rc, x_input, x_output, v_re, cs_re,
       hrc_rep.mono (ext_in.trans (ext_out.trans ext_asm)),
-      ⟨_, Bytes.repAddressRef_heapMono₂ addrTy (ext_out.trans ext_asm) haddr_in, hin_eq⟩,
-      ⟨_, Bytes.repAddressRef_heapMono₂ addrTy ext_asm haddr_out, hout_eq⟩,
+      ⟨_, repAddress64Ref_heapMono₂ addrTy (ext_out.trans ext_asm) haddr_in, hin_eq⟩,
+      ⟨_, repAddress64Ref_heapMono₂ addrTy ext_asm haddr_out, hout_eq⟩,
       ev_re,
       fun cl hcl => hsub_arm cl (by simp [instanceName_plain_some, hcl])⟩
   · exact absurd (Value.field.inj h34) (by decide)
@@ -3087,7 +3080,7 @@ private theorem eval_topWalkCore_of_run_eval
     (hin : BaseSeams.addr h₁ x_in input)
     (hout : BaseSeams.addr h₁ x_out output)
     (ev_re : ObsFn Obs.W "KernelEval::run_eval"
-      [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
+      [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 64]>» "None" []]
       h₁ v_re h₂ cs_re)
     (hni_in : ∀ raw c, Hashed callsA raw → Address.blake3Pure raw = input →
       Ixon.deConstant raw = .ok c → (∀ ax, c.info ≠ .axio ax) → ¬ InertAt t input)

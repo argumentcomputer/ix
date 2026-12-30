@@ -2320,6 +2320,62 @@ index pair (`@[inline]` as `memoEI`). -/
         { st with defeqC := mp.insert (a, b) r }
       pure r
 
+/-- `whnfCore` wrapper short-circuiting weak-head values (`sort`/`fvar`/`forallE`/`lam`/`const`/`lit`)
+before probing `whnfCoreC` / `whnfCoreCheapC`. -/
+@[inline] def memoWhnfCoreI (get' : CState md → Std.HashMap (Expr md) (Expr md))
+    (set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => pure e
+    | _ => memoEI get' set' f d e
+
+/-- `whnf` wrapper short-circuiting non-unfoldable values (`sort`/`fvar`/`forallE`/`lam`/`lit`)
+before probing `whnfC`. -/
+@[inline] def memoWhnfI (f : Nat → Expr md → (CheckCM md) (Expr md)) :
+    Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .sort _ | .fvar .. | .forallE .. | .lam .. | .lit _ => pure e
+    | _ => memoEI (·.whnfC) (fun st mp => { st with whnfC := mp }) f d e
+
+/-- `infer` / `inferIO` wrapper short-circuiting `sort` and `fvar` before probing `inferC`/`inferIOC`. -/
+@[inline] def memoInferI (get' : CState md → Std.HashMap (Expr md) (Expr md))
+    (set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .sort u => pure (Expr.sort (.succ u))
+    | .fvar idx ty => if idx < d then pure ty else throw (.invalid "free variable out of scope")
+    | _ => memoEI get' set' f d e
+
+/-- `defeq` wrapper short-circuiting `a == b` (pointer-first `BEq`) before allocating `(a, b)`
+or probing `defeqC`. -/
+@[inline] def memoDefeqI (f : Nat → Expr md → Expr md → (CheckCM md) Bool) :
+    Nat → Expr md → Expr md → (CheckCM md) Bool :=
+  fun d a b =>
+    if a == b then pure true
+    else memoBI f d a b
+
+/-- Annotation wrapper that short-circuits atoms (`bvar`/`fvar`/`sort`/`const`/`lit`)
+before probing `CState.annotC`, avoiding useless hash-map probes and bucket
+contention while matching `annotateBodyI` on every atom. -/
+@[inline] def memoAnnotI (fe : FEnv md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) :
+    Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .bvar _ | .sort _ | .const .. => pure e
+    | .fvar idx _ => if idx < d then pure e else throw (.invalid "free variable out of scope")
+    | .lit (.natVal _) =>
+      if natLitSupportedF fe then pure e
+      else throw (.invalid "Nat literal without the Nat basis declarations")
+    | .lit (.strVal _) =>
+      if strLitSupportedF fe then pure e
+      else throw (.notImplemented
+        "string literals before the String support declarations")
+    | _ => memoEI (·.annotC) (fun st mp => { st with annotC := mp }) f d e
+
 /-- Tie the bodies at the memoizing state monad (fuel only
 here, as in `coreKnot`; levels built lazily).
 
@@ -2366,19 +2422,19 @@ function at the other mode.  The mode-parametric simulation tower
     -- The two modes of `whnfCore` (official `cheap_proj`) under two
     -- memos: their results differ on a stuck projection.
     { whnfCore := fun c => if c then
-          memoEI (·.whnfCoreCheapC)
+          memoWhnfCoreI (·.whnfCoreCheapC)
             (fun st mp => { st with whnfCoreCheapC := mp })
             (fun d e => whnfCoreBodyI mode (prev ()) fe true d e)
-        else memoEI (·.whnfCoreC)
+        else memoWhnfCoreI (·.whnfCoreC)
           (fun st mp => { st with whnfCoreC := mp })
           (fun d e => whnfCoreBodyI mode (prev ()) fe false d e)
-      whnf := memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+      whnf := memoWhnfI
         (fun d e => whnfBodyI (prev ()) fe d e)
-      infer := memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+      infer := memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
         (fun d e => inferBodyI mode (prev ()) fe d e)
-      defeq := memoBI
+      defeq := memoDefeqI
         (fun d a b => defeqBodyI mode (prev ()) fe d a b)
-      annotate := memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+      annotate := memoAnnotI fe
         (fun d e => annotateBodyI (prev ()) fe d e)
       -- **The io slot** (task #170 / #172 B4), selected once per knot
       -- level: at `ioGate` the io body under its OWN memo
@@ -2390,10 +2446,10 @@ function at the other mode.  The mode-parametric simulation tower
       -- the same function there (task #170: "in R mode infer_only is
       -- just equivalent to infer").
       inferIO := if mode.ioGate then
-          memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+          memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
             (fun d e => inferBodyIOI mode (prev ()).ioView fe d e)
         else
-          memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+          memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
             (fun d e => inferBodyI mode (prev ()) fe d e) }
 
 /-! ## The named concrete cores
@@ -2520,7 +2576,7 @@ mutual
   | 0, _, _, _ => throw (.internal "fuel exhausted: whnfCore")
   | fuel + 1, c, d, e =>
     if c then
-      memoEI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
+      memoWhnfCoreI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
         (fun d e => whnfCoreBodyI mode
           { whnfCore := fastWhnfCore fe fuel
             whnf := fastWhnf fe fuel
@@ -2529,7 +2585,7 @@ mutual
             annotate := fastAnnotate fe fuel
             inferIO := fastInferIO fe fuel } fe true d e) d e
     else
-      memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+      memoWhnfCoreI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
         (fun d e => whnfCoreBodyI mode
           { whnfCore := fastWhnfCore fe fuel
             whnf := fastWhnf fe fuel
@@ -2542,7 +2598,7 @@ mutual
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: whnf")
   | fuel + 1, d, e =>
-    memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+    memoWhnfI
       (fun d e => whnfBodyI
         { whnfCore := fastWhnfCore fe fuel
           whnf := fastWhnf fe fuel
@@ -2555,7 +2611,7 @@ mutual
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: infer")
   | fuel + 1, d, e =>
-    memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+    memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
       (fun d e => inferBodyI mode
         { whnfCore := fastWhnfCore fe fuel
           whnf := fastWhnf fe fuel
@@ -2568,7 +2624,7 @@ mutual
     Nat → Nat → Expr md → Expr md → (CheckCM md) Bool
   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq")
   | fuel + 1, d, a, b =>
-    memoBI (fun d a b => defeqBodyI mode
+    memoDefeqI (fun d a b => defeqBodyI mode
       { whnfCore := fastWhnfCore fe fuel
         whnf := fastWhnf fe fuel
         infer := fastInfer fe fuel
@@ -2580,7 +2636,7 @@ mutual
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: annotate")
   | fuel + 1, d, e =>
-    memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+    memoAnnotI fe
       (fun d e => annotateBodyI
         { whnfCore := fastWhnfCore fe fuel
           whnf := fastWhnf fe fuel
@@ -2594,7 +2650,7 @@ mutual
   | 0, _, _ => throw (.internal "fuel exhausted: infer")
   | fuel + 1, d, e =>
     if mode.ioGate then
-      memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+      memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
         (fun d e => inferBodyIOI mode
           { whnfCore := fastWhnfCore fe fuel
             whnf := fastWhnf fe fuel
@@ -2603,7 +2659,7 @@ mutual
             annotate := fastAnnotate fe fuel
             inferIO := fastInferIO fe fuel } fe d e) d e
     else
-      memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+      memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
         (fun d e => inferBodyI mode
           { whnfCore := fastWhnfCore fe fuel
             whnf := fastWhnf fe fuel
@@ -2679,25 +2735,25 @@ mutable `FEnv.idx`. -/
   | fuel + 1 =>
     let prev : Thunk (CoreFnsI md) := Thunk.mk fun _ => coreKnotIThunk fe fuel
     { whnfCore := fun c => if c then
-          memoEI (·.whnfCoreCheapC)
+          memoWhnfCoreI (·.whnfCoreCheapC)
             (fun st mp => { st with whnfCoreCheapC := mp })
             (fun d e => whnfCoreBodyI mode prev.get fe true d e)
-        else memoEI (·.whnfCoreC)
+        else memoWhnfCoreI (·.whnfCoreC)
           (fun st mp => { st with whnfCoreC := mp })
           (fun d e => whnfCoreBodyI mode prev.get fe false d e)
-      whnf := memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+      whnf := memoWhnfI
         (fun d e => whnfBodyI prev.get fe d e)
-      infer := memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+      infer := memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
         (fun d e => inferBodyI mode prev.get fe d e)
-      defeq := memoBI
+      defeq := memoDefeqI
         (fun d a b => defeqBodyI mode prev.get fe d a b)
-      annotate := memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+      annotate := memoAnnotI fe
         (fun d e => annotateBodyI prev.get fe d e)
       inferIO := if mode.ioGate then
-          memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+          memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
             (fun d e => inferBodyIOI mode prev.get.ioView fe d e)
         else
-          memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+          memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
             (fun d e => inferBodyI mode prev.get fe d e) }
 
 theorem coreKnotIThunk_eq (fe : FEnv md) :

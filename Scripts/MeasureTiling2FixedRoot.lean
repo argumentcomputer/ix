@@ -1,13 +1,13 @@
-import CertiFriP3.Wire
-import CertiFriP3.WireZk
-import CertiFriP3.FixedKeygen
-import CertiFriP3.DomainSep
+import Cryptix.CertiFRI.P3.Wire
+import Cryptix.CertiFRI.P3.WireZk
+import Cryptix.CertiFRI.P3.FixedKeygen
+import Cryptix.CertiFRI.P3.DomainSep
 
 /-!
 # Cost of the fixed-trace root of a `lean-tiling2-v1` key (`Scripts/MeasureTiling2FixedRoot.lean`)
 
 The multi-hop theorems take, per tiling2 hop, the hypothesis that the key's fixed-trace commitment
-is `CertiFri.P3.FixedKeygen.fixedRoot sys T` (or `KeygenZk.fixedRootZk sys T` for a hiding key):
+is `Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T` (or `KeygenZk.fixedRootZk sys T` for a hiding key):
 the Merkle root of the low-degree extensions of every fixed column. This runner measures what that
 computation costs on the shape of a committed key, **one circuit of one key per process**, so that
 the peak memory it reports (`VmHWM` of `/proc/self/status`) is that circuit's.
@@ -40,8 +40,8 @@ The key file is one of `tools/ep1-tiling2/outer-*.vk` (hop 4) or a bundle's `hop
 It must run compiled (`lean_exe «tiling2-fixed-root-measure»`); nothing here is a proof.
 -/
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.FixedKeygen
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.FixedKeygen
+open Cryptix.CertiFRI.Stark (System)
 
 namespace MeasureTiling2FixedRoot
 
@@ -185,7 +185,7 @@ def circuit (path : String) (ci : Nat) (o : Opts) : IO UInt32 := do
   out.flush
   if o.asWritten then
     let sys : System Goldilocks Digest :=
-      { circuits := #[{ (default : CertiFri.Stark.Circuit Goldilocks) with
+      { circuits := #[{ (default : Cryptix.CertiFRI.Stark.Circuit Goldilocks) with
           preprocessedWidth := width, preprocessedHeight := 2 ^ k }]
         preprocessedCommit := none
         preprocessedIndices := #[some 0]

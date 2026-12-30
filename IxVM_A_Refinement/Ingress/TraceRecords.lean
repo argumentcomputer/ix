@@ -61,8 +61,8 @@ theorem get_ci_iprj_verified_subcall {bp ptr : SourceValue F} {i : F} {h h' : He
 /-- Actual root hash coverage supplies a canonical source for a represented verified read. -/
 theorem canonicalRecordAt_of_verified {env : Ixon.Env} {rootCalls calls : List (Call F)}
     (coverage : CanonicalHashCoverage env rootCalls)
-    {address : Bytes.Address} {addr value : SourceValue F} {h h' : Heap F}
-    (represented : Bytes.RepAddressRef Core.addrTy h address addr)
+    {address : Address64} {addr value : SourceValue F} {h h' : Heap F}
+    (represented : RepAddress64Ref Core.addrTy h address addr)
     (observed : ObsFn Core.W "Ingress::load_verified_constant" [addr] h value h' calls)
     (subset : ∀ call ∈ calls, call ∈ rootCalls) :
     Nonempty (CanonicalRecordAt env (Core.ixAddr address)) := by

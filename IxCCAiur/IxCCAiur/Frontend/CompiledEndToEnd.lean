@@ -2,8 +2,8 @@ import IxCCAiur.Frontend.Semantics
 import IxCCAiur.IxVM.CompiledVerifyBridge
 import IxCCAiur.IxVM.CompiledChain
 import IxCCAiur.IxVM.CompiledEndToEnd
-import CertiFriProofs.P3.BitsDischarge
-import CertiFriProofs.P3.SetupKeyedSim
+import CryptixProofs.CertiFRI.P3.BitsDischarge
+import CryptixProofs.CertiFRI.P3.SetupKeyedSim
 
 /-! # End-to-End Certified Soundness for Compiled `Ix.Frontend`
 
@@ -63,12 +63,12 @@ set_option autoImplicit false
 namespace IxCCAiur.Frontend.CompiledEndToEnd
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -90,7 +90,7 @@ open IxCC.AiurBackend.BigNatBoundChain
 open IxCC.AiurBackend.FirPassCompose (FirChain)
 open IxCC.AiurBackend.ParamsEntry
 open IxCCAiur.IxVM
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
 open IxCCAiur.IxVM.CompiledVerifyBridge hiding Fp
 open IxCCAiur.IxVM.CompiledChain
@@ -301,15 +301,15 @@ def CompiledElabIxonLiteConclusion (d8 : Digest8) : Prop :=
 /-! ## Section 3: Probabilistic CertiFRI Single-Run Soundness (with `.ixa` + VK Pinning) -/
 
 private abbrev AcceptedBatchFacts (rowCap : Nat) (key : Key)
-    (sys : System Goldilocks Digest) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+    (sys : System Goldilocks Digest) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
   Pinned.messagesOk key pre.headers.size pre.messages = true ∧
   Pinned.batchRowsOkWithCap rowCap key pre = true ∧
   (∀ q ∈ shardPairs pre,
     (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
     2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
   (∀ q ∈ shardPairs pre,
-    q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-  CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63
+    q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+  Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63
 
 private theorem fe_wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) :
     k.wireOk = true := by
@@ -328,9 +328,9 @@ private theorem pinned_key_decode_and_fixedOk {key : Key} {sys : System Goldiloc
     Pinned.familySystem key = some (sys.withFixedCommit default) ∧
     (keyWith key default).check = true ∧
     (sys.withFixedCommit default).admissible = true ∧
-    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 (Pinned.aiurProfile key).bounds
+    Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 (Pinned.aiurProfile key).bounds
       (sys.withFixedCommit default) = true ∧
-    CertiFri.Stark.Admissible.mainWidthOk (sys.withFixedCommit default) = true ∧
+    Cryptix.CertiFRI.Stark.Admissible.mainWidthOk (sys.withFixedCommit default) = true ∧
     (∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d)) ∧
     sys.FixedOk := by
   have hw := fe_wireOk_of_pinnedKeyOk hkey
@@ -343,7 +343,7 @@ private theorem pinned_key_decode_and_fixedOk {key : Key} {sys : System Goldiloc
     simpa [Pinned.templateKey_eq] using hckT
   exact ⟨hsysT, hfam, hckT', hadm, hpinOk, hmainOk,
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hckT',
-    (CertiFri.Stark.System.admissible_sound hadm).1⟩
+    (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1⟩
 
 private theorem frontend_facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
@@ -371,7 +371,7 @@ private theorem frontend_facts_of_accepted_batch_withCap {rowCap : Nat} {key : K
   simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1247,7 +1247,7 @@ private theorem frontend_programLink_of_cert_exact
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -1316,8 +1316,8 @@ theorem frontendConcl_of_fieldPlainBase_bounded_withCap
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (hS : BatchStatementHoldsFieldPlainBase
       GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1326,8 +1326,8 @@ theorem frontendConcl_of_fieldPlainBase_bounded_withCap
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (ht : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     Concl d := by
   obtain ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, _, _, hevalB, hrep, hcells, hromValid⟩ :=
@@ -2083,37 +2083,39 @@ theorem compiled_frontend_elab_ixon_lite_certified_bits_124_perChip
 
 universe w u
 
-/-- Witness-local finite-domain BLAKE3 binding on a concrete `tbl : List ByteArray`:
-no collision among elements of `tbl`, and no 33/65-byte Merkle preimage in `tbl` hashes to `0^32`. -/
+/-- Witness-local finite-domain 64-byte `B2M16` binding on a concrete `tbl : List ByteArray`:
+no collision among elements of `tbl`, and no 65/129-byte Merkle preimage in `tbl` hashes to `0^64`. -/
 structure Blake3BindingOn (tbl : List ByteArray) : Prop where
   no_collision : ∀ a ∈ tbl, ∀ b ∈ tbl,
     _root_.Address.blake3Pure a = _root_.Address.blake3Pure b → a = b
-  no_zero_merkle : ∀ a ∈ tbl, (a.size = 33 ∨ a.size = 65) →
+  no_zero_merkle : ∀ a ∈ tbl, (a.size = 65 ∨ a.size = 129) →
     _root_.Address.blake3Pure a ≠
-      IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.zeroDigestWords
+      IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.zeroAddr64
 
 /-! ### `IxonLite` Hash-Consistent Constant Store & Merkle Preimage Lemmas -/
 
-private theorem ofFeDigest_toFeDigest (d : IxCCAiur.IxVM.Wire.DigestWords) :
+private theorem ofFeDigest_toFeDigest (d : Addr64) :
     ofFeDigest (toFeDigest d) = d := by
-  cases d
-  simp [ofFeDigest, toFeDigest]
+  cases d with
+  | mk lo hi =>
+    cases lo; cases hi
+    simp [ofFeDigest, toFeDigest]
 
 private theorem ofFeDigest_blake3FeDigest (bs : Ix.Frontend.Circuit.Wire.ByteList) :
-    ofFeDigest (blake3FeDigest bs) = blake3PureWords (toIxvmByteList bs) := by
+    ofFeDigest (blake3FeDigest bs) = b2m16PureAddr64 (toIxvmByteList bs) := by
   unfold blake3FeDigest blake3FeWords
   exact ofFeDigest_toFeDigest _
 
-private theorem digestWordsOk_ofFeDigest_blake3FeDigest (bs : Ix.Frontend.Circuit.Wire.ByteList) :
-    IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest (blake3FeDigest bs)) := by
+private theorem addr64Ok_ofFeDigest_blake3FeDigest (bs : Ix.Frontend.Circuit.Wire.ByteList) :
+    IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest (blake3FeDigest bs)) := by
   rw [ofFeDigest_blake3FeDigest]
-  exact IxCCAiur.IxVM.VerifySemantics.digestWordsOk_blake3PureWords _
+  exact IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
 
-private theorem addressOfDigestWords_blake3 (ba : ByteArray) :
-    IxCCAiur.IxVM.Wire.addressOfDigestWords
-      (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure ba)) =
+private theorem addressOfAddr64_blake3 (ba : ByteArray) :
+    IxCCAiur.IxVM.Wire.addressOfAddr64
+      (IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure ba)) =
       _root_.Address.blake3Pure ba :=
-  IxCCAiur.IxVM.WireLift.addressOfDigestWords_ofAddress (_root_.Blake3.Pure.hash ba).property
+  IxCCAiur.IxVM.WireLift.addressOfAddr64_ofAddress (_root_.Address.b2m16Pure_size ba)
 
 private theorem toIxvmByteList_encodeWordLE32 (w : Nat)
     (tail : Ix.Frontend.Circuit.Wire.ByteList) :
@@ -2133,16 +2135,16 @@ private theorem toIxvmByteList_encodeWordLE32 (w : Nat)
 private theorem toIxvmByteList_encodeDigestWordsAcc (d : Ix.Frontend.Circuit.Wire.DigestWords)
     (tail : Ix.Frontend.Circuit.Wire.ByteList) :
     toIxvmByteList (Ix.Frontend.Circuit.Wire.encodeDigestWordsAcc d tail) =
-      IxCCAiur.IxVM.Wire.prependDigestWords (ofFeDigest d) (toIxvmByteList tail) := by
+      IxCCAiur.IxVM.Wire.prependAddr64 (ofFeDigest d) (toIxvmByteList tail) := by
   cases d
-  unfold Ix.Frontend.Circuit.Wire.encodeDigestWordsAcc IxCCAiur.IxVM.Wire.prependDigestWords
-    ofFeDigest
+  unfold Ix.Frontend.Circuit.Wire.encodeDigestWordsAcc IxCCAiur.IxVM.Wire.prependAddr64
+    IxCCAiur.IxVM.Wire.prependDigestWords ofFeDigest
   simp only [Nat.add_eq, Nat.sub_eq, Nat.add_sub_cancel, toIxvmByteList_encodeWordLE32]
 
 private theorem ofFeDigest_hashMerkleLeaf (a : Ix.Frontend.Circuit.Wire.DigestWords) :
     ofFeDigest (Ix.Frontend.Circuit.IxonLite.hashMerkleLeaf blake3FeDigest a) =
-      IxCCAiur.IxVM.hashLeaf33Pure (ofFeDigest a) := by
-  unfold Ix.Frontend.Circuit.IxonLite.hashMerkleLeaf IxCCAiur.IxVM.hashLeaf33Pure
+      IxCCAiur.IxVM.hashLeaf65Pure (ofFeDigest a) := by
+  unfold Ix.Frontend.Circuit.IxonLite.hashMerkleLeaf IxCCAiur.IxVM.hashLeaf65Pure
   rw [ofFeDigest_blake3FeDigest]
   simp only [toIxvmByteList, Nat.add_eq, Nat.sub_eq, Nat.add_sub_cancel,
     toIxvmByteList_encodeDigestWordsAcc]
@@ -2150,20 +2152,20 @@ private theorem ofFeDigest_hashMerkleLeaf (a : Ix.Frontend.Circuit.Wire.DigestWo
 
 private theorem ofFeDigest_hashMerkleNode (l r : Ix.Frontend.Circuit.Wire.DigestWords) :
     ofFeDigest (Ix.Frontend.Circuit.IxonLite.hashMerkleNode blake3FeDigest l r) =
-      IxCCAiur.IxVM.hashNode65Pure (ofFeDigest l) (ofFeDigest r) := by
-  unfold Ix.Frontend.Circuit.IxonLite.hashMerkleNode IxCCAiur.IxVM.hashNode65Pure
+      IxCCAiur.IxVM.hashNode129Pure (ofFeDigest l) (ofFeDigest r) := by
+  unfold Ix.Frontend.Circuit.IxonLite.hashMerkleNode IxCCAiur.IxVM.hashNode129Pure
   rw [ofFeDigest_blake3FeDigest]
   simp only [toIxvmByteList, Nat.add_eq, Nat.sub_eq, Nat.add_sub_cancel,
     toIxvmByteList_encodeDigestWordsAcc]
   rfl
 
-private theorem fe_digestWordsListToList_append :
-    ∀ xs ys : IxCCAiur.IxVM.Wire.DigestWordsList,
-      IxCCAiur.IxVM.Wire.digestWordsListToList (IxCCAiur.IxVM.Wire.digestWordsListAppend xs ys) =
-        IxCCAiur.IxVM.Wire.digestWordsListToList xs ++
-          IxCCAiur.IxVM.Wire.digestWordsListToList ys
+private theorem fe_addr64ListToList_append :
+    ∀ xs ys : IxCCAiur.IxVM.Wire.Addr64List,
+      IxCCAiur.IxVM.Wire.addr64ListToList (IxCCAiur.IxVM.Wire.addr64ListAppend xs ys) =
+        IxCCAiur.IxVM.Wire.addr64ListToList xs ++
+          IxCCAiur.IxVM.Wire.addr64ListToList ys
   | .nil, _ => rfl
-  | .cons h t, ys => congrArg (h :: ·) (fe_digestWordsListToList_append t ys)
+  | .cons h t, ys => congrArg (h :: ·) (fe_addr64ListToList_append t ys)
 
 /-- Hash-authentication invariant maintained by `IxonLite.compileClosedEnvLiteWith blake3FeDigest`:
 every entry in `consts`, `claimable`, and `named` maps back to a compiled wire constant in
@@ -2484,136 +2486,140 @@ private theorem lookupNameAddr_mem {target : Ix.Name} {a : Ix.Frontend.Circuit.W
 
 /-! ### Canonical `AssumptionTree` Merkle Reconstruction & Collision-Free Seed Bridge -/
 
-/-- Exact 33-byte Merkle leaf preimage `0x00 || addr32`. -/
-def merkleLeafBytes33 (a : DigestWords) : ByteArray :=
-  IxCCAiur.IxVM.Wire.byteArrayOfByteList (.cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList a))
+/-- Exact 65-byte Merkle leaf preimage `0x00 || addr64`. -/
+def merkleLeafBytes65 (a : Addr64) : ByteArray :=
+  IxCCAiur.IxVM.Wire.byteArrayOfByteList (.cons 0 (IxCCAiur.IxVM.Wire.addr64ToByteList a))
 
-/-- Exact 65-byte Merkle internal node preimage `0x01 || left32 || right32`. -/
-def merkleNodeBytes65 (l r : DigestWords) : ByteArray :=
+/-- Exact 129-byte Merkle internal node preimage `0x01 || left64 || right64`. -/
+def merkleNodeBytes129 (l r : Addr64) : ByteArray :=
   IxCCAiur.IxVM.Wire.byteArrayOfByteList
-    (.cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l (IxCCAiur.IxVM.Wire.digestWordsToByteList r)))
+    (.cons 1 (IxCCAiur.IxVM.Wire.prependAddr64 l (IxCCAiur.IxVM.Wire.addr64ToByteList r)))
 
-private theorem merkleLeafBytes33_size (a : DigestWords) : (merkleLeafBytes33 a).size = 33 := by
-  unfold merkleLeafBytes33
+private theorem merkleLeafBytes65_size (a : Addr64) : (merkleLeafBytes65 a).size = 65 := by
+  unfold merkleLeafBytes65
   rw [IxCCAiur.IxVM.WireLift.byteArrayOfByteList_size]
   rfl
 
-private theorem merkleNodeBytes65_size (l r : DigestWords) : (merkleNodeBytes65 l r).size = 65 := by
-  unfold merkleNodeBytes65
+private theorem merkleNodeBytes129_size (l r : Addr64) : (merkleNodeBytes129 l r).size = 129 := by
+  unfold merkleNodeBytes129
   rw [IxCCAiur.IxVM.WireLift.byteArrayOfByteList_size]
   rfl
 
-private theorem blake3Pure_merkleLeafBytes33 (a : DigestWords) :
-    IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure (merkleLeafBytes33 a)) =
-      IxCCAiur.IxVM.hashLeaf33Pure a := by
-  unfold merkleLeafBytes33 IxCCAiur.IxVM.hashLeaf33Pure
-  exact (IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress _).symm
+private theorem blake3Pure_merkleLeafBytes65 (a : Addr64) :
+    IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure (merkleLeafBytes65 a)) =
+      IxCCAiur.IxVM.hashLeaf65Pure a := by
+  unfold merkleLeafBytes65 IxCCAiur.IxVM.hashLeaf65Pure
+  exact (IxCCAiur.IxVM.PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress _).symm
 
-private theorem blake3Pure_merkleNodeBytes65 (l r : DigestWords) :
-    IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure (merkleNodeBytes65 l r)) =
-      IxCCAiur.IxVM.hashNode65Pure l r := by
-  unfold merkleNodeBytes65 IxCCAiur.IxVM.hashNode65Pure
-  exact (IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress _).symm
+private theorem blake3Pure_merkleNodeBytes129 (l r : Addr64) :
+    IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure (merkleNodeBytes129 l r)) =
+      IxCCAiur.IxVM.hashNode129Pure l r := by
+  unfold merkleNodeBytes129 IxCCAiur.IxVM.hashNode129Pure
+  exact (IxCCAiur.IxVM.PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress _).symm
 
-private theorem prependDigestWords_inj {a b : DigestWords} {ta tb : IxCCAiur.IxVM.Wire.ByteList}
-    (ha : IxCCAiur.IxVM.WireLift.DigestWordsOk a)
-    (hb : IxCCAiur.IxVM.WireLift.DigestWordsOk b)
-    (heq : IxCCAiur.IxVM.Wire.prependDigestWords a ta =
-      IxCCAiur.IxVM.Wire.prependDigestWords b tb) :
+private theorem prependAddr64_inj {a b : Addr64} {ta tb : IxCCAiur.IxVM.Wire.ByteList}
+    (ha : IxCCAiur.IxVM.WireLift.Addr64Ok a)
+    (hb : IxCCAiur.IxVM.WireLift.Addr64Ok b)
+    (heq : IxCCAiur.IxVM.Wire.prependAddr64 a ta =
+      IxCCAiur.IxVM.Wire.prependAddr64 b tb) :
     a = b ∧ ta = tb := by
-  have hP := congrArg IxCCAiur.IxVM.Wire.parseAddrWords heq
-  rw [IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords ha ta,
-      IxCCAiur.IxVM.WireLift.parseAddrWords_prependDigestWords hb tb] at hP
-  exact ⟨congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.addr hP,
-    congrArg IxCCAiur.IxVM.Wire.ParseAddrWords.rest hP⟩
+  have hP := congrArg IxCCAiur.IxVM.Wire.parseAddr64 heq
+  rw [IxCCAiur.IxVM.WireLift.parseAddr64_prependAddr64 ha ta,
+      IxCCAiur.IxVM.WireLift.parseAddr64_prependAddr64 hb tb] at hP
+  exact ⟨congrArg IxCCAiur.IxVM.Wire.ParseAddr64.addr hP,
+    congrArg IxCCAiur.IxVM.Wire.ParseAddr64.rest hP⟩
 
-private theorem merkleLeafBytes33_inj {a b : DigestWords}
-    (ha : IxCCAiur.IxVM.WireLift.DigestWordsOk a)
-    (hb : IxCCAiur.IxVM.WireLift.DigestWordsOk b)
-    (heq : merkleLeafBytes33 a = merkleLeafBytes33 b) : a = b := by
-  unfold merkleLeafBytes33 at heq
+private theorem merkleLeafBytes65_inj {a b : Addr64}
+    (ha : IxCCAiur.IxVM.WireLift.Addr64Ok a)
+    (hb : IxCCAiur.IxVM.WireLift.Addr64Ok b)
+    (heq : merkleLeafBytes65 a = merkleLeafBytes65 b) : a = b := by
+  unfold merkleLeafBytes65 at heq
   have hList := IxCCAiur.IxVM.AxiomsTreeSemantics.byteArrayOfByteList_inj_of_ok
-    (xs := .cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList a))
-    (ys := .cons 0 (IxCCAiur.IxVM.Wire.digestWordsToByteList b))
-    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList a⟩
-    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList b⟩ heq
+    (xs := .cons 0 (IxCCAiur.IxVM.Wire.addr64ToByteList a))
+    (ys := .cons 0 (IxCCAiur.IxVM.Wire.addr64ToByteList b))
+    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_addr64ToByteList a⟩
+    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_addr64ToByteList b⟩ heq
   injection hList with _ hDig
-  exact (prependDigestWords_inj ha hb hDig).1
+  exact (prependAddr64_inj ha hb hDig).1
 
-private theorem merkleNodeBytes65_inj {l1 r1 l2 r2 : DigestWords}
-    (hl1 : IxCCAiur.IxVM.WireLift.DigestWordsOk l1)
-    (hr1 : IxCCAiur.IxVM.WireLift.DigestWordsOk r1)
-    (hl2 : IxCCAiur.IxVM.WireLift.DigestWordsOk l2)
-    (hr2 : IxCCAiur.IxVM.WireLift.DigestWordsOk r2)
-    (heq : merkleNodeBytes65 l1 r1 = merkleNodeBytes65 l2 r2) : l1 = l2 ∧ r1 = r2 := by
-  unfold merkleNodeBytes65 at heq
+private theorem merkleNodeBytes129_inj {l1 r1 l2 r2 : Addr64}
+    (hl1 : IxCCAiur.IxVM.WireLift.Addr64Ok l1)
+    (hr1 : IxCCAiur.IxVM.WireLift.Addr64Ok r1)
+    (hl2 : IxCCAiur.IxVM.WireLift.Addr64Ok l2)
+    (hr2 : IxCCAiur.IxVM.WireLift.Addr64Ok r2)
+    (heq : merkleNodeBytes129 l1 r1 = merkleNodeBytes129 l2 r2) : l1 = l2 ∧ r1 = r2 := by
+  unfold merkleNodeBytes129 at heq
   have hList := IxCCAiur.IxVM.AxiomsTreeSemantics.byteArrayOfByteList_inj_of_ok
-    (xs := .cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l1 (IxCCAiur.IxVM.Wire.digestWordsToByteList r1)))
-    (ys := .cons 1 (IxCCAiur.IxVM.Wire.prependDigestWords l2 (IxCCAiur.IxVM.Wire.digestWordsToByteList r2)))
-    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_prependDigestWords l1
-      (IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList r1)⟩
-    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_prependDigestWords l2
-      (IxCCAiur.IxVM.WireLift.byteListOk_digestWordsToByteList r2)⟩ heq
+    (xs := .cons 1 (IxCCAiur.IxVM.Wire.prependAddr64 l1 (IxCCAiur.IxVM.Wire.addr64ToByteList r1)))
+    (ys := .cons 1 (IxCCAiur.IxVM.Wire.prependAddr64 l2 (IxCCAiur.IxVM.Wire.addr64ToByteList r2)))
+    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_prependAddr64 l1
+      (IxCCAiur.IxVM.WireLift.byteListOk_addr64ToByteList r1)⟩
+    ⟨by decide, IxCCAiur.IxVM.WireLift.byteListOk_prependAddr64 l2
+      (IxCCAiur.IxVM.WireLift.byteListOk_addr64ToByteList r2)⟩ heq
   injection hList with _ hPrep
-  obtain ⟨hl, hRest⟩ := prependDigestWords_inj hl1 hl2 hPrep
-  exact ⟨hl, (prependDigestWords_inj hr1 hr2 hRest).1⟩
+  obtain ⟨hl, hRest⟩ := prependAddr64_inj hl1 hl2 hPrep
+  exact ⟨hl, (prependAddr64_inj hr1 hr2 hRest).1⟩
 
 /-- Canonical binary `AssumptionTree` syntax tree matching both `IxonLite.canonicalMerkleRootWith`
 and `PureVerify.parseATreeBodyPure`. -/
 inductive CanonATree where
   | empty
-  | leaf (a : DigestWords)
+  | leaf (a : Addr64)
   | node (l r : CanonATree)
 
 namespace CanonATree
 
-def hash : CanonATree → DigestWords
-  | .empty => IxCCAiur.IxVM.Wire.zeroDigestWords
-  | .leaf a => IxCCAiur.IxVM.hashLeaf33Pure a
-  | .node l r => IxCCAiur.IxVM.hashNode65Pure l.hash r.hash
+def hash : CanonATree → Addr64
+  | .empty => IxCCAiur.IxVM.Wire.zeroAddr64
+  | .leaf a => IxCCAiur.IxVM.hashLeaf65Pure a
+  | .node l r => IxCCAiur.IxVM.hashNode129Pure l.hash r.hash
 
-def leaves : CanonATree → List DigestWords
+def leaves : CanonATree → List Addr64
   | .empty => []
   | .leaf a => [a]
   | .node l r => l.leaves ++ r.leaves
 
 def preimages : CanonATree → List ByteArray
   | .empty => []
-  | .leaf a => [merkleLeafBytes33 a]
-  | .node l r => merkleNodeBytes65 l.hash r.hash :: (l.preimages ++ r.preimages)
+  | .leaf a => [merkleLeafBytes65 a]
+  | .node l r => merkleNodeBytes129 l.hash r.hash :: (l.preimages ++ r.preimages)
 
 def LeavesOk (t : CanonATree) : Prop :=
-  ∀ a ∈ t.leaves, IxCCAiur.IxVM.WireLift.DigestWordsOk a
+  ∀ a ∈ t.leaves, IxCCAiur.IxVM.WireLift.Addr64Ok a
 
-theorem hashOk : ∀ t : CanonATree, IxCCAiur.IxVM.WireLift.DigestWordsOk t.hash
-  | .empty => IxCCAiur.IxVM.WireLift.digestWordsOk_zero
-  | .leaf _ => IxCCAiur.IxVM.VerifySemantics.digestWordsOk_blake3PureWords _
-  | .node _ _ => IxCCAiur.IxVM.VerifySemantics.digestWordsOk_blake3PureWords _
+theorem hashOk : ∀ t : CanonATree, IxCCAiur.IxVM.WireLift.Addr64Ok t.hash
+  | .empty => IxCCAiur.IxVM.WireLift.addr64Ok_zero
+  | .leaf a => by
+      unfold hash IxCCAiur.IxVM.hashLeaf65Pure
+      exact IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
+  | .node l r => by
+      unfold hash IxCCAiur.IxVM.hashNode129Pure
+      exact IxCCAiur.IxVM.WireLift.addr64Ok_b2m16PureAddr64 _
 
-private theorem addr_blake3_merkleLeaf (a : DigestWords) :
-    _root_.Address.blake3Pure (merkleLeafBytes33 a) =
-      IxCCAiur.IxVM.Wire.addressOfDigestWords (CanonATree.leaf a).hash := by
-  have h := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords (blake3Pure_merkleLeafBytes33 a)
-  rwa [addressOfDigestWords_blake3] at h
+private theorem addr_blake3_merkleLeaf (a : Addr64) :
+    _root_.Address.blake3Pure (merkleLeafBytes65 a) =
+      IxCCAiur.IxVM.Wire.addressOfAddr64 (CanonATree.leaf a).hash := by
+  have h := congrArg IxCCAiur.IxVM.Wire.addressOfAddr64 (blake3Pure_merkleLeafBytes65 a)
+  rwa [addressOfAddr64_blake3] at h
 
 private theorem addr_blake3_merkleNode (l r : CanonATree) :
-    _root_.Address.blake3Pure (merkleNodeBytes65 l.hash r.hash) =
-      IxCCAiur.IxVM.Wire.addressOfDigestWords (CanonATree.node l r).hash := by
-  have h := congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords
-    (blake3Pure_merkleNodeBytes65 l.hash r.hash)
-  rwa [addressOfDigestWords_blake3] at h
+    _root_.Address.blake3Pure (merkleNodeBytes129 l.hash r.hash) =
+      IxCCAiur.IxVM.Wire.addressOfAddr64 (CanonATree.node l r).hash := by
+  have h := congrArg IxCCAiur.IxVM.Wire.addressOfAddr64
+    (blake3Pure_merkleNodeBytes129 l.hash r.hash)
+  rwa [addressOfAddr64_blake3] at h
 
 private theorem rootNonempty_preimage :
     ∀ t : CanonATree,
       t = .empty ∨
       ∃ ba ∈ t.preimages,
-        (ba.size = 33 ∨ ba.size = 65) ∧
-        _root_.Address.blake3Pure ba = IxCCAiur.IxVM.Wire.addressOfDigestWords t.hash
+        (ba.size = 65 ∨ ba.size = 129) ∧
+        _root_.Address.blake3Pure ba = IxCCAiur.IxVM.Wire.addressOfAddr64 t.hash
   | .empty => Or.inl rfl
-  | .leaf a => Or.inr ⟨merkleLeafBytes33 a, List.Mem.head _, Or.inl (merkleLeafBytes33_size a),
+  | .leaf a => Or.inr ⟨merkleLeafBytes65 a, List.Mem.head _, Or.inl (merkleLeafBytes65_size a),
       addr_blake3_merkleLeaf a⟩
-  | .node l r => Or.inr ⟨merkleNodeBytes65 l.hash r.hash, List.Mem.head _,
-      Or.inr (merkleNodeBytes65_size l.hash r.hash), addr_blake3_merkleNode l r⟩
+  | .node l r => Or.inr ⟨merkleNodeBytes129 l.hash r.hash, List.Mem.head _,
+      Or.inr (merkleNodeBytes129_size l.hash r.hash), addr_blake3_merkleNode l r⟩
 
 /-- Pair-wise reduction matching `IxonLite.reduceMerklePairLevel`. -/
 def reducePairLevel : List CanonATree → List CanonATree
@@ -2645,7 +2651,7 @@ def parseBodyWithRest : Nat → IxCCAiur.IxVM.Wire.ByteList →
   | fuel + 1, .cons tag rest =>
     match Nat.beq tag 0 with
     | true =>
-      let pA := IxCCAiur.IxVM.Wire.parseAddrWords rest
+      let pA := IxCCAiur.IxVM.Wire.parseAddr64 rest
       match pA.ok with
       | false => none
       | true => some (.leaf pA.addr, pA.rest)
@@ -2798,32 +2804,40 @@ private theorem u32WireCmp_chain_eq {x y : Nat} {k : Ordering}
 
 private theorem ofFeDigest_eq_of_digestWordsWireCmp_eq
     {a b : Ix.Frontend.Circuit.Wire.DigestWords}
-    (ha : IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest a))
-    (hb : IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest b))
+    (ha : IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest a))
+    (hb : IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest b))
     (heq : Ix.Frontend.Circuit.IxonLite.digestWordsWireCmp a b = .eq) :
     ofFeDigest a = ofFeDigest b := by
   cases a
   cases b
   unfold Ix.Frontend.Circuit.IxonLite.digestWordsWireCmp at heq
-  simp only [ofFeDigest, IxCCAiur.IxVM.WireLift.DigestWordsOk, Nat.add_eq, Nat.sub_eq,
-    Nat.add_sub_cancel] at ha hb heq ⊢
-  obtain ⟨e0, heq⟩ := u32WireCmp_chain_eq ha.1 hb.1 heq
-  obtain ⟨e1, heq⟩ := u32WireCmp_chain_eq ha.2.1 hb.2.1 heq
-  obtain ⟨e2, heq⟩ := u32WireCmp_chain_eq ha.2.2.1 hb.2.2.1 heq
-  obtain ⟨e3, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.1 hb.2.2.2.1 heq
-  obtain ⟨e4, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.1 hb.2.2.2.2.1 heq
-  obtain ⟨e5, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.1 hb.2.2.2.2.2.1 heq
-  obtain ⟨e6, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.2.1 hb.2.2.2.2.2.2.1 heq
-  have e7 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.2.2.2.2 hb.2.2.2.2.2.2.2 heq
-  simp only [e0, e1, e2, e3, e4, e5, e6, e7]
+  simp only [ofFeDigest, IxCCAiur.IxVM.WireLift.Addr64Ok, IxCCAiur.IxVM.WireLift.DigestWordsOk,
+    Nat.add_eq, Nat.sub_eq, Nat.add_sub_cancel] at ha hb heq ⊢
+  obtain ⟨e0, heq⟩ := u32WireCmp_chain_eq ha.1.1 hb.1.1 heq
+  obtain ⟨e1, heq⟩ := u32WireCmp_chain_eq ha.1.2.1 hb.1.2.1 heq
+  obtain ⟨e2, heq⟩ := u32WireCmp_chain_eq ha.1.2.2.1 hb.1.2.2.1 heq
+  obtain ⟨e3, heq⟩ := u32WireCmp_chain_eq ha.1.2.2.2.1 hb.1.2.2.2.1 heq
+  obtain ⟨e4, heq⟩ := u32WireCmp_chain_eq ha.1.2.2.2.2.1 hb.1.2.2.2.2.1 heq
+  obtain ⟨e5, heq⟩ := u32WireCmp_chain_eq ha.1.2.2.2.2.2.1 hb.1.2.2.2.2.2.1 heq
+  obtain ⟨e6, heq⟩ := u32WireCmp_chain_eq ha.1.2.2.2.2.2.2.1 hb.1.2.2.2.2.2.2.1 heq
+  obtain ⟨e7, heq⟩ := u32WireCmp_chain_eq ha.1.2.2.2.2.2.2.2 hb.1.2.2.2.2.2.2.2 heq
+  obtain ⟨e8, heq⟩ := u32WireCmp_chain_eq ha.2.1 hb.2.1 heq
+  obtain ⟨e9, heq⟩ := u32WireCmp_chain_eq ha.2.2.1 hb.2.2.1 heq
+  obtain ⟨e10, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.1 hb.2.2.2.1 heq
+  obtain ⟨e11, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.1 hb.2.2.2.2.1 heq
+  obtain ⟨e12, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.1 hb.2.2.2.2.2.1 heq
+  obtain ⟨e13, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.2.1 hb.2.2.2.2.2.2.1 heq
+  obtain ⟨e14, heq⟩ := u32WireCmp_chain_eq ha.2.2.2.2.2.2.2.1 hb.2.2.2.2.2.2.2.1 heq
+  have e15 := ofFeDigest_eq_of_u32WireCmp_eq ha.2.2.2.2.2.2.2.2 hb.2.2.2.2.2.2.2.2 heq
+  simp only [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15]
 
 private theorem digestWordsOk_of_mem_insertSortedDigest
     (a : Ix.Frontend.Circuit.Wire.DigestWords)
-    (ha : IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest a)) :
+    (ha : IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest a)) :
     ∀ xs : List Ix.Frontend.Circuit.Wire.DigestWords,
-      (∀ x ∈ xs, IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest x)) →
+      (∀ x ∈ xs, IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest x)) →
       (∀ y ∈ Ix.Frontend.Circuit.IxonLite.insertSortedDigest a xs,
-        IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest y)) ∧
+        IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest y)) ∧
       (∀ y ∈ xs, ofFeDigest y ∈ (Ix.Frontend.Circuit.IxonLite.insertSortedDigest a xs).map ofFeDigest) ∧
       ofFeDigest a ∈ (Ix.Frontend.Circuit.IxonLite.insertSortedDigest a xs).map ofFeDigest
   | [], _ =>
@@ -2855,9 +2869,9 @@ private theorem digestWordsOk_of_mem_insertSortedDigest
 
 private theorem sortDedupDigests_spec :
     ∀ addrs : List Ix.Frontend.Circuit.Wire.DigestWords,
-      (∀ a ∈ addrs, IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest a)) →
+      (∀ a ∈ addrs, IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest a)) →
       (∀ x ∈ Ix.Frontend.Circuit.IxonLite.sortDedupDigests addrs,
-        IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest x)) ∧
+        IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest x)) ∧
       (∀ a ∈ addrs, ofFeDigest a ∈ (Ix.Frontend.Circuit.IxonLite.sortDedupDigests addrs).map ofFeDigest)
   | [], _ => ⟨(fun _ hm => by cases hm), (fun _ hm => by cases hm)⟩
   | a :: rest, h => by
@@ -2887,7 +2901,7 @@ private theorem map_hash_leaf_eq :
       (Ix.Frontend.Circuit.IxonLite.mapMerkleLeaves blake3FeDigest l).map ofFeDigest
   | [] => rfl
   | x :: xs => by
-    show IxCCAiur.IxVM.hashLeaf33Pure (ofFeDigest x) ::
+    show IxCCAiur.IxVM.hashLeaf65Pure (ofFeDigest x) ::
         ((xs.map (fun a => CanonATree.leaf (ofFeDigest a))).map CanonATree.hash) =
       ofFeDigest (Ix.Frontend.Circuit.IxonLite.hashMerkleLeaf blake3FeDigest x) ::
         ((Ix.Frontend.Circuit.IxonLite.mapMerkleLeaves blake3FeDigest xs).map ofFeDigest)
@@ -2897,7 +2911,7 @@ private theorem map_hash_leaf_eq :
 theorem ofCanonicalList_of_canonicalMerkleRootWith
     {addrs : List Ix.Frontend.Circuit.Wire.DigestWords}
     {rootDig : Ix.Frontend.Circuit.Wire.DigestWords}
-    (hOk : ∀ a ∈ addrs, IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest a))
+    (hOk : ∀ a ∈ addrs, IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest a))
     (hRoot : Ix.Frontend.Circuit.IxonLite.canonicalMerkleRootWith blake3FeDigest addrs = some rootDig) :
     ∃ ct : CanonATree,
       ofCanonicalList? addrs = some ct ∧
@@ -2954,6 +2968,17 @@ private theorem byteListOk_parseAddrWords_rest {s : IxCCAiur.IxVM.Wire.ByteList}
         (byteListOk_popWordLE_rest (byteListOk_popWordLE_rest hs)))))))
   · exact hs
 
+private theorem byteListOk_parseAddr64_rest {s : IxCCAiur.IxVM.Wire.ByteList}
+    (hs : IxCCAiur.IxVM.WireLift.ByteListOk s) :
+    IxCCAiur.IxVM.WireLift.ByteListOk (IxCCAiur.IxVM.Wire.parseAddr64 s).rest := by
+  unfold IxCCAiur.IxVM.Wire.parseAddr64
+  dsimp only
+  split
+  · exact hs
+  · split
+    · exact hs
+    · exact byteListOk_parseAddrWords_rest (byteListOk_parseAddrWords_rest hs)
+
 private theorem parseBodyWithRest_of_parseATreeBodyPure :
     ∀ (fuel : Nat) (s : IxCCAiur.IxVM.Wire.ByteList),
       IxCCAiur.IxVM.WireLift.ByteListOk s →
@@ -2962,7 +2987,7 @@ private theorem parseBodyWithRest_of_parseATreeBodyPure :
         parseBodyWithRest fuel s = some (pt, (IxCCAiur.IxVM.parseATreeBodyPure fuel s).rest) ∧
         pt.hash = (IxCCAiur.IxVM.parseATreeBodyPure fuel s).rootHash ∧
         pt.LeavesOk ∧
-        pt.leaves = IxCCAiur.IxVM.Wire.digestWordsListToList
+        pt.leaves = IxCCAiur.IxVM.Wire.addr64ListToList
           (IxCCAiur.IxVM.parseATreeBodyPure fuel s).leaves ∧
         IxCCAiur.IxVM.WireLift.ByteListOk (IxCCAiur.IxVM.parseATreeBodyPure fuel s).rest
   | 0, _, _, h => by cases h
@@ -2973,16 +2998,16 @@ private theorem parseBodyWithRest_of_parseATreeBodyPure :
     cases h0 : Nat.beq tag 0 with
     | true =>
       simp only [h0] at h ⊢
-      cases hp : (IxCCAiur.IxVM.Wire.parseAddrWords rest).ok with
+      cases hp : (IxCCAiur.IxVM.Wire.parseAddr64 rest).ok with
       | false => simp [hp] at h
       | true =>
         dsimp only
-        refine ⟨.leaf (IxCCAiur.IxVM.Wire.parseAddrWords rest).addr, rfl, rfl, ?_, rfl,
-          byteListOk_parseAddrWords_rest hs.2⟩
+        refine ⟨.leaf (IxCCAiur.IxVM.Wire.parseAddr64 rest).addr, rfl, rfl, ?_, rfl,
+          byteListOk_parseAddr64_rest hs.2⟩
         intro a ha
         simp only [leaves, List.mem_singleton] at ha
         subst ha
-        exact IxCCAiur.IxVM.VerifySemantics.digestWordsOk_parseAddrWords hs.2
+        exact IxCCAiur.IxVM.VerifySemantics.addr64Ok_parseAddr64 hs.2
     | false =>
       simp only [h0] at h ⊢
       cases h1 : Nat.beq tag 1 with
@@ -3013,12 +3038,12 @@ private theorem parseBodyWithRest_of_parseATreeBodyPure :
                   (IxCCAiur.IxVM.parseATreeBodyPure fuel rest).rest hRestOkL hRok
               rw [hEqR]
               refine ⟨.node ptL ptR, rfl,
-                congrArg₂ IxCCAiur.IxVM.hashNode65Pure hHashL hHashR, ?_, ?_, hRestOkR⟩
+                congrArg₂ IxCCAiur.IxVM.hashNode129Pure hHashL hHashR, ?_, ?_, hRestOkR⟩
               · intro a ha
                 rcases List.mem_append.mp ha with haL | haR
                 · exact hOkL a haL
                 · exact hOkR a haR
-              · simp only [leaves, hLeavesL, hLeavesR, fe_digestWordsListToList_append]
+              · simp only [leaves, hLeavesL, hLeavesR, fe_addr64ListToList_append]
 
 private theorem not_hash_empty_of_nonempty {tbl : List ByteArray}
     (hBind : Blake3BindingOn tbl) {t : CanonATree}
@@ -3029,16 +3054,16 @@ private theorem not_hash_empty_of_nonempty {tbl : List ByteArray}
   · exact hBind.no_zero_merkle ba (hPre ba hba) hsz (hAddr.trans (congrArg _ hHash))
 
 private theorem leaf_ne_node_of_blake3Binding {tbl : List ByteArray}
-    (hBind : Blake3BindingOn tbl) {a : DigestWords} {l r : CanonATree}
+    (hBind : Blake3BindingOn tbl) {a : Addr64} {l r : CanonATree}
     (hHash : (CanonATree.leaf a).hash = (CanonATree.node l r).hash)
     (hPreL : ∀ ba ∈ (CanonATree.leaf a).preimages, ba ∈ tbl)
     (hPreN : ∀ ba ∈ (CanonATree.node l r).preimages, ba ∈ tbl) : False := by
-  have hEq := hBind.no_collision (merkleLeafBytes33 a) (hPreL _ (List.Mem.head _))
-    (merkleNodeBytes65 l.hash r.hash) (hPreN _ (List.Mem.head _)) (by
+  have hEq := hBind.no_collision (merkleLeafBytes65 a) (hPreL _ (List.Mem.head _))
+    (merkleNodeBytes129 l.hash r.hash) (hPreN _ (List.Mem.head _)) (by
       rw [addr_blake3_merkleLeaf, addr_blake3_merkleNode]
-      exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
+      exact congrArg IxCCAiur.IxVM.Wire.addressOfAddr64 hHash)
   have hSz := congrArg ByteArray.size hEq
-  rw [merkleLeafBytes33_size, merkleNodeBytes65_size] at hSz
+  rw [merkleLeafBytes65_size, merkleNodeBytes129_size] at hSz
   omega
 
 private theorem leaves_eq_of_blake3Binding {tbl : List ByteArray}
@@ -3062,11 +3087,11 @@ private theorem leaves_eq_of_blake3Binding {tbl : List ByteArray}
     cases pt with
     | empty => exact False.elim (not_hash_empty_of_nonempty hBind CanonATree.noConfusion hHash hPreC)
     | leaf b =>
-      have hEq := hBind.no_collision (merkleLeafBytes33 a) (hPreC _ (List.Mem.head _))
-        (merkleLeafBytes33 b) (hPreP _ (List.Mem.head _)) (by
+      have hEq := hBind.no_collision (merkleLeafBytes65 a) (hPreC _ (List.Mem.head _))
+        (merkleLeafBytes65 b) (hPreP _ (List.Mem.head _)) (by
           rw [addr_blake3_merkleLeaf, addr_blake3_merkleLeaf]
-          exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
-      rw [merkleLeafBytes33_inj (hOkC a (List.Mem.head _)) (hOkP b (List.Mem.head _)) hEq]
+          exact congrArg IxCCAiur.IxVM.Wire.addressOfAddr64 hHash)
+      rw [merkleLeafBytes65_inj (hOkC a (List.Mem.head _)) (hOkP b (List.Mem.head _)) hEq]
     | node _ _ => exact False.elim (leaf_ne_node_of_blake3Binding hBind hHash hPreC hPreP)
   | node l1 r1 ihl ihr =>
     intro pt hHash hOkC hOkP hPreC hPreP
@@ -3074,11 +3099,11 @@ private theorem leaves_eq_of_blake3Binding {tbl : List ByteArray}
     | empty => exact False.elim (not_hash_empty_of_nonempty hBind CanonATree.noConfusion hHash hPreC)
     | leaf _ => exact False.elim (leaf_ne_node_of_blake3Binding hBind hHash.symm hPreP hPreC)
     | node l2 r2 =>
-      have hEq := hBind.no_collision (merkleNodeBytes65 l1.hash r1.hash) (hPreC _ (List.Mem.head _))
-        (merkleNodeBytes65 l2.hash r2.hash) (hPreP _ (List.Mem.head _)) (by
+      have hEq := hBind.no_collision (merkleNodeBytes129 l1.hash r1.hash) (hPreC _ (List.Mem.head _))
+        (merkleNodeBytes129 l2.hash r2.hash) (hPreP _ (List.Mem.head _)) (by
           rw [addr_blake3_merkleNode, addr_blake3_merkleNode]
-          exact congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords hHash)
-      obtain ⟨hl, hr⟩ := merkleNodeBytes65_inj l1.hashOk r1.hashOk l2.hashOk r2.hashOk hEq
+          exact congrArg IxCCAiur.IxVM.Wire.addressOfAddr64 hHash)
+      obtain ⟨hl, hr⟩ := merkleNodeBytes129_inj l1.hashOk r1.hashOk l2.hashOk r2.hashOk hEq
       have hL := ihl l2 hl
         (fun x hx => hOkC x (List.mem_append_left _ hx))
         (fun x hx => hOkP x (List.mem_append_left _ hx))
@@ -3102,7 +3127,7 @@ def parseATreePreimagesOfRaw : IxCCAiur.IxVM.Wire.ByteList → List ByteArray
   | _ => []
 
 /-- Enumerate projection preimages of a single mutual block member for `BlockProjImageIn`. -/
-def mutConstProjImages (blk : DigestWords) (idx : Nat) :
+def mutConstProjImages (blk : Addr64) (idx : Nat) :
     IxCCAiur.IxVM.IxonWire.WMutConst → List ByteArray
   | .indc ind =>
     IxCCAiur.IxVM.Wire.byteArrayOfByteList (IxCCAiur.IxVM.IxonWire.serWProjConstant 6 idx none blk) ::
@@ -3114,14 +3139,15 @@ def mutConstProjImages (blk : DigestWords) (idx : Nat) :
     [IxCCAiur.IxVM.Wire.byteArrayOfByteList (IxCCAiur.IxVM.IxonWire.serWProjConstant 7 idx none blk)]
 
 /-- Enumerate projection preimages across a `.muts` block. -/
-def mutsProjImagesAux (blk : DigestWords) (idx : Nat) :
+def mutsProjImagesAux (blk : Addr64) (idx : Nat) :
     List IxCCAiur.IxVM.IxonWire.WMutConst → List ByteArray
   | [] => []
   | m :: ms => mutConstProjImages blk idx m ++ mutsProjImagesAux blk (idx + 1) ms
 
 /-- Concrete finite list of all `.muts` block projection preimages in `pV.consts`. -/
 def blockProjImagesOfParams (pV : IxCCAiur.IxVM.VerifyParams) : List ByteArray :=
-  pV.consts.flatMap fun (blk, blkRaw) =>
+  pV.consts.flatMap fun (_, blkRaw) =>
+    let blk := IxCCAiur.IxVM.b2m16PureAddr64 blkRaw
     match IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs blkRaw with
     | some blkPC =>
       match blkPC.c.info with
@@ -3129,7 +3155,7 @@ def blockProjImagesOfParams (pV : IxCCAiur.IxVM.VerifyParams) : List ByteArray :
       | _ => []
     | none => []
 
-private theorem mem_mutsProjImagesAux (blk : DigestWords) :
+private theorem mem_mutsProjImagesAux (blk : Addr64) :
     ∀ (ms : List IxCCAiur.IxVM.IxonWire.WMutConst) (base idx : Nat) (img : ByteArray),
       ((∃ (ind : IxCCAiur.IxVM.IxonWire.WInd) (ct : IxCCAiur.IxVM.IxonWire.WCtor),
           ms[idx]? = some (.indc ind) ∧ ct ∈ ind.ctors ∧
@@ -3176,9 +3202,9 @@ private theorem mem_mutsProjImagesAux (blk : DigestWords) :
 private theorem mem_blockProjImagesOfParams {pV : IxCCAiur.IxVM.VerifyParams} {img : ByteArray}
     (h : IxCCAiur.IxVM.AxiomsTreeSemantics.BlockProjImageIn pV img) :
     img ∈ blockProjImagesOfParams pV := by
-  obtain ⟨blk, blkRaw, blkPC, ms, hMem, _, hParse, hInfo, hCase⟩ := h
-  refine List.mem_flatMap.mpr ⟨(blk, blkRaw), hMem, ?_⟩
-  simp only [hParse, hInfo]
+  obtain ⟨blk, blkRaw, blkPC, ms, hMem, hHash, hParse, hInfo, hCase⟩ := h
+  refine List.mem_flatMap.mpr ⟨(blk.lo, blkRaw), hMem, ?_⟩
+  simp only [hHash, hParse, hInfo]
   rcases hCase with ⟨idx, ind, ct, hm, hct, rfl⟩ | ⟨idx, r, hm, rfl⟩ |
       ⟨idx, ind, hm, rfl⟩ | ⟨idx, wd, hm, rfl⟩
   · exact mem_mutsProjImagesAux blk ms 0 idx _ (Or.inl ⟨ind, ct, hm, hct, by simp⟩)
@@ -3186,7 +3212,7 @@ private theorem mem_blockProjImagesOfParams {pV : IxCCAiur.IxVM.VerifyParams} {i
   · exact mem_mutsProjImagesAux blk ms 0 idx _ (Or.inr (Or.inr (Or.inl ⟨ind, hm, by simp⟩)))
   · exact mem_mutsProjImagesAux blk ms 0 idx _ (Or.inr (Or.inr (Or.inr ⟨wd, hm, by simp⟩)))
 
-/-- Computable finite witness-local BLAKE3 preimage pool for a Frontend (`IxonLite`) +
+/-- Computable finite witness-local 64-byte `B2M16` preimage pool for a Frontend (`IxonLite`) +
 Compiled `IxVM` verification pair `(pV, liteEnv)`. -/
 def frontendIxVMPreimageTbl (pV : IxCCAiur.IxVM.VerifyParams)
     (liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv) : List ByteArray :=
@@ -3225,7 +3251,7 @@ private theorem proj_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
 
 private theorem authTree_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
     {liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
-    {root : DigestWords} {seeds : List DigestWords}
+    {root : Addr64} {seeds : List Addr64}
     (hPOk : ParamsByteListOk pV)
     (hAuth : IxCCAiur.IxVM.VerifySemantics.AuthATreeIn pV root seeds) :
     ∃ pt : CanonATree,
@@ -3235,13 +3261,13 @@ private theorem authTree_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
       ∀ ba ∈ pt.preimages, ba ∈ frontendIxVMPreimageTbl pV liteEnv := by
   obtain ⟨raw, body, hMem, rfl, hPok, hRest, hHash, hLeaves⟩ := hAuth
   have hBodyOk : IxCCAiur.IxVM.WireLift.ByteListOk body :=
-    (hPOk.2.2.2.2.1 (root, .cons 226 body) hMem).2
+    (hPOk.2.2.2.2.1 (root.lo, .cons 226 body) hMem).2
   obtain ⟨pt, hBodyEq, hPtHash, hPtOk, hPtLeaves, _⟩ :=
     CanonATree.parseBodyWithRest_of_parseATreeBodyPure IxCCAiur.IxVM.Wire.wireParseFuel body hBodyOk hPok
   refine ⟨pt, hPtHash.trans hHash, hPtOk, hPtLeaves.trans hLeaves, fun ba hba => ?_⟩
   refine List.Mem.tail _ (List.mem_append_left _ (List.mem_append_left _
     (List.mem_append_right _ ?_)))
-  refine List.mem_flatMap.mpr ⟨(root, .cons 226 body), hMem, ?_⟩
+  refine List.mem_flatMap.mpr ⟨(root.lo, .cons 226 body), hMem, ?_⟩
   simpa only [parseATreePreimagesOfRaw, hBodyEq, hRest] using hba
 
 private theorem canonRoot_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
@@ -3256,10 +3282,10 @@ private theorem canonRoot_mem_preimageTbl {pV : IxCCAiur.IxVM.VerifyParams}
       (∀ a ∈ liteEnv.claimable, ofFeDigest a ∈ ct.leaves) ∧
       ∀ ba ∈ ct.preimages, ba ∈ frontendIxVMPreimageTbl pV liteEnv := by
   have hClaimOk : ∀ a ∈ liteEnv.claimable,
-      IxCCAiur.IxVM.WireLift.DigestWordsOk (ofFeDigest a) := by
+      IxCCAiur.IxVM.WireLift.Addr64Ok (ofFeDigest a) := by
     intro a ha
     obtain ⟨cB, _, rfl⟩ := hInv.2.1 a ha
-    exact digestWordsOk_ofFeDigest_blake3FeDigest cB
+    exact addr64Ok_ofFeDigest_blake3FeDigest cB
   obtain ⟨ct, hCtEq, hCtHash, hCtOk, hCtMem⟩ :=
     CanonATree.ofCanonicalList_of_canonicalMerkleRootWith hClaimOk hRoot
   refine ⟨ct, hCtHash, hCtOk, hCtMem, fun ba hba => ?_⟩
@@ -3279,8 +3305,8 @@ private theorem blake3BindingOn_not_threeWay {pV : IxCCAiur.IxVM.VerifyParams}
     {liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv}
     {tbl : List ByteArray} (hSub : ∀ x ∈ frontendIxVMPreimageTbl pV liteEnv, x ∈ tbl)
     (hBind : Blake3BindingOn tbl)
-    {bindAddr : DigestWords} {rawRole : IxCCAiur.IxVM.Wire.ByteList}
-    (hRoleMem : (bindAddr, rawRole) ∈ pV.roles)
+    {bindAddr : Addr64} {rawRole : IxCCAiur.IxVM.Wire.ByteList}
+    (hRoleMem : (bindAddr.lo, rawRole) ∈ pV.roles)
     {a : Ix.Frontend.Circuit.Wire.DigestWords} {cBytes : Ix.Frontend.Circuit.Wire.ByteList}
     (hConstMem : (a, cBytes) ∈ liteEnv.consts) :
     let refClaim := IxCCAiur.IxVM.Wire.byteArrayOfByteList pV.claim
@@ -3310,8 +3336,8 @@ private theorem byteArray_eq_of_seedStored_blake3Binding
     (hConstMem : (a, cBytes) ∈ liteEnv.consts) (hHash : blake3FeDigest cBytes = a)
     (hSeed : IxCCAiur.IxVM.VerifySemantics.SeedStoredInEnv rt pV env (ofFeDigest a)) :
     ∃ (rawV : IxCCAiur.IxVM.Wire.ByteList) (pc : IxCCAiur.IxVM.IxonWire.ParsedWConst),
-      (ofFeDigest a, rawV) ∈ pV.consts ∧
-      IxCCAiur.IxVM.blake3PureWords rawV = ofFeDigest a ∧
+      ((ofFeDigest a).lo, rawV) ∈ pV.consts ∧
+      IxCCAiur.IxVM.b2m16PureAddr64 rawV = ofFeDigest a ∧
       IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs rawV = some pc ∧
       IxCCAiur.IxVM.Wire.byteArrayOfByteList rawV =
         IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes) := by
@@ -3319,7 +3345,7 @@ private theorem byteArray_eq_of_seedStored_blake3Binding
   refine ⟨rawV, pc, hMemV, hHashV, hParseV, ?_⟩
   refine hBind.no_collision _ (hSub _ (const_mem_preimageTbl hMemV))
     _ (hSub _ (liteConst_mem_preimageTbl pV hConstMem)) ?_
-  refine IxCCAiur.IxVM.PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq_words ?_
+  refine IxCCAiur.IxVM.PartitionGlue.addressBlake3_eq_of_b2m16PureAddr64_eq_words ?_
   rw [hHashV, ← ofFeDigest_blake3FeDigest, hHash]
 
 /-! ### Deterministic Frontend (`verifyElabIxonLitePure`) + Compiled `IxVM` (`Check` & `CheckEnv`) Theorems -/
@@ -3346,23 +3372,23 @@ private theorem resolveSingleConstTarget_mem_named {stx : Ix.Frontend.Stx}
 
 private theorem ixvm_noFalse_ref_prep
     {pV : IxCCAiur.IxVM.VerifyParams} {dV : Digest8}
-    {rawRole : IxCCAiur.IxVM.Wire.ByteList} {bindAddr : DigestWords}
+    {rawRole : IxCCAiur.IxVM.Wire.ByteList} {bindAddr : Addr64}
     (hOkV : ParamsByteListOk pV)
     (hvV : IxCCAiur.IxVM.verify pV
       (digestWordsOfDigest8 dV).w0 (digestWordsOfDigest8 dV).w1
       (digestWordsOfDigest8 dV).w2 (digestWordsOfDigest8 dV).w3
       (digestWordsOfDigest8 dV).w4 (digestWordsOfDigest8 dV).w5
       (digestWordsOfDigest8 dV).w6 (digestWordsOfDigest8 dV).w7 = 1)
-    (hRoleMem : (bindAddr, rawRole) ∈ pV.roles)
-    (hRoleHash : IxCCAiur.IxVM.blake3PureWords rawRole = bindAddr) :
+    (hRoleMem : (bindAddr.lo, rawRole) ∈ pV.roles)
+    (hRoleHash : IxCCAiur.IxVM.b2m16PureAddr64 rawRole = bindAddr) :
     let refClaim := IxCCAiur.IxVM.Wire.byteArrayOfByteList pV.claim
     let refRole := IxCCAiur.IxVM.Wire.byteArrayOfByteList rawRole
     IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       digestWordsOfDigest8 dV ∧
     IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim = pV.claim ∧
     IxCCAiur.IxVM.Wire.byteListOfByteArray refRole = rawRole ∧
-    IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRole) = bindAddr := by
-  have hClaimHashV : IxCCAiur.IxVM.blake3PureWords pV.claim = digestWordsOfDigest8 dV := by
+    IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRole) = bindAddr := by
+  have hClaimHashV : (IxCCAiur.IxVM.b2m16PureAddr64 pV.claim).lo = digestWordsOfDigest8 dV := by
     unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hvV
     cases hrc : pV.index.readClaim ⟨(digestWordsOfDigest8 dV).w0, (digestWordsOfDigest8 dV).w1,
         (digestWordsOfDigest8 dV).w2, (digestWordsOfDigest8 dV).w3, (digestWordsOfDigest8 dV).w4,
@@ -3378,9 +3404,9 @@ private theorem ixvm_noFalse_ref_prep
       exact hh
   refine ⟨?_, IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList hOkV.1,
     IxCCAiur.IxVM.WireLift.byteListOfByteArray_ofByteList (hOkV.2.2.2.1 _ hRoleMem), ?_⟩
-  · rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress]
+  · rw [IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure]
     exact hClaimHashV
-  · rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress]
+  · rw [← IxCCAiur.IxVM.PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress]
     exact hRoleHash
 
 /-- **Deterministic Trace-Level Composition (`verifyElabIxonLitePure` `kind = 3` + Compiled `IxVM` `Check`):**
@@ -3413,7 +3439,7 @@ theorem compiled_frontend_ixon_lite_ixvm_check_composed_VSet
     (hKindV : (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).kind = .check)
     (hSCV : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained pV.claim)
     (hLink : ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).outputAddr =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).rest).addr) :
     let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -3424,8 +3450,8 @@ theorem compiled_frontend_ixon_lite_ixvm_check_composed_VSet
       (targetName : Ix.Name) (targetAddr : Ix.Frontend.Circuit.Wire.DigestWords)
       (cBytes : Ix.Frontend.Circuit.Wire.ByteList)
       (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (env : Ix.Kernel.Env .anon),
-      (ofFeDigest claimF.sourceAddr, srcIxvm) ∈ pF.blobs ∧
-      IxCCAiur.IxVM.blake3PureWords srcIxvm = ofFeDigest claimF.sourceAddr ∧
+      ((ofFeDigest claimF.sourceAddr).lo, srcIxvm) ∈ pF.blobs ∧
+      IxCCAiur.IxVM.b2m16PureAddr64 srcIxvm = ofFeDigest claimF.sourceAddr ∧
       Ix.Frontend.Sym.validateUtf8 (ixvmWireToSym srcIxvm) = true ∧
       Ix.Frontend.Parser.parseModuleBytesRaw (ixvmWireToSym srcIxvm)
         Ix.Frontend.Parser.defaultParserEnv = some (stx, pEnv') ∧
@@ -3448,12 +3474,12 @@ theorem compiled_frontend_ixon_lite_ixvm_check_composed_VSet
         (∀ x ∈ frontendIxVMPreimageTbl pV liteEnv, x ∈ tbl) →
         Blake3BindingOn tbl →
         (∃ (rawV : IxCCAiur.IxVM.Wire.ByteList) (pc : IxCCAiur.IxVM.IxonWire.ParsedWConst),
-          (ofFeDigest targetAddr, rawV) ∈ pV.consts ∧
-          IxCCAiur.IxVM.blake3PureWords rawV = ofFeDigest targetAddr ∧
+          ((ofFeDigest targetAddr).lo, rawV) ∈ pV.consts ∧
+          IxCCAiur.IxVM.b2m16PureAddr64 rawV = ofFeDigest targetAddr ∧
           IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs rawV = some pc ∧
           IxCCAiur.IxVM.Wire.byteArrayOfByteList rawV =
             IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)) ∧
-        ∀ falseAddr : DigestWords,
+        ∀ falseAddr : Addr64,
           ¬ IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt
             (IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)) falseAddr) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -3494,7 +3520,7 @@ theorem compiled_frontend_ixon_lite_ixvm_check_composed_VSet
     hvV hOkV hRefEq (hByteClaim.symm ▸ hKindV) (hByteClaim.symm ▸ hSCV)
     (by rw [hByteClaim]; exact hRefRole) (hByteRole.symm ▸ hRoleParse)
     (by
-      rw [hByteClaim, ← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress,
+      rw [hByteClaim, ← IxCCAiur.IxVM.PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress,
         ← ofFeDigest_blake3FeDigest, hConstHash, hOutF, hLink])
     hFalse
   rw [hByteClaim] at hCol
@@ -3532,7 +3558,7 @@ theorem compiled_frontend_ixon_lite_ixvm_checkEnv_composed_VSet
     (hKindV : (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).kind = .checkEnv)
     (hSCV : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained pV.claim)
     (hLink : ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).outputAddr =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).rest).addr) :
     let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -3541,10 +3567,10 @@ theorem compiled_frontend_ixon_lite_ixvm_checkEnv_composed_VSet
       (pEnv' : Ix.Frontend.Parser.IxParserEnv) (elabEnv : Ix.Frontend.Elab.IxElabEnv)
       (liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv)
       (rootDig : Ix.Frontend.Circuit.Wire.DigestWords)
-      (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (seeds : List DigestWords)
+      (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (seeds : List Addr64)
       (env : Ix.Kernel.Env .anon),
-      (ofFeDigest claimF.sourceAddr, srcIxvm) ∈ pF.blobs ∧
-      IxCCAiur.IxVM.blake3PureWords srcIxvm = ofFeDigest claimF.sourceAddr ∧
+      ((ofFeDigest claimF.sourceAddr).lo, srcIxvm) ∈ pF.blobs ∧
+      IxCCAiur.IxVM.b2m16PureAddr64 srcIxvm = ofFeDigest claimF.sourceAddr ∧
       Ix.Frontend.Sym.validateUtf8 (ixvmWireToSym srcIxvm) = true ∧
       Ix.Frontend.Parser.parseModuleBytesRaw (ixvmWireToSym srcIxvm)
         Ix.Frontend.Parser.defaultParserEnv = some (stx, pEnv') ∧
@@ -3574,12 +3600,12 @@ theorem compiled_frontend_ixon_lite_ixvm_checkEnv_composed_VSet
             ofFeDigest a ∈ seeds ∧
             IxCCAiur.IxVM.VerifySemantics.SeedStoredInEnv rt pV env (ofFeDigest a) ∧
             (∃ (rawV : IxCCAiur.IxVM.Wire.ByteList) (pc : IxCCAiur.IxVM.IxonWire.ParsedWConst),
-              (ofFeDigest a, rawV) ∈ pV.consts ∧
-              IxCCAiur.IxVM.blake3PureWords rawV = ofFeDigest a ∧
+              ((ofFeDigest a).lo, rawV) ∈ pV.consts ∧
+              IxCCAiur.IxVM.b2m16PureAddr64 rawV = ofFeDigest a ∧
               IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs rawV = some pc ∧
               IxCCAiur.IxVM.Wire.byteArrayOfByteList rawV =
                 IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)) ∧
-            ∀ falseAddr : DigestWords,
+            ∀ falseAddr : Addr64,
               ¬ IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt
                 (IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)) falseAddr) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -3641,7 +3667,7 @@ theorem compiled_frontend_ixon_lite_ixvm_checkEnv_composed_VSet
     (by rw [hByteClaim]; exact hRefRole) (hByteRole.symm ▸ hRoleParse)
     (fun seeds' hAuth' => by
       rw [hByteClaim, ← hLink, ← hOutF] at hAuth'
-      rw [← IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress,
+      rw [← IxCCAiur.IxVM.PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress,
         ← ofFeDigest_blake3FeDigest, hConstHash]
       exact hInAnySeeds seeds' hAuth')
     hFalse
@@ -3663,11 +3689,11 @@ def FrontendIxVMComposedConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   CompiledElabIxonLiteConclusion dF ∧
   IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
   (∀ (refClaim refRoleBytes refConstBytes : ByteArray)
-      (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (falseAddr : DigestWords),
+      (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (falseAddr : Addr64),
     IsFalseCheckClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr →
     IxVMNoFalseRunCollision dV refClaim refRoleBytes refConstBytes) ∧
   (∀ (refClaim refRoleBytes refConstBytes : ByteArray)
-      (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (falseAddr : DigestWords),
+      (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (falseAddr : Addr64),
     IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr →
     IxVMNoFalseCheckEnvRunCollision dV refClaim refRoleBytes refConstBytes) ∧
   (∀ (pF pV : IxCCAiur.IxVM.VerifyParams),
@@ -3679,7 +3705,7 @@ def FrontendIxVMComposedConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     IxCCAiur.IxVM.verify pV dVw.w0 dVw.w1 dVw.w2 dVw.w3 dVw.w4 dVw.w5 dVw.w6 dVw.w7 = 1 →
     IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained pV.claim →
     ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).outputAddr =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader pV.claim).rest).rest).addr →
     (((Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).kind = 3 →
@@ -3690,8 +3716,8 @@ def FrontendIxVMComposedConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         (targetName : Ix.Name) (targetAddr : Ix.Frontend.Circuit.Wire.DigestWords)
         (cBytes : Ix.Frontend.Circuit.Wire.ByteList)
         (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (env : Ix.Kernel.Env .anon),
-        (ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).sourceAddr, srcIxvm) ∈ pF.blobs ∧
-        IxCCAiur.IxVM.blake3PureWords srcIxvm =
+        ((ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).sourceAddr).lo, srcIxvm) ∈ pF.blobs ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 srcIxvm =
           ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).sourceAddr ∧
         Ix.Frontend.Sym.validateUtf8 (ixvmWireToSym srcIxvm) = true ∧
         Ix.Frontend.Parser.parseModuleBytesRaw (ixvmWireToSym srcIxvm)
@@ -3708,7 +3734,7 @@ def FrontendIxVMComposedConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         (∀ (tbl : List ByteArray),
           (∀ x ∈ frontendIxVMPreimageTbl pV liteEnv, x ∈ tbl) →
           Blake3BindingOn tbl →
-          ∀ falseAddr : DigestWords,
+          ∀ falseAddr : Addr64,
             ¬ IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt
               (IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)) falseAddr)) ∧
      ((Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).kind = 2 →
@@ -3717,10 +3743,10 @@ def FrontendIxVMComposedConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         (pEnv' : Ix.Frontend.Parser.IxParserEnv) (elabEnv : Ix.Frontend.Elab.IxElabEnv)
         (liteEnv : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv)
         (rootDig : Ix.Frontend.Circuit.Wire.DigestWords)
-        (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (seeds : List DigestWords)
+        (rt : IxCCAiur.IxVM.IxonWire.WRoleTable) (seeds : List Addr64)
         (env : Ix.Kernel.Env .anon),
-        (ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).sourceAddr, srcIxvm) ∈ pF.blobs ∧
-        IxCCAiur.IxVM.blake3PureWords srcIxvm =
+        ((ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).sourceAddr).lo, srcIxvm) ∈ pF.blobs ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 srcIxvm =
           ofFeDigest (Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList pF.claim)).sourceAddr ∧
         Ix.Frontend.Sym.validateUtf8 (ixvmWireToSym srcIxvm) = true ∧
         Ix.Frontend.Parser.parseModuleBytesRaw (ixvmWireToSym srcIxvm)
@@ -3740,7 +3766,7 @@ def FrontendIxVMComposedConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
               (a, cBytes) ∈ liteEnv.consts ∧
               ofFeDigest a ∈ seeds ∧
               IxCCAiur.IxVM.VerifySemantics.SeedStoredInEnv rt pV env (ofFeDigest a) ∧
-              ∀ falseAddr : DigestWords,
+              ∀ falseAddr : Addr64,
                 ¬ IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt
                   (IxCCAiur.IxVM.Wire.byteArrayOfByteList (toIxvmByteList cBytes)) falseAddr))))
 
@@ -3788,7 +3814,7 @@ private theorem transcriptLoad_v6Batch_mono {B₁ B₂ : ℕ} (hB : B₁ ≤ B�
   · exact le_rfl
 
 private theorem acceptedBatchInWithCap_of_prefix {rowCap : ℕ} {key : Key}
-    {l₁ l₂ : CertiFri.Oracle.Log ByteAns} {d : Digest}
+    {l₁ l₂ : Cryptix.CertiFRI.Oracle.Log ByteAns} {d : Digest}
     {o : ByteArray × ByteArray × ByteArray}
     (hl : l₁ <+: l₂) (h : AcceptedBatchInWithCap rowCap key l₂ d o) :
     AcceptedBatchInWithCap rowCap key l₁ d o := by
@@ -3797,13 +3823,13 @@ private theorem acceptedBatchInWithCap_of_prefix {rowCap : ℕ} {key : Key}
 
 private theorem genRoots_pairSetup_fst (sysF : System Goldilocks Digest)
     (TF : FixedTrace Goldilocks) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks) :
-    CertiFri.P3.SetupKeyed.GenRoots sysF TF Prod.fst
-      (CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) := by
+    Cryptix.CertiFRI.P3.SetupKeyed.GenRoots sysF TF Prod.fst
+      (Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) := by
   intro k l h
-  obtain ⟨k₁, l₁, h₁, h₂⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp h
-  obtain ⟨k₂, l₂, _, h₃⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp h₂
-  obtain ⟨rfl, rfl⟩ := CertiFri.Oracle.OracleComp.outcome_pure.mp h₃
-  exact (CertiFri.P3.SetupKeyed.rootIs_keygenRoot h₁).of_prefix h₂.prefix
+  obtain ⟨k₁, l₁, h₁, h₂⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp h
+  obtain ⟨k₂, l₂, _, h₃⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp h₂
+  obtain ⟨rfl, rfl⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_pure.mp h₃
+  exact (Cryptix.CertiFRI.P3.SetupKeyed.rootIs_keygenRoot h₁).of_prefix h₂.prefix
 
 private theorem setup_pinned_queries_le_pow48 {NT₁ NT₂ q S : ℕ}
     (h₁ : NT₁ ≤ 2 ^ 34) (h₂ : NT₂ ≤ 2 ^ 34) (hS : S ≤ 2 ^ 16) (hq : q < 2 ^ 16) :
@@ -3815,7 +3841,7 @@ private theorem setup_pinned_queries_le_pow48 {NT₁ NT₂ q S : ℕ}
 
 private abbrev SimBoundHolds (key : Key) (sys : System Goldilocks Digest)
     (T : FixedTrace Goldilocks)
-    (verifyM : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool) : Prop :=
+    (verifyM : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch → OracleComp ByteAns Bool) : Prop :=
   let prof := Pinned.aiurProfile key
   let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
   let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
@@ -3823,9 +3849,9 @@ private abbrev SimBoundHolds (key : Key) (sys : System Goldilocks Digest)
     E.QueryBound Q' →
     E.QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W' →
     prob (fun _ l =>
-        CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
+        Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
           (fun l d pb =>
-            CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
+            Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
               key (sys.withFixedCommit default) T prof.bounds (569 / 1024) l d pb) l)
       E [] ≤ min 1 (simBound NT SQ Q' W')
 
@@ -3852,14 +3878,14 @@ private theorem sim_plain_field_base_tight_of_pinned_checks
   obtain ⟨-, hfloor, _, -, _, -, -, -, -⟩ := Pinned.keyOk_checks hkey
   obtain ⟨hsysT, hfam, hckT', hadm, hpinOk, hmainOk, hdecK, hfixedOk⟩ :=
     pinned_key_decode_and_fixedOk hkey hbase hfixed hsys hcommit
-  have hpl : CertiFri.Stark.Admissible.constraintsPlainOk (sys.withFixedCommit default) = true := by
+  have hpl : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk (sys.withFixedCommit default) = true := by
     simpa [Pinned.keyedPlainOk, hfam] using hplain
   have hcpow : (Pinned.aiurProfile key).fri.commitPowBits ≤ 64 := by
     have := (Pinned.keyFloorOk_spec hfloor).2
     show key.params.commitPowBits ≤ 64
     omega
   obtain ⟨verifyM, hv, hsim⟩ :=
-    CertiFri.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight
       (P := Pinned.aiurProfile key) (k₀ := key) (sys := sys.withFixedCommit default) (T := T)
       (fe_wireOk_of_pinnedKeyOk hkey) hckT' (hsysT default) hT (Pinned.aiurProfile_multiArity hfloor)
       hbl hqn hqpow hcpow hadm hpinOk hmainOk hpl s₀
@@ -3873,20 +3899,20 @@ private theorem prob_afterSetup_byteExperiment_simBound
     (hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d))
     (hsysT : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d))
     (hfixedOk : sys.FixedOk)
-    {verifyM : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool}
+    {verifyM : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch → OracleComp ByteAns Bool}
     (hv : ComputesByteVerifier (fixedCheckOf (Pinned.aiurProfile key) key sys T)
       (fixedRootQueries GoldilocksExt3.starkModel sys T +
         ByteQueries.pinnedBatchQueries sys.fri.numQueries (Pinned.aiurProfile key).bounds.shards)
       verifyM)
     (hsim : SimBoundHolds key sys T verifyM)
     {K A : Type} {setup : OracleComp ByteAns K} {NS : ℕ} (hSetup : setup.QueryBound NS)
-    {keyOf : K → Digest} (hGen : CertiFri.P3.SetupKeyed.GenRoots sys T keyOf setup)
+    {keyOf : K → Digest} (hGen : Cryptix.CertiFRI.P3.SetupKeyed.GenRoots sys T keyOf setup)
     {advK : K → OracleComp ByteAns A} {Q W : ℕ}
     (hQ : ∀ k, (advK k).QueryBound Q)
     (hW : ∀ k, (advK k).QueryCost (transcriptLoad .v6Batch ((Pinned.aiurProfile key).bounds.shards + 1)) W)
     (out : A → ByteArray × ByteArray × ByteArray)
     {entryIdx : ℕ} {Concl : Digest8 → Prop}
-    (hLift : ∀ (B : CertiFri.Stark.BatchBounds) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest)
+    (hLift : ∀ (B : Cryptix.CertiFRI.Stark.BatchBounds) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest)
       (d : Digest8),
       BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre →
       AcceptedBatchFacts rowCap key sys pre →
@@ -3900,29 +3926,29 @@ private theorem prob_afterSetup_byteExperiment_simBound
     prob (fun r l =>
         AcceptedBatchInWithCap rowCap key l (keyOf r.1.1) (out r.1.2) ∧
         ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧ ¬ Concl d)
-      (byteExperiment verifyM (CertiFri.P3.SetupKeyed.afterSetup setup advK)
+      (byteExperiment verifyM (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup advK)
         fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
       min 1 (simBound NT SQ ((NS + Q) + ND)
         (NS * (prof.bounds.shards + 1) + W + ND * (prof.bounds.shards + 1))) := by
   intro prof N NT SQ ND
-  let Bexp := CertiFri.P3.SetupKeyed.afterSetup setup advK
-  have hB_roots : CertiFri.P3.SetupKeyed.RootsTo (sys.withFixedCommit default) T keyOf Bexp :=
-    CertiFri.P3.SetupKeyed.rootsTo_afterSetup hGen advK
-  have hExpQ := CertiFri.P3.ByteLink.queryBound_byteExperiment hv.queryBound
-    (CertiFri.P3.SetupKeyed.queryBound_afterSetup hSetup hQ)
+  let Bexp := Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup advK
+  have hB_roots : Cryptix.CertiFRI.P3.SetupKeyed.RootsTo (sys.withFixedCommit default) T keyOf Bexp :=
+    Cryptix.CertiFRI.P3.SetupKeyed.rootsTo_afterSetup hGen advK
+  have hExpQ := Cryptix.CertiFRI.P3.ByteLink.queryBound_byteExperiment hv.queryBound
+    (Cryptix.CertiFRI.P3.SetupKeyed.queryBound_afterSetup hSetup hQ)
     (fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2))
-  have hExpW := CertiFri.P3.ByteLinkHybrid.queryCost_byteExperiment
+  have hExpW := Cryptix.CertiFRI.P3.ByteLinkHybrid.queryCost_byteExperiment
     (fun a => (hv.queryBound a).queryCost (transcriptLoad_le .v6Batch (prof.bounds.shards + 1)))
-    (CertiFri.P3.VerifyBytesPinnedExtractSim.queryCost_afterSetup_load hSetup hW)
+    (Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.queryCost_afterSetup_load hSetup hW)
     (fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2))
   refine (prob_mono_of_outcome (E' := fun _ l =>
-      CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
+      Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
         (fun l d pb =>
-          CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
+          Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
             key (sys.withFixedCommit default) T prof.bounds (569 / 1024) l d pb) l)
     (fun r l hr hBad => ?_)).trans (hsim _ _ _ _ hExpQ hExpW)
   obtain ⟨⟨⟨G, hG, hacc⟩, hpol⟩, d, hc, hnot⟩ := hBad
-  refine CertiFri.P3.VerifyBytesPinnedExtractSim.logInvalidAccepted_of_byteExperiment
+  refine Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.logInvalidAccepted_of_byteExperiment
     (sys := sys.withFixedCommit default) hdecK hsysT hv hB_roots hr ⟨G, hG, hacc⟩ fun hValid => ?_
   obtain ⟨hFacts, hcl⟩ :=
     frontend_facts_of_accepted_batch_withCap hsys hcommit hdecK hfixedOk hacc hpol
@@ -3955,15 +3981,15 @@ Generates both fixed-trace Merkle commitments `(rF, rV)` via `pairSetup`, feeds 
 adversary `adv`, then verifies both `outF a` (Frontend) and `outV a` (IxVM) against the shared
 byte-ROM oracle log `l`. Outcome: `(((rF, rV), (a, bF)), bV)`. -/
 noncomputable def twoKeyBatchExperiment {A : Type}
-    (verifyMF verifyMV : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool)
+    (verifyMF verifyMV : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch → OracleComp ByteAns Bool)
     (keyF keyV : Key) (sysF sysV : System Goldilocks Digest)
     (TF TV : FixedTrace Goldilocks)
     (adv : ByteArray × ByteArray → OracleComp ByteAns A)
     (outF outV : A → ByteArray × ByteArray × ByteArray) :
     OracleComp ByteAns (((Digest × Digest) × (A × Bool)) × Bool) :=
   byteExperiment verifyMV
-    (CertiFri.P3.SetupKeyed.afterSetup
-      (CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) fun kd =>
+    (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup
+      (Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) fun kd =>
       (adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))).bind fun a =>
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF))
     fun p => (p.1.2, pinnedBatchOf (outV p.2.1).2.2)
@@ -4147,16 +4173,16 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
   set NTV := fixedRootQueries GoldilocksExt3.starkModel sysV TV
   set SQV := profV.bounds.shards * shardQueriesPinnedSponge sysV profV.bounds.toBounds 32
   set NS := NTF + NTV
-  let setup := CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
+  let setup := Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
   have hSetupQ : setup.QueryBound NS :=
-    CertiFri.P3.SetupKeyed.queryBound_pairSetup
+    Cryptix.CertiFRI.P3.SetupKeyed.queryBound_pairSetup
       (queryBound_keygenRootComp .v6Batch sysF TF) (queryBound_keygenRootComp .v6Batch sysV TV)
   set exp := twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV
-  let EF : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EF : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
       ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
         ¬ CompiledElabIxonLiteConclusion dF
-  let EV : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EV : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
       ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
         ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
@@ -4184,21 +4210,21 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
             ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF r.1.2).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF)
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)) [] := by
       have hExpEq : exp =
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)).bind fun r =>
             (verifyMV (r.1.1.2, pinnedBatchOf (outV r.1.2).2.2)).bind fun bV =>
               .pure ((r.1.1, (r.1.2, r.2)), bV) := by
-        simp only [exp, twoKeyBatchExperiment, byteExperiment, CertiFri.P3.SetupKeyed.afterSetup,
+        simp only [exp, twoKeyBatchExperiment, byteExperiment, Cryptix.CertiFRI.P3.SetupKeyed.afterSetup,
           setup, OracleComp.bind_assoc, OracleComp.pure_bind]
       rw [hExpEq]
       refine prob_bind_le_prob fun r lMid outFinal lFinal _ hTail ⟨hAccF, dF, hClmF, hNotF⟩ => ?_
-      obtain ⟨bV, l1, hvTail, hpure⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp hTail
+      obtain ⟨bV, l1, hvTail, hpure⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp hTail
       obtain ⟨rfl, rfl⟩ := hpure
       exact ⟨acceptedBatchInWithCap_of_prefix hvTail.prefix hAccF, dF, hClmF, hNotF⟩
     refine hPre.trans (prob_afterSetup_byteExperiment_simBound hsysF hcommitF hdecKF hsysTF
@@ -4218,15 +4244,15 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF)
     have hQV : ∀ kd, (advV kd).QueryBound (Q + (NTF + NF)) := fun kd =>
       (hQ _).bind fun _ =>
-        ((hvF.queryBound _).bind fun _ => CertiFri.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
+        ((hvF.queryBound _).bind fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
     have hWV : ∀ kd,
         (advV kd).QueryCost (transcriptLoad .v6Batch (profV.bounds.shards + 1))
           (W + (NTF + NF) * (profV.bounds.shards + 1)) := fun kd =>
       ((hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_right _ _)))).bind
         fun _ => (((hvF.queryBound _).queryCost (transcriptLoad_le .v6Batch (profV.bounds.shards + 1))).bind
-          fun _ => CertiFri.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
+          fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
     exact prob_afterSetup_byteExperiment_simBound hsysV hcommitV hdecKV hsysTV hfixedOkV
-      hvV hsimV hSetupQ (CertiFri.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
+      hvV hsimV hSetupQ (Cryptix.CertiFRI.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
       hQV hWV (fun p => outV p.1) fun _ _ _ hS ⟨hm, hrw, hh, ht, hl⟩ hcl =>
         @compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap.{u + 1}
           Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) rowCapV
@@ -4564,16 +4590,16 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip
   set NTV := fixedRootQueries GoldilocksExt3.starkModel sysV TV
   set SQV := profV.bounds.shards * shardQueriesPinnedSponge sysV profV.bounds.toBounds 32
   set NS := NTF + NTV
-  let setup := CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
+  let setup := Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
   have hSetupQ : setup.QueryBound NS :=
-    CertiFri.P3.SetupKeyed.queryBound_pairSetup
+    Cryptix.CertiFRI.P3.SetupKeyed.queryBound_pairSetup
       (queryBound_keygenRootComp .v6Batch sysF TF) (queryBound_keygenRootComp .v6Batch sysV TV)
   set exp := twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV
-  let EF : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EF : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
       ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
         ¬ CompiledElabIxonLiteConclusion dF
-  let EV : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EV : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
       ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
         ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
@@ -4601,21 +4627,21 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip
             ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF r.1.2).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF)
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)) [] := by
       have hExpEq : exp =
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)).bind fun r =>
             (verifyMV (r.1.1.2, pinnedBatchOf (outV r.1.2).2.2)).bind fun bV =>
               .pure ((r.1.1, (r.1.2, r.2)), bV) := by
-        simp only [exp, twoKeyBatchExperiment, byteExperiment, CertiFri.P3.SetupKeyed.afterSetup,
+        simp only [exp, twoKeyBatchExperiment, byteExperiment, Cryptix.CertiFRI.P3.SetupKeyed.afterSetup,
           setup, OracleComp.bind_assoc, OracleComp.pure_bind]
       rw [hExpEq]
       refine prob_bind_le_prob fun r lMid outFinal lFinal _ hTail ⟨hAccF, dF, hClmF, hNotF⟩ => ?_
-      obtain ⟨bV, l1, hvTail, hpure⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp hTail
+      obtain ⟨bV, l1, hvTail, hpure⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp hTail
       obtain ⟨rfl, rfl⟩ := hpure
       exact ⟨acceptedBatchInWithCap_of_prefix hvTail.prefix hAccF, dF, hClmF, hNotF⟩
     refine hPre.trans (prob_afterSetup_byteExperiment_simBound hsysF hcommitF hdecKF hsysTF
@@ -4635,15 +4661,15 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF)
     have hQV : ∀ kd, (advV kd).QueryBound (Q + (NTF + NF)) := fun kd =>
       (hQ _).bind fun _ =>
-        ((hvF.queryBound _).bind fun _ => CertiFri.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
+        ((hvF.queryBound _).bind fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
     have hWV : ∀ kd,
         (advV kd).QueryCost (transcriptLoad .v6Batch (profV.bounds.shards + 1))
           (W + (NTF + NF) * (profV.bounds.shards + 1)) := fun kd =>
       ((hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_right _ _)))).bind
         fun _ => (((hvF.queryBound _).queryCost (transcriptLoad_le .v6Batch (profV.bounds.shards + 1))).bind
-          fun _ => CertiFri.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
+          fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
     exact prob_afterSetup_byteExperiment_simBound hsysV hcommitV hdecKV hsysTV hfixedOkV
-      hvV hsimV hSetupQ (CertiFri.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
+      hvV hsimV hSetupQ (Cryptix.CertiFRI.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
       hQV hWV (fun p => outV p.1) fun _ _ _ hS ⟨hm, hrw, hh, ht, hl⟩ hcl =>
         @compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap.{u + 1}
           Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) rowCapV

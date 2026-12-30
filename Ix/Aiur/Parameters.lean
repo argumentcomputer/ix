@@ -273,7 +273,7 @@ shrinker writes its outer proof as one unpinned shard (verified by CertiFRI's co
 verifiers); the pinned form this flag describes is read only by
 `Ix.Cert.MultiStark.Ep1PureVerifier`.
 Verified against Rust by `crates/stark-shrinker/tests/param_mirror.rs` and bridged to
-`CertiFri.FriParams` by `rfl` in `Ix/Cert/Security/ParamBridge.lean`.
+`Cryptix.CertiFRI.FriParams` by `rfl` in `Ix/Cert/Security/ParamBridge.lean`.
 Anonymous constructor syntax `⟨...⟩` is used intentionally so `aiur`'s `lean_mirror_matches`
 continues to see unique `field := value` assignments for `defaultCommitmentParameters` and
 `defaultFriParameters`. -/
@@ -415,7 +415,7 @@ theorems are stated for, and every runtime key floor requires one of them as wel
   - **Terminal unpinned one-shard hops (`meetsEp1UnpinnedProvedPreset` / `meetsEp1ProvedPreset`):**
     all three shipped profiles (`compact400KBBalanced` `L = 8`, `compact400KBFast` `L = 8`,
     `ultraCompact400KBZk` `L = 10`; `Ix.Cert.Security.ParamBridge.ep1*_toCertiFriParams_eq`).
-  - **Stage-1 pinned keys (`meetsEp1PinnedProvedPreset`, `CertiFri.Stark.Preset.pinned = true`):**
+  - **Stage-1 pinned keys (`meetsEp1PinnedProvedPreset`, `Cryptix.CertiFRI.Stark.Preset.pinned = true`):**
     ONLY `compact400KBBalanced` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
     `ultraCompact400KBZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`). Explicitly
     excludes `compact400KBFast` `(4, 8, 3, 62, 0, 24)` (`Preset.pinned .fast = false`),
@@ -452,7 +452,7 @@ def meetsEp1UnpinnedProvedPreset (commitment : CommitmentParameters) (fri : FriP
     isEp1Profile ep1FastLb5CommitmentParameters ep1FastLb5FriParameters commitment fri ||
     isEp1Profile ep1CompactLb5CommitmentParameters ep1CompactLb5FriParameters commitment fri
 
-/-- The Endpoint 1 presets for **stage-1 pinned** keys (`CertiFri.Stark.Preset.pinned = true`),
+/-- The Endpoint 1 presets for **stage-1 pinned** keys (`Cryptix.CertiFRI.Stark.Preset.pinned = true`),
 matching Rust `stark_key::security::EP1_PINNED_PRESETS`: ONLY `balanced` `(4, 8, 3, 58, 0, 28)`
 (`L = 8`) and `compact`/`ultraZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`). Explicitly rejects
 `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`Preset.pinned .fast = false`). -/
@@ -467,12 +467,12 @@ def meetsEp1ProvedPreset (commitment : CommitmentParameters) (fri : FriParameter
   meetsEp1UnpinnedProvedPreset commitment fri
 
 /-- A parameter set covered by a CertiFRI **stage-1 pinned** soundness theorem
-(`CertiFri.Stark.Preset.pinned = true`): inner binary (`L = 5`) or pinned Endpoint 1
+(`Cryptix.CertiFRI.Stark.Preset.pinned = true`): inner binary (`L = 5`) or pinned Endpoint 1
 (`balanced` `L = 8`, `compact`/`ultraZk` `L = 10`). Explicitly rejects pinned `ep1Fast`. -/
 def meetsPinnedProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   meetsInnerProvedPreset commitment fri || meetsEp1PinnedProvedPreset commitment fri
 
-/-- Exact CertiFRI Johnson list bound `L` (`CertiFri.Stark.Preset.listBound`) for a **stage-1
+/-- Exact CertiFRI Johnson list bound `L` (`Cryptix.CertiFRI.Stark.Preset.listBound`) for a **stage-1
 pinned** Protocol `v6` parameter set (`stage_1_pinning = 1`), matching Rust
 `stark_key::admission::list_size_for_params(..., true)`:
 - inner binary proved preset (`lb = 2, lfp = 0, mla = 1, q ≥ 128, cpow ≤ 32, qpow = 20`) → `some 5`;
@@ -576,63 +576,80 @@ def minV7RbrBits : Nat := 261
 /-- Canonical Protocol `v7` inner-layer commitment parameters (`logBlowup = 3, capHeight = 0`). -/
 def defaultV7InnerCommitmentParameters : CommitmentParameters := ⟨3, 0⟩
 
-/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=174, qpow=28`, binary). -/
-def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 174, 0, 28⟩
+/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=187, qpow=28`, binary, `≤ 4,096` shards). -/
+def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 187, 0, 28⟩
+
+/-- Canonical Protocol `v7` inner-layer contractive 8-ary FRI parameters (`lb=3, mla=3, lfp=8, q=187, qpow=28`, `≤ 4,096` shards). -/
+def defaultV7InnerHighArityFriParameters : FriParameters := ⟨8, 3, 187, 0, 28⟩
+
+/-- Canonical Protocol `v7` inner-layer contractive 16-ary FRI parameters (`lb=3, mla=4, lfp=8, q=187, qpow=28`, `≤ 4,096` shards). -/
+def defaultV7InnerArity16FriParameters : FriParameters := ⟨8, 4, 187, 0, 28⟩
 
 /-- Canonical Protocol `v7` Endpoint 1 commitment parameters (`logBlowup = 4, capHeight = 0`). -/
 def defaultV7Ep1CommitmentParameters : CommitmentParameters := ⟨4, 0⟩
 
-/-- Canonical Protocol `v7` Endpoint 1 FRI parameters (`lb=4, q=130, qpow=28`, 8-ary, `lfp=8`). -/
-def defaultV7Ep1FriParameters : FriParameters := ⟨8, 3, 130, 0, 28⟩
+/-- Canonical Protocol `v7` Endpoint 1 FRI parameters (`lb=4, q=136, qpow=28`, 8-ary, `lfp=8`, 1-shard). -/
+def defaultV7Ep1FriParameters : FriParameters := ⟨8, 3, 136, 0, 28⟩
+
+/-- Canonical Protocol `v7` inner-layer `lb=4` FRI parameters (`lb=4, q=142, qpow=28`, binary, `≤ 4,096` shards). -/
+def defaultV7InnerLb4FriParameters : FriParameters := ⟨0, 1, 142, 0, 28⟩
 
 /-- Explicit per-`logBlowup` minimum FRI query count for CertiFRI's proved Protocol `v7` / `v7-zk`
-128-bit QROM-Q1 presets (`stark_key::security::min_queries_for_log_blowup_v7_pq`):
-- `logBlowup = 3` (inner, `θ = 401/1024`, `L = 10`, `qpow = 28`): `174` queries;
-- `logBlowup = 4` (Endpoint 1, `θ = 287/1024`, `L = 14`, `qpow = 28`): `130` queries. -/
+128-bit QROM-Q1 `CDHZ25` presets (`stark_key::security::min_queries_for_log_blowup_v7_pq`):
+- `logBlowup = 3` (inner binary or high-arity `mla ∈ {3, 4}, lfp = 8`, `qpow = 28`, `≤ 4,096` shards): `187` queries;
+- `logBlowup = 4` (Endpoint 1 8-ary, `qpow = 28`, 1-shard): `136` queries (inner binary `lb=4`, `≤ 4,096` shards: `142`). -/
 def minQueriesForLogBlowupV7Pq : Nat → Option Nat
-  | 3 => some 174
-  | 4 => some 130
+  | 3 => some 187
+  | 4 => some 136
   | _ => none
 
-/-- Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1 parameter presets
-(`stark_key::security::check_v7_proved_preset`):
-- **Inner (`logBlowup = 3`):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
-  `numQueries ≥ 174`, `commitProofOfWorkBits ≤ 32`, `queryProofOfWorkBits = 28`
-  (`GoldilocksExt5JohnsonPinned.lean:358,592-595`).
-- **Endpoint 1 (`logBlowup = 4`):** `capHeight = 0`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
-  `numQueries = 130`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`
-  (`GoldilocksExt5JohnsonPinnedMulti.lean:59-65,645-648`). -/
+/-- Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1 `CDHZ25` presets
+(`stark_key::security::check_v7_proved_preset`, strict `P1-2.3` Lean↔Rust parity):
+- **Inner (`logBlowup = 3`, `≤ 4,096` shards):** `capHeight = 0`, `numQueries ≥ 187`,
+  `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`, with either binary
+  (`logFinalPolyLen = 0, maxLogArity = 1`) or contractive high-arity
+  (`logFinalPolyLen = 8, maxLogArity ∈ {3, 4}`).
+- **Inner (`logBlowup = 4`, `≤ 4,096` shards):** `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`,
+  `numQueries ≥ 142`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`.
+- **Endpoint 1 (`logBlowup = 4`, 1-shard):** `capHeight = 0`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
+  `numQueries = 136`, `commitProofOfWorkBits = 0`, `queryProofOfWorkBits = 28`. -/
 def meetsV7ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   commitment.capHeight == 0 &&
     match commitment.logBlowup with
     | 3 =>
-      fri.logFinalPolyLen == 0 &&
-        fri.maxLogArity == 1 &&
-        174 ≤ fri.numQueries &&
-        fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
-        fri.queryProofOfWorkBits == 28
-    | 4 =>
-      fri.logFinalPolyLen == 8 &&
-        fri.maxLogArity == 3 &&
-        fri.numQueries == 130 &&
+      ((fri.logFinalPolyLen == 0 && fri.maxLogArity == 1) ||
+       (fri.logFinalPolyLen == 8 && (fri.maxLogArity == 3 || fri.maxLogArity == 4))) &&
+        187 ≤ fri.numQueries &&
         fri.commitProofOfWorkBits == 0 &&
         fri.queryProofOfWorkBits == 28
+    | 4 =>
+      (fri.logFinalPolyLen == 0 &&
+        fri.maxLogArity == 1 &&
+        142 ≤ fri.numQueries &&
+        fri.commitProofOfWorkBits == 0 &&
+        fri.queryProofOfWorkBits == 28) ||
+      (fri.logFinalPolyLen == 8 &&
+        fri.maxLogArity == 3 &&
+        fri.numQueries == 136 &&
+        fri.commitProofOfWorkBits == 0 &&
+        fri.queryProofOfWorkBits == 28)
     | _ => false
 
 /-- Whether `(extensionDegree, protocolVersion, digestBytes, stage1Pinning, commitment, fri)`
 meets the Protocol `v7` / `v7-zk` 128-bit QROM-Q1 floor (`stark_key::security::check_v7_pq_128`),
-gated to CertiFRI's proved presets (`meetsV7ProvedPreset`). -/
+gated to `extensionDegree == 5` (`Goldilocks^5`) and CertiFRI's proved presets
+(`meetsV7ProvedPreset`). -/
 def meetsSecurityFloorV7Pq128 (extensionDegree protocolVersion digestBytes : Nat)
     (stage1Pinning : Bool) (maxLogArity maxLogFinalPolyLen : Nat)
     (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
-  extensionDegreeV7 ≤ extensionDegree &&
+  extensionDegree == extensionDegreeV7 &&
     protocolVersionV7 ≤ protocolVersion &&
     digestBytesBlake2b512 ≤ digestBytes &&
     stage1Pinning &&
     commitment.capHeight == 0 &&
     fri.logFinalPolyLen ≤ maxLogFinalPolyLen &&
     1 ≤ fri.maxLogArity && fri.maxLogArity ≤ maxLogArity &&
-    fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
+    fri.commitProofOfWorkBits == 0 &&
     fri.queryProofOfWorkBits ≤ maxProofOfWorkBits &&
     (match minQueriesForLogBlowupV7Pq commitment.logBlowup with
       | some minQ => minQ ≤ fri.numQueries
@@ -643,6 +660,16 @@ def meetsSecurityFloorV7Pq128 (extensionDegree protocolVersion digestBytes : Nat
 theorem v7_inner_meets_128_pq :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = true := by
+  decide
+
+theorem v7_inner_high_arity_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 3 8 defaultV7InnerCommitmentParameters defaultV7InnerHighArityFriParameters = true := by
+  decide
+
+theorem v7_inner_arity16_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 4 8 defaultV7InnerCommitmentParameters defaultV7InnerArity16FriParameters = true := by
   decide
 
 theorem v7_ep1_meets_128_pq :
@@ -665,17 +692,45 @@ theorem v7_pq_rejects_unpinned :
       false 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
   decide
 
-/-- Finding 15C negative controls: off-preset heuristic tuples `(lb=3, q=158, qpow=32)`,
-`(lb=4, q=118, qpow=32)`, `(lb=3, mla=3)`, and `(lb=4, lfp=0)` are rejected. -/
+theorem v7_inner_lb4_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 defaultV7Ep1CommitmentParameters defaultV7InnerLb4FriParameters = true := by
+  decide
+
+/-- Finding 15C & CDHZ25 negative controls: off-preset, pre-CDHZ25, and pre-union-bound
+(`185`/`140`) tuples are rejected. -/
 theorem v7_pq_rejects_off_preset_bypasses :
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 1 0 ⟨3, 0⟩ ⟨0, 1, 158, 0, 32⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
       true 3 8 ⟨4, 0⟩ ⟨8, 3, 118, 0, 32⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 3 0 ⟨3, 0⟩ ⟨0, 3, 174, 0, 28⟩ = false ∧
+      true 3 0 ⟨3, 0⟩ ⟨0, 3, 187, 0, 28⟩ = false ∧
     meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
-      true 3 8 ⟨4, 0⟩ ⟨0, 3, 130, 0, 28⟩ = false := by
+      true 3 8 ⟨4, 0⟩ ⟨0, 3, 136, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨3, 0⟩ ⟨0, 1, 174, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨3, 0⟩ ⟨0, 1, 185, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨4, 0⟩ ⟨0, 1, 140, 0, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 3 8 ⟨4, 0⟩ ⟨8, 3, 130, 0, 28⟩ = false := by
+  decide
+
+/-- `P1-2.3` strict Lean↔Rust parity controls: rejects `extDegree = 6` (`Fp^6`),
+nonzero `commitProofOfWorkBits` on inner `lb = 3`/`lb = 4`, and EP-1 `q ≠ 136`. -/
+theorem v7_pq_rejects_cpow_and_fp6 :
+    meetsSecurityFloorV7Pq128 6 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨3, 0⟩ ⟨0, 1, 187, 1, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨3, 0⟩ ⟨0, 1, 190, 16, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 ⟨4, 0⟩ ⟨0, 1, 142, 1, 28⟩ = false ∧
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 3 8 ⟨4, 0⟩ ⟨8, 3, 137, 0, 28⟩ = false := by
   decide
 
 end Aiur

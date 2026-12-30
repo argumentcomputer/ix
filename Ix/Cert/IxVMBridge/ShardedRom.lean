@@ -498,7 +498,7 @@ theorem memsegPreambleLedger_trim_apply {p : Nat} [Fact (Nat.Prime p)]
     rw [Aiur.Tiling.Grouped.mapDomain_list_sum]
     simp only [Aiur.Tiling.System.ledger_list_sum, List.map_map, Function.comp_def,
       Finsupp.mapDomain_add, Finsupp.mapDomain_single, Finsupp.add_apply, Finsupp.single_apply,
-      hpair3]
+      eq_comm (a := k), hpair3]
     by_cases heqW : w' = w
     · subst heqW
       simp only [↓reduceIte, true_and]
@@ -506,22 +506,16 @@ theorem memsegPreambleLedger_trim_apply {p : Nat} [Fact (Nat.Prime p)]
       congr 1
       apply List.map_congr_left
       intro iv _
-      have h2' : ((iv.2 : ZMod p) = x) ↔ (x = (iv.2 : ZMod p)) := eq_comm
-      have h1' : ((iv.1 : ZMod p) = x) ↔ (x = (iv.1 : ZMod p)) := eq_comm
-      simp only [h1', h2']
-      have hif : ∀ (P Q : Prop) [Decidable P] [Decidable Q],
-          ((if P then (1 : ZMod p) else 0) + if Q then (-1 : ZMod p) else 0) =
-          (if P then (1 : ZMod p) else 0) - (if Q then (1 : ZMod p) else 0) := by
-        intro P Q _ _
-        by_cases hP : P <;> by_cases hQ : Q <;> simp [hP, hQ]
-      exact hif (x = (iv.2 : ZMod p)) (x = (iv.1 : ZMod p))
+      by_cases hP : (iv.2 : ZMod p) = x <;> by_cases hQ : (iv.1 : ZMod p) = x <;>
+        simp [hP, hQ, show (x = (iv.2 : ZMod p)) ↔ (iv.2 : ZMod p) = x from eq_comm,
+          show (x = (iv.1 : ZMod p)) ↔ (iv.1 : ZMod p) = x from eq_comm] <;> ring
     · have hcastNe : (w' : ZMod p) ≠ (w : ZMod p) := fun h =>
         heqW (small.inj (hwLt w' hw') hwP h)
-      simp only [heqW, ↓reduceIte, hcastNe, false_and]
+      simp only [heqW, ↓reduceIte, hcastNe, hcastNe.symm, false_and]
       apply List.sum_eq_zero
       intro v hv
       obtain ⟨_, _, rfl⟩ := List.mem_map.mp hv
-      simp
+      simp [hcastNe, hcastNe.symm]
   have hpickW : ∀ (ws : List Nat) (f : Nat → ZMod p), ws.Nodup → w ∈ ws →
       (∀ w' ∈ ws, w' ≠ w → f w' = 0) → (ws.map f).sum = f w := by
     intro ws f hndW hwIn hzeroW
@@ -624,7 +618,7 @@ theorem extractWidthROMSharded_valid_segmented_zmod {p : Nat} [Fact (Nat.Prime p
       simpa only [lowerRomCircuitsWithLayout_eq, List.map_map, Function.comp_def] using this
     have hpreEq := memsegPreambleLedger_trim_apply hnd hwLt ivlsOf hw x
     rw [hfn0, htbl0, hromEq, hpreEq] at hbal
-    simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe, ↓reduceIte] at hbal
+    simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe.symm, ↓reduceIte] at hbal
     linear_combination hbal
   -- Each address occurs at most once among the entries of each width.
   have hsingleCount : ∀ w ∈ romWidths, ∀ x : ZMod p,
@@ -962,7 +956,7 @@ theorem extractWidthROMSharded_valid_segmented_zmod_vectorized {p : Nat} [Fact (
       simpa only [lowerRomCircuitsWithLayout_eq, List.map_map, Function.comp_def] using this
     have hpreEq := memsegPreambleLedger_trim_apply hnd hwLt ivlsOf hw x
     rw [hfn0, htbl0, hromEq, hpreEq] at hbal
-    simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe, ↓reduceIte] at hbal
+    simp only [Finsupp.mapDomain_single, Finsupp.single_apply, hrootNe.symm, ↓reduceIte] at hbal
     linear_combination hbal
   have hsingleCount : ∀ w ∈ romWidths, ∀ x : ZMod p,
       ((romEntriesAt w romLayout romWidths romTrs).filter fun e => decide (e.1 = x)).length ≤ 1 := by

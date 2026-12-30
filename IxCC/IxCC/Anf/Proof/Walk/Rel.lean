@@ -121,6 +121,11 @@ inductive WEnt : Cfg → Ent → Val → List Val → Prop
       (∀ ρ'', ρ' <:+ ρ'' → VOk C ρf ρ'') →
       (Opd.lvl l).val ρ' = some w → WV (.clos ρf n fb []) w →
       WEnt C (.fn (some l) σf n fb id) (.clos ρf n fb []) ρ'
+  | inlGlob {C : Cfg} {l : Nat} {ps : List Ixon.V3.BinderMode} {fb : Exp} {ρ' : List Val} {w : Val} :
+      NoDead (List.replicate ps.length true) [] fb → 0 < ps.length →
+      (∀ ρ'', ρ' <:+ ρ'' → VOk { C with inline := [], redirect := none } [] ρ'') →
+      (Opd.lvl l).val ρ' = some w → WV (.clos [] ps.length fb []) w →
+      WEnt C (.inlGlob l ps fb) (.clos [] ps.length fb []) ρ'
 
 /-- A source environment against its walk environment; `false` marks a
 dropped binding. -/

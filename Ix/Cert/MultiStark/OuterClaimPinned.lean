@@ -25,7 +25,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.Ep1Claim
 
 /-! ## Section 1: Claim-Pinning 1-Hop Verifiers & Reference Specifications -/

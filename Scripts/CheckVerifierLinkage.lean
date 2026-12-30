@@ -13,11 +13,14 @@ verification paths keep disk caches and custom-exporter overrides fail-closed:
      `aiur-tracegen`, `formal-generated`, `ix-proof-compression`).
    - `ix-ffi` (default CPU features) pulls in zero `cuda` features.
 2. **Verifier env-var / cache fail-closed invariants:**
-   - `Ix/Cli/BatchVerifier.lean` defaults `modeRef` to `.lean` and contains no
-     disk key-check cache (`IX_KEY_CHECK_CACHE` / `cachedKeyCheck` removed, `L5`).
-   - `crates/ffi/src/shrinker.rs` enforces `require_dev_keys_for_custom_inputs`
-     and gates `resolve_wide_exporter` behind `if dev_keys`, preventing
-     `IX_WIDE_EXPORT_CACHE` or custom artifacts from altering pinned `verify`.
+   - `Ix/Cli/BatchVerifier.lean` defaults `Config.mode` to `.lean`, carries zero
+     module-level `initialize` hooks, and contains no disk key-check cache
+     (`IX_KEY_CHECK_CACHE` / `cachedKeyCheck` removed, `L5`).
+   - `crates/ffi/src/shrinker.rs` retires all legacy Protocol `v6` shrinker and
+     `wide_export` FFI entry points fail-closed (`RETIRED_V6_SHRINKER_ERR` /
+     `RETIRED_V6_VK_ERR`), keeps removed `IX_WIDE_EXPORT_CACHE` /
+     `resolve_wide_exporter` absent, and enforces pinned VKs in
+     `verify_v7_certiwhir` (`WhirD2Compressor::verify_production_envelope(..., true)`).
    - `crates/stark-shrinker/src/params.rs` rejects GPU device requests on
      CPU-only builds (`if device.is_some() && !cfg!(feature = "cuda")`).
 3. **Built ELF binary linkage (`ldd` + `nm`, Linux):**
@@ -194,15 +197,20 @@ def checkSourceGuards (repo : FilePath) : IO (List String) := do
   let batchSrc ← IO.FS.readFile batchPath
   if hasSubstr batchSrc "IO.getEnv \"IX_KEY_CHECK_CACHE\"" || hasSubstr batchSrc "cachedKeyCheck" then
     errs := errs ++ [s!"{batchPath}: removed disk key-check cache (IX_KEY_CHECK_CACHE / cachedKeyCheck) reappeared (L5)"]
-  unless hasSubstr batchSrc "initialize modeRef : IO.Ref Mode ← IO.mkRef .lean" do
-    errs := errs ++ [s!"{batchPath}: BatchVerifier.modeRef must default to .lean"]
+  unless hasSubstr batchSrc "mode : Mode := .lean" do
+    errs := errs ++ [s!"{batchPath}: BatchVerifier.Config.mode must default to .lean"]
+  if hasSubstr batchSrc "initialize " then
+    errs := errs ++ [s!"{batchPath}: module-level `initialize` hook forbidden"]
 
   let shrinkerFfiPath := repo / "crates" / "ffi" / "src" / "shrinker.rs"
   let shrinkerFfiSrc ← IO.FS.readFile shrinkerFfiPath
-  unless hasSubstr shrinkerFfiSrc "require_dev_keys_for_custom_inputs(" &&
-      hasSubstr shrinkerFfiSrc "let exporter_tool = if dev_keys {" &&
-      hasSubstr shrinkerFfiSrc "resolve_wide_exporter(&wide_bin, &wide_cache)?" do
-    errs := errs ++ [s!"{shrinkerFfiPath}: wide_export cache or custom artifacts not gated behind dev_keys"]
+  if hasSubstr shrinkerFfiSrc "IX_WIDE_EXPORT_CACHE" || hasSubstr shrinkerFfiSrc "resolve_wide_exporter" then
+    errs := errs ++ [s!"{shrinkerFfiPath}: retired v6 wide_export cache (IX_WIDE_EXPORT_CACHE / resolve_wide_exporter) reappeared"]
+  unless hasSubstr shrinkerFfiSrc "LeanIOResult::error_string(RETIRED_V6_SHRINKER_ERR)" &&
+      hasSubstr shrinkerFfiSrc "LeanIOResult::error_string(RETIRED_V6_VK_ERR)" &&
+      hasSubstr shrinkerFfiSrc "WhirD2Compressor::verify_production_envelope(" &&
+      hasSubstr shrinkerFfiSrc "require_pinned_vk," do
+    errs := errs ++ [s!"{shrinkerFfiPath}: retired v6 fail-closed stubs or pinned Option D2 CertiWHIR verification guard missing"]
 
   let paramsPath := repo / "crates" / "stark-shrinker" / "src" / "params.rs"
   let paramsSrc ← IO.FS.readFile paramsPath
@@ -228,6 +236,48 @@ def checkCargoFeatureGraph (repo : FilePath) : IO (List String) := do
 
   return errs
 
+/-- Run `nm` (or `nm -D` when `dynamic := true`) and filter matching lines
+with `grep -iE`, failing closed if `nm` exits non-zero, reports `no symbols`,
+returns an empty symbol table, or if `grep` exits with an error (`>= 2`). -/
+def runNmFiltered (bin : FilePath) (regex : String) (dynamic : Bool := false) :
+    IO (Except String String) := do
+  let nmFlag := if dynamic then "-D" else ""
+  let script :=
+    "set -u\n" ++
+    "symfile=$(mktemp) || exit 1\n" ++
+    "errfile=$(mktemp) || { rm -f \"$symfile\"; exit 1; }\n" ++
+    "trap 'rm -f \"$symfile\" \"$errfile\"' EXIT\n" ++
+    "if [ -n \"$3\" ]; then nm \"$3\" \"$1\" >\"$symfile\" 2>\"$errfile\"; else nm \"$1\" >\"$symfile\" 2>\"$errfile\"; fi\n" ++
+    "rc=$?\n" ++
+    "if [ \"$rc\" -ne 0 ]; then\n" ++
+    "  cat \"$errfile\" >&2\n" ++
+    "  exit \"$rc\"\n" ++
+    "fi\n" ++
+    "if grep -qi 'no symbols' \"$errfile\"; then\n" ++
+    "  cat \"$errfile\" >&2\n" ++
+    "  exit 3\n" ++
+    "fi\n" ++
+    "if [ ! -s \"$symfile\" ]; then\n" ++
+    "  cat \"$errfile\" >&2\n" ++
+    "  echo \"nm returned empty symbol table (stripped binary?)\" >&2\n" ++
+    "  exit 3\n" ++
+    "fi\n" ++
+    "grep -iE \"$2\" \"$symfile\"\n" ++
+    "grc=$?\n" ++
+    "if [ \"$grc\" -eq 0 ] || [ \"$grc\" -eq 1 ]; then\n" ++
+    "  exit 0\n" ++
+    "else\n" ++
+    "  echo \"grep failed with exit code $grc\" >&2\n" ++
+    "  exit \"$grc\"\n" ++
+    "fi\n"
+  let out ← runOut "bash" #["-c", script, "_", bin.toString, regex, nmFlag]
+  if out.exitCode != 0 then
+    let flagStr := if dynamic then " -D" else ""
+    let detail := out.stderr.trimAscii.toString
+    let suffix := if detail.isEmpty then "" else s!": {detail}"
+    return .error s!"nm{flagStr} {bin} failed (exit {out.exitCode}){suffix}"
+  return .ok out.stdout
+
 def checkStandaloneBinary (bin : FilePath) : IO (List String) := do
   let mut errs : List String := []
   let ldd ← runOut "ldd" #[bin.toString]
@@ -238,16 +288,13 @@ def checkStandaloneBinary (bin : FilePath) : IO (List String) := do
 
   -- Pre-filter `nm` output with `grep -iE` so inspecting 150+ MB unstripped ELFs
   -- stays sub-second under interpreted `lean --run`, then run the pure matcher.
+  -- `runNmFiltered` keeps `nm`'s exit code and stderr separate from `grep`'s
+  -- no-match status (1) so stripped/empty/corrupt binaries always fail closed.
   let symRegex :=
     "libcuda|libcudart|cublas|nvrtc|nccl|proverkeycache|prover_key_cache|ix_prover|aggregate_controller"
-  let nm ← runOut "bash" #[
-    "-o", "pipefail", "-c",
-    s!"(nm \"$1\" 2>/dev/null || nm -D \"$1\") | grep -iE '{symRegex}' || true",
-    "_", bin.toString]
-  if nm.exitCode != 0 then
-    errs := errs ++ [s!"nm {bin} failed (exit {nm.exitCode}): {nm.stderr.trimAscii}"]
-  else
-    errs := errs ++ checkStandaloneSymbolsOutput s!"nm({bin})" nm.stdout
+  match ← runNmFiltered bin symRegex (dynamic := false) with
+  | .error e => errs := errs ++ [e]
+  | .ok stdout => errs := errs ++ checkStandaloneSymbolsOutput s!"nm({bin})" stdout
 
   return errs
 
@@ -262,12 +309,9 @@ def checkUnifiedBinary (bin : FilePath) (allowCuda : Bool) : IO (List String) :=
 
   let cudaRegex :=
     "libcuda|libcudart|libcublas|libnvrtc|libnccl|libmulti_stark_cuda|libix_bn254_cuda|libicicle"
-  let nmD ← runOut "bash" #[
-    "-o", "pipefail", "-c",
-    s!"nm -D \"$1\" 2>/dev/null | grep -iE '{cudaRegex}' || true",
-    "_", bin.toString]
-  if nmD.exitCode == 0 then
-    errs := errs ++ checkDynamicCudaOutput s!"nm-D({bin})" nmD.stdout
+  match ← runNmFiltered bin cudaRegex (dynamic := true) with
+  | .error e => errs := errs ++ [e]
+  | .ok stdout => errs := errs ++ checkDynamicCudaOutput s!"nm-D({bin})" stdout
 
   return errs
 
@@ -328,14 +372,26 @@ def main (args : List String) : IO UInt32 := do
 
   let mut checkedBins : Array String := #[]
   if System.Platform.isLinux then
-    for bin in defaultStandalone ++ cfg.extraStandalone do
+    for bin in defaultStandalone do
       if ← bin.pathExists then
         checkedBins := checkedBins.push s!"standalone:{bin}"
         errs := errs ++ (← checkStandaloneBinary bin)
-    for bin in defaultUnified ++ cfg.extraUnified do
+    for bin in cfg.extraStandalone do
+      if ← bin.pathExists then
+        checkedBins := checkedBins.push s!"standalone:{bin}"
+        errs := errs ++ (← checkStandaloneBinary bin)
+      else
+        errs := errs ++ [s!"standalone binary not found: {bin}"]
+    for bin in defaultUnified do
       if ← bin.pathExists then
         checkedBins := checkedBins.push s!"unified:{bin}"
         errs := errs ++ (← checkUnifiedBinary bin cfg.allowCudaUnified)
+    for bin in cfg.extraUnified do
+      if ← bin.pathExists then
+        checkedBins := checkedBins.push s!"unified:{bin}"
+        errs := errs ++ (← checkUnifiedBinary bin cfg.allowCudaUnified)
+      else
+        errs := errs ++ [s!"unified binary not found: {bin}"]
     if cfg.requireBinaries && checkedBins.isEmpty then
       errs := errs ++ ["no built binaries found under .lake/build/bin (pass --standalone/--unified or build ix/ixck/verify-multistark)"]
   else if cfg.requireBinaries then

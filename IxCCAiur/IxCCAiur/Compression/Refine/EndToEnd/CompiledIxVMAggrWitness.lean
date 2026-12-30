@@ -13,7 +13,7 @@ namespace Refine.EndToEnd.CompiledIxVMAggrExtract
 
 open Aiur Aiur.Generic
 open StarkWire CompressWrapPure CompressWrapSpec AggregatePure AggregateSpec
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge (Digest8)
 open Ix.Cert.ProgramBridge
@@ -131,12 +131,12 @@ theorem witnessedRel_obstruction
   refine ⟨(n.1, ByteArray.empty, n.2.2), rfl, rfl, ha,
     witnessedRel_replace_claims _ h, ?_⟩
   rintro ⟨_, _, _, _, _, _, _, ⟨_, hd, _⟩, _⟩
-  have hnone : CertiFri.P3.Wire.decodeClaims ByteArray.empty = none := rfl
+  have hnone : Cryptix.CertiFRI.P3.Wire.decodeClaims ByteArray.empty = none := rfl
   cases hnone.symm.trans hd
 
 open Ix.Cert.Aggr.RecursionPinned
-open CertiFri.Oracle CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.ByteOracle
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-- Even the extracted plain-field validity of the recursive system
 depends only on key and proof. The verifier's separate family gate, which

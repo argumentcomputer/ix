@@ -547,7 +547,7 @@ theorem primStringAppend_eq (s₁ s₂ : String) : primStringAppend s₁ s₂ = 
       rw [String.toList_append] at h2
       exact h2.symm
     conv => lhs; rw [h1]
-    exact String.toByteArray_ofList
+    rw [String.toByteArray_ofList, List.utf8Encode, ← byteArray_mk_eq_toByteArray]
   exact hR.symm
 
 theorem primCharUtf8Size_eq (c : Char) : primCharUtf8Size c.toNat = c.utf8Size := by
@@ -713,7 +713,7 @@ theorem utf8Buf_toString_of_chars (buf : Utf8Buf) (cs : List Char)
   have hL : (String.fromUTF8 (ByteArray.mk (Array.mk buf.bytes)) buf.valid).toByteArray =
       buf.bytes.toByteArray :=
     byteArray_mk_eq_toByteArray buf.bytes
-  rw [hL, h, String.toByteArray_ofList]; rfl
+  rw [hL, h, String.toByteArray_ofList]; rw [List.utf8Encode, ← byteArray_mk_eq_toByteArray]
 
 /-! ## Output-constructor capability agreement and monotonicity -/
 

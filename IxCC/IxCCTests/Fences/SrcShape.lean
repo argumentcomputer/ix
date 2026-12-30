@@ -8,22 +8,22 @@ decision's soundness, the range and word lemmas, and the hooks' theorems with no
 case. Each is within
 `propext`, `Classical.choice`, `Quot.sound`. Expected messages are preserved verbatim. -/
 
-/-- info: 'IxCC.Progress.NeverWrong.neverStuck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Progress.NeverWrong.neverStuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.NeverWrong.neverStuck
 
-/-- info: 'IxCC.Progress.viewed_stuck_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Progress.viewed_stuck_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.viewed_stuck_iff
 
-/-- info: 'IxCC.Progress.neverStuck_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Progress.neverStuck_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.neverStuck_iff
 
-/-- info: 'IxCC.Progress.neverWrong_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Progress.neverWrong_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.neverWrong_iff
 
-/-- info: 'IxCC.Progress.not_goesWrong_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Progress.not_goesWrong_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.not_goesWrong_iff
 
-/-- info: 'IxCC.Progress.rc_not_goesWrong_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Progress.rc_not_goesWrong_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.rc_not_goesWrong_iff
 
 /-- info: 'IxCC.Progress.not_stuck_of_refinesOn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -47,7 +47,7 @@ case. Each is within
 /-- info: 'IxCC.Progress.rc_not_stuck_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Progress.rc_not_stuck_at
 
-/-- info: 'IxCC.Progress.plainExeOutcome_mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Progress.plainExeOutcome_mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Progress.plainExeOutcome_mono
 
 /-- info: 'IxCC.Progress.plain_exe_sound_of_neverWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -77,34 +77,34 @@ case. Each is within
 /-- info: 'IxCC.SrcShape.recheck_sound_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.recheck_sound_of_shape
 
-/-- info: 'IxCC.SrcShape.view_nat_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.view_nat_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.view_nat_ok
 
-/-- info: 'IxCC.SrcShape.view_enum_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.view_enum_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.view_enum_ok
 
-/-- info: 'IxCC.SrcShape.wordValue_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.wordValue_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.wordValue_ok
 
-/-- info: 'IxCC.SrcShape.asWord_lt' depends on axioms: [propext] -/
+/-- info: 'IxCC.SrcShape.asWord_lt' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.SrcShape.asWord_lt
 
 /-- info: 'IxCC.SrcShape.selectRule_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.selectRule_ok
 
-/-- info: 'IxCC.SrcShape.synth_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.synth_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.synth_sound
 
-/-- info: 'IxCC.SrcShape.chkWith_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.chkWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.chkWith_sound
 
-/-- info: 'IxCC.SrcShape.entryOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.entryOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.entryOk_sound
 
 /-- info: 'IxCC.SrcShape.sigOk_of_cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.sigOk_of_cert
 
-/-- info: 'IxCC.SrcShape.dataCtorOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.dataCtorOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.dataCtorOk_sound
 
 /-- info: 'IxCC.SrcShape.wordEntryOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -155,7 +155,7 @@ case. Each is within
 /-- info: 'IxCC.SrcShape.rc_neverWrong_of_treeRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.rc_neverWrong_of_treeRoot
 
-/-- info: 'IxCC.SrcShape.view_enum_ok_any' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.view_enum_ok_any' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.view_enum_ok_any
 
 /-- info: 'IxCC.SrcShape.rc_neverWrong_of_enumRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -173,20 +173,20 @@ case. Each is within
 /-- info: 'IxCC.SrcShape.rc_neverStuck_of_dataRootT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.rc_neverStuck_of_dataRootT
 
-/-- info: 'IxCC.SrcShape.rcDataRootOk_of_art' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.rcDataRootOk_of_art' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.rcDataRootOk_of_art
 
 /-- info: 'IxCC.SrcShape.wordEntryOk_range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.wordEntryOk_range
 
-/-- info: 'IxCC.SrcShape.wordCtorOk_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.SrcShape.wordCtorOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.wordCtorOk_sound
 
 /-- info: 'IxCC.SrcShape.arrows_data_inj' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.SrcShape.arrows_data_inj
 
-/-- info: 'IxCC.SrcShape.valOk_single' depends on axioms: [propext] -/
+/-- info: 'IxCC.SrcShape.valOk_single' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.SrcShape.valOk_single
 
-/-- info: 'IxCC.SrcShape.ValOk.natLt_inv' depends on axioms: [propext] -/
+/-- info: 'IxCC.SrcShape.ValOk.natLt_inv' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.SrcShape.ValOk.natLt_inv

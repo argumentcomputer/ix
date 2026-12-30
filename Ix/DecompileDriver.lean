@@ -67,7 +67,7 @@ private def decompileOriginals (ixonEnv : Ixon.Env) (numWorkers : Nat)
     regeneration state is now `Unit`. A missing record is an error and never
     triggers a kernel fallback. -/
 def decompileEnvFull (ixonEnv : Ixon.Env)
-    (sharingLimits : Ix.Sharing.Exact.Limits)
+    (sharingLimits : Ix.CompileM.Limits)
     (origEnv? : Option (Std.HashMap Ix.Name Ix.ConstantInfo) := none)
     : Std.HashMap Ix.Name Ix.ConstantInfo × Array (Ix.Name × String) × Unit :=
   let _ := sharingLimits
@@ -79,7 +79,7 @@ def decompileEnvFull (ixonEnv : Ixon.Env)
 def decompileEnvFullParallel (ixonEnv : Ixon.Env)
     (origEnv? : Option (Std.HashMap Ix.Name Ix.ConstantInfo) := none)
     (numWorkers : Nat := 16)
-    (sharingLimits : Ix.Sharing.Exact.Limits := Ix.CompileM.compilerSharingLimits)
+    (sharingLimits : Ix.CompileM.Limits := Ix.CompileM.compilerSharingLimits)
     : IO (Std.HashMap Ix.Name Ix.ConstantInfo × Array (Ix.Name × String) × Unit) := do
   let _ := origEnv?
   let _ := sharingLimits

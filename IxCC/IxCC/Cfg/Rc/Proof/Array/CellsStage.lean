@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 import IxCC.Cfg.Rc.Proof.Array.CellsConsumed
 import IxCC.Cfg.Rc.Proof.Array.CellsLowered
+import IxCC.Cfg.Rc.Proof.Array.InlineRuntime
 import IxCC.Cfg.Rc.Proof.PtrEq
 
 /-! # The cells program before inlining (`cellsSourceStage`)

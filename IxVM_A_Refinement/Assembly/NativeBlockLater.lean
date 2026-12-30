@@ -32,7 +32,7 @@ term that represents `E` (with its raw syntax `R`) and mentions no projection at
 the first `m` binders: if its domain mentions `T`, the body after it has no loose occurrence of
 its variable. -/
 theorem check_positivity_fields_later_go {c : ScopedCtx} [c.TableKeyed] {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {nl nP nIdx nCtors : Nat} {Γ : Nat → KExpr}
+    {b₀ : Address64} {T : KKey} {nl nP nIdx nCtors : Nat} {Γ : Nat → KExpr}
     (hpeer : OneTypePeerReads c b₀ T nl nP nIdx nCtors indIndex) (hlf : RawRecordFacts c) :
     ∀ (m : Nat) {k : Nat} {R E : KExpr} {rbs bs : List (KExpr × Ix.Kernel.BinderMeta)}
       {rbody body : KExpr} {pty bas dp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
@@ -42,7 +42,7 @@ theorem check_positivity_fields_later_go {c : ScopedCtx} [c.TableKeyed] {indInde
       RawRecordCoverage c cs →
       RawTmExact c.κ 0 Γ h k R E pty →
       noProjAt T E = true →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h [b₀] bas →
+      RepList addrListEnum (RepAddress64Ref addrTy) h [b₀] bas →
       ObsFn W "KernelCheck::check_positivity_fields" [pty, bas, dp] h r h' cs →
       ∀ i < m, (bs.getD i default).1.mentionsConst T = true →
         ∀ bs' rest, E.stripPis (i + 1) = some (bs', rest) → rest.hasLooseBVar 0 = false := by
@@ -91,7 +91,7 @@ theorem check_positivity_fields_later_go {c : ScopedCtx} [c.TableKeyed] {indInde
           have hs_m : RawRecordCoverage c cs86 := hscope.sub (fun x hx => by simp [hc, hc_sg, hx])
           have hzero := expr_mentions_block_zero_observed_spec hpeer hlf hg_m hs_m
             (hRT.toTmExact.mono e_aug) hnp.1
-            (repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e_aug hbas) ev_m
+            (repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy) e_aug hbas) ev_m
           rw [hmen'] at hzero
           cases hzero
         | other v74 m75 cs86 v129 m132 cs140 ev_m _ ev_b heq _ _ hc_sg =>
@@ -110,7 +110,7 @@ theorem check_positivity_fields_later_go {c : ScopedCtx} [c.TableKeyed] {indInde
         have e1 := e_aug.trans e_scan
         have hg_rec : Good c.toCtx cs_rec := hgood.sub (fun x hx => by simp [hc, hx])
         have hs_rec : RawRecordCoverage c cs_rec := hscope.sub (fun x hx => by simp [hc, hx])
-        have hbas' := repList_heapMono₂ addrListEnum (Bytes.repAddressRef_heapMono₂ addrTy) e1 hbas
+        have hbas' := repList_heapMono₂ addrListEnum (repAddress64Ref_heapMono₂ addrTy) e1 hbas
         simp only [List.getD_cons_succ] at hmen
         have hrest' : ∃ tl, BB.stripPis (i' + 1) = some (tl, rest) := by
           simp only [Expr.stripPis, Option.map_eq_some_iff] at hrest
@@ -127,7 +127,7 @@ mentions `T`: on a constructor type `E` (raw syntax `R`, both with `nP + nF` lea
 whose heap term the run checks, a field whose domain mentions `T` is used by no later binder
 and not by the result (`structUsedLater`). -/
 theorem check_positivity_later_spec {c : ScopedCtx} [c.TableKeyed] {indIndex : F}
-    {b₀ : Bytes.Address} {T : KKey} {nl nP nIdx nCtors nF : Nat} {Γ : Nat → KExpr}
+    {b₀ : Address64} {T : KKey} {nl nP nIdx nCtors nF : Nat} {Γ : Nat → KExpr}
     {R E : KExpr} {rcbs cbs : List (KExpr × Ix.Kernel.BinderMeta)} {rbody cbody : KExpr}
     {pcty pblk r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hnP : nP < 18446744069414584321)
@@ -136,7 +136,7 @@ theorem check_positivity_later_spec {c : ScopedCtx} [c.TableKeyed] {indIndex : F
     (hcty : RawTmExact c.κ 0 Γ h 0 R E pcty) (hnp : noProjAt T E = true)
     (hstR : R.stripPis (nP + nF) = some (rcbs, rbody))
     (hstrip : E.stripPis (nP + nF) = some (cbs, cbody))
-    (hblk : Bytes.RepAddressRef addrTy h b₀ pblk)
+    (hblk : RepAddress64Ref addrTy h b₀ pblk)
     (ev : ObsFn W "KernelCheck::check_positivity" [pcty, .field (nP : F), pblk] h r h' cs) :
     ∀ i < nF, (cbs.getD (nP + i) default).1.mentionsConst T = true →
       Ix.Kernel.structUsedLater E nP i = false := by
@@ -158,13 +158,13 @@ theorem check_positivity_later_spec {c : ScopedCtx} [c.TableKeyed] {indIndex : F
     rw [hstP] at hstP'
     simp only [Option.some.injEq, Prod.mk.injEq] at hstP'
     obtain ⟨rfl, rfl⟩ := hstP'
-    have hnil : RepList addrListEnum (Bytes.RepAddressRef addrTy) m2 []
+    have hnil : RepList addrListEnum (RepAddress64Ref addrTy) m2 []
         (.ptr (.enum addrListEnum) h.length) :=
       RepLinkedList.nil (e2.getElem?_eq (by rw [hm26]; simp))
-    have hbas_m2 : RepList addrListEnum (Bytes.RepAddressRef addrTy) m2 [b₀]
+    have hbas_m2 : RepList addrListEnum (RepAddress64Ref addrTy) m2 [b₀]
         (.ptr (.enum addrListEnum) m26.length) :=
       RepLinkedList.cons (by rw [hm2]; simp)
-        (Bytes.repAddressRef_heapMono₂ addrTy ext_m2 hblk) hnil
+        (repAddress64Ref_heapMono₂ addrTy ext_m2 hblk) hnil
     have hg_fields : Good c.toCtx cs_fields := hgood.sub (fun x hx => by simp [hc, hx])
     have hs_fields : RawRecordCoverage c cs_fields := hscope.sub (fun x hx => by simp [hc, hx])
     have hnp_crest := (noProjAt_stripPis (T := T) hstP hnp).2
@@ -202,24 +202,24 @@ theorem check_positivity_later_spec {c : ScopedCtx} [c.TableKeyed] {indIndex : F
 /-- **A constructor slot whose positivity the circuit checked**: a `get_ci_cprj` run in `calls`
 on the block `b` at member `i` and slot `j`, and a later `check_positivity` run in `calls` on
 the loaded type, at `nP` parameters, on the same block argument. -/
-def CtorPositivitySlot (calls : List (Call F)) (b : Bytes.Address) (i : F) (j nP : Nat) : Prop :=
+def CtorPositivitySlot (calls : List (Call F)) (b : Address64) (i : F) (j nP : Nat) : Prop :=
   ∃ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
     (nl ty pb mi sl np nf us : SourceValue F) (h1 h2 : Heap F) (r : SourceValue F)
     (cs' : List (Call F)),
     ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field (j : F)] h ptr h' cs ∧
-    (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef addrTy h b bp ∧
+    (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref addrTy h b bp ∧
     loadValue h' ptr = .ok (.construct kciEnum "Ctor" [nl, ty, pb, mi, sl, np, nf, us]) ∧
     Heap.Extends h' h1 ∧
     ObsFn W "KernelCheck::check_positivity" [ty, .field (nP : F), bp] h1 r h2 cs' ∧
     (∀ cl ∈ cs', cl ∈ calls)
 
 /-- **The safe native constructor loop checks the positivity of every slot from its start.** -/
-theorem native_ctor_positivity_slots {b : Bytes.Address} {n nP : Nat} {i : F}
+theorem native_ctor_positivity_slots {b : Address64} {n nP : Nat} {i : F}
     (hn : n < 72057594037927936) {calls : List (Call F)} :
     ∀ (m k : Nat) {rc former ni nl blockArg sortLevel r : SourceValue F}
       {h h' : Heap F} {cs : List (Call F)}, m + k = n →
       (∀ cl ∈ cs, cl ∈ calls) →
-      Bytes.RepAddressRef addrTy h b blockArg →
+      RepAddress64Ref addrTy h b blockArg →
       ObsFn W "KernelCheck::check_inductive_shape_ctors"
         [rc, former, .field (nP : F), ni, .field (n : F), nl, blockArg, .field i, sortLevel,
           .field 0, .field (k : F)] h r h' cs →
@@ -272,7 +272,7 @@ theorem native_ctor_positivity_slots {b : Bytes.Address} {n nP : Nat} {i : F}
               .field 0, .field ((k + 1 : Nat) : F)], nextHeap⟩ : Call F) ∈ cs := by
           rw [allCalls]
           simp
-        have nextBlock := Bytes.repAddressRef_heapMono₂ addrTy
+        have nextBlock := repAddress64Ref_heapMono₂ addrTy
           (ev.call_heap_bounds nextMember).1 hbp
         exact ih (k + 1) (by omega)
           (fun cl hcl => hsub cl (by rw [allCalls]; simp [hcl])) nextBlock nextRun j

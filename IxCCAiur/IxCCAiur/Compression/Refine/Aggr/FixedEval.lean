@@ -10,6 +10,7 @@ The row reads and extension operations transfer to the shared library.
 -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 set_option maxRecDepth 100000
 set_option maxHeartbeats 40000000
 
@@ -18,7 +19,7 @@ open Aiur.Generic.Derive MultiStarkSource.Derive in
 run_cmd do
   let names := ["FixedIxvmKey::eval_at_fixed"]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => names.contains f.name
   unless selected.length == names.length do throwError "missing fixed evaluation function"

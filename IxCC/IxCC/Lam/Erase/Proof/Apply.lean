@@ -425,14 +425,51 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
   generalize hcx : wrapCx q xs.length = cx at hsat
   cases hsat with
   | prim _ => exact absurd rfl (hnp _)
-  | @word _ w op _ _ _ hu hu' hargsR =>
+  | @word _ w op _ _ _ hndw hu hu' hargsR =>
     subst hargs hcx
     have hvv := wrap_varVals (I := S.I) (h := .word w op) (c := c) (q := q) (xs := xs) (n := 0)
-      (fun i _ _ => by simp [headReads])
+      (fun i _ _ => by
+        cases w <;> cases op <;> simp_all [Src.WordOp.isDivWide, headReads])
     simp only [List.drop_zero] at hvv
     obtain ⟨vsF, hevF, hF⟩ := args_vars (P := S.L) hargsR (wrapEnv q hxv) (allVals_rev vs) hvv
     refine (word_value_sim S hu hu' hF).congr (fun k => ?_) (fun k => ?_)
-    · rw [Src.fire_word, forceAll_vals, Sem.Result.bind_ok]
+    · rw [Src.fire_word]; simp only [Src.Program.wordForceSlots, hndw, Bool.false_eq_true, ↓reduceIte, forceAll_vals, Sem.Result.bind_ok]
+    · rw [Lam.eval_prim, hevF k, Sem.Result.bind_ok]
+  | @wordDivWide _ op _ a0 a1 a2 _ _ _ hdw hu hargsR =>
+    subst hcx
+    have hdwOp : op = .divWideQ ∨ op = .divWideR := by
+      cases op <;> simp [Src.WordOp.isDivWide] at hdw ⊢
+    have hu' : WordUnboxAt S.I (op.resultWidth .w64) := by
+      have : op.resultWidth .w64 = .w64 := by rcases hdwOp with rfl | rfl <;> rfl
+      rwa [this]
+    have hlen4 : xs.length = 4 := by
+      rw [hlen]; rcases hdwOp with rfl | rfl <;> rfl
+    have hvlen4 : vs.length = 4 := by rw [← hxv.length, hlen4]
+    rcases xs with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | _⟩⟩⟩⟩ <;> simp at hlen4
+    rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | _⟩⟩⟩⟩ <;> simp at hvlen4
+    rcases hxv with _ | ⟨hx0, r1⟩
+    rcases r1 with _ | ⟨hx1, r2⟩
+    rcases r2 with _ | ⟨hx2, r3⟩
+    rcases r3 with _ | ⟨hx3, r4⟩
+    have htake : (wrapArgs S.I (.word .w64 op) c 4).take 3 = [a0, a1, a2] := by
+      have := congrArg (List.take 3) hargs; simpa using this
+    have hvv3 : Forall2 (VarVal ([x0, x1, x2, x3].map Src.Slot.val).reverse q)
+        ((wrapArgs S.I (.word .w64 op) c 4).take 3) [x0, x1, x2] := by
+      refine Forall2.of_getElem (by simp) fun i y x hy hx => ?_
+      have hi : i < 3 := by
+        have := (List.getElem?_eq_some_iff.mp hx).1; simp at this; exact this
+      rw [List.getElem?_take_of_lt hi, wrapArgs_getElem? (show i < 4 by omega)] at hy
+      cases hy
+      have hri : headReads S.I (.word .w64 op) i = true := by
+        rcases hdwOp with rfl | rfl <;> simp [headReads] <;> omega
+      refine ⟨_, _, rfl, by rw [wrapClass_read hri]; rfl, ?_⟩
+      rcases i with _ | _ | _ | _ <;> simp at hi hx ⊢ <;> subst hx <;> rfl
+    rw [htake] at hvv3
+    obtain ⟨vsF, hevF, hF⟩ := args_vars (P := S.L) hargsR
+      (wrapEnv q (.cons hx0 (.cons hx1 (.cons hx2 (.cons hx3 .nil)))))
+      (allVals_rev [v0, v1, v2, v3]) hvv3
+    refine (word_value_sim S hu hu' hF).congr (fun k => ?_) (fun k => ?_)
+    · rw [Src.fire_word]; simp only [Src.Program.wordForceSlots, beq_self_eq_true, Bool.true_and, hdw, ↓reduceIte, List.map_cons, List.map_nil]; rw [show [Src.Slot.val x0, Src.Slot.val x1, Src.Slot.val x2] = [x0, x1, x2].map Src.Slot.val from rfl, forceAll_vals, Sem.Result.bind_ok]
     · rw [Lam.eval_prim, hevF k, Sem.Result.bind_ok]
   | @array _ _ op _ _ _ _ _ _ _ _ _ body' ha hp hbf hbt hbind hw hr1 hr2 hr3 hbody =>
     subst hargs hcx
@@ -622,9 +659,53 @@ theorem wrap_fire {h : Head} {q : Profile} {inner : Term}
     have hi := lams_inj _ e
     subst hi
     have hvl : vs.length = headArity S.I (.word w op) := by rw [← hxv.length, hlen]
-    refine (word_value_sim S hu hu' hxv).congr (fun k => ?_) (fun k => ?_)
-    · rw [Src.fire_word, forceAll_vals, Sem.Result.bind_ok]
-    · rw [Lam.eval_prim, ← hvl, evalList_lvls, Sem.Result.bind_ok]
+    by_cases hdw : (w == .w64 && op.isDivWide) = true
+    · have hw64 : w = .w64 := by
+        simp only [Bool.and_eq_true, beq_iff_eq] at hdw; exact hdw.1
+      have hdwOp : op = .divWideQ ∨ op = .divWideR := by
+        simp only [Bool.and_eq_true] at hdw
+        cases op <;> simp [Src.WordOp.isDivWide] at hdw ⊢
+      subst hw64
+      have hvl4 : vs.length = 4 := by rw [hvl]; rcases hdwOp with rfl | rfl <;> rfl
+      have hxl4 : xs.length = 4 := by rw [hxv.length, hvl4]
+      rcases xs with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | _⟩⟩⟩⟩ <;> simp at hxl4
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | _⟩⟩⟩⟩ <;> simp at hvl4
+      rcases hxv with _ | ⟨hx0, r1⟩
+      rcases r1 with _ | ⟨hx1, r2⟩
+      rcases r2 with _ | ⟨hx2, r3⟩
+      rcases r3 with _ | ⟨hx3, r4⟩
+      have hxv3 : Forall2 (VR S.I S.G) [x0, x1, x2] [v0, v1, v2] := .cons hx0 (.cons hx1 (.cons hx2 .nil))
+      have hoa : op.arity = 3 := by rcases hdwOp with rfl | rfl <;> rfl
+      refine (word_value_sim S hu hu' hxv3).congr (fun k => ?_) (fun k => ?_)
+      · rw [Src.fire_word]; simp only [Src.Program.wordForceSlots, hdw, ↓reduceIte, List.map_cons, List.map_nil]; rw [show [Src.Slot.val x0, Src.Slot.val x1, Src.Slot.val x2] = [x0, x1, x2].map Src.Slot.val from rfl, forceAll_vals, Sem.Result.bind_ok]
+      · rw [Lam.eval_prim, hoa]
+        have h4 : Lam.evalList S.L k (List.map Slot.val [v0, v1, v2, v3].reverse)
+            ((List.range 4).map fun i => (wrapCx q 4).lvl i) = .ok [v0, v1, v2, v3] :=
+          evalList_lvls S.L k q [v0, v1, v2, v3]
+        have h3 : Lam.evalList S.L k (List.map Slot.val [v0, v1, v2, v3].reverse)
+            ((List.range 3).map fun i => (wrapCx q 4).lvl i) = .ok [v0, v1, v2] := by
+          rw [show List.range 4 = [0, 1, 2, 3] from rfl] at h4
+          rw [show List.range 3 = [0, 1, 2] from rfl]
+          rw [show List.map Slot.val [v0, v1, v2, v3].reverse = [Slot.val v3, Slot.val v2, Slot.val v1, Slot.val v0] from rfl] at h4 ⊢
+          simp only [List.map_cons, List.map_nil, Lam.evalList] at h4 ⊢
+          cases h0 : Lam.eval S.L k [Slot.val v3, Slot.val v2, Slot.val v1, Slot.val v0] ((wrapCx q 4).lvl 0) with
+          | ok y0 =>
+            cases h1 : Lam.eval S.L k [Slot.val v3, Slot.val v2, Slot.val v1, Slot.val v0] ((wrapCx q 4).lvl 1) with
+            | ok y1 =>
+              cases h2 : Lam.eval S.L k [Slot.val v3, Slot.val v2, Slot.val v1, Slot.val v0] ((wrapCx q 4).lvl 2) with
+              | ok y2 =>
+                cases h3 : Lam.eval S.L k [Slot.val v3, Slot.val v2, Slot.val v1, Slot.val v0] ((wrapCx q 4).lvl 3) with
+                | ok y3 => simp_all
+                | _ => simp_all
+              | _ => simp_all
+            | _ => simp_all
+          | _ => simp_all
+        rw [show headArity S.I (.word .w64 op) = 4 by rcases hdwOp with rfl | rfl <;> rfl, h3, Sem.Result.bind_ok]
+    · have hoa : op.arity = vs.length := by
+        rw [hvl, headArity, Src.WordOp.srcArity_eq_arity_of_not_divWide (by simp [hdw])]
+      refine (word_value_sim S hu hu' hxv).congr (fun k => ?_) (fun k => ?_)
+      · rw [Src.fire_word]; simp only [Src.Program.wordForceSlots, hdw, Bool.false_eq_true, ↓reduceIte, forceAll_vals, Sem.Result.bind_ok]
+      · rw [Lam.eval_prim, hoa, ← hvl, evalList_lvls, Sem.Result.bind_ok]
   | @array op bt bf body hop ha hp hbf hbt hw hbody =>
     subst hop
     have hi : inner = body := lams_inj _ e

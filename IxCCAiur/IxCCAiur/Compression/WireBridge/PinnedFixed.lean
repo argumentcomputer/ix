@@ -24,7 +24,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Lists -/
 
@@ -234,7 +234,7 @@ openings. -/
 theorem fixedRows_eq {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     (hrank : OptIdxRanked 0 m.prepIndices) {P : Wire.ShardProof}
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfa : FixedActive sys P.active) :
     (activeIndices P.active).zipIdx.filterMap (fun x =>
         if (sys.preprocessedIndices.getD x.1 none).isNone then none
@@ -284,7 +284,7 @@ theorem fixedClaimsRel_of_pinnedWith {m : SysKey} {k : Key} {sys : System Goldil
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     (hrank : OptIdxRanked 0 m.prepIndices)
     {p : StarkWire.ShardProof} {P : Wire.ShardProof} (hP : ShardRel p P)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfa : FixedActive sys P.active)
     (hsc : (selectActiveCircuits m.circuits p.active).ok = 1)
     (hsp : (selectActivePrep m.prepIndices p.active).ok = 1)

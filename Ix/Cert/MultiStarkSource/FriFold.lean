@@ -2,8 +2,8 @@ import Ix.Cert.MultiStarkSource.Goldilocks
 import Ix.Cert.MultiStarkSource.Obs.Gadgets
 import Ix.Cert.MultiStarkSource.ByteStream
 import IxVM_A_Refinement.Ingress.Stream
-import CertiFriProofs.Theory.Compiled.Verifier
-import CertiFriProofs.P3.Goldilocks
+import CryptixProofs.CertiFRI.Theory.Compiled.Verifier
+import CryptixProofs.CertiFRI.P3.Goldilocks
 
 set_option autoImplicit false
 
@@ -28,7 +28,7 @@ namespace MultiStarkSource.Aggregate.FriFold
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open Ix.Cert.MultiStark (K)
-open CertiFri.P3 (Fp3Model GoldilocksField)
+open Cryptix.CertiFRI.P3 (Fp3Model GoldilocksField)
 open MultiStarkSource.Aggregate.Field (egV Pure Pure.congr pure_var pure_literal pure_index pure_let
   pure_add pure_sub pure_mul pure_array3 gl_add_spec gl_mul_spec gl_inv_nonzero_spec eg_add_spec
   eg_mul_spec)
@@ -38,7 +38,7 @@ open IxVM.Refinement.Ingress (load_cell cell_extend loadValue_extend)
 
 /-- Plonky3's generator of the subgroup of order `2^k` (`Goldilocks::two_adic_generator`). -/
 def tg (k : Nat) : GoldilocksField :=
-  CertiFri.P3.Goldilocks.toZMod (CertiFri.P3.Goldilocks.twoAdicGenerator k)
+  Cryptix.CertiFRI.P3.Goldilocks.toZMod (Cryptix.CertiFRI.P3.Goldilocks.twoAdicGenerator k)
 
 theorem tg_zero : tg 0 = 1 := by decide +kernel
 
@@ -46,7 +46,7 @@ theorem tg_32 : tg 32 = 1753635133440165772 := by decide +kernel
 
 theorem tg_step (k : Nat) (hk : k < 32) : tg (k + 1) * tg (k + 1) = tg k := by
   rw [← pow_two]
-  exact CertiFri.P3.goldilocks_twoAdicGenerator_sq k hk
+  exact Cryptix.CertiFRI.P3.goldilocks_twoAdicGenerator_sq k hk
 
 /-- `Pcs::exp_by_bits(base, bits)`: square-and-multiply over the bits, least significant first; a
 bit is set when it is not zero. -/
@@ -81,12 +81,12 @@ is the value at `β` of the line through `(x, e₀)` and `(-x, e₁)`, for `x �
 theorem fold_eq_foldRow (β e₀ e₁ : K) {s : GoldilocksField} (hs : s ≠ 0) :
     (e₀ + e₁) * Fp3Model.embedHom (2 : GoldilocksField)⁻¹ +
         β * ((e₀ - e₁) * Fp3Model.embedHom (s + s)⁻¹) =
-      CertiFri.Compiled.foldRow β (Fp3Model.embedHom s) e₀ e₁ := by
+      Cryptix.CertiFRI.Compiled.foldRow β (Fp3Model.embedHom s) e₀ e₁ := by
   have hx : Fp3Model.embedHom s ≠ 0 := by
     intro h
     exact hs (Fp3Model.embedHom_injective (h.trans (map_zero _).symm))
   have h2 := two_ne_zero_K
-  unfold CertiFri.Compiled.foldRow
+  unfold Cryptix.CertiFRI.Compiled.foldRow
   rw [map_inv₀, map_inv₀, map_add, embed_two]
   set x := Fp3Model.embedHom s
   have hxx : x + x ≠ 0 := by
@@ -300,7 +300,7 @@ theorem fri_fold2_spec {bits : List F} {k : Nat} (hk : k + 1 ≤ 32) {β e₀ e�
     (ev : EvalFn W "Pcs::fri_fold2" [ip, .field (k : F), egV β, egV e₀, egV e₁] h r h')
     (hb : FList h bits ip) :
     expBits (tg (k + 1)) bits.reverse ≠ 0 ∧ Heap.Extends h h' ∧
-      r = egV (CertiFri.Compiled.foldRow β
+      r = egV (Cryptix.CertiFRI.Compiled.foldRow β
         (Fp3Model.embedHom (expBits (tg (k + 1)) bits.reverse)) e₀ e₁) := by
   have body := ev.function_inv MultiStarkSource.Aggregate.Pcs.fri_fold2.lookup
     (by simp [MultiStarkSource.Aggregate.Pcs.fri_fold2, ControlLower.hasControl])
@@ -384,7 +384,7 @@ theorem fri_fold2_spec {bits : List F} {k : Nat} (hk : k + 1 ≤ 32) {β e₀ e�
         (w := egV ((e₀ - e₁) * Fp3Model.embedHom (s + s)⁻¹))
         (by rw [egV_scale]; rfl)) <|
       pure_callK (op := (· + ·)) eg3_add_spec lk% (pure_callK (op := (· * ·)) eg3_mul_spec lk% lk%))
-    (w := egV (CertiFri.Compiled.foldRow β (Fp3Model.embedHom s) e₀ e₁))
+    (w := egV (Cryptix.CertiFRI.Compiled.foldRow β (Fp3Model.embedHom s) e₀ e₁))
     (congrArg egV (fold_eq_foldRow β e₀ e₁ hs0))) d3
   exact ⟨hs0, ev.heap_extends, rfl⟩
 

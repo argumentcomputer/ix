@@ -2,8 +2,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.CtorAdmission
 
 /-! Exact accepted RC axiom inventory. -/
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.bool_ctor_compatible' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.bool_ctor_compatible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.bool_ctor_compatible
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.valueCtorOk_of_valRel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.valueCtorOk_of_valRel' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.valueCtorOk_of_valRel

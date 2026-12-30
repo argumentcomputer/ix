@@ -1420,7 +1420,10 @@ theorem EvC.word1 {P : Program} {ls : Levels} {c : CId} {w : Width} {op : WordOp
     {α : Type} {qa q : α → Value → Prop}
     (hres : ∀ x v, qa x v → ∃ r, P.wordValue w op [v] = .ok r ∧ q x r) :
     EvC P ls c (fun fv => ∀ (x : α) (s : Slot), SlotQ P (qa x) s → AppQ P fv s (q x)) := by
-  have har' : P.headArity (.word w op) = 1 := har
+  have hndw : (w == .w64 && op.isDivWide) = false := by
+    cases op <;> cases w <;> simp [WordOp.arity, WordOp.isDivWide] at har ⊢
+  have har' : P.headArity (.word w op) = 1 := by
+    simp [Program.headArity, WordOp.srcArity, hndw, har]
   refine ⟨0, .pap (.word w op) ls [], ?_, ?_⟩
   · rw [evalConst_word hp, headValue_pos (by rw [har']; decide)]
   · intro x s hs
@@ -1432,6 +1435,7 @@ theorem EvC.word1 {P : Program} {ls : Levels} {c : CId} {w : Width} {op : WordOp
     have hlen' : (([] : List Slot) ++ [s]).length = P.headArity (.word w op) := by simp [har']
     refine ⟨k1, r, ?_, hq⟩
     rw [apply_pap_fire hlen', fire_word]
+    simp only [List.nil_append, Program.wordForceSlots, hndw, Bool.false_eq_true, ↓reduceIte]
     exact bind_ok_of hfa hr
 
 /-- A binary word operation, as a curried function. -/
@@ -1442,7 +1446,10 @@ theorem EvC.word2 {P : Program} {ls : Levels} {c : CId} {w : Width} {op : WordOp
     EvC P ls c (fun fv => ∀ (x : α) (s : Slot), SlotQ P (qa x) s →
       AppQ P fv s (fun fv' => ∀ (y : β) (s' : Slot), SlotQ P (qb y) s' →
         AppQ P fv' s' (q x y))) := by
-  have har' : P.headArity (.word w op) = 2 := har
+  have hndw : (w == .w64 && op.isDivWide) = false := by
+    cases op <;> cases w <;> simp [WordOp.arity, WordOp.isDivWide] at har ⊢
+  have har' : P.headArity (.word w op) = 2 := by
+    simp [Program.headArity, WordOp.srcArity, hndw, har]
   refine ⟨0, .pap (.word w op) ls [], ?_, ?_⟩
   · rw [evalConst_word hp, headValue_pos (by rw [har']; decide)]
   · intro x s hs
@@ -1458,6 +1465,7 @@ theorem EvC.word2 {P : Program} {ls : Levels} {c : CId} {w : Width} {op : WordOp
     have hlen' : ([s] ++ [s']).length = P.headArity (.word w op) := by simp [har']
     refine ⟨k1 + k2, r, ?_, hq⟩
     rw [apply_pap_fire hlen', fire_word]
+    simp only [List.singleton_append, Program.wordForceSlots, hndw, Bool.false_eq_true, ↓reduceIte]
     exact bind_ok_of hfa hr
 
 theorem primValue_nat {P : Program} {op : PrimOp} {f : Nat → Nat → Nat} (har : op.arity = 2)

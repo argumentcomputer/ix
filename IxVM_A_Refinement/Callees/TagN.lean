@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Core.Registry
 import IxVM_A_Refinement.Lib.WordHints
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.IxonSerialize
 
 /-! # TagN and little-endian `UInt64` writers (`IxonSerialize0`)

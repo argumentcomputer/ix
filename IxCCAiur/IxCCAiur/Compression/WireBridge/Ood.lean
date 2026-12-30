@@ -26,7 +26,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## The number of quotient chunks -/
 
@@ -415,6 +415,8 @@ theorem circuitOk_bridge {circ : StarkWire.SysCircuit} {kc : KeyCircuit} (hc : C
   have hqd : quotientDegreeOf circ.maxDegree = kc.toCircuit.quotientDegree := by
     rw [hmdeg]; exact quotientDegreeOf_eq hmd
   rw [hqd] at heq
-  exact (GoldilocksExt3.beq_iff_toModel _ _).mpr heq
+  rw [circuitOk.eq_def]
+  rw [GoldilocksExt3.beq_iff_toModel]
+  exact heq
 
 end WireBridge

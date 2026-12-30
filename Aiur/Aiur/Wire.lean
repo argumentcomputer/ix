@@ -1,5 +1,4 @@
 import Aiur.Declarations
-import Mathlib.Algebra.Field.Basic
 
 namespace Aiur
 

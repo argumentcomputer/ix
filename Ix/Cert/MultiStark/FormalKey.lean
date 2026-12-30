@@ -44,8 +44,8 @@ It fails closed: the key must pass `Key.check`, `Key.wireOk`, and, with fixed tr
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.MultiStarkSpec
-open CertiFri.Stark
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.KeyGraph
 
 /-- A `Fp` value as a key constant: its canonical representative. -/

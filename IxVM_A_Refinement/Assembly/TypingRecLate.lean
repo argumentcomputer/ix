@@ -490,10 +490,10 @@ theorem late_prefixInv_step {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Opti
 `block_is_modeled` run answered `0` (`Assembly.native_rec_actual_parent_route`), and its calls,
 within the run's, are good for the store. -/
 theorem nativeAt_of_route {c : Core.Ctx} {bq : SourceValue F} {h h' : Heap F}
-    {cs calls : List (Call F)} {b : Bytes.Address}
+    {cs calls : List (Call F)} {b : Address64}
     (ev : ObsFn Core.W "KernelModeled::block_is_modeled" [bq] h (.field 0) h' cs)
     (hsub : ∀ x ∈ cs, x ∈ calls) (hg : Core.Good c calls)
-    (hb : Bytes.RepAddressRef Core.addrTy h b bq) : NativeAt c.E (Core.ixAddr b) :=
+    (hb : RepAddress64Ref Core.addrTy h b bq) : NativeAt c.E (Core.ixAddr b) :=
   let g := hg.sub hsub
   ⟨bq, h, h', cs, b, ev, g.1, g.2, hb, rfl⟩
 

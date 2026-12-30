@@ -1,4 +1,6 @@
-import IxCC.Rt.Rc.Array.Proof.OpsSwap
+import IxCC.Rt.Rc.Array.Proof.OpsToList
+import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
+import IxCC.Rt.Rc.Array.Proof.OpsStatic
 
 /-! # List conversion of boxed arrays, specified
 

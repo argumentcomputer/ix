@@ -1,22 +1,22 @@
-import CertiFriP3.Pruned
-import CertiFriProofs.Exec.Extract
-import CertiFriProofs.Exec.SoundnessUnconditional
-import CertiFriProofs.Exec.Stark.PrunedTensor
-import CertiFriProofs.Theory.Compiled.SoundnessView
-import CertiFriProofs.Theory.Oracle.MerkleVerify
+import Cryptix.CertiFRI.P3.Pruned
+import CryptixProofs.CertiFRI.Exec.Extract
+import CryptixProofs.CertiFRI.Exec.SoundnessUnconditional
+import CryptixProofs.CertiFRI.Exec.Stark.PrunedTensor
+import CryptixProofs.CertiFRI.Theory.Compiled.SoundnessView
+import CryptixProofs.CertiFRI.Theory.Oracle.MerkleVerify
 import Ix.Cert.MultiStark.FieldModel
 import Ix.Cert.MultiStark.SmallHeight
 
 /-! # Pruned MMCS ROM Soundness & Base-Field Polynomial Extraction (Gap 3)
 
 Extends CertiFRI's `Exec.soundness_uniqueDecoding` and `Exec.extractColumn` from
-unpruned `merkleMmcs` (one full path per query) to Plonky3's `CertiFri.P3.prunedMmcs`
+unpruned `merkleMmcs` (one full path per query) to Plonky3's `Cryptix.CertiFRI.P3.prunedMmcs`
 (`PrunedPaths D`):
 
-1. **`restorePathsM`:** Monadic random-oracle version of `CertiFri.P3.restorePaths`
+1. **`restorePathsM`:** Monadic random-oracle version of `Cryptix.CertiFRI.P3.restorePaths`
    using `MerkleRO.groupDigestM`, `MerkleRO.parentM`, and `MerkleRO.injectM`.
    - `run_restorePathsM`: against any oracle function `f`, `(restorePathsM ...).run f`
-     equals `CertiFri.P3.restorePaths (hasherOf f) ...`.
+     equals `Cryptix.CertiFRI.P3.restorePaths (hasherOf f) ...`.
    - `queryBound_restorePathsM`: makes at most `indices.size * (3 * maxLogHeight dims + 1)`
      hash queries (bounded by the exact same formula as `verifyOpeningsM`!).
    - `restorePaths_map`: `restorePaths (mapHasher g H) dims indices openedRows proof =
@@ -42,8 +42,8 @@ Zero `sorry`, standard axioms only.
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.MerkleRO CertiFri.Oracle.OracleComp
-open CertiFri.Fri CertiFri.PcsRbr
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.MerkleRO Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Fri Cryptix.CertiFRI.PcsRbr
 open Polynomial
 
 /-! ## 1. Monadic Pruned Path Restoration (`restorePathsM`) -/
@@ -245,7 +245,7 @@ theorem ascendM_length_le [DecidableEq Msg] [∀ i, DecidableEq (Chal i)]
     (hout : Outcome (ascendM dims h nodes supplied) l (some (parents, rem)) l') :
     parents.length ≤ nodes.length := by
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes supplied l l' parents rem with
-  | h n ih =>
+  | ind n ih =>
     cases nodes with
     | nil =>
       simp only [ascendM, outcome_pure, Option.some.injEq, Prod.mk.injEq] at hout
@@ -301,7 +301,7 @@ theorem queryBound_ascendM (dims : List Dimensions) (h : ℕ) :
       (ascendM (Msg := Msg) (Chal := Chal) dims h nodes supplied).QueryBound (3 * nodes.length) := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h n ih =>
+  | ind n ih =>
     intro supplied
     cases nodes with
     | nil => simp [ascendM]
@@ -360,7 +360,7 @@ private theorem ascend_length_le (H : MerkleHasher T D) (dims : List Dimensions)
       parents.length ≤ nodes.length := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h n ih =>
+  | ind n ih =>
     intro supplied parents rem heq
     cases nodes with
     | nil =>
@@ -413,7 +413,7 @@ theorem run_walkM (f : ∀ x, MerkleAnswer Msg Chal T D x) (dims : List Dimensio
       simp only [hle, ↓reduceIte]
       exact run_walkM f dims h ps.1 ps.2
 
-/-- Monadic `restorePathsM`: computes the exact same result as `CertiFri.P3.restorePaths`
+/-- Monadic `restorePathsM`: computes the exact same result as `Cryptix.CertiFRI.P3.restorePaths`
 against `hasherOf f`, while logging all Merkle hash queries into the ROM oracle log. -/
 def restorePathsM (dims : Array Dimensions) (indices : Array ℕ)
     (openedRows : Array (Array (Array T))) (proof : PrunedPaths D) :
@@ -436,8 +436,8 @@ theorem run_restorePathsM (f : ∀ x, MerkleAnswer Msg Chal T D x)
     (dims : Array Dimensions) (indices : Array ℕ)
     (openedRows : Array (Array (Array T))) (proof : PrunedPaths D) :
     (restorePathsM dims indices openedRows proof).run f =
-      CertiFri.P3.restorePaths (hasherOf f) dims indices openedRows proof := by
-  unfold restorePathsM CertiFri.P3.restorePaths
+      Cryptix.CertiFRI.P3.restorePaths (hasherOf f) dims indices openedRows proof := by
+  unfold restorePathsM Cryptix.CertiFRI.P3.restorePaths
   split_ifs with h
   · rfl
   · rw [run_bind, run_leavesM]
@@ -530,26 +530,23 @@ noncomputable def polyC2 (P : K[X]) : GoldilocksField[X] :=
 @[simp] theorem coeff_polyC0 (P : K[X]) (k : ℕ) : (polyC0 P).coeff k = Fp3Model.c0 (P.coeff k) := by
   unfold polyC0
   rw [Polynomial.finsetSum_coeff]
-  simp only [Polynomial.coeff_monomial, Finset.sum_ite_eq']
-  split_ifs with hk
-  · rfl
-  · rw [Polynomial.notMem_support_iff.mp hk]; rfl
+  by_cases hk : k ∈ P.support
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk]
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk, Polynomial.notMem_support_iff.mp hk]
 
 @[simp] theorem coeff_polyC1 (P : K[X]) (k : ℕ) : (polyC1 P).coeff k = Fp3Model.c1 (P.coeff k) := by
   unfold polyC1
   rw [Polynomial.finsetSum_coeff]
-  simp only [Polynomial.coeff_monomial, Finset.sum_ite_eq']
-  split_ifs with hk
-  · rfl
-  · rw [Polynomial.notMem_support_iff.mp hk]; rfl
+  by_cases hk : k ∈ P.support
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk]
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk, Polynomial.notMem_support_iff.mp hk]
 
 @[simp] theorem coeff_polyC2 (P : K[X]) (k : ℕ) : (polyC2 P).coeff k = Fp3Model.c2 (P.coeff k) := by
   unfold polyC2
   rw [Polynomial.finsetSum_coeff]
-  simp only [Polynomial.coeff_monomial, Finset.sum_ite_eq']
-  split_ifs with hk
-  · rfl
-  · rw [Polynomial.notMem_support_iff.mp hk]; rfl
+  by_cases hk : k ∈ P.support
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk]
+  · simp [Polynomial.coeff_monomial, Finsupp.single_apply, hk, Polynomial.notMem_support_iff.mp hk]
 
 theorem eval_c1_eq_eval_polyC1 (P : K[X]) (x : GoldilocksField) :
     Fp3Model.c1 (P.eval (Fp3Model.embedHom x)) = (polyC1 P).eval x := by
@@ -562,7 +559,7 @@ theorem eval_c1_eq_eval_polyC1 (P : K[X]) (x : GoldilocksField) :
     have hmon : polyC1 (monomial n a) = monomial n (Fp3Model.c1 a) := by
       ext k
       simp only [coeff_polyC1, coeff_monomial]
-      split_ifs <;> rfl
+      by_cases hkn : n = k <;> simp [hkn]
     rw [hmon, eval_monomial, eval_monomial, ← map_pow]
     simp [Fp3Model.mul_c1, Fp3Model.embedHom_apply]
 
@@ -577,7 +574,7 @@ theorem eval_c2_eq_eval_polyC2 (P : K[X]) (x : GoldilocksField) :
     have hmon : polyC2 (monomial n a) = monomial n (Fp3Model.c2 a) := by
       ext k
       simp only [coeff_polyC2, coeff_monomial]
-      split_ifs <;> rfl
+      by_cases hkn : n = k <;> simp [hkn]
     rw [hmon, eval_monomial, eval_monomial, ← map_pow]
     simp [Fp3Model.mul_c2, Fp3Model.embedHom_apply]
 
@@ -705,7 +702,7 @@ private lemma ascend_map {T U D : Type} (g : T → U) (H : MerkleHasher U D)
           (fun ps => (ps.1.map (mapNode g), ps.2)) := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
-  | h n ih =>
+  | ind n ih =>
     intro supplied
     cases nodes with
     | nil => simp [Pruned.ascend]
@@ -771,11 +768,11 @@ hasher `H` on mapped rows. -/
 theorem restorePaths_map {T U D : Type} (g : T → U) (H : MerkleHasher U D)
     (dims : Array Dimensions) (indices : Array ℕ)
     (openedRows : Array (Array (Array T))) (proof : PrunedPaths D) :
-    CertiFri.P3.restorePaths ⟨fun xs => H.hashRows (xs.map g), H.compress⟩
+    Cryptix.CertiFRI.P3.restorePaths ⟨fun xs => H.hashRows (xs.map g), H.compress⟩
         dims indices openedRows proof =
-      CertiFri.P3.restorePaths H dims indices
+      Cryptix.CertiFRI.P3.restorePaths H dims indices
         (openedRows.map fun r => r.map fun row => row.map g) proof := by
-  unfold CertiFri.P3.restorePaths
+  unfold Cryptix.CertiFRI.P3.restorePaths
   simp only [Array.size_map]
   split_ifs with h
   · rfl
@@ -814,7 +811,7 @@ theorem restorePaths_map {T U D : Type} (g : T → U) (H : MerkleHasher U D)
 
 end RestoreMap
 
-/-! ## 4. Full ROM Unique-Decoding Soundness for `CertiFri.P3.prunedMmcs` -/
+/-! ## 4. Full ROM Unique-Decoding Soundness for `Cryptix.CertiFRI.P3.prunedMmcs` -/
 
 section PrunedRom
 
@@ -834,7 +831,7 @@ def PrunedAttempt.messages (params : FriParams) (shape : ClaimShape) (a : Pruned
     ℕ → Exec.RawMsg F EF D :=
   Exec.messages params shape a.commitments a.points a.values a.proof
 
-/-- Executable FRI verifier with `CertiFri.P3.prunedMmcs` against an ideal ROM oracle `f`. -/
+/-- Executable FRI verifier with `Cryptix.CertiFRI.P3.prunedMmcs` against an ideal ROM oracle `f`. -/
 noncomputable def acceptsPruned
     (f : ∀ x, Exec.OracleAnswer (D := D) m params shape wf x) (a : PrunedAttempt F EF D) : Bool :=
   Fri.verify
@@ -1256,7 +1253,7 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
           simpa [P, Exec.modelParams] using Exec.Checks.commitDims_modelParams m params shape wf i
         rw [← hrowsEq, hidx_eq, hdims]
         simp only [Exec.Checks.getD_map_ofFn] at hrest
-        exact (CertiFri.Exec.Stark.restorePaths_friHasher m H _ _ _ o.openingProof).symm.trans hrest
+        exact (Cryptix.CertiFRI.Exec.Stark.restorePaths_friHasher m H _ _ _ o.openingProof).symm.trans hrest
       have hver' : Merkle.verifyOpenings (Exec.friHasher m H) root #[⟨2, P.n - i - 1⟩]
           (Array.ofFn (n := params.numQueries) fun k => ch.indices.getD k.val 0 >>> (i + 1))
           (Array.ofFn (n := params.numQueries) fun k =>
@@ -1477,10 +1474,10 @@ noncomputable def experimentPruned {A : Type*}
     (unpruneAndVerifyM m params shape wf (attempt out.1) out.2).bind fun b =>
       .pure (out.1, b)
 
-/-- **Unconditional ROM Soundness of `CertiFri.P3.prunedMmcs` at the Unique-Decoding Radius (Gap 3):**
+/-- **Unconditional ROM Soundness of `Cryptix.CertiFRI.P3.prunedMmcs` at the Unique-Decoding Radius (Gap 3):**
 
-Extends `CertiFri.Exec.soundness_uniqueDecoding` from unpruned `merkleMmcs` to Plonky3's
-pruned multi-opening scheme `CertiFri.P3.prunedMmcs` (`PrunedPaths D`). With no proximity
+Extends `Cryptix.CertiFRI.Exec.soundness_uniqueDecoding` from unpruned `merkleMmcs` to Plonky3's
+pruned multi-opening scheme `Cryptix.CertiFRI.P3.prunedMmcs` (`PrunedPaths D`). With no proximity
 hypothesis (`2 * δ + (1 / 2) ^ logBlowup ≤ 1`), the probability that `Fri.verify` with
 `prunedMmcs` accepts an adversary's attempt while the committed claims fail at agreement
 `1 - δ` is at most:

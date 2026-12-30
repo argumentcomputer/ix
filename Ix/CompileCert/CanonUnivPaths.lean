@@ -304,7 +304,7 @@ theorem normalizeAux_ready (level : Univ) (path : CPath) (offset : Nat) (state :
     (wellFormed : SelfGated state.acc) (paths : AllReady state.acc) (here : Ready state.acc path) :
     AllReady (normalizeAux level path offset state).acc := by
   let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
-  rw [normalizeAux]
+  rw [normalizeAux.eq_def]
   split
   · exact paths
   · cases level with
@@ -374,7 +374,7 @@ theorem normalizeImaxDispatch_ready (first second : Univ) (path : CPath) (offset
     (wellFormed : SelfGated state.acc) (paths : AllReady state.acc) (here : Ready state.acc path) :
     AllReady (normalizeImaxDispatch first second path offset state).acc := by
   let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
-  rw [normalizeImaxDispatch]
+  rw [normalizeImaxDispatch.eq_def]
   split
   · exact paths
   · cases second with
@@ -475,7 +475,7 @@ theorem normalizeAux_paths (P : CPath → Prop)
     (level : Univ) (path : CPath) (offset : Nat) (state : NState)
     (paths : PathsHave P state.acc) (here : P path) : PathsHave P (normalizeAux level path offset state).acc := by
   let marked : NState := { state with seenAux := state.seenAux.insert (level, path, offset) }
-  rw [normalizeAux]
+  rw [normalizeAux.eq_def]
   split
   · exact paths
   · cases level with
@@ -531,7 +531,7 @@ theorem normalizeImaxDispatch_paths (P : CPath → Prop)
     (first second : Univ) (path : CPath) (offset : Nat) (state : NState)
     (paths : PathsHave P state.acc) (here : P path) : PathsHave P (normalizeImaxDispatch first second path offset state).acc := by
   let marked : NState := { state with seenDispatch := state.seenDispatch.insert (first, second, path, offset) }
-  rw [normalizeImaxDispatch]
+  rw [normalizeImaxDispatch.eq_def]
   split
   · exact paths
   · cases second with

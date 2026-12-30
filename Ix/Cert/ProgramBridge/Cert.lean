@@ -30,7 +30,7 @@ open Aiur Aiur.Circuit Aiur.Execution Aiur.Optimized Aiur.Optimized.Depth
 open Aiur.Optimized.Grouping Aiur.MultiStarkSpec
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The modulus of the Goldilocks field the programs are compiled over. -/
 abbrev modulus : Nat := Aiur.Library.U32.Goldilocks.modulus

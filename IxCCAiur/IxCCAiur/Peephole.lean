@@ -1,8 +1,4 @@
-import IxCCAiur.Lower
-import IxCCAiur.Gadgets
-import IxCCAiur.Backward
-import Aiur.Generic.LawfulBEq
-import Aiur.Library.U32.Correctness
+import IxCCAiur.PeepholeContracts
 import Aiur.Library.U32.Goldilocks
 
 /-! # Certified `UInt32` Algebraic Peephole Fusion (`IxCCAiur.Peephole`)
@@ -63,1241 +59,8 @@ open IxCC.AiurBackend.Lower
   (Expr Pat Fn callE vE litE letE qualified isPlainExpr isPlainList isPlainArms)
 open IxCC.AiurBackend.Gadgets
 
-/-! ## Pattern Binding, Free-Variable, and Purity Helpers -/
-
-/-- Local-variable constant environment mapping `UInt32`-typed Aiur locals to their
-known value modulo `2^32`. -/
-abbrev ConstEnv := List (String × Nat)
-
-def envRemove (names : List String) (env : ConstEnv) : ConstEnv :=
-  env.filter fun p => !(names.contains p.1)
-
-mutual
-
-/-- All variable names bound by a pattern. -/
-def patBoundNames : Pat → List String
-  | .bind n => [n]
-  | .literal _ | .wildcard | .global _ _ => []
-  | .load p | .repeat p _ => patBoundNames p
-  | .orElse l r _ => patBoundNames l ++ patBoundNames r
-  | .tuple ps | .array ps | .record _ ps | .construct _ _ ps | .constructAs _ _ _ ps =>
-    patBoundNamesList ps
-
-def patBoundNamesList : List Pat → List String
-  | [] => []
-  | p :: ps => patBoundNames p ++ patBoundNamesList ps
-
-end
-
-mutual
-
-/-- Conservative check whether local variable `nm` occurs free in `e`. -/
-def occursFree (nm : String) : Expr → Bool
-  | .var n => n == nm
-  | .literal _ | .global _ _ => false
-  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs =>
-    occursFreeList nm xs
-  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
-  | .store x | .load x | .hint _ x _ | .neg x | .control _ x =>
-    occursFree nm x
-  | .binary _ l r => occursFree nm l || occursFree nm r
-  | .letValue p v b =>
-    occursFree nm v || (!(patBoundNames p).contains nm && occursFree nm b)
-  | .matchValue s arms =>
-    occursFree nm s || occursFreeArms nm arms
-
-def occursFreeList (nm : String) : List Expr → Bool
-  | [] => false
-  | x :: xs => occursFree nm x || occursFreeList nm xs
-
-def occursFreeArms (nm : String) : List (Pat × Expr) → Bool
-  | [] => false
-  | (p, b) :: rest =>
-    (!(patBoundNames p).contains nm && occursFree nm b) || occursFreeArms nm rest
-
-end
-
-/-- Whether `nm` is a known heap-pure `UInt32` / `UInt8` call (never executes `.store`). -/
-def isPureU32Callee (nm : String) : Bool :=
-  nm == "UInt32::add" || nm == "UInt32::add3" || nm == "UInt32::sub" ||
-  nm == "UInt32::xor" || nm == "UInt32::and" || nm == "UInt32::or" ||
-  nm == "UInt32::rotr8" || nm == "UInt32::rotr16" ||
-  nm == "UInt32::xor_rotr7" || nm == "UInt32::xor_rotr12" ||
-  nm == "UInt32::from_bytes" || nm == "UInt32::to_bytes" ||
-  nm == "UInt32::from_field" || nm == "UInt32::from_fields" ||
-  nm == "UInt32::compact" || nm == "UInt8::from_fields" || nm == "UInt8::to_field" ||
-  nm == "u32_of_field" || nm == "Prog::u32_of_field" ||
-  nm == "u32_shr" || nm == "Prog::u32_shr" ||
-  nm == "u32_shl" || nm == "Prog::u32_shl" ||
-  nm == "u32_mul" || nm == "Prog::u32_mul"
-
-mutual
-
-/-- Conservative heap-purity check: guarantees evaluating `e` never allocates on the
-heap (contains no `.store` and only calls known heap-pure word operations). -/
-def isHeapPure : Expr → Bool
-  | .literal _ | .var _ => true
-  | .tuple xs | .array xs => isHeapPureList xs
-  | .index x _ | .project x _ | .neg x => isHeapPure x
-  | .binary _ l r => isHeapPure l && isHeapPure r
-  | .call nm (some []) xs => isPureU32Callee nm && isHeapPureList xs
-  | _ => false
-
-def isHeapPureList : List Expr → Bool
-  | [] => true
-  | x :: xs => isHeapPure x && isHeapPureList xs
-
-end
-
-/-- Pure atomic `UInt32` expression that can be safely evaluated earlier without
-changing trap or allocation order (variables and constant `UInt32` literals). -/
-def isPureU32Atom : Expr → Bool
-  | .var _ | .literal _ => true
-  | .call nm (some []) [.literal _] =>
-    nm == "u32_of_field" || nm == "Prog::u32_of_field" || nm == "UInt32::from_field"
-  | _ => false
-
-/-! ## Constant `UInt32` Recognition & Structural Matchers -/
-
-def isShrName (nm : String) : Bool :=
-  nm == "u32_shr" || nm == "Prog::u32_shr"
-
-def isShlName (nm : String) : Bool :=
-  nm == "u32_shl" || nm == "Prog::u32_shl"
-
-def isU32OfFieldName (nm : String) : Bool :=
-  nm == "u32_of_field" || nm == "Prog::u32_of_field" || nm == "UInt32::from_field"
-
-/-- Extract a statically known `UInt32` constant (modulo `2^32`) from an Aiur
-expression under constant environment `env`. Recognizes literals, bound constant
-locals, `u32_of_field`/`UInt32::from_field` on literals, `UInt32::from_fields` on
-4 byte literals, and `UInt32::sub` of two constants (such as `32 - c` in `rotr32`). -/
-def extractU32Const? (env : ConstEnv) : Expr → Option Nat
-  | .literal k => some (k % U32.base)
-  | .var nm => env.lookup nm
-  | .call nm (some []) [.literal k] =>
-    if isU32OfFieldName nm then some (k % U32.base) else none
-  | .call "UInt32::from_fields" (some []) [.array [.literal b0, .literal b1, .literal b2, .literal b3]] =>
-    if b0 < 256 && b1 < 256 && b2 < 256 && b3 < 256 then
-      some (U32.pack b0 b1 b2 b3)
-    else none
-  | .call "UInt32::sub" (some []) [a, b] =>
-    match extractU32Const? env a, extractU32Const? env b with
-    | some va, some vb => some ((U32.base + va - vb) % U32.base)
-    | _, _ => none
-  | _ => none
-
-theorem isPlainExpr_of_extractU32Const? {env : ConstEnv} {e : Expr} {k : Nat}
-    (h : extractU32Const? env e = some k) : isPlainExpr e = true := by
-  unfold extractU32Const? at h
-  split at h
-  · rfl
-  · rfl
-  · rfl
-  · rfl
-  · next a b =>
-    cases ha : extractU32Const? env a with
-    | none => simp [ha] at h
-    | some va =>
-      cases hb : extractU32Const? env b with
-      | none => simp [ha, hb] at h
-      | some vb =>
-        have hpa := isPlainExpr_of_extractU32Const? ha
-        have hpb := isPlainExpr_of_extractU32Const? hb
-        simp [isPlainExpr, isPlainList, hpa, hpb]
-  · cases h
-termination_by sizeOf e
-
-/-- Match `UInt32::add(a, b)`. -/
-def matchAdd : Expr → Option (Expr × Expr)
-  | .call "UInt32::add" (some []) [a, b] => some (a, b)
-  | _ => none
-
-/-- Match `UInt32::xor(a, b)`. -/
-def matchXor : Expr → Option (Expr × Expr)
-  | .call "UInt32::xor" (some []) [a, b] => some (a, b)
-  | _ => none
-
-/-- Match `UInt32::or(a, b)`. -/
-def matchOr : Expr → Option (Expr × Expr)
-  | .call "UInt32::or" (some []) [a, b] => some (a, b)
-  | _ => none
-
-/-- Match a constant-count shift `u32_shr(x, c)` (`isRight = true`) or
-`u32_shl(x, c)` (`isRight = false`), returning `(isRight, x, k % 32)`. -/
-def matchShiftConst (env : ConstEnv) : Expr → Option (Bool × Expr × Nat)
-  | .call nm (some []) [x, c] =>
-    if isShrName nm then
-      (extractU32Const? env c).map fun k => (true, x, k % 32)
-    else if isShlName nm then
-      (extractU32Const? env c).map fun k => (false, x, k % 32)
-    else none
-  | _ => none
-
-/-- Match a pair `(e1, e2)` of complementary constant shifts of the same heap-pure
-operand `x` (one `u32_shr`, one `u32_shl`, in either order), returning
-`(x, kShr, kShl)` with `kShr, kShl < 32`. -/
-def matchRotPair (env : ConstEnv) (e1 e2 : Expr) : Option (Expr × Nat × Nat) :=
-  match matchShiftConst env e1, matchShiftConst env e2 with
-  | some (true, x1, kShr), some (false, x2, kShl) =>
-    if x1 == x2 && isHeapPure x1 then some (x1, kShr, kShl) else none
-  | some (false, x1, kShl), some (true, x2, kShr) =>
-    if x1 == x2 && isHeapPure x1 then some (x1, kShr, kShl) else none
-  | _, _ => none
-
-theorem matchAdd_plain {e a b : Expr} (h : matchAdd e = some (a, b)) :
-    isPlainExpr e = (isPlainExpr a && isPlainExpr b) := by
-  unfold matchAdd at h
-  split at h
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    simp [isPlainExpr, isPlainList]
-  · cases h
-
-theorem matchXor_plain {e a b : Expr} (h : matchXor e = some (a, b)) :
-    isPlainExpr e = (isPlainExpr a && isPlainExpr b) := by
-  unfold matchXor at h
-  split at h
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    simp [isPlainExpr, isPlainList]
-  · cases h
-
-theorem matchOr_plain {e a b : Expr} (h : matchOr e = some (a, b)) :
-    isPlainExpr e = (isPlainExpr a && isPlainExpr b) := by
-  unfold matchOr at h
-  split at h
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    simp [isPlainExpr, isPlainList]
-  · cases h
-
-theorem matchShiftConst_plain {env : ConstEnv} {e x : Expr} {d : Bool} {k : Nat}
-    (h : matchShiftConst env e = some (d, x, k)) :
-    isPlainExpr e = isPlainExpr x := by
-  unfold matchShiftConst at h
-  split at h
-  · next nm a c =>
-    split at h
-    · cases hc : extractU32Const? env c with
-      | none => simp [hc] at h
-      | some kv =>
-        rw [hc] at h
-        simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨_, rfl, _⟩ := h
-        have hpc := isPlainExpr_of_extractU32Const? hc
-        simp [isPlainExpr, isPlainList, hpc]
-    · split at h
-      · cases hc : extractU32Const? env c with
-        | none => simp [hc] at h
-        | some kv =>
-          rw [hc] at h
-          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
-          obtain ⟨_, rfl, _⟩ := h
-          have hpc := isPlainExpr_of_extractU32Const? hc
-          simp [isPlainExpr, isPlainList, hpc]
-      · cases h
-  · cases h
-
-theorem matchRotPair_plain {env : ConstEnv} {e1 e2 x : Expr} {k1 k2 : Nat}
-    (h : matchRotPair env e1 e2 = some (x, k1, k2)) :
-    (isPlainExpr e1 && isPlainExpr e2) = isPlainExpr x := by
-  unfold matchRotPair at h
-  split at h
-  · next x1 kShr x2 kShl h1 h2 =>
-    have hp1 := matchShiftConst_plain h1
-    have hp2 := matchShiftConst_plain h2
-    split at h
-    · next hcond =>
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, _, _⟩ := h
-      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      rw [hp1, hp2, ← hcond.1, Bool.and_self]
-    · cases h
-  · next x1 kShl x2 kShr h1 h2 =>
-    have hp1 := matchShiftConst_plain h1
-    have hp2 := matchShiftConst_plain h2
-    split at h
-    · next hcond =>
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, _, _⟩ := h
-      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      rw [hp1, hp2, ← hcond.1, Bool.and_self]
-    · cases h
-  · cases h
-
-/-! ## Phase 1: Algebraic Fusion (`add3`, `rotr8`, `rotr16`, `xor_rotr7`, `xor_rotr12`) -/
-
-def rotrFnOf? : Nat → Nat → Option String
-  | 16, 16 => some "UInt32::rotr16"
-  | 8, 24 => some "UInt32::rotr8"
-  | _, _ => none
-
-def xorRotrFnOf? : Nat → Nat → Option String
-  | 12, 20 => some "UInt32::xor_rotr12"
-  | 7, 25 => some "UInt32::xor_rotr7"
-  | _, _ => none
-
-/-- Whether `(o1, o2)` is `{vE a, vE b}` in either order. -/
-def isVarPair (a b : String) (o1 o2 : Expr) : Bool :=
-  (o1 == vE a && o2 == vE b) || (o1 == vE b && o2 == vE a)
-
-theorem isPlainExpr_of_isVarPair {a b : String} {o1 o2 : Expr}
-    (h : isVarPair a b o1 o2 = true) :
-    isPlainExpr o1 = true ∧ isPlainExpr o2 = true := by
-  simp only [isVarPair, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
-  rcases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨rfl, rfl⟩
-
-/-- Local non-recursive fusion step on a `.call name types args` whose arguments
-have already been fused bottom-up. -/
-def tryFuseCall (env : ConstEnv) (name : String) (types : Option (List Lower.Ty))
-    (args : List Expr) : Option Expr :=
-  match types, args with
-  | some [], [a, b] =>
-    if name == "UInt32::add" then
-      match matchAdd a with
-      | some (x, y) => some (callE "UInt32::add3" [x, y, b])
-      | none =>
-        match matchAdd b with
-        | some (y, z) => some (callE "UInt32::add3" [a, y, z])
-        | none => none
-    else if name == "UInt32::or" then
-      match matchRotPair env a b with
-      | some (x, kShr, kShl) =>
-        match rotrFnOf? kShr kShl with
-        | some rotName => some (callE rotName [x])
-        | none =>
-          match xorRotrFnOf? kShr kShl, matchXor x with
-          | some xfn, some (u, v) => some (callE xfn [u, v])
-          | _, _ => none
-      | none => none
-    else if isShrName name || isShlName name then
-      -- Inline constant shift-count locals (`let c = u32_of_field(k); u32_shr(x, c)`)
-      -- so dead constant bindings can be dropped and ANF rotations become adjacent.
-      match b with
-      | .var nm =>
-        match env.lookup nm with
-        | some k => some (callE name [a, callE "u32_of_field" [litE (k % 32)]])
-        | none => none
-      | _ => none
-    else none
-  | _, _ => none
-
-theorem tryFuseCall_plain {env : ConstEnv} {name : String} {types : Option (List Lower.Ty)}
-    {args : List Expr} {e' : Expr} (h : tryFuseCall env name types args = some e') :
-    isPlainExpr e' = isPlainList args := by
-  unfold tryFuseCall at h
-  split at h
-  · next a b =>
-    split at h
-    · cases ha : matchAdd a with
-      | some p =>
-        rw [ha] at h; dsimp only at h
-        rcases p with ⟨x, y⟩
-        simp only [Option.some.injEq] at h
-        subst h
-        have hpa := matchAdd_plain ha
-        simp [callE, isPlainExpr, isPlainList, hpa, Bool.and_assoc]
-      | none =>
-        rw [ha] at h; dsimp only at h
-        cases hb : matchAdd b with
-        | none => simp [hb] at h
-        | some p =>
-          rw [hb] at h; dsimp only at h
-          rcases p with ⟨y, z⟩
-          simp only [Option.some.injEq] at h
-          subst h
-          have hpb := matchAdd_plain hb
-          simp [callE, isPlainExpr, isPlainList, hpb]
-    · split at h
-      · cases hr : matchRotPair env a b with
-        | none => simp [hr] at h
-        | some t =>
-          rcases t with ⟨x, kShr, kShl⟩
-          rw [hr] at h; dsimp only at h
-          have hpr := matchRotPair_plain hr
-          cases hrot : rotrFnOf? kShr kShl with
-          | some rotName =>
-            rw [hrot] at h; dsimp only at h
-            simp only [Option.some.injEq] at h
-            subst h
-            simp [callE, isPlainExpr, isPlainList, hpr]
-          | none =>
-            rw [hrot] at h; dsimp only at h
-            cases hxrot : xorRotrFnOf? kShr kShl with
-            | none => simp [hxrot] at h
-            | some xfn =>
-              cases hxor : matchXor x with
-              | none => simp [hxrot, hxor] at h
-              | some p =>
-                rcases p with ⟨u, v⟩
-                rw [hxrot, hxor] at h; dsimp only at h
-                simp only [Option.some.injEq] at h
-                subst h
-                have hpx := matchXor_plain hxor
-                simp [callE, isPlainExpr, isPlainList, ← hpx, ← hpr]
-      · split at h
-        · cases b with
-          | var nm =>
-            dsimp only at h
-            cases hl : env.lookup nm with
-            | none => simp [hl] at h
-            | some k =>
-              rw [hl] at h; dsimp only at h
-              simp only [Option.some.injEq] at h
-              subst h
-              simp [callE, litE, isPlainExpr, isPlainList]
-          | _ => cases h
-        · cases h
-  · cases h
-
-/-! ### Modular ANF `let`-Chain Fusion Helpers -/
-
-/-- (1) Drop a newly-dead pure constant `UInt32` binding. -/
-def tryDropDeadConst (env : ConstEnv) (nm : String) (val body : Expr) : Option Expr :=
-  match extractU32Const? env val with
-  | some _ => if !occursFree nm body then some body else none
-  | none => none
-
-/-- (2) ANF 2-step & tail `UInt32::add3` fusion (left- and right-nested). -/
-def tryFuseLetAdd3 (nm : String) (val body : Expr) : Option Expr :=
-  match matchAdd val with
-  | none => none
-  | some (a, b) =>
-    match body with
-    | .letValue (.bind y) rhs rest =>
-      match matchAdd rhs with
-      | some (p, q) =>
-        if p == vE nm && !occursFree nm q && (nm == y || !occursFree nm rest) then
-          some (letE y (callE "UInt32::add3" [a, b, q]) rest)
-        else if q == vE nm && !occursFree nm p && isPureU32Atom p &&
-            (nm == y || !occursFree nm rest) then
-          some (letE y (callE "UInt32::add3" [p, a, b]) rest)
-        else none
-      | none => none
-    | _ =>
-      match matchAdd body with
-      | some (p, q) =>
-        if p == vE nm && !occursFree nm q then
-          some (callE "UInt32::add3" [a, b, q])
-        else if q == vE nm && !occursFree nm p && isPureU32Atom p then
-          some (callE "UInt32::add3" [p, a, b])
-        else none
-      | none => none
-
-/-- (3) ANF 3-step & tail `UInt32::rotr16` / `UInt32::rotr8` fusion. -/
-def tryFuseLetRotr (env : ConstEnv) (nm : String) (val body : Expr) : Option Expr :=
-  match matchShiftConst env val with
-  | none => none
-  | some (d1, x1, k1) =>
-    if !isHeapPure x1 then none
-    else
-      match body with
-      | .letValue (.bind s2) val2 body2 =>
-        if s2 == nm then none
-        else
-          match matchShiftConst env val2 with
-          | none => none
-          | some (d2, x2, k2) =>
-            if d1 == d2 || !(x1 == x2) || occursFree nm x2 then none
-            else
-              let kShr := if d1 then k1 else k2
-              let kShl := if d1 then k2 else k1
-              match rotrFnOf? kShr kShl with
-              | none => none
-              | some rotName =>
-                match body2 with
-                | .letValue (.bind y) rhs rest =>
-                  match matchOr rhs with
-                  | some (o1, o2) =>
-                    if isVarPair nm s2 o1 o2 &&
-                        (nm == y || !occursFree nm rest) &&
-                        (s2 == y || !occursFree s2 rest) then
-                      some (letE y (callE rotName [x1]) rest)
-                    else none
-                  | none => none
-                | _ =>
-                  match matchOr body2 with
-                  | some (o1, o2) =>
-                    if isVarPair nm s2 o1 o2 then some (callE rotName [x1]) else none
-                  | none => none
-      | _ => none
-
-/-- (4a) ANF 4-step & tail `UInt32::xor_rotr12` / `UInt32::xor_rotr7` fusion. -/
-def tryFuseLetXorRotr4 (env : ConstEnv) (nm : String) (val body : Expr) : Option Expr :=
-  match matchXor val, body with
-  | some (a, b), .letValue (.bind s1) val1 (.letValue (.bind s2) val2 body2) =>
-    if s1 == nm || s2 == nm || s1 == s2 then none
-    else
-      match matchShiftConst env val1, matchShiftConst env val2 with
-      | some (d1, x1, k1), some (d2, x2, k2) =>
-        if d1 == d2 || !(x1 == vE nm) || !(x2 == vE nm) then none
-        else
-          let kShr := if d1 then k1 else k2
-          let kShl := if d1 then k2 else k1
-          match xorRotrFnOf? kShr kShl with
-          | none => none
-          | some xfn =>
-            match body2 with
-            | .letValue (.bind y) rhs rest =>
-              match matchOr rhs with
-              | some (o1, o2) =>
-                if isVarPair s1 s2 o1 o2 &&
-                    (nm == y || !occursFree nm rest) &&
-                    (s1 == y || !occursFree s1 rest) &&
-                    (s2 == y || !occursFree s2 rest) then
-                  some (letE y (callE xfn [a, b]) rest)
-                else none
-              | none => none
-            | _ =>
-              match matchOr body2 with
-              | some (o1, o2) =>
-                if isVarPair s1 s2 o1 o2 then some (callE xfn [a, b]) else none
-              | none => none
-      | _, _ => none
-  | _, _ => none
-
-/-- (4b) Half-nested `let w = xor(a, b); [let y =] or(sh1(w, k1), sh2(w, k2))` fusion. -/
-def tryFuseLetXorRotrHalf (env : ConstEnv) (nm : String) (val body : Expr) : Option Expr :=
-  match matchXor val with
-  | none => none
-  | some (a, b) =>
-    match body with
-    | .letValue (.bind y) rhs rest =>
-      match matchOr rhs with
-      | some (e1, e2) =>
-        match matchRotPair env e1 e2 with
-        | some (x, kShr, kShl) =>
-          if !(x == vE nm) || !(nm == y || !occursFree nm rest) then none
-          else
-            match xorRotrFnOf? kShr kShl with
-            | some xfn => some (letE y (callE xfn [a, b]) rest)
-            | none => none
-        | none => none
-      | none => none
-    | _ =>
-      match matchOr body with
-      | some (e1, e2) =>
-        match matchRotPair env e1 e2 with
-        | some (x, kShr, kShl) =>
-          if !(x == vE nm) then none
-          else
-            match xorRotrFnOf? kShr kShl with
-            | some xfn => some (callE xfn [a, b])
-            | none => none
-        | none => none
-      | none => none
-
-/-- Combined ANF `let`-chain fusion step for `.letValue (.bind nm) val body`. -/
-def tryFuseLet (env : ConstEnv) (nm : String) (val body : Expr) : Option Expr :=
-  match tryDropDeadConst env nm val body with
-  | some e => some e
-  | none =>
-    match tryFuseLetAdd3 nm val body with
-    | some e => some e
-    | none =>
-      match tryFuseLetRotr env nm val body with
-      | some e => some e
-      | none =>
-        match tryFuseLetXorRotr4 env nm val body with
-        | some e => some e
-        | none => tryFuseLetXorRotrHalf env nm val body
-
-private theorem tryDropDeadConst_plain {env : ConstEnv} {nm : String} {val body e' : Expr}
-    (h : tryDropDeadConst env nm val body = some e') :
-    isPlainExpr e' = (isPlainExpr val && isPlainExpr body) := by
-  unfold tryDropDeadConst at h
-  cases hc : extractU32Const? env val with
-  | none => simp [hc] at h
-  | some _ =>
-    rw [hc] at h; dsimp only at h
-    split at h
-    · simp only [Option.some.injEq] at h
-      subst h
-      rw [isPlainExpr_of_extractU32Const? hc, Bool.true_and]
-    · cases h
-
-private theorem tryFuseLetAdd3_plain {nm : String} {val body e' : Expr}
-    (h : tryFuseLetAdd3 nm val body = some e') :
-    isPlainExpr e' = (isPlainExpr val && isPlainExpr body) := by
-  unfold tryFuseLetAdd3 at h
-  cases ha : matchAdd val with
-  | none => simp [ha] at h
-  | some pab =>
-    rcases pab with ⟨a, b⟩
-    rw [ha] at h; dsimp only at h
-    have hpa := matchAdd_plain ha
-    split at h
-    · next y rhs rest =>
-      cases hr : matchAdd rhs with
-      | none => simp [hr] at h
-      | some pq =>
-        rcases pq with ⟨p, q⟩
-        rw [hr] at h; dsimp only at h
-        have hpr := matchAdd_plain hr
-        split at h
-        · next hcond =>
-          simp only [Option.some.injEq] at h; subst h
-          simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-          have hp : isPlainExpr p = true := by rw [hcond.1.1]; rfl
-          simp [letE, callE, isPlainExpr, isPlainList, hpa, hpr, hp, Bool.and_assoc]
-        · split at h
-          · next hcond =>
-            simp only [Option.some.injEq] at h; subst h
-            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-            have hq : isPlainExpr q = true := by rw [hcond.1.1.1]; rfl
-            simp only [letE, callE, isPlainExpr, isPlainList, hpa, hpr, hq,
-              Bool.and_true]
-            cases isPlainExpr a <;> cases isPlainExpr b <;>
-              cases isPlainExpr p <;> cases isPlainExpr rest <;> rfl
-          · cases h
-    · cases hr : matchAdd body with
-      | none => simp [hr] at h
-      | some pq =>
-        rcases pq with ⟨p, q⟩
-        rw [hr] at h; dsimp only at h
-        have hpr := matchAdd_plain hr
-        split at h
-        · next hcond =>
-          simp only [Option.some.injEq] at h; subst h
-          simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-          have hp : isPlainExpr p = true := by rw [hcond.1]; rfl
-          simp [callE, isPlainExpr, isPlainList, hpa, hpr, hp, Bool.and_assoc]
-        · split at h
-          · next hcond =>
-            simp only [Option.some.injEq] at h; subst h
-            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-            have hq : isPlainExpr q = true := by rw [hcond.1.1]; rfl
-            simp only [callE, isPlainExpr, isPlainList, hpa, hpr, hq,
-              Bool.and_true]
-            cases isPlainExpr a <;> cases isPlainExpr b <;> cases isPlainExpr p <;> rfl
-          · cases h
-
-private theorem tryFuseLetRotr_plain {env : ConstEnv} {nm : String} {val body e' : Expr}
-    (h : tryFuseLetRotr env nm val body = some e') :
-    isPlainExpr e' = (isPlainExpr val && isPlainExpr body) := by
-  unfold tryFuseLetRotr at h
-  cases hs1 : matchShiftConst env val with
-  | none => simp [hs1] at h
-  | some sh1 =>
-    rcases sh1 with ⟨d1, x1, k1⟩
-    rw [hs1] at h; dsimp only at h
-    have hps1 := matchShiftConst_plain hs1
-    split at h
-    · cases h
-    · split at h
-      · next s2 val2 body2 =>
-        split at h
-        · cases h
-        · cases hs2 : matchShiftConst env val2 with
-          | none => simp [hs2] at h
-          | some sh2 =>
-            rcases sh2 with ⟨d2, x2, k2⟩
-            rw [hs2] at h; dsimp only at h
-            have hps2 := matchShiftConst_plain hs2
-            split at h
-            · cases h
-            · next hne =>
-              have hxEq : x1 = x2 := by
-                by_contra hneq
-                apply hne
-                simp [beq_false_of_ne hneq]
-              cases hrot : rotrFnOf? (if d1 = true then k1 else k2) (if d1 = true then k2 else k1) with
-              | none => simp [hrot] at h
-              | some rotName =>
-                rw [hrot] at h; dsimp only at h
-                split at h
-                · next y rhs rest =>
-                  cases hor : matchOr rhs with
-                  | none => simp [hor] at h
-                  | some po =>
-                    rcases po with ⟨o1, o2⟩
-                    rw [hor] at h; dsimp only at h
-                    have hpor := matchOr_plain hor
-                    split at h
-                    · next hcond =>
-                      simp only [Option.some.injEq] at h; subst h
-                      simp only [Bool.and_eq_true] at hcond
-                      obtain ⟨ho1, ho2⟩ := isPlainExpr_of_isVarPair hcond.1.1
-                      simp [letE, callE, isPlainExpr, isPlainList, hps1, hps2, hpor,
-                        ho1, ho2, ← hxEq]
-                    · cases h
-                · cases hor : matchOr body2 with
-                  | none => simp [hor] at h
-                  | some po =>
-                    rcases po with ⟨o1, o2⟩
-                    rw [hor] at h; dsimp only at h
-                    have hpor := matchOr_plain hor
-                    split at h
-                    · next hcond =>
-                      simp only [Option.some.injEq] at h; subst h
-                      obtain ⟨ho1, ho2⟩ := isPlainExpr_of_isVarPair hcond
-                      simp [callE, isPlainExpr, isPlainList, hps1, hps2, hpor,
-                        ho1, ho2, ← hxEq]
-                    · cases h
-      · cases h
-
-private theorem tryFuseLetXorRotr4_plain {env : ConstEnv} {nm : String} {val body e' : Expr}
-    (h : tryFuseLetXorRotr4 env nm val body = some e') :
-    isPlainExpr e' = (isPlainExpr val && isPlainExpr body) := by
-  unfold tryFuseLetXorRotr4 at h
-  split at h
-  · next a b s1 val1 s2 val2 body2 hx =>
-    have hpx := matchXor_plain hx
-    split at h
-    · cases h
-    · split at h
-      · next d1 x1 k1 d2 x2 k2 hs1 hs2 =>
-        have hps1 := matchShiftConst_plain hs1
-        have hps2 := matchShiftConst_plain hs2
-        split at h
-        · cases h
-        · next hne =>
-          have hx1 : x1 = vE nm := by
-            by_contra hneq; apply hne; simp [beq_false_of_ne hneq]
-          have hx2 : x2 = vE nm := by
-            by_contra hneq; apply hne; simp [beq_false_of_ne hneq]
-          have hpx1 : isPlainExpr x1 = true := by rw [hx1]; rfl
-          have hpx2 : isPlainExpr x2 = true := by rw [hx2]; rfl
-          dsimp only at h
-          cases hxr : xorRotrFnOf? (if d1 = true then k1 else k2) (if d1 = true then k2 else k1) with
-          | none => simp [hxr] at h
-          | some xfn =>
-            rw [hxr] at h; dsimp only at h
-            split at h
-            · next y rhs rest =>
-              cases hor : matchOr rhs with
-              | none => simp [hor] at h
-              | some po =>
-                rcases po with ⟨o1, o2⟩
-                rw [hor] at h; dsimp only at h
-                have hpor := matchOr_plain hor
-                split at h
-                · next hcond =>
-                  simp only [Option.some.injEq] at h; subst h
-                  simp only [Bool.and_eq_true] at hcond
-                  obtain ⟨ho1, ho2⟩ := isPlainExpr_of_isVarPair hcond.1.1.1
-                  simp [letE, callE, isPlainExpr, isPlainList, hpx,
-                    hps1, hps2, hpx1, hpx2, hpor, ho1, ho2, Bool.and_assoc]
-                · cases h
-            · cases hor : matchOr body2 with
-              | none => simp [hor] at h
-              | some po =>
-                rcases po with ⟨o1, o2⟩
-                rw [hor] at h; dsimp only at h
-                have hpor := matchOr_plain hor
-                split at h
-                · next hcond =>
-                  simp only [Option.some.injEq] at h; subst h
-                  obtain ⟨ho1, ho2⟩ := isPlainExpr_of_isVarPair hcond
-                  simp [callE, isPlainExpr, isPlainList, hpx,
-                    hps1, hps2, hpx1, hpx2, hpor, ho1, ho2]
-                · cases h
-      · cases h
-  · cases h
-
-private theorem tryFuseLetXorRotrHalf_plain {env : ConstEnv} {nm : String} {val body e' : Expr}
-    (h : tryFuseLetXorRotrHalf env nm val body = some e') :
-    isPlainExpr e' = (isPlainExpr val && isPlainExpr body) := by
-  unfold tryFuseLetXorRotrHalf at h
-  cases hx : matchXor val with
-  | none => simp [hx] at h
-  | some pab =>
-    rcases pab with ⟨a, b⟩
-    rw [hx] at h; dsimp only at h
-    have hpx := matchXor_plain hx
-    split at h
-    · next y rhs rest =>
-      cases hor : matchOr rhs with
-      | none => simp [hor] at h
-      | some po =>
-        rcases po with ⟨e1, e2⟩
-        rw [hor] at h; dsimp only at h
-        have hpor := matchOr_plain hor
-        cases hrp : matchRotPair env e1 e2 with
-        | none => simp [hrp] at h
-        | some tr =>
-          rcases tr with ⟨x, kShr, kShl⟩
-          rw [hrp] at h; dsimp only at h
-          have hprp := matchRotPair_plain hrp
-          split at h
-          · cases h
-          · next hne =>
-            have hxv : x = vE nm := by
-              by_contra hneq; apply hne; simp [beq_false_of_ne hneq]
-            have hpxv : isPlainExpr x = true := by rw [hxv]; rfl
-            cases hxr : xorRotrFnOf? kShr kShl with
-            | none => simp [hxr] at h
-            | some xfn =>
-              rw [hxr] at h; dsimp only at h
-              simp only [Option.some.injEq] at h; subst h
-              simp [letE, callE, isPlainExpr, isPlainList, hpx, hpor, hprp, hpxv, Bool.and_assoc]
-    · cases hor : matchOr body with
-      | none => simp [hor] at h
-      | some po =>
-        rcases po with ⟨e1, e2⟩
-        rw [hor] at h; dsimp only at h
-        have hpor := matchOr_plain hor
-        cases hrp : matchRotPair env e1 e2 with
-        | none => simp [hrp] at h
-        | some tr =>
-          rcases tr with ⟨x, kShr, kShl⟩
-          rw [hrp] at h; dsimp only at h
-          have hprp := matchRotPair_plain hrp
-          split at h
-          · cases h
-          · next hne =>
-            have hxv : x = vE nm := by
-              by_contra hneq; apply hne; simp [beq_false_of_ne hneq]
-            have hpxv : isPlainExpr x = true := by rw [hxv]; rfl
-            cases hxr : xorRotrFnOf? kShr kShl with
-            | none => simp [hxr] at h
-            | some xfn =>
-              rw [hxr] at h; dsimp only at h
-              simp only [Option.some.injEq] at h; subst h
-              simp [callE, isPlainExpr, isPlainList, hpx, hpor, hprp, hpxv]
-
-theorem tryFuseLet_plain {env : ConstEnv} {nm : String} {val body e' : Expr}
-    (h : tryFuseLet env nm val body = some e') :
-    isPlainExpr e' = (isPlainExpr val && isPlainExpr body) := by
-  unfold tryFuseLet at h
-  cases h1 : tryDropDeadConst env nm val body with
-  | some e =>
-    rw [h1] at h; simp only [Option.some.injEq] at h; subst h
-    exact tryDropDeadConst_plain h1
-  | none =>
-    rw [h1] at h
-    cases h2 : tryFuseLetAdd3 nm val body with
-    | some e =>
-      rw [h2] at h; simp only [Option.some.injEq] at h; subst h
-      exact tryFuseLetAdd3_plain h2
-    | none =>
-      rw [h2] at h
-      cases h3 : tryFuseLetRotr env nm val body with
-      | some e =>
-        rw [h3] at h; simp only [Option.some.injEq] at h; subst h
-        exact tryFuseLetRotr_plain h3
-      | none =>
-        rw [h3] at h
-        cases h4 : tryFuseLetXorRotr4 env nm val body with
-        | some e =>
-          rw [h4] at h; simp only [Option.some.injEq] at h; subst h
-          exact tryFuseLetXorRotr4_plain h4
-        | none =>
-          rw [h4] at h
-          exact tryFuseLetXorRotrHalf_plain h
-
-mutual
-
-/-- Phase 1 bottom-up algebraic fusion over `Aiur.Generic.Expr Nat`. -/
-def fuseExpr (env : ConstEnv) : Expr → Expr
-  | .literal x => .literal x
-  | .var n => .var n
-  | .global n t => .global n t
-  | .tuple xs => .tuple (fuseList env xs)
-  | .array xs => .array (fuseList env xs)
-  | .repeat x n => .repeat (fuseExpr env x) n
-  | .index x i => .index (fuseExpr env x) i
-  | .slice x s e => .slice (fuseExpr env x) s e
-  | .construct n ts c xs => .construct n ts c (fuseList env xs)
-  | .constructAs ps t c xs => .constructAs ps t c (fuseList env xs)
-  | .record h xs => .record h (fuseList env xs)
-  | .member x f => .member (fuseExpr env x) f
-  | .update ps xs => .update ps (fuseList env xs)
-  | .builtin op xs => .builtin op (fuseList env xs)
-  | .project x i => .project (fuseExpr env x) i
-  | .store x => .store (fuseExpr env x)
-  | .load x => .load (fuseExpr env x)
-  | .hint t k ch => .hint t (fuseExpr env k) ch
-  | .neg x => .neg (fuseExpr env x)
-  | .binary op l r => .binary op (fuseExpr env l) (fuseExpr env r)
-  | .control k b => .control k (fuseExpr env b)
-  | .call n ts xs =>
-    let xs' := fuseList env xs
-    (tryFuseCall env n ts xs').getD (.call n ts xs')
-  | .letValue p v b =>
-    let v' := fuseExpr env v
-    match p with
-    | .bind nm =>
-      let env' :=
-        match extractU32Const? env v' with
-        | some k => (nm, k) :: envRemove [nm] env
-        | none => envRemove [nm] env
-      let b' := fuseExpr env' b
-      (tryFuseLet env nm v' b').getD (.letValue (.bind nm) v' b')
-    | _ =>
-      let env' := envRemove (patBoundNames p) env
-      .letValue p v' (fuseExpr env' b)
-  | .matchValue s arms =>
-    .matchValue (fuseExpr env s) (fuseArms env arms)
-
-def fuseList (env : ConstEnv) : List Expr → List Expr
-  | [] => []
-  | x :: xs => fuseExpr env x :: fuseList env xs
-
-def fuseArms (env : ConstEnv) : List (Pat × Expr) → List (Pat × Expr)
-  | [] => []
-  | (p, b) :: rest => (p, fuseExpr (envRemove (patBoundNames p) env) b) :: fuseArms env rest
-
-end
-
-mutual
-
-theorem isPlainExpr_fuseExpr (env : ConstEnv) :
-    ∀ (e : Expr), isPlainExpr (fuseExpr env e) = isPlainExpr e
-  | .literal _ | .var _ | .global .. => rfl
-  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
-  | .store x | .load x | .hint _ x _ | .neg x => by
-    simp [fuseExpr, isPlainExpr, isPlainExpr_fuseExpr env x]
-  | .control .. => by simp [fuseExpr, isPlainExpr]
-  | .binary _ l r => by
-    simp [fuseExpr, isPlainExpr, isPlainExpr_fuseExpr env l, isPlainExpr_fuseExpr env r]
-  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs => by
-    simp [fuseExpr, isPlainExpr, isPlainList_fuseList env xs]
-  | .call n ts xs => by
-    simp only [fuseExpr]
-    cases hf : tryFuseCall env n ts (fuseList env xs) with
-    | none => simp [isPlainExpr, isPlainList_fuseList env xs]
-    | some e' =>
-      simp only [Option.getD_some]
-      rw [tryFuseCall_plain hf, isPlainList_fuseList env xs]
-      rfl
-  | .letValue p v b => by
-    cases p with
-    | bind nm =>
-      simp only [fuseExpr]
-      set env' : ConstEnv :=
-        match extractU32Const? env (fuseExpr env v) with
-        | some k => (nm, k) :: envRemove [nm] env
-        | none => envRemove [nm] env
-      cases hf : tryFuseLet env nm (fuseExpr env v) (fuseExpr env' b) with
-      | none =>
-        simp [isPlainExpr, isPlainExpr_fuseExpr env v, isPlainExpr_fuseExpr env' b]
-      | some e' =>
-        simp only [Option.getD_some]
-        rw [tryFuseLet_plain hf, isPlainExpr_fuseExpr env v, isPlainExpr_fuseExpr env' b]
-        rfl
-    | literal _ | wildcard | global _ _ | load _ | orElse _ _ _ | tuple _ | array _
-    | «repeat» _ _ | record _ _ | construct _ _ _ | constructAs _ _ _ _ =>
-      simp [fuseExpr, isPlainExpr, isPlainExpr_fuseExpr env v,
-        isPlainExpr_fuseExpr (envRemove (patBoundNames _) env) b]
-  | .matchValue s arms => by
-    simp [fuseExpr, isPlainExpr, isPlainExpr_fuseExpr env s, isPlainArms_fuseArms env arms]
-
-theorem isPlainList_fuseList (env : ConstEnv) :
-    ∀ (xs : List Expr), isPlainList (fuseList env xs) = isPlainList xs
-  | [] => rfl
-  | x :: xs => by simp [fuseList, isPlainList, isPlainExpr_fuseExpr env x, isPlainList_fuseList env xs]
-
-theorem isPlainArms_fuseArms (env : ConstEnv) :
-    ∀ (arms : List (Pat × Expr)), isPlainArms (fuseArms env arms) = isPlainArms arms
-  | [] => rfl
-  | (p, b) :: rest => by
-    simp [fuseArms, isPlainArms, isPlainExpr_fuseExpr (envRemove (patBoundNames p) env) b,
-      isPlainArms_fuseArms env rest]
-
-end
-
-/-! ## Phase 2: Constant Byte-Shuffle Shifts (`k ∈ {0, 8, 16, 24}`) -/
-
-/-- Build an inline checked-byte permutation of `x : UInt32::U32` using a checked
-zero byte obtained from `UInt8::from_fields(0, 0)`. Because `x` is evaluated
-before binding `__peep_b` and `__peep_z` and the body references only those two
-fresh locals, no outer binding can ever be captured; and because no `.global` is
-used, `isPlainExpr` is strictly preserved (`= isPlainExpr x`). -/
-def byteShuffleE (x : Expr) (slots : List (Option Nat)) : Expr :=
-  let bName := "__peep_b"
-  let zName := "__peep_z"
-  let byteAt : Option Nat → Expr
-    | some idx => .index (vE bName) idx
-    | none => vE zName
-  letE bName (callE "UInt32::to_bytes" [x]) <|
-  .letValue (.tuple [.bind zName, .wildcard]) (callE "UInt8::from_fields" [litE 0, litE 0]) <|
-  callE "UInt32::from_bytes" [.array (slots.map byteAt)]
-
-/-- Zero-cost byte-shuffle right shift for `k ∈ {0, 8, 16, 24}`. -/
-def byteShrE (k : Nat) (x : Expr) : Option Expr :=
-  match k % 32 with
-  | 0 => some x
-  | 8 => some (byteShuffleE x [some 1, some 2, some 3, none])
-  | 16 => some (byteShuffleE x [some 2, some 3, none, none])
-  | 24 => some (byteShuffleE x [some 3, none, none, none])
-  | _ => none
-
-/-- Zero-cost byte-shuffle left shift for `k ∈ {0, 8, 16, 24}`. -/
-def byteShlE (k : Nat) (x : Expr) : Option Expr :=
-  match k % 32 with
-  | 0 => some x
-  | 8 => some (byteShuffleE x [none, some 0, some 1, some 2])
-  | 16 => some (byteShuffleE x [none, none, some 0, some 1])
-  | 24 => some (byteShuffleE x [none, none, none, some 0])
-  | _ => none
-
-theorem isPlainExpr_byteShuffleE (x : Expr) (slots : List (Option Nat)) :
-    isPlainExpr (byteShuffleE x slots) = isPlainExpr x := by
-  have hslots : ∀ l : List (Option Nat),
-      isPlainList (l.map fun
-        | some idx => .index (vE "__peep_b") idx
-        | none => vE "__peep_z") = true := by
-    intro l
-    induction l with
-    | nil => rfl
-    | cons o tl ih =>
-      cases o <;> simp [isPlainList, isPlainExpr, ih] <;> rfl
-  simp [byteShuffleE, letE, callE, litE, isPlainExpr, isPlainList, hslots]
-
-theorem byteShrE_plain {k : Nat} {x e' : Expr} (h : byteShrE k x = some e') :
-    isPlainExpr e' = isPlainExpr x := by
-  unfold byteShrE at h
-  split at h
-  · simp only [Option.some.injEq] at h; subst h; rfl
-  · simp only [Option.some.injEq] at h; subst h; exact isPlainExpr_byteShuffleE x _
-  · simp only [Option.some.injEq] at h; subst h; exact isPlainExpr_byteShuffleE x _
-  · simp only [Option.some.injEq] at h; subst h; exact isPlainExpr_byteShuffleE x _
-  · cases h
-
-theorem byteShlE_plain {k : Nat} {x e' : Expr} (h : byteShlE k x = some e') :
-    isPlainExpr e' = isPlainExpr x := by
-  unfold byteShlE at h
-  split at h
-  · simp only [Option.some.injEq] at h; subst h; rfl
-  · simp only [Option.some.injEq] at h; subst h; exact isPlainExpr_byteShuffleE x _
-  · simp only [Option.some.injEq] at h; subst h; exact isPlainExpr_byteShuffleE x _
-  · simp only [Option.some.injEq] at h; subst h; exact isPlainExpr_byteShuffleE x _
-  · cases h
-
-def tryLowerByteShift (env : ConstEnv) (name : String) (types : Option (List Lower.Ty))
-    (args : List Expr) : Option Expr :=
-  match types, args with
-  | some [], [x, c] =>
-    if isShrName name then
-      (extractU32Const? env c).bind fun k => byteShrE k x
-    else if isShlName name then
-      (extractU32Const? env c).bind fun k => byteShlE k x
-    else none
-  | _, _ => none
-
-theorem tryLowerByteShift_plain {env : ConstEnv} {name : String}
-    {types : Option (List Lower.Ty)} {args : List Expr} {e' : Expr}
-    (h : tryLowerByteShift env name types args = some e') :
-    isPlainExpr e' = isPlainList args := by
-  unfold tryLowerByteShift at h
-  split at h
-  · next x c =>
-    split at h
-    · cases hc : extractU32Const? env c with
-      | none => simp [hc] at h
-      | some k =>
-        rw [hc] at h
-        simp only [Option.bind_some] at h
-        rw [byteShrE_plain h, isPlainList, isPlainList, isPlainList,
-          isPlainExpr_of_extractU32Const? hc, Bool.and_true, Bool.and_true]
-    · split at h
-      · cases hc : extractU32Const? env c with
-        | none => simp [hc] at h
-        | some k =>
-          rw [hc] at h
-          simp only [Option.bind_some] at h
-          rw [byteShlE_plain h, isPlainList, isPlainList, isPlainList,
-            isPlainExpr_of_extractU32Const? hc, Bool.and_true, Bool.and_true]
-      · cases h
-  · cases h
-
-mutual
-
-/-- Phase 2 bottom-up lowering of constant `u32_shr`/`u32_shl` by `{0, 8, 16, 24}`
-to inline byte shuffles. -/
-def lowerByteShifts (env : ConstEnv) : Expr → Expr
-  | .literal x => .literal x
-  | .var n => .var n
-  | .global n t => .global n t
-  | .tuple xs => .tuple (lowerByteShiftsList env xs)
-  | .array xs => .array (lowerByteShiftsList env xs)
-  | .repeat x n => .repeat (lowerByteShifts env x) n
-  | .index x i => .index (lowerByteShifts env x) i
-  | .slice x s e => .slice (lowerByteShifts env x) s e
-  | .construct n ts c xs => .construct n ts c (lowerByteShiftsList env xs)
-  | .constructAs ps t c xs => .constructAs ps t c (lowerByteShiftsList env xs)
-  | .record h xs => .record h (lowerByteShiftsList env xs)
-  | .member x f => .member (lowerByteShifts env x) f
-  | .update ps xs => .update ps (lowerByteShiftsList env xs)
-  | .builtin op xs => .builtin op (lowerByteShiftsList env xs)
-  | .project x i => .project (lowerByteShifts env x) i
-  | .store x => .store (lowerByteShifts env x)
-  | .load x => .load (lowerByteShifts env x)
-  | .hint t k ch => .hint t (lowerByteShifts env k) ch
-  | .neg x => .neg (lowerByteShifts env x)
-  | .binary op l r => .binary op (lowerByteShifts env l) (lowerByteShifts env r)
-  | .control k b => .control k (lowerByteShifts env b)
-  | .call n ts xs =>
-    let xs' := lowerByteShiftsList env xs
-    (tryLowerByteShift env n ts xs').getD (.call n ts xs')
-  | .letValue p v b =>
-    let v' := lowerByteShifts env v
-    match p with
-    | .bind nm =>
-      let env' :=
-        match extractU32Const? env v' with
-        | some k => (nm, k) :: envRemove [nm] env
-        | none => envRemove [nm] env
-      .letValue (.bind nm) v' (lowerByteShifts env' b)
-    | _ =>
-      .letValue p v' (lowerByteShifts (envRemove (patBoundNames p) env) b)
-  | .matchValue s arms =>
-    .matchValue (lowerByteShifts env s) (lowerByteShiftsArms env arms)
-
-def lowerByteShiftsList (env : ConstEnv) : List Expr → List Expr
-  | [] => []
-  | x :: xs => lowerByteShifts env x :: lowerByteShiftsList env xs
-
-def lowerByteShiftsArms (env : ConstEnv) : List (Pat × Expr) → List (Pat × Expr)
-  | [] => []
-  | (p, b) :: rest =>
-    (p, lowerByteShifts (envRemove (patBoundNames p) env) b) :: lowerByteShiftsArms env rest
-
-end
-
-mutual
-
-theorem isPlainExpr_lowerByteShifts (env : ConstEnv) :
-    ∀ (e : Expr), isPlainExpr (lowerByteShifts env e) = isPlainExpr e
-  | .literal _ | .var _ | .global .. => rfl
-  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
-  | .store x | .load x | .hint _ x _ | .neg x => by
-    simp [lowerByteShifts, isPlainExpr, isPlainExpr_lowerByteShifts env x]
-  | .control .. => by simp [lowerByteShifts, isPlainExpr]
-  | .binary _ l r => by
-    simp [lowerByteShifts, isPlainExpr,
-      isPlainExpr_lowerByteShifts env l, isPlainExpr_lowerByteShifts env r]
-  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs => by
-    simp [lowerByteShifts, isPlainExpr, isPlainList_lowerByteShifts env xs]
-  | .call n ts xs => by
-    simp only [lowerByteShifts]
-    cases hf : tryLowerByteShift env n ts (lowerByteShiftsList env xs) with
-    | none => simp [isPlainExpr, isPlainList_lowerByteShifts env xs]
-    | some e' =>
-      simp only [Option.getD_some]
-      rw [tryLowerByteShift_plain hf, isPlainList_lowerByteShifts env xs]
-      rfl
-  | .letValue p v b => by
-    cases p with
-    | bind nm =>
-      simp only [lowerByteShifts]
-      set env' : ConstEnv :=
-        match extractU32Const? env (lowerByteShifts env v) with
-        | some k => (nm, k) :: envRemove [nm] env
-        | none => envRemove [nm] env
-      simp [isPlainExpr, isPlainExpr_lowerByteShifts env v, isPlainExpr_lowerByteShifts env' b]
-    | literal _ | wildcard | global _ _ | load _ | orElse _ _ _ | tuple _ | array _
-    | «repeat» _ _ | record _ _ | construct _ _ _ | constructAs _ _ _ _ =>
-      simp [lowerByteShifts, isPlainExpr, isPlainExpr_lowerByteShifts env v,
-        isPlainExpr_lowerByteShifts (envRemove (patBoundNames _) env) b]
-  | .matchValue s arms => by
-    simp [lowerByteShifts, isPlainExpr, isPlainExpr_lowerByteShifts env s,
-      isPlainArms_lowerByteShifts env arms]
-
-theorem isPlainList_lowerByteShifts (env : ConstEnv) :
-    ∀ (xs : List Expr), isPlainList (lowerByteShiftsList env xs) = isPlainList xs
-  | [] => rfl
-  | x :: xs => by
-    simp [lowerByteShiftsList, isPlainList,
-      isPlainExpr_lowerByteShifts env x, isPlainList_lowerByteShifts env xs]
-
-theorem isPlainArms_lowerByteShifts (env : ConstEnv) :
-    ∀ (arms : List (Pat × Expr)), isPlainArms (lowerByteShiftsArms env arms) = isPlainArms arms
-  | [] => rfl
-  | (p, b) :: rest => by
-    simp [lowerByteShiftsArms, isPlainArms,
-      isPlainExpr_lowerByteShifts (envRemove (patBoundNames p) env) b,
-      isPlainArms_lowerByteShifts env rest]
-
-end
-
-/-! ## Public Rewriter Entrypoints & Plainness Theorem -/
-
-/-- Complete two-phase `UInt32` algebraic peephole rewriter over `Aiur.Generic.Expr Nat`. -/
-def rewriteExpr (e : Expr) : Expr :=
-  lowerByteShifts [] (fuseExpr [] e)
-
-/-- Apply `rewriteExpr` to a lowered Formal Aiur function body. -/
-def rewriteFn (f : Fn) : Fn :=
-  { f with body := rewriteExpr f.body }
-
-/-- Apply `rewriteFn` to every function in a lowered Formal Aiur program. -/
-def rewriteProgram (prog : Aiur.Generic.Program Nat) : Aiur.Generic.Program Nat :=
-  { prog with functions := prog.functions.map rewriteFn }
-
-/-- **Exact plainness preservation**: `rewriteExpr` preserves `isPlainExpr` for
-every expression `e` (both `true` and `false`!). -/
-theorem isPlainExpr_rewriteExpr (e : Expr) : isPlainExpr (rewriteExpr e) = isPlainExpr e := by
-  rw [rewriteExpr, isPlainExpr_lowerByteShifts, isPlainExpr_fuseExpr]
-
-/-- Diagnostics summary counting fused `UInt32` primitives in a rewritten expression. -/
-structure FusedCounts where
-  add3 : Nat := 0
-  rotr8 : Nat := 0
-  rotr16 : Nat := 0
-  xorRotr7 : Nat := 0
-  xorRotr12 : Nat := 0
-  fromBytes : Nat := 0
-  remainingShr : Nat := 0
-  remainingShl : Nat := 0
-  deriving DecidableEq, Repr, Inhabited
-
-def FusedCounts.merge (a b : FusedCounts) : FusedCounts :=
-  { add3 := a.add3 + b.add3
-    rotr8 := a.rotr8 + b.rotr8
-    rotr16 := a.rotr16 + b.rotr16
-    xorRotr7 := a.xorRotr7 + b.xorRotr7
-    xorRotr12 := a.xorRotr12 + b.xorRotr12
-    fromBytes := a.fromBytes + b.fromBytes
-    remainingShr := a.remainingShr + b.remainingShr
-    remainingShl := a.remainingShl + b.remainingShl }
-
-mutual
-
-/-- Count fused `UInt32` calls and remaining general `u32_shr`/`u32_shl` calls in `e`. -/
-def countFused : Expr → FusedCounts
-  | .literal _ | .var _ | .global .. => {}
-  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs => countFusedList xs
-  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
-  | .store x | .load x | .hint _ x _ | .neg x | .control _ x => countFused x
-  | .binary _ l r => (countFused l).merge (countFused r)
-  | .letValue _ v b => (countFused v).merge (countFused b)
-  | .matchValue s arms => (countFused s).merge (countFusedArms arms)
-  | .call nm _ xs =>
-    let base : FusedCounts :=
-      if nm == "UInt32::add3" then { add3 := 1 }
-      else if nm == "UInt32::rotr8" then { rotr8 := 1 }
-      else if nm == "UInt32::rotr16" then { rotr16 := 1 }
-      else if nm == "UInt32::xor_rotr7" then { xorRotr7 := 1 }
-      else if nm == "UInt32::xor_rotr12" then { xorRotr12 := 1 }
-      else if nm == "UInt32::from_bytes" then { fromBytes := 1 }
-      else if isShrName nm then { remainingShr := 1 }
-      else if isShlName nm then { remainingShl := 1 }
-      else {}
-    base.merge (countFusedList xs)
-
-def countFusedList : List Expr → FusedCounts
-  | [] => {}
-  | x :: xs => (countFused x).merge (countFusedList xs)
-
-def countFusedArms : List (Pat × Expr) → FusedCounts
-  | [] => {}
-  | (_, b) :: rest => (countFused b).merge (countFusedArms rest)
-
-end
 
 /-! ## Pure `Nat` Bitwise & Byte-Packing Identities for `UInt32` -/
-
-def rotr8Nat (x : Nat) : Nat := (x >>> 8) ||| ((x <<< 24) % U32.base)
-def rotr16Nat (x : Nat) : Nat := (x >>> 16) ||| ((x <<< 16) % U32.base)
-def rotr12Nat (x : Nat) : Nat := (x >>> 12) ||| ((x <<< 20) % U32.base)
-def rotr7Nat (x : Nat) : Nat := (x >>> 7) ||| ((x <<< 25) % U32.base)
 
 theorem add3_left_nat (a b c : Nat) :
     ((a + b) % U32.base + c) % U32.base = (a + b + c) % U32.base := by
@@ -1513,87 +276,6 @@ theorem xor_rotr7_pack {a0 a1 a2 a3 b0 b1 b2 b3 : Nat}
 section Soundness
 
 variable {F : Type} [Field F] [DecidableEq F]
-
-/-- Checked 32-bit word value: 4 little-endian byte fields `< 256` packing to `n`. -/
-def isU32Val (n : Nat) (v : SourceValue F) : Prop :=
-  ∃ b0 b1 b2 b3 : Nat,
-    b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
-    n = U32.pack b0 b1 b2 b3 ∧
-    v = .tuple [.field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F)]
-
-omit [DecidableEq F] in
-theorem isU32Val_lt {n : Nat} {v : SourceValue F} (h : isU32Val n v) : n < U32.base := by
-  obtain ⟨_, _, _, _, h0, h1, h2, h3, rfl, _⟩ := h
-  exact U32.pack_lt h0 h1 h2 h3
-
-omit [DecidableEq F] in
-theorem isU32Val_unique (comp : U32.Compatible F) {n m : Nat} {v : SourceValue F}
-    (hn : isU32Val n v) (hm : isU32Val m v) : n = m := by
-  obtain ⟨a0, a1, a2, a3, ha0, ha1, ha2, ha3, rfl, rfl⟩ := hn
-  obtain ⟨b0, b1, b2, b3, hb0, hb1, hb2, hb3, rfl, hv⟩ := hm
-  simp only [Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at hv
-  have injByte : ∀ {x y : Nat}, x < 256 → y < 256 → (x : F) = (y : F) → x = y := by
-    intro x y hx hy heq
-    exact comp (by unfold U32.base; change x < 3 * 4294967296; omega)
-      (by unfold U32.base; change y < 3 * 4294967296; omega) heq
-  rw [injByte ha0 hb0 hv.1, injByte ha1 hb1 hv.2.1,
-    injByte ha2 hb2 hv.2.2.1, injByte ha3 hb3 hv.2.2.2]
-
-omit [DecidableEq F] in
-theorem isU32Val_val_unique {n : Nat} {v1 v2 : SourceValue F}
-    (h1 : isU32Val n v1) (h2 : isU32Val n v2) : v1 = v2 := by
-  obtain ⟨a0, a1, a2, a3, ha0, ha1, ha2, ha3, rfl, rfl⟩ := h1
-  obtain ⟨b0, b1, b2, b3, hb0, hb1, hb2, hb3, hpack, rfl⟩ := h2
-  unfold U32.pack at hpack
-  have e0 : a0 = b0 := by omega
-  have e1 : a1 = b1 := by omega
-  have e2 : a2 = b2 := by omega
-  have e3 : a3 = b3 := by omega
-  subst e0; subst e1; subst e2; subst e3; rfl
-
-/-- Operational contracts over `Aiur.Generic.SourceSemantics.EvalFn` for the
-`Aiur.Library.U32` primitives and lowered `u32_shr`/`u32_shl` helpers. -/
-structure U32Contracts (world : World F) : Prop where
-  add : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world "UInt32::add" [wa, wb] h r h' →
-    isU32Val ((a + b) % U32.base) r ∧ h' = h
-  add3 : ∀ a b c wa wb wc h r h', isU32Val a wa → isU32Val b wb → isU32Val c wc →
-    EvalFn world "UInt32::add3" [wa, wb, wc] h r h' →
-    isU32Val ((a + b + c) % U32.base) r ∧ h' = h
-  xor : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world "UInt32::xor" [wa, wb] h r h' →
-    isU32Val (Nat.xor a b) r ∧ h' = h
-  or : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world "UInt32::or" [wa, wb] h r h' →
-    isU32Val (a ||| b) r ∧ h' = h
-  rotr8 : ∀ a wa h r h', isU32Val a wa →
-    EvalFn world "UInt32::rotr8" [wa] h r h' →
-    isU32Val (rotr8Nat a) r ∧ h' = h
-  rotr16 : ∀ a wa h r h', isU32Val a wa →
-    EvalFn world "UInt32::rotr16" [wa] h r h' →
-    isU32Val (rotr16Nat a) r ∧ h' = h
-  xor_rotr7 : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world "UInt32::xor_rotr7" [wa, wb] h r h' →
-    isU32Val (rotr7Nat (Nat.xor a b)) r ∧ h' = h
-  xor_rotr12 : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world "UInt32::xor_rotr12" [wa, wb] h r h' →
-    isU32Val (rotr12Nat (Nat.xor a b)) r ∧ h' = h
-  to_bytes : ∀ a wa h r h', isU32Val a wa →
-    EvalFn world "UInt32::to_bytes" [wa] h r h' →
-    r = wa ∧ h' = h
-  from_bytes : ∀ a wa h r h', isU32Val a wa →
-    EvalFn world "UInt32::from_bytes" [wa] h r h' →
-    r = wa ∧ h' = h
-  u8_from_fields : ∀ v1 v2 h r h',
-    EvalFn world "UInt8::from_fields" [v1, v2] h r h' →
-    h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧
-      v1 = .field (a : F) ∧ v2 = .field (b : F) ∧ r = .tuple [v1, v2]
-  shr : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world (qualified "u32_shr") [wa, wb] h r h' →
-    isU32Val (a >>> (b % 32)) r ∧ h' = h
-  shl : ∀ a b wa wb h r h', isU32Val a wa → isU32Val b wb →
-    EvalFn world (qualified "u32_shl") [wa, wb] h r h' →
-    isU32Val ((a <<< (b % 32)) % U32.base) r ∧ h' = h
 
 private theorem evalExpr_call3_inv {world : World F} {locals : Environment F Nat}
     {name : String} {a b c : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
@@ -2172,79 +854,45 @@ theorem u32Add3_check_sound (comp : U32.Compatible F) {a b c res : Nat}
 
 end Soundness
 
-/-! ## Compile-Time Sanity Guards (Blake3 `g` & Block Packing Patterns) -/
 
-section Guards
+private theorem fuseExpr_let_bind_eq (env : ConstEnv) (nm : String) (v b : Expr) :
+    fuseExpr env (.letValue (.bind nm) v b) =
+      let v' := fuseExpr env v
+      let env' :=
+        match extractU32Const? env v' with
+        | some k => (nm, k) :: envRemove [nm] env
+        | none => envRemove [nm] env
+      let b' := fuseExpr env' b
+      (tryFuseLet env nm v' b').getD (.letValue (.bind nm) v' b') := by
+  simp only [fuseExpr]
+  cases extractU32Const? env (fuseExpr env v) <;> rfl
 
-private def u32Lit (k : Nat) : Expr := callE "u32_of_field" [litE k]
+private theorem lowerByteShifts_let_bind_eq (env : ConstEnv) (nm : String) (v b : Expr) :
+    lowerByteShifts env (.letValue (.bind nm) v b) =
+      let v' := lowerByteShifts env v
+      let env' :=
+        match extractU32Const? env v' with
+        | some k => (nm, k) :: envRemove [nm] env
+        | none => envRemove [nm] env
+      .letValue (.bind nm) v' (lowerByteShifts env' b) := by
+  simp only [lowerByteShifts]
+  cases extractU32Const? env (lowerByteShifts env v) <;> rfl
 
--- Nested `add3` (left and right)
-#guard rewriteExpr (callE "UInt32::add" [callE "UInt32::add" [vE "a", vE "b"], vE "c"]) ==
-  callE "UInt32::add3" [vE "a", vE "b", vE "c"]
-#guard rewriteExpr (callE "UInt32::add" [vE "a", callE "UInt32::add" [vE "b", vE "c"]]) ==
-  callE "UInt32::add3" [vE "a", vE "b", vE "c"]
-
--- Nested `rotr16`, `rotr8`, `xor_rotr12`, `xor_rotr7`
-#guard rewriteExpr
-  (callE "UInt32::or" [callE "u32_shr" [vE "x", u32Lit 16], callE "u32_shl" [vE "x", u32Lit 16]]) ==
-  callE "UInt32::rotr16" [vE "x"]
-#guard rewriteExpr
-  (callE "UInt32::or" [callE "u32_shr" [vE "x", u32Lit 8], callE "u32_shl" [vE "x", u32Lit 24]]) ==
-  callE "UInt32::rotr8" [vE "x"]
-#guard rewriteExpr
-  (callE "UInt32::or"
-    [callE "u32_shr" [callE "UInt32::xor" [vE "a", vE "b"], u32Lit 12],
-     callE "u32_shl" [callE "UInt32::xor" [vE "a", vE "b"], u32Lit 20]]) ==
-  callE "UInt32::xor_rotr12" [vE "a", vE "b"]
-#guard rewriteExpr
-  (callE "UInt32::or"
-    [callE "u32_shr" [callE "UInt32::xor" [vE "a", vE "b"], u32Lit 7],
-     callE "u32_shl" [callE "UInt32::xor" [vE "a", vE "b"], u32Lit 25]]) ==
-  callE "UInt32::xor_rotr7" [vE "a", vE "b"]
-
--- ANF `let`-chain mirroring `TypedLower` output on Blake3 `g`:
--- `va = va + vb + mx; vd = rotr32 (vd ^^^ va) 16; vc = vc + vd; vb = rotr32 (vb ^^^ vc) 12; ...`
-private def blake3GAnfSample : Expr :=
-  letE "t0" (callE "UInt32::add" [vE "va", vE "vb"]) <|
-  letE "va1" (callE "UInt32::add" [vE "t0", vE "mx"]) <|
-  letE "x1" (callE "UInt32::xor" [vE "vd", vE "va1"]) <|
-  letE "s1" (callE "u32_shr" [vE "x1", u32Lit 16]) <|
-  letE "s2" (callE "u32_shl" [vE "x1", u32Lit 16]) <|
-  letE "vd1" (callE "UInt32::or" [vE "s1", vE "s2"]) <|
-  letE "vc1" (callE "UInt32::add" [vE "vc", vE "vd1"]) <|
-  letE "x2" (callE "UInt32::xor" [vE "vb", vE "vc1"]) <|
-  letE "c32" (u32Lit 32) <|
-  letE "c12" (u32Lit 12) <|
-  letE "c20" (callE "UInt32::sub" [vE "c32", vE "c12"]) <|
-  letE "s3" (callE "u32_shr" [vE "x2", vE "c12"]) <|
-  letE "s4" (callE "u32_shl" [vE "x2", vE "c20"]) <|
-  letE "vb1" (callE "UInt32::or" [vE "s3", vE "s4"]) <|
-  letE "t1" (callE "UInt32::add" [vE "va1", vE "vb1"]) <|
-  letE "va2" (callE "UInt32::add" [vE "t1", vE "my"]) <|
-  letE "x3" (callE "UInt32::xor" [vE "vd1", vE "va2"]) <|
-  letE "s5" (callE "u32_shr" [vE "x3", u32Lit 8]) <|
-  letE "s6" (callE "u32_shl" [vE "x3", u32Lit 24]) <|
-  letE "vd2" (callE "UInt32::or" [vE "s5", vE "s6"]) <|
-  letE "vc2" (callE "UInt32::add" [vE "vc1", vE "vd2"]) <|
-  letE "x4" (callE "UInt32::xor" [vE "vb1", vE "vc2"]) <|
-  letE "s7" (callE "u32_shr" [vE "x4", u32Lit 7]) <|
-  letE "s8" (callE "u32_shl" [vE "x4", u32Lit 25]) <|
-  letE "vb2" (callE "UInt32::or" [vE "s7", vE "s8"]) <|
-  .tuple [vE "va2", vE "vb2", vE "vc2", vE "vd2"]
-
-#guard countFused (rewriteExpr blake3GAnfSample) ==
-  { add3 := 2, rotr8 := 1, rotr16 := 1, xorRotr7 := 1, xorRotr12 := 1,
-    fromBytes := 0, remainingShr := 0, remainingShl := 0 }
-
--- Constant byte shifts (`0`, `8`, `16`, `24`)
-#guard rewriteExpr (callE "u32_shr" [vE "w", u32Lit 0]) == vE "w"
-#guard rewriteExpr (callE "u32_shl" [vE "w", u32Lit 0]) == vE "w"
-#guard (countFused (rewriteExpr (callE "u32_shr" [vE "w", u32Lit 8]))).fromBytes == 1
-#guard (countFused (rewriteExpr (callE "u32_shr" [vE "w", u32Lit 8]))).remainingShr == 0
-#guard (countFused (rewriteExpr (callE "u32_shl" [vE "w", u32Lit 24]))).fromBytes == 1
-#guard (countFused (rewriteExpr (callE "u32_shl" [vE "w", u32Lit 24]))).remainingShl == 0
-
-end Guards
+private theorem byteShuffleE_map_eq (x : Expr) (slots : List (Option Nat)) :
+    byteShuffleE x slots =
+      (letE "__peep_b" (callE "UInt32::to_bytes" [x]) <|
+      .letValue (.tuple [.bind "__peep_z", .wildcard]) (callE "UInt8::from_fields" [litE 0, litE 0]) <|
+      callE "UInt32::from_bytes" [.array (slots.map fun
+        | some idx => .index (vE "__peep_b") idx
+        | none => vE "__peep_z")]) := by
+  unfold byteShuffleE
+  apply congrArg (fun xs =>
+    letE "__peep_b" (callE "UInt32::to_bytes" [x]) <|
+    .letValue (.tuple [.bind "__peep_z", .wildcard]) (callE "UInt8::from_fields" [litE 0, litE 0]) <|
+    callE "UInt32::from_bytes" [.array xs])
+  apply List.map_congr_left
+  intro o _
+  cases o <;> rfl
 
 /-! ## Whole-Expression Depth-Tracked Backward Simulation (`PeepholeContracts`)
 
@@ -2357,95 +1005,6 @@ theorem isPlainArms_of_isSimpleExprArms :
     simp [isPlainArms, isPlainExpr_of_isSimpleExpr h.1.2, isPlainArms_of_isSimpleExprArms h.2]
 
 end
-
-mutual
-
-/-- Every `.literal n` occurring anywhere in `e` satisfies `n < bound`. -/
-def allLitsLt (bound : Nat) : Expr → Bool
-  | .literal n => decide (n < bound)
-  | .var _ | .global .. => true
-  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs => allLitsLtList bound xs
-  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
-  | .store x | .load x | .hint _ x _ | .neg x | .control _ x => allLitsLt bound x
-  | .binary _ l r => allLitsLt bound l && allLitsLt bound r
-  | .letValue _ v b => allLitsLt bound v && allLitsLt bound b
-  | .matchValue s arms => allLitsLt bound s && allLitsLtArms bound arms
-
-def allLitsLtList (bound : Nat) : List Expr → Bool
-  | [] => true
-  | x :: xs => allLitsLt bound x && allLitsLtList bound xs
-
-def allLitsLtArms (bound : Nat) : List (Pat × Expr) → Bool
-  | [] => true
-  | (_, b) :: rest => allLitsLt bound b && allLitsLtArms bound rest
-
-end
-
-mutual
-
-/-- Every argument expression passed to `u32_of_field` has all literals `< natLimit` (`2^56`),
-and every argument expression passed to `UInt32::from_field` has all literals `< U32.base` (`2^32`). -/
-def literalsBounded : Expr → Bool
-  | .call nm (some []) [x] =>
-    if nm == "u32_of_field" || nm == "Prog::u32_of_field" then
-      allLitsLt natLimit x && literalsBounded x
-    else if nm == "UInt32::from_field" then
-      allLitsLt U32.base x && literalsBounded x
-    else literalsBounded x
-  | .call _ _ xs | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs => literalsBoundedList xs
-  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
-  | .store x | .load x | .hint _ x _ | .neg x | .control _ x => literalsBounded x
-  | .binary _ l r => literalsBounded l && literalsBounded r
-  | .letValue _ v b => literalsBounded v && literalsBounded b
-  | .matchValue s arms => literalsBounded s && literalsBoundedArms arms
-  | .literal _ | .var _ | .global .. => true
-
-def literalsBoundedList : List Expr → Bool
-  | [] => true
-  | x :: xs => literalsBounded x && literalsBoundedList xs
-
-def literalsBoundedArms : List (Pat × Expr) → Bool
-  | [] => true
-  | (_, b) :: rest => literalsBounded b && literalsBoundedArms rest
-
-end
-
-theorem literalsBoundedList_iff {xs : List Expr} :
-    literalsBoundedList xs = true ↔ ∀ x ∈ xs, literalsBounded x = true := by
-  induction xs with
-  | nil => simp [literalsBoundedList]
-  | cons x tl ih => simp [literalsBoundedList, ih]
-
-theorem literalsBoundedArms_iff {arms : List (Pat × Expr)} :
-    literalsBoundedArms arms = true ↔ ∀ a ∈ arms, literalsBounded a.2 = true := by
-  induction arms with
-  | nil => simp [literalsBoundedArms]
-  | cons a tl ih =>
-    rcases a with ⟨p, b⟩
-    simp [literalsBoundedArms, ih]
-
-theorem literalsBounded_call_args {nm : String} {ts : Option (List Lower.Ty)} {xs : List Expr}
-    (h : literalsBounded (.call nm ts xs) = true) : literalsBoundedList xs = true := by
-  cases ts with
-  | none => exact h
-  | some t =>
-    cases t with
-    | cons _ _ => exact h
-    | nil =>
-      cases xs with
-      | nil => rfl
-      | cons x rest =>
-        cases rest with
-        | cons _ _ => exact h
-        | nil =>
-          simp only [literalsBounded] at h
-          split at h
-          · simp only [Bool.and_eq_true] at h; simp [literalsBoundedList, h.2]
-          · split at h
-            · simp only [Bool.and_eq_true] at h; simp [literalsBoundedList, h.2]
-            · simp [literalsBoundedList, h]
 
 mutual
 
@@ -3459,7 +2018,7 @@ theorem allLitsLt_fuseExpr {bnd : Nat} (hbnd : 32 ≤ bnd) (env : ConstEnv) :
     have hv := allLitsLt_fuseExpr hbnd env h.1
     cases p with
     | bind nm =>
-      simp only [fuseExpr]
+      rw [fuseExpr_let_bind_eq]; dsimp only
       set env' : ConstEnv :=
         match extractU32Const? env (fuseExpr env v) with
         | some k => (nm, k) :: envRemove [nm] env
@@ -3560,7 +2119,7 @@ theorem fuseExpr_preserves (env : ConstEnv) (bound : List String) :
     obtain ⟨hsV, hlV, hnV⟩ := fuseExpr_preserves env bound hs.1.2 hl.1 hn.1.2
     cases p with
     | bind nm =>
-      simp only [fuseExpr]
+      rw [fuseExpr_let_bind_eq]; dsimp only
       set env' : ConstEnv :=
         match extractU32Const? env (fuseExpr env v) with
         | some k => (nm, k) :: envRemove [nm] env
@@ -3630,21 +2189,6 @@ end
 section PeepholeSound
 
 variable {F : Type} [Field F] [DecidableEq F]
-
-/-- Canonical 4-byte `SourceValue F` encoding of `n : Nat`. -/
-def u32ValOfNat (F : Type) [NatCast F] (n : Nat) : SourceValue F :=
-  .tuple [
-    .field ((n % 256 : Nat) : F),
-    .field (((n / 256) % 256 : Nat) : F),
-    .field (((n / 65536) % 256 : Nat) : F),
-    .field (((n / 16777216) % 256 : Nat) : F)]
-
-omit [DecidableEq F] in
-theorem isU32Val_u32ValOfNat {n : Nat} (hn : n < U32.base) :
-    isU32Val n (u32ValOfNat F n) := by
-  refine ⟨n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256,
-    by omega, by omega, by omega, by omega, ?_, rfl⟩
-  unfold U32.pack U32.base at *; omega
 
 omit [DecidableEq F] in
 theorem fieldCompatible_toU32Compatible (fc : FieldCompatible F) : U32.Compatible F :=
@@ -3789,13 +2333,6 @@ theorem u32ArmsSafe_mem {world : World F} :
     rcases List.mem_cons.mp hmem with heq | htl
     · cases heq; exact hsafe.1 bs hm
     · exact u32ArmsSafe_mem hsafe.2 htl hm
-
-/-- Runtime agreement invariant for `ConstEnv`: every `(nm, k)` tracked in `env` is bound in
-`locals` to either a checked `isU32Val k v` word OR a raw `.field (n : F)` with `n % 2^32 = k`. -/
-def ConstEnvOk (env : ConstEnv) (locals : Environment F Nat) : Prop :=
-  ∀ nm k, env.lookup nm = some k →
-    ∃ v, locals.find? (·.1 == nm) = some (nm, v) ∧
-      (isU32Val k v ∨ ∃ n : Nat, v = .field (n : F) ∧ n % U32.base = k)
 
 omit [Field F] [DecidableEq F] in
 private theorem lookup_envRemove {names : List String} {env : ConstEnv} {nm : String} {k : Nat}
@@ -4629,7 +3166,7 @@ theorem evalExprN_extractU32Const?_sound {world : World F} {dU32 d : Nat}
     · exact False.elim (C.sub_not_field_left (na : F) wb _ _ _ hfn.toEvalFn)
 termination_by sizeOf e
 decreasing_by
-  all_goals try subst_vars
+  all_goals subst_vars
   all_goals simp only [Aiur.Generic.Expr.call.sizeOf_spec, List.cons.sizeOf_spec]
   all_goals omega
 
@@ -4730,7 +3267,7 @@ theorem evalExprN_extractU32Const?_mk {world : World F} {dU32 : Nat} (d : Nat)
       (by simpa [instanceName, Instance.symbol] using hmk)
 termination_by sizeOf e
 decreasing_by
-  all_goals try subst_vars
+  all_goals subst_vars
   all_goals simp only [Aiur.Generic.Expr.call.sizeOf_spec, List.cons.sizeOf_spec]
   all_goals omega
 
@@ -4949,7 +3486,7 @@ private theorem u32CallCount_fuseExpr_eq_zero (env : ConstEnv) :
     have hv0 := u32CallCount_fuseExpr_eq_zero env h.1
     cases p with
     | bind nm =>
-      simp only [fuseExpr]
+      rw [fuseExpr_let_bind_eq]; dsimp only
       set env' : ConstEnv :=
         match extractU32Const? env (fuseExpr env v) with
         | some k => (nm, k) :: envRemove [nm] env
@@ -6775,7 +5312,7 @@ private theorem fuseExpr_sound_and_safe {world : World F} {dU32 : Nat}
     have hpresV := fuseExpr_preserves env bound hs.1.2 hl.1 hn.1.2
     cases p with
     | bind nm =>
-      simp only [fuseExpr]
+      rw [fuseExpr_let_bind_eq]; dsimp only
       set v' := fuseExpr env v
       set env' : ConstEnv :=
         match extractU32Const? env v' with
@@ -7075,7 +5612,7 @@ private theorem allLitsLt_byteShuffleE {bnd : Nat} (hbnd : 1 ≤ bnd) {x : Expr}
     | nil => rfl
     | cons o tl ih => cases o <;> simp only [List.map_cons, allLitsLtList, allLitsLt, ih, Bool.and_true] <;> rfl
   have h0 : (0 < bnd) := by omega
-  simp [byteShuffleE, letE, callE, litE, allLitsLt, allLitsLtList, hx, h0, hslots]
+  rw [byteShuffleE_map_eq]; simp [letE, callE, litE, allLitsLt, allLitsLtList, hx, h0, hslots]
 
 private theorem literalsBounded_byteShuffleE {x : Expr} {slots : List (Option Nat)}
     (hx : literalsBounded x = true) :
@@ -7087,7 +5624,7 @@ private theorem literalsBounded_byteShuffleE {x : Expr} {slots : List (Option Na
     intro l; induction l with
     | nil => rfl
     | cons o tl ih => cases o <;> simp only [List.map_cons, literalsBoundedList, literalsBounded, ih, Bool.and_true] <;> rfl
-  simp [byteShuffleE, letE, callE, litE, literalsBounded, literalsBoundedList, hx, hslots]
+  rw [byteShuffleE_map_eq]; simp [letE, callE, litE, literalsBounded, literalsBoundedList, hx, hslots]
 
 private theorem literalsBounded_tryLowerByteShift
     {env : ConstEnv} {nm : String} {ts : Option (List Lower.Ty)} {xs : List Expr} {e' : Expr}
@@ -7457,6 +5994,7 @@ private theorem evalExprN_byteShuffleE_inv {world : World F} {dU32 d : Nat}
 private theorem u32ExprSafe_byteShuffleE {world : World F} {x : Expr} {slots : List (Option Nat)}
     {locals : Environment F Nat} {h : Heap F} (hx : U32ExprSafe world x locals h) :
     U32ExprSafe world (byteShuffleE x slots) locals h := by
+  rw [byteShuffleE_map_eq]
   have hslots : ∀ (l : List (Option Nat)) loc hh,
       U32ArgsSafe world (l.map fun
         | some idx => .index (vE "__peep_b") idx
@@ -7757,7 +6295,7 @@ private theorem lowerByteShifts_sound_and_safe {world : World F} {dU32 : Nat}
     have hlbV' := literalsBounded_lowerByteShifts env hl.1
     cases p with
     | bind nm =>
-      simp only [lowerByteShifts]
+      rw [lowerByteShifts_let_bind_eq]; dsimp only
       set v' := lowerByteShifts env v
       set env' : ConstEnv :=
         match extractU32Const? env v' with

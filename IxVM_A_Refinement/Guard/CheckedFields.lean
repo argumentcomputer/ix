@@ -47,7 +47,7 @@ theorem eq_singleton {α : Type} {l : List α} {x : α} (hl : l.length = 1)
 /-- **The field loop's run at a constructor, with the sorts it checked** (module docstring). The
 context `c` is the one the loop ran at; `calls` is the run the loop and the constructor's load
 lie in. -/
-def CheckedFieldsAt (c : ScopedCtx) (calls : List (Call F)) (b : Bytes.Address) (i : F)
+def CheckedFieldsAt (c : ScopedCtx) (calls : List (Call F)) (b : Address64) (i : F)
     (nP nF : Nat) (cty : KExpr) (u : KLevel) (sorts : List KLevel) : Prop :=
   ∃ (Γ : Nat → KExpr) (residual body : KExpr) (parameters fvs : List KExpr)
     (rc level p r : SourceValue F) (np nf : F) (h h' : Heap F) (cs : List (Call F))
@@ -60,7 +60,7 @@ def CheckedFieldsAt (c : ScopedCtx) (calls : List (Call F)) (b : Bytes.Address) 
     ObsFn W "KernelGuard::check_prop_fields"
       [rc, level, .field 1, .field 0, p, .field np, .field nf] h r h' cs ∧
     ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field 0] h₀ ptr m cs₀ ∧
-    CoreGood c cs₀ ∧ Bytes.RepAddressRef addrTy h₀ b bp ∧
+    CoreGood c cs₀ ∧ RepAddress64Ref addrTy h₀ b bp ∧
     loadValue m ptr = .ok (.construct kciEnum "Ctor" [w₁, p, w₃, w₄, w₅, w₆, w₇, w₈]) ∧
     Heap.Extends m h ∧ (∀ cl ∈ cs, cl ∈ calls) ∧ (∀ cl ∈ cs₀, cl ∈ calls) ∧
     Ix.Kernel.Semantics.FieldSortsJ Ix.Kernel.Model.rulesJ c.env true false u nP fvs [] nF
@@ -74,7 +74,7 @@ def CheckedFieldsAt (c : ScopedCtx) (calls : List (Call F)) (b : Bytes.Address) 
 
 /-- The sorts of `CheckedFieldsAt` have their `FieldSortsJ` witness at the telescope the loop
 opened. -/
-theorem CheckedFieldsAt.sorted {c : ScopedCtx} {calls : List (Call F)} {b : Bytes.Address}
+theorem CheckedFieldsAt.sorted {c : ScopedCtx} {calls : List (Call F)} {b : Address64}
     {i : F} {nP nF : Nat} {cty : KExpr} {u : KLevel} {sorts : List KLevel}
     (h : CheckedFieldsAt c calls b i nP nF cty u sorts) :
     ∃ (parameters fvs : List KExpr) (residual body : KExpr),
@@ -88,7 +88,7 @@ theorem CheckedFieldsAt.sorted {c : ScopedCtx} {calls : List (Call F)} {b : Byte
   exact ⟨parameters, fvs, residual, body, opened, openedFields, sorted⟩
 
 /-- The run data hold inside any longer run. -/
-theorem CheckedFieldsAt.mono {c : ScopedCtx} {calls calls' : List (Call F)} {b : Bytes.Address}
+theorem CheckedFieldsAt.mono {c : ScopedCtx} {calls calls' : List (Call F)} {b : Address64}
     {i : F} {nP nF : Nat} {cty : KExpr} {u : KLevel} {sorts : List KLevel}
     (h : CheckedFieldsAt c calls b i nP nF cty u sorts)
     (hsub : ∀ cl ∈ calls, cl ∈ calls') : CheckedFieldsAt c calls' b i nP nF cty u sorts := by
@@ -114,10 +114,10 @@ theorem checkedFieldsAt_of_run {c : ScopedCtx} (hc : ScopedCoreFacts c)
     (represented : RepKLevel h u level) (zero : ∀ φ, Level.eval φ u = 0)
     (ev : ObsFn W "KernelGuard::check_prop_fields"
       [rc, level, .field 1, .field 0, p, .field np, .field nf] h r h' cs)
-    {b : Bytes.Address} {i : F} {bp ptr w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F}
+    {b : Address64} {i : F} {bp ptr w₁ w₃ w₄ w₅ w₆ w₇ w₈ : SourceValue F}
     {h₀ m : Heap F} {cs₀ : List (Call F)}
     (load : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field 0] h₀ ptr m cs₀)
-    (good₀ : CoreGood c cs₀) (hb : Bytes.RepAddressRef addrTy h₀ b bp)
+    (good₀ : CoreGood c cs₀) (hb : RepAddress64Ref addrTy h₀ b bp)
     (ld : loadValue m ptr = .ok (.construct kciEnum "Ctor" [w₁, p, w₃, w₄, w₅, w₆, w₇, w₈]))
     (hext : Heap.Extends m h)
     (hin : ∀ cl ∈ cs, cl ∈ calls) (hin₀ : ∀ cl ∈ cs₀, cl ∈ calls) :

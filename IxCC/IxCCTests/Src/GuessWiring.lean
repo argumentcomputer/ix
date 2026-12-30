@@ -5,6 +5,7 @@ import IxCC.Src.EvalG
 import IxCC.Src.Proof.Unfold
 import IxCC.Recheck.Codec.Cert
 import IxCC.CompileClaim.Closure
+import IxCCTests.GuardRunner
 
 /-! # Phase 2.2b Tier-2 `guess f c θ [θc]` Wiring Tests (`IxCCTests.Src.GuessWiring`)
 
@@ -25,6 +26,8 @@ Positive and negative unit tests exercising the full `IxCC` wiring of `guess`:
    - Bogus completeness theorem (wrong body, `byStatement`, non-standard axiom) rejected.
    - Tampered arity / duplicate keys / out-of-range keys in `TableCert.guess` rejected by `ofCert`.
 6. Operational `SrcG` (`RunG` / `EvalG`) concrete derivations and conservativity collapse. -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Src.GuessWiring
 
@@ -106,10 +109,11 @@ private def thmId : CId := 8
 private def compId : CId := 9
 private def badAxId : CId := 5
 
-#guard Pinned.knownOk validProg == true
+private def _guard_1 (_ : Unit) : Bool :=
+  Pinned.knownOk validProg == true
 
 -- 1a. `Table.build` accepts valid `guess` without completeness theorem
-#guard
+private def _guard_2 (_ : Unit) : Bool :=
   let prop : Proposal := {
     kind := .guess, subject := validProg.addr fId,
     checker? := some (validProg.addr cId), theorem? := some (validProg.addr thmId),
@@ -121,7 +125,7 @@ private def badAxId : CId := 5
     (Table.validate {} { validProg with table := tbl }).isOk
 
 -- 1b. `Table.build` + `Table.validate` + `TableCert.ofTable` + `Table.ofCert` with `comp? = some compId`
-#guard
+private def _guard_3 (_ : Unit) : Bool :=
   let prop : Proposal := {
     kind := .guess, subject := validProg.addr fId,
     checker? := some (validProg.addr cId), theorem? := some (validProg.addr thmId),
@@ -140,7 +144,7 @@ private def badAxId : CId := 5
 
 -- 1c. `Recheck.Codec.putTable` / `getTable` round-trip + `Table.ofCert` on the decoded cert;
 -- a truncated or over-long encoding is refused
-#guard
+private def _guard_4 (_ : Unit) : Bool :=
   let g1 : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := none }
   let g2 : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := some compId }
   let tc1 : TableCert := { guess := [(fId, g1)] }
@@ -157,7 +161,7 @@ private def badAxId : CId := 5
     (dec ((enc tc2).push 0)).isNone
 
 -- 1d. `Hints.toK1Json` / `Hints.ofK1Json` round-trip with `"guesses"` and without `"guesses"`
-#guard
+private def _guard_5 (_ : Unit) : Bool :=
   let h : Hints := {
     roots := #[(validProg.addr fId, some "f")],
     proposals := #[
@@ -177,7 +181,7 @@ private def badAxId : CId := 5
   | .error _ => false
 
 -- 1e. `CompileClaim.tableTheoremAddrs` extracts BOTH `thm` and optional `comp?` (deduplicated)
-#guard
+private def _guard_6 (_ : Unit) : Bool :=
   let gNoComp : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := none }
   let gWithComp : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := some compId }
   let tc1 : TableCert := { guess := [(fId, gNoComp)] }
@@ -194,7 +198,7 @@ private def badAxId : CId := 5
 /-! ## 2. Negative tests: circular `guess`, bogus theorems, malformed certs -/
 
 -- 2a. Direct circular `guess` (`c == f`) rejected by `Table.build`, `Table.validate`, `Table.ofCert`
-#guard
+private def _guard_7 (_ : Unit) : Bool :=
   let natT := Term.const 0 []
   let boolT := Term.const 1 []
   let boolTrueT := Term.const 2 []
@@ -213,7 +217,7 @@ private def badAxId : CId := 5
     stats.guessAccepted.isEmpty && !diags.isEmpty && tbl.guessOf fSelf == none
 
 -- 2b. Transitive circular `guess` (`cBad → helper → f`, `FE-3`) rejected by `build`, `validate`, `ofCert`
-#guard
+private def _guard_8 (_ : Unit) : Bool :=
   let natT := Term.const 0 []
   let boolT := Term.const 1 []
   let boolTrueT := Term.const 2 []
@@ -246,7 +250,7 @@ private def badAxId : CId := 5
     tbl.guessOf fId == none
 
 -- 2c. Bogus soundness theorem: wrong conclusion (`y = y` instead of `y = f x`) rejected
-#guard
+private def _guard_9 (_ : Unit) : Bool :=
   let natT := Term.const 0 []
   let boolT := Term.const 1 []
   let boolTrueT := Term.const 2 []
@@ -262,14 +266,14 @@ private def badAxId : CId := 5
     !(Table.validate {} { p1 with table := { guess := NatMap.ofList tcBad.guess } }).isOk
 
 -- 2d. Bogus soundness theorem: `byStatement` theorem (proof unread) rejected
-#guard
+private def _guard_10 (_ : Unit) : Bool :=
   let pByStmt : Program := { validProg with byStatement := validProg.byStatement.insert thmId }
   let tc : TableCert := { guess := [(fId, { checker := cId, arity := 1, thm := thmId })] }
   !(Table.ofCert {} pByStmt tc).isOk &&
     !(Table.validate {} { pByStmt with table := { guess := NatMap.ofList tc.guess } }).isOk
 
 -- 2e. Bogus soundness theorem: depends on non-standard axiom `badAxId` rejected
-#guard
+private def _guard_11 (_ : Unit) : Bool :=
   let natT := Term.const 0 []
   let boolT := Term.const 1 []
   let boolTrueT := Term.const 2 []
@@ -286,7 +290,7 @@ private def badAxId : CId := 5
     !(Table.validate {} { p1 with table := { guess := NatMap.ofList tc.guess } }).isOk
 
 -- 2f. Bogus completeness theorem (`byStatement` or wrong body) rejected
-#guard
+private def _guard_12 (_ : Unit) : Bool :=
   let pCompByStmt : Program := { validProg with byStatement := validProg.byStatement.insert compId }
   let tc : TableCert :=
     { guess := [(fId, { checker := cId, arity := 1, thm := thmId, comp? := some compId })] }
@@ -296,7 +300,7 @@ private def badAxId : CId := 5
     !(Table.ofCert {} validProg tcWrongComp).isOk
 
 -- 2g. Tampered arity, duplicate key, out-of-range key in `TableCert.guess` rejected
-#guard
+private def _guard_13 (_ : Unit) : Bool :=
   let gBadArity : GuessEntry := { checker := cId, arity := 2, thm := thmId, comp? := none }
   let gGood : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := none }
   let tcBadArity : TableCert := { guess := [(fId, gBadArity)] }
@@ -307,7 +311,7 @@ private def badAxId : CId := 5
     !tcOob.keysOk validProg.size && !(Table.ofCert {} validProg tcOob).isOk
 
 -- 2h. `tableTheoremAddrs` fails closed when a `guess` theorem `CId` or `comp?` `CId` is missing
-#guard
+private def _guard_14 (_ : Unit) : Bool :=
   let tcMissingThm : TableCert :=
     { guess := [(fId, { checker := cId, arity := 1, thm := 999, comp? := none })] }
   let tcMissingComp : TableCert :=
@@ -318,12 +322,12 @@ private def badAxId : CId := 5
 /-! ## 3. Operational `SrcG` (`RunG` / `EvalG`) concrete derivations & conservativity -/
 
 -- 3a. Executable check of `Src.run` and `runAt` for `f` and `c`
-#guard
+private def _guard_15 (_ : Unit) : Bool :=
   match IxCC.Src.run validProg 8 fId [.lit 42] with
   | .ok (.lit 42) => true
   | _ => false
 
-#guard
+private def _guard_16 (_ : Unit) : Bool :=
   match IxCC.Src.runAt validProg 8 [] cId [.lit 42, .lit 42] with
   | .ok (.con 2 [] [] []) => true
   | _ => false
@@ -385,5 +389,27 @@ example :
 example {xs : List Value} {y : Value} :
     RunGRoot validProg fId xs y ↔ ∃ k, IxCC.Src.run validProg k fId xs = .ok y :=
   runG_root_iff_src_of_leaf rfl
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Src.GuessWiring"
+  r.check "L109" (_guard_1 ())
+  r.check "L112" (_guard_2 ())
+  r.check "L124" (_guard_3 ())
+  r.check "L143" (_guard_4 ())
+  r.check "L160" (_guard_5 ())
+  r.check "L180" (_guard_6 ())
+  r.check "L197" (_guard_7 ())
+  r.check "L216" (_guard_8 ())
+  r.check "L249" (_guard_9 ())
+  r.check "L265" (_guard_10 ())
+  r.check "L272" (_guard_11 ())
+  r.check "L289" (_guard_12 ())
+  r.check "L299" (_guard_13 ())
+  r.check "L310" (_guard_14 ())
+  r.check "L321" (_guard_15 ())
+  r.check "L326" (_guard_16 ())
+  r.finish
 
 end IxCCTests.Src.GuessWiring

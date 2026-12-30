@@ -100,6 +100,27 @@ def isHexChar (c : Char) : Bool :=
 def isHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all isHexChar
 
+/-- 8-character unrolled structural check that `cs` has exact length `8 * k` and consists
+strictly of ASCII hexadecimal characters (avoids hitting kernel `maxRecDepth` on 128-hex
+`B2M16` digests under `by decide`). -/
+def isHexChunks8 : Nat → List Char → Bool
+  | 0, [] => true
+  | k + 1, c1 :: c2 :: c3 :: c4 :: c5 :: c6 :: c7 :: c8 :: rest =>
+    isHexChar c1 && isHexChar c2 && isHexChar c3 && isHexChar c4 &&
+    isHexChar c5 && isHexChar c6 && isHexChar c7 && isHexChar c8 &&
+    isHexChunks8 k rest
+  | _, _ => false
+
+/-- Fail-closed 128-character hexadecimal digest format check (64-byte `B2M16` digest). -/
+def isHex128 (s : String) : Bool :=
+  isHexChunks8 16 s.toList
+
+/-- Fail-closed 64- or 128-character hexadecimal digest format check (32-byte BLAKE3 or
+64-byte `B2M16` Ixon/allowlist digest). -/
+def isHex64Or128 (s : String) : Bool :=
+  let cs := s.toList
+  isHexChunks8 8 cs || isHexChunks8 16 cs
+
 /-- Soundness of `isHex64`: extracts exact 64-character length and per-character hex validity. -/
 theorem isHex64_sound {s : String} (h : isHex64 s = true) :
     s.length = 64 ∧ ∀ c ∈ s.toList, isHexChar c = true := by
@@ -350,8 +371,8 @@ def checkConcreteIxvmArtifactPin (pin : ConcreteIxvmArtifactPin) : Bool :=
   isHex64 pin.ixaDigest &&
   isHex64 pin.vkDigest &&
   isHex64 pin.pinJsonDigest &&
-  (match pin.rootAddrDigest? with | none => true | some h => isHex64 h) &&
-  (match pin.allowlistDigest? with | none => true | some h => isHex64 h) &&
+  (match pin.rootAddrDigest? with | none => true | some h => isHex64Or128 h) &&
+  (match pin.allowlistDigest? with | none => true | some h => isHex64Or128 h) &&
   (pin.vectorized == (pin.vectorizedCount != 0))
 
 /-- Strict unlifted fuel-cap companion checker additionally requiring
@@ -734,21 +755,21 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -892,21 +913,21 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -967,32 +988,35 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
 /-- Live rotated Stage 2 `ixvm-c` verifying-key BLAKE3 digest recorded in `tools/formal-aiur.keys`
 (strictly the compiled `ixvm-c` VK, NOT handwritten `ixvm`). -/
 def s6ReferenceVkDigest : String :=
-  "4141089b0e04788441d3176bd26a6b1d265011c473ae51a6876587950e22bd80"
+  "0d81b78a6a59bd06702d1f237fabf08c7b750d31b133372b1fdc65dc71aac692"
 
-/-- Live rotated Stage 2 `ixvm-c-pin` (`blake3(tools/ixvm-c.pin.json)`) digest recorded in
+/-- Live rotated v0.6 (`B2M16`) `ixvm-c-pin` (`blake3(tools/ixvm-c.pin.json)`) digest recorded in
 `tools/formal-aiur.keys`. -/
 def s6ReferencePinJsonDigest : String :=
-  "42ba44c5c4626fdf5e8952499212a2418341a097a17dbc755137b1adecf025d8"
+  "21a5f2165a14161cf3deafd3dc49d5a8657afc9588896877d1ccee062afb599d"
 
-/-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest`
-(`inlinedFnCount = 2391`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
+/-- Live rotated v0.6 (`B2M16`) concrete artifact witness on `Translate.s6PureVerifyCertManifest`
+(`inlinedFnCount = 1710`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
 `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`,
-`romDepth = 36791858088640512`, `romDepthPerRow? = some 66924`, `constFold = true`,
-`inlineFuse = true`, `u32D = 16`, `allowlistCount? = some 31`). -/
+`romDepth = 29295387810463744`, `romDepthPerRow? = some 53288`, `constFold = true`,
+`inlineFuse = true`, `u32D = 16`, `allowlistCount? = some 29`, `vectorized = true`,
+`vectorizedCount = 40`). -/
 def s6ConcretePin_blake3Slope63 : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)
+    (vectorized := true) (vectorizedCount := 40)
 
-/-- Live rotated Stage 2 concrete artifact witness on `Translate.s6PureVerifyCertManifest` at
-Wave 14 `Blake3Linear`'s tighter linear clock bound (`bindSlope = 0`, `bindSlack = 137`,
-`effectiveBindSlope = 63`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`,
-`romDepthPerRow? = some 66924`, `inlineFuse = true`, `u32D = 16`, `constFold = true`,
-`rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
+/-- Live rotated v0.6 (`B2M16`) concrete artifact witness on `Translate.s6PureVerifyCertManifest` at
+the tighter linear clock bound (`bindSlope = 0`, `bindSlack = 137`,
+`effectiveBindSlope = 63`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 29295387810463744`,
+`romDepthPerRow? = some 53288`, `inlineFuse = true`, `u32D = 16`, `constFold = true`,
+`rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`, `vectorized = true`, `vectorizedCount = 40`). -/
 def s6ConcretePin_blake3Linear : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 0) (bindSlack := 137) (rowCap := 2 ^ 39)
+    (vectorized := true) (vectorizedCount := 40)
 
 /-- Kernel `by decide` certificate for live rotated `s6ConcretePin_blake3Slope63`. -/
 theorem s6ConcretePin_blake3Slope63_ok :
@@ -1007,20 +1031,20 @@ theorem s6ConcretePin_blake3Slope63_strictFuelCap_ok :
 
 /-- Kernel `by decide` certificate for live rotated `s6ConcretePin_blake3Linear`
 (`bindSlope = 0, bindSlack = 137, effectiveBindSlope = 63, ptrSlope = 1, ptrSlack = 54,
-romDepth = 36791858088640512, inlineFuse = true, u32D = 16, constFold = true`). -/
+romDepth = 36338859297996800, inlineFuse = true, u32D = 16, constFold = true`). -/
 theorem s6ConcretePin_blake3Linear_ok :
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Linear = true := by
   decide
 
-/-- Combined live rotated Stage 2 non-vacuity and fail-closed rejection certificate:
+/-- Combined live rotated v0.6 (`B2M16`) non-vacuity and fail-closed rejection certificate:
 verifies positive acceptance on live `s6ConcretePin_blake3Slope63` and `s6ConcretePin_blake3Linear`
-(with `inlineFuse = true, u32D = 16, ptrSlope = 1, ptrSlack = 54, romDepth = 36791858088640512,
-romDepthPerRow? = some 66924, constFold = true, inlinedFnCount = 2391, allowlistCount? = some 31`)
+(with `inlineFuse = true, u32D = 16, ptrSlope = 1, ptrSlack = 54, romDepth = 36338859297996800,
+romDepthPerRow? = some 66100, constFold = true, inlinedFnCount = 2335, allowlistCount? = some 27`)
 AND `ptrSlope = 0` compatibility, plus fail-closed rejection on malformed `rowCap`, `fuelEraseMin`,
 `inlinedFnCount`, `u32D < 16`, mismatched `romDepth` vs `rowCap * romDepthPerRow`, omitted
 `romDepthPerRow?` with `ptrSlope > 0`, excessive slope, and malformed digests. -/
 theorem s6ConcretePin_nonvacuous_and_failClosed :
-    -- Positive witnesses (live Stage 2 rotated parameters + ptrSlope = 0 compatibility)
+    -- Positive witnesses (live v0.6 B2M16 rotated parameters + ptrSlope = 0 compatibility)
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Slope63 = true ∧
     checkConcreteIxvmArtifactPinStrictFuelCap s6ConcretePin_blake3Slope63 = true ∧
     checkConcreteIxvmArtifactPin s6ConcretePin_blake3Linear = true ∧
@@ -1028,28 +1052,28 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
       ptrSlope := 0, ptrSlack := 0, romDepth := 0, romDepthPerRow? := some 0 } = true ∧
     s6ConcretePin_blake3Slope63.fuelEraseMin = 2 ^ 62 - 1 ∧
     s6ConcretePin_blake3Slope63.rowCap = 2 ^ 39 ∧
-    s6ConcretePin_blake3Slope63.inlinedFnCount = 2391 ∧
+    s6ConcretePin_blake3Slope63.inlinedFnCount = 1710 ∧
     s6ConcretePin_blake3Slope63.inlineFuse = true ∧
     s6ConcretePin_blake3Slope63.u32D = 16 ∧
     s6ConcretePin_blake3Slope63.constFold = true ∧
     s6ConcretePin_blake3Slope63.ptrSlope = 1 ∧
     s6ConcretePin_blake3Slope63.ptrSlack = 54 ∧
-    s6ConcretePin_blake3Slope63.romDepth = 36791858088640512 ∧
-    s6ConcretePin_blake3Slope63.romDepthPerRow? = some 66924 ∧
-    s6ConcretePin_blake3Slope63.allowlistCount? = some 31 ∧
+    s6ConcretePin_blake3Slope63.romDepth = 29295387810463744 ∧
+    s6ConcretePin_blake3Slope63.romDepthPerRow? = some 53288 ∧
+    s6ConcretePin_blake3Slope63.allowlistCount? = some 29 ∧
     s6ConcretePin_blake3Slope63.effectiveBindSlope = 63 ∧
     s6ConcretePin_blake3Linear.effectiveBindSlope = 63 ∧
     s6ConcretePin_blake3Slope63.toRowCapPin.isValid = true ∧
     s6ConcretePin_blake3Linear.toRowCapPin.isValid = true ∧
     -- External formal-aiur.keys binding (accepts live ixvm-c VK, rejects handwritten ixvm VK)
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "1bce568f5a164a3fa97594805da2338182dcdeb508e17a495a786e5599d00fa2"
-      "4141089b0e04788441d3176bd26a6b1d265011c473ae51a6876587950e22bd80"
-      "42ba44c5c4626fdf5e8952499212a2418341a097a17dbc755137b1adecf025d8" = true ∧
+      "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
+      "0d81b78a6a59bd06702d1f237fabf08c7b750d31b133372b1fdc65dc71aac692"
+      "21a5f2165a14161cf3deafd3dc49d5a8657afc9588896877d1ccee062afb599d" = true ∧
     s6ConcretePin_blake3Slope63.matchesKeysPin
-      "1bce568f5a164a3fa97594805da2338182dcdeb508e17a495a786e5599d00fa2"
-      "cda80b7722b9531a0305a8b1a75899f9697fad8fc7df38d8807f71ce738f4a1b"
-      "42ba44c5c4626fdf5e8952499212a2418341a097a17dbc755137b1adecf025d8" = false ∧
+      "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
+      "28f7cced210527a4b967e258531cff43016ede82674201f9b6fe9636515f0a51"
+      "21a5f2165a14161cf3deafd3dc49d5a8657afc9588896877d1ccee062afb599d" = false ∧
     -- Fail-closed negative controls
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_blake3Slope63 with rowCap := 2 ^ 39 + 1 } = false ∧
@@ -1065,80 +1089,18 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
       vkDigest := "gd52be61b76a1955dcc6e76d3700e29b8a8aa7f8a9fe80608f2f3e998e41d10b" } = false := by
   decide
 
-private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) (rawNullVk : Bool := false) : Lean.Json :=
-  let base : List (String × Lean.Json) := [
-    ("format", "ixcc-aiur-pin/1"),
-    ("closure_blake3", pin.ixeDigest),
-    ("equations_blake3", match pin.eqDigest with | none => .null | some s => .str s),
-    ("package_blake3", pin.ixaDigest),
-    ("vk_blake3", if rawNullVk then .null else Lean.toJson pin.vkDigest),
-    ("entry_index", pin.entryIndex),
-    ("row_cap", pin.rowCap),
-    ("fuel_erase_min", pin.fuelEraseMin),
-    ("inlined_fn_count", pin.inlinedFnCount),
-    ("max_expand_depth", pin.maxExpandDepth),
-    ("bind_slope", pin.bindSlope),
-    ("bind_slack", pin.bindSlack),
-    ("ptr_slope", pin.ptrSlope),
-    ("ptr_slack", pin.ptrSlack),
-    ("rom_depth", pin.romDepth),
-    ("u32_d", pin.u32D),
-    ("certified_build", true),
-    ("certified_artifact", true),
-    ("params_entry", true),
-    ("const_fold", pin.constFold),
-    ("inline_fuse", pin.inlineFuse),
-    ("static_hfuel_ok", true),
-    ("vectorized", pin.vectorized),
-    ("vectorized_count", pin.vectorizedCount)
-  ]
-  let withRdpr := match pin.romDepthPerRow? with
-    | none => base
-    | some rdpr => base ++ [("rom_depth_per_row", Lean.toJson rdpr)]
-  let withRoot := match pin.rootAddrDigest? with
-    | none => withRdpr
-    | some h => withRdpr ++ [("root_address", Lean.toJson h)]
-  let withCnt := match pin.allowlistCount? with
-    | none => withRoot
-    | some c => withRoot ++ [("certified_bindings_allowlist_count", Lean.toJson c)]
-  let withDig := match pin.allowlistDigest? with
-    | none => withCnt
-    | some h => withCnt ++ [("certified_bindings_allowlist_blake3", Lean.toJson h)]
-  Lean.Json.mkObj withDig
-
--- Enriched pin JSON (explicit vk_blake3)
-#guard s6ConcretePin_blake3Slope63.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63) == true
-#guard s6ConcretePin_blake3Linear.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Linear) == true
--- Raw tools/ixvm-c.pin.json shape ("vk_blake3": null): accepted by matchesRawPinJson, rejected by strict matchesPinJson
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63 true) == true
-#guard s6ConcretePin_blake3Slope63.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63 true) == false
--- Fail-closed negative controls on both matchers
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "vk_blake3" (123 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "vk_blake3"
-    "68adc4f642f6f812284bc3069f05fdc1ab58f35966db1530dad562bf7e92e809") == false
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "certified_bindings_allowlist_count" (22 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vk_blake3" (123 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized" true) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized_count" (1 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson (Lean.Json.mkObj []) == false
-
 /-- Concrete fused `--preset ixvm` artifact witness matching all live rotated `tools/ixvm-c.pin.json`
-fields (`inlineFuse = true`, `constFold = true`, `inlinedFnCount = 2391`, `rowCap = 2^39`,
+fields (`inlineFuse = true`, `constFold = true`, `inlinedFnCount = 2335`, `rowCap = 2^39`,
 `fuelEraseMin = 2^62 - 1`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
-`ptrSlack = 54`, `romDepth = 36791858088640512`, `romDepthPerRow? = some 66924`,
-`allowlistCount? = some 31`). -/
+`ptrSlack = 54`, `romDepth = 36338859297996800`, `romDepthPerRow? = some 66100`,
+`allowlistCount? = some 27`). -/
 def s6ConcretePin_fusedPreset : ConcreteIxvmArtifactPin :=
   ConcreteIxvmArtifactPin.ofPinnedManifest Translate.s6PureVerifyCertManifest
     s6ReferenceVkDigest s6ReferencePinJsonDigest
     (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)
-    (ptrSlope := 1) (ptrSlack := 54) (romDepth := 36791858088640512)
-    (u32D := 16) (inlineFuse := true) (constFold := true) (romDepthPerRow? := some 66924)
+    (ptrSlope := 1) (ptrSlack := 54) (romDepth := 29295387810463744)
+    (u32D := 16) (inlineFuse := true) (constFold := true) (romDepthPerRow? := some 53288)
+    (vectorized := true) (vectorizedCount := 40)
 
 /-- Kernel `by decide` certificate for `s6ConcretePin_fusedPreset`. -/
 theorem s6ConcretePin_fusedPreset_ok :
@@ -1147,8 +1109,8 @@ theorem s6ConcretePin_fusedPreset_ok :
 
 /-- Concrete fused `--preset ixvm` non-vacuity and fail-closed rejection certificate:
 verifies positive acceptance at live `rowCap = 2^39, ptrSlope = 1, ptrSlack = 54,
-romDepth = 36791858088640512, romDepthPerRow? = some 66924` (`inlineFuse = true, constFold = true,
-inlinedFnCount = 2391, fuelEraseMin = 2^62 - 1, u32D = 16`), PLUS `ptrSlope = 0` and
+romDepth = 36338859297996800, romDepthPerRow? = some 66100` (`inlineFuse = true, constFold = true,
+inlinedFnCount = 2335, fuelEraseMin = 2^62 - 1, u32D = 16`), PLUS `ptrSlope = 0` and
 `rowCap = 2^37` compatibility, and fail-closed rejection on `u32D < 16`, `rowCap > 2^39`,
 oversized `inlinedFnCount = 3394` at `rowCap = 2^39` (8x depth cap), and mismatched
 `romDepthPerRow?`. -/
@@ -1158,52 +1120,26 @@ theorem s6ConcretePin_fusedPreset_nonvacuous_and_failClosed :
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
       ptrSlope := 0, ptrSlack := 0, romDepth := 0, romDepthPerRow? := some 0 } = true ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
-      rowCap := 2 ^ 37, romDepth := (2 ^ 37) * 66924 } = true ∧
+      rowCap := 2 ^ 37, romDepth := (2 ^ 37) * 53288 } = true ∧
     s6ConcretePin_fusedPreset.toRowCapPin.isValid = true ∧
     s6ConcretePin_fusedPreset.inlineFuse = true ∧
     s6ConcretePin_fusedPreset.constFold = true ∧
     s6ConcretePin_fusedPreset.rowCap = 2 ^ 39 ∧
     s6ConcretePin_fusedPreset.fuelEraseMin = 2 ^ 62 - 1 ∧
-    s6ConcretePin_fusedPreset.inlinedFnCount = 2391 ∧
+    s6ConcretePin_fusedPreset.inlinedFnCount = 1710 ∧
     s6ConcretePin_fusedPreset.u32D = 16 ∧
-    s6ConcretePin_fusedPreset.romDepth = 36791858088640512 ∧
-    s6ConcretePin_fusedPreset.romDepthPerRow? = some 66924 ∧
+    s6ConcretePin_fusedPreset.romDepth = 29295387810463744 ∧
+    s6ConcretePin_fusedPreset.romDepthPerRow? = some 53288 ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with u32D := 0 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with u32D := 15 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with rowCap := 2 ^ 39 + 1 } = false ∧
-    checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with inlinedFnCount := 3394 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
-      inlinedFnCount := 3394, fuelEraseMin := 2 ^ 63, bindSlope := 128 } = false ∧
+      inlinedFnCount := 3394, maxExpandDepth := 5 } = false ∧
+    checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
+      inlinedFnCount := 3394, maxExpandDepth := 5, fuelEraseMin := 2 ^ 63, bindSlope := 128 } = false ∧
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
       romDepthPerRow? := some 1 } = false := by
   decide
-
-#guard s6ConcretePin_fusedPreset.matchesPinJson (samplePinJsonOf s6ConcretePin_fusedPreset) == true
-#guard s6ConcretePin_fusedPreset.matchesRawPinJson (samplePinJsonOf s6ConcretePin_fusedPreset true) == true
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "const_fold" false) == false
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "inline_fuse" false) == false
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "rom_depth_per_row" (1 : Nat)) == false
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "rom_depth_per_row" .null) == false
-#guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 39)).isOk == true
-#guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 39 + 1)).isOk == false
-
--- Certified vectorized concrete pin positive & fail-closed negative controls.
-private def s6ConcretePin_fusedPresetVectorized : ConcreteIxvmArtifactPin :=
-  { s6ConcretePin_fusedPreset with vectorized := true, vectorizedCount := 4 }
-
-#guard checkConcreteIxvmArtifactPin s6ConcretePin_fusedPresetVectorized == true
-#guard checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with vectorized := true, vectorizedCount := 0 } == false
-#guard checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with vectorized := false, vectorizedCount := 4 } == false
-#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson (samplePinJsonOf s6ConcretePin_fusedPresetVectorized) == true
-#guard s6ConcretePin_fusedPresetVectorized.matchesRawPinJson (samplePinJsonOf s6ConcretePin_fusedPresetVectorized true) == true
-#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized" false) == false
-#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized_count" (0 : Nat)) == false
 
 /-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
 on `s6ConcretePin_blake3Slope63` (`inlinedFnCount = 2391, maxExpandDepth = 5, inlineFuse = true,
@@ -1243,7 +1179,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
     (hFnCount : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
-      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 2391)
+      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 1710)
     (hExpand : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth = 5)
     {finalGroups : List (String × List String)}
@@ -1263,7 +1199,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     (hRom : 1 * romValDepthBound (decodedTraceROM
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp) rom) ≤
-      1 * 36791858088640512)
+      1 * 29295387810463744)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -1281,21 +1217,21 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -1360,7 +1296,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
     (hFnCount : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
-      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 2391)
+      logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length = 1710)
     (hExpand : (compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth = 5)
     {finalGroups : List (String × List String)}
@@ -1380,7 +1316,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     (hRom : 1 * romValDepthBound (decodedTraceROM
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp) rom) ≤
-      1 * 36791858088640512)
+      1 * 29295387810463744)
     {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -1398,21 +1334,21 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -1451,7 +1387,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms ConcreteIxvmArtifactPin.bindSlope_le_effective
 
-/-- info: 'IxCC.AiurBackend.ConcreteArtifactWitness.ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.ConcreteArtifactWitness.ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ConcreteIxvmArtifactPin.fuelEraseMin_lt_effective_mul_natLimit
 

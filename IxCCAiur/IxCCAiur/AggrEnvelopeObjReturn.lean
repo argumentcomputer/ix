@@ -18,7 +18,7 @@ set_option autoImplicit false
 namespace IxCC.AiurBackend.AggrEnvelopeObjReturn
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -201,10 +201,14 @@ private theorem objEnvelope_bridge_sound {s : Generic.Source K} (d : AggrStreamA
   rw [qc] at run
   simp only [arguments, List.map_cons, List.map_nil] at run
   obtain ⟨_, _, _, _, _, _, _, _, e0, e1, e2, call⟩ := evalExprN_call3_inv run
+  have wordBody : WorldHasFn s.world (qualified ParamsEntry.checkU32Name) ["x"]
+      (qualifyExprF K ParamsEntry.checkU32Body) := by
+    have hw := check ParamsEntry.checkU32Fn word
+    simpa only [ParamsEntry.checkU32Fn, List.map_cons, List.map_nil] using hw
   obtain ⟨xs, ext0, eqa, repa⟩ := RecursiveEntry.checkedDigest_sound d.core digestLocal field ops io
-    (check _ word) (name := "allowed_digest") (pub := ds) (by rfl) e0
+    wordBody (name := "allowed_digest") (pub := ds) (by rfl) e0
   obtain ⟨ys, ext1, eqc, repc⟩ := RecursiveEntry.checkedDigest_sound d.core digestLocal field ops io
-    (check _ word) (name := "out_claim_digest") (pub := dc) (by rfl) e1
+    wordBody (name := "out_claim_digest") (pub := dc) (by rfl) e1
   have nameEq : Lower.qualifyName (streamToTailObjByteListName d.core.bytes d.boxedBytes) =
       qualified (streamToTailObjByteListName d.core.bytes d.boxedBytes) := by
     simp [Lower.qualifyName, outerLocal]
@@ -514,7 +518,7 @@ theorem CertifiedAggregationObjLinked.package_native_bound {front : Driver.Front
     {id : String → Except String Nat}
     {cert : CompiledCertOf c.linked.prepared.environment.source Entry.envelope.publicName id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes : ByteArray}
     {pinnedPkgDigest pinnedVkDigest : Ixon.Address}
     (hb : buildExportedOf c.linked.prepared.environment.source

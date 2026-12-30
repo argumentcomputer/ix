@@ -1,5 +1,5 @@
 import IxCC.Shape.Src.Produce
-import IxCC.Shape.Src.CheckT
+import IxCC.Shape.Src.CheckTCore
 
 /-!
 # An untrusted shape producer with arrays (`IxCC.Shape.Src.ProduceT`)
@@ -72,7 +72,7 @@ def arrayifyCert (p : Program) (c : Cert) : Cert :=
     insts := (c.insts.map fun e => (e.1, e.2.1, renameArr m e.2.2)).eraseDups
     datas := c.datas.map fun D =>
       { D with ctors := D.ctors.map fun k => (k.1, k.2.map (renameArr m)) }
-    lets := c.lets.map (renameArr m)
+    lets := (c.lets.map (renameArr m)).eraseDups
     arrLists := c.arrLists ++ m0.filterMap fun x =>
       match c.datas[x.1]? with
       | some D =>
@@ -110,7 +110,7 @@ def mergeRound (c : Cert) : Option Cert :=
       insts := (c.insts.map fun e => (e.1, e.2.1, renameData m e.2.2)).eraseDups
       datas := c.datas.map fun D =>
         { D with ctors := D.ctors.map fun k => (k.1, k.2.map (renameData m)) }
-      lets := c.lets.map (renameData m)
+      lets := (c.lets.map (renameData m)).eraseDups
       words := c.words.map fun e =>
         (e.1, (m.lookup e.2.1).getD e.2.1, (m.lookup e.2.2.1).getD e.2.2.1,
           (m.lookup e.2.2.2).getD e.2.2.2)

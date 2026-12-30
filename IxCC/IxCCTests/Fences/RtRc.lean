@@ -3,7 +3,7 @@ import IxCC.Rt.Rc.Readback
 /-! Exact fences for dynamic header encoding and constructor observation.
 These preserve the Phase 1 fences and do not certify reclamation by themselves. -/
 
-/-- info: 'IxCC.Rt.Rc.header_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.header_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.header_toNat
 
 /-- info: 'IxCC.Rt.Rc.header_scan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -15,10 +15,10 @@ These preserve the Phase 1 fences and do not certify reclamation by themselves. 
 /-- info: 'IxCC.Rt.Rc.header_tag' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.header_tag
 
-/-- info: 'IxCC.Rt.Rc.header_rc' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.header_rc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.header_rc
 
-/-- info: 'IxCC.Rt.Rc.dynamicHeader_count' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.dynamicHeader_count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.dynamicHeader_count
 
 /-- info: 'IxCC.Rt.Rc.dynamicHeader_unique' does not depend on any axioms -/

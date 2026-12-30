@@ -1566,8 +1566,8 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
 }
 
 /// Host-only metadata and witness channels with a two-field key shape
-/// (`ixvm.params.{key,span,tagkey}`, `ixcc.guess.*`, `stark.io.info`,
-/// `kzg.io.div`) must never be classified as device arena reads.
+/// (`ixvm.params.{key,span,tagkey}`, `ixcc.guess.*`, `stark.io.info`) must
+/// never be classified as device arena reads.
 #[test]
 fn host_only_two_field_hints_are_not_classified_as_arena_reads() {
   use super::{step, v, writes};
@@ -1578,7 +1578,6 @@ fn host_only_two_field_hints_are_not_classified_as_arena_reads() {
     "ixvm.params.tagkey",
     "ixcc.guess.split",
     "stark.io.info",
-    "kzg.io.div",
   ] {
     let program: Program = serde_json::from_value(json!({
       "version":1,"modulus":Val::ORDER_U64,"enums":[],"maps":[],"tables":[],

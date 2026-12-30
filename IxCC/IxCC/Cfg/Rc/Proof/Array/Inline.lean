@@ -1,3 +1,4 @@
+import IxCC.X86.Width
 import IxCC.Cfg.Rc.ArrayInline
 import IxCC.Cfg.Rc.Proof.Inline
 

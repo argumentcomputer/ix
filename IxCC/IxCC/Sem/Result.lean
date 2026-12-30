@@ -11,11 +11,15 @@ reasoning never counts it. `timeout` means only that the clock ran out;
 namespace IxCC.Sem
 
 /-- Explicit resource failures, which the top theorem allows the target to
-add. No IR above Lir produces one: `Nat` is exact down to Cfg, and
-`natOverflow` is a target failure until bignums land. -/
+add. No IR above Lir produces one: `Nat` is exact down to Cfg, and raw 64-bit
+`UInt64` + leaf-cell bignums supersede `natOverflow`.
+The `natOverflow` constructor is retained solely as a dead compatibility arm
+during Wave 2 until Wave 3 sweeps external match sites across `ThreadShell`,
+`Cfg/Rc/Proof`, `Rt/Proof`, and `Recheck`. -/
 inductive Resource
   | heap
   | stack
+  /-- Deprecated dead Wave-2 compatibility arm (never emitted on raw `UInt64` + `natCells` paths). -/
   | natOverflow
   deriving DecidableEq, Repr, Inhabited
 

@@ -3,6 +3,7 @@ open System Lake DSL
 
 package aiur where
   version := v!"0.5.0"
+  allowNonModules := true
   -- Preserve the elaboration of the verified 4.29 monadic definitions.
   leanOptions := #[
     ⟨`backward.do.legacy, true⟩,
@@ -19,12 +20,11 @@ package aiur where
     ⟨`weak.linter.unusedVariables, false⟩
   ]
 
-require "leanprover-community" / "mathlib" @ git "v4.34.1"
+require "leanprover-community" / "mathlib" @ git "v4.37.1"
 
 /- The BLAKE3 specification the library is proved against (`Blake3.Pure`), the same pinned
 revision as the root, IxVM and MultiStark packages. -/
-require Blake3 from git
-  "https://github.com/argumentcomputer/Blake3.lean" @ "3f8b805614a0bae1c033469ff893a8f0ee85f601"
+require Blake3 from "../vendor/Blake3"
 
 /-- Keep ordinary Cargo builds independent of Lean. Only the Lean executable
 link step needs this archive and the small C object-ABI adapter. -/
@@ -53,12 +53,14 @@ target execution_o pkg : FilePath := do
 lean_lib Aiur where
   globs := #[.andSubmodules `Aiur]
 
-lean_lib AiurTests
+lean_lib AiurTests where
+  moreLeancArgs := #["-O0"]
 
 @[test_driver]
 lean_exe aiur_tests where
   root := `AiurTests
   moreLinkObjs := #[execution_o, aiur_rs]
+  moreLeancArgs := #["-O0"]
 
 lean_exe blake3_stats where
   root := `Examples.Blake3
@@ -84,9 +86,11 @@ lean_exe trie_export where
 
 lean_exe u32_tests where
   root := `Examples.U32
+  moreLeancArgs := #["-O0"]
 
 lean_exe library_tests where
   root := `Examples.LibraryChecks
+  moreLeancArgs := #["-O0"]
 
 lean_exe grouping_example where
   root := `Examples.Grouping
@@ -103,40 +107,21 @@ output and measured row counts (see `Examples/GroupingSearch.lean`). -/
 lean_exe grouping_search where
   root := `Examples.GroupingSearch
 
-lean_exe bn254_execution_fixture where
-  root := `Examples.BN254Execution
-lean_exe bn254_trace_fixture where
-  root := `Examples.BN254Trace
-lean_exe bn254_grouped_fixture where
-  root := `Examples.BN254Grouped
-lean_exe bn254_gap_fixture where
-  root := `Examples.BN254Gap
-lean_exe bn254_inactive_fixture where
-  root := `Examples.BN254Inactive
-lean_exe bn254_fq_fixture where
-  root := `Examples.BN254Fq
-lean_exe bn254_fq_relation_fixture where
-  root := `Examples.BN254FqRelation
-lean_exe bn254_g1_fixture where
-  root := `Examples.BN254G1
-lean_exe bn254_g1_encoding_fixture where
-  root := `Examples.BN254G1Encoding
-lean_exe bn254_fq_products_fixture where
-  root := `Examples.BN254FqProducts
-lean_exe bn254_pairing_fixture where
-  root := `Examples.BN254Pairing
 lean_exe bls12_381_fq_products_fixture where
   root := `Examples.BLS12381FqProducts
+  moreLeancArgs := #["-O0"]
 lean_exe bls12_381_pairing_fixture where
   root := `Examples.BLS12381Pairing
-lean_exe bn254_preparation_check where
-  root := `Examples.BN254Preparation
+  moreLeancArgs := #["-O0"]
 lean_exe emulated_goldilocks_fixture where
   root := `Examples.EmulatedGoldilocks
+  moreLeancArgs := #["-O0"]
 lean_exe wide_artifact_fixture where
   root := `Examples.WideArtifact
+  moreLeancArgs := #["-O0"]
 lean_exe table_uniqueness_checks where
   root := `Examples.TableUniqueness
+  moreLeancArgs := #["-O0"]
 
 /-- Fails if any declaration of the package uses an axiom beyond propext,
 Classical.choice and Quot.sound. Run after `lake build aiur/Aiur`:

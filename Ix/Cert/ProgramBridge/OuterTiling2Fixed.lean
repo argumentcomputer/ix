@@ -32,7 +32,7 @@ Nothing here says that a key was generated from `T`. -/
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Ix.Cert.MultiStark (Fp baseToFp)
 open Ix.Cert.IxVMBridge
 open Aiur.Tiling hiding Circuit Lookup System
@@ -93,9 +93,9 @@ theorem tiling2FixedTraceOfSpecs_size (specs : List TilingFixedSpec) :
 
 theorem fixedRows_tiling2FixedTraceOfSpecs (specs : List TilingFixedSpec) (ci : ℕ)
     (hci : ci < specs.length) :
-    CertiFri.Exec.Stark.fixedRows (tiling2FixedTraceOfSpecs specs) ci =
+    Cryptix.CertiFRI.Exec.Stark.fixedRows (tiling2FixedTraceOfSpecs specs) ci =
       tilingFixedRows (specs[ci]'hci) := by
-  simp [CertiFri.Exec.Stark.fixedRows, tiling2FixedTraceOfSpecs, Array.getD_eq_getD_getElem?, hci]
+  simp [Cryptix.CertiFRI.Exec.Stark.fixedRows, tiling2FixedTraceOfSpecs, Array.getD_eq_getD_getElem?, hci]
 
 /-- **The shape check of a key against a list of matrices.** It reads the key and the `rows` and
 `width` of the matrices, never an entry: there is one matrix per circuit, and every circuit has a
@@ -164,12 +164,12 @@ theorem fixedTraceOk_of_shape_aux {sys sys' : System Goldilocks Digest}
     {specs : List TilingFixedSpec} (h : tiling2FixedShapeB sys specs = true)
     (h2 : tiling2FixedPow2B sys sys'.fri.logBlowup = true)
     (hc : sys'.circuits = sys.circuits) (hi : sys'.preprocessedIndices = sys.preprocessedIndices) :
-    CertiFri.Exec.Stark.fixedTraceOk sys' (tiling2FixedTraceOfSpecs specs) = true := by
+    Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys' (tiling2FixedTraceOfSpecs specs) = true := by
   obtain ⟨hlen, hall⟩ := tiling2FixedShapeB_spec h
   simp only [tiling2FixedPow2B, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.mem_range, beq_iff_eq] at h2
   obtain ⟨hidx, hpow⟩ := h2
-  unfold CertiFri.Exec.Stark.fixedTraceOk
+  unfold Cryptix.CertiFRI.Exec.Stark.fixedTraceOk
   rw [hc, hi]
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true, List.mem_range]
   refine ⟨⟨?_, hidx⟩, fun ci hci => ?_⟩

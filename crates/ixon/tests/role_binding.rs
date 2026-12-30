@@ -77,7 +77,7 @@ fn unbound_fixtures_remain_exact_and_bound_layout_is_independent() {
   for original in INPUTS {
     let mut input = original;
     let mut env = Env::get(&mut input).unwrap();
-    assert_eq!(original.len(), 131);
+    assert_eq!(original.len(), 227);
     assert_eq!(env.role_binding, None);
     assert_eq!(encode(&env), original);
     assert_eq!(env.envelope_version(), 4);
@@ -86,14 +86,14 @@ fn unbound_fixtures_remain_exact_and_bound_layout_is_independent() {
     env.role_binding = Some(section.clone());
 
     // Independent v5 assembly: the legacy empty main/assumptions header is
-    // 35 bytes; the binding follows it, then the existing six sections
+    // 67 bytes; the binding follows it, then the existing six sections
     // remain exact, with nothing after section 6.
-    let mut expected = original[..35].to_vec();
+    let mut expected = original[..67].to_vec();
     expected[0] = 0xe5;
     expected.extend_from_slice(section.address.as_bytes());
     expected.push(5);
     expected.extend_from_slice(section.bytes.as_ref());
-    expected.extend_from_slice(&original[35..]);
+    expected.extend_from_slice(&original[67..]);
     let bytes = encode(&env);
     assert_eq!(bytes, expected);
     let (header, blobs, consts, hints, names, named, comms) =
@@ -162,14 +162,14 @@ fn framing_hash_and_presence_are_checked_on_every_header_path() {
   let mut env = Env::new();
   env.role_binding = Some(canonical_binding(2));
   let bytes = encode(&env);
-  all_readers_reject(&bytes[..35]);
-  all_readers_reject(&bytes[..68]);
+  all_readers_reject(&bytes[..67]);
+  all_readers_reject(&bytes[..132]);
   let mut corrupt = bytes.clone();
-  corrupt[35] ^= 1;
+  corrupt[67] ^= 1;
   all_readers_reject(&corrupt);
-  let mut oversized = bytes[..67].to_vec();
+  let mut oversized = bytes[..131].to_vec();
   TagN::put(0, 0, u64::MAX, &mut oversized);
-  oversized.extend_from_slice(&bytes[68..]);
+  oversized.extend_from_slice(&bytes[132..]);
   all_readers_reject(&oversized);
 
   env.role_binding.as_mut().unwrap().address = Address::hash(b"wrong");

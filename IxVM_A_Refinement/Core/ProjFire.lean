@@ -48,11 +48,11 @@ def ProjGuardFires (c : ScopedCtx) : Prop :=
     {x_rc x_block r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {i f : F}
     (hlt0 : calls.length < calls0.length) (good : CoreGood c calls)
     (ev : ObsFn W "KernelInfer::proj_guard" [x_rc, x_block, .field i, .field f] h r h' calls)
-    {b : Bytes.Address} (hrc : c.rc h x_rc)
-    (hb : Bytes.RepAddressRef addrTy h b x_block)
+    {b : Address64} (hrc : c.rc h x_rc)
+    (hb : RepAddress64Ref addrTy h b x_block)
     {x_blockC ptrC : SourceValue F} {hC hC' : Heap F} {csC : List (Call F)}
     (evC : ObsFn W "KernelModeled::proj_ctor" [x_blockC, .field i] hC ptrC hC' csC)
-    (goodC : Good c.toCtx csC) (hbC : Bytes.RepAddressRef addrTy hC b x_blockC)
+    (goodC : Good c.toCtx csC) (hbC : RepAddress64Ref addrTy hC b x_blockC)
     {cvT : Ix.Kernel.ConstantVal .anon} {caps : Ix.Kernel.IndCaps .anon}
     (hind : c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some (.indInfo cvT caps))
     {cm : Ixon.Constant}
@@ -90,8 +90,8 @@ def ProjTableFires (t : Ix.Kernel.RoleTable) (E : Ixon.Env) (k : KKey)
       {x_rc x_block r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {i f : F}
       (hlt0 : calls.length < calls0.length) (good : CoreGood c calls)
       (ev : ObsFn W "KernelInfer::proj_guard" [x_rc, x_block, .field i, .field f] h r h' calls)
-      {b : Bytes.Address} (hrc : c.rc h x_rc)
-      (hb : Bytes.RepAddressRef addrTy h b x_block)
+      {b : Address64} (hrc : c.rc h x_rc)
+      (hb : RepAddress64Ref addrTy h b x_block)
       {cvT : Ix.Kernel.ConstantVal .anon} {caps : Ix.Kernel.IndCaps .anon}
       (hind : c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some (.indInfo cvT caps))
       {cm : Ixon.Constant}

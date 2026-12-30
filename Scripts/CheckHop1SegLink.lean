@@ -42,8 +42,8 @@ It must run compiled (a `lean_exe` with root `Scripts.CheckHop1SegLink`).
 -/
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System Profile Preset)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System Profile Preset)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.IxVMBridge (callableIndexFast)
@@ -122,7 +122,7 @@ def run (a : Args) : IO UInt32 := do
   let t1 ← IO.monoMsNow
   let key ← IO.ofExcept (← IO.lazyPure fun _ => segOuterKeyOfCertOf fri built.2 ex entryIdx)
   let vkBytes := encodeKey key
-  let derived := hexBytes (CertiFri.P3.blake3 vkBytes)
+  let derived := hexBytes (Cryptix.CertiFRI.P3.blake3 vkBytes)
   let digestMatch := derived == pin.vkDigest
   IO.println s!"segOuterKeyOfCertOf (compact): {(← IO.monoMsNow) - t1} ms; \
     key bytes={vkBytes.size} circuits={key.circuits.size} \
@@ -135,7 +135,7 @@ def run (a : Args) : IO UInt32 := do
   let mut vkFileOk := true
   if let some vkFile := a.vkFile then
     let fileBytes ← IO.FS.readBinFile vkFile
-    let fileDigest := hexBytes (CertiFri.P3.blake3 fileBytes)
+    let fileDigest := hexBytes (Cryptix.CertiFRI.P3.blake3 fileBytes)
     vkFileOk := fileBytes.data == vkBytes.data && fileDigest == pin.vkDigest
     IO.println s!"vk_file={vkFileOk} {vkFile}: bytes={fileBytes.size} blake3={fileDigest} \
       equals_lean_key_bytes={fileBytes.data == vkBytes.data}"
@@ -160,9 +160,9 @@ def run (a : Args) : IO UInt32 := do
   out.flush
   let t4 ← IO.monoMsNow
   let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys (outerTables fri bc)
-  let sysOk := CertiFri.Stark.KeyChecks.pinnedSysOk Pf .ultraZk sys false true
-  let gateOk := CertiFri.Stark.KeyChecks.pinnedGateOk Pf sys
-  let traceOk := CertiFri.Stark.KeyChecks.fixedTraceOk sys T
+  let sysOk := Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk Pf .ultraZk sys false true
+  let gateOk := Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk Pf sys
+  let traceOk := Cryptix.CertiFRI.Stark.KeyChecks.fixedTraceOk sys T
   IO.println s!"pinnedSysOk={sysOk} pinnedGateOk={gateOk} fixedTraceOk={traceOk}"
   out.flush
   let rootEq := decide (key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])

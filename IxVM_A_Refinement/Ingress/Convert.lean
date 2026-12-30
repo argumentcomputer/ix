@@ -57,7 +57,7 @@ private theorem recRuleNode_sym :
 
 private theorem repIxonAddressRef_to_core {h : Heap F} {a : _root_.Address} {ptr : SourceValue F}
     (rep : RepIxonAddressRef h a ptr) :
-    ∃ b : Bytes.Address, Core.ixAddr b = a ∧ Bytes.RepAddressRef Core.addrTy h b ptr := by
+    ∃ b : Address64, Core.ixAddr b = a ∧ RepAddress64Ref Core.addrTy h b ptr := by
   obtain ⟨b, rfl, hb⟩ := rep
   exact ⟨b, rfl, hb⟩
 
@@ -394,9 +394,9 @@ def RawInductValRep (refs recurAddrs : List _root_.Address) (univs : List Ixon.U
   ind.indices.toNat < 72057594037927936 ∧
   ind.ctors.size < 72057594037927936 ∧
   indIdx < 72057594037927936 ∧
-  ∃ (tyPtr blkPtr : SourceValue F) (b : Bytes.Address),
+  ∃ (tyPtr blkPtr : SourceValue F) (b : Address64),
     Core.ixAddr b = blkAddr ∧
-    Bytes.RepAddressRef Core.addrTy h b blkPtr ∧
+    RepAddress64Ref Core.addrTy h b blkPtr ∧
     v = .construct Core.kciEnum "Induct"
       [.field (ind.lvls.toNat : F), tyPtr,
        .field (ind.params.toNat : F), .field (ind.indices.toNat : F),
@@ -426,9 +426,9 @@ def RawCtorValRep (refs recurAddrs : List _root_.Address) (univs : List Ixon.Uni
   ct.params.toNat < 72057594037927936 ∧
   ct.fields.toNat < 72057594037927936 ∧
   indIdx < 72057594037927936 ∧
-  ∃ (tyPtr blkPtr : SourceValue F) (b : Bytes.Address),
+  ∃ (tyPtr blkPtr : SourceValue F) (b : Address64),
     Core.ixAddr b = blkAddr ∧
-    Bytes.RepAddressRef Core.addrTy h b blkPtr ∧
+    RepAddress64Ref Core.addrTy h b blkPtr ∧
     v = .construct Core.kciEnum "Ctor"
       [.field (ct.lvls.toNat : F), tyPtr, blkPtr, .field (indIdx : F),
        .field (ct.cidx.toNat : F), .field (ct.params.toNat : F),
@@ -505,9 +505,9 @@ def RawRecrValRep (refs recurAddrs : List _root_.Address) (univs : List Ixon.Uni
   rc.motives.toNat < 72057594037927936 ∧
   rc.minors.toNat < 72057594037927936 ∧
   recIdx < 72057594037927936 ∧
-  ∃ (tyPtr rulesPtr blkPtr : SourceValue F) (b : Bytes.Address),
+  ∃ (tyPtr rulesPtr blkPtr : SourceValue F) (b : Address64),
     Core.ixAddr b = blkAddr ∧
-    Bytes.RepAddressRef Core.addrTy h b blkPtr ∧
+    RepAddress64Ref Core.addrTy h b blkPtr ∧
     v = .construct Core.kciEnum "Rec"
       [.field (rc.lvls.toNat : F), tyPtr,
        .field (rc.params.toNat : F), .field (rc.indices.toNat : F),
@@ -985,7 +985,7 @@ theorem convert_recursor_spec {rc : Ixon.Recursor} {blkAddr : _root_.Address} {r
   have hm105' : m105 = h ++ [.construct addressListEnum "Nil" []] := by
     rw [addressListEnum_eq]; exact hm113
   have hnil_rec : RepList addressListEnum RepIxonAddressRef m105 []
-      (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») h.length) := by
+      (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») h.length) := by
     rw [hm105', ← addressListEnum_eq]
     exact Lib.rep_store_nil h
   obtain ⟨ext1, blobs1, hhp1, hraw_ty⟩ :=

@@ -28,12 +28,12 @@ set_option autoImplicit false
 namespace WireBridge.MirrorFixture
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## The runnable checks as one Boolean -/
 
 /-- `RunnableShard`, `MirrorPcsShard` and `MirrorInputShard` of shard `i` as one Boolean. -/
-def shardBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def shardBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Bool :=
   decide ((challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
@@ -53,7 +53,7 @@ def shardBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
 
 /-- `MirrorRunnableFullAt` as one Boolean: the batch-level checks, equal shard counts, and
 `shardB` at every shard. -/
-def fullAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def fullAtBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) : Bool :=
   preambleClaimsOk k a.batch.preamble
@@ -74,7 +74,7 @@ abbrev shardB := shardBQ Stark.quotientLog
 abbrev fullAtB := fullAtBQ Stark.quotientLog
 
 /-- `MirrorRunnableFull` as one Boolean, false when the batch or the system does not decode. -/
-def mirrorRunnableFullBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+def mirrorRunnableFullBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
     (k : Key) : Bool :=
   match decodeBatchPinned pb, k.toPinnedSystem with
   | some a, some S =>
@@ -85,7 +85,7 @@ def mirrorRunnableFullBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb 
 /-- `mirrorRunnableFullBQ` with the shipped shape check. -/
 abbrev mirrorRunnableFullB := mirrorRunnableFullBQ Stark.quotientLog
 
-theorem fullAt_of_b {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem fullAt_of_b {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {k : Key} {m : SysKey} {S : System Goldilocks Digest}
     {mb : StarkWire.BatchProof} {a : PinnedBatch} (h : fullAtBQ qlog k m S mb a = true) :
     MirrorRunnableFullAtQ qlog k m S mb a := by
@@ -113,7 +113,7 @@ theorem fullAt_of_b {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
     fun i p P hp hP => (hs i p P hp hP).2.1⟩, fun i p P hp hP => (hs i p P hp hP).2.2⟩
 
 /-- **The Boolean form is sound**: `mirrorRunnableFullB` gives `MirrorRunnableFull`. -/
-theorem mirrorRunnableFull_of_b {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem mirrorRunnableFull_of_b {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {kb pb : ByteArray}
     {k : Key} (h : mirrorRunnableFullBQ qlog kb pb k = true) :
     MirrorRunnableFullQ qlog kb pb k := by

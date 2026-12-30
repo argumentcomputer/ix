@@ -6,7 +6,7 @@ set_option autoImplicit false
 /-! # The polynomial of every node of a key graph
 
 `keyPolys cap fuel W nodes` is one pass over the node vector of a key circuit, in the order of
-`CertiFri.Stark.Model.sweep`: node `i` gets the normal form (`PolyHom.lean`) of its value as a
+`Cryptix.CertiFRI.Stark.Model.sweep`: node `i` gets the normal form (`PolyHom.lean`) of its value as a
 polynomial in the row, built from the normal forms already computed for its operands. Sharing
 costs nothing: a node is normalized once, however many nodes read it.
 
@@ -33,8 +33,8 @@ circuit side.
 
 namespace Ix.Cert.ProgramBridge.Tiling2Check
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.Stark.Model (sweep nodeVal varVal)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Stark.Model (sweep nodeVal varVal)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge (keyNodeVal)
 open Aiur.Scalar.Circuit (ArithExpr)
@@ -292,7 +292,7 @@ private theorem foldl_polys_sound {σ : Type} (φ : Fp →+* R) (W : ℕ) (v : R
 /-- **A polynomial computed for a key node has the node's value**, for every commutative ring
 `R`, every `φ : Fp →+* R` and every row. -/
 theorem keyPolys_sound (φ : Fp →+* R) (cap fuel W : ℕ)
-    (kc : CertiFri.Stark.Circuit Goldilocks) (v : RowValues R) {z : ℕ}
+    (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (v : RowValues R) {z : ℕ}
     {p : Aiur.Tiling.Poly Fp}
     (h : (keyPolys cap fuel W kc.graph.nodes).getD z none = some p) :
     evalH φ (rowVar W v) p = keyNodeVal φ kc v z := by

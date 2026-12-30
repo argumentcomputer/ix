@@ -79,7 +79,7 @@ def Batching.label : Batching → String
 
 /-- Number of independent extension-field challenges needed to index `count`
 items under `FriBatching::Tensor`: `0` when `count ≤ 1`, else `⌈log₂ count⌉`
-(matching `CertiFri.Fri.tensorNumChallenges` and `multi-stark`'s
+(matching `Cryptix.CertiFRI.Fri.tensorNumChallenges` and `multi-stark`'s
 `tensor_num_challenges`). -/
 def tensorNumChallenges (count : Nat) : Nat :=
   if count ≤ 1 then 0 else Nat.log2 (count - 1) + 1
@@ -164,10 +164,10 @@ structure Instance where
   /-- Maximum quotient-chunk count across circuits (`none` derived from `maxDegree`). -/
   maxQuotient : Option Nat := none
   /-- Maximum single committed matrix width across active circuits
-  (`max(main, stage2, pre, extDeg * quotient)`), matching `CertiFri.Exec.Stark.maxWidthBound`. -/
+  (`max(main, stage2, pre, extDeg * quotient)`), matching `Cryptix.CertiFRI.Exec.Stark.maxWidthBound`. -/
   maxWidth : Option Nat := none
   /-- Maximum number of `(matrix, point)` opening groups at any single height across
-  active circuits, matching `CertiFri.Fri.maxOpeningsPerHeight`. -/
+  active circuits, matching `Cryptix.CertiFRI.Fri.maxOpeningsPerHeight`. -/
   maxOpeningsPerHeight : Option Nat := none
   deriving Inhabited
 
@@ -249,7 +249,7 @@ def Instance.effectiveKOpen (inst : Instance) : Option Nat :=
 
 /-- Effective tensor challenge count `kCol + kOpen` under `FriBatching::Tensor`:
 `max 1 (⌈log₂ maxWidth⌉ + ⌈log₂ maxOpeningsPerHeight⌉)` when per-circuit geometry
-is available (`CertiFri.Fri.tensorNumChallenges`), or
+is available (`Cryptix.CertiFRI.Fri.tensorNumChallenges`), or
 `max 1 ⌈log₂ effectiveClaimRefs⌉` when constructed from `--instance`. -/
 def Instance.effectiveTensorChallenges (inst : Instance) : Nat :=
   match inst.maxWidth, inst.maxOpeningsPerHeight with

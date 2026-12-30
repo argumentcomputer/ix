@@ -39,7 +39,7 @@ hiding outer keys and fixed traces in `<dir>` (`stark_shrinker` test `export_out
 
 namespace Tests.Ix.FixedTables
 
-open Ix.Cert.MultiStark Ix.Cert.MultiStark.FixedTables CertiFri CertiFri.P3
+open Ix.Cert.MultiStark Ix.Cert.MultiStark.FixedTables Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 def fixtureDir : System.FilePath := "crates/aiur/tests/fixtures"
 
@@ -129,7 +129,7 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
     {tables.map fun t => (t.height, t.width)}, compared with Rust in {(← IO.monoMsNow) - t0} ms"
   if let some keyPath := key? then
     let keyBytes ← IO.FS.readBinFile keyPath
-    let some key := CertiFri.P3.Wire.decodeKey keyBytes
+    let some key := Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes
       | return failures.push s!"{label}: the key does not decode"
     let some sys := key.toPinnedSystem
       | return failures.push s!"{label}: the key has no pinned system"
@@ -280,28 +280,34 @@ def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
     unless ok do failures := failures.push s!"{stem}: CertiFRI's outer key checker rejects the key"
     -- `ix verify` fails closed: fixed traces other than those the key commits to, and a program
     -- without the key check, are refused before anything is accepted.
-    Ix.Cli.BatchVerifier.modeRef.set .lean
-    Ix.Cli.BatchVerifier.installOuter fun _ _ _ _ _ => true
-    Ix.Cli.BatchVerifier.installOuterClaimWide fun _ _ _ _ => true
-    Ix.Cli.BatchVerifier.installOuterKey OuterCompact.outerKeyChecks
+    let cfgOk : Ix.Cli.BatchVerifier.Config := {
+      mode := .lean
+      hooks := {
+        outerChecker? := some fun _ _ _ _ _ => true
+        outerClaimWideChecker? := some fun _ _ _ _ => true
+        outerKeyChecker? := some OuterCompact.outerKeyChecks
+      }
+    }
     let mid := 4 + (fixed.size - 4) / 2
     let tampered := fixed.set! mid (fixed.get! mid ^^^ 1)
     let refused ← try
         Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty tampered .empty .empty
-          (expectedWideEntry? := some 0)
+          (expectedWideEntry? := some 0) (cfg := cfgOk)
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses changed fixed traces {refused}"
     unless refused do failures := failures.push s!"{stem}: changed fixed traces are accepted"
-    Ix.Cli.BatchVerifier.outerKeyCheckerRef.set none
+    let cfgNoKey : Ix.Cli.BatchVerifier.Config := {
+      mode := .lean
+      hooks := { cfgOk.hooks with outerKeyChecker? := none }
+    }
     let refusedNone ← try
         Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty fixed .empty .empty
-          (expectedWideEntry? := some 0)
+          (expectedWideEntry? := some 0) (cfg := cfgNoKey)
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses without a key check {refusedNone}"
     unless refusedNone do failures := failures.push s!"{stem}: accepted without a key check"
-    Ix.Cli.BatchVerifier.modeRef.set .internal
   return failures
 
 def run : IO UInt32 := do

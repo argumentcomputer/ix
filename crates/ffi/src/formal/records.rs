@@ -186,6 +186,7 @@ pub(super) fn lane_config(
     max_ram_bytes: nat(c.get_obj(3))?,
     exec_jobs: nat(c.get_obj(4))?,
     structural_above: nat(c.get_obj(5))?,
+    quad_joins: None,
     out_manifest: option(c.get_obj(6), |p| Ok(PathBuf::from(string(p))))?,
     select: option(c.get_obj(7), |ids| {
       ids
@@ -216,6 +217,7 @@ pub(super) fn aggregate_config(
     device: device(c.get_obj(3))?,
     exec_ahead: nat(c.get_obj(4))?,
     structural_above: nat(c.get_obj(5))?,
+    quad_joins: None,
     reprove_slot: option(c.get_obj(6), nat)?,
     subtree: option(c.get_obj(7), nat)?,
     binding_proof: option(c.get_obj(8), address)?,

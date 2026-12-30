@@ -304,8 +304,8 @@ theorem ind_value_canon (ht : t.check = .ok ()) {blob : _root_.Address → Optio
       hty_lbb hty_def
   have hkey : ∀ κ : _root_.Address → Core.KKey,
       κ (Core.iprjAddr B k) = Core.keyOf t (Core.iprjAddr B k) →
-      ∃ (b' : Aiur.Library.Bytes.Address) (i : F),
-        Aiur.Library.Bytes.RepAddressRef Core.addrTy h b' blkPtr ∧
+      ∃ (b' : IxVM.Refinement.Address64) (i : F),
+        IxVM.Refinement.RepAddress64Ref Core.addrTy h b' blkPtr ∧
         (Value.field ((k : Nat) : F) : SourceValue F) = .field i ∧
         Core.keyOf t (Core.iprjAddr B k) = κ (Core.iprjAddr (Core.ixAddr b') (ZMod.val i)) := by
     intro κ hκ
@@ -344,8 +344,8 @@ and under the keying of any prefix that stores the references the block uses and
 members. -/
 theorem get_ci_iprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {a : Aiur.Library.Bytes.Address} {addr ptr : SourceValue F} {h h' : Heap F}
-    (ha : Aiur.Library.Bytes.RepAddressRef Core.addrTy h a addr)
+    {a : IxVM.Refinement.Address64} {addr ptr : SourceValue F} {h h' : Heap F}
+    (ha : IxVM.Refinement.RepAddress64Ref Core.addrTy h a addr)
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) {c cb : Ixon.Constant}
     {p : Ixon.InductiveProj} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hrec : recordOf E (Core.ixAddr a) = some c) (hinfo : c.info = .iPrj p)
@@ -407,8 +407,8 @@ that hash no collision with a store `E` holding the block (exact decoding), wher
 the inductive `ind` whose type reads as `ty₀` over `E`'s blobs, well scoped. -/
 theorem get_ci_iprj_load_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) (hbound : Bounded cs)
-    {b : Aiur.Library.Bytes.Address} {blkArg ptr : SourceValue F} {i : F} {h h' : Heap F}
-    (hb : Aiur.Library.Bytes.RepAddressRef Core.addrTy h b blkArg)
+    {b : IxVM.Refinement.Address64} {blkArg ptr : SourceValue F} {i : F} {h h' : Heap F}
+    (hb : IxVM.Refinement.RepAddress64Ref Core.addrTy h b blkArg)
     (ev : ObsFn Core.W "Ingress::get_ci_iprj" [blkArg, .field i] h ptr h' cs)
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hblock : recordOf E (Core.ixAddr b) = some cb) (hmuts : cb.info = .muts ms)

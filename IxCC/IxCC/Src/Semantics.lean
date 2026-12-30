@@ -76,7 +76,7 @@ def headArity (p : Program) : Head → Nat
       | _ => 0
     | _ => 0
   | .prim op => op.arity
-  | .word _ op => op.arity
+  | .word w op => op.srcArity w
   | .array op => op.srcArity
   | .limb op => op.srcArity
 
@@ -264,6 +264,14 @@ def arrayForceSlots (op : ArrayOp) : List Slot → Option (Slot × List Slot)
     | .getInternal, _ => none
     | _, _ => some (sα, rest)
   | [] => none
+
+/-- Relevant argument slots forced by F6w (excluding `divWideQ`/`divWideR`'s proof arg 3). -/
+def wordForceSlots (w : Width) (op : WordOp) (args : List Slot) : Option (List Slot) :=
+  if w == .w64 && op.isDivWide then
+    match args with
+    | [sHi, sLo, sD, _] => some [sHi, sLo, sD]
+    | _ => none
+  else some args
 
 /-- Relevant argument slots forced by F6l (excluding `divWide64`'s proof arg 3). -/
 def limbForceSlots (op : LimbOp) (args : List Slot) : Option (List Slot) :=
@@ -770,12 +778,15 @@ def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List Slot) : R
     | .trap => .trap
     | .stuck => .stuck
   | .word w op =>
-    match forceAll p k args with
-    | .ok vs => p.wordValue w op vs
-    | .timeout => .timeout
-    | .resource r => .resource r
-    | .trap => .trap
-    | .stuck => .stuck
+    match Program.wordForceSlots w op args with
+    | some toForce =>
+      match forceAll p k toForce with
+      | .ok vs => p.wordValue w op vs
+      | .timeout => .timeout
+      | .resource r => .resource r
+      | .trap => .trap
+      | .stuck => .stuck
+    | none => .stuck
   | .array op =>
     match Program.arrayForceSlots op args with
     | some (sα, toForce) =>

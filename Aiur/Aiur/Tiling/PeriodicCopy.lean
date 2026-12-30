@@ -107,6 +107,7 @@ theorem copyLedger_apply (k H : Nat) (main : Nat → Nat → F) (t : List F) :
   rw [copyLookup_entry _ _ _ _ (labelNat ((S.layout k).shadow S.width) p j)
     (by rw [S.assign_label p hj, labelAt_nat]), S.assign_mult p hj,
     Sharded.assign_main hj, Finsupp.single_apply]
+  simp only [eq_comm (a := t)]
 
 /-- The coefficient of shard `k`'s packed key of label `n` is the shadow
 system's copy coefficient of label `n`. -/

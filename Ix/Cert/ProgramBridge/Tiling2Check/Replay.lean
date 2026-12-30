@@ -31,8 +31,8 @@ operation on the swept values of its operands (`inv_of_topo`).
 
 namespace Ix.Cert.ProgramBridge.Tiling2Check
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.Stark.Model (sweep nodeVal)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Stark.Model (sweep nodeVal)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.KeyGraph
 open Ix.Cert.IxVMBridge (keyNodeVal)
@@ -135,12 +135,12 @@ theorem evalA_toAir {R : Type} [CommRing R] (φ : Fp →+* R) (v : RowValues R) 
     rfl
 
 /-- The key's nodes with their constants read in `Fp`. -/
-def keyNodesFp (kc : CertiFri.Stark.Circuit Goldilocks) : Array (Node Fp) :=
+def keyNodesFp (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) : Array (Node Fp) :=
   kc.graph.nodes.map (mapNode Ix.Cert.MultiStark.baseToFp)
 
 /-- The sweep of the `Fp`-mapped node vector under `φ` is `keyNodeVal`. -/
 theorem den_keyNodesFp {R : Type} [CommRing R] (φ : Fp →+* R)
-    (kc : CertiFri.Stark.Circuit Goldilocks) (v : RowValues R) (z : ℕ) :
+    (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (v : RowValues R) (z : ℕ) :
     den φ v (keyNodesFp kc) z = keyNodeVal φ kc v z := by
   show (sweep (⇑φ) (kc.graph.nodes.map (mapNode Ix.Cert.MultiStark.baseToFp)) v).getD z 0 =
     (sweep (fun x => φ (Goldilocks.toZMod x)) kc.graph.nodes v).getD z 0

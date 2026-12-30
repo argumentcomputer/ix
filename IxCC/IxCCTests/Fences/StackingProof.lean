@@ -56,7 +56,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.mapError_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.mapError_ok
 
-/-- info: 'IxCC.Xv.Stacking.Proof.mapM_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.mapM_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.mapM_ok
 
 /-- info: 'IxCC.Xv.Stacking.Proof.foldl_place' depends on axioms: [propext] -/
@@ -65,19 +65,19 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.placeList_length' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placeList_length
 
-/-- info: 'IxCC.Xv.Stacking.Proof.placeList_get' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.placeList_get' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placeList_get
 
 /-- info: 'IxCC.Xv.Stacking.Proof.placeExports_eq' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placeExports_eq
 
-/-- info: 'IxCC.Xv.Stacking.Proof.placeFuncs_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.placeFuncs_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placeFuncs_eq
 
-/-- info: 'IxCC.Xv.Stacking.Proof.resultsOf_eq_list' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.resultsOf_eq_list' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.resultsOf_eq_list
 
-/-- info: 'IxCC.Xv.Stacking.Proof.tailResults_eq_list' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.tailResults_eq_list' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.tailResults_eq_list
 
 /-- info: 'IxCC.Xv.Stacking.Proof.foldl_cons_rev' depends on axioms: [propext] -/
@@ -86,19 +86,19 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.placeExports_eq_list' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placeExports_eq_list
 
-/-- info: 'IxCC.Xv.Stacking.Proof.placeFuncs_eq_list' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.placeFuncs_eq_list' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placeFuncs_eq_list
 
-/-- info: 'IxCC.Xv.Stacking.Proof.withLayouts_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.withLayouts_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.withLayouts_length
 
-/-- info: 'IxCC.Xv.Stacking.Proof.withLayouts_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.withLayouts_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.withLayouts_get
 
 /-- info: 'IxCC.Xv.Stacking.Proof.run_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.run_ok
 
-/-- info: 'IxCC.Xv.Stacking.Proof.flatten_getElem?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.flatten_getElem?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.flatten_getElem?
 
 /-- info: 'IxCC.Xv.Stacking.Proof.take_sum_eq' depends on axioms: [propext] -/
@@ -119,16 +119,16 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.emitFunc_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.emitFunc_length
 
-/-- info: 'IxCC.Xv.Stacking.Proof.wrapper_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.wrapper_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wrapper_length
 
 /-- info: 'IxCC.Xv.Stacking.Proof.wrapperOf_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wrapperOf_ok
 
-/-- info: 'IxCC.Xv.Stacking.Proof.placed_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.placed_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placed_get
 
-/-- info: 'IxCC.Xv.Stacking.Proof.placed_fn' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.placed_fn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.placed_fn
 
 /-- info: 'IxCC.Xv.Stacking.Proof.entries_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -140,7 +140,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.exit_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.exit_at
 
-/-- info: 'IxCC.Xv.Stacking.Proof.withLayouts_mem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.withLayouts_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.withLayouts_mem
 
 /-- info: 'IxCC.Xv.Stacking.Proof.main_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -149,40 +149,40 @@ verbatim. -/
 /-- info: 'IxCC.X86.inFrame_eq' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.inFrame_eq
 
-/-- info: 'IxCC.X86.Straight.Segment.safeAt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.safeAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safeAt
 
-/-- info: 'IxCC.X86.Straight.Segment.safe_op' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.safe_op' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_op
 
-/-- info: 'IxCC.X86.Straight.Segment.safe_fused' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.safe_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_fused
 
-/-- info: 'IxCC.X86.Straight.Segment.safe_chain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.safe_chain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_chain
 
-/-- info: 'IxCC.X86.Straight.Segment.safe_exec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.safe_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_exec
 
-/-- info: 'IxCC.X86.slotReads_noMem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.slotReads_noMem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.slotReads_noMem
 
-/-- info: 'IxCC.X86.slotWrites_noMem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.slotWrites_noMem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.slotWrites_noMem
 
-/-- info: 'IxCC.X86.footprint_noMem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.footprint_noMem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.footprint_noMem
 
-/-- info: 'IxCC.X86.Straight.Segment.of_block' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.of_block' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.of_block
 
-/-- info: 'IxCC.X86.Straight.Segment.left' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.left' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.left
 
-/-- info: 'IxCC.X86.Straight.Segment.right' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Straight.Segment.right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.right
 
-/-- info: 'IxCC.X86.OperationSafe.of_noMemory' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.OperationSafe.of_noMemory' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.OperationSafe.of_noMemory
 
 /-- info: 'IxCC.X86.BlockCode.safe_ret_top' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -191,13 +191,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.EntryFrame.cut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.EntryFrame.cut
 
-/-- info: 'IxCC.Xv.Stacking.Proof.signExtend32_ofNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.signExtend32_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.signExtend32_ofNat
 
 /-- info: 'IxCC.Xv.Stacking.Proof.signExtend32_ofInt_neg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.signExtend32_ofInt_neg
 
-/-- info: 'IxCC.Xv.Stacking.Proof.rspAt_eval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.rspAt_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.rspAt_eval
 
 /-- info: 'IxCC.Xv.Stacking.Proof.rspBelow_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -215,10 +215,10 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.stackBudgetCell_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.stackBudgetCell_eval
 
-/-- info: 'IxCC.Xv.Stacking.Proof.addRsp_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.addRsp_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.addRsp_eq
 
-/-- info: 'IxCC.Xv.Stacking.Proof.subRsp_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.subRsp_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.subRsp_eq
 
 /-- info: 'IxCC.Xv.Stacking.Proof.exec_addRsp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -227,7 +227,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.exec_subRsp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.exec_subRsp
 
-/-- info: 'IxCC.Xv.Stacking.Proof.pop_footprint' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.pop_footprint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.pop_footprint
 
 /-- info: 'IxCC.Xv.Stacking.Proof.readReg_setReg'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -236,40 +236,40 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.pops_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.pops_safe
 
-/-- info: 'IxCC.Xv.Stacking.Proof.addRsp_footprint' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.addRsp_footprint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.addRsp_footprint
 
-/-- info: 'IxCC.Xv.Stacking.Proof.subRsp_footprint' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.subRsp_footprint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.subRsp_footprint
 
-/-- info: 'IxCC.Xv.Stacking.Proof.seg_safe_reg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.seg_safe_reg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.seg_safe_reg
 
-/-- info: 'IxCC.Xv.Stacking.Proof.wrapperEpilogue_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.wrapperEpilogue_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wrapperEpilogue_eq
 
 /-- info: 'IxCC.Xv.Stacking.Proof.epilogue_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.epilogue_safe
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ExitGroupAt.fail' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ExitGroupAt.fail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ExitGroupAt.fail
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ExitGroupAt.failExit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ExitGroupAt.failExit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ExitGroupAt.failExit
 
 /-- info: 'IxCC.Xv.Stacking.Proof.Wrapper.fail_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Wrapper.fail_safe
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.length
 
 /-- info: 'IxCC.Xv.Stacking.Proof.setWidth_of_truncate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.setWidth_of_truncate
 
-/-- info: 'IxCC.Xv.Stacking.Proof.truncate_of_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.truncate_of_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.truncate_of_eq
 
-/-- info: 'IxCC.Xv.Stacking.Proof.TruncEq.truncate' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.TruncEq.truncate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.TruncEq.truncate
 
 /-- info: 'IxCC.Xv.Stacking.Proof.aluFlags_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -281,25 +281,25 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.shiftCount_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.shiftCount_congr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ResW.nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ResW.nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ResW.nil
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ResW.same' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ResW.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ResW.same
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ResW.one' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ResW.one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ResW.one
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.two' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.two' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.two
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.one' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.one
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.three' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.three' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.three
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.nil'' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.nil'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.nil'
 
 /-- info: 'IxCC.Xv.Stacking.Proof.aluSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -311,10 +311,10 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.testSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.testSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.moveSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.moveSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.moveSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.zeroExtendSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.zeroExtendSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.zeroExtendSem_rel
 
 /-- info: 'IxCC.Xv.Stacking.Proof.mulSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -323,31 +323,31 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.shiftSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.shiftSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.divSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.divSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.divSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.setccSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.setccSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.setccSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.cmovSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.cmovSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.cmovSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.controlSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.controlSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.controlSem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.jccSem_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.jccSem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.jccSem_rel
 
 /-- info: 'IxCC.Xv.Stacking.Proof.arith_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.arith_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.arithDesc_implicit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.arithDesc_implicit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.arithDesc_implicit
 
 /-- info: 'IxCC.Xv.Stacking.Proof.sem_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.sem_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.rangeAllowed_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.rangeAllowed_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.rangeAllowed_iff
 
 /-- info: 'IxCC.Xv.Stacking.Proof.width_bits' does not depend on any axioms -/
@@ -359,13 +359,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.width_bytes_pos' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.width_bytes_pos
 
-/-- info: 'IxCC.Xv.Stacking.Proof.readLittle_succ_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.readLittle_succ_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.readLittle_succ_toNat
 
-/-- info: 'IxCC.Xv.Stacking.Proof.readLittle_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.readLittle_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.readLittle_lt
 
-/-- info: 'IxCC.Xv.Stacking.Proof.readLittle_mod' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.readLittle_mod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.readLittle_mod
 
 /-- info: 'IxCC.Xv.Stacking.Proof.read_eq_truncate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -392,37 +392,37 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.mergeWrite_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.mergeWrite_congr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.writeLittle_readable' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.writeLittle_readable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.writeLittle_readable
 
-/-- info: 'IxCC.Xv.Stacking.Proof.writeLittle_writable' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.writeLittle_writable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.writeLittle_writable
 
-/-- info: 'IxCC.Xv.Stacking.Proof.write_readable' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.write_readable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.write_readable
 
-/-- info: 'IxCC.Xv.Stacking.Proof.write_writable' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.write_writable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.write_writable
 
 /-- info: 'IxCC.Xv.Stacking.Proof.w64_bytes' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.w64_bytes
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Inside.read?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Inside.read?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Inside.read?
 
-/-- info: 'IxCC.Xv.Stacking.Proof.write_bytes_inside' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.write_bytes_inside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.write_bytes_inside
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Inside.write?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Inside.write?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Inside.write?
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Inside.write_cell' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Inside.write_cell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Inside.write_cell
 
 /-- info: 'IxCC.Xv.Stacking.Proof.Cell.read?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Cell.read?
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Cell.write?' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Cell.write?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Cell.write?
 
 /-- info: 'IxCC.Xv.Stacking.Proof.Cell.perm' does not depend on any axioms -/
@@ -431,13 +431,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.write?_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.write?_congr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CellWrite.memCount' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CellWrite.memCount' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CellWrite.memCount
 
-/-- info: 'IxCC.Xv.Stacking.Proof.memCount_cons_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.memCount_cons_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.memCount_cons_le
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ArgsRel.slotWrites_sublist' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ArgsRel.slotWrites_sublist' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ArgsRel.slotWrites_sublist
 
 /-- info: 'IxCC.Xv.Stacking.Proof.ArgRel.load_read' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -446,28 +446,28 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.ArgRel.load_rw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ArgRel.load_rw
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ArgRel.address' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ArgRel.address' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ArgRel.address
 
 /-- info: 'IxCC.Xv.Stacking.Proof.readSlots_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.readSlots_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.append' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.append
 
-/-- info: 'IxCC.Xv.Stacking.Proof.RelW.implicits' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.RelW.implicits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.RelW.implicits
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ResW.head' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ResW.head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ResW.head
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ResW.tail' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ResW.tail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ResW.tail
 
 /-- info: 'IxCC.Xv.Stacking.Proof.readReg_writeReg_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.readReg_writeReg_other
 
-/-- info: 'IxCC.Xv.Stacking.Proof.slotWrites_skip' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.slotWrites_skip' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.slotWrites_skip
 
 /-- info: 'IxCC.Xv.Stacking.Proof.writeSlots_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -476,13 +476,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.writeImplicits_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.writeImplicits_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CellWrite.mem_slotWrites' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CellWrite.mem_slotWrites' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CellWrite.mem_slotWrites
 
-/-- info: 'IxCC.Xv.Stacking.Proof.reads_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.reads_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.reads_rel
 
-/-- info: 'IxCC.Xv.Stacking.Proof.writes_rel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.writes_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.writes_rel
 
 /-- info: 'IxCC.Xv.Stacking.Proof.run_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -494,16 +494,16 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.indexReg_gpr' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.indexReg_gpr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Amode.toMem_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Amode.toMem_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Amode.toMem_congr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.amode_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.amode_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.amode_eq
 
-/-- info: 'IxCC.Xv.Stacking.Proof.toMem_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.toMem_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.toMem_spec
 
-/-- info: 'IxCC.Xv.Stacking.Proof.toMem_eval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.toMem_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.toMem_eval
 
 /-- info: 'IxCC.Xv.Stacking.Proof.arg_reg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -545,7 +545,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.zip_cellArg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.zip_cellArg
 
-/-- info: 'IxCC.Xv.Stacking.Proof.memCount_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.memCount_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.memCount_eq
 
 /-- info: 'IxCC.Xv.Stacking.Proof.optGuard_some' depends on axioms: [propext] -/
@@ -557,7 +557,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.filter_isSlot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.filter_isSlot
 
-/-- info: 'IxCC.Xv.Stacking.Proof.implicit_bounds' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.implicit_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.implicit_bounds
 
 /-- info: 'IxCC.Xv.Stacking.Proof.readback_loc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -572,7 +572,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.FrameCells.keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.FrameCells.keep
 
-/-- info: 'IxCC.Xv.Stacking.Proof.read64_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.read64_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.read64_congr
 
 /-- info: 'IxCC.Xv.Stacking.Proof.distinctLocs_nodup' depends on axioms: [propext, Quot.sound] -/
@@ -593,13 +593,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.finish' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.finish
 
-/-- info: 'IxCC.Xv.Stacking.Proof.eval_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.eval_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.eval_congr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.slotReads_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.slotReads_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.slotReads_congr
 
-/-- info: 'IxCC.Xv.Stacking.Proof.slotWrites_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.slotWrites_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.slotWrites_congr
 
 /-- info: 'IxCC.Xv.Stacking.Proof.Foot.congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -611,7 +611,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.fused_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.fused_sim
 
-/-- info: 'IxCC.Xv.Stacking.Proof.jccTaken_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.jccTaken_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.jccTaken_eq
 
 /-- info: 'IxCC.Xv.Stacking.Proof.after_reg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -647,7 +647,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.zero_foot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.zero_foot
 
-/-- info: 'IxCC.Xv.Stacking.Proof.gpr_ok' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.gpr_ok' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.gpr_ok
 
 /-- info: 'IxCC.Xv.Stacking.Proof.move_cases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -677,28 +677,28 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.FnAt.checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.FnAt.checks
 
-/-- info: 'IxCC.Xv.Stacking.Proof.addr_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.addr_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.addr_toNat
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ranges_apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ranges_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ranges_apart
 
 /-- info: 'IxCC.Xv.Stacking.Proof.cell_off' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.cell_off
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CellAt.range' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CellAt.range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CellAt.range
 
 /-- info: 'IxCC.Xv.Stacking.Proof.save_range' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.save_range
 
-/-- info: 'IxCC.Xv.Stacking.Proof.nodup_getElem?_inj' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.nodup_getElem?_inj' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.nodup_getElem?_inj
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CellAt.apart' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CellAt.apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CellAt.apart
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CellAt.apart_save' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CellAt.apart_save' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CellAt.apart_save
 
 /-- info: 'IxCC.Xv.Stacking.Proof.ActFacts.span' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -716,10 +716,10 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.frameCells_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.frameCells_of
 
-/-- info: 'IxCC.Xv.Stacking.Proof.read64_keep' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.read64_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.read64_keep
 
-/-- info: 'IxCC.Xv.Stacking.Proof.ReadableData.keep' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.ReadableData.keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ReadableData.keep
 
 /-- info: 'IxCC.Xv.Stacking.Proof.susp_cell_off' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -737,7 +737,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.noteLoc_writes' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.noteLoc_writes
 
-/-- info: 'IxCC.Xv.Stacking.Proof.noteDef_mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.noteDef_mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.noteDef_mono
 
 /-- info: 'IxCC.Xv.Stacking.Proof.noteDef_reg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -746,19 +746,19 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.foldl_noteLoc_writes' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.foldl_noteLoc_writes
 
-/-- info: 'IxCC.Xv.Stacking.Proof.inst_mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.inst_mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.inst_mono
 
 /-- info: 'IxCC.Xv.Stacking.Proof.inst_def' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.inst_def
 
-/-- info: 'IxCC.Xv.Stacking.Proof.term_mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.term_mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.term_mono
 
 /-- info: 'IxCC.Xv.Stacking.Proof.term_def' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.term_def
 
-/-- info: 'IxCC.Xv.Stacking.Proof.block_mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.block_mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.block_mono
 
 /-- info: 'IxCC.Xv.Stacking.Proof.facts_inst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -773,7 +773,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.Chain.retop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Chain.retop
 
-/-- info: 'IxCC.Xv.Stacking.Proof.read64?_keep' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.read64?_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.read64?_keep
 
 /-- info: 'IxCC.Xv.Stacking.Proof.defCell_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -791,10 +791,10 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.clearAccesses_clears' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.clearAccesses_clears
 
-/-- info: 'IxCC.Xv.Stacking.Proof.block_fits' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.block_fits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.block_fits
 
-/-- info: 'IxCC.Xv.Stacking.Proof.flatten_split' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.flatten_split' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.flatten_split
 
 /-- info: 'IxCC.Xv.Stacking.Proof.machine_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -815,16 +815,16 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.Foot.safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Foot.safe
 
-/-- info: 'IxCC.Xv.Stacking.Proof.offsetOf_succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.offsetOf_succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.offsetOf_succ
 
 /-- info: 'IxCC.Xv.Stacking.Proof.machine_next' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.machine_next
 
-/-- info: 'IxCC.Xv.Stacking.Proof.nextHoles_op_sub' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.nextHoles_op_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.nextHoles_op_sub
 
-/-- info: 'IxCC.Xv.Stacking.Proof.nextHoles_op_clears' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.nextHoles_op_clears' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.nextHoles_op_clears
 
 /-- info: 'IxCC.Xv.Stacking.Proof.step_op' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -878,22 +878,22 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.step_jcc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.step_jcc
 
-/-- info: 'IxCC.Xv.Stacking.Proof.EntryFrame.keep' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.EntryFrame.keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.EntryFrame.keep
 
 /-- info: 'IxCC.Xv.Stacking.Proof.step_fail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.step_fail
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Straight.Segment.safe_call' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Straight.Segment.safe_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Straight.Segment.safe_call
 
-/-- info: 'IxCC.Xv.Stacking.Proof.lea_foot' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.lea_foot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.lea_foot
 
 /-- info: 'IxCC.Xv.Stacking.Proof.cmp_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.cmp_exec
 
-/-- info: 'IxCC.Xv.Stacking.Proof.cmp_test' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.cmp_test' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.cmp_test
 
 /-- info: 'IxCC.Xv.Stacking.Proof.cmp_foot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -902,40 +902,40 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.check_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.check_steps
 
-/-- info: 'IxCC.Xv.Stacking.Proof.store_exec_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.store_exec_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.store_exec_ok
 
 /-- info: 'IxCC.Xv.Stacking.Proof.stores_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.stores_steps
 
-/-- info: 'IxCC.Xv.Stacking.Proof.inst_keep' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.inst_keep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.inst_keep
 
-/-- info: 'IxCC.Xv.Stacking.Proof.term_keep' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.term_keep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.term_keep
 
-/-- info: 'IxCC.Xv.Stacking.Proof.block_keep' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.block_keep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.block_keep
 
-/-- info: 'IxCC.Xv.Stacking.Proof.facts_keep' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.facts_keep' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.facts_keep
 
-/-- info: 'IxCC.Xv.Stacking.Proof.facts_gets' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.facts_gets' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.facts_gets
 
-/-- info: 'IxCC.Xv.Stacking.Proof.facts_inArgs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.facts_inArgs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.facts_inArgs
 
-/-- info: 'IxCC.Xv.Stacking.Proof.facts_calls' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.facts_calls' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.facts_calls
 
-/-- info: 'IxCC.Xv.Stacking.Proof.noteLoc_outArgs_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.noteLoc_outArgs_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.noteLoc_outArgs_le
 
-/-- info: 'IxCC.Xv.Stacking.Proof.facts_outArgs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.facts_outArgs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.facts_outArgs
 
-/-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_get' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_get' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.foldl_set_get
 
 /-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_size' depends on axioms: [propext] -/
@@ -944,19 +944,19 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.entryRegs_size' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.entryRegs_size
 
-/-- info: 'IxCC.Xv.Stacking.Proof.entryRegs_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.entryRegs_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.entryRegs_get
 
 /-- info: 'IxCC.Xv.Stacking.Proof.readAll_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.readAll_get
 
-/-- info: 'IxCC.Xv.Stacking.Proof.conventionArgs_get' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.conventionArgs_get' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.conventionArgs_get
 
-/-- info: 'IxCC.Xv.Stacking.Proof.argLoc_reg' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.argLoc_reg' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argLoc_reg
 
-/-- info: 'IxCC.Xv.Stacking.Proof.argLoc_out' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.argLoc_out' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argLoc_out
 
 /-- info: 'IxCC.Xv.Stacking.Proof.nArgRegs_eq' does not depend on any axioms -/
@@ -965,7 +965,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.inst_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.inst_call
 
-/-- info: 'IxCC.Xv.Stacking.Proof.disjoint_below' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.disjoint_below' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.disjoint_below
 
 /-- info: 'IxCC.Xv.Stacking.Proof.saved_ne_rsp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -974,7 +974,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.saveOff_mem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.saveOff_mem
 
-/-- info: 'IxCC.Xv.Stacking.Proof.frameless_saveOff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.frameless_saveOff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.frameless_saveOff
 
 /-- info: 'IxCC.Xv.Stacking.Proof.prologue_map' does not depend on any axioms -/
@@ -989,7 +989,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.ActFacts.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ActFacts.mono
 
-/-- info: 'IxCC.Xv.Stacking.Proof.entry_save_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.entry_save_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.entry_save_toNat
 
 /-- info: 'IxCC.Xv.Stacking.Proof.ctx_56' depends on axioms: [propext] -/
@@ -998,10 +998,10 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.Global.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Global.mono
 
-/-- info: 'IxCC.Xv.Stacking.Proof.sub_ofNat_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.sub_ofNat_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.sub_ofNat_toNat
 
-/-- info: 'IxCC.Xv.Stacking.Proof.sub8_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.sub8_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.sub8_toNat
 
 /-- info: 'IxCC.Xv.Stacking.Proof.word_eq' does not depend on any axioms -/
@@ -1019,7 +1019,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.fnAt_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.fnAt_of
 
-/-- info: 'IxCC.Xv.Stacking.Proof.hasBlock_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.hasBlock_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.hasBlock_of
 
 /-- info: 'IxCC.Xv.Stacking.Proof.write64_bytes_off' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1031,7 +1031,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.r11_allowed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.r11_allowed
 
-/-- info: 'IxCC.Xv.Stacking.Proof.unchecked_slack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.unchecked_slack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.unchecked_slack
 
 /-- info: 'IxCC.Xv.Stacking.Proof.first_block' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1052,10 +1052,10 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.clobber_fold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.clobber_fold
 
-/-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_notin' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_notin' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.foldl_set_notin
 
-/-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_in' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.foldl_set_in' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.foldl_set_in
 
 /-- info: 'IxCC.Xv.Stacking.Proof.mem_allGPRs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1082,7 +1082,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.ret_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ret_steps
 
-/-- info: 'IxCC.Xv.Stacking.Proof.conventionResults_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.conventionResults_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.conventionResults_get
 
 /-- info: 'IxCC.Xv.Stacking.Proof.FnAt.arities' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1106,7 +1106,7 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.resultReg_not_saved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.resultReg_not_saved
 
-/-- info: 'IxCC.Xv.Stacking.Proof.mem_take_zip_fst' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.mem_take_zip_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.mem_take_zip_fst
 
 /-- info: 'IxCC.Xv.Stacking.Proof.inst_call_conv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1154,16 +1154,16 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.step_done' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.step_done
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Outcome.mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Outcome.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Outcome.mono
 
-/-- info: 'IxCC.Xv.Stacking.Proof.Outcome.succ' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.Outcome.succ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.Outcome.succ
 
 /-- info: 'IxCC.Xv.Stacking.Proof.term_fail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.term_fail
 
-/-- info: 'IxCC.Xv.Stacking.Proof.statusOf_range' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.statusOf_range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.statusOf_range
 
 /-- info: 'IxCC.Xv.Stacking.Proof.step_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1172,13 +1172,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.sim
 
-/-- info: 'IxCC.Xv.Stacking.Proof.bare_step' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.bare_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.bare_step
 
-/-- info: 'IxCC.Xv.Stacking.Proof.write64?_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.write64?_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.write64?_ok
 
-/-- info: 'IxCC.Xv.Stacking.Proof.read?_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.read?_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.read?_ok
 
 /-- info: 'IxCC.Xv.Stacking.Proof.subRM_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1190,19 +1190,19 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.test_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.test_exec
 
-/-- info: 'IxCC.Xv.Stacking.Proof.test_signedLt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.test_signedLt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.test_signedLt
 
-/-- info: 'IxCC.Xv.Stacking.Proof.word_big' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.word_big' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.word_big
 
-/-- info: 'IxCC.Xv.Stacking.Proof.or_big' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.or_big' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.or_big
 
-/-- info: 'IxCC.Xv.Stacking.Proof.foldl_or_big' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.foldl_or_big' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.foldl_or_big
 
-/-- info: 'IxCC.Xv.Stacking.Proof.word_sub_sub' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.word_sub_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.word_sub_sub
 
 /-- info: 'IxCC.Xv.Stacking.Proof.pushes_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1217,13 +1217,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.marshal_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.marshal_steps
 
-/-- info: 'IxCC.Xv.Stacking.Proof.wrapper_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.wrapper_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wrapper_ok
 
-/-- info: 'IxCC.Xv.Stacking.Proof.EntryBase.entrySp_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.EntryBase.entrySp_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.EntryBase.entrySp_toNat
 
-/-- info: 'IxCC.Xv.Stacking.Proof.EntryBase.limit_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.EntryBase.limit_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.EntryBase.limit_toNat
 
 /-- info: 'IxCC.Xv.Stacking.Proof.EntryBase.inStack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1235,13 +1235,13 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.word_add_ne' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.word_add_ne
 
-/-- info: 'IxCC.Xv.Stacking.Proof.saves_popOrder' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.saves_popOrder' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.saves_popOrder
 
 /-- info: 'IxCC.Xv.Stacking.Proof.ctx_48' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.ctx_48
 
-/-- info: 'IxCC.Xv.Stacking.Proof.store_exec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.store_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.store_exec
 
 /-- info: 'IxCC.Xv.Stacking.Proof.wrapper_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1253,31 +1253,31 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.entry_prologue' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.entry_prologue
 
-/-- info: 'IxCC.Xv.Stacking.Proof.entryFrame_of' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.entryFrame_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.entryFrame_of
 
 /-- info: 'IxCC.Xv.Stacking.Proof.wrapper_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wrapper_call
 
-/-- info: 'IxCC.Xv.Stacking.Proof.argPairs_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.argPairs_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argPairs_get
 
-/-- info: 'IxCC.Xv.Stacking.Proof.argPairs_get'' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.argPairs_get'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argPairs_get'
 
-/-- info: 'IxCC.Xv.Stacking.Proof.marshal_order' depends on axioms: [propext] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.marshal_order' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.marshal_order
 
 /-- info: 'IxCC.Xv.Stacking.Proof.argRegs_nodup' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argRegs_nodup
 
-/-- info: 'IxCC.Xv.Stacking.Proof.natSrcs_mem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.natSrcs_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.natSrcs_mem
 
-/-- info: 'IxCC.Xv.Stacking.Proof.argsFit_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.argsFit_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argsFit_iff
 
-/-- info: 'IxCC.Xv.Stacking.Proof.wrapperArgs_length' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.wrapperArgs_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.wrapperArgs_length
 
 /-- info: 'IxCC.Xv.Stacking.Proof.sysvArgs_ne' depends on axioms: [propext] -/
@@ -1286,16 +1286,16 @@ verbatim. -/
 /-- info: 'IxCC.Xv.Stacking.Proof.argRegs_ne' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argRegs_ne
 
-/-- info: 'IxCC.Xv.Stacking.Proof.marshal_regs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.marshal_regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.marshal_regs
 
-/-- info: 'IxCC.Xv.Stacking.Proof.regsRel_entry_nil' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.regsRel_entry_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.regsRel_entry_nil
 
-/-- info: 'IxCC.Xv.Stacking.Proof.argPairs_dst' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.argPairs_dst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.argPairs_dst
 
-/-- info: 'IxCC.Xv.Stacking.Proof.CallCore.regs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.CallCore.regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.CallCore.regs
 
 /-- info: 'IxCC.Xv.Stacking.Proof.marshal_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1321,7 +1321,7 @@ verbatim. -/
 
 /-! Flag chains (`Inst.chain`, lane K): the stacked chain and its checked steps. -/
 
-/-- info: 'IxCC.Xv.Stacking.Proof.chainRowFits_facts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Stacking.Proof.chainRowFits_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chainRowFits_facts
 
 /-- info: 'IxCC.Xv.Stacking.Proof.chainRows_cons' depends on axioms: [propext, Classical.choice, Quot.sound] -/

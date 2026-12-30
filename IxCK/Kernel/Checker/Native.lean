@@ -220,13 +220,13 @@ def hExtractBinderPair {md : Mode} (isForall : Bool) (a b : HExpr md) : Option (
     | none => none
 
 @[inline] def hCiAsCtorInfo? {md : Mode} : HConstInfo md → Option (HCtorParts md)
-  | .ctorInfo cv nP nF => some ⟨cv, nP, nF⟩ | _ => none
+  | .ctorInfo cv nP nF _ _ => some ⟨cv, nP, nF⟩ | _ => none
 
 @[inline] def hCiAsIndInfo? {md : Mode} : HConstInfo md → Option (HIndParts md)
   | .indInfo cv caps => some ⟨cv, caps⟩ | _ => none
 
 @[inline] def hCiAsRecInfo? {md : Mode} : HConstInfo md → Option (HRecParts md)
-  | .recInfo cv mI rP rs => some ⟨cv, mI, rP, rs⟩ | _ => none
+  | .recInfo cv mI rP rs _ => some ⟨cv, mI, rP, rs⟩ | _ => none
 
 def hFindRecRuleByCtor {md : Mode} (cj : Key md) : List (HRecRule md) → Option (HRecRule md)
   | [] => none
@@ -333,7 +333,7 @@ def hIsCtorApp {md : Mode} (ctx : FinalHEnv md) (e : HExpr md) : Bool :=
   match hGetAppFn e with
   | .const _ _ c _ =>
     match ctx.find? c with
-    | some (.ctorInfo _ _ _) => true
+    | some (.ctorInfo _ _ _ _ _) => true
     | _ => false
   | _ => false
 
@@ -371,7 +371,7 @@ def hRecSlotsAll {md : Mode} (ctx : FinalHEnv md) (T : Key md) : Nat → Bool
   | n + 1 =>
     hRecSlotsAll ctx T n &&
       match ctx.find? (projFnName T n) with
-      | some (.recInfo _ _ _ _) => true
+      | some (.recInfo _ _ _ _ _) => true
       | _ => false
 
 def hEtaProjsTowerAcc {md : Mode} (T : Key md) (b : HExpr md) :
@@ -396,7 +396,7 @@ def hEtaCtorShape {md : Mode} (ctx : FinalHEnv md) (a : HExpr md) : Bool :=
   match sp.fn with
   | .const _ _ c _ =>
     match ctx.find? c with
-    | some (.ctorInfo _ cnP cnF) => Nat.beq sp.argsRev.length (cnP + cnF)
+    | some (.ctorInfo _ cnP cnF _ _) => Nat.beq sp.argsRev.length (cnP + cnF)
     | _ => false
   | _ => false
 
@@ -469,18 +469,15 @@ def hProofFastPair {md : Mode} (ctx : FinalHEnv md) (a b : HExpr md) : ProofFast
 def hCtorShortcutHead {md : Mode} (ctx : FinalHEnv md) (c : Key md) :
     Option (HCtorShortcutInfo md) :=
   match ctx.find? c with
-  | some (.ctorInfo cvc nP nF) =>
-    match hGetAppFn (hPiResult cvc.type) with
-    | .const _ _ T _ =>
-      if keyEqArr T natName then none
-      else
-        match ctx.find? T with
-        | some (.indInfo cvT caps) =>
-          if !caps.eta && !caps.unitlike then
-            some ⟨nP + nF, cvc.levelParams.length, cvT.levelParams, caps⟩
-          else none
-        | _ => none
-    | _ => none
+  | some (.ctorInfo cvc nP nF (some T) _) =>
+    if keyEqArr T natName then none
+    else
+      match ctx.find? T with
+      | some (.indInfo cvT caps) =>
+        if !caps.eta && !caps.unitlike then
+          some ⟨nP + nF, cvc.levelParams.length, cvT.levelParams, caps⟩
+        else none
+      | _ => none
   | _ => none
 
 def hClosedCtorHead {md : Mode} (ctx : FinalHEnv md) (e : HExpr md) : Option (Key md) :=
@@ -532,22 +529,21 @@ def hUnfoldInfo {md : Mode} (ctx : FinalHEnv md) (e : HExpr md) : Option (HUnfol
   let (v, cache1) := constValAtH info.key info.levelParams info.us info.value cache
   match e with
   | .app _ _ _ _ =>
-    let args := hGetAppArgs e
+    let sp := hCollectAppSpineArr e
     if hExprIsLam v && Nat.beq (HExpr.bvarBound e) 0 then
-      let bp := hPeelBetaNever v [] args
-      match bp.subsRev with
-      | [] =>
-        let ⟨r, cache2⟩ := cache1.mkAppNC v args
+      let bp := hPeelBetaNeverArr v sp.argsRev.size
+      if Nat.beq bp.consumed 0 then
+        let ⟨r, cache2⟩ := cache1.mkAppNArrRevC v sp.argsRev
         (r, cache2)
-      | _ :: _ =>
-        let ⟨body', cache2⟩ := cache1.instListClosedC bp.expr bp.subsRev 0
-        match bp.rest with
-        | [] => (body', cache2)
-        | _ :: _ =>
-          let ⟨r, cache3⟩ := cache2.mkAppNC body' bp.rest
+      else
+        let rem := sp.argsRev.size - bp.consumed
+        let ⟨body', cache2⟩ := cache1.instArrRevRangeC bp.expr sp.argsRev rem bp.consumed 0
+        if Nat.beq rem 0 then (body', cache2)
+        else
+          let ⟨r, cache3⟩ := cache2.mkAppNArrRevDropC body' sp.argsRev bp.consumed
           (r, cache3)
     else
-      let ⟨r, cache2⟩ := cache1.mkAppNC v args
+      let ⟨r, cache2⟩ := cache1.mkAppNArrRevC v sp.argsRev
       (r, cache2)
   | _ => (v, cache1)
 
@@ -575,7 +571,7 @@ def hUnfoldConstHead {md : Mode} (ctx : FinalHEnv md) (e : HExpr md)
 def hRecHeadArr {md : Mode} (ctx : FinalHEnv md) (n : Key md) (us : List Level)
     (argsRev : Array (HExpr md)) : Option (HIotaRecHead md) :=
   match ctx.find? n with
-  | some (.recInfo cv mI rP rules) =>
+  | some (.recInfo cv mI rP rules _) =>
     let need := mI + 1
     if Nat.ble need argsRev.size && Nat.beq us.length cv.levelParams.length then
       let recArgs := hArrRevPrefixToList argsRev need (argsRev.size - need) []
@@ -586,7 +582,7 @@ def hRecHeadArr {md : Mode} (ctx : FinalHEnv md) (n : Key md) (us : List Level)
 def hRecHead {md : Mode} (ctx : FinalHEnv md) (n : Key md) (us : List Level)
     (argsRev : List (HExpr md)) : Option (HIotaRecHead md) :=
   match ctx.find? n with
-  | some (.recInfo cv mI rP rules) =>
+  | some (.recInfo cv mI rP rules _) =>
     let need := mI + 1
     if Nat.ble need argsRev.length && Nat.beq us.length cv.levelParams.length then
       let args := hListRevFast argsRev
@@ -602,7 +598,7 @@ def hIotaMajorRule {md : Mode} (ctx : FinalHEnv md) (rules : List (HRecRule md))
   | none => none
   | some hd =>
     match ctx.find? hd.name with
-    | some (.ctorInfo cv _ _) =>
+    | some (.ctorInfo cv _ _ _ _) =>
       match hFindRecRuleByCtor hd.name rules with
       | none => none
       | some rl =>
@@ -618,17 +614,14 @@ def hRescuePlan {md : Mode} (ctx : FinalHEnv md) (rules : List (HRecRule md))
     match rules with
     | [rl] =>
       match ctx.find? rl.ctor with
-      | some (.ctorInfo cvC nP _) =>
-        match hExprAsConst? (hGetAppFn (hPiResult cvC.type)) with
-        | some hd =>
-          match ctx.find? hd.name with
-          | some (.indInfo cvT caps) =>
-            if rl.k then .k rl cvC nP hd.name
-            else if rl.eta then .eta rl cvC hd.name cvT caps
-            else if keyEqArr hd.name andName then .andR rl cvC nP
-            else .none
-          | _ => .none
-        | none => .none
+      | some (.ctorInfo cvC nP _ (some T) _) =>
+        match ctx.find? T with
+        | some (.indInfo cvT caps) =>
+          if rl.k then .k rl cvC nP T
+          else if rl.eta then .eta rl cvC T cvT caps
+          else if keyEqArr T andName then .andR rl cvC nP
+          else .none
+        | _ => .none
       | _ => .none
     | _ => .none
 
@@ -639,7 +632,7 @@ def hStructEtaHead {md : Mode} (ctx : FinalHEnv md) (a wtb : HExpr md) :
   | none => none
   | some hda =>
     match ctx.find? hda.name with
-    | some (.ctorInfo cvC nP nF) =>
+    | some (.ctorInfo cvC nP nF _ _) =>
       if Nat.beq spA.args.length (nP + nF) then
         let spW := hCollectAppSpineAcc wtb []
         match hExprAsConst? spW.fn with
@@ -878,6 +871,17 @@ inductive IotaPrepRes (md : Mode) where
 inductive AnnotPWRes (md : Mode) where
   | ok (pw : PropWhen) (cache : CheckCache md)
   | err
+
+/-- Flush accumulated `whnfLoopCached` chain keys into `cache.whnfC` when `out` has
+`fvarBoundLe depth out` (every key in `pend` satisfies `depth ≤ fvarBound p`). -/
+@[inline] def flushWhnfPend {md : Mode} (depth : Nat) (pend : List (HExpr md))
+    (out : HExpr md) (cache : CheckCache md) : CacheRes md :=
+  match pend with
+  | [] => .ok out cache
+  | _ :: _ =>
+    if HExpr.fvarBoundLe depth out then
+      .ok out (cache.storeWhnfChain pend out)
+    else .ok out cache
 
 /-! ## Cached core reduction, definitional equality, and io-grade inference -/
 
@@ -1245,14 +1249,12 @@ def defeqCoreCached {md : Mode} :
     else
       let k := HExpr.clampDepthPair depth a' b'
       if Nat.blt k depth then defeqCoreCached fuel ctx k pi a' b' cache
-      else if pi && !hExprQuickPair a' b' &&
-          proofFastIsYesFO (hProofFastPair ctx a' b') then
-        .ok true cache
       else
-        let propStep : CacheBoolRes md :=
-          if pi && !hExprQuickPair a' b' then propIrrelCached fuel ctx depth a' b' cache
-          else .ok false cache
-        match propStep with
+        let piRes : ProofFastResult :=
+          if pi && !hExprQuickPair a' b' then hProofFastPair ctx a' b' else .no
+        match (if proofFastIsYesFO piRes then CacheBoolRes.ok true cache
+               else if proofFastIsNoFO piRes then .ok false cache
+               else propIrrelCached fuel ctx depth a' b' cache) with
         | .err => .err
         | .ok true c1 => .ok true c1
         | .ok false c1 =>
@@ -1446,24 +1448,24 @@ def whnfCoreStepCached {md : Mode} :
         let sp := hCollectAppSpineArr e
         match sp.fn with
         | .lam _ _ _ _ _ =>
-          let args := hArrRevToList sp.argsRev
           if Nat.beq (HExpr.bvarBound e) 0 then
-            let bp := hPeelBetaNever sp.fn [] args
-            match bp.rest with
-            | [] =>
-              let ⟨e', c1⟩ := cache.instListClosedC bp.expr bp.subsRev 0
+            let bp := hPeelBetaNeverArr sp.fn sp.argsRev.size
+            let rem := sp.argsRev.size - bp.consumed
+            if Nat.beq rem 0 then
+              let ⟨e', c1⟩ := cache.instArrRevRangeC bp.expr sp.argsRev 0 bp.consumed 0
               if hExprIsLam e' then .ok e' c1
               else if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c1
               else .ok e' c1
-            | _ :: _ =>
-              if hExprIsLam bp.expr then
-                whnfBetaSpineCached fuel ctx cheap depth bp.expr bp.subsRev bp.rest cache
-              else
-                let ⟨h', c1⟩ := cache.instListClosedC bp.expr bp.subsRev 0
-                let ⟨e', c2⟩ := c1.mkAppNC h' bp.rest
-                if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c2
-                else .ok e' c2
-          else whnfBetaSpineCached fuel ctx cheap depth sp.fn [] args cache
+            else if hExprIsLam bp.expr then
+              let subsRev := hArrSliceToList sp.argsRev rem bp.consumed
+              let rest := hArrRevDropFwdToList sp.argsRev bp.consumed
+              whnfBetaSpineCached fuel ctx cheap depth bp.expr subsRev rest cache
+            else
+              let ⟨h', c1⟩ := cache.instArrRevRangeC bp.expr sp.argsRev rem bp.consumed 0
+              let ⟨e', c2⟩ := c1.mkAppNArrRevDropC h' sp.argsRev bp.consumed
+              if hExprNeedsWhnfCore e' then whnfCoreStepCached fuel ctx cheap depth e' c2
+              else .ok e' c2
+          else whnfBetaSpineCached fuel ctx cheap depth sp.fn [] (hArrRevToList sp.argsRev) cache
         | .const _ _ n us =>
           match hRecHeadArr ctx n us sp.argsRev with
           | none => .ok e cache
@@ -1474,10 +1476,10 @@ def whnfCoreStepCached {md : Mode} :
             | .ok (some r) c1 =>
               let need := h.majorIdx + 1
               if Nat.beq sp.argsRev.size need then
-                if hExprNeedsWhnfCore r then whnfCoreStepCached fuel ctx cheap depth r c1 else .ok r c1
+                if hExprNeedsWhnfCore r then whnfCoreCached fuel ctx cheap depth r c1 else .ok r c1
               else
                 let ⟨e', c2⟩ := c1.mkAppNArrRevDropC r sp.argsRev need
-                whnfCoreStepCached fuel ctx cheap depth e' c2
+                whnfCoreCached fuel ctx cheap depth e' c2
         | .proj _ _ _ _ _ =>
           match whnfCoreCached fuel ctx cheap depth sp.fn cache with
           | .err => .err
@@ -1564,10 +1566,10 @@ def whnfCoreStepCached {md : Mode} :
                     Nat.beq hd.levels.length entry.levelParams.length &&
                     entry.fireOk hd.levels then
                   match ctx.find? hd.name with
-                  | some (.ctorInfo cvC _ _) =>
+                  | some (.ctorInfo cvC nP nF _ sn) =>
                     let ctorArity := entry.numParams + entry.numFields
                     let okicStep : CacheBoolRes md :=
-                      if hSlotsNever cvC.type ctorArity then .ok true c2
+                      if sn && Nat.beq (nP + nF) ctorArity then .ok true c2
                       else
                         let (ctorTyInst, c2a) := constTyAtH cvC hd.levels c2
                         if hSlotsNever ctorTyInst ctorArity then .ok true c2a
@@ -1577,18 +1579,16 @@ def whnfCoreStepCached {md : Mode} :
                     | .err => .err
                     | .ok true c3 =>
                       let projOut := sp.argsRev.getD (entry.numFields - 1 - i) HExpr.dummy
-                      if hExprNeedsWhnfCore projOut then whnfCoreStepCached fuel ctx cheap depth projOut c3
+                      if hExprNeedsWhnfCore projOut then whnfCoreCached fuel ctx cheap depth projOut c3
                       else .ok projOut c3
                     | .ok false c3 => .ok e c3
                   | _ => .ok e c2
                 else .ok e c2
 termination_by structural fuel => fuel
 
-/-- Top-level memoized `whnfCore` probing `cache.whnfCoreC` at clamped depth `k`.
-Gated on O(1) `HExpr.hasLetProj`: when `cheap = true`, terms without projections run the
-full cached path directly (`0` cache-split tax on ~72% of terms), and projection-bearing
-terms probe full `whnfCoreC` first (100% sound under `RedCacheRel env`) before running
-a non-polluting cheap step. -/
+/-- Top-level memoized `whnfCore` probing `cache.whnfCoreC` (and `cache.whnfCoreCheapC` when
+`effCheap = true`) at clamped depth `k`. Under-applied recursors short-circuit before probing;
+cheap-mode and stuck `.proj` results are cached cleanly without polluting full `whnfCoreC`. -/
 def whnfCoreCached {md : Mode} :
     Nat → FinalHEnv md → Bool → Nat → HExpr md → CheckCache md → CacheRes md
   | 0, _, _, _, _, _ => .err
@@ -1603,7 +1603,7 @@ def whnfCoreCached {md : Mode} :
         | .lam _ _ _ _ _ | .proj _ _ _ _ _ | .letE _ _ _ _ _ _ | .bvar _ _ _ => true
         | .const _ _ n _ =>
           match ctx.find? n with
-          | some (.recInfo _ _ _ _) => true
+          | some (.recInfo _ mI _ _ _) => Nat.ble (mI + 1) (hNumArgs e)
           | _ => false
         | _ => false
       if !canStep then .ok e cache
@@ -1611,28 +1611,37 @@ def whnfCoreCached {md : Mode} :
         let effCheap := cheap && hHeadIsProj e
         let k := HExpr.fvarBound e
         if Nat.ble k depth then
-          match cache.whnfCoreC.get? e with
+          let hit? : Option (HExpr md) :=
+            match cache.whnfCoreC.get? e with
+            | some hit => some hit
+            | none => if effCheap then cache.whnfCoreCheapC.get? e else none
+          match hit? with
           | some hit => .ok hit cache
           | none =>
             match whnfCoreStepCached fuel ctx effCheap k e cache with
             | .err => .err
             | .ok out c1 =>
               if HExpr.fvarBoundLe k out then
-                if effCheap || hexprEqFO e out then .ok out c1
+                if effCheap then .ok out (c1.setWhnfCoreCheap e out)
+                else if hexprEqFO e out then .ok out c1
                 else .ok out (c1.setWhnfCore e out)
               else .err
         else whnfCoreStepCached fuel ctx effCheap depth e cache
     | .proj _ _ _ _ _ =>
       let k := HExpr.fvarBound e
       if Nat.ble k depth then
-        match cache.whnfCoreC.get? e with
+        let hit? : Option (HExpr md) :=
+          match cache.whnfCoreC.get? e with
+          | some hit => some hit
+          | none => if cheap then cache.whnfCoreCheapC.get? e else none
+        match hit? with
         | some hit => .ok hit cache
         | none =>
           match whnfCoreStepCached fuel ctx cheap k e cache with
           | .err => .err
           | .ok out c1 =>
             if HExpr.fvarBoundLe k out then
-              if cheap || hexprEqFO e out then .ok out c1
+              if cheap then .ok out (c1.setWhnfCoreCheap e out)
               else .ok out (c1.setWhnfCore e out)
             else .err
       else whnfCoreStepCached fuel ctx cheap depth e cache
@@ -1853,53 +1862,50 @@ def proofIrrelCached {md : Mode} :
                   else .ok false c4
 termination_by structural fuel => fuel
 
-/-- Cached `propIrrel` with 1-pass `hProofFastPair` and O(1) `hTypeSortPW` early reject. -/
+/-- Cached `propIrrel` slow path (called by `defeqCoreCached` after `hProofFastPair` returned `.slow`)
+with O(1) `hTypeSortPW` early reject. -/
 def propIrrelCached {md : Mode} :
     Nat → FinalHEnv md → Nat → HExpr md → HExpr md → CheckCache md → CacheBoolRes md
   | 0, _, _, _, _, _ => .err
   | fuel + 1, ctx, depth, a, b, cache =>
-    match hProofFastPair ctx a b with
-    | .no => .ok false cache
-    | .yes => .ok true cache
-    | .slow =>
-      match inferIOCached fuel ctx depth a cache with
-      | .err => .err
-      | .ok ta c1 =>
-        let maybePropA : Bool :=
-          match hTypeSortPW ctx ta with
-          | some pw => pwIsPropFO pw
-          | none => true
-        if !maybePropA then .ok false c1
-        else
-          match inferIOCached fuel ctx depth ta c1 with
+    match inferIOCached fuel ctx depth a cache with
+    | .err => .err
+    | .ok ta c1 =>
+      let maybePropA : Bool :=
+        match hTypeSortPW ctx ta with
+        | some pw => pwIsPropFO pw
+        | none => true
+      if !maybePropA then .ok false c1
+      else
+        match inferIOCached fuel ctx depth ta c1 with
+        | .err => .err
+        | .ok tta c2 =>
+          match whnfCached fuel ctx depth tta c2 with
           | .err => .err
-          | .ok tta c2 =>
-            match whnfCached fuel ctx depth tta c2 with
-            | .err => .err
-            | .ok wa c3 =>
-              match hExprAsSort? wa with
-              | none => .ok false c3
-              | some uT =>
-                if Level.isAlwaysZero uT then
-                  match inferIOCached fuel ctx depth b c3 with
-                  | .err => .err
-                  | .ok tb c4 =>
-                    let maybePropB : Bool :=
-                      match hTypeSortPW ctx tb with
-                      | some pw => pwIsPropFO pw
-                      | none => true
-                    if !maybePropB then .ok false c4
-                    else
-                      match inferIOCached fuel ctx depth tb c4 with
+          | .ok wa c3 =>
+            match hExprAsSort? wa with
+            | none => .ok false c3
+            | some uT =>
+              if Level.isAlwaysZero uT then
+                match inferIOCached fuel ctx depth b c3 with
+                | .err => .err
+                | .ok tb c4 =>
+                  let maybePropB : Bool :=
+                    match hTypeSortPW ctx tb with
+                    | some pw => pwIsPropFO pw
+                    | none => true
+                  if !maybePropB then .ok false c4
+                  else
+                    match inferIOCached fuel ctx depth tb c4 with
+                    | .err => .err
+                    | .ok ttb c5 =>
+                      match whnfCached fuel ctx depth ttb c5 with
                       | .err => .err
-                      | .ok ttb c5 =>
-                        match whnfCached fuel ctx depth ttb c5 with
-                        | .err => .err
-                        | .ok wb c6 =>
-                          match hExprAsSort? wb with
-                          | none => .ok false c6
-                          | some vT => .ok (Level.isAlwaysZero vT) c6
-                else .ok false c3
+                      | .ok wb c6 =>
+                        match hExprAsSort? wb with
+                        | none => .ok false c6
+                        | some vT => .ok (Level.isAlwaysZero vT) c6
+              else .ok false c3
 termination_by structural fuel => fuel
 
 /-- Cached `stuckIrrel` (structEta both ways, structUnit, proofIrrel). -/
@@ -2001,30 +2007,31 @@ def defeqStuckCached {md : Mode} :
     | .irrel => stuckIrrelCached fuel ctx depth a' b' cache
 termination_by structural fuel => fuel
 
-/-- Non-inserting weak-head normalizer loop so intermediate delta/Nat steps never
-pollute `cache.whnfC` (still probes `whnfC` on intermediate redexes for sharing hits). -/
+/-- Tail-recursive weak-head normalizer loop accumulating intermediate delta/Nat chain keys
+in `pend` and flushing them into `cache.whnfC` via `flushWhnfPend` upon exit (avoiding
+re-walking deep delta chains while keeping stack usage O(1)). -/
 def whnfLoopCached {md : Mode} :
-    Nat → FinalHEnv md → Nat → HExpr md → CheckCache md → CacheRes md
-  | 0, _, _, _, _ => .err
-  | fuel + 1, ctx, depth, e, cache =>
+    Nat → FinalHEnv md → Nat → List (HExpr md) → HExpr md → CheckCache md → CacheRes md
+  | 0, _, _, _, _, _ => .err
+  | fuel + 1, ctx, depth, pend, e, cache =>
     match hClassifyWhnfKind e with
-    | .val => .ok e cache
+    | .val => flushWhnfPend depth pend e cache
     | .err => .err
     | .constHead =>
       match cache.whnfC.get? e with
-      | some hit => .ok hit cache
+      | some hit => flushWhnfPend depth pend hit cache
       | none =>
         let (uOpt, c1) := hUnfoldConstHead ctx e cache
         match uOpt with
-        | some e₂ => whnfLoopCached fuel ctx 0 e₂ c1
-        | none => .ok e c1
+        | some e₂ => whnfLoopCached fuel ctx 0 (e :: pend) e₂ c1
+        | none => flushWhnfPend depth pend e c1
     | .redex =>
       let k := HExpr.fvarBound e
       let inScope := Nat.ble k depth
       let effDepth := if inScope then k else depth
       let hit? : Option (HExpr md) := if inScope then cache.whnfC.get? e else none
       match hit? with
-      | some hit => .ok hit cache
+      | some hit => flushWhnfPend depth pend hit cache
       | none =>
         match whnfCoreCached fuel ctx false effDepth e cache with
         | .err => .err
@@ -2035,18 +2042,23 @@ def whnfLoopCached {md : Mode} :
           match natStep with
           | .err => .err
           | .ok (some e₂) c2 =>
-            if hExprIsLit e₂ then .ok e₂ c2
-            else whnfLoopCached fuel ctx effDepth e₂ c2
+            let pend' := if inScope then e :: pend else pend
+            if hExprIsLit e₂ then flushWhnfPend effDepth pend' e₂ c2
+            else whnfLoopCached fuel ctx effDepth pend' e₂ c2
           | .ok none c2 =>
             let (uOpt, c2a) := hUnfoldDefinition ctx e₁ c2
             match uOpt with
-            | some e₂ => whnfLoopCached fuel ctx effDepth e₂ c2a
-            | none => .ok e₁ c2a
+            | some e₂ =>
+              let pend' := if inScope then e :: pend else pend
+              whnfLoopCached fuel ctx effDepth pend' e₂ c2a
+            | none =>
+              let pend' := if inScope && !hexprEqFO e e₁ then e :: pend else pend
+              flushWhnfPend effDepth pend' e₁ c2a
 termination_by structural fuel => fuel
 
 /-- Top-level memoized `whnf` probing `cache.whnfC` at clamped depth `k`.
-Delegates intermediate delta/Nat iterations to `whnfLoopCached` so only the top-level
-entry `e ↦ out` (when changed) is inserted into `whnfC`. -/
+Delegates intermediate delta/Nat iterations to `whnfLoopCached` which stores the
+entire intermediate chain via `storeWhnfChain`, while storing `e ↦ out` at the root. -/
 def whnfCached {md : Mode} :
     Nat → FinalHEnv md → Nat → HExpr md → CheckCache md → CacheRes md
   | 0, _, _, _, _ => .err
@@ -2061,7 +2073,7 @@ def whnfCached {md : Mode} :
         let (uOpt, c1) := hUnfoldConstHead ctx e cache
         match uOpt with
         | some e₂ =>
-          match whnfLoopCached fuel ctx 0 e₂ c1 with
+          match whnfLoopCached fuel ctx 0 [] e₂ c1 with
           | .err => .err
           | .ok out c2 =>
             if !HExpr.hasFvar out then
@@ -2088,7 +2100,7 @@ def whnfCached {md : Mode} :
                   .ok e₂ (c2.setWhnf e e₂)
                 else .err
               else
-                match whnfLoopCached fuel ctx k e₂ c2 with
+                match whnfLoopCached fuel ctx k [] e₂ c2 with
                 | .err => .err
                 | .ok out c3 =>
                   if HExpr.fvarBoundLe k out then
@@ -2098,7 +2110,7 @@ def whnfCached {md : Mode} :
               let (uOpt, c2a) := hUnfoldDefinition ctx e₁ c2
               match uOpt with
               | some e₂ =>
-                match whnfLoopCached fuel ctx k e₂ c2a with
+                match whnfLoopCached fuel ctx k [] e₂ c2a with
                 | .err => .err
                 | .ok out c3 =>
                   if HExpr.fvarBoundLe k out then
@@ -2109,7 +2121,7 @@ def whnfCached {md : Mode} :
                   if hexprEqFO e e₁ then .ok e₁ c2a
                   else .ok e₁ (c2a.setWhnf e e₁)
                 else .err
-      else whnfLoopCached fuel ctx depth e cache
+      else whnfLoopCached fuel ctx depth [] e cache
 termination_by structural fuel => fuel
 
 /-- Delayed-substitution telescope spine certification (`iotaCerts`). -/
@@ -2153,7 +2165,7 @@ def structEtaProjCertsCached {md : Mode} :
     | [] => .ok true cache
     | i :: rest =>
       match ctx.find? (projFnName T i) with
-      | some (.recInfo cv _ _ _) =>
+      | some (.recInfo cv _ _ _ _) =>
         if natListEqFO cv.levelParams lpsT && hStripPis (targs.length + 1) cv.type then
           let (recTy, c0) := constTyAtH cv us' cache
           match iotaCertsSpineCached fuel ctx depth false recTy [] (targs ++ [b]) c0 with
@@ -3416,9 +3428,9 @@ def hConstsResolveAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
   if hIsSmallMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, c⟩
   else
     match c with
-    | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+    | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
       match hConstsResolveAtMemoGo ctx limit 0 natOk strOk e sm.bump with
-      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
+      | ⟨ok, sm'⟩ => ⟨ok, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm', ic⟩⟩
 
 def hAllExprsResolveAt {md : Mode} (ctx : FinalHEnv md) (limit : Nat) : List (HExpr md) → Bool
   | [] => true
@@ -3563,25 +3575,25 @@ def hStdAxiomOk {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (cvA : ConstantVa
        match ci with
        | .indInfo cvI _ => constantValMatchesPinFO cvI.toConstantVal iffA.toConstantVal
        | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-       | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false) &&
+       | .ctorInfo _ _ _ _ _ => false | .recInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     (match ctx.indexedFind? limit iffIntroName with
      | none => false
      | some ci =>
        match ci with
-       | .ctorInfo cvIi nP nF =>
+       | .ctorInfo cvIi nP nF _ _ =>
          Nat.beq nP 2 && Nat.beq nF 2 &&
            constantValMatchesPinFO cvIi.toConstantVal iffIntroA.toConstantVal
        | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-       | .indInfo _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false) &&
+       | .indInfo _ _ => false | .recInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     (match ctx.indexedFind? limit iffRecName with
      | none => false
      | some ci =>
        match ci with
-       | .recInfo cvIr mI rP _ =>
+       | .recInfo cvIr mI rP _ _ =>
          Nat.beq mI 4 && Nat.beq rP 4 &&
            constantValMatchesPinFO cvIr.toConstantVal iffRecA.toConstantVal
        | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-       | .indInfo _ _ => false | .ctorInfo _ _ _ => false | .projInfo _ => false) &&
+       | .indInfo _ _ => false | .ctorInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     constantValMatchesPinFO cvA propextA
   else if keyEqArr cvA.name choiceName then
     (match ctx.indexedFind? limit nonemptyName with
@@ -3590,25 +3602,25 @@ def hStdAxiomOk {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (cvA : ConstantVa
        match ci with
        | .indInfo cvN _ => constantValMatchesPinFO cvN.toConstantVal nonemptyA.toConstantVal
        | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-       | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false) &&
+       | .ctorInfo _ _ _ _ _ => false | .recInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     (match ctx.indexedFind? limit nonemptyIntroName with
      | none => false
      | some ci =>
        match ci with
-       | .ctorInfo cvNi nP nF =>
+       | .ctorInfo cvNi nP nF _ _ =>
          Nat.beq nP 1 && Nat.beq nF 1 &&
            constantValMatchesPinFO cvNi.toConstantVal nonemptyIntroA.toConstantVal
        | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-       | .indInfo _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false) &&
+       | .indInfo _ _ => false | .recInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     (match ctx.indexedFind? limit nonemptyRecName with
      | none => false
      | some ci =>
        match ci with
-       | .recInfo cvNr mI rP _ =>
+       | .recInfo cvNr mI rP _ _ =>
          Nat.beq mI 3 && Nat.beq rP 3 &&
            constantValMatchesPinFO cvNr.toConstantVal nonemptyRecA.toConstantVal
        | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-       | .indInfo _ _ => false | .ctorInfo _ _ _ => false | .projInfo _ => false) &&
+       | .indInfo _ _ => false | .ctorInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     constantValMatchesPinFO cvA choiceA
   else false
 
@@ -3652,7 +3664,7 @@ def hNatOpStoredOk {md : Mode} (ctx : FinalHEnv md) (limit : Nat) (n : Key md) :
     match ci with
     | .defnInfo cv _ _ => cv.levelParams.isEmpty && hNatOpTyPinned ctx limit n cv.type
     | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
-    | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+    | .ctorInfo _ _ _ _ _ => false | .recInfo _ _ _ _ _ => false | .projInfo _ => false
 
 def hAllNatOpDefsEmpty {md : Mode} (ctx : FinalHEnv md) (limit : Nat) : List (Key md) → Bool
   | [] => true
@@ -3663,7 +3675,7 @@ def hAllNatOpDefsEmpty {md : Mode} (ctx : FinalHEnv md) (limit : Nat) : List (Ke
        match ci with
        | .defnInfo cv _ _ => cv.levelParams.isEmpty
        | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
-       | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false) &&
+       | .ctorInfo _ _ _ _ _ => false | .recInfo _ _ _ _ _ => false | .projInfo _ => false) &&
     hAllNatOpDefsEmpty ctx limit rest
 
 def hAllNatOpStoredOk {md : Mode} (ctx : FinalHEnv md) (limit : Nat) : List (Key md) → Bool
@@ -3718,15 +3730,16 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : LiftCache md :=
     mask   := UInt32.ofNat (cap - 1)
     clock  := (0 : UInt32) }
 
-/-- O(1) shallow tag/param hash for `Level` (zero recursion; uses `mixHash`). -/
+/-- O(1) shallow tag/param hash for `Level` (zero recursion; uses `mixHash` + full-limb `hHashNat`). -/
 def levelShallowHash : Level → UInt64
   | .zero => (17 : UInt64)
   | .succ _ => (19 : UInt64)
   | .max _ _ => (23 : UInt64)
   | .imax _ _ => (29 : UInt64)
-  | .param n => mixHash (31 : UInt64) (UInt64.ofNat n)
+  | .param n => mixHash (31 : UInt64) (hHashNat n)
 
-/-- Depth-0 O(1) structural hash for raw `Expr md` (never walks `.fvar` type annotations). -/
+/-- Depth-0 O(1) structural hash for raw `Expr md` (never walks `.fvar` type annotations;
+uses uncapped full-limb `hHashNat` for `.lit (.natVal n)` so `k * 2^64` literals never collide). -/
 def exprShallowHash0 {md : Mode} : Expr md → UInt64
   | .bvar i => mixHash (3 : UInt64) (UInt64.ofNat i)
   | .fvar idx _ => mixHash (5 : UInt64) (UInt64.ofNat idx)
@@ -3736,7 +3749,7 @@ def exprShallowHash0 {md : Mode} : Expr md → UInt64
       | [] => (13 : UInt64)
       | u :: _ => levelShallowHash u
     mixHash (11 : UInt64) (mixHash (hHashKey n) uh)
-  | .lit (.natVal n) => mixHash (31 : UInt64) (UInt64.ofNat n)
+  | .lit (.natVal n) => mixHash (31 : UInt64) (hHashNat n)
   | .lit (.strVal s) => mixHash (33 : UInt64) (hHashString s)
   | .app _ _ => (17 : UInt64)
   | .lam _ _ _ => (19 : UInt64)
@@ -3929,9 +3942,9 @@ def hOfExprMemoIC {md : Mode} :
 @[inline] def hLiftExprIC {md : Mode} (e : Expr md) (lc : LiftCache md) (c : CheckCache md) :
     HExpr md × LiftCache md × CheckCache md :=
   match c with
-  | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+  | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
     let (h, lc1, ic1) := hOfExprMemoIC e lc ic
-    (h, lc1, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic1⟩)
+    (h, lc1, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic1⟩)
 
 /-- 4-way set-associative `HExpr → Expr` unlifter memo (O(DAG) `toExpr` on shared DAGs,
 zero `Std.HashMap`, sound unconditionally by `hexprEqFO_sound`). -/
@@ -4111,11 +4124,11 @@ def hLiftConstInfoMemo {md : Mode} (ci : ConstantInfo md) (lc : LiftCache md) :
     (.indInfo ⟨cv.name, cv.levelParams, t⟩ nP, lc1)
   | .ctorInfo cv nP nF =>
     let (t, lc1) := hOfExprMemo cv.type lc
-    (.ctorInfo ⟨cv.name, cv.levelParams, t⟩ nP nF, lc1)
+    (.ctorInfo ⟨cv.name, cv.levelParams, t⟩ nP nF (hCtorInduct? t) (hSlotsNever t (nP + nF)), lc1)
   | .recInfo cv mI rP rules =>
     let (t, lc1) := hOfExprMemo cv.type lc
     let (rs, lc2) := hLiftRecRulesMemo rules lc1
-    (.recInfo ⟨cv.name, cv.levelParams, t⟩ mI rP rs, lc2)
+    (.recInfo ⟨cv.name, cv.levelParams, t⟩ mI rP rs (hRecRulesIsK rs), lc2)
   | .projInfo tbl =>
     let init := ((Array.emptyWithCapacity tbl.bodies.size).push HExpr.dummy).pop
     let (bs, lc1) := hLiftProjBodiesMemo tbl.bodies tbl.bodies.size 0 init lc
@@ -4357,13 +4370,13 @@ def hIndShapeBlockResolveC {md : Mode} (ctx : FinalHEnv md) (limit : Nat)
     | .indInfo cv _ | .ctorInfo cv _ _ =>
       let (tyH, lc1, c1) := hLiftExprIC cv.type lc cache
       match c1 with
-      | ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
+      | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
         match hConstsResolveShapeMemoGo ctx limit 0 formers tyH sm.bump with
         | ⟨false, sm1⟩ =>
-          (false, ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm1, ic⟩, lc1)
+          (false, ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm1, ic⟩, lc1)
         | ⟨true, sm1⟩ =>
           hIndShapeBlockResolveC ctx limit formers rest
-            ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm1, ic⟩ lc1
+            ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm1, ic⟩ lc1
     | .axiomInfo _ | .defnInfo _ _ _ | .thmInfo _ _ | .recInfo _ _ _ _ | .projInfo _ =>
       hIndShapeBlockResolveC ctx limit formers rest cache lc
 
@@ -4489,7 +4502,10 @@ def checkBlockWithTrie {md : Mode} (trie₀ : FinalTrie md) (block : List (Const
 
 /-- State threaded through `checkDeclNative` / `checkDeclsNativeBatch`.
 `ctx` is read-only after prelude capability flags settle (`mprotect(PROT_READ)` safe!).
-`indTrie` is a persistent O(1)-overlay `FinalTrie` agreeing with `env`, eliminating `mkTrieOfEnv`. -/
+`indTrie` is a persistent O(1)-overlay `FinalTrie` agreeing with `env`, eliminating `mkTrieOfEnv`.
+`arena` is the live `DualArena` separating long-lived persistent environment terms
+(`envLevels`, `envExprs`) from ephemeral per-decl scratch allocations (`locLevels`,
+`locExprs`) reset in `O(1)` at every declaration boundary via `DualArena.resetLocal`. -/
 structure CachedCheckState (md : Mode) where
   ctx     : FinalHEnv md
   limit   : Nat
@@ -4498,6 +4514,7 @@ structure CachedCheckState (md : Mode) where
   cache   : CheckCache md
   lc      : LiftCache md := LiftCache.empty 16384
   uc      : UnliftCache md := UnliftCache.empty 16384
+  arena   : DualArena md := DualArena.ofEmpty 128
 
 def installBasisDeclH {md : Mode} (ctx : FinalHEnv md)
     (st : Nat × Env md × FinalTrie md) (ci : ConstantInfo md) :
@@ -4521,7 +4538,7 @@ def installBasisListH {md : Mode} (ctx : FinalHEnv md) :
 def checkBasisDeclCached {md : Mode} (st : CachedCheckState md) (kind : BasisKind) :
     SilentM md (CachedCheckState md) :=
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
     let res : SilentM md (Nat × Env md × FinalTrie md) :=
       if basisKindIsQuotFO kind then
         if hOptIsEqA (ctx.indexedFind? limit eqName) then
@@ -4531,17 +4548,26 @@ def checkBasisDeclCached {md : Mode} (st : CachedCheckState md) (kind : BasisKin
     match res with
     | .error _ => .error ()
     | .ok (limit', env', indTrie') =>
-      .ok ⟨ctx.refreshCaps limit', limit', env', indTrie', cache, lc, uc⟩
+      .ok ⟨ctx.refreshCaps limit', limit', env', indTrie', cache, lc, uc, arena⟩
+
+/-- Thread `arena`'s ephemeral local overlay through a declaration check by interning
+the declaration's scratch `HExpr` into `locExprs`/`locLevels` and resetting the local
+overlay in `O(1)` at the declaration boundary (preserving persistent `envLevels`/`envExprs`). -/
+@[inline] def DualArena.cycleDeclScratch {md : Mode} (arena : DualArena md)
+    (h : HExpr md) : DualArena md :=
+  (arena.internHExprDirect h).1.resetLocal
 
 /-- Check one declaration against immortal read-only `st.ctx` (`FinalHEnv`) while keeping
-thread-local `st.cache` warm across declarations. -/
+thread-local flat `.packed` `st.cache` warm (bounded by `bumpIntern`) and cycling
+`st.arena`'s ephemeral local overlay through each declaration's terms with `O(1)` `resetLocal`. -/
 def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if !declAnchorOkFO d then .error ()
   else
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
   let cache := cache.bumpIntern
+  let arena := arena.resetLocal
   match d with
   | .defnDecl cv value hint =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4549,6 +4575,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         let (valH, lc2, c1i) := hLiftExprIC value lc1 c1
         if !HExpr.looseBVarsBounded 0 valH then .error ()
         else if HExpr.hasFvar valH then .error ()
@@ -4596,9 +4623,9 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
                       if keyListContainsFO natDivModNames cv'.name then
                         match checkDivModEvidenceCached fuel preAnnotated ev ctx ctx indTrie limit limit2
                             cv'.name jv c5 with
-                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2⟩
+                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2, arena⟩
                         | .error _ => .error ()
-                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2⟩
+                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2, arena⟩
                 | _ => .error ()
   | .thmDecl cv value =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4606,6 +4633,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         match inferCached fuel ctx 0 tyH' c1 with
         | .err => .error ()
         | .ok stype c2 =>
@@ -4638,7 +4666,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
                         match hSlotAdvance? ctx limit ci with
                         | some limit' =>
                           .ok ⟨ctx.refreshCaps limit', limit', ⟨ci :: env.consts⟩,
-                               indTrie.overlay ci, c6, lc2, uc2⟩
+                               indTrie.overlay ci, c6, lc2, uc2, arena⟩
                         | none => .error ()
                       | _ => .error ()
   | .opaqueDecl cv value =>
@@ -4652,7 +4680,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
           else if !hAllLevelParamsDefined cv.levelParams valH then .error ()
           else
             match checkConstantValCached fuel preAnnotated ctx limit cv cache lc1 uc with
-            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1⟩
+            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1, arena⟩
             | .error _ => .error ()
       else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then .error ()
@@ -4683,18 +4711,18 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
                   match hSlotAdvance? ctx limit ci with
                   | some limit' =>
                     .ok ⟨ctx.refreshCaps limit', limit', ⟨ci :: env.consts⟩,
-                         indTrie.overlay ci, c4, lc2, uc1⟩
+                         indTrie.overlay ci, c4, lc2, uc1, arena⟩
                   | none => .error ()
                 | _ => .error ()
   | .axiomDecl cv =>
     if keyEqArr cv.name quotSoundName then
-      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ else .error ()
+      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then
       if (anchorMismatch?FO cv).isNone then
         if (ctx.indexedFind? limit cv.name).isSome then .error ()
         else if keyIsTrustCompilerFO cv.name then
           match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
-          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
           | .error _ => .error ()
         else if !natListNodupFO cv.levelParams then .error ()
         else
@@ -4702,7 +4730,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
           if !HExpr.looseBVarsBounded 0 tyH then .error ()
           else if HExpr.hasFvar tyH then .error ()
           else if !hAllLevelParamsDefined cv.levelParams tyH then .error ()
-          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc⟩
+          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc, arena⟩
       else .error ()
     else if keyIsCompilerTrustOpaqueFO cv.name then .error ()
     else
@@ -4714,18 +4742,18 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
           match hSlotAdvance? ctx limit ci with
           | some limit' =>
             .ok ⟨ctx.refreshCaps limit', limit', ⟨ci :: env.consts⟩,
-                 indTrie.overlay ci, c1, lc1, uc1⟩
+                 indTrie.overlay ci, c1, lc1, uc1, arena⟩
           | none => .error ()
         else if keyEqArr cvA.name propextName || keyEqArr cvA.name choiceName then .error ()
-        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
         else .error ()
-  | .basisDecl kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ kind
+  | .basisDecl kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ kind
   | .indDecl block nP =>
     let (shapeOk, cache0, lc0) := hIndShapeOkC ctx limit block cache lc
     if !shapeOk then .error ()
     else
       match basisPinHitFO block with
-      | some kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ kind
+      | some kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena⟩ kind
       | none =>
         if indParamsOkFO nP block then
           let res : SilentM md (List (ConstantInfo md)) :=
@@ -4741,15 +4769,15 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
               | some limit' =>
                 if hAddedRecCtorsOk ctx limit' added then
                   let indTrie' := overlayListChrono indTrie added.reverse
-                  .ok ⟨ctx.refreshCaps limit', limit', ⟨added ++ env.consts⟩, indTrie', cache0, lc0, uc⟩
+                  .ok ⟨ctx.refreshCaps limit', limit', ⟨added ++ env.consts⟩, indTrie', cache0, lc0, uc, arena⟩
                 else .error ()
               | none => .error ()
         else .error ()
   | .quotDecl k cv =>
     if quotPinHitFO k cv then
       match k with
-      | .type => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ .quotK
-      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+      | .type => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ .quotK
+      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
     else .error ()
 
 /-- Phase-B batch loop checking `ds` sequentially against immortal `st.ctx`, keeping
@@ -4773,7 +4801,8 @@ def checkDeclsNativeFrom {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Ev
   if !hAddedRecCtorsOk ctx0 lim0 env₀.consts then .error ()
   else
     let st0 : CachedCheckState md :=
-      ⟨ctx0, lim0, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty⟩
+      ⟨ctx0, lim0, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty,
+       DualArena.ofEmpty 128⟩
     match checkDeclsNativeBatch fuel preAnnotated ev st0 ds with
     | .error _ => .error ()
     | .ok st' =>
@@ -4803,26 +4832,28 @@ def seqInstallList {md : Mode} :
 def seqInstallBasis {md : Mode} (st : CachedCheckState md) (kind : BasisKind) :
     SilentM md (CachedCheckState md) :=
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
     let okQuot := !basisKindIsQuotFO kind || hOptIsEqA (ctx.indexedFind? limit eqName)
     if !okQuot then .error ()
     else
       match seqInstallList ctx limit env indTrie lc kind.declsA with
       | .error _ => .error ()
       | .ok (ctx', limit', env', indTrie', lc') =>
-        .ok ⟨ctx', limit', env', indTrie', cache, lc', uc⟩
+        .ok ⟨ctx', limit', env', indTrie', cache, lc', uc, arena⟩
 
 /-- Sequential incremental declaration checker: checks `d` via `Native`, inserts the
 newly checked `HConstInfo` directly into `st.ctx` (no upfront `planned` list required!),
-and preserves `st.cache` warm across declarations (`CacheOk` weakens monotonically by `EnvExt`!). -/
+preserves flat `.packed` `st.cache` warm (bounded by `bumpIntern`), and resets
+`st.arena`'s ephemeral local overlay in `O(1)` per declaration. -/
 def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if Nat.ble 1073741823 st.limit then .error ()
   else if !declAnchorOkFO d then .error ()
   else
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
   let cache := cache.bumpIntern
+  let arena := arena.resetLocal
   match d with
   | .defnDecl cv value hint =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4830,6 +4861,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         let (valH, lc2, c1i) := hLiftExprIC value lc1 c1
         if !HExpr.looseBVarsBounded 0 valH then .error ()
         else if HExpr.hasFvar valH then .error ()
@@ -4858,7 +4890,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                   -- Fast path for 99.998% of definitions: `ctx` is dead after `insertSlot` (RC=1, zero KeyTable copy!).
                   if !(keyListContainsFO natOpNames cv'.name || keyListContainsFO natDivModNames cv'.name) then
                     let ctx2 := (ctx.insertSlot (UInt32.ofNat limit2) hci).refreshCaps limit2
-                    .ok ⟨ctx2, limit2, env2, indTrie2, c4, lc2, uc2⟩
+                    .ok ⟨ctx2, limit2, env2, indTrie2, c4, lc2, uc2, arena⟩
                   else
                     let ctx2 := (ctx.insertSlot (UInt32.ofNat limit2) hci).refreshCaps limit2
                     let natStep : SilentM md (CheckCache md) :=
@@ -4881,9 +4913,9 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                       if keyListContainsFO natDivModNames cv'.name then
                         match checkDivModEvidenceCached fuel preAnnotated ev ctx ctx2 indTrie limit limit2
                             cv'.name jv c5 with
-                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2⟩
+                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2, arena⟩
                         | .error _ => .error ()
-                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2⟩
+                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2, arena⟩
                 | _ => .error ()
   | .thmDecl cv value =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4891,6 +4923,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         match inferCached fuel ctx 0 tyH' c1 with
         | .err => .error ()
         | .ok stype c2 =>
@@ -4923,7 +4956,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                         let hci : HConstInfo md := .thmInfo ⟨cv'.name, cv'.levelParams, tyH'⟩ jvH
                         let limit' := limit + 1
                         let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                        .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c6, lc2, uc2⟩
+                        .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c6, lc2, uc2, arena⟩
                       | _ => .error ()
   | .opaqueDecl cv value =>
     if keyIsCompilerTrustOpaqueFO cv.name then
@@ -4936,7 +4969,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
           else if !hAllLevelParamsDefined cv.levelParams valH then .error ()
           else
             match checkConstantValCached fuel preAnnotated ctx limit cv cache lc1 uc with
-            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1⟩
+            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1, arena⟩
             | .error _ => .error ()
       else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then .error ()
@@ -4967,17 +5000,17 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                   let hci : HConstInfo md := .axiomInfo ⟨cv'.name, cv'.levelParams, tyH'⟩
                   let limit' := limit + 1
                   let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                  .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c4, lc2, uc1⟩
+                  .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c4, lc2, uc1, arena⟩
                 | _ => .error ()
   | .axiomDecl cv =>
     if keyEqArr cv.name quotSoundName then
-      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ else .error ()
+      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then
       if (anchorMismatch?FO cv).isNone then
         if (ctx.indexedFind? limit cv.name).isSome then .error ()
         else if keyIsTrustCompilerFO cv.name then
           match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
-          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
           | .error _ => .error ()
         else if !natListNodupFO cv.levelParams then .error ()
         else
@@ -4985,7 +5018,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
           if !HExpr.looseBVarsBounded 0 tyH then .error ()
           else if HExpr.hasFvar tyH then .error ()
           else if !hAllLevelParamsDefined cv.levelParams tyH then .error ()
-          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc⟩
+          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc, arena⟩
       else .error ()
     else if keyIsCompilerTrustOpaqueFO cv.name then .error ()
     else
@@ -4997,17 +5030,17 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
           let hci : HConstInfo md := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
           let limit' := limit + 1
           let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-          .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c1, lc1, uc1⟩
+          .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c1, lc1, uc1, arena⟩
         else if keyEqArr cvA.name propextName || keyEqArr cvA.name choiceName then .error ()
-        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
         else .error ()
-  | .basisDecl kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ kind
+  | .basisDecl kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ kind
   | .indDecl block nP =>
     let (shapeOk, cache0, lc0) := hIndShapeOkC ctx limit block cache lc
     if !shapeOk then .error ()
     else
       match basisPinHitFO block with
-      | some kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ kind
+      | some kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena⟩ kind
       | none =>
         if indParamsOkFO nP block then
           match blockParts?FO nP block with
@@ -5021,15 +5054,15 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                 | .error _ => .error ()
                 | .ok (ctx', limit', env', indTrie', lc') =>
                   if hAddedRecCtorsOk ctx' limit' added then
-                    .ok ⟨ctx', limit', env', indTrie', cache0, lc', uc⟩
+                    .ok ⟨ctx', limit', env', indTrie', cache0, lc', uc, arena⟩
                   else .error ()
           | none => .error ()
         else .error ()
   | .quotDecl k cv =>
     if quotPinHitFO k cv then
       match k with
-      | .type => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ .quotK
-      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+      | .type => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ .quotK
+      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
     else .error ()
 
 def checkDeclsNativeSeqLoop {md : Mode} (fuel : Nat) (preAnnotated : Bool)
@@ -5046,7 +5079,7 @@ def checkDeclsNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evi
     (ds : List (Declaration md)) : SilentM md (Env md) :=
   let st0 : CachedCheckState md :=
     ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
-     LiftCache.empty 65536, UnliftCache.empty 65536⟩
+     LiftCache.empty 65536, UnliftCache.empty 65536, DualArena.ofEmpty 128⟩
   match checkDeclsNativeSeqLoop fuel preAnnotated ev st0 ds with
   | .error _ => .error ()
   | .ok st' => .ok st'.env

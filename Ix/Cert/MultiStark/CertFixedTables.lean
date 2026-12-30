@@ -14,14 +14,14 @@ function circuits of `cert.plan` and the lowered fixed tables of `fixedMapsOf bc
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 theorem formalKeyOfCert_fixedTableSem {id : String → Except String Nat}
     {cert : IxVM_A.CompiledCert id} {ex : Execution.Export IxVM_A.F} {key : Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys) :
     ∃ fixedMaps, fixedMapsOf (certBytecode cert ex) = .ok fixedMaps ∧
-      (key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys
+      (key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys
           (FixedTables.fixedTrace sys
             (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables)] ∨
         (key.preprocessedCommit = none ∧
@@ -38,11 +38,11 @@ theorem formalKeyOfCert_fixedTableSem {id : String → Except String Nat}
 root of `T`. -/
 theorem formalKeyOfCert_fixedTableSem_of_isSome {id : String → Except String Nat}
     {cert : IxVM_A.CompiledCert id} {ex : Execution.Export IxVM_A.F} {key : Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
     (hc : key.preprocessedCommit.isSome = true) :
     ∃ fixedMaps, fixedMapsOf (certBytecode cert ex) = .ok fixedMaps ∧
-      key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys
+      key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys
           (FixedTables.fixedTrace sys
             (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables)] ∧
       FixedTableSem sys

@@ -28,8 +28,8 @@ set_option linter.unusedSimpArgs false
 
 /-- `se_addr_in` by its own induction. -/
 theorem rs_addr_in (N : Nat) :
-    ∀ {ap xs r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {a : Bytes.Address}
-      {ms : List Bytes.Address},
+    ∀ {ap xs r : SourceValue F} {h h' : Heap F} {calls : List (Call F)} {a : Address64}
+      {ms : List Address64},
       calls.length < N → ObsFn W "KernelWhnf::se_addr_in" [ap, xs] h r h' calls →
       RepAddr h a ap → RepList addrListEnum RepAddr h ms xs →
       r = .field (if a ∈ ms then 1 else 0) ∧ h' = h := by
@@ -44,7 +44,7 @@ theorem rs_addr_in (N : Nat) :
     · obtain rfl := RepList.nil_of_load hms ld12
       exact ⟨by simp [he20], he21⟩
     · obtain ⟨b, ms', rfl, hb, -⟩ := RepList.cons_of_load hms ld12
-      obtain ⟨hr1, rfl⟩ := Lib.address_eq_spec ev54 ha hb
+      obtain ⟨hr1, rfl⟩ := Lib.address_eq64_spec ev54 ha hb
       have hab : a = b := by
         by_contra hne
         rw [ite_eq_right hne] at hr1
@@ -52,7 +52,7 @@ theorem rs_addr_in (N : Nat) :
       subst hab
       exact ⟨by simp [he75], he76⟩
     · obtain ⟨b, ms', rfl, hb, hms'⟩ := RepList.cons_of_load hms ld12
-      obtain ⟨hr1, rfl⟩ := Lib.address_eq_spec ev54 ha hb
+      obtain ⟨hr1, rfl⟩ := Lib.address_eq64_spec ev54 ha hb
       have hab : a ≠ b := by
         intro e
         rw [ite_eq_left e] at hr1
@@ -67,7 +67,7 @@ theorem rs_addr_in (N : Nat) :
 /-- `se_mentions` by its own induction, at any context's keying. -/
 theorem rs_mentions (c : ScopedCtx) (N : Nat) :
     ∀ {e xs r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {ms : List Bytes.Address} {d : Nat} {Γ : Nat → KExpr} {k : Nat} {E : KExpr},
+      {ms : List Address64} {d : Nat} {Γ : Nat → KExpr} {k : Nat} {E : KExpr},
       calls.length < N → ObsFn W "KernelWhnf::se_mentions" [e, xs] h r h' calls →
       RepList addrListEnum RepAddr h ms xs → c.tmk d Γ k h E e → r ≠ .field 1 →
       HeapClean (· ∈ ms) h e := by
@@ -179,7 +179,7 @@ theorem rs_mentions (c : ScopedCtx) (N : Nat) :
 /-- `se_scan_fields` by its own induction, at any context's keying. -/
 theorem rs_scan_fields (c : ScopedCtx) (N : Nat) :
     ∀ {ty xs r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {ms : List Bytes.Address} {d : Nat} {Γ : Nat → KExpr} {k : Nat} {T : KExpr},
+      {ms : List Address64} {d : Nat} {Γ : Nat → KExpr} {k : Nat} {T : KExpr},
       calls.length < N → ObsFn W "KernelWhnf::se_scan_fields" [ty, xs] h r h' calls →
       RepList addrListEnum RepAddr h ms xs → c.tmk d Γ k h T ty → r ≠ .field 1 →
       ∃ ds q, ForallChain h ty ds q ∧ ChainEnd h q ∧ ∀ dp ∈ ds, HeapClean (· ∈ ms) h dp := by
@@ -228,7 +228,7 @@ theorem rs_scan_fields (c : ScopedCtx) (N : Nat) :
 loaded type, wherever represented, has clean fields after `p` binders at the scan's final heap. -/
 theorem rs_scan_ctors (c : ScopedCtx) (K : Nat) :
     ∀ {blk xs r : SourceValue F} {i n p j : F} {h h' : Heap F} {calls : List (Call F)}
-      {ms : List Bytes.Address},
+      {ms : List Address64},
       ZMod.val (n - j) = K →
       ObsFn W "KernelWhnf::struct_scan_ctors" [blk, .field i, .field n, .field p, xs, .field j]
         h r h' calls →
@@ -300,7 +300,7 @@ listed member was loaded by an observed `Ingress::get_ci`, and where the loaded 
 inductive, its constructors were scanned (`struct_scan_ctors`, answer other than `1`). -/
 theorem rs_scan_members (N : Nat) :
     ∀ {msp xs r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-      {ms membs : List Bytes.Address},
+      {ms membs : List Address64},
       calls.length < N →
       ObsFn W "KernelWhnf::struct_scan_members" [msp, xs] h r h' calls →
       RepList addrListEnum RepAddr h ms msp → RepList addrListEnum RepAddr h membs xs →
@@ -406,10 +406,10 @@ theorem rs_is_rec {sp r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
 is a member and no projection is permitted at one, and the opened variables' types do not mention
 `T`. -/
 theorem tm_mentions_false {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
-    {h : Heap F} {T : KKey} {ms : List Bytes.Address}
+    {h : Heap F} {T : KKey} {ms : List Address64}
     (hΓ : ∀ j, (Γ j).mentionsConst T = false)
-    (hc : ∀ a : Bytes.Address, κ (ixAddr a) = T → a ∈ ms)
-    (hp : ∀ a : Bytes.Address, κ (ixAddr a) = T → ¬ ProjPermitted κ (ixAddr a)) :
+    (hc : ∀ a : Address64, κ (ixAddr a) = T → a ∈ ms)
+    (hp : ∀ a : Address64, κ (ixAddr a) = T → ¬ ProjPermitted κ (ixAddr a)) :
     ∀ {k : Nat} {E : KExpr} {p : SourceValue F}, Tm κ d Γ h k E p →
       HeapClean (· ∈ ms) h p → E.mentionsConst T = false := by
   intro k E p rep
@@ -495,10 +495,10 @@ theorem tm_mentions_false {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat →
 term whose domains from index `m` on are clean, the image's binder domains from `m` on mention no
 constant at `T`. -/
 theorem tm_fieldsClean_doms {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
-    {h : Heap F} {T : KKey} {ms : List Bytes.Address}
+    {h : Heap F} {T : KKey} {ms : List Address64}
     (hΓ : ∀ j, (Γ j).mentionsConst T = false)
-    (hc : ∀ a : Bytes.Address, κ (ixAddr a) = T → a ∈ ms)
-    (hp : ∀ a : Bytes.Address, κ (ixAddr a) = T → ¬ ProjPermitted κ (ixAddr a))
+    (hc : ∀ a : Address64, κ (ixAddr a) = T → a ∈ ms)
+    (hp : ∀ a : Address64, κ (ixAddr a) = T → ¬ ProjPermitted κ (ixAddr a))
     {p q : SourceValue F} {ds : List (SourceValue F)} (fc : ForallChain h p ds q) :
     ChainEnd h q → ∀ (m : Nat), (∀ dp ∈ ds.drop m, HeapClean (· ∈ ms) h dp) →
       ∀ {k : Nat} {E : KExpr}, Tm κ d Γ h k E p →

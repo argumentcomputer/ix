@@ -20,7 +20,7 @@ Closes the uninstantiated 4-hop `OuterTiling2{Single,Mixed}Link` gap with five c
    `tiling2SingleKeyChecksPinned_of_run` — bringing Option C to full parity with Option B.
 2. **Constructive `TilingCircuitSem` & link synthesis (`certCircuitOfTiling`,
    `tilingCircuitSem_certCircuitOfTiling`)**:
-   Converts any in-bounds `Aiur.Tiling.Circuit Fp` into a `CertiFri.Stark.Circuit Goldilocks` with
+   Converts any in-bounds `Aiur.Tiling.Circuit Fp` into a `Cryptix.CertiFRI.Stark.Circuit Goldilocks` with
    a proved `TilingCircuitSem`, yielding general constructors `outerTiling2MixedLink_of_export` and
    `outerTiling2SingleLink_of_export` for arbitrary exports.
 3. **Concrete, zero-hypothesis, kernel-checked non-vacuity inhabitants**:
@@ -47,12 +47,12 @@ open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec
 open Aiur.Scalar.Circuit (ArithExpr)
 open Aiur.Tiling hiding Circuit Lookup System
 open Aiur.Tiling.SingleCircuit (compactSystemAirs pack)
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.Wire GoldilocksExt3
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinnedFixed
-  CertiFri.P3.TranscriptSim CertiFri.P3.VerifyBytesCompactSingle
-  CertiFri.P3.VerifyBytesPinnedKeyed CertiFri.P3.VerifyBytesUnpinnedMultiKeyed
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+  Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed Cryptix.CertiFRI.P3.VerifyBytesUnpinnedMultiKeyed
 open Ix.Cert.MultiStark (Fp baseToFp ArrayPrefix)
 open Ix.Cert.MultiStark.KeyGraph (Inv Topo SemOk den inv_empty inv_push den_prefix mapNode
   ChildrenLt)
@@ -226,10 +226,10 @@ theorem tiling2SingleKeyChecksPinned_of_run {P : Profile} {pre : Preset} {vkByte
 
 /-! ## Section 2: Constructive `certCircuitOfTiling` & General Link Synthesis -/
 
-/-- Append a tiling `ArithExpr Fp` directly onto a topologically ordered `CertiFri.Stark.Node Fp`
+/-- Append a tiling `ArithExpr Fp` directly onto a topologically ordered `Cryptix.CertiFRI.Stark.Node Fp`
 array. -/
-def pushTilingExpr (W : ℕ) (nodes : Array (CertiFri.Stark.Node Fp)) :
-    ArithExpr Fp → Array (CertiFri.Stark.Node Fp) × ℕ
+def pushTilingExpr (W : ℕ) (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)) :
+    ArithExpr Fp → Array (Cryptix.CertiFRI.Stark.Node Fp) × ℕ
   | .const c => (nodes.push (.const c), nodes.size)
   | .var j =>
     let col : ColRef :=
@@ -250,8 +250,8 @@ def pushTilingExpr (W : ℕ) (nodes : Array (CertiFri.Stark.Node Fp)) :
     (n2.push (.mul i1 i2), n2.size)
 
 /-- Append a list of tiling expressions onto `nodes`, collecting their root indices in order. -/
-def pushTilingExprs (W : ℕ) (nodes : Array (CertiFri.Stark.Node Fp)) :
-    List (ArithExpr Fp) → Array (CertiFri.Stark.Node Fp) × List ℕ
+def pushTilingExprs (W : ℕ) (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)) :
+    List (ArithExpr Fp) → Array (Cryptix.CertiFRI.Stark.Node Fp) × List ℕ
   | [] => (nodes, [])
   | e :: es =>
     let (n1, i) := pushTilingExpr W nodes e
@@ -259,8 +259,8 @@ def pushTilingExprs (W : ℕ) (nodes : Array (CertiFri.Stark.Node Fp)) :
     (n2, i :: is)
 
 /-- Append a list of tiling lookups onto `nodes`, collecting their CertiFRI `Lookup` records in order. -/
-def pushTilingLookups (W : ℕ) (nodes : Array (CertiFri.Stark.Node Fp)) :
-    List (Aiur.Tiling.Lookup Fp) → Array (CertiFri.Stark.Node Fp) × List CertiFri.Stark.Lookup
+def pushTilingLookups (W : ℕ) (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)) :
+    List (Aiur.Tiling.Lookup Fp) → Array (Cryptix.CertiFRI.Stark.Node Fp) × List Cryptix.CertiFRI.Stark.Lookup
   | [] => (nodes, [])
   | l :: ls =>
     let (n1, m) := pushTilingExpr W nodes l.multiplicity
@@ -270,7 +270,7 @@ def pushTilingLookups (W : ℕ) (nodes : Array (CertiFri.Stark.Node Fp)) :
 
 /-- Build a CertiFRI `Circuit Goldilocks` directly from an `Aiur.Tiling.Circuit Fp` and row height. -/
 def certCircuitOfTiling (C : Aiur.Tiling.Circuit Fp) (rows : ℕ) :
-    CertiFri.Stark.Circuit Goldilocks :=
+    Cryptix.CertiFRI.Stark.Circuit Goldilocks :=
   let (n1, lks) := pushTilingLookups C.width #[] C.lookups
   let (n2, zs) := pushTilingExprs C.width n1 C.constraints
   { graph :=
@@ -287,7 +287,7 @@ def certCircuitOfTiling (C : Aiur.Tiling.Circuit Fp) (rows : ℕ) :
 
 private theorem pushTilingExpr_spec {R : Type} [CommRing R] (φ : Fp →+* R) (v : RowValues R)
     (W : ℕ) :
-    ∀ (e : ArithExpr Fp) (nodes : Array (CertiFri.Stark.Node Fp)), Inv φ v nodes →
+    ∀ (e : ArithExpr Fp) (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)), Inv φ v nodes →
       ArrayPrefix nodes (pushTilingExpr W nodes e).1 ∧
       Inv φ v (pushTilingExpr W nodes e).1 ∧
       (pushTilingExpr W nodes e).2 < (pushTilingExpr W nodes e).1.size ∧
@@ -389,7 +389,7 @@ private theorem pushTilingExpr_spec {R : Type} [CommRing R] (φ : Fp →+* R) (v
 
 private theorem pushTilingExprs_spec {R : Type} [CommRing R] (φ : Fp →+* R) (v : RowValues R)
     (W : ℕ) :
-    ∀ (es : List (ArithExpr Fp)) (nodes : Array (CertiFri.Stark.Node Fp)), Inv φ v nodes →
+    ∀ (es : List (ArithExpr Fp)) (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)), Inv φ v nodes →
       ArrayPrefix nodes (pushTilingExprs W nodes es).1 ∧
       Inv φ v (pushTilingExprs W nodes es).1 ∧
       (∀ z ∈ (pushTilingExprs W nodes es).2, z < (pushTilingExprs W nodes es).1.size) ∧
@@ -410,7 +410,7 @@ private theorem pushTilingExprs_spec {R : Type} [CommRing R] (φ : Fp →+* R) (
 
 private theorem pushTilingLookups_spec {R : Type} [CommRing R] (φ : Fp →+* R) (v : RowValues R)
     (W : ℕ) :
-    ∀ (ls : List (Aiur.Tiling.Lookup Fp)) (nodes : Array (CertiFri.Stark.Node Fp)), Inv φ v nodes →
+    ∀ (ls : List (Aiur.Tiling.Lookup Fp)) (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)), Inv φ v nodes →
       ArrayPrefix nodes (pushTilingLookups W nodes ls).1 ∧
       Inv φ v (pushTilingLookups W nodes ls).1 ∧
       (∀ lk ∈ (pushTilingLookups W nodes ls).2,
@@ -442,7 +442,7 @@ private theorem pushTilingLookups_spec {R : Type} [CommRing R] (φ : Fp →+* R)
       · exact (List.map_congr_left (fun a ha => den_prefix φ v hp3 (hlt2 a ha))).trans hmap2
 
 private theorem sweep_mapNode_fpWord {R : Type} [CommRing R] (φ : Fp →+* R) (v : RowValues R)
-    (nodes : Array (CertiFri.Stark.Node Fp)) :
+    (nodes : Array (Cryptix.CertiFRI.Stark.Node Fp)) :
     sweep (fun x => φ (Goldilocks.toZMod x)) (nodes.map (mapNode fpWord)) v =
       sweep (⇑φ) nodes v := by
   have h1 := Ix.Cert.MultiStark.KeyGraph.sweep_map_mapNode (v := v)

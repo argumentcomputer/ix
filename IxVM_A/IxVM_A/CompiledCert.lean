@@ -57,7 +57,7 @@ open Aiur.Generic Aiur.Generic.SourceSemantics
 
 /-- Pinned BLAKE3 digest of the elaborated `IxVM` module program (`IxVM_A.programDigest`). -/
 def pinnedProgramDigest : String :=
-  "14b5831f7632f7c44d747859887201475f55a346d9802ee867664b6bfde208f8"
+  "888a067464b1eabecb81e59467f01c49951cca753a6f77e8cab6c7fb95bb00bd"
 
 theorem entry_eq : IxVM_A.entry = "IxVM::verify_claim" := rfl
 
@@ -442,8 +442,8 @@ private def isUnsafeConst : ConstantInfo → Bool
   | _ => false
 
 private def trustEscapes : List Name :=
-  [``sorryAx, ``Lean.ofReduceBool, ``Lean.ofReduceNat, ``Lean.trustCompiler,
-   ``Lean.reduceBool, ``Lean.reduceNat]
+  [``sorryAx, `Lean.ofReduceBool, `Lean.ofReduceNat, `Lean.trustCompiler,
+   `Lean.reduceBool, `Lean.reduceNat]
 
 /-- Error-message formatting opaques (derived `Repr` on nested inductives, used only inside
 `.mapError reprStr` error paths and never reached on `.ok` logical compilation). -/

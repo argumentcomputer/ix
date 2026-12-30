@@ -1,7 +1,7 @@
 import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.RecursionPcd
-import CertiFriProofs.P3.SetupKeyedSim
-import CertiFriProofs.P3.TightBoundDefs
+import CryptixProofs.CertiFRI.P3.SetupKeyedSim
+import CryptixProofs.CertiFRI.P3.TightBoundDefs
 
 set_option autoImplicit false
 set_option exponentiation.threshold 300
@@ -16,15 +16,15 @@ a load bound and proves it from CertiFRI's simultaneous tight theorem.
 
 CertiFRI declarations used, beyond those of `Ix.Cert.Aggr.RecursionPinned`:
 
-* `CertiFri.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight`
+* `Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight`
   (`P3/VerifyBytesPinnedExtractSim.lean`): for every byte-level computation `E` with at most `Qc`
   queries and transcript load at most `Wc`, the probability that the final log holds an accepted
   verification (`LogInvalidAccepted`) of an attempt of the key family whose extracted family is not
   `ExtractedFieldPlainBaseValidBytes` is at most
   `(5 Qc + SQ) / 2^128 + 3 (Wc + 9 Qc + SQ + N_T)^2 / 2^257 + hybridLossCost (Wc + 9 Qc) Qc`;
-* `CertiFri.P3.TightBound.tightBound`, `tightBound_le_c`, `tightBound_le_of_le_pow`
-  (`P3/TightBoundDefs.lean`); `CertiFri.P3.TranscriptSim.transcriptLoad`;
-  `CertiFri.P3.ByteLinkHybrid.hybridLossCost`.
+* `Cryptix.CertiFRI.P3.TightBound.tightBound`, `tightBound_le_c`, `tightBound_le_of_le_pow`
+  (`P3/TightBoundDefs.lean`); `Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad`;
+  `Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost`.
 
 ## Statements
 
@@ -57,7 +57,7 @@ key's error is at most `keyedBound P sys T X` for every `X` with `Qc ≤ (N_T + 
 
 namespace Ix.Cert.Aggr.Recursion
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 variable {X : Type} {Y : X → Type} [DecidableEq X] {Node : Type} [∀ x, Fintype (Y x)]
   [∀ x, Nonempty (Y x)]
@@ -152,15 +152,15 @@ end Ix.Cert.Aggr.Recursion
 namespace Ix.Cert.Aggr.RecursionPinnedTight
 
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted
   verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight)
-open CertiFri.P3.TightBound (tightBound tightQueries tightBound_le_c tightBound_le_of_le_pow)
-open CertiFri.P3.TranscriptSim (transcriptLoad)
-open CertiFri.P3.ByteLinkHybrid (hybridLossCost hybridLossCost_mono)
+open Cryptix.CertiFRI.P3.TightBound (tightBound tightQueries tightBound_le_c tightBound_le_of_le_pow)
+open Cryptix.CertiFRI.P3.TranscriptSim (transcriptLoad)
+open Cryptix.CertiFRI.P3.ByteLinkHybrid (hybridLossCost hybridLossCost_mono)
 
 /-! ## The bound -/
 
@@ -202,7 +202,7 @@ theorem loadBounded_twoKeyLoad (PA PV : Profile) {K A : Type} {adv : K → Oracl
       adv root :=
   loadBounded_of_queryBound (wt := twoKeyLoad PA PV)
     (B := fun b => (bif b then PA else PV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) hQ root
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) hQ root
 
 /-! ## Comparison with `tightBound` and `keyedBound` -/
 
@@ -273,7 +273,7 @@ theorem keyTightErr_le_keyedBound {P : Profile} {sys : System Goldilocks Digest}
     keyTightErr P sys T Qc Wc ≤ keyedBound P sys T X := by
   refine (simBound_le_tightBound (S := P.bounds.shards) (X := X)
     (W' := X * (P.bounds.shards + 1)) hQ ?_).trans (tightBound_le_c _ _ _ _ _)
-  rw [CertiFri.P3.TightBound.tightQueries_max]
+  rw [Cryptix.CertiFRI.P3.TightBound.tightQueries_max]
   calc Wc + Qc * 9 ≤ Qc * (P.bounds.shards + 1) + Qc * 9 := Nat.add_le_add_right hW _
     _ = Qc * (P.bounds.shards + 10) := by ring
     _ ≤ ((fixedRootQueries starkModel sys T + X) + (fixedRootQueries starkModel sys T +
@@ -369,7 +369,7 @@ theorem twoKey_rootKnowledge_tight {PA PV : Profile} {kA kV : Key}
       (NS * ((bif i then PA else PV).bounds.shards + 1) + W i +
         R.verifier.queries * ((bif i then PA else PV).bounds.shards + 1)) := fun i =>
     queryCost_experiment_afterSetup R.verifier hS
-      (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
+      (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
   let bad : Bool → Log ByteAns → Prop := fun i l =>
     if i then LogInvalidAccepted PA kA vA
       (fun l d pb => ExtractedFieldPlainBaseValidBytes kA sysA TA PA.bounds (569 / 1024) l d pb) l

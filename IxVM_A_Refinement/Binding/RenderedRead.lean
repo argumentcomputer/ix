@@ -244,7 +244,7 @@ theorem LetProjFree.forall_of_load {h : Heap F} {p tp bp lp : SourceValue F}
   exact hp.forall_inv (cell_of_load cell ld)
 
 /-- **A term with no `Let` and no `Proj` cell heads no projection.** -/
-theorem LetProjFree.not_projIn {h : Heap F} {p : SourceValue F} {x : Bytes.Address}
+theorem LetProjFree.not_projIn {h : Heap F} {p : SourceValue F} {x : Address64}
     (m : ProjIn h p x) : LetProjFree h p → False := by
   induction m with
   | head cell _ => exact fun hp => (hp.cell_ok cell).2.1 rfl
@@ -270,7 +270,7 @@ theorem LetProjFree.addrIn_named {κ : _root_.Address → KKey} {d : Nat} {Γ : 
   | sort cell => exact fun _ x hin => (addrIn_none cell (by decide) hin).elim
   | const cell ra rls hus =>
     intro _ x hin P hP
-    have e := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra (addrIn_const_inv cell hin)
+    have e := repAddress64Ref_inj ra (addrIn_const_inv cell hin)
     subst e
     simpa only [Ix.Kernel.Expr.constsResolveBy] using hP
   | app cell _ _ ihf iha =>
@@ -302,8 +302,8 @@ roles it names, and its pointer reaches no `Let` and no `Proj` cell. -/
 inductive Reads (t : Ix.Kernel.RoleTable) (h : Heap F) : Rendered → SourceValue F → Prop where
   | num {i : F} : Reads t h (.num i) (.field i)
   | table {v : SourceValue F} (rep : TableRep t h v) : Reads t h .table v
-  | addr {r : Role} {v : SourceValue F} {a : Bytes.Address}
-      (ra : Bytes.RepAddressRef addrTy h a v) (had : t.addressOf? r = some (ixAddr a)) :
+  | addr {r : Role} {v : SourceValue F} {a : Address64}
+      (ra : RepAddress64Ref addrTy h a v) (had : t.addressOf? r = some (ixAddr a)) :
       Reads t h (.addr r) v
   | lvl {l : KLevel} {v : SourceValue F} (rep : RepKLevel h l v) : Reads t h (.lvl l) v
   | lvls {ls : List KLevel} {v : SourceValue F} (rep : RepKLevelList h ls v) :
@@ -323,7 +323,7 @@ theorem Reads.mono {t : Ix.Kernel.RoleTable} {h h' : Heap F} {s : Rendered} {v :
   cases rd with
   | num => exact .num
   | table rep => exact .table (rep.mono ext)
-  | addr ra had => exact .addr (Bytes.repAddressRef_heapMono₂ addrTy ext ra) had
+  | addr ra had => exact .addr (repAddress64Ref_heapMono₂ addrTy ext ra) had
   | lvl rep => exact .lvl (rep.mono ext)
   | lvls rep => exact .lvls (rep.mono ext)
   | tm rep spine cells plain =>
@@ -531,8 +531,8 @@ theorem readConst_sound (htwf : t.wf = true) (hn : readConst xs = some s)
             · have hk := keyOf_of_addressOf htwf had
               rw [← hk]
               exact .const cell ra reps
-            · have e := Bytes.repAddressRef_inj U32.Goldilocks.compatible
-                (Bytes.repAddressRef_heapMono₂ addrTy e₂ ra)
+            · have e := repAddress64Ref_inj
+                (repAddress64Ref_heapMono₂ addrTy e₂ ra)
                 (addrIn_const_inv (e₂.getElem?_eq cell) hin)
               subst e
               exact ⟨_, had, fun P hP => hP⟩
@@ -590,7 +590,7 @@ theorem readBVar_sound (hn : readBVar xs = some s)
 
 /-- The cells of a binder term are those of its two parts, each a role a part names. -/
 private theorem binder_cells {t : Ix.Kernel.RoleTable} {h₂ : Heap F} {tp bp : SourceValue F}
-    {x : Bytes.Address} {T B : KExpr} {m : Ix.Kernel.BinderMeta}
+    {x : Address64} {T B : KExpr} {m : Ix.Kernel.BinderMeta}
     (hin : AddrIn h₂ tp x ∨ AddrIn h₂ bp x)
     (cT : AddrIn h₂ tp x → ∃ r, t.addressOf? r = some (ixAddr x) ∧
       ∀ P, T.constsResolveBy P = true → P (Ix.Kernel.Key.role r) = true)

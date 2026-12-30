@@ -44,8 +44,8 @@ Nothing here evaluates anything; `Scripts/CheckTiling2Links.lean` does.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
-open CertiFri.P3.Wire (Key decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Aiur.Tiling hiding Circuit Lookup System
 

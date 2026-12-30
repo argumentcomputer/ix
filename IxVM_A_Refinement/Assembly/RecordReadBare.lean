@@ -4782,7 +4782,6 @@ theorem walkedStreamReadBare
           have hci_name : ∀ ci' ∈ IxVM.Consistency.installs decl, ci'.name = Core.keyOf t a := by
             intro ci' hci'
             unfold IxVM.Consistency.installs at hci'
-            dsimp only [decl] at hci'
             split at hci'
             · cases hci'
             · simp [cv] at hci'
@@ -4793,7 +4792,6 @@ theorem walkedStreamReadBare
             change ((([decl]).flatMap (fun d => (IxVM.Consistency.installs d).map (·.name))).Nodup)
             simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
             unfold IxVM.Consistency.installs
-            dsimp only [decl]
             split <;> simp
           refine ⟨{ decls := #[decl] }, hread, hsame', ?_, ?_, ?_, hnd_ax, ?_, ?_⟩
           · intro d hd n hn

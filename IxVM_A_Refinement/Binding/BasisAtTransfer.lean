@@ -35,9 +35,9 @@ theorem ciRep_rekey_off {κ₁ κ₂ : _root_.Address → Core.KKey} {h : Heap F
     (nm : ∀ x, ¬ Core.IsProjMarker x → κ₂ x = κ₁ x)
     (perm : ∀ a, Core.ProjPermitted κ₁ a → Core.ProjPermitted κ₂ a) :
     Core.CIRep κ₂ h v ci := by
-  have ag : ∀ {p : SourceValue F} (a : Bytes.Address), Core.AddrIn h p a →
+  have ag : ∀ {p : SourceValue F} (a : Address64), Core.AddrIn h p a →
       κ₂ (Core.ixAddr a) = κ₁ (Core.ixAddr a) := fun a _ => nm _ (Core.ixAddr_not_marker a)
-  have pm : ∀ {p : SourceValue F} (a : Bytes.Address), Core.ProjIn h p a →
+  have pm : ∀ {p : SourceValue F} (a : Address64), Core.ProjIn h p a →
       Core.ProjPermitted κ₁ (Core.ixAddr a) → Core.ProjPermitted κ₂ (Core.ixAddr a) :=
     fun a _ => perm _
   cases rep with
@@ -193,7 +193,7 @@ theorem scopedLoadFacts_table {E : Ixon.Env} {env : Ix.Kernel.Env .anon}
     (hres : RoleResAt (Core.Ctx.stored ⟨E, env, t₂, lim⟩))
     (hfire : Core.ProjTablesFire t₂ E env) :
     Core.ScopedLoadFacts (Core.Ctx.stored ⟨E, env, t₂, lim⟩) := by
-  have hI : ∀ a : Bytes.Address, (Core.Ctx.stored ⟨E, env, t₂, lim⟩).κ (Core.ixAddr a) =
+  have hI : ∀ a : Address64, (Core.Ctx.stored ⟨E, env, t₂, lim⟩).κ (Core.ixAddr a) =
       (Core.Ctx.stored ⟨E, env, t₁, lim⟩).κ (Core.ixAddr a) :=
     fun a => hk.key_nm (Core.ixAddr_not_marker a)
   have hIP : ∀ (b : _root_.Address) (i : Nat),

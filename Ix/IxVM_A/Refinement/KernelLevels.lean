@@ -287,6 +287,75 @@ theorem RepKLevel.det {h : Heap F} {a b : Ix.Kernel.Level} {ptr : SourceValue F}
     injection hfield with heq
     exact congrArg Ix.Kernel.Level.param (natCast_lt_inj hnA hnB heq)
 
+private theorem heapValueEq_construct_ctor {h : Heap F} {n1 n2 c1 c2 : String}
+    {xs ys : List (SourceValue F)}
+    (hc : HeapValueEq h (.construct n1 c1 xs) (.construct n2 c2 ys)) : c1 = c2 := by
+  cases hc <;> rfl
+
+/-- **Structural `HeapValueEq` implies equality of represented `Ix.Kernel.Level`s.** -/
+theorem RepKLevel.eq_of_heapValueEq {h : Heap F} {a b : Ix.Kernel.Level}
+    {pa pb : SourceValue F} (ha : RepKLevel h a pa) (hb : RepKLevel h b pb)
+    (heq : HeapValueEq h pa pb) : a = b := by
+  induction ha generalizing b pb with
+  | zero cellA =>
+    cases hb with
+    | zero _ => rfl
+    | succ cellB _ | max cellB _ _ | imax cellB _ _ | param _ cellB =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | succ cellA _ ih =>
+    cases hb with
+    | succ cellB hb' =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      cases hc with
+      | refl => exact congrArg Ix.Kernel.Level.succ (ih hb' (.refl _))
+      | construct items =>
+        cases items with
+        | cons h1 _ => exact congrArg Ix.Kernel.Level.succ (ih hb' h1)
+    | zero cellB | max cellB _ _ | imax cellB _ _ | param _ cellB =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | max cellA _ _ ihu ihv =>
+    cases hb with
+    | max cellB hbu hbv =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      cases hc with
+      | refl => rw [ihu hbu (.refl _), ihv hbv (.refl _)]
+      | construct items =>
+        cases items with
+        | cons h1 rest =>
+          cases rest with
+          | cons h2 _ => rw [ihu hbu h1, ihv hbv h2]
+    | zero cellB | succ cellB _ | imax cellB _ _ | param _ cellB =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | imax cellA _ _ ihu ihv =>
+    cases hb with
+    | imax cellB hbu hbv =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      cases hc with
+      | refl => rw [ihu hbu (.refl _), ihv hbv (.refl _)]
+      | construct items =>
+        cases items with
+        | cons h1 rest =>
+          cases rest with
+          | cons h2 _ => rw [ihu hbu h1, ihv hbv h2]
+    | zero cellB | succ cellB _ | max cellB _ _ | param _ cellB =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+  | param hnA cellA =>
+    cases hb with
+    | param hnB cellB =>
+      have hc := heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB)
+      have hval := hc.eq_of_pointerFree (by simp [Value.pointerFree])
+      injection hval with _ _ hargs
+      injection hargs with hfield _
+      injection hfield with heqf
+      exact congrArg Ix.Kernel.Level.param (natCast_lt_inj hnA hnB heqf)
+    | zero cellB | succ cellB _ | max cellB _ _ | imax cellB _ _ =>
+      exact absurd (heapValueEq_construct_ctor
+        (heq.load (loadValue_enum_cell cellA) (loadValue_enum_cell cellB))) (by decide)
+
 /-- Conversion from `Ix.Kernel.Level` to `Aiur.Library.IxVMRep.IxVMKUniv F`. -/
 def levelToIxVMKUniv : Ix.Kernel.Level → IxVMKUniv F
   | .zero => .zero
@@ -8091,16 +8160,16 @@ theorem nlLe_refines {h h' : Heap F} {l1 l2 : List NLEntry}
           simp only [instanceName] at dFnRec
           simpa [nlLe, cOk_val, hcOk, hvars] using ih dFnRec
 
-/-- **`EvalFn W` refinement for `KernelLevels::level_leq` (`is_geq_core` / `geqCore`).** -/
-theorem levelLeq_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
+/-- **`EvalFn W` refinement for `KernelLevels::level_leq_ne` (`is_geq_core` / `geqCore`).** -/
+theorem levelLeqNe_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
     {ptrA ptrB r : SourceValue F}
     (repA : RepKLevel h a ptrA) (repB : RepKLevel h b ptrB)
     (hda : levelSucc a < OB) (hdb : levelSucc b < OB)
-    (ev : EvalFn W "KernelLevels::level_leq" [ptrA, ptrB] h r h') :
+    (ev : EvalFn W "KernelLevels::level_leq_ne" [ptrA, ptrB] h r h') :
     r = .field (if levelLeq a b then 1 else 0) ∧ Heap.Extends h h' := by
-  have ev := ev.function_inv (IxVM_A.KernelLevels.level_leq.lookup)
-    (by simp [IxVM_A.KernelLevels.level_leq, ControlLower.hasControl])
-  simp only [IxVM_A.KernelLevels.level_leq] at ev
+  have ev := ev.function_inv (IxVM_A.KernelLevels.level_leq_ne.lookup)
+    (by simp [IxVM_A.KernelLevels.level_leq_ne, ControlLower.hasControl])
+  simp only [IxVM_A.KernelLevels.level_leq_ne] at ev
   obtain ⟨_, _, bs1, body1, dCallEq, sel1, dArm1⟩ := ev.matchValue_inv
   obtain ⟨_, _, _, _, dVarA, dVarB, dFnEq⟩ := evalExpr_call2_inv dCallEq
   obtain ⟨⟨⟩, h_eq⟩ := dVarA.var_inv'; have h_eq := h_eq.symm; subst h_eq
@@ -8177,16 +8246,65 @@ theorem levelLeq_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
       obtain ⟨hr, hext⟩ := hNormLe rfl rfl dArm2
       exact ⟨by simpa [levelLeq, hne] using hr, hext⟩
 
-/-- **`EvalFn W` refinement for `KernelLevels::level_equal` (`is_eq_level`).** -/
-theorem levelEqual_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
+private theorem eval_ptrEq_wrapper_inv {callee : String} {x y r : SourceValue F}
+    {h h' : Heap F}
+    (d : SourceSemantics.EvalExpr W [] [("a", x), ("b", y)]
+      (.matchValue (.builtin .ptrEq [.var "a", .var "b"])
+        [(Generic.Pattern.literal 1, .literal 1),
+         (Generic.Pattern.wildcard, .call callee (some []) [.var "a", .var "b"])]) h r h') :
+    (HeapValueEq h x y ∧ r = .field 1 ∧ h' = h) ∨ EvalFn W callee [x, y] h r h' := by
+  obtain ⟨v, m, bs, body, dpe, sel, db⟩ := d.matchValue_inv
+  obtain ⟨vs, dargs, hpe⟩ := dpe.builtin_inv
+  obtain ⟨v1, vs1, m1, rfl, d1, dargs1⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, rfl, d2, dargs2⟩ := dargs1.cons_inv
+  obtain ⟨rfl, hm⟩ := dargs2.nil_inv
+  obtain ⟨⟨⟩, hm1⟩ := d1.var_inv'
+  obtain ⟨⟨⟩, hm2⟩ := d2.var_inv'
+  subst m; subst m2; subst m1
+  change Builtin.ptrEqEval h [x, y] v at hpe
+  cases x with
+  | ptr t1 a1 =>
+    cases y with
+    | ptr t2 a2 =>
+      obtain ⟨rfl, _, _, eqb, heqb, hsound⟩ := hpe
+      subst v
+      rcases selectArm_bool_one_wildcard sel with ⟨heqb, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := db.literal_inv
+        exact .inl ⟨hsound heqb, rfl, rfl⟩
+      · simp only [List.nil_append] at db
+        obtain ⟨_, _, _, _, du1, du2, evc⟩ := evalExpr_call2_inv db
+        obtain ⟨⟨⟩, hu1⟩ := du1.var_inv'; subst hu1
+        obtain ⟨⟨⟩, hu2⟩ := du2.var_inv'; subst hu2
+        simp only [instanceName] at evc
+        exact .inr evc
+    | field _ | tuple _ | construct _ _ _ => exact hpe.elim
+  | field _ | tuple _ | construct _ _ _ => exact hpe.elim
+
+/-- **`EvalFn W` refinement for `KernelLevels::level_leq` (`is_geq_core` / `geqCore`).** -/
+theorem levelLeq_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
     {ptrA ptrB r : SourceValue F}
     (repA : RepKLevel h a ptrA) (repB : RepKLevel h b ptrB)
     (hda : levelSucc a < OB) (hdb : levelSucc b < OB)
-    (ev : EvalFn W "KernelLevels::level_equal" [ptrA, ptrB] h r h') :
+    (ev : EvalFn W "KernelLevels::level_leq" [ptrA, ptrB] h r h') :
+    r = .field (if levelLeq a b then 1 else 0) ∧ Heap.Extends h h' := by
+  have ev := ev.function_inv (IxVM_A.KernelLevels.level_leq.lookup)
+    (by simp [IxVM_A.KernelLevels.level_leq, ControlLower.hasControl])
+  simp only [IxVM_A.KernelLevels.level_leq] at ev
+  rcases eval_ptrEq_wrapper_inv ev with ⟨heq, rfl, rfl⟩ | evne
+  · obtain rfl := repA.eq_of_heapValueEq repB heq
+    exact ⟨by simp [levelLeq], Heap.Extends.refl _⟩
+  · exact levelLeqNe_refines repA repB hda hdb evne
+
+/-- **`EvalFn W` refinement for `KernelLevels::level_equal_ne` (`is_eq_level`).** -/
+theorem levelEqualNe_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
+    {ptrA ptrB r : SourceValue F}
+    (repA : RepKLevel h a ptrA) (repB : RepKLevel h b ptrB)
+    (hda : levelSucc a < OB) (hdb : levelSucc b < OB)
+    (ev : EvalFn W "KernelLevels::level_equal_ne" [ptrA, ptrB] h r h') :
     r = .field (if levelEqual a b then 1 else 0) ∧ Heap.Extends h h' := by
-  have ev := ev.function_inv (IxVM_A.KernelLevels.level_equal.lookup)
-    (by simp [IxVM_A.KernelLevels.level_equal, ControlLower.hasControl])
-  simp only [IxVM_A.KernelLevels.level_equal] at ev
+  have ev := ev.function_inv (IxVM_A.KernelLevels.level_equal_ne.lookup)
+    (by simp [IxVM_A.KernelLevels.level_equal_ne, ControlLower.hasControl])
+  simp only [IxVM_A.KernelLevels.level_equal_ne] at ev
   obtain ⟨_, _, bs1, body1, dCallEq, sel1, dArm1⟩ := ev.matchValue_inv
   obtain ⟨_, _, _, _, dVarA, dVarB, dFnEq⟩ := evalExpr_call2_inv dCallEq
   obtain ⟨⟨⟩, rfl⟩ := dVarA.var_inv'
@@ -8208,6 +8326,21 @@ theorem levelEqual_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
     simp only [instanceName] at dFnNlEq
     obtain ⟨rfl, rfl⟩ := nlEq_refines (repNormA.mono' ext2) repNormB dFnNlEq
     simp [levelEqual, hne, ext1.trans ext2]
+
+/-- **`EvalFn W` refinement for `KernelLevels::level_equal` (`is_eq_level`).** -/
+theorem levelEqual_refines {h h' : Heap F} {a b : Ix.Kernel.Level}
+    {ptrA ptrB r : SourceValue F}
+    (repA : RepKLevel h a ptrA) (repB : RepKLevel h b ptrB)
+    (hda : levelSucc a < OB) (hdb : levelSucc b < OB)
+    (ev : EvalFn W "KernelLevels::level_equal" [ptrA, ptrB] h r h') :
+    r = .field (if levelEqual a b then 1 else 0) ∧ Heap.Extends h h' := by
+  have ev := ev.function_inv (IxVM_A.KernelLevels.level_equal.lookup)
+    (by simp [IxVM_A.KernelLevels.level_equal, ControlLower.hasControl])
+  simp only [IxVM_A.KernelLevels.level_equal] at ev
+  rcases eval_ptrEq_wrapper_inv ev with ⟨heq, rfl, rfl⟩ | evne
+  · obtain rfl := repA.eq_of_heapValueEq repB heq
+    exact ⟨by simp [levelEqual], Heap.Extends.refl _⟩
+  · exact levelEqualNe_refines repA repB hda hdb evne
 
 
 /-! ### Subsection 7: End-to-End Semantic Soundness Corollaries -/

@@ -66,7 +66,7 @@ private theorem rs_loaded_proj_eq {E₀ : Ixon.Env} (hS : LoadedReads.RunStore c
 /-- **`get_ci` at a definition member's projection record** runs the member-kind check of the
 block. -/
 private theorem get_ci_dprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls E₀)
-    {i : UInt64} {B : _root_.Address} (hB : B.hash.size = 32)
+    {i : UInt64} {B : _root_.Address} (hB : B.hash.size = 64)
     (hhp : Hashed calls (Ixon.serConstant ⟨.dPrj ⟨i, B⟩, #[], #[], #[], #[]⟩))
     {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ha : BaseSeams.addr h ap (Core.projAddr (.dPrj ⟨i, B⟩)))
@@ -128,7 +128,7 @@ private theorem get_ci_dprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
 /-- **`get_ci` at an inductive member's projection record, then `check_const`**, runs the
 member-kind check of the block (`check_const`'s `Induct` arm). -/
 private theorem get_ci_iprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls E₀)
-    {i : UInt64} {B : _root_.Address} (hB : B.hash.size = 32)
+    {i : UInt64} {B : _root_.Address} (hB : B.hash.size = 64)
     (hhp : Hashed calls (Ixon.serConstant ⟨.iPrj ⟨i, B⟩, #[], #[], #[], #[]⟩))
     {ap ptr v rc r_chk : SourceValue F} {h h' h'' : Heap F} {cs cs_chk : List (Call F)}
     (ha : BaseSeams.addr h ap (Core.projAddr (.iPrj ⟨i, B⟩)))
@@ -189,7 +189,7 @@ private theorem get_ci_iprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
     | .run (v166 := v166) (m167 := m167) (he170 := he170) (hm169 := hm169) (ev176 := ev176) .. =>
       match Obs.«Convert::convert_inductive».obs ev176 with
       | .run (he128 := he128) .. =>
-        rw [he170, hm169, Ingress.loadValue_snoc] at hld
+        rw [he170, hm169, Ingress.loadValue_snoc_ix] at hld
         have hv : v166 = v := Except.ok.inj hld
         subst hv
         subst he128
@@ -244,7 +244,7 @@ private theorem get_ci_iprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
 /-- **`get_ci` at a recursor member's projection record, then `check_const`**, runs the
 member-kind check of the block (`check_const`'s `Rec` arm). -/
 private theorem get_ci_rprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls E₀)
-    {i : UInt64} {B : _root_.Address} (hB : B.hash.size = 32)
+    {i : UInt64} {B : _root_.Address} (hB : B.hash.size = 64)
     (hhp : Hashed calls (Ixon.serConstant ⟨.rPrj ⟨i, B⟩, #[], #[], #[], #[]⟩))
     {ap ptr v rc r_chk : SourceValue F} {h h' h'' : Heap F} {cs cs_chk : List (Call F)}
     (ha : BaseSeams.addr h ap (Core.projAddr (.rPrj ⟨i, B⟩)))
@@ -305,7 +305,7 @@ private theorem get_ci_rprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
     | .run (v166 := v166) (m167 := m167) (he170 := he170) (hm169 := hm169) (ev176 := ev176) .. =>
       match Obs.«Convert::convert_recursor».obs ev176 with
       | .run (he237 := he237) .. =>
-        rw [he170, hm169, Ingress.loadValue_snoc] at hld
+        rw [he170, hm169, Ingress.loadValue_snoc_ix] at hld
         have hv : v166 = v := Except.ok.inj hld
         subst hv
         subst he237
@@ -359,7 +359,7 @@ private theorem member_zero_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
   obtain ⟨b, hb, rfl⟩ := hblk
   obtain ⟨-, -, -, mc, a, -, ra, hixa, hhp⟩ := Ingress.projection_addr_hashed_spec hmem hb ev_pa
   have hhp' := hashed_mono hsub_pa hhp
-  have hB : (Core.ixAddr b).hash.size = 32 := b.size_toArray
+  have hB : (Core.ixAddr b).hash.size = 64 := b.size_toArray
   cases mc with
   | defn d =>
     exact get_ci_dprj_block_kinds hS (B := Core.ixAddr b) hB hhp' ⟨a, ra, hixa⟩ ev_ld hsub_ld
@@ -416,9 +416,9 @@ theorem get_ci_dprj_kinds_at {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls 
   obtain ⟨i, B⟩ := p
   rw [hinfo] at hhp hA
   obtain ⟨cb, ms, d, ⟨bytes, -, -, hbB, -, -⟩, -⟩ := hhead.dPrj i B hinfo
-  have hB : B.hash.size = 32 := by
+  have hB : B.hash.size = 64 := by
     rw [← hbB]
-    exact (Blake3.Pure.hash _).property
+    exact Cryptix.CertiBlake2b.Digest64.toBytes_size _
   exact get_ci_dprj_block_kinds hS hB hhp ⟨ab, hab, hA⟩ ev hsub
 
 /-- **The walk's check of an inductive projection record runs its block's member-kind check**
@@ -440,7 +440,7 @@ theorem CheckedLimAt.iprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunSto
   obtain ⟨i, B⟩ := p
   rw [hinfo] at hhp hA
   obtain ⟨cb, ms, ind, -, -, -, nl, ty, np, ni, x_blk, b, -, -, hbeq⟩ := hhead.iPrj i B hinfo
-  have hB : B.hash.size = 32 := by
+  have hB : B.hash.size = 64 := by
     rw [← hbeq]
     exact Core.ixAddr_size b
   exact get_ci_iprj_block_kinds hS hB hhp ⟨ab, hab, hA⟩ ev_ld hsub_ld hld ev_chk hsub_chk
@@ -465,7 +465,7 @@ theorem CheckedLimAt.rprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunSto
   rw [hinfo] at hhp hA
   obtain ⟨cb, ms, rcr, -, -, nl, ty, np, ni, nm, nmin, rules, k, x_blk, b, -, -, hbeq⟩ :=
     hhead.rPrj i B hinfo
-  have hB : B.hash.size = 32 := by
+  have hB : B.hash.size = 64 := by
     rw [← hbeq]
     exact Core.ixAddr_size b
   exact get_ci_rprj_block_kinds hS hB hhp ⟨ab, hab, hA⟩ ev_ld hsub_ld hld ev_chk hsub_chk
@@ -494,7 +494,7 @@ theorem member_zero_block_kinds_of {E₀ : Ixon.Env} (hS : LoadedReads.RunStore 
   obtain ⟨b, hb, rfl⟩ := hblk
   obtain ⟨-, -, -, mc, a, -, ra, hixa, hhp⟩ := Ingress.projection_addr_hashed_spec hmem hb ev_pa
   have hhp' := hashed_mono hsub_pa hhp
-  have hB : (Core.ixAddr b).hash.size = 32 := b.size_toArray
+  have hB : (Core.ixAddr b).hash.size = 64 := b.size_toArray
   cases mc with
   | defn d =>
     exact get_ci_dprj_block_kinds hS (B := Core.ixAddr b) hB hhp' ⟨a, ra, hixa⟩ ev_ld hsub_ld

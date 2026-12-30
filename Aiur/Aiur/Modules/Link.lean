@@ -163,7 +163,7 @@ structure Prepared (p : Program F) [DecidableEq F] where
   environment : Environment p
   selections : List (Selection p environment.assembly.instances)
 
-def prepare [DecidableEq F] (p : Program F) (entries : List String) : Except String (Prepared p) := do
+@[nospecialize] def prepare [DecidableEq F] (p : Program F) (entries : List String) : Except String (Prepared p) := do
   checkTemplates p
   let (world,_) ← collect p entries
   checkWorld p world
@@ -180,7 +180,7 @@ def prepare [DecidableEq F] (p : Program F) (entries : List String) : Except Str
 
 /-- `prepare` using an `O(N)` keyed table-row uniqueness check (`Generic.prepareWithKey key`).
 Produces the exact same `Prepared p` certificate as `prepare`. -/
-def prepareWithKey [DecidableEq F] (key : F → Nat) (p : Program F) (entries : List String) :
+@[nospecialize] def prepareWithKey [DecidableEq F] (key : F → Nat) (p : Program F) (entries : List String) :
     Except String (Prepared p) := do
   checkTemplates p
   let (world,_) ← collect p entries
@@ -204,7 +204,7 @@ def Prepared.entries [DecidableEq F] (p : Prepared (program : Program F)) : List
 def Prepared.find? [DecidableEq F] (p : Prepared (program : Program F)) (name : String) :=
   p.selections.find? (·.external == name)
 
-def Prepared.run [Field F] [DecidableEq F] (p : Prepared (program : Program F)) (name : String)
+@[nospecialize] def Prepared.run [Field F] [DecidableEq F] (p : Prepared (program : Program F)) (name : String)
     (args : List (SourceValue F)) (fuel : Nat := 1000)
     (hints : p.environment.source.HintProvider := Generic.SourceSemantics.unavailable) :
     Except String (SourceValue F × Heap F) := do

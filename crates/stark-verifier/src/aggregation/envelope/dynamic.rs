@@ -14,7 +14,7 @@ pub(super) fn array<const N: usize>(
 
 pub(super) fn optional_address(
   rest: &mut &[u8],
-) -> Result<Option<[u8; 32]>, String> {
+) -> Result<Option<[u8; 64]>, String> {
   match array::<1>(rest)?[0] {
     0 => Ok(None),
     1 => Ok(Some(array(rest)?)),
@@ -23,17 +23,17 @@ pub(super) fn optional_address(
 }
 
 pub(super) struct Link {
-  vk: [u8; 32],
+  vk: [u8; 64],
   entry: [u8; 8],
   bridge: Option<Bridge>,
 }
 
 struct Bridge {
-  spec: [u8; 32],
-  binding: [u8; 32],
-  target: [u8; 32],
+  spec: [u8; 64],
+  binding: [u8; 64],
+  target: [u8; 64],
   codec: [u8; 8],
-  cert: [u8; 32],
+  cert: [u8; 64],
 }
 
 impl Link {
@@ -73,14 +73,14 @@ impl Link {
   /// Address of the added `Ix.DynamicLink.LinkedCircuitEntry` in Mode 3a.
   pub(super) fn linked_address(
     &self,
-    typ: &[u8; 32],
-  ) -> Result<[u8; 32], String> {
+    typ: &[u8; 64],
+  ) -> Result<[u8; 64], String> {
     let b =
       self.bridge.as_ref().ok_or("evaluation discharge needs a bridge")?;
     if u64::from_le_bytes(b.codec) != 1 {
       return Err("evaluation discharge needs the address-pair codec".into());
     }
-    let mut h = blake3::Hasher::new();
+    let mut preimage = Vec::with_capacity(2 + 64 * 6 + 8 * 2);
     for part in [
       &[0xe8, 0x0f][..],
       &self.vk,
@@ -92,9 +92,9 @@ impl Link {
       &b.spec,
       &b.binding,
     ] {
-      h.update(part);
+      preimage.extend_from_slice(part);
     }
-    Ok(*h.finalize().as_bytes())
+    Ok(*ixon::Address::hash(&preimage).as_bytes())
   }
 }
 
@@ -122,7 +122,7 @@ mod tests {
   #[test]
   fn bridge_selector_consumes_the_complete_statement() {
     let mut raw = vec![0xe8, 0x0d];
-    raw.extend([0; 40]);
+    raw.extend([0; 72]);
     raw.extend(2u32.to_le_bytes());
     raw.extend([7; 16]);
     raw.extend(1u32.to_le_bytes());
@@ -133,12 +133,12 @@ mod tests {
     none.push(1);
     assert!(Link::read(&none).is_err());
     raw.push(1);
-    raw.extend([0; 136]);
+    raw.extend([0; 264]);
     assert!(Link::read(&raw).unwrap().bridge.is_some());
     let mut partial = raw.clone();
     partial.pop();
     assert!(Link::read(&partial).is_err());
-    raw[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
+    raw[74..78].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(Link::read(&raw).is_err());
   }
 }

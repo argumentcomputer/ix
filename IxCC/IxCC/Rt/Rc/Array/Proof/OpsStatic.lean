@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
+import IxCC.Rt.Rc.Array.Proof.OpsExtract
 
 /-! # The copying paths on a static array, specified
 
@@ -742,6 +743,171 @@ theorem pop_static_packed_refuses {P : Program} {fn : FunId} {t : Fns} {w : X86.
       h.count_load) ?_
     refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) (by decide)
       (evalArgs_nil _) rfl rfl ?_
+    refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
+    exact .refl _
+  case post =>
+    exact reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hf.alloc rfl
+      (alloc_refuses hf.alloc hf.classFor hf.classWords halloc (by omega) hno _ clock)
+
+/-- **`extract`** of a static packed array apart from the allocator (exposing `AllocStep`):
+copies `start ..< stop` into a fresh dynamic unique `ArrCell` (`refs = 1`) while leaving the
+static cell untouched. -/
+theorem extract_static_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (extract t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {cap : Nat}
+    {xs : List Word} (h : StaticArrCell mem a cap (.packed w) xs)
+    (hap : StaticApart ctx limit a (.packed w) cap) {start stop : Nat}
+    (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
+    (hn : extractLen xs.length start stop ≤ (ElemKind.packed w).maxCap)
+    (hroom : AllocRoom bump limit lists (.packed w) (extractLen xs.length start stop)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (extractEnv a start stop) mem ctx
+        (copyCharges (.packed w) (extractLen xs.length start stop) + 4) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed w) (extractLen xs.length start stop))
+        ((ElemKind.packed w).capOfClass (allocClass (.packed w) (extractLen xs.length start stop)))
+        (.packed w) (IxCC.Src.ArraySpec.extractList xs start stop) ∧
+      StaticArrCell mem' a cap (.packed w) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b
+        (classBytes (allocClass (.packed w) (extractLen xs.length start stop))) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed w) (extractLen xs.length start stop)) y) ∧
+      AllocStep bump lists (allocClass (.packed w) (extractLen xs.length start stop)) b bump' lists' := by
+  have hlen := h.arrRead.len_lt
+  have hle : extractStart xs.length start stop + extractLen xs.length start stop ≤ xs.length := by
+    unfold extractStart extractLen; split <;> omega
+  obtain ⟨_, _, hcap⟩ := allocClass_spec (.packed w) hn
+  obtain ⟨b, m1, bump', lists', hret, hd⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
+    halloc hn hroom
+  obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
+    fresh_copy_static hd halloc h hap (off := extractStart xs.length start stop)
+      (n := extractLen xs.length start stop) hle hcap
+  obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  obtain ⟨hw3, hb3, ha3, hal3, _, hfr3⟩ := hafter m2 hel2 hfr2
+  rw [← extractList_eq] at hb3
+  refine ⟨b, _, bump', lists', ?_, hb3, ha3, hal3, hd.allocated,
+    fun c m hc => (hd.keeps c m hc).1, hfr3, hd.step⟩
+  have hm : (if Cond.holds .ult .w64 (UInt64.ofNat stop) (UInt64.ofNat xs.length) then
+      UInt64.ofNat stop else UInt64.ofNat xs.length) = UInt64.ofNat (min stop xs.length) := by
+    rw [cond_ult_w64, u64_toNat_ofNat_lt ht64, u64_toNat_ofNat_lt (by omega)]
+    by_cases hc : stop < xs.length
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte, Nat.min_eq_left (Nat.le_of_lt hc)]
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte, Nat.min_eq_right (Nat.le_of_not_lt hc)]
+  have hmlt : min stop xs.length < 2 ^ 64 := by omega
+  have hsub : BinOp.eval .sub .w64 (UInt64.ofNat (min stop xs.length)) (UInt64.ofNat start) =
+      some (UInt64.ofNat (min stop xs.length) - UInt64.ofNat start) := by
+    simp only [BinOp.eval, w64_trunc]
+  have hl : (if Cond.holds .ult .w64 (UInt64.ofNat start) (UInt64.ofNat (min stop xs.length)) then
+      UInt64.ofNat (min stop xs.length) - UInt64.ofNat start else UInt64.ofNat 0) =
+      UInt64.ofNat (extractLen xs.length start stop) := by
+    rw [cond_ult_w64, u64_toNat_ofNat_lt hs64, u64_toNat_ofNat_lt hmlt]
+    unfold extractLen
+    by_cases hc : start < min stop xs.length
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte, u64_sub_ofNat (Nat.le_of_lt hc) hmlt]
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte]
+  have hst : (if Cond.holds .ult .w64 (UInt64.ofNat start) (UInt64.ofNat (min stop xs.length)) then
+      UInt64.ofNat start else UInt64.ofNat 0) = UInt64.ofNat (extractStart xs.length start stop) := by
+    rw [cond_ult_w64, u64_toNat_ofNat_lt hs64, u64_toNat_ofNat_lt hmlt]
+    unfold extractStart
+    by_cases hc : start < min stop xs.length
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte]
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte]
+  refine returns1_of_star (lbl := 2) (env' := ?env) hfn rfl rfl ?ha (fun rest => ?run)
+  case run =>
+    unfold extractEnv
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_8 (by env_lookup))
+      h.size_load) ?_
+    refine star_assign (val := UInt64.ofNat (min stop xs.length)) hfn rfl (by body_pos) rfl (by
+      rw [rhs_select_eval (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)]
+      exact congrArg some hm) ?_
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval) hsub) ?_
+    refine star_assign (val := UInt64.ofNat (extractLen xs.length start stop)) hfn rfl (by body_pos)
+      rfl (by
+      rw [rhs_select_eval (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)]
+      exact congrArg some hl) ?_
+    refine star_assign (val := UInt64.ofNat (extractStart xs.length start stop)) hfn rfl
+      (by body_pos) rfl (by
+      rw [rhs_select_eval (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)]
+      exact congrArg some hst) ?_
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval)
+      (binOp_add64 (extractStart xs.length start stop) (extractLen xs.length start stop)
+        (by omega))) ?_
+    refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
+    refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
+    refine star_call1_eq (c' := copyCharges (.packed w) (extractLen xs.length start stop) + 1) hfn rfl
+      (by body_pos) rfl (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
+    refine star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
+      (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
+      hcopy ?_ (by omega)
+    refine star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 (by env_lookup)) (by arg_eval)
+      hw3 ?_
+    exact .refl _
+  case ha => arg_eval
+
+/-- **`extract`, refused**: a static packed array whose extracted slice the arena cannot hold (or
+which exceeds the largest capacity) reaches `.resource .heap`. -/
+theorem extract_static_packed_refuses {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (extract t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {cap : Nat}
+    {xs : List Word} (h : StaticArrCell mem a cap (.packed w) xs) {start stop : Nat}
+    (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
+    (hno : Refused bump limit lists (.packed w) (extractLen xs.length start stop))
+    (rest : List Frame) (clock : Nat) :
+    Sem.Reaches (semStep P)
+      (State.mk mem ctx ({ fn, label := 0, pos := 0, env := extractEnv a start stop } :: rest))
+      (clock + 2 + 1) (.resource .heap) := by
+  have hlen := h.arrRead.len_lt
+  have hle : extractStart xs.length start stop + extractLen xs.length start stop ≤ xs.length := by
+    unfold extractStart extractLen; split <;> omega
+  have hm : (if Cond.holds .ult .w64 (UInt64.ofNat stop) (UInt64.ofNat xs.length) then
+      UInt64.ofNat stop else UInt64.ofNat xs.length) = UInt64.ofNat (min stop xs.length) := by
+    rw [cond_ult_w64, u64_toNat_ofNat_lt ht64, u64_toNat_ofNat_lt (by omega)]
+    by_cases hc : stop < xs.length
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte, Nat.min_eq_left (Nat.le_of_lt hc)]
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte, Nat.min_eq_right (Nat.le_of_not_lt hc)]
+  have hmlt : min stop xs.length < 2 ^ 64 := by omega
+  have hsub : BinOp.eval .sub .w64 (UInt64.ofNat (min stop xs.length)) (UInt64.ofNat start) =
+      some (UInt64.ofNat (min stop xs.length) - UInt64.ofNat start) := by
+    simp only [BinOp.eval, w64_trunc]
+  have hl : (if Cond.holds .ult .w64 (UInt64.ofNat start) (UInt64.ofNat (min stop xs.length)) then
+      UInt64.ofNat (min stop xs.length) - UInt64.ofNat start else UInt64.ofNat 0) =
+      UInt64.ofNat (extractLen xs.length start stop) := by
+    rw [cond_ult_w64, u64_toNat_ofNat_lt hs64, u64_toNat_ofNat_lt hmlt]
+    unfold extractLen
+    by_cases hc : start < min stop xs.length
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte, u64_sub_ofNat (Nat.le_of_lt hc) hmlt]
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte]
+  have hst : (if Cond.holds .ult .w64 (UInt64.ofNat start) (UInt64.ofNat (min stop xs.length)) then
+      UInt64.ofNat start else UInt64.ofNat 0) = UInt64.ofNat (extractStart xs.length start stop) := by
+    rw [cond_ult_w64, u64_toNat_ofNat_lt hs64, u64_toNat_ofNat_lt hmlt]
+    unfold extractStart
+    by_cases hc : start < min stop xs.length
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte]
+    · simp only [decide_eq_true_eq, hc, ↓reduceIte]
+  unfold extractEnv
+  refine Sem.Reaches.star (c := 0) (k := clock + 2 + 1) (s' := ?mid) ?pre ?post
+  case pre =>
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_8 (by env_lookup))
+      h.size_load) ?_
+    refine star_assign (val := UInt64.ofNat (min stop xs.length)) hfn rfl (by body_pos) rfl (by
+      rw [rhs_select_eval (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)]
+      exact congrArg some hm) ?_
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval) hsub) ?_
+    refine star_assign (val := UInt64.ofNat (extractLen xs.length start stop)) hfn rfl (by body_pos)
+      rfl (by
+      rw [rhs_select_eval (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)]
+      exact congrArg some hl) ?_
+    refine star_assign (val := UInt64.ofNat (extractStart xs.length start stop)) hfn rfl
+      (by body_pos) rfl (by
+      rw [rhs_select_eval (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)]
+      exact congrArg some hst) ?_
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval)
+      (binOp_add64 (extractStart xs.length start stop) (extractLen xs.length start stop)
+        (by omega))) ?_
+    refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
     refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
     exact .refl _
   case post =>

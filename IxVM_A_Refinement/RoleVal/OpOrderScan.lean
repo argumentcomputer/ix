@@ -178,7 +178,7 @@ private theorem scan_fuel_aux {x_tbl x_lim x_needs : SourceValue F} {h₀ : Heap
          {x_refs x_used r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
          calls.length ≤ fuel → Heap.Extends h₀ h →
          i + refs.length < 8589934592 →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
          Claim.RepSortedIdxFrom h idxs i x_used →
          ObsFn W "KernelRoles::op_order_scan_list"
            [x_tbl, x_lim, x_needs, x_refs, x_used, .field (i : F)] h r h' calls →
@@ -342,7 +342,7 @@ private theorem scan_fuel_aux {x_tbl x_lim x_needs : SourceValue F} {h₀ : Heap
       obtain ⟨ext_seg, entered₁, hcl₁, hown⟩ := hseg
       obtain ⟨ext_idx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono ext_seg) ev467
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem m457 c.refs.toList
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem m457 c.refs.toList
             x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
@@ -460,7 +460,7 @@ theorem op_order_scan_list_spec {x_tbl x_lim x_needs : SourceValue F} {h₀ : He
     {i : Nat} {refs : List _root_.Address} {idxs : List Nat}
     {x_refs x_used r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hbase : Heap.Extends h₀ h) (hbound : i + refs.length < 8589934592)
-    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs)
+    (hrefs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs)
     (hidxs : Claim.RepSortedIdxFrom h idxs i x_used)
     (ev : ObsFn W "KernelRoles::op_order_scan_list"
       [x_tbl, x_lim, x_needs, x_refs, x_used, .field (i : F)] h r h' calls) :

@@ -99,6 +99,7 @@ def linearize (p : Program) (order : List Nat) : Program × NatMap Nat :=
       | .jump t => .jump (rn t)
       | .tailCall t => .tailCall (rn t)
       | .ret => .ret
+      | .externBlob k => .externBlob k
       | .branch producer args c yes no _ =>
           let yes := rn yes
           let no := rn no

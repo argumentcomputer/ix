@@ -171,8 +171,8 @@ theorem ser_minimal_eq_append (c : ElabClaim)
 
 theorem ser_minimal_size (c : ElabClaim)
     (hImp : c.importsAddr = none) (hStx : c.syntaxAddr = none) (hExp : c.exportsAddr = none)
-    (hSrc : c.sourceAddr.hash.size = 32) (hOut : c.outputAddr.hash.size = 32) :
-    (ser c).size = 70 := by
+    (hSrc : c.sourceAddr.hash.size = 64) (hOut : c.outputAddr.hash.size = 64) :
+    (ser c).size = 134 := by
   rw [ser_minimal_eq_append c hImp hStx hExp]
   have h6 : (⟨#[0xE8, 0x0B, 0x04, 0x03, c.kind.toU8, c.flagsByte]⟩ : ByteArray).size = 6 := rfl
   simp [ByteArray.size_append, h6, hSrc, hOut]

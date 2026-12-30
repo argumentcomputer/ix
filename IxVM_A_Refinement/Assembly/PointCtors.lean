@@ -178,15 +178,15 @@ and the constant is at the projection address of member `i` of the block at `b�
 (`assert_return_head_is_parent` loads an inductive record of that block and member). -/
 theorem check_ctor_return_type_head {κ : _root_.Address → Core.KKey} {Γ : Nat → Core.KExpr}
     {nP nIdx nF : Nat} {cty : Core.KExpr} {pcty pnl pblk r : SourceValue F} {i : F}
-    {b₀ : Bytes.Address} {h h' : Heap F} {cs : List (Call F)}
+    {b₀ : Address64} {h h' : Heap F} {cs : List (Call F)}
     (hbound : Bounded cs) (hnPF : nP + nF < 18446744069414584321)
     (hnPI : nP + nIdx < 18446744069414584321)
     (hcty : Decl.TmExact κ 0 Γ h 0 cty pcty)
-    (hblk : Bytes.RepAddressRef Core.addrTy h b₀ pblk)
+    (hblk : RepAddress64Ref Core.addrTy h b₀ pblk)
     (ev : ObsFn Core.W "KernelCheck::check_ctor_return_type"
       [pcty, .field (nP : F), .field (nIdx : F), .field (nF : F), pnl, pblk, .field i]
       h r h' cs) :
-    ∃ (cbs : List (Core.KExpr × Ix.Kernel.BinderMeta)) (a : Bytes.Address)
+    ∃ (cbs : List (Core.KExpr × Ix.Kernel.BinderMeta)) (a : Address64)
       (us : List Core.KLevel) (As : List Core.KExpr),
       cty.stripPis (nP + nF) =
         some (cbs, Ix.Kernel.Expr.mkAppN (.const (κ (Core.ixAddr a)) us) As) ∧
@@ -205,7 +205,7 @@ theorem check_ctor_return_type_head {κ : _root_.Address → Core.KKey} {Γ : Na
     obtain ⟨hd, sp, H, As, htup, hH, hAs, rfl⟩ := Decl.collect_spine_exact_spec hbody ev_sp
     injection htup with hl; injection hl with h1 hl; injection hl with h2; subst h1 h2
     obtain ⟨a_hd, us_hd, rfl, ha_hd, -⟩ := hH.const_of_load ld_hd
-    have hblk41 := Bytes.repAddressRef_heapMono₂ Core.addrTy ev_sp.heap_extends hblk
+    have hblk41 := repAddress64Ref_heapMono₂ Core.addrTy ev_sp.heap_extends hblk
     have hpar : Core.ixAddr a_hd = Core.iprjAddr (Core.ixAddr b₀) (ZMod.val i) := by
       match Obs.«KernelCheck::assert_return_head_is_parent».obs ev_par with
       | .run (m2 := mp2) (p9 := p9) (cs15 := csp1) (x_ba := xba) (x_ii := xii)
@@ -217,8 +217,8 @@ theorem check_ctor_return_type_head {κ : _root_.Address → Core.KKey} {Γ : Na
         obtain ⟨-, -, -, -, -, -, b', -, -, -, -, -, -, -, -, -, hb', -⟩ :=
           Ingress.inductRecord_raw_tables_of_get_ci ev_ci hbcs ha_hd ld_ind
         have haddr := get_ci_induct_addr ev_ci hbcs ha_hd ld_ind hb'
-        obtain ⟨hv_eq, -⟩ := Lib.address_eq_spec ev_aeq hb'
-          (Bytes.repAddressRef_heapMono₂ Core.addrTy ev_ci.heap_extends hblk41)
+        obtain ⟨hv_eq, -⟩ := Lib.address_eq64_spec ev_aeq hb'
+          (repAddress64Ref_heapMono₂ Core.addrTy ev_ci.heap_extends hblk41)
         rw [heq1] at hv_eq
         by_cases hbe : b' = b₀
         · rw [haddr, hbe]
@@ -240,7 +240,7 @@ theorem check_ctor_return_type_head {κ : _root_.Address → Core.KKey} {Γ : Na
 /-- **One slot of the modeled constructor loop**: the load of the constructor and its header and
 scope checks (`Assembly.CtorScopeRead`), the start of the loop extended to the slot, the sort
 check of the type in the empty context, and the return-type check. -/
-structure ModeledCtorRun (block : Bytes.Address) (indIndex ctorIndex : F)
+structure ModeledCtorRun (block : Address64) (indIndex ctorIndex : F)
     (params indices levels : Nat) (safety : F) (rc : SourceValue F) (start : Heap F)
     (calls : List (Call F)) extends
     Assembly.CtorScopeRead block indIndex ctorIndex safety params levels calls where
@@ -265,12 +265,12 @@ structure ModeledCtorRun (block : Bytes.Address) (indIndex ctorIndex : F)
   retSubset : ∀ call ∈ retCalls, call ∈ calls
 
 /-- **The modeled constructor loop runs every slot from its start.** -/
-theorem modeled_ctor_runs {b : Bytes.Address} {n levels params indices : Nat} {i safety : F}
+theorem modeled_ctor_runs {b : Address64} {n levels params indices : Nat} {i safety : F}
     (hn : n < 72057594037927936) {calls : List (Call F)} {rc : SourceValue F}
     {start : Heap F} :
     ∀ (m k : Nat) {blockArg r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       m + k = n → Heap.Extends start h → (∀ cl ∈ cs, cl ∈ calls) →
-      Bytes.RepAddressRef Core.addrTy h b blockArg →
+      RepAddress64Ref Core.addrTy h b blockArg →
       ObsFn Core.W "KernelCheck::check_modeled_ctors"
         [rc, .field (params : F), .field (indices : F), .field (n : F), .field (levels : F),
           blockArg, .field i, .field safety, .field (k : F)] h r h' cs →
@@ -345,7 +345,7 @@ theorem modeled_ctor_runs {b : Bytes.Address} {n levels params indices : Nat} {i
         have hb := (ev.call_heap_bounds nextMember).1
         exact ih (k + 1) (by omega) (hst.trans hb)
           (fun cl hcl => hsub cl (by rw [allCalls]; simp [hcl]))
-          (Bytes.repAddressRef_heapMono₂ Core.addrTy hb hbp) nextRun j (by omega) hjn
+          (repAddress64Ref_heapMono₂ Core.addrTy hb hbp) nextRun j (by omega) hjn
 
 /-! ## The route of an `Induct` check, at its constructors -/
 
@@ -525,14 +525,14 @@ theorem pointCtors_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
       ⟨uarg, mcb, mca, mcr, mccs, hu, ctorsRun, hextC, hsubC⟩
   · have hgN : Core.Good ⟨E, env, t, some n⟩ mcs := hg_chk.sub hsubN
     exact absurd (show NativeAt E B from ⟨blkPtr, mb, ma, mcs, b, modeRun, hgN.1, hgN.2,
-      Bytes.repAddressRef_heapMono₂ Core.addrTy hextN hb_rep, hbB'⟩) hmod
+      repAddress64Ref_heapMono₂ Core.addrTy hextN hb_rep, hbB'⟩) hmod
   obtain ⟨s, rfl⟩ : ∃ s : F, uarg = .field s := by
     rcases hu with rfl | rfl
     · exact ⟨0, rfl⟩
     · exact ⟨_, rfl⟩
   have hsubC' : ∀ cl ∈ mccs, cl ∈ calls := fun cl hcl => hsub_chk cl (hsubC cl hcl)
   obtain ⟨st⟩ := modeled_ctor_runs (b := b) (start := mcb) hc56 ind.ctors.size 0 (by omega)
-    (Heap.Extends.refl _) hsubC' (Bytes.repAddressRef_heapMono₂ Core.addrTy hextC hb_rep)
+    (Heap.Extends.refl _) hsubC' (repAddress64Ref_heapMono₂ Core.addrTy hextC hb_rep)
     ctorsRun j (Nat.zero_le _) hj
   -- the slot's record
   have hval_j : ZMod.val ((j : Nat) : F) = j :=
@@ -681,7 +681,7 @@ theorem pointCtors_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
   have hgR : Core.Good ⟨E, env, t, some n⟩ st.retCalls := hgood.sub st.retSubset
   obtain ⟨cbs, a_hd, us, As, hstrip, hAs_len, hpar⟩ :=
     check_ctor_return_type_head hgR.2 (by omega) (by omega) htmR
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy (st.loaded.heap_extends.trans e_after_ret)
+      (repAddress64Ref_heapMono₂ Core.addrTy (st.loaded.heap_extends.trans e_after_ret)
         st.blockRep) hretRun
   rw [hbB', hval_i] at hpar
   rw [hpar, hκmem i ind hmem] at hstrip

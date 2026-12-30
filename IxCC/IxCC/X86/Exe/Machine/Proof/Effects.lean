@@ -235,16 +235,6 @@ theorem exec_test (s : ByteEval.State) (r r' : GPR) (len : Nat) :
 theorem test_ne_self (v : Word) : (ByteEval.aluFlags .and .w64 v v).test .ne = some (v != 0) := by
   simp only [ByteEval.aluFlags, ByteEval.Flags.test, ByteEval.resultFlags, BitVec.and_self, Option.map_some]
   congr 1
-  show (!(v.toBitVec.setWidth 64 == 0#64)) = !(v == 0)
-  congr 1
-  rw [BitVec.setWidth_eq]
-  cases h : v == 0
-  · have h1 : v ≠ 0 := by simpa using h
-    have h2 : v.toBitVec ≠ 0#64 := fun e => h1 (UInt64.toBitVec_inj.mp (by rw [e]; rfl))
-    simpa using h2
-  · have h1 : v = 0 := by simpa using h
-    subst h1
-    rfl
 
 /-- A comparison's `cmp` row: the core unchanged, the comparison's flags. -/
 theorem exec_compare (cmp : Compare) (s : ByteEval.State) (len : Nat) :

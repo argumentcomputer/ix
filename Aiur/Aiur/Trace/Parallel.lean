@@ -26,7 +26,7 @@ variable {F : Type} [Field F] [DecidableEq F]
 
 /-- `compileParallel` reusing an already-proved `typecheck program = .ok ()`,
 avoiding redundant re-validation of large static tables. -/
-def compileParallelChecked (program : Program F) (_htc : typecheck program = .ok ())
+@[nospecialize] def compileParallelChecked (program : Program F) (_htc : typecheck program = .ok ())
     (entries : List String) (config : Config := {}) : Except String (Artifact F) := do
   if config.maxDegree < 3 then throw "the optimized compiler requires a degree cap of at least three"
   for entry in entries do
@@ -54,7 +54,7 @@ def compileParallelChecked (program : Program F) (_htc : typecheck program = .ok
   else throw "optimized degree bound failed"
 
 /-- `Optimized.compile` with the per-function layouts evaluated in parallel. -/
-def compileParallel (program : Program F) (entries : List String)
+@[nospecialize] def compileParallel (program : Program F) (entries : List String)
     (config : Config := {}) : Except String (Artifact F) := do
   if config.maxDegree < 3 then throw "the optimized compiler requires a degree cap of at least three"
   match htc : typecheck program with

@@ -1,4 +1,5 @@
 import Aiur.Optimized.ExpressionCorrectness
+import Aiur.Optimized.SimplifyExpr.CallGuard
 import Aiur.Circuit.LocalCorrectness
 import Aiur.Optimized.ParameterWitness
 

@@ -20,7 +20,7 @@ The witness has three parts:
 
 namespace Ix.Cert.ProgramBridge.DynamicMemsegCert
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark
 open Ix.Cert.ProgramBridge.KeyStructuralCert
 

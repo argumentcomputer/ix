@@ -102,7 +102,7 @@ theorem Run.ofByteRun {image : ByteArray} :
 nothing: the decoder decodes nothing there, and the bytes are not `0F 05`. -/
 theorem Unspecified.outside {image : ByteArray} {s : ByteEval.State}
     (h : image.size ≤ (s.rip - fetchBase).toNat) : Unspecified image s := by
-  refine .inl ⟨?_, fun hb => ?_⟩
+  refine .inl ⟨?_, ByteEval.decodeAvx512At_none_of_ge h, fun hb => ?_⟩
   · unfold Decode.decodeAt
     simp [h]
   · have h0 := hb.1

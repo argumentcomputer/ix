@@ -108,10 +108,10 @@ def validInfo : ConstantInfo → Bool
   | .recr r => validRecursor r
   | .axio a => validExpr a.typ
   | .quot q => validExpr q.typ
-  | .cPrj p => p.block.hash.size == 32
-  | .rPrj p => p.block.hash.size == 32
-  | .iPrj p => p.block.hash.size == 32
-  | .dPrj p => p.block.hash.size == 32
+  | .cPrj p => p.block.hash.size == 64
+  | .rPrj p => p.block.hash.size == 64
+  | .iPrj p => p.block.hash.size == 64
+  | .dPrj p => p.block.hash.size == 64
   | .muts members => validArray members validMutConst
 
 def validBinderNode : BinderNode → Bool
@@ -126,7 +126,7 @@ This checks representation; it does not assert typing, canonical block order,
 or the binder data's canonical form (`Constant.bindersCanonical`). -/
 def validConstant (constant : Constant) : Bool :=
   validInfo constant.info && validArray constant.sharing validExpr &&
-    validArray constant.refs (fun address => address.hash.size == 32) &&
+    validArray constant.refs (fun address => address.hash.size == 64) &&
     validArray constant.univs validUniv &&
     validArray constant.binders validBinderBlock
 

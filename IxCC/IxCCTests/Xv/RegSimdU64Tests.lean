@@ -6,6 +6,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Certified 2-Lane `u64` SSE2 SLP Tests (`IxCCTests.Xv.RegSimdU64Tests`)
@@ -24,6 +25,8 @@ and verifying bit-exact `Xv.eval == Lir.eval`:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.RegSimdU64Tests
 
@@ -127,11 +130,13 @@ private def checkU64EvalRaw (p : Lir.Program) (args : List Word) (mem : X86.Memo
         (Lir.eval p 800 args mem Region.ctx)
 
 -- 2 rows (32 bytes): 1 block (no guard), 4 vec ops (2× vzero + 2× vstore128)
-#guard checkU64Eval memsetU64Prog [Region.heap, 1] sampleMem Region.heap 8
-  (fun vp => totalBlocks vp == 1 && countVecInsts vp == 4)
+private def _guard_1 (_ : Unit) : Bool :=
+  checkU64Eval memsetU64Prog [Region.heap, 1] sampleMem Region.heap 8
+    (fun vp => totalBlocks vp == 1 && countVecInsts vp == 4)
 
-#guard checkU64EvalRaw memsetU64ImmProg [Region.heap, 1] sampleMem Region.heap 8
-  (fun vp => totalBlocks vp == 1 && countVecInsts vp == 4)
+private def _guard_2 (_ : Unit) : Bool :=
+  checkU64EvalRaw memsetU64ImmProg [Region.heap, 1] sampleMem Region.heap 8
+    (fun vp => totalBlocks vp == 1 && countVecInsts vp == 4)
 
 /-! ## 2. `u64×2` `memcpy` (Guarded: Disjoint Fast SSE2 + Aliasing `dst == src + 8` Fallback) -/
 
@@ -144,16 +149,19 @@ private def memcpyU64Prog : Lir.Program :=
   { funcs := #[{ name := "memcpyU64", conv := .sysvExport "memcpyU64", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Disjoint copy (`dst = heap + 64`, `src = heap`): 4 blocks (guarded), 4 vec ops (2× vload128 + 2× vstore128)
-#guard checkU64Eval memcpyU64Prog [Region.heap + 64, Region.heap] sampleMem Region.heap 16
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 4)
+private def _guard_3 (_ : Unit) : Bool :=
+  checkU64Eval memcpyU64Prog [Region.heap + 64, Region.heap] sampleMem Region.heap 16
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 4)
 
 -- Overlapping aliasing (`dst == src + 8`): runtime guard falls back to exact scalar propagation!
-#guard checkU64Eval memcpyU64Prog [Region.heap + 8, Region.heap] sampleMem Region.heap 10
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 4)
+private def _guard_4 (_ : Unit) : Bool :=
+  checkU64Eval memcpyU64Prog [Region.heap + 8, Region.heap] sampleMem Region.heap 10
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 4)
 
 -- Overlapping self-copy (`dst == src`): exact match
-#guard checkU64Eval memcpyU64Prog [Region.heap, Region.heap] sampleMem Region.heap 10
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 4)
+private def _guard_5 (_ : Unit) : Bool :=
+  checkU64Eval memcpyU64Prog [Region.heap, Region.heap] sampleMem Region.heap 10
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 4)
 
 /-! ## 3. 2-Array Indexed `pxor` / `paddq` / `por` / `pand` -/
 
@@ -169,25 +177,31 @@ private def mkInplace2Prog (name : String) (op : Lir.BinOp) : Lir.Program :=
   { funcs := #[{ name, conv := .sysvExport name, params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
 
 -- In-place `dst[i] ^= src[i]` (pxor): disjoint + aliasing `dst == src + 8`
-#guard checkU64Eval (mkInplace2Prog "xorU64" .xor) [Region.heap + 64, Region.heap, 1] sampleMem Region.heap 16
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
+private def _guard_6 (_ : Unit) : Bool :=
+  checkU64Eval (mkInplace2Prog "xorU64" .xor) [Region.heap + 64, Region.heap, 1] sampleMem Region.heap 16
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
 
-#guard checkU64Eval (mkInplace2Prog "xorU64" .xor) [Region.heap + 8, Region.heap, 1] sampleMem Region.heap 12
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
+private def _guard_7 (_ : Unit) : Bool :=
+  checkU64Eval (mkInplace2Prog "xorU64" .xor) [Region.heap + 8, Region.heap, 1] sampleMem Region.heap 12
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
 
 -- In-place `dst[i] += src[i]` (paddq): disjoint + aliasing `dst == src + 8`
-#guard checkU64Eval (mkInplace2Prog "addU64" .add) [Region.heap + 64, Region.heap, 1] sampleMem Region.heap 16
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
+private def _guard_8 (_ : Unit) : Bool :=
+  checkU64Eval (mkInplace2Prog "addU64" .add) [Region.heap + 64, Region.heap, 1] sampleMem Region.heap 16
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
 
-#guard checkU64Eval (mkInplace2Prog "addU64" .add) [Region.heap + 8, Region.heap, 1] sampleMem Region.heap 12
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
+private def _guard_9 (_ : Unit) : Bool :=
+  checkU64Eval (mkInplace2Prog "addU64" .add) [Region.heap + 8, Region.heap, 1] sampleMem Region.heap 12
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
 
 -- In-place `dst[i] |= src[i]` (por) and `dst[i] &= src[i]` (pand)
-#guard checkU64Eval (mkInplace2Prog "orU64" .or) [Region.heap + 64, Region.heap, 0] sampleMem Region.heap 16
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
+private def _guard_10 (_ : Unit) : Bool :=
+  checkU64Eval (mkInplace2Prog "orU64" .or) [Region.heap + 64, Region.heap, 0] sampleMem Region.heap 16
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
 
-#guard checkU64Eval (mkInplace2Prog "andU64" .and) [Region.heap + 64, Region.heap, 0] sampleMem Region.heap 16
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
+private def _guard_11 (_ : Unit) : Bool :=
+  checkU64Eval (mkInplace2Prog "andU64" .and) [Region.heap + 64, Region.heap, 0] sampleMem Region.heap 16
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 8)
 
 /-! ## 4. 3-Array & 4-Pointer `dst[i] = (a[i] ^ b[i]) + c[i]` -/
 
@@ -208,11 +222,13 @@ private def xorAdd4UnguardedProg : Lir.Program :=
   { funcs := #[{ name := "xorAdd4Ung", conv := .sysvExport "xorAdd4Ung", params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
 
 -- 1 block (zero guard!), 6 vec ops (3 loads + pxor + paddq + store), exact even under aliasing `dst == a`!
-#guard checkU64Eval xorAdd4UnguardedProg [Region.heap + 96, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
-  (fun vp => totalBlocks vp == 1 && countVecInsts vp == 6)
+private def _guard_12 (_ : Unit) : Bool :=
+  checkU64Eval xorAdd4UnguardedProg [Region.heap + 96, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
+    (fun vp => totalBlocks vp == 1 && countVecInsts vp == 6)
 
-#guard checkU64Eval xorAdd4UnguardedProg [Region.heap + 8, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
-  (fun vp => totalBlocks vp == 1 && countVecInsts vp == 6)
+private def _guard_13 (_ : Unit) : Bool :=
+  checkU64Eval xorAdd4UnguardedProg [Region.heap + 8, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
+    (fun vp => totalBlocks vp == 1 && countVecInsts vp == 6)
 
 -- Interleaved 4-pointer (`dst[0] = (a[0] ^ b[0]) + c[0]; dst[1] = (a[1] ^ b[1]) + c[1]`):
 -- triggers multi-source 3-check runtime guard (`needSrc ∧ needSrc2 ∧ needSrc3`)!
@@ -230,17 +246,21 @@ private def xorAdd4InterleavedProg : Lir.Program :=
   { funcs := #[{ name := "xorAdd4Int", conv := .sysvExport "xorAdd4Int", params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Disjoint fast path + aliasing on `a`, `b`, AND `c` individually!
-#guard checkU64Eval xorAdd4InterleavedProg [Region.heap + 96, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
+private def _guard_14 (_ : Unit) : Bool :=
+  checkU64Eval xorAdd4InterleavedProg [Region.heap + 96, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
 
-#guard checkU64Eval xorAdd4InterleavedProg [Region.heap + 8, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
+private def _guard_15 (_ : Unit) : Bool :=
+  checkU64Eval xorAdd4InterleavedProg [Region.heap + 8, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
 
-#guard checkU64Eval xorAdd4InterleavedProg [Region.heap + 40, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
+private def _guard_16 (_ : Unit) : Bool :=
+  checkU64Eval xorAdd4InterleavedProg [Region.heap + 40, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
 
-#guard checkU64Eval xorAdd4InterleavedProg [Region.heap + 72, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
-  (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
+private def _guard_17 (_ : Unit) : Bool :=
+  checkU64Eval xorAdd4InterleavedProg [Region.heap + 72, Region.heap, Region.heap + 32, Region.heap + 64] sampleMem Region.heap 18
+    (fun vp => totalBlocks vp == 4 && countVecInsts vp == 6)
 
 /-! ## 5. Negative Controls (Safely Declined, Exact Parity Preserved) -/
 
@@ -252,8 +272,9 @@ private def negGappedProg : Lir.Program :=
   let b0 : Lir.Block := { params := [], body := body.toArray, term := .ret [.v 0] }
   { funcs := #[{ name := "negGap", conv := .sysvExport "negGap", params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkU64Eval negGappedProg [Region.heap] sampleMem Region.heap 6
-  (fun vp => countVecInsts vp == 0 && totalBlocks vp == 1)
+private def _guard_18 (_ : Unit) : Bool :=
+  checkU64Eval negGappedProg [Region.heap] sampleMem Region.heap 6
+    (fun vp => countVecInsts vp == 0 && totalBlocks vp == 1)
 
 -- 5b: Unsupported `u64` operation (`sub` has no SSE2 `psubq` in `X86.VecBinOp`)
 private def negSubProg : Lir.Program :=
@@ -266,8 +287,9 @@ private def negSubProg : Lir.Program :=
   let b0 : Lir.Block := { params := [], body := body.toArray, term := .ret [.v 0] }
   { funcs := #[{ name := "negSub", conv := .sysvExport "negSub", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkU64Eval negSubProg [Region.heap + 32, Region.heap] sampleMem Region.heap 8
-  (fun vp => countVecInsts vp == 0 && totalBlocks vp == 1)
+private def _guard_19 (_ : Unit) : Bool :=
+  checkU64Eval negSubProg [Region.heap + 32, Region.heap] sampleMem Region.heap 8
+    (fun vp => countVecInsts vp == 0 && totalBlocks vp == 1)
 
 -- 5c: Live intermediate VReg returned after slice → `planAvoidsU64` rejects rewrite
 private def negLiveRegProg : Lir.Program :=
@@ -279,8 +301,9 @@ private def negLiveRegProg : Lir.Program :=
   let b0 : Lir.Block := { params := [], body := body.toArray, term := .ret [.v 10] }
   { funcs := #[{ name := "negLive", conv := .sysvExport "negLive", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkU64Eval negLiveRegProg [Region.heap + 32, Region.heap] sampleMem Region.heap 8
-  (fun vp => countVecInsts vp == 0 && totalBlocks vp == 1)
+private def _guard_20 (_ : Unit) : Bool :=
+  checkU64Eval negLiveRegProg [Region.heap + 32, Region.heap] sampleMem Region.heap 8
+    (fun vp => countVecInsts vp == 0 && totalBlocks vp == 1)
 
 /-! ## Axiom fences across the `RegSimdU64` proof tower -/
 
@@ -295,5 +318,31 @@ private def negLiveRegProg : Lir.Program :=
 
 /-- info: 'IxCC.Xv.Select.Proof.RegSimdU64.optProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.RegSimdU64.optProgram_sim
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.RegSimdU64Tests"
+  r.check "L130" (_guard_1 ())
+  r.check "L133" (_guard_2 ())
+  r.check "L147" (_guard_3 ())
+  r.check "L151" (_guard_4 ())
+  r.check "L155" (_guard_5 ())
+  r.check "L172" (_guard_6 ())
+  r.check "L175" (_guard_7 ())
+  r.check "L179" (_guard_8 ())
+  r.check "L182" (_guard_9 ())
+  r.check "L186" (_guard_10 ())
+  r.check "L189" (_guard_11 ())
+  r.check "L211" (_guard_12 ())
+  r.check "L214" (_guard_13 ())
+  r.check "L233" (_guard_14 ())
+  r.check "L236" (_guard_15 ())
+  r.check "L239" (_guard_16 ())
+  r.check "L242" (_guard_17 ())
+  r.check "L255" (_guard_18 ())
+  r.check "L269" (_guard_19 ())
+  r.check "L282" (_guard_20 ())
+  r.finish
 
 end IxCCTests.Xv.RegSimdU64Tests

@@ -3,6 +3,7 @@ import IxVM_A.Obs.Names
 import Aiur.Library.IxVMRep
 import IxVM_A.Field
 import Ix.IxVM_A.Refinement.KernelLevels
+import IxVM_A_Refinement.Lib.Bytes64
 import IxCK.Kernel.Verify.Level
 import IxCK.Kernel.Verify.PropWhen
 
@@ -75,10 +76,10 @@ abbrev limbListEnum : String := Obs.Names.«Lists::Node<[Field; 8]>»
 abbrev byteListEnum : String := Obs.Names.«Lists::Node<Field>»
 /-- `Lists::Node<KernelTypes::KRecRule>`: recursor rules. -/
 abbrev krrListEnum : String := Obs.Names.«Lists::Node<KernelTypes::KRecRule>»
-/-- `Lists::Node<&[Field; 32]>`: address lists. -/
-abbrev addrListEnum : String := Obs.Names.«Lists::Node<&[Field; 32]>»
+/-- `Lists::Node<&[Field; 64]>`: address lists. -/
+abbrev addrListEnum : String := Obs.Names.«Lists::Node<&[Field; 64]>»
 /-- The cell type of a `Bytes::AddressRef`. -/
-abbrev addrTy : Aiur.Ty := .tuple (List.replicate 32 .field)
+abbrev addrTy : Aiur.Ty := addrTy64
 
 @[simp] theorem kexpr_ctor :
     constructorName [] (.named "KernelTypes::KExprNode" []) = kexprEnum := by decide +kernel
@@ -96,7 +97,7 @@ theorem klevelListEnum_eq : klevelListEnum = IxVM.Refinement.KernelLevels.klevel
   decide +kernel
 
 /-- The view's address of an IxVM address. -/
-def ixAddr (a : Bytes.Address) : _root_.Address := ⟨⟨a.toArray⟩⟩
+def ixAddr (a : Address64) : _root_.Address := ⟨⟨a.toArray⟩⟩
 
 theorem loadValue_enum_cell {enumName : String} {heap : Heap F} {addr : Nat}
     {c : String} {xs : List (SourceValue F)}
@@ -218,12 +219,12 @@ statement speaks of `ProjPermitted` (and, where it must say an address is one a 
 of `IsProjMarker`). A keying that held the two bits as separate components would change these
 definitions and the lemmas beside them, and nothing else. -/
 
-/-- **The marker of an address**: its bytes followed by 33 zero bytes. A record's address has 32
+/-- **The marker of an address**: its bytes followed by 65 zero bytes. A record's address has 64
 bytes (`ixAddr_size`; the hash's output), a marker has more, so no record's address is a marker
 (`not_isProjMarker_of_size`). A marker is only ever the argument of a keying: no store, heap or
 environment is read at one. -/
 def projMarker (a : _root_.Address) : _root_.Address :=
-  ⟨⟨⟨a.hash.data.toList ++ List.replicate 33 0⟩⟩⟩
+  ⟨⟨⟨a.hash.data.toList ++ List.replicate 65 0⟩⟩⟩
 
 /-- **A projection is permitted at the address** under the keying: the second bit the keying
 carries for the address, read as the resolution of the address's marker. A `Proj` node is
@@ -250,7 +251,7 @@ theorem ProjPermitted.of_keep {κ₁ κ₂ : _root_.Address → KKey}
 theorem projMarker_injective {a b : _root_.Address} (h : projMarker a = projMarker b) : a = b := by
   obtain ⟨⟨⟨la⟩⟩⟩ := a
   obtain ⟨⟨⟨lb⟩⟩⟩ := b
-  have h1 : la ++ List.replicate 33 (0 : UInt8) = lb ++ List.replicate 33 0 :=
+  have h1 : la ++ List.replicate 65 (0 : UInt8) = lb ++ List.replicate 65 0 :=
     congrArg (fun x : _root_.Address => x.hash.data.toList) h
   have h2 : la = lb := List.append_cancel_right h1
   subst h2
@@ -259,13 +260,13 @@ theorem projMarker_injective {a b : _root_.Address} (h : projMarker a = projMark
 /-- **The address is a marker.** -/
 def IsProjMarker (a : _root_.Address) : Prop := ∃ y, a = projMarker y
 
-/-- **No address of 32 bytes is a marker.** -/
-theorem not_isProjMarker_of_size {a : _root_.Address} (h : a.hash.size = 32) :
+/-- **No address of 64 bytes is a marker.** -/
+theorem not_isProjMarker_of_size {a : _root_.Address} (h : a.hash.size = 64) :
     ¬ IsProjMarker a := by
   rintro ⟨y, rfl⟩
   obtain ⟨⟨⟨ly⟩⟩⟩ := y
-  have hs : (projMarker ⟨⟨⟨ly⟩⟩⟩).hash.size = ly.length + 33 := by
-    show (ly ++ List.replicate 33 (0 : UInt8)).length = ly.length + 33
+  have hs : (projMarker ⟨⟨⟨ly⟩⟩⟩).hash.size = ly.length + 65 := by
+    show (ly ++ List.replicate 65 (0 : UInt8)).length = ly.length + 65
     simp
   omega
 
@@ -287,10 +288,10 @@ inductive Tm (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr) (h : 
       (cell : h[addr]? = some (.construct kexprEnum "Srt" [lp]))
       (rl : RepKLevel h l lp) (hu : LvEq u l) :
       Tm κ d Γ h k (.sort u) (.ptr (.enum kexprEnum) addr)
-  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Bytes.Address} {ls us : List KLevel}
+  | const {k addr : Nat} {ap lsp : SourceValue F} {a : Address64} {ls us : List KLevel}
       [res : Resolved (κ (ixAddr a))]
       (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (rls : RepKLevelList h ls lsp)
+      (ra : RepAddress64Ref addrTy h a ap) (rls : RepKLevelList h ls lsp)
       (hus : LvEqList us ls) :
       Tm κ d Γ h k (.const (κ (ixAddr a)) us) (.ptr (.enum kexprEnum) addr)
   | app {k addr : Nat} {fp ap : SourceValue F} {Ef Ea : KExpr}
@@ -317,19 +318,19 @@ inductive Tm (κ : _root_.Address → KKey) (d : Nat) (Γ : Nat → KExpr) (h : 
       (cell : h[addr]? = some (.construct kexprEnum "Lit" [.construct klitEnum "Str" [bp]]))
       (rb : Bytes.RepByteStream byteListEnum h bytes bp) (hs : StrBytes s bytes) :
       Tm κ d Γ h k (.lit (.strVal s)) (.ptr (.enum kexprEnum) addr)
-  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Bytes.Address} {i : F} {E : KExpr}
+  | proj {k addr : Nat} {ap ep : SourceValue F} {a : Address64} {i : F} {E : KExpr}
       [res : Resolved (κ (ixAddr a))] [perm : ProjPermitted κ (ixAddr a)]
       (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, .field i, ep]))
-      (ra : Bytes.RepAddressRef addrTy h a ap) (re : Tm κ d Γ h k E ep) :
+      (ra : RepAddress64Ref addrTy h a ap) (re : Tm κ d Γ h k E ep) :
       Tm κ d Γ h k (.proj (κ (ixAddr a)) (ZMod.val i) E) (.ptr (.enum kexprEnum) addr)
 
-/-- The view's address of an IxVM address has 32 bytes. -/
-theorem ixAddr_size (a : Bytes.Address) : (ixAddr a).hash.size = 32 := by
+/-- The view's address of an IxVM address has 64 bytes. -/
+theorem ixAddr_size (a : Address64) : (ixAddr a).hash.size = 64 := by
   obtain ⟨arr, hsz⟩ := a
   exact hsz
 
 /-- The view's address of an IxVM address is no marker. -/
-theorem ixAddr_not_marker (a : Bytes.Address) : ¬ IsProjMarker (ixAddr a) :=
+theorem ixAddr_not_marker (a : Address64) : ¬ IsProjMarker (ixAddr a) :=
   not_isProjMarker_of_size (ixAddr_size a)
 
 section
@@ -359,7 +360,7 @@ theorem Tm.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr} {h
   | bvarFree cell hs hk hd => exact .bvarFree (ext.getElem?_eq cell) hs hk hd
   | sort cell rl hu => exact .sort (ext.getElem?_eq cell) (rl.mono ext) hu
   | const cell ra rls hus =>
-    exact .const (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+    exact .const (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra)
       (rls.mono ext) hus
   | app cell _ _ ihf iha => exact .app (ext.getElem?_eq cell) ihf iha
   | lam cell _ _ rl iht ihb => exact .lam (ext.getElem?_eq cell) iht ihb (rl.mono ext)
@@ -370,7 +371,7 @@ theorem Tm.mono {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr} {h
   | litStr cell rb hs =>
     exact .litStr (ext.getElem?_eq cell) (Bytes.repByteStream_heapMono₂ _ ext rb) hs
   | proj cell ra _ ihe =>
-    exact .proj (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra) ihe
+    exact .proj (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra) ihe
 
 theorem tmE_heapMono₂ {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr} :
     HeapMono₂ (TmE κ d Γ) :=
@@ -468,7 +469,7 @@ theorem Tm.sort_of_load {x : SourceValue F} (rep : Tm κ d Γ h k E p)
 
 theorem Tm.const_of_load {x y : SourceValue F} (rep : Tm κ d Γ h k E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Const" [x, y])) :
-    ∃ a us, E = .const (κ (ixAddr a)) us ∧ Bytes.RepAddressRef addrTy h a x ∧ LvListRep h us y := by
+    ∃ a us, E = .const (κ (ixAddr a)) us ∧ RepAddress64Ref addrTy h a x ∧ LvListRep h us y := by
   cases rep with
   | const cell ra rls hus =>
     obtain ⟨-, hxs⟩ := load_cell cell hl
@@ -548,8 +549,8 @@ theorem Tm.lit_of_load {x : SourceValue F} (rep : Tm κ d Γ h k E p)
 
 theorem Tm.proj_of_load {x y z : SourceValue F} (rep : Tm κ d Γ h k E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Proj" [x, y, z])) :
-    ∃ (a : Bytes.Address) (i : F) (Es : KExpr), y = .field i ∧ E = .proj (κ (ixAddr a)) (ZMod.val i) Es ∧
-      Bytes.RepAddressRef addrTy h a x ∧ Tm κ d Γ h k Es z := by
+    ∃ (a : Address64) (i : F) (Es : KExpr), y = .field i ∧ E = .proj (κ (ixAddr a)) (ZMod.val i) Es ∧
+      RepAddress64Ref addrTy h a x ∧ Tm κ d Γ h k Es z := by
   cases rep with
   | proj cell ra re =>
     obtain ⟨-, hxs⟩ := load_cell cell hl
@@ -561,15 +562,15 @@ theorem Tm.proj_of_load {x y z : SourceValue F} (rep : Tm κ d Γ h k E p)
 
 /-- **A projection is permitted at the structure of a represented `Proj` node**: the premise
 the node was represented with, read at the address its cell holds. -/
-theorem Tm.proj_permitted {x y z : SourceValue F} {a : Bytes.Address} (rep : Tm κ d Γ h k E p)
+theorem Tm.proj_permitted {x y z : SourceValue F} {a : Address64} (rep : Tm κ d Γ h k E p)
     (hl : loadValue h p = .ok (.construct kexprEnum "Proj" [x, y, z]))
-    (ha : Bytes.RepAddressRef addrTy h a x) : ProjPermitted κ (ixAddr a) := by
+    (ha : RepAddress64Ref addrTy h a x) : ProjPermitted κ (ixAddr a) := by
   cases rep with
   | @proj _ _ _ _ a' _ _ _ perm cell ra re =>
     obtain ⟨-, hxs⟩ := load_cell cell hl
     injection hxs with hx
     subst hx
-    have e : a' = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ha
+    have e : a' = a := repAddress64Ref_inj ra ha
     rw [← e]
     exact perm
   | bvarLocal cell _ _ | bvarFree cell _ _ _ | sort cell _ _ | const cell _ _ _ | app cell _ _

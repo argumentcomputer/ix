@@ -17,7 +17,7 @@ open IxVM_A (F)
 
 /-- A successful raw zero-field query proves the canonical first constructor has zero fields.
 No constructor lookup or semantic type reading is required. -/
-theorem native_zero_field_metadata {context : Core.ScopedCtx} {block : Bytes.Address} {i : F}
+theorem native_zero_field_metadata {context : Core.ScopedCtx} {block : Address64} {i : F}
     (source : Ingress.CanonicalRecordAt context.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (blockShape : source.value.info = .muts members)
@@ -49,7 +49,7 @@ theorem native_zero_field_metadata {context : Core.ScopedCtx} {block : Bytes.Add
 
 /-- The actual reader frame transfers the observed zero-field count into the staged native
 capabilities. It applies equally while the constructor key is still fresh. -/
-theorem native_unitLikeCaps_of_reader {context : Core.ScopedCtx} {block : Bytes.Address} {i : F}
+theorem native_unitLikeCaps_of_reader {context : Core.ScopedCtx} {block : Address64} {i : F}
     (source : Ingress.CanonicalRecordAt context.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (blockShape : source.value.info = .muts members)
@@ -78,7 +78,7 @@ theorem native_unitLikeCaps_of_reader {context : Core.ScopedCtx} {block : Bytes.
     simp [Ix.Kernel.nativeCapsAt, ctors, noIndices, fieldEq, zeroFields]
 
 /-- A selected semantic stage keeps the exact native environment and caller scope. -/
-abbrev NativeFormerRunInput.scopedStageCtx {base : Core.Ctx} {block : Bytes.Address} {i : F}
+abbrev NativeFormerRunInput.scopedStageCtx {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {calls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType calls)
@@ -87,7 +87,7 @@ abbrev NativeFormerRunInput.scopedStageCtx {base : Core.Ctx} {block : Bytes.Addr
 
 /-- The current former's unit-like load obligation follows from actual raw metadata and
 reader frames at its native capabilities. The constructor may still be fresh in this stage. -/
-theorem NativeFormerRunInput.unitLikeRaw_current {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem NativeFormerRunInput.unitLikeRaw_current {base : Core.Ctx} {block : Address64} {i : F}
     {source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block)}
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {rawType : Core.KExpr} {rootCalls : List (Call F)}
     (input : NativeFormerRunInput base block i source members ind rawType rootCalls)
@@ -102,15 +102,15 @@ theorem NativeFormerRunInput.unitLikeRaw_current {base : Core.Ctx} {block : Byte
     (notBasis : Ix.Kernel.reservedBasisNames.contains
       (base.κ (Core.iprjAddr (Core.ixAddr block) (ZMod.val i))) = false)
     {ap ptr nl ty safety parentPtr : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    {address parent : Bytes.Address} {p j : F}
+    {address parent : Address64} {p j : F}
     {stored : Ix.Kernel.ConstantVal .anon} {caps : Ix.Kernel.IndCaps .anon}
     (loaded : ObsFn Core.W "Ingress::get_ci" [ap] h ptr h' calls)
     (good : Core.Good (input.stageCtx parts isRec) calls)
-    (addressRep : Bytes.RepAddressRef Core.addrTy h address ap)
+    (addressRep : RepAddress64Ref Core.addrTy h address ap)
     (current : base.κ (Core.ixAddr address) = base.κ (Core.iprjAddr (Core.ixAddr block) (ZMod.val i)))
     (payload : loadValue h' ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, safety, parentPtr, .field j]))
-    (parentRep : Bytes.RepAddressRef Core.addrTy h' parent parentPtr)
+    (parentRep : RepAddress64Ref Core.addrTy h' parent parentPtr)
     (found : (input.stageCtx parts isRec).env.find? (base.κ (Core.ixAddr address)) = some (.indInfo stored caps))
     (zero : Core.ZeroFieldCtorLoad (input.scopedStageCtx parts isRec allowed) parent j) :
     caps.unitlike = true ∧ caps.unitParams = ZMod.val p ∧
@@ -139,7 +139,7 @@ theorem NativeFormerRunInput.unitLikeRaw_current {base : Core.Ctx} {block : Byte
   have jEq : i = j := Value.field.inj indexEq
   subst j
   have parentSame : actualParent = parent :=
-    Bytes.repAddressRef_inj U32.Goldilocks.compatible (by simpa only [ptrEq] using actualRep) parentRep
+    repAddress64Ref_inj (by simpa only [ptrEq] using actualRep) parentRep
   have parentBlock : parent = block := Decl.ixAddr_inj (by rw [← parentSame]; exact actualParentEq)
   rw [parentBlock] at zero
   have capability := native_unitLikeCaps_of_reader (block := block) (isRec := isRec) source input.blockShape input.memberAt zero oneCtor

@@ -1,0 +1,40 @@
+name = "ix-cc-aiur-native"
+allowNonModules = true
+defaultTargets = ["IxCCAiurNative"]
+
+# Standalone native IxCC-compiled Aiur execution & Stage-1 trace population package.
+# Acyclic by construction: requires ONLY `../IxCC` and `../Aiur` — ZERO root `ix`
+# dependency, ZERO `Ix.*` imports, ZERO `IxVM_A*` imports, ZERO Rust FFI!
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "ix-cc"
+path = "../IxCC"
+
+[[require]]
+name = "aiur"
+path = "../Aiur"
+
+[[require]]
+name = "cryptix"
+path = "../../Cryptix"
+
+[[lean_lib]]
+name = "IxCCAiurNative"
+roots = ["IxCCAiurNative"]
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "native-exec-tests"
+root = "Tests.NativeExecTests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "populate-exec-tests"
+root = "Tests.PopulateExecTests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zero-rust-e2e-tests"
+root = "Tests.ZeroRustE2ETests"
+leanOptions = { warningAsError = true }

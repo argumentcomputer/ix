@@ -223,7 +223,7 @@ theorem validate_role_axiom_refs_ordered {t : Ix.Kernel.RoleTable} {bAddr : _roo
       subst hm_sh
       obtain ⟨ext_idx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono ext_b) e373
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem b363 c.refs.toList
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem b363 c.refs.toList
             x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c

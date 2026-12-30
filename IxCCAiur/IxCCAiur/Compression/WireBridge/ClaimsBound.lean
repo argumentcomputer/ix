@@ -17,7 +17,7 @@ set_option autoImplicit false
 
 namespace WireBridge
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- CertiFRI's size check of a preamble under the key's Aiur profile. -/
 def preambleClaimsOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=

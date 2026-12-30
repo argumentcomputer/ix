@@ -230,18 +230,6 @@ def CellsOptCert.readBack (c : CellsOptCert) : Except Err CellsOptCert.Read :=
   | .ok d => .ok ⟨bytes, d, h⟩
   | .error e => .error e
 
-private def ownCellsSample : IxCC.Own.Plain.Certificate.Proposal :=
-  { format := .natCells, bodies := .node (some (.seq [.bind] .ret)) .leaf .leaf
-    borrows := .node (some [true]) .leaf .leaf }
-
-#guard (decodeCells (encodeCells { base := {}, own := ownCellsSample })).isOk
-#guard (decodeCellsOpt (encodeCellsOpt
-  { cells := { base := {}, own := ownCellsSample }, trace := [] })).isOk
-#guard (decodeCells (encodeCellsOpt
-  { cells := { base := {}, own := ownCellsSample }, trace := [] })).isOk == false
-#guard (decodeCellsOpt (encodeCells { base := {}, own := ownCellsSample })).isOk == false
-#guard (decodeCells (RcReplay.Cert.toBytes { base := {}, own := ownCellsSample })).isOk == false
-#guard (decodeCells ByteArray.empty).isOk == false
-#guard (decodeCellsOpt ByteArray.empty).isOk == false
+-- Codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.RcReplay

@@ -17,7 +17,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
 
 /-! ## Unfolding equations of CertiFRI's decoders -/
 

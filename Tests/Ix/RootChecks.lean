@@ -103,7 +103,7 @@ def programMain (s : ProgramSpec) (retainedLit : List String) : IO UInt32 := do
   | .ok (⟨_, cert⟩, ex, _, key) =>
     let t1 ← IO.monoMsNow
     IO.println s!"buildExportedOf, exportExecution, formalKeyOfCertOf: {t1 - t0} ms"
-    let bytes := CertiFri.P3.Wire.encodeKey key
+    let bytes := Cryptix.CertiFRI.P3.Wire.encodeKey key
     IO.println s!"key: {bytes.size} bytes, blake3 {hexBytes (Address.blake3Pure bytes).hash}"
     IO.println s!"key.toPinnedSystem.isSome = {key.toPinnedSystem.isSome}"
     (← IO.getStdout).flush
@@ -211,7 +211,7 @@ def shrinkerPinsMain (pinFile : String) : IO UInt32 := do
     let keyT ← IO.ofExcept (← IO.lazyPure fun _ =>
       outerKeyOfCertOf fri built.2 ex s.entryIndex)
     let linkOkT := outerLinkChecksB fri bc idOf built.2.plan keyT
-    let derivedT := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerShrinkerVkDigest keyT s.entryIndex)).toArray⟩
+    let derivedT := hexBytes ⟨(Cryptix.CertiFRI.P3.Wire.encDigest (outerShrinkerVkDigest keyT s.entryIndex)).toArray⟩
     let some pinnedT := shrinkerPins.lookup ("stark", prof.name, 1, "compiled-trace-v1")
       | IO.eprintln s!"{pinFile} pins no stark {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
     let matchT := derivedT == pinnedT
@@ -225,7 +225,7 @@ def shrinkerPinsMain (pinFile : String) : IO UInt32 := do
     let keyZ ← IO.ofExcept (← IO.lazyPure fun _ =>
       outerZkKeyOfCertOf fri built.2 ex s.entryIndex)
     let linkOkZ := outerZkLinkChecksB fri keyT keyZ
-    let derivedZ := hexBytes ⟨(CertiFri.P3.Wire.encDigest (outerZkShrinkerVkDigest keyZ s.entryIndex)).toArray⟩
+    let derivedZ := hexBytes ⟨(Cryptix.CertiFRI.P3.Wire.encDigest (outerZkShrinkerVkDigest keyZ s.entryIndex)).toArray⟩
     let some pinnedZ := shrinkerPins.lookup ("stark-zk", prof.name, 1, "compiled-trace-v1")
       | IO.eprintln s!"{pinFile} pins no stark-zk {prof.name} 1 compiled-trace-v1 shrinker key"; return 1
     let matchZ := derivedZ == pinnedZ

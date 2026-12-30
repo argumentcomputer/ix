@@ -722,7 +722,7 @@ def fibDlc_pinnedTree_5_5 {wExt : AggregatePure.ChildProofWitness}
     (hPin : AggregateSpec.PinnedChildProof wExt)
     (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk
       (AggregateSpec.toStarkParams (StarkWire.readSystem wExt.vkBytes).val.params)) :
-    let vk := _root_.Address.blake3Pure (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
+    let vk := AggregateSpec.blake3Addr32 (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
     AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vk) fibDlcBatchClaim
       (.dynamicLinkStmt (fibDlcStmt vk 5 5)) :=
   .dynamicLink hPin hEnv rfl none (fun h => nomatch h) (fibDlcAggrSemantics_accepts_5_5 _)
@@ -732,7 +732,7 @@ def fibDlc_pinnedTree_10_55 {wExt : AggregatePure.ChildProofWitness}
     (hPin : AggregateSpec.PinnedChildProof wExt)
     (hEnv : Ix.Cert.Aggr.Shape17SecurityEnvelopeOk
       (AggregateSpec.toStarkParams (StarkWire.readSystem wExt.vkBytes).val.params)) :
-    let vk := _root_.Address.blake3Pure (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
+    let vk := AggregateSpec.blake3Addr32 (CompressWrapSpec.byteListToByteArray wExt.vkBytes)
     AggregateSpec.PinnedAcceptedAggrTree (fibDlcAggrSemantics vk) fibDlcBatchClaim
       (.dynamicLinkStmt (fibDlcStmt vk 10 55)) :=
   .dynamicLink hPin hEnv rfl none (fun h => nomatch h) (fibDlcAggrSemantics_accepts_10_55 _)
@@ -888,8 +888,8 @@ end ConcreteFibAggrSemantics
 
 section ConcreteFibDlcEvents
 
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.P3.ByteOracle
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.P3.ByteOracle
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionIx
@@ -1147,14 +1147,14 @@ end ConcreteFibDlcEvents
 
 section ConcreteFibDlcE2E
 
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch compactSingleOf)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
@@ -2583,7 +2583,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms fibDlcEntryIdx_matches_fibId
 
-/-- info: 'Refine.EndToEnd.CompiledIxVMDlcWitness.fibDlcEncodeEval_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompiledIxVMDlcWitness.fibDlcEncodeEval_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fibDlcEncodeEval_inj
 

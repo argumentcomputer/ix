@@ -11,7 +11,7 @@ member kind, table and contract. -/
 
 namespace Tests.Ix.Kernel.IxonFixtures
 
-def address (tag : UInt8) : Address := ⟨⟨Array.replicate 32 tag⟩⟩
+def address (tag : UInt8) : Address := ⟨⟨Array.replicate 64 tag⟩⟩
 
 def idType : Ixon.Expr := .leanAll (.sort 0) (.leanAll (.var 0) (.var 1))
 def idBody : Ixon.Expr := .leanLam (.sort 0) (.leanLam (.var 0) (.var 0))

@@ -12,7 +12,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The remaining Boolean checks suffice once each accepted shard has its
 fixed pins and active circuits. The pin implication is applied only at the
@@ -49,7 +49,7 @@ theorem mirrorRunnableFullAtQ_of_fixed {qlog : Circuit Goldilocks → Nat}
       (readBatchProof 1 (ofBytes pb.data.toList)).val a := by
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, hmw⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
-  obtain ⟨hfixed, hheight, -⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, hheight, -⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   have hrel := readSystem_decodeKey kb hk hsys1
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl

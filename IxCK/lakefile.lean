@@ -167,6 +167,12 @@ lean_lib IxCK.Fixtures where
   roots := #[`IxCK.Fixtures]
   globs := #[.submodules `IxCK.Fixtures]
 
+/-- Compiled native runner for all `IxCK.Fixtures.*` runtime checks. -/
+lean_exe «ixck-fixture-tests» where
+  srcDir := ".."
+  root := `IxCK.Fixtures.Main
+  moreLinkArgs := if System.Platform.isLinux then #["-Wl,--gc-sections"] else #[]
+
 /-- Experimental, unproved x86-64 arena-indexed checker prototype and unmodified
 kernel bridges (`IxCK/Experimental/X86`). Explicitly outside the certified
 `IxCK.Kernel` library tree and not a default certified target: no certified
@@ -175,3 +181,18 @@ lean_lib IxCK.Experimental where
   srcDir := ".."
   roots := #[`IxCK.Experimental.X86]
   globs := #[.andSubmodules `IxCK.Experimental.X86]
+
+/-- Pure total `IxCC`-compilable `ConIx-KHM` fast-path core engine (`Ix 0.6.0`).
+Imports only `Init`, `IxCK.Address.Core`, `IxCK.Ixon.V6.*`, and
+`IxCK.Kernel.Checker.{NativeTypes,Native,NativeABI}` (zero `modelModule` imports). -/
+lean_lib IxCK.ConIx where
+  srcDir := ".."
+  roots := #[`IxCK.ConIx]
+  globs := #[.andSubmodules `IxCK.ConIx]
+
+/-- Machine-checked ZFC soundness proofs and core capstone for `ConIx-KHM` (`Ix 0.6.0`). -/
+@[default_target]
+lean_lib IxCK.ConIxProofs where
+  srcDir := ".."
+  roots := #[`IxCK.ConIxProofs]
+  globs := #[.one `IxCK.ConIxProofs, .submodules `IxCK.ConIx.Verify, .submodules `IxCK.ConIx.Audit]

@@ -38,15 +38,15 @@ pub(crate) const RECURSIVE_ENTRIES: [&str; 2] =
 pub const LAZY_ASSUMED_CACHE_MAGIC: &[u8; 8] = b"IXLAZY1\0";
 
 /// Claim-digest-keyed cache of Channel-8 lazy-assumed constant allowlists
-/// (`BLAKE3(Ix.Claim.ser) -> HashSet<[u8; 32]>`). Zero TCB: compiled IxVM fails
+/// (`Address::hash(Ix.Claim.ser) -> HashSet<[u8; 64]>`). Zero TCB: compiled IxVM fails
 /// closed if any needed assumed constant is omitted.
 #[derive(Clone, Default)]
 pub struct LazyAssumedCache {
-  entries: FxHashMap<[u8; 32], Arc<HashSet<[u8; 32]>>>,
+  entries: FxHashMap<[u8; 64], Arc<HashSet<[u8; 64]>>>,
 }
 
 impl LazyAssumedCache {
-  pub fn get(&self, claim_digest: &[u8; 32]) -> Option<Arc<HashSet<[u8; 32]>>> {
+  pub fn get(&self, claim_digest: &[u8; 64]) -> Option<Arc<HashSet<[u8; 64]>>> {
     self.entries.get(claim_digest).map(Arc::clone)
   }
 
@@ -58,10 +58,10 @@ impl LazyAssumedCache {
     self.entries.is_empty()
   }
 
-  pub fn encode(entries: &[([u8; 32], Vec<[u8; 32]>)]) -> Vec<u8> {
+  pub fn encode(entries: &[([u8; 64], Vec<[u8; 64]>)]) -> Vec<u8> {
     let total_addrs: usize = entries.iter().map(|(_, a)| a.len()).sum();
     let mut out =
-      Vec::with_capacity(16 + entries.len() * 40 + total_addrs * 32);
+      Vec::with_capacity(16 + entries.len() * 72 + total_addrs * 64);
     out.extend_from_slice(LAZY_ASSUMED_CACHE_MAGIC);
     out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
     for (digest, addrs) in entries {
@@ -84,9 +84,9 @@ impl LazyAssumedCache {
       *buf = tail;
       Ok(u64::from_le_bytes(*head))
     };
-    let read_hash = |buf: &mut &[u8]| -> Result<[u8; 32], String> {
+    let read_hash = |buf: &mut &[u8]| -> Result<[u8; 64], String> {
       let (head, tail) =
-        buf.split_first_chunk::<32>().ok_or("truncated lazy-assumed cache")?;
+        buf.split_first_chunk::<64>().ok_or("truncated lazy-assumed cache")?;
       *buf = tail;
       Ok(*head)
     };
@@ -99,14 +99,14 @@ impl LazyAssumedCache {
       let n = usize::try_from(read_u64(&mut rest)?)
         .map_err(|e| format!("lazy-assumed cache addr count overflow: {e}"))?;
       let byte_len = n
-        .checked_mul(32)
+        .checked_mul(64)
         .filter(|&len| len <= rest.len())
         .ok_or("truncated lazy-assumed cache address list")?;
       let (addr_bytes, tail) = rest.split_at(byte_len);
       rest = tail;
-      let (chunks, rem) = addr_bytes.as_chunks::<32>();
+      let (chunks, rem) = addr_bytes.as_chunks::<64>();
       debug_assert!(rem.is_empty());
-      let set: HashSet<[u8; 32]> = chunks.iter().copied().collect();
+      let set: HashSet<[u8; 64]> = chunks.iter().copied().collect();
       entries.insert(digest, Arc::new(set));
     }
     if !rest.is_empty() {
@@ -245,7 +245,7 @@ impl Request {
   ) -> Result<Self, String> {
     let target = Address::from_slice(target)
       .ok()
-      .ok_or_else(|| "a target address has 32 bytes".to_owned())?;
+      .ok_or_else(|| "a target address has 64 bytes".to_owned())?;
     Ok(Self::Leaf {
       env,
       leaf: Leaf::Check(target),
@@ -294,13 +294,13 @@ pub fn parse_claim(bytes: &[u8]) -> Result<Claim, String> {
   Ok(claim)
 }
 
-/// Decode concatenated 32-byte addresses.
+/// Decode concatenated 64-byte addresses.
 pub fn parse_addresses(bytes: &[u8]) -> Result<Vec<Address>, String> {
-  let (chunks, rest) = bytes.as_chunks::<32>();
+  let (chunks, rest) = bytes.as_chunks::<64>();
   if !rest.is_empty() {
-    return Err("address list length is not a multiple of 32".into());
+    return Err("address list length is not a multiple of 64".into());
   }
-  Ok(chunks.iter().map(|c| Address::from_slice(c).expect("32 bytes")).collect())
+  Ok(chunks.iter().map(|c| Address::from_slice(c).expect("64 bytes")).collect())
 }
 
 fn read_u64s(bytes: &[u8], what: &str) -> Result<Vec<u64>, String> {
@@ -582,7 +582,7 @@ pub(crate) fn leaf_advice(
 pub(crate) fn bind_advice<'a>(
   program: &'a Program,
   advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
   kind: Kind,
   entry: String,
   args: &[u64],
@@ -610,8 +610,8 @@ pub(crate) fn bind_advice<'a>(
 pub(crate) fn bind_advice_with_blobs<'a>(
   program: &'a Program,
   advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   kind: Kind,
   entry: String,
   args: &[u64],
@@ -709,17 +709,17 @@ mod tests {
       buffer_advice(field, &encode(&[1, 1, 0, 1]), &[], &encode(&[u64::MAX]))
         .is_err()
     );
-    assert!(parse_addresses(&[0; 33]).is_err());
-    assert_eq!(parse_addresses(&[0; 64]).unwrap().len(), 2);
+    assert!(parse_addresses(&[0; 65]).is_err());
+    assert_eq!(parse_addresses(&[0; 128]).unwrap().len(), 2);
     assert!(parse_claim(&[]).is_err());
   }
 
   #[test]
   fn lazy_assumed_cache_roundtrips_and_rejects_malformed() {
-    let claim_a = [1u8; 32];
-    let claim_b = [2u8; 32];
-    let addr_1 = [10u8; 32];
-    let addr_2 = [20u8; 32];
+    let claim_a = [1u8; 64];
+    let claim_b = [2u8; 64];
+    let addr_1 = [10u8; 64];
+    let addr_2 = [20u8; 64];
     let bytes = LazyAssumedCache::encode(&[
       (claim_a, vec![addr_1, addr_2]),
       (claim_b, vec![]),
@@ -730,7 +730,7 @@ mod tests {
     assert_eq!(set_a.len(), 2);
     assert!(set_a.contains(&addr_1) && set_a.contains(&addr_2));
     assert!(cache.get(&claim_b).unwrap().is_empty());
-    assert!(cache.get(&[99u8; 32]).is_none());
+    assert!(cache.get(&[99u8; 64]).is_none());
 
     assert!(LazyAssumedCache::decode(b"BADMAGIC").is_err());
     assert!(LazyAssumedCache::decode(&bytes[..bytes.len() - 1]).is_err());

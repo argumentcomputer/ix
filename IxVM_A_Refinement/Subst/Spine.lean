@@ -396,7 +396,7 @@ theorem g_expr_inst_levels_walk (κ : _root_.Address → KKey) {args : List (Sou
     obtain ⟨a, us', rfl, ra, ls', rls, hus'⟩ := Tm.const_of_load hE ld
     have : Resolved _ := ⟨hE.const_key_ne⟩
     obtain ⟨-, rls'', ext⟩ := IxVM.Refinement.Levels.levelListInst_obs e1 (bounded_sub sub_calls bd) rls hls
-    exact tm_store_const (Bytes.repAddressRef_heapMono₂ addrTy ext ra) rls''
+    exact tm_store_const (repAddress64Ref_heapMono₂ addrTy ext ra) rls''
       (lvEqList_subst hus' hul)
   | .App (ld12 := ld) (he176 := hr) (hm175 := hm) (ev193 := e1) (ev221 := e2) (hc238 := hc) .. =>
     subst hc hr hm
@@ -461,7 +461,7 @@ theorem g_expr_inst_levels_walk (κ : _root_.Address → KKey) {args : List (Sou
     obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := Tm.proj_of_load hE ld
     have : Resolved _ := ⟨hE.proj_key_ne⟩
     have : ProjPermitted _ _ := hE.proj_permitted ld ra
-    exact tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e1.heap_extends ra)
+    exact tm_store_proj (repAddress64Ref_heapMono₂ addrTy e1.heap_extends ra)
       (ih.get .expr_inst_levels lt_calls e1 _ _ rfl (bounded_sub sub_calls bd) Γ k Es us hes
         ⟨ls, hls, hul⟩)
 

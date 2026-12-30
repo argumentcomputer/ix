@@ -1,4 +1,5 @@
 import Ix.Cli.FormalAggregate
+import Ix.Cli.IxProdBundle
 import Ix.Cli.PureStarkVerifierKernel
 
 /-! `formal-aiur-tests pins [ROOT]`: acceptance against the pinned verifying
@@ -62,7 +63,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
   -- When `aggregation-a` is committed in `tools/formal-aiur.keys`, verify fail-closed
   -- fixed IxVM-A key/entry/baked-digest checks (and live positive acceptance when cached).
   if let some aggrAPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram then
-    let ixvmADigest := (Address.blake3 ixvmA.key).hash
+    let ixvmADigest := (Address.b2m16 ixvmA.key).hash
     let wrongDigest := ixvmADigest.set! 0 (ixvmADigest.get! 0 ^^^ 1)
     for (label, checkIo) in
         [("aggregation-a with dynamic aggregation key",
@@ -122,7 +123,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
           ixvmC.key ixvmIndex aggr.key aggrIndex).toBaseIO with
       | .ok _ => throw (IO.userError s!"{label} was accepted")
       | .error e => IO.println s!"rejected {label}: {e}"
-    let badPkg : Address := ⟨pin.packageBlake3.hash.set! 0 (pin.packageBlake3.hash.get! 0 ^^^ 1)⟩
+    let badPkg : AddressV05 := ⟨pin.packageBlake3.hash.set! 0 (pin.packageBlake3.hash.get! 0 ^^^ 1)⟩
     match ← (FormalKeys.checkCompiledIxvm badPkg ixvmC.key ixvmC.index).toBaseIO with
     | .ok _ => throw (IO.userError "wrong IxVM-C package digest was accepted")
     | .error e => IO.println s!"rejected wrong IxVM-C package digest: {e}"
@@ -165,6 +166,7 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
           let ixvmASel ← Selected.load registry ixvmAPath
           let ixvmAKey ← (← ixvmASel.system).key
           fixedIxvmAggregationArtifactPath default ixvmAKey (allowExternalOverride := false)
+            (vcfg := { hooks := Ix.Cli.IxProdBundle.prodHooks })
       let aggrSelected ← Selected.load registry aggrPath
       let aggrSystem ← aggrSelected.system
       let aggrId ← FormalAggregate.identity aggrSystem true
@@ -176,6 +178,7 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
       let some pin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram
         | throw (IO.userError "missing aggregation-c pin")
       let ctx ← FormalAggregate.verifyContext default
+        (vcfg := { hooks := Ix.Cli.IxProdBundle.prodHooks })
       unless ctx.compiledIxvm && ctx.fixedIxvmVk && !ctx.uncertified do
         throw (IO.userError "expected the pinned compiled fixed-key verifier")
       FormalKeys.checkCompiledAggrPin pin ctx.aggr.key ctx.aggr.index
@@ -192,14 +195,15 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
       pure (aggr, allowed)
   let claim := Ix.Claim.ser wrapper.claim
   let verifies (blob : ByteArray) : IO Bool := do
-    match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw).toBaseIO with
+    match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw
+      Ix.Cli.IxProdBundle.prodHooks.pureStark?).toBaseIO with
     | .ok () => pure true
     | .error _ => pure false
   unless ← verifies allowed do
     throw (IO.userError "the root does not verify under the pinned identity blob")
   IO.println "the root verifies under the pinned identity blob"
-  for (label, offset) in [("IxVM key digest", 0), ("IxVM entry index", 32),
-      ("aggregation key digest", 40), ("aggregation entry index", 72)] do
+  for (label, offset) in [("IxVM key digest", 0), ("IxVM entry index", 64),
+      ("aggregation key digest", 72), ("aggregation entry index", 136)] do
     let forged := allowed.set! offset (allowed.get! offset ^^^ 1)
     if ← verifies forged then
       throw (IO.userError s!"the root verifies under a forged {label}")

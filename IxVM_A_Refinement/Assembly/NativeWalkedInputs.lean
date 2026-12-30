@@ -37,7 +37,7 @@ theorem admitted_native_member_check {V : IxVM.Refinement.View} {binding : Ix.Ke
     (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {bindingAddr : _root_.Address}
     (env : Ix.Kernel.Env .anon) (lim : Option Nat)
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     (source : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E (Core.ixAddr block))
     (shape : source.value.info = .muts members) (memberAt : members[slot]? = some (.indc ind))
     (walked : WkAll calls bindingAddr witness.table trace (Core.ixAddr block))
@@ -66,7 +66,7 @@ theorem admitted_native_former_input_of_blobAgreement {V : IxVM.Refinement.View}
     (env : Ix.Kernel.Env .anon) (lim : Option Nat) (claimBytes : ByteArray)
     (noCollision : ¬ V.HashedCollision
       (claimBytes :: binding.bytes :: IxVM.Consistency.readerImages V) calls)
-    {bindingAddr : _root_.Address} {block : Bytes.Address} {members : Array Ixon.MutConst}
+    {bindingAddr : _root_.Address} {block : Address64} {members : Array Ixon.MutConst}
     {slot : Nat} {ind : Ixon.Inductive}
     (source : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E (Core.ixAddr block))
     (shape : source.value.info = .muts members) (memberAt : members[slot]? = some (.indc ind))
@@ -98,7 +98,7 @@ theorem admitted_native_former_input {V : IxVM.Refinement.View} {binding : Ix.Ke
     (env : Ix.Kernel.Env .anon) (lim : Option Nat) (claimBytes : ByteArray)
     (noCollision : ¬ V.HashedCollision
       (claimBytes :: binding.bytes :: IxVM.Consistency.readerImages V) calls)
-    {bindingAddr : _root_.Address} {block : Bytes.Address} {members : Array Ixon.MutConst}
+    {bindingAddr : _root_.Address} {block : Address64} {members : Array Ixon.MutConst}
     {slot : Nat} {ind : Ixon.Inductive}
     (source : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E (Core.ixAddr block))
     (shape : source.value.info = .muts members) (memberAt : members[slot]? = some (.indc ind))
@@ -138,7 +138,7 @@ theorem admitted_native_ind_safe {V : IxVM.Refinement.View} {binding : Ix.Kernel
     (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {bindingAddr : _root_.Address}
     (env : Ix.Kernel.Env .anon) (lim : Option Nat)
-    {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
+    {block : Address64} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
     (source : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E (Core.ixAddr block))
     (shape : source.value.info = .muts members) (memberAt : members[slot]? = some (.indc ind))
     (safe : WkSafe calls bindingAddr witness.table trace (Core.ixAddr block)) :

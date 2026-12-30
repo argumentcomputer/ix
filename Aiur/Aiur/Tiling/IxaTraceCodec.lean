@@ -220,9 +220,9 @@ theorem node_run (tag a b : Nat) (s : NodePool) (buf : ByteArray) :
       simp [NodePool.node, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure, StateT.pure,
         EStateM.bind, EStateM.pure, hi, c, hw] <;>
       generalize Ixon.run _ 40 = r <;> cases r <;>
-      simp_all [bind, MonadExcept.ofExcept, ofExcept, StateT.lift, EStateM.bind, modifyGet,
+      simp_all [bind, MonadExcept.ofExcept, ofExcept, StateT.lift, EStateM.bind, modifyThe, modify, modifyGet,
         MonadStateOf.modifyGet, StateT.modifyGet, EStateM.pure, pure, throw, throwThe,
-        MonadExceptOf.throw, EStateM.throw, StateT.pure]
+        MonadExceptOf.throw, EStateM.throw, StateT.pure] <;> try (split <;> simp_all)
     · by_cases c : (tag != 0 || s.fieldEncoding == .narrow) = true <;>
       simp [NodePool.node, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure, StateT.pure,
         EStateM.bind, EStateM.pure, hi, c, hw]
@@ -991,7 +991,7 @@ theorem rte_plan (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encod
       (fun _ : Array (ArithExpr F) => getNat) := fun x => (rtp_lift (rt1_nat x)).rte
   have str1 : ∀ x, RTE true enc m (monadLift (str x) : PoolM Unit)
       (fun _ : Array (ArithExpr F) => getString) := fun x => (rtp_lift (rt1_str x)).rte
-  obtain ⟨source, degree, replayed, chip, columns⟩ := replay
+  obtain ⟨source, degree, replayed, chip, columns, matAssigns⟩ := replay
   unfold putFunctionOf getIPlan
   dsimp only
   iterate 4 (split; rotate_left; exact rte_throw_seq; refine rte_pure_seq ?_)

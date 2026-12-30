@@ -111,7 +111,7 @@ theorem Match.update {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : 
   have hperm₂ : mem'.writable = s.mem.writable := hafter.writable₁
   have hperm₃ : core'.memory.readable = m.core.memory.readable := hafter.readable₂
   have hperm₄ : core'.memory.writable = m.core.memory.writable := hafter.writable₂
-  refine ⟨hm.running, rfl, hm.returns, hm.ctx, ⟨f, l, pl, ?_⟩, ?_, ?_⟩
+  refine ⟨hm.running, hm.kernel, rfl, hm.returns, hm.ctx, ⟨f, l, pl, ?_⟩, ?_, ?_⟩
   · refine ⟨by simpa [hctl.fn] using hf, ⟨b', codes', post', t', hpos', rfl⟩, ?_, hrsp', ?_, ?_, ?_, htop.room, ?_, hxmmsSize, hxmms⟩
     · have ha := hafter.agree
       exact ⟨ha.size, ha.regsRel, ha.ctxReg, ha.inside, fun y hy v hv => ha.cells y hy v hv, ha.frame⟩
@@ -199,7 +199,7 @@ theorem Match.body {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   have e : { fr'' with label := fr.label, pos := fr.pos + 1 } = { fr'' with pos := fr.pos + 1 } := by
     rw [← hctl.label]
   have hpos' : XlPos S { fr'' with label := fr.label, pos := fr.pos + 1 } f l pl b codes post t :=
-    ⟨hpos.block, hpos.found, hpos.len, hpos.insts, hpos.term, by show fr.pos + 1 ≤ b.body.size; omega⟩
+    ⟨hpos.block, hpos.found, hpos.len, hpos.instsRaw, hpos.term, by show fr.pos + 1 ≤ b.body.size; omega⟩
   have := Match.update hm htop (D := x.defs)
     (fun r hd => facts_inst (List.mem_of_getElem? (by simpa using hpos.block))
       (List.mem_of_getElem? (by simpa using hx)) hd) hafter hxmmsSize hxmms hholes hdefined hpos'

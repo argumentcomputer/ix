@@ -63,13 +63,13 @@ theorem read_outer (reader : ECx md) (expression : Ixon.Expr) (target : CExpr md
     rfl
   | sort index =>
     simp only [convExpr] at read
-    obtain ⟨level, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
+    obtain ⟨level, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
     cases Except.ok.inj returned
     trivial
   | ref index levels =>
     simp only [convExpr] at read
-    obtain ⟨key, found, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-    obtain ⟨universes, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨key, found, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+    obtain ⟨universes, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     cases Except.ok.inj returned
     exact found
   | recur index levels =>
@@ -78,19 +78,19 @@ theorem read_outer (reader : ECx md) (expression : Ixon.Expr) (target : CExpr md
     | none => simp [found, malformed, throw, throwThe, MonadExceptOf.throw] at read
     | some member =>
       simp only [found] at read
-      obtain ⟨key, keyRead, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-      obtain ⟨universes, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+      obtain ⟨key, keyRead, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+      obtain ⟨universes, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
       cases Except.ok.inj returned
       exact ⟨member, found, keyRead⟩
   | prj index field value =>
     simp only [convExpr] at read
-    obtain ⟨key, _, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-    obtain ⟨value, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨key, _, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+    obtain ⟨value, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     cases Except.ok.inj returned
     trivial
   | str index =>
     simp only [convExpr] at read
-    obtain ⟨bytes, _, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
+    obtain ⟨bytes, _, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
     cases found : String.fromUTF8? bytes with
     | none => simp [found, malformed, throw, throwThe, MonadExceptOf.throw] at rest
     | some value =>
@@ -99,32 +99,32 @@ theorem read_outer (reader : ECx md) (expression : Ixon.Expr) (target : CExpr md
       trivial
   | nat index =>
     simp only [convExpr] at read
-    obtain ⟨bytes, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
+    obtain ⟨bytes, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
     cases Except.ok.inj returned
     trivial
   | app function argument =>
     simp only [convExpr] at read
-    obtain ⟨targetFunction, first, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-    obtain ⟨targetArgument, second, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨targetFunction, first, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+    obtain ⟨targetArgument, second, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     cases Except.ok.inj returned
     exact ⟨first, second⟩
   | lam type body =>
     simp only [convExpr] at read
-    obtain ⟨targetType, _, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-    obtain ⟨targetBody, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨targetType, _, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+    obtain ⟨targetBody, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     cases Except.ok.inj returned
     trivial
   | all type body =>
     simp only [convExpr] at read
-    obtain ⟨targetType, first, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-    obtain ⟨targetBody, second, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨targetType, first, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+    obtain ⟨targetBody, second, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     cases Except.ok.inj returned
     exact ⟨first, second⟩
   | letE nonDep mode type value body =>
     simp only [convExpr] at read
-    obtain ⟨targetType, _, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok read
-    obtain ⟨targetValue, _, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
-    obtain ⟨targetBody, _, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨targetType, _, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok read
+    obtain ⟨targetValue, _, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
+    obtain ⟨targetBody, _, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     cases Except.ok.inj returned
     trivial
   | share index => simp [convExpr, malformed, throw, throwThe, MonadExceptOf.throw] at read

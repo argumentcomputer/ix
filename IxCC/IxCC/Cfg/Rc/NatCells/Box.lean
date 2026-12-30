@@ -116,6 +116,190 @@ where
       let rs := rs.filter W.ret
       if vs.isEmpty && rs.isEmpty then W else go fuel (W.drop vs rs)
 
+/-! ## Promoting non-export `w64` loop/worker parameters to raw words
+
+When an internal function `g` has a `w64` (`nat<2^64`, `¬ nat<2^63`) parameter `p` (or join
+parameter `p`) that is used in word arithmetic, some callers may pass a non-`wordArg` value
+(such as a constructor field projection `.proj h ci i`) that is still certified `< 2^64`, while
+hot recursive callers pass `wordResult`s. Without coercing the cold non-word caller via
+`UInt64.ofNat`, `wordDefs` drops `(g, p)` and forces every hot caller to allocate a 1-limb
+`UInt64.toNat` leaf cell on every call/iteration. `optWordDefs` computes the optimistic word set
+that allows any `< 2^64`-certified argument at internal call/jump sites, and `promoteWordParams`
+picks the parameters in `W_opt \ W` used in word operations so a pre-pass inserts `UInt64.ofNat`
+only at the cold non-word call/jump sites. -/
+
+/-- Whether `a` is already a word source in `W` or certified `< 2^64` in `L.cert` (hence safely
+coercible via `UInt64.ofNat`). -/
+def optWordArg (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (a : Arg) : Bool :=
+  wordArg W f a || (Fir.Shape.argShape (L.cert.fn f) a).le (.natLt (2 ^ 64))
+
+def optCallBad (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f g : FunId)
+    (as : List Arg) : List (Nat × Nat) :=
+  match F.fun? g with
+  | some gd => (((gd.params.map (·.1)).zip as).filter fun (p, a) =>
+      W.mem g p && !optWordArg L W f a).map fun (p, _) => (g, p)
+  | none => []
+
+mutual
+def optDropsCode (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) : Code → Drops
+  | .bind x rhs k =>
+    let here := (if W.mem f x && !wordRhs L W f rhs then [(f, x)] else []) ++
+      match rhs with
+      | .call g as => optCallBad F L W f g as
+      | _ => []
+    Drops.join (here, []) (optDropsCode F L W f jps k)
+  | .jp j ps _ b k =>
+    Drops.join (optDropsCode F L W f ((j, ps) :: jps) b)
+      (optDropsCode F L W f ((j, ps) :: jps) k)
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps => (((ps.zip as).filter fun (p, a) => W.mem f p && !optWordArg L W f a).map
+        fun (p, _) => (f, p), [])
+    | none => ([], [])
+  | .case _ alts d => Drops.join (optDropsAlts F L W f jps alts) (optDropsOpt F L W f jps d)
+  | .ret a => ([], if W.ret f && !wordArg W f a then [f] else [])
+  | .tcall g as => (optCallBad F L W f g as, if W.ret f && !W.ret g then [f] else [])
+  | .trap => ([], [])
+def optDropsAlts (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) : List Alt → Drops
+  | [] => ([], [])
+  | .mk _ b :: rest => Drops.join (optDropsCode F L W f jps b) (optDropsAlts F L W f jps rest)
+def optDropsOpt (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) : Option Code → Drops
+  | none => ([], [])
+  | some c => optDropsCode F L W f jps c
+end
+
+def optViolations (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) : Drops :=
+  let roots := F.exports.flatMap fun r =>
+    match F.fun? r with
+    | some rd => rd.params.map fun p => (r, p.1)
+    | none => []
+  Drops.join (roots, F.exports)
+    (F.funs.toList.foldl (fun acc (f, fd) => Drops.join acc (optDropsCode F L W f [] fd.body))
+      ([], []))
+
+def optWordDefs (F : Fir.Program) (L : Raw.ArrLayout) : WordDefs :=
+  let W₀ := WordDefs.candidates L
+  go (W₀.vars.toList.foldl (fun n (_, s) => n + s.toList.length) W₀.rets.toList.length + 1) W₀
+where
+  go : Nat → WordDefs → WordDefs
+    | 0, _ => {}
+    | fuel + 1, W =>
+      let (vs, rs) := optViolations F L W
+      let vs := vs.filter fun (f, x) => W.mem f x
+      let rs := rs.filter W.ret
+      if vs.isEmpty && rs.isEmpty then W else go fuel (W.drop vs rs)
+
+def insertArgVars (s : Src.NatSet) (as : List Arg) : Src.NatSet :=
+  as.foldl (fun s a => match a with | .var x => Src.NatSet.insert s x | _ => s) s
+
+mutual
+/-- Variables used as operands of a non-`toNat` word primitive in a body. -/
+def wordUsedCode (s : Src.NatSet) : Code → Src.NatSet
+  | .bind _ (.prim (.word _ op) as) k =>
+    let s' := if op != .toNat then insertArgVars s as else s
+    wordUsedCode s' k
+  | .bind _ _ k => wordUsedCode s k
+  | .jp _ _ _ b k => wordUsedCode (wordUsedCode s b) k
+  | .case _ alts d => wordUsedOpt (wordUsedAlts s alts) d
+  | .jmp .. | .ret _ | .tcall .. | .trap => s
+def wordUsedAlts (s : Src.NatSet) : List Alt → Src.NatSet
+  | [] => s
+  | .mk _ b :: rest => wordUsedAlts (wordUsedCode s b) rest
+def wordUsedOpt (s : Src.NatSet) : Option Code → Src.NatSet
+  | none => s
+  | some c => wordUsedCode s c
+end
+
+/-- Pointwise union of two `WordDefs` sets. -/
+def unionWordDefs (a b : WordDefs) : WordDefs :=
+  { vars := b.vars.toList.foldl (fun m (f, sb) =>
+      let sa := m.getD f .leaf
+      m.insert f (sb.toList.foldl (fun s (x, _) =>
+        if b.mem f x then Src.NatSet.insert s x else s) sa)) a.vars
+    rets := b.rets.toList.foldl (fun s (f, _) =>
+      if b.ret f then Src.NatSet.insert s f else s) a.rets }
+
+/-- Parameters (function or join) in `Wopt \ W` that are used in word primitives inside their
+function and therefore benefit from `UInt64.ofNat` coercion at cold non-word call/jump sites. -/
+def promoteWordParams (F : Fir.Program) (W Wopt : WordDefs) : WordDefs :=
+  let entries := Wopt.vars.toList.filterMap fun (f, s) =>
+    match F.fun? f with
+    | none => none
+    | some fd =>
+      let used := wordUsedCode .leaf fd.body
+      let params := Src.NatSet.ofList
+        (fd.params.map (·.1) ++ (Raw.joinParams fd.body).flatMap (·.2))
+      let kept := (s.toList.map (·.1)).filter fun x =>
+        Wopt.mem f x && !W.mem f x && params.contains x && used.contains x
+      if kept.isEmpty then none else some (f, Src.NatSet.ofList kept)
+  { vars := Src.NatMap.ofList entries, rets := .leaf }
+
+/-! ## Hoisted multi-use projection unboxing (`hoistUnboxVars`) -/
+
+private def countPromotedArgs (W : WordDefs) (f : FunId) (fs : Fir.Shape.FunShapes) :
+    List Bool → List Arg → Src.NatMap Nat → Src.NatMap Nat
+  | _, [], m => m
+  | us, a :: as, m =>
+    let m' :=
+      if us.headD false && !wordArg W f a && (Fir.Shape.argShape fs a).le (.natLt (2 ^ 64)) then
+        match a with
+        | .var x => m.insert x (m.getD x 0 + 1)
+        | _ => m
+      else m
+    countPromotedArgs W f fs us.tail as m'
+
+mutual
+private def countPromotedCode (F : Fir.Program) (W U : WordDefs) (f : FunId)
+    (fs : Fir.Shape.FunShapes) (jps : List (JoinId × List Var)) :
+    Code → Src.NatMap Nat → Src.NatMap Nat
+  | .bind _ (.call g as) k, m =>
+    let us := match F.fun? g with
+      | some gd => gd.params.map fun p => U.mem g p.1
+      | none => []
+    countPromotedCode F W U f fs jps k (countPromotedArgs W f fs us as m)
+  | .bind _ _ k, m => countPromotedCode F W U f fs jps k m
+  | .jp j ps _ b k, m =>
+    let jps' := (j, ps) :: jps
+    countPromotedCode F W U f fs jps' k (countPromotedCode F W U f fs jps' b m)
+  | .jmp j as, m =>
+    let us := ((jps.lookup j).getD []).map (U.mem f)
+    countPromotedArgs W f fs us as m
+  | .case _ alts d, m =>
+    countPromotedOpt F W U f fs jps d (countPromotedAlts F W U f fs jps alts m)
+  | .tcall g as, m =>
+    let us := match F.fun? g with
+      | some gd => gd.params.map fun p => U.mem g p.1
+      | none => []
+    countPromotedArgs W f fs us as m
+  | .ret _, m | .trap, m => m
+private def countPromotedAlts (F : Fir.Program) (W U : WordDefs) (f : FunId)
+    (fs : Fir.Shape.FunShapes) (jps : List (JoinId × List Var)) :
+    List Alt → Src.NatMap Nat → Src.NatMap Nat
+  | [], m => m
+  | .mk _ b :: rest, m =>
+    countPromotedAlts F W U f fs jps rest (countPromotedCode F W U f fs jps b m)
+private def countPromotedOpt (F : Fir.Program) (W U : WordDefs) (f : FunId)
+    (fs : Fir.Shape.FunShapes) (jps : List (JoinId × List Var)) :
+    Option Code → Src.NatMap Nat → Src.NatMap Nat
+  | none, m => m
+  | some c, m => countPromotedCode F W U f fs jps c m
+end
+
+/-- Non-word `< 2^64` variables passed at ≥ 2 promoted `w64` call/jump sites in their function:
+unboxing them once at their `.proj` binding avoids duplicating `UInt64.ofNat` across multi-arm
+switches. -/
+def hoistUnboxVars (F : Fir.Program) (L : Raw.ArrLayout) (W U : WordDefs) : WordDefs :=
+  let entries := F.funs.toList.filterMap fun (f, fd) =>
+    let fs := L.cert.fn f
+    let cnt := countPromotedCode F W U f fs [] fd.body .leaf
+    let kept := cnt.toList.filterMap fun (x, n) =>
+      if n ≥ 2 && !W.mem f x && (fs.var x).le (.natLt (2 ^ 64)) then some x else none
+    if kept.isEmpty then none else some (f, Src.NatSet.ofList kept)
+  { vars := Src.NatMap.ofList entries, rets := .leaf }
+
 /-! ## The coercions -/
 
 /-- `y := UInt64.toNat a`: the natural of a word, placed as a counted natural. -/
@@ -124,14 +308,18 @@ def toNatRhs (a : Arg) : Rhs := .prim (.word .w64 .toNat) [a]
 /-- `y := UInt64.ofNat a`: the word of a natural below `2^64`. -/
 def ofNatRhs (a : Arg) : Rhs := .prim (.word .w64 .ofNat) [a]
 
-/-- What the rewrite of function `f` reads: the program, the cells layout `L` over `W`, and the
-certified shapes of `f`'s registers. -/
+/-- What the rewrite of function `f` reads: the program, the cells layout `L` over `W`, the
+certified shapes of `f`'s registers, and optionally promoted parameters `U` when running the
+pre-unboxing round (`promote := true`). -/
 structure Ctx where
   F : Fir.Program
   L : Raw.ArrLayout
   W : WordDefs
   f : FunId
   shapes : Src.NatMap IxCC.Shape.Shape
+  U : WordDefs := {}
+  H : WordDefs := {}
+  promote : Bool := false
 
 namespace Ctx
 
@@ -147,11 +335,28 @@ def paramsTagged (c : Ctx) (g : FunId) : List Bool :=
   | some gd => gd.params.map fun p => (c.L.varWidth g p.1).isNone
   | none => []
 
+/-- Which parameters of `g` are promoted to raw `w64` words in `c.U`. -/
+def paramsPromoted (c : Ctx) (g : FunId) : List Bool :=
+  match c.F.fun? g with
+  | some gd => gd.params.map fun p => c.U.mem g p.1
+  | none => []
+
 /-- Whether a value stored into a `.packed .w64` array needs `ofNat`: it is not
 `WordDefs.packedValueOk`, and its certified shape is below `2^64`. -/
 def needsUnbox (c : Ctx) (v : Arg) : Bool :=
   let fs := c.L.cert.fn c.f
   !WordDefs.packedValueOk fs c.W c.f v && (Fir.Shape.argShape fs v).le (.natLt (2 ^ 64))
+
+/-- Whether an argument passed to a promoted `w64` parameter needs `ofNat`: it is not already a
+word source in `c.W` (which holds `W ∪ U` during a promote round), and its certified shape is
+below `2^64`. -/
+def needsParamUnbox (c : Ctx) (v : Arg) : Bool :=
+  let fs := c.L.cert.fn c.f
+  !wordArg c.W c.f v && (Fir.Shape.argShape fs v).le (.natLt (2 ^ 64))
+
+/-- Whether a `.proj` binding `x` should be unboxed once at its definition (`x' := UInt64.ofNat x`). -/
+def shouldHoist (c : Ctx) (x : Var) : Bool :=
+  c.H.mem c.f x && ((c.L.cert.fn c.f).var x).le (.natLt (2 ^ 64))
 
 end Ctx
 
@@ -172,6 +377,24 @@ def boxArgs (c : Ctx) : List Bool → List Arg → Nat → List (Var × Rhs) × 
   | ts, a :: as, n =>
     let (b, a', n) := coerceIf (ts.headD false && c.isW a) toNatRhs a n
     let (bs, as', n) := boxArgs c ts.tail as n
+    (b ++ bs, a' :: as', n)
+
+/-- `as` with each non-word `< 2^64` operand at a promoted parameter position (`us`, by position)
+coerced by `UInt64.ofNat`, reusing any hoisted unboxed copy in `hoisted`. -/
+def unboxArgs (c : Ctx) (hoisted : Src.NatMap Var) :
+    List Bool → List Arg → Nat → List (Var × Rhs) × List Arg × Nat
+  | _, [], n => ([], [], n)
+  | us, a :: as, n =>
+    let (b, a', n) :=
+      if us.headD false && c.needsParamUnbox a then
+        match a with
+        | .var x =>
+          match hoisted.get? x with
+          | some u => ([], .var u, n)
+          | none => coerceIf true ofNatRhs a n
+        | _ => coerceIf true ofNatRhs a n
+      else ([], a, n)
+    let (bs, as', n) := unboxArgs c hoisted us.tail as n
     (b ++ bs, a' :: as', n)
 
 /-- Which operand positions of the array operation `x := op as` are tagged in the cells wrapper of
@@ -246,16 +469,16 @@ def boxBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat
   | .proj .. => ([(x, rhs)], n)
 
 mutual
-/-- A body of `c.f` with every coercion in place (`jps`: the join points in scope with their
-parameters; `n`: the next fresh variable). -/
-def boxCode (c : Ctx) (jps : List (JoinId × List Var)) : Code → Nat → Code × Nat
+/-- A body of `c.f` with every `toNat`/`arrUnbox` coercion in place (`jps`: the join points in
+scope with their parameters; `n`: the next fresh variable). -/
+def boxCodeCore (c : Ctx) (jps : List (JoinId × List Var)) : Code → Nat → Code × Nat
   | .bind x rhs k, n =>
     let (bs, n) := boxBind c x rhs n
-    let (k', n) := boxCode c jps k n
+    let (k', n) := boxCodeCore c jps k n
     (wrap bs k', n)
   | .jp j ps r b k, n =>
-    let (b', n) := boxCode c ((j, ps) :: jps) b n
-    let (k', n) := boxCode c ((j, ps) :: jps) k n
+    let (b', n) := boxCodeCore c ((j, ps) :: jps) b n
+    let (k', n) := boxCodeCore c ((j, ps) :: jps) k n
     (.jp j ps r b' k', n)
   | .jmp j as, n =>
     let ts := ((jps.lookup j).getD []).map c.tagged
@@ -277,21 +500,78 @@ def boxCode (c : Ctx) (jps : List (JoinId × List Var)) : Code → Nat → Code 
 def boxAlts (c : Ctx) (jps : List (JoinId × List Var)) : List Alt → Nat → List Alt × Nat
   | [], n => ([], n)
   | .mk key b :: rest, n =>
-    let (b', n) := boxCode c jps b n
+    let (b', n) := boxCodeCore c jps b n
     let (rest', n) := boxAlts c jps rest n
     (.mk key b' :: rest', n)
 def boxOpt (c : Ctx) (jps : List (JoinId × List Var)) : Option Code → Nat → Option Code × Nat
   | none, n => (none, n)
   | some b, n =>
-    let (b', n) := boxCode c jps b n
+    let (b', n) := boxCodeCore c jps b n
     (some b', n)
 end
 
+mutual
+/-- A body of `c.f` with `UInt64.ofNat` coercions inserted once at multi-use `.proj` bindings in
+`c.H` and at remaining call/tcall/jump arguments targeting promoted `w64` parameters in `c.U`. -/
+def unboxCode (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) :
+    Code → Nat → Code × Nat
+  | .bind x (.call g as) k, n =>
+    let (bs, as', n) := unboxArgs c hoisted (c.paramsPromoted g) as n
+    let (k', n) := unboxCode c jps (hoisted.erase x) k n
+    (wrap (bs ++ [(x, .call g as')]) k', n)
+  | .bind x (.proj y ck i) k, n =>
+    if c.shouldHoist x then
+      let (k', n') := unboxCode c jps (hoisted.insert x n) k (n + 1)
+      (.bind x (.proj y ck i) (.bind n (ofNatRhs (.var x)) k'), n')
+    else
+      let (k', n) := unboxCode c jps (hoisted.erase x) k n
+      (.bind x (.proj y ck i) k', n)
+  | .bind x rhs k, n =>
+    let (k', n) := unboxCode c jps (hoisted.erase x) k n
+    (.bind x rhs k', n)
+  | .jp j ps r b k, n =>
+    let (b', n) := unboxCode c ((j, ps) :: jps) .leaf b n
+    let (k', n) := unboxCode c ((j, ps) :: jps) hoisted k n
+    (.jp j ps r b' k', n)
+  | .jmp j as, n =>
+    let us := ((jps.lookup j).getD []).map (c.U.mem c.f)
+    let (bs, as', n) := unboxArgs c hoisted us as n
+    (wrap bs (.jmp j as'), n)
+  | .case x alts d, n =>
+    let (alts', n) := unboxAlts c jps hoisted alts n
+    let (d', n) := unboxOpt c jps hoisted d n
+    (.case x alts' d', n)
+  | .ret a, n => (.ret a, n)
+  | .tcall g as, n =>
+    let (bs, as', n) := unboxArgs c hoisted (c.paramsPromoted g) as n
+    (wrap bs (.tcall g as'), n)
+  | .trap, n => (.trap, n)
+def unboxAlts (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) :
+    List Alt → Nat → List Alt × Nat
+  | [], n => ([], n)
+  | .mk key b :: rest, n =>
+    let (b', n) := unboxCode c jps hoisted b n
+    let (rest', n) := unboxAlts c jps hoisted rest n
+    (.mk key b' :: rest', n)
+def unboxOpt (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) :
+    Option Code → Nat → Option Code × Nat
+  | none, n => (none, n)
+  | some b, n =>
+    let (b', n) := unboxCode c jps hoisted b n
+    (some b', n)
+end
+
+/-- Body rewrite: parameter unboxing (`unboxCode`) when `c.promote` is active, otherwise standard
+word boxing and packed-store unboxing (`boxCodeCore`). -/
+def boxCode (c : Ctx) (jps : List (JoinId × List Var)) (code : Code) (n : Nat) : Code × Nat :=
+  if c.promote then unboxCode c jps .leaf code n else boxCodeCore c jps code n
+
 /-- Function `f` with every coercion in place, and whether it changed. Fresh variables start
 above every variable of `fd` (`NatDemand.freshBase`) and `fd.vars`. -/
-def boxFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd : Fir.Fun) :
+def boxFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd : Fir.Fun)
+    (U : WordDefs := {}) (H : WordDefs := {}) (promote : Bool := false) :
     Fir.Fun × Bool :=
-  let c : Ctx := { F, L, W, f, shapes := regShapes L f fd }
+  let c : Ctx := { F, L, W, f, shapes := regShapes L f fd, U, H, promote }
   let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
   let (body, n) := boxCode c [] fd.body base
   if n == base then (fd, false) else ({ fd with body, vars := n }, true)
@@ -411,18 +691,40 @@ def litFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd 
 
 /-! ## Rounds -/
 
+/-- Whether running `unboxCode` for `(U, H)` actually inserts at least one `UInt64.ofNat` coercion
+in some function of `P`. -/
+def hasUnboxChange (F : Fir.Program) (L : Raw.ArrLayout) (Wctx U H : WordDefs)
+    (P : Fir.Program) : Bool :=
+  P.funs.toList.any fun (f, fd) =>
+    let c : Ctx := { F, L, W := Wctx, f, shapes := regShapes L f fd, U, H, promote := true }
+    let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
+    (unboxCode c [] .leaf fd.body base).2 != base
+
+/-- Layout, active word set, promoted parameters, hoisted projections, and whether this round runs
+the pre-unboxing step (`promote = true`) or the standard boxing step (`promote = false`). -/
+def roundState (F : Fir.Program) (L : Raw.ArrLayout) (P : Fir.Program) :
+    Raw.ArrLayout × WordDefs × WordDefs × WordDefs × Bool :=
+  let W := wordDefs F L
+  let Wopt := optWordDefs F L
+  let U := promoteWordParams F W Wopt
+  let Wunion := unionWordDefs W U
+  let Lunion := cellsLayout Wunion L
+  let H := hoistUnboxVars F Lunion Wunion U
+  let promote := !U.vars.toList.isEmpty && hasUnboxChange F Lunion Wunion U H P
+  if promote then (Lunion, Wunion, U, H, true) else (cellsLayout W L, W, {}, {}, false)
+
 /-- One round: the layout of `P` as `ArrayInline.lowerNative` computes it and its word-defined
-registers; every function with its coercions (`boxFun`), then with its big literals bound
-(`litFun`, under the same layout); and whether anything changed. The function tables are mapped
-in place, so each function id keeps exactly its own entry whatever the shape of the table's
-trie. -/
+registers; every function with its coercions (`boxFun`, running parameter pre-unboxing first if
+any promoted `w64` parameters exist), then with its big literals bound (`litFun`, under the same
+layout); and whether anything changed. The function tables are mapped in place, so each function
+id keeps exactly its own entry whatever the shape of the table's trie. -/
 def round (P : Fir.Program) : Fir.Program × Bool :=
   let F := Own.Plain.plainLowerFir P
   let L := ArrayNative.verifiedArrLayoutCells F
-  let W := wordDefs F L
-  let L' := cellsLayout W L
-  let fs := Own.Plain.AlphaRename.mapWithKeyAux (boxFun F L' W) 0 1 P.funs
-  let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' W) 0 1 (fs.map (·.1))
+  let (L', Wctx, U, H, promote) := roundState F L P
+  let fs := Own.Plain.AlphaRename.mapWithKeyAux
+    (fun f fd => boxFun F L' Wctx f fd U H promote) 0 1 P.funs
+  let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' Wctx) 0 1 (fs.map (·.1))
   ({ P with funs := gs.map (·.1) },
     fs.toList.any (fun (_, (_, changed)) => changed) ||
       gs.toList.any fun (_, (_, changed)) => changed)
@@ -436,6 +738,36 @@ where
     | 0, P => P
     | fuel + 1, P =>
       let (P', changed) := round P
+      if changed then go fuel (Own.Plain.AlphaRename.run P') else P
+
+/-- Parameterized round for typed export boundaries (`StreamShell` packed `ByteArray`, multi-root
+packed exports). No-op when `verifiedArrLayoutCellsWith` fails `arrLayoutOkWith expParams`. -/
+def roundWith (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (P : Fir.Program) : Fir.Program × Bool :=
+  let F := Own.Plain.plainLowerFir P
+  let L := ArrayNative.verifiedArrLayoutCellsWith expParams rootParams seedDynDatas F
+  if Raw.arrLayoutOkWith expParams F L then
+    let (L', Wctx, U, H, promote) := roundState F L P
+    let fs := Own.Plain.AlphaRename.mapWithKeyAux
+      (fun f fd => boxFun F L' Wctx f fd U H promote) 0 1 P.funs
+    let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' Wctx) 0 1 (fs.map (·.1))
+    ({ P with funs := gs.map (·.1) },
+      fs.toList.any (fun (_, (_, changed)) => changed) ||
+        gs.toList.any fun (_, (_, changed)) => changed)
+  else (P, false)
+
+/-- Parameterized `Box.run` for typed export boundaries. -/
+def runWith (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (P : Fir.Program) : Fir.Program := go 4 P
+where
+  go : Nat → Fir.Program → Fir.Program
+    | 0, P => P
+    | fuel + 1, P =>
+      let (P', changed) := roundWith expParams rootParams seedDynDatas P
       if changed then go fuel (Own.Plain.AlphaRename.run P') else P
 
 end IxCC.Cfg.Rc.NatCells.Box

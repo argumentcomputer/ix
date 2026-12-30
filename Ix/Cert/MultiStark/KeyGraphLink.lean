@@ -12,11 +12,11 @@ list) of the lowered lookups (`keyGraphSem_of_refines`).
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur.MultiStarkSpec
-open CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The value of node `z` of a circuit's graph, constants read through `toZMod` then `φ`. -/
-def keyNodeVal {R : Type} [CommRing R] (φ : Fp →+* R) (kc : CertiFri.Stark.Circuit Goldilocks)
+def keyNodeVal {R : Type} [CommRing R] (φ : Fp →+* R) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (v : RowValues R) (z : ℕ) : R :=
   (sweep (fun x => φ (Goldilocks.toZMod x)) kc.graph.nodes v).getD z 0
 

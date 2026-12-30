@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedOperands
 import IxCC.Cfg.Rc.Proof.Environment
 import IxCC.Cfg.Rc.Raw
+import IxCC.Rt.Proof.WordArith
 
 /-!
 # Raw 64-bit registers in the physical relation
@@ -696,7 +697,7 @@ theorem flowOkRep_sound {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel
   | .enum _, .arr _ _, _, hle, _, _ | .enum _, .inter _ _, _, hle, _, _ => by
     simp [Shape.Shape.le] at hle
   | .data d, .any, _, _, hflow, h => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
     exact .any (valRepOk_allBoxed htbl h hflow)
   | .data d, .data d', _, hle, _, h => by
     have : d = d' := by simpa [Shape.Shape.le] using hle
@@ -715,11 +716,11 @@ theorem flowOkRep_sound {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel
   | .fn _ _, .arr _ _, _, hle, _, _ | .fn _ _, .inter _ _, _, hle, _, _ => by
     simp [Shape.Shape.le] at hle
   | .arr e n, .any, _, _, hflow, h => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
     exact .any (valRepOk_allBoxed htbl h (by simpa [Fir.ShapeInfer.shapeAllBoxed] using hflow))
   | .arr e n, .arr e' n', _, hle, hflow, .arr hArr hk hElems => by
     simp only [Shape.Shape.le, Bool.and_eq_true] at hle
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hflow
     exact .arr hArr (fun k' h => (hk k' h).trans hflow.1) fun x hx =>
       flowOkRep_sound htbl hle.1 hflow.2 (hElems x hx)
   | .arr _ _, .irr, _, hle, _, _ | .arr _ _, .nat, _, hle, _, _ | .arr _ _, .natLt _, _, hle, _, _
@@ -727,7 +728,7 @@ theorem flowOkRep_sound {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel
   | .arr _ _, .fn _ _, _, hle, _, _ | .arr _ _, .inter _ _, _, hle, _, _ => by
     simp [Shape.Shape.le] at hle
   | .inter a b, .any, _, _, hflow, .inter ha hb => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at hflow
     rcases hflow with hfa | hfb
     · exact flowOkRep_sound htbl (Shape.Shape.le_any a) hfa ha
     · exact flowOkRep_sound htbl (Shape.Shape.le_any b) hfb hb
@@ -759,14 +760,14 @@ theorem flowOkRep_sound_matches {α : Type} {cert : Fir.Shape.ShapeCert} {rep : 
       ShapeMatches cert rep τ v →
       ValRepOk cert rep σ v → ValRepOk cert rep τ v
   | .inter a b, τ, v, hflow, hm, .inter ha hb => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at hflow
     rcases hflow with hfa | hfb
     · exact flowOkRep_sound_matches htbl hfa hm ha
     · exact flowOkRep_sound_matches htbl hfb hm hb
   | σ, .inter c d, v, hflow, .inter hmc hmd, hrep => by
     cases σ with
     | inter a b =>
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at hflow
+      simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at hflow
       cases hrep with
       | inter ha hb =>
         rcases hflow with hfa | hfb
@@ -778,13 +779,13 @@ theorem flowOkRep_sound_matches {α : Type} {cert : Fir.Shape.ShapeCert} {rep : 
         (flowOkRep_sound_matches htbl hflow.1 hmc hrep)
         (flowOkRep_sound_matches htbl hflow.2 hmd hrep)
   | .arr e n, .arr e' n', v, hflow, .arr hArrM hElemsM, .arr hArr hk hElems => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hflow
     rw [hArr] at hArrM
     cases hArrM
     exact .arr hArr (fun k' h => (hk k' h).trans hflow.1) fun x hx =>
       flowOkRep_sound_matches htbl hflow.2 (hElemsM x hx) (hElems x hx)
   | .data d, .data d', v, hflow, hm, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hflow
     rcases hflow with rfl | ⟨hd, hd'⟩
     · exact hrep
     · exact allBoxed_valRepOk htbl hm hd' (valRepOk_allBoxed htbl hrep hd)
@@ -800,19 +801,19 @@ theorem flowOkRep_sound_matches {α : Type} {cert : Fir.Shape.ShapeCert} {rep : 
           (flowOkRep_sound_matches htbl hflow.1 hmc hrep)
           (flowOkRep_sound_matches htbl hflow.2 hmd hrep)
     | _ =>
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflow
+      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflow
       exact allBoxed_valRepOk htbl hm hflow.2 (valRepOk_allBoxed htbl hrep hflow.1)
   | .arr e n, .any, v, hflow, hm, hrep | .arr e n, .irr, v, hflow, hm, hrep
   | .arr e n, .nat, v, hflow, hm, hrep | .arr e n, .natLt _, v, hflow, hm, hrep
   | .arr e n, .word _, v, hflow, hm, hrep | .arr e n, .enum _, v, hflow, hm, hrep
   | .arr e n, .data _, v, hflow, hm, hrep | .arr e n, .fn _ _, v, hflow, hm, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hflow
     exact allBoxed_valRepOk htbl hm hflow.2 (valRepOk_allBoxed htbl hrep hflow.1)
   | .data d, .any, v, hflow, hm, hrep | .data d, .irr, v, hflow, hm, hrep
   | .data d, .nat, v, hflow, hm, hrep | .data d, .natLt _, v, hflow, hm, hrep
   | .data d, .word _, v, hflow, hm, hrep | .data d, .enum _, v, hflow, hm, hrep
   | .data d, .arr _ _, v, hflow, hm, hrep | .data d, .fn _ _, v, hflow, hm, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, Bool.and_eq_true] at hflow
     exact allBoxed_valRepOk htbl hm hflow.2 (valRepOk_allBoxed htbl hrep hflow.1)
 termination_by σ τ => sizeOf σ + sizeOf τ
 

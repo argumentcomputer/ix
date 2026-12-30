@@ -1409,7 +1409,10 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
           | .bin .shr .w64 x (.imm c) =>
               let s := (c &&& 63).toNat
               if s == 0 then res
-              else match x with
+              else
+                let rx := rangeOfCore 3 facts x
+                if rx.lo ≤ rx.hi && rx.hi < 2 ^ s then .imm 0
+                else match x with
               | .bin .add .w64 (.bin .shl .w64 u (.imm 1)) (.imm 1) =>
                   if s == 1 then
                     let ru := rangeOfCore 3 facts u
@@ -1430,6 +1433,12 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
                     else res
                   else res
               | _ => res
+          | .bin .udiv .w64 x (.imm d) =>
+              let rx := rangeOfCore 3 facts x
+              if d != 0 && rx.lo ≤ rx.hi && rx.hi < d.toNat then .imm 0 else res
+          | .bin .urem .w64 x (.imm d) =>
+              let rx := rangeOfCore 3 facts x
+              if d != 0 && rx.lo ≤ rx.hi && rx.hi < d.toNat then x else res
           | _ => res
       | .select c w a b t f =>
           let a' := a.normFactsFuel fuel facts
@@ -1465,7 +1474,7 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
 
 /-- Fact-aware normalizer bounded to depth 6 (O(1) when `facts` is empty). -/
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  if facts.isEmpty then e else e.normFactsFuel 6 facts
+  e.normFactsFuel 6 facts
 
 /-- The right-hand side `e` of `f` when `f` is a register definition `x = e`: a 64-bit `eq`
 fact with result `true`, left-hand side `.reg x`, and a right-hand side that is neither a

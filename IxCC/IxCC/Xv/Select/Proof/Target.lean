@@ -44,52 +44,72 @@ private theorem retargetBlock_avx512 : retargetBlock .avx512 = upgradeBmi2Block 
 private theorem adxFunc_eq : adxFunc = CarryChain.optAdxFunc := by
   funext f; simp only [adxFunc, CarryChain.optAdxFunc, toArray_map_toList]
 
-theorem retargetFunc_base : retargetFunc .base = demoteMulxFunc := by
-  funext f; simp only [retargetFunc, demoteMulxFunc, retargetBlock_base, toArray_map_toList]
+theorem retargetFunc_base (f : Func VReg) :
+    retargetFunc .base f = Schedule.optFunc (demoteMulxFunc f) := by
+  simp only [retargetFunc, demoteMulxFunc, retargetBlock_base, toArray_map_toList]
 
 theorem retargetFunc_modern (f : Func VReg) :
-    retargetFunc .modern f = CarryChain.optAdxFunc (upgradeBmi2Func f) := by
+    retargetFunc .modern f = Schedule.optFunc (CarryChain.optAdxFunc (upgradeBmi2Func f)) := by
   simp only [retargetFunc, upgradeBmi2Func, retargetBlock_modern, adxFunc_eq, toArray_map_toList]
 
 theorem retargetFunc_avx512 (f : Func VReg) :
-    retargetFunc .avx512 f = CarryChain.optAdxFunc (upgradeBmi2Func f) := by
+    retargetFunc .avx512 f = Schedule.optFunc (CarryChain.optAdxFunc (upgradeBmi2Func f)) := by
   simp only [retargetFunc, upgradeBmi2Func, retargetBlock_avx512, adxFunc_eq, toArray_map_toList]
 
-theorem retarget_base (p : VProgram) : retarget .base p = demoteMulxProgram p := by
-  simp only [retarget, demoteMulxProgram, retargetFunc_base, toArray_map_toList]
+theorem retarget_base (p : VProgram) :
+    retarget .base p = Schedule.optProgram (demoteMulxProgram p) := by
+  have h : retargetFunc .base = Schedule.optFunc ∘ demoteMulxFunc :=
+    funext retargetFunc_base
+  simp only [retarget, Schedule.optProgram, demoteMulxProgram, h, toArray_map_toList,
+    Array.map_map]
 
 theorem retarget_modern (p : VProgram) :
-    retarget .modern p = CarryChain.optAdxProgram (upgradeBmi2Program p) := by
-  have h : retargetFunc .modern = CarryChain.optAdxFunc ∘ upgradeBmi2Func :=
+    retarget .modern p = Schedule.optProgram (CarryChain.optAdxProgram (upgradeBmi2Program p)) := by
+  have h : retargetFunc .modern = Schedule.optFunc ∘ (CarryChain.optAdxFunc ∘ upgradeBmi2Func) :=
     funext retargetFunc_modern
-  simp only [retarget, CarryChain.optAdxProgram, upgradeBmi2Program, h, toArray_map_toList,
-    Array.map_map]
+  simp only [retarget, Schedule.optProgram, CarryChain.optAdxProgram, upgradeBmi2Program, h,
+    toArray_map_toList, Array.map_map]
 
 theorem retarget_avx512 (p : VProgram) :
-    retarget .avx512 p = CarryChain.optAdxProgram (upgradeBmi2Program p) := by
-  have h : retargetFunc .avx512 = CarryChain.optAdxFunc ∘ upgradeBmi2Func :=
+    retarget .avx512 p = Schedule.optProgram (CarryChain.optAdxProgram (upgradeBmi2Program p)) := by
+  have h : retargetFunc .avx512 = Schedule.optFunc ∘ (CarryChain.optAdxFunc ∘ upgradeBmi2Func) :=
     funext retargetFunc_avx512
-  simp only [retarget, CarryChain.optAdxProgram, upgradeBmi2Program, h, toArray_map_toList,
-    Array.map_map]
+  simp only [retarget, Schedule.optProgram, CarryChain.optAdxProgram, upgradeBmi2Program, h,
+    toArray_map_toList, Array.map_map]
 
 /-- A retargeted program simulates the selected one with the identity clock. -/
 theorem retarget_sim (t : IsaTarget) (p : VProgram) (args : List Word) (mem : X86.Memory)
     (ctx : Word) :
     Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx) (fun k => Xv.eval (retarget t p) k args mem ctx) := by
   cases t with
-  | base => rw [retarget_base]; exact demoteMulxProgram_sim p args mem ctx
+  | base =>
+      rw [retarget_base]
+      exact (Sem.Sim.comp (Xv.eval_mono (Schedule.optProgram (demoteMulxProgram p)) args mem ctx)
+        (demoteMulxProgram_sim p args mem ctx)
+        (Schedule.optProgram_sim (demoteMulxProgram p) args mem ctx)).mono
+        fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   | modern =>
       rw [retarget_modern]
-      exact (Sem.Sim.comp (Xv.eval_mono (CarryChain.optAdxProgram (upgradeBmi2Program p)) args mem ctx)
-        (upgradeBmi2Program_sim p args mem ctx)
-        (CarryChainAdx.optAdxProgram_sim (upgradeBmi2Program p) args mem ctx)).mono
-        fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      let q1 := CarryChain.optAdxProgram (upgradeBmi2Program p)
+      have h12 : Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx) (fun k => Xv.eval q1 k args mem ctx) :=
+        (Sem.Sim.comp (Xv.eval_mono q1 args mem ctx)
+          (upgradeBmi2Program_sim p args mem ctx)
+          (CarryChainAdx.optAdxProgram_sim (upgradeBmi2Program p) args mem ctx)).mono
+          fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      exact (Sem.Sim.comp (Xv.eval_mono (Schedule.optProgram q1) args mem ctx)
+        h12 (Schedule.optProgram_sim q1 args mem ctx)).mono
+        fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
   | avx512 =>
       rw [retarget_avx512]
-      exact (Sem.Sim.comp (Xv.eval_mono (CarryChain.optAdxProgram (upgradeBmi2Program p)) args mem ctx)
-        (upgradeBmi2Program_sim p args mem ctx)
-        (CarryChainAdx.optAdxProgram_sim (upgradeBmi2Program p) args mem ctx)).mono
-        fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      let q1 := CarryChain.optAdxProgram (upgradeBmi2Program p)
+      have h12 : Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx) (fun k => Xv.eval q1 k args mem ctx) :=
+        (Sem.Sim.comp (Xv.eval_mono q1 args mem ctx)
+          (upgradeBmi2Program_sim p args mem ctx)
+          (CarryChainAdx.optAdxProgram_sim (upgradeBmi2Program p) args mem ctx)).mono
+          fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      exact (Sem.Sim.comp (Xv.eval_mono (Schedule.optProgram q1) args mem ctx)
+        h12 (Schedule.optProgram_sim q1 args mem ctx)).mono
+        fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
 
 /-- The rewrite of an optional target: none for `none`. -/
 def retargetOpt : Option IsaTarget → VProgram → VProgram
@@ -107,8 +127,7 @@ theorem retargetOpt_sim (isa : Option IsaTarget) (p : VProgram) (args : List Wor
 /-- The post-selection pipeline of an optional target applied to a raw selected program. -/
 def postSelectOpt : Option IsaTarget → VProgram → VProgram
   | none, q => Vec16.optProgram q
-  | some .base, q => retarget .base (Vec16.optProgram q)
-  | some t, q => retarget t (Vec16.optProgramWith t q)
+  | some t, q => Select.Schedule.optProgram (retarget t (Vec16.optProgramPreSchedWith t q))
 
 theorem postSelectOpt_sim (isa : Option IsaTarget) (p : VProgram) (args : List Word)
     (mem : X86.Memory) (ctx : Word) :
@@ -117,24 +136,17 @@ theorem postSelectOpt_sim (isa : Option IsaTarget) (p : VProgram) (args : List W
   cases isa with
   | none => exact Vec16.optProgram_sim p args mem ctx
   | some t =>
-      cases t with
-      | base =>
-          exact (Sem.Sim.comp (Xv.eval_mono (retarget .base (Vec16.optProgram p)) args mem ctx)
-            (Vec16.optProgram_sim p args mem ctx)
-            (retarget_sim .base (Vec16.optProgram p) args mem ctx)).mono
-            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-      | modern =>
-          exact (Sem.Sim.comp
-            (Xv.eval_mono (retarget .modern (Vec16.optProgramWith .modern p)) args mem ctx)
-            (Vec16.optProgramWith_sim .modern p args mem ctx)
-            (retarget_sim .modern (Vec16.optProgramWith .modern p) args mem ctx)).mono
-            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-      | avx512 =>
-          exact (Sem.Sim.comp
-            (Xv.eval_mono (retarget .avx512 (Vec16.optProgramWith .avx512 p)) args mem ctx)
-            (Vec16.optProgramWith_sim .avx512 p args mem ctx)
-            (retarget_sim .avx512 (Vec16.optProgramWith .avx512 p) args mem ctx)).mono
-            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      let q1 := Vec16.optProgramPreSchedWith t p
+      let q2 := retarget t q1
+      have h12 : Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx)
+          (fun k => Xv.eval q2 k args mem ctx) :=
+        (Sem.Sim.comp (Xv.eval_mono q2 args mem ctx)
+          (Vec16.optProgramPreSchedWith_sim t p args mem ctx)
+          (retarget_sim t q1 args mem ctx)).mono
+          fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      exact (Sem.Sim.comp (Xv.eval_mono (Select.Schedule.optProgram q2) args mem ctx)
+        h12 (Schedule.optProgram_sim q2 args mem ctx)).mono
+        fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
 theorem selectFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
     (h : selectFor isa p = .ok q) : ∃ q₀, ProgSel p q₀ ∧ q = postSelectOpt isa q₀ := by
@@ -143,26 +155,15 @@ theorem selectFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
       obtain ⟨q₀, rfl, hps⟩ := select_spec h
       exact ⟨q₀, hps, rfl⟩
   | some t =>
-      cases t with
-      | base =>
-          simp only [selectFor, Except.map] at h
-          cases hs : select p with
-          | error e => simp [hs] at h
-          | ok q₁ =>
-              simp only [hs, Except.ok.injEq] at h
-              subst h
-              obtain ⟨q₀, rfl, hps⟩ := select_spec hs
-              exact ⟨q₀, hps, rfl⟩
-      | modern | avx512 =>
-          simp only [selectFor] at h
-          cases hr : (selectFuncs false p.funcs.toList.zipIdx).run ∅ with
-          | error e => rw [hr] at h; cases h
-          | ok r =>
-              obtain ⟨fs, _⟩ := r
-              rw [hr] at h
-              simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
-              subst h
-              exact ⟨{ funcs := fs.toArray, main := p.main }, progSel_of_funcs hr, rfl⟩
+      simp only [selectFor] at h
+      cases hr : (selectFuncs false p.funcs.toList.zipIdx).run ∅ with
+      | error e => rw [hr] at h; cases h
+      | ok r =>
+          obtain ⟨fs, _⟩ := r
+          rw [hr] at h
+          simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          exact ⟨{ funcs := fs.toArray, main := p.main }, progSel_of_funcs hr, rfl⟩
 
 theorem runFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
     {fired : Std.TreeMap String Nat compare} (h : runFor isa p = .ok (q, fired)) :
@@ -172,55 +173,43 @@ theorem runFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
       obtain ⟨q₀, rfl, hps⟩ := run_spec h
       exact ⟨q₀, hps, rfl⟩
   | some t =>
-      cases t with
-      | base =>
-          simp only [runFor, Except.map] at h
-          cases hs : run p with
-          | error e => simp [hs] at h
-          | ok r =>
-              obtain ⟨q₁, fired₀⟩ := r
-              simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
-              obtain ⟨rfl, rfl⟩ := h
-              obtain ⟨q₀, rfl, hps⟩ := run_spec hs
-              exact ⟨q₀, hps, rfl⟩
-      | modern | avx512 =>
-          simp only [runFor] at h
-          cases hr : (selectFuncs true p.funcs.toList.zipIdx).run {} with
-          | error e => rw [hr] at h; cases h
-          | ok r =>
-              obtain ⟨fs, fired'⟩ := r
-              rw [hr] at h
-              simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-              obtain ⟨rfl, rfl⟩ := h
-              exact ⟨{ funcs := fs.toArray, main := p.main }, progSel_of_funcs hr, rfl⟩
+      simp only [runFor] at h
+      cases hr : (selectFuncs true p.funcs.toList.zipIdx).run {} with
+      | error e => rw [hr] at h; cases h
+      | ok r =>
+          obtain ⟨fs, fired'⟩ := r
+          rw [hr] at h
+          simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨{ funcs := fs.toArray, main := p.main }, progSel_of_funcs hr, rfl⟩
 
 /-! ## Interface facts -/
 
 theorem retargetFunc_name (t : IsaTarget) (f : Func VReg) : (retargetFunc t f).name = f.name := by
   cases t
   · rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
 
 theorem retargetFunc_params (t : IsaTarget) (f : Func VReg) :
     (retargetFunc t f).params = f.params := by
   cases t
   · rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
 
 theorem retargetFunc_results (t : IsaTarget) (f : Func VReg) :
     (retargetFunc t f).results = f.results := by
   cases t
   · rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
 
 theorem retargetFunc_conv (t : IsaTarget) (f : Func VReg) : (retargetFunc t f).conv = f.conv := by
   cases t
   · rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
-  · simp only [retargetFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, Schedule.optFunc, adxFunc]; split <;> rfl
 
 theorem retarget_main (t : IsaTarget) (q : VProgram) : (retarget t q).main = q.main := rfl
 

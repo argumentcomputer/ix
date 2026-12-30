@@ -151,8 +151,8 @@ theorem sem_bool {p : Lam.Prim} {ns : List Nat} {b : Bool} (h : p.sem ns = some 
     Lower.boolPrim p = true := by
   cases p
   case word w o => exact absurd h (Lam.wordSem_ne_bool w o ns b)
-  all_goals ((try rfl) <;> (unfold Lam.Prim.sem at h; split at h <;>
-    simp_all [Src.PrimOp.eval2, Lam.Prim.sem.srcOp]))
+  all_goals ((try rfl) <;> (unfold Lam.Prim.sem at h; try split at h) <;>
+    simp_all [Src.PrimOp.eval2, Lam.Prim.sem.srcOp])
 
 /-- A scalar primitive on related arguments: a related value, or Anf is stuck (the lowering
 declines array primitives, `exp_prim_arr`, so `op.isArr = false`). -/

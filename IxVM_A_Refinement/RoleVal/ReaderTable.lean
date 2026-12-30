@@ -2258,6 +2258,7 @@ theorem serConstant_mem_committedImages_of_fallback {md : Ix.Kernel.Mode}
       c.wireWF := by
   obtain ⟨hauth, hwf⟩ := Ix.Cert.FallbackStore.fallback_authentic fallbackHashed hpre hmem
   have hblake : Address.blake3Pure (Ixon.serConstant c) = a := by
+    change Address.b2m16Pure (Ixon.serConstant c) = a
     rw [← Address.admissionHash_eq]
     exact hauth.symm
   obtain ⟨hrec, hev⟩ := Ix.Cert.ReaderFallback.preludeFor_records hpre
@@ -2292,7 +2293,8 @@ private theorem preludeFor_blobs {md : Ix.Kernel.Mode} {t : Ix.Kernel.RoleTable}
   obtain ⟨pre₀, hread, hrest⟩ := except_bind_ok_inv hpre
   obtain ⟨_, _, hrest'⟩ := except_bind_ok_inv hrest
   obtain ⟨_, _, hpure⟩ := except_bind_ok_inv hrest'
-  injection hpure with heq; subst heq
+  simp only [pure, Except.pure, Except.ok.injEq] at hpure
+  subst hpure
   unfold preludeRead at hread
   obtain ⟨recs, _, hr1⟩ := except_bind_ok_inv hread
   obtain ⟨evs, _, hr2⟩ := except_bind_ok_inv hr1
@@ -2304,8 +2306,9 @@ private theorem preludeFor_blobs {md : Ix.Kernel.Mode} {t : Ix.Kernel.RoleTable}
   | ok pair =>
     rcases pair with ⟨_, _⟩
     rw [hrr] at hr3
-    injection hr3 with hp
-    cases hp
+    have hp := Except.ok.inj hr3
+    have hbl : pre₀.blobs = blobs := congrArg Prelude.blobs hp.symm
+    rw [hbl]
     exact hblobs
 
 theorem blob_mem_committedImages_of_fallback {md : Ix.Kernel.Mode}

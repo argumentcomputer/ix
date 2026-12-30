@@ -1,6 +1,6 @@
 import Lean.Elab.Term
 import Ix.Cert.MultiStark.ConsumerChecks
-import CertiFri.Stark.ConstraintsPlain
+import Cryptix.CertiFRI.Stark.ConstraintsPlain
 
 /-! # The Ix batch verifier on the `Tests/Fixtures/MultiStark` fixtures
 
@@ -29,8 +29,8 @@ module is elaborated (`#guard`).
 
 namespace Tests.Ix.MultiStarkNative
 
-open CertiFri CertiFri.Stark CertiFri.P3
-open CertiFri.P3.Wire (Key KeyParams decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.P3.Wire (Key KeyParams decodeKey encodeKey)
 open Ix.Cert.MultiStark
 
 /-- The bytes whose codes are the characters of `s`, each below `256`. -/

@@ -1,0 +1,63 @@
+Quarantined off-TCB Intel SDM XML differential & formal equivalence oracle for
+IxCC (`tools/ixcc-sdm/`). Never imported by `Ix`, `IxCC`, `IxCCCorrect`,
+`IxCCGrounding`, or the root `lakefile.lean`.
+
+================================================================================
+1. Kraken / KrakenSDM Upstream Attribution (MIT License)
+================================================================================
+
+The Intel SDM XML-to-Lean translator (`translate/*.py`), interim PDF
+transcriptions (`interim/{NOP,VZEROUPPER,VPRORQ}.xml`), ISA language runtime
+(`IxCCSdm/Isa.lean`, `IxCCSdm/Mem.lean`), SDM execution environment
+(`IxCCSdm/Env.lean`), and simp-set helpers (`IxCCSdm/FormSimp.lean`) are adapted
+from AeneasVerif/kraken:
+
+  Repository : https://github.com/AeneasVerif/kraken
+  Commit     : 0ed346cb96b11324208bfecc55392edd8e5a25c7
+  Paths      : bugfinders/KrakenSDM/{translate,interim,tool/get-sdm.sh,
+                 Isa.lean,Env.lean,FormSimp.lean}, Kraken/Mem.lean
+  License    : MIT License
+
+Original MIT License notice from AeneasVerif/kraken:
+
+  MIT License
+
+  Copyright (c) 2026 AeneasVerif
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+================================================================================
+2. Intel SDM Machine-Readable Specification Attribution (Not Redistributed)
+================================================================================
+
+The reference semantics generated locally into `IxCCSdm/Generated/{Types,Code}.lean`
+are translated mechanically on demand from Intel Corporation's machine-readable
+Intel 64 and IA-32 Architectures Software Developer's Manual preview:
+
+  Repository : https://github.com/intel/SDM
+  Commit     : 35eface1b7ee003a1cda95005ec5fd83de658a64
+  Copyright  : © Intel Corporation
+  Terms      : https://github.com/intel/SDM/blob/35eface1b7ee003a1cda95005ec5fd83de658a64/notices-and-disclaimers.md
+
+In compliance with Intel's Notices and Disclaimers ("No rights are granted to
+create modifications or derivatives of this document"), neither Intel's XML
+files (`tool/sdm/`) nor the generated Lean files (`IxCCSdm/Generated/`) are
+committed or redistributed in this repository; both are listed in `.gitignore`
+and generated deterministically on demand via `tool/get-sdm.sh` and
+`python3 translate/generate.py`.

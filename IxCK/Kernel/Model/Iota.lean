@@ -10,13 +10,14 @@ public import IxCK.Kernel.Verify.InstLevels
 public import IxCK.Kernel.Model.IndOpenRev
 public import IxCK.Kernel.Model.IndPinGrade
 public import IxCK.Kernel.Model.WellDenotedTransport
-public import IxCK.Kernel.Model.Inductives.FixRecRead
+public import IxCK.Kernel.Model.Inductives.SpineKit
 public import IxCK.Kernel.Model.Rules.RedSoundKit
 public import IxCK.Kernel.Model.NatLitLaw
 import IxCK.Kernel.Model.Rules.InferSoundKit
 import IxCK.Kernel.Verify.InferLeaves
 import IxCK.Kernel.Verify.StrLitExpr
 import IxCK.Kernel.Verify.InferLemmas
+import IxCK.Kernel.Model.IndProjEta
 
 public section
 

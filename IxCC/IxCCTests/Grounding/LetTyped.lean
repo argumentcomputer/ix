@@ -1,4 +1,5 @@
 import IxCC.Ground.LetTyped
+import IxCC.Ground.StrictCheck
 import IxCCTests.Grounding.LetWit
 
 /-! # `tests-grounding`: Route M (`LetTyped`) `let`-under-binder checks
@@ -92,8 +93,48 @@ def run : IO Bool := do
         | throw (IO.userError "fib: badApp plant")
     expect a (!letTypedCheckB badApp.src badApp.env badApp.κ badApp.lpsOf badApp.ann badApp.Sl)
       s!"letTyped: negative control (ill-typed application 0 0) must be refused by letTypedCheckB"
+    -- Dead `let` strict check (`strictLetsLB` / `deadSiteOkB`) positive & negative controls:
+    let some succC := fi.src.known.natSucc | throw (IO.userError "fib: no Nat.succ")
+    let succAppT : Term := app (.const succC []) (.natLit 0)
+    expect a (!deadInertB succAppT)
+      s!"letTyped: Nat.succ 0 should not be syntactically deadInertB"
+    -- Positive 1: relevant dead `let` with well-typed, graded, graph-regime non-inert RHS `Nat.succ 0`
+    let some deadOk := Zeta.setRoot fi (lt succAppT v) none
+      | throw (IO.userError "fib: deadOk plant")
+    expect a (deadOk.Sl.all (strictLetsLB deadOk.src deadOk.env deadOk.κ))
+      s!"letTyped: strictLetsLB should accept well-typed non-inert dead let (Nat.succ 0)"
+    expect a (Zeta.fibOut deadOk == some (.nat 55))
+      s!"letTyped: deadOk plant should read back 55, got {repr (Zeta.fibOut deadOk)}"
+    -- Positive 2: relevant dead `let` under a λ binder using the bound variable (`λ n. let _d := Nat.succ n; ...`)
+    let deadUnderLamT : Term := app (lam natT (lt (app (.const succC []) (.var 0)) v)) (.natLit 0)
+    let deadUnderLamK : KExpr := .app (.lam natK val bmN) (litE 0)
+    let some deadLam := Zeta.setRoot fi deadUnderLamT (some deadUnderLamK)
+      | throw (IO.userError "fib: deadLam plant")
+    expect a (deadLam.Sl.all (strictLetsLB deadLam.src deadLam.env deadLam.κ))
+      s!"letTyped: strictLetsLB should accept non-inert dead let under λ binder"
+    -- Negative 1: relevant dead `let` with ill-typed application `0 0`
+    let some deadBadApp := Zeta.setRoot fi (lt badAppT v) none
+      | throw (IO.userError "fib: deadBadApp plant")
+    expect a (!deadBadApp.Sl.all (strictLetsLB deadBadApp.src deadBadApp.env deadBadApp.κ))
+      s!"letTyped: strictLetsLB must refuse ill-typed dead let (0 0)"
+    -- Negative 2: relevant dead `let` with mismatched level arity
+    let some deadBadLvl := Zeta.setRoot fi (lt badConstT v) none
+      | throw (IO.userError "fib: deadBadLvl plant")
+    expect a (!deadBadLvl.Sl.all (strictLetsLB deadBadLvl.src deadBadLvl.env deadBadLvl.κ))
+      s!"letTyped: strictLetsLB must refuse mismatched level arity dead let"
+    -- Negative 3: relevant dead `let` whose RHS contains a nested `letE`
+    let some deadNested := Zeta.setRoot fi (lt (lt (.natLit 0) (.var 0)) v) none
+      | throw (IO.userError "fib: deadNested plant")
+    expect a (!deadNested.Sl.all (strictLetsLB deadNested.src deadNested.env deadNested.κ))
+      s!"letTyped: strictLetsLB must refuse dead let with nested letE"
+    -- Negative 4: relevant dead `let` whose RHS references an out-of-scope variable
+    let some deadOob := Zeta.setRoot fi (lt (.var 99) v) none
+      | throw (IO.userError "fib: deadOob plant")
+    expect a (!deadOob.Sl.all (strictLetsLB deadOob.src deadOob.env deadOob.κ))
+      s!"letTyped: strictLetsLB must refuse dead let with out-of-scope var"
     IO.println s!"letTyped: Route M accepts non-const domain plant on fib (55) refused by landed \
-      valueCorr; negative controls (bad level count, ill-typed app) refused"
+      valueCorr; negative controls (bad level count, ill-typed app) refused; strictLetsLB accepts \
+      well-typed non-inert dead lets (top-level and under λ) and refuses ill-typed/bad-level/nested/oob dead lets"
     IO.println s!"tests-grounding (letTyped): {← a.get} assertions passed"
     return true
   catch error =>
@@ -127,5 +168,74 @@ private def κ0 : CId → KKey := fun _ => Ix.Kernel.natName
   (.app (lamK (litE 1)) (litE 0))
 
 end Guards
+
+section DeadLetControls
+
+private def idKey : KKey := Ix.Kernel.eqName
+private def miniκ : IxCC.Src.CId → KKey
+  | 0 => Ix.Kernel.natName
+  | 1 => Ix.Kernel.natZeroName
+  | 2 => Ix.Kernel.natSuccName
+  | 3 => idKey
+  | _ => Ix.Kernel.natName
+
+private def miniEnv : KEnv :=
+  { consts := [
+      .indInfo ⟨Ix.Kernel.natName, [], .sort (.succ .zero)⟩ {},
+      .ctorInfo ⟨Ix.Kernel.natZeroName, [], .const Ix.Kernel.natName []⟩ 0 0,
+      .ctorInfo ⟨Ix.Kernel.natSuccName, [],
+        .forallE (.const Ix.Kernel.natName []) (.const Ix.Kernel.natName []) bmN⟩ 0 1,
+      .defnInfo ⟨idKey, [0],
+        .forallE (.sort (.param 0)) (.forallE (.bvar 0) (.bvar 1) bmZ) bmZ⟩
+        (.lam (.sort (.param 0)) (.lam (.bvar 0) (.bvar 0) bmZ) bmZ) .abbrev
+    ] }
+
+private def natT0 : Term := .const 0 []
+private def natK0 : KExpr := .const Ix.Kernel.natName []
+private def appTyS (f x : Term) : Term := .app f x default .type
+private def lamNatS (b : Term) : Term := .lam default natT0 b
+private def lamNatK (b : KExpr) : KExpr := .lam natK0 b bmN
+
+/-- Pure unit & adversarial negative-control suite for `strictPairLB` / `deadSiteOkB` (works
+without v4 `.ixe` fixtures). -/
+def runDeadLetUnit : IO Bool := do
+  let a : Assert ← IO.mkRef 0
+  try
+    -- Non-inert `Nat.succ 0` is refused by `deadInertB` alone, but accepted by `strictPairLB`.
+    expect a (!deadInertB (appS (.const 2 []) (.natLit 0)))
+      "deadLet: Nat.succ 0 must not be deadInertB"
+    expect a (strictPairLB miniEnv miniκ [] (ltS (appS (.const 2 []) (.natLit 0)) (.natLit 42)) (litE 42))
+      "deadLet: well-typed Nat.succ 0 dead let must be accepted"
+    -- Polymorphic `@id.{1} Nat 0` (the exact `nsieve` dead-let shape) accepted at graph regime u = 1.
+    expect a (strictPairLB miniEnv miniκ []
+      (ltS (appS (appTyS (.const 3 [.succ .zero]) natT0) (.natLit 0)) (.natLit 42)) (litE 42))
+      "deadLet: @id.{1} Nat 0 dead let must be accepted"
+    -- Non-inert dead `let` under a λ binder mentioning the bound variable is accepted.
+    expect a (strictPairLB miniEnv miniκ []
+      (lamNatS (ltS (appS (.const 2 []) (.var 0)) (.var 1))) (lamNatK (.bvar 0)))
+      "deadLet: non-inert dead let under λ binder must be accepted"
+    -- Negative 1: ill-typed application `0 0` in dead `let` is refused.
+    expect a (!strictPairLB miniEnv miniκ [] (ltS (appS (.natLit 0) (.natLit 0)) (.natLit 42)) (litE 42))
+      "deadLet: ill-typed application (0 0) must be refused"
+    -- Negative 2: mismatched universe level arity in dead `let` is refused.
+    expect a (!strictPairLB miniEnv miniκ [] (ltS (.const 0 [.zero]) (.natLit 42)) (litE 42))
+      "deadLet: mismatched universe level arity must be refused"
+    -- Negative 3: nested `letE` in dead `let` value is refused.
+    expect a (!strictPairLB miniEnv miniκ [] (ltS (ltS (.natLit 0) (.var 0)) (.natLit 42)) (litE 42))
+      "deadLet: nested letE in dead let value must be refused"
+    -- Negative 4: out-of-scope variable in dead `let` value is refused.
+    expect a (!strictPairLB miniEnv miniκ [] (ltS (.var 99) (.natLit 42)) (litE 42))
+      "deadLet: out-of-scope variable in dead let value must be refused"
+    -- Negative 5: `@id.{0}` at `Prop` regime (`u = 0`) is refused (not graph regime).
+    expect a (!strictPairLB miniEnv miniκ []
+      (ltS (appS (appTyS (.const 3 [.zero]) natT0) (.natLit 0)) (.natLit 42)) (litE 42))
+      "deadLet: @id.{0} at Prop regime (u = 0) must be refused"
+    IO.println s!"tests-grounding (dead-let unit): {← a.get} assertions passed"
+    return true
+  catch error =>
+    IO.eprintln s!"FAIL: grounding (dead-let unit): {error}"
+    return false
+
+end DeadLetControls
 
 end IxCCTests.Grounding.LetTyped

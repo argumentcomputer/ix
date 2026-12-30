@@ -16,7 +16,7 @@ open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Refine.EndToEnd.CompiledIxVMFixedLeaf (public_claim preamble)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
 theorem acceptance {s : Source F} {kb cb : ByteArray} {tbl : FlatIxvmTables}
     {B : BatchProof} {cs : List (Call F)} {h t : Heap F}

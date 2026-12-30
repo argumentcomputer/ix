@@ -120,8 +120,8 @@ def claimEncodingTests : LSpec.Spec := do
   let mkRevealAllFields (_ : Unit) : ByteArray := Claim.ser (.reveal (mkAddr1 ())
     (.defn (some .defn) (some .safe) (some 3) (some (mkAddr2 ())) (some (mkAddr3 ()))
       (some { alloc := .noAlloc, boundedStack := true })) (some (mkAddr3 ())))
-  -- Two scope bytes follow each claim tag, then the 65-byte context.
-  -- Eval = 133 bytes; with asm = 165
+  -- Two scope bytes follow each claim tag, then the 129-byte context (64B spec + 64B binding + 1B opt).
+  -- Eval = 261 bytes; with asm = 325
   itBool "Eval tag byte is 0xE3" ((mkEvalBytes ()).get! 0 == (0xE3 : UInt8))
   it "Eval scope is object format 4, erased-lean-v2" do
     let evalBytes := mkEvalBytes ()
@@ -129,18 +129,18 @@ def claimEncodingTests : LSpec.Spec := do
   it "Eval context follows the scope" do
     let ctx := mkCtx ()
     let evalBytes := Claim.ser (.eval ctx (mkAddr1 ()) (mkAddr2 ()) none)
-    expect (evalBytes.extract 3 35 == ctx.spec.hash
-      && evalBytes.extract 35 67 == ctx.binding.hash
-      && evalBytes.get! 67 == (0 : UInt8))
-  itBool "Eval no-asm size is 133" ((mkEvalBytes ()).size == 133)
-  itBool "Eval with-asm size is 165" ((mkEvalWithAsm ()).size == 165)
-  -- Check: tag + scope + context + 32 + option = 101 bytes; with asm = 133
+    expect (evalBytes.extract 3 67 == ctx.spec.hash
+      && evalBytes.extract 67 131 == ctx.binding.hash
+      && evalBytes.get! 131 == (0 : UInt8))
+  itBool "Eval no-asm size is 261" ((mkEvalBytes ()).size == 261)
+  itBool "Eval with-asm size is 325" ((mkEvalWithAsm ()).size == 325)
+  -- Check: tag + scope + context + 64 + option = 197 bytes; with asm = 261
   itBool "Check tag byte is 0xE4" ((mkCheckBytes ()).get! 0 == (0xE4 : UInt8))
-  itBool "Check no-asm size is 101" ((mkCheckBytes ()).size == 101)
-  itBool "Check with-asm size is 133" ((mkCheckWithAsm ()).size == 133)
-  -- CheckEnv: tag + scope + context + 32 + option = 101 bytes
+  itBool "Check no-asm size is 197" ((mkCheckBytes ()).size == 197)
+  itBool "Check with-asm size is 261" ((mkCheckWithAsm ()).size == 261)
+  -- CheckEnv: tag + scope + context + 64 + option = 197 bytes
   itBool "CheckEnv tag byte is 0xE5" ((mkCheckEnvBytes ()).get! 0 == (0xE5 : UInt8))
-  itBool "CheckEnv no-asm size is 101" ((mkCheckEnvBytes ()).size == 101)
+  itBool "CheckEnv no-asm size is 197" ((mkCheckEnvBytes ()).size == 197)
   it "Check for the retired erased-lean-v1 validator is refused" do
     let checkBytes := mkCheckBytes ()
     let retiredRefused : Bool := match Claim.de (checkBytes.set! 2 1) with
@@ -151,46 +151,46 @@ def claimEncodingTests : LSpec.Spec := do
     (claimSerde (.check { mkCtx () with axioms := some (mkAddr3 ()) } (mkAddr1 ()) none))
   -- Reveal claim: 0xE6
   itBool "Reveal tag byte is 0xE6" ((mkRevealSafetyOnly ()).get! 0 == (0xE6 : UInt8))
-  -- Reveal: tag + scope + commitment + variant + mask + safety + binders(none) = 39
-  itBool "Reveal safety-only defn size is 39" ((mkRevealSafetyOnly ()).size == 39)
+  -- Reveal: tag + scope + 64B commitment + variant + mask + safety + binders(none) = 71
+  itBool "Reveal safety-only defn size is 71" ((mkRevealSafetyOnly ()).size == 71)
   itBool "Reveal all-fields defn is larger"
     (decide ((mkRevealAllFields ()).size > (mkRevealSafetyOnly ()).size))
-  -- Contains: tag + scope + two addresses = 67
+  -- Contains: tag + scope + two 64B addresses = 131
   itBool "Contains tag byte is 0xE7" ((mkContainsBytes ()).get! 0 == (0xE7 : UInt8))
-  itBool "Contains size is 67" ((mkContainsBytes ()).size == 67)
-  -- Compile: deterministic 103- and 135-byte wire vectors shared with IxCC.CompileClaim
+  itBool "Contains size is 131" ((mkContainsBytes ()).size == 131)
+  -- Compile: deterministic 199- and 263-byte wire vectors shared with IxCC.CompileClaim (64B B2M16)
   let mkCc (_ : Unit) : Ix.CompileClaim :=
-    { env := ⟨ByteArray.mk (Array.replicate 32 0x11)⟩
+    { env := ⟨ByteArray.mk (Array.replicate 64 0x11)⟩
       roleTable := none
-      target := ⟨ByteArray.mk (Array.replicate 32 0x22)⟩
+      target := ⟨ByteArray.mk (Array.replicate 64 0x22)⟩
       policy := .plainRc
       abiArity := 3
-      elfHash := ⟨ByteArray.mk (Array.replicate 32 0x33)⟩ }
+      elfHash := ⟨ByteArray.mk (Array.replicate 64 0x33)⟩ }
   let mkCompileBytes (_ : Unit) : ByteArray := Claim.ser (.compile (mkCc ()))
   -- The claim names the role table (validator `07`): `00` after `env` for an
   -- environment without a role binding, `01` and the table's address otherwise.
   let mkBoundCc (_ : Unit) : Ix.CompileClaim :=
-    { mkCc () with roleTable := some ⟨ByteArray.mk (Array.replicate 32 0x44)⟩ }
+    { mkCc () with roleTable := some ⟨ByteArray.mk (Array.replicate 64 0x44)⟩ }
   let mkExpectedBoundBytes (_ : Unit) : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07]
-      ++ Array.replicate 32 0x11 ++ #[0x01] ++ Array.replicate 32 0x44
-      ++ Array.replicate 32 0x22 ++ #[0x02, 0x03] ++ Array.replicate 32 0x33)
+      ++ Array.replicate 64 0x11 ++ #[0x01] ++ Array.replicate 64 0x44
+      ++ Array.replicate 64 0x22 ++ #[0x02, 0x03] ++ Array.replicate 64 0x33)
   -- The former format (validator `06`, no role table) is refused.
   let mkFormerBytes (_ : Unit) : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x06]
-      ++ Array.replicate 32 0x11 ++ Array.replicate 32 0x22
-      ++ #[0x02, 0x03] ++ Array.replicate 32 0x33)
+      ++ Array.replicate 64 0x11 ++ Array.replicate 64 0x22
+      ++ #[0x02, 0x03] ++ Array.replicate 64 0x33)
   let mkExpectedCompileBytes (_ : Unit) : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07]
-      ++ Array.replicate 32 0x11 ++ #[0x00]
-      ++ Array.replicate 32 0x22
+      ++ Array.replicate 64 0x11 ++ #[0x00]
+      ++ Array.replicate 64 0x22
       ++ #[0x02, 0x03]
-      ++ Array.replicate 32 0x33)
+      ++ Array.replicate 64 0x33)
   -- `abiArity`'s `N0` code at its boundaries; `IxCC/IxCCTests/Pipeline/Compiler.lean`
   -- pins the same vectors for `IxCC.CompileClaim` (B4-2). `80 80` is 256.
   let arityClaimBytes (arity : List UInt8) : ByteArray :=
-    ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++ Array.replicate 32 0x11 ++ #[0x00]
-      ++ Array.replicate 32 0x22 ++ #[0x02] ++ arity.toArray ++ Array.replicate 32 0x33)
+    ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++ Array.replicate 64 0x11 ++ #[0x00]
+      ++ Array.replicate 64 0x22 ++ #[0x02] ++ arity.toArray ++ Array.replicate 64 0x33)
   let arityVectors : List (UInt64 × List UInt8) := [
     (0, [0x00]), (5, [0x05]), (6, [0x06]), (127, [0x7F]), (128, [0x80, 0x00]),
     (256, [0x80, 0x80]), (16511, [0xBF, 0xFF]), (16512, [0xC0, 0x00, 0x00]),
@@ -199,10 +199,10 @@ def claimEncodingTests : LSpec.Spec := do
     [[0xC4], [0xC3, 0x80, 0xBF, 0xFE, 0xFE, 0xFE, 0xFF, 0xFF, 0xFF]]
   itBool "Compile wire header is E8 05 04 07"
     ((mkCompileBytes ()).extract 0 4 == ⟨#[0xE8, 0x05, 0x04, 0x07]⟩)
-  itBool "Compile wire size is 103 without a role table" ((mkCompileBytes ()).size == 103)
-  itBool "Compile wire matches deterministic 103-byte vector"
+  itBool "Compile wire size is 199 without a role table" ((mkCompileBytes ()).size == 199)
+  itBool "Compile wire matches deterministic 199-byte vector"
     (mkCompileBytes () == mkExpectedCompileBytes ())
-  itBool "Compile with a role table matches deterministic 135-byte vector and roundtrips"
+  itBool "Compile with a role table matches deterministic 263-byte vector and roundtrips"
     (let boundCc := mkBoundCc ()
      let expectedBoundBytes := mkExpectedBoundBytes ()
      Claim.ser (.compile boundCc) == expectedBoundBytes &&
@@ -213,7 +213,7 @@ def claimEncodingTests : LSpec.Spec := do
      (Claim.de formerBytes).toOption.isNone && (Claim.de (formerBytes.set! 3 0x07)).toOption.isNone
        && (Claim.de (expectedCompileBytes.set! 3 0x06)).toOption.isNone
        && (Claim.de (expectedCompileBytes.set! 3 0x09)).toOption.isNone
-       && (Claim.de (expectedCompileBytes.set! 36 0x02)).toOption.isNone)
+       && (Claim.de (expectedCompileBytes.set! 68 0x02)).toOption.isNone)
   itBool "Compile deterministic vector roundtrips via Claim.de"
     ((Claim.de (mkCompileBytes ())).toOption == some (.compile (mkCc ())))
   itBool "Compile abiArity N0 vectors shared with IxCC.CompileClaim"
@@ -258,9 +258,10 @@ def catalogClaimTests : LSpec.Spec := do
   it "Catalog scope is object format 4, erased-lean-v2" do
     let bytes := mkBytes ()
     expect (bytes.get! 2 == (4 : UInt8) && bytes.get! 3 == (3 : UInt8))
-  itBool "Catalog is the scope and the members root, 36 bytes" ((mkBytes ()).size == 4 + 32)
-  itBool "Catalog digest parity with Rust pin"
-    (toString (Address.blake3 (mkBytes ())) == catalogDigestPin)
+  itBool "Catalog is the scope and the members root, 68 bytes" ((mkBytes ()).size == 4 + 64)
+  itBool "Catalog wire bytes and digest match Rust pin (proof.rs::catalog_claim_wire_bytes_pinned)"
+    (let expected : ByteArray := ⟨#[0xE8, 0x00, 4, 3]⟩ ++ (mkCatMembers ()).hash
+     mkBytes () == expected && Address.blake3 (mkBytes ()) == Address.blake3 expected)
   it "Catalog proof wrapper tag is single-byte 0xF5" do
     let proof : Ixon.Proof := { claim := .catalog (mkCatMembers ()), proof := .empty }
     let proofBytes := Ixon.Proof.ser proof
@@ -278,7 +279,7 @@ one encoding. The Rust reader refuses the same bytes
 (`proof.rs::reveal_mask_refuses_unknown_bits`): a Reveal claim over the zero
 commitment, its variant byte, the one-byte mask, then `0x00` (`binders = none`). -/
 def revealMaskTests : LSpec.Spec := do
-  let mkHeader (_ : Unit) : Array UInt8 := #[0xE6, 0x04, 0x00] ++ Array.replicate 32 0
+  let mkHeader (_ : Unit) : Array UInt8 := #[0xE6, 0x04, 0x00] ++ Array.replicate 64 0
   let bytes (variant mask : UInt8) : ByteArray := ⟨mkHeader () ++ #[variant, mask, 0x00]⟩
   itBool "Reveal defn with no fields reads" (Ix.Claim.de (bytes 0 0) matches .ok _)
   itBool "Reveal defn mask bit 5 reads valid DefAsserts"

@@ -39,7 +39,7 @@ private theorem cell_args' {h : Heap F} {addr : Nat} {e n n' : String}
 
 /-- A term cell with no address and no subterm has no cell below it. -/
 theorem addrIn_none {h : Heap F} {addr : Nat} {c : String} {xs : List (SourceValue F)}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum c xs))
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum c xs))
     (hc : c ≠ "Const" ∧ c ≠ "Proj" ∧ c ≠ "App" ∧ c ≠ "Lam" ∧ c ≠ "Forall" ∧ c ≠ "Let")
     (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) : False := by
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hc
@@ -70,8 +70,8 @@ private theorem list3_eq {α : Type} {a b c d e f : α} (h : [a, b, c] = [d, e, 
   exact ⟨h1, h3, h5⟩
 
 theorem addrIn_const_inv {h : Heap F} {addr : Nat} {ap lsp : SourceValue F}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
-    (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) : Bytes.RepAddressRef addrTy h x ap := by
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum "Const" [ap, lsp]))
+    (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) : RepAddress64Ref addrTy h x ap := by
   cases hin with
   | const c' ra =>
     obtain ⟨-, hxs⟩ := cell_args' cell c'
@@ -80,9 +80,9 @@ theorem addrIn_const_inv {h : Heap F} {addr : Nat} {ap lsp : SourceValue F}
   | _ => rename_i c' _; exact absurd (cell_args' cell c').1 (by decide)
 
 theorem addrIn_proj_inv {h : Heap F} {addr : Nat} {ap fv ep : SourceValue F}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, fv, ep]))
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum "Proj" [ap, fv, ep]))
     (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) :
-    Bytes.RepAddressRef addrTy h x ap ∨ AddrIn h ep x := by
+    RepAddress64Ref addrTy h x ap ∨ AddrIn h ep x := by
   cases hin with
   | projHead c' ra =>
     obtain ⟨-, hxs⟩ := cell_args' cell c'
@@ -95,7 +95,7 @@ theorem addrIn_proj_inv {h : Heap F} {addr : Nat} {ap fv ep : SourceValue F}
   | _ => rename_i c' _; exact absurd (cell_args' cell c').1 (by decide)
 
 theorem addrIn_app_inv {h : Heap F} {addr : Nat} {fp ap : SourceValue F}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum "App" [fp, ap]))
     (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) : AddrIn h fp x ∨ AddrIn h ap x := by
   cases hin with
   | appFn c' sub =>
@@ -109,7 +109,7 @@ theorem addrIn_app_inv {h : Heap F} {addr : Nat} {fp ap : SourceValue F}
   | _ => rename_i c' _; exact absurd (cell_args' cell c').1 (by decide)
 
 theorem addrIn_lam_inv {h : Heap F} {addr : Nat} {tp bp lp : SourceValue F}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum "Lam" [tp, bp, lp]))
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum "Lam" [tp, bp, lp]))
     (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) : AddrIn h tp x ∨ AddrIn h bp x := by
   cases hin with
   | lamTy c' sub =>
@@ -123,7 +123,7 @@ theorem addrIn_lam_inv {h : Heap F} {addr : Nat} {tp bp lp : SourceValue F}
   | _ => rename_i c' _; exact absurd (cell_args' cell c').1 (by decide)
 
 theorem addrIn_forall_inv {h : Heap F} {addr : Nat} {tp bp lp : SourceValue F}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum "Forall" [tp, bp, lp]))
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum "Forall" [tp, bp, lp]))
     (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) : AddrIn h tp x ∨ AddrIn h bp x := by
   cases hin with
   | forallTy c' sub =>
@@ -137,7 +137,7 @@ theorem addrIn_forall_inv {h : Heap F} {addr : Nat} {tp bp lp : SourceValue F}
   | _ => rename_i c' _; exact absurd (cell_args' cell c').1 (by decide)
 
 theorem addrIn_let_inv {h : Heap F} {addr : Nat} {tp vp bp : SourceValue F}
-    {x : Bytes.Address} (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
+    {x : Address64} (cell : h[addr]? = some (.construct kexprEnum "Let" [tp, vp, bp]))
     (hin : AddrIn h (.ptr (.enum kexprEnum) addr) x) :
     AddrIn h tp x ∨ AddrIn h vp x ∨ AddrIn h bp x := by
   cases hin with
@@ -158,12 +158,12 @@ theorem addrIn_let_inv {h : Heap F} {addr : Nat} {tp vp bp : SourceValue F}
 /-! ## The cells do not change when the heap grows -/
 
 theorem AddrIn.mono' {h h' : Heap F} (ext : Heap.Extends h h') {p : SourceValue F}
-    {x : Bytes.Address} (hin : AddrIn h p x) : AddrIn h' p x := by
+    {x : Address64} (hin : AddrIn h p x) : AddrIn h' p x := by
   induction hin with
   | const cell ra =>
-    exact .const (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+    exact .const (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra)
   | projHead cell ra =>
-    exact .projHead (ext.getElem?_eq cell) (Bytes.repAddressRef_heapMono₂ addrTy ext ra)
+    exact .projHead (ext.getElem?_eq cell) (repAddress64Ref_heapMono₂ addrTy ext ra)
   | projArg cell _ ih => exact .projArg (ext.getElem?_eq cell) ih
   | appFn cell _ ih => exact .appFn (ext.getElem?_eq cell) ih
   | appArg cell _ ih => exact .appArg (ext.getElem?_eq cell) ih
@@ -175,11 +175,11 @@ theorem AddrIn.mono' {h h' : Heap F} (ext : Heap.Extends h h') {p : SourceValue 
   | letVal cell _ ih => exact .letVal (ext.getElem?_eq cell) ih
   | letBody cell _ ih => exact .letBody (ext.getElem?_eq cell) ih
 
-private theorem addr_eq_of_rep {h h' : Heap F} (ext : Heap.Extends h h') {a x : Bytes.Address}
-    {ap : SourceValue F} (ra : Bytes.RepAddressRef addrTy h a ap)
-    (hx : Bytes.RepAddressRef addrTy h' x ap) : a = x :=
-  Bytes.repAddressRef_inj U32.Goldilocks.compatible
-    (Bytes.repAddressRef_heapMono₂ addrTy ext ra) hx
+private theorem addr_eq_of_rep {h h' : Heap F} (ext : Heap.Extends h h') {a x : Address64}
+    {ap : SourceValue F} (ra : RepAddress64Ref addrTy h a ap)
+    (hx : RepAddress64Ref addrTy h' x ap) : a = x :=
+  repAddress64Ref_inj
+    (repAddress64Ref_heapMono₂ addrTy ext ra) hx
 
 /-- **A cell of a represented term over a grown heap is a cell over the first heap.** -/
 theorem TmExact.addrIn_back {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
@@ -332,7 +332,7 @@ private theorem struct_eq_cells_aux {κ : _root_.Address → KKey} {d : Nat} {Γ
         · exact absurd (Value.field.inj he152) one_ne_zero
         · obtain ⟨aa, lsa, -, hra, -⟩ := ha.const_of_load ld12
           obtain ⟨ab, lsb, -, hrb, -⟩ := hb.const_of_load ld183
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev215 hra hrb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev215 hra hrb
           have haeq : aa = ab := by
             by_cases hab : aa = ab
             · exact hab
@@ -342,7 +342,7 @@ private theorem struct_eq_cells_aux {κ : _root_.Address → KKey} {d : Nat} {Γ
           obtain ⟨qa, rfl, cella⟩ := TmExact.cell_of_load ha ld12
           obtain ⟨qb, rfl, cellb⟩ := TmExact.cell_of_load hb ld183
           intro x hin
-          have e := Bytes.repAddressRef_inj U32.Goldilocks.compatible hra
+          have e := repAddress64Ref_inj hra
             (addrIn_const_inv cella hin)
           subst e
           exact .const cellb hrb
@@ -419,7 +419,7 @@ private theorem struct_eq_cells_aux {κ : _root_.Address → KKey} {d : Nat} {Γ
           obtain ⟨qa, rfl, cella⟩ := TmExact.cell_of_load ha ld12
           obtain ⟨qb, rfl, cellb⟩ := TmExact.cell_of_load hb ld896
           subst hc999
-          obtain ⟨haddr, rfl⟩ := Lib.address_eq_spec ev933 hra hrb
+          obtain ⟨haddr, rfl⟩ := Lib.address_eq64_spec ev933 hra hrb
           have haeq : aa = ab := by
             by_cases hab : aa = ab
             · exact hab
@@ -430,7 +430,7 @@ private theorem struct_eq_cells_aux {κ : _root_.Address → KKey} {d : Nat} {Γ
             hEa₁ hEb₁
           intro x hin
           rcases addrIn_proj_inv cella hin with h1 | h1
-          · have e := Bytes.repAddressRef_inj U32.Goldilocks.compatible hra h1
+          · have e := repAddress64Ref_inj hra h1
             subst e
             exact .projHead cellb hrb
           · exact .projArg cellb (hE x h1)
@@ -486,7 +486,7 @@ theorem RawConvExpr.cells_of_twin {refs recurAddrs : List _root_.Address}
     exact (addrIn_none cell (by decide) hin).elim
   | ref hrIdx href hd ra hls rls cell =>
     intro _ _ _ _ r₁ x hin
-    have hxd := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra (addrIn_const_inv cell hin)
+    have hxd := repAddress64Ref_inj ra (addrIn_const_inv cell hin)
     cases r₁ with
     | ref hrIdx' href' hd' ra' hls' rls' cell' =>
       refine ⟨_, .const cell' ra', ?_⟩
@@ -494,7 +494,7 @@ theorem RawConvExpr.cells_of_twin {refs recurAddrs : List _root_.Address}
       exact Option.some.inj (href'.symm.trans href)
   | recur hrIdx hrec hd ra hls rls cell =>
     intro _ _ _ _ r₁ x hin
-    have hxd := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra (addrIn_const_inv cell hin)
+    have hxd := repAddress64Ref_inj ra (addrIn_const_inv cell hin)
     cases r₁ with
     | recur hrIdx' hrec' hd' ra' hls' rls' cell' =>
       refine ⟨_, .const cell' ra', ?_⟩
@@ -505,7 +505,7 @@ theorem RawConvExpr.cells_of_twin {refs recurAddrs : List _root_.Address}
     cases r₁ with
     | prj htIdx' hfIdx' href' hd' ra' rin' cell' =>
       rcases addrIn_proj_inv cell hin with h1 | h1
-      · have hxd := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra h1
+      · have hxd := repAddress64Ref_inj ra h1
         refine ⟨_, .projHead cell' ra', ?_⟩
         rw [hd', ← hxd, hd]
         exact Option.some.inj (href'.symm.trans href)

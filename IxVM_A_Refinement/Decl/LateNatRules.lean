@@ -34,14 +34,14 @@ set_option linter.unnecessarySimpa false
 `(C, nF, R₀, C₀, recIdx)` carries the key of the constructor projection `j` of the member, the
 field count, the raw constructor type `R₀`, the annotated constructor type `C₀` and the recursive
 field indices. -/
-def NatCtorLoadI (κ : _root_.Address → KKey) (b₀ : Bytes.Address) (idx k : Nat)
+def NatCtorLoadI (κ : _root_.Address → KKey) (b₀ : Address64) (idx k : Nat)
     (ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat))
     (x_block : SourceValue F) (calls_bound : List (Call F)) : Prop :=
   ∀ (j : Nat), j < ctors_info.length →
     ∀ (p9 : SourceValue F) (h m2 : Heap F) (cs15 : List (Call F))
       (w45 x_cty0 w46 w47 w48 w49 x_nf w50 : SourceValue F),
       (∀ x ∈ cs15, x ∈ calls_bound) →
-      Bytes.RepAddressRef addrTy h b₀ x_block →
+      RepAddress64Ref addrTy h b₀ x_block →
       ObsFn W "Ingress::get_ci_cprj" [x_block, .field (idx : F), .field (j : F)] h p9 m2 cs15 →
       loadValue m2 p9 = .ok (.construct kciEnum "Ctor"
         [w45, x_cty0, w46, w47, w48, w49, x_nf, w50]) →
@@ -51,7 +51,7 @@ def NatCtorLoadI (κ : _root_.Address → KKey) (b₀ : Bytes.Address) (idx k : 
         RawTm κ 0 (fun _ => default) m2 0
           (posOf (List.range k) info.2.2.1) (posOf (List.range k) info.2.2.2.1) x_cty0
 
-theorem NatCtorLoadI.mono_calls {κ : _root_.Address → KKey} {b₀ : Bytes.Address} {idx k : Nat}
+theorem NatCtorLoadI.mono_calls {κ : _root_.Address → KKey} {b₀ : Address64} {idx k : Nat}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)} {x_block : SourceValue F}
     {cs₁ cs₂ : List (Call F)} (hsub : ∀ x ∈ cs₁, x ∈ cs₂)
     (h : NatCtorLoadI κ b₀ idx k ctors_info x_block cs₂) :
@@ -60,7 +60,7 @@ theorem NatCtorLoadI.mono_calls {κ : _root_.Address → KKey} {b₀ : Bytes.Add
     h j hj p9 hp m2 cs15 w45 x_cty0 w46 w47 w48 w49 x_nf w50 (fun x hx => hsub x (hs x hx))
 
 /-- The member-`0` load witness is the load witness at index `0`. -/
-theorem NatCtorLoadI.of_natCtorLoad {κ : _root_.Address → KKey} {b₀ : Bytes.Address} {k : Nat}
+theorem NatCtorLoadI.of_natCtorLoad {κ : _root_.Address → KKey} {b₀ : Address64} {k : Nat}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)} {x_block : SourceValue F}
     {cs : List (Call F)} (h : NatCtorLoad κ b₀ k ctors_info x_block cs) :
     NatCtorLoadI κ b₀ 0 k ctors_info x_block cs := by
@@ -74,19 +74,19 @@ parameters to the recursor's frame `rlps`, verifies that its return spine mentio
 its indices, and computes its recursive field indices `recIdx` along with
 `structUsedLater = false` on each. -/
 theorem natI_ctor_spec {κ : _root_.Address → KKey}
-    {T : KKey} {b₀ bT : Bytes.Address} {idx k nP nIdx num_ctors j : Nat} {large : Bool}
+    {T : KKey} {b₀ bT : Address64} {idx k nP nIdx num_ctors j : Nat} {large : Bool}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     {info : KKey × Nat × KExpr × KExpr × List Nat}
     {x_block x_t x_lps r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hj : j < ctors_info.length)
     (hinfo : ctors_info[j]? = some info)
     (hwf : NatCtorInfoWf T k large nP nIdx num_ctors info)
     (hload : NatCtorLoadI κ b₀ idx k ctors_info x_block cs)
     (hbnd : IxVM.Consistency.Bounded cs)
-    (hb₀ : Bytes.RepAddressRef addrTy h b₀ x_block)
-    (hbT : Bytes.RepAddressRef addrTy h bT x_t)
+    (hb₀ : RepAddress64Ref addrTy h b₀ x_block)
+    (hbT : RepAddress64Ref addrTy h bT x_t)
     (hlps : RepKLevelList h
       ((List.range k).map (fun i => Level.param ((if large then 1 else 0) + i))) x_lps)
     (ev : ObsFn W "KernelCheck::nat_ctor"
@@ -166,7 +166,7 @@ theorem natI_ctor_spec {κ : _root_.Address → KKey}
   obtain ⟨_, hdrop, hm239_eq⟩ := kexpr_list_drop_spec' (by omega) ev249 hEas
   rw [hm239_eq, heq279] at ev235
   have ext_h_146 := ext_h_137.trans ev158.heap_extends
-  have hbT_146 := Bytes.repAddressRef_heapMono₂ addrTy ext_h_146 hbT
+  have hbT_146 := repAddress64Ref_heapMono₂ addrTy ext_h_146 hbT
   have hm225 := nat_none_mention_one_spec hdrop hbT_146 ev235
   rw [hm225] at ev311
   -- Step 3: `nat_rec_idx`
@@ -213,7 +213,7 @@ theorem natI_ctor_spec {κ : _root_.Address → KKey}
 /-- `KernelCheck::nat_minor_ty` builds `cMinorTy C clvls nP nF o ℓ.zeronessOf Ecty recIdx`, at a
 keying under which the constructor's key resolves. -/
 theorem natI_minor_ty_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
-    {T C : KKey} {bC : Bytes.Address} [hC_res : Resolved (κ (ixAddr bC))]
+    {T C : KKey} {bC : Address64} [hC_res : Resolved (κ (ixAddr bC))]
     {clvls : List KLevel} {nP nF o : Nat} {ℓ : KLevel}
     {Rcty Ecty : KExpr} {rus eus : List KLevel} {rargs eargs : List KExpr}
     {rcbs ecbs : List (KExpr × Ix.Kernel.BinderMeta)} {recIdx : List Nat}
@@ -226,7 +226,7 @@ theorem natI_minor_ty_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr
       RawRecSpine T (rcbs.getD (nP + i) default).1 (ecbs.getD (nP + i) default).1)
     (hlt_base : nP + o + nF + recIdx.length < 2305843009213693952)
     (hbnd : IxVM.Consistency.Bounded cs)
-    (hcprj : Bytes.RepAddressRef addrTy h bC pcprj)
+    (hcprj : RepAddress64Ref addrTy h bC pcprj)
     (hlps : RepKLevelList h clvls plps)
     (hpw : RepKLevel h ℓ ppw)
     (hRaw : RawTm κ 0 Γ₀ h 0 Rcty Ecty pcty)
@@ -285,7 +285,7 @@ theorem natI_minor_ty_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr
       (.ptr (.enum kexprEnum) m32.length) := by
     rw [hm105, ← hC]
     exact .const (by simp)
-      (Bytes.repAddressRef_heapMono₂ addrTy (ev44.heap_extends.trans (Heap.Extends.snoc _ _)) hcprj)
+      (repAddress64Ref_heapMono₂ addrTy (ev44.heap_extends.trans (Heap.Extends.snoc _ _)) hcprj)
       (hlps.mono (ev44.heap_extends.trans (Heap.Extends.snoc _ _))) (LvEqList.refl clvls)
   rw [evalBinOp_add_nat o nF op174] at ev158
   have hps1 := nat_ps_at_bounded (κ := κ) (d := 0) (Γ := Γ₀) nP (o + nF) (nP + o + nF) (by omega) (by omega) ev158
@@ -363,10 +363,10 @@ theorem natI_minor_ty_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr
 `cMinorsLams` (when `isLam = true`) from constructor index `j` (`o = j + 1`) upward, at a keying
 under which the member's constructor projections resolve. -/
 theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
-    {T : KKey} {b₀ bT : Bytes.Address} {idx k nP nIdx : Nat} {large isLam : Bool} {ℓ : KLevel}
+    {T : KKey} {b₀ bT : Address64} {idx k nP nIdx : Nat} {large isLam : Bool} {ℓ : KLevel}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hidx : idx < 4294967296)
     (hCres : ∀ i, i < ctors_info.length → κ (cprjAddr (ixAddr b₀) idx i) ≠ unresolvedKey)
     (hnCtors_lt : ctors_info.length < 4294967296)
@@ -378,8 +378,8 @@ theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
       NatCtorLoadI κ b₀ idx k ctors_info x_block cs →
       Good c cs →
       IxVM.Consistency.Bounded cs →
-      Bytes.RepAddressRef addrTy h b₀ x_block →
-      Bytes.RepAddressRef addrTy h bT x_t →
+      RepAddress64Ref addrTy h b₀ x_block →
+      RepAddress64Ref addrTy h bT x_t →
       RepKLevelList h
         ((List.range k).map (fun i => Level.param ((if large then 1 else 0) + i))) x_lps →
       RepKLevel h ℓ x_pw →
@@ -530,7 +530,7 @@ theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
         subst hc_c
         exact (hload_ctor j hj_lt p9_c h m2_c cs15_c w45_c x_cty0_c w46_c w47_c w48_c w49_c
           x_nf_c w50_c (fun x hx => by simp [hx]) hb₀ ev17_c ld11_c info hinfo_get).1
-      have hb₀_33 := Bytes.repAddressRef_heapMono₂ addrTy ev_ctor.heap_extends hb₀
+      have hb₀_33 := repAddress64Ref_heapMono₂ addrTy ev_ctor.heap_extends hb₀
       have hgood_proj : Good c cs_proj :=
         hgood.sub (fun x hx => by simp [hx])
       obtain ⟨bC, hbC, hbC_addr⟩ := projection_addr_ctor_spec hidx
@@ -560,8 +560,8 @@ theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
       obtain ⟨rest_out, hrest_eq, hrest_tm⟩ :=
         natI_minors_spec hT hκ_inj hidx hCres hnCtors_lt hwf_all rem (j + 1) (by omega)
           hload_rec hgood_rec hbnd_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hb₀)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hbT)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hb₀)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hbT)
           (RepKLevelList.mono hlps ext_h_129)
           (repKLevel_heapMono₂ ext_h_129 hpw)
           (hbody.mono ext_h_129) ev_rec
@@ -616,7 +616,7 @@ theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
         subst hc_c
         exact (hload_ctor j hj_lt p9_c h m2_c cs15_c w45_c x_cty0_c w46_c w47_c w48_c w49_c
           x_nf_c w50_c (fun x hx => by simp [hx]) hb₀ ev17_c ld11_c info hinfo_get).1
-      have hb₀_33 := Bytes.repAddressRef_heapMono₂ addrTy ev_ctor.heap_extends hb₀
+      have hb₀_33 := repAddress64Ref_heapMono₂ addrTy ev_ctor.heap_extends hb₀
       have hgood_proj : Good c cs_proj :=
         hgood.sub (fun x hx => by simp [hx])
       obtain ⟨bC, hbC, hbC_addr⟩ := projection_addr_ctor_spec hidx
@@ -646,8 +646,8 @@ theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
       obtain ⟨rest_out, hrest_eq, hrest_tm⟩ :=
         natI_minors_spec hT hκ_inj hidx hCres hnCtors_lt hwf_all rem (j + 1) (by omega)
           hload_rec hgood_rec hbnd_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hb₀)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_129 hbT)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hb₀)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_129 hbT)
           (RepKLevelList.mono hlps ext_h_129)
           (repKLevel_heapMono₂ ext_h_129 hpw)
           (hbody.mono ext_h_129) ev_rec
@@ -675,7 +675,7 @@ theorem natI_minors_spec {c : Ctx} {κ : _root_.Address → KKey}
 /-- `KernelCheck::nat_ih_apps` builds the induction-hypothesis applications of the recursor
 `recC`, at a keying under which the recursor's key resolves. -/
 theorem natI_ih_apps_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
-    {T recC : KKey} {bRec : Bytes.Address} [hRec_res : Resolved (κ (ixAddr bRec))]
+    {T recC : KKey} {bRec : Address64} [hRec_res : Resolved (κ (ixAddr bRec))]
     {rlvls_c : List KLevel}
     {nP n nF : Nat} {ℓ : KLevel} {Rcty Ecty rbody ebody : KExpr}
     {rcbs ecbs : List (KExpr × Ix.Kernel.BinderMeta)}
@@ -688,7 +688,7 @@ theorem natI_ih_apps_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
         RawRecSpine T (rcbs.getD (nP + i) default).1 (ecbs.getD (nP + i) default).1) →
       nP + 1 + n + nF < 2305843009213693952 →
       IxVM.Consistency.Bounded cs →
-      Bytes.RepAddressRef addrTy h bRec x_rec →
+      RepAddress64Ref addrTy h bRec x_rec →
       RepKLevelList h rlvls_c x_rlvls →
       RepKLevel h ℓ x_pw →
       RepList fieldListEnum (fun _ (i : Nat) v => v = .field (i : F)) h is x_rec_idx →
@@ -839,7 +839,7 @@ theorem natI_ih_apps_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
           (.const recC rlvls_c) (.ptr (.enum kexprEnum) m498.length) := by
         rw [← hRec]
         exact .const (by rw [hm586]; simp)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_586 hbR)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_586 hbR)
           (RepKLevelList.mono hrlvls ext_h_586)
           (LvEqList.refl _)
       have happ_rec := nat_app_n_spec hconst_rec
@@ -867,7 +867,7 @@ theorem natI_ih_apps_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
           RawRecSpine T (rcbs.getD (nP + k) default).1 (ecbs.getD (nP + k) default).1 :=
         fun k hk => hall k (List.mem_cons_of_mem _ hk)
       have hrest_ih := ih hall_rest hlt_base hbnd_rec
-        (Bytes.repAddressRef_heapMono₂ addrTy ext_h_481 hbR)
+        (repAddress64Ref_heapMono₂ addrTy ext_h_481 hbR)
         (RepKLevelList.mono hrlvls ext_h_481)
         (repKLevel_heapMono₂ ext_h_481 hpw)
         (fieldRepList_mono ext_h_481 hrest_rep)
@@ -881,7 +881,7 @@ theorem natI_ih_apps_spec {κ : _root_.Address → KKey} {Γ₀ : Nat → KExpr}
 /-- The binder shape of the minor premises `KernelCheck::nat_minors` builds at member `idx` over a
 body with a `ForallDomHeadLvls` witness: the witness persists below the added binders. -/
 theorem natI_forallDomHeadLvls_minors
-    {κ : _root_.Address → KKey} {T : KKey} {bT : Bytes.Address} {idx nP nIdx m : Nat}
+    {κ : _root_.Address → KKey} {T : KKey} {bT : Address64} {idx nP nIdx m : Nat}
     {large : Bool} {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     {ls : List KLevel}
     (hnCtors_lt : ctors_info.length < 18446744069414584321) :
@@ -947,7 +947,7 @@ theorem natI_forallDomHeadLvls_minors
 side `cRuleRhs` for constructor `j`, at a keying under which the recursor's key and the member's
 constructor projections resolve. -/
 theorem natI_rule_rhs_spec {c : Ctx} {κ : _root_.Address → KKey}
-    {T recC : KKey} {b₀ bT bRec : Bytes.Address} {idx k nP nIdx j : Nat} {large : Bool}
+    {T recC : KKey} {b₀ bT bRec : Address64} {idx k nP nIdx j : Nat} {large : Bool}
     {ℓ : KLevel} {rlvls_c : List KLevel} {tty₀ motiveTy : KExpr}
     {tbsP : List (KExpr × Ix.Kernel.BinderMeta)} {itele_pos : KExpr}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
@@ -955,7 +955,7 @@ theorem natI_rule_rhs_spec {c : Ctx} {κ : _root_.Address → KKey}
     {h h' : Heap F} {cs : List (Call F)}
     [Resolved (κ (ixAddr bRec))]
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hRec : κ (ixAddr bRec) = recC)
     (hidx : idx < 4294967296)
     (hCres : ∀ i, i < ctors_info.length → κ (cprjAddr (ixAddr b₀) idx i) ≠ unresolvedKey)
@@ -972,9 +972,9 @@ theorem natI_rule_rhs_spec {c : Ctx} {κ : _root_.Address → KKey}
     (hload : NatCtorLoadI κ b₀ idx k ctors_info x_block cs)
     (hgood : Good c cs)
     (hbnd : IxVM.Consistency.Bounded cs)
-    (hb₀ : Bytes.RepAddressRef addrTy h b₀ x_block)
-    (hbT : Bytes.RepAddressRef addrTy h bT x_t)
-    (hbRec : Bytes.RepAddressRef addrTy h bRec x_rec)
+    (hb₀ : RepAddress64Ref addrTy h b₀ x_block)
+    (hbT : RepAddress64Ref addrTy h bT x_t)
+    (hbRec : RepAddress64Ref addrTy h bRec x_rec)
     (hlps : RepKLevelList h
       ((List.range k).map (fun i => Level.param ((if large then 1 else 0) + i))) x_lps)
     (hrlvls : RepKLevelList h rlvls_c x_rlvls)
@@ -1098,7 +1098,7 @@ theorem natI_rule_rhs_spec {c : Ctx} {κ : _root_.Address → KKey}
     RomBound.bounded_mono hbnd (fun x hx => by simp [hx])
   have hih_apps := natI_ih_apps_spec hRec hsR_pos hsE_pos
     (fun i hi => ⟨(hall_ih i hi).1, (hall_ih i hi).2.1⟩) (by omega) hbnd_ih
-    (Bytes.repAddressRef_heapMono₂ addrTy ext_h_175 hbRec)
+    (repAddress64Ref_heapMono₂ addrTy ext_h_175 hbRec)
     (RepKLevelList.mono hrlvls ext_h_175)
     (repKLevel_heapMono₂ ext_h_175 hpw)
     (fieldRepList_mono ext_2_175 hrec_c)
@@ -1148,8 +1148,8 @@ theorem natI_rule_rhs_spec {c : Ctx} {κ : _root_.Address → KKey}
   obtain ⟨minors, hmin_eq, hmin_tm⟩ :=
     natI_minors_spec hT hκ_inj hidx hCres (by omega) hwf_all n 0 (by omega)
       hload_min hgood_min hbnd_min
-      (Bytes.repAddressRef_heapMono₂ addrTy ext_h_278 hb₀)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext_h_278 hbT)
+      (repAddress64Ref_heapMono₂ addrTy ext_h_278 hb₀)
+      (repAddress64Ref_heapMono₂ addrTy ext_h_278 hbT)
       (RepKLevelList.mono hlps ext_h_278)
       (repKLevel_heapMono₂ ext_h_278 hpw)
       hinner_tm ev400'
@@ -1196,7 +1196,7 @@ establishes `WrapRelSem find?` between the generated rule right-hand side `struc
 declared one, under `WrapLoads` at the keying `κ`. -/
 theorem natI_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
     {find? : KKey → Option (ConstantInfo .anon)}
-    {T recC : KKey} {b₀ bT bRec : Bytes.Address} {idx k nP nIdx : Nat}
+    {T recC : KKey} {b₀ bT bRec : Address64} {idx k nP nIdx : Nat}
     {large : Bool} {tty₀ motiveTy : KExpr}
     {tbs₀ : List (KExpr × Ix.Kernel.BinderMeta)} {tsort₀ : KExpr}
     {tbsP : List (KExpr × Ix.Kernel.BinderMeta)} {itele_pos : KExpr}
@@ -1204,7 +1204,7 @@ theorem natI_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
     [Resolved (κ (ixAddr bRec))]
     (hlf : WrapLoads c κ find?)
     (hT : κ (ixAddr bT) = T)
-    (hκ_inj : ∀ a : Bytes.Address, κ (ixAddr a) = T → a = bT)
+    (hκ_inj : ∀ a : Address64, κ (ixAddr a) = T → a = bT)
     (hRec : κ (ixAddr bRec) = recC)
     (hidx : idx < 4294967296)
     (hCres : ∀ i, i < ctors_info.length → κ (cprjAddr (ixAddr b₀) idx i) ≠ unresolvedKey)
@@ -1226,9 +1226,9 @@ theorem natI_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
       NatCtorLoadI κ b₀ idx k ctors_info x_block cs →
       Good c cs →
       IxVM.Consistency.Bounded cs →
-      Bytes.RepAddressRef addrTy h b₀ x_block →
-      Bytes.RepAddressRef addrTy h bT x_t →
-      Bytes.RepAddressRef addrTy h bRec x_rec →
+      RepAddress64Ref addrTy h b₀ x_block →
+      RepAddress64Ref addrTy h bT x_t →
+      RepAddress64Ref addrTy h bRec x_rec →
       RepKLevelList h
         ((List.range k).map (fun i => Level.param ((if large then 1 else 0) + i))) x_lps →
       RepKLevelList h
@@ -1325,9 +1325,9 @@ theorem natI_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
         obtain ⟨rhs_c, hrhs_c, hrhs_c_tm⟩ :=
           natI_rule_rhs_spec hT hκ_inj hRec hidx hCres hnCtors_lt hnP_lt hj hwf_all hsT_pos
             hmot_eq hload_rhs hgood_rhs hbnd_rhs
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_h_98 hb₀)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_h_98 hbT)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_h_98 hbRec)
+            (repAddress64Ref_heapMono₂ addrTy ext_h_98 hb₀)
+            (repAddress64Ref_heapMono₂ addrTy ext_h_98 hbT)
+            (repAddress64Ref_heapMono₂ addrTy ext_h_98 hbRec)
             (RepKLevelList.mono hlps ext_h_98)
             (RepKLevelList.mono hrlvls ext_h_98)
             (repKLevel_heapMono₂ ext_h_98 hpw)
@@ -1377,9 +1377,9 @@ theorem natI_check_rules_spec {c : Ctx} {κ : _root_.Address → KKey}
         have htail := ih (j + 1) hj_rest
           (hrules_rest.mono ext_h_230)
           hload_rec hgood_rec hbnd_rec
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_230 hb₀)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_230 hbT)
-          (Bytes.repAddressRef_heapMono₂ addrTy ext_h_230 hbRec)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_230 hb₀)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_230 hbT)
+          (repAddress64Ref_heapMono₂ addrTy ext_h_230 hbRec)
           (RepKLevelList.mono hlps ext_h_230)
           (RepKLevelList.mono hrlvls ext_h_230)
           (repKLevel_heapMono₂ ext_h_230 hpw)

@@ -32,7 +32,7 @@ theorem term_tail {c : FnCtx} {g : Lir.FunId} {args : List Loc} {post : List Ins
   cases hg : c.funcs.get? g with
   | none =>
     rw [Std.TreeMap.get?_eq_getElem?] at hg
-    simp [FnCtx.term, FnCtx.callee, hg, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    simp [FnCtx.term, FnCtx.callee, hg, bind, Except.bind, throw, throwThe,
       MonadExceptOf.throw] at h
     split at h <;> simp at h
   | some ea =>
@@ -58,7 +58,7 @@ theorem tail_allowed {S : Stk} {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} 
   rcases hr with hr | hr
   · refine mayChange_allowed hf (List.mem_append_left _ ?_)
     simp only [mayChange, List.mem_append, List.mem_flatMap]
-    right
+    left; right
     refine ⟨g, ?_, hr⟩
     simp only [callees, List.mem_flatMap, List.mem_append]
     exact ⟨b, hb, .inr (by simp [ht])⟩
@@ -196,7 +196,7 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   have hglob : Global W s.mem (inFrame core_f (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0))
       (offsetOf gl 0 0 codes0) m.returns) holes_f :=
     Global.mono hg hf_r hf_w hbytesG (fun x hx => .inl (hh x hx)) hreg15 hg.entry.outer
-  refine ⟨rfl, rfl, hm.returns, hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
+  refine ⟨rfl, rfl, rfl, hm.returns, hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
   · -- The callee's running activation
     refine ⟨hfg, ⟨b0, codes0, post0, t0, hpos0, rfl⟩, ⟨entryRegs_size vals, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp,
       fun r hr hsp => .inr (hf_kept r hr hsp), ?_, ?_, hroom, ?_,

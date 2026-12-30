@@ -72,7 +72,7 @@ def reconstructLoop (hash : ByteArray → Address) :
   | _, [], constants => .ok constants
   | 0, _ :: _, _ => .error .limit
   | remaining + 1, request :: rest, constants => do
-    if request.reference.block.hash.size != 32 then
+    if request.reference.block.hash.size != 64 then
       throw (.ownerWidth request.reference.block)
     let record ← (Egress.writeProjection request.layout request.reference).mapError .projection
     let key := address hash record

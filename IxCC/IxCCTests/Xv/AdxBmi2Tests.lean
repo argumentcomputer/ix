@@ -12,6 +12,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Wave-3 Perf Pass P3 Tests (`IxCCTests.Xv.AdxBmi2Tests`)
@@ -35,6 +36,8 @@ controls covering all four verified P3 passes:
 5. **Axiom Fences**: `#guard_msgs in #print axioms` verifying all four capstone simulation
    theorems use only `[propext, Classical.choice, Quot.sound]`.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.AdxBmi2Tests
 
@@ -143,7 +146,8 @@ private def checkBmi2 : Bool :=
       sameDone (Xv.eval vpBase 200 args mem Region.ctx) ref &&
       sameDone (Xv.eval vpV3 200 args mem Region.ctx) ref
 
-#guard checkBmi2 == true
+private def _guard_1 (_ : Unit) : Bool :=
+  checkBmi2 == true
 
 /-! ## 2. ADX Dual-Carry Chains (`adcx` + `adox` interleaved) + `.base` fallback -/
 
@@ -196,17 +200,26 @@ private def dualCarryMem : X86.Memory :=
 private def dualAdxV3 : VProgram := CarryChain.optProgramWith .modern dualCarryXvProg
 private def dualAdxBase : VProgram := CarryChain.optProgramWith .base dualCarryXvProg
 
-#guard progAllowsIsa .base dualAdxBase == true
-#guard countOp dualAdxBase (fun o => o.mn == .adcx || o.mn == .adox) == 0
-#guard progAllowsIsa .modern dualAdxV3 == true
-#guard countOp dualAdxV3 (fun o => o.mn == .adcx) == 2
-#guard countOp dualAdxV3 (fun o => o.mn == .adox) == 2
-#guard lowerAndCheck dualAdxBase 1 == true
-#guard lowerAndCheck dualAdxV3 1 == true
-#guard sameDone (Xv.eval dualAdxBase 300 [Region.heap] dualCarryMem Region.ctx)
-                (Xv.eval dualCarryXvProg 300 [Region.heap] dualCarryMem Region.ctx) == true
-#guard sameDone (Xv.eval dualAdxV3 300 [Region.heap] dualCarryMem Region.ctx)
-                (Xv.eval dualCarryXvProg 300 [Region.heap] dualCarryMem Region.ctx) == true
+private def _guard_2 (_ : Unit) : Bool :=
+  progAllowsIsa .base dualAdxBase == true
+private def _guard_3 (_ : Unit) : Bool :=
+  countOp dualAdxBase (fun o => o.mn == .adcx || o.mn == .adox) == 0
+private def _guard_4 (_ : Unit) : Bool :=
+  progAllowsIsa .modern dualAdxV3 == true
+private def _guard_5 (_ : Unit) : Bool :=
+  countOp dualAdxV3 (fun o => o.mn == .adcx) == 2
+private def _guard_6 (_ : Unit) : Bool :=
+  countOp dualAdxV3 (fun o => o.mn == .adox) == 2
+private def _guard_7 (_ : Unit) : Bool :=
+  lowerAndCheck dualAdxBase 1 == true
+private def _guard_8 (_ : Unit) : Bool :=
+  lowerAndCheck dualAdxV3 1 == true
+private def _guard_9 (_ : Unit) : Bool :=
+  sameDone (Xv.eval dualAdxBase 300 [Region.heap] dualCarryMem Region.ctx)
+                  (Xv.eval dualCarryXvProg 300 [Region.heap] dualCarryMem Region.ctx) == true
+private def _guard_10 (_ : Unit) : Bool :=
+  sameDone (Xv.eval dualAdxV3 300 [Region.heap] dualCarryMem Region.ctx)
+                  (Xv.eval dualCarryXvProg 300 [Region.heap] dualCarryMem Region.ctx) == true
 
 -- Also test `.zero`-seeded `adc 0` dual-chain fusion + chain-swap when chain 2 carries `setb`
 private def zeroSeededDualProg : VProgram :=
@@ -240,12 +253,17 @@ private def zeroSeededMem : X86.Memory :=
 
 private def zeroSeededV3 : VProgram := CarryChain.optAdxProgram zeroSeededDualProg
 
-#guard progAllowsIsa .modern zeroSeededV3 == true
-#guard countOp zeroSeededV3 (fun o => o.mn == .adcx) == 2
-#guard countOp zeroSeededV3 (fun o => o.mn == .adox) == 2
-#guard lowerAndCheck zeroSeededV3 1 == true
-#guard sameDone (Xv.eval zeroSeededV3 200 [Region.heap] zeroSeededMem Region.ctx)
-                (Xv.eval zeroSeededDualProg 200 [Region.heap] zeroSeededMem Region.ctx) == true
+private def _guard_11 (_ : Unit) : Bool :=
+  progAllowsIsa .modern zeroSeededV3 == true
+private def _guard_12 (_ : Unit) : Bool :=
+  countOp zeroSeededV3 (fun o => o.mn == .adcx) == 2
+private def _guard_13 (_ : Unit) : Bool :=
+  countOp zeroSeededV3 (fun o => o.mn == .adox) == 2
+private def _guard_14 (_ : Unit) : Bool :=
+  lowerAndCheck zeroSeededV3 1 == true
+private def _guard_15 (_ : Unit) : Bool :=
+  sameDone (Xv.eval zeroSeededV3 200 [Region.heap] zeroSeededMem Region.ctx)
+                  (Xv.eval zeroSeededDualProg 200 [Region.heap] zeroSeededMem Region.ctx) == true
 
 -- Negative control: two chains that BOTH have trailing `setb` must NOT fuse
 private def dualSetbNegProg : VProgram :=
@@ -261,7 +279,8 @@ private def dualSetbNegProg : VProgram :=
   }
   { funcs := #[{ name := "adx_neg", conv := .sysvExport "adx_neg", params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard countOp (CarryChain.optAdxProgram dualSetbNegProg) (fun o => o.mn == .adcx || o.mn == .adox) == 0
+private def _guard_16 (_ : Unit) : Bool :=
+  countOp (CarryChain.optAdxProgram dualSetbNegProg) (fun o => o.mn == .adcx || o.mn == .adox) == 0
 
 /-- Windowed ADX dual-carry fusion: two independent 2-limb chains separated by
 an independent `mulx`, an independent load (both hoisted), and a pure store of
@@ -327,7 +346,8 @@ private def checkWindowedAdx : Bool :=
   lowerAndCheck windowedAdxV3 1 &&
   memOk
 
-#guard checkWindowedAdx == true
+private def _guard_17 (_ : Unit) : Bool :=
+  checkWindowedAdx == true
 
 /-- Windowed `.zero`-seeded ADX dual-carry fusion with intervening `mulx`, load,
 and pure store, plus negative controls for hoist/sink/zero dependencies. -/
@@ -380,7 +400,8 @@ private def checkWindowedZeroAdx : Bool :=
   lowerAndCheck windowedZeroV3 1 &&
   memOk
 
-#guard checkWindowedZeroAdx == true
+private def _guard_18 (_ : Unit) : Bool :=
+  checkWindowedZeroAdx == true
 
 -- Negative control: intervening op reading a def of chain 1 blocks hoisting/fusion
 private def windowedDepNegProg : VProgram :=
@@ -423,10 +444,12 @@ private def windowedZeroClobberNegProg : VProgram :=
   { funcs := #[{ name := "win_zclob_neg", conv := .sysvExport "win_zclob_neg",
                  params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard countOp (CarryChain.optAdxProgram windowedDepNegProg)
-  (fun o => o.mn == .adcx || o.mn == .adox) == 0
-#guard countOp (CarryChain.optAdxProgram windowedZeroClobberNegProg)
-  (fun o => o.mn == .adcx || o.mn == .adox) == 0
+private def _guard_19 (_ : Unit) : Bool :=
+  countOp (CarryChain.optAdxProgram windowedDepNegProg)
+    (fun o => o.mn == .adcx || o.mn == .adox) == 0
+private def _guard_20 (_ : Unit) : Bool :=
+  countOp (CarryChain.optAdxProgram windowedZeroClobberNegProg)
+    (fun o => o.mn == .adcx || o.mn == .adox) == 0
 
 /-! ## 3. SSSE3 `pshufb` Byte-Aligned 32-Bit Lane Rotates + `.base` SSE2 fallback -/
 
@@ -512,7 +535,8 @@ private def checkPshufb : Bool :=
   lowerAndCheck vpV3 1 &&
   memOk
 
-#guard checkPshufb == true
+private def _guard_21 (_ : Unit) : Bool :=
+  checkPshufb == true
 
 /-- 10-round 24-bit rotate (`rol 8`) benchmark testing the `k = 24` `pshufb` mask. -/
 private def mkPshufb24Prog (nRounds : Nat) : VProgram :=
@@ -557,7 +581,8 @@ private def checkPshufb24 : Bool :=
   lowerAndCheck vpV3 1 &&
   memOk
 
-#guard checkPshufb24 == true
+private def _guard_22 (_ : Unit) : Bool :=
+  checkPshufb24 == true
 
 /-! ## 4. Translation-Validated Local Intra-Block DAG Scheduler (`Schedule.optProgram`) -/
 
@@ -600,7 +625,148 @@ private def checkSchedule : Bool :=
       sameDone (Xv.eval vpLive 200 [Region.heap] mem Region.ctx) ref
   | _, _ => false
 
-#guard checkSchedule == true
+private def _guard_23 (_ : Unit) : Bool :=
+  checkSchedule == true
+
+/-! ## 4b. `divWide64` (`div r64`, `hi < d`, memory-load sinking) & `bsr64`/`lzcnt64` -/
+
+private def divWideMemProg : Lir.Program :=
+  let b0 : Lir.Block := {
+    params := []
+    body := #[
+      .assign 10 (.load .w64 .zero { base := some (.v 0), disp := 0 }),
+      .limb 20 21 (.divWide64 (.v 1) (.v 2) (.v 10)),
+      .assign 30 (.bin .xor .w64 (.v 20) (.v 21))
+    ]
+    term := .ret [.v 30]
+  }
+  { funcs := #[{ name := "div_wide_mem", conv := .sysvExport "div_wide_mem",
+                 params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
+
+private def hasDivMemOperand (p : VProgram) : Bool :=
+  p.funcs.toList.any fun f =>
+    f.blocks.toList.any fun b =>
+      b.body.toList.any fun
+        | .op o _ (.m _ :: _) => o == X86.Op.divM .w64
+        | _ => false
+
+private def checkDivWide (hi lo d : Word) (expectOk : Bool) : Bool :=
+  let mem := memFromWords [d]
+  let ref := Lir.eval divWideMemProg 100 [Region.heap, hi, lo] mem Region.ctx
+  match Select.select divWideMemProg with
+  | .error _ => false
+  | .ok vp =>
+      let ev := Xv.eval vp 100 [Region.heap, hi, lo] mem Region.ctx
+      hasDivMemOperand vp &&
+      lowerAndCheck vp 3 &&
+      if expectOk then sameDone ev ref
+      else match ev, ref with | .stuck, .stuck => true | _, _ => false
+
+-- hi = 0, hi = 1 < d, high-bit unsigned hi < d, plus negative controls hi = d and d = 0
+private def _guard_24 (_ : Unit) : Bool :=
+  checkDivWide 0 0xFFFFFFFFFFFFFFFF 7 true == true
+private def _guard_25 (_ : Unit) : Bool :=
+  checkDivWide 1 0 3 true == true
+private def _guard_26 (_ : Unit) : Bool :=
+  checkDivWide 0xFFFFFFFFFFFFFFFE 0x123456789ABCDEF0 0xFFFFFFFFFFFFFFFF true == true
+private def _guard_27 (_ : Unit) : Bool :=
+  checkDivWide 7 0 7 false == true
+private def _guard_28 (_ : Unit) : Bool :=
+  checkDivWide 0 42 0 false == true
+
+-- `divWide64` with immediate divisor
+private def divWideImmProg : Lir.Program :=
+  let b0 : Lir.Block := {
+    params := []
+    body := #[
+      .limb 20 21 (.divWide64 (.v 0) (.v 1) (.imm 0x100000007)),
+      .assign 30 (.bin .add .w64 (.v 20) (.v 21))
+    ]
+    term := .ret [.v 30]
+  }
+  { funcs := #[{ name := "div_wide_imm", conv := .sysvExport "div_wide_imm",
+                 params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
+
+private def _guard_29 (_ : Unit) : Bool :=
+  match Select.select divWideImmProg with
+    | .ok vp =>
+        lowerAndCheck vp 2 &&
+        sameDone (Xv.eval vp 100 [1, 0xABCDEF0123456789] (Region.initial 0) Region.ctx)
+                 (Lir.eval divWideImmProg 100 [1, 0xABCDEF0123456789] (Region.initial 0) Region.ctx)
+    | .error _ => false
+
+-- `selectBsr64With` and `selectLzcnt64With` across `.base`, `.modern`, and `.avx512`
+private def mkSingleSelProg (name : String) (sel : Select.SelM (List (Inst VReg))) : Option VProgram :=
+  let ctx : Select.Ctx := { fn := 0, label := 0, size := 0, uses := {}, defs := {}, effects := [] }
+  match sel ctx { next := 10 } with
+  | .error _ => none
+  | .ok (is, _) =>
+      let b0 : Block VReg := { params := [], body := is.toArray, term := .ret [1] }
+      some { funcs := #[{ name, conv := .sysvExport name, params := [0], results := 1, blocks := #[b0] }], main := 0 }
+
+private def checkBsr64Isa (isa : Select.IsaTarget) (expectLzcnt : Bool) : Bool :=
+  match mkSingleSelProg "bsr64_isa" (Select.selectBsr64With isa 1 (.v 0)) with
+  | none => false
+  | some vp =>
+      let nLz := countOp vp (fun o => o.mn == .lzcnt)
+      let nBsr := countOp vp (fun o => o.mn == .bsr)
+      let vals : List (Word × Word) := [
+        (1, 0),
+        (0x0000F00012345678, 47),
+        (0x8000000000000000, 63),
+        (0xFFFFFFFFFFFFFFFF, 63)
+      ]
+      let evalsOk := vals.all fun (inp, exp) =>
+        match Xv.eval vp 50 [inp] (Region.initial 0) Region.ctx with
+        | .ok ([v], _) => v == exp
+        | _ => false
+      let zeroStuck := match Xv.eval vp 50 [0] (Region.initial 0) Region.ctx with
+        | .stuck => !expectLzcnt
+        | .ok _ => expectLzcnt
+        | _ => false
+      progAllowsIsa isa vp &&
+      (if expectLzcnt then nLz == 1 && nBsr == 0 else nLz == 0 && nBsr == 1) &&
+      lowerAndCheck vp 1 &&
+      evalsOk && zeroStuck
+
+private def _guard_30 (_ : Unit) : Bool :=
+  checkBsr64Isa .base false == true
+private def _guard_31 (_ : Unit) : Bool :=
+  checkBsr64Isa .modern true == true
+private def _guard_32 (_ : Unit) : Bool :=
+  checkBsr64Isa .avx512 true == true
+
+private def checkLzcnt64Isa (isa : Select.IsaTarget) (expectLzcnt : Bool) : Bool :=
+  match mkSingleSelProg "lzcnt64_isa" (Select.selectLzcnt64With isa 1 (.v 0)) with
+  | none => false
+  | some vp =>
+      let nLz := countOp vp (fun o => o.mn == .lzcnt)
+      let nBsr := countOp vp (fun o => o.mn == .bsr)
+      let vals : List (Word × Word) := [
+        (1, 63),
+        (0x0000F00012345678, 16),
+        (0x8000000000000000, 0),
+        (0xFFFFFFFFFFFFFFFF, 0)
+      ]
+      let evalsOk := vals.all fun (inp, exp) =>
+        match Xv.eval vp 50 [inp] (Region.initial 0) Region.ctx with
+        | .ok ([v], _) => v == exp
+        | _ => false
+      let zeroOk := match Xv.eval vp 50 [0] (Region.initial 0) Region.ctx with
+        | .ok ([64], _) => expectLzcnt
+        | .stuck => !expectLzcnt
+        | _ => false
+      progAllowsIsa isa vp &&
+      (if expectLzcnt then nLz == 1 && nBsr == 0 else nLz == 0 && nBsr == 1) &&
+      lowerAndCheck vp 1 &&
+      evalsOk && zeroOk
+
+private def _guard_33 (_ : Unit) : Bool :=
+  checkLzcnt64Isa .base false == true
+private def _guard_34 (_ : Unit) : Bool :=
+  checkLzcnt64Isa .modern true == true
+private def _guard_35 (_ : Unit) : Bool :=
+  checkLzcnt64Isa .avx512 true == true
 
 /-! ## 5. Axiom Fences (standard axioms only) -/
 
@@ -615,5 +781,64 @@ private def checkSchedule : Bool :=
 
 /-- info: 'IxCC.Xv.Select.Proof.Schedule.optProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.Schedule.optProgram_sim
+
+/-- info: 'IxCC.Xv.Select.Proof.exec_lzcnt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.exec_lzcnt64
+
+/-- info: 'IxCC.Xv.Select.Proof.selectBsr64With_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectBsr64With_ok
+
+/-- info: 'IxCC.Xv.Select.Proof.selectLzcnt64With_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectLzcnt64With_ok
+
+/-- info: 'IxCC.Xv.Select.Proof.selectLzcnt64With_abm_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.selectLzcnt64With_abm_ok
+
+/-- info: 'IxCC.Xv.Select.Proof.CarryChain.regOnly_exec_mem_indep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.CarryChain.regOnly_exec_mem_indep
+
+/-- info: 'IxCC.Xv.Select.Proof.CarryChain.commute_sink_regOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Select.Proof.CarryChain.commute_sink_regOnly
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.AdxBmi2Tests"
+  r.check "L146" (_guard_1 ())
+  r.check "L199" (_guard_2 ())
+  r.check "L200" (_guard_3 ())
+  r.check "L201" (_guard_4 ())
+  r.check "L202" (_guard_5 ())
+  r.check "L203" (_guard_6 ())
+  r.check "L204" (_guard_7 ())
+  r.check "L205" (_guard_8 ())
+  r.check "L206" (_guard_9 ())
+  r.check "L208" (_guard_10 ())
+  r.check "L243" (_guard_11 ())
+  r.check "L244" (_guard_12 ())
+  r.check "L245" (_guard_13 ())
+  r.check "L246" (_guard_14 ())
+  r.check "L247" (_guard_15 ())
+  r.check "L264" (_guard_16 ())
+  r.check "L330" (_guard_17 ())
+  r.check "L383" (_guard_18 ())
+  r.check "L426" (_guard_19 ())
+  r.check "L428" (_guard_20 ())
+  r.check "L515" (_guard_21 ())
+  r.check "L560" (_guard_22 ())
+  r.check "L603" (_guard_23 ())
+  r.check "L640" (_guard_24 ())
+  r.check "L641" (_guard_25 ())
+  r.check "L642" (_guard_26 ())
+  r.check "L643" (_guard_27 ())
+  r.check "L644" (_guard_28 ())
+  r.check "L659" (_guard_29 ())
+  r.check "L700" (_guard_30 ())
+  r.check "L701" (_guard_31 ())
+  r.check "L702" (_guard_32 ())
+  r.check "L729" (_guard_33 ())
+  r.check "L730" (_guard_34 ())
+  r.check "L731" (_guard_35 ())
+  r.finish
 
 end IxCCTests.Xv.AdxBmi2Tests

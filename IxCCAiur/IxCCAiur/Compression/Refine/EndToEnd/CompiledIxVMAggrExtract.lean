@@ -23,9 +23,9 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor)
 open Ix.Cert.ProgramBridge
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.Wire (Key)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Refine.EndToEnd.CompiledPcd Refine.EndToEnd.CompiledIxVMAggrE2E
 
@@ -307,9 +307,9 @@ def Extracted (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (kA kV : Key) (idxA idxV
     TreeLeafConclusionsHold hΩ ad (TreeUsesChild t)
 
 open Ix.Cert.Aggr.RecursionPinnedTight
-open CertiFri CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.Wire (decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (decodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.IxVMBridge (callableIndexFast)

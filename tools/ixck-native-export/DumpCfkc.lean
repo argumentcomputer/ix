@@ -33,6 +33,7 @@ open Ix.Kernel Ix.Kernel.Reader
 namespace NativeExport
 
 local instance : Inhabited Address := ⟨⟨ByteArray.empty⟩⟩
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
 
 private def cfkcMagic : UInt32 := 0x434B4643 -- "CFKC"
 
@@ -512,7 +513,7 @@ private def pushNatList (ws : Array UInt32) (ns : List Nat) : Array UInt32 := Id
 private def pushAddress (ws : Array UInt32) (addr : Address) : Array UInt32 := Id.run do
   let bs := addr.hash
   let mut out := ws
-  for i in [:8] do
+  for i in [:16] do
     let off := i * 4
     let b0 := (bs.get! (off + 0)).toUInt32
     let b1 := (bs.get! (off + 1)).toUInt32
@@ -927,7 +928,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : 
   | ⟨ctx, limit, indTrie, cache, lc, uc⟩ =>
     if forceSync then
       let st0 : CachedCheckState .anon :=
-        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
       match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
       | .error _ => .error "mode1 sync prefix decl failed"
       | .ok st1 =>
@@ -938,7 +939,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : 
     | .defnDecl cv val hint =>
       if !canUseParallelMode true cv then
         let st0 : CachedCheckState .anon :=
-          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
         match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
         | .error _ => .error "mode1 sync defn failed"
         | .ok st1 =>
@@ -976,7 +977,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : 
     | .thmDecl cv val =>
       if !canUseParallelMode false cv then
         let st0 : CachedCheckState .anon :=
-          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
         match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
         | .error _ => .error "mode1 sync thm failed"
         | .ok st1 =>
@@ -1006,7 +1007,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : 
     | .opaqueDecl cv val =>
       if !canUseParallelMode false cv then
         let st0 : CachedCheckState .anon :=
-          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+          ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
         match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
         | .error _ => .error "mode1 sync opaque failed"
         | .ok st1 =>
@@ -1035,7 +1036,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : 
           .ok (cb', ⟨ctx', limit', indTrie', c1, lc1, uc1⟩)
     | .indDecl block nP =>
       let st0 : CachedCheckState .anon :=
-        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
       match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
       | .error _ => .error "mode1 sync indDecl failed"
       | .ok st1 =>
@@ -1049,7 +1050,7 @@ private def pushDeclMode1 (ev : Evidences .anon) (forceSync parInd : Bool) (d : 
         .ok (cb', ps')
     | _ =>
       let st0 : CachedCheckState .anon :=
-        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+        ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
       match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
       | .error _ => .error "mode1 sync decl failed"
       | .ok st1 =>
@@ -1131,20 +1132,20 @@ private def planParIndDecls (ev : Evidences .anon) (syncPrefixLen : Nat)
       | ⟨ctx, limit, indTrie, cache, lc, uc⟩ =>
         ps := PlanState.dummy
         if i < syncPrefixLen then
-          let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+          let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
           match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
           | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
           | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
         else
           match d with
           | .basisDecl _ | .quotDecl _ _ =>
-            let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+            let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
             match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
             | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
             | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
           | .axiomDecl cv =>
             if needed.contains cv.name then
-              let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+              let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
               match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
               | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
               | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
@@ -1154,7 +1155,7 @@ private def planParIndDecls (ev : Evidences .anon) (syncPrefixLen : Nat)
             if !needed.contains cv.name then
               ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
             else if !canUseParallelMode true cv then
-              let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+              let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
               match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
               | .ok st1 => ps := ⟨st1.ctx, st1.limit, st1.indTrie, st1.cache, st1.lc, st1.uc⟩
               | .error _ => ps := ⟨ctx, limit, indTrie, cache, lc, uc⟩
@@ -1206,7 +1207,7 @@ private def planParIndDecls (ev : Evidences .anon) (syncPrefixLen : Nat)
                 let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                 ps := ⟨ctx', limit', indTrie.overlay ci, c1, lc1, uc1⟩
           | .indDecl block nP =>
-            let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+            let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
             match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
             | .ok st1 =>
               let added := st1.env.consts

@@ -40,7 +40,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Section 1: Decoded word bytes (Row 13: `witnessBytesOk`, `openedBytesOk`) -/
 
@@ -523,7 +523,7 @@ private theorem cw_zetaOk_of_verifyShard {e : Nat} {m : SysKey} {header : StarkW
     {pins : ExtGlListList}
     (hok : (verifyShardWithFloor e m header shard p input lch fch z0 pins).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
-    {s : CertiFri.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
     (hsh : shard < 2 ^ 32)
     (hsz : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -2403,7 +2403,7 @@ theorem restDerivedBQ_weak_of_buffers
     omega
   have hzeta : zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta = true :=
     cw_zetaOk_of_verifyShard hok hPrel hch2 hsh hbuf hcount
-  have hpp : CertiFri.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
+  have hpp : Cryptix.CertiFRI.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
     have hlbEq : S.fri.logBlowup = (readSystem (ofBytes kb.data.toList)).val.params.logBlowup := by
       rw [toPinnedSystem_fri hS, hrel.1.1]; rfl
     rw [hlbEq]
@@ -2426,7 +2426,7 @@ theorem challengerBuffersOk_of_sizeLt
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     challengerBuffersOk pb k = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  have hfixed : S₀.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S₀.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨a, S, ha, hS, hlenEq, hall⟩ := rows5_13_unconditional_of_root hacc hk hkey
   rw [hS₀] at hS; cases hS
   have hfit := cw_streamsFit_nil_of_sizeLt hkb hpb
@@ -2694,7 +2694,7 @@ def childWeakBuffersOkFixture (f : Fixture) : Bool :=
   (aggrVerifyChildBytes 0 sd sd kb cb pb == 1)
     && decide (f.key.size < 2 ^ 40)
     && decide (f.proof.size < 2 ^ 40)
-    && match CertiFri.P3.Wire.decodeKey f.key with
+    && match Cryptix.CertiFRI.P3.Wire.decodeKey f.key with
       | some k => Ix.Cert.MultiStark.Pinned.keyOk k && WireBridge.keyRowWeightsMirrorOk k && challengerBuffersOk f.proof k
       | none => false
     && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk f.key

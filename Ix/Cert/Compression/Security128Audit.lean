@@ -2,7 +2,7 @@ import Ix.Cert.Compression.EndToEnd
 import Ix.Cert.Compression.Bls12381.Audit
 import Ix.Cert.Compression.StarkShrinkerAudit
 import Ix.Cert.MultiStark.Security128Audit
-import CertiFriProofs.Audit128
+import CryptixProofs.CertiFRI.Audit128
 
 /-! # 128-Bit Proof-Compression Security Audit (`Ix.Cert.Compression.Security128Audit`)
 
@@ -280,14 +280,14 @@ end Ix.Cert.Compression.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_gnark_folded_pairing_sound
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional

@@ -95,6 +95,8 @@ theorem encodeTerminatorWith_default (terminator : Terminator) :
   cases terminator with
   | jump _ | tailCall _ | ret =>
       simp [encodeTerminatorWith, Encode.encodeTerminator, rel32Chunk, Chunk.ofEncode, Chunk.raw, Encode.Chunk.raw]
+  | externBlob _ =>
+      simp [encodeTerminatorWith, Encode.encodeTerminator, Chunk.ofEncode, Chunk.raw, Encode.Chunk.raw]
   | branch _ _ _ _ _ reach =>
       cases reach <;>
         simp [encodeTerminatorWith, Encode.encodeTerminator, rel32Chunk,
@@ -670,6 +672,8 @@ def LinearResultWith (program : Program) (plan : EncodingPlan) (base : Word) (be
   | .error (.undefinedCondition condition) => after = before.trap (.semantic (.undefinedCondition condition))
   | .error .divideError => after = before.trap (.semantic .divideError)
   | .error (.decode _) => False
+  | .error (.reservedMxcsr _) => False
+  | .error (.unaligned64 _) => False
 
 theorem linear_step_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -697,6 +701,8 @@ theorem linear_step_with {checked : Checked} {plan : EncodingPlan} {output : Enc
       | memory fault | undefinedCondition fault | divideError =>
           exact (by simpa [LinearResultWith, Encode.LinearAgreement, evaluated] using agreement)
       | decode address => simp [Encode.LinearAgreement, evaluated] at agreement
+      | reservedMxcsr _ => simp [Encode.LinearAgreement, evaluated] at agreement
+      | unaligned64 _ => simp [Encode.LinearAgreement, evaluated] at agreement
   | ok after =>
       simp only [evaluated, Encode.LinearAgreement, Machine.advanceWith, next.1] at agreement
       rw [agreement]
@@ -745,12 +751,15 @@ theorem linear_progress_with {checked : Checked} {plan : EncodingPlan} {output :
           rw [agreement] at nextRunning
           contradiction
       | decode rip => simp [evaluated, LinearResultWith] at agreement
+      | reservedMxcsr _ => simp [evaluated, LinearResultWith] at agreement
+      | unaligned64 _ => simp [evaluated, LinearResultWith] at agreement
 
 theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
     (runtime : Runtime) (machine : Machine) (base : Word) (state : ByteEval.State)
     (related : RunningAtWith checked.program plan base machine state)
     {block : Block} (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
+    (std : block.terminator.isStandard = true)
     (position : machine.pc.offset.toNat = block.instructions.size)
     (nextRunning : (step runtime checked machine).status = .running) :
     ∃ count after,
@@ -765,6 +774,7 @@ theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output 
   have bound := terminator_bound_with (plan := plan) found
   have textBound := valid.textBound
   cases term : block.terminator with
+  | externBlob _ => simp [term, Terminator.isStandard] at std
   | ret =>
       simp [sourceStep, term, executeTerminator, related.returns] at nextRunning
   | jump target =>
@@ -861,13 +871,13 @@ theorem running_progress_with {checked : Checked} {plan : EncodingPlan} {output 
   cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
   | some instruction =>
       obtain ⟨after, evaluated, next⟩ := linear_progress_with valid runtime machine base state related found
-        foundInstruction (free _ _ found _ _ foundInstruction) nextRunning
+        foundInstruction ((free _ _ found).1 _ _ foundInstruction) nextRunning
       exact ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, evaluated], next⟩
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction
         omega
-      exact control_progress_with valid runtime machine base state related found position nextRunning
+      exact control_progress_with valid runtime machine base state related found (free _ _ found).2 position nextRunning
 
 theorem halting_ret_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -881,7 +891,7 @@ theorem halting_ret_with {checked : Checked} {plan : EncodingPlan} {output : Enc
   cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
   | some instruction =>
       have agreement := linear_step_with valid runtime machine related.running base state.rip state.flags
-        related.pc found foundInstruction (free _ _ found _ _ foundInstruction)
+        related.pc found foundInstruction ((free _ _ found).1 _ _ foundInstruction)
       cases evaluated : ByteEval.step output.text base ⟨machine.core, state.rip, state.flags⟩ with
       | ok after => simp only [evaluated, LinearResultWith] at agreement; rw [agreement.2.1] at halted; contradiction
       | error fault =>
@@ -891,16 +901,20 @@ theorem halting_ret_with {checked : Checked} {plan : EncodingPlan} {output : Enc
               rw [agreement] at halted
               contradiction
           | decode rip => simp [evaluated, LinearResultWith] at agreement
+          | reservedMxcsr _ => simp [evaluated, LinearResultWith] at agreement
+          | unaligned64 _ => simp [evaluated, LinearResultWith] at agreement
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction
         omega
       have sourceStep := source_terminator runtime machine related.running found position
       have accepted := valid.terminator machine.pc.block.toNat block found
+      have std := (free _ _ found).2
       have gotoStatus (target : BlockId) : (machine.goto checked target).status ≠ .halted result := by
         unfold Machine.goto
         split <;> simp [Machine.trap, related.running]
       cases term : block.terminator with
+      | externBlob _ => simp [term, Terminator.isStandard] at std
       | ret =>
           constructor
           · simp [sourceStep, term, executeTerminator, related.returns]
@@ -1010,6 +1024,7 @@ structure CoreRelatedWith (program : Program) (plan : EncodingPlan) (base : Word
     (holes : Holes) (frames : List ReturnFrame) (logical physical : Core) : Prop where
   registers : logical.registers = physical.registers
   xmms : logical.xmms = physical.xmms
+  zmms : logical.zmms = physical.zmms
   memory : MemoryRelated holes logical.memory physical.memory
   frames : FramesMappedWith program plan base physical.memory frames
 
@@ -1023,13 +1038,13 @@ theorem CoreRelatedWith.setReg {program : Program} {plan : EncodingPlan} {base :
     (related : CoreRelatedWith program plan base holes frames logical physical)
     (register : GPR) (value : Word) :
     CoreRelatedWith program plan base holes frames (logical.setReg register value) (physical.setReg register value) :=
-  ⟨congrArg (fun registers => registers.set register value) related.registers, related.xmms, related.memory, related.frames⟩
+  ⟨congrArg (fun registers => registers.set register value) related.registers, related.xmms, related.zmms, related.memory, related.frames⟩
 
 theorem CoreRelatedWith.toEmpty {program : Program} {plan : EncodingPlan} {base : Word}
     {holes : Holes} {frames : List ReturnFrame} {logical physical : Core}
     (related : CoreRelatedWith program plan base holes frames logical physical) :
     CoreRelated program base holes [] logical physical :=
-  ⟨related.registers, related.xmms, related.memory, fun _ h => by cases h⟩
+  ⟨related.registers, related.xmms, related.zmms, related.memory, fun _ h => by cases h⟩
 
 private theorem operationSafe_toEmpty {holes : Holes} {frames : List ReturnFrame}
     {op : Decode.Operation} {core : Core} (safe : OperationSafe holes frames op core) :
@@ -1282,7 +1297,7 @@ theorem run_pair_with {program : Program} {plan : EncodingPlan} {base : Word} {h
       obtain ⟨cL, oL⟩ := resL
       obtain ⟨cP, oP⟩ := resP
       simp only [hl, hp, RunPair, RunPairWith] at hbase ⊢
-      refine ⟨hbase.1, hbase.2.registers, hbase.2.xmms, hbase.2.memory, ?_⟩
+      refine ⟨hbase.1, hbase.2.registers, hbase.2.xmms, hbase.2.zmms, hbase.2.memory, ?_⟩
       exact run_preserves_framesWith related.registers related.frames
         (fun a ha => safe.2 a (by simpa [operationWrites] using ha)) hp
 
@@ -1317,7 +1332,7 @@ theorem operation_pair_with (program : Program) (plan : EncodingPlan) (base rip 
       | error _ => simp [hl, hp, CorePair] at hbase
       | ok sP =>
         simp only [hl, hp, CorePair, CorePairWith] at hbase ⊢
-        refine ⟨hbase.registers, hbase.xmms, hbase.memory, ?_⟩
+        refine ⟨hbase.registers, hbase.xmms, hbase.zmms, hbase.memory, ?_⟩
         simp only [Encode.execute_linear linear, Op.exec] at hp
         cases hrun : o.run args physical (flags.restrict (desc o).flagsIn) with
         | error e => simp [hrun] at hp
@@ -1327,11 +1342,87 @@ theorem operation_pair_with (program : Program) (plan : EncodingPlan) (base rip 
           exact run_preserves_framesWith related.registers related.frames
             (fun a ha => safe.2 a (by simpa [operationWrites] using ha)) hrun
 
+/-- Compact-stream RIP and flag correspondence: outside an active `externBlob`,
+`machine.kernel = none` and `AtPCWith` holds; inside one, `state.rip` sits at
+`blockStartWith + instructionOffset + ks.relRip` and `ks.flags ⊑ state.flags`. -/
+def AtPCWithKernel (program : Program) (plan : EncodingPlan) (base : Word) (pc : PC)
+    (kernel : Option KernelState) (rip : Word) (flags : ByteEval.Flags) : Prop :=
+  match kernel with
+  | none => AtPCWith program plan base pc rip
+  | some ks =>
+      ∃ block, program.blocks[pc.block.toNat]? = some block ∧
+        pc.offset.toNat = block.instructions.size ∧
+        (∃ k, block.terminator = .externBlob k) ∧
+        rip = base + UInt64.ofNat (blockStartWith program plan pc.block.toNat + instructionOffset block block.instructions.size) + ks.relRip ∧
+        Flags.le ks.flags flags
+
+theorem AtPCWithKernel.block_info {program : Program} {plan : EncodingPlan} {base : Word} {pc : PC}
+    {kernel : Option KernelState} {rip : Word} {flags : ByteEval.Flags}
+    (h : AtPCWithKernel program plan base pc kernel rip flags) :
+    ∃ block, program.blocks[pc.block.toNat]? = some block ∧ pc.offset.toNat ≤ block.instructions.size := by
+  cases kernel with
+  | none =>
+      obtain ⟨_, mapped, _⟩ := h
+      obtain ⟨block, found, bound, _⟩ := pcOffsetWith_info mapped
+      exact ⟨block, found, bound⟩
+  | some ks =>
+      obtain ⟨block, found, pos, _, _, _⟩ := h
+      exact ⟨block, found, by omega⟩
+
+theorem AtPCWithKernel.none_of_instr {program : Program} {plan : EncodingPlan} {base : Word} {pc : PC}
+    {kernel : Option KernelState} {rip : Word} {flags : ByteEval.Flags}
+    {block : Block} {instr : Instr}
+    (h : AtPCWithKernel program plan base pc kernel rip flags)
+    (found : program.blocks[pc.block.toNat]? = some block)
+    (hi : block.instructions[pc.offset.toNat]? = some instr) :
+    kernel = none ∧ AtPCWith program plan base pc rip := by
+  cases kernel with
+  | none => exact ⟨rfl, h⟩
+  | some ks =>
+      obtain ⟨b, fb, pos, _, _, _⟩ := h
+      rw [found] at fb; cases fb
+      have hlt := (Array.getElem?_eq_some_iff.mp hi).1
+      omega
+
+theorem AtPCWithKernel.none_of_not_kernel {program : Program} {plan : EncodingPlan} {base : Word} {pc : PC}
+    {kernel : Option KernelState} {rip : Word} {flags : ByteEval.Flags}
+    {block : Block}
+    (h : AtPCWithKernel program plan base pc kernel rip flags)
+    (found : program.blocks[pc.block.toNat]? = some block)
+    (hnot : ∀ k, block.terminator ≠ .externBlob k) :
+    kernel = none ∧ AtPCWith program plan base pc rip := by
+  cases kernel with
+  | none => exact ⟨rfl, h⟩
+  | some ks =>
+      obtain ⟨b, fb, _, ⟨k, hk⟩, _, _⟩ := h
+      rw [found] at fb; cases fb
+      exact absurd hk (hnot k)
+
+theorem AtPCWithKernel.at_kernel {program : Program} {plan : EncodingPlan} {base : Word} {pc : PC}
+    {kernel : Option KernelState} {rip : Word} {flags : ByteEval.Flags}
+    {block : Block} {k : ExternBlob}
+    (h : AtPCWithKernel program plan base pc kernel rip flags)
+    (found : program.blocks[pc.block.toNat]? = some block)
+    (pos : pc.offset.toNat = block.instructions.size)
+    (_hterm : block.terminator = .externBlob k) :
+    let ks := kernel.getD { relRip := 0, flags := {} }
+    rip = base + UInt64.ofNat (blockStartWith program plan pc.block.toNat + instructionOffset block block.instructions.size) + ks.relRip ∧
+    Flags.le ks.flags flags := by
+  cases kernel with
+  | none =>
+      have addr := h.offset found (by omega)
+      rw [pos] at addr
+      exact ⟨by simpa using addr, Flags.le_empty flags⟩
+  | some ks =>
+      obtain ⟨b, fb, _, _, hrip, hfl⟩ := h
+      rw [found] at fb; cases fb
+      exact ⟨hrip, hfl⟩
+
 structure RelatedWith (program : Program) (plan : EncodingPlan) (base : Word)
     (holes : Holes) (machine : Machine) (state : ByteEval.State) : Prop where
   core : CoreRelatedWith program plan base holes machine.returns machine.core state.core
   running : machine.status = .running
-  pc : AtPCWith program plan base machine.pc state.rip
+  pc : AtPCWithKernel program plan base machine.pc machine.kernel state.rip state.flags
 
 theorem paired_linear_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -1346,9 +1437,10 @@ theorem paired_linear_progress_with {checked : Checked} {plan : EncodingPlan} {o
     ∃ after, ByteEval.step output.text base state = .ok after ∧
       RelatedWith checked.program plan base (nextHoles holes (Encode.instructionOperation instruction) machine.core)
         (step runtime checked machine) after := by
-  have fetched := fetch_linear_with valid base state.rip machine.pc related.pc found foundInstruction linear
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_instr found foundInstruction
+  have fetched := fetch_linear_with valid base state.rip machine.pc hatpc found foundInstruction linear
   have agreement := linear_step_with valid runtime machine related.running base state.rip state.flags
-    related.pc found foundInstruction linear
+    hatpc found foundInstruction linear
   simp only [ByteEval.step, fetched] at agreement
   have pair := operation_pair_with checked.program plan base state.rip state.flags holes machine.returns
     machine.core state.core related.core (Encode.instructionOperation instruction) (instructionSize instruction)
@@ -1357,6 +1449,8 @@ theorem paired_linear_progress_with {checked : Checked} {plan : EncodingPlan} {o
     simp [step, related.running, found, foundInstruction]
   have returns : (step runtime checked machine).returns = machine.returns := by
     rw [sourceStep, linear_returns runtime checked machine instruction linear]
+  have hkern : (step runtime checked machine).kernel = none := by
+    rw [sourceStep, linear_kernel runtime checked machine instruction linear, hknone]
   cases logicalStep : ByteEval.execute ⟨Encode.instructionOperation instruction, instructionSize instruction⟩
       ⟨machine.core, state.rip, state.flags⟩ with
   | error fault =>
@@ -1366,6 +1460,8 @@ theorem paired_linear_progress_with {checked : Checked} {plan : EncodingPlan} {o
           rw [agreement] at nextRunning
           contradiction
       | decode rip => simp [logicalStep, LinearResultWith] at agreement
+      | reservedMxcsr _ => simp [logicalStep, LinearResultWith] at agreement
+      | unaligned64 _ => simp [logicalStep, LinearResultWith] at agreement
   | ok logicalAfter =>
       simp only [logicalStep, LinearResultWith] at agreement
       cases physicalStep : ByteEval.execute ⟨Encode.instructionOperation instruction, instructionSize instruction⟩ state with
@@ -1379,7 +1475,7 @@ theorem paired_linear_progress_with {checked : Checked} {plan : EncodingPlan} {o
           refine ⟨?_, nextRunning, ?_⟩
           · rw [returns, agreement.1]
             exact pair
-          · rw [sameRip]
+          · rw [hkern, sameRip]
             exact agreement.2.2
 
 theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
@@ -1388,16 +1484,18 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
     (related : RelatedWith checked.program plan base holes machine state)
     {block : Block} (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
     (position : machine.pc.offset.toNat = block.instructions.size) (notRet : block.terminator ≠ .ret)
+    (notKernel : ∀ k, block.terminator ≠ .externBlob k)
     (safe : TerminatorSafe holes machine.returns block.terminator machine.core)
     (nextRunning : (step runtime checked machine).status = .running) :
     ∃ count after,
       (0 < count ∨ (0 < machine.pc.offset.toNat ∧ (step runtime checked machine).pc.offset.toNat = 0)) ∧
       count ≤ 3 + maxPadSteps plan ∧
       ByteEval.run output.text base count state = .ok after ∧
-      RelatedWith checked.program plan base (terminatorHoles holes block.terminator machine.core)
+      RelatedWith checked.program plan base (terminatorHoles holes block.terminator machine.core machine.kernel)
         (step runtime checked machine) after := by
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_not_kernel found notKernel
   have sourceStep := source_terminator runtime machine related.running found position
-  have address := related.pc.offset found (by omega)
+  have address := hatpc.offset found (by omega)
   rw [position] at address
   have accepted := valid.terminator machine.pc.block.toNat block found
   have bound := terminator_bound_with (plan := plan) found
@@ -1405,6 +1503,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
   have wf := checked_terminator_wf found
   cases term : block.terminator with
   | ret => exact False.elim (notRet term)
+  | externBlob k => exact False.elim (notKernel k term)
   | jump target =>
       rw [term] at accepted bound
       cases hfall : (plan.at machine.pc.block.toNat).jmpFall with
@@ -1427,7 +1526,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
             .inr ⟨by omega, by rw [goEqual]; rfl⟩, by omega,
             by simpa [blockStartWith] using hpadRun, ?_⟩
           rw [goEqual]
-          exact ⟨related.core, related.running, _, target_entry_with targetBound, rfl⟩
+          exact ⟨related.core, related.running, by rw [hknone]; exact ⟨_, target_entry_with targetBound, rfl⟩⟩
       | false =>
           have hpos := terminatorSizeWith_pos_of_ne_fall (plan.at machine.pc.block.toNat) (.jump target) (.inl hfall)
           have ⟨targetBound, jumped⟩ :
@@ -1446,7 +1545,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
           refine ⟨1, { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
             .inl (by omega), by omega, by simp [ByteEval.run, jumped], ?_⟩
           rw [goEqual]
-          exact ⟨related.core, related.running, _, target_entry_with targetBound, rfl⟩
+          exact ⟨related.core, related.running, by rw [hknone]; exact ⟨_, target_entry_with targetBound, rfl⟩⟩
   | tailCall target =>
       rw [term] at accepted bound
       have hpos := terminatorSizeWith_pos_of_ne_fall (plan.at machine.pc.block.toNat) (.tailCall target)
@@ -1467,7 +1566,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
       refine ⟨1, { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
         .inl (by omega), by omega, by simp [ByteEval.run, jumped], ?_⟩
       rw [goEqual]
-      exact ⟨related.core, related.running, _, target_entry_with targetBound, rfl⟩
+      exact ⟨related.core, related.running, by rw [hknone]; exact ⟨_, target_entry_with targetBound, rfl⟩⟩
   | branch producer args condition yes no reach =>
       rw [term] at accepted bound wf safe
       obtain ⟨_, linear, free, _, fused⟩ := Encode.wellFormed_branch wf
@@ -1495,7 +1594,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
             branch_compact_at valid accepted linear base state address bound produced byteTest
           refine ⟨count, _, .inl hpos, hle, branched, ?_⟩
           rw [sourceStep, goEqual]
-          exact ⟨coresRelated, related.running, _, target_entry_with targetBound, rfl⟩
+          exact ⟨coresRelated, related.running, by rw [hknone]; exact ⟨_, target_entry_with targetBound, rfl⟩⟩
 
 theorem fused_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -1510,6 +1609,7 @@ theorem fused_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
     ∃ after, ByteEval.run output.text base 2 state = .ok after ∧
       RelatedWith checked.program plan base (nextHoles holes (.op consumer cargs) machine.core)
         (step runtime checked machine) after := by
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_instr found foundInstruction
   have wf := checked_instruction_wf found foundInstruction
   obtain ⟨_, linear, free, only, _, _, consumes, _, fused⟩ := Encode.wellFormed_fused wf
   have sourceStep : step runtime checked machine =
@@ -1556,7 +1656,7 @@ theorem fused_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
         simp only [instructionMatchesWith, Bool.and_eq_true, decodes, beq_iff_eq] at accepted
         obtain ⟨pDecoded, cDecoded⟩ := accepted
         have indexBound := (Array.getElem?_eq_some_iff.mp foundInstruction).1
-        have address := related.pc.offset found (by omega)
+        have address := hatpc.offset found (by omega)
         have pSize := (Encode.encodeOp producer pargs).size
         have totalSize := instructionSize_fused producer consumer pargs cargs
         have next := pc_next found foundInstruction
@@ -1586,8 +1686,7 @@ theorem fused_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
           simp [endState, endFlags, midState, UInt64.ofNat_add, UInt64.add_assoc]
         refine ⟨endState, by simp [ByteEval.run, step1, step2], ?_⟩
         simp only [Machine.advanceWith, next.1]
-        refine ⟨related2, related.running, _, nextMapped, ?_⟩
-        simp only [endState, totalSize]
+        refine ⟨related2, related.running, by rw [hknone]; exact ⟨_, nextMapped, by simp only [endState, totalSize]⟩⟩
 
 /-- `CoreRelatedWith` (with the mask unchanged) is kept by every chain row. -/
 theorem runRel_coreRelatedWith {program : Program} {plan : EncodingPlan} {base : Word} {holes : Holes}
@@ -1624,6 +1723,7 @@ theorem chain_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
     (nextRunning : (step runtime checked machine).status = .running) :
     ∃ after, ByteEval.run output.text base (first :: rest).length state = .ok after ∧
       RelatedWith checked.program plan base holes (step runtime checked machine) after := by
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_instr found foundInstruction
   have wf := checked_instruction_wf found foundInstruction
   obtain ⟨_, _, rows, flagsOk⟩ := Encode.wellFormed_chain wf
   have sourceStep : step runtime checked machine = executeInstr runtime checked (.chain first rest) machine := by
@@ -1634,7 +1734,7 @@ theorem chain_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
   have accepted := valid.instruction _ _ found _ _ foundInstruction
   simp only [instructionMatchesWith] at accepted
   have indexBound := (Array.getElem?_eq_some_iff.mp foundInstruction).1
-  have address := related.pc.offset found (by omega)
+  have address := hatpc.offset found (by omega)
   have nextMapped := pcOffsetWith_next (plan := plan) found foundInstruction
   have nextSmall := AtPCWith.small valid nextMapped
   rw [instructionSize_chain] at nextMapped nextSmall
@@ -1644,7 +1744,7 @@ theorem chain_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
   refine ⟨final, ran, ?_⟩
   have next := pc_next found foundInstruction
   simp only [Machine.advanceWith, next.1]
-  exact ⟨related', related.running, _, nextMapped, rip'⟩
+  exact ⟨related', related.running, by rw [hknone]; exact ⟨_, nextMapped, rip'⟩⟩
 
 theorem unwind_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -1657,6 +1757,7 @@ theorem unwind_progress_with {checked : Checked} {plan : EncodingPlan} {output :
     (nextRunning : (step runtime checked machine).status = .running) :
     ∃ after, ByteEval.step output.text base state = .ok after ∧
       RelatedWith checked.program plan base holes (step runtime checked machine) after := by
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_instr found located
   have sourceStep : step runtime checked machine = executeInstr runtime checked (.unwind source) machine := by
     simp [step, related.running, found, located]
   have next := pc_next found located
@@ -1674,7 +1775,7 @@ theorem unwind_progress_with {checked : Checked} {plan : EncodingPlan} {output :
       have accepted := valid.instruction _ _ found _ _ located
       simp only [instructionMatchesWith, decodes, beq_iff_eq, Encode.instructionOperation] at accepted
       have indexBound := (Array.getElem?_eq_some_iff.mp located).1
-      have address := related.pc.offset found (by omega)
+      have address := hatpc.offset found (by omega)
       have mapped : pcOffsetWith? checked.program plan machine.pc =
           some (blockStartWith checked.program plan machine.pc.block.toNat +
             instructionOffset block machine.pc.offset.toNat) := by
@@ -1691,9 +1792,10 @@ theorem unwind_progress_with {checked : Checked} {plan : EncodingPlan} {output :
       refine ⟨⟨state.core.setReg .rsp sp, state.rip + UInt64.ofNat (instructionSize (.unwind source)), state.flags⟩,
         ?_, ?_, nextRunning, ?_⟩
       · rw [step_decoded address small accepted, Encode.execute_linear linear, unwindRow_exec, physicalRead]
-      · refine ⟨(related.core.setReg .rsp sp).registers, related.core.xmms, related.core.memory, ?_⟩
+      · refine ⟨(related.core.setReg .rsp sp).registers, related.core.xmms, related.core.zmms, related.core.memory, ?_⟩
         exact related.core.frames.suffix (cutAt_suffix hcut)
-      · refine ⟨_, pcOffsetWith_next (plan := plan) found located, ?_⟩
+      · rw [hknone]
+        refine ⟨_, pcOffsetWith_next (plan := plan) found located, ?_⟩
         simp [address, UInt64.ofNat_add, UInt64.add_assoc]
 
 theorem call_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
@@ -1709,11 +1811,12 @@ theorem call_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
     ∃ after, ByteEval.step output.text base state = .ok after ∧
       RelatedWith checked.program plan base (addRange holes (machine.core.readReg .rsp - 8) 8)
         (step runtime checked machine) after := by
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_instr found foundInstruction
   have accepted := valid.instruction _ _ found _ _ foundInstruction
   change targets32 _ _ _ _ .call 5 target = true at accepted
   obtain ⟨targetBound, fits, fetched⟩ := targets32_sound accepted
   have indexBound := (Array.getElem?_eq_some_iff.mp foundInstruction).1
-  have address := related.pc.offset found (by omega)
+  have address := hatpc.offset found (by omega)
   have mapped : pcOffsetWith? checked.program plan machine.pc =
       some (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block machine.pc.offset.toNat) := by
     simp [pcOffsetWith?, found, show machine.pc.offset.toNat ≤ block.instructions.size by omega]
@@ -1750,8 +1853,8 @@ theorem call_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
     rw [resolved]
   refine ⟨physicalAfter, physicalStep, ?_⟩
   rw [sourceStep]
-  refine ⟨?_, related.running, _, target_entry_with targetBound, rfl⟩
-  refine ⟨(related.core.setReg .rsp _).registers, related.core.xmms, ?_, ?_⟩
+  refine ⟨?_, related.running, by simp only [Encode.typedCallState, hknone]; exact ⟨_, target_entry_with targetBound, rfl⟩⟩
+  refine ⟨(related.core.setReg .rsp _).registers, related.core.xmms, related.core.zmms, ?_, ?_⟩
   · exact related.core.memory.write_different _ _ _ 8
   · intro frame member
     change frame ∈ _ :: machine.returns at member
@@ -1772,6 +1875,7 @@ theorem ret_progress_with {checked : Checked} {plan : EncodingPlan} {output : En
     (saved : machine.core.calleeSavedMatch frame.calleeSaved = true) :
     ∃ after, ByteEval.step output.text base state = .ok after ∧
       RelatedWith checked.program plan base holes (step runtime checked machine) after := by
+  obtain ⟨hknone, hatpc⟩ := related.pc.none_of_not_kernel found (by intro k h; rw [term] at h; cases h)
   obtain ⟨offset, continuation, slot⟩ := related.core.frames frame (by simp [returns])
   have allowed : Memory.rangeAllowed machine.core.memory.readable frame.returnSlot 8 = true := by
     by_cases allowed : Memory.rangeAllowed machine.core.memory.readable frame.returnSlot 8 = true
@@ -1789,7 +1893,7 @@ theorem ret_progress_with {checked : Checked} {plan : EncodingPlan} {output : En
       (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block block.instructions.size) =
       some ⟨.ret, 1⟩ := by
     simpa [term, terminatorMatchesWith, decodes, beq_iff_eq] using fetched
-  have address := related.pc.offset found (by omega)
+  have address := hatpc.offset found (by omega)
   rw [position] at address
   have bound := terminator_bound_with (plan := plan) found
   have textBound := valid.textBound
@@ -1801,11 +1905,131 @@ theorem ret_progress_with {checked : Checked} {plan : EncodingPlan} {output : En
     simp [Encode.execute_ret, ← related.core.readReg .rsp, stack, physicalRead, after]
   refine ⟨after, executed, ?_⟩
   rw [sourceStep]
-  refine ⟨?_, related.running, offset, continuation, rfl⟩
+  refine ⟨?_, related.running, by rw [hknone]; exact ⟨offset, continuation, rfl⟩⟩
   have core := related.core.setReg .rsp (frame.returnSlot + 8)
-  refine ⟨core.registers, core.xmms, core.memory, ?_⟩
+  refine ⟨core.registers, core.xmms, core.zmms, core.memory, ?_⟩
   intro remaining member
   exact core.frames remaining (by simp [returns, member])
+
+/-- Certified `Terminator.externBlob k` return step under a compact `EncodingPlan`. -/
+theorem externBlob_ret_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
+    (runtime : Runtime) (machine : Machine) (base : Word) (holes : Holes) (state : ByteEval.State)
+    (related : RelatedWith checked.program plan base holes machine state)
+    {block : Block} {k : ExternBlob}
+    (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
+    (position : machine.pc.offset.toNat = block.instructions.size) (term : block.terminator = .externBlob k)
+    (atRet : (machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat = k.retOffset)
+    (frame : ReturnFrame) (rest : List ReturnFrame) (returns : machine.returns = frame :: rest)
+    (stack : machine.core.readReg .rsp = frame.returnSlot)
+    (typedRead : machine.core.memory.read64? frame.returnSlot = .ok frame.continuation.encode)
+    (saved : machine.core.calleeSavedMatch frame.calleeSaved = true) :
+    ∃ after, ByteEval.step output.text base state = .ok after ∧
+      RelatedWith checked.program plan base holes (step runtime checked machine) after := by
+  obtain ⟨hrip, _⟩ := related.pc.at_kernel found position term
+  obtain ⟨offset, continuation, slot⟩ := related.core.frames frame (by simp [returns])
+  have allowed : Memory.rangeAllowed machine.core.memory.readable frame.returnSlot 8 = true := by
+    by_cases allowed : Memory.rangeAllowed machine.core.memory.readable frame.returnSlot 8 = true
+    · exact allowed
+    · simp [Memory.read64?, Memory.read?, Width.bytes, allowed] at typedRead
+  have physicalRead : state.core.memory.read64? frame.returnSlot = .ok (base + UInt64.ofNat offset) := by
+    simp only [Memory.read64?, Memory.read?, ← related.core.memory.readable, Width.bytes, allowed, ↓reduceIte]
+    exact congrArg Except.ok slot
+  have sourceStep : step runtime checked machine =
+      { machine with
+        core := machine.core.setReg .rsp (frame.returnSlot + 8)
+        pc := frame.continuation
+        returns := rest
+        kernel := none } := by
+    rw [source_terminator runtime machine related.running found position, term]
+    simp [executeTerminator, atRet, returns, stack, typedRead, saved]
+  have hwf := checked.externBlob_wf found term
+  have fetched := valid.terminator _ _ found
+  simp only [term, terminatorMatchesWith] at fetched
+  have decode := decodeAt_ret_of_externBlob hwf fetched
+  have bound := terminator_bound_with (plan := plan) found
+  have textBound := valid.textBound
+  rw [term] at bound
+  have hrelEq : (machine.kernel.getD { relRip := 0, flags := {} }).relRip = UInt64.ofNat k.retOffset := by
+    rw [← atRet, UInt64.ofNat_toNat]
+  have address : state.rip = base + UInt64.ofNat
+      (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block block.instructions.size + k.retOffset) := by
+    rw [hrip, hrelEq, UInt64.add_assoc, ← UInt64.ofNat_add]
+  have hretLt : k.retOffset < k.size := k.retOffset_lt_of_wf hwf
+  have hsmall : blockStartWith checked.program plan machine.pc.block.toNat +
+      instructionOffset block block.instructions.size + k.retOffset < UInt64.size := by
+    simp only [terminatorSizeWith] at bound; omega
+  have one := step_decoded address hsmall decode
+  let after : ByteEval.State := ⟨state.core.setReg .rsp (frame.returnSlot + 8), base + UInt64.ofNat offset, state.flags⟩
+  have executed : ByteEval.step output.text base state = .ok after := by
+    rw [one]
+    simp [Encode.execute_ret, ← related.core.readReg .rsp, stack, physicalRead, after]
+  refine ⟨after, executed, ?_⟩
+  rw [sourceStep]
+  refine ⟨?_, related.running, offset, continuation, rfl⟩
+  have core := related.core.setReg .rsp (frame.returnSlot + 8)
+  refine ⟨core.registers, core.xmms, core.zmms, core.memory, ?_⟩
+  intro remaining member
+  exact core.frames remaining (by simp [returns, member])
+
+/-- Certified `Terminator.externBlob k` intra-kernel byte step under a compact `EncodingPlan`. -/
+theorem externBlob_step_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
+    (runtime : Runtime) (machine : Machine) (base : Word) (holes : Holes) (state : ByteEval.State)
+    (related : RelatedWith checked.program plan base holes machine state)
+    {block : Block} {k : ExternBlob}
+    (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
+    (position : machine.pc.offset.toNat = block.instructions.size) (term : block.terminator = .externBlob k)
+    (notRet : (machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat ≠ k.retOffset)
+    (safe : ByteStepSafe holes machine.returns k.bytes (machine.kernel.getD { relRip := 0, flags := {} }).relRip machine.core)
+    (nextRunning : (step runtime checked machine).status = .running) :
+    ∃ after, ByteEval.step output.text base state = .ok after ∧
+      RelatedWith checked.program plan base
+        (byteStepHoles holes k.bytes (machine.kernel.getD { relRip := 0, flags := {} }).relRip machine.core)
+        (step runtime checked machine) after := by
+  obtain ⟨hrip, hfl⟩ := related.pc.at_kernel found position term
+  have sourceStep := source_terminator runtime machine related.running found position
+  rw [term] at sourceStep
+  have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = false :=
+    beq_false_of_ne notRet
+  simp only [executeTerminator, hbeq, Bool.false_eq_true, ↓reduceIte] at sourceStep
+  cases hstep : ByteEval.step k.bytes 0
+      ⟨machine.core, (machine.kernel.getD { relRip := 0, flags := {} }).relRip,
+        (machine.kernel.getD { relRip := 0, flags := {} }).flags⟩ with
+  | error e =>
+      rw [hstep] at sourceStep
+      cases e <;> simp [sourceStep, Machine.trap] at nextRunning
+  | ok next =>
+      rw [hstep] at sourceStep
+      have fetched := valid.terminator _ _ found
+      simp only [term, terminatorMatchesWith] at fetched
+      have hdrop : output.text.data.toList.drop
+          (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block block.instructions.size) =
+          k.bytes.data.toList ++ output.text.data.toList.drop
+            (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block block.instructions.size + k.size) := by
+        simpa [ExternBlob.size, ExternBlob.bytes] using bytesMatchList_drop fetched
+      have bound := terminator_bound_with (plan := plan) found
+      have textBound := valid.textBound
+      rw [term] at bound
+      have hbound : blockStartWith checked.program plan machine.pc.block.toNat +
+          instructionOffset block block.instructions.size + k.size < UInt64.size := by
+        simp only [terminatorSizeWith] at bound; omega
+      have hrelCore : ByteCoreRel holes machine.core state.core :=
+        ⟨related.core.registers, related.core.xmms, related.core.zmms, related.core.memory⟩
+      obtain ⟨physAfter, hpStep, hpRip, hpFl, hpRel, hpOut⟩ :=
+        byteStep_sim_core hdrop hbound hrelCore hfl safe hstep hrip
+      refine ⟨physAfter, hpStep, ?_⟩
+      rw [sourceStep]
+      refine ⟨⟨hpRel.registers, hpRel.xmms, hpRel.zmms, hpRel.memory, ?_⟩, related.running,
+        block, found, position, ⟨k, term⟩, hpRip, hpFl⟩
+      intro frame member
+      obtain ⟨foff, fcont, fslot⟩ := related.core.frames frame member
+      refine ⟨foff, fcont, ?_⟩
+      rw [← fslot]
+      apply Memory.readLittle_congr
+      intro i hi
+      exact hpOut (frame.returnSlot + UInt64.ofNat i) (fun acc hacc j hj =>
+        safe.2.2.2 acc hacc frame member i hi j hj)
 
 theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -1819,8 +2043,7 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
       ByteEval.run output.text base count state = .ok after ∧
       RelatedWith checked.program plan base (holeStep checked.program machine holes)
         (step runtime checked machine) after := by
-  obtain ⟨offset, mapped, _⟩ := related.pc
-  obtain ⟨block, found, bound, _⟩ := pcOffsetWith_info mapped
+  obtain ⟨block, found, _⟩ := related.pc.block_info
   cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
   | some instruction =>
       by_cases linear : Encode.linearInstruction instruction = true
@@ -1867,26 +2090,55 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
           rwa [unchanged]
   | none =>
       simp only [SafeAt, found, foundInstruction] at safe
-      by_cases term : block.terminator = .ret
-      · have access := safe.2
-        rw [term] at access
-        cases returns : machine.returns with
-        | nil =>
-            simp [source_terminator runtime machine related.running found safe.1, term,
-              executeTerminator, returns] at nextRunning
-        | cons frame rest =>
-            simp only [returns] at access
-            obtain ⟨after, executed, next⟩ := ret_progress_with valid runtime machine base holes state related
-              found safe.1 term frame rest returns access.1 access.2.1 access.2.2
+      cases hterm : block.terminator with
+      | ret =>
+          have access := safe.2
+          rw [hterm] at access
+          cases returns : machine.returns with
+          | nil =>
+              simp [source_terminator runtime machine related.running found safe.1, hterm,
+                executeTerminator, returns] at nextRunning
+          | cons frame rest =>
+              simp only [returns] at access
+              obtain ⟨after, executed, next⟩ := ret_progress_with valid runtime machine base holes state related
+                found safe.1 hterm frame rest returns access.1 access.2.1 access.2.2
+              refine ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], ?_⟩
+              simpa only [holeStep, found, foundInstruction, hterm, terminatorHoles] using next
+      | externBlob k =>
+          have access := safe.2
+          rw [hterm] at access
+          dsimp only at access
+          by_cases hatRet : (machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat = k.retOffset
+          · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+              beq_iff_eq.mpr hatRet
+            simp only [hbeq, ↓reduceIte] at access
+            cases returns : machine.returns with
+            | nil =>
+                simp [source_terminator runtime machine related.running found safe.1, hterm,
+                  executeTerminator, hbeq, returns] at nextRunning
+            | cons frame rest =>
+                simp only [returns] at access
+                obtain ⟨after, executed, next⟩ := externBlob_ret_progress_with valid runtime machine base holes state related
+                  found safe.1 hterm hatRet frame rest returns access.1 access.2.1 access.2.2
+                refine ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], ?_⟩
+                simpa only [holeStep, found, foundInstruction, hterm, terminatorHoles, hbeq, ↓reduceIte] using next
+          · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = false :=
+              beq_false_of_ne hatRet
+            simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at access
+            obtain ⟨after, executed, next⟩ := externBlob_step_progress_with valid runtime machine base holes state related
+              found safe.1 hterm hatRet access nextRunning
             refine ⟨1, after, .inl (by omega), by simp only [maxChain]; omega, by simp [ByteEval.run, executed], ?_⟩
-            simpa only [holeStep, found, foundInstruction, term, terminatorHoles] using next
-      · have access : TerminatorSafe holes machine.returns block.terminator machine.core := by
-          have terminatorSafe := safe.2
-          cases hterm : block.terminator <;> simp_all [TerminatorSafe]
-        obtain ⟨count, after, positive, countBound, executed, next⟩ :=
-          paired_control_progress_with valid runtime machine base holes state related found safe.1 term access nextRunning
-        refine ⟨count, after, positive, by simp only [maxChain]; omega, executed, ?_⟩
-        simpa only [holeStep, found, foundInstruction] using next
+            simpa only [holeStep, found, foundInstruction, hterm, terminatorHoles, hbeq, Bool.false_eq_true, ↓reduceIte] using next
+      | jump _ | tailCall _ | branch _ _ _ _ _ _ =>
+          have access : TerminatorSafe holes machine.returns block.terminator machine.core := by
+            have terminatorSafe := safe.2
+            rw [hterm] at terminatorSafe ⊢
+            exact terminatorSafe
+          obtain ⟨count, after, positive, countBound, executed, next⟩ :=
+            paired_control_progress_with valid runtime machine base holes state related found safe.1
+              (by rw [hterm]; simp) (by intro k; rw [hterm]; simp) access nextRunning
+          refine ⟨count, after, positive, by simp only [maxChain]; omega, executed, ?_⟩
+          simpa only [holeStep, found, foundInstruction] using next
 
 theorem final_ret_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -1903,7 +2155,11 @@ theorem final_ret_with {checked : Checked} {plan : EncodingPlan} {output : Encod
   obtain ⟨block, found, position, term, returns, coreEqual⟩ := halting_shape runtime machine related.running halted
   have none : block.instructions[machine.pc.offset.toNat]? = none := by simp [position]
   have data : ReadableData holes (machine.core.readReg .rsp) 8 := by
-    simpa [SafeAt, found, none, term, returns, position] using safe
+    rcases term with hret | ⟨k, hk, hatRet⟩
+    · simpa [SafeAt, found, none, hret, returns, position] using safe
+    · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+        beq_iff_eq.mpr hatRet
+      simpa [SafeAt, found, none, hk, hbeq, returns, position] using safe
   rw [coreEqual] at slot
   have readEqual := related.core.memory.read? .w64 (machine.core.readReg .rsp) data
   have physicalRead : state.core.memory.read64? (state.core.readReg .rsp) = .ok returnAddress := by
@@ -1911,14 +2167,32 @@ theorem final_ret_with {checked : Checked} {plan : EncodingPlan} {output : Encod
     change state.core.memory.read? .w64 (machine.core.readReg .rsp) = .ok returnAddress
     rw [← readEqual]
     exact slot
-  have decode := valid.terminator _ _ found
-  simp only [term, terminatorMatchesWith, decodes, beq_iff_eq] at decode
-  have address := related.pc.offset found (by omega)
-  rw [position] at address
-  have bound := terminator_bound_with (plan := plan) found
-  have textBound := valid.textBound
-  rw [term] at bound
-  have one := step_decoded address (by simp only [terminatorSizeWith] at bound; omega) decode
+  have one : ByteEval.step output.text base state = ByteEval.execute ⟨.ret, 1⟩ state := by
+    rcases term with hret | ⟨k, hk, hatRet⟩
+    · obtain ⟨_, hatpc⟩ := related.pc.none_of_not_kernel found (by intro k h; rw [hret] at h; cases h)
+      have decode := valid.terminator _ _ found
+      simp only [hret, terminatorMatchesWith, decodes, beq_iff_eq] at decode
+      have address := hatpc.offset found (by omega)
+      rw [position] at address
+      have bound := terminator_bound_with (plan := plan) found
+      have textBound := valid.textBound
+      rw [hret] at bound
+      exact step_decoded address (by simp only [terminatorSizeWith] at bound; omega) decode
+    · obtain ⟨hrip, _⟩ := related.pc.at_kernel found position hk
+      have hwf := checked.externBlob_wf found hk
+      have fetched := valid.terminator _ _ found
+      simp only [hk, terminatorMatchesWith] at fetched
+      have decode := decodeAt_ret_of_externBlob hwf fetched
+      have bound := terminator_bound_with (plan := plan) found
+      have textBound := valid.textBound
+      rw [hk] at bound
+      have hrelEq : (machine.kernel.getD { relRip := 0, flags := {} }).relRip = UInt64.ofNat k.retOffset := by
+        rw [← hatRet, UInt64.ofNat_toNat]
+      have address : state.rip = base + UInt64.ofNat
+          (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block block.instructions.size + k.retOffset) := by
+        rw [hrip, hrelEq, UInt64.add_assoc, ← UInt64.ofNat_add]
+      have hretLt : k.retOffset < k.size := k.retOffset_lt_of_wf hwf
+      exact step_decoded address (by simp only [terminatorSizeWith] at bound; omega) decode
   let after : ByteEval.State := ⟨state.core.setReg .rsp (state.core.readReg .rsp + 8), returnAddress, state.flags⟩
   refine ⟨after, ?_, rfl, ?_⟩
   · rw [one]
@@ -1997,7 +2271,7 @@ theorem initial_related_with (checked : Checked) (plan : EncodingPlan) (base : W
     (core : Core) (flags : ByteEval.Flags) :
     RelatedWith checked.program plan base (fun _ => False) (Machine.initial checked core)
       ⟨core, base + UInt64.ofNat (blockStartWith checked.program plan checked.program.entry.toNat), flags⟩ :=
-  ⟨⟨rfl, rfl, MemoryRelated.refl _, fun _ h => by cases h⟩,
+  ⟨⟨rfl, rfl, rfl, MemoryRelated.refl _, fun _ h => by cases h⟩,
     rfl, _, target_entry_with (checked_entry_bound checked), rfl⟩
 
 end IxCC.X86.StreamCompact

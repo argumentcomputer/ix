@@ -1,6 +1,6 @@
 import IxCC.Rt.Rc.Array.Kind
 import IxCC.Rt.Rc.Array.Proof.Frame
-import IxCC.Lir.Proof.Opt.Mem
+import IxCC.X86.MemWord
 
 /-! # The array cell invariant, for every element kind
 
@@ -46,13 +46,13 @@ theorem ValAt.read {m : Memory} {a : Word} {w : Width} {v : Word} (h : ValAt m a
     m.read? w a = .ok (w.truncate v) := by
   rw [read?_ok h.readable]
   congr 1
-  have hle := Lir.Opt.width_bytes_le_8 w
+  have hle := X86.MemWord.width_bytes_le_8 w
   have : m.read w a = (m.write w a v).read w a := by
     simp only [Memory.read, Memory.write]
     apply X86.Memory.readLittle_congr
     intro i hi
     rw [h.bytes i hi, X86.Memory.writeLittle_bytes m a v hle hi]
-  rw [this, Lir.Opt.read_write_same]
+  rw [this, X86.MemWord.read_write_same]
 
 theorem ValAt.load {m : Memory} {a : Word} {w : Width} {v : Word} (h : ValAt m a w v)
     (hv : v.toNat < 2 ^ w.bits) : loadWord m w .zero a = some v := by
@@ -61,7 +61,7 @@ theorem ValAt.load {m : Memory} {a : Word} {w : Width} {v : Word} (h : ValAt m a
 theorem valAt_write {m : Memory} {a v : Word} {w : Width}
     (hr : ∀ i < w.bytes, m.readable (a + UInt64.ofNat i) = true) :
     ValAt (m.write w a v) a w v where
-  bytes i hi := X86.Memory.writeLittle_bytes m a v (Lir.Opt.width_bytes_le_8 w) hi
+  bytes i hi := X86.Memory.writeLittle_bytes m a v (X86.MemWord.width_bytes_le_8 w) hi
   readable i hi := by simpa [Memory.write] using hr i hi
 
 theorem ValAt.of_wordAt {m : Memory} {a v : Word} (h : WordAt m a v) : ValAt m a .w64 v :=

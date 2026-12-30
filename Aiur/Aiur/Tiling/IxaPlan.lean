@@ -49,20 +49,21 @@ def Operation.Resolves (hintPCs : List Nat) : Trace.Operation F → Bool
   | .hint site .. => site < hintPCs.length
   | _ => true
 
-/-- The steps `putFunctionOf` writes: the replay's companion steps, then one
-assignment per degree-bounding cache entry. -/
+/-- The steps `putFunctionOf` writes: the replay's companion steps, one
+assignment per degree-bounding cache entry, and any post-propagation
+materialized lookup-argument steps. -/
 def planSteps (replay : Replay F) : Array (Step F) :=
   replay.source.steps ++ (replay.degree.cache.reverse.map fun (scope, value, dest) =>
-    Step.mk scope (.assign [dest] [value])).toArray
+    Step.mk scope (.assign [dest] [value])).toArray ++ replay.matPlan.1
 
 /-- The column writes `putFunctionOf` writes. -/
 def planWrites (replay : Replay F) (layout : LaidOutChip F) : List (Nat × Nat × ArithExpr F) :=
-  replay.columns.zipIdx.flatMap fun (old, column) =>
+  (replay.columns.zipIdx.flatMap fun (old, column) =>
     (layout.layout.occupants[old]?.getD []).map fun id =>
       let guard := match replay.degree.chip.roles[id]? with
         | some (.auxiliary scope) => replay.source.chip.activation scope
         | _ => .const 1
-      (column, id, guard)
+      (column, id, guard)) ++ replay.matPlan.2.1
 
 /-- Every hint step of the plan has a program counter in `bytecode`. -/
 def HintsResolve (replay : Replay F) (bytecode : Execution.Function F) : Prop :=
@@ -73,7 +74,7 @@ def IPlan.of (func : Function F) (replay : Replay F) (layout : LaidOutChip F)
     (representative : String) (bytecode : Execution.Function F) : IPlan F where
   name := func.name
   representative := representative
-  roles := replay.degree.chip.roles.size
+  roles := replay.matPlan.2.2
   inputs := replay.source.chip.inputs.flatMap WireValue.words
   outputs := replay.source.chip.output.words
   steps := (planSteps replay).toList.map fun step =>
@@ -135,7 +136,7 @@ theorem putFunctionOf_unfold (config : Config) (func : Function F) (replay : Rep
       planChecks config func replay layout bytecode
       str func.name
       str representative
-      nat replay.degree.chip.roles.size
+      nat replay.matPlan.2.2
       nats (replay.source.chip.inputs.flatMap WireValue.words)
       nats replay.source.chip.output.words
       arrayP (planSteps replay) fun step => do
@@ -143,7 +144,7 @@ theorem putFunctionOf_unfold (config : Config) (func : Function F) (replay : Rep
         putOperation encode (hintPCsOf bytecode) step.operation
       listP (planWrites replay layout) fun (column, id, guard) => do
         nat column; nat id; putPolynomial encode guard) := by
-  obtain ⟨source, degree, replayed, chip, columns⟩ := replay
+  obtain ⟨source, degree, replayed, chip, columns, matAssigns⟩ := replay
   simp only [putFunctionOf, planChecks, hintPCsOf, planSteps, planWrites]
   split_ifs <;> first
     | (rename_i a b; exact absurd a b)

@@ -1,9 +1,9 @@
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
 import Ix.Cli.BatchVerifierOnce
-import CertiFriProofs.P3.FixedKeygenEq
-import CertiFriProofs.P3.VerifyBytesPinnedBaseImported
-import CertiFriProofs.P3.KeyChecks
-import CertiFriProofs.P3.WireRoundTrip
+import CryptixProofs.CertiFRI.P3.FixedKeygenEq
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedBaseImported
+import CryptixProofs.CertiFRI.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 
 /-! # What `ix verify`'s acceptance gives for the pinned headlines' events
 
@@ -53,12 +53,12 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CliAcceptanceEvent
 
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.IxVMBridge
 open IxCCAiur.IxVM.CompiledChain
@@ -87,14 +87,14 @@ theorem acceptedBatchInWithCap_of_ixVerifyOnce {vk claims proof : ByteArray} {ke
   rw [hmax, acceptedBatchInWithCap_max]
   unfold AcceptedBatchIn
   refine ⟨⟨Encoding.keyedDigest, hl, ?_⟩, hpol⟩
-  rw [CertiFri.P3.VerifyBytesPinnedImported.keyWith_eq_self hcommit,
-    CertiFri.P3.VerifyBytesPinnedImported.verifyBytesPinnedOf_congr_key (hround.trans hvk.symm),
-    CertiFri.Stark.Profile.verifyBytesPinnedOf_keyedDigest]
+  rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedImported.keyWith_eq_self hcommit,
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedImported.verifyBytesPinnedOf_congr_key (hround.trans hvk.symm),
+    Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_keyedDigest]
   exact hver
 
 /-- The key facts `keyChecksPinnedImported` gives on key bytes that decode to `key`: `key`
 round-trips through `encodeKey`, and it commits to the single root `fixedRoot sys T`. -/
-theorem key_facts_of_keyChecksPinnedImported {P : Profile} {pre : CertiFri.Stark.Preset}
+theorem key_facts_of_keyChecksPinnedImported {P : Profile} {pre : Cryptix.CertiFRI.Stark.Preset}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {balance plain : Bool}
     (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
@@ -111,7 +111,7 @@ and `T`, with an oracle log `l` that agrees with keyed BLAKE3, the decider's acc
 `vk` that decode to `key` gives the event at the root the experiment generated. `hdec`, `hsys` and
 `hkc` are facts about `key` that both pinned headlines give (`hkc` is a conjunct of their
 conclusions). -/
-theorem acceptedAtRoot_of_ixVerifyOnce {P : Profile} {pre : CertiFri.Stark.Preset}
+theorem acceptedAtRoot_of_ixVerifyOnce {P : Profile} {pre : Cryptix.CertiFRI.Stark.Preset}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {vkBytes vk : ByteArray} {balance plain : Bool}
     (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
@@ -134,7 +134,7 @@ log agrees with keyed BLAKE3 and where the adversary outputs the bytes `ix verif
 `claim`: if the decider accepts them and the headline's conclusion fails for the claim's digest, the
 headline's event holds. -/
 theorem cli_direct_accept_headline_event (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {P : Profile} {pre : CertiFri.Stark.Preset}
+    {P : Profile} {pre : Cryptix.CertiFRI.Stark.Preset}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {vkBytes vk : ByteArray} {balance plain : Bool}
     (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
@@ -164,7 +164,7 @@ experiment of `compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLi
 for the binding claim `claimB` and the typing claim `claimA`: if the decider accepts both and the
 headline's two-run conclusion fails for their digests, the headline's event holds. -/
 theorem cli_two_run_accept_headline_event (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {P : Profile} {pre : CertiFri.Stark.Preset}
+    {P : Profile} {pre : Cryptix.CertiFRI.Stark.Preset}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {vkBytes vk : ByteArray} {balance plain : Bool}
     (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)

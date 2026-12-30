@@ -2370,7 +2370,9 @@ theorem filterMap_range_kindsOfFields (V : ReconView) (es : List FlatEntry) (lif
                 | some t => some (p.2, t, (peelAll p.1).1.length) | none => none
               | none => none) := by
         rw [hmap_eq]
-        apply List.filterMap_congr
+        have hfc : ∀ {β : Type} {l : List Nat} {f g : Nat → Option β}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g := by
+          intro β l f g h; induction l with | nil => rfl | cons a as ih => rw [List.filterMap_cons, List.filterMap_cons, h a (by simp), ih (fun x hx => h x (by simp [hx]))]
+        apply hfc
         intro i hi
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hi
         have hi' : x + (k + 1) ∈ (List.range tl.length).map (fun y => Nat.succ y + k) :=
@@ -2386,7 +2388,9 @@ theorem filterMap_range_kindsOfFields (V : ReconView) (es : List FlatEntry) (lif
   have hmid : List.map (fun x => x + 0) (List.range pfNorm.length) = List.range pfNorm.length := by
     simp
   rw [hmid]
-  apply List.filterMap_congr
+  have hfc : ∀ {β : Type} {l : List Nat} {f g : Nat → Option β}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g := by
+    intro β l f g h; induction l with | nil => rfl | cons a as ih => rw [List.filterMap_cons, List.filterMap_cons, h a (by simp), ih (fun x hx => h x (by simp [hx]))]
+  apply hfc
   intro i hi
   have hi_lt : i < pfNorm.length := List.mem_range.mp hi
   have hfind : (pfNorm.zipIdx 0).find? (fun p => p.2 == i) = some (pfNorm[i]'hi_lt, i) := by
@@ -6657,8 +6661,7 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
                 ∀ φ : LevelParam → Nat,
                   (us_fn.map (invPosLevel lpsR)).map (Level.eval φ) = ct.lvls.map (Level.eval φ)) ∧
               leafR.getAppArgs.take ct.nPc =
-                (List.range ct.nPc).map fun p => .bvar (spec.nP + i + tele - 1 - p)) ∧
-            (et.aux = true → tele = 0 ∨ ∀ s ∈ et.params, s.looseBVarsBounded 0 = true)))
+                (List.range ct.nPc).map fun p => .bvar (spec.nP + i + tele - 1 - p))))
     (hlink : ∀ dfvs dres ws,
       openPisAtFvars x.nF x.tyD spec.nP = some (dfvs, dres) →
       targetPiDomsWith dfvs x.tyN = some ws →
@@ -7023,7 +7026,7 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
       rw [hir] at hfspec
       have hed_eq_nd : ed = nd := (heffNorm_ok i nd ed hnd_at hed_at).2.2 (by rw [hir]; rfl)
       rw [hed_eq_nd]
-      obtain ⟨hnd_cr, ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok, hauxT_ok⟩ := hfspec
+      obtain ⟨hnd_cr, ht_lt, htele_mf, hleaf_alen, hleaf_idxmf, hauxF_ok⟩ := hfspec
       set hEt := hA.entry t ht_lt
       have hct_eq : g.cls.getD t default = hEt.ci := by
         rw [List.getD_eq_getElem?_getD, hEt.ci_at]; exact Option.getD_some
@@ -7181,47 +7184,22 @@ theorem fieldsClassify_recCtorChecked {J : JudgementsW .anon} {env : Env .anon}
               · have hp_et : p < hEt.ek.params.length := by rw [hlen_t, ← hEt.nPc_eq]; exact hp
                 set s := hEt.ek.params[p]'hp_et
                 have hs_at : hEt.ek.params[p]? = some s := List.getElem?_eq_getElem hp_et
-                have harg_p := specPrefix_getElem? hEt.ek.params (peelAll nd).2.getAppArgs i p s hspec_pre hs_at
+                have harg_p := specPrefix_getElem? hEt.ek.params (peelAll nd).2.getAppArgs
+                  (i + (peelAll nd).1.length) p s hspec_pre hs_at
                 set d₁ := substBVars g.params 0 (invPosOf lpsR s)
                 refine ⟨d₁, d₁, by rw [hds_t, List.getElem?_map, hs_at]; rfl, ?_, Or.inl (ExprEqPW.refl _)⟩
                 rw [substBVars_getAppArgs _ _ _ hleaf_nb, (invPosOf_peelAll lpsR nd).2, invPosOf_getAppArgs,
                   List.getElem?_map, List.getElem?_map, harg_p]
                 simp only [Option.map_some, invPosOf_liftLooseBVars]
                 congr 1
-                rcases hauxT_ok haux_t with htele0 | hclosed0
-                · have hxs_nil : xs = [] := List.eq_nil_of_length_eq_zero (by omega)
-                  rw [hxs_nil, List.append_nil]
-                  have htake_len : (dfvs.take i).length = i := by
-                    simp [hdfvs_len, Nat.min_eq_left (Nat.le_of_lt (by omega : i < pfDoms.length))]
-                  have hdrop := substBVars_liftLooseBVars_drop (vs₁ := g.params) (vs₂ := dfvs.take i) 0
-                    (invPosOf lpsR s) (by
-                      rw [Nat.zero_add, hA.g_params_len, invPosOf_looseBVarsBounded]
-                      exact (hcl_t s (List.getElem_mem hp_et)).2)
-                  rwa [htake_len] at hdrop
-                · have hs_lb0 : (invPosOf lpsR s).looseBVarsBounded 0 = true := by
-                    rw [invPosOf_looseBVarsBounded]; exact hclosed0 s (List.getElem_mem hp_et)
-                  rw [liftLooseBVars_of_looseBVarsBounded i 0 _ hs_lb0]
-                  have hsub_id : ∀ (vs : List KExpr) (c0 : Nat) (e0 : KExpr),
-                      e0.looseBVarsBounded c0 = true → substBVars vs c0 e0 = e0 := by
-                    intro vs c0 e0
-                    induction e0 generalizing c0 with
-                    | bvar j =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at hlb0
-                      have hng : ¬ (c0 ≤ j ∧ j < c0 + vs.length) := by omega
-                      simp [substBVars, hng]
-                    | fvar _ _ _ | sort _ | const _ _ | lit _ => intro _; rfl
-                    | app f0 a0 ihf iha =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb0
-                      simp only [substBVars, ihf c0 hlb0.1, iha c0 hlb0.2]
-                    | lam t0 b0 _ iht ihb | forallE t0 b0 _ iht ihb =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb0
-                      simp only [substBVars, iht c0 hlb0.1, ihb (c0 + 1) hlb0.2]
-                    | letE t0 v0 b0 _ iht ihv ihb =>
-                      intro hlb0; simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlb0
-                      simp only [substBVars, iht c0 hlb0.1.1, ihv c0 hlb0.1.2, ihb (c0 + 1) hlb0.2]
-                    | proj _ _ e0 ihe => intro hlb0; simp only [substBVars, ihe c0 hlb0]
-                  dsimp only [d₁]
-                  rw [hsub_id _ 0 _ hs_lb0, hsub_id _ 0 _ hs_lb0]
+                rw [List.append_assoc]
+                have htail_len : (dfvs.take i ++ xs).length = i + (peelAll nd).1.length := by
+                  simp [hdfvs_len, Nat.min_eq_left (Nat.le_of_lt (by omega : i < pfDoms.length)), hxs_len]
+                have hdrop := substBVars_liftLooseBVars_drop (vs₁ := g.params) (vs₂ := dfvs.take i ++ xs) 0
+                  (invPosOf lpsR s) (by
+                    rw [Nat.zero_add, hA.g_params_len, invPosOf_looseBVarsBounded]
+                    exact (hcl_t s (List.getElem_mem hp_et)).2)
+                rwa [htail_len] at hdrop
       | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
       | lit _ | proj _ _ _ => rw [hfn] at hir; cases hir
 
@@ -7342,7 +7320,7 @@ theorem hashKeyed_consRecs {t : Ix.Kernel.RoleTable} (htwf : t.wf = true)
     {env : Env .anon} {recs : List (UniformRecSpec .anon)}
     (h : Typing.HashKeyed t env)
     (hnew : ∀ r ∈ recs,
-      (∃ x : _root_.Address, r.cv.name = Core.keyOf t x ∧ x.hash.size = 32) ∨
+      (∃ x : _root_.Address, r.cv.name = Core.keyOf t x ∧ x.hash.size = 64) ∨
       ∀ y : _root_.Address, r.cv.name ≠ Core.keyOf t y) :
     Typing.HashKeyed t (consRecs recs env) := by
   rw [consRecs_eq_append]
@@ -7524,9 +7502,9 @@ theorem scopedLoadFacts_consRecs :
         ∀ (env' : Env .anon), EnvExt c.env env' → env'.find? r.cv.name = none →
         let c' : Ctx := ⟨c.E, env', c.t, c.lim⟩
         ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-          (a : Aiur.Library.Bytes.Address),
+          (a : IxVM.Refinement.Address64),
           ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c' cs →
-          Aiur.Library.Bytes.RepAddressRef addrTy h a addr → keyOf c.t (ixAddr a) = r.cv.name →
+          IxVM.Refinement.RepAddress64Ref addrTy h a addr → keyOf c.t (ixAddr a) = r.cv.name →
           CIPtrRep (consCtx c' (UniformBlockSpec.recInfo r)).stored.κ h' ptr
             (UniformBlockSpec.recInfo r)) →
       ScopedLoadFacts (⟨c.E, consRecs recs c.env, c.t, c.lim⟩ : Ctx).stored

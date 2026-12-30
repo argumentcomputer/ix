@@ -1277,9 +1277,28 @@ theorem fire_stepNT (H : FundHypsKS strict M p κ lpsOf S Ok) (hO : TrapOrigins 
   | word =>
     -- F6w
     rw [IxCC.Src.fire_word] at hrun
-    rcases Result.bind_eq_trap_iff.mp hrun with h1 | ⟨_, _, h2⟩
-    · exact hfa _ _ hargs h1
-    · exact wordValue_ne_trap _ _ _ h2
+    cases hfs : Program.wordForceSlots _ _ args with
+    | none => rw [hfs] at hrun; cases hrun
+    | some toForce =>
+      rw [hfs] at hrun
+      rcases Result.bind_eq_trap_iff.mp hrun with h1 | ⟨_, _, h2⟩
+      · have hrelF : ∃ As', RelSlotsS strict M p κ lpsOf S Ok toForce As' := by
+          unfold Program.wordForceSlots at hfs
+          split at hfs
+          · rcases hargs with _ | ⟨hs1, r2⟩; · simp at hfs
+            rcases r2 with _ | ⟨hs2, r3⟩; · simp at hfs
+            rcases r3 with _ | ⟨hs3, r4⟩; · simp at hfs
+            rcases r4 with _ | ⟨hs4, r5⟩; · simp at hfs
+            cases r5 with
+            | nil =>
+              simp only [Option.some.injEq] at hfs; subst hfs
+              exact ⟨_, .cons hs1 (.cons hs2 (.cons hs3 .nil))⟩
+            | cons _ _ => simp at hfs
+          · simp only [Option.some.injEq] at hfs
+            subst hfs; exact ⟨_, hargs⟩
+        obtain ⟨As', hAs'⟩ := hrelF
+        exact hfa _ _ hAs' h1
+      · exact wordValue_ne_trap _ _ _ h2
   | @array c op thm ls _ ci hSc hlv hres hfind hlps _ _ _ =>
     -- F6a: the in-range read by `ArrayNoTrap`
     rw [IxCC.Src.fire_array] at hrun
@@ -1432,6 +1451,17 @@ theorem eval_stepNTS (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
       · cases strict with
         | true => exact eval_inert_ne_trap (hin rfl hi') h
         | false => exact hDead rfl _ _ _ _ _ _ _ _ _ _ _ _ ρ ρk hz hb hi' hcs hlv henv hctx h
+      · exact ihb _ ρk (termIn_let_body hcs) hlv (.none henv) hctx hb'
+  | @letDeadRun σ Γ nonDep m r ty v b e _ _ _ _ ihv ihb =>
+    intro ρ ρk hcs hlv henv hctx
+    rw [IxCC.Src.eval_letE]
+    split
+    · exact ihb _ ρk (termIn_let_body hcs) hlv (.none henv) hctx
+    · rename_i hi
+      have hi' : r.irrAt ls = false := by simpa using hi
+      intro htrap
+      rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨x, _, hb'⟩
+      · exact ihv hi' ρ ρk (termIn_let_val hcs) hlv henv hctx h
       · exact ihb _ ρk (termIn_let_body hcs) hlv (.none henv) hctx hb'
   | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hiv hlam hin ihv _ =>
     intro ρ ρk hcs hlv henv hctx

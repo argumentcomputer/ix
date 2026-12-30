@@ -8,6 +8,7 @@ import IxCCAiur.Roots
 import IxCCAiur.TypedClaim
 import IxCCAiur.GuessLowerProof
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.CompressionIntrinsicsProof
@@ -107,10 +108,10 @@ info: FirFacts.run_mono : ∀ (P : Program) {k k' : ℕ} {f : FunId} {vs : List 
 #guard_msgs (whitespace := lax) in
 #check @FirFacts.run_mono
 
-/-- info: 'IxCC.AiurBackend.FirFacts.eval_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.FirFacts.eval_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms FirFacts.eval_mono
 
-/-- info: 'IxCC.AiurBackend.FirFacts.run_mono' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.FirFacts.run_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms FirFacts.run_mono
 
 /-! ## 2. `UInt8` / `UInt64` & Primitive Helper Gadget Contracts -/
@@ -588,7 +589,7 @@ info: @lowered_circuit_sound_goldilocks : ∀ {P : Program} {prog : Aiur.Generic
 #guard_msgs (whitespace := lax) in
 #check @Backward.lowered_circuit_sound_goldilocks
 
-/-- info: 'IxCC.AiurBackend.Backward.VR.extend' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.Backward.VR.extend' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Backward.VR.extend
 
 /-- info: 'IxCC.AiurBackend.Backward.trap_no_derivation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -975,7 +976,7 @@ set_option pp.deepTerms true in
 /-- info: 'IxCC.Recheck.runLir_runFir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Recheck.runLir_runFir
 
-/-- info: 'IxCC.AiurBackend.Compose.lang_run_of_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.Compose.lang_run_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Compose.lang_run_of_run
 
 /-- info: 'IxCC.AiurBackend.Compose.source_of_fir_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1601,14 +1602,10 @@ info: 'IxCC.AiurBackend.TypedClaim.shapeSound_of_inferCheckedShapes' depends on 
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.shapeSound_of_inferCheckedShapes
 
-/--
-info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_fieldNat
 
-/--
-info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_typed_enum
 
 /--
@@ -1743,14 +1740,10 @@ info: 'IxCC.AiurBackend.CompressionIntrinsics.bls12381_emulated_reduction_bound'
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.bls12381_emulated_reduction_bound
 
-/--
-info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOp_plain' depends on axioms: [propext]
--/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOp_plain' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.compressionOp_plain
 
-/--
-info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOpBody_plain' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOpBody_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.compressionOpBody_plain
 
 /--
@@ -1900,9 +1893,7 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axi
 -/
 #guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound
 
-/--
-info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalRhs_foldWord64Rhs
 
 /--
@@ -2152,14 +2143,10 @@ info: 'IxCC.AiurBackend.CodecPrimSpec.CodecPrimContracts.ofCheckBLS12381' depend
 -/
 #guard_msgs (whitespace := lax) in #print axioms CodecPrimSpec.CodecPrimContracts.ofCheckBLS12381
 
-/--
-info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN0_encodeTagN0' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CodecPrimSpec.decodeTagN0_encodeTagN0
 
-/--
-info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CodecPrimSpec.decodeTagN4_encodeTagN4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CodecPrimSpec.decodeTagN4_encodeTagN4
 
 /--
@@ -2222,9 +2209,7 @@ info: 'IxCC.AiurBackend.ContainerPrimLink.lowerContainerPrimOps_plain' depends o
 -/
 #guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.lowerContainerPrimOps_plain
 
-/--
-info: 'IxCC.AiurBackend.ContainerPrimLink.rewriteContainerTypesProgram_plain' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.ContainerPrimLink.rewriteContainerTypesProgram_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.rewriteContainerTypesProgram_plain
 
 /--
@@ -3201,8 +3186,8 @@ set_option pp.deepTerms true in
 /-! ## 11. Canonical `ixonAddrPair` Eval ABI (`EvalAbi`) -/
 
 /--
-info: EvalAbi.evalAbi_claim_format : ∀ (F : Type) [inst : Field F] (vkDigest : Ixon.Address) (entryIdx : UInt64)
-  (inAddr outAddr : Ixon.Address),
+info: EvalAbi.evalAbi_claim_format : ∀ (F : Type) [inst : Field F] (vkDigest : EvalAbi.Blake3Addr) (entryIdx : UInt64)
+  (inAddr outAddr : EvalAbi.Blake3Addr),
   let stmt := EvalAbi.mkIxonAddrPairStatement vkDigest entryIdx inAddr outAddr;
   let claim := EvalAbi.ixonAddrPairClaim entryIdx inAddr outAddr;
   claim.size = 18 ∧
@@ -3236,7 +3221,7 @@ info: @EvalAbi.evalAbiWrapper_eval_inv : ∀ {F : Type} [inst : Field F] [inst_1
             Lower.hasDoubleColon checkFnName.toList = true →
               Gadgets.WorldHasFn world wrapperEntry EvalAbi.inParamNames
                   (Lower.qualifyExprF F (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
-                ∀ {inAddr : Ixon.Address} {h h' : Aiur.Heap F} {r : Aiur.SourceValue F},
+                ∀ {inAddr : EvalAbi.Blake3Addr} {h h' : Aiur.Heap F} {r : Aiur.SourceValue F},
                   Aiur.Generic.SourceSemantics.EvalFn world wrapperEntry
                       (List.map Aiur.Value.field (EvalAbi.pack32Fields F inAddr)) h r h' →
                     ∃ bsIn bsOut ptrIn ptrOut hMid hCheck outAddr,
@@ -3249,14 +3234,14 @@ info: @EvalAbi.evalAbiWrapper_eval_inv : ∀ {F : Type} [inst : Field F] [inst_1
                                   WitnessIO.ByteStreamRel hMid bsOut ptrOut ∧
                                     Aiur.Library.Blake3.hashModel bsIn = EvalAbi.pack32CV inAddr ∧
                                       (Blake3.Pure.NativeInput bsIn →
-                                          Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr) ∧
+                                          EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr) ∧
                                         Aiur.Generic.SourceSemantics.EvalFn world checkFnName [ptrIn, ptrOut] hMid
                                             (Aiur.Value.field 1) hCheck ∧
                                           outAddr =
                                               EvalAbi.digestToAddress
                                                 (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bsOut)) ∧
                                             (Blake3.Pure.NativeInput bsOut →
-                                                Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr) ∧
+                                                EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr) ∧
                                               r =
                                                 Aiur.Value.tuple
                                                   (List.map Aiur.Value.field (EvalAbi.pack32Fields F outAddr))
@@ -3280,15 +3265,15 @@ info: @EvalAbi.evalAbi_sound : ∀ {Arg Res : Type} {moduleProg : Aiur.Modules.P
                 (Lower.qualifyExprF Claim.G (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
               ∀ {targetAddr : Ixon.Address} {codec : EvalAbi.ValueCodec Arg Res} {Rel : Arg → Res → Prop},
                 EvalAbi.InnerEvalAbiSound prepared.environment.source.world checkFnName targetAddr codec Rel →
-                  ∀ {inAddr outAddr : Ixon.Address},
+                  ∀ {inAddr outAddr : EvalAbi.Blake3Addr},
                     EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr →
                       ∀ {bytesInRef : ByteArray},
-                        Ixon.Address.blake3Pure bytesInRef = inAddr →
+                        EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
                           ∃ bsIn bsOut,
                             EvalAbi.EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
                                 bsIn bsOut ∧
-                              Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr ∧
-                                Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr ∧
+                              EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr ∧
+                                EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr ∧
                                   (EvalAbi.Blake3Collision { data := bsIn.toArray } bytesInRef ∨
                                     EvalAbi.WellFormedEvalPair targetAddr codec Rel bytesInRef { data := bsOut.toArray })
 -/
@@ -3342,15 +3327,15 @@ info: @EvalAbi.evalAbi_sound_typedCert : ∀ {cfg : Recheck.Config} {P : Src.Pro
                                                             { data := bsOut.toArray } =
                                                               Ixon.V3.constantBytes
                                                                 (EvalAbi.natValueCodec.encodeOutput dIn (ZMod.val y))) →
-                                ∀ {inAddr outAddr : Ixon.Address},
+                                ∀ {inAddr outAddr : EvalAbi.Blake3Addr},
                                   EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr →
                                     ∀ {bytesInRef : ByteArray},
-                                      Ixon.Address.blake3Pure bytesInRef = inAddr →
+                                      EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
                                         ∃ bsIn bsOut,
                                           EvalAbi.EvalAbiWitnessStreams prepared.environment.source.world checkFnName
                                               inAddr outAddr bsIn bsOut ∧
-                                            Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr ∧
-                                              Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr ∧
+                                            EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr ∧
+                                              EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr ∧
                                                 (EvalAbi.Blake3Collision { data := bsIn.toArray } bytesInRef ∨
                                                   EvalAbi.WellFormedEvalPair targetAddr EvalAbi.natValueCodec
                                                     (EvalAbi.SrcEvalNatRel f exportIdx) bytesInRef { data := bsOut.toArray })
@@ -3368,11 +3353,11 @@ info: @EvalAbi.evalAbi_deterministic_output : ∀ {F : Type} [inst : Field F] [i
   {codec : EvalAbi.ValueCodec Arg Res} {Rel : Arg → Res → Prop},
   (∀ (a : Arg) (r₁ r₂ : Res), Rel a r₁ → Rel a r₂ → r₁ = r₂) →
     EvalAbi.InnerEvalAbiSound world checkFnName targetAddr codec Rel →
-      ∀ {inAddr outAddr₁ outAddr₂ : Ixon.Address} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8},
+      ∀ {inAddr outAddr₁ outAddr₂ : EvalAbi.Blake3Addr} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8},
         EvalAbi.EvalAbiWitnessStreams world checkFnName inAddr outAddr₁ bsIn₁ bsOut₁ →
           EvalAbi.EvalAbiWitnessStreams world checkFnName inAddr outAddr₂ bsIn₂ bsOut₂ →
             ∀ {bytesInRef : ByteArray},
-              Ixon.Address.blake3Pure bytesInRef = inAddr →
+              EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
                 outAddr₁ = outAddr₂ ∨
                   EvalAbi.Blake3Collision { data := bsIn₁.toArray } bytesInRef ∨
                     EvalAbi.Blake3Collision { data := bsIn₂.toArray } bytesInRef
@@ -3386,14 +3371,14 @@ set_option pp.deepTerms true in
 
 /--
 info: @EvalAbi.TypedEvalAbiCert.sound : ∀ {targetAddr : Ixon.Address} (C : EvalAbi.TypedEvalAbiCert targetAddr)
-  {inAddr outAddr : Ixon.Address},
+  {inAddr outAddr : EvalAbi.Blake3Addr},
   EvalAbi.EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr →
     ∀ {bytesInRef : ByteArray},
-      Ixon.Address.blake3Pure bytesInRef = inAddr →
+      EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
         ∃ bsIn bsOut,
           EvalAbi.EvalAbiWitnessStreams C.prepared.environment.source.world C.checkFnName inAddr outAddr bsIn bsOut ∧
-            Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr ∧
-              Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr ∧
+            EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr ∧
+              EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr ∧
                 (EvalAbi.Blake3Collision { data := bsIn.toArray } bytesInRef ∨
                   EvalAbi.WellFormedEvalPair targetAddr EvalAbi.natValueCodec (EvalAbi.SrcEvalNatRel C.f C.exportIdx)
                     bytesInRef { data := bsOut.toArray })
@@ -3407,7 +3392,7 @@ set_option pp.deepTerms true in
 
 /--
 info: @EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted : ∀ {targetAddr : Ixon.Address}
-  (C : EvalAbi.TypedEvalAbiCert targetAddr) {inAddr outAddr : Ixon.Address},
+  (C : EvalAbi.TypedEvalAbiCert targetAddr) {inAddr outAddr : EvalAbi.Blake3Addr},
   EvalAbi.EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr →
     EvalAbi.EvalAbiPairConclusion C inAddr outAddr
 -/
@@ -3681,7 +3666,7 @@ info: @TypedClaimExt.result_typed_word_u8 : ∀ {F : Type} [inst : Field F] {P :
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u8
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u8' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u8
 
@@ -3694,7 +3679,7 @@ info: @TypedClaimExt.result_typed_word_u16 : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u16
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u16' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u16
 
@@ -3715,7 +3700,7 @@ info: @TypedClaimExt.result_typed_word_u32 : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u32
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u32' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u32
 
@@ -3739,7 +3724,7 @@ info: @TypedClaimExt.result_typed_word_u64 : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_word_u64
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u64' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_word_u64
 
@@ -3794,7 +3779,7 @@ info: @TypedClaimExt.result_typed_natTuple : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_natTuple
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_natTuple' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_natTuple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_natTuple
 
@@ -3988,7 +3973,7 @@ info: @TypedClaimExt.result_typed_byteList : ∀ {F : Type} [inst : Field F] {P 
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_byteList
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteList' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_byteList
 
@@ -4021,7 +4006,7 @@ info: @TypedClaimExt.result_typed_byteArray : ∀ {F : Type} [inst : Field F] {P
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
 #check @TypedClaimExt.result_typed_byteArray
-/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.result_typed_byteArray
 
@@ -4195,9 +4180,7 @@ info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.packDigest_eq_expected_implie
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.packDigest_eq_expected_implies_blake3PureWords8
 
-/--
-info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision
 
 /--
@@ -4698,14 +4681,10 @@ info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_implies_hyps' depe
 -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.certifiedCutoverChecks_implies_hyps
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.checkStaticHfuelParametric_grouped_sound
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound
 
 /--
@@ -5019,9 +4998,7 @@ info: 'IxCC.AiurBackend.CertifiedBindings23.checkScheduleBindingsAllowlist_sound
 -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBindings23.checkScheduleBindingsAllowlist_sound
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBindings23.checkCertifiedExternalSchedule_sound
 
 /--
@@ -5034,14 +5011,10 @@ info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_withAllowlist_impl
 -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.certifiedCutoverChecks_withAllowlist_implies_hyps
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound
 
-/--
-info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Quot.sound]
--/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound
 
 /--

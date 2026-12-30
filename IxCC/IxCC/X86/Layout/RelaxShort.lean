@@ -62,7 +62,7 @@ def layoutDfsSuccs (b : Block) : List Nat :=
   | .branch _ _ _ yes no .fall => [no.toNat, yes.toNat]
   | .branch _ _ _ yes no .rel32 =>
       if no.toNat ≤ yes.toNat then [no.toNat, yes.toNat] else [yes.toNat, no.toNat]
-  | .ret => []
+  | .ret | .externBlob _ => []
 
 private def collectCallEntriesAux (n : Nat) : List Instr → NatSet → NatSet
   | [], acc => acc
@@ -257,7 +257,7 @@ def shrinkStepNoAlignGo (program : Program) (plan : EncodingPlan) (idx : Compact
               | some tgt => fits8At (termOff + pSize + 2) tgt
               | none => false
           { jccShort := jccS, jmpShort := false, padBefore := 0 }
-      | .ret => { jccShort := false, jmpShort := false, padBefore := 0 }
+      | .ret | .externBlob _ => { jccShort := false, jmpShort := false, padBefore := 0 }
     shrinkStepNoAlignGo program plan idx (i + 1) (changed || enc' != enc) (acc.push enc')
   else (acc, changed)
 termination_by program.blocks.size - i
@@ -341,7 +341,7 @@ def relaxStepGeneral (program : Program) (plan : EncodingPlan)
               | some tgt => fits8At (termOff + pSize + 2) tgt
               | none => false
             { enc with jccShort := jccS, jmpShort := false }
-        | .ret => { enc with jccShort := false, jmpShort := false }
+        | .ret | .externBlob _ => { enc with jccShort := false, jmpShort := false }
       go (i + 1) (changed || enc' != enc) (acc.push enc')
     else (acc, changed)
   termination_by program.blocks.size - i
@@ -395,7 +395,7 @@ def widenStep (program : Program) (plan : EncodingPlan) : EncodingPlan × Bool :
               | some tgt => fits8At (termOff + pSize + 2) tgt
               | none => false
             { enc with jccShort := jccS }
-        | .ret => enc
+        | .ret | .externBlob _ => enc
       go (i + 1) (changed || enc' != enc) (acc.push enc')
     else (acc, changed)
   termination_by program.blocks.size - i
@@ -484,7 +484,7 @@ def compactStats (program : Program) (plan : EncodingPlan) : CompactStats := Id.
         if enc.jmpShort then shortJmp := shortJmp + 1
     | .branch _ _ _ _ _ .fall =>
         if enc.jccShort then shortJcc := shortJcc + 1
-    | .ret => pure ()
+    | .ret | .externBlob _ => pure ()
   return {
     baselineBytes := Stream.textSize program
     compactBytes := textSizeWith program plan

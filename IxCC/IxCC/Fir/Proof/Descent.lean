@@ -50,20 +50,48 @@ def STerm.den (σ : List Lvl) : STerm → Option Val
     match pv σ ℓ x with
     | some (.lit (.nat n)) => some (.lit (.nat (n + 1)))
     | _ => none
+  | .add ℓ x k =>
+    match pv σ ℓ x with
+    | some (.lit (.nat n)) => some (.lit (.nat (n + k)))
+    | _ => none
   | .size ℓ x =>
     match pv σ ℓ x with
     | some v => v.asArr.map fun xs => .lit (.nat xs.length)
     | none => none
 
+def Lt.Holds (σ : List Lvl) : Lt → Prop
+  | .lt ℓ x b => ∃ a n, pv σ ℓ x = some (.lit (.nat a)) ∧ b.den σ = some (.lit (.nat n)) ∧ a < n
+  | .ge2 ℓ x => ∃ n, pv σ ℓ x = some (.lit (.nat n)) ∧ 2 ≤ n
+  | .mulCeilLt ℓ x c d =>
+    2 ≤ d ∧ ∃ n, pv σ ℓ x = some (.lit (.nat n)) ∧ c * ((n + d - 1) / d) < n
+
 def Sym.Holds (σ : List Lvl) : Sym → Val → Prop
   | .top, _ => True
   | .val t, v => t.den σ = some v
   | .below ℓ x, v => ∃ v₀, pv σ ℓ x = some v₀ ∧ sizeOf v < sizeOf v₀
+  | .below2 ℓ x, v => ∃ v₀, pv σ ℓ x = some v₀ ∧ sizeOf v + 1 < sizeOf v₀
+  | .natCeilDiv ℓ x d, v =>
+    2 ≤ d ∧ ∃ n, pv σ ℓ x = some (.lit (.nat n)) ∧ v = .lit (.nat ((n + d - 1) / d))
+  | .natCeilDivP1 ℓ x d, v =>
+    2 ≤ d ∧ ∃ n, pv σ ℓ x = some (.lit (.nat n)) ∧ v = .lit (.nat ((n + d - 1) / d + 1))
+  | .natMulCeil ℓ x c d, v =>
+    2 ≤ d ∧ ∃ n, pv σ ℓ x = some (.lit (.nat n)) ∧ v = .lit (.nat (c * ((n + d - 1) / d)))
+  | .natSubCeil ℓ x c d, v =>
+    1 ≤ c ∧ 2 ≤ d ∧ ∃ n, pv σ ℓ x = some (.lit (.nat n)) ∧
+      v = .lit (.nat (n - c * ((n + d - 1) / d)))
   | .blt ℓ x t, v => ∃ a b, pv σ ℓ x = some (.lit (.nat a)) ∧
       t.den σ = some (.lit (.nat b)) ∧ boolVal P (decide (a < b)) = some v
-
-def Lt.Holds (σ : List Lvl) (f : Lt) : Prop :=
-  ∃ a b, pv σ f.lvl f.x = some (.lit (.nat a)) ∧ f.bound.den σ = some (.lit (.nat b)) ∧ a < b
+  | .bltAdd ℓ x k t, v => ∃ a b, pv σ ℓ x = some (.lit (.nat a)) ∧
+      t.den σ = some (.lit (.nat b)) ∧ boolVal P (decide (a + k < b)) = some v
+  | .bltConst ℓ x c, v => ∃ a, pv σ ℓ x = some (.lit (.nat a)) ∧
+      boolVal P (decide (a < c)) = some v
+  | .bltMulCeil ℓ x c d, v => 2 ≤ d ∧ ∃ a, pv σ ℓ x = some (.lit (.nat a)) ∧
+      boolVal P (decide (c * ((a + d - 1) / d) < a)) = some v
+  | .boolConst false, v => ∀ k fs, P.known.boolTrue = some k → v.asCtor P.known ≠ some (k, fs)
+  | .boolConst true, v => ∀ k fs, P.known.boolFalse = some k → v.asCtor P.known ≠ some (k, fs)
+  | .boolImpl pol f, v =>
+      ∀ k fs, (if pol then P.known.boolTrue else P.known.boolFalse) = some k →
+        v.asCtor P.known = some (k, fs) → f.Holds σ
 
 def EnvOk (σ : List Lvl) (Γ : AEnv) (ρ : Env) : Prop :=
   ∀ x v, ρ.get? x = some v → (symOf Γ x).Holds P σ v
@@ -93,23 +121,40 @@ theorem STerm.den_append {σ : List Lvl} {v : Val} (τ : List Lvl) :
     cases hp : pv σ ℓ x with
     | none => rw [hp] at h; cases h
     | some w => rw [hp] at h; rw [pv_append τ hp]; exact h
+  | .add ℓ x _, h => by
+    simp only [STerm.den] at h ⊢
+    cases hp : pv σ ℓ x with
+    | none => rw [hp] at h; cases h
+    | some w => rw [hp] at h; rw [pv_append τ hp]; exact h
   | .size ℓ x, h => by
     simp only [STerm.den] at h ⊢
     cases hp : pv σ ℓ x with
     | none => rw [hp] at h; cases h
     | some w => rw [hp] at h; rw [pv_append τ hp]; exact h
 
+theorem Lt.Holds.append {σ : List Lvl} (τ : List Lvl) :
+    ∀ {f : Lt}, f.Holds σ → f.Holds (σ ++ τ)
+  | .lt _ _ _, ⟨a, b, h₁, h₂, h₃⟩ => ⟨a, b, pv_append τ h₁, STerm.den_append τ h₂, h₃⟩
+  | .ge2 _ _, ⟨n, h₁, h₂⟩ => ⟨n, pv_append τ h₁, h₂⟩
+  | .mulCeilLt _ _ _ _, ⟨hd, n, h₁, h₂⟩ => ⟨hd, n, pv_append τ h₁, h₂⟩
+
 theorem Sym.Holds.append {σ : List Lvl} {v : Val} (τ : List Lvl) :
     ∀ {s : Sym}, s.Holds P σ v → s.Holds P (σ ++ τ) v
   | .top, _ => trivial
   | .val _, h => STerm.den_append τ h
   | .below _ _, ⟨v₀, h₁, h₂⟩ => ⟨v₀, pv_append τ h₁, h₂⟩
+  | .below2 _ _, ⟨v₀, h₁, h₂⟩ => ⟨v₀, pv_append τ h₁, h₂⟩
+  | .natCeilDiv _ _ _, ⟨hd, n, h₁, h₂⟩ => ⟨hd, n, pv_append τ h₁, h₂⟩
+  | .natCeilDivP1 _ _ _, ⟨hd, n, h₁, h₂⟩ => ⟨hd, n, pv_append τ h₁, h₂⟩
+  | .natMulCeil _ _ _ _, ⟨hd, n, h₁, h₂⟩ => ⟨hd, n, pv_append τ h₁, h₂⟩
+  | .natSubCeil _ _ _ _, ⟨hc, hd, n, h₁, h₂⟩ => ⟨hc, hd, n, pv_append τ h₁, h₂⟩
   | .blt _ _ _, ⟨a, b, h₁, h₂, h₃⟩ => ⟨a, b, pv_append τ h₁, STerm.den_append τ h₂, h₃⟩
-
-theorem Lt.Holds.append {σ : List Lvl} (τ : List Lvl) {f : Lt} (h : f.Holds σ) :
-    f.Holds (σ ++ τ) :=
-  let ⟨a, b, h₁, h₂, h₃⟩ := h
-  ⟨a, b, pv_append τ h₁, STerm.den_append τ h₂, h₃⟩
+  | .bltAdd _ _ _ _, ⟨a, b, h₁, h₂, h₃⟩ => ⟨a, b, pv_append τ h₁, STerm.den_append τ h₂, h₃⟩
+  | .bltConst _ _ _, ⟨a, h₁, h₂⟩ => ⟨a, pv_append τ h₁, h₂⟩
+  | .bltMulCeil _ _ _ _, ⟨hd, a, h₁, h₂⟩ => ⟨hd, a, pv_append τ h₁, h₂⟩
+  | .boolConst false, h => h
+  | .boolConst true, h => h
+  | .boolImpl _ _, h => fun k fs hk hv => (h k fs hk hv).append τ
 
 theorem EnvOk.append {σ : List Lvl} {Γ : AEnv} {ρ : Env} (τ : List Lvl) (h : EnvOk P σ Γ ρ) :
     EnvOk P (σ ++ τ) Γ ρ :=
@@ -349,6 +394,40 @@ theorem primResult_size {u v : Val} (h : primResult P (.arr .size) [u] = .ok v) 
   | none => rw [hu] at h; cases h
   | some xs => rw [hu] at h; simp only [Result.ok.injEq] at h; exact ⟨xs, rfl, h.symm⟩
 
+theorem primResult_natSub {u w v : Val} (h : primResult P .natSub [u, w] = .ok v) :
+    ∃ a b, u = .lit (.nat a) ∧ w = .lit (.nat b) ∧ v = .lit (.nat (a - b)) := by
+  rcases u with ⟨a | s⟩ | ⟨c, fs⟩ | _ <;> rcases w with ⟨b | t⟩ | ⟨d, gs⟩ | _ <;>
+    simp [primResult, natArgs, arrResult, Lam.Prim.sem, Lam.Prim.sem.srcOp,
+      Src.PrimOp.eval2] at h
+  exact ⟨a, b, rfl, rfl, h.symm⟩
+
+theorem primResult_natMul {u w v : Val} (h : primResult P .natMul [u, w] = .ok v) :
+    ∃ a b, u = .lit (.nat a) ∧ w = .lit (.nat b) ∧ v = .lit (.nat (a * b)) := by
+  rcases u with ⟨a | s⟩ | ⟨c, fs⟩ | _ <;> rcases w with ⟨b | t⟩ | ⟨d, gs⟩ | _ <;>
+    simp [primResult, natArgs, arrResult, Lam.Prim.sem, Lam.Prim.sem.srcOp,
+      Src.PrimOp.eval2] at h
+  exact ⟨a, b, rfl, rfl, h.symm⟩
+
+theorem primResult_natDiv {u w v : Val} (h : primResult P .natDiv [u, w] = .ok v) :
+    ∃ a b, u = .lit (.nat a) ∧ w = .lit (.nat b) ∧ v = .lit (.nat (a / b)) := by
+  rcases u with ⟨a | s⟩ | ⟨c, fs⟩ | _ <;> rcases w with ⟨b | t⟩ | ⟨d, gs⟩ | _ <;>
+    simp [primResult, natArgs, arrResult, Lam.Prim.sem, Lam.Prim.sem.srcOp,
+      Src.PrimOp.eval2] at h
+  refine ⟨a, b, rfl, rfl, ?_⟩
+  by_cases hb : b = 0
+  · subst hb; simpa using h.symm
+  · simpa [hb] using h.symm
+
+theorem addConst?_eq {as : List Arg} {y : Var} {c : Nat} (h : addConst? as = some (y, c)) :
+    as = [.var y, .lit (.nat c)] ∨ as = [.lit (.nat c), .var y] := by
+  unfold addConst? at h
+  split at h <;> simp_all
+
+theorem mulConst?_eq {as : List Arg} {y : Var} {c : Nat} (h : mulConst? as = some (y, c)) :
+    as = [.lit (.nat c), .var y] ∨ as = [.var y, .lit (.nat c)] := by
+  unfold mulConst? at h
+  split at h <;> simp_all
+
 theorem addOne?_eq {as : List Arg} {y : Var} (h : addOne? as = some y) :
     as = [.var y, .lit (.nat 1)] ∨ as = [.lit (.nat 1), .var y] := by
   unfold addOne? at h
@@ -372,49 +451,242 @@ theorem evalRhs_prim_ok {ρ : Env} {op : Lam.Prim} {as : List Arg} {v : Val}
   | none => rw [hs] at h; simp [Result.ofOption, Result.bind] at h
   | some vs => rw [hs] at h; exact ⟨vs, rfl, h⟩
 
+private theorem evalRhs_natAdd_const {σ : List Lvl} {Γ : AEnv} {ρ : Env}
+    (hΓ : EnvOk P σ Γ ρ) {as : List Arg} {y : Var} {k : Nat} {v : Val}
+    (hac : addConst? as = some (y, k))
+    (h : evalRhs P ρ (.prim .natAdd as) = .ok v) :
+    ∃ a, (symOf Γ y).Holds P σ (.lit (.nat a)) ∧ v = .lit (.nat (a + k)) := by
+  obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
+  rcases addConst?_eq hac with rfl | rfl
+  · obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natAdd P hp
+    simp only [Arg.eval, Option.some.injEq] at hu hw
+    cases hw
+    exact ⟨a, hΓ y _ hu, rfl⟩
+  · obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natAdd P hp
+    simp only [Arg.eval, Option.some.injEq] at hu hw
+    cases hu
+    exact ⟨b, hΓ y _ hw, by rw [Nat.add_comm]⟩
+
+private theorem evalRhs_natMul_const {σ : List Lvl} {Γ : AEnv} {ρ : Env}
+    (hΓ : EnvOk P σ Γ ρ) {as : List Arg} {y : Var} {c : Nat} {v : Val}
+    (hmc : mulConst? as = some (y, c))
+    (h : evalRhs P ρ (.prim .natMul as) = .ok v) :
+    ∃ a, (symOf Γ y).Holds P σ (.lit (.nat a)) ∧ v = .lit (.nat (c * a)) := by
+  obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
+  rcases mulConst?_eq hmc with rfl | rfl
+  · obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natMul P hp
+    simp only [Arg.eval, Option.some.injEq] at hu hw
+    cases hu
+    exact ⟨b, hΓ y _ hw, rfl⟩
+  · obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natMul P hp
+    simp only [Arg.eval, Option.some.injEq] at hu hw
+    cases hw
+    exact ⟨a, hΓ y _ hu, by rw [Nat.mul_comm]⟩
+
+private theorem sizeOf_nat_lit (n : Nat) : sizeOf (Val.lit (.nat n)) = n + 2 := by
+  simp [Val.lit.sizeOf_spec, Lam.Lit.nat.sizeOf_spec]; omega
+
 theorem absPrim_holds {σ : List Lvl} {Γ : AEnv} {ρ : Env} (hΓ : EnvOk P σ Γ ρ)
     {op : Lam.Prim} {as : List Arg} {v : Val} (h : evalRhs P ρ (.prim op as) = .ok v) :
     (absPrim Γ op as).Holds P σ v := by
-  obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
   unfold absPrim
   split
   · next as =>
     split
-    · next y hy =>
+    · next y k hac =>
       split
-      · next ℓ x hyx =>
-        show (STerm.succ ℓ x).den σ = some v
-        rcases addOne?_eq hy with rfl | rfl
-        · obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
-          obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natAdd P hp
-          simp only [Arg.eval, Option.some.injEq] at hu hw
-          cases hw
-          have hh := hΓ y _ hu
-          rw [hyx] at hh
-          simp only [Sym.Holds, STerm.den] at hh ⊢
-          rw [hh]
-        · obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
-          obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natAdd P hp
-          simp only [Arg.eval, Option.some.injEq] at hu hw
-          cases hu
-          have hh := hΓ y _ hw
-          rw [hyx] at hh
-          simp only [Sym.Holds, STerm.den] at hh ⊢
-          rw [hh, Nat.add_comm]
+      · trivial
+      · next hk =>
+        obtain ⟨a, hh, rfl⟩ := evalRhs_natAdd_const P hΓ hac h
+        split
+        · next ℓ x hy =>
+          rw [hy] at hh
+          simp only [Sym.Holds, STerm.den] at hh
+          split
+          · next hk1 => subst hk1; simp only [Sym.Holds, STerm.den, hh]
+          · simp only [Sym.Holds, STerm.den, hh]
+        · next ℓ x hy =>
+          rw [hy] at hh
+          obtain ⟨v₀, h₁, h₂⟩ := hh
+          split
+          · next hk1 =>
+            subst hk1
+            refine ⟨v₀, h₁, ?_⟩
+            rw [sizeOf_nat_lit] at h₂ ⊢
+            omega
+          · trivial
+        · next ℓ x d hy =>
+          rw [hy] at hh
+          obtain ⟨hd, n, h₁, heq⟩ := hh
+          cases heq
+          split
+          · next hk1 => subst hk1; exact ⟨hd, n, h₁, rfl⟩
+          · trivial
+        · trivial
+    · trivial
+  · next y d =>
+    obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
+    obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natDiv P hp
+    simp only [Arg.eval, Option.some.injEq] at hu hw
+    cases hw
+    have hh := hΓ y _ hu
+    split
+    · next hd =>
+      split
+      · next ℓ x hy =>
+        rw [hy] at hh
+        simp only [Sym.Holds, STerm.den] at hh
+        cases hpv : pv σ ℓ x with
+        | none => simp [hpv] at hh
+        | some v₀ =>
+          cases v₀ with
+          | lit l =>
+            cases l with
+            | nat n =>
+              simp only [hpv, Option.some.injEq, Val.lit.injEq, Lam.Lit.nat.injEq] at hh
+              subst hh
+              split
+              · next hd2 => subst hd2; exact ⟨hd, n, hpv, by simp⟩
+              · trivial
+            | str _ => simp [hpv] at hh
+          | _ => simp [hpv] at hh
+      · next ℓ x k hy =>
+        rw [hy] at hh
+        simp only [Sym.Holds, STerm.den] at hh
+        cases hpv : pv σ ℓ x with
+        | none => simp [hpv] at hh
+        | some v₀ =>
+          cases v₀ with
+          | lit l =>
+            cases l with
+            | nat n =>
+              simp only [hpv, Option.some.injEq, Val.lit.injEq, Lam.Lit.nat.injEq] at hh
+              subst hh
+              split
+              · next hkd => exact ⟨hd, n, hpv, by simp [show n + k = n + d - 1 by omega]⟩
+              · trivial
+            | str _ => simp [hpv] at hh
+          | _ => simp [hpv] at hh
+      · trivial
+    · trivial
+  · next as =>
+    split
+    · next y c hmc =>
+      obtain ⟨a, hh, rfl⟩ := evalRhs_natMul_const P hΓ hmc h
+      split
+      · next ℓ x d hy =>
+        rw [hy] at hh
+        obtain ⟨hd, n, h₁, heq⟩ := hh
+        cases heq
+        exact ⟨hd, n, h₁, rfl⟩
       · trivial
     · trivial
   · next y z =>
+    obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
+    obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, rfl⟩ := primResult_natSub P hp
+    have h₁ := hΓ y _ hu
+    have h₂ := hΓ z _ hw
+    split
+    · next ℓ x ℓ' x' d hy hz =>
+      split
+      · next hcond =>
+        obtain ⟨rfl, rfl, hd⟩ := hcond
+        rw [hy] at h₁
+        rw [hz] at h₂
+        obtain ⟨_, n, hpn, heq⟩ := h₂
+        cases heq
+        simp only [Sym.Holds, STerm.den] at h₁
+        rw [hpn] at h₁
+        cases h₁
+        exact ⟨Nat.le_refl 1, hd, a, hpn, by simp⟩
+      · trivial
+    · next ℓ x ℓ' x' c d hy hz =>
+      split
+      · next hcond =>
+        obtain ⟨rfl, rfl, hc, hd⟩ := hcond
+        rw [hy] at h₁
+        rw [hz] at h₂
+        obtain ⟨_, n, hpn, heq⟩ := h₂
+        cases heq
+        simp only [Sym.Holds, STerm.den] at h₁
+        rw [hpn] at h₁
+        cases h₁
+        exact ⟨hc, hd, a, hpn, rfl⟩
+      · trivial
+    · trivial
+  · next y z =>
+    obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
+    obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, hb⟩ := primResult_natBlt P hp
+    have h₁ := hΓ y _ hu
+    have h₂ := hΓ z _ hw
     split
     · next ℓ x t hy hz =>
-      obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
-      obtain ⟨a, b, rfl, rfl, hb⟩ := primResult_natBlt P hp
-      have h₁ := hΓ y _ hu
-      have h₂ := hΓ z _ hw
-      rw [hy] at h₁
-      rw [hz] at h₂
+      rw [hy] at h₁; rw [hz] at h₂
       exact ⟨a, b, h₁, h₂, hb⟩
+    · next ℓ x t hy hz =>
+      rw [hy] at h₁; rw [hz] at h₂
+      simp only [Sym.Holds, STerm.den] at h₁
+      cases hpv : pv σ ℓ x with
+      | none => simp [hpv] at h₁
+      | some v₀ =>
+        cases v₀ with
+        | lit l =>
+          cases l with
+          | nat n =>
+            simp only [hpv, Option.some.injEq, Val.lit.injEq, Lam.Lit.nat.injEq] at h₁
+            subst h₁
+            exact ⟨n, b, hpv, h₂, hb⟩
+          | str _ => simp [hpv] at h₁
+        | _ => simp [hpv] at h₁
+    · next ℓ x k t hy hz =>
+      rw [hy] at h₁; rw [hz] at h₂
+      simp only [Sym.Holds, STerm.den] at h₁
+      cases hpv : pv σ ℓ x with
+      | none => simp [hpv] at h₁
+      | some v₀ =>
+        cases v₀ with
+        | lit l =>
+          cases l with
+          | nat n =>
+            simp only [hpv, Option.some.injEq, Val.lit.injEq, Lam.Lit.nat.injEq] at h₁
+            subst h₁
+            exact ⟨n, b, hpv, h₂, hb⟩
+          | str _ => simp [hpv] at h₁
+        | _ => simp [hpv] at h₁
+    · next ℓ x c d ℓ' x' hy hz =>
+      split
+      · next hcond =>
+        obtain ⟨rfl, rfl, hd⟩ := hcond
+        rw [hy] at h₁; rw [hz] at h₂
+        obtain ⟨_, n, hpn, heq⟩ := h₁
+        cases heq
+        simp only [Sym.Holds, STerm.den] at h₂
+        rw [hpn] at h₂
+        cases h₂
+        exact ⟨hd, b, hpn, hb⟩
+      · trivial
+    · trivial
+  · next y c =>
+    obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
+    obtain ⟨u, w, hu, hw, rfl⟩ := evalArgs_pair hvs
+    obtain ⟨a, b, rfl, rfl, hb⟩ := primResult_natBlt P hp
+    simp only [Arg.eval, Option.some.injEq] at hw
+    cases hw
+    have h₁ := hΓ y _ hu
+    split
+    · next ℓ x hy =>
+      rw [hy] at h₁
+      exact ⟨a, h₁, hb⟩
     · trivial
   · next y =>
+    obtain ⟨vs, hvs, hp⟩ := evalRhs_prim_ok P h
     split
     · next ℓ x hy =>
       obtain ⟨u, hu, rfl⟩ := evalArgs_one hvs
@@ -428,7 +700,7 @@ theorem absPrim_holds {σ : List Lvl} {Γ : AEnv} {ρ : Env} (hΓ : EnvOk P σ �
   · trivial
 
 theorem absRhs_holds {σ : List Lvl} {Γ : AEnv} {ρ : Env} (hΓ : EnvOk P σ Γ ρ)
-    {r : Rhs} {v : Val} (h : evalRhs P ρ r = .ok v) : (absRhs Γ r).Holds P σ v := by
+    {r : Rhs} {v : Val} (h : evalRhs P ρ r = .ok v) : (absRhs P.known Γ r).Holds P σ v := by
   cases r with
   | arg a =>
     cases a with
@@ -443,7 +715,32 @@ theorem absRhs_holds {σ : List Lvl} {Γ : AEnv} {ρ : Env} (hΓ : EnvOk P σ Γ
         exact hΓ y u hy
     | lit _ => trivial
     | erased => trivial
-  | ctor _ _ => trivial
+  | ctor c as =>
+    cases as with
+    | nil =>
+      simp only [absRhs]
+      split
+      · next hk =>
+        simp only [evalRhs, evalArgs] at h
+        split at h
+        · simp only [Result.ok.injEq] at h
+          subst h
+          intro k fs hkt hvc
+          simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hvc
+          exact hk.2 (by rw [hvc.1, hkt])
+        · cases h
+      · split
+        · next hk =>
+          simp only [evalRhs, evalArgs] at h
+          split at h
+          · simp only [Result.ok.injEq] at h
+            subst h
+            intro k fs hkf hvc
+            simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hvc
+            exact hk.2 (by rw [hvc.1, hkf])
+          · cases h
+        · trivial
+    | cons _ _ => trivial
   | call _ _ => trivial
   | prim op as => exact absPrim_holds P hΓ h
   | proj y c i =>
@@ -462,45 +759,135 @@ theorem absRhs_holds {σ : List Lvl} {Γ : AEnv} {ρ : Env} (hΓ : EnvOk P σ Γ
       · next ℓ x hs =>
         rw [hs] at hh
         obtain ⟨v₀, h₁, h₂⟩ := hh
-        exact ⟨v₀, h₁, Nat.lt_trans hlt h₂⟩
+        exact ⟨v₀, h₁, by omega⟩
+      · next ℓ x hs =>
+        rw [hs] at hh
+        obtain ⟨v₀, h₁, h₂⟩ := hh
+        exact ⟨v₀, h₁, by omega⟩
       · trivial
+
+private theorem boolVal_false_of_asCtor {b : Bool} {key : Key.CtorKey} {fs : List Val} {v : Val}
+    (_hbt : P.known.boolTrue = some key) (hbf : P.known.boolFalse ≠ some key)
+    (hb : boolVal P b = some v) (hv : v.asCtor P.known = some (key, fs)) : b = true := by
+  cases b with
+  | true => rfl
+  | false =>
+    exfalso
+    simp only [boolVal, Bool.false_eq_true, ↓reduceIte] at hb
+    cases hf : P.known.boolFalse with
+    | none => rw [hf] at hb; cases hb
+    | some c =>
+      rw [hf] at hb
+      cases hc : P.ctorInfo? c with
+      | none => simp [hc] at hb
+      | some ci =>
+        simp only [hc, Option.map_some, Option.some.injEq] at hb
+        subst hb
+        have hck := ofKey_key hc
+        simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hv
+        rw [← hv.1, hck] at hbf
+        exact hbf hf
+
+private theorem boolVal_true_of_asCtor {b : Bool} {key : Key.CtorKey} {fs : List Val} {v : Val}
+    (_hbf : P.known.boolFalse = some key) (hbt : P.known.boolTrue ≠ some key)
+    (hb : boolVal P b = some v) (hv : v.asCtor P.known = some (key, fs)) : b = false := by
+  cases b with
+  | false => rfl
+  | true =>
+    exfalso
+    simp only [boolVal, ↓reduceIte] at hb
+    cases ht : P.known.boolTrue with
+    | none => rw [ht] at hb; cases hb
+    | some c =>
+      rw [ht] at hb
+      cases hc : P.ctorInfo? c with
+      | none => simp [hc] at hb
+      | some ci =>
+        simp only [hc, Option.map_some, Option.some.injEq] at hb
+        subst hb
+        have hck := ofKey_key hc
+        simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hv
+        rw [← hv.1, hck] at hbt
+        exact hbt ht
 
 theorem PathOk.arm {σ : List Lvl} {Γ : AEnv} {ρ : Env} {pf : List Lt} {x : Var} {v : Val}
     {key : Key.CtorKey} {fs : List Val} (hΓ : EnvOk P σ Γ ρ) (hp : PathOk σ pf)
     (hx : ρ.get? x = some v) (hv : v.asCtor P.known = some (key, fs)) :
     PathOk σ (armPath P.known Γ x key pf) := by
   unfold armPath
+  dsimp only
   split
   · next ℓ y t hs =>
     split
-    · next hk =>
+    · next htrue =>
+      obtain ⟨hbt, hbf⟩ := of_decide_eq_true htrue
       intro f hf
-      simp only [List.mem_cons] at hf
-      rcases hf with rfl | hf
-      · have hh := hΓ x v hx
-        rw [hs] at hh
+      rcases List.mem_cons.mp hf with rfl | hf
+      · have hh := hΓ x v hx; rw [hs] at hh
         obtain ⟨a, b, h₁, h₂, h₃⟩ := hh
-        refine ⟨a, b, h₁, h₂, ?_⟩
-        rcases Nat.lt_or_ge a b with hab | hab
-        · exact hab
-        exfalso
-        have hd : decide (a < b) = false := decide_eq_false (Nat.not_lt.mpr hab)
-        simp only [hd, boolVal, Bool.false_eq_true, ↓reduceIte] at h₃
-        cases hf : P.known.boolFalse with
-        | none => rw [hf] at h₃; cases h₃
-        | some c =>
-          rw [hf] at h₃
-          cases hc : P.ctorInfo? c with
-          | none => simp [hc] at h₃
-          | some ci =>
-            simp only [hc, Option.map_some, Option.some.injEq] at h₃
-            subst h₃
-            have hck := ofKey_key hc
-            simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hv
-            rw [← hv.1, hck] at hk
-            exact hk.2 hf
+        have hb := boolVal_false_of_asCtor P hbt hbf h₃ hv
+        exact ⟨a, b, h₁, h₂, of_decide_eq_true hb⟩
       · exact hp f hf
     · exact hp
+  · next ℓ y k t hs =>
+    split
+    · next hcond =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      obtain ⟨⟨hbt, hbf⟩, hk⟩ := hcond
+      intro f hf
+      rcases List.mem_cons.mp hf with rfl | hf
+      · have hh := hΓ x v hx; rw [hs] at hh
+        obtain ⟨a, b, h₁, h₂, h₃⟩ := hh
+        have hb := boolVal_false_of_asCtor P hbt hbf h₃ hv
+        have hab := of_decide_eq_true hb
+        exact ⟨a, b, h₁, h₂, by omega⟩
+      · exact hp f hf
+    · exact hp
+  · next ℓ y c hs =>
+    split
+    · next hcond =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      obtain ⟨⟨hbf, hbt⟩, hc⟩ := hcond
+      intro f hf
+      rcases List.mem_cons.mp hf with rfl | hf
+      · have hh := hΓ x v hx; rw [hs] at hh
+        obtain ⟨a, h₁, h₂⟩ := hh
+        have hb := boolVal_true_of_asCtor P hbf hbt h₂ hv
+        have hab := of_decide_eq_false hb
+        exact ⟨a, h₁, by omega⟩
+      · exact hp f hf
+    · exact hp
+  · next ℓ y c d hs =>
+    split
+    · next hcond =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      obtain ⟨⟨hbt, hbf⟩, hd⟩ := hcond
+      intro f hf
+      rcases List.mem_cons.mp hf with rfl | hf
+      · have hh := hΓ x v hx; rw [hs] at hh
+        obtain ⟨hd', a, h₁, h₂⟩ := hh
+        have hb := boolVal_false_of_asCtor P hbt hbf h₂ hv
+        exact ⟨hd', a, h₁, of_decide_eq_true hb⟩
+      · exact hp f hf
+    · exact hp
+  · next pol fact hs =>
+    cases pol <;> simp only [Bool.false_eq_true, ↓reduceIte]
+    · split
+      · next hbf =>
+        intro f hf
+        rcases List.mem_cons.mp hf with rfl | hf
+        · have hh := hΓ x v hx; rw [hs] at hh
+          exact hh key fs hbf hv
+        · exact hp f hf
+      · exact hp
+    · split
+      · next hbt =>
+        intro f hf
+        rcases List.mem_cons.mp hf with rfl | hf
+        · have hh := hΓ x v hx; rw [hs] at hh
+          exact hh key fs hbt hv
+        · exact hp f hf
+      · exact hp
   · exact hp
 
 /-! ## Measures -/
@@ -556,6 +943,111 @@ theorem pv_of_lvl {σ : List Lvl} {ℓ : Nat} {l : Lvl} (hl : σ[ℓ]? = some l)
   rw [hl]
   exact hok.2 d x hx
 
+private theorem ceilDiv_pos {n d : Nat} (hn : 2 ≤ n) (hd : 2 ≤ d) :
+    1 ≤ (n + d - 1) / d :=
+  (Nat.le_div_iff_mul_le (by omega)).mpr (by omega)
+
+private theorem ceilDiv_lt {n d : Nat} (hn : 2 ≤ n) (hd : 2 ≤ d) :
+    (n + d - 1) / d < n := by
+  apply Nat.div_lt_of_lt_mul
+  have h1 : 1 * 1 ≤ (n - 1) * (d - 1) := Nat.mul_le_mul (by omega) (by omega)
+  have h2 : n * d = (n - 1) * (d - 1) + n + d - 1 := by
+    have : (n - 1) * (d - 1) + (n - 1) + (d - 1) + 1 = n * d := by
+      calc (n - 1) * (d - 1) + (n - 1) + (d - 1) + 1
+          = (n - 1) * (d - 1 + 1) + d := by rw [Nat.mul_add, Nat.mul_one]; omega
+        _ = (n - 1) * d + d := by rw [Nat.sub_add_cancel (by omega)]
+        _ = (n - 1 + 1) * d := by rw [Nat.add_mul, Nat.one_mul]
+        _ = n * d := by rw [Nat.sub_add_cancel (by omega)]
+    omega
+  rw [Nat.mul_comm] at h2
+  omega
+
+private theorem hasMulCeilFor_sound {σ : List Lvl} {pf : List Lt} (hp : PathOk σ pf)
+    {ℓ : Nat} {x : Var} {d : Nat} (h : hasMulCeilFor ℓ x d pf = true) :
+    ∃ c n, 2 ≤ c ∧ pv σ ℓ x = some (.lit (.nat n)) ∧ c * ((n + d - 1) / d) < n := by
+  induction pf with
+  | nil => cases h
+  | cons f rest ih =>
+    cases f with
+    | lt _ _ _ => exact ih (fun f hf => hp f (List.mem_cons_of_mem _ hf)) (by simpa [hasMulCeilFor] using h)
+    | ge2 _ _ => exact ih (fun f hf => hp f (List.mem_cons_of_mem _ hf)) (by simpa [hasMulCeilFor] using h)
+    | mulCeilLt ℓ' x' c d' =>
+      simp only [hasMulCeilFor, Bool.or_eq_true] at h
+      rcases h with hh | hh
+      · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hh
+        obtain ⟨⟨⟨rfl, rfl⟩, hc⟩, rfl⟩ := hh
+        obtain ⟨_, n, hpn, hlt⟩ := hp (.mulCeilLt ℓ' x' c d') (by simp)
+        exact ⟨c, n, hc, hpn, hlt⟩
+      · exact ih (fun f hf => hp f (List.mem_cons_of_mem _ hf)) hh
+
+private theorem structSymOk_lt {σ : List Lvl} {pf : List Lt} (hp : PathOk σ pf)
+    {ℓ : Nat} {x : Var} {v v₀ : Val} (h0 : pv σ ℓ x = some v₀) {s : Sym}
+    (hs : s.Holds P σ v) (hok : structSymOk ℓ x pf s = true) : sizeOf v < sizeOf v₀ := by
+  cases s with
+  | below ℓ' x' =>
+    simp only [structSymOk, Bool.and_eq_true, beq_iff_eq] at hok
+    obtain ⟨rfl, rfl⟩ := hok
+    obtain ⟨w, hw, hlt⟩ := hs
+    rw [h0] at hw; cases hw; exact hlt
+  | below2 ℓ' x' =>
+    simp only [structSymOk, Bool.and_eq_true, beq_iff_eq] at hok
+    obtain ⟨rfl, rfl⟩ := hok
+    obtain ⟨w, hw, hlt⟩ := hs
+    rw [h0] at hw; cases hw; omega
+  | natCeilDiv ℓ' x' d =>
+    simp only [structSymOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+      List.contains_iff_mem] at hok
+    obtain ⟨⟨⟨rfl, rfl⟩, hd⟩, hge⟩ := hok
+    obtain ⟨n, hpn, hn2⟩ := hp _ hge
+    obtain ⟨_, n', hpn', rfl⟩ := hs
+    rw [h0] at hpn hpn'; cases hpn; cases hpn'
+    rw [sizeOf_nat_lit, sizeOf_nat_lit]
+    have := ceilDiv_lt hn2 hd
+    omega
+  | natCeilDivP1 ℓ' x' d =>
+    simp only [structSymOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+      List.contains_iff_mem] at hok
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, hd⟩, hge⟩, hm⟩ := hok
+    obtain ⟨n, hpn, hn2⟩ := hp _ hge
+    obtain ⟨c, n2, hc, hpn2, hclt⟩ := hasMulCeilFor_sound hp hm
+    obtain ⟨_, n', hpn', rfl⟩ := hs
+    rw [h0] at hpn hpn2 hpn'; cases hpn; cases hpn2; cases hpn'
+    rw [sizeOf_nat_lit, sizeOf_nat_lit]
+    have hk1 := ceilDiv_pos hn2 hd
+    have h2k : 2 * ((n + d - 1) / d) ≤ c * ((n + d - 1) / d) := Nat.mul_le_mul_right _ hc
+    omega
+  | natSubCeil ℓ' x' c d =>
+    simp only [structSymOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+      List.contains_iff_mem] at hok
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, hc⟩, hd⟩, hge⟩ := hok
+    obtain ⟨n, hpn, hn2⟩ := hp _ hge
+    obtain ⟨_, _, n', hpn', rfl⟩ := hs
+    rw [h0] at hpn hpn'; cases hpn; cases hpn'
+    rw [sizeOf_nat_lit, sizeOf_nat_lit]
+    have hk1 := ceilDiv_pos hn2 hd
+    have hck : 1 ≤ c * ((n + d - 1) / d) := Nat.mul_le_mul hc hk1
+    omega
+  | _ => simp [structSymOk] at hok
+
+private theorem succSymOk_holds {σ : List Lvl} {ℓ : Nat} {x : Var} {a : Nat} {v : Val}
+    (ha : pv σ ℓ x = some (.lit (.nat a))) {s : Sym} (hs : s.Holds P σ v)
+    (hok : succSymOk ℓ x s = true) : ∃ k, 1 ≤ k ∧ v = .lit (.nat (a + k)) := by
+  cases s with
+  | val t =>
+    cases t with
+    | succ ℓ' x' =>
+      simp only [succSymOk, Bool.and_eq_true, beq_iff_eq] at hok
+      obtain ⟨rfl, rfl⟩ := hok
+      simp only [Sym.Holds, STerm.den, ha, Option.some.injEq] at hs
+      exact ⟨1, Nat.le_refl 1, hs.symm⟩
+    | add ℓ' x' k =>
+      simp only [succSymOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hok
+      obtain ⟨⟨rfl, rfl⟩, hk⟩ := hok
+      simp only [Sym.Holds, STerm.den, ha, Option.some.injEq] at hs
+      exact ⟨k, hk, hs.symm⟩
+    | _ => simp [succSymOk] at hok
+  | _ => simp [succSymOk] at hok
+
 /-- **A recursive site decreases the rule's measure.** -/
 theorem ruleOk_lt {σ : List Lvl} {Γ : AEnv} {ρ : Env} {pf : List Lt} (hΓ : EnvOk P σ Γ ρ)
     (hp : PathOk σ pf) {ℓ : Nat} {l : Lvl} (hl : σ[ℓ]? = some l) (hok : l.Ok) {as : List Arg}
@@ -565,11 +1057,22 @@ theorem ruleOk_lt {σ : List Lvl} {Γ : AEnv} {ρ : Env} {pf : List Lt} (hΓ : E
     simp only [ruleOk] at hr
     split at hr
     · next x hx =>
-      have hs : argSym Γ as d = .below ℓ x := by simpa using hr
-      obtain ⟨v, hv, v₀, h₁, h₂⟩ := argSym_holds P hΓ hvs hs (by simp)
-      rw [pv_of_lvl hl hok hx] at h₁
-      simp only [Rule.measure, hv, h₁]
-      exact h₂
+      have hsne : argSym Γ as d ≠ .top := fun h => by rw [h] at hr; cases hr
+      obtain ⟨v, hv, hs⟩ := argSym_holds P hΓ hvs rfl hsne
+      have hpv := pv_of_lvl hl hok hx
+      cases harg : l.args[d]? with
+      | none =>
+        rw [harg] at hpv
+        cases hsx : argSym Γ as d <;> rw [hsx] at hr hs <;> simp [structSymOk] at hr
+        · obtain ⟨rfl, rfl⟩ := hr; obtain ⟨w, hw, _⟩ := hs; rw [hpv] at hw; cases hw
+        · obtain ⟨rfl, rfl⟩ := hr; obtain ⟨w, hw, _⟩ := hs; rw [hpv] at hw; cases hw
+        · obtain ⟨⟨⟨rfl, rfl⟩, _⟩, _⟩ := hr; obtain ⟨_, n, hw, _⟩ := hs; rw [hpv] at hw; cases hw
+        · obtain ⟨⟨⟨⟨rfl, rfl⟩, _⟩, _⟩, _⟩ := hr; obtain ⟨_, n, hw, _⟩ := hs; rw [hpv] at hw; cases hw
+        · obtain ⟨⟨⟨⟨rfl, rfl⟩, _⟩, _⟩, _⟩ := hr; obtain ⟨_, _, n, hw, _⟩ := hs; rw [hpv] at hw; cases hw
+      | some v₀ =>
+        rw [harg] at hpv
+        simp only [Rule.measure, hv, harg]
+        exact structSymOk_lt P hp hpv hs hr
     · cases hr
   | .upto d b, hr => by
     simp only [ruleOk] at hr
@@ -577,14 +1080,12 @@ theorem ruleOk_lt {σ : List Lvl} {Γ : AEnv} {ρ : Env} {pf : List Lt} (hΓ : E
     · next x xb hx hxb =>
       simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hr
       obtain ⟨⟨hsd, hsb⟩, hpf⟩ := hr
-      obtain ⟨v, hv, hvs'⟩ := argSym_holds P hΓ hvs hsd (by simp)
+      have hsdne : argSym Γ as d ≠ .top := fun h => by rw [h] at hsd; cases hsd
+      obtain ⟨v, hv, hvs'⟩ := argSym_holds P hΓ hvs rfl hsdne
       obtain ⟨w, hw, hws⟩ := argSym_holds P hΓ hvs hsb (by simp)
       obtain ⟨a, n, ha, hn, han⟩ := hp _ hpf
-      simp only [Sym.Holds, STerm.den] at hvs' hws hn
-      simp only at ha
-      rw [ha] at hvs'
-      simp only [Option.some.injEq] at hvs'
-      subst hvs'
+      obtain ⟨k, hk, rfl⟩ := succSymOk_holds P ha hvs' hsd
+      simp only [Sym.Holds, STerm.den] at hws hn
       rw [hws] at hn
       cases hn
       rw [pv_of_lvl hl hok hx] at ha
@@ -598,14 +1099,12 @@ theorem ruleOk_lt {σ : List Lvl} {Γ : AEnv} {ρ : Env} {pf : List Lt} (hΓ : E
     · next x xq hx hxq =>
       simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hr
       obtain ⟨⟨hsd, hsq⟩, hpf⟩ := hr
-      obtain ⟨v, hv, hvs'⟩ := argSym_holds P hΓ hvs hsd (by simp)
+      have hsdne : argSym Γ as d ≠ .top := fun h => by rw [h] at hsd; cases hsd
+      obtain ⟨v, hv, hvs'⟩ := argSym_holds P hΓ hvs rfl hsdne
       obtain ⟨w, hw, hws⟩ := argSym_holds P hΓ hvs hsq (by simp)
       obtain ⟨a, n, ha, hn, han⟩ := hp _ hpf
-      simp only [Sym.Holds, STerm.den] at hvs' hws hn
-      simp only at ha
-      rw [ha] at hvs'
-      simp only [Option.some.injEq] at hvs'
-      subst hvs'
+      obtain ⟨k, hk, rfl⟩ := succSymOk_holds P ha hvs' hsd
+      simp only [Sym.Holds, STerm.den] at hws hn
       rw [hws] at hn
       cases hxs : w.asArr with
       | none => simp [hxs] at hn
@@ -672,23 +1171,143 @@ theorem wf_ind {α : Type} (μ : α → Nat) {Q : α → Prop}
 
 /-! ## The join stack -/
 
+/-- Whether a list of jump arguments satisfies a non-recursive entry's optional boolean guard. -/
+def GuardSat (σ : List Lvl) (g : Option (Nat × Bool × Lt)) (vs : List Val) : Prop :=
+  match g with
+  | none => True
+  | some (i, pol, f) =>
+    ∀ v k fs, vs[i]? = some v → (if pol then P.known.boolTrue else P.known.boolFalse) = some k →
+      v.asCtor P.known = some (k, fs) → f.Holds σ
+
 /-- What a jump to an entry may rely on: a charged entry ends on arguments of smaller measure
-than its level's, an uncharged one on any arguments. -/
+than its level's, an uncharged one on arguments satisfying its optional boolean guard under any
+future extension of `σ`. -/
 def EntryOk (σ : List Lvl) (a : AEntry) (e : JEntry) (rest : List JEntry) : Prop :=
   (a.charged = true → ∃ l, σ[a.lvl]? = some l ∧ l.params = a.params ∧ l.Ok ∧
       ∀ vs, mes a.rule vs < mes a.rule l.args → Ends fun k => jumpTo P k e rest vs) ∧
-    (a.charged = false → ∀ vs, Ends fun k => jumpTo P k e rest vs)
+    (a.charged = false → ∀ τ vs, GuardSat P (σ ++ τ) a.guard vs → Ends fun k => jumpTo P k e rest vs)
 
 def StackOk (σ : List Lvl) : List AEntry → List JEntry → Prop
   | [], [] => True
   | a :: AJ, e :: J => a.id = e.id ∧ EntryOk P σ a e J ∧ StackOk σ AJ J
   | _, _ => False
 
+private theorem pv_of_append {σ : List Lvl} {τ : List Lvl} {ℓ : Nat} {x : Var}
+    (hℓ : ℓ < σ.length) : pv (σ ++ τ) ℓ x = pv σ ℓ x := by
+  unfold pv
+  rw [List.getElem?_append_left hℓ]
+
+private theorem STerm.den_of_append {σ τ : List Lvl} :
+    ∀ {t : STerm}, t.lvlBelow σ.length = true → t.den (σ ++ τ) = t.den σ
+  | .param ℓ x, h => pv_of_append (of_decide_eq_true h)
+  | .succ ℓ x, h => by simp only [STerm.den, pv_of_append (of_decide_eq_true h)]
+  | .add ℓ x _, h => by simp only [STerm.den, pv_of_append (of_decide_eq_true h)]
+  | .size ℓ x, h => by simp only [STerm.den, pv_of_append (of_decide_eq_true h)]
+
+private theorem Lt.Holds.of_append {σ τ : List Lvl} :
+    ∀ {f : Lt}, f.lvlBelow σ.length = true → f.Holds (σ ++ τ) → f.Holds σ
+  | .lt ℓ x b, hb, h => by
+    simp only [Lt.lvlBelow, Bool.and_eq_true, decide_eq_true_eq] at hb
+    simpa only [Lt.Holds, pv_of_append hb.1, STerm.den_of_append hb.2] using h
+  | .ge2 ℓ x, hb, h => by
+    simp only [Lt.lvlBelow, decide_eq_true_eq] at hb
+    simpa only [Lt.Holds, pv_of_append hb] using h
+  | .mulCeilLt ℓ x c d, hb, h => by
+    simp only [Lt.lvlBelow, decide_eq_true_eq] at hb
+    simpa only [Lt.Holds, pv_of_append hb] using h
+
+private theorem GuardSat.of_append {σ τ : List Lvl} {g : Option (Nat × Bool × Lt)} {vs : List Val}
+    (hb : ∀ i pol f, g = some (i, pol, f) → f.lvlBelow σ.length = true)
+    (h : GuardSat P (σ ++ τ) g vs) : GuardSat P σ g vs := by
+  cases g with
+  | none => trivial
+  | some p =>
+    obtain ⟨i, pol, f⟩ := p
+    exact fun v k fs hv hkt hvc => Lt.Holds.of_append (hb i pol f rfl) (h v k fs hv hkt hvc)
+
 theorem EntryOk.append {σ : List Lvl} {a : AEntry} {e : JEntry} {rest : List JEntry}
     (τ : List Lvl) (h : EntryOk P σ a e rest) : EntryOk P (σ ++ τ) a e rest := by
-  refine ⟨fun hc => ?_, h.2⟩
-  obtain ⟨l, hl, h₁, h₂, h₃⟩ := h.1 hc
-  exact ⟨l, getElem?_append_of_some τ hl, h₁, h₂, h₃⟩
+  refine ⟨fun hc => ?_, fun hnc τ' vs hgs => ?_⟩
+  · obtain ⟨l, hl, h₁, h₂, h₃⟩ := h.1 hc
+    exact ⟨l, getElem?_append_of_some τ hl, h₁, h₂, h₃⟩
+  · exact h.2 hnc (τ ++ τ') vs (by rwa [← List.append_assoc])
+
+private theorem guardOk_sound {σ : List Lvl} {Γ : AEnv} {ρ : Env} {pf : List Lt}
+    (hΓ : EnvOk P σ Γ ρ) (hp : PathOk σ pf) {as : List Arg} {vs : List Val}
+    (hvs : evalArgs ρ as = some vs) {g : Option (Nat × Bool × Lt)}
+    (hg : guardOk P.known Γ pf as g = true) : GuardSat P σ g vs := by
+  cases g with
+  | none => trivial
+  | some p =>
+    obtain ⟨i, pol, f⟩ := p
+    simp only [guardOk, Bool.or_eq_true, List.contains_iff_mem] at hg
+    intro v k fs hv hkt hvc
+    rcases hg with hf | hsym
+    · exact hp f hf
+    · cases hs : argSym Γ as i with
+      | boolConst b =>
+        simp only [hs, symImpliesFact, beq_iff_eq] at hsym
+        subst hsym
+        obtain ⟨u, hu, hholds⟩ := argSym_holds P hΓ hvs hs (by simp)
+        rw [hv] at hu; cases hu
+        cases pol <;> simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+          Sym.Holds] at hkt hholds <;> exact absurd hvc (hholds k fs hkt)
+      | boolImpl p' f' =>
+        simp only [hs, symImpliesFact, Bool.and_eq_true, beq_iff_eq] at hsym
+        obtain ⟨rfl, rfl⟩ := hsym
+        obtain ⟨u, hu, hholds⟩ := argSym_holds P hΓ hvs hs (by simp)
+        rw [hv] at hu; cases hu
+        exact hholds k fs hkt hvc
+      | bltMulCeil ℓ x c d =>
+        simp only [hs, symImpliesFact, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+          bne_iff_ne] at hsym
+        obtain ⟨⟨⟨rfl, rfl⟩, hd⟩, hne⟩ := hsym
+        obtain ⟨u, hu, hholds⟩ := argSym_holds P hΓ hvs hs (by simp)
+        rw [hv] at hu; cases hu
+        obtain ⟨hd', a, h₁, h₂⟩ := hholds
+        simp only [↓reduceIte] at hkt
+        have hbf : P.known.boolFalse ≠ some k := fun hf => hne (hkt.trans hf.symm)
+        have hb := boolVal_false_of_asCtor P hkt hbf h₂ hvc
+        exact ⟨hd', a, h₁, of_decide_eq_true hb⟩
+      | bltConst ℓ x c =>
+        simp only [hs, symImpliesFact, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+          bne_iff_ne] at hsym
+        obtain ⟨⟨⟨hnpol, rfl⟩, hc⟩, hne⟩ := hsym
+        cases pol <;> simp at hnpol
+        obtain ⟨u, hu, hholds⟩ := argSym_holds P hΓ hvs hs (by simp)
+        rw [hv] at hu; cases hu
+        obtain ⟨a, h₁, h₂⟩ := hholds
+        simp only [Bool.false_eq_true, ↓reduceIte] at hkt
+        have hbt : P.known.boolTrue ≠ some k := fun ht => hne (ht.trans hkt.symm)
+        have hb := boolVal_true_of_asCtor P hkt hbt h₂ hvc
+        have hab := of_decide_eq_false hb
+        exact ⟨a, h₁, by omega⟩
+      | _ => simp [hs, symImpliesFact] at hsym
+
+private theorem envOk_bindGuard {σ : List Lvl} {Γ : AEnv} {ρ : Env} (hΓ : EnvOk P σ Γ ρ)
+    {ps : List Var} {vs : List Val} (hl : vs.length = ps.length) (hnd : ps.Nodup)
+    {g : Option (Nat × Bool × Lt)} (hgs : GuardSat P σ g vs) :
+    EnvOk P σ (bindGuard Γ ps g) (bindAll ρ ps vs) := by
+  cases g with
+  | none => exact hΓ.killAll P ps vs
+  | some q =>
+    obtain ⟨i, pol, f⟩ := q
+    simp only [bindGuard]
+    cases hp : ps[i]? with
+    | none => exact hΓ.killAll P ps vs
+    | some p =>
+      intro x v hx
+      by_cases hxp : x = p
+      · subst hxp
+        rw [symOf_insert]
+        simp only [↓reduceIte]
+        have hget := bindAll_get_mem (ρ := ρ) hnd hl.symm hp
+        rw [hx] at hget
+        intro k fs hkt hvc
+        exact hgs v k fs hget.symm hkt hvc
+      · rw [symOf_insert]
+        simp only [hxp, ↓reduceIte]
+        exact hΓ.killAll P ps vs x v hx
 
 theorem StackOk.append {σ : List Lvl} (τ : List Lvl) :
     ∀ {AJ : List AEntry} {J : List JEntry}, StackOk P σ AJ J → StackOk P (σ ++ τ) AJ J
@@ -821,7 +1440,7 @@ theorem walk_ends : ∀ (n : Nat) (c : Code), c.size ≤ n → ∀ (lvl : Nat) (
           refine ends_congr (r' := fun k => eval P k (ρ.insert x v) J c')
             (fun k => by simp only [Result.bind]) ?_
           exact ih c' hc' lvl σ _ pf AJ _ J h0 hlen hw.2
-            (hΓ.insert P x (absRhs_holds P hΓ hv)) hp hJ
+            (hΓ.insert P x (hK ▸ absRhs_holds P hΓ hv)) hp hJ
         | timeout => exact absurd hv (evalRhs_ne_timeout P ρ r)
         | resource e => exact ends_of fun _ => by simp [Result.bind]
         | trap => exact ends_of fun _ => by simp [Result.bind]
@@ -833,11 +1452,28 @@ theorem walk_ends : ∀ (n : Nat) (c : Code), c.size ≤ n → ∀ (lvl : Nat) (
       cases r with
       | false =>
         simp only [walk, Bool.false_eq_true, ↓reduceIte, List.append_eq_nil_iff] at hw
-        refine ih c' hc' lvl σ Γ pf _ ρ _ h0 hlen hw.2 hΓ hp ⟨rfl, ⟨nofun, fun _ vs => ?_⟩, hJ⟩
+        refine ih c' hc' lvl σ Γ pf _ ρ _ h0 hlen hw.2 hΓ hp ⟨rfl, ⟨nofun, fun _ τ vs hgs => ?_⟩, hJ⟩
         by_cases hl : vs.length = ps.length
         · refine ends_congr (r' := fun k => eval P k (bindAll ρ ps vs) J b)
             (fun k => by unfold jumpTo JEntry.after; simp [hl]) ?_
-          exact ih b hb lvl σ _ pf AJ _ J h0 hlen hw.1 (hΓ.killAll P ps vs) hp hJ
+          by_cases hnd : ps.Nodup
+          · simp only [hnd, ↓reduceIte] at hw hgs ⊢
+            cases hcg : C.cert.jpGuardOf C.self j with
+            | none =>
+              simp only [hcg] at hw hgs
+              exact ih b hb lvl σ _ pf AJ _ J h0 hlen hw.1 (hΓ.killAll P ps vs) hp hJ
+            | some q =>
+              obtain ⟨gi, gp, gf⟩ := q
+              by_cases hlb : gf.lvlBelow lvl = true
+              · simp only [hcg, hlb, ↓reduceIte] at hw hgs
+                have hgs' : GuardSat P σ (some (gi, gp, gf)) vs :=
+                  GuardSat.of_append P (fun _ _ _ heq => by cases heq; rwa [hlen]) hgs
+                exact ih b hb lvl σ _ pf AJ _ J h0 hlen hw.1
+                  (envOk_bindGuard P hΓ hl hnd hgs') hp hJ
+              · simp only [hcg, hlb, Bool.false_eq_true, ↓reduceIte] at hw hgs
+                exact ih b hb lvl σ _ pf AJ _ J h0 hlen hw.1 (hΓ.killAll P ps vs) hp hJ
+          · simp only [hnd, ↓reduceIte] at hw hgs ⊢
+            exact ih b hb lvl σ _ pf AJ _ J h0 hlen hw.1 (hΓ.killAll P ps vs) hp hJ
         · exact ends_of fun k => by unfold jumpTo; simp [hl]
       | true =>
         simp only [walk, ↓reduceIte, List.append_eq_nil_iff] at hw
@@ -876,7 +1512,7 @@ theorem walk_ends : ∀ (n : Nat) (c : Code), c.size ≤ n → ∀ (lvl : Nat) (
               rw [jumpTo_charge P k ue rfl]
               exact hk
           · exact ends_of fun k => by unfold jumpTo; simp [ue, hl]
-        exact ih c' hc' lvl σ Γ pf _ ρ _ h0 hlen hwk hΓ hp ⟨rfl, ⟨nofun, fun _ => key⟩, hJ⟩
+        exact ih c' hc' lvl σ Γ pf _ ρ _ h0 hlen hwk hΓ hp ⟨rfl, ⟨nofun, fun _ _ vs _ => key vs⟩, hJ⟩
     | jmp j as =>
       refine ends_congr (fun k => eval_jmp P k ρ J j as) ?_
       have hl := StackOk.lookup P j hJ
@@ -893,7 +1529,14 @@ theorem walk_ends : ∀ (n : Nat) (c : Code), c.size ≤ n → ∀ (lvl : Nat) (
         cases hpe
         refine ends_ofOption_bind _ fun vs hvs => ?_
         cases hc : a.charged with
-        | false => exact he.2 hc vs
+        | false =>
+          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hw
+          split at hw
+          · next hg =>
+            have hgs : GuardSat P (σ ++ []) a.guard vs := by
+              simpa only [List.append_nil] using guardOk_sound P hΓ hp hvs (hK ▸ hg)
+            exact he.2 hc [] vs hgs
+          · cases hw
         | true =>
           simp only [hc, ↓reduceIte] at hw
           obtain ⟨l, hσ, hpar, hok, hall⟩ := he.1 hc

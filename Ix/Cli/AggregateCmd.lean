@@ -8,7 +8,8 @@ public import Ix.Cli.Options
 /-! # `ix aggregate`: Recursive Proof Aggregation CLI
 
 Folds shard proofs (`--ixe E --ixes M <shard-proof>...`) or `.ixc` catalog member roots
-(`--ixc <cat.ixc> <member-root>...`) into one recursive Protocol `v6` aggregate root (`IXAGGR2`). -/
+(`--ixc <cat.ixc> <member-root>...`) into one recursive Pure Protocol `v7` aggregate root
+(`Fp^5` + `BLAKE2b-512`, `mla=4, lfp=8` contractive recursion, `F9 00` / `IXV7AG0\0`). -/
 
 public section
 

@@ -115,10 +115,12 @@ def sbbSem (width : Width) : SemIn → Except SemFault SemOut
   | _ => .ok { results := [] }
 
 /-- Bit-scan-reverse (`bsr`): index of the most significant set bit (`log2`)
-of `src` when nonzero (`ZF = 0`). When `src = 0`, Intel SDM leaves the
-destination register undefined; the local model rejects `src = 0` with a
-semantic fault (`bsrSafe` requires `src ≠ 0`), matching `Lir.Rhs.eval` where
-`.bsr64 0` is stuck. -/
+of `src` when nonzero (`ZF = 0`, `CF`/`SF`/`OF` undefined). When `src = 0`,
+Intel SDM Vol. 2A leaves the destination register and `CF`/`PF`/`AF`/`SF`/`OF`
+architecturally undefined (with `ZF = 1`, no hardware exception); `IxCC`
+deliberately enforces `bsrSafe` (`src ≠ 0`) by raising `.undefinedCondition .eq`
+instead of promising `dst = oldDst` across Intel/AMD silicon, matching
+`Lir.Rhs.eval` where `.bsr64 0` is stuck (`ROW [273] bsr w64 RM`). -/
 def bsrSem (width : Width) : SemIn → Except SemFault SemOut
   | ⟨[_, src], _⟩ =>
       let v := (width.truncate src).toNat

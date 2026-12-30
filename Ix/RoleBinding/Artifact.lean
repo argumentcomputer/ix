@@ -3,6 +3,7 @@ module
 public import Ix.RoleBinding.Publication
 public import Ix.Ixon.Authenticated
 public import Ix.KernelCheck.Step
+public import Ix.KernelCheck.CachedEntryAnon
 public import IxCK.Kernel.Admission.UserAxioms
 public import Ix.RoleBinding.RecordDecoding
 
@@ -528,13 +529,14 @@ def checkFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     match w.prepared.admitPins pins with
     | .error e => .error e
     | .ok () =>
-      match hcheck : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold with
+      match hcheck : Ix.KernelCheck.CachedEntryAnon.checkDeclsVerifiedAnon w.evidence w.declarations limits.fold with
       | .error (e, i) => .error (.admission (.kernel e i))
       | .ok target =>
+        have hcheck' : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold = .ok target := hcheck
         have checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash w.prepared.binding
             w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup = .ok target := by
           unfold Ix.Kernel.Admission.checkBytesWith
-          simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck]
+          simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck']
         .ok ⟨w.prepared, target, w.preparedFrom, checked⟩
 
 def check (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
@@ -566,13 +568,14 @@ def checkAtFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     match w.prepared.admitPins pins with
     | .error e => .error e
     | .ok () =>
-      match hcheck : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold with
+      match hcheck : Ix.KernelCheck.CachedEntryAnon.checkDeclsVerifiedAnon w.evidence w.declarations limits.fold with
       | .error (e, i) => .error (.admission (.kernel e i))
       | .ok target =>
+        have hcheck' : Ix.Kernel.Cached.checkDecls .verified w.evidence w.declarations limits.fold = .ok target := hcheck
         have checked : Ix.Kernel.Admission.checkBytesWith Address.admissionHash w.prepared.binding
             w.prepared.pre limits w.prepared.records w.prepared.blobs w.prepared.hints.lookup = .ok target := by
           unfold Ix.Kernel.Admission.checkBytesWith
-          simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck]
+          simp only [bind, Except.bind, Except.mapError, w.preparedWith, hcheck']
         .ok ⟨w.prepared, target, w.preparedFrom, checked⟩
 
 def checkAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (order : Array Address)

@@ -41,7 +41,7 @@ reading under the record's binder plan at the constructor's root, with the const
 parameters renamed to positions. -/
 theorem stagedCtorLoads_of_block_raw {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ())
     {c : Core.Ctx} {cs_root : List (Call F)} (hgood : Core.Good c cs_root)
-    {b₀ : Bytes.Address} {cb : Ixon.Constant} {ind : Ixon.Inductive}
+    {b₀ : Address64} {cb : Ixon.Constant} {ind : Ixon.Inductive}
     (hblock : recordOf c.E (Core.ixAddr b₀) = some cb) (hmuts : cb.info = .muts #[.indc ind])
     (hsafe : ∀ ct ∈ ind.ctors.toList, ct.isUnsafe = false)
     (hcount : ind.ctors.size < 72057594037927936)
@@ -57,7 +57,7 @@ theorem stagedCtorLoads_of_block_raw {t : Ix.Kernel.RoleTable} (ht : t.check = .
     (hslots : ∀ j < ind.ctors.size, ∃ (bp ptr : SourceValue F) (h h' : Heap F)
       (cs : List (Call F)),
       ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
-      (∀ cl ∈ cs, cl ∈ cs_root) ∧ Bytes.RepAddressRef Core.addrTy h b₀ bp) :
+      (∀ cl ∈ cs, cl ∈ cs_root) ∧ RepAddress64Ref Core.addrTy h b₀ bp) :
     ∃ (ctorsA : List (Ix.Kernel.ConstantVal .anon × Nat))
       (rawTypes : List (Ix.Kernel.Expr .anon)),
       (∀ j cv, ctors[j]? = some cv → ∃ (ct : Ixon.Constructor) (ty' : Ix.Kernel.Expr .anon),
@@ -328,9 +328,9 @@ theorem ctorOuts_of_member_raw {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
             Nat) : F) + 1 + ((j : Nat) : F)) ct.typ c.1.type = some R' ∧
         rawTypes[j]? = some (Core.posOf (List.range ct.lvls.toNat) R')) ∧
       (∀ j < ind.ctors.size, ∃ (bp ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-        (b : Bytes.Address),
+        (b : Address64),
         ObsFn Core.W "Ingress::get_ci_cprj" [bp, .field 0, .field (j : F)] h ptr h' cs ∧
-        (∀ cl ∈ cs, cl ∈ calls) ∧ Bytes.RepAddressRef Core.addrTy h b bp ∧ Core.ixAddr b = B) := by
+        (∀ cl ∈ cs, cl ∈ calls) ∧ RepAddress64Ref Core.addrTy h b bp ∧ Core.ixAddr b = B) := by
   have hbound : Bounded calls := (hst.good env none).2
   have htwf : t.wf = true := hinv.tableWf
   have hgood : Core.Good ⟨E, env, t, some n⟩ calls := hst.good env (some n)
@@ -469,15 +469,15 @@ theorem ctorOuts_of_member_raw {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     obtain ⟨before, result, after, children, obs, hne, hext, -, hsubc⟩ := modeled
     exact hne (hnat blkPtr result before after children b obs
       (fun cl hcl => hsub_chk cl (hsubc cl hcl))
-      (Bytes.repAddressRef_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
+      (repAddress64Ref_heapMono₂ Core.addrTy hext hb_rep) hb_eq)
   obtain ⟨native⟩ := hnative
   obtain ⟨shape⟩ := Decl.native_shape_calls native.observed native.subset
   have e_sort : Heap.Extends m_chk native.before := native.initialToShape
   have e_ctor : Heap.Extends m_chk shape.ctorBefore :=
     native.initialToShape.trans shape.initial_to_ctors
   have ctorRun₀ := shape.ctorRun
-  have hbRepCtor : Bytes.RepAddressRef Core.addrTy shape.ctorBefore b blkPtr :=
-    Bytes.repAddressRef_heapMono₂ Core.addrTy e_ctor hb_rep
+  have hbRepCtor : RepAddress64Ref Core.addrTy shape.ctorBefore b blkPtr :=
+    repAddress64Ref_heapMono₂ Core.addrTy e_ctor hb_rep
   have hblockB : recordOf E (Core.ixAddr b) = some cb := by
     rw [hb_eq]
     exact hblockE
@@ -870,7 +870,7 @@ theorem ctorOuts_of_member_raw {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
   exact Decl.check_positivity_later_spec (c := Ingress.traceRecordCtx ⟨E, env, t, some n⟩ cs_chk)
     (by rw [hnP]; omega) (hraw_at env).2 (hraw_at env).1 (hg_chk.sub hsub2)
     (Ingress.traceRecordCtx_coverage _ hsub2) hcty hout_j.noProj hstR hstA
-    (Bytes.repAddressRef_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
+    (repAddress64Ref_heapMono₂ Core.addrTy (ev_load.heap_extends.trans e12) hbp) ev_pos
     i hi hmen
 
 end IxVM.Refinement.Typing

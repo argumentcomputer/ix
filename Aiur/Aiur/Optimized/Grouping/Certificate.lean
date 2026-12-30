@@ -202,8 +202,12 @@ def Layout.backSimpMap (g : Layout F) (mode : Option Nat) : Std.HashMap Nat (Pol
   let baseB := g.baseBindings mode
   let baseMap : Std.HashMap Nat (Polynomial F) := replacementMap baseB
   let baseFn : Nat → Polynomial F := fun v => baseMap.getD v (.var v)
-  let backB := g.members.flatMap fun m => m.writes.map fun (column, value) =>
-    (column, if mode = some m.selector then substSimpPre baseFn value else .const 0)
+  let backB := g.members.flatMap fun m =>
+    (m.writes.map fun (column, value) =>
+      (column, if mode = some m.selector then substSimpPre baseFn value else .const 0)) ++
+    (if mode = some m.selector then
+       m.sharedWrites.map fun (column, value) => (column, substSimpPre baseFn value)
+     else [])
   replacementMap (backB ++ baseB)
 
 theorem Layout.backSimpMap_eq (g : Layout F) (mode : Option Nat) (v : Nat) :
@@ -223,21 +227,35 @@ theorem Layout.backSimpMap_eq (g : Layout F) (mode : Option Nat) (v : Nat) :
     unfold Layout.base
     rw [replacementMap_getD_eq, replacement_simplify_of_all hbaseAtom]
   have hbackB :
-      (g.members.flatMap fun m => m.writes.map fun (column, value) =>
-        (column, if mode = some m.selector then
-          substSimpPre (fun u => (replacementMap (g.baseBindings mode)).getD u (.var u)) value
-        else .const 0)) =
+      (g.members.flatMap fun m =>
+        (m.writes.map fun (column, value) =>
+          (column, if mode = some m.selector then
+            substSimpPre (fun u => (replacementMap (g.baseBindings mode)).getD u (.var u)) value
+          else .const 0)) ++
+        (if mode = some m.selector then
+           m.sharedWrites.map fun (column, value) =>
+             (column, substSimpPre (fun u => (replacementMap (g.baseBindings mode)).getD u (.var u)) value)
+         else [])) =
       (g.backBindings mode).map (fun (k, p) => (k, p.simplify)) := by
     unfold Layout.backBindings
     rw [List.map_flatMap]
     congr 1; funext m
-    rw [List.map_map]
-    congr 1; funext w
-    rcases w with ⟨col, val⟩
-    dsimp only [Function.comp_def]
-    split
-    · rw [substSimpPre_eq hbaseFn]
-    · rfl
+    rw [List.map_append]
+    congr 1
+    · rw [List.map_map]
+      congr 1; funext w
+      rcases w with ⟨col, val⟩
+      dsimp only [Function.comp_def]
+      split
+      · rw [substSimpPre_eq hbaseFn]
+      · rfl
+    · split
+      · rw [List.map_map]
+        congr 1; funext w
+        rcases w with ⟨col, val⟩
+        dsimp only [Function.comp_def]
+        rw [substSimpPre_eq hbaseFn]
+      · rfl
   have hbaseMapEq : g.baseBindings mode = (g.baseBindings mode).map (fun (k, p) => (k, p.simplify)) := by
     symm
     have go : ∀ (xs : List (Nat × Polynomial F)), (∀ b ∈ xs, b.2.simplify = b.2) →
@@ -276,7 +294,7 @@ def Member.embeddingSimpTable (m : Member F) : EmbeddingTable F :=
   let baseFn : Nat → Polynomial F :=
     fun col => if colSet.contains col then origMap.getD col (.var col) else .const 0
   let writesMap : Std.HashMap Nat (Polynomial F) :=
-    replacementMap (m.writes.map fun (col, val) => (col, substSimpPre baseFn val))
+    replacementMap ((m.writes ++ m.sharedWrites).map fun (col, val) => (col, substSimpPre baseFn val))
   { colSet, origMap, writesMap }
 
 theorem Member.embeddingSimpTable_eq (m : Member F) (v : Nat) :
@@ -312,9 +330,9 @@ theorem Member.embeddingSimpTable_eq (m : Member F) (v : Nat) :
     · exact (replacement_simplify_of_all horigAtom col).symm
     · rfl
   have hfind :
-      ((m.writes.map fun (col, val) => (col, substSimpPre baseFn val)).find? (fun b => b.1 == v)).map Prod.snd =
-      ((m.writes.map fun (col, val) => (col, val.subst baseOrig)).find? (fun b => b.1 == v)).map (fun b => b.2.simplify) := by
-    induction m.writes with
+      (((m.writes ++ m.sharedWrites).map fun (col, val) => (col, substSimpPre baseFn val)).find? (fun b => b.1 == v)).map Prod.snd =
+      (((m.writes ++ m.sharedWrites).map fun (col, val) => (col, val.subst baseOrig)).find? (fun b => b.1 == v)).map (fun b => b.2.simplify) := by
+    induction (m.writes ++ m.sharedWrites) with
     | nil => rfl
     | cons w rest ih =>
         rcases w with ⟨col, val⟩
@@ -326,13 +344,13 @@ theorem Member.embeddingSimpTable_eq (m : Member F) (v : Nat) :
         · have h1 : (col == v) = false := beq_false_of_ne hcv
           simp only [h1]
           exact ih
-  change (match (replacementMap (m.writes.map fun (w : Nat × Polynomial F) => (w.1, substSimpPre baseFn w.2)))[v]? with
+  change (match (replacementMap ((m.writes ++ m.sharedWrites).map fun (w : Nat × Polynomial F) => (w.1, substSimpPre baseFn w.2)))[v]? with
     | some p => p | none => baseFn v) =
-    (match (m.writes.map fun (w : Nat × Polynomial F) => (w.1, Polynomial.subst baseOrig w.2)).find?
+    (match ((m.writes ++ m.sharedWrites).map fun (w : Nat × Polynomial F) => (w.1, Polynomial.subst baseOrig w.2)).find?
       (fun b : Nat × Polynomial F => b.1 == v) with
     | some w => w.2 | none => baseOrig v).simplify
   rw [replacementMap_getElem?_eq, hfind]
-  cases hf : (m.writes.map fun (w : Nat × Polynomial F) => (w.1, Polynomial.subst baseOrig w.2)).find?
+  cases hf : ((m.writes ++ m.sharedWrites).map fun (w : Nat × Polynomial F) => (w.1, Polynomial.subst baseOrig w.2)).find?
       (fun b : Nat × Polynomial F => b.1 == v) with
   | none => exact hbaseSimp v
   | some w => rfl
@@ -760,8 +778,11 @@ structure Certificate (sources : List (Chip F)) (g : Layout F) : Prop where
     m.PayloadCheck g (g.back (some m.selector)) m.project
   extend_payload : ∀ m ∈ g.members,
     m.PayloadCheck g m.embedding (fun v => .var v)
-  extend_constraints : ∀ m ∈ g.members, ∀ p ∈ g.constraints,
+  extend_constraints : ∀ m ∈ g.members, ∀ p ∈ g.coreConstraints,
     Implied m.origin.constraints (p.subst m.embedding)
+  shared_bools : ∀ m ∈ g.members, ∀ c ∈ g.sharedBoolCols,
+    (m.embedding c).Identical (.const 0) ∨
+      (ExclCtx.ofConstraints m.origin.constraints).isBool (m.embedding c).simplify = true
   extend_selectors : ∀ m ∈ g.members, ∀ n ∈ g.members,
     (m.embedding n.selector).Identical (.const (selected (some m.selector) n))
   extend_activation : ∀ m ∈ g.members,
@@ -870,7 +891,9 @@ def payloadCheckDecidableFast (g : Layout F) (m : Member F)
       (substSimpPre_payload_identical hleft hright (g.view m) (ofChip m.origin)).symm
 
 instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sources g) := by
-  let gcs := g.constraints
+  let gcs := g.coreConstraints
+  let gcsAll := g.constraints
+  let hasSharedBools := !g.sharedBoolCols.isEmpty
   letI (m : Member F) : Decidable (
       m.Shape ∧
       m.name = m.origin.name ∧
@@ -879,6 +902,9 @@ instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sourc
       m.PayloadCheck g (g.back (some m.selector)) m.project ∧
       m.PayloadCheck g m.embedding (fun v => .var v) ∧
       (∀ p ∈ gcs, Implied m.origin.constraints (p.subst m.embedding)) ∧
+      (∀ c ∈ g.sharedBoolCols,
+        (m.embedding c).Identical (.const 0) ∨
+          (ExclCtx.ofConstraints m.origin.constraints).isBool (m.embedding c).simplify = true) ∧
       (∀ n ∈ g.members, (m.embedding n.selector).Identical (.const (selected (some m.selector) n))) ∧
       (g.activation.subst m.embedding).Identical (.const 1)) := by
     let backMap := g.backSimpMap (some m.selector)
@@ -888,7 +914,7 @@ instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sourc
     let projF : Nat → Polynomial F := m.project
     let idF : Nat → Polynomial F := fun v => .var v
     let ctxOpt : Option (ExclCtx F) :=
-      if m.hasCompacted then some (ExclCtx.ofConstraints m.origin.constraints) else none
+      if m.hasCompacted || hasSharedBools then some (ExclCtx.ofConstraints m.origin.constraints) else none
     have hctx : ∀ c, ctxOpt = some c → c = ExclCtx.ofConstraints m.origin.constraints := by
       intro c hc
       dsimp only [ctxOpt] at hc
@@ -902,6 +928,24 @@ instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sourc
       payloadCheckDecidableFast g m m.embedding idF embF idF m.embeddingSimpTable_eq (fun _ => rfl) ctxOpt hctx
     letI : Decidable (∀ p ∈ gcs, Implied m.origin.constraints (p.subst m.embedding)) :=
       allImpliedDecidableFast m.origin.constraints gcs m.embedding embF m.embeddingSimpTable_eq
+    letI : Decidable (∀ c ∈ g.sharedBoolCols,
+        (m.embedding c).Identical (.const 0) ∨
+          (ExclCtx.ofConstraints m.origin.constraints).isBool (m.embedding c).simplify = true) := by
+      cases hco : ctxOpt with
+      | some ctx =>
+          have hceq : ctx = ExclCtx.ofConstraints m.origin.constraints := hctx ctx hco
+          apply decidable_of_iff (g.sharedBoolCols.all (fun c =>
+            let ec := embF c
+            decide (ec = .const 0) || ctx.isBool ec) = true)
+          simp only [List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq, embF, embTbl,
+            Polynomial.Identical, Polynomial.normalForm, m.embeddingSimpTable_eq, Polynomial.simplify, hceq]
+      | none =>
+          have hempty : g.sharedBoolCols = [] := by
+            dsimp only [ctxOpt, hasSharedBools] at hco
+            cases hsb : g.sharedBoolCols.isEmpty with
+            | false => simp [hsb] at hco
+            | true => exact List.isEmpty_iff.mp hsb
+          exact isTrue (by simp [hempty])
     letI (n : Member F) : Decidable ((m.embedding n.selector).Identical (.const (selected (some m.selector) n))) :=
       decidable_of_iff (embF n.selector = .const (selected (some m.selector) n)) (by
         simp only [embF, embTbl, Polynomial.Identical, Polynomial.normalForm, m.embeddingSimpTable_eq, Polynomial.simplify])
@@ -909,7 +953,7 @@ instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sourc
       decidable_of_iff (substSimpPre embF g.activation = .const 1) (by
         simp only [embF, embTbl, Polynomial.Identical, Polynomial.normalForm, substSimpPre_eq m.embeddingSimpTable_eq, Polynomial.simplify])
     infer_instance
-  letI : Decidable (Satisfies gcs (fun _ => (0 : F))) := by
+  letI : Decidable (Satisfies gcsAll (fun _ => (0 : F))) := by
     unfold Satisfies Scalar.Circuit.Satisfies
     infer_instance
   apply decidable_of_iff ((g.members.map Member.origin = sources) ∧
@@ -921,9 +965,12 @@ instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sourc
       m.PayloadCheck g (g.back (some m.selector)) m.project ∧
       m.PayloadCheck g m.embedding (fun v => .var v) ∧
       (∀ p ∈ gcs, Implied m.origin.constraints (p.subst m.embedding)) ∧
+      (∀ c ∈ g.sharedBoolCols,
+        (m.embedding c).Identical (.const 0) ∨
+          (ExclCtx.ofConstraints m.origin.constraints).isBool (m.embedding c).simplify = true) ∧
       (∀ n ∈ g.members, (m.embedding n.selector).Identical (.const (selected (some m.selector) n))) ∧
       (g.activation.subst m.embedding).Identical (.const 1)) ∧
-    Satisfies gcs (fun _ => 0))
+    Satisfies gcsAll (fun _ => 0))
   constructor
   · rintro ⟨h0, hm, h10⟩
     exact ⟨h0,
@@ -935,13 +982,14 @@ instance (sources : List (Chip F)) (g : Layout F) : Decidable (Certificate sourc
       fun m h => (hm m h).2.2.2.2.2.1,
       fun m h => (hm m h).2.2.2.2.2.2.1,
       fun m h => (hm m h).2.2.2.2.2.2.2.1,
-      fun m h => (hm m h).2.2.2.2.2.2.2.2,
+      fun m h => (hm m h).2.2.2.2.2.2.2.2.1,
+      fun m h => (hm m h).2.2.2.2.2.2.2.2.2,
       h10⟩
   · intro h
     exact ⟨h.sources_eq, fun m hm =>
       ⟨h.shapes m hm, h.names m hm, h.formed m hm, h.unique m hm,
        h.project_payload m hm, h.extend_payload m hm, h.extend_constraints m hm,
-       h.extend_selectors m hm, h.extend_activation m hm⟩,
+       h.shared_bools m hm, h.extend_selectors m hm, h.extend_activation m hm⟩,
       h.zero_constraints⟩
 
 namespace Certificate
@@ -986,9 +1034,26 @@ theorem extend_valid (checked : Certificate sources g) (m : Member F) (hm : m �
     (a : Nat → F) (valid : m.origin.ValidAssignment rom a) :
     g.ValidRow rom (fun v => (m.embedding v).denote a) := by
   refine ⟨?_, ?_, ?_⟩
-  · intro p hp
-    have h := (checked.extend_constraints m hm p hp).sound a valid.1
-    simpa only [Polynomial.denote_subst] using h
+  · rw [g.constraints_iff]
+    intro p hp
+    rcases List.mem_append.mp hp with hcore | hbool
+    · have hcs : Satisfies g.coreConstraints (fun v => (m.embedding v).denote a) := by
+        intro q hq
+        have h := (checked.extend_constraints m hm q hq).sound a valid.1
+        simpa only [Polynomial.denote_subst] using h
+      exact (g.coreConstraints_iff _).mp hcs p hcore
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hbool
+      simp only [sharedBoolConstraint, Scalar.Circuit.ArithExpr.denote]
+      rcases checked.shared_bools m hm c hc with h0 | hb
+      · have hz : (m.embedding c).denote a = 0 := by
+          simpa [Scalar.Circuit.ArithExpr.denote] using h0.denote a
+        simp [hz]
+      · have h01 := (ExclCtx.ofConstraints m.origin.constraints).isBool_sound
+          (ExclCtx.ofConstraints_valid _) hb valid.1
+        simp only [Polynomial.denote_simplify] at h01
+        rcases h01 with h0 | h1
+        · simp [h0]
+        · simp [h1]
   · simpa only [Polynomial.denote_subst, Scalar.Circuit.ArithExpr.denote] using
       (checked.extend_activation m hm).denote a
   · intro n hn on

@@ -125,6 +125,130 @@ def ArrayPins.fixed : ArrayPins where
   byteArrayGetBang := some 0x16c6c06a0543ca6bf9bf931fb72c5ec1b9cceafe81e83441533a05fa52f83fc6
   byteArraySetBang := some 0x9b309d7b0333eff77b955b0bd4bc26d8a71b7cf9dca98316ae124db5359e9ed7
 
+/-- Companion Lean `v4.37.1` content addresses for `Array`, `ByteArray`, `String`, and `List`.
+Keeps `ArrayPins.fixed` untouched for committed `v4.34.1` fixtures until Wave 5B's atomic refreeze. -/
+def ArrayPins.v437 : ArrayPins :=
+  { ArrayPins.fixed with
+    stringType := some 0xd9619a6766d475be6e1ccd9ad65660411c5e94f17aa38543ae2512ca8d53e272
+    stringOfByteArray := some 0x35e2f4b1e4fb2f61fe2b50a185980c10107b7c72b6718ab3d55a5fc19cc3553b
+    stringToByteArray := some 0xf43d98f99fb78493f4e3c61d2714f542a060e4637ea2e5157098208111eb287e
+    listGetD := some 0x7c00a2103f463892cff5c8f755cf5e2599a43b8f387faee9f05f94786870e4e1
+    arrayOps :=
+      [ (.mk,                0xc356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2),
+        (.emptyWithCapacity, 0xd27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450),
+        (.size,              0x981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324),
+        (.getInternal,       0x82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725),
+        (.getD,              0xd113ca74b10aed4d7341b432bfaf635c4cfbe6e498dd37ad351b0201e6d526e4),
+        (.set,               0xf394ca56cbb965b9cbc3b67eff5664be10b244d8a1c3caf7595f8f4dfdfb172d),
+        (.setIfInBounds,     0xaa0b0ec1ae462f3cf56f7d46307fbf6d78d45b7325f1272f2e4a300305c58ec3),
+        (.push,              0xb5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1),
+        (.pop,               0xd0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe),
+        (.extract,           0xbe672ce5342d3c462670b43710cc941773f2d2d976609473e1851cace6c58ff9),
+        (.swap,              0xd048d648a302d2fd83238c3ffbd1abbcf0d09e20e0236f061b7253f275641d5b),
+        (.toLimbs,           0x00ddd744b95740c72e778e2189c7baf626cd5b055f6171dcdbd8c9c656574713),
+        (.ofLimbs,           0x1ccd6c726e75dcc90d6a7f57c6aa5cb17b5108f9f8e5736e7dfaa077de19387f) ]
+    byteArrayOps :=
+      [ (.emptyWithCapacity, 0x15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6),
+        (.size,              0xbbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb),
+        (.get,               0xa5e372f178b38320eb7b7f45cc4050c343127c7161c87b4de967023b0046fed1),
+        (.set,               0x6ae6e5aa2eebff6b292db228cba24b3604b333b78b55a4bb50d9a96b97c9267a),
+        (.push,              0x1470babb7696bcd82315672578fcf74412b3e539884e0b1b0ebb5250805a8c9e),
+        (.extract,           0xeb4218522b220986f65321ec2dd8821298e895ac1c53a8f9bad30555a258f6a6),
+        (.copySlice,         0xd89fc704cc51702867c48f40707e213fc37964a314e1c1a6411e03927ae46216) ]
+    stringOps :=
+      [ (.ofByteArray,       0x35e2f4b1e4fb2f61fe2b50a185980c10107b7c72b6718ab3d55a5fc19cc3553b),
+        (.toByteArray,       0xf43d98f99fb78493f4e3c61d2714f542a060e4637ea2e5157098208111eb287e),
+        (.utf8ByteSize,      0x8b9fe10d4c1db6bc6cbe23e43524e90d9e90163de96c5d1ecb624e43509811c0),
+        (.getUTF8Byte,       0x9c4d21f058392df77c4df053d689eb6384efe99fd21632b6d8e739e23da32b34),
+        (.push,              0x51096b3c51e8f1d25d00a826a7bbbd5e4a51f4fc94e4b7e94667283d777ddfde),
+        (.append,            0x807fb1cfd18815263994cdc7d5b2631ab7dfe1974ffc3bb3d89dfec3f1d39bb5) ]
+    arrayUset := some 0x88d54b9394058937b209899efc10d4e30295bf2e74a722ac12c957c2417d5436
+    arraySetBang := some 0x047efe90d38a34477b83017060debf075a6d1ed48bfd9f268466c1af072e1e7f
+    arraySwapIfInBounds := some 0xae36686fc67f667c96307972b783a2c5097379f477943cacb34b2069b9c4cf09
+    byteArrayUget := some 0x833f59ddfd71e50e647e11a59d43aba086846b4ce114d6eaf44d8c280dd17c3f
+    byteArrayUset := some 0x75664815ac8394eb4525ee20ee7e359cb6d1a78bf1828e3bfb67a1183abb9f8d
+    byteArrayGetBang := some 0x2dfde0fe705bb3789ba32d60a980ec9e52c041125543c70bf2def957f22faa3b
+    byteArraySetBang := some 0xd4ff422c7dc9cb2acadfed5d1c3bd75b36e83be3456fb7086f2bada23c9ffef5 }
+
+/-- Companion 64-byte `B2M16` Lean `v4.37.1` content addresses for `Array`, `ByteArray`, `String`,
+and `List`. Keeps `ArrayPins.fixed` and `ArrayPins.v437` untouched for legacy 32-byte fixtures. -/
+def ArrayPins.v437B2M16 : ArrayPins where
+  arrayType := some 0xe0b5e2bfa60f836bc3b17fa2bcc010afdbe8403c6eea5183bb0eed86deb7e839e6f57aa9feda364f0ef6116fb373f84d04d3ea0154dff6825cb4d4dd2ed882c4
+  arrayMk := some 0xa1aef58d858770bc705d5c08dae726e7e489251d6c956979df9a2aeead64c725efc1a1cb117a56715da008d7382a6893a4505ad48df38a1ca58e41ae1335f048
+  arrayToList := some 0xa903bb24ace4b4c0f132ecc2748b7f53acbe9c73e9b5142b2256750b684c7d3a0219d7d19812d4365f1c9c1297847ab0a20cecca1d8d471551ccfec64e1415a4
+  byteArrayType := some 0xce769ca471c5c25934ec695ce0a91816f40b712ad61a4cb18d687100bd566bd72ba0dda2844888fe160d1f10df70b88a6f838f425fc37eaec67f1fb1030909de
+  byteArrayMk := some 0x136a6c123ace9e362ff839fc5f595e83fe269364b74ef6e47ccaf826fd388d3b057597ba8d9742672f1c7638edd91c62c9198fed4320efe8a28b8951efe5baa7
+  byteArrayData := some 0xb9e1b3d3e5f17f12336a318b363183cd5401b5104ef6a4c557dacc9dd7a4339332775e34bff7578d4f1e3d1419f276cfb51d8b064459d47525fc99d6dde89afa
+  stringType := some 0x45db2cbdde64532cda3dbd0b1bf97d3bfb4f0806cf8cc54454bd5cdb7164caf428fbf961cd3dda135c7454ff1f7bdf397878458e7d3593c6b9f06eada72ba178
+  stringOfByteArray := some 0x60ed603f5bef19d00fae58ac98e09fed92b6fe4f868e7d8066ae67206b7258818be74ef145b8461c06d6856616fa6277e0ce90b7945a77041cd03ec9ced6ecfe
+  stringToByteArray := some 0x910d28b3224571c8f222829c0cdf3f8c9ae3e0d7646b3b858053a569457a74f4ad73c4d36126ec203a1745e717c46d90205d710d4f1b0605c5287fdc34cdc6e1
+  listType := some 0x082deaaf9c2459b48965c30918dd80e66929bcaf25cb1228f98f03bdcd0735cf72cc4d7485bf503fea19b8f0c303626873297196676f6225cc7beb2a8683b664
+  listNil := some 0xe5e1a5847bc46e0c3fe237af235765ceb34c4f3ea931eae5dabb2b690844fe3582e3caab7265efa6b6ff49fd6f5340b540c061305829b69effe1a42e34d36a9d
+  listCons := some 0xf8d0f1f511e15e10731870746486960378c624d2218b3180a388e071fd5b8a35f1428f385b9da464e5bb7f3ca681e416f2fae8daad6dda26511d133a57e88c80
+  listLength := some 0xf75d29a81434ec608aa8d6e76ed335602e07907908ce6c44e974cbe9f388a404832296e595279c5a8f7cc5801b3fb244beb2149f6e1de3a03ea4707d23f229e4
+  listConcat := some 0x93c42650b7ddb9f3296787e72737f30ea2129157711b8ad7542438538ce6d636a9b402f147999c88c8d3e2fabfcfd38a8cfd4c0dc83f48dae06683c48e78cc95
+  listDropLast := some 0x318fbe15ca58ada85c10c4d7b698b2732aa54f685966e3be7541ee41265422284c05c0192fa7f646be9608528ff51e61b38a749988573b2c420faa3edcb1fd49
+  listSet := some 0x8424a9775425344acce47d94ca9ba3d28887fb4759f8364e2bcaa148b3b46a289420a510204598e8d5b2b909cf4e6f39fece09b5a3477d25154c1610bf1b48e8
+  listGetD := some 0x2f7e6e5ad2f72a66e9a68970e1613630c6084caa0bb1404b756527fee82e4f16deca19ba7fbcab46274ecad932b4b338c7514b122461b1ddb29df3bb479127c5
+  uint8Type := some 0x32d1118f4c6c9c3ce820d83dbae1d308b2c4a9e48a52fd0c8d93d575db38ea9222888adaf5d309f706d43a783db87408954750b8c6ec90161be32247b238a44c
+  uint64Type := some 0xd08fb99377e832ad6b38f3b1c26fb1836fddf7aa7e29ebc42f814777778cca4bbc94204741bdbf307a6f7a7b1e430525507e0a81924ff42a243d64f0e267bd5f
+  arrayOps :=
+    [ (.mk,                0xa1aef58d858770bc705d5c08dae726e7e489251d6c956979df9a2aeead64c725efc1a1cb117a56715da008d7382a6893a4505ad48df38a1ca58e41ae1335f048),
+      (.emptyWithCapacity, 0x1fe960cf26a0f4a2577f66cf2b5df15cb351d24dfb08d5c560f9ff53f6533ec7116b3a370e96a77b3bad916fc85ff2e259b4fc484d96742e5bec1085d4ee4327),
+      (.size,              0xbc858f88fc3968b95b0de1e80f91141a1ef68a06864d2e9816d4a66b0c11ec96f5d113418d599a9aa5192b1b7ac9c5bef7255e7db2c565075c5aced160d605d6),
+      (.getInternal,       0x255572f0c7e63754794805783dec735e63b0e272ccd55f0106673d2d7e52bbb3ca95d0bf4bc0425c7c003ca20503ac81c7664a6cc5304a3ab11b0c8e23302471),
+      (.getD,              0x26002db4d2453a3952bd2148cf0449e11714550437346a46c8f4388c37b54b53ee84ea7bbf956c33c0d7a138a67217e63f1313235b67404878a9f29120dcae2e),
+      (.set,               0x636e07b45b0c1b9ec2e17274ef7d551f9a6c95a1d1ea2ab666c20c65227901f901b9a5dd002ad82be5bffc8d0f907f1521699a6b3c50b353bfc2d22ba06d7829),
+      (.setIfInBounds,     0x45e0b0abc677a47b29ebc1364f5a9ef7d7c13ae34cddd4172a11fc24743db301c347814fe29a39e8c43e25c70f33c02587a048cb81d2e4bf8b869ce080970a0d),
+      (.push,              0x63dc7124049aba9db417677235e979d3ac937685f411dacffe88164c09a7580ece6b8486cf49e3b586f33e166ac6d7443c74759c5ad35141a6cb95e01409f07f),
+      (.pop,               0x8529618102d6c17882271771558c81c8453e42c59ed05b1d3db7b447b5d30aa5c8839e64f96418420d261897bf755d115653e10b89edaad295a237426b8a5cef),
+      (.extract,           0x9b953da05bc47db41626143728a75faf1820e8d3dd1cfcc79404e5bc411dcfa6814c29759e93fac29b9de699dbf10841bb8c040f61c6a47dacab6613176a3f49),
+      (.swap,              0xd249dd851e87f2be0e53fea7a186f87e4b005b7a91bf0ee9f299331a060cd6d89cb227edb0450e30d63378703b8b1e442dd85269b7fd36351ea44543b3afb362),
+      (.toLimbs,           0xdf8cade7810c44f1b5fcc8238bc790a351fce0008cddaaacfe77107bc0d5782ae92459f2f94292dd20cc6a03f8048a4852bed26e67caf3a265493753071e122a),
+      (.ofLimbs,           0x2d6e67d377f9ba6587825067458b01768a8094fd8bbfdc28b184ac2e142243041e5b5f87e1dfc9dffd2941e4dcbf7086459acafd8a961471e0809164777edd4f) ]
+  byteArrayOps :=
+    [ (.emptyWithCapacity, 0x048a8646d92e65fe115ab80c098979349dd77c0274868c0b2686bc5a2e990ebe2323ef0655e3c82a0e5a484a53b5551bca3772694f494571d734c26152349f48),
+      (.size,              0xdfca9b2c2692585eed11cee5fce371b9b90551217bcd70fca94e975e5255c890c7f90ef54c3fe304feba7a930e9aad8b6c031bbbb2706a130a6ab16aea4abdc9),
+      (.get,               0x6bf744fcc65907d791d5adcd945e637fb38d5cc2470b075f14b6229731f3c0945094d7fc019d50ae384c24ed2da87d229e012fe39550bac82661b197fc9ae0ec),
+      (.set,               0x57349f2cd81b43e187785031ccc3a78832da700595ee968b885fb6db207a09892d3a204ecf8d1f73f366ae30331b4ec40be1b4f60f161b2f2ae9ef3de4ce7994),
+      (.push,              0x85cb2f12e6d51721510d3245350d9a68034ed36838e730d75593c7fdcafd47123fbc57eb03324aeabe0fdd066b1b17291075bb071d7859de79f162ad9d777d0d),
+      (.extract,           0x2c1e50f5e992a9d9dfa43563e1799fba40c4558e0abf0d49f4914645009863d4a3297c9bf1314b175b95b6ecf5c5101e509e3505b6bfd3685cfdd70244853840),
+      (.copySlice,         0x999c2c672470772f85bb819e3c889551abf872a89466647201eb8bd2f454c9e46f4a3d8e7a5d2691eae840e459d428e7ab1f6c45de50b2a7f298c85d0e01d640) ]
+  stringOps :=
+    [ (.ofByteArray,       0x60ed603f5bef19d00fae58ac98e09fed92b6fe4f868e7d8066ae67206b7258818be74ef145b8461c06d6856616fa6277e0ce90b7945a77041cd03ec9ced6ecfe),
+      (.toByteArray,       0x910d28b3224571c8f222829c0cdf3f8c9ae3e0d7646b3b858053a569457a74f4ad73c4d36126ec203a1745e717c46d90205d710d4f1b0605c5287fdc34cdc6e1),
+      (.utf8ByteSize,      0x457ff0c8b07040ad739ec887ae8ca52c69da2d98b12621c46df3187733480686b319dc0aedfd7b8f20c8de3e5838281a86ace3c35327b915a94766f06b15d51e),
+      (.getUTF8Byte,       0xbb7093a9862f385a735741950c65d62783142fa0d2b9af43f1ac944a41b78c0705c2918bc1e1b602da361b3e745a0c552ce6923fe23166ac98337b1d100c5353),
+      (.push,              0xa65e3afa0faee73657b52af5f073aa102bab2e8b267dec7749f459166e17b5f3d204ded9f62a75b7133cca6105a7946cdac1941f6c0f7aa653bf8f6bca46783e),
+      (.append,            0x2bf92bb90aeea338086565ac1b237302350171469e935ab126174da4b5423d56afc3cdc6f2e2db365fbf77ee6754242d0bcc237fd35b06a356a3b7d70599a858) ]
+  arrayUget := some 0x8bcd54f7c5855e38a53ed90dfae106db140baee78c062efb237ddf85386dca694a5c60e4032b71ace6745e64e3449b17e2b2a54d64eaa699ffe3706c912f2e77
+  arrayUset := some 0x5a148f97f7ae3bac0111ac9cb4938083fae95c3fc40300ce4d005ba2a0296257a46b75a4b119cd6e7bd27dae3ad0d9d16eb912e7327002c4d27cd1ffafb0468f
+  arraySetBang := some 0x033dfef1b23f56c9b38108fab3bb9dc9109b7c592ddaf538cf54d1e68da06f1105b2248e447084f79ea1ab8da6a65387f4da747972a5062717d1f57e4bbffe72
+  arraySwapIfInBounds := some 0xa39d823ece20ae45ab2868db1c4480949ba7e795fd3f15fca73c1d1f00f1ed21108e91eda0ebaaa711fd7179b5ad495fb9e119223e32b43bf7c3e4c23afd5240
+  byteArrayEmpty := some 0x4f2111a47d6b5d5e0ef58deb73fa7d0ba7752dc5a54994da3ab01825844ce65141f1a35153a0cefe3c8f6fa476869dd1c54137eae9c9ba123a7970da8d8ff81f
+  byteArrayUget := some 0x505550d63b262f58861a9d03102c05cfd37fc1bceb07563639c053110763146d8dce764c6b2cbd2f890c851c9ed0eb35c6ebe6198a76196b203377c0db86613a
+  byteArrayUset := some 0xdb435805a22fa217dcb6c5ef98a06b0f8935174d6060f587a5d622ad8471b5223ba1dee8b0ff0119ffedc0e2c42777894cc505c58f5f7a4953f603618e1684b7
+  byteArrayGetBang := some 0xa7ed4dbf89b3529c57fa7ba9df564941a7707efcb63f6ba9f8b640c54534f2bbac7ce7ad8404662be4a3a963ac12fc7ade5bebc88348fb3a9984b447a880834f
+  byteArraySetBang := some 0x2245c5429bd15994ce5b353ebd2968805be4a387cd0822173f1dcf09edfcd638c92550f717d6ebeea2bd8bb83bda7c711fbd2f8be5e634630c74937714760be2
+
+/-- Whether `p` binds 64-byte `B2M16` Lean `v4.37.1` pins. -/
+def ArrayPins.isV437B2M16 (p : Program) : Bool :=
+  p.known.pins.decIsTrue == Pins.v437B2M16.decIsTrue ||
+  p.known.pins.decIsFalse == Pins.v437B2M16.decIsFalse ||
+  p.known.pins.wordOp? .w64 .ofNat == Pins.v437B2M16.wordOp? .w64 .ofNat
+
+/-- Whether `p` binds Lean `v4.37.1` pins (vs `v4.34.1` `Pins.fixed`). -/
+def ArrayPins.isV437 (p : Program) : Bool :=
+  p.known.pins.decIsTrue == Pins.v437.decIsTrue ||
+  p.known.pins.decIsFalse == Pins.v437.decIsFalse ||
+  p.known.pins.wordOp? .w64 .ofNat == Pins.v437.wordOp? .w64 .ofNat
+
+/-- Select `ArrayPins.v437B2M16`, `ArrayPins.v437`, or `ArrayPins.fixed` to match `p`'s pins. -/
+def ArrayPins.forProgram (p : Program) : ArrayPins :=
+  if ArrayPins.isV437B2M16 p then ArrayPins.v437B2M16
+  else if ArrayPins.isV437 p then ArrayPins.v437
+  else ArrayPins.fixed
+
 def ArrayPins.arrayOp? (pins : ArrayPins) (op : ArrayOp) : Option Nat :=
   (pins.arrayOps.find? (·.1 == op)).map (·.2)
 

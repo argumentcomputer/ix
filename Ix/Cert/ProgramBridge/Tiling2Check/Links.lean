@@ -20,7 +20,7 @@ rather than a link, so they can be evaluated before a link exists.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark (Fp)
 
 /-- `tilingCircuitSemB` on every narrow shard: circuit `k` against `S.circuit k`. -/

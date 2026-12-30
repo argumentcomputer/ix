@@ -52,7 +52,7 @@ set_option autoImplicit false
 
 namespace Scripts.CheckEp1ClaimPins
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open Ix.Cli
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Ep1Claim
@@ -93,8 +93,9 @@ def expectedHops : Nat := OuterCompiled.ep1Tiling2HopPins.length + 1
 
 /-! ## Formal Keys & Identity Blob Checks -/
 
-private def checkProgramPin (label program pinName entryName : String)
-    (pins : Array FormalKeys.Pin) (expectedDigest : Digest) (expectedEntry : Nat) :
+private def checkProgramPin (label program pinName b2mPinName entryName : String)
+    (pins : Array FormalKeys.Pin) (expectedDigest : Digest)
+    (expectedB2m16 : Cryptix.CertiBlake2b.Digest64) (expectedEntry : Nat) :
     Except String (_root_.Address × Nat) := do
   let some pin := pins.find? (·.program == program)
     | throw s!"{label}: missing `{program}` pin"
@@ -107,29 +108,35 @@ private def checkProgramPin (label program pinName entryName : String)
       {pinName} has {expectedHex}{repin}"
   unless Digest.ofHex? pin.key == some expectedDigest do
     throw s!"{label}: `{program}` vk digest {pin.key} does not decode to {pinName}"
+  let some b2mHex := pin.keyB2m16
+    | throw s!"{label}: `{program}` pin is missing a `vk-b2m16` digest"
+  let expectedB2mHex := expectedB2m16.toHex
+  unless b2mHex == expectedB2mHex do
+    throw s!"{label}: `{program}` vk-b2m16 digest mismatch: file has {b2mHex}, \
+      {b2mPinName} has {expectedB2mHex}"
   let some entry := pin.entry
     | throw s!"{label}: `{program}` pin is missing an entry index"
   unless entry == 0 && entry == expectedEntry do
     throw s!"{label}: `{program}` entry index mismatch: file has {entry}, \
       expected 0 ({entryName} = {expectedEntry})"
-  let some addr := _root_.Address.fromString pin.key
-    | throw s!"{label}: `{program}` vk digest `{pin.key}` is not a valid Address"
+  let some addr := _root_.Address.fromString b2mHex
+    | throw s!"{label}: `{program}` vk-b2m16 digest `{b2mHex}` is not a valid 64-byte Address"
   return (addr, entry)
 
-/-- Validate `ixvm-c`, `aggregation-c`, entry indices `0`, and the `Aggr.allowedOfDigests` blob
-in `text` against `Ep1Claim`. -/
+/-- Validate `ixvm-c`, `aggregation-c`, `vk-b2m16` pins, entry indices `0`, and the 144-byte
+`Aggr.allowedOfDigests` blob in `text` against `Ep1Claim`. -/
 def checkKeysText (label text : String) : Except String Unit := do
   let pins ← (FormalKeys.parse text).mapError fun e =>
     s!"{label}: failed to parse keys file: {e}"
   let (ixvmAddr, ixvmEntry) ← checkProgramPin label FormalKeys.compiledIxvmProgram
-    "pinnedIxvmCVkDigest" "pinnedIxvmCEntry" pins
-    Ep1Claim.pinnedIxvmCVkDigest Ep1Claim.pinnedIxvmCEntry
+    "pinnedIxvmCVkDigest" "pinnedIxvmCVkB2m16" "pinnedIxvmCEntry" pins
+    Ep1Claim.pinnedIxvmCVkDigest Ep1Claim.pinnedIxvmCVkB2m16 Ep1Claim.pinnedIxvmCEntry
   let (aggrAddr, aggrEntry) ← checkProgramPin label FormalKeys.compiledAggrProgram
-    "pinnedAggrCVkDigest" "pinnedAggrCEntry" pins
-    Ep1Claim.pinnedAggrCVkDigest Ep1Claim.pinnedAggrCEntry
+    "pinnedAggrCVkDigest" "pinnedAggrCVkB2m16" "pinnedAggrCEntry" pins
+    Ep1Claim.pinnedAggrCVkDigest Ep1Claim.pinnedAggrCVkB2m16 Ep1Claim.pinnedAggrCEntry
   let allowed := _root_.Aggr.allowedOfDigests ixvmAddr.hash ixvmEntry aggrAddr.hash aggrEntry
-  unless allowed.size == 80 do
-    throw s!"{label}: allowed blob has size {allowed.size}, expected 80"
+  unless allowed.size == 144 do
+    throw s!"{label}: allowed blob has size {allowed.size}, expected 144"
   unless allowed == Ep1Claim.ep1Allowed do
     throw s!"{label}: allowed blob mismatch against Ep1Claim.ep1Allowed: \
       file gives {bytesToHex allowed}, Ep1Claim.ep1Allowed is {bytesToHex Ep1Claim.ep1Allowed}"
@@ -340,7 +347,7 @@ def checkManifestText (label text : String) (metaBytes? : Option ByteArray)
   unless m.metaFile == expectedMetaFile do
     throw s!"{label}: meta_file mismatch: file has `{m.metaFile}`, expected `{expectedMetaFile}`"
   if let some metaBytes := metaBytes? then
-    let actualMetaHex := (CertiFri.P3.Blake3.hash metaBytes).toHex
+    let actualMetaHex := (Cryptix.CertiFRI.P3.Blake3.hash metaBytes).toHex
     unless m.metaBlake3 == actualMetaHex do
       throw s!"{label}: meta_blake3 mismatch: manifest has {m.metaBlake3}, \
         meta file hashes to {actualMetaHex}"
@@ -364,7 +371,7 @@ private def checkOneClaimSample (spec : OuterCompact.Tiling2ClaimSpec)
     (hopPins : List OuterCompact.OuterHopPin) (name : String) (claimBytes : ByteArray) :
     Except String Unit := do
   let innerVk := Ep1Claim.digestBytes Ep1Claim.pinnedAggrCVkDigest
-  let stmt := CertiFri.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
+  let stmt := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
   let stmt32 := Ep1Claim.digestBytes
     (OuterCompiled.blake3KeyDigest32 (Ep1Claim.ep1Statement32 claimBytes))
   unless stmt32 == stmt do
@@ -401,7 +408,7 @@ def checkOuterClaims (spec : OuterCompact.Tiling2ClaimSpec)
   unless emptyOuter != nonemptyOuter do
     throw "outer-claim check: empty and nonempty claims produced identical tiling2 outer claims"
   let innerVk := Ep1Claim.digestBytes Ep1Claim.pinnedAggrCVkDigest
-  let nonemptyStmt := CertiFri.P3.blake3 (Ep1Claim.ep1Statement sampleNonemptyClaim)
+  let nonemptyStmt := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement sampleNonemptyClaim)
   if OuterCompact.outerClaimOkTiling2Checked spec true hopPins emptyOuter innerVk nonemptyStmt then
     throw "outer-claim check: outerClaimOkTiling2Checked accepted empty outer claims for nonempty statement"
 
@@ -495,7 +502,7 @@ def runPureSelfTests : Except String Nat := do
   let hopPairs := expectedHopDigests.map (·.toHex) |>.zip OuterCompiled.ep1Tiling2HopPins
   let goodMetaText := (metaToJson expectedEntrypoint OuterCompiled.ep1Tiling2TerminalSpec hopPairs).compress
   let goodMetaBytes := goodMetaText.toUTF8
-  let goodMetaHash := (CertiFri.P3.Blake3.hash goodMetaBytes).toHex
+  let goodMetaHash := (Cryptix.CertiFRI.P3.Blake3.hash goodMetaBytes).toHex
   let compactHex := OuterCompiled.pinnedTiling2CompactVkDigest.toHex
   let balancedHex := OuterCompiled.pinnedTiling2BalancedVkDigest.toHex
   let goodManifestText :=

@@ -22,46 +22,46 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.Src.Relevance.Proof.P1.bind_ok_inv' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.bind_ok_inv
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.spine_go_acc' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.spine_go_acc' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.spine_go_acc
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.spineL_app' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.spineL_app' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.spineL_app
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.mkApps_spineL' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.mkApps_spineL' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.mkApps_spineL
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.lamRels_eq' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.lamRels_eq' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.lamRels_eq
 
 /-- info: 'IxCC.Src.Relevance.Proof.P1.alwaysIrr_irrAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.alwaysIrr_irrAt
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.applySpine_lamChain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.applySpine_lamChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.applySpine_lamChain
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.applySpine_stuck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.applySpine_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.applySpine_stuck
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.applySpine_ignoresSlot' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.applySpine_ignoresSlot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.applySpine_ignoresSlot
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.relevantRefs_mono' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.relevantRefs_mono' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.relevantRefs_mono
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.head_mem_relevantRefs' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.head_mem_relevantRefs' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.head_mem_relevantRefs
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.spineC_head_lam' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.spineC_head_lam' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.spineC_head_lam
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.termC_lamBinder_erased' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.termC_lamBinder_erased' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.termC_lamBinder_erased
 
 /-- info: 'IxCC.Src.Relevance.Proof.P1.body_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.body_prefix
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.eval_shielded_prefix' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Relevance.Proof.P1.eval_shielded_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.eval_shielded_prefix
 
 /-- info: 'IxCC.Src.Relevance.Proof.P1.eval_erased_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -81,7 +81,7 @@ the relevance checks do not read application modes, which is all Lazify changes.
 /-- info: 'IxCC.Src.Proof.term_eq_of_beq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Proof.term_eq_of_beq
 
-/-- info: 'IxCC.Src.Program.ModeEq.symm' depends on axioms: [propext] -/
+/-- info: 'IxCC.Src.Program.ModeEq.symm' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Src.Program.ModeEq.symm
 
 /-- info: 'IxCC.Src.Relevance.Proof.ModeEq.whnfType_me' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -102,7 +102,7 @@ the relevance checks do not read application modes, which is all Lazify changes.
 /-- info: 'IxCC.Src.Relevance.Proof.ModeEq.check_modeEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.ModeEq.check_modeEq
 
-/-- info: 'IxCC.Src.Relevance.Proof.ModeEq.check_reached' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.Relevance.Proof.ModeEq.check_reached' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.ModeEq.check_reached
 
 /-- info: 'IxCC.Src.Relevance.Proof.ModeEq.canonical_modeEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -137,7 +137,7 @@ hypothesis `RunLiveStmt`. -/
 /-- info: 'IxCC.Recheck.facts_of_front' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.facts_of_front
 
-/-- info: 'IxCC.Recheck.live_of_run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.live_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.live_of_run
 
 /-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/

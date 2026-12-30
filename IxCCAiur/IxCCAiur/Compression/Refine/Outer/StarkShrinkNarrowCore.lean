@@ -29,6 +29,8 @@ Provides:
 set_option autoImplicit false
 set_option maxRecDepth 100000
 
+set_option linter.concreteInstances false
+
 namespace Refine.Outer.NarrowRecElab
 open Lean Elab Command
 open Aiur

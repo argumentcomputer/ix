@@ -189,7 +189,7 @@ theorem k_synth_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       ev91 v39 rfl (good.sub fun z hz => by simp [hz]) d Γ 0 TW hTW
     obtain ⟨rfl, rfl⟩ := tuple2_inj he1
     obtain ⟨ia, ust, rfl, hia, hust⟩ := hHT.const_of_load ld127
-    obtain ⟨hae, -⟩ := Lib.address_eq_spec ev159 hia (Bytes.repAddressRef_heapMono₂ addrTy X78 hp)
+    obtain ⟨hae, -⟩ := Lib.address_eq64_spec ev159 hia (repAddress64Ref_heapMono₂ addrTy X78 hp)
     have hiap : ia = p := by
       by_contra hne
       rw [ite_eq_right hne] at hae
@@ -199,7 +199,7 @@ theorem k_synth_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
     obtain ⟨cm, b, i, hcm, hb, hidx, hinfo⟩ := hc.loads.inductRecord x_ind_addr p189 m146 m181 cs195
       ia _ _ _ _ _ _ x_ind_block x_ind_idx ev197 (good.allowedTop (by simp)) (by resolve_key)
       (good.sub fun z hz => by simp [hz]).raw
-      (Bytes.repAddressRef_heapMono₂ addrTy e159 hia) ld191
+      (repAddress64Ref_heapMono₂ addrTy e159 hia) ld191
     subst hidx
     obtain ⟨us0, hmh0⟩ := hmh
     have hmh0k := hmh0
@@ -231,7 +231,7 @@ theorem k_synth_fab_step (c : ScopedCtx) (hc : ScopedCoreBase c)
       obtain ⟨ls, hls, hlseq⟩ := LvListRep.mono Y313 hust
       have : Resolved (c.κ (ixAddr cpa)) := ⟨hrescpa⟩
       rw [hκ]
-      exact .const (by rw [hm321]; simp) (Bytes.repAddressRef_heapMono₂ addrTy e313 hcpa) hls
+      exact .const (by rw [hm321]; simp) (repAddress64Ref_heapMono₂ addrTy e313 hcpa) hls
         hlseq
     obtain ⟨hnple, hpar⟩ := Lib.Lists.take_spec (t := kexprTy) (R := TmE c.κ d Γ) tmE_heapMono₂
       (by rw [Obs.Names.«Lists::take<&KernelTypes::KExprNode>».symbol]; exact ev352)
@@ -328,14 +328,14 @@ theorem try_k_synth_iota_step (c : ScopedCtx) {args : List (SourceValue F)} {h h
       rp types rfl (good.sub fun z hz => by simp [hz]) (RCRep.mono e0 hrc) d Γ
       (types_mono e0 htypes) k nl rt ni nm nmi rules cv mI rP rl p A
       ⟨hfind, ⟨u0, blk0, idx0, CIRep.mono e0 hci⟩, hrecHead⟩ hrlk (by simpa using hcidx)
-      (Bytes.repAddressRef_heapMono₂ addrTy e0 hp) hmh hAt x_fab rfl
+      (repAddress64Ref_heapMono₂ addrTy e0 hp) hmh hAt x_fab rfl
     have e1 := e0.trans (ObsFn.heap_extends ev227)
     have hget : As.getD mI (.bvar 0) = A := by rw [List.getD_eq_getElem?_getD, hA]; rfl
     exact ih.get (.whnf .red_iota) (by lt_calls) ev299 rc rt lvls sp np nm nmi ni rules rp x_fab
       types rfl (good.sub fun z hz => by simp [hz]) (RCRep.mono e1 hrc) d Γ
       (types_mono e1 htypes) k us nl (.field 1) cv mI rP [rl] p As FAB
       (RecRedHyps.mono e1 ⟨⟨hfind, ⟨u0, blk0, idx0, hci⟩, hrecHead⟩, hus⟩) hlen
-      (Bytes.repAddressRef_heapMono₂ addrTy e1 hp) hmh (tml_mono e1 hAs) hFAB
+      (repAddress64Ref_heapMono₂ addrTy e1 hp) hmh (tml_mono e1 hAs) hFAB
       (by rw [hget]; exact hredF) x hr
   · exact (tag_zero_ne_one (he404.symm.trans hr)).elim
   · exact (tag_zero_ne_one (he442.symm.trans hr)).elim

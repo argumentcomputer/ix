@@ -7,7 +7,7 @@ Dedicated multi-arity outer-hop multi-stark verifier for Hop 3 / Hop 4 of the
 
 Leaves `StarkVerifier.lean` untouched so pinned `ixvm` / `aggregation` keys stay
 byte-identical. Enforces:
-* the exact CertiFRI-proved pinned parameter presets (`CertiFri.Stark.Preset.pinned`):
+* the exact CertiFRI-proved pinned parameter presets (`Cryptix.CertiFRI.Stark.Preset.pinned`):
   - inner binary preset (`Preset.binary`, `L = 5`):
     `lb = 2`, `lfp = 0`, `mla = 1`, `q >= 128`, `cpow <= 32`, `qpow = 20`,
   - outer pinned multi-arity presets (`Preset.balanced`, `L = 8` and `Preset.ultraZk`, `L = 10`):
@@ -3809,7 +3809,7 @@ module StarkVerifier {
       let johnson_millibits = 500 * log_blowup - 45;
       assert_eq!(UInt32::less_than_fields(127999, johnson_millibits * num_queries + 1000 * query_pow_bits), 1,
         "vk: finite-m Johnson query soundness below 128-bit floor");
-      -- Admitted presets for outer-hop recursion (strictly `CertiFri.Stark.Preset.pinned`):
+      -- Admitted presets for outer-hop recursion (strictly `Cryptix.CertiFRI.Stark.Preset.pinned`):
       -- (1) inner binary preset (`Preset.binary`, `L = 5`):
       --     lb = 2, lfp = 0, mla = 1, q >= 128, cpow <= 32, qpow = 20;
       -- (2) outer pinned multi-arity presets:

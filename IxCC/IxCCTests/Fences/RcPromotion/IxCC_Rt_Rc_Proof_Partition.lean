@@ -2,5 +2,5 @@ import IxCC.Rt.Rc.Proof.Partition
 
 /-! Exact accepted RC axiom inventory. -/
 
-/-- info: 'IxCC.Rt.Rc.Procs.ArenaPartition.recycle' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Rc.Procs.ArenaPartition.recycle' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Procs.ArenaPartition.recycle

@@ -1,6 +1,9 @@
 import IxCCAiur.TypedForward.Case
+import IxCCAiur.TypedBackward
 
 set_option autoImplicit false
+
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.TypedForward
 
@@ -2882,8 +2885,8 @@ private theorem tFunFwd_of_tCodeFwd {P : Program} {cert : ShapeCert} {sched : Ci
         have hfmEq :
             ((ps.zip (pns.zip (ps.map fun p => repOf P cert feat (fsh.var p)))).filterMap
               fun (p, nm, r) => match r with | .nat _ => some (p, (nm, 0)) | _ => none) = initOffs := by
-          apply List.filterMap_congr
-          intro ⟨p, nm, r⟩ _
+          apply congrArg (List.filterMap · _)
+          funext ⟨p, nm, r⟩
           cases r <;> rfl
         exact hfmEq ▸ hraw
       obtain ⟨dBody, w, h', ext', evBody, htvr⟩ :=

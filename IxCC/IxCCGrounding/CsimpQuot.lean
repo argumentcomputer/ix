@@ -808,7 +808,7 @@ theorem groundCheck_pins_invariant (p : Program) (pins' : IxCC.Src.Pins)
 
 /-! ## Axiom Pins (`IxCCGrounding.CsimpQuot`) -/
 
-/-- info: 'IxCC.Grounding.csimpOkB_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.csimpOkB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.csimpOkB_sound
 
 /-- info: 'IxCC.Grounding.csimpOkClosed_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -823,7 +823,7 @@ theorem groundCheck_pins_invariant (p : Program) (pins' : IxCC.Src.Pins)
 /-- info: 'IxCC.Grounding.csimp_evalConst_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.csimp_evalConst_relV
 
-/-- info: 'IxCC.Grounding.quotOkB_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.quotOkB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.quotOkB_sound
 
 /-- info: 'IxCC.Grounding.quotMk_fire_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -838,7 +838,7 @@ theorem groundCheck_pins_invariant (p : Program) (pins' : IxCC.Src.Pins)
 /-- info: 'IxCC.Grounding.pins_verified_by_groundCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_groundCheck
 
-/-- info: 'IxCC.Grounding.pins_verified_by_wordCheck' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Grounding.pins_verified_by_wordCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_wordCheck
 
 /-- info: 'IxCC.Grounding.pins_verified_by_groundCheckWPL' depends on axioms: [propext, Classical.choice, Quot.sound] -/

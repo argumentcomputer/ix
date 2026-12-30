@@ -80,7 +80,7 @@ def problems (fns : Array Tests.Ix.IxVM.Sources.Function) : Array String := Id.r
   let mut out : Array String := #[]
   for (name, xs) in found do
     let bytes : Option Address :=
-      if xs.size == 32 && xs.all (· < 256) then some ⟨⟨xs.map (·.toUInt8)⟩⟩ else none
+      if xs.size == 64 && xs.all (· < 256) then some ⟨⟨xs.map (·.toUInt8)⟩⟩ else none
     match expectedAddressLiterals.find? (·.1 == name) with
     | some (_, expected) =>
       unless bytes.isSome && bytes == expected.toOption do

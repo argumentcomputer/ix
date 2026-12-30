@@ -162,12 +162,12 @@ def provenance (bytes : ByteArray) : Option Provenance := do
   require ((← slice bytes 0 domain.size) == domain)
   require ((← natural bytes domain.size 1) == 0)
   let kind ← natural bytes (domain.size + 1) 1
-  let root ← slice bytes (domain.size + 2) 32
+  let root ← slice bytes (domain.size + 2) 64
   if kind == 0 then
-    require (bytes.size == domain.size + 42)
-    return .ixir1Policy root (← natural bytes (domain.size + 34) 4) (← natural bytes (domain.size + 38) 4)
+    require (bytes.size == domain.size + 74)
+    return .ixir1Policy root (← natural bytes (domain.size + 66) 4) (← natural bytes (domain.size + 70) 4)
   else if kind == 1 then
-    require (bytes.size == domain.size + 34)
+    require (bytes.size == domain.size + 66)
     return .ixir2 root
   else none
 

@@ -22,7 +22,7 @@ def Instr.targetsValidK (n : Nat) : Instr → Bool
 def Terminator.targetsValidK (n : Nat) : Terminator → Bool
   | .jump target | .tailCall target => decide (target.toNat < n)
   | .branch _ _ _ ifTrue ifFalse _ => decide (ifTrue.toNat < n) && decide (ifFalse.toNat < n)
-  | .ret => true
+  | .ret | .externBlob _ => true
 
 /-- `Block.instructionsValid` over the instructions' list. -/
 def Block.instructionsValidK (block : Block) : Bool :=

@@ -35,7 +35,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The mirror's PCS arguments of shard `i` (proof `p`) of the batch `mb` under the key `m`:
 `shardPcsArgs` at the challenger input and the point `z₀` of the mirror's batch challenges and at
@@ -58,7 +58,7 @@ structure MirrorPcsShard (k : Key) (m : SysKey) (S : System Goldilocks Digest)
 
 /-- **The runnable checks on the decoded objects**: `RunnableChecks`, and `MirrorPcsShard` for
 every shard. -/
-structure MirrorRunnableAtQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure MirrorRunnableAtQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   checks : RunnableChecksQ qlog k m S mb a
@@ -100,7 +100,7 @@ def MirrorPcsAgreeAt (k : Key) (m : SysKey) (S : System Goldilocks Digest)
 
 /-- **The runnable checks of the bytes `kb`, `pb` under the decoded key `k`**: `MirrorRunnableAt`
 on the mirror's decoded key and batch and CertiFRI's decoded pinned batch and system. -/
-def MirrorRunnableQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+def MirrorRunnableQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
     (k : Key) : Prop :=
   ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
     MirrorRunnableAtQ qlog k (readSystem (ofBytes kb.data.toList)).val S
@@ -130,7 +130,7 @@ def MirrorPcsAgree (kb pb : ByteArray) (k : Key) : Prop :=
 the mirror's, the three conjuncts of `PcsRun` other than proof of work hold at them. Each of
 `PcsInputAgree`, `PcsQueriesAgree`, `PcsCommitsAgree` quantifies its conjunct over every agreeing
 challenge; the tail asks for them only at CertiFRI's own challenges. -/
-def PcsTail (a : PcsArgs) (s : CertiFri.P3.ChallengerState) (params : FriParams)
+def PcsTail (a : PcsArgs) (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) : Prop :=
   ChalAgree a (pcsChallenges s params claims proof) →
     inputChecks v6InputMmcs params (claimShape claims) (claims.map (·.commitment))
@@ -142,7 +142,7 @@ def PcsTail (a : PcsArgs) (s : CertiFri.P3.ChallengerState) (params : FriParams)
         ((pcsResults params claims proof (pcsChallenges s params claims proof)).map (·.rows))
         = true
 
-theorem pcsTail_of_agree {a : PcsArgs} {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem pcsTail_of_agree {a : PcsArgs} {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {proof : PcsProof} (hin : PcsInputAgree a params claims proof)
     (hq : PcsQueriesAgree a params claims proof) (hc : PcsCommitsAgree a params claims proof) :
     PcsTail a s params claims proof :=
@@ -150,7 +150,7 @@ theorem pcsTail_of_agree {a : PcsArgs} {s : CertiFri.P3.ChallengerState} {params
 
 /-- CertiFRI's own challenges satisfy `WeightsAgree` (`pcsChallenges_weightsAgree`), so the
 weight-conditioned props give the tail. -/
-theorem pcsTail_of_agreeW {a : PcsArgs} {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem pcsTail_of_agreeW {a : PcsArgs} {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {proof : PcsProof} (hin : PcsInputAgree a params claims proof)
     (hq : PcsQueriesAgreeW a params claims proof) (hc : PcsCommitsAgreeW a params claims proof) :
     PcsTail a s params claims proof :=
@@ -165,7 +165,7 @@ theorem pcs_of_mirror_tail {m : SysKey} {k : Key} {sys : System Goldilocks Diges
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -252,7 +252,7 @@ theorem mirrorPcsTail_of_agree {kb pb : ByteArray} {k : Key} (h : MirrorPcsAgree
 
 /-- `MirrorRunnable` and `MirrorPcsTail` give `BatchObligations` for a batch the root verifier
 accepts. -/
-theorem batchObligations_of_mirrorTail {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem batchObligations_of_mirrorTail {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -267,7 +267,7 @@ theorem batchObligations_of_mirrorTail {qlog : CertiFri.Stark.Circuit Goldilocks
       (readBatchProof 1 (ofBytes pb.data.toList)).val a := by
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
-  have hfixed : S.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
@@ -343,7 +343,7 @@ theorem verifyBatchBytesPinned_of_mirrorTail
       (htail a S ha hS)
 
 /-- `verifyBatchBytesPinned_of_mirrorTail` for `Pinned.verifyBatchBytesPinnedQ qlog`. -/
-theorem verifyBatchBytesPinnedQ_of_mirrorTail {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_mirrorTail {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)

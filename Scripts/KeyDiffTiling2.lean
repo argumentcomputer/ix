@@ -5,7 +5,7 @@ import Aiur.Tiling.PeriodicCompact
 import Aiur.Tiling.MixedIxa
 import MultiStark.StarkShrinkNarrow
 import MultiStark.Export.TilingExport2
-import CertiFriP3.WireZk
+import Cryptix.CertiFRI.P3.WireZk
 import Lean.Data.Json
 
 /-!
@@ -78,7 +78,7 @@ mode compiles the hop program first, a few minutes interpreted.
 -/
 
 open Aiur Aiur.MultiStarkSpec
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.MultiStark.KeyGraph
@@ -286,7 +286,7 @@ def parseLayout (j : Json) : Except String Layout := do
 /-- `min_outer_log_height`. -/
 def minLogHeight (p : KeyParams) (isZk : Bool) : Nat :=
   if isZk then
-    max (max (CertiFri.Stark.minZkLogDegree p.numQueries 3 p.maxLogArity) p.logFinalPolyLen) 1
+    max (max (Cryptix.CertiFRI.Stark.minZkLogDegree p.numQueries 3 p.maxLogArity) p.logFinalPolyLen) 1
   else if 0 < p.logFinalPolyLen then p.logFinalPolyLen + 1
   else 1
 
@@ -351,8 +351,8 @@ def assembleCompare (d : Decoded) (bytes : ByteArray) (params : KeyParams) (isZk
     { layout := if isZk then 6 else 7
       key
       zk := if isZk then
-          some (CertiFri.Stark.zkRandomizerWidthMin,
-            CertiFri.Stark.minZkLogDegree params.numQueries 3 params.maxLogArity)
+          some (Cryptix.CertiFRI.Stark.zkRandomizerWidthMin,
+            Cryptix.CertiFRI.Stark.minZkLogDegree params.numQueries 3 params.maxLogArity)
         else none }
   let derivedBytes := derived.encode
   let same := derivedBytes.data == bytes.data

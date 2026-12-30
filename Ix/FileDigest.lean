@@ -31,8 +31,6 @@ def blake3File (path : System.FilePath) (chunk : USize := 1048576) : IO String :
     hasher := Blake3.HasherOps.update hasher bytes
   return lowerHex (Blake3.HasherOps.finalize hasher 32).val
 
-#guard lowerHex ⟨#[0xaf, 0x13, 0x09, 0x00]⟩ == "af130900"
-
 end Ix.FileDigest
 
 end

@@ -1,4 +1,4 @@
-import IxCCAiur.ParamsEntrySound
+import IxCCAiur.ParamsEntryDefs
 import IxCCAiur.StructuredEntry
 import IxCC.Src.AutoHints
 

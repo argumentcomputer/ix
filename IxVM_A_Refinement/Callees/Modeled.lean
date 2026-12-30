@@ -1,7 +1,7 @@
 import IxVM_A_Refinement.Core.Registry
 import IxVM_A_Refinement.Core.Open
 import IxVM_A_Refinement.Core.RomBound
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A_Refinement.Lib.Lists
 import IxVM_A.Obs.KernelCheck
 import IxVM_A.Obs.KernelModeled
@@ -200,7 +200,7 @@ theorem infoShape_not_muts {h : Heap F} {info : Ixon.ConstantInfo} {x_info : Sou
   rcases hi with ⟨lp, rfl, -⟩
   exact hne [lp] rfl rfl
 
-theorem fewInductives_of_modeled_zero (c : ScopedCtx) {bp : SourceValue F} {b : Bytes.Address}
+theorem fewInductives_of_modeled_zero (c : ScopedCtx) {bp : SourceValue F} {b : Address64}
     {h : Heap F} {cs : List (Call F)}
     (hbim : Specs.Callees.block_is_modeled c [bp] h (.field 0) h cs)
     (good : CoreGood c cs) (hb : RepAddr h b bp) :

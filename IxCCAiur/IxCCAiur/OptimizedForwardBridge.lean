@@ -55,6 +55,7 @@ Strictly pure Lean 4: zero `sorry`, zero `admit`, zero custom `axiom`, zero `nat
 zero `bv_decide`, zero `partial`, zero `unsafe`. -/
 
 set_option autoImplicit false
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.OptimizedForwardBridge
 

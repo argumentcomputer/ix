@@ -12,9 +12,9 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompiledIxVMAggrChecks
 
 open Aiur Aiur.Generic
-open CertiFri CertiFri.P3 CertiFri.Oracle
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.Wire (Key encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (Key encodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Refine.EndToEnd.CompiledIxVMAggrE2E Refine.EndToEnd.CompiledIxVMAggrExtract

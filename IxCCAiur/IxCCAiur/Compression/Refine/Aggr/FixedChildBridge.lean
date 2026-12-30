@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrChecks
-import IxCCAiur.Compression.Refine.Range.Assembly
+import IxCCAiur.Compression.Refine.Range.Assembly64
 import IxCCAiur.Compression.WireBridge.FixedChildDomain
 import Ix.Cert.Aggr.KeyCanonical
 
@@ -27,10 +27,10 @@ set_option maxHeartbeats 2000000
 
 namespace Refine.Aggr.FixedChildBridge
 
-open CertiFri CertiFri.Stark CertiFri.Exec CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
@@ -38,7 +38,8 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.MultiStarkAggrPcd
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open StarkWire CompressWrapPure AggregatePure WireBridge
-open Refine.Range (Collision packDigest_inj)
+open Refine.Range (Collision64 b2m16BytesToAddr_hash)
+open Refine.Aggr.B2M16 (AllowedParams64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys aggr_of_key vm_of_key)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (VerifiedNode checkEntry checkChildKey)
@@ -57,7 +58,7 @@ private theorem shapeOkWith_strong_of_domain {S : System Goldilocks Digest}
   exact ⟨⟨⟨⟨⟨⟨ht, hdom x hx⟩, hp⟩, hs1⟩, hs2⟩, hpr⟩, hq⟩
 
 private theorem verifyBatchPinnedWith_strong_of_domain
-    {P : Profile} {init : CertiFri.P3.ChallengerState} {S : System Goldilocks Digest} {pb : PinnedBatch}
+    {P : Profile} {init : Cryptix.CertiFRI.P3.ChallengerState} {S : System Goldilocks Digest} {pb : PinnedBatch}
     (hweak : P.verifyBatchPinnedWith (fun _ => 0) init S pb = true)
     (hdom : pb.batch.proofs.all (shardQuotientDomainOk S) = true) :
     P.verifyBatchPinnedWith quotientLog init S pb = true := by
@@ -65,12 +66,12 @@ private theorem verifyBatchPinnedWith_strong_of_domain
     intro p hp
     exact Array.all_eq_true'.mp hdom p (Array.mem_toList_iff.mp hp)
   have upgrade : ∀ multiArity,
-      CertiFri.Stark.verifyBatchPinnedWith (fun _ => 0) multiArity
+      Cryptix.CertiFRI.Stark.verifyBatchPinnedWith (fun _ => 0) multiArity
         v6InputMmcs v6FriMmcs challenger3V6Batch init S pb = true →
-      CertiFri.Stark.verifyBatchPinnedWith quotientLog multiArity
+      Cryptix.CertiFRI.Stark.verifyBatchPinnedWith quotientLog multiArity
         v6InputMmcs v6FriMmcs challenger3V6Batch init S pb = true := by
     intro multiArity hw
-    unfold CertiFri.Stark.verifyBatchPinnedWith at hw ⊢
+    unfold Cryptix.CertiFRI.Stark.verifyBatchPinnedWith at hw ⊢
     simp only [Bool.and_eq_true, List.all_eq_true] at hw ⊢
     refine ⟨hw.1, ⟨⟨hw.2.1.1, fun x hx => ?_⟩, hw.2.2⟩⟩
     have hsh := hw.2.1.2 x hx
@@ -147,7 +148,7 @@ theorem familyGate_of_pinned {vk cb pb : ByteArray} {k : Key} {root : Digest}
     familyGate (aiurProfile k) k proofMessagesBytes (vk, cb, pb) = true := by
   simp only [verifyBatchBytesPinned, verifyBatchBytesPinnedWith, hd, Bool.and_eq_true] at hstrong
   simp only [familyGate, decide_eq_true_eq]
-  refine ⟨⟨root, ?_⟩, ⟨CertiFri.P3.Encoding.keyedDigest, ?_⟩, hstrong.1.2⟩
+  refine ⟨⟨root, ?_⟩, ⟨Cryptix.CertiFRI.P3.Encoding.keyedDigest, ?_⟩, hstrong.1.2⟩
   · rw [VerifyBytesPinnedImported.keyWith_eq_self hr, encodeKey_of_decodeKey hd]
   · rw [Profile.verifyBytesPinnedOf_keyedDigest]
     exact hstrong.2
@@ -210,13 +211,15 @@ private theorem byteArray_eq_of_ofBytes_eq {a b : ByteArray}
     exact this a.data.toList b.data.toList h
   exact ByteArray.ext (Array.ext' hl)
 
-private theorem keyDigest_eq_of_ne_gives_collision {a b : ByteArray}
-    (heq : keyDigest a.data.toList = keyDigest b.data.toList) (hne : a ≠ b) :
-    Collision [ofBytes a.data.toList, ofBytes b.data.toList] := by
+private theorem b2m16Addr_eq_of_ne_gives_collision {a b : ByteArray}
+    (heq : b2m16Addr a.data.toList = b2m16Addr b.data.toList) (hne : a ≠ b) :
+    Collision64 [ofBytes a.data.toList, ofBytes b.data.toList] := by
   refine ⟨ofBytes a.data.toList, by simp, ofBytes b.data.toList, by simp, ?_, ?_⟩
   · intro h
     exact hne (byteArray_eq_of_ofBytes_eq h)
-  · exact packDigest_inj heq
+  · exact b2m16BytesToAddr_hash (by
+      rw [Refine.Aggr.B2M16.b2m16BytesToAddr_ofBytes, Refine.Aggr.B2M16.b2m16BytesToAddr_ofBytes]
+      exact heq)
 
 /-- Deterministic verifier-gate conclusion for a recursive aggregation child
 whose key bytes match `vkA`. -/
@@ -256,20 +259,20 @@ def LeafChildGates (kA kV : Key) (idxV : Nat) (kb : ByteArray)
 
 /-- Extract a concrete recursive child `ByteNode` and all deterministic gate
 checks from `FixedParent.Child kb ap ad true od`. Either the recovered key
-collides under BLAKE3 with the pinned aggregation key `vkA`, or it equals
+collides under `B2M16` with the pinned aggregation key `vkA`, or it equals
 `vkA` and satisfies `RecursiveChildGates`. -/
-theorem of_recursive {kb vkA : ByteArray} {ap : AllowedParams} {ad od : Digest32Words}
+theorem of_recursive {kb vkA : ByteArray} {ap : AllowedParams64} {ad od : Digest32Words}
     {kA kV : Key} {rootA : Digest} {idxA : Nat}
     (pins : checkKeys kA kV = true)
     (hdecA : decodeKey vkA = some kA) (hrA : kA.preprocessedCommit = some #[rootA])
-    (hpinA : ap.selfVkDigest = keyDigest vkA.data.toList)
+    (hpinA : ap.selfVkAddr = b2m16Addr vkA.data.toList)
     (hidxA : ap.aggrIdx = idxA)
     (hkSize : vkA.size < 2 ^ 40) (hchkA : checkChildKey vkA 18 = true)
     (hchild : FixedParent.Child kb ap ad true od) :
     ∃ node : ByteNode,
-      keyDigest node.1.data.toList = keyDigest vkA.data.toList ∧
+      b2m16Addr node.1.data.toList = b2m16Addr vkA.data.toList ∧
       BoundClaim idxA node ad od ∧
-      (Collision [ofBytes node.1.data.toList, ofBytes vkA.data.toList] ∨
+      (Collision64 [ofBytes node.1.data.toList, ofBytes vkA.data.toList] ∨
         RecursiveChildGates kA kV idxA vkA ad od node) := by
   obtain ⟨k, c, p, hdig, hcsize, hclaim, hweak⟩ := hchild
   rw [hpinA] at hdig
@@ -289,17 +292,17 @@ theorem of_recursive {kb vkA : ByteArray} {ap : AllowedParams} {ad od : Digest32
       exact ⟨hs, familyGate_of_pinned hdecA hrA hs⟩
     · have hs := verifyBatchBytesPinned_of_weak_log23 hdecA hw hdeg
       exact ⟨hs, familyGate_of_pinned hdecA hrA hs⟩
-  · exact .inl (keyDigest_eq_of_ne_gives_collision hdig hk)
+  · exact .inl (b2m16Addr_eq_of_ne_gives_collision hdig hk)
 
 /-- Extract a concrete IxVM leaf `ByteNode` and all deterministic gate checks
 from `FixedParent.Child kb ap ad false od`. -/
-theorem of_leaf {kb : ByteArray} {ap : AllowedParams} {ad od : Digest32Words}
+theorem of_leaf {kb : ByteArray} {ap : AllowedParams64} {ad od : Digest32Words}
     {kA kV : Key} {rootV : Digest} {idxV : Nat}
     (pins : checkKeys kA kV = true)
     (hdecV : decodeKey kb = some kV) (hrV : kV.preprocessedCommit = some #[rootV])
     (hidxV : ap.verifyIdx = idxV)
     (hchild : FixedParent.Child kb ap ad false od) :
-    ap.ixvmVkDigest = keyDigest kb.data.toList ∧
+    ap.ixvmVkAddr = b2m16Addr kb.data.toList ∧
     ∃ node : ByteNode, LeafChildGates kA kV idxV kb od node := by
   obtain ⟨hdig, c, B, hread, hsize, hweak⟩ := hchild
   refine ⟨hdig, (kb, c, FixedBatch.encoded B), rfl,
@@ -365,7 +368,7 @@ theorem not_accepts_of_oracle_root_mismatch
     (hkey : node.1 = vkA) (haggr : IsAggrNode kA kV node)
     (hroot : ∀ G : DomainSep.KeyedInput → Digest,
       (∀ x y, l.dlookup x = some y → G x = y) →
-      CertiFri.Merkle.root (baseHasherOf .v6Batch G)
+      Cryptix.CertiFRI.Merkle.root (baseHasherOf .v6Batch G)
         (fixedMatsF GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA) = dA)
     (hne : dA ≠ d₀) :
     ¬ Accepts (twoKeyVerifier (aiurProfile kA) (aiurProfile kV)
@@ -391,7 +394,7 @@ theorem not_accepts_of_oracle_root_mismatch
   rw [hfam, hroot G hG] at hfc
   exact hne hfc.1
 
-/-- info: 'Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyBatchBytesPinned_of_weak_domain
 

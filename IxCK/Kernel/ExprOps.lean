@@ -2684,8 +2684,11 @@ def instPisAtLift : List (Expr md) → Expr md → Option (Expr md)
 entries against the stored constant they cache: the entry was created
 from the very object stored in the environment, so the pointer test
 succeeds without walking either expression. -/
-@[inline] def exprPtrBEq (a b : Expr md) : Bool :=
-  withPtrEq a b (fun _ => a == b) (fun h => by subst h; simp)
+@[inline, specialize md] def exprPtrBEq {md : Mode} (a b : Expr md) : Bool :=
+  match md with
+  | .anon => withPtrEq a b (fun _ => a == b) (fun h => by subst h; simp)
+  | .meta => withPtrEq a b (fun _ => a == b) (fun h => by subst h; simp)
+  | .source => withPtrEq a b (fun _ => a == b) (fun h => by subst h; simp)
 
 /-! ## Level-parameter occurrence, and the substitution shortcuts
 

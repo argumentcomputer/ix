@@ -21,7 +21,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStarkSource.Transfer
 open StarkWire CompressWrapPure WireBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 
 /-- Fixed leaves use the first group of helpers. Recursive children

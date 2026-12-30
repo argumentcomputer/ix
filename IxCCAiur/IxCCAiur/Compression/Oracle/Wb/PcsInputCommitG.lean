@@ -15,7 +15,7 @@ Lifts every oracle-touching (hasher, MMCS, challenger, and `CompressWrapPureG`-m
 of `WireBridge.PcsInput`, `WireBridge.PcsCommit`, and `WireBridge.PcsCommitsAgree` — together with
 the matching oracle-parametric bridge for `WireBridge.PcsQueriesAgree` — from concrete Protocol `v6`
 keyed BLAKE3 to an arbitrary byte-level oracle `G : CompressWrapPureG.ByteOracleFn`
-(`CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`).
+(`Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`).
 
 All hash-free definitions and lemmas (`PcsArgs`, `prepCount`, `batchCap`, `prepDepth`,
 `batchHeights`, `batchDepth`, `batchLayoutOk`, `inputLayoutOk`, `openedBytesOk`, `pcsLayoutOk`,
@@ -50,7 +50,7 @@ set_option autoImplicit false
 namespace WireBridgeG.PcsInputCommit
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG CompressWrapCoreSpecG WireBridge
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Section 1: Transparent Oracle-Parametric Predicates and Compatibility -/
 
@@ -160,7 +160,7 @@ abbrev MirrorRosAgreeG (G : ByteOracleFn) (a : PcsArgs) (params : FriParams)
 
 /-- Oracle-parametric `WireBridge.PcsTail`: the three non-PoW conjuncts of `AcceptG.PcsRunOf G` at
 CertiFRI's own `AcceptG.pcsChallengesOf G`, conditioned on `ChalAgreeG`. -/
-abbrev PcsTailG (G : ByteOracleFn) (a : PcsArgs) (s : CertiFri.P3.ChallengerState)
+abbrev PcsTailG (G : ByteOracleFn) (a : PcsArgs) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (params : FriParams) (claims : PcsClaims) (proof : PcsProof) : Prop :=
   ChalAgreeG G a (AcceptG.pcsChallengesOf G s params claims proof) →
     inputChecks (WireBridgeG.v6InputMmcsOf G) params (claimShape claims)
@@ -972,7 +972,7 @@ theorem pcsCommitsAgreeWG_of_rosAgree (G : ByteOracleFn) {a : PcsArgs}
 
 /-- **The challenges of CertiFRI's PCS run under oracle `G` satisfy `WeightsAgree`** (lifts
 `WireBridge.pcsChallenges_weightsAgree`). -/
-theorem pcsChallengesOf_weightsAgree (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem pcsChallengesOf_weightsAgree (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (params : FriParams) (claims : PcsClaims) (proof : PcsProof) :
     WeightsAgree params claims (AcceptG.pcsChallengesOf G s params claims proof) :=
   ⟨rfl, rfl⟩
@@ -980,7 +980,7 @@ theorem pcsChallengesOf_weightsAgree (G : ByteOracleFn) (s : CertiFri.P3.Challen
 /-- **The challenges of an accepted `pcsFriVerifyG G` agree with `AcceptG.pcsChallengesOf G`**
 (lifts `WireBridge.pcsChallenges_agree` via `EntryBuffers.pcsChallengesG_bridge`). -/
 theorem pcsChallengesG_agree (G : ByteOracleFn) {a : PcsArgs}
-    (hacc : Struct.PcsArgs.AcceptsG G a) {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    (hacc : Struct.PcsArgs.AcceptsG G a) {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -1022,7 +1022,7 @@ theorem pcsChallengesG_agree (G : ByteOracleFn) {a : PcsArgs}
     ((EntryBuffers.pcsBufferOk_eq_true_iff_G G s params claims proof).mp hbuf)
 
 /-- Derive `PcsTailG` from the three unweighted agreement predicates. -/
-theorem pcsTailG_of_agree {G : ByteOracleFn} {a : PcsArgs} {s : CertiFri.P3.ChallengerState}
+theorem pcsTailG_of_agree {G : ByteOracleFn} {a : PcsArgs} {s : Cryptix.CertiFRI.P3.ChallengerState}
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hin : PcsInputAgreeG G a params claims proof)
     (hq : PcsQueriesAgreeG G a params claims proof)
@@ -1031,7 +1031,7 @@ theorem pcsTailG_of_agree {G : ByteOracleFn} {a : PcsArgs} {s : CertiFri.P3.Chal
   fun hag => ⟨hin _ hag, hq _ hag, hc _ hag⟩
 
 /-- Derive `PcsTailG` from the input and weight-conditioned query/commit agreement predicates. -/
-theorem pcsTailG_of_agreeW {G : ByteOracleFn} {a : PcsArgs} {s : CertiFri.P3.ChallengerState}
+theorem pcsTailG_of_agreeW {G : ByteOracleFn} {a : PcsArgs} {s : Cryptix.CertiFRI.P3.ChallengerState}
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hin : PcsInputAgreeG G a params claims proof)
     (hq : PcsQueriesAgreeWG G a params claims proof)
@@ -1043,7 +1043,7 @@ theorem pcsTailG_of_agreeW {G : ByteOracleFn} {a : PcsArgs} {s : CertiFri.P3.Cha
 /-- Derive `AcceptG.PcsRunOf G` from `pcsFriVerifyG G` acceptance and the weight-conditioned
 agreement predicates (lifts `WireBridge.pcsRun_of_agreeW`). -/
 theorem pcsRunOf_of_agreeW (G : ByteOracleFn) {a : PcsArgs} (hacc : Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -1069,7 +1069,7 @@ theorem pcsRunOf_of_agreeW (G : ByteOracleFn) {a : PcsArgs} (hacc : Struct.PcsAr
 /-- Derive `AcceptG.PcsRunOf G` from `pcsFriVerifyG G` acceptance and the unweighted agreement
 predicates (lifts `WireBridge.pcsRun_of_agree`). -/
 theorem pcsRunOf_of_agree (G : ByteOracleFn) {a : PcsArgs} (hacc : Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -1093,7 +1093,7 @@ theorem pcsRunOf_of_agree (G : ByteOracleFn) {a : PcsArgs} (hacc : Struct.PcsArg
 /-- **`AcceptG.PcsRunOf G` from an accepted `pcsFriVerifyG G`, given `PcsInputAgreeG` and
 `MirrorRosAgreeG`** (lifts `WireBridge.pcsRun_of_rosAgree` to arbitrary `G`). -/
 theorem pcsRunOf_of_rosAgree (G : ByteOracleFn) {a : PcsArgs} (hacc : Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}

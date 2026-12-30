@@ -597,7 +597,7 @@ def clearInverted (script : List String) : List String := Id.run do
   let mut later : Std.HashSet String := {}
   let mut out : List String := []
   for line in script.reverse do
-    let trimmed := line.trimLeft
+    let trimmed := line.trimAsciiStart.toString
     let indent := String.ofList (List.replicate (line.length - trimmed.length) ' ')
     let (indent, body) :=
       if trimmed.startsWith "· " then (indent ++ "  ", (trimmed.drop 2).toString) else (indent, trimmed)

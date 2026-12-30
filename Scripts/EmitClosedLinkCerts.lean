@@ -34,7 +34,7 @@ For every package:
 
 Zero Python, zero external tools, fail-closed on every check. -/
 
-open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Aiur Aiur.MultiStarkSpec
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey
@@ -106,7 +106,7 @@ private def fmtNode : Node Goldilocks → String
   | .mul a b => s!"nm {a} {b}"
   | .neg a => s!"nn {a}"
 
-private def fmtKeyLookup (lk : CertiFri.Stark.Lookup) : String :=
+private def fmtKeyLookup (lk : Cryptix.CertiFRI.Stark.Lookup) : String :=
   let args := ", ".intercalate (lk.args.toList.map toString)
   s!"klk {lk.multiplicity} #[{args}]"
 
@@ -823,7 +823,7 @@ private def renderCircuitShard (pkgMod : String) (idx : Nat) (kc : KeyCircuit)
     "import Ix.Cert.ProgramBridge.ClosedLinkCerts\n\n" ++
     "set_option autoImplicit false\n\n" ++
     s!"namespace IxClosedLinks.{pkgMod}.{modTag}\n\n" ++
-    "open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire Aiur.MultiStarkSpec\n" ++
+    "open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Aiur.MultiStarkSpec\n" ++
     "open Ix.Cert.MultiStark Ix.Cert.ProgramBridge.CircuitCert Ix.Cert.ProgramBridge.ClosedLinks\n" ++
     "open Ix.Cert.ProgramBridge.ClosedLinks.DSL\n\n" ++
     s!"noncomputable def kc : KeyCircuit where\n" ++
@@ -871,7 +871,7 @@ private def renderMetaModule (pkg : PreparedPkg) : String :=
   "import Ix.Cert.ProgramBridge.ClosedLinkCerts\n\n" ++
   "set_option autoImplicit false\n\n" ++
   s!"namespace IxClosedLinks.{pkgMod}.Meta\n\n" ++
-  "open CertiFri.P3 CertiFri.P3.Wire\n\n" ++
+  "open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire\n\n" ++
   s!"def vkDigest : Digest := {fmtDigest pkg.key.vkDigest}\n\n" ++
   s!"def preprocessedCommit : Option (Array Digest) := {commitStr}\n\n" ++
   s!"def preprocessedIndices : Array (Option Nat) := #[{prepIdxStr}]\n\n" ++
@@ -905,7 +905,7 @@ private def renderGroupModule (pkgMod : String) (gIdx : Nat) (cs : List CircuitA
   imports ++ "\n" ++
   "set_option autoImplicit false\n\n" ++
   s!"namespace IxClosedLinks.{pkgMod}.{gTag}\n\n" ++
-  "open CertiFri.P3.Wire Aiur.MultiStarkSpec Ix.Cert.MultiStark Ix.Cert.ProgramBridge.ClosedLinks\n\n" ++
+  "open Cryptix.CertiFRI.P3.Wire Aiur.MultiStarkSpec Ix.Cert.MultiStark Ix.Cert.ProgramBridge.ClosedLinks\n\n" ++
   s!"noncomputable def kcs : List KeyCircuit := [{kcList}]\n" ++
   s!"noncomputable def inps : List (CircuitInput Fp) := [{inpList}]\n\n" ++
   "theorem sem_forall₂ :\n" ++
@@ -1014,7 +1014,7 @@ private def renderAssembleModule (pkg : PreparedPkg) (groupTags : List String) :
   imports ++ "\n" ++
   "set_option autoImplicit false\n\n" ++
   s!"namespace IxClosedLinks.{pkgMod}.Assemble\n\n" ++
-  "open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire Aiur.MultiStarkSpec\n" ++
+  "open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Aiur.MultiStarkSpec\n" ++
   "open Ix.Cert.MultiStark Ix.Cert.ProgramBridge.ClosedLinks\n\n" ++
   s!"noncomputable def allKcs : List KeyCircuit := {allKcsExpr}\n\n" ++
   s!"noncomputable def inputs : List (CircuitInput Fp) := {allInpsExpr}\n\n" ++
@@ -1029,7 +1029,7 @@ private def renderAssembleModule (pkg : PreparedPkg) (groupTags : List String) :
   s!"  preprocessedCommit := {sysCommitExpr}\n" ++
   "  preprocessedIndices := key.preprocessedIndices\n" ++
   "  fri := key.params.toFriParams\n" ++
-  "  maxLogDegree := CertiFri.P3.Wire.twoAdicity - key.params.logBlowup\n\n" ++
+  "  maxLogDegree := Cryptix.CertiFRI.P3.Wire.twoAdicity - key.params.logBlowup\n\n" ++
   "theorem toPinnedSystem_eq : key.toPinnedSystem = some sys := rfl\n\n" ++
   "theorem prepIndices_ok :\n" ++
   "    (key.preprocessedIndices.toList == prepIndicesList 0 key.circuits.toList) = true := by\n" ++

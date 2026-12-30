@@ -1,7 +1,7 @@
 import IxVM_A_Refinement.Endpoint.ConsistencyCorollary
 import IxVM_A_Refinement.Core.Steps.Whnf
 import IxVM_A_Refinement.Ingress.ByteStream
-import IxVM_A_Refinement.Lib.Bytes
+import IxVM_A_Refinement.Lib.Bytes64
 import IxVM_A.Obs.KernelRoles
 import IxVM_A.Obs.KernelWhnf
 import IxVM_A.Obs.KernelClaim
@@ -79,7 +79,7 @@ open IxVM_A (F)
 open IxVM.Consistency
 open IxVM.Refinement (View Digest packDigest Hashed CircuitSound)
 open IxVM.Refinement.Core (RCRep addrTy red_mkAppN)
-open IxVM.Refinement.Ingress (Stream ixAddr)
+open IxVM.Refinement.Ingress (Stream64 ixAddr)
 open IxVM.Refinement.Obs
 open Ix (Claim)
 open Ix.Kernel (SetTheory)
@@ -115,7 +115,7 @@ theorem role_ctx_without_axioms_strips {rc r : SourceValue F} {h h' : Heap F}
       loadValue (h ++ [node]) (.ptr (.enum "KernelRoles::RoleCtxNode") h.length) = .ok node := by
     intro node hty
     rw [← hty]
-    exact Ingress.loadValue_snoc h node
+    exact Ingress.loadValue_snoc_ix h node
   match Obs.«KernelRoles::role_ctx_without_axioms».obs ev with
   | .Mk_Nil x_tbl x_lim ld hr hh hcs =>
     refine ⟨hcs, by rw [hh], x_tbl, _, .inl ⟨hh, hr⟩, ?_,
@@ -272,7 +272,7 @@ theorem validate_user_axioms_sound :
     ∀ {n : Nat} {x_tbl x_leaves x_acc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
       {xs : List (SourceValue F)},
       cs.length ≤ n →
-      Aiur.Library.List.RepList Names.«Lists::Node<&[Field; 32]>» (fun _ x y => x = y) h xs x_leaves →
+      Aiur.Library.List.RepList Names.«Lists::Node<&[Field; 64]>» (fun _ x y => x = y) h xs x_leaves →
       ObsFn W "KernelRoles::validate_user_axioms" [x_tbl, x_leaves, x_acc] h r h' cs →
       Heap.Extends h h' ∧
         ∀ x_a ∈ xs, ∃ m, Heap.Extends h m ∧ Heap.Extends m h' ∧ UserAxiomLeafChecked x_tbl x_a m := by
@@ -281,29 +281,29 @@ theorem validate_user_axioms_sound :
   | zero =>
     intro x_tbl x_leaves x_acc r h h' cs xs hlen hlist ev
     match Obs.«KernelRoles::validate_user_axioms».obs ev with
-    | .Nil (ld12 := ld) (he22 := hh) .. =>
+    | .Nil ld _ hh _ =>
       subst hh
       cases hlist with
       | nil _ => exact ⟨Heap.Extends.refl _, fun _ hm => nomatch hm⟩
       | cons cell _ _ =>
-        rw [Ingress.load_cell cell] at ld
+        rw [Ingress.load_cell_ix cell] at ld
         simp at ld
-    | .Cons_Axiom (hc279 := hcs) .. =>
+    | .Cons_Axiom _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcs =>
       rw [hcs] at hlen; simp at hlen
-    | .Cons_other (heq309 := h01) .. =>
+    | .Cons_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h01 _ _ _ =>
       have h : (0 : F) = 1 := Value.field.inj h01
       exact absurd h.symm one_ne_zero
   | succ n ih =>
     intro x_tbl x_leaves x_acc r h h' cs xs hlen hlist ev
     match Obs.«KernelRoles::validate_user_axioms».obs ev with
-    | .Nil (ld12 := ld) (he22 := hh) .. =>
+    | .Nil ld _ hh _ =>
       subst hh
       cases hlist with
       | nil _ => exact ⟨Heap.Extends.refl _, fun _ hm => nomatch hm⟩
       | cons cell _ _ =>
-        rw [Ingress.load_cell cell] at ld
+        rw [Ingress.load_cell_ix cell] at ld
         simp at ld
-    | .Cons_other (heq309 := h01) .. =>
+    | .Cons_other _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h01 _ _ _ =>
       have h : (0 : F) = 1 := Value.field.inj h01
       exact absurd h.symm one_ne_zero
     | .Cons_Axiom x_a x_rest v52 m55 cs63 v67 m77 cs85 m110 p118 cs124 x_nl x_ty x_u v183 m184
@@ -311,10 +311,10 @@ theorem validate_user_axioms_sound :
       subst heq108 heq182
       cases hlist with
       | nil cell =>
-        rw [Ingress.load_cell cell] at ld12
+        rw [Ingress.load_cell_ix cell] at ld12
         simp at ld12
       | cons cell hhead htail =>
-        rw [Ingress.load_cell cell] at ld12
+        rw [Ingress.load_cell_ix cell] at ld12
         injection ld12 with hv
         injection hv with _ _ hargs
         injection hargs with hxa hrest_eq
@@ -323,7 +323,7 @@ theorem validate_user_axioms_sound :
         have ext_step : Heap.Extends h m245 :=
           ev87.heap_extends.trans (ev65.heap_extends.trans
             (ev126.heap_extends.trans (ev196.heap_extends.trans ev255.heap_extends)))
-        have htail' := Aiur.Library.List.repList_heapMono₂ Names.«Lists::Node<&[Field; 32]>»
+        have htail' := Aiur.Library.List.repList_heapMono₂ Names.«Lists::Node<&[Field; 64]>»
           (fun _ _ _ _ _ heq => heq) ext_step htail
         have hlen_rec : cs224.length ≤ n := by
           rw [hc279] at hlen
@@ -342,7 +342,7 @@ theorem validate_user_axioms_sound :
 
 private theorem bv_eq_of_u8_to_field {b : UInt8} {v : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (k : UInt8)
-    (ev : ObsFn W "UInt8::to_field" [Ingress.bv b] h v h' cs)
+    (ev : ObsFn W "UInt8::to_field" [Ingress.bv64 b] h v h' cs)
     (hv : v = .field (k.toNat : F)) :
     b = k ∧ h' = h := by
   obtain ⟨hr, hh, -⟩ := Obs.«UInt8::to_field».obs ev
@@ -359,16 +359,16 @@ private theorem bv_eq_of_u8_to_field {b : UInt8} {v : SourceValue F} {h h' : Hea
 
 private theorem read_byte_exact {s x_b x_s2 : SourceValue F} {bytes : List UInt8}
     {h h' : Heap F} {cs : List (Call F)}
-    (hs : Stream h bytes s)
+    (hs : Stream64 h bytes s)
     (ev : ObsFn W "IxonDeserialize::read_byte" [s] h (.tuple [x_b, x_s2]) h' cs) :
     ∃ (b : UInt8) (rem : List UInt8),
-      bytes = b :: rem ∧ x_b = Ingress.bv b ∧ Stream h' rem x_s2 ∧ h' = h := by
+      bytes = b :: rem ∧ x_b = Ingress.bv64 b ∧ Stream64 h' rem x_s2 ∧ h' = h := by
   match Obs.«IxonDeserialize::read_byte».obs ev with
   | .run (ld11 := ld) (he30 := hr) (he45 := hh) .. =>
     subst hh
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
     obtain ⟨hb, hs2⟩ := hr
-    rcases Ingress.stream_inv hs ld with ⟨_, hv⟩ | ⟨b, rem, tail, hbytes, hv, htail⟩
+    rcases Ingress.stream64_inv hs ld with ⟨_, hv⟩ | ⟨b, rem, tail, hbytes, hv, htail⟩
     · simp at hv
     · injection hv with _ _ hargs
       simp only [List.cons.injEq, and_true] at hargs
@@ -379,10 +379,10 @@ without modifying the heap. -/
 theorem get_u64_le_stream :
     ∀ (n : Nat) (_ : n ≤ 8) {s x_w x_rest : SourceValue F} {bytes : List UInt8}
       {h h' : Heap F} {cs : List (Call F)},
-      Stream h bytes s →
+      Stream64 h bytes s →
       ObsFn W "IxonDeserialize::get_u64_le" [s, .field (n : F)] h (.tuple [x_w, x_rest]) h' cs →
       ∃ (pre rem : List UInt8),
-        bytes = pre ++ rem ∧ pre.length = n ∧ Stream h' rem x_rest ∧ h' = h := by
+        bytes = pre ++ rem ∧ pre.length = n ∧ Stream64 h' rem x_rest ∧ h' = h := by
   intro n
   induction n with
   | zero =>
@@ -407,7 +407,7 @@ theorem get_u64_le_stream :
     | .n0 (hv14 := hv) .. =>
       exact absurd (Value.field.inj hv) hne0
     | .other x_byte x_s m67 cs77 v81 x_s2 _ _ _ _ _ _ _ _ _ ld51 op102 ev79 he174 he254 _ =>
-      rcases Ingress.stream_inv hs ld51 with ⟨_, hv⟩ | ⟨b, tailBytes, tailPtr, hbytes, hv, htail⟩
+      rcases Ingress.stream64_inv hs ld51 with ⟨_, hv⟩ | ⟨b, tailBytes, tailPtr, hbytes, hv, htail⟩
       · simp at hv
       · injection hv with _ _ hargs
         simp only [List.cons.injEq, and_true] at hargs
@@ -428,199 +428,35 @@ theorem get_u64_le_stream :
         rw [hbytes, htail_eq]
         rfl
 
-private def gaNames : List String :=
-  ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7",
-   "b8", "b9", "b10", "b11", "b12", "b13", "b14", "b15",
-   "b16", "b17", "b18", "b19", "b20", "b21", "b22", "b23",
-   "b24", "b25", "b26", "b27", "b28", "b29", "b30", "b31"]
-
-private def gaEnd : Aiur.Generic.Expr F :=
-  .tuple [.store (.array (gaNames.map .var)), .var "s"]
-
-private def gaFrom : List String → String → Aiur.Generic.Expr F
-  | [], _ => gaEnd
-  | b :: bs, scr => .letValue (Ingress.consPat b "s") (.load (.var scr)) (gaFrom bs "s")
-
-private theorem get_address_body :
-    IxVM_A.IxonDeserialize.get_address.body = gaFrom gaNames "stream" := rfl
-
-private theorem s_notMem_gaNames : "s" ∉ gaNames := by
-  decide
-
-private theorem gaNames_nodup : gaNames.Nodup := by
-  decide
-
-private theorem gaVars_inv {locals : Environment F Nat} :
-    ∀ (names : List String) (xs : List UInt8),
-      Ingress.Bound locals names xs →
-      ∀ {before after : Heap F} {vs : List (SourceValue F)} {cs : List (Call F)},
-        ObsArgs W [] locals (names.map .var) before vs after cs →
-        vs = xs.map (fun b => .field (b.toNat : F)) ∧ after = before ∧ cs = []
-  | [], xs, hb, before, after, vs, cs, ev => by
-    cases hb
-    obtain ⟨rfl, rfl, rfl⟩ := ev.nil_inv
-    exact ⟨rfl, rfl, rfl⟩
-  | n :: ns, xs, hb, before, after, vs, cs, ev => by
-    cases hb with
-    | @cons _ x _ xs' hn hrest =>
-      obtain ⟨v, vs', m₁, c₁, c₂, rfl, dv, av, rfl⟩ := ev.cons_inv
-      obtain ⟨l₁, rfl, rfl⟩ := dv.var_inv
-      rw [hn] at l₁
-      injection l₁ with l₁; injection l₁ with _ hv
-      subst hv
-      obtain ⟨hvs, rfl, rfl⟩ := gaVars_inv ns xs' hrest av
-      have hbv : Ingress.bv x = .field (x.toNat : F) := rfl
-      rw [hbv, hvs]
-      exact ⟨rfl, rfl, rfl⟩
-
-private theorem gaEnd_inv {locals : Environment F Nat} {xs : List UInt8}
-    (hxlen : xs.length = 32)
-    (hb : Ingress.Bound locals gaNames xs)
-    {s_ptr : SourceValue F}
-    (hs : locals.find? (·.1 == "s") = some ("s", s_ptr))
-    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
-    (ev : ObsExpr W [] locals gaEnd h r h' cs) :
-    ∃ (a : Bytes.Address) (x_t : SourceValue F),
-      a.toList = xs ∧
-      r = .tuple [x_t, s_ptr] ∧
-      Bytes.RepAddressRef addrTy h' a x_t ∧
-      Heap.Extends h h' ∧ cs = [] := by
-  dsimp only [gaEnd] at ev
-  obtain ⟨tvals, atup, rfl⟩ := ev.tuple_inv
-  obtain ⟨x_t, vs₁, m₁, c₁, c₂, rfl, dt, atail, hc_top⟩ := atup.cons_inv
-  obtain ⟨arr_v, m_arr, darr, rfl, hm₁⟩ := dt.store_inv
-  obtain ⟨bvals, dvars, rfl⟩ := darr.array_inv
-  obtain ⟨hbvals, hm_arr, hcs_vars⟩ := gaVars_inv gaNames xs hb dvars
-  obtain ⟨x_s, vs₂, m₂, c₃, c₄, rfl, ds, anil, hc_tail⟩ := atail.cons_inv
-  obtain ⟨ls, hm₂, hc₃⟩ := ds.var_inv
-  rw [hs] at ls
-  injection ls with ls; injection ls with _ hxs
-  subst hxs
-  obtain ⟨rfl, hh', hc₄⟩ := anil.nil_inv
-  let bfn : UInt8 → SourceValue F := fun b => .field (b.toNat : F)
-  have hbvals' : bvals = xs.map bfn := hbvals
-  have hh'_eq : h' = h ++ [.tuple (xs.map bfn)] := by
-    rw [hh', hm₂, hm₁, hm_arr, hbvals']
-  have hcs_eq : cs = [] := by
-    rw [hc_top, hc_tail, hcs_vars, hc₃, hc₄]; rfl
-  let a : Bytes.Address := ⟨xs.toArray, by simp [hxlen]⟩
-  have halist : a.toList = xs := by simp [a, Vector.toList]
-  have hty : (Value.tuple (xs.map bfn) : SourceValue F).type = addrTy := by
-    have hrep : ((xs.map bfn).map (fun v : SourceValue F => v.type)) =
-        List.replicate 32 .field := by
-      apply List.ext_getElem (by simp [hxlen])
-      intro k hk₁ hk₂
-      rw [List.getElem_map, List.getElem_map, List.getElem_replicate]
-      simp [bfn, Value.type]
-    simp only [Value.type, addrTy]
-    exact congrArg Aiur.Ty.tuple hrep
-  rw [hh'_eq, hm_arr, hbvals']
-  refine ⟨a, .ptr (Value.tuple (xs.map bfn) : SourceValue F).type h.length,
-    halist, rfl, ?_, Heap.Extends.snoc h _, hcs_eq⟩
-  rw [hty]
-  exact ⟨h.length, Value.tuple (xs.map bfn), rfl, by simp,
-    Ingress.repAddress_iff.mpr (by simp [Ingress.digestV, bfn, halist])⟩
-
-private theorem gaFrom_inv :
-    ∀ (bs pre : List String) (ys : List UInt8)
-      {locals : Environment F Nat} {scr : String} {ptr : SourceValue F}
-      {bytes : List UInt8} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)},
-      pre.reverse ++ bs = gaNames →
-      Ingress.Bound locals pre ys →
-      (bs = [] → locals.find? (·.1 == "s") = some ("s", ptr)) →
-      (bs ≠ [] → locals.find? (·.1 == scr) = some (scr, ptr)) →
-      Ingress.Stream h bytes ptr →
-      ObsExpr W [] locals (gaFrom bs scr) h r h' cs →
-      ∃ (a : Bytes.Address) (xs rem : List UInt8) (x_t x_s2 : SourceValue F),
-        xs.length = bs.length ∧
-        bytes = xs ++ rem ∧
-        a.toList = ys.reverse ++ xs ∧
-        r = .tuple [x_t, x_s2] ∧
-        Bytes.RepAddressRef addrTy h' a x_t ∧
-        Ingress.Stream h' rem x_s2 ∧
-        Heap.Extends h h' ∧ cs = []
-  | [], pre, ys, locals, _, ptr, bytes, h, h', r, cs, hga, hb, hs0, _, hstr, ev => by
-    rw [List.append_nil] at hga
-    have hb_rev : Ingress.Bound locals gaNames ys.reverse :=
-      hga ▸ List.forall₂_reverse_iff.mpr hb
-    have hylen : ys.reverse.length = 32 := hb_rev.length_eq.symm
-    obtain ⟨a, x_t, halist, hr, hrep, ext, hcs⟩ := gaEnd_inv hylen hb_rev (hs0 rfl) ev
-    exact ⟨a, [], bytes, x_t, ptr, rfl, rfl, by simpa using halist, hr, hrep, hstr.mono ext, ext, hcs⟩
-  | b :: bs, pre, ys, locals, scr, ptr, bytes, h, h', r, cs, hga, hb, _, hscr, hstr, ev => by
-    simp only [gaFrom] at ev
-    obtain ⟨v, m₁, bnd, c₁, c₂, dx, mt, db, rfl⟩ := ev.letValue_inv
-    obtain ⟨p, dp, ld⟩ := dx.load_inv
-    obtain ⟨lp, rfl, rfl⟩ := dp.var_inv
-    rw [hscr (by simp)] at lp
-    injection lp with lp; injection lp with _ hp
-    subst hp
-    rcases Ingress.stream_inv hstr ld with ⟨rfl, rfl⟩ | ⟨x, rem0, tail, rfl, rfl, htail⟩
-    · rw [Ingress.consPat, Ingress.match_cons_nil] at mt; cases mt
-    · rw [Ingress.consPat, Ingress.match_cons_cons] at mt
-      injection mt with mt; injection mt with hbnd
-      subst hbnd
-      have hnd : (pre.reverse ++ b :: bs).Nodup := hga ▸ gaNames_nodup
-      have hb_not_pre : b ∉ pre := by
-        intro hm
-        exact (List.nodup_append.mp hnd).2.2 b (List.mem_reverse.mpr hm) b
-          (List.mem_cons_self ..) rfl
-      have hb_in_ga : b ∈ gaNames := by rw [← hga]; simp
-      have hs_ne_b : "s" ≠ b := fun heq => s_notMem_gaNames (heq ▸ hb_in_ga)
-      have hs_not_pre : "s" ∉ pre := by
-        intro hm
-        apply s_notMem_gaNames
-        rw [← hga]
-        exact List.mem_append_left _ (List.mem_reverse.mpr hm)
-      have hb_next : Ingress.Bound ([(b, Ingress.bv x), ("s", tail)] ++ locals) (b :: pre) (x :: ys) := by
-        refine .cons (by simp) (Ingress.bound_skip _ ?_ hb)
-        intro n hn e he
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-        rcases he with rfl | rfl
-        · intro heq; simp only at heq; exact hb_not_pre (heq ▸ hn)
-        · intro heq; simp only at heq; exact hs_not_pre (heq ▸ hn)
-      have hs_find : ([(b, Ingress.bv x), ("s", tail)] ++ locals).find? (·.1 == "s") = some ("s", tail) := by
-        have hbn : (b == "s") = false := beq_false_of_ne hs_ne_b.symm
-        simp [hbn]
-      have hga' : (b :: pre).reverse ++ bs = gaNames := by
-        rw [List.reverse_cons, List.append_assoc, List.singleton_append]
-        exact hga
-      obtain ⟨a, xs', rem, x_t, x_s2, hxslen, hrem_eq, halist, hr, hrep, hstr', ext, hcs⟩ :=
-        gaFrom_inv bs (b :: pre) (x :: ys) hga' hb_next (fun _ => hs_find) (fun _ => hs_find) htail db
-      exact ⟨a, x :: xs', rem, x_t, x_s2, by simp [hxslen], by simp [hrem_eq],
-        by simpa using halist, hr, hrep, hstr', ext, by simp [hcs]⟩
-
 private theorem get_address_spec_ep {s_ptr r : SourceValue F} {bytes : List UInt8}
     {h h' : Heap F} {cs : List (Call F)}
-    (hs : Ingress.Stream h bytes s_ptr)
+    (hs : Ingress.Stream64 h bytes s_ptr)
     (ev : ObsFn W "IxonDeserialize::get_address" [s_ptr] h r h' cs) :
-    ∃ (a : Bytes.Address) (rem : List UInt8) (x_t x_s2 : SourceValue F),
+    ∃ (a : Address64) (rem : List UInt8) (x_t x_s2 : SourceValue F),
       bytes = a.toList ++ rem ∧
       r = .tuple [x_t, x_s2] ∧
-      Bytes.RepAddressRef addrTy h' a x_t ∧
-      Ingress.Stream h' rem x_s2 ∧
+      RepAddress64Ref addrTy h' a x_t ∧
+      Ingress.Stream64 h' rem x_s2 ∧
       Heap.Extends h h' ∧
-      cs = [] := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.IxonDeserialize.get_address.lookup
-    (by first | rfl | decide | simp [IxVM_A.IxonDeserialize.get_address, ControlLower.hasControl]) ev
-  rw [get_address_body] at d0
-  obtain ⟨a, xs, rem, x_t, x_s2, _, hbytes, halist, hr, hrep, hstr', ext, hcs⟩ :=
-    gaFrom_inv gaNames [] [] rfl .nil (fun h => nomatch h)
-      (fun _ => rfl) hs d0
-  simp only [List.reverse_nil, List.nil_append] at halist
-  exact ⟨a, rem, x_t, x_s2, by rw [halist]; exact hbytes, hr, hrep, hstr', ext, hcs⟩
+      True := by
+  obtain ⟨ext, hlen, x_t, x_s2, hr, hrep, hs2⟩ := Deserialize.getAddress_refines hs ev.erase
+  refine ⟨Deserialize.takeAddress bytes hlen, bytes.drop 64, x_t, x_s2, ?_, hr, hrep, hs2, ext, trivial⟩
+  have htake : (Deserialize.takeAddress bytes hlen).toList = bytes.take 64 := by
+    simp [Deserialize.takeAddress]
+  rw [htake, List.take_append_drop]
 
 /-- `KernelRoles::skip_opt_circuit_ref` consumes either `0x00` (no circuit ref) or
 `0x01 || vk (32 bytes) || entry (8 bytes)` off the stream, matching `Ix.DynamicLink.deEvalAssumption`'s
 optional `CircuitRef` trailer byte-for-byte. -/
 theorem skip_opt_circuit_ref_stream {s r : SourceValue F} {bytes : List UInt8}
     {h h' : Heap F} {cs : List (Call F)}
-    (hs : Stream h bytes s)
+    (hs : Stream64 h bytes s)
     (ev : ObsFn W "KernelRoles::skip_opt_circuit_ref" [s] h r h' cs) :
     Heap.Extends h h' ∧
       ∃ (tail rem : List UInt8),
         bytes = tail ++ rem ∧
-        Stream h' rem r ∧
-        (tail = [0] ∨ ∃ (vk : Bytes.Address) (entryBytes : List UInt8),
+        Stream64 h' rem r ∧
+        (tail = [0] ∨ ∃ (vk : Address64) (entryBytes : List UInt8),
           entryBytes.length = 8 ∧ tail = 1 :: (vk.toList ++ entryBytes)) := by
   match Obs.«KernelRoles::skip_opt_circuit_ref».obs ev with
   | .n0 (ev_refohbpr := ev_rb) (ev_expwpmxb := ev_tf) (he_whiproaa := hr) (he_bzwoglyf := hh) .. =>
@@ -729,30 +565,30 @@ every accepted execution on `(x_rc, leafAddr)` hashes a byte array `bytes` with
 `CircuitRef` (`0x00` or `0x01 || vk || entry_u64_le`) with exact EOF, validates `lhs` and `rhs`
 via `KernelRoles::assert_eval_endpoint` and `typ` via `KernelRoles::assert_eval_type`, and
 returns represented addresses for `(lhs, rhs, typ)`. -/
-theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
+theorem load_eval_assumption_spec {leafAddr : Address64}
     {x_rc x_leaf x_lhs x_rhs x_typ : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
-    (hleaf : Bytes.RepAddressRef addrTy h leafAddr x_leaf)
+    (hleaf : RepAddress64Ref addrTy h leafAddr x_leaf)
     (ev : ObsFn W "KernelRoles::load_eval_assumption" [x_rc, x_leaf] h
       (.tuple [x_lhs, x_rhs, x_typ]) h' cs) :
     Heap.Extends h h' ∧
-      ∃ (bytes : List UInt8) (lhs rhs typ : Bytes.Address) (trailer : List UInt8)
+      ∃ (bytes : List UInt8) (lhs rhs typ : Address64) (trailer : List UInt8)
         (m_ep0 m_ep1 m_ep2 : Heap F) (v_ep1 v_ep2 v_tp : SourceValue F)
         (cs_ep1 cs_ep2 cs_tp : List (Call F)),
         Hashed cs ⟨bytes.toArray⟩ ∧
         Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr ∧
         bytes = (0xE8 : UInt8) :: (0x0E : UInt8) :: (lhs.toList ++ rhs.toList ++ typ.toList ++ trailer) ∧
-        (trailer = [0] ∨ ∃ (vk : Bytes.Address) (entryBytes : List UInt8),
+        (trailer = [0] ∨ ∃ (vk : Address64) (entryBytes : List UInt8),
           entryBytes.length = 8 ∧ trailer = 1 :: (vk.toList ++ entryBytes)) ∧
         ObsFn W "KernelRoles::assert_eval_endpoint" [x_rc, x_lhs] m_ep0 v_ep1 m_ep1 cs_ep1 ∧
         ObsFn W "KernelRoles::assert_eval_endpoint" [x_rc, x_rhs] m_ep1 v_ep2 m_ep2 cs_ep2 ∧
         ObsFn W "KernelRoles::assert_eval_type" [x_rc, x_typ] m_ep2 v_tp h' cs_tp ∧
-        Bytes.RepAddressRef addrTy h' lhs x_lhs ∧
-        Bytes.RepAddressRef addrTy h' rhs x_rhs ∧
-        Bytes.RepAddressRef addrTy h' typ x_typ := by
+        RepAddress64Ref addrTy h' lhs x_lhs ∧
+        RepAddress64Ref addrTy h' rhs x_rhs ∧
+        RepAddress64Ref addrTy h' typ x_typ := by
   match Obs.«KernelRoles::load_eval_assumption».obs ev with
   | .run (ld_kgvpyoyw := ld_leaf) (ev_iljwditd := ev_info) (ev_umcvjpie := ev_read)
-      (ev_zroxeuhd := ev_b3) (ev_rszbtwqq := ev_rb0) (ev_mwckwmlv := ev_tf0)
+      (ev_tviqitmf := ev_b3) (ev_rszbtwqq := ev_rb0) (ev_mwckwmlv := ev_tf0)
       (heq_xjsnqmiw := heq232) (ev_fiqxiwcw := ev_rb1) (ev_pmuwfkaa := ev_tf1)
       (heq_etiqfmqo := heq14) (ev_ehnwdtpr := ev_ga1) (ev_iqpcsnnb := ev_ga2)
       (ev_pjuvwidw := ev_ga3) (ev_hwtvpzgt := ev_skip) (ld_vmezuujf := ld_eof)
@@ -764,7 +600,7 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
     have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
       Ingress.hashed_of_call (by rw [hcs]; simp [hcall]) hst
     have hdig : Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr := by
-      rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj rfl hproj]
+      rw [Ingress.blake3Pure_eq, Ingress.digest64_eq_of_proj rfl hproj]
     have hst3 := hst.mono ext2
     obtain ⟨b0, rem0, hbytes, hb0, hrem0, hm_rb0⟩ := read_byte_exact hst3 ev_rb0
     subst hb0 hm_rb0
@@ -791,7 +627,7 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
     rw [← hs4] at hrem4
     obtain ⟨ext_skip, trailer, rem5, hrem4_eq, hrem5, htrailer⟩ := skip_opt_circuit_ref_stream hrem4 ev_skip
     have hrem5_nil : rem5 = [] := by
-      rcases Ingress.stream_inv hrem5 ld_eof with ⟨hnil, _⟩ | ⟨_, _, _, _, hv, _⟩
+      rcases Ingress.stream64_inv hrem5 ld_eof with ⟨hnil, _⟩ | ⟨_, _, _, _, hv, _⟩
       · exact hnil
       · simp at hv
     subst hrem5_nil
@@ -804,56 +640,56 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
       ext1.trans (ext2.trans (ext_ga1.trans (ext_ga2.trans (ext_ga3.trans (ext_skip.trans ext_chk)))))
     refine ⟨ext_all, bytes, lhs, rhs, typ, trailer, _, _, _, _, _, _, _, _, _,
       hhashed, hdig, ?_, htrailer, ev_ep1, ev_ep2, ev_tp,
-      Bytes.repAddressRef_heapMono₂ addrTy (ext_ga2.trans (ext_ga3.trans (ext_skip.trans ext_chk))) hlhs,
-      Bytes.repAddressRef_heapMono₂ addrTy (ext_ga3.trans (ext_skip.trans ext_chk)) hrhs,
-      Bytes.repAddressRef_heapMono₂ addrTy (ext_skip.trans ext_chk) htyp⟩
+      repAddress64Ref_heapMono₂ addrTy (ext_ga2.trans (ext_ga3.trans (ext_skip.trans ext_chk))) hlhs,
+      repAddress64Ref_heapMono₂ addrTy (ext_ga3.trans (ext_skip.trans ext_chk)) hrhs,
+      repAddress64Ref_heapMono₂ addrTy (ext_skip.trans ext_chk) htyp⟩
     rw [hbytes, hrem0_eq, hrem1_eq, hrem2_eq, hrem3_eq, hrem4_eq]
     simp [List.append_assoc]
 
 /-- Representation of a list of `(lhs, rhs, typ)` address triples as a `KernelRoles::EvalMap`
 linked list in heap `h`. -/
 inductive EvalMapRep (h : Heap F) :
-    List (Bytes.Address × Bytes.Address × Bytes.Address) → SourceValue F → Prop where
+    List (Address64 × Address64 × Address64) → SourceValue F → Prop where
   | nil :
       EvalMapRep h [] (.construct "KernelRoles::EvalMap" "Nil" [])
-  | cons {lhs rhs typ : Bytes.Address} {rest : List (Bytes.Address × Bytes.Address × Bytes.Address)}
+  | cons {lhs rhs typ : Address64} {rest : List (Address64 × Address64 × Address64)}
       {x_lhs x_rhs x_typ x_rest rest_v : SourceValue F}
-      (hlhs : Bytes.RepAddressRef addrTy h lhs x_lhs)
-      (hrhs : Bytes.RepAddressRef addrTy h rhs x_rhs)
-      (htyp : Bytes.RepAddressRef addrTy h typ x_typ)
+      (hlhs : RepAddress64Ref addrTy h lhs x_lhs)
+      (hrhs : RepAddress64Ref addrTy h rhs x_rhs)
+      (htyp : RepAddress64Ref addrTy h typ x_typ)
       (hload : loadValue h x_rest = .ok rest_v)
       (hrest : EvalMapRep h rest rest_v) :
       EvalMapRep h ((lhs, rhs, typ) :: rest)
         (.construct "KernelRoles::EvalMap" "Cons" [x_lhs, x_rhs, x_typ, x_rest])
 
 theorem EvalMapRep.mono {h h' : Heap F} (ext : Heap.Extends h h')
-    {entries : List (Bytes.Address × Bytes.Address × Bytes.Address)} {v : SourceValue F}
+    {entries : List (Address64 × Address64 × Address64)} {v : SourceValue F}
     (hv : EvalMapRep h entries v) : EvalMapRep h' entries v := by
   induction hv with
   | nil => exact .nil
   | cons hl hr ht hld _ ih =>
     exact .cons
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hl)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext hr)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext ht)
-      (Ingress.loadValue_extend ext hld)
+      (repAddress64Ref_heapMono₂ addrTy ext hl)
+      (repAddress64Ref_heapMono₂ addrTy ext hr)
+      (repAddress64Ref_heapMono₂ addrTy ext ht)
+      (Ingress.loadValue_extend_ix ext hld)
       ih
 
 /-- Soundness of `KernelRoles::eval_map_lookup`: never allocates, and whenever it returns
 `(1, x_rhs)` on a represented address `a` and `EvalMapRep h entries evals`, there exists
 `(a, rhs, typ) ∈ entries` with `x_rhs` representing `rhs`. -/
 theorem eval_map_lookup_sound :
-    ∀ {entries : List (Bytes.Address × Bytes.Address × Bytes.Address)}
-      {a : Bytes.Address} {x_addr evals r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    ∀ {entries : List (Address64 × Address64 × Address64)}
+      {a : Address64} {x_addr evals r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       EvalMapRep h entries evals →
-      Bytes.RepAddressRef addrTy h a x_addr →
+      RepAddress64Ref addrTy h a x_addr →
       ObsFn W "KernelRoles::eval_map_lookup" [x_addr, evals] h r h' cs →
       h' = h ∧
         (r = .tuple [.field 0, x_addr] ∨
-          ∃ (rhs typ : Bytes.Address) (x_rhs : SourceValue F),
+          ∃ (rhs typ : Address64) (x_rhs : SourceValue F),
             r = .tuple [.field 1, x_rhs] ∧
             (a, rhs, typ) ∈ entries ∧
-            Bytes.RepAddressRef addrTy h rhs x_rhs) := by
+            RepAddress64Ref addrTy h rhs x_rhs) := by
   intro entries
   induction entries with
   | nil =>
@@ -876,7 +712,7 @@ theorem eval_map_lookup_sound :
         injection hv with _ _ hargs
         simp only [List.cons.injEq, and_true] at hargs
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hargs
-        obtain ⟨heq_f, hm_eq⟩ := Lib.address_eq_spec ev_eq ha hlhs
+        obtain ⟨heq_f, hm_eq⟩ := Lib.address_eq64_spec ev_eq ha hlhs
         subst hm_eq hh
         by_cases hal : a = lhs
         · subst hal
@@ -887,7 +723,7 @@ theorem eval_map_lookup_sound :
         injection hv with _ _ hargs
         simp only [List.cons.injEq, and_true] at hargs
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hargs
-        obtain ⟨_, hm_eq⟩ := Lib.address_eq_spec ev_eq ha hlhs
+        obtain ⟨_, hm_eq⟩ := Lib.address_eq64_spec ev_eq ha hlhs
         subst hm_eq
         rw [hld] at ld_next
         injection ld_next with hnext
@@ -902,48 +738,48 @@ theorem eval_map_lookup_sound :
 with the exact `0xE8 0x0E` wire format, plus `assert_eval_endpoint`/`assert_eval_type` validation
 under `x_rc`). -/
 theorem load_eval_assumptions_sound :
-    ∀ {n : Nat} {leafAddrs : List Bytes.Address}
-      {accEntries : List (Bytes.Address × Bytes.Address × Bytes.Address)}
+    ∀ {n : Nat} {leafAddrs : List Address64}
+      {accEntries : List (Address64 × Address64 × Address64)}
       {x_rc x_leaves x_acc r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
       cs.length ≤ n →
-      Aiur.Library.List.RepList Names.«Lists::Node<&[Field; 32]>»
-        (Bytes.RepAddressRef addrTy) h leafAddrs x_leaves →
+      Aiur.Library.List.RepList Names.«Lists::Node<&[Field; 64]>»
+        (RepAddress64Ref addrTy) h leafAddrs x_leaves →
       EvalMapRep h accEntries x_acc →
       ObsFn W "KernelRoles::load_eval_assumptions" [x_rc, x_leaves, x_acc] h r h' cs →
       Heap.Extends h h' ∧
-        ∃ newEntries : List (Bytes.Address × Bytes.Address × Bytes.Address),
+        ∃ newEntries : List (Address64 × Address64 × Address64),
           EvalMapRep h' (newEntries ++ accEntries) r ∧
-          (∀ e ∈ newEntries, ∃ (leafAddr : Bytes.Address) (bytes trailer : List UInt8),
+          (∀ e ∈ newEntries, ∃ (leafAddr : Address64) (bytes trailer : List UInt8),
             leafAddr ∈ leafAddrs ∧
             Hashed cs ⟨bytes.toArray⟩ ∧
             Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr ∧
             bytes = (0xE8 : UInt8) :: (0x0E : UInt8) ::
               (e.1.toList ++ e.2.1.toList ++ e.2.2.toList ++ trailer) ∧
-            (trailer = [0] ∨ ∃ (vk : Bytes.Address) (entryBytes : List UInt8),
+            (trailer = [0] ∨ ∃ (vk : Address64) (entryBytes : List UInt8),
               entryBytes.length = 8 ∧ trailer = 1 :: (vk.toList ++ entryBytes))) := by
   intro n
   induction n with
   | zero =>
     intro leafAddrs accEntries x_rc x_leaves x_acc r h h' cs hlen hlist hacc ev
     match Obs.«KernelRoles::load_eval_assumptions».obs ev with
-    | .Nil (ld_bolbylmd := ld) (he_qkvnfwgk := hr) (he_vfgbdbrh := hh) .. =>
+    | .Nil _ hr hh _ =>
       subst hr hh
       exact ⟨Heap.Extends.refl _, [], hacc, fun _ hm => nomatch hm⟩
-    | .Cons (hc_gtnunfxa := hcs) .. =>
+    | .Cons _ _ _ _ _ _ _ _ _ _ _ _ _ hcs =>
       rw [hcs] at hlen; simp at hlen
   | succ n ih =>
     intro leafAddrs accEntries x_rc x_leaves x_acc r h h' cs hlen hlist hacc ev
     match Obs.«KernelRoles::load_eval_assumptions».obs ev with
-    | .Nil (ld_bolbylmd := ld) (he_qkvnfwgk := hr) (he_vfgbdbrh := hh) .. =>
+    | .Nil _ hr hh _ =>
       subst hr hh
       exact ⟨Heap.Extends.refl _, [], hacc, fun _ hm => nomatch hm⟩
     | .Cons x_leaf x_rest m1 cs1 x_lhs x_rhs x_typ cs2 m2 ld ev_load hm2 ev_rec hcs =>
       cases hlist with
       | nil cell =>
-        rw [Ingress.load_cell cell] at ld
+        rw [Ingress.load_cell_ix cell] at ld
         simp at ld
       | cons cell hhead htail =>
-        rw [Ingress.load_cell cell] at ld
+        rw [Ingress.load_cell_ix cell] at ld
         injection ld with hv
         injection hv with _ _ hargs
         simp only [List.cons.injEq, and_true] at hargs
@@ -955,17 +791,17 @@ theorem load_eval_assumptions_sound :
         have ext_step : Heap.Extends h m2 := ext1.trans ext_snoc
         have hacc2 : EvalMapRep m2 accEntries x_acc := hacc.mono ext_step
         have hld_acc : loadValue m2 (.ptr (Value.type x_acc) m1.length) = .ok x_acc := by
-          rw [hm2]; exact Ingress.loadValue_snoc m1 x_acc
+          rw [hm2]; exact Ingress.loadValue_snoc_ix m1 x_acc
         have hacc_cons : EvalMapRep m2 ((lhs, rhs, typ) :: accEntries)
             (.construct "KernelRoles::EvalMap" "Cons"
               [x_lhs, x_rhs, x_typ, .ptr (Value.type x_acc) m1.length]) :=
           .cons
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_snoc hlhs1)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_snoc hrhs1)
-            (Bytes.repAddressRef_heapMono₂ addrTy ext_snoc htyp1)
+            (repAddress64Ref_heapMono₂ addrTy ext_snoc hlhs1)
+            (repAddress64Ref_heapMono₂ addrTy ext_snoc hrhs1)
+            (repAddress64Ref_heapMono₂ addrTy ext_snoc htyp1)
             hld_acc hacc2
-        have htail2 := Aiur.Library.List.repList_heapMono₂ Names.«Lists::Node<&[Field; 32]>»
-          (Bytes.repAddressRef_heapMono₂ addrTy) ext_step htail
+        have htail2 := Aiur.Library.List.repList_heapMono₂ Names.«Lists::Node<&[Field; 64]>»
+          (repAddress64Ref_heapMono₂ addrTy) ext_step htail
         have hlen_rec : cs2.length ≤ n := by
           rw [hcs] at hlen
           simp only [List.length_cons, List.length_append] at hlen
@@ -998,7 +834,7 @@ theorem load_role_ctx_eval_nonempty_and_validated
       ∃ (v_leaves v_head v_tail base_rc v_evals : SourceValue F)
         (m_leaves m_base m_evals : Heap F) (cs_ev : List (Call F)),
         loadValue m_leaves v_leaves =
-          .ok (.construct Names.«Lists::Node<&[Field; 32]>» "Cons" [v_head, v_tail]) ∧
+          .ok (.construct Names.«Lists::Node<&[Field; 64]>» "Cons" [v_head, v_tail]) ∧
         ObsFn W "KernelRoles::load_eval_assumptions"
           [base_rc, v_leaves, .construct "KernelRoles::EvalMap" "Nil" []]
           m_base v_evals m_evals cs_ev := by
@@ -1025,8 +861,8 @@ every `(lhs, rhs, typ) ∈ entries` satisfies `Ix.DynamicLink.GroundedEval env`,
 spine `As` via `Core.red_mkAppN`. -/
 theorem try_eval_assumption_sound
     {env : Ix.Kernel.Env .anon} {κ : Address → Ix.Kernel.Key .anon}
-    {entries : List (Bytes.Address × Bytes.Address × Bytes.Address)}
-    {rc evals addr lvls head r : SourceValue F} {a : Bytes.Address}
+    {entries : List (Address64 × Address64 × Address64)}
+    {rc evals addr lvls head r : SourceValue F} {a : Address64}
     {h h' : Heap F} {cs : List (Call F)}
     (hrc_ev :
       (∃ tbl lim ax, loadValue h rc = .ok (.construct "KernelRoles::RoleCtxNode" "MkEval" [tbl, lim, ax, evals])) ∨
@@ -1035,11 +871,11 @@ theorem try_eval_assumption_sound
     (hgrounded : ∀ e ∈ entries,
       GroundedEval env (.const (κ (ixAddr e.1)) []) (.const (κ (ixAddr e.2.1)) [])
         (.const (κ (ixAddr e.2.2)) []))
-    (ha : Bytes.RepAddressRef addrTy h a addr)
+    (ha : RepAddress64Ref addrTy h a addr)
     (ev : ObsFn W "KernelWhnf::try_eval_assumption" [rc, addr, lvls, head] h r h' cs) :
     Heap.Extends h h' ∧
       (r = .tuple [.field 0, head] ∨
-        ∃ (rhs typ : Bytes.Address) (x_rhs x_nil_lvls new_head : SourceValue F)
+        ∃ (rhs typ : Address64) (x_rhs x_nil_lvls new_head : SourceValue F)
           (m_ri : Heap F) (cs_ri : List (Call F)),
           r = .tuple [.field 1, new_head] ∧
           ObsFn W "KernelRoles::role_index_of" [rc, addr] h (.field 0) m_ri cs_ri ∧
@@ -1047,7 +883,7 @@ theorem try_eval_assumption_sound
           loadValue h' lvls = .ok (.construct Names.«Lists::Node<&KernelTypes::KLevelNode>» "Nil" []) ∧
           loadValue h' new_head = .ok (.construct "KernelTypes::KExprNode" "Const" [x_rhs, x_nil_lvls]) ∧
           loadValue h' x_nil_lvls = .ok (.construct Names.«Lists::Node<&KernelTypes::KLevelNode>» "Nil" []) ∧
-          Bytes.RepAddressRef addrTy h' rhs x_rhs ∧
+          RepAddress64Ref addrTy h' rhs x_rhs ∧
           (∀ d, Ix.Kernel.Rules.DefEq env d (.const (κ (ixAddr a)) []) (.const (κ (ixAddr rhs)) [])) ∧
           (∀ d (As : List (Ix.Kernel.Expr .anon)),
             Ix.Kernel.Rules.Red env d
@@ -1099,7 +935,7 @@ theorem try_eval_assumption_sound
     rw [hm] at ev_ri
     have ext_ri := ev_ri.heap_extends
     obtain ⟨hm_lk, _⟩ := eval_map_lookup_sound (hevals.mono ext_ri)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext_ri ha) ev_lk
+      (repAddress64Ref_heapMono₂ addrTy ext_ri ha) ev_lk
     rw [hh, hm_lk]
     exact ⟨ext_ri, .inl hr⟩
   | .other_n0_Nil_n1_bind v_ev m1 cs1 m_ri cs_ri m2 cs2 x_rhs m_out m_mid
@@ -1109,7 +945,7 @@ theorem try_eval_assumption_sound
     rw [hm1] at ev_ri
     have ext_ri := ev_ri.heap_extends
     obtain ⟨hm2, hres⟩ := eval_map_lookup_sound (hevals.mono ext_ri)
-      (Bytes.repAddressRef_heapMono₂ addrTy ext_ri ha) ev_lk
+      (repAddress64Ref_heapMono₂ addrTy ext_ri ha) ev_lk
     rw [hm2] at hm_mid hm_out
     rcases hres with h0 | ⟨rhs, typ, x_rhs', h1, hmem, hrhs⟩
     · simp at h0
@@ -1127,11 +963,11 @@ theorem try_eval_assumption_sound
             SourceValue F).type = .enum Names.«Lists::Node<&KernelTypes::KLevelNode>» := by
           simp
         rw [← hty]
-        exact Ingress.loadValue_snoc m_ri _
+        exact Ingress.loadValue_snoc_ix m_ri _
       have hld_nil :
           loadValue h' (.ptr (.enum Names.«Lists::Node<&KernelTypes::KLevelNode>») m_ri.length) =
             .ok (.construct Names.«Lists::Node<&KernelTypes::KLevelNode>» "Nil" []) :=
-        Ingress.loadValue_extend ext2 hld_nil_mid
+        Ingress.loadValue_extend_ix ext2 hld_nil_mid
       have hld_head :
           loadValue h' (.ptr (.enum "KernelTypes::KExprNode") m_mid.length) =
             .ok (.construct "KernelTypes::KExprNode" "Const"
@@ -1142,14 +978,14 @@ theorem try_eval_assumption_sound
             SourceValue F).type = .enum "KernelTypes::KExprNode" := by
           simp
         rw [← hty]
-        exact Ingress.loadValue_snoc m_mid _
+        exact Ingress.loadValue_snoc_ix m_mid _
       have hg := hgrounded (a, rhs, typ) hmem
       refine ⟨ext_all, .inr ⟨rhs, typ, x_rhs,
         .ptr (.enum Names.«Lists::Node<&KernelTypes::KLevelNode>») m_ri.length,
         .ptr (.enum "KernelTypes::KExprNode") m_mid.length,
         m_ri, cs_ri,
-        hr, ev_ri, hmem, Ingress.loadValue_extend ext_tail ld_lvls, hld_head, hld_nil,
-        Bytes.repAddressRef_heapMono₂ addrTy ext_tail hrhs,
+        hr, ev_ri, hmem, Ingress.loadValue_extend_ix ext_tail ld_lvls, hld_head, hld_nil,
+        repAddress64Ref_heapMono₂ addrTy ext_tail hrhs,
         hg.defEq_all,
         fun d As => red_mkAppN As (hg.red_all (by rfl) d)⟩⟩
 

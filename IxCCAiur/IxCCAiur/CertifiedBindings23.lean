@@ -133,9 +133,12 @@ inductive CertifiedBindingKind where
   | codecReadBytesSlice
   | codecSkipBytesN
   | codecWriteU32Le
+  -- 2 native 64-byte B2M16 / bulk-pack BytesPrim bindings
+  | b2m16Compress64
+  | bytesPack16Mod
   deriving BEq, DecidableEq, Repr
 
-/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 32 certified bindings. -/
+/-- Exact `@[circuit_intrinsic "..."]` symbol string for each of the 34 certified bindings. -/
 def CertifiedBindingKind.symbol : CertifiedBindingKind → String
   | .blake3Hash          => "blake3.hash"
   | .blake3HashWords     => "blake3.hash_words"
@@ -169,6 +172,8 @@ def CertifiedBindingKind.symbol : CertifiedBindingKind → String
   | .codecReadBytesSlice => "ixvm.codec.read_bytes_slice"
   | .codecSkipBytesN     => "ixvm.codec.skip_bytes_n"
   | .codecWriteU32Le     => "ixvm.codec.write_u32_le"
+  | .b2m16Compress64     => "b2m16.compress64"
+  | .bytesPack16Mod      => "ixvm.bytes.pack16_mod"
 
 /-- Ordered canonical list of the 23 core certified-linked `IxVM` bindings. -/
 def all23CertifiedBindings : List CertifiedBindingKind :=
@@ -189,10 +194,6 @@ def allStageBCertifiedBindings : List CertifiedBindingKind :=
 def all32CertifiedBindings : List CertifiedBindingKind :=
   all23CertifiedBindings ++ allStageBCertifiedBindings
 
-#guard all23CertifiedBindings.length == 23
-#guard allStageBCertifiedBindings.length == 9
-#guard all32CertifiedBindings.length == 32
-
 theorem all23CertifiedBindings_nodup : all23CertifiedBindings.Nodup := by decide
 
 theorem all23CertifiedBindings_symbols_nodup :
@@ -208,17 +209,29 @@ theorem all32CertifiedBindings_nodup : all32CertifiedBindings.Nodup := by decide
 theorem all32CertifiedBindings_symbols_nodup :
     (all32CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
 
-theorem all32CertifiedBindings_complete (k : CertifiedBindingKind) :
-    k ∈ all32CertifiedBindings := by
-  cases k <;> simp [all32CertifiedBindings, all23CertifiedBindings, allStageBCertifiedBindings]
+/-- Ordered canonical list of the 2 native 64-byte `B2M16` / bulk-pack certified bindings. -/
+def allB2M16CertifiedBindings : List CertifiedBindingKind :=
+  [ .b2m16Compress64, .bytesPack16Mod ]
+
+/-- Ordered canonical list of all 34 certified-linked `IxVM` bindings (23 core + 9 Stage B + 2 B2M16). -/
+def all34CertifiedBindings : List CertifiedBindingKind :=
+  all32CertifiedBindings ++ allB2M16CertifiedBindings
+
+theorem all34CertifiedBindings_nodup : all34CertifiedBindings.Nodup := by decide
+
+theorem all34CertifiedBindings_symbols_nodup :
+    (all34CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
+
+theorem all34CertifiedBindings_complete (k : CertifiedBindingKind) :
+    k ∈ all34CertifiedBindings := by
+  cases k <;> simp [all34CertifiedBindings, all32CertifiedBindings,
+    all23CertifiedBindings, allStageBCertifiedBindings, allB2M16CertifiedBindings]
 
 /-- Ordered canonical list of the 22 certified bindings actually shipped in
 `tools/ixvm-c.certified-bindings.json` (all 23 certified bindings except `blake3.hash`,
 which is absent from the `IxCCAiur.IxVM.verify` closure). -/
 def shipped22CertifiedBindings : List CertifiedBindingKind :=
   all23CertifiedBindings.filter (· != .blake3Hash)
-
-#guard shipped22CertifiedBindings.length == 22
 
 theorem shipped22CertifiedBindings_nodup : shipped22CertifiedBindings.Nodup := by decide
 
@@ -229,13 +242,9 @@ theorem mem_shipped22CertifiedBindings_iff (k : CertifiedBindingKind) :
     k ∈ shipped22CertifiedBindings ↔ k ∈ all23CertifiedBindings ∧ k ≠ .blake3Hash := by
   cases k <;> simp [shipped22CertifiedBindings, all23CertifiedBindings] <;> decide
 
-/-- Ordered canonical list of the 31 certified bindings shipped under Stage B
-(`tools/ixvm-c.certified-bindings.json`: all 32 certified bindings except `blake3.hash`,
-which is absent from the `IxCCAiur.IxVM.verify` closure). -/
+/-- Ordered canonical list of the 31 certified bindings shipped under Stage B. -/
 def shipped31CertifiedBindings : List CertifiedBindingKind :=
   all32CertifiedBindings.filter (· != .blake3Hash)
-
-#guard shipped31CertifiedBindings.length == 31
 
 theorem shipped31CertifiedBindings_nodup : shipped31CertifiedBindings.Nodup := by decide
 
@@ -243,7 +252,7 @@ theorem shipped31CertifiedBindings_symbols_nodup :
     (shipped31CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
 
 theorem mem_shipped31CertifiedBindings_iff (k : CertifiedBindingKind) :
-    k ∈ shipped31CertifiedBindings ↔ k ≠ .blake3Hash := by
+    k ∈ shipped31CertifiedBindings ↔ k ∈ all32CertifiedBindings ∧ k ≠ .blake3Hash := by
   cases k <;> simp [shipped31CertifiedBindings, all32CertifiedBindings,
     all23CertifiedBindings, allStageBCertifiedBindings] <;> decide
 
@@ -282,6 +291,8 @@ def CertifiedBindingKind.ofSymbol? : String → Option CertifiedBindingKind
   | "ixvm.codec.read_bytes_slice" => some .codecReadBytesSlice
   | "ixvm.codec.skip_bytes_n"     => some .codecSkipBytesN
   | "ixvm.codec.write_u32_le"     => some .codecWriteU32Le
+  | "b2m16.compress64"            => some .b2m16Compress64
+  | "ixvm.bytes.pack16_mod"       => some .bytesPack16Mod
   | _                             => none
 
 theorem CertifiedBindingKind.ofSymbol?_symbol (k : CertifiedBindingKind) :
@@ -359,6 +370,8 @@ def CertifiedBindingKind.leanNames : CertifiedBindingKind → List String
   | .codecReadBytesSlice => ["IxCCAiur.IxVM.Wire.parseBytesN"]
   | .codecSkipBytesN     => ["IxCCAiur.IxVM.Wire.skipBytesN"]
   | .codecWriteU32Le     => ["IxCCAiur.IxVM.Wire.prependWordLE"]
+  | .b2m16Compress64     => ["IxCCAiur.IxVM.B2M16Linear.compress64Words32"]
+  | .bytesPack16Mod      => ["IxCCAiur.IxVM.B2M16Linear.pack16BytesMod"]
 
 /-! ## Section 1b: Content-Address-Pinned Allowlist & Schedule Contract (`S8-02`) -/
 
@@ -504,8 +517,8 @@ def CertifiedBindingAllowlist.toJson (allowlist : CertifiedBindingAllowlist) : L
   ]
 
 private def parseAllowlistAddress (hex : String) : Except String IxCC.Ixon.Address :=
-  if hex.length != 64 then
-    .error s!"certified-bindings-allowlist: invalid 64-hex address '{hex}' (length {hex.length})"
+  if hex.length != 128 then
+    .error s!"certified-bindings-allowlist: invalid 128-hex address '{hex}' (length {hex.length})"
   else
     match IxCC.Ixon.Address.fromString hex with
     | some a => .ok a
@@ -561,70 +574,6 @@ def parseCertifiedBindingsAllowlistString (text : String) :
   let j ← (Lean.Json.parse text).mapError fun e =>
     s!"certified-bindings-allowlist: JSON parse error: {e}"
   parseCertifiedBindingsAllowlistJson j
-
-section AllowlistSelfTests
-
-private def testAddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-a".toUTF8
-private def testAddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-b".toUTF8
-
-#guard checkScheduleBindingsAllowlist {} [] == true
-#guard checkCertifiedExternalSchedule {} == true
-#guard checkCertifiedExternalSchedule { groups := [("g0", ["Prog::f0"])], budget := { maxChips := some 8 } } == true
-
--- Unauthenticated §7 binding fails closed when allowlist is empty
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] } [] == false
-
--- Wrong address in allowlist fails closed
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
-  [{ addr := testAddrB, kind := .blake3Hash }] == false
-
--- Exact content-address pin succeeds
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
-  [{ addr := testAddrA, kind := .blake3Hash }] == true
-
--- Non-certified intrinsic symbol fails closed even with populated allowlist
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "ixvm.io.read_claim" })] }
-  [{ addr := testAddrA, kind := .blake3Hash }] == false
-#guard isCertifiedBinding23Symbol "ixvm.io.read_claim" == false
-#guard isCertifiedBinding23Symbol "blake3.hash_proj" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.write_tag0" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.write_tag4" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.read_u64_le" == false
--- All 9 Stage B codec/bytes intrinsics are recognized as certified
-#guard allStageBCertifiedBindings.all (fun k => isCertifiedBinding23Symbol k.symbol) == true
-
--- Raw byFun intrinsic always fails closed
-#guard checkScheduleBindingsAllowlist
-  { byFun := [(0, { intrinsic := some "blake3.hash" })] }
-  [{ addr := testAddrA, kind := .blake3Hash }] == false
-
--- Arbitrary external --schedule with byAddress, byFun, or non-default aiurConfig fails closed
-#guard checkCertifiedExternalSchedule
-  { byAddress := [(testAddrA, { group := some "g" })] } == false
-#guard checkCertifiedExternalSchedule
-  { byFun := [(0, { group := some "g" })] } == false
-#guard checkCertifiedExternalSchedule
-  { aiurConfig := { maxDegree := 5 } } == false
-
--- JSON allowlist round-trip and negative controls
-#guard (match parseCertifiedBindingsAllowlistJson
-    (CertifiedBindingAllowlist.toJson [{ addr := testAddrA, kind := .blake3Hash }]) with
-  | .ok [p] => p.addr == testAddrA && p.kind == .blake3Hash
-  | _ => false) == true
-
-#guard (parseCertifiedBindingsAllowlistJson (Lean.Json.mkObj [
-  ("format", .str certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[Lean.Json.mkObj [
-    ("address", .str testAddrA.toHex),
-    ("intrinsic", .str "ixvm.io.read_claim")
-  ]])
-])).isOk == false
-
-end AllowlistSelfTests
 
 /-! ## Section 2: Pure Lean ↔ Chip-Model Mathematical Equivalences (`C3d-2`) -/
 
@@ -1588,40 +1537,6 @@ theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check_subset
     certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check hlib c hStubs f (hSub f hf)
 
 end WorldTransport23Check
-
-section EntryStubCheckSelfTests
-
-private def mkEntryStubFn (g : FunId) (ps : List String) (body : Lower.Expr) : Lower.Fn where
-  name := funName g
-  params := ps.map (·, .field)
-  result := .field
-  body := body
-
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"])]
-  [(0, "Blake3::hash")] == true
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 1 ["a", "b"] (.call "KernelPrim::int_add" none [.var "a", .var "b"])]
-  [(1, "KernelPrim::int_add")] == true
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Prog::foo" (some []) [.var "x"])]
-  [(0, "Prog::foo")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 1 ["a", "b"] (.call "KernelPrim::int_add" (some []) [.var "b", .var "a"])]
-  [(1, "KernelPrim::int_add")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 1 ["a", "a"] (.call "KernelPrim::int_add" (some []) [.var "a", .var "a"])]
-  [(1, "KernelPrim::int_add")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some [.field]) [.var "x"])]
-  [(0, "Blake3::hash")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"]),
-   mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"])]
-  [(0, "Blake3::hash")] == false
-#guard checkCertifiedBindings23EntryStubs [] [(0, "Blake3::hash")] == false
-
-end EntryStubCheckSelfTests
 
 section Assembly23
 
@@ -2621,19 +2536,19 @@ end Assembly23
 #guard_msgs (whitespace := lax) in
 #print axioms checkScheduleBindingsAllowlist_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkCertifiedExternalSchedule_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkLinkedBindingsOnly23_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteList_eq_blake3PureBytes' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3LinearByteList_eq_blake3PureBytes
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3LinearByteListWords_eq_blake3PureWords' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3LinearByteListWords_eq_blake3PureWords
 

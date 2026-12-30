@@ -187,11 +187,11 @@ impl fmt::Display for FieldWord {
 mod tests {
   use super::*;
 
-  const BN254_FR: FieldWord = FieldWord::from_limbs_le([
-    0x43e1_f593_f000_0001,
-    0x2833_e848_79b9_7091,
-    0xb850_45b6_8181_585d,
-    0x3064_4e72_e131_a029,
+  const BLS12_381_FR: FieldWord = FieldWord::from_limbs_le([
+    0xffff_ffff_0000_0001,
+    0x53bd_a402_fffe_5bfe,
+    0x3339_d808_09a1_d805,
+    0x73ed_a753_299d_7d48,
   ]);
 
   fn encode(value: FieldWord) -> Vec<u8> {
@@ -212,7 +212,7 @@ mod tests {
       FieldWord::ONE,
       FieldWord::from(u64::MAX),
       FieldWord::from_limbs_le([0, 1, 0, 0]),
-      BN254_FR,
+      BLS12_381_FR,
       FieldWord::from_limbs_le([u64::MAX; 4]),
     ] {
       let bytes = encode(value);
@@ -232,7 +232,7 @@ mod tests {
       FieldWord::from_limbs_le([u64::MAX, u64::MAX, 0, 0]),
       FieldWord::from_limbs_le([0, 0, 1, 0]),
       FieldWord::from_limbs_le([0, 0, 0, 1]),
-      BN254_FR,
+      BLS12_381_FR,
       FieldWord::from_limbs_le([u64::MAX; 4]),
     ];
     assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
@@ -245,13 +245,15 @@ mod tests {
 
   #[test]
   fn field_bounds_are_strict_and_moduli_need_not_be_prime() {
-    let mut below = BN254_FR.to_limbs_le();
+    let mut below = BLS12_381_FR.to_limbs_le();
     below[0] -= 1;
     let below = FieldWord::from_limbs_le(below);
-    assert!(below.validate_field(BN254_FR).is_ok());
-    assert!(BN254_FR.validate_field(BN254_FR).is_err());
+    assert!(below.validate_field(BLS12_381_FR).is_ok());
+    assert!(BLS12_381_FR.validate_field(BLS12_381_FR).is_err());
     assert!(
-      FieldWord::from_limbs_le([u64::MAX; 4]).validate_field(BN254_FR).is_err()
+      FieldWord::from_limbs_le([u64::MAX; 4])
+        .validate_field(BLS12_381_FR)
+        .is_err()
     );
     assert!(FieldWord::ZERO.validate_modulus().is_err());
     assert!(FieldWord::ONE.validate_modulus().is_err());
@@ -259,11 +261,11 @@ mod tests {
     assert!(FieldWord::from_limbs_le([u64::MAX; 4]).validate_modulus().is_ok());
     let bytes = encode(below);
     assert_eq!(
-      FieldWord::read_field(&mut Reader::new(&bytes), BN254_FR).unwrap(),
+      FieldWord::read_field(&mut Reader::new(&bytes), BLS12_381_FR).unwrap(),
       below
     );
     assert!(
-      FieldWord::read_field(&mut Reader::new(&encode(BN254_FR)), BN254_FR)
+      FieldWord::read_field(&mut Reader::new(&encode(BLS12_381_FR)), BLS12_381_FR)
         .is_err()
     );
     for modulus in [FieldWord::ZERO, FieldWord::ONE] {
@@ -273,7 +275,7 @@ mod tests {
       assert!(FieldWord::ZERO.validate_field(modulus).is_err());
     }
     let mut writer = Writer::new();
-    assert!(BN254_FR.write_field(&mut writer, BN254_FR).is_err());
+    assert!(BLS12_381_FR.write_field(&mut writer, BLS12_381_FR).is_err());
     assert!(writer.into_bytes().is_empty());
   }
 
@@ -321,12 +323,12 @@ mod tests {
 
     let value = FieldWord::from_limbs_le([0, 1, 0, 0]);
     let mut wide_json = narrow_json;
-    wide_json["modulus"] = serde_json::json!(BN254_FR);
+    wide_json["modulus"] = serde_json::json!(BLS12_381_FR);
     wide_json["functions"][0]["code"][0]["value"] = serde_json::json!(value);
     wide_json["tables"][0]["rows"][0][0] = serde_json::json!(value);
     let wide: crate::Program<FieldWord> =
       serde_json::from_value(wide_json.clone()).unwrap();
-    assert_eq!(wide.modulus, BN254_FR);
+    assert_eq!(wide.modulus, BLS12_381_FR);
     assert_eq!(wide.tables[0].rows[0][0], value);
     assert!(
       matches!(wide.functions[0].code[0], crate::bytecode::Instruction::Literal { value: actual, .. } if actual == value)

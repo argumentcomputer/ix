@@ -144,7 +144,96 @@ theorem compileCorrect_finalizedChecked (V : Type w) [Ix.Kernel.SetTheory V]
       IxonCommutesCovering.{w} ixeFinal (closure env roots) t envQ :=
   compileCorrect.finalizedChecked V evidence table quotient compiled none hfin
 
+/-- **Full unconditional executable-check `Ix.RoleBinding.Compile.finalize` correctness**,
+bundling `Published`, `IxonCommutesCovering`, and `MutualBlockAligned`. -/
+theorem compileCorrect_finalizedCheckedFull (V : Type w) [Ix.Kernel.SetTheory V]
+    (evidence : RoleClosure.roleEvidenceCheck = true)
+    {env : Ix.Environment} {roots : List Ix.Name} {ixe ixeFinal : Ixon.Env}
+    {failures : Failures} {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : Ix.LeanIngress.checkSourceCollapsedBundledAt ixe t (closure env roots)
+      (blocksOf (closure env roots)) = .ok envQ)
+    (compiled : compileChecked t env = .ok (ixe, failures))
+    (none : ((closure env roots).consts.keys.all fun n => !failures.failed n) = true)
+    (hfin : finalizeExtendsCheck t ixe ixeFinal = .ok ()) :
+    Published ixeFinal (closure env roots) ∧
+      IxonCommutesCovering.{w} ixeFinal (closure env roots) t envQ ∧
+      ∀ members : List (Ix.Name × Ix.ConstantInfo),
+        ∃ binding, Ix.Kernel.Admission.defaultBinding = .ok binding ∧
+          ∃ limits order envA cx,
+            IxonAcceptsRef binding limits ixeFinal (Seed ixeFinal (closure env roots)) order envA ∧
+            admissionContext binding limits ixeFinal order = some cx ∧
+            MutualBlockAligned ixeFinal (closure env roots) t cx envQ envA members :=
+  compileCorrect.finalizedCheckedFull V evidence table quotient compiled none hfin
+
+/-- **Unconditional finalized alias-fiber audit corollary of `compileCorrect`.** -/
+theorem compileCorrect_finalizedAliasFiberAudited (V : Type w) [Ix.Kernel.SetTheory V]
+    (evidence : RoleClosure.roleEvidenceCheck = true)
+    {env : Ix.Environment} {roots : List Ix.Name} {ixe ixeFinal : Ixon.Env}
+    {failures : Failures} {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
+    {allowed : List (Ix.Name × Ix.Name)}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : Ix.LeanIngress.checkSourceCollapsedBundledAt ixe t (closure env roots)
+      (blocksOf (closure env roots)) = .ok envQ)
+    (compiled : compileChecked t env = .ok (ixe, failures))
+    (none : ((closure env roots).consts.keys.all fun n => !failures.failed n) = true)
+    (hfin : finalizeExtendsCheck t ixe ixeFinal = .ok ())
+    (haudit : aliasFiberAuditCheck ixeFinal (closure env roots) allowed = .ok ()) :
+    Published ixeFinal (closure env roots) ∧
+      IxonCommutesCovering.{w} ixeFinal (closure env roots) t envQ ∧
+      AliasFiberAuditContract ixeFinal (closure env roots) allowed ∧
+      (∀ n₁ c₁ n₂ c₂,
+        (n₁, c₁) ∈ (closure env roots).consts.toList →
+        (n₂, c₂) ∈ (closure env roots).consts.toList →
+        quotientKey ixeFinal t n₁ ≠ Ix.Kernel.sorryAxName →
+        (quotientKey ixeFinal t n₁).isCompilerTrust = false →
+        quotientKey ixeFinal t n₁ = quotientKey ixeFinal t n₂ →
+        n₁ = n₂ ∨ (n₁, n₂) ∈ allowed ∨ (n₂, n₁) ∈ allowed) :=
+  compileCorrect.finalizedAliasFiberAudited V evidence table quotient compiled none hfin haudit
+
 end Ix.Cert.ReaderStreamsTrace
+
+/--
+info: 'Ix.Cert.aliasFiberAuditCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Ix.Cert.aliasFiberAuditCheck_sound
+
+/--
+info: 'Ix.Cert.noAliasFiberCollapse_of_auditCheck_nil' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Ix.Cert.noAliasFiberCollapse_of_auditCheck_nil
+
+/--
+info: 'Ix.Cert.IxonCommutesCovering.aliasFiberAudited' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Ix.Cert.IxonCommutesCovering.aliasFiberAudited
+
+/--
+info: 'Ix.Cert.IxonCommutesCovering.quotientKey_injOn_of_noAliasCollapse' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms Ix.Cert.IxonCommutesCovering.quotientKey_injOn_of_noAliasCollapse
+
+/--
+info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect_finalizedCheckedFull' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect_finalizedCheckedFull
+
+/--
+info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect_finalizedAliasFiberAudited' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect_finalizedAliasFiberAudited
 
 /--
 info: 'Ix.Cert.SameCertifiedPayload.ixonCommutesCovering_iff' depends on axioms: [propext, Classical.choice, Quot.sound]

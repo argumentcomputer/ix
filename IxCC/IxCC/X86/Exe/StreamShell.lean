@@ -26,8 +26,9 @@ digests, SRS anchors, static `ByteArray`/`String`/`BigNat` cells mapped strictly
   `maxInput` fail closed with exit 72 instead of silently truncating.
 - Fail-closed streaming `write(fd)` loop: handles arbitrary short writes, rejects kernel
   overrun (`rax > rdx`) and `rax ≤ 0` (exit 74).
-- Validates returned DR3 `ByteArray` header (`even`, `nonzero`, `scan = 0`, `tag = 0x7F02`,
-  `len ≤ cap`) before writing (exit 71 on mismatch).
+- Validates returned DR3 `ByteArray` header (`8`-byte aligned, nonzero, in-bounds of heap
+  region or `ioStart`, `scan = 0`, `tag = 0x7F02`, `len ≤ cap`, `ptr + 24 + len ≤ segEnd`)
+  before writing (exit 71 on mismatch).
 - **Root ABI contract:** The shell passes `ioStart` as a raw 8-aligned DR3 `ByteArray` cell
   pointer in `rsi` (never a tagged `Nat`), so compiled roots must use `ArgRep.word` on the
   input parameter (never `ArgRep.nat`).
@@ -303,24 +304,31 @@ def initBack := 11
 def callRoot := 12
 def rootBack := 13
 def resCheck := 14
-def resCheck2 := 15
-def resCheck3 := 16
-def resCheck4 := 17
-def resCheck5 := 18
-def resEmit := 19
-def exit := 20
-def write := 21
-def writeSys := 22
-def writeAdv := 23
-def writeRet := 24
-def writeErr := 25
-def writeStep := 26
-def fail1 := 27
-def fail2 := 28
-def fail3 := 29
-def fail4 := 30
-def report := 31
-def message (m : StreamMessage) : Nat := 32 + (StreamMessage.all.takeWhile (· != m)).length
+def resCheck1 := 15
+def resCheck2 := 16
+def resCheckIo := 17
+def resSetIo := 18
+def resCheckLo := 19
+def resCheckHi := 20
+def resCheckHdrFit := 21
+def resCheck3 := 22
+def resCheck4 := 23
+def resCheck5 := 24
+def resCheckLenFit := 25
+def resEmit := 26
+def exit := 27
+def write := 28
+def writeSys := 29
+def writeAdv := 30
+def writeRet := 31
+def writeErr := 32
+def writeStep := 33
+def fail1 := 34
+def fail2 := 35
+def fail3 := 36
+def fail4 := 37
+def report := 38
+def message (m : StreamMessage) : Nat := 39 + (StreamMessage.all.takeWhile (· != m)).length
 end SB
 
 private def messageBlock (s : StreamSpec) (m : StreamMessage) : Shell.Block :=
@@ -328,7 +336,7 @@ private def messageBlock (s : StreamSpec) (m : StreamMessage) : Shell.Block :=
   { instructions := #[movI .rsi a, movI .rdx n, movI .r15 m.status]
     terminator := jump SB.report }
 
-/-- The streaming `ByteArray` I/O shell program (41 blocks). -/
+/-- The streaming `ByteArray` I/O shell program (48 blocks). -/
 def shell (s : StreamSpec) : Shell.Program :=
   let L := s.layout
   let blk (is : Array Shell.Instr) (t : Terminator) : Shell.Block := { instructions := is, terminator := t }
@@ -336,31 +344,55 @@ def shell (s : StreamSpec) : Shell.Program :=
     | .exitCode => #[
         -- resCheck (14): odd word (tagged Nat)
         blk #[movR .rax .rdx, movR .rcx .rdx, andI .rcx 1]
-          (cmpI .rcx 0 .eq (SB.message .notValue) SB.resCheck2),
-        -- resCheck2 (15): shift right 1, require < 256
+          (cmpI .rcx 0 .eq (SB.message .notValue) SB.resCheck1),
+        -- resCheck1 (15): shift right 1, require < 256
         blk #[shrI .rax 1] (cmpI .rax 256 .unsignedGe (SB.message .notValue) SB.resEmit),
-        -- resCheck3..5 (16..18): unused in exitCode mode
+        -- resCheck2..resCheckLenFit (16..25): unused in exitCode mode
         blk #[] (jump SB.resEmit),
         blk #[] (jump SB.resEmit),
         blk #[] (jump SB.resEmit),
-        -- resEmit (19): exit with status rax
+        blk #[] (jump SB.resEmit),
+        blk #[] (jump SB.resEmit),
+        blk #[] (jump SB.resEmit),
+        blk #[] (jump SB.resEmit),
+        blk #[] (jump SB.resEmit),
+        blk #[] (jump SB.resEmit),
+        blk #[] (jump SB.resEmit),
+        -- resEmit (26): exit with status rax
         blk #[movR .rdi .rax] (jump SB.exit)
       ]
     | .byteArray => #[
-        -- resCheck (14): nonzero pointer
-        blk #[movR .r12 .rdx] (cmpI .r12 0 .eq (SB.message .notValue) SB.resCheck2),
-        -- resCheck2 (15): even pointer
-        blk #[movR .rcx .r12, andI .rcx 1] (cmpI .rcx 0 .ne (SB.message .notValue) SB.resCheck3),
-        -- resCheck3 (16): scan == 0
+        -- resCheck (14): empty ByteArray immediate `1` exits 0 writing 0 bytes
+        blk #[movR .r12 .rdx, movI .rdi 0] (cmpI .r12 1 .eq SB.exit SB.resCheck1),
+        -- resCheck1 (15): nonzero pointer
+        blk #[] (cmpI .r12 0 .eq (SB.message .notValue) SB.resCheck2),
+        -- resCheck2 (16): 8-byte aligned pointer (`(r12 & 7) == 0`, P2-1)
+        blk #[movR .rcx .r12, andI .rcx 7] (cmpI .rcx 0 .ne (SB.message .notValue) SB.resCheckIo),
+        -- resCheckIo (17): permit returning the immortal input ByteArray cell at `L.ioStart`
+        blk #[movI .rcx L.ioStart] (cmpR .r12 .rcx .eq SB.resSetIo SB.resCheckLo),
+        -- resSetIo (18): segment end = `L.ioStart + L.ioArea`
+        blk #[movI .r13 (L.ioStart + L.ioArea)] (jump SB.resCheckHdrFit),
+        -- resCheckLo (19): otherwise require heap pointer `r12 ≥ L.regionStart` (P2-1)
+        blk #[movI .rcx L.regionStart] (cmpR .r12 .rcx .unsignedLt (SB.message .notValue) SB.resCheckHi),
+        -- resCheckHi (20): require `r12 < L.regionStart + L.regionArea` (P2-1)
+        blk #[movI .r13 (L.regionStart + L.regionArea)]
+          (cmpR .r12 .r13 .unsignedGe (SB.message .notValue) SB.resCheckHdrFit),
+        -- resCheckHdrFit (21): require 24-byte header fits before segment end (`r13 - r12 ≥ 24`)
+        blk #[movR .rcx .r13, subR .rcx .r12]
+          (cmpI .rcx byteArrayPayloadOffset .unsignedLt (SB.message .notValue) SB.resCheck3),
+        -- resCheck3 (22): scan == 0
         blk #[ld .rax (addr .r12 0), movR .rcx .rax, andI .rcx 0xFF]
           (cmpI .rcx 0 .ne (SB.message .notValue) SB.resCheck4),
-        -- resCheck4 (17): tag == 0x7F02
+        -- resCheck4 (23): tag == 0x7F02
         blk #[shrI .rax 16, andI .rax 0xFFFF]
           (cmpI .rax 0x7F02 .ne (SB.message .notValue) SB.resCheck5),
-        -- resCheck5 (18): len <= cap
+        -- resCheck5 (24): len <= cap
         blk #[ld .rdx (addr .r12 8), ld .rcx (addr .r12 16)]
+          (cmpR .rdx .rcx .unsignedGt (SB.message .notValue) SB.resCheckLenFit),
+        -- resCheckLenFit (25): overflow-free `r12 + 24 + len ≤ segEnd` (`len ≤ (r13 - r12) - 24`, P2-1)
+        blk #[movR .rcx .r13, subR .rcx .r12, movI .r8 byteArrayPayloadOffset, subR .rcx .r8]
           (cmpR .rdx .rcx .unsignedGt (SB.message .notValue) SB.resEmit),
-        -- resEmit (19): write(1, r12 + 24, len) and exit 0
+        -- resEmit (26): write(1, r12 + 24, len) and exit 0
         blk #[ins (X86.Instr.lea .rsi (addr .r12 byteArrayPayloadOffset)), movI .rdi 1,
               call SB.write, movI .rdi 0]
           (jump SB.exit)
@@ -436,6 +468,15 @@ def shell (s : StreamSpec) : Shell.Program :=
     blk #[movI .rsp L.shellTop, movI .rdi 2, call SB.write, movR .rdi .r15] (jump SB.exit)
   ] ++ (StreamMessage.all.map (messageBlock s)).toArray
   { blocks := body }
+
+/-- Structural AST validity of `StreamShell.shell` in both `.byteArray` and `.exitCode` modes. -/
+theorem streamShell_valid_byteArray :
+    (shell { result := .byteArray, root := "cx_root", layout := {}, data := fileBase }).valid = true := by
+  decide +kernel
+
+theorem streamShell_valid_exitCode :
+    (shell { result := .exitCode, root := "cx_root", layout := {}, data := fileBase }).valid = true := by
+  decide +kernel
 
 /-- The `Write.Frame` for a streaming `ByteArray` executable. -/
 def frame (L : StreamLayout) (result : StreamResult) (root : String) : Frame where

@@ -405,7 +405,7 @@ theorem rowBudgetU64UnpinnedBase_eq (totalClaims effLen : Nat) (terms : List (Na
 /-- The mirror's constants are the wrapper's: `rowsBudgetNat` is `Ix.Cert.MultiStark.Pinned.rowsBudget`,
 `shardRoundBudget` is `Ix.Cert.MultiStark.Pinned.roundBudget`, and `fixedItemsNat` is the fixed messages
 of the Aiur size bounds of any key. -/
-theorem constants_eq (k : CertiFri.P3.Wire.Key) :
+theorem constants_eq (k : Cryptix.CertiFRI.P3.Wire.Key) :
     rowsBudgetNat = Ix.Cert.MultiStark.Pinned.rowsBudget ∧
       shardRoundBudget = Ix.Cert.MultiStark.Pinned.roundBudget ∧
       fixedItemsNat = Ix.Cert.MultiStark.Pinned.fixedItems (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k) := by
@@ -428,9 +428,9 @@ because `rowsBudgetOfPreset lb nq ≤ rowsBudgetNat`, `max totalClaims 65536 + 1
 and `effLen ≥ messageLenMax`, acceptance by `rowBudgetOk` unconditionally implies
 `Ix.Cert.MultiStark.Pinned.circuitBudgetOk` accepts the mirror's row sums. -/
 theorem rowBudgetOk_implies_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderList)
-    (hp : sys.params.pinning = 1) (k : CertiFri.P3.Wire.Key)
-    (s : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-    (hlen : CertiFri.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
+    (hp : sys.params.pinning = 1) (k : Cryptix.CertiFRI.P3.Wire.Key)
+    (s : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+    (hlen : Cryptix.CertiFRI.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
       = messageLenMax sys.circuits 3)
     (hok : rowBudgetOk sys headers = 1) :
     Ix.Cert.MultiStark.Pinned.circuitBudgetOk k s (batchBudgetRows sys.circuits headers).fst
@@ -479,9 +479,9 @@ theorem rowBudgetOk_implies_circuitBudgetOk (sys : SysKey) (headers : ShardHeade
 total claims are within the `65536` floor and claim lengths do not exceed `messageLenMax`. -/
 theorem rowBudgetOk_iff_circuitBudgetOk (sys : SysKey) (headers : ShardHeaderList)
     (hp : sys.params.pinning = 1) (hlb : sys.params.logBlowup = 2)
-    (k : CertiFri.P3.Wire.Key)
-    (s : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-    (hlen : CertiFri.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
+    (k : Cryptix.CertiFRI.P3.Wire.Key)
+    (s : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+    (hlen : Cryptix.CertiFRI.Stark.Admissible.lenBound s (Ix.Cert.MultiStark.Pinned.aiurSizeBounds k)
       = messageLenMax sys.circuits 3)
     (htc : (headersClaimsStats headers 0 3).fst ≤ 65536)
     (hml : (headersClaimsStats headers 0 3).snd ≤ messageLenMax sys.circuits 3) :

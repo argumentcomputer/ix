@@ -41,7 +41,6 @@ theorem verifyQueryMulti_rows : ∀ (openings : ExtGlListList) (folded : ExtGl) 
       simp only [U64ListList.toL, List.mem_cons, List.not_mem_nil] at hrow
     all_goals
       first
-      | exact absurd hrow id
       | (rcases hrow with rfl | hrow
          · simp only [flatten2_len, flatten4_len, flatten8_len]; omega
          · exact verifyQueryMulti_rows opRest _ _ _ _ _ _ _ _ row hrow)
@@ -97,7 +96,6 @@ theorem queryLoop_rows : ∀ (indices : BitListList) (s1rows s2rows qrows prows 
       all_goals simp only [U64List3.toL, List.mem_cons, List.not_mem_nil] at hq
       all_goals
         first
-        | exact absurd hq id
         | (rcases hq with rfl | hq
            · exact lt_of_le_of_lt (verifyOneQuery_rows _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
                _ _ _ _ row hrow) (by norm_num)

@@ -465,6 +465,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
       closureSha256 := closSha
     }
   let rootSpec ← resolveClosureRoot dir f
+  let limitArgs ← closureLimitArgs closure
   let target := binPath out spec.rowName f
   IO.FS.createDirAll (target.parent.getD out)
   let objDir := out / "ixcc" / spec.rowName
@@ -476,7 +477,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
   let layoutArgs := ixccLayoutArgs o
   let usedArgs : List String :=
     lead ++ ["compile", closure.toString, "--root", rootSpec] ++
-    modeArgs ++ ["-o", obj.toString, "--exe", target.toString] ++
+    limitArgs ++ modeArgs ++ ["-o", obj.toString, "--exe", target.toString] ++
     (if o.embedCert then ["--embed-cert"] else []) ++ layoutArgs ++ ["--stats"]
   let start ← IO.monoNanosNow
   let res ← IO.Process.output { cmd, args := usedArgs.toArray }
@@ -500,7 +501,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
     unlinkIfExists target
     unlinkIfExists obj
     let objArgs := lead ++ ["compile", closure.toString, "--root", rootSpec] ++
-      modeArgs ++ ["-o", obj.toString, "--stats"]
+      limitArgs ++ modeArgs ++ ["-o", obj.toString, "--stats"]
     let objRes ← IO.Process.output { cmd, args := objArgs.toArray }
     if objRes.exitCode == 0 then
       IO.FS.writeFile (objDir / s!"{f.name}.stats.txt") objRes.stdout

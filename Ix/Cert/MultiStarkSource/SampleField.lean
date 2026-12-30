@@ -22,7 +22,7 @@ CertiFRI's `ChallengerState.sampleExt3?`, the cubic-extension sampler with Certi
 
 namespace MultiStarkSource.Sample
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 /-- The transcript hash of the `v6` batch challenger. -/
 abbrev tHash : ByteArray → ByteArray := blake3Transcript .v6Batch
@@ -98,7 +98,7 @@ namespace MultiStarkSource.Aggregate.Sample
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open IxVM.Refinement.Ingress (u64v u64b bv)
 open MultiStarkSource.Sample (sampleByteN tHash sampleByteN_state u64v_sampleWord sampleWord_toNat
   sampleBaseWith_accept sampleBaseWith_reject leNat)

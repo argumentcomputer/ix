@@ -102,10 +102,18 @@ structure XlPos (S : Stk) (fr : Xl.Frame) (f : Func Loc) (l : FrameLayout) (pl :
   found : S.st.program.blocks[(ctxOf S.placed pl).labelBase + fr.label]? =
     some { instructions := (preOf l fr.label ++ codes.flatten ++ post).toArray, terminator := t }
   len : codes.length = b.body.size
-  insts : ∀ (i : Nat) (x : Inst Loc), b.body[i]? = some x →
-    ∃ code, codes[i]? = some code ∧ (ctxOf S.placed pl).inst x = .ok code
+  instsRaw : ∀ (i : Nat) (x : Inst Loc), b.body[i]? = some x →
+    ∃ code, codes[i]? = some code ∧ ({ ctxOf S.placed pl with externBlocks := S.externMap }).inst x = .ok code
   term : (ctxOf S.placed pl).term b.term = .ok (post, t)
   pos : fr.pos ≤ b.body.size
+
+theorem XlPos.insts {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed}
+    {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
+    (hp : XlPos S fr f l pl b codes post t) (i : Nat) (x : Inst Loc) (hx : b.body[i]? = some x)
+    (hnot : ∀ id a r, x ≠ .externCall id a r := by intro _ _ _ h; cases h) :
+    ∃ code, codes[i]? = some code ∧ (ctxOf S.placed pl).inst x = .ok code := by
+  obtain ⟨code, hcode, hok⟩ := hp.instsRaw i x hx
+  exact ⟨code, hcode, by rwa [inst_externBlocks_indep (m2 := fun _ => none) hnot] at hok⟩
 
 /-! ## Activations -/
 
@@ -218,6 +226,7 @@ structure Global (W : Wrap) (xm : Memory) (m : Machine) (holes : Holes) : Prop w
 structure Match (S : Stk) (W : Wrap) (s : Xl.State) (m : Machine) (holes : Holes) (fr : Xl.Frame) (a : Act)
     (ret : ReturnFrame) (below : List (Xl.Frame × Act × ReturnFrame)) : Prop where
   running : m.status = .running
+  kernel : m.kernel = none := by rfl
   stack : s.stack = fr :: below.map (·.1)
   returns : m.returns = ret :: below.map (·.2.2)
   ctx : s.ctx = W.ctx

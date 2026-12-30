@@ -82,8 +82,8 @@ pub(super) fn used_by<B: FieldBackend>(program: &CheckedProgram<B>) -> bool {
 pub(super) fn register_entries<B: FieldBackend>(
   program: &CheckedProgram<B>,
   entries: &[HintEntry],
-  needed_consts: Option<&HashSet<[u8; 32]>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_consts: Option<&HashSet<[u8; 64]>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   if !used_by(program) || entries.iter().any(|e| is_params_channel(&e.channel))
@@ -123,11 +123,11 @@ fn encode_canonical<B: FieldBackend>(
   }
 }
 
-fn decode_addr_u64s(words: &[u64]) -> Result<[u8; 32], String> {
-  if words.len() != 32 {
-    return Err("invalid 32-byte address key length".into());
+fn decode_addr_u64s(words: &[u64]) -> Result<[u8; 64], String> {
+  if words.len() != 64 {
+    return Err("invalid 64-byte address key length".into());
   }
-  let mut addr = [0u8; 32];
+  let mut addr = [0u8; 64];
   for (slot, &word) in addr.iter_mut().zip(words) {
     *slot = u8::try_from(word)
       .map_err(|err| format!("non-byte address word {word}: {err}"))?;
@@ -137,7 +137,7 @@ fn decode_addr_u64s(words: &[u64]) -> Result<[u8; 32], String> {
 
 fn pack_digest_words<B: FieldBackend>(
   field: B,
-  addr: &[u8; 32],
+  addr: &[u8; 64],
 ) -> Result<[B::Element; 8], String> {
   let (chunks, _) = addr.as_chunks::<4>();
   let mut out = [field.zero(); 8];
@@ -150,9 +150,9 @@ fn pack_digest_words<B: FieldBackend>(
 
 fn unpack_tag_key<B: FieldBackend>(
   field: B,
-  addr: &[u8; 32],
-) -> Result<[B::Element; 32], String> {
-  let mut out = [field.zero(); 32];
+  addr: &[u8; 64],
+) -> Result<[B::Element; 64], String> {
+  let mut out = [field.zero(); 64];
   for (slot, &byte) in out.iter_mut().zip(addr) {
     *slot = encode_canonical(field, u64::from(byte))?;
   }
@@ -170,14 +170,14 @@ fn parse_index<B: FieldBackend>(
 }
 
 struct ByteStreamEntry<E> {
-  addr: [u8; 32],
+  addr: [u8; 64],
   span: [E; 2],
 }
 
 struct ParamsData<E> {
   claim_len: Result<E, String>,
   byte_channels: [Vec<ByteStreamEntry<E>>; 5],
-  tag_keys: Vec<[u8; 32]>,
+  tag_keys: Vec<[u8; 64]>,
 }
 
 /// Registers the five `ixvm.params.*` indexed witness-metadata hint channels
@@ -201,16 +201,16 @@ pub(super) fn register<'a, B: FieldBackend>(
   claim_entries: impl IntoIterator<Item = &'a HintEntry>,
   info_entries: impl IntoIterator<Item = &'a HintEntry>,
   tag_entries: impl IntoIterator<Item = &'a HintEntry>,
-  needed_consts: Option<&HashSet<[u8; 32]>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_consts: Option<&HashSet<[u8; 64]>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   use aiur::bytecode::Type;
   let claim_key_type = Type::Tuple { items: vec![Type::Field; 8] };
   let pair_type = Type::Tuple { items: vec![Type::Field; 2] };
-  let addr32_type = Type::Tuple { items: vec![Type::Field; 32] };
+  let addr64_type = Type::Tuple { items: vec![Type::Field; 64] };
   let addr_key_type =
-    Type::Tuple { items: vec![Type::Field, addr32_type.clone()] };
+    Type::Tuple { items: vec![Type::Field, addr64_type.clone()] };
 
   let mut seen_claims: FxHashMap<[u64; 8], [u64; 2]> = FxHashMap::default();
   let mut claim_spans: Vec<(u64, B::Element)> = Vec::new();
@@ -249,12 +249,12 @@ pub(super) fn register<'a, B: FieldBackend>(
 
   let mut byte_channels: [Vec<ByteStreamEntry<B::Element>>; 5] =
     std::array::from_fn(|_| Vec::new());
-  let mut seen_info: FxHashMap<(u64, [u8; 32]), [u64; 2]> =
+  let mut seen_info: FxHashMap<(u64, [u8; 64]), [u64; 2]> =
     FxHashMap::default();
   for entry in info_entries {
     if entry.key_type != addr_key_type
       || entry.r#type != pair_type
-      || entry.key.len() != 33
+      || entry.key.len() != 65
       || entry.output.len() != 2
     {
       return Err("invalid ixvm.io.info hint entry signature".into());
@@ -263,7 +263,7 @@ pub(super) fn register<'a, B: FieldBackend>(
     let Some(slot) = byte_channel_slot(ch) else {
       continue;
     };
-    let addr = decode_addr_u64s(&entry.key[1..33])?;
+    let addr = decode_addr_u64s(&entry.key[1..65])?;
     let decoded_out = field.decode(&entry.output)?;
     let out = [entry.output[0], entry.output[1]];
     if let Some(&prev) = seen_info.get(&(ch, addr)) {
@@ -285,12 +285,12 @@ pub(super) fn register<'a, B: FieldBackend>(
     byte_channels[slot].push(ByteStreamEntry { addr, span });
   }
 
-  let mut tag_keys: Vec<[u8; 32]> = Vec::new();
-  let mut seen_tags: FxHashMap<[u8; 32], u64> = FxHashMap::default();
+  let mut tag_keys: Vec<[u8; 64]> = Vec::new();
+  let mut seen_tags: FxHashMap<[u8; 64], u64> = FxHashMap::default();
   for entry in tag_entries {
     if entry.key_type != addr_key_type
       || entry.r#type != Type::Field
-      || entry.key.len() != 33
+      || entry.key.len() != 65
       || entry.output.len() != 1
     {
       return Err("invalid ixvm.io.tag hint entry signature".into());
@@ -298,7 +298,7 @@ pub(super) fn register<'a, B: FieldBackend>(
     if entry.key[0] != 3 {
       continue;
     }
-    let addr = decode_addr_u64s(&entry.key[1..33])?;
+    let addr = decode_addr_u64s(&entry.key[1..65])?;
     field.decode(&entry.output)?;
     let tag = entry.output[0];
     if let Some(&prev) = seen_tags.get(&addr) {
@@ -403,10 +403,10 @@ pub(super) fn register<'a, B: FieldBackend>(
   )?;
 
   let tagkey_data = data;
-  channels.insert_fixed::<2, 32>(
+  channels.insert_fixed::<2, 64>(
     PARAMS_TAGKEY_CHANNEL,
     pair_type,
-    addr32_type,
+    addr64_type,
     move |[ch, idx]| {
       let ch = field.try_to_u64(ch)?;
       if ch != 3 {

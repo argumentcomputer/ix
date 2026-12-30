@@ -15,6 +15,10 @@ structure Member (F : Type) where
   selector : Nat
   /-- Private message arguments of degree two, populated after the source row. -/
   writes : List (Nat × Polynomial F) := []
+  /-- Shared auxiliary writes (such as complex degree-1 boolean lookup enables),
+  constrained only while this member is active (`s_m * (c - val) = 0`) so
+  mutually-exclusive members can reuse the same physical column. -/
+  sharedWrites : List (Nat × Polynomial F) := []
   origin : Chip F
   privateCols : List Nat
   /-- Per-member slot assignment mapping each logical lookup index
@@ -39,6 +43,10 @@ structure Layout (F : Type) where
   members : List (Member F)
   receive : List (Polynomial F)
   sends : List (Lookup F)
+  /-- Shared physical columns unconditionally constrained boolean (`c * (c - 1) = 0`),
+  allowing mutually-exclusive members to share degree-1 boolean lookup-enable columns
+  (`s_m * c`) while preserving in-circuit `StarkVerifier::circuit_row_weights` booleanity. -/
+  sharedBoolCols : List Nat := []
 
 def rename (columns : Array Nat) (p : Polynomial F) : Polynomial F :=
   p.subst (fun v => .var (columns[v]?.getD 0))
@@ -53,18 +61,29 @@ def sum (ps : List (Polynomial F)) : Polynomial F := ps.foldl plus (.const 0)
 
 def Member.constraints (m : Member F) : List (Polynomial F) :=
   (member m.source m.sourceSelector m.privateCols).constraints.map (rename m.columns) ++
-    m.writes.flatMap fun (column, value) =>
-      [.mul (.var m.selector) (.sub (.var column) value), privateZero m.selector column]
+    m.writes.flatMap (fun (column, value) =>
+      [.mul (.var m.selector) (.sub (.var column) value), privateZero m.selector column]) ++
+    m.sharedWrites.map fun (column, value) =>
+      .mul (.var m.selector) (.sub (.var column) value)
 
 def exclusions : List (Polynomial F) → List (Polynomial F)
   | [] => []
   | s :: ss => .mul s (sum ss) :: exclusions ss
 
+def sharedBoolConstraint (column : Nat) : Polynomial F :=
+  .mul (.var column) (.sub (.var column) (.const 1))
+
 def Layout.activation (g : Layout F) : Polynomial F :=
   sum (g.members.map fun m => .var m.selector)
 
-def Layout.rawConstraints (g : Layout F) : List (Polynomial F) :=
+def Layout.coreRawConstraints (g : Layout F) : List (Polynomial F) :=
   g.members.flatMap Member.constraints ++ exclusions (g.members.map fun m => .var m.selector)
+
+def Layout.coreConstraints (g : Layout F) : List (Polynomial F) :=
+  (g.coreRawConstraints.map Polynomial.simplify).filter (· != .const 0)
+
+def Layout.rawConstraints (g : Layout F) : List (Polynomial F) :=
+  g.coreRawConstraints ++ g.sharedBoolCols.map sharedBoolConstraint
 
 def Layout.constraints (g : Layout F) : List (Polynomial F) :=
   (g.rawConstraints.map Polynomial.simplify).filter (· != .const 0)
@@ -80,16 +99,16 @@ theorem Layout.member_constraints (g : Layout F) (m : Member F) (present : m ∈
   intro p hp
   have included : rename m.columns p ∈ g.members.flatMap Member.constraints := by
     apply List.mem_flatMap.mpr
-    refine ⟨m, present, List.mem_append_left _ ?_⟩
+    refine ⟨m, present, List.mem_append_left _ (List.mem_append_left _ ?_)⟩
     exact List.mem_map.mpr ⟨p, hp, rfl⟩
   by_cases zero : (rename m.columns p).simplify = .const 0
   · have h := congrArg (fun p : Polynomial F => p.denote a) zero
     simpa only [Polynomial.denote_simplify, rename_denote, Scalar.Circuit.ArithExpr.denote] using h
   · have h := valid ((rename m.columns p).simplify) (by
-      unfold Layout.constraints Layout.rawConstraints
+      unfold Layout.constraints Layout.rawConstraints Layout.coreRawConstraints
       apply List.mem_filter.mpr
       constructor
-      · exact List.mem_map.mpr ⟨_, List.mem_append_left _ included, rfl⟩
+      · exact List.mem_map.mpr ⟨_, List.mem_append_left _ (List.mem_append_left _ included), rfl⟩
       · change (!((rename m.columns p).simplify == .const 0)) = true
         cases h : ((rename m.columns p).simplify == .const 0) with
         | false => rfl

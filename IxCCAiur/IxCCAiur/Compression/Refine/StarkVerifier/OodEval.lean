@@ -172,12 +172,10 @@ theorem eval_at_obs {ns : SysNodeList} {ctx : EvalCtx} {vn : SourceValue F}
     rw [← extV_ofBase]
     exact ⟨rfl, extOfBase_ok hc⟩
   -- Var: the selector `src + src + off` picks one of the six rows
-  all_goals first
-    | (obtain ⟨s, o, idx, hk, rfl, rfl, rfl, hidx⟩ := node_var hnd
-       rw [hk] at hok
-       obtain ⟨hs3, ho2⟩ := hok
-       have hsel := var_sel ha1 ha2)
-    | skip
+  all_goals try (obtain ⟨s, o, idx, hk, rfl, rfl, rfl, hidx⟩ := node_var hnd
+                 rw [hk] at hok
+                 obtain ⟨hs3, ho2⟩ := hok
+                 have hsel := var_sel ha1 ha2)
   · have h0 := sel_lit (n := s + s + o) (k := 0) (by omega) (by omega) (by rw [← hsel]; simp)
     obtain ⟨rfl, -, hr⟩ := lookup_ext_refines hp hidx e2
     refine ⟨rfl, ?_⟩

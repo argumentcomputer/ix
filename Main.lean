@@ -16,36 +16,53 @@ import Ix.Cli.CatalogCmd
 import Ix.Cli.DevCmd
 import Ix.Cli.LegacyCmd
 import Ix.Runtime.Allocator
-import Ix.Cli.TableAdmissionKernel
-import Ix.Cli.BatchVerifierLean
-import Ix.Cli.PureStarkVerifierKernel
+import Ix.Cli.IxProdBundle
 import Ix
 
 /-! CLI entry point for the `ix` executable. -/
 
 def VERSION : String := Ix.versionString
 
-private def ixCmdRaw : Cli.Cmd := `[Cli|
-  ix NOOP; [VERSION]
-  "A tool for generating content-addressed ZK proofs of Lean 4 code"
+private def replaceSubCmd (group : Cli.Cmd) (targetName : String) (replacement : Cli.Cmd) :
+    Cli.Cmd :=
+  let subs := group.subCmds.map fun sub =>
+    if sub.meta.name == targetName then replacement else sub
+  Ix.Cli.Options.fixParentNames (Cli.Cmd.init group.meta group.run subs group.extension?)
 
-  SUBCOMMANDS:
-    compileCmd;
-    elabCmd;
-    checkCmd;
-    proveCmd;
-    aggregateCmd;
-    compressCmd;
-    verifyCmd;
-    envCmd;
-    shardCmd;
-    claimCmd;
-    treeCmd;
-    marginCmd;
-    catalogCmd;
-    devCmd;
-    legacyCmd
-]
+private def ixCmdRaw : Cli.Cmd :=
+  let hooks := Ix.Cli.IxProdBundle.prodHooks
+  let prodDevCmd :=
+    replaceSubCmd
+      (replaceSubCmd
+        (replaceSubCmd devCmd "verify" (devVerifyCmdWith hooks))
+        "compress" (devCompressCmdWith hooks))
+      "margin" (devMarginCmdWith hooks)
+  let prodLegacyCmd :=
+    replaceSubCmd legacyCmd "verify" (legacyVerifyCmdWith hooks)
+  let prodMarginCmd := marginCmdWith hooks
+  let prodCompressCmd := compressCmdWith hooks
+  let prodVerifyCmd := verifyCmdWith hooks
+  `[Cli|
+    ix NOOP; [VERSION]
+    "A tool for generating content-addressed ZK proofs of Lean 4 code"
+
+    SUBCOMMANDS:
+      compileCmd;
+      elabCmd;
+      checkCmd;
+      proveCmd;
+      aggregateCmd;
+      prodCompressCmd;
+      prodVerifyCmd;
+      envCmd;
+      shardCmd;
+      claimCmd;
+      treeCmd;
+      prodMarginCmd;
+      catalogCmd;
+      prodDevCmd;
+      prodLegacyCmd
+  ]
 
 def ixCmd : Cli.Cmd := Ix.Cli.Options.withGlobalStoreFlag ixCmdRaw
 
@@ -58,10 +75,4 @@ def main (args : List String) : IO UInt32 := do
   if args.isEmpty then
     ixCmd.printHelp
     return 0
-  -- the kernel's admission of a claim's role table, for `verify` and `compress`
-  Ix.Cli.TableAdmissionKernel.install
-  -- the Lean batch verifier, which decides acceptance in `verify`
-  Ix.Cli.BatchVerifierLean.install
-  -- the pure-Lean production verifier (`--ixvm-vk`, `--aggr-vk`), the second path of `verify`
-  Ix.Cli.PureStarkVerifierKernel.install
   Ix.Cli.Options.runCli ixCmd args

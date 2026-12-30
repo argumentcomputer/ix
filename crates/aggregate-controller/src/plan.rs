@@ -20,13 +20,13 @@ use crate::{
   GIB,
   backend::Identity,
   prepare::PreparedRun,
-  protocol::{ChildKind, shape_code, structural_shape_code},
+  protocol::{ChildKind, quad_shape_code, shape_code, structural_shape_code},
   statement::Statement,
 };
 use ix_common::address::Address;
 use ixon::shard::AggNode;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::{ops::Deref, sync::Arc};
 
 pub const WRAP_RAM_BYTES: usize = 195 * GIB;
 
@@ -40,10 +40,135 @@ pub const MIXED_RAM_BYTES: usize = 340 * GIB;
 
 pub const FLAT_RAM_PER_SUBJECT: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug)]
+/// How 2-level binary subtrees `Join(Join(c0, c1), Join(c2, c3))` are
+/// collapsed into 4-child [`PlanOp::QuadJoin`] operations (Shapes `19` flat /
+/// `20` structural).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuadJoinMode {
+  /// Binary 2-child joins only (Shapes `2..9`).
+  Off,
+  /// 4-child quad joins at bottom layers `D1..D2` while keeping top levels
+  /// binary so the root proof stays compact (`9–14` trace shards for fast
+  /// `< 500 KiB` `CertiWHIR` shrink).
+  #[default]
+  Hybrid,
+  /// 4-child quad joins all the way to the root whenever a complete 2-level
+  /// binary subtree exists.
+  Full,
+  /// Top-aligned 4-child quad joins (`depth_from_root % 2 == 0`): on an
+  /// 8-leaf odd-depth tree, keeps level-1 joins binary (compact host records)
+  /// and collapses the top 2 levels into a single 4-child quad root join!
+  Top,
+}
+
+impl QuadJoinMode {
+  pub fn parse(raw: &str) -> Result<Self, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "off" | "none" | "0" | "binary" => Ok(Self::Off),
+      "hybrid" => Ok(Self::Hybrid),
+      "full" | "all" => Ok(Self::Full),
+      "top" => Ok(Self::Top),
+      other => Err(format!(
+        "invalid quad-joins mode {other:?} (expected off, hybrid, full, or top)"
+      )),
+    }
+  }
+
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Off => "off",
+      Self::Hybrid => "hybrid",
+      Self::Full => "full",
+      Self::Top => "top",
+    }
+  }
+}
+
+/// Resolve an optional quad-join mode against backend capability.
+///
+/// - `None` (default): enables [`QuadJoinMode::Hybrid`] when the backend
+///   exports Shapes `19`/`20`, otherwise falls back cleanly to
+///   [`QuadJoinMode::Off`].
+/// - `Some(QuadJoinMode::Off)`: always binary.
+/// - `Some(QuadJoinMode::Hybrid | QuadJoinMode::Full)`: fails closed if the
+///   backend lacks Shapes `19`/`20`.
+pub fn resolve_quad_joins(
+  requested: Option<QuadJoinMode>,
+  supports_quad_joins: bool,
+) -> Result<QuadJoinMode, String> {
+  match (requested, supports_quad_joins) {
+    (Some(QuadJoinMode::Off), _) => Ok(QuadJoinMode::Off),
+    (Some(mode), true) => Ok(mode),
+    (Some(mode), false) => Err(format!(
+      "quad-arity joins (--quad-joins {}) requested, but the loaded aggregation artifact does not export Shapes 19/20 (AggregationV7::aggr_quad_v7 / aggr_quad_structural_v7)",
+      mode.as_str()
+    )),
+    (None, true) => Ok(QuadJoinMode::Hybrid),
+    (None, false) => Ok(QuadJoinMode::Off),
+  }
+}
+
+/// Stack-backed child slot list of a [`PlanOp`] (0 for leaves, 2 for binary
+/// joins, 4 for quad joins).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanChildren {
+  slots: [usize; 4],
+  len: usize,
+}
+
+impl PlanChildren {
+  pub const fn empty() -> Self {
+    Self { slots: [0; 4], len: 0 }
+  }
+
+  pub const fn pair(left: usize, right: usize) -> Self {
+    Self { slots: [left, right, 0, 0], len: 2 }
+  }
+
+  pub const fn quad(children: [usize; 4]) -> Self {
+    Self { slots: children, len: 4 }
+  }
+
+  pub fn from_slice(slice: &[usize]) -> Self {
+    debug_assert!(slice.len() <= 4);
+    let mut slots = [0usize; 4];
+    let len = slice.len().min(4);
+    slots[..len].copy_from_slice(&slice[..len]);
+    Self { slots, len }
+  }
+
+  pub fn as_slice(&self) -> &[usize] {
+    &self.slots[..self.len]
+  }
+}
+
+impl Deref for PlanChildren {
+  type Target = [usize];
+
+  fn deref(&self) -> &Self::Target {
+    self.as_slice()
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanOp {
   Leaf(usize),
   Join(usize, usize),
+  QuadJoin([usize; 4]),
+}
+
+impl PlanOp {
+  pub const fn is_join(self) -> bool {
+    !matches!(self, Self::Leaf(_))
+  }
+
+  pub const fn children(self) -> PlanChildren {
+    match self {
+      Self::Leaf(_) => PlanChildren::empty(),
+      Self::Join(left, right) => PlanChildren::pair(left, right),
+      Self::QuadJoin(children) => PlanChildren::quad(children),
+    }
+  }
 }
 
 #[derive(Debug)]
@@ -91,6 +216,161 @@ pub fn build_plan(
   }
 }
 
+enum CollapsedNode {
+  Finalized { slot: usize, subject_count: usize, quad_layers: usize },
+  PendingBinary {
+    left: usize,
+    right: usize,
+    subject_count: usize,
+    structural: bool,
+    quad_layers: usize,
+  },
+}
+
+fn flush_collapsed(
+  node: CollapsedNode,
+  out: &mut Vec<PlanOp>,
+) -> (usize, usize, usize) {
+  match node {
+    CollapsedNode::Finalized { slot, subject_count, quad_layers } => {
+      (slot, subject_count, quad_layers)
+    },
+    CollapsedNode::PendingBinary {
+      left,
+      right,
+      subject_count,
+      quad_layers,
+      ..
+    } => {
+      let slot = out.len();
+      out.push(PlanOp::Join(left, right));
+      (slot, subject_count, quad_layers)
+    },
+  }
+}
+
+/// Build a post-order aggregation plan, collapsing complete 2-level binary
+/// subtrees `Join(Join(c0, c1), Join(c2, c3))` into `PlanOp::QuadJoin`
+/// according to `mode` while preserving bit-exact root-claim parity across
+/// `structural_above`.
+pub fn build_plan_with_quad(
+  tree: &AggNode,
+  shard_by_id: &FxHashMap<u32, usize>,
+  subject_count_by_shard: Option<&[usize]>,
+  structural_above: usize,
+  mode: QuadJoinMode,
+  out: &mut Vec<PlanOp>,
+) -> Result<usize, String> {
+  if mode == QuadJoinMode::Off {
+    return build_plan(tree, shard_by_id, out);
+  }
+  #[allow(clippy::too_many_arguments)]
+  fn go(
+    tree: &AggNode,
+    depth_from_root: usize,
+    shard_by_id: &FxHashMap<u32, usize>,
+    subject_count_by_shard: Option<&[usize]>,
+    structural_above: usize,
+    mode: QuadJoinMode,
+    out: &mut Vec<PlanOp>,
+  ) -> Result<CollapsedNode, String> {
+    match tree {
+      AggNode::Leaf(id) => {
+        let shard = shard_by_id.get(id).copied().ok_or_else(|| {
+          format!("aggregate tree references missing shard {id}")
+        })?;
+        let slot = out.len();
+        out.push(PlanOp::Leaf(shard));
+        let subject_count = subject_count_by_shard.map_or(1, |s| s[shard]);
+        Ok(CollapsedNode::Finalized { slot, subject_count, quad_layers: 0 })
+      },
+      AggNode::Internal(left, right) => {
+        let l = go(
+          left,
+          depth_from_root + 1,
+          shard_by_id,
+          subject_count_by_shard,
+          structural_above,
+          mode,
+          out,
+        )?;
+        let r = go(
+          right,
+          depth_from_root + 1,
+          shard_by_id,
+          subject_count_by_shard,
+          structural_above,
+          mode,
+          out,
+        )?;
+        if let (
+          CollapsedNode::PendingBinary {
+            left: c0,
+            right: c1,
+            subject_count: lc,
+            structural: ls,
+            quad_layers: lq,
+          },
+          CollapsedNode::PendingBinary {
+            left: c2,
+            right: c3,
+            subject_count: rc,
+            structural: rs,
+            quad_layers: rq,
+          },
+        ) = (&l, &r)
+        {
+          let subject_count = lc.saturating_add(*rc);
+          let structural = subject_count > structural_above;
+          let cand_quad_layer = 1 + (*lq).max(*rq);
+          let mode_allows = match mode {
+            QuadJoinMode::Off => false,
+            QuadJoinMode::Full => true,
+            QuadJoinMode::Top => depth_from_root.is_multiple_of(2),
+            QuadJoinMode::Hybrid => {
+              cand_quad_layer <= 2 && depth_from_root >= cand_quad_layer
+            },
+          };
+          // Only collapse when both inner joins and the outer join agree on
+          // `structural`, preserving bit-exact root-claim parity across any
+          // `structural_above` boundary.
+          if mode_allows && *ls == structural && *rs == structural {
+            let slot = out.len();
+            out.push(PlanOp::QuadJoin([*c0, *c1, *c2, *c3]));
+            return Ok(CollapsedNode::Finalized {
+              slot,
+              subject_count,
+              quad_layers: cand_quad_layer,
+            });
+          }
+        }
+        let (left_slot, lc, lq) = flush_collapsed(l, out);
+        let (right_slot, rc, rq) = flush_collapsed(r, out);
+        let subject_count = lc.saturating_add(rc);
+        let structural = subject_count > structural_above;
+        Ok(CollapsedNode::PendingBinary {
+          left: left_slot,
+          right: right_slot,
+          subject_count,
+          structural,
+          quad_layers: lq.max(rq),
+        })
+      },
+    }
+  }
+  let root = go(
+    tree,
+    0,
+    shard_by_id,
+    subject_count_by_shard,
+    structural_above,
+    mode,
+    out,
+  )?;
+  let (root_slot, _, _) = flush_collapsed(root, out);
+  Ok(root_slot)
+}
+
 pub fn shape_ram_bytes(shape: u8, subject_count: usize) -> usize {
   match shape {
     0 | 1 => WRAP_RAM_BYTES,
@@ -98,6 +378,9 @@ pub fn shape_ram_bytes(shape: u8, subject_count: usize) -> usize {
     5 => STRUCTURAL_RAM_BYTES
       .saturating_add(subject_count.saturating_mul(FLAT_RAM_PER_SUBJECT)),
     9 => STRUCTURAL_RAM_BYTES,
+    19 => DIRECT_RAM_BYTES
+      .saturating_add(subject_count.saturating_mul(FLAT_RAM_PER_SUBJECT)),
+    20 => DIRECT_RAM_BYTES,
     // Shapes 2/6 are direct pairs; unknown shapes retain the conservative
     // direct-pair fallback used by the Lean reference scheduler.
     _ => DIRECT_RAM_BYTES,
@@ -111,14 +394,32 @@ pub fn build_statement_specs(
   prepared: &PreparedRun,
   structural_above: usize,
 ) -> Result<Vec<StatementSpec>, String> {
+  build_statement_specs_with_quad(prepared, structural_above, QuadJoinMode::Off)
+}
+
+/// Like [`build_statement_specs`], applying `quad_joins` collapsing.
+pub fn build_statement_specs_with_quad(
+  prepared: &PreparedRun,
+  structural_above: usize,
+  quad_joins: QuadJoinMode,
+) -> Result<Vec<StatementSpec>, String> {
   let shard_by_id: FxHashMap<u32, usize> = prepared
     .shards
     .iter()
     .enumerate()
     .map(|(index, shard)| (shard.original_id, index))
     .collect();
+  let subject_counts: Vec<usize> =
+    prepared.shards.iter().map(|s| s.statement.subjects.count).collect();
   let mut ops = Vec::new();
-  build_plan(&prepared.tree, &shard_by_id, &mut ops)?;
+  build_plan_with_quad(
+    &prepared.tree,
+    &shard_by_id,
+    Some(&subject_counts),
+    structural_above,
+    quad_joins,
+    &mut ops,
+  )?;
   let mut specs: Vec<StatementSpec> = Vec::with_capacity(ops.len());
   for op in ops {
     match op {
@@ -152,16 +453,57 @@ pub fn build_statement_specs(
         }
         specs.push(StatementSpec { op, statement, subject_count, structural });
       },
+      PlanOp::QuadJoin([i0, i1, i2, i3]) => {
+        let c0 = specs
+          .get(i0)
+          .ok_or("quad aggregate plan has a missing child 0")?;
+        let c1 = specs
+          .get(i1)
+          .ok_or("quad aggregate plan has a missing child 1")?;
+        let c2 = specs
+          .get(i2)
+          .ok_or("quad aggregate plan has a missing child 2")?;
+        let c3 = specs
+          .get(i3)
+          .ok_or("quad aggregate plan has a missing child 3")?;
+        let subject_count = c0
+          .subject_count
+          .saturating_add(c1.subject_count)
+          .saturating_add(c2.subject_count)
+          .saturating_add(c3.subject_count);
+        let structural = subject_count > structural_above;
+        let statement = Statement::join_quad(
+          [&c0.statement, &c1.statement, &c2.statement, &c3.statement],
+          structural,
+          &prepared.owner_by_address,
+        )?;
+        if statement.subjects.count != subject_count {
+          return Err(
+            "quad aggregate plan has inconsistent subject counts".into(),
+          );
+        }
+        specs.push(StatementSpec { op, statement, subject_count, structural });
+      },
     }
   }
   Ok(specs)
 }
 
-/// Host folding choices; neither changes the statement's public meaning.
-#[derive(Clone, Copy)]
+/// Host folding choices; none changes the statement's public meaning.
+#[derive(Clone, Copy, Debug)]
 pub struct FoldPolicy {
   pub structural_above: usize,
   pub direct_joins: bool,
+  /// Optional quad-join mode (`None` = auto `Hybrid` if backend supports
+  /// Shapes 19/20, else `Off`; `Some(mode)` = explicit override).
+  pub quad_joins: Option<QuadJoinMode>,
+}
+
+impl FoldPolicy {
+  pub fn resolve(self, supports_quad_joins: bool) -> Result<Self, String> {
+    let mode = resolve_quad_joins(self.quad_joins, supports_quad_joins)?;
+    Ok(Self { quad_joins: Some(mode), ..self })
+  }
 }
 
 pub fn build_specs<I: Identity>(
@@ -169,8 +511,12 @@ pub fn build_specs<I: Identity>(
   identity: &I,
   policy: FoldPolicy,
 ) -> Result<Vec<SlotSpec<I::Claim>>, String> {
-  let FoldPolicy { structural_above, direct_joins } = policy;
-  let statement_specs = build_statement_specs(prepared, structural_above)?;
+  let FoldPolicy { structural_above, direct_joins, quad_joins } = policy;
+  let statement_specs = build_statement_specs_with_quad(
+    prepared,
+    structural_above,
+    quad_joins.unwrap_or(QuadJoinMode::Off),
+  )?;
   let raw_leaves = direct_joins && statement_specs.len() > 1;
   let mut specs: Vec<SlotSpec<I::Claim>> =
     Vec::with_capacity(statement_specs.len());
@@ -224,6 +570,28 @@ pub fn build_specs<I: Identity>(
           ram_bytes: shape_ram_bytes(shape, subject_count),
         });
       },
+      PlanOp::QuadJoin(indices) => {
+        for &child_index in &indices {
+          if specs.get(child_index).is_none() {
+            return Err("quad aggregate plan has a missing child".into());
+          }
+        }
+        let shape = quad_shape_code(structural);
+        let outer_claim =
+          identity.outer_claim(ChildKind::Aggr, &statement.claim_bytes);
+        let key = identity.cache_key(&outer_claim);
+        specs.push(SlotSpec {
+          op,
+          statement,
+          subject_count,
+          structural,
+          kind: ChildKind::Aggr,
+          shape: Some(shape),
+          outer_claim,
+          cache_key: key,
+          ram_bytes: shape_ram_bytes(shape, subject_count),
+        });
+      },
     }
   }
   Ok(specs)
@@ -250,10 +618,7 @@ pub fn plan_replay<C>(
       "--reprove-slot {target} selects a raw IxVM leaf, not a Stage 2 proof"
     ));
   }
-  let children = match spec.op {
-    PlanOp::Leaf(_) => Vec::new(),
-    PlanOp::Join(left, right) => vec![left, right],
-  };
+  let children = spec.op.children().to_vec();
   let needs_input_proofs = children.is_empty()
     || children.iter().any(|index| specs[*index].kind == ChildKind::Ixvm);
   Ok(ReplayPlan { children, needs_input_proofs })
@@ -265,7 +630,7 @@ pub fn leaves_under(ops: &[PlanOp]) -> Vec<usize> {
   for (index, op) in ops.iter().enumerate() {
     leaves[index] = match *op {
       PlanOp::Leaf(_) => 1,
-      PlanOp::Join(left, right) => leaves[left] + leaves[right],
+      other => other.children().iter().map(|&child| leaves[child]).sum(),
     };
   }
   leaves
@@ -280,12 +645,12 @@ fn split_frontier(
   frontier: &mut Vec<usize>,
   at: usize,
 ) -> bool {
-  let PlanOp::Join(left, right) = ops[frontier[at]] else {
+  let children = ops[frontier[at]].children();
+  if children.is_empty() {
     return false;
-  };
+  }
   frontier.swap_remove(at);
-  frontier.push(left);
-  frontier.push(right);
+  frontier.extend_from_slice(&children);
   true
 }
 
@@ -296,7 +661,7 @@ fn split_frontier(
 /// so each appears after its children). A subtree of several leaves is
 /// proven as one `--subtree` task once its leaves' claims exist; a
 /// one-leaf subtree is published by its claim proof alone; an upper join
-/// once both children are published; whichever device is free takes the
+/// once all children are published; whichever device is free takes the
 /// next ready task, so no packing is decided ahead of time.
 pub fn subtree_plan(
   ops: &[PlanOp],
@@ -324,11 +689,9 @@ pub fn subtree_plan(
     in_frontier[slot] = true;
   }
   for index in 0..ops.len() {
-    if let PlanOp::Join(left, right) = ops[index]
-      && (in_frontier[left]
-        || in_frontier[right]
-        || above[left]
-        || above[right])
+    let children = ops[index].children();
+    if !children.is_empty()
+      && children.iter().any(|&c| in_frontier[c] || above[c])
     {
       above[index] = true;
     }
@@ -479,5 +842,161 @@ mod tests {
       left.as_ref() == &expected_heavy || right.as_ref() == &expected_heavy,
       "heavy bottom pair should join directly at the root: {reshaped:?}"
     );
+  }
+
+  #[test]
+  fn quad_join_plan_counts_match_hybrid_and_full_specs() {
+    let counts = |n: u32, mode: QuadJoinMode| -> (usize, usize, usize) {
+      let ids: Vec<u32> = (0..n).collect();
+      let tree = balanced(&ids);
+      let shard_by_id: FxHashMap<u32, usize> =
+        ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+      let mut ops = Vec::new();
+      let root =
+        build_plan_with_quad(&tree, &shard_by_id, None, 0, mode, &mut ops)
+          .unwrap();
+      assert_eq!(root, ops.len() - 1);
+      // Every join appears strictly after all its children in post-order.
+      for (slot, op) in ops.iter().enumerate() {
+        for &child in op.children().iter() {
+          assert!(child < slot, "slot {slot} child {child} not post-order");
+        }
+      }
+      assert_eq!(leaves_under(&ops)[root], n as usize);
+      let leaves =
+        ops.iter().filter(|op| matches!(op, PlanOp::Leaf(_))).count();
+      let bin =
+        ops.iter().filter(|op| matches!(op, PlanOp::Join(..))).count();
+      let quad =
+        ops.iter().filter(|op| matches!(op, PlanOp::QuadJoin(_))).count();
+      (leaves, bin, quad)
+    };
+
+    // Binary off: n leaves, n - 1 binary joins, 0 quads.
+    assert_eq!(counts(4, QuadJoinMode::Off), (4, 3, 0));
+    assert_eq!(counts(32, QuadJoinMode::Off), (32, 31, 0));
+    assert_eq!(counts(128, QuadJoinMode::Off), (128, 127, 0));
+
+    // Hybrid (default): 4-ary at D1..D2, 2-ary at top (`Init-32` = 8 quad + 7 bin = 15;
+    // `Mathlib-128` = 40 quad + 7 bin = 47).
+    assert_eq!(counts(4, QuadJoinMode::Hybrid), (4, 3, 0));
+    assert_eq!(counts(8, QuadJoinMode::Hybrid), (8, 1, 2));
+    assert_eq!(counts(16, QuadJoinMode::Hybrid), (16, 3, 4));
+    assert_eq!(counts(32, QuadJoinMode::Hybrid), (32, 7, 8));
+    assert_eq!(counts(64, QuadJoinMode::Hybrid), (64, 3, 20));
+    assert_eq!(counts(128, QuadJoinMode::Hybrid), (128, 7, 40));
+
+    // Full: 4-ary all the way to the root.
+    assert_eq!(counts(4, QuadJoinMode::Full), (4, 0, 1));
+    assert_eq!(counts(8, QuadJoinMode::Full), (8, 1, 2));
+    assert_eq!(counts(16, QuadJoinMode::Full), (16, 0, 5));
+    assert_eq!(counts(32, QuadJoinMode::Full), (32, 1, 10));
+    assert_eq!(counts(64, QuadJoinMode::Full), (64, 0, 21));
+    assert_eq!(counts(128, QuadJoinMode::Full), (128, 1, 42));
+
+    // Top: top-aligned 4-ary (`depth_from_root % 2 == 0`), keeping level-1
+    // binary on odd-depth 8-leaf trees (4 binary L1 + 1 quad root).
+    assert_eq!(counts(4, QuadJoinMode::Top), (4, 0, 1));
+    assert_eq!(counts(8, QuadJoinMode::Top), (8, 4, 1));
+    assert_eq!(counts(16, QuadJoinMode::Top), (16, 0, 5));
+
+    // Balanced non-power-of-two trees: `balanced(5)` = `(2, (1, 2))`,
+    // `balanced(6)` = `((1, 2), (1, 2))` have their quad candidate at root
+    // (`depth_from_root = 0`), so Hybrid keeps them binary while Full collapses
+    // the root (`QuadJoin([0, 1, 2, Join(3,4)])`, `QuadJoin([0, J12, 3, J45])`).
+    assert_eq!(counts(5, QuadJoinMode::Hybrid), (5, 4, 0));
+    assert_eq!(counts(6, QuadJoinMode::Hybrid), (6, 5, 0));
+    assert_eq!(counts(5, QuadJoinMode::Full), (5, 1, 1));
+    assert_eq!(counts(6, QuadJoinMode::Full), (6, 2, 1));
+
+    // Explicit unbalanced subtrees `(4, 1)` and `(4, 2)` place a complete
+    // 4-leaf subtree at `depth_from_root = 1`, collapsing in BOTH Hybrid & Full.
+    let counts_tree = |tree: &AggNode, n: usize, mode: QuadJoinMode| {
+      let shard_by_id: FxHashMap<u32, usize> =
+        (0..n).map(|i| (i as u32, i)).collect();
+      let mut ops = Vec::new();
+      let root =
+        build_plan_with_quad(tree, &shard_by_id, None, 0, mode, &mut ops)
+          .unwrap();
+      assert_eq!(root, ops.len() - 1);
+      assert_eq!(leaves_under(&ops)[root], n);
+      (
+        ops.iter().filter(|op| matches!(op, PlanOp::Leaf(_))).count(),
+        ops.iter().filter(|op| matches!(op, PlanOp::Join(..))).count(),
+        ops.iter().filter(|op| matches!(op, PlanOp::QuadJoin(_))).count(),
+      )
+    };
+    let tree_4_1 =
+      AggNode::Internal(Box::new(balanced(&[0, 1, 2, 3])), Box::new(AggNode::Leaf(4)));
+    let tree_4_2 = AggNode::Internal(
+      Box::new(balanced(&[0, 1, 2, 3])),
+      Box::new(balanced(&[4, 5])),
+    );
+    assert_eq!(counts_tree(&tree_4_1, 5, QuadJoinMode::Hybrid), (5, 1, 1));
+    assert_eq!(counts_tree(&tree_4_1, 5, QuadJoinMode::Full), (5, 1, 1));
+    assert_eq!(counts_tree(&tree_4_2, 6, QuadJoinMode::Hybrid), (6, 2, 1));
+    assert_eq!(counts_tree(&tree_4_2, 6, QuadJoinMode::Full), (6, 2, 1));
+  }
+
+  #[test]
+  fn quad_join_respects_structural_above_boundary() {
+    // 4 leaves with 1 subject each: `structural_above = 2` makes inner pairs
+    // flat (count=2 <= 2) and root structural (count=4 > 2). Collapsing would
+    // replace `node(canon(s0 u s1), canon(s2 u s3))` with `node(node(r0,r1),
+    // node(r2,r3))`, so `build_plan_with_quad` MUST keep them binary!
+    let ids: Vec<u32> = (0..4).collect();
+    let tree = balanced(&ids);
+    let shard_by_id: FxHashMap<u32, usize> =
+      ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let counts = [1usize; 4];
+    let mut ops = Vec::new();
+    build_plan_with_quad(
+      &tree,
+      &shard_by_id,
+      Some(&counts),
+      2,
+      QuadJoinMode::Full,
+      &mut ops,
+    )
+    .unwrap();
+    assert!(
+      ops.iter().all(|op| !matches!(op, PlanOp::QuadJoin(_))),
+      "must not collapse across flat->structural boundary: {ops:?}"
+    );
+
+    // With `structural_above = 10` (all flat) or `0` (all structural), collapse fires!
+    for threshold in [0usize, 10] {
+      let mut ops = Vec::new();
+      build_plan_with_quad(
+        &tree,
+        &shard_by_id,
+        Some(&counts),
+        threshold,
+        QuadJoinMode::Full,
+        &mut ops,
+      )
+      .unwrap();
+      assert_eq!(
+        ops.iter().filter(|op| matches!(op, PlanOp::QuadJoin(_))).count(),
+        1,
+        "threshold={threshold}: expected 1 quad join: {ops:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn resolve_quad_joins_fails_closed_when_explicit_and_unsupported() {
+    assert_eq!(resolve_quad_joins(None, true).unwrap(), QuadJoinMode::Hybrid);
+    assert_eq!(resolve_quad_joins(None, false).unwrap(), QuadJoinMode::Off);
+    assert_eq!(
+      resolve_quad_joins(Some(QuadJoinMode::Off), false).unwrap(),
+      QuadJoinMode::Off
+    );
+    assert_eq!(
+      resolve_quad_joins(Some(QuadJoinMode::Full), true).unwrap(),
+      QuadJoinMode::Full
+    );
+    assert!(resolve_quad_joins(Some(QuadJoinMode::Hybrid), false).is_err());
+    assert!(resolve_quad_joins(Some(QuadJoinMode::Full), false).is_err());
   }
 }

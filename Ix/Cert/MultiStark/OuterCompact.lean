@@ -1,7 +1,7 @@
-import CertiFriP3.Compact
-import CertiFriP3.CompactZk
-import CertiFriP3.KeyChecks
-import CertiFriP3.ZkKeyChecks
+import Cryptix.CertiFRI.P3.Compact
+import Cryptix.CertiFRI.P3.CompactZk
+import Cryptix.CertiFRI.P3.KeyChecks
+import Cryptix.CertiFRI.P3.ZkKeyChecks
 
 /-! # The Lean verifier of Ix's outer (`IXSTARK6`) proofs (`Ix.Cert.MultiStark.OuterCompact`)
 
@@ -9,8 +9,8 @@ The Endpoint 1 shrinker ships one outer proof per envelope: a single multi-stark
 recursive verifier's execution, under the single-proof transcript
 (`System::verify_multiple_claims`) and an outer FRI profile, in the compact encoding of
 `crates/stark-shrinker/src/compact_codec.rs`. CertiFRI's `Profile.verifyCompactSingleBytes`
-(`CertiFriP3/Compact.lean`) and, for hiding proofs, `Profile.verifyCompactZkBytes`
-(`CertiFriP3/CompactZk.lean`) decode those bytes and verify them under the single-proof
+(`Cryptix.CertiFRI.P3/Compact.lean`) and, for hiding proofs, `Profile.verifyCompactZkBytes`
+(`Cryptix.CertiFRI.P3/CompactZk.lean`) decode those bytes and verify them under the single-proof
 transcript. `outerAccepts` runs them under the profile of each outer FRI preset the shrinker
 admits, and `outerAcceptsStrict` (executed by `ix verify` via `Ix.Cli.BatchVerifierLean`) enables
 `rejectInactivePreprocessed := true` so multi-circuit Option B (`MixedCompact`) `LeanTiling2V1`
@@ -36,7 +36,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The bounds of an outer proof: one proof of up to `4` claims of at most `64` field elements
 each, no messages. Setting `claims := 4` accommodates both single-claim wide outer proofs and
@@ -130,7 +130,7 @@ def compressWrapStatementDomain : ByteArray := "ix/compress-wrap/v1\x00".toUTF8
 entrypoint (`Statement::arguments`): `0^8 ++ digestWords(BLAKE3("ix/compress-wrap/v1\0" || vk || claims))`. -/
 def compressWrapStatementArgs (vkDigest claimsDigest : ByteArray) : List Nat :=
   let preimage := compressWrapStatementDomain ++ vkDigest ++ claimsDigest
-  List.replicate 8 0 ++ digestWords (CertiFri.P3.blake3 preimage)
+  List.replicate 8 0 ++ digestWords (Cryptix.CertiFRI.P3.blake3 preimage)
 
 /-- Pinned narrow claim template for a `LeanTiling2V1` circuit (mirroring
 `Tiling2ClaimShape` in `crates/stark-shrinker/src/tiling2_backend.rs`).
@@ -207,7 +207,7 @@ def chainHopStatementsChecked (hopPins : List OuterHopPin) (rootVk rootClaims : 
       if Goldilocks.order ≤ pin.entryCallChannel || Goldilocks.order ≤ pin.entryFnIndex then none
       else
         let claimBytes := serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
-        some (pin.vkDigest, CertiFri.P3.blake3 claimBytes)
+        some (pin.vkDigest, Cryptix.CertiFRI.P3.blake3 claimBytes)
     | some spec =>
       if spec.requestTemplate.isEmpty then none
       else
@@ -219,7 +219,7 @@ def chainHopStatementsChecked (hopPins : List OuterHopPin) (rootVk rootClaims : 
         if !wordsCanonical || pin.entryCallChannel != w0 || pin.entryFnIndex != w1 then none
         else
           (tiling2EncodeClaims spec args).map fun rows =>
-            (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))) (rootVk, rootClaims)
+            (pin.vkDigest, Cryptix.CertiFRI.P3.blake3 (serializeMultiClaimWords rows))) (rootVk, rootClaims)
 
 /-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=8`
 hops. Multi-hop (`!hopPins.isEmpty`) requires `statementRoot = true`, matching
@@ -244,7 +244,7 @@ def outerClaimOkTiling2Checked (spec : Tiling2ClaimSpec) (statementRoot : Bool)
   match tiling2ExpectedArgs statementRoot hopPins innerVk stmt with
   | none => false
   | some expectedArgs =>
-    match tiling2EncodeClaims spec expectedArgs, CertiFri.P3.Wire.decodeClaims claims with
+    match tiling2EncodeClaims spec expectedArgs, Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
     | some expectedRows, some decoded =>
       decoded.map (fun r => r.map fun x => x.val.toNat) == expectedRows
     | _, _ => false
@@ -254,7 +254,7 @@ word `0` equal to `1` (`Aiur.functionChannel.n`) and public arguments (words `2`
 matching `digestWords innerVk ++ digestWords stmt`. -/
 def outerClaimOkWide (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
-    match CertiFri.P3.Wire.decodeClaims claims with
+    match Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
     | some #[c] =>
       (c.size == 18 || c.size == 19) &&
         ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
@@ -268,7 +268,7 @@ def outerClaimOkWide (claims innerVk stmt : ByteArray) : Bool :=
 arguments (words `2` to `17`) matching `digestWords innerVk ++ digestWords stmt`. -/
 def outerClaimOkWideWithEntry (expectedEntry : Nat) (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
-    match CertiFri.P3.Wire.decodeClaims claims with
+    match Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
     | some #[c] =>
       c.size == 18 &&
         ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
@@ -284,7 +284,7 @@ index word `1` equal to `expectedEntry`, and public arguments (words `2` to `17`
 def outerClaimOkWideCompressWrapWithEntry (expectedEntry : Nat)
     (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
-    match CertiFri.P3.Wire.decodeClaims claims with
+    match Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
     | some #[c] =>
       c.size == 18 &&
         ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
@@ -328,7 +328,7 @@ with a pinned `Tiling2ClaimSpec` or multi-hop (`hops ≥ 2`) chains MUST use
 def outerClaimOkTiling2 (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
     let expected := digestWords innerVk ++ digestWords stmt
-    match CertiFri.P3.Wire.decodeClaims claims with
+    match Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
     | some cs =>
       match tiling2ChunkedPayloadWords cs with
       | some words =>
@@ -343,7 +343,7 @@ single-claim (`#[c]`) proofs are checked ONLY by `outerClaimOkWide` (never shift
 `outerClaimOkTiling2`. For pinned `LeanTiling2V1` claim-shape/entrypoint binding and multi-hop
 (`2..=8`) statement chaining, use `outerClaimOkTiling2Checked`. -/
 def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
-  match CertiFri.P3.Wire.decodeClaims claims with
+  match Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
   | some #[_] => outerClaimOkWide claims innerVk stmt
   | some cs =>
     if 2 ≤ cs.size then outerClaimOkTiling2 claims innerVk stmt else false
@@ -551,7 +551,7 @@ def HopStepValid (pin : OuterHopPin) (curVk curClaims nextVk nextClaims : ByteAr
   | none =>
     pin.entryCallChannel < Goldilocks.order ∧
     pin.entryFnIndex < Goldilocks.order ∧
-    nextClaims = CertiFri.P3.blake3
+    nextClaims = Cryptix.CertiFRI.P3.blake3
       (serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args))
   | some spec =>
     0 < spec.requestTemplate.size ∧
@@ -559,7 +559,7 @@ def HopStepValid (pin : OuterHopPin) (curVk curClaims nextVk nextClaims : ByteAr
     pin.entryCallChannel = (spec.requestTemplate.getD 0 #[]).getD 0 0 ∧
     pin.entryFnIndex = (spec.requestTemplate.getD 0 #[]).getD 1 0 ∧
     ∃ rows, tiling2EncodeClaims spec args = some rows ∧
-      nextClaims = CertiFri.P3.blake3 (serializeMultiClaimWords rows)
+      nextClaims = Cryptix.CertiFRI.P3.blake3 (serializeMultiClaimWords rows)
 
 /-- Inductive multi-hop statement chain validity matching `chainHopStatementsChecked`. -/
 inductive HopChainValid : List OuterHopPin → ByteArray → ByteArray → ByteArray → ByteArray → Prop
@@ -579,7 +579,7 @@ private def chainHopStep (state : ByteArray × ByteArray) (pin : OuterHopPin) :
     if Goldilocks.order ≤ pin.entryCallChannel || Goldilocks.order ≤ pin.entryFnIndex then none
     else
       let claimBytes := serializeSingleClaimWords ([pin.entryCallChannel, pin.entryFnIndex] ++ args)
-      some (pin.vkDigest, CertiFri.P3.blake3 claimBytes)
+      some (pin.vkDigest, Cryptix.CertiFRI.P3.blake3 claimBytes)
   | some spec =>
     if spec.requestTemplate.isEmpty then none
     else
@@ -591,7 +591,7 @@ private def chainHopStep (state : ByteArray × ByteArray) (pin : OuterHopPin) :
       if !wordsCanonical || pin.entryCallChannel != w0 || pin.entryFnIndex != w1 then none
       else
         (tiling2EncodeClaims spec args).map fun rows =>
-          (pin.vkDigest, CertiFri.P3.blake3 (serializeMultiClaimWords rows))
+          (pin.vkDigest, Cryptix.CertiFRI.P3.blake3 (serializeMultiClaimWords rows))
 
 private theorem chainHopStep_eq_some_iff (pin : OuterHopPin)
     (curVk curClaims nextVk nextClaims : ByteArray) :
@@ -779,7 +779,7 @@ theorem outerClaimOkTiling2Checked_spec {spec : Tiling2ClaimSpec} {statementRoot
       expectedArgs.length = 16 ∧
       (∀ w ∈ expectedArgs, w < Goldilocks.order) ∧
       tiling2EncodeClaims spec expectedArgs = some expectedRows ∧
-      CertiFri.P3.Wire.decodeClaims claims = some decoded ∧
+      Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some decoded ∧
       decoded.map (fun r => r.map fun x => x.val.toNat) = expectedRows := by
   unfold outerClaimOkTiling2Checked at h
   cases hargs : tiling2ExpectedArgs statementRoot hopPins innerVk stmt with
@@ -789,7 +789,7 @@ theorem outerClaimOkTiling2Checked_spec {spec : Tiling2ClaimSpec} {statementRoot
     cases henc : tiling2EncodeClaims spec expectedArgs with
     | none => simp [henc] at h
     | some expectedRows =>
-      cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+      cases hdec : Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
       | none => simp [henc, hdec] at h
       | some decoded =>
         simp only [henc, hdec, beq_iff_eq] at h
@@ -804,7 +804,7 @@ theorem outerClaimOkTiling2Checked_spec {spec : Tiling2ClaimSpec} {statementRoot
 theorem outerClaimOkWide_spec {claims innerVk stmt : ByteArray}
     (h : outerClaimOkWide claims innerVk stmt = true) :
     innerVk.size = 32 ∧ stmt.size = 32 ∧
-    ∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+    ∃ c, Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some #[c] ∧
       (c.size = 18 ∨ c.size = 19) ∧
       (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
       ((c.extract 2 18).toList.map fun x => x.val.toNat) =
@@ -812,7 +812,7 @@ theorem outerClaimOkWide_spec {claims innerVk stmt : ByteArray}
   unfold outerClaimOkWide at h
   rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
   obtain ⟨⟨hvk, hst⟩, hm⟩ := h
-  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  cases hdec : Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
   | none =>
     rw [hdec] at hm
     exact absurd hm Bool.false_ne_true
@@ -843,7 +843,7 @@ entry function index word `1` equal to `expectedEntry`, words `2..17` equal to
 theorem outerClaimOkWideWithEntry_spec {expectedEntry : Nat} {claims innerVk stmt : ByteArray}
     (h : outerClaimOkWideWithEntry expectedEntry claims innerVk stmt = true) :
     innerVk.size = 32 ∧ stmt.size = 32 ∧
-    ∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+    ∃ c, Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some #[c] ∧
       c.size = 18 ∧
       (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
       (c.getD 1 (Goldilocks.ofNat 0)).val.toNat = expectedEntry ∧
@@ -852,7 +852,7 @@ theorem outerClaimOkWideWithEntry_spec {expectedEntry : Nat} {claims innerVk stm
   unfold outerClaimOkWideWithEntry at h
   rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
   obtain ⟨⟨hvk, hst⟩, hm⟩ := h
-  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  cases hdec : Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
   | none =>
     rw [hdec] at hm
     exact absurd hm Bool.false_ne_true
@@ -885,7 +885,7 @@ theorem outerClaimOkWideCompressWrapWithEntry_spec {expectedEntry : Nat}
     {claims innerVk stmt : ByteArray}
     (h : outerClaimOkWideCompressWrapWithEntry expectedEntry claims innerVk stmt = true) :
     innerVk.size = 32 ∧ stmt.size = 32 ∧
-    ∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+    ∃ c, Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some #[c] ∧
       c.size = 18 ∧
       (c.getD 0 (Goldilocks.ofNat 0)).val.toNat = 1 ∧
       (c.getD 1 (Goldilocks.ofNat 0)).val.toNat = expectedEntry ∧
@@ -894,7 +894,7 @@ theorem outerClaimOkWideCompressWrapWithEntry_spec {expectedEntry : Nat}
   unfold outerClaimOkWideCompressWrapWithEntry at h
   rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at h
   obtain ⟨⟨hvk, hst⟩, hm⟩ := h
-  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  cases hdec : Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
   | none =>
     rw [hdec] at hm
     exact absurd hm Bool.false_ne_true
@@ -990,7 +990,7 @@ theorem outerClaimOkTiling2_spec {claims innerVk stmt : ByteArray}
     (h : outerClaimOkTiling2 claims innerVk stmt = true) :
     innerVk.size = 32 ∧ stmt.size = 32 ∧
     ∃ cs words,
-      CertiFri.P3.Wire.decodeClaims claims = some cs ∧
+      Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some cs ∧
       tiling2ChunkedPayloadWords cs = some words ∧
       16 ≤ words.length ∧
       words.take 16 = digestWords innerVk ++ digestWords stmt ∧
@@ -998,7 +998,7 @@ theorem outerClaimOkTiling2_spec {claims innerVk stmt : ByteArray}
   unfold outerClaimOkTiling2 at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨hvk, hst⟩, hm⟩ := h
-  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  cases hdec : Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
   | none => simp [hdec] at hm
   | some cs =>
     simp only [hdec] at hm
@@ -1024,12 +1024,12 @@ theorem outerClaimOkWide_not_tiling2 {claims innerVk stmt : ByteArray}
 or `outerClaimOkTiling2` (`≥ 2` claims). -/
 theorem outerClaimOk_spec {claims innerVk stmt : ByteArray}
     (h : outerClaimOk claims innerVk stmt = true) :
-    (∃ c, CertiFri.P3.Wire.decodeClaims claims = some #[c] ∧
+    (∃ c, Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some #[c] ∧
       outerClaimOkWide claims innerVk stmt = true) ∨
-    (∃ cs, CertiFri.P3.Wire.decodeClaims claims = some cs ∧
+    (∃ cs, Cryptix.CertiFRI.P3.Wire.decodeClaims claims = some cs ∧
       2 ≤ cs.size ∧ outerClaimOkTiling2 claims innerVk stmt = true) := by
   unfold outerClaimOk at h
-  cases hdec : CertiFri.P3.Wire.decodeClaims claims with
+  cases hdec : Cryptix.CertiFRI.P3.Wire.decodeClaims claims with
   | none =>
     rw [hdec] at h
     exact absurd h Bool.false_ne_true

@@ -29,18 +29,49 @@ structure Stk where
 /-- The placed functions. -/
 def Stk.placed (S : Stk) : List Placed := runPlaced S.p S.layouts S.reps
 
+/-- The placed external leaf blob map. -/
+def Stk.externMap (S : Stk) : Nat → Option (Nat × X86.ExternBlob) := runExternMap S.p S.layouts S.reps
+
 /-- Number of header blocks before a placed function's label 0. -/
 def shiftOf (pl : Placed) : Nat := headerBlocks pl.func pl.layout pl.facts
 
-/-- The context Stacking emits a placed function with. -/
+/-- The context Stacking emits a placed function with (without `externBlocks`). -/
 def ctxOf (placed : List Placed) (pl : Placed) : FnCtx :=
-  ⟨pl.layout, pl.facts.inArgs, pl.start + shiftOf pl, pl.func.blocks.size, entriesOf placed, 0⟩
+  ⟨pl.layout, pl.facts.inArgs, pl.start + shiftOf pl, pl.func.blocks.size, entriesOf placed, 0, fun _ => none⟩
+
+private theorem chainRows_externBlocks_indep (c : FnCtx) (m1 m2 : Nat → Option (Nat × X86.ExternBlob)) :
+    ∀ bss, ({ c with externBlocks := m1 }).chainRows bss = ({ c with externBlocks := m2 }).chainRows bss
+  | [] => rfl
+  | (o, bs) :: rest => by
+      simp only [FnCtx.chainRows, chainRows_externBlocks_indep c m1 m2 rest]
+      rfl
+
+/-- Changing `externBlocks` preserves `FnCtx.inst` on every non-`externCall` instruction. -/
+theorem inst_externBlocks_indep {c : FnCtx} {m1 m2 : Nat → Option (Nat × X86.ExternBlob)} {x : Inst Loc}
+    (hnot : ∀ id a r, x ≠ .externCall id a r) :
+    ({ c with externBlocks := m1 }).inst x = ({ c with externBlocks := m2 }).inst x := by
+  cases x with
+  | externCall id a r => exact absurd rfl (hnot id a r)
+  | chain parts =>
+      simp only [FnCtx.inst]
+      cases bindParts parts with
+      | none => rfl
+      | some bss =>
+          dsimp only
+          unfold FnCtx.chainCode
+          rw [chainRows_externBlocks_indep c m1 m2 bss]
+  | _ => rfl
+
+/-- Changing `externBlocks` preserves `FnCtx.term`. -/
+theorem term_externBlocks_indep {c : FnCtx} {m1 m2 : Nat → Option (Nat × X86.ExternBlob)} {t : Term Loc} :
+    ({ c with externBlocks := m1 }).term t = ({ c with externBlocks := m2 }).term t := by
+  cases t <;> rfl
 
 /-- Label `L`'s block, at `labelBase + L`. -/
 theorem block_at (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} (hf : S.p.funcs[k]? = some f)
     (hl : S.layouts[k]? = some l) {L : Nat} {b : Block Loc} (hb : f.blocks[L]? = some b) :
     ∃ pl blk, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧ pl.facts = f.facts ∧
-      (ctxOf S.placed pl).block (if L = 0 then prologue l else []) b = .ok blk ∧
+      ({ ctxOf S.placed pl with externBlocks := S.externMap }).block (if L = 0 then prologue l else []) b = .ok blk ∧
       S.st.program.blocks[(ctxOf S.placed pl).labelBase + L]? = some blk := by
   obtain ⟨pl, blks, hpl, hfunc, hfn, hlay, hfacts, hemit, hat⟩ := func_at S.ok hf hl
   obtain ⟨-, -, -, header, body, hhead, hbody, rfl⟩ := emitFunc_ok hemit
@@ -49,10 +80,12 @@ theorem block_at (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} (hf 
   have hz : f.blocks.toList.zipIdx[L]? = some (b, L) := by
     simp [List.getElem?_zipIdx, hb]
   obtain ⟨blk, hblk, hok⟩ := hget L _ hz
-  have hctx : ctxOf S.placed pl =
+  have hctx : { ctxOf S.placed pl with externBlocks := S.externMap } =
       FnCtx.mk l f.facts.inArgs (pl.start + headerBlocks f l f.facts) f.blocks.size
-        (entriesOf (runPlaced S.p S.layouts S.reps)) 0 := by
-    simp [ctxOf, shiftOf, hfunc, hlay, hfacts, Stk.placed]
+        (entriesOf (runPlaced S.p S.layouts S.reps)) 0 (runExternMap S.p S.layouts S.reps) := by
+    simp [ctxOf, shiftOf, hfunc, hlay, hfacts, Stk.placed, Stk.externMap]
+  have hbase : (ctxOf S.placed pl).labelBase = pl.start + headerBlocks f l f.facts := by
+    simp [ctxOf, shiftOf, hfunc, hlay, hfacts]
   refine ⟨pl, blk, hpl, hfunc, hfn, hlay, hfacts, ?_, ?_⟩
   · rw [hctx]
     have := mapError_ok.1 hok
@@ -63,7 +96,7 @@ theorem block_at (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} (hf 
     have hj : headerBlocks f l f.facts + L < (header ++ body).length := by
       simp [hhlen]; omega
     have := hat _ hj
-    rw [hctx]
+    rw [hbase]
     simp only [Nat.add_assoc] at this ⊢
     rw [this, List.getElem?_append_right (by omega), hhlen, Nat.add_sub_cancel_left]
     exact hblk
@@ -86,7 +119,7 @@ theorem check_at (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} (hf 
 
 /-- Unframed entry context of a shrink-wrapped function at `pl.start`. -/
 def swCtxOf (placed : List Placed) (pl : Placed) : FnCtx :=
-  ⟨emptyLayout, 0, pl.start, shiftOf pl, entriesOf placed, 0⟩
+  ⟨emptyLayout, 0, pl.start, shiftOf pl, entriesOf placed, 0, fun _ => none⟩
 
 private theorem sw_header_parts (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw : ShrinkWrap}
     (hf : S.p.funcs[k]? = some f) (hl : S.layouts[k]? = some l)
@@ -95,10 +128,10 @@ private theorem sw_header_parts (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : Fr
       S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧ pl.facts = f.facts ∧
       sw.pfx.mapM (fun lbl => do
         let some b := f.blocks[lbl]? | throw "shrink-wrap: missing prefix block"
-        ((swCtxOf S.placed pl).block [] (swEntryBlock b sw)).mapError ("shrink-wrap entry: " ++ ·)) = .ok pfxBlks ∧
+        (({ swCtxOf S.placed pl with externBlocks := S.externMap }).block [] (swEntryBlock b sw)).mapError (fun e => "shrink-wrap entry: " ++ e)) = .ok pfxBlks ∧
       sw.fastRets.mapM (fun lbl => do
-        let some b := f.blocks[lbl]? | throw "shrink-wrap: missing fast block"
-        ((swCtxOf S.placed pl).block [] b).mapError ("shrink-wrap fast: " ++ ·)) = .ok fastBlks ∧
+        let some b := f.blocks[lbl]? | throw "shrink-wrap fast: missing fast block"
+        (({ swCtxOf S.placed pl with externBlocks := S.externMap }).block [] b).mapError (fun e => "shrink-wrap fast: " ++ e)) = .ok fastBlks ∧
       ∀ j < (pfxBlks ++ fastBlks ++
           (sw.slows.zipIdx.map fun x =>
             emitSlowTrampoline l sw.checked 1
@@ -119,10 +152,10 @@ private theorem sw_header_parts (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : Fr
   cases h2
   have hctxBase : (ctxOf S.placed pl).labelBase = pl.start + headerBlocks f l f.facts := by
     simp [ctxOf, shiftOf, hfunc, hlay, hfacts]
-  have hswCtx : swCtxOf S.placed pl =
+  have hswCtx : { swCtxOf S.placed pl with externBlocks := S.externMap } =
       FnCtx.mk emptyLayout 0 pl.start (headerBlocks f l f.facts)
-        (entriesOf (runPlaced S.p S.layouts S.reps)) 0 := by
-    simp [swCtxOf, shiftOf, hfunc, hlay, hfacts, Stk.placed]
+        (entriesOf (runPlaced S.p S.layouts S.reps)) 0 (runExternMap S.p S.layouts S.reps) := by
+    simp [swCtxOf, shiftOf, hfunc, hlay, hfacts, Stk.placed, Stk.externMap]
   refine ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, ?_, ?_, ?_⟩
   · rw [hswCtx]; exact hpfx
   · rw [hswCtx]; exact hfast
@@ -136,7 +169,7 @@ theorem sw_at_pfx (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {sw
     (hsw : shrinkWrap? f l f.facts = some sw) {i : Nat} {lbl : Lir.Label} (hi : sw.pfx[i]? = some lbl) :
     ∃ pl b blk, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
       pl.facts = f.facts ∧ f.blocks[lbl]? = some b ∧
-      (swCtxOf S.placed pl).block [] (swEntryBlock b sw) = .ok blk ∧
+      ({ swCtxOf S.placed pl with externBlocks := S.externMap }).block [] (swEntryBlock b sw) = .ok blk ∧
       S.st.program.blocks[pl.start + i]? = some blk := by
   obtain ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, hpfx, -, hat⟩ :=
     sw_header_parts S hf hl hsw
@@ -159,7 +192,7 @@ theorem sw_at_fast (S : Stk) {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {s
     (hsw : shrinkWrap? f l f.facts = some sw) {j : Nat} {lbl : Lir.Label} (hj : sw.fastRets[j]? = some lbl) :
     ∃ pl b blk, S.placed[k]? = some pl ∧ pl.func = f ∧ pl.fn = k ∧ pl.layout = l ∧
       pl.facts = f.facts ∧ f.blocks[lbl]? = some b ∧
-      (swCtxOf S.placed pl).block [] b = .ok blk ∧
+      ({ swCtxOf S.placed pl with externBlocks := S.externMap }).block [] b = .ok blk ∧
       S.st.program.blocks[pl.start + sw.pfx.length + j]? = some blk := by
   obtain ⟨pl, pfxBlks, fastBlks, body, hpl, hfunc, hfn, hlay, hfacts, hpfx, hfast, hat⟩ :=
     sw_header_parts S hf hl hsw

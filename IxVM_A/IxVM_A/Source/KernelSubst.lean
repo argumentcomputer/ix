@@ -19,14 +19,24 @@ def expr_lbr := aiur_fn⟦
         KernelTypes::KExprNode::Lit(_) => {  0 } ,
         KernelTypes::KExprNode::App(f, a) => {  lbr_max(expr_lbr(f), expr_lbr(a)) } ,
         KernelTypes::KExprNode::Lam(ty, body, _) => {
-          lbr_max(expr_lbr(ty), lbr_dec(expr_lbr(body))) } ,
+          let b = expr_lbr(body);
+          let bd = match b { 0 => { 0 }, _ => { b - 1 } };
+          lbr_max(expr_lbr(ty), bd) } ,
         KernelTypes::KExprNode::Forall(ty, body, _) => {
-          lbr_max(expr_lbr(ty), lbr_dec(expr_lbr(body))) } ,
+          let b = expr_lbr(body);
+          let bd = match b { 0 => { 0 }, _ => { b - 1 } };
+          lbr_max(expr_lbr(ty), bd) } ,
         KernelTypes::KExprNode::Let(ty, val, body) => {
-          lbr_max(lbr_max(expr_lbr(ty), expr_lbr(val)),
-                  lbr_dec(expr_lbr(body))) } ,
+          expr_lbr_let(ty, val, body) } ,
         KernelTypes::KExprNode::Proj(_, _, e1) => {  expr_lbr(e1) } ,
       }
+    }
+⟧
+
+def expr_lbr_let := aiur_fn⟦
+  fn expr_lbr_let(ty: KernelTypes::KExpr, val: KernelTypes::KExpr, body: KernelTypes::KExpr) -> Field {
+      lbr_max(lbr_max(expr_lbr(ty), expr_lbr(val)),
+              lbr_dec(expr_lbr(body)))
     }
 ⟧
 
@@ -171,7 +181,6 @@ def ctx_trim := aiur_fn⟦
 
 def expr_glb := aiur_fn⟦
   fn expr_glb(e: KernelTypes::KExpr, c: Field) -> Field {
-
       match UInt32::less_than_fields(expr_lbr(e), c + 1) {
         1 => {  4294967295 } ,
         _ => {
@@ -189,17 +198,22 @@ def expr_glb := aiur_fn⟦
               0 => {  0 } ,
               n => {  lbr_min(n, expr_glb(body, c + 1)) } ,
             } } ,
-            KernelTypes::KExprNode::Let(ty, val, body) => {
-              match expr_glb(ty, c) {
-                0 => {  0 } ,
-                n => {  match expr_glb(val, c) {
-                  0 => {  0 } ,
-                  m => {  lbr_min(lbr_min(n, m), expr_glb(body, c + 1)) } ,
-                } } ,
-              } } ,
+            KernelTypes::KExprNode::Let(ty, val, body) => {  expr_glb_let(ty, val, body, c) } ,
             KernelTypes::KExprNode::Proj(_, _, e1) => {  expr_glb(e1, c) } ,
             _ => {  4294967295 } ,
           } } ,
+      }
+    }
+⟧
+
+def expr_glb_let := aiur_fn⟦
+  fn expr_glb_let(ty: KernelTypes::KExpr, val: KernelTypes::KExpr, body: KernelTypes::KExpr, c: Field) -> Field {
+      match expr_glb(ty, c) {
+        0 => {  0 } ,
+        n => {  match expr_glb(val, c) {
+          0 => {  0 } ,
+          m => {  lbr_min(lbr_min(n, m), expr_glb(body, c + 1)) } ,
+        } } ,
       }
     }
 ⟧
@@ -209,10 +223,9 @@ def expr_lift := aiur_fn⟦
       match shift {
         0 => {  e } ,
         _ => {
-          let l = expr_lbr(e);
-          match UInt32::less_than_fields(cutoff, l) {
+          match UInt32::less_than_fields(cutoff, expr_lbr(e)) {
             0 => {  e } ,
-            1 => {
+            _ => {
               match (*(e)) {
                 KernelTypes::KExprNode::BVar(i) => {  (&(KernelTypes::KExprNode::BVar(i + shift))) } ,
                 KernelTypes::KExprNode::App(f, a) => {
@@ -252,10 +265,9 @@ def expr_lower := aiur_fn⟦
       match shift {
         0 => {  e } ,
         _ => {
-          let l = expr_lbr(e);
-          match UInt32::less_than_fields(cutoff, l) {
+          match UInt32::less_than_fields(cutoff, expr_lbr(e)) {
             0 => {  e } ,
-            1 => {
+            _ => {
               match (*(e)) {
                 KernelTypes::KExprNode::BVar(i) => {  (&(KernelTypes::KExprNode::BVar(i - shift))) } ,
                 KernelTypes::KExprNode::App(f, a) => {
@@ -291,45 +303,53 @@ def expr_lower_let := aiur_fn⟦
 
 def expr_has_bvar_at := aiur_fn⟦
   fn expr_has_bvar_at(e: KernelTypes::KExpr, depth: Field) -> Field {
-      match (*(e)) {
-        KernelTypes::KExprNode::BVar(i) => {  match i - depth { 0 => {  1 } , _ => {  0 } , } } ,
-        KernelTypes::KExprNode::App(f, a) => {
-          match expr_has_bvar_at(f, depth) {
-            1 => {  1 } ,
-            _ => {  expr_has_bvar_at(a, depth) } ,
-          } } ,
-        KernelTypes::KExprNode::Lam(ty, body, _) => {
-          match expr_has_bvar_at(ty, depth) {
-            1 => {  1 } ,
-            _ => {  expr_has_bvar_at(body, depth + 1) } ,
-          } } ,
-        KernelTypes::KExprNode::Forall(ty, body, _) => {
-          match expr_has_bvar_at(ty, depth) {
-            1 => {  1 } ,
-            _ => {  expr_has_bvar_at(body, depth + 1) } ,
-          } } ,
-        KernelTypes::KExprNode::Let(ty, val, body) => {
-          match expr_has_bvar_at(ty, depth) {
-            1 => {  1 } ,
-            _ => {
-              match expr_has_bvar_at(val, depth) {
+      match UInt32::less_than_fields(depth, expr_lbr(e)) {
+        0 => {  0 } ,
+        _ => {
+          match (*(e)) {
+            KernelTypes::KExprNode::BVar(i) => {  match i - depth { 0 => {  1 } , _ => {  0 } , } } ,
+            KernelTypes::KExprNode::App(f, a) => {
+              match expr_has_bvar_at(f, depth) {
+                1 => {  1 } ,
+                _ => {  expr_has_bvar_at(a, depth) } ,
+              } } ,
+            KernelTypes::KExprNode::Lam(ty, body, _) => {
+              match expr_has_bvar_at(ty, depth) {
                 1 => {  1 } ,
                 _ => {  expr_has_bvar_at(body, depth + 1) } ,
               } } ,
+            KernelTypes::KExprNode::Forall(ty, body, _) => {
+              match expr_has_bvar_at(ty, depth) {
+                1 => {  1 } ,
+                _ => {  expr_has_bvar_at(body, depth + 1) } ,
+              } } ,
+            KernelTypes::KExprNode::Let(ty, val, body) => {  expr_has_bvar_at_let(ty, val, body, depth) } ,
+            KernelTypes::KExprNode::Proj(_, _, inner) => {  expr_has_bvar_at(inner, depth) } ,
+            _ => {  0 } ,
           } } ,
-        KernelTypes::KExprNode::Proj(_, _, inner) => {  expr_has_bvar_at(inner, depth) } ,
-        _ => {  0 } ,
+      }
+    }
+⟧
+
+def expr_has_bvar_at_let := aiur_fn⟦
+  fn expr_has_bvar_at_let(ty: KernelTypes::KExpr, val: KernelTypes::KExpr, body: KernelTypes::KExpr, depth: Field) -> Field {
+      match expr_has_bvar_at(ty, depth) {
+        1 => {  1 } ,
+        _ => {
+          match expr_has_bvar_at(val, depth) {
+            1 => {  1 } ,
+            _ => {  expr_has_bvar_at(body, depth + 1) } ,
+          } } ,
       }
     }
 ⟧
 
 def expr_inst1 := aiur_fn⟦
   fn expr_inst1(e: KernelTypes::KExpr, arg: KernelTypes::KExpr, depth: Field) -> KernelTypes::KExpr {
-
       let l = expr_lbr(e);
       match UInt32::less_than_fields(depth, l) {
         0 => {  e } ,
-        1 => {
+        _ => {
           let do_walk = match UInt32::less_than_fields(depth + 1, l) {
             0 => {  1 } ,
             1 => {  expr_has_bvar_at(e, depth) } ,
@@ -376,6 +396,9 @@ def expr_inst_many := aiur_fn⟦
       let n = Lists::length(substs);
       match n {
         0 => {  e } ,
+        1 => {
+          let Lists::Node::Cons(a, _) = (*(substs));
+          expr_inst1(e, a, depth) } ,
         _ => {  expr_inst_many_n(e, substs, n, depth) } ,
       }
     }
@@ -386,7 +409,7 @@ def expr_inst_many_n := aiur_fn⟦
       let l = expr_lbr(e);
       match UInt32::less_than_fields(depth, l) {
         0 => {  e } ,
-        1 => {
+        _ => {
           let do_walk = match UInt32::less_than_fields(depth + n, l) {
             0 => {  1 } ,
             1 => {  has_bvar_in_range(e, depth, depth + n) } ,

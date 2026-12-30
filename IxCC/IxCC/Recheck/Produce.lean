@@ -1,5 +1,5 @@
 import IxCC.Recheck.Run
-import IxCC.Recheck.DefAsserts
+import IxCC.Recheck.DefAssertsCore
 import IxCC.Recheck.Codec.CertFile
 import IxCC.Src.Hints
 import IxCC.Src.AutoHints

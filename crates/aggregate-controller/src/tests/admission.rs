@@ -24,15 +24,15 @@
 )]
 
 use ixon::shard::{
-  RECORD_STORAGE_FACTOR, RecordShare, ShardInfo, predicted_record_bytes,
-  record_share,
+  IXVM_A_RECORD_STORAGE_FACTOR, RECORD_STORAGE_FACTOR, RecordShare, ShardInfo,
+  predicted_record_bytes, record_share,
 };
 use record_pool::{Growth, Ledger};
 
 use crate::lanes::{
   admission::{
     AGGREGATION_RECORD_BYTES, Basis, Prediction, aggregation_prediction,
-    claim_prediction,
+    claim_prediction, claim_prediction_with_factor,
   },
   cell_workspace,
 };
@@ -146,15 +146,16 @@ const MATHLIB: [(u64, u64, usize); 55] = [
 ];
 
 fn mathlib_claims() -> Vec<Claim> {
+  // The historical 2026-11-04 20 MB Mathlib shards were measured on compact
+  // `IxVM-A`-class records (below the 128 GiB record ceiling).
   MATHLIB
     .iter()
     .map(|&(own_size, cross_ingress, actual)| Claim {
-      prediction: claim_prediction(&ShardInfo {
-        own_size,
-        cross_ingress,
-        ..info(0)
-      }),
-      actual: (actual as f64 * RECORD_STORAGE_FACTOR) as usize,
+      prediction: claim_prediction_with_factor(
+        &ShardInfo { own_size, cross_ingress, ..info(0) },
+        IXVM_A_RECORD_STORAGE_FACTOR,
+      ),
+      actual: (actual as f64 * IXVM_A_RECORD_STORAGE_FACTOR) as usize,
     })
     .collect()
 }
@@ -544,11 +545,16 @@ fn correlated_overshoot() {
 #[test]
 fn aggregation_charges() {
   let both =
-    aggregation_prediction(Some(40 * GIB), [Some(20 * GIB), Some(25 * GIB)]);
+    aggregation_prediction(Some(40 * GIB), &[Some(20 * GIB), Some(25 * GIB)]);
   assert_eq!(both, Prediction { bytes: 25 * GIB, basis: Basis::Inputs });
-  let one = aggregation_prediction(Some(40 * GIB), [Some(20 * GIB), None]);
+  let quad = aggregation_prediction(
+    Some(40 * GIB),
+    &[Some(12 * GIB), Some(30 * GIB), Some(18 * GIB), Some(22 * GIB)],
+  );
+  assert_eq!(quad, Prediction { bytes: 30 * GIB, basis: Basis::Inputs });
+  let one = aggregation_prediction(Some(40 * GIB), &[Some(20 * GIB), None]);
   assert_eq!(one, Prediction { bytes: 40 * GIB, basis: Basis::Observed });
-  let none = aggregation_prediction(None, [None, Some(20 * GIB)]);
+  let none = aggregation_prediction(None, &[None, Some(20 * GIB)]);
   assert_eq!(
     none,
     Prediction { bytes: AGGREGATION_RECORD_BYTES, basis: Basis::Constant }

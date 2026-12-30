@@ -996,4 +996,35 @@ def parseModule (input : String) (fileName : String := "<input>")
   | .ok (stx, _) => .ok stx
   | .error e => .error e
 
+/-- Substring check on raw UTF-8 `String` for banned `set_option` directives. -/
+def containsSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
+
+/-- Check that source text does not enable `autoImplicit` or `relaxedAutoImplicit`
+    (Pollack Defense 1: hard-ban). -/
+def checkNoBannedAutoImplicitOption (src : String) : Except String Unit := do
+  -- Normalize whitespace runs so `set_option   autoImplicit   true` is caught.
+  let norm := String.intercalate " " (src.splitOn "\n" |>.flatMap (fun l =>
+    l.splitOn "\r" |>.flatMap (fun l2 =>
+      l2.splitOn "\t" |>.flatMap (fun l3 =>
+        l3.splitOn " " |>.filter (!·.isEmpty)))))
+  if containsSubstr norm "set_option autoImplicit true" then
+    throw "Pollack Defense 1: `set_option autoImplicit true` is hard-banned"
+  if containsSubstr norm "set_option relaxedAutoImplicit true" then
+    throw "Pollack Defense 1: `set_option relaxedAutoImplicit true` is hard-banned"
+  if containsSubstr norm "set_option autoImplicit 1" ||
+     containsSubstr norm "set_option relaxedAutoImplicit 1" then
+    throw "Pollack Defense 1: enabling autoImplicit/relaxedAutoImplicit is hard-banned"
+  pure ()
+
+/-- Strict Pollack-safe parser entrypoint: enforces `Sym.validateUtf8SourceSafe`
+    (RFC 3629 UTF-8 + bidi/invisible/control ban) and rejects `set_option autoImplicit true` /
+    `set_option relaxedAutoImplicit true` before parsing against `env`. -/
+def parseModuleBytesStrict (bytes : Sym) (env : IxParserEnv := defaultParserEnv) :
+    Except String (Stx × IxParserEnv) := do
+  unless Sym.validateUtf8SourceSafe bytes do
+    throw "Pollack Defense 2: invalid UTF-8 or banned bidi/invisible/control character in source"
+  checkNoBannedAutoImplicitOption (Sym.toString bytes)
+  parseModuleBytesWithEnv bytes env
+
 end Ix.Frontend.Parser

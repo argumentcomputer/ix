@@ -1,4 +1,4 @@
-import CertiFriProofs.P3.WireRoundTrip
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 import IxCCAiur.Compression.Refine.StarkVerifier.BoundsBatch
 import IxCCAiur.Compression.WireBridge.FixedChildRows
 
@@ -16,7 +16,7 @@ namespace Refine.StarkVerifier
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire CompressWrapPure WireBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open Ix.Cert.Aggr (circuitRowWeightFixedModel callPullWeightModel)
@@ -125,7 +125,7 @@ theorem fixed_batch_rows_pinned {pre : Stark.BatchPreamble Goldilocks Digest}
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightWithRom_bounds
 
-/-- info: 'Refine.StarkVerifier.fixedRowWeightsWithRom_of_cover' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.StarkVerifier.fixedRowWeightsWithRom_of_cover' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRowWeightsWithRom_of_cover
 

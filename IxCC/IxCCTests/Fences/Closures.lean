@@ -59,10 +59,10 @@ inputs are covered). -/
 /-- info: 'IxCC.Anf.Rel.Ident.app_at_ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Ident.app_at_ext
 
-/-- info: 'IxCC.Anf.Rel.Ident.call_at_ext' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Rel.Ident.call_at_ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Ident.call_at_ext
 
-/-- info: 'IxCC.Anf.Rel.Ident.glob_at_ext' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Rel.Ident.glob_at_ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Ident.glob_at_ext
 
 /-- info: 'IxCC.Anf.Rel.Ident.level_ext' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -74,7 +74,7 @@ inputs are covered). -/
 /-- info: 'IxCC.Anf.Entry.Proof.plan_keys' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Entry.Proof.plan_keys
 
-/-- info: 'IxCC.Anf.Entry.Proof.plan_root' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Entry.Proof.plan_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Entry.Proof.plan_root
 
 /-- info: 'IxCC.Anf.Entry.Proof.get?_foldl_insert_not' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -116,7 +116,7 @@ inputs are covered). -/
 /-- info: 'IxCC.Anf.Entry.Proof.run_exactArity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Entry.Proof.run_exactArity
 
-/-- info: 'IxCC.Anf.Entry.Proof.eval_body' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Entry.Proof.eval_body' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Entry.Proof.eval_body
 
 /-- info: 'IxCC.Anf.Entry.Proof.run_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -128,10 +128,10 @@ inputs are covered). -/
 /-- info: 'IxCC.Anf.Pipeline.Proof.run_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.run_wf
 
-/-- info: 'IxCC.Anf.Pipeline.Proof.closures_of_plain' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Pipeline.Proof.closures_of_plain' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.closures_of_plain
 
-/-- info: 'IxCC.Anf.Pipeline.Proof.closures_cases' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Pipeline.Proof.closures_cases' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.closures_cases
 
 /-- info: 'IxCC.Anf.Pipeline.Proof.closures_firstOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -143,40 +143,40 @@ inputs are covered). -/
 /-- info: 'IxCC.Anf.Pipeline.Proof.rows_keys' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.rows_keys
 
-/-- info: 'IxCC.Anf.Pipeline.Proof.closures_tables' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Pipeline.Proof.closures_tables' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.closures_tables
 
 /-- info: 'IxCC.Anf.Pipeline.Proof.closures_lower_ne_closures' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.closures_lower_ne_closures
 
-/-- info: 'IxCC.Anf.Pipeline.Proof.closures_of_lower' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Anf.Pipeline.Proof.closures_of_lower' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Pipeline.Proof.closures_of_lower
 
-/-- info: 'IxCC.Fir.Proof.fo_of_countExp' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.fo_of_countExp' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.fo_of_countExp
 
-/-- info: 'IxCC.Fir.Proof.fo_of_countBind' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.fo_of_countBind' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.fo_of_countBind
 
-/-- info: 'IxCC.Fir.Proof.fo_of_countAlts' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.fo_of_countAlts' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.fo_of_countAlts
 
-/-- info: 'IxCC.Fir.Proof.fo_of_countOpt' depends on axioms: [propext] -/
+/-- info: 'IxCC.Fir.Proof.fo_of_countOpt' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.fo_of_countOpt
 
 /-- info: 'IxCC.Fir.Proof.foldl_isEmpty_inv' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.foldl_isEmpty_inv
 
-/-- info: 'IxCC.Fir.Proof.firstOrder_of_residual' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.firstOrder_of_residual' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.firstOrder_of_residual
 
-/-- info: 'IxCC.Fir.Proof.lower_ok_firstOrder' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Fir.Proof.lower_ok_firstOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lower_ok_firstOrder
 
-/-- info: 'IxCC.Recheck.declaredCounts_get' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.declaredCounts_get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.declaredCounts_get
 
-/-- info: 'IxCC.Recheck.declaredCounts_exact' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.declaredCounts_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.declaredCounts_exact
 
 /-- info: 'IxCC.Recheck.closuresOf_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -197,7 +197,7 @@ inputs are covered). -/
 /-- info: 'IxCC.Recheck.anfOf_of_lower' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.anfOf_of_lower
 
-/-- info: 'IxCC.Recheck.covered_of_unchanged' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.covered_of_unchanged' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.covered_of_unchanged
 
 /-- info: 'IxCC.Recheck.sound_unchanged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -212,7 +212,7 @@ inputs are covered). -/
 /-- info: 'IxCC.Recheck.ofKey_append_src' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.ofKey_append_src
 
-/-- info: 'IxCC.Recheck.covered_rootsOf_head' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.covered_rootsOf_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.covered_rootsOf_head
 
 /-- info: 'IxCC.Recheck.Artifact.covered_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -226,7 +226,7 @@ it refuses is in the declared telescope and is not `Nat`. A call in tail
 position becomes a tail call only within the convention's argument registers
 (`Fir.Lower.tailCall`). -/
 
-/-- info: 'IxCC.Recheck.fnParamAt_mem' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.fnParamAt_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.fnParamAt_mem
 
 /-- info: 'IxCC.Recheck.maxTailArgs_eq' does not depend on any axioms -/
@@ -235,11 +235,11 @@ position becomes a tail call only within the convention's argument registers
 /-! The word positions of `Recheck.TreeShape`/`ResultShape`/`PlainShape` change nothing at a
 shape or root that reaches no pinned word. -/
 
-/-- info: 'IxCC.Recheck.treeShape_iff_tree₀' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.treeShape_iff_tree₀' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.treeShape_iff_tree₀
 
-/-- info: 'IxCC.Recheck.resultShape_iff_result₀' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.resultShape_iff_result₀' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Recheck.resultShape_iff_result₀
 
-/-- info: 'IxCC.Recheck.plainShape_iff_plain₀' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.plainShape_iff_plain₀' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.plainShape_iff_plain₀

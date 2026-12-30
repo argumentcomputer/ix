@@ -125,9 +125,9 @@ theorem RoleMapEntries.search_of_mem {en : String} {h : Heap F}
 
 /-- **The entries of an address-keyed map are determined by the tree and the heap.** -/
 theorem rbtreeEntries_det {t_V : Generic.Ty} {h : Heap F}
-    {es : List (Bytes.Address × SourceValue F)} {tree : SourceValue F}
+    {es : List (Address64 × SourceValue F)} {tree : SourceValue F}
     (he : Claim.RBTreeEntries t_V h es tree) :
-    ∀ {es' : List (Bytes.Address × SourceValue F)}, Claim.RBTreeEntries t_V h es' tree →
+    ∀ {es' : List (Address64 × SourceValue F)}, Claim.RBTreeEntries t_V h es' tree →
       es = es' := by
   induction he with
   | nil => intro es' h'; exact h'.nil_inv.symm
@@ -136,7 +136,7 @@ theorem rbtreeEntries_det {t_V : Generic.Ty} {h : Heap F}
     obtain ⟨c', a', lv', rv', ls', rs', -, rfl, hk', hl', hr', rl', rr'⟩ := h'.node_inv
     obtain rfl := Claim.loadValue_eq_inj hl hl'
     obtain rfl := Claim.loadValue_eq_inj hr hr'
-    obtain rfl := Bytes.repAddressRef_inj Aiur.Library.U32.Goldilocks.compatible hk hk'
+    obtain rfl := repAddress64Ref_inj hk hk'
     rw [ihl rl', ihr rr']
 
 /-! ## Helpers for the readers -/
@@ -216,11 +216,11 @@ theorem count_halves {count : Nat} (hpos : 0 < count) (hlt : count < 256)
     linear_combination -e
   exact ⟨hm59, rfl, congrArg Value.field hrem⟩
 
-theorem encAddr_ixAddr (b : Bytes.Address) :
+theorem encAddr_ixAddr (b : Address64) :
     Ix.Kernel.RoleTable.encAddr (ixAddr b) = b.toList := rfl
 
-theorem takeAddress_toList {bs : List UInt8} (hlen : 32 ≤ bs.length) :
-    (Deserialize.takeAddress bs hlen).toList = bs.take 32 := by
+theorem takeAddress_toList {bs : List UInt8} (hlen : 64 ≤ bs.length) :
+    (Deserialize.takeAddress bs hlen).toList = bs.take 64 := by
   simp [Deserialize.takeAddress]
 
 /-- Every index below 108 is a role's. -/
@@ -243,8 +243,8 @@ theorem lt_fields_nat {a b : Nat} (ha : a < 4294967296) (hb : b < 4294967296)
   exact zero_ne_one (Value.field.inj h1)
 
 /-- An entry at another address survives an insertion (as `Claim`'s, which is private). -/
-theorem mem_insSorted_of_ne {a b : Bytes.Address} {v w : SourceValue F}
-    {es : List (Bytes.Address × SourceValue F)}
+theorem mem_insSorted_of_ne {a b : Address64} {v w : SourceValue F}
+    {es : List (Address64 × SourceValue F)}
     (hbw : (b, w) ∈ es) (hne : b ≠ a) :
     (b, w) ∈ Claim.insSorted a v es := by
   induction es with
@@ -273,20 +273,20 @@ theorem mem_insSorted_of_ne {a b : Bytes.Address} {v w : SourceValue F}
 
 /-- **The address index after the bindings reader**: the entries it started from and, for each
 pair read, the pair's address at the role's number plus one. -/
-def IndexEntriesOf (es0 : List (Bytes.Address × SourceValue F))
-    (lb : List (Ix.Kernel.Role × Bytes.Address))
-    (es : List (Bytes.Address × SourceValue F)) : Prop :=
+def IndexEntriesOf (es0 : List (Address64 × SourceValue F))
+    (lb : List (Ix.Kernel.Role × Address64))
+    (es : List (Address64 × SourceValue F)) : Prop :=
   ∀ b w, (b, w) ∈ es ↔ (b, w) ∈ es0 ∨ ∃ ro, (ro, b) ∈ lb ∧ w = .field (roleNum ro + 1)
 
 /-- The role map's entries are the pairs read, in order, each at its address. -/
-def BoundEntriesOf (h : Heap F) (lb : List (Ix.Kernel.Role × Bytes.Address))
+def BoundEntriesOf (h : Heap F) (lb : List (Ix.Kernel.Role × Address64))
     (ents : List (Nat × SourceValue F)) : Prop :=
-  List.Forall₂ (fun p q => q.1 = p.1.idx ∧ Bytes.RepAddressRef addrTy h p.2 q.2) lb ents
+  List.Forall₂ (fun p q => q.1 = p.1.idx ∧ RepAddress64Ref addrTy h p.2 q.2) lb ents
 
 theorem BoundEntriesOf.mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
-    {lb : List (Ix.Kernel.Role × Bytes.Address)} {ents : List (Nat × SourceValue F)}
+    {lb : List (Ix.Kernel.Role × Address64)} {ents : List (Nat × SourceValue F)}
     (hb : BoundEntriesOf h₁ lb ents) : BoundEntriesOf h₂ lb ents :=
-  forall₂_imp (fun _ _ ⟨hk, ha⟩ => ⟨hk, Bytes.repAddressRef_heapMono₂ addrTy ext ha⟩) hb
+  forall₂_imp (fun _ _ ⟨hk, ha⟩ => ⟨hk, repAddress64Ref_heapMono₂ addrTy ext ha⟩) hb
 
 /-- **`KernelRoles::read_role_bindings(s, n, next, by_addr)`, parsed**: the stream begins with
 the encodings of `n` pairs of strictly ascending roles from `next` on, each with a 32-byte
@@ -295,22 +295,22 @@ returned is sorted and holds exactly the entries it was given and one per pair, 
 address, the role's number plus one; the returned `next` bounds the roles read. -/
 theorem read_role_bindings_parse :
     ∀ (n : Nat), n < 256 →
-    ∀ (nxt : Nat) (es0 : List (Bytes.Address × SourceValue F)) {bs : List UInt8}
+    ∀ (nxt : Nat) (es0 : List (Address64 × SourceValue F)) {bs : List UInt8}
       {x_s x_by_addr r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
       nxt ≤ 108 →
       Claim.RBTreeBST .field h es0 x_by_addr →
       (∀ p ∈ es0, ∃ ro : Ix.Kernel.Role, p.2 = .field (roleNum ro + 1)) →
-      Ingress.Stream h bs x_s →
+      Ingress.Stream64 h bs x_s →
       ObsFn W "KernelRoles::read_role_bindings"
         [x_s, .field (n : F), .field (nxt : F), x_by_addr] h r h' calls →
       Heap.Extends h h' ∧
-      ∃ (lb : List (Ix.Kernel.Role × Bytes.Address)) (rest : List UInt8)
+      ∃ (lb : List (Ix.Kernel.Role × Address64)) (rest : List UInt8)
         (roleMap byAddr' restPtr : SourceValue F) (nxt' : Nat)
-        (ents : List (Nat × SourceValue F)) (es' : List (Bytes.Address × SourceValue F)),
+        (ents : List (Nat × SourceValue F)) (es' : List (Address64 × SourceValue F)),
         r = .tuple [roleMap, byAddr', .field (nxt' : F), restPtr] ∧
         lb.length = n ∧
         bs = lb.flatMap (fun p => Ix.Kernel.RoleTable.encBound (p.1, ixAddr p.2)) ++ rest ∧
-        Ingress.Stream h' rest restPtr ∧
+        Ingress.Stream64 h' rest restPtr ∧
         lb.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
         nxt ≤ nxt' ∧ nxt' ≤ 108 ∧ (∀ p ∈ lb, nxt ≤ p.1.idx ∧ p.1.idx < nxt') ∧
         RoleMapEntries roleAddrMapEnum h' ents roleMap ∧ BoundEntriesOf h' lb ents ∧
@@ -441,7 +441,7 @@ theorem read_role_bindings_parse :
         obtain ⟨extR, lbR, restR, roleR, byAddrR, sR, nxtR, entsR, esR, htupR, hlenR, hbsR, hsR,
           hascR, hnxtR1, hnxtR2, hrangeR, hentR, hbndR, hbstR, hidxR⟩ :=
           ih ((n' + 1) - ((n' + 1) / 2 + 1)) (by omega) (by omega) (ro.idx + 1) _
-            (by omega) hbstM hvalsM (Ingress.Stream.mono ext_ins hs2) ev537
+            (by omega) hbstM hvalsM (Ingress.Stream64.mono ext_ins hs2) ev537
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htupR
         obtain ⟨rfl, rfl, rfl, rfl⟩ := htupR
         -- the node
@@ -450,17 +450,17 @@ theorem read_role_bindings_parse :
         have extPost := extSnoc1.trans extSnoc2
         have extMid := ext_addr.trans (ext_ins.trans (extR.trans extPost))
         have ldL : loadValue ((m525 ++ [x_left]) ++ [x_right]) (.ptr x_left.type m525.length) =
-            .ok x_left := extSnoc2.loadValue_eq (Ingress.loadValue_snoc m525 x_left)
+            .ok x_left := extSnoc2.loadValue_eq (Ingress.loadValue_snoc_ix m525 x_left)
         have ldR : loadValue ((m525 ++ [x_left]) ++ [x_right])
             (.ptr x_right.type (m525 ++ [x_left]).length) = .ok x_right :=
-          Ingress.loadValue_snoc (m525 ++ [x_left]) x_right
+          Ingress.loadValue_snoc_ix (m525 ++ [x_left]) x_right
         refine ⟨extL.trans extMid, lbL ++ [(ro, a')] ++ lbR, restR, _, _, _, nxtR,
           entsL ++ [(rb.toNat, x_a)] ++ entsR, esR, rfl, ?_, ?_, hsR.mono extPost, ?_,
           by omega, hnxtR2, ?_, ?_, ?_, hbstR.mono extPost, ?_⟩
         · simp only [List.length_append, List.length_singleton, hlenL, hlenR]
           omega
         · -- the bytes
-          have hb1 : bs1 = a'.toList ++ bs1.drop 32 := by
+          have hb1 : bs1 = a'.toList ++ bs1.drop 64 := by
             rw [← ha', takeAddress_toList hlen_a, List.take_append_drop]
           have hrb : ro.idx.toUInt8 = rb := by
             rw [hro, Ix.Kernel.RoleTable.toNat_toUInt8]
@@ -500,7 +500,7 @@ theorem read_role_bindings_parse :
         · exact .node ldL ldR (hentL.mono extMid) (hentR.mono extPost)
         · refine forall₂_append (forall₂_append (hbndL.mono extMid) ?_) (hbndR.mono extPost)
           exact .cons ⟨hro.symm,
-            Bytes.repAddressRef_heapMono₂ addrTy (ext_ins.trans (extR.trans extPost)) haddr_rep⟩
+            repAddress64Ref_heapMono₂ addrTy (ext_ins.trans (extR.trans extPost)) haddr_rep⟩
             .nil
         · intro b w
           rw [hidxR b w, hidxM b w]

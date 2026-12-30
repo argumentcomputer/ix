@@ -1,7 +1,7 @@
 import Ix.Cert.MultiStarkSource.RowsModel
 import Ix.Cert.MultiStarkSource.Mmcs
 import Ix.Cert.MultiStarkSource.Obs.Gadgets
-import CertiFriP3.Hashers
+import Cryptix.CertiFRI.P3.Hashers
 import Ix.Cert.MultiStarkRefinement.FieldBridge
 
 set_option autoImplicit false
@@ -183,7 +183,7 @@ theorem leBytes8Nat_u64b (w : UInt64) :
 /-- A word on whose bytes `gl_lt_p` is `1` is below the Goldilocks order. -/
 theorem canonical_of_gl_lt_p {w : UInt64}
     (h : Ix.Cert.MultiStarkRefinement.glLtPModel (fun i => u64b w i) = 1) :
-    w.toNat < CertiFri.P3.Goldilocks.order := by
+    w.toNat < Cryptix.CertiFRI.P3.Goldilocks.order := by
   have := (Ix.Cert.MultiStarkRefinement.glLtPModel_eq_one_iff _).mp h
   rwa [leBytes8Nat_u64b] at this
 
@@ -201,7 +201,7 @@ theorem rows_pop_obs : ∀ (n : Nat) {cur : List UInt64} {rs : List (List UInt64
       ((cur ++ rs.flatten = [] ∧ ∃ cp' rp', r = .tuple [u64v 0, cp', rp', .field 0] ∧
           ElemList h' [] cp' ∧ RowList h' [] rp') ∨
        (∃ x cur' rs' cp' rp', cur ++ rs.flatten = x :: (cur' ++ rs'.flatten) ∧
-          x.toNat < CertiFri.P3.Goldilocks.order ∧ (∀ q ∈ rs', q ∈ rs) ∧
+          x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order ∧ (∀ q ∈ rs', q ∈ rs) ∧
           r = .tuple [u64v x, cp', rp', .field 1] ∧
           ElemList h' cur' cp' ∧ RowList h' rs' rp'))
   | n, cur, rs, cp, rp, r, h, h', cs, hn, hc, hr, ev => by
@@ -245,7 +245,7 @@ theorem pop_step {d : List UInt64} {cp rp r : SourceValue F} {h h' : Heap F}
     (hc : Cursor h d cp rp) (ev : EvalFn W "Pcs::rows_pop" [cp, rp] h r h') :
     ∃ cp' rp', r = .tuple [u64v (d.headD 0), cp', rp', .field (if d = [] then 0 else 1)] ∧
       Cursor h' d.tail cp' rp' ∧
-      (∀ y, d.head? = some y → y.toNat < CertiFri.P3.Goldilocks.order) := by
+      (∀ y, d.head? = some y → y.toNat < Cryptix.CertiFRI.P3.Goldilocks.order) := by
   obtain ⟨cur, rs, hcur, hrs, hne, rfl⟩ := hc
   obtain ⟨_, ob⟩ := ev.observe
   obtain ⟨-, hres⟩ := rows_pop_obs rs.length (le_refl _) hcur hrs ob
@@ -290,7 +290,7 @@ theorem pop_let {locals : Environment F Nat} {cn rn ln cn' rn' gn : String} {d :
       (.letValue (.tuple [.bind ln, .bind cn', .bind rn', .bind gn])
         (.call "Pcs::rows_pop" (some []) [.var cn, .var rn]) rest) m r m') :
     ∃ cp' rp' m'', Cursor m'' d.tail cp' rp' ∧ Heap.Extends m m'' ∧
-      (∀ y, d.head? = some y → y.toNat < CertiFri.P3.Goldilocks.order) ∧
+      (∀ y, d.head? = some y → y.toNat < Cryptix.CertiFRI.P3.Goldilocks.order) ∧
       EvalExpr W [] ([(ln, u64v (d.headD 0)), (cn', cp'), (rn', rp'),
         (gn, .field (if d = [] then 0 else 1))] ++ locals) rest m'' r m' := by
   obtain ⟨v, m1, bs, dc, mt, dr⟩ := ev.letValue_inv
@@ -458,11 +458,11 @@ theorem zero_block_eval {locals : Environment F Nat} {before after : Heap F} {r 
   exact ⟨rfl, rfl⟩
 
 /-- The context key of `derive_key("multi-stark/v6/merkle/leaf")`. -/
-abbrev leafKey : CV := Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleLeaf.keyWords
+abbrev leafKey : CV := Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.keyWords
 
 open Aiur.Library.Blake3 (wordOfBytes) in
 theorem merkleLeafKey_words :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.v6MerkleLeafKey =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.v6MerkleLeafKey =
       #v[wordOfBytes 25 40 4 119, wordOfBytes 79 208 29 90, wordOfBytes 184 11 141 47,
         wordOfBytes 50 120 210 57, wordOfBytes 246 48 42 85, wordOfBytes 153 152 108 84,
         wordOfBytes 239 168 16 133, wordOfBytes 102 205 236 131] := by
@@ -486,7 +486,7 @@ theorem merkle_leaf_cv_spec {r : SourceValue F} {h h' : Heap F} {cs : List (Call
   obtain ⟨rfl, rfl⟩ := Keyed.u32_fromBytes_k e7
   obtain ⟨rfl, rfl⟩ := Keyed.u32_fromBytes_k e8
   refine ⟨?_, rfl⟩
-  show _ = vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.v6MerkleLeafKey)
+  show _ = vecV (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.v6MerkleLeafKey)
   rw [merkleLeafKey_words]
   have e : (vecV #v[wordOfBytes 25 40 4 119, wordOfBytes 79 208 29 90, wordOfBytes 184 11 141 47,
       wordOfBytes 50 120 210 57, wordOfBytes 246 48 42 85, wordOfBytes 153 152 108 84,
@@ -509,7 +509,7 @@ theorem pop_let_drop {locals : Environment F Nat} {cn rn ln cn' rn' gn : String}
       (.letValue (.tuple [.bind ln, .bind cn', .bind rn', .bind gn])
         (.call "Pcs::rows_pop" (some []) [.var cn, .var rn]) rest) m r m') :
     ∃ cp' rp' m'', Cursor m'' (d.drop (k + 1)) cp' rp' ∧ Heap.Extends m m'' ∧
-      (∀ y, (d.drop k).head? = some y → y.toNat < CertiFri.P3.Goldilocks.order) ∧
+      (∀ y, (d.drop k).head? = some y → y.toNat < Cryptix.CertiFRI.P3.Goldilocks.order) ∧
       EvalExpr W [] ([(ln, u64v ((d.drop k).headD 0)), (cn', cp'), (rn', rp'),
         (gn, .field (if d.drop k = [] then 0 else 1))] ++ locals) rest m'' r m' := by
   obtain ⟨cp', rp', m'', hc', ext, hcan, dr⟩ := pop_let hcn hrn hc ev
@@ -538,7 +538,7 @@ def RCSpec (xs : List UInt64) : Prop :=
     EvalFn W "StarkHash::b3_rows_chunks" [cp, rp, .field (n : F), ccp, cvp, lp] h r h' →
     IxVM.Refinement.Ingress.Stack h'
       (Keyed.hashBlocksK leafKey (Keyed.flatBytes xs) n c cv layer).reverse r ∧
-      ∀ x ∈ xs, x.toNat < CertiFri.P3.Goldilocks.order
+      ∀ x ∈ xs, x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order
 
 theorem kflags75 : Keyed.kFlags true true true = 75 := by decide
 
@@ -605,7 +605,7 @@ theorem rc_tail (xs : List UInt64) (ih : ∀ ys : List UInt64, ys.length < xs.le
       m r h') :
     IxVM.Refinement.Ingress.Stack h'
       (Keyed.hashBlocksK leafKey (Keyed.flatBytes xs) n c cv layer).reverse r ∧
-      ∀ x ∈ xs.drop 8, x.toNat < CertiFri.P3.Goldilocks.order := by
+      ∀ x ∈ xs.drop 8, x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order := by
   have hn1024 : n < 1024 := by omega
   set D := compress cv (blockWords (Keyed.flatBytes (xs.take 8))) c
     (8 * min 8 xs.length).toUInt32
@@ -1007,7 +1007,7 @@ theorem rows_chunks_spec (xs : List UInt64) {n : Nat} {c : UInt64} {cv : CV} {la
     (ev : EvalFn W "StarkHash::b3_rows_chunks" [cp, rp, .field (n : F), ccp, cvp, lp] h r h') :
     Heap.Extends h h' ∧ IxVM.Refinement.Ingress.Stack h'
       (Keyed.hashBlocksK leafKey (Keyed.flatBytes xs) n c cv layer).reverse r ∧
-      ∀ x ∈ xs, x.toNat < CertiFri.P3.Goldilocks.order :=
+      ∀ x ∈ xs, x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order :=
   ⟨ev.heap_extends, rows_chunks_le xs.length xs (le_refl _) hn hn0 hc hcc hcv hl ev⟩
 
 /-! ## `StarkHash::b3_rows` -/
@@ -1029,9 +1029,9 @@ it of each. -/
 theorem b3_rows_spec {rs : List (List UInt64)} {rp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "StarkHash::b3_rows" [rp] h r h') (hr : RowList h rs rp)
     (hne : ∀ q ∈ rs, q ≠ []) (native : (Keyed.flatBytes rs.flatten).length < 2 ^ 64) :
-    Heap.Extends h h' ∧ (∀ x ∈ rs.flatten, x.toNat < CertiFri.P3.Goldilocks.order) ∧
+    Heap.Extends h h' ∧ (∀ x ∈ rs.flatten, x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order) ∧
       ∃ cv, r = vecV cv ∧
-      (CertiFri.P3.Blake3Domain.merkleLeaf.hash ⟨(Keyed.flatBytes rs.flatten).toArray⟩).toBytes =
+      (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash ⟨(Keyed.flatBytes rs.flatten).toArray⟩).toBytes =
         ByteArray.mk (_root_.Blake3.Pure.cvBytes cv).toArray := by
   refine ⟨ev.heap_extends, ?_⟩
   obtain ⟨_, ob⟩ := ev.observe
@@ -1071,7 +1071,7 @@ theorem b3_rows_spec {rs : List (List UInt64)} {rp r : SourceValue F} {h h' : He
   have hm : Keyed.clM leafKey (Keyed.hashBlocksK leafKey (Keyed.flatBytes rs.flatten) 0 0 leafKey
       []).reverse = Keyed.hashModelK leafKey (Keyed.flatBytes rs.flatten) := rfl
   rw [hm, Keyed.hashModelK_spec _ _ native, Ix.Cert.MultiStark.blake3Domain_hash_eq_digestWith,
-    show CertiFri.P3.Blake3Domain.merkleLeaf.domainFlags = 64 by decide,
+    show Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.domainFlags = 64 by decide,
     Ix.Cert.MultiStark.digestWith_eq_cvBytes_digestCVWith]
 
 
@@ -1094,10 +1094,10 @@ theorem toUInt8_eq (w : UInt64) : w.toUInt8 = u64b w 0 := by
   apply UInt8.toNat_inj.mp
   simp [IxVM.Refinement.Ingress.u64b]
 
-theorem pushBytes_toList (bytes : ByteArray) (a : CertiFri.P3.Goldilocks) :
-    (CertiFri.P3.Goldilocks.pushBytes bytes a).data.toList =
+theorem pushBytes_toList (bytes : ByteArray) (a : Cryptix.CertiFRI.P3.Goldilocks) :
+    (Cryptix.CertiFRI.P3.Goldilocks.pushBytes bytes a).data.toList =
       bytes.data.toList ++ Keyed.u64Bytes a.val := by
-  simp only [CertiFri.P3.Goldilocks.pushBytes, ByteArray.data_push, Array.toList_push,
+  simp only [Cryptix.CertiFRI.P3.Goldilocks.pushBytes, ByteArray.data_push, Array.toList_push,
     List.append_assoc, List.singleton_append, Keyed.u64Bytes]
   rw [shr_toUInt8 a.val 8 (k := 1) rfl (by omega), shr_toUInt8 a.val 16 (k := 2) rfl (by omega),
     shr_toUInt8 a.val 24 (k := 3) rfl (by omega), shr_toUInt8 a.val 32 (k := 4) rfl (by omega),
@@ -1105,8 +1105,8 @@ theorem pushBytes_toList (bytes : ByteArray) (a : CertiFri.P3.Goldilocks) :
     shr_toUInt8 a.val 56 (k := 7) rfl (by omega), toUInt8_eq]
   simp only [List.cons_append, List.nil_append]
 
-theorem foldl_pushBytes_toList : ∀ (l : List CertiFri.P3.Goldilocks) (bytes : ByteArray),
-    (l.foldl CertiFri.P3.Goldilocks.pushBytes bytes).data.toList =
+theorem foldl_pushBytes_toList : ∀ (l : List Cryptix.CertiFRI.P3.Goldilocks) (bytes : ByteArray),
+    (l.foldl Cryptix.CertiFRI.P3.Goldilocks.pushBytes bytes).data.toList =
       bytes.data.toList ++ Keyed.flatBytes (l.map (·.val))
   | [], bytes => by simp [Keyed.flatBytes_nil]
   | a :: l, bytes => by
@@ -1121,23 +1121,23 @@ theorem byteArray_eq_of_toList {b : ByteArray} {l : List UInt8} (h : b.data.toLi
 
 /-- **CertiFRI's bytes of a row** of Goldilocks elements are the little-endian bytes of their
 canonical words. -/
-theorem rowBytes_eq (row : List CertiFri.P3.Goldilocks) :
-    CertiFri.P3.Hashers.rowBytes row.toArray = ⟨(Keyed.flatBytes (row.map (·.val))).toArray⟩ := by
+theorem rowBytes_eq (row : List Cryptix.CertiFRI.P3.Goldilocks) :
+    Cryptix.CertiFRI.P3.Hashers.rowBytes row.toArray = ⟨(Keyed.flatBytes (row.map (·.val))).toArray⟩ := by
   apply byteArray_eq_of_toList
-  rw [CertiFri.P3.Hashers.rowBytes, List.foldl_toArray, foldl_pushBytes_toList]
+  rw [Cryptix.CertiFRI.P3.Hashers.rowBytes, List.foldl_toArray, foldl_pushBytes_toList]
   rfl
 
 /-- **`StarkHash::b3_rows` on rows of Goldilocks elements**: on a list holding the canonical
 words of nonempty rows `gs` of fewer than `2^61` elements in all, the result is a chaining value
 whose bytes are CertiFRI's `Blake3Domain.merkleLeaf.hash` of `Hashers.rowBytes` of the rows'
 concatenation, in an extension of the heap. -/
-theorem b3_rows_goldilocks_spec {gs : List (List CertiFri.P3.Goldilocks)} {rp r : SourceValue F}
+theorem b3_rows_goldilocks_spec {gs : List (List Cryptix.CertiFRI.P3.Goldilocks)} {rp r : SourceValue F}
     {h h' : Heap F} (ev : EvalFn W "StarkHash::b3_rows" [rp] h r h')
     (hr : RowList h (gs.map (·.map (·.val))) rp) (hne : ∀ q ∈ gs, q ≠ [])
     (native : 8 * gs.flatten.length < 2 ^ 64) :
     Heap.Extends h h' ∧ ∃ cv, r = vecV cv ∧
-      (CertiFri.P3.Blake3Domain.merkleLeaf.hash
-          (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
+      (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash
+          (Cryptix.CertiFRI.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
         ByteArray.mk (_root_.Blake3.Pure.cvBytes cv).toArray := by
   have hflat : (gs.map (·.map (·.val))).flatten = gs.flatten.map (·.val) := by
     rw [List.map_flatten]
@@ -1151,11 +1151,11 @@ theorem b3_rows_goldilocks_spec {gs : List (List CertiFri.P3.Goldilocks)} {rp r 
   exact hh
 
 
-theorem ofUInt64_val {x : UInt64} (hx : x.toNat < CertiFri.P3.Goldilocks.order) :
-    (CertiFri.P3.Goldilocks.ofUInt64 x).val = x := by
-  have hp : (0xFFFFFFFF00000001 : UInt64).toNat = CertiFri.P3.Goldilocks.order := rfl
+theorem ofUInt64_val {x : UInt64} (hx : x.toNat < Cryptix.CertiFRI.P3.Goldilocks.order) :
+    (Cryptix.CertiFRI.P3.Goldilocks.ofUInt64 x).val = x := by
+  have hp : (0xFFFFFFFF00000001 : UInt64).toNat = Cryptix.CertiFRI.P3.Goldilocks.order := rfl
   have h : x < 0xFFFFFFFF00000001 := UInt64.lt_iff_toNat_lt.mpr (by rw [hp]; exact hx)
-  simp only [CertiFri.P3.Goldilocks.ofUInt64, h, ↓reduceDIte]
+  simp only [Cryptix.CertiFRI.P3.Goldilocks.ofUInt64, h, ↓reduceDIte]
 
 /-- **`StarkHash::b3_rows` hashes rows of Goldilocks elements**: on a list holding nonempty rows
 `rs` whose bytes number fewer than `2^64`, the rows are the canonical words of rows `gs` of
@@ -1165,19 +1165,19 @@ of the heap. -/
 theorem b3_rows_rowBytes_spec {rs : List (List UInt64)} {rp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "StarkHash::b3_rows" [rp] h r h') (hr : RowList h rs rp)
     (hne : ∀ q ∈ rs, q ≠ []) (native : (Keyed.flatBytes rs.flatten).length < 2 ^ 64) :
-    Heap.Extends h h' ∧ ∃ gs : List (List CertiFri.P3.Goldilocks), gs.map (·.map (·.val)) = rs ∧
+    Heap.Extends h h' ∧ ∃ gs : List (List Cryptix.CertiFRI.P3.Goldilocks), gs.map (·.map (·.val)) = rs ∧
       ∃ cv, r = vecV cv ∧
-        (CertiFri.P3.Blake3Domain.merkleLeaf.hash
-            (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
+        (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash
+            (Cryptix.CertiFRI.P3.Hashers.rowBytes gs.flatten.toArray)).toBytes =
           ByteArray.mk (_root_.Blake3.Pure.cvBytes cv).toArray := by
   obtain ⟨ext, hcan, cv, hcv, hh⟩ := b3_rows_spec ev hr hne native
-  have hrow : ∀ q ∈ rs, (q.map CertiFri.P3.Goldilocks.ofUInt64).map (·.val) = q := by
+  have hrow : ∀ q ∈ rs, (q.map Cryptix.CertiFRI.P3.Goldilocks.ofUInt64).map (·.val) = q := by
     intro q hq
     rw [List.map_map]
     conv_rhs => rw [← List.map_id q]
     exact List.map_congr_left
       (fun x hx => ofUInt64_val (hcan x (List.mem_flatten.mpr ⟨q, hq, hx⟩)))
-  have hgs : (rs.map (·.map CertiFri.P3.Goldilocks.ofUInt64)).map (·.map (·.val)) = rs := by
+  have hgs : (rs.map (·.map Cryptix.CertiFRI.P3.Goldilocks.ofUInt64)).map (·.map (·.val)) = rs := by
     rw [List.map_map]
     conv_rhs => rw [← List.map_id rs]
     exact List.map_congr_left hrow

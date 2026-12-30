@@ -1,7 +1,7 @@
 use super::*;
 
 fn addr(seed: u8) -> Address {
-  Address::from_slice(&std::array::from_fn::<_, 32, _>(|i| {
+  Address::from_slice(&std::array::from_fn::<_, 64, _>(|i| {
     seed.wrapping_add(u8::try_from(i).unwrap())
   }))
   .unwrap()

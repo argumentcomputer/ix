@@ -24,7 +24,7 @@ run_cmd do
   let qualify := fun (names : List String) => names.map ("FixedIxvmKey::" ++ ·)
   let all := qualify (["node_const_opt_fixed", "assert_batch_bounds_fixed"] ++ scan ++ width)
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => all.contains f.name
   unless selected.length == all.length do throwError "missing fixed table function"

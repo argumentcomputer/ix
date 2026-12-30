@@ -174,7 +174,7 @@ def files : IO (Array System.FilePath) := do
       "IxCC/IxCC.lean", "IxCC/IxCCCorrect.lean", "IxCC/IxCCGrounding.lean",
       "IxCC/README.md", "IxCC/lakefile.lean"]
   for root in ["Ix", "IxCK", "IxCC/IxCC", "IxCC/IxCCCorrect", "IxCC/IxCCGrounding",
-      "IxCC/docs", "IxCCAiur", "IxSharingVerify", "IxVM_A_Refinement", "Tests",
+      "IxCC/docs", "IxCCAiur", "IxVM_A_Refinement", "Tests",
       "Scripts", "crates", "docs", "Benchmarks", "Apps", "Aiur", "IxVM_A", "MultiStark"] do
     for path in ← System.FilePath.walkDir root (fun p =>
         pure (!([".lake", "target", ".git"].contains (p.fileName.getD "")))) do

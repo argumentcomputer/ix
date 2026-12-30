@@ -3,6 +3,7 @@ import IxCC.Xv.Stacking.Proof.TailStack
 import IxCC.X86.CheckK
 import IxCC.X86.Encode
 import IxCC.X86.ByteEval
+import IxCCTests.GuardRunner
 
 /-!
 # Arbitrary-Arity (`> 7` Args) Stack Tail-Call Tests (`IxCCTests.Xv.StackTailTests`)
@@ -24,6 +25,8 @@ Compile-time `#guard` tests exercising `Stacking.emitStackTailTransfer` and
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.StackTailTests
 
@@ -155,9 +158,12 @@ private def plan8 : StackTailPlan :=
     args := [.reg .rdi, .reg .rdx, .reg .rcx, .reg .r8, .reg .r9, .reg .r10, .reg .rsi, .slot 0]
     target := 0 }
 
-#guard checkStackTailTransfer facts8 plan8 == true
-#guard checkD20 plan8 == true
-#guard (layout8.size + 8) % 16 == 0
+private def _guard_1 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8 plan8 == true
+private def _guard_2 (_ : Unit) : Bool :=
+  checkD20 plan8 == true
+private def _guard_3 (_ : Unit) : Bool :=
+  (layout8.size + 8) % 16 == 0
 
 /-- 8-arg loop:
 `loop8(n, a1, a2, a3, a4, a5, a6, acc)`:
@@ -188,9 +194,10 @@ private def refLoop8 : Nat → Word → Word → Word → Word → Word → Word
   | 0, _, _, _, _, _, _, acc => acc
   | n + 1, a1, a2, a3, a4, a5, a6, acc => refLoop8 n a2 a3 a4 a5 a6 a1 (acc + a1)
 
-#guard verifyProgram prog8 layout8.size
-  [25, 10, 20, 30, 40, 50, 60, 7]
-  (refLoop8 25 10 20 30 40 50 60 7)
+private def _guard_4 (_ : Unit) : Bool :=
+  verifyProgram prog8 layout8.size
+    [25, 10, 20, 30, 40, 50, 60, 7]
+    (refLoop8 25 10 20 30 40 50 60 7)
 
 /-! ## 2. 10-argument framed tail-recursive loop with pure 3-cycle on incoming stack slots -/
 
@@ -207,9 +214,12 @@ private def plan10 : StackTailPlan :=
              .inArg 1, .inArg 2, .inArg 0]
     target := 0 }
 
-#guard checkStackTailTransfer facts10 plan10 == true
-#guard checkD20 plan10 == true
-#guard (layout10.size + 8) % 16 == 0
+private def _guard_5 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts10 plan10 == true
+private def _guard_6 (_ : Unit) : Bool :=
+  checkD20 plan10 == true
+private def _guard_7 (_ : Unit) : Bool :=
+  (layout10.size + 8) % 16 == 0
 
 /-- 10-arg loop:
 `loop10(n, acc, a2..a6, s0, s1, s2)`:
@@ -248,9 +258,10 @@ private def refLoop10 : Nat → Word → Word → Word → Word → Word
   | 0, acc, s0, s1, s2 => acc + s0 + (s1 + s1) + s2
   | n + 1, acc, s0, s1, s2 => refLoop10 n (acc + s0) s1 s2 s0
 
-#guard verifyProgram prog10 layout10.size
-  [20, 0, 1, 2, 3, 4, 5, 11, 29, 47]
-  (refLoop10 20 0 11 29 47)
+private def _guard_8 (_ : Unit) : Bool :=
+  verifyProgram prog10 layout10.size
+    [20, 0, 1, 2, 3, 4, 5, 11, 29, 47]
+    (refLoop10 20 0 11 29 47)
 
 /-! ## 3. 12-argument full rotation cycle `f(a0..a11) → g(a11, a0..a10)` -/
 
@@ -268,9 +279,12 @@ private def plan12Rot : StackTailPlan :=
              .reg .r10, .inArg 0, .inArg 1, .inArg 2, .inArg 3]
     target := 1 }
 
-#guard checkStackTailTransfer facts12Rot plan12Rot == true
-#guard checkD20 plan12Rot == true
-#guard (layout12Rot.size + 8) % 16 == 0
+private def _guard_9 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts12Rot plan12Rot == true
+private def _guard_10 (_ : Unit) : Bool :=
+  checkD20 plan12Rot == true
+private def _guard_11 (_ : Unit) : Bool :=
+  (layout12Rot.size + 8) % 16 == 0
 
 /-- `f` (block 0) saves `rbx, rbp, r12`, scrambles them, then tail-calls `g` (block 1)
 with the full 12-arg rotation `f(a0..a11) → g(a11, a0..a10)`.
@@ -317,7 +331,8 @@ private def args12Sample : List Word :=
 private def args12Rotated : List Word :=
   [112, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111]
 
-#guard verifyProgram prog12Rot layout12Rot.size args12Sample (horner3 args12Rotated)
+private def _guard_12 (_ : Unit) : Bool :=
+  verifyProgram prog12Rot layout12Rot.size args12Sample (horner3 args12Rotated)
 
 /-! ## 4. 12-argument self-loop executing `≥ 1000` `ByteEval` steps in `O(1)` stack -/
 
@@ -336,9 +351,12 @@ private def plan12Loop : StackTailPlan :=
              .reg .r10, .inArg 0, .inArg 1, .inArg 2, .inArg 3]
     target := 0 }
 
-#guard checkStackTailTransfer facts12Loop plan12Loop == true
-#guard checkD20 plan12Loop == true
-#guard (layout12Loop.size + 8) % 16 == 0
+private def _guard_13 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts12Loop plan12Loop == true
+private def _guard_14 (_ : Unit) : Bool :=
+  checkD20 plan12Loop == true
+private def _guard_15 (_ : Unit) : Bool :=
+  (layout12Loop.size + 8) % 16 == 0
 
 /-- Framed 12-arg self-loop:
 on each iteration (`n > 0`), adds `inArg 4` into `rsi` (updating the payload before
@@ -385,11 +403,12 @@ private def refLoop12 : Nat → List Word → Word
 private def payload12 : List Word := [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144]
 
 -- 45 iterations × ~27 instructions/iter = > 1200 decoded ByteEval steps in strict O(1) stack!
-#guard verifyProgram prog12Loop layout12Loop.size
-  (45 :: payload12)
-  (refLoop12 45 payload12)
-  (minSteps := 1000)
-  (fuel := 3000)
+private def _guard_16 (_ : Unit) : Bool :=
+  verifyProgram prog12Loop layout12Loop.size
+    (45 :: payload12)
+    (refLoop12 45 payload12)
+    (minSteps := 1000)
+    (fuel := 3000)
 
 /-- Frameless (`layout.size = 0`) 12-arg self-loop executing `≥ 1000` `ByteEval` steps
 with zero frame allocation (`minRsp == initRsp0`). -/
@@ -405,9 +424,12 @@ private def plan12Frameless : StackTailPlan :=
              .reg .r10, .inArg 0, .inArg 1, .inArg 2, .inArg 3]
     target := 0 }
 
-#guard layout12Frameless.size == 0
-#guard checkStackTailTransfer facts12Frameless plan12Frameless == true
-#guard checkD20 plan12Frameless == true
+private def _guard_17 (_ : Unit) : Bool :=
+  layout12Frameless.size == 0
+private def _guard_18 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts12Frameless plan12Frameless == true
+private def _guard_19 (_ : Unit) : Bool :=
+  checkD20 plan12Frameless == true
 
 private def prog12Frameless : X86.Program :=
   let (tailInsns, tailTerm) := emitStackTailTransfer plan12Frameless
@@ -440,11 +462,12 @@ private def prog12Frameless : X86.Program :=
   }
   { blocks := #[b0, b1, b2], entry := 0 }
 
-#guard verifyProgram prog12Frameless 0
-  (50 :: payload12)
-  (refLoop12 50 payload12)
-  (minSteps := 1000)
-  (fuel := 3000)
+private def _guard_20 (_ : Unit) : Bool :=
+  verifyProgram prog12Frameless 0
+    (50 :: payload12)
+    (refLoop12 50 payload12)
+    (minSteps := 1000)
+    (fuel := 3000)
 
 /-! ## 5. `.reg .rax` source combined with a simultaneous stack-slot swap cycle -/
 
@@ -462,7 +485,8 @@ private def plan10Rax : StackTailPlan :=
              .inArg 1, .inArg 0, .reg .rax]
     target := 1 }
 
-#guard checkStackTailTransfer facts10Rax plan10Rax == true
+private def _guard_21 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts10Rax plan10Rax == true
 
 private def prog10Rax : X86.Program :=
   let (tailInsns, tailTerm) := emitStackTailTransfer plan10Rax
@@ -486,9 +510,10 @@ private def prog10Rax : X86.Program :=
   { blocks := #[b0, b1], entry := 0 }
 
 -- Expected: 2 * old_inArg1 + old_inArg0 + 0x5555 = 2 * 300 + 100 + 0x5555
-#guard verifyProgram prog10Rax layout10Rax.size
-  [1, 2, 3, 4, 5, 6, 7, 100, 300, 999]
-  (300 + 300 + 100 + 0x5555)
+private def _guard_22 (_ : Unit) : Bool :=
+  verifyProgram prog10Rax layout10Rax.size
+    [1, 2, 3, 4, 5, 6, 7, 100, 300, 999]
+    (300 + 300 + 100 + 0x5555)
 
 /-! ## 5b. Multiple simultaneous disjoint cycles across registers and stack slots -/
 
@@ -504,8 +529,10 @@ private def plan12MultiCycle : StackTailPlan :=
              .inArg 1, .inArg 0, .inArg 3, .inArg 4, .inArg 2]
     target := 1 }
 
-#guard checkStackTailTransfer facts12Rot plan12MultiCycle == true
-#guard checkD20 plan12MultiCycle == true
+private def _guard_23 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts12Rot plan12MultiCycle == true
+private def _guard_24 (_ : Unit) : Bool :=
+  checkD20 plan12MultiCycle == true
 
 private def prog12MultiCycle : X86.Program :=
   let (tailInsns, tailTerm) := emitStackTailTransfer plan12MultiCycle
@@ -515,51 +542,61 @@ private def prog12MultiCycle : X86.Program :=
   }
   { blocks := #[b0, prog12Rot.blocks[1]!], entry := 0 }
 
-#guard verifyProgram prog12MultiCycle layout12Rot.size
-  [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]
-  (horner3 [20, 10, 40, 30, 50, 60, 70, 90, 80, 110, 120, 100])
+private def _guard_25 (_ : Unit) : Bool :=
+  verifyProgram prog12MultiCycle layout12Rot.size
+    [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]
+    (horner3 [20, 10, 40, 30, 50, 60, 70, 90, 80, 110, 120, 100])
 
 /-! ## 6. Negative controls on malformed transfer plans -/
 
 -- (N1) Callee requires more stack args than caller's incoming area (calleeInArgs = 3 > callerInArgs = 1)
-#guard checkStackTailTransfer facts8
-  { layout := layout8
-    callerInArgs := 1
-    args := [.reg .rdi, .reg .rsi, .reg .rdx, .reg .rcx, .reg .r8, .reg .r9, .reg .r10,
-             .inArg 0, .reg .rdi, .reg .rsi]
-    target := 0 } == false
+private def _guard_26 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { layout := layout8
+      callerInArgs := 1
+      args := [.reg .rdi, .reg .rsi, .reg .rdx, .reg .rcx, .reg .r8, .reg .r9, .reg .r10,
+               .inArg 0, .reg .rdi, .reg .rsi]
+      target := 0 } == false
 
 -- (N2) Reserved stack pointer `.reg .rsp` used as argument source
-#guard checkStackTailTransfer facts8
-  { plan8 with args := .reg .rsp :: plan8.args.tail } == false
+private def _guard_27 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with args := .reg .rsp :: plan8.args.tail } == false
 
 -- (N3) Reserved context register `.reg .r15` used as argument source
-#guard checkStackTailTransfer facts8
-  { plan8 with args := .reg .r15 :: plan8.args.tail } == false
+private def _guard_28 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with args := .reg .r15 :: plan8.args.tail } == false
 
 -- (N4) Primary scratch register `.reg .r11` used as argument source
-#guard checkStackTailTransfer facts8
-  { plan8 with args := .reg .r11 :: plan8.args.tail } == false
+private def _guard_29 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with args := .reg .r11 :: plan8.args.tail } == false
 
 -- (N5) Out-of-bounds incoming stack arg `.inArg 1` when `callerInArgs = 1`
-#guard checkStackTailTransfer facts8
-  { plan8 with args := plan8.args.take 7 ++ [.inArg 1] } == false
+private def _guard_30 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with args := plan8.args.take 7 ++ [.inArg 1] } == false
 
 -- (N6) Out-of-bounds local slot `.slot 1` when `slots = 1`
-#guard checkStackTailTransfer facts8
-  { plan8 with args := plan8.args.take 7 ++ [.slot 1] } == false
+private def _guard_31 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with args := plan8.args.take 7 ++ [.slot 1] } == false
 
 -- (N7) Out-of-bounds outgoing arg `.outArg 0` when `outArgs = 0`
-#guard checkStackTailTransfer facts8
-  { plan8 with args := plan8.args.take 7 ++ [.outArg 0] } == false
+private def _guard_32 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with args := plan8.args.take 7 ++ [.outArg 0] } == false
 
 -- (N8) Misaligned frame layout (`size = 16`, so `(size + 8) % 16 = 8 ≠ 0`)
-#guard checkStackTailTransfer facts8
-  { plan8 with layout := { layout8 with size := 16 } } == false
+private def _guard_33 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with layout := { layout8 with size := 16 } } == false
 
 -- (N9) Mismatched `callerInArgs ≠ facts.inArgs`
-#guard checkStackTailTransfer facts8
-  { plan8 with callerInArgs := 2 } == false
+private def _guard_34 (_ : Unit) : Bool :=
+  checkStackTailTransfer facts8
+    { plan8 with callerInArgs := 2 } == false
 
 -- (N10) Displacement overflow (`size + 8 + 8 * callerInArgs ≥ 2 ^ 31`)
 private def hugeFacts : Facts :=
@@ -567,10 +604,52 @@ private def hugeFacts : Facts :=
 
 private def hugeLayout : FrameLayout := FrameLayout.produce hugeFacts
 
-#guard checkStackTailTransfer hugeFacts
-  { layout := hugeLayout
-    callerInArgs := 2 ^ 28
-    args := [.reg .rdi]
-    target := 0 } == false
+private def _guard_35 (_ : Unit) : Bool :=
+  checkStackTailTransfer hugeFacts
+    { layout := hugeLayout
+      callerInArgs := 2 ^ 28
+      args := [.reg .rdi]
+      target := 0 } == false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.StackTailTests"
+  r.check "L158" (_guard_1 ())
+  r.check "L159" (_guard_2 ())
+  r.check "L160" (_guard_3 ())
+  r.check "L191" (_guard_4 ())
+  r.check "L210" (_guard_5 ())
+  r.check "L211" (_guard_6 ())
+  r.check "L212" (_guard_7 ())
+  r.check "L251" (_guard_8 ())
+  r.check "L271" (_guard_9 ())
+  r.check "L272" (_guard_10 ())
+  r.check "L273" (_guard_11 ())
+  r.check "L320" (_guard_12 ())
+  r.check "L339" (_guard_13 ())
+  r.check "L340" (_guard_14 ())
+  r.check "L341" (_guard_15 ())
+  r.check "L388" (_guard_16 ())
+  r.check "L408" (_guard_17 ())
+  r.check "L409" (_guard_18 ())
+  r.check "L410" (_guard_19 ())
+  r.check "L443" (_guard_20 ())
+  r.check "L465" (_guard_21 ())
+  r.check "L489" (_guard_22 ())
+  r.check "L507" (_guard_23 ())
+  r.check "L508" (_guard_24 ())
+  r.check "L518" (_guard_25 ())
+  r.check "L525" (_guard_26 ())
+  r.check "L533" (_guard_27 ())
+  r.check "L537" (_guard_28 ())
+  r.check "L541" (_guard_29 ())
+  r.check "L545" (_guard_30 ())
+  r.check "L549" (_guard_31 ())
+  r.check "L553" (_guard_32 ())
+  r.check "L557" (_guard_33 ())
+  r.check "L561" (_guard_34 ())
+  r.check "L570" (_guard_35 ())
+  r.finish
 
 end IxCCTests.Xv.StackTailTests

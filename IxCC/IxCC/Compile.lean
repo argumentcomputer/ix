@@ -3,8 +3,8 @@ import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
-import IxCC.Shape.Src.Hook
-import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.HookCore
+import IxCC.Shape.Src.TreeCore
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
@@ -513,7 +513,7 @@ def compile (envBytes : ByteArray) (target : Ixon.Address) (opts : Options) : Ex
 /-! ## HOOK (a) (shape decision) and HOOK (b) (parametric grounding hook) -/
 
 /-- Default cap on instances proposed by the untrusted shape producer (`SrcShape.Produce`). -/
-def maxShapeInsts : Nat := 4000
+def maxShapeInsts : Nat := 32768
 
 /-- Untrusted shape certificate proposed for all roots of a checked source program.
 Nothing is proved of the producer; soundness rests solely on `SrcShape.certOk` and
@@ -728,7 +728,8 @@ def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target
     Except Err IxCC.Correct.FoTyExtP :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.trapFreeAExt IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rc.front.src
+    (IxCC.Correct.trapFreeAExt (IxCC.Correct.arrayLtRecordFor inp.program)
+      (IxCC.Correct.arrayLtThmFor inp.program) inp rc.front.src
       cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       rc.front.anf.ctors (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.ext", message := msg }
@@ -747,7 +748,8 @@ def checkGroundReplayAStr (inp : Recheck.Input) (rep : Replay) (n : Nat) (target
     Except Err Unit :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.trapFreeAStr IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rc.front.src
+    (IxCC.Correct.trapFreeAStr (IxCC.Correct.arrayLtRecordFor inp.program)
+      (IxCC.Correct.arrayLtThmFor inp.program) inp rc.front.src
       cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       rc.front.anf.ctors (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.strResult", message := msg }
@@ -781,7 +783,8 @@ the replayed front) at the in-range record `IxCC.Correct.arrayLtRecord`, against
 `checkShapeT` verified. A program that may trap is refused (`trapFree.*`). -/
 def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
     (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
-  checkGroundReplayTWith IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rep kind target sc
+  checkGroundReplayTWith (IxCC.Correct.arrayLtRecordFor inp.program)
+    (IxCC.Correct.arrayLtThmFor inp.program) inp rep kind target sc
 
 /-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
 Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`

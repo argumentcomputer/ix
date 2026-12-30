@@ -81,23 +81,24 @@ private def checkOne (k : ElemKind) (src : Word) (srcOff : Nat) (dst : Word) (ds
     | .timeout => check true s!"exact charges {tag}" cnt
     | _ => throw (IO.userError s!"FAIL CopyWordTests: returned with clock {c - 1}: {tag}")
 
-/-- `copyCharges` of a one-byte copy is a word per eight elements plus the tail. -/
+/-- `copyCharges` of packed and boxed copies matches the loop charge model. -/
 private def checkCharges (cnt : IO.Ref Nat) : IO Unit := do
-  for n in List.range 18 do
+  for n in List.range 26 do
     check (copyCharges (.packed .w8) n == n / 8 + n % 8) s!"copyCharges u8 {n}" cnt
     check (copyCharges (.packed .w16) n == n / 4 + n % 4) s!"copyCharges u16 {n}" cnt
+    check (copyCharges (.packed .w64) n == n / 8 + n % 8) s!"copyCharges u64 {n}" cnt
     check (copyCharges .boxed n == n) s!"copyCharges boxed {n}" cnt
 
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   checkCharges cnt
   for k in kinds do
-    for n in List.range 18 do
+    for n in List.range 26 do
       for (sBase, dBase) in [((0 : Word), (0 : Word)), (3, 5), (1, 0), (0, 7)] do
         for (srcOff, dstOff) in [(0, 0), (1, 0), (0, 3), (3, 1)] do
           checkOne k (srcLo + sBase) srcOff (dstLo + dBase) dstOff n cnt
   let n ← cnt.get
-  IO.println s!"PASS CopyWordTests (word-wise Ops.copy, lengths 0-17, unaligned): {n} assertions"
+  IO.println s!"PASS CopyWordTests (word-wise Ops.copy, lengths 0-25, unaligned): {n} assertions"
   return n
 
 end IxCCTests.Array.CopyWordTests

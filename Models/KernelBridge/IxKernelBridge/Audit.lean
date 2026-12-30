@@ -157,10 +157,10 @@ run_cmd do
 /-- info: 'IxKernelBridge.Examples.beq_premise_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxKernelBridge.Examples.beq_premise_false
 
-/-- info: 'IxKernelBridge.Examples.ble_premise_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxKernelBridge.Examples.ble_premise_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxKernelBridge.Examples.ble_premise_false
 
-/-- info: 'IxKernelBridge.Examples.pow_premise_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxKernelBridge.Examples.pow_premise_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxKernelBridge.Examples.pow_premise_false
 
 /-- info: 'IxKernelBridge.Examples.id_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/

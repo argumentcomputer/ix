@@ -33,7 +33,7 @@ theorem children_weakAccepted {R : RepIface} (L : SliceLeaves R) (E : EntryLeave
     (W' : WeakLeaf R) {ad od r : SourceValue F} {h : Heap F} {cs : List (Call F)}
     (ob : ObsFn W "MultiStark::ix_aggr" [ad, od] [] r h cs) (hb : FieldArgsBounded cs callBound) :
     ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length, ∃ len : Nat,
-      ∀ k, CertiFri.P3.Wire.decodeKey (childDec R cs i).1 = some k →
+      ∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey (childDec R cs i).1 = some k →
         Ix.Cert.MultiStark.Pinned.keyOk k = true →
         Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
         WireBridge.keyRowWeightsMirrorOk k = true →

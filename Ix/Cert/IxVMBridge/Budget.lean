@@ -29,7 +29,7 @@ range, and summing over the pairs sums over the headers, each by `shardRows`/`he
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Ix.Cert.MultiStark (Fp)
@@ -260,9 +260,9 @@ end ShardTraces
 
 section RowPolicy
 
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
-theorem one_le_keyCircuitRowWeight (c : CertiFri.P3.Wire.KeyCircuit) :
+theorem one_le_keyCircuitRowWeight (c : Cryptix.CertiFRI.P3.Wire.KeyCircuit) :
     1 ≤ keyCircuitRowWeight c := by
   unfold keyCircuitRowWeight
   split
@@ -397,7 +397,7 @@ end RomEntries
 
 section RomBudget
 
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 variable (sys : System Goldilocks Digest) (pre : BatchPreamble Goldilocks Digest)
   (t : ℕ × ShardHeader Goldilocks Digest × (ℕ × ℕ) → ℕ → ℕ → Goldilocks)

@@ -3,12 +3,14 @@ module
 public import IxCK.Kernel.Model.Inductives.Uniform.BlockChecked
 public import IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep
 public import IxCK.Kernel.Semantics.Inductives.DeclUniformRunJ
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 import IxCK.Kernel.Verify.PropWhen
 import IxCK.Kernel.Verify.Cached.Erase
 import IxCK.Kernel.Verify.Inductives.StructPartsInv
 import IxCK.Kernel.Model.Inductives.StructEntryFree
 import IxCK.Kernel.Rules.Transport
+import IxCK.Kernel.Rules.Derived
+import IxCK.Kernel.Verify.EnvBound
 
 @[expose] public section
 

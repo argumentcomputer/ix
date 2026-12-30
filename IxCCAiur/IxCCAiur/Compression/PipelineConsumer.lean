@@ -64,9 +64,9 @@ open Ix.Cert.Aggr.RecursionChain (ksLeaf consumerFailsList leafAdv pipeline_cons
   ksLeaf_knowledgeSound_honest not_ksLeaf_knowledgeSound_all HonestRootExtractor
   leaf_hypotheses_honest not_leaf_closure_all_extractors)
 open Ix.Cert.IxVMBridge (IxVMLink)
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.Stark (System)
-open CertiFri.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
 open Ix.Cert.Compression.Foreign (BN254Fr)
 open Ix.Cert.AiurCompression
 open IxCCAiur.Compression.KzgPairingSpec

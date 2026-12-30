@@ -37,16 +37,16 @@ simulation, and end-to-end `Recheck.RcReplay.soundUnified`. -/
 /-- info: 'IxCC.Own.Plain.dropSlot_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.dropSlot_step
 
-/-- info: 'IxCC.Own.Plain.Certificate.decodeWith_implies_decodeFull' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.Certificate.decodeWith_implies_decodeFull' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.decodeWith_implies_decodeFull
 
-/-- info: 'IxCC.Own.Plain.Certificate.decode_implies_decodeFull' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.Certificate.decode_implies_decodeFull' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.decode_implies_decodeFull
 
-/-- info: 'IxCC.Own.Plain.Certificate.admit_of_full' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admit_of_full' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admit_of_full
 
-/-- info: 'IxCC.Own.Plain.Certificate.admitContract_of_full' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.Certificate.admitContract_of_full' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.Certificate.admitContract_of_full
 
 /-- info: 'IxCC.Cfg.Rc.Native.reuse_wrapper_inplace_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/

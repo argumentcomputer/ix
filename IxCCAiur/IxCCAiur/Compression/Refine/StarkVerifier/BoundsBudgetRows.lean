@@ -96,6 +96,7 @@ theorem batchRowsOk_cons {Wt : NatList} {hd : ShardHeader} {H : ShardHeaderList}
     (shardRowsCheck Wt hd.active hd.logDegrees).fst = 1 ∧
       batchRowsOk Wt H (acc + (shardRowsCheck Wt hd.active hd.logDegrees).snd) = 1 := by
   rw [batchRowsOk] at h
+  dsimp only at h
   split at h
   · next hc =>
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc

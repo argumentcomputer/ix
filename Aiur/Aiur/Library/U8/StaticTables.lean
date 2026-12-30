@@ -4,6 +4,7 @@ import Aiur.Generic.StaticTableFacts
 import Aiur.Tables
 import Aiur.Constant
 import Aiur.Generic.Refinement.Mirror
+import Batteries.Tactic.OpenPrivate
 
 /-! # Goldilocks `UInt8` static tables and kernel-checked `typecheck` proof
 

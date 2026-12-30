@@ -47,7 +47,7 @@ theorem cons_shape7_obs {w0 w1 w2 w3 w4 w5 w6 : U64Bytes} {ws : U64List}
   obtain rfl := (Except.ok.inj h13).symm
   obtain rfl := (Except.ok.inj h15).symm
   subst h14 h12 h10 h8 h6 h4 h2 h1
-  refine ⟨⟨_, by simp only [List.append_assoc]; try rfl⟩, ?_⟩
+  refine ⟨⟨_, by simp only [List.append_assoc]; rfl⟩, ?_⟩
   unfold RepU64List at ht ⊢
   rw [u64NodeEnum_eq] at ht ⊢
   simp only [list7, u64ListAppend, U64List.toL]

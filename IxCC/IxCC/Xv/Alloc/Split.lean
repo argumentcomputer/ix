@@ -200,8 +200,12 @@ private def blockCallClobMask (env : Xl.Env) (allowRbp : Bool) (block : Block VR
   if block.cold then return 0
   let mut mask : UInt16 := 0
   for i in [:block.body.size] do
-    if let .call gId .. := block.body[i]! then
-      mask := mask ||| regsMaskIn allowRbp (env.clobbers gId)
+    let clob? : Option (List X86.GPR) := match block.body[i]! with
+      | .call gId .. => some (env.clobbers gId)
+      | .externCall .. => some X86.SysV.callerSaved.toList
+      | _ => none
+    if let some clobList := clob? then
+      mask := mask ||| regsMaskIn allowRbp clobList
       for o in block.body[i]!.operands do
         if o.kind == .define then
           if let .fixed r := o.con then
@@ -252,10 +256,12 @@ private def computeLoops (env : Xl.Env) (f : Func VReg) (g : Graph) : Array Loop
   return loops.qsort fun a b => a.depth > b.depth || (a.depth == b.depth && a.header < b.header)
 
 /-- Pick the best available color from `avail`: prefer an existing inner-loop
-color, then a fixed/back-edge hint, then caller-saved registers (0..8), and
-finally callee-saved registers when `allowCS` permits. -/
+color, then a fixed/back-edge hint, then caller-saved registers (0..8) not in
+`avoidMask` (e.g. GPRs used by fixed `mulx`/`div`/shift operands in the loop),
+then any remaining caller-saved register, and finally callee-saved registers
+when `allowFreshCS` permits. -/
 private def pickAvailColor (numColors : Nat) (avail : UInt16) (innerHint fixedHint : Option Nat)
-    (usedHotCS : UInt16) (allowFreshCS : Bool) : Option Nat :=
+    (usedHotCS : UInt16) (allowFreshCS : Bool) (avoidMask : UInt16 := 0) : Option Nat :=
   let ok (c : Nat) : Bool := c < numColors && (avail &&& colorBit c) != 0
   if let some c := innerHint then
     if ok c then some c else fallback ok
@@ -269,13 +275,17 @@ where
       scan ok
   scan (ok : Nat → Bool) : Option Nat :=
     let callerEnd := min 9 numColors
-    match (List.range callerEnd).find? ok with
+    let callers := List.range callerEnd
+    match callers.find? fun c => ok c && (avoidMask &&& colorBit c) == 0 with
     | some c => some c
     | none =>
-        let cs := (List.range numColors).filter fun c => c ≥ 9
-        match cs.find? fun c => ok c && (usedHotCS &&& colorBit c) != 0 with
+        match callers.find? ok with
         | some c => some c
-        | none => if allowFreshCS then cs.find? ok else none
+        | none =>
+            let cs := (List.range numColors).filter fun c => c ≥ 9
+            match cs.find? fun c => ok c && (usedHotCS &&& colorBit c) != 0 with
+            | some c => some c
+            | none => if allowFreshCS then cs.find? ok else none
 
 /-- Build a loop-boundary and call-boundary live-range splitting plan.
 Uses the global interference graph `g` restricted to each loop (and each
@@ -295,8 +305,10 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
     let blk := f.blocks[b]
     let mut ps : Array Nat := #[]
     for hi : i in [:blk.body.size] do
-      if let .call gId .. := blk.body[i] then
-        if !(env.clobbers gId).isEmpty then ps := ps.push i
+      match blk.body[i] with
+      | .call gId .. => if !(env.clobbers gId).isEmpty then ps := ps.push i
+      | .externCall .. => ps := ps.push i
+      | _ => pure ()
     callPositions := callPositions.set! b ps
 
   if chaos.enabled || numNodes ≤ numColors then
@@ -335,6 +347,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
     let mut loopFastUses : Array Nat := Array.replicate numNodes 0
     let mut loopFixedMask : Array UInt16 := Array.replicate numNodes 0
     let mut loopFixedHint : Array (Option Nat) := Array.replicate numNodes none
+    let mut loopUsedFixedMask : UInt16 := 0
 
     for b in L.blocks do
       let blk := f.blocks[b]!
@@ -358,7 +371,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
         let ops := opsAt blk i
         let isCallInst : Bool :=
           if hi : i < nb then
-            match blk.body[i] with | .call .. => true | _ => false
+            match blk.body[i] with | .call .. | .externCall .. => true | _ => false
           else false
         let ignoreCallClob := isCallInst && (isCold || !L.alwaysCallBlk[b]!)
         let clobMask : UInt16 :=
@@ -366,6 +379,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
           else if hi : i < nb then
             match blk.body[i] with
             | .call gId .. => regsMaskIn g.allowRbp (env.clobbers gId)
+            | .externCall .. => regsMaskIn g.allowRbp X86.SysV.callerSaved.toList
             | _ => 0
           else 0
 
@@ -391,6 +405,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
               if !ignoreCallClob then
                 if let .fixed r := o.con then
                   if let some c := gprToColorIn g.allowRbp r then
+                    loopUsedFixedMask := loopUsedFixedMask ||| colorBit c
                     if loopFixedHint[u]!.isNone then
                       loopFixedHint := loopFixedHint.set! u (some c)
 
@@ -418,7 +433,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
                   for (_, uu2) in useNodes do
                     if uu2 != uu then loopFixedMask := loopFixedMask.modify uu2 (· ||| colorBit c)
                   for (od, ud) in defNodes do
-                    if od.pos == .early && ud != uu then
+                    if (od.pos == .early || ou.pos == .late) && ud != uu then
                       loopFixedMask := loopFixedMask.modify ud (· ||| colorBit c)
 
         for (_, ud) in defNodes do live := live.erase ud
@@ -471,6 +486,18 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
       let sb := candScore b
       sa > sb || (sa == sb && a < b)
 
+    -- Precompute per-node union of already-promoted inner-loop colors across `L.blocks`
+    -- for O(1) conflict checks and inner-loop hint reuse at high `maxVRegs`.
+    let mut loopBlockColorMask : Array UInt16 := Array.replicate numNodes 0
+    let mut loopSelfHint : Array (Option Nat) := Array.replicate numNodes none
+    for b in L.blocks do
+      for (vw, rw) in blockColor[b]!.toList do
+        if let some w := g.vregToNode[vw]? then
+          if let some cw := gprToColorIn g.allowRbp rw then
+            loopBlockColorMask := loopBlockColorMask.modify w (· ||| colorBit cw)
+            if loopSelfHint[w]!.isNone then
+              loopSelfHint := loopSelfHint.set! w (some cw)
+
     let mut promotedColor : Array (Option Nat) := Array.replicate numNodes none
     for u in cands do
       let v := g.vregs[u - numColors]!
@@ -483,27 +510,21 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
             forbidden := forbidden ||| colorBit c
           if let some c := promotedColor[w]! then
             forbidden := forbidden ||| colorBit c
-          if w ≥ numColors then
-            let vw := g.vregs[w - numColors]!
-            for b in L.blocks do
-              if let some rw := blockColor[b]![vw]? then
-                if let some cw := gprToColorIn g.allowRbp rw then
-                  forbidden := forbidden ||| colorBit cw
+          forbidden := forbidden ||| loopBlockColorMask[w]!
       let avail := allMask &&& (allMask ^^^ forbidden)
       if avail == 0 then continue
-      -- Check if `v` already has a promoted color in a nested inner loop of `L`.
-      let mut innerHint : Option Nat := none
-      for b in L.blocks do
-        if innerHint.isNone then
-          if let some r := blockColor[b]![v]? then
-            innerHint := gprToColorIn g.allowRbp r
+      let innerHint := loopSelfHint[u]!
       let allowFreshCS := hdrBlk.params.contains v || loopRegUses[u]! > 0
-      match pickAvailColor numColors avail innerHint loopFixedHint[u]! usedHotCS allowFreshCS with
+      match pickAvailColor numColors avail innerHint loopFixedHint[u]! usedHotCS allowFreshCS loopUsedFixedMask with
       | none => continue
       | some c =>
+          let cbit := colorBit c
           promotedColor := promotedColor.set! u (some c)
-          if atHeader then headerUsedColors := headerUsedColors ||| colorBit c
-          if isCalleeSavedColorK numColors c then usedHotCS := usedHotCS ||| colorBit c
+          loopBlockColorMask := loopBlockColorMask.modify u (· ||| cbit)
+          if loopSelfHint[u]!.isNone then
+            loopSelfHint := loopSelfHint.set! u (some c)
+          if atHeader then headerUsedColors := headerUsedColors ||| cbit
+          if isCalleeSavedColorK numColors c then usedHotCS := usedHotCS ||| cbit
           let reg := colorRegs[c]!
           let isInv := atHeader && !L.redefined.contains v
           for b in L.blocks do
@@ -522,20 +543,22 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
           let (some up, some ua) := (g.vregToNode[p]?, g.vregToNode[a]?) | continue
           let some cp := promotedColor[up]! | continue
           if globalColor[ua]!.isSome || promotedColor[ua]!.isSome then continue
-          if (loopFixedMask[ua]! &&& colorBit cp) != 0 then continue
+          let cbit := colorBit cp
+          if (loopFixedMask[ua]! &&& cbit) != 0 then continue
+          let aAtHeader := g.liveIn[h]!.contains a
+          if aAtHeader && (headerUsedColors &&& cbit) != 0 then continue
           let mut conflict := false
           for w in g.adjList[ua]! do
             if inLoopNode[w]! then
-              if globalColor[w]! == some cp || promotedColor[w]! == some cp then
+              if globalColor[w]! == some cp || promotedColor[w]! == some cp ||
+                  (loopBlockColorMask[w]! &&& cbit) != 0 then
                 conflict := true; break
-              if w ≥ numColors then
-                let vw := g.vregs[w - numColors]!
-                for b2 in L.blocks do
-                  if blockColor[b2]![vw]? == some colorRegs[cp]! then
-                    conflict := true; break
-            if conflict then break
           if !conflict then
             promotedColor := promotedColor.set! ua (some cp)
+            loopBlockColorMask := loopBlockColorMask.modify ua (· ||| cbit)
+            if loopSelfHint[ua]!.isNone then
+              loopSelfHint := loopSelfHint.set! ua (some cp)
+            if aAtHeader then headerUsedColors := headerUsedColors ||| cbit
             let reg := colorRegs[cp]!
             for b2 in L.blocks do
               if !blockColor[b2]!.contains a then
@@ -554,16 +577,21 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
     -- Also avoid fixed registers or globally colored defs inside `b`.
     let nb := blk.body.size
     let mut fixedInB : UInt16 := 0
+    let mut joinFixedMask : UInt16 := 0
     let mut regUseCount : Std.HashMap VReg Nat := {}
     for i in [:nb + 1] do
       let ops := opsAt blk i
       let tiedUses : List Nat := ops.filterMap fun o => match o.con with | .reuse idx => some idx | _ => none
       for (o, j) in ops.zipIdx do
         if let .fixed r := o.con then
-          if let some c := gprToColorIn g.allowRbp r then fixedInB := fixedInB ||| colorBit c
+          if let some c := gprToColorIn g.allowRbp r then
+            fixedInB := fixedInB ||| colorBit c
+            joinFixedMask := joinFixedMask ||| colorBit c
         if o.kind == .define then
           if let some u := g.vregToNode[o.v]? then
             if let some c := globalColor[u]! then fixedInB := fixedInB ||| colorBit c
+          if let some r := blockColor[b]![o.v]? then
+            if let some c := gprToColorIn g.allowRbp r then fixedInB := fixedInB ||| colorBit c
         else if g.liveIn[b]!.contains o.v then
           let isTied := tiedUses.contains j
           if isTied || o.con == .reg || (match o.con with | .fixed _ => true | _ => false) then
@@ -578,7 +606,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
     for (v, _) in joinCands do
       let avail := allMask &&& (allMask ^^^ (usedAtB ||| fixedInB))
       -- Only pick caller-saved registers for non-loop join blocks (zero prologue cost).
-      match pickAvailColor numColors avail none none 0 false with
+      match pickAvailColor numColors avail none none 0 false joinFixedMask with
       | none => break
       | some c =>
           usedAtB := usedAtB ||| colorBit c

@@ -69,44 +69,44 @@ from the prefix. Each is produced by the native route from the walked block reco
 * `unitLikeRaw`: the staged capability record is the final one
   (`Assembly.NativeFormerRunInput.unitLikeRaw_current`, `Assembly/NativeCapabilities.lean`). -/
 structure FormerLoads (c : Ctx) (cvF : ConstantVal .anon) (caps : IndCaps .anon) : Prop where
-  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a addr → keyOf c.t (ixAddr a) = cvF.name →
+    RepAddress64Ref addrTy h a addr → keyOf c.t (ixAddr a) = cvF.name →
     CIPtrRep (ctorStage c cvF caps).κ h' ptr (.indInfo cvF caps)
   getIprj : ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp → keyOf c.t (iprjAddr (ixAddr b) (ZMod.val i)) = cvF.name →
+    RepAddress64Ref addrTy h b bp → keyOf c.t (iprjAddr (ixAddr b) (ZMod.val i)) = cvF.name →
     CIPtrRep (ctorStage c cvF caps).κ h' ptr (.indInfo cvF caps)
   getCprj : ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h b bp → keyOf c.t (iprjAddr (ixAddr b) (ZMod.val i)) = cvF.name →
+    RepAddress64Ref addrTy h b bp → keyOf c.t (iprjAddr (ixAddr b) (ZMod.val i)) = cvF.name →
     ∃ ci₀, CIPtrRep (ctorStage c cvF caps).κ h' ptr ci₀
   inductRecord : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty np ni nc u blk idx : SourceValue F),
+      (a : Address64) (nl ty np ni nc u blk idx : SourceValue F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a addr → keyOf c.t (ixAddr a) = cvF.name →
+    RepAddress64Ref addrTy h a addr → keyOf c.t (ixAddr a) = cvF.name →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
-      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ Bytes.RepAddressRef addrTy h' b blk ∧
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
+      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ RepAddress64Ref addrTy h' b blk ∧
       idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩
   inductBlock : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a b : Bytes.Address) (nl ty np ni nc u blk : SourceValue F) (i : F),
+      (a b : Address64) (nl ty np ni nc u blk : SourceValue F) (i : F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a addr → keyOf c.t (ixAddr a) = cvF.name →
+    RepAddress64Ref addrTy h a addr → keyOf c.t (ixAddr a) = cvF.name →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     ∃ (cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Ix.Cert.recordAt c.E (ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind)
   unitLikeRaw : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address),
+      (a : Address64) (nl ty u blk : SourceValue F) (p i : F) (b : Address64),
     ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good c cs →
-    Bytes.RepAddressRef addrTy h a ap → keyOf c.t (ixAddr a) = cvF.name →
+    RepAddress64Ref addrTy h a ap → keyOf c.t (ixAddr a) = cvF.name →
     loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk → FewInductives c (ixAddr b) →
+    RepAddress64Ref addrTy h' b blk → FewInductives c (ixAddr b) →
     ZeroFieldCtorLoad (ctorStage c cvF caps) b i → NonrecursiveLoad (ctorStage c cvF caps) a →
     caps.unitlike = true ∧ caps.unitParams = ZMod.val p ∧
       (Ix.Kernel.reservedBasisNames.contains cvF.name = false ∨
@@ -117,7 +117,7 @@ structure FormerLoads (c : Ctx) (cvF : ConstantVal .anon) (caps : IndCaps .anon)
 of 32 bytes**: the form in which the block step's freshness gives the stage's marker input.
 A record's address is a hash (`ixAddr_size`, `projAddr_size`); a marker has more bytes. -/
 theorem find?_projMarker_none {env : Ix.Kernel.Env .anon} {t : Ix.Kernel.RoleTable}
-    (hsz : ∀ ci ∈ env.consts, ∀ y, ci.name = keyOf t y → y.hash.size = 32)
+    (hsz : ∀ ci ∈ env.consts, ∀ y, ci.name = keyOf t y → y.hash.size = 64)
     (f : _root_.Address) : env.find? (keyOf t (projMarker f)) = none := by
   cases hf : env.find? (keyOf t (projMarker f)) with
   | none => rfl
@@ -210,12 +210,12 @@ theorem stagedLoads_cons_former {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
     cases hci
   -- A load of an address keyed by the former names the member the former is the inductive of.
   have formerMember : ∀ {ap ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-      {a : Bytes.Address} {nl ty np ni nc u blk : SourceValue F} {b : Bytes.Address} {i : F},
+      {a : Address64} {nl ty np ni nc u blk : SourceValue F} {b : Address64} {i : F},
       ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good c cs →
-      Bytes.RepAddressRef addrTy h a ap → keyOf c.t (ixAddr a) = cvF.name →
+      RepAddress64Ref addrTy h a ap → keyOf c.t (ixAddr a) = cvF.name →
       loadValue h' ptr =
         .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-      Bytes.RepAddressRef addrTy h' b blk →
+      RepAddress64Ref addrTy h' b blk →
       keyOf c.t (iprjAddr (ixAddr b) (ZMod.val i)) = cvF.name := by
     intro ap ptr h h' cs a nl ty np ni nc u blk b i ev good ha hnew hld hb
     obtain ⟨v, hv, hci⟩ := hformer.getCI ap ptr h h' cs a ev good ha hnew
@@ -224,7 +224,7 @@ theorem stagedLoads_cons_former {c : Ctx} (h₁ : ScopedLoadFacts c.stored)
     obtain ⟨cv, caps', nP, nI, nC, e, -, -, -, -, -, -, -, b', i', hb', hidx, hn⟩ :=
       WhnfAux.ind_inv hci
     have e1 : cvF = cv := (ConstantInfo.indInfo.inj e).1
-    have hbb : b' = b := Bytes.repAddressRef_inj U32.Goldilocks.compatible hb' hb
+    have hbb : b' = b := repAddress64Ref_inj hb' hb
     have hii : i = i' := Value.field.inj hidx
     rw [hbb, ← hii, ← e1] at hn
     have hr : (ctorStage c cvF caps).κ (iprjAddr (ixAddr b) (ZMod.val i)) ≠ unresolvedKey := by

@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     std::fs::write(
       out.join(format!("statement-{hi}.bin")),
       stark_key::range::range_statement(
-        blake3::hash(&preamble).as_bytes(),
+        ix_common::address::Address::hash(&preamble).as_bytes(),
         0,
         hi,
         residual,

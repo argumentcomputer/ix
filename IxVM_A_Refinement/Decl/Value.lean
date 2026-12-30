@@ -345,11 +345,11 @@ theorem axiom_role_standing_spec {ro : Ix.Kernel.Role} {r : SourceValue F} {h h'
 /-- `KernelRoles::axiom_standing` answers nonzero under a context with no user axioms only when
 the address is bound to an in-force role among `propext`, `choice`, `quotSound`, or an inert
 role. -/
-theorem axiom_standing_spec {c : Ctx} {rc ap r : SourceValue F} {a : Bytes.Address}
+theorem axiom_standing_spec {c : Ctx} {rc ap r : SourceValue F} {a : Address64}
     {h h' : Heap F} {calls : List (Call F)}
     (hroles : RolesSpec) (hgood : Good c calls) (hwf : c.t.wf = true)
     (hrc : RCRep c.t c.lim h rc) (hnil : RCAxiomsNil h rc)
-    (ha : Bytes.RepAddressRef addrTy h a ap)
+    (ha : RepAddress64Ref addrTy h a ap)
     (ev : ObsFn W "KernelRoles::axiom_standing" [rc, ap] h r h' calls)
     (hne : r ≠ .field 0) :
     ∃ ro : Ix.Kernel.Role,
@@ -367,7 +367,7 @@ theorem axiom_standing_spec {c : Ctx} {rc ap r : SourceValue F} {a : Bytes.Addre
     have hlkp : Specs.Roles.rbtree_map_lookup_or_default_field (ScopedCtx.unrestricted c)
         [ap, .construct addrMapEnum "Nil" [], .field 0] m24 r h' cs90 :=
       hroles c hwf .rbtree_map_lookup_or_default_field _ _ _ _ _ ev92
-    rcases hlkp ap _ (.field 0) rfl a (Bytes.repAddressRef_heapMono₂ addrTy e36 ha)
+    rcases hlkp ap _ (.field 0) rfl a (repAddress64Ref_heapMono₂ addrTy e36 ha)
         (fun _ _ _ => False) .nil with hr | hfalse
     · exact absurd hr hne
     · exact hfalse.elim
@@ -393,7 +393,7 @@ theorem axiom_standing_spec {c : Ctx} {rc ap r : SourceValue F} {a : Bytes.Addre
       have hof_fn : Specs.Roles.role_of (ScopedCtx.unrestricted c) [rc, ap] m135 v177 m178 cs189 :=
         hroles c hwf .role_of _ _ _ _ _ ev191
       rcases hof_fn rc ap a rfl (CoreGood.unrestricted (hgood.sub fun x hx => by simp [hx])) (hrc.mono e_pre)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_pre ha) with hv177 | ⟨ro', _, hro'_addr, hin⟩
+          (repAddress64Ref_heapMono₂ addrTy e_pre ha) with hv177 | ⟨ro', _, hro'_addr, hin⟩
       · exact absurd hv177 hne215
       · have hk1 : keyOf c.t (ixAddr a) = .role ro := keyOf_of_addressOf hwf hro_addr
         have hk2 : keyOf c.t (ixAddr a) = .role ro' := keyOf_of_addressOf hwf hro'_addr
@@ -405,10 +405,10 @@ theorem axiom_standing_spec {c : Ctx} {rc ap r : SourceValue F} {a : Bytes.Addre
 
 /-- `KernelCheck::check_quot` on `QuotKind::Typ` certifies that `self_addr` is bound to `.quot`
 with both `.quot` and its dependency `.eq` in force. -/
-theorem check_quot_typ_spec {c : Ctx} {rc ap r : SourceValue F} {a : Bytes.Address}
+theorem check_quot_typ_spec {c : Ctx} {rc ap r : SourceValue F} {a : Address64}
     {h h' : Heap F} {calls : List (Call F)}
     (hroles : RolesSpec) (hgood : Good c calls) (hwf : c.t.wf = true)
-    (hrc : RCRep c.t c.lim h rc) (ha : Bytes.RepAddressRef addrTy h a ap)
+    (hrc : RCRep c.t c.lim h rc) (ha : RepAddress64Ref addrTy h a ap)
     (ev : ObsFn W "KernelCheck::check_quot"
       [rc, ap, .construct "Ixon::QuotKind" "Typ" []] h r h' calls) :
     c.t.addressOf? .quot = some (ixAddr a) ∧ c.inForce .quot ∧ c.inForce .eq := by
@@ -965,7 +965,7 @@ theorem axiomDecl_step (hCore : IxVM.Consistency.Core baseSeams)
       obtain ⟨ro, hro_addr, hin, hro_cases⟩ :=
         axiom_standing_spec hx.rolesSpec (hgood_c.sub fun x hx => hsub x (hcs201 x hx))
           htwf (hrc.mono e_to_m137) (hnil.mono e_to_m137)
-          (Bytes.repAddressRef_heapMono₂ addrTy e_to_m137 ha') ev203 hne255
+          (repAddress64Ref_heapMono₂ addrTy e_to_m137 ha') ev203 hne255
       have hkey_ro : cv.name = .role ro := by
         have hk := keyOf_of_addressOf htwf hro_addr
         rw [heq_a, hkey] at hk

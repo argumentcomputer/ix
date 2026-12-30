@@ -2,12 +2,12 @@ import IxCCAiur.Compression.CompressWrapPure
 
 /-! # Pure Canonical FRI Fold Schedule (`WireBridge.CanonicalSchedule`)
 
-Mathlib-free, CertiFRI-free mirror of Plonky3 / `CertiFri.foldSchedule` shared by both the
+Mathlib-free, CertiFRI-free mirror of Plonky3 / `Cryptix.CertiFRI.foldSchedule` shared by both the
 in-circuit refinement mirror (`Refine.Lenient`, `Refine.Outer.StarkShrinkNarrowRefines`) and the
 CertiFRI wire bridge (`WireBridge.ShapeChecks.schedule_eq_scheduleOfShape_multi`).
 
 1. `logArityForRoundNat`, `foldScheduleFromNat`, `foldScheduleNat`: verbatim natural-number mirror
-   of `CertiFri.{logArityForRound, foldScheduleFrom, foldSchedule}`.
+   of `Cryptix.CertiFRI.{logArityForRound, foldScheduleFrom, foldSchedule}`.
 2. `canonicalScheduleOk`: checks that a proof's per-round `arities` equal `foldScheduleNat` on the
    strictly descending distinct heights `collectHeightsDesc logDegrees logBlowup .nil` down to
    `logBlowup + logFinalPolyLen` under cap `maxLogArity`.
@@ -21,7 +21,7 @@ namespace WireBridge
 
 open StarkWire CompressWrapPure
 
-/-- Log-arity of one FRI commit round (`CertiFri.logArityForRound`). -/
+/-- Log-arity of one FRI commit round (`Cryptix.CertiFRI.logArityForRound`). -/
 def logArityForRoundNat (logHeight : Nat) (nextInput : Option Nat)
     (logFinalHeight maxLogArity : Nat) : Nat :=
   let toTarget := logHeight - logFinalHeight
@@ -32,7 +32,7 @@ def logArityForRoundNat (logHeight : Nat) (nextInput : Option Nat)
   min maxFold maxLogArity
 
 /-- Fuelled canonical FRI fold schedule from `logHeight` down to `logFinalHeight`
-(`CertiFri.foldScheduleFrom`). -/
+(`Cryptix.CertiFRI.foldScheduleFrom`). -/
 def foldScheduleFromNat (logFinalHeight maxLogArity : Nat) :
     (fuel logHeight : Nat) → (pending : List Nat) → List Nat
   | 0, _, _ => []
@@ -45,7 +45,7 @@ def foldScheduleFromNat (logFinalHeight maxLogArity : Nat) :
       logArity :: foldScheduleFromNat logFinalHeight maxLogArity fuel folded pending'
 
 /-- Canonical FRI fold schedule for strictly descending `inputLogHeights`
-(`CertiFri.foldSchedule`). -/
+(`Cryptix.CertiFRI.foldSchedule`). -/
 def foldScheduleNat (inputLogHeights : List Nat) (logFinalHeight maxLogArity : Nat) : List Nat :=
   match inputLogHeights with
   | [] => []
@@ -264,11 +264,11 @@ theorem foldScheduleFromNat_fuel_irrel {logFinalHeight maxLogArity : Nat} (hcap 
       congr 1
       exact foldScheduleFromNat_fuel_irrel hcap f₁ f₂ _ _ (by omega) (by omega) hpend.1 hpend.2
 
-/-- info: 'WireBridge.eq_of_pairwise_gt_mem_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.eq_of_pairwise_gt_mem_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eq_of_pairwise_gt_mem_iff
 
-/-- info: 'WireBridge.foldScheduleFromNat_fuel_irrel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.foldScheduleFromNat_fuel_irrel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms foldScheduleFromNat_fuel_irrel
 

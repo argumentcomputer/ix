@@ -1,4 +1,5 @@
 import IxCC.Recheck.NatCells
+import IxCC.Xv.ExternLower
 
 /-! # Certified Counted-Cells Replay (`IxCC.Recheck.Rc.CellsReplay`)
 
@@ -272,5 +273,80 @@ def runCellsPrepared (cfg : Config) (lib : NatLib.Prepared) (c : CellsCert)
 def runOptCellsPrepared (cfg : Config) (lib : NatLib.Prepared) (c : CellsOptCert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err CellsArtifact :=
   runOptCells cfg lib.input.program c lib.entries lib.nUser lib.diags ll
+
+/-! ## Argument-Carrying FFI (`@[extern_certified]`) Replay Checkers -/
+
+/-- Certified unoptimized counted-cells replay with open `@[extern_certified]` lowering
+(`Xv.ExternLower.run`). Reduces identically to `runCells` when `externTable.isEmpty`. -/
+def runCellsWithExterns (externTable : X86.ExternTable)
+    (addrNames : Std.HashMap Ixon.Address (List String))
+    (cfg : Config) (P : Src.Program) (c : CellsCert)
+    (natLibEntries : List NatLib.Entry) (nUser : Nat)
+    (diags : List (Option Lam.Prim × String) := [])
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err CellsArtifact := do
+  if externTable.isEmpty then
+    runCells cfg P c natLibEntries nUser diags ll
+  else
+    let f ← runCellsFront cfg P c natLibEntries nUser diags ll
+    let bcfg := cellsBackendConfig cfg f c.base
+    let gcMap := ((List.range f.lowered.runtime.program.funcs.size).map some).toArray
+    let xv0 ← (Xv.Select.selectFor cfg.isa f.lowered.runtime.program).mapError Err.ofSelect
+    let xv := Xv.ExternLower.run cfg.isa externTable f.src f.fir gcMap addrNames xv0
+    (Xv.Validate.program bcfg.env xv c.base.alloc).mapError Err.ofValidate
+    let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
+      { stage := .alloc, code := "alloc.apply", message }
+    let (stacked, program, exports) ← (Backend.lay xl bcfg).mapError Err.ofBackend
+    Recheck.checkSymbols stacked.exports
+    let backend ←
+      (Backend.finish xl.main stacked program exports (cellsProvenance cfg f)).mapError
+        Err.ofBackend
+    let rows := (List.range f.src.roots.length).zip
+      (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.runtime.roots))
+    pure
+      { src := f.src, checked := f.checked, lam := f.lam, anf := f.anf,
+        rawFir := f.rawFir, optFir := f.optFir, boxedFir := f.boxedFir, fir := f.fir,
+        admittedOwn := f.admittedOwn, cfg := f.cfg, slow := f.slow, lowered := f.lowered,
+        optLir := f.lowered.runtime.program, compactLir := f.lowered.runtime.program, gcMap,
+        xv, xl, backend,
+        roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered.runtime rows,
+        natLibEntries := f.natLibEntries, nUser := f.nUser }
+
+/-- Certified optimized counted-cells replay with open `@[extern_certified]` lowering
+(`Xv.ExternLower.run`). Reduces identically to `runOptCells` when `externTable.isEmpty`. -/
+def runOptCellsWithExterns (externTable : X86.ExternTable)
+    (addrNames : Std.HashMap Ixon.Address (List String))
+    (cfg : Config) (P : Src.Program) (c : CellsOptCert)
+    (natLibEntries : List NatLib.Entry) (nUser : Nat)
+    (diags : List (Option Lam.Prim × String) := [])
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err CellsArtifact := do
+  if externTable.isEmpty then
+    runOptCells cfg P c natLibEntries nUser diags ll
+  else
+    let f ← runCellsFront cfg P c.cells natLibEntries nUser diags ll
+    let preLir := stubCellsProgram f.lowered.runtime.program
+    let optLir ← OptReplay.optStage
+      (OptReplay.optDeny cfg f.cfg.base preLir)
+      preLir c.trace
+    let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+    let bcfg := cellsOptBackendConfig cfg f c.cells.base gcMap
+    let xv0 ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
+    let xv := Xv.ExternLower.run cfg.isa externTable f.src f.fir gcMap addrNames xv0
+    (Xv.Validate.program bcfg.env xv c.cells.base.alloc).mapError Err.ofValidate
+    let xl ← (Xv.Alloc.applyProgram xv c.cells.base.alloc).mapError fun message =>
+      { stage := .alloc, code := "alloc.apply", message }
+    let (stacked, program, exports) ← (Backend.lay xl bcfg).mapError Err.ofBackend
+    Recheck.checkSymbols stacked.exports
+    let backend ←
+      (Backend.finish xl.main stacked program exports (cellsOptProvenance cfg f)).mapError
+        Err.ofBackend
+    let rows := (List.range f.src.roots.length).zip
+      (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.runtime.roots))
+    pure
+      { src := f.src, checked := f.checked, lam := f.lam, anf := f.anf,
+        rawFir := f.rawFir, optFir := f.optFir, boxedFir := f.boxedFir, fir := f.fir,
+        admittedOwn := f.admittedOwn, cfg := f.cfg, slow := f.slow, lowered := f.lowered,
+        optLir, compactLir, gcMap, xv, xl, backend,
+        roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered.runtime rows,
+        natLibEntries := f.natLibEntries, nUser := f.nUser }
 
 end IxCC.Recheck.RcReplay

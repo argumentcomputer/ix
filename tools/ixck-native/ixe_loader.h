@@ -53,14 +53,16 @@ typedef enum {
   CF_FMT_IXE  = 5
 } cf_file_format;
 
+#define IXE_ADDR_BYTES 64u
+
 typedef struct {
   uint64_t version;           /* 4 or 5 */
-  uint8_t  stored_root[32];
+  uint8_t  stored_root[IXE_ADDR_BYTES];
   int      has_main;
-  uint8_t  main_addr[32];
+  uint8_t  main_addr[IXE_ADDR_BYTES];
   uint64_t num_assumptions;
   int      has_binding;
-  uint8_t  binding_addr[32];
+  uint8_t  binding_addr[IXE_ADDR_BYTES];
   uint64_t binding_bytes;
   uint64_t num_blobs;
   uint64_t total_blob_bytes;
@@ -113,9 +115,9 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
 /* Release all memory owned by a chunk list. */
 void cf_free_chunk_list(cf_chunk_list *list);
 
-/* Build a genuine self-contained `CFK1` chunk for `--verify-mprotect`:
- *   valid != 0 -> 176-byte mode=2 polyId (∀ (A : Prop), A → A := λ A x, x)
- *   valid == 0 -> 104-byte mode=1 ill-typed Prop : Prop := Prop */
+/* Build a genuine self-contained `CFK1` chunk for `--verify-mprotect` (64 B B2M16 addrs):
+ *   valid != 0 -> 208-byte (52-word) mode=2 polyId (∀ (A : Prop), A → A := λ A x, x)
+ *   valid == 0 -> 136-byte (34-word) mode=1 ill-typed Prop : Prop := Prop */
 cf_chunk cf_make_builtin_verify_chunk(int valid, int packed_w32);
 
 /* Format name string helper. */

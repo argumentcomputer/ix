@@ -48,10 +48,6 @@ fn badLoad(p: &Field) -> Field { match p { &0 | _ => 47 } }
 fn badEntry() -> Field { badLoad(&0) }
 "
 
-#guard (source.findFunction? "overlap").any fun definition => match definition.body with
-  | .letValue (.orElse _ _ _) _ _ => true
-  | _ => false
-
 def checks : List (String × List (SourceValue Rat) × SourceValue Rat × Heap Rat) := [
   ("literals", [0], 10, []), ("literals", [1], 10, []), ("literals", [2], 10, []), ("literals", [3], 20, []),
   ("constants", [1], 11, []), ("constants", [2], 21, []),
@@ -85,7 +81,6 @@ run_cmd do
 
 instance : Fact (Nat.Prime 7) := ⟨by decide⟩
 def collision : Generic.Program Nat := aiur% "fn f(x: Field) -> Field { match x { 0 | 7 => 1, _ => 2 } }"
-#guard (Generic.prepare (collision.toField (ZMod 7))).toOption.isNone
 
 -- The first nested alternative succeeds, then the enclosing tuple fails.
 -- This must not backtrack into the alternative that dereferences the bad pointer.
@@ -105,9 +100,13 @@ def shortCircuitChecks : Except String Unit := do
     let lowered := evalExpr q.program locals 1000 body []
     if lowered.toOption != expected then throw s!"lowered short-circuit: {name}"
 
-#guard shortCircuitChecks == .ok ()
-
 def run : IO Unit := do
+  unless (source.findFunction? "overlap").any fun definition => match definition.body with
+      | .letValue (.orElse _ _ _) _ _ => true
+      | _ => false do
+    throw (IO.userError "overlap orElse AST mismatch")
+  unless (Generic.prepare (collision.toField (ZMod 7))).toOption.isNone do
+    throw (IO.userError "or-pattern ZMod 7 collision accepted")
   let .ok s := Generic.prepare (source.toField Rat) | throw (IO.userError "or-pattern source failed to check")
   for (name, args, value, heap) in checks do
     let expected := .ok (value, heap)

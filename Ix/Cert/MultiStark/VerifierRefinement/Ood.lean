@@ -1,14 +1,16 @@
 import Ix.Cert.MultiStark.VerifierRefinement.Basic
 
+set_option maxRecDepth 8000
+
 /-! # Endpoint 1 Verifier Refinement, Part 2: circuit OOD AIR / LogUp / quotient
 
 `checkCircuitOod` (the executable per-circuit OOD check of
-`Ix.Cert.MultiStark.Air`) refines `CertiFri.Stark.circuitOk`.
+`Ix.Cert.MultiStark.Air`) refines `Cryptix.CertiFRI.Stark.circuitOk`.
 -/
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-! ## 4. Circuit OOD AIR, LogUp & Quotient Refinement -/
 
@@ -118,12 +120,12 @@ private theorem goldilocksExt3_sub_eq_zero_iff (a b : EF) :
     rw [toModel_sub', sub_self]
     exact GoldilocksExt3.toModel_zero.symm
 
-/-- `traceSelectors?` refines `CertiFri.Stark.selectorsAt` and certifies `ζ ≠ 0` and
+/-- `traceSelectors?` refines `Cryptix.CertiFRI.Stark.selectorsAt` and certifies `ζ ≠ 0` and
 `ζ^(2^logDeg) ≠ 1`. -/
 theorem traceSelectors?_refines {zeta : EF} {logDeg : Nat} {isFirst isLast isTrans invVan : EF}
     (h : traceSelectors? zeta logDeg = some (isFirst, isLast, isTrans, invVan)) :
-    let sels := CertiFri.Stark.selectorsAt (F := F) logDeg zeta
-    !(zeta == 0) = true ∧ !(CertiFri.fieldPowTwo zeta logDeg == 1) = true ∧
+    let sels := Cryptix.CertiFRI.Stark.selectorsAt (F := F) logDeg zeta
+    !(zeta == 0) = true ∧ !(Cryptix.CertiFRI.fieldPowTwo zeta logDeg == 1) = true ∧
       isFirst = sels.isFirstRow ∧ isLast = sels.isLastRow ∧
       isTrans = sels.isTransition ∧ invVan = sels.invVanishing := by
   unfold traceSelectors? at h
@@ -137,11 +139,11 @@ theorem traceSelectors?_refines {zeta : EF} {logDeg : Nat} {isFirst isLast isTra
     by_cases hzh : ((efPow2 zeta logDeg).sub GoldilocksExt3.one == GoldilocksExt3.zero) = true
     · simp [hzh] at h
     · simp only [hzh, Bool.false_eq_true, ↓reduceIte] at h
-      have hne1 : (CertiFri.fieldPowTwo zeta logDeg == 1) = false := by
-        cases h1 : (CertiFri.fieldPowTwo zeta logDeg == 1)
+      have hne1 : (Cryptix.CertiFRI.fieldPowTwo zeta logDeg == 1) = false := by
+        cases h1 : (Cryptix.CertiFRI.fieldPowTwo zeta logDeg == 1)
         · rfl
         · exfalso
-          have heq : CertiFri.fieldPowTwo zeta logDeg = 1 := beq_iff_eq.mp h1
+          have heq : Cryptix.CertiFRI.fieldPowTwo zeta logDeg = 1 := beq_iff_eq.mp h1
           have heq' : efPow2 zeta logDeg = GoldilocksExt3.one := by
             rw [efPow2_eq_fieldPowTwo]; exact heq
           have hsub0 : (efPow2 zeta logDeg).sub GoldilocksExt3.one = GoldilocksExt3.zero :=
@@ -156,22 +158,22 @@ theorem traceSelectors?_refines {zeta : EF} {logDeg : Nat} {isFirst isLast isTra
         obtain ⟨rfl, rfl, rfl, rfl⟩ := h
         dsimp only
         refine ⟨by simp [hzeta], by simp [hne1], ?_, ?_, ?_, ?_⟩
-        · unfold CertiFri.Stark.selectorsAt; rw [efPow2_eq_fieldPowTwo]; rfl
-        · unfold CertiFri.Stark.selectorsAt; rw [efPow2_eq_fieldPowTwo]; rfl
+        · unfold Cryptix.CertiFRI.Stark.selectorsAt; rw [efPow2_eq_fieldPowTwo]; rfl
+        · unfold Cryptix.CertiFRI.Stark.selectorsAt; rw [efPow2_eq_fieldPowTwo]; rfl
         · rfl
-        · have hsel : (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).invVanishing =
-              (CertiFri.fieldPowTwo zeta logDeg - 1)⁻¹ := rfl
+        · have hsel : (Cryptix.CertiFRI.Stark.selectorsAt (F := F) logDeg zeta).invVanishing =
+              (Cryptix.CertiFRI.fieldPowTwo zeta logDeg - 1)⁻¹ := rfl
           rw [hsel, efPow2_eq_fieldPowTwo]
-          generalize CertiFri.fieldPowTwo zeta logDeg = w
+          generalize Cryptix.CertiFRI.fieldPowTwo zeta logDeg = w
           rfl
 
-/-- `sweepGraph?` refines `CertiFri.Stark.Graph.sweep` on `nodes.map GraphNode.toCertiFri`. -/
+/-- `sweepGraph?` refines `Cryptix.CertiFRI.Stark.Graph.sweep` on `nodes.map GraphNode.toCertiFri`. -/
 theorem sweepGraph?_refines (nodes : Array GraphNode)
     (prepCur prepNext mainCur mainNext s2Cur s2Next publics : Array EF)
     (isFirst isLast isTrans : EF) {vals : Array EF}
     (h : sweepGraph? nodes prepCur prepNext mainCur mainNext s2Cur s2Next publics
       isFirst isLast isTrans = some vals) :
-    let view : CertiFri.Stark.RowValues EF := {
+    let view : Cryptix.CertiFRI.Stark.RowValues EF := {
       preprocessed := prepCur, preprocessedNext := prepNext,
       main := mainCur, mainNext := mainNext,
       stage2 := s2Cur, stage2Next := s2Next,
@@ -179,10 +181,10 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
       isLastRow := isLast, isTransition := isTrans
     }
     vals = (nodes.map GraphNode.toCertiFri).foldl
-      (fun buf node => buf.push (CertiFri.Stark.evalNode (F := F) view buf node))
+      (fun buf node => buf.push (Cryptix.CertiFRI.Stark.evalNode (F := F) view buf node))
       (Array.mkEmpty nodes.size) := by
   dsimp only
-  let view : CertiFri.Stark.RowValues EF := {
+  let view : Cryptix.CertiFRI.Stark.RowValues EF := {
     preprocessed := prepCur, preprocessedNext := prepNext,
     main := mainCur, mainNext := mainNext,
     stage2 := s2Cur, stage2Next := s2Next,
@@ -212,7 +214,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
       (fun v => some (acc.push v))
   have hstep_eq : ∀ (acc : Array EF) (node : GraphNode) (acc' : Array EF),
       step acc node = some acc' →
-      acc' = acc.push (CertiFri.Stark.evalNode (F := F) view acc node.toCertiFri) := by
+      acc' = acc.push (Cryptix.CertiFRI.Stark.evalNode (F := F) view acc node.toCertiFri) := by
     intro acc node acc' hs
     cases node with
     | const c =>
@@ -228,7 +230,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
           | none => rw [hg] at hs; cases hs
           | some v =>
             rw [hg] at hs; simp only [Option.bind_some, Option.some.injEq] at hs
-            rw [← hs]; simp [CertiFri.Stark.evalNode, CertiFri.Stark.RowValues.var, view,
+            rw [← hs]; simp [Cryptix.CertiFRI.Stark.evalNode, Cryptix.CertiFRI.Stark.RowValues.var, view,
               GraphNode.toCertiFri, ColSource.toCertiFri, RowOffset.toBool,
               array_getD_of_getElem?_some hg]
         | next =>
@@ -237,7 +239,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
           | none => rw [hg] at hs; cases hs
           | some v =>
             rw [hg] at hs; simp only [Option.bind_some, Option.some.injEq] at hs
-            rw [← hs]; simp [CertiFri.Stark.evalNode, CertiFri.Stark.RowValues.var, view,
+            rw [← hs]; simp [Cryptix.CertiFRI.Stark.evalNode, Cryptix.CertiFRI.Stark.RowValues.var, view,
               GraphNode.toCertiFri, ColSource.toCertiFri, RowOffset.toBool,
               array_getD_of_getElem?_some hg]
       | main =>
@@ -248,7 +250,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
           | none => rw [hg] at hs; cases hs
           | some v =>
             rw [hg] at hs; simp only [Option.bind_some, Option.some.injEq] at hs
-            rw [← hs]; simp [CertiFri.Stark.evalNode, CertiFri.Stark.RowValues.var, view,
+            rw [← hs]; simp [Cryptix.CertiFRI.Stark.evalNode, Cryptix.CertiFRI.Stark.RowValues.var, view,
               GraphNode.toCertiFri, ColSource.toCertiFri, RowOffset.toBool,
               array_getD_of_getElem?_some hg]
         | next =>
@@ -257,7 +259,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
           | none => rw [hg] at hs; cases hs
           | some v =>
             rw [hg] at hs; simp only [Option.bind_some, Option.some.injEq] at hs
-            rw [← hs]; simp [CertiFri.Stark.evalNode, CertiFri.Stark.RowValues.var, view,
+            rw [← hs]; simp [Cryptix.CertiFRI.Stark.evalNode, Cryptix.CertiFRI.Stark.RowValues.var, view,
               GraphNode.toCertiFri, ColSource.toCertiFri, RowOffset.toBool,
               array_getD_of_getElem?_some hg]
       | stage2 =>
@@ -268,7 +270,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
           | none => rw [hg] at hs; cases hs
           | some v =>
             rw [hg] at hs; simp only [Option.bind_some, Option.some.injEq] at hs
-            rw [← hs]; simp [CertiFri.Stark.evalNode, CertiFri.Stark.RowValues.var, view,
+            rw [← hs]; simp [Cryptix.CertiFRI.Stark.evalNode, Cryptix.CertiFRI.Stark.RowValues.var, view,
               GraphNode.toCertiFri, ColSource.toCertiFri, RowOffset.toBool,
               array_getD_of_getElem?_some hg]
         | next =>
@@ -277,7 +279,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
           | none => rw [hg] at hs; cases hs
           | some v =>
             rw [hg] at hs; simp only [Option.bind_some, Option.some.injEq] at hs
-            rw [← hs]; simp [CertiFri.Stark.evalNode, CertiFri.Stark.RowValues.var, view,
+            rw [← hs]; simp [Cryptix.CertiFRI.Stark.evalNode, Cryptix.CertiFRI.Stark.RowValues.var, view,
               GraphNode.toCertiFri, ColSource.toCertiFri, RowOffset.toBool,
               array_getD_of_getElem?_some hg]
     | publicInput idx =>
@@ -287,7 +289,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
       | some v =>
         simp only [hg, Option.bind_some, Option.some.injEq] at hs
         rw [← hs]
-        simp [CertiFri.Stark.evalNode, view, GraphNode.toCertiFri,
+        simp [Cryptix.CertiFRI.Stark.evalNode, view, GraphNode.toCertiFri,
           array_getD_of_getElem?_some hg]
     | isFirstRow =>
       simp only [step, Option.bind_some, Option.some.injEq] at hs; exact hs.symm
@@ -305,7 +307,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
         | some vb =>
           simp only [ha, hb, Option.bind_some, Option.some.injEq] at hs
           rw [← hs]
-          simp [CertiFri.Stark.evalNode, GraphNode.toCertiFri,
+          simp [Cryptix.CertiFRI.Stark.evalNode, GraphNode.toCertiFri,
             array_getD_of_getElem?_some ha, array_getD_of_getElem?_some hb]
           rfl
     | sub a b =>
@@ -318,7 +320,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
         | some vb =>
           simp only [ha, hb, Option.bind_some, Option.some.injEq] at hs
           rw [← hs]
-          simp [CertiFri.Stark.evalNode, GraphNode.toCertiFri,
+          simp [Cryptix.CertiFRI.Stark.evalNode, GraphNode.toCertiFri,
             array_getD_of_getElem?_some ha, array_getD_of_getElem?_some hb]
           rfl
     | mul a b =>
@@ -331,7 +333,7 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
         | some vb =>
           simp only [ha, hb, Option.bind_some, Option.some.injEq] at hs
           rw [← hs]
-          simp [CertiFri.Stark.evalNode, GraphNode.toCertiFri,
+          simp [Cryptix.CertiFRI.Stark.evalNode, GraphNode.toCertiFri,
             array_getD_of_getElem?_some ha, array_getD_of_getElem?_some hb]
           rfl
     | neg a =>
@@ -341,12 +343,12 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
       | some va =>
         simp only [ha, Option.bind_some, Option.some.injEq] at hs
         rw [← hs]
-        simp [CertiFri.Stark.evalNode, GraphNode.toCertiFri, array_getD_of_getElem?_some ha]
+        simp [Cryptix.CertiFRI.Stark.evalNode, GraphNode.toCertiFri, array_getD_of_getElem?_some ha]
         rfl
   have hgo : ∀ (l : List GraphNode) (acc : Array EF),
       l.foldlM (m := Option) step acc = some vals →
       vals = (l.map GraphNode.toCertiFri).foldl
-        (fun buf node => buf.push (CertiFri.Stark.evalNode (F := F) view buf node)) acc := by
+        (fun buf node => buf.push (Cryptix.CertiFRI.Stark.evalNode (F := F) view buf node)) acc := by
     intro l
     induction l with
     | nil =>
@@ -421,12 +423,12 @@ theorem sweepGraph?_refines (nodes : Array GraphNode)
   rw [← Array.forIn_toList, forIn_list_yield_eq_foldlM] at hfor_eq
   exact hfor_eq
 
-/-- `logupFingerprint?` refines `CertiFri.Stark.lookupMessage`. -/
+/-- `logupFingerprint?` refines `Cryptix.CertiFRI.Stark.lookupMessage`. -/
 theorem logupFingerprint?_refines (vals : Array EF) (beta gamma : EF) (lk : CompiledLookup)
     {f0 f1 f2 : EF}
     (h : logupFingerprint? vals (GoldilocksExt3.embed gamma.c0) (GoldilocksExt3.embed gamma.c1)
       (GoldilocksExt3.embed gamma.c2) lk.args = some (f0, f1, f2)) :
-    CertiFri.Stark.lookupMessage 3 (CertiFri.Stark.basisTable Goldilocks)
+    Cryptix.CertiFRI.Stark.lookupMessage 3 (Cryptix.CertiFRI.Stark.basisTable Goldilocks)
       #[GoldilocksExt3.embed beta.c0, GoldilocksExt3.embed beta.c1, GoldilocksExt3.embed beta.c2]
       #[GoldilocksExt3.embed gamma.c0, GoldilocksExt3.embed gamma.c1, GoldilocksExt3.embed gamma.c2]
       vals lk.toCertiFri =
@@ -446,7 +448,7 @@ theorem logupFingerprint?_refines (vals : Array EF) (beta gamma : EF) (lk : Comp
             let (m0, m1, m2) := tripleMul x0 x1 x2 g0 g1 g2
             some (m0.add av, m1, m2)) = some (r0, r1, r2) →
       l.foldr (fun arg acc =>
-        let shifted := CertiFri.Stark.coordMul 3 (CertiFri.Stark.basisTable Goldilocks) acc #[g0, g1, g2]
+        let shifted := Cryptix.CertiFRI.Stark.coordMul 3 (Cryptix.CertiFRI.Stark.basisTable Goldilocks) acc #[g0, g1, g2]
         Array.ofFn (n := 3) fun k =>
           if k.val = 0 then shifted.getD 0 0 + vals.getD arg 0 else shifted.getD k.val 0)
         (Array.ofFn (n := 3) fun _ => (0 : EF)) = #[r0, r1, r2] := by
@@ -493,7 +495,7 @@ theorem logupFingerprint?_refines (vals : Array EF) (beta gamma : EF) (lk : Comp
   unfold logupFingerprint? at h
   rw [← Array.foldrM_toList] at h
   have hfp' := hfp lk.args.toList f0 f1 f2 (by convert h using 2)
-  unfold CertiFri.Stark.lookupMessage CompiledLookup.toCertiFri
+  unfold Cryptix.CertiFRI.Stark.lookupMessage CompiledLookup.toCertiFri
   dsimp only
   rw [← Array.foldr_toList, hfp']
   apply Array.ext
@@ -504,8 +506,8 @@ theorem logupFingerprint?_refines (vals : Array EF) (beta gamma : EF) (lk : Comp
 
 /-! ### Algebraic laws for `coordMul 3 (basisTable Goldilocks)` and `groupConstraint` -/
 
-private abbrev g3Tbl : Array EF := CertiFri.Stark.basisTable Goldilocks (EF := EF)
-private abbrev cMul3 (a b : Array EF) : Array EF := CertiFri.Stark.coordMul 3 g3Tbl a b
+private abbrev g3Tbl : Array EF := Cryptix.CertiFRI.Stark.basisTable Goldilocks (EF := EF)
+private abbrev cMul3 (a b : Array EF) : Array EF := Cryptix.CertiFRI.Stark.coordMul 3 g3Tbl a b
 
 private def vec3Add (a b : Array EF) : Array EF :=
   #[a.getD 0 0 + b.getD 0 0, a.getD 1 0 + b.getD 1 0, a.getD 2 0 + b.getD 2 0]
@@ -525,13 +527,13 @@ private theorem array_eq_triple {a : Array EF} (h : a.size = 3) :
     interval_cases k <;> simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hk1]
 
 private theorem cMul3_size (a b : Array EF) : (cMul3 a b).size = 3 := by
-  simp [cMul3, CertiFri.Stark.coordMul]
+  simp [cMul3, Cryptix.CertiFRI.Stark.coordMul]
 
-private theorem coordOne_3_eq : CertiFri.Stark.coordOne (EF := EF) 3 = #[1, 0, 0] := by
+private theorem coordOne_3_eq : Cryptix.CertiFRI.Stark.coordOne (EF := EF) 3 = #[1, 0, 0] := by
   apply Array.ext
-  · simp [CertiFri.Stark.coordOne]
+  · simp [Cryptix.CertiFRI.Stark.coordOne]
   · intro k hk1 _
-    have hk : k < 3 := by simpa [CertiFri.Stark.coordOne] using hk1
+    have hk : k < 3 := by simpa [Cryptix.CertiFRI.Stark.coordOne] using hk1
     interval_cases k <;> rfl
 
 private theorem cMul3_eq_tripleMul (a b : Array EF) (ha : a.size = 3) (hb : b.size = 3) :
@@ -543,7 +545,7 @@ private theorem cMul3_eq_tripleMul (a b : Array EF) (ha : a.size = 3) (hb : b.si
   exact tripleMul_eq_coordMul _ _ _ _ _ _
 
 private theorem cMul3_one_left {a : Array EF} (ha : a.size = 3) :
-    cMul3 (CertiFri.Stark.coordOne 3) a = a := by
+    cMul3 (Cryptix.CertiFRI.Stark.coordOne 3) a = a := by
   conv_rhs => rw [array_eq_triple ha]
   rw [coordOne_3_eq, cMul3_eq_tripleMul #[1, 0, 0] a rfl ha]
   dsimp only [getD_triple_0, getD_triple_1, getD_triple_2]
@@ -676,26 +678,26 @@ private theorem logupRunStep_size {p r m : Array EF} {c : EF} :
     (logupRunStep (p, r) (m, c)).1.size = 3 ∧ (logupRunStep (p, r) (m, c)).2.size = 3 :=
   ⟨cMul3_size p m, rfl⟩
 
-/-- Running `(p, r)` LogUp step equals `CertiFri.Stark.groupConstraint` for any chunk of
+/-- Running `(p, r)` LogUp step equals `Cryptix.CertiFRI.Stark.groupConstraint` for any chunk of
 `(message, multiplicity)` pairs. -/
 private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
     (hls : ∀ mc ∈ ls, mc.1.size = 3) (diff : Array EF) (_hdiff : diff.size = 3) :
-    let st := ls.foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0])
+    let st := ls.foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0])
     vec3Sub (cMul3 st.1 diff) st.2 =
-      CertiFri.Stark.groupConstraint 3 g3Tbl
+      Cryptix.CertiFRI.Stark.groupConstraint 3 g3Tbl
         (ls.map Prod.fst).toArray (ls.map Prod.snd).toArray diff := by
   -- Prove the invariant for `p` and `r` simultaneously by snoc induction (`List.reverseRecOn`)
   have hinv : ∀ (l : List (Array EF × EF)),
       (∀ mc ∈ l, mc.1.size = 3) →
-      let st := l.foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0])
+      let st := l.foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0])
       st.1.size = 3 ∧ st.2.size = 3 ∧
-      st.1 = (l.map Prod.fst).foldl cMul3 (CertiFri.Stark.coordOne 3) ∧
+      st.1 = (l.map Prod.fst).foldl cMul3 (Cryptix.CertiFRI.Stark.coordOne 3) ∧
       ∀ base : Array EF, base.size = 3 →
         vec3Sub base st.2 =
           (List.range l.length).foldl (fun acc j =>
             let others := (List.range l.length).foldl
               (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-              (CertiFri.Stark.coordOne 3)
+              (Cryptix.CertiFRI.Stark.coordOne 3)
             Array.ofFn (n := 3) fun k =>
               acc.getD k.val 0 - others.getD k.val 0 * (l.map Prod.snd).toArray.getD j 0)
             base := by
@@ -710,8 +712,8 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
       have hl' : ∀ x ∈ l, x.1.size = 3 := fun x hx => hl x (List.mem_append_left _ hx)
       have hmc : mc.1.size = 3 := hl mc (List.mem_append_right _ (List.mem_singleton_self _))
       obtain ⟨hp_sz, hr_sz, hp_eq, hsub_eq⟩ := ih hl'
-      set st := l.foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0])
-      have hfold : (l ++ [mc]).foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0]) =
+      set st := l.foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0])
+      have hfold : (l ++ [mc]).foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0]) =
           logupRunStep st mc := by
         rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
       rw [hfold]
@@ -748,7 +750,7 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
         have hlast_others :
             (List.range l.length).foldl
               (fun prod i => if i = l.length then prod else cMul3 prod (((l ++ [mc]).map Prod.fst).toArray.getD i #[]))
-              (CertiFri.Stark.coordOne 3) = st.1 := by
+              (Cryptix.CertiFRI.Stark.coordOne 3) = st.1 := by
           rw [hp_eq]
           have haux : ∀ (k : Nat) (hk : k ≤ l.length) (init : Array EF),
               (List.range k).foldl
@@ -770,15 +772,15 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
               congr 1
               simp [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
                 List.getElem?_eq_getElem (by omega : k < l.length)]
-          simpa using haux l.length (Nat.le_refl _) (CertiFri.Stark.coordOne 3)
+          simpa using haux l.length (Nat.le_refl _) (Cryptix.CertiFRI.Stark.coordOne 3)
         -- For each `j < l.length`, `others_{n+1}(j) = cMul3 (others_n(j)) mc.1`
         have hothers_lt : ∀ j < l.length,
             (List.range l.length).foldl
               (fun prod i => if i = j then prod else cMul3 prod (((l ++ [mc]).map Prod.fst).toArray.getD i #[]))
-              (CertiFri.Stark.coordOne 3) =
+              (Cryptix.CertiFRI.Stark.coordOne 3) =
             (List.range l.length).foldl
               (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-              (CertiFri.Stark.coordOne 3) := by
+              (Cryptix.CertiFRI.Stark.coordOne 3) := by
           intro j _
           have haux : ∀ (k : Nat) (hk : k ≤ l.length) (init : Array EF),
               (List.range k).foldl
@@ -795,7 +797,7 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
               rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil,
                 List.foldl_append, List.foldl_cons, List.foldl_nil, ihk (by omega),
                 hget_fst_lt k (by omega)]
-          exact haux l.length (Nat.le_refl _) (CertiFri.Stark.coordOne 3)
+          exact haux l.length (Nat.le_refl _) (Cryptix.CertiFRI.Stark.coordOne 3)
         -- Prove that subtracting `(cMul3 others_n(j) mc.1) * c_j` for all `j < l.length`
         -- equals `vec3Sub base (cMul3 st.2 mc.1)`!
         have hsum_mul : ∀ (k : Nat) (hk : k ≤ l.length) (b0 s0 : Array EF),
@@ -803,14 +805,14 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
             (List.range k).foldl (fun acc j =>
               let o := (List.range l.length).foldl
                 (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                (CertiFri.Stark.coordOne 3)
+                (Cryptix.CertiFRI.Stark.coordOne 3)
               Array.ofFn (n := 3) fun t =>
                 acc.getD t.val 0 - (cMul3 o mc.1).getD t.val 0 * (l.map Prod.snd).toArray.getD j 0)
               (vec3Sub b0 (cMul3 s0 mc.1)) =
             vec3Sub b0 (cMul3 ((List.range k).foldl (fun acc j =>
               let o := (List.range l.length).foldl
                 (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                (CertiFri.Stark.coordOne 3)
+                (Cryptix.CertiFRI.Stark.coordOne 3)
               vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) s0) mc.1) := by
           intro k
           induction k with
@@ -822,14 +824,14 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
             set sK := (List.range k).foldl (fun acc j =>
               let o := (List.range l.length).foldl
                 (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                (CertiFri.Stark.coordOne 3)
+                (Cryptix.CertiFRI.Stark.coordOne 3)
               vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) s0
             have hsK_sz : sK.size = 3 := by
               have hsz_f : ∀ (ks : List Nat) (a : Array EF), a.size = 3 →
                   (ks.foldl (fun acc j =>
                     let o := (List.range l.length).foldl
                       (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                      (CertiFri.Stark.coordOne 3)
+                      (Cryptix.CertiFRI.Stark.coordOne 3)
                     vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) a).size = 3 := by
                 intro ks
                 induction ks with
@@ -838,7 +840,7 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
               exact hsz_f (List.range k) s0 hs0
             set oK := (List.range l.length).foldl
               (fun prod i => if i = k then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-              (CertiFri.Stark.coordOne 3)
+              (Cryptix.CertiFRI.Stark.coordOne 3)
             have hoK_sz : oK.size = 3 := by
               have hsz_o : ∀ (is : List Nat) (a : Array EF), a.size = 3 →
                   (is.foldl (fun prod i => if i = k then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[])) a).size = 3 := by
@@ -850,7 +852,7 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
                   by_cases hik : i = k
                   · simp only [List.foldl_cons, hik, ↓reduceIte]; exact iho a ha
                   · simp only [List.foldl_cons, hik, ↓reduceIte]; exact iho _ (cMul3_size _ _)
-              exact hsz_o (List.range l.length) (CertiFri.Stark.coordOne 3) (by rw [coordOne_3_eq]; rfl)
+              exact hsz_o (List.range l.length) (Cryptix.CertiFRI.Stark.coordOne 3) (by rw [coordOne_3_eq]; rfl)
             set cj := (l.map Prod.snd).toArray.getD k 0
             rw [cMul3_add_left hsK_sz rfl hmc, cMul3_scale_left cj hoK_sz hmc, ← vec3Sub_vec3Add]
             apply Array.ext
@@ -867,21 +869,21 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
             st.2 = (List.range l.length).foldl (fun acc j =>
               let o := (List.range l.length).foldl
                 (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                (CertiFri.Stark.coordOne 3)
+                (Cryptix.CertiFRI.Stark.coordOne 3)
               vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) #[0, 0, 0] := by
           have hsub0 := hsub_eq #[0, 0, 0] rfl
           have hfold_sub : ∀ (k : Nat) (s : Array EF),
               (List.range k).foldl (fun acc j =>
                 let o := (List.range l.length).foldl
                   (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                  (CertiFri.Stark.coordOne 3)
+                  (Cryptix.CertiFRI.Stark.coordOne 3)
                 Array.ofFn (n := 3) fun t =>
                   acc.getD t.val 0 - o.getD t.val 0 * (l.map Prod.snd).toArray.getD j 0)
                 (vec3Sub #[0, 0, 0] s) =
               vec3Sub #[0, 0, 0] ((List.range k).foldl (fun acc j =>
                 let o := (List.range l.length).foldl
                   (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                  (CertiFri.Stark.coordOne 3)
+                  (Cryptix.CertiFRI.Stark.coordOne 3)
                 vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) s) := by
             intro k
             induction k with
@@ -906,13 +908,13 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
           have hrhs_sz : ((List.range l.length).foldl (fun acc j =>
               let o := (List.range l.length).foldl
                 (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                (CertiFri.Stark.coordOne 3)
+                (Cryptix.CertiFRI.Stark.coordOne 3)
               vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) #[0, 0, 0]).size = 3 := by
             have hsz_f : ∀ (ks : List Nat) (a : Array EF), a.size = 3 →
                 (ks.foldl (fun acc j =>
                   let o := (List.range l.length).foldl
                     (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                    (CertiFri.Stark.coordOne 3)
+                    (Cryptix.CertiFRI.Stark.coordOne 3)
                   vec3Add acc (vec3Scale ((l.map Prod.snd).toArray.getD j 0) o)) a).size = 3 := by
               intro ks
               induction ks with
@@ -938,7 +940,7 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
             (List.range l.length).foldl (fun acc j =>
               let others := (List.range l.length).foldl
                 (fun prod i => if i = j then prod else cMul3 prod (((l ++ [mc]).map Prod.fst).toArray.getD i #[]))
-                (CertiFri.Stark.coordOne 3)
+                (Cryptix.CertiFRI.Stark.coordOne 3)
               let others' := if l.length = j then others else cMul3 others (((l ++ [mc]).map Prod.fst).toArray.getD l.length #[])
               Array.ofFn (n := 3) fun k =>
                 acc.getD k.val 0 - others'.getD k.val 0 * ((l ++ [mc]).map Prod.snd).toArray.getD j 0) base =
@@ -947,14 +949,14 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
               (List.range k).foldl (fun acc j =>
                 let others := (List.range l.length).foldl
                   (fun prod i => if i = j then prod else cMul3 prod (((l ++ [mc]).map Prod.fst).toArray.getD i #[]))
-                  (CertiFri.Stark.coordOne 3)
+                  (Cryptix.CertiFRI.Stark.coordOne 3)
                 let others' := if l.length = j then others else cMul3 others (((l ++ [mc]).map Prod.fst).toArray.getD l.length #[])
                 Array.ofFn (n := 3) fun t =>
                   acc.getD t.val 0 - others'.getD t.val 0 * ((l ++ [mc]).map Prod.snd).toArray.getD j 0) base =
               (List.range k).foldl (fun acc j =>
                 let o := (List.range l.length).foldl
                   (fun prod i => if i = j then prod else cMul3 prod ((l.map Prod.fst).toArray.getD i #[]))
-                  (CertiFri.Stark.coordOne 3)
+                  (Cryptix.CertiFRI.Stark.coordOne 3)
                 Array.ofFn (n := 3) fun t =>
                   acc.getD t.val 0 - (cMul3 o mc.1).getD t.val 0 * (l.map Prod.snd).toArray.getD j 0) base := by
             intro k
@@ -983,9 +985,9 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
               getD_triple_0, getD_triple_1, getD_triple_2]
             rw [ef_mul_comm]
   obtain ⟨_, _, hp_eq, hsub_eq⟩ := hinv ls hls
-  unfold CertiFri.Stark.groupConstraint
-  have hfa : ((ls.map Prod.fst).toArray).foldl (CertiFri.Stark.coordMul 3 g3Tbl)
-      (CertiFri.Stark.coordOne 3) = (ls.foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0])).1 := by
+  unfold Cryptix.CertiFRI.Stark.groupConstraint
+  have hfa : ((ls.map Prod.fst).toArray).foldl (Cryptix.CertiFRI.Stark.coordMul 3 g3Tbl)
+      (Cryptix.CertiFRI.Stark.coordOne 3) = (ls.foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0])).1 := by
     rw [← Array.foldl_toList, List.toList_toArray]; exact hp_eq.symm
   have hsz : ((ls.map Prod.fst).toArray).size = ls.length := by simp
   rw [hfa, hsz]
@@ -993,8 +995,8 @@ private theorem logupRun_eq_groupConstraint (ls : List (Array EF × EF))
 
 private theorem deltaScaled_eq (beta gamma accPrev accNext : EF) (injNorm : F) :
     (Array.ofFn (n := 3) fun j : Fin 3 =>
-      ((CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (9 + j.val) 0 -
-        (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (6 + j.val) 0) *
+      ((Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (9 + j.val) 0 -
+        (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (6 + j.val) 0) *
         ExtensionOps.embed injNorm) =
     #[(GoldilocksExt3.embed accNext.c0 - GoldilocksExt3.embed accPrev.c0) * GoldilocksExt3.embed injNorm,
       (GoldilocksExt3.embed accNext.c1 - GoldilocksExt3.embed accPrev.c1) * GoldilocksExt3.embed injNorm,
@@ -1002,9 +1004,9 @@ private theorem deltaScaled_eq (beta gamma accPrev accNext : EF) (injNorm : F) :
   rw [ofFn3_eq]; rfl
 
 private theorem groupConstraint_empty (table m diff : Array EF) :
-    CertiFri.Stark.groupConstraint 3 table #[] m diff =
-      CertiFri.Stark.coordMul 3 table (CertiFri.Stark.coordOne 3) diff := by
-  unfold CertiFri.Stark.groupConstraint
+    Cryptix.CertiFRI.Stark.groupConstraint 3 table #[] m diff =
+      Cryptix.CertiFRI.Stark.coordMul 3 table (Cryptix.CertiFRI.Stark.coordOne 3) diff := by
+  unfold Cryptix.CertiFRI.Stark.groupConstraint
   simp
 
 private theorem array_foldl_oodFold_append (alpha init : EF) (a b : Array EF) :
@@ -1107,7 +1109,7 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
       some stOut) :
     let k := max 1 c.lookupGroupSize
     let groups := (c.lookups.size + (k - 1)) / k
-    let publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext
+    let publics := Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext
     let deltaScaled : Array EF := Array.ofFn (n := 3) fun j =>
       (publics.getD (9 + j.val) 0 - publics.getD (6 + j.val) 0) * ExtensionOps.embed injNorm
     let wrap : Array EF := Array.ofFn (n := 3) fun r =>
@@ -1116,8 +1118,8 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
     let diff : Array EF := Array.ofFn (n := 3) fun r =>
       (if g + 1 < groups then s2Cur.getD ((g + 1) * 3 + r.val) 0 else wrap.getD r.val 0)
         - s2Cur.getD (g * 3 + r.val) 0
-    let gc := CertiFri.Stark.groupConstraint 3 g3Tbl
-      (chunk.map (CertiFri.Stark.lookupMessage 3 g3Tbl
+    let gc := Cryptix.CertiFRI.Stark.groupConstraint 3 g3Tbl
+      (chunk.map (Cryptix.CertiFRI.Stark.lookupMessage 3 g3Tbl
         #[GoldilocksExt3.embed beta.c0, GoldilocksExt3.embed beta.c1, GoldilocksExt3.embed beta.c2]
         #[GoldilocksExt3.embed gamma.c0, GoldilocksExt3.embed gamma.c1, GoldilocksExt3.embed gamma.c2] vals))
       (chunk.map fun lk => vals.getD lk.multiplicity 0) diff
@@ -1153,10 +1155,10 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
   -- Helper: prefix `t ≤ len - 1` takes the `else` branch and matches `logupRunStep`
   let mcOf : Nat → Array EF × EF := fun j =>
     let lk := (c.lookups.getD j default).toCertiFri
-    (CertiFri.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals lk,
+    (Cryptix.CertiFRI.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals lk,
       vals.getD lk.multiplicity 0)
   have hmc_sz : ∀ j, (mcOf j).1.size = 3 := by
-    intro j; simp [mcOf, CertiFri.Stark.lookupMessage]
+    intro j; simp [mcOf, Cryptix.CertiFRI.Stark.lookupMessage]
   have hprefix_some : ∀ t, t ≤ len → ∃ stMid,
       (List.range' (g * k) t).foldlM (m := Option) stepFn
         (curComp, g, k, GoldilocksExt3.one, GoldilocksExt3.zero, GoldilocksExt3.zero,
@@ -1173,7 +1175,7 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
             GoldilocksExt3.zero, GoldilocksExt3.zero, GoldilocksExt3.zero) =
           some (curComp, g, k - t, p0, p1, p2, r0, r1, r2) ∧
         (#[p0, p1, p2], #[r0, r1, r2]) =
-          ((List.range' (g * k) t).map mcOf).foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0]) := by
+          ((List.range' (g * k) t).map mcOf).foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0]) := by
     intro t
     induction t with
     | zero =>
@@ -1283,7 +1285,7 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
             rw [hget]
         have hfull_run :
             (#[np.1, np.2.1, np.2.2], #[nr0, nr1, nr2]) =
-              ((List.range' (g * k) len).map mcOf).foldl logupRunStep (CertiFri.Stark.coordOne 3, #[0, 0, 0]) := by
+              ((List.range' (g * k) len).map mcOf).foldl logupRunStep (Cryptix.CertiFRI.Stark.coordOne 3, #[0, 0, 0]) := by
           rw [hsplit_all, List.map_append, List.map_cons, List.map_nil, List.foldl_append,
             List.foldl_cons, List.foldl_nil, ← hrun_pre]
           have hmc_eq : mcOf (g * k + (len - 1)) = (#[m0, m1, m2], mv) := by
@@ -1299,9 +1301,9 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
           rfl
         have hgc_eq : ∀ diff : Array EF, diff.size = 3 →
             vec3Sub (cMul3 #[np.1, np.2.1, np.2.2] diff) #[nr0, nr1, nr2] =
-              CertiFri.Stark.groupConstraint 3 g3Tbl
+              Cryptix.CertiFRI.Stark.groupConstraint 3 g3Tbl
                 ((c.toCertiFri.graph.lookups.extract (g * k) ((g + 1) * k)).map
-                  (CertiFri.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals))
+                  (Cryptix.CertiFRI.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals))
                 ((c.toCertiFri.graph.lookups.extract (g * k) ((g + 1) * k)).map
                   fun lk => vals.getD lk.multiplicity 0) diff := by
           intro diff hdiff
@@ -1313,7 +1315,7 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
           rw [← hfull_run] at hlr
           have hmap1 : (((List.range' (g * k) len).map mcOf).map Prod.fst).toArray =
               (c.toCertiFri.graph.lookups.extract (g * k) ((g + 1) * k)).map
-                (CertiFri.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals) := by
+                (Cryptix.CertiFRI.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals) := by
             apply Array.ext'
             rw [List.toList_toArray, Array.toList_map, hchunk_toList, List.map_map, List.map_map]
             rfl
@@ -1331,8 +1333,8 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
                else (Array.ofFn (n := 3) fun r' : Fin 3 =>
                  s2Next.getD r'.val 0 + isLast *
                    (Array.ofFn (n := 3) fun j : Fin 3 =>
-                     ((CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (9 + j.val) 0 -
-                      (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (6 + j.val) 0) *
+                     ((Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (9 + j.val) 0 -
+                      (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD (6 + j.val) 0) *
                        ExtensionOps.embed injNorm).getD r'.val 0).getD r.val 0) -
                 s2Cur.getD (gg * 3 + r.val) 0) =
             #[(if gg + 1 < groups then s2Cur.getD (3 * gg + 3) 0 else s2Next.getD 0 0 + isLast *
@@ -1416,19 +1418,19 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
           rfl
 
 /-- `oodComposition?` refines the α-folded composition of `graph.constraintValues ++ logupConstraintValues`
-in `CertiFri.Stark.circuitOk`. -/
+in `Cryptix.CertiFRI.Stark.circuitOk`. -/
 theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
     (beta gamma accPrev accNext isLast alpha : EF) (injNorm : F) {comp : EF}
     (h : oodComposition? c vals s2Cur s2Next beta gamma accPrev accNext isLast alpha injNorm = some comp) :
-    let publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext
+    let publics := Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext
     let deltaScaled : Array EF := Array.ofFn (n := 3) fun j =>
       (publics.getD (9 + j.val) 0 - publics.getD (6 + j.val) 0) * ExtensionOps.embed injNorm
     comp = (c.toCertiFri.graph.constraintValues vals ++
-      CertiFri.Stark.logupConstraintValues F c.toCertiFri.graph.lookups vals s2Cur s2Next
+      Cryptix.CertiFRI.Stark.logupConstraintValues F c.toCertiFri.graph.lookups vals s2Cur s2Next
         publics deltaScaled isLast c.toCertiFri.lookupGroupSize).foldl
       (fun folded v => folded * alpha + v) 0 := by
   dsimp only
-  set publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext with hpubdef
+  set publics := Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext with hpubdef
   set deltaScaled : Array EF := Array.ofFn (n := 3) fun j =>
     (publics.getD (9 + j.val) 0 - publics.getD (6 + j.val) 0) * ExtensionOps.embed injNorm
   let b0 := GoldilocksExt3.embed beta.c0
@@ -1463,7 +1465,7 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
     rw [hzloop] at h
     have hcomp0 : comp0 = (c.toCertiFri.graph.constraintValues vals).foldl
         (fun folded v => folded * alpha + v) 0 := by
-      unfold CertiFri.Stark.Graph.constraintValues SysCircuit.toCertiFri
+      unfold Cryptix.CertiFRI.Stark.Graph.constraintValues SysCircuit.toCertiFri
       dsimp only
       rw [← Array.foldl_toList, Array.toList_map, List.foldl_map]
       rw [← Array.forIn_toList] at hzloop
@@ -1495,7 +1497,7 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
       exact hgo c.zeros.toList GoldilocksExt3.zero hz'
     rw [array_foldl_oodFold_append, ← hcomp0]
     -- Part 2: LogUp constraints
-    unfold CertiFri.Stark.logupConstraintValues
+    unfold Cryptix.CertiFRI.Stark.logupConstraintValues
     simp only [ExtensionOps.degree, hpub_beta, hpub_gamma]
     by_cases hl0 : c.lookups.size = 0
     · -- Zero lookups branch
@@ -1508,9 +1510,9 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
       cases ht1 : s2Next[1]? with | none => simp [hs0, hs1, hs2, ht0, ht1] at h | some t1 =>
       cases ht2 : s2Next[2]? with | none => simp [hs0, hs1, hs2, ht0, ht1, ht2] at h | some t2 =>
       simp only [hs0, hs1, hs2, ht0, ht1, ht2, pure, Option.some.injEq] at h
-      have hgroups : CertiFri.Stark.lookupGroups c.toCertiFri.graph.lookups.size
+      have hgroups : Cryptix.CertiFRI.Stark.lookupGroups c.toCertiFri.graph.lookups.size
           c.toCertiFri.lookupGroupSize = 1 := by
-        unfold CertiFri.Stark.lookupGroups SysCircuit.toCertiFri
+        unfold Cryptix.CertiFRI.Stark.lookupGroups SysCircuit.toCertiFri
         simp only [Array.size_map, hl0, Nat.zero_add]
         have hkpos : 1 ≤ max (max 1 c.lookupGroupSize) 1 := by omega
         rw [Nat.div_eq_of_lt (by omega)]
@@ -1540,8 +1542,8 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
         · apply goldilocksExt3_toModel_injective
           simp only [GoldilocksExt3.toModel_add, GoldilocksExt3.toModel_sub, toModel_add', toModel_sub']
           ring
-      rw [hdiff_eq, show CertiFri.Stark.coordMul 3 (CertiFri.Stark.basisTable Goldilocks)
-          (CertiFri.Stark.coordOne 3) #[(t0.sub s0).add inj0, (t1.sub s1).add inj1, (t2.sub s2).add inj2] =
+      rw [hdiff_eq, show Cryptix.CertiFRI.Stark.coordMul 3 (Cryptix.CertiFRI.Stark.basisTable Goldilocks)
+          (Cryptix.CertiFRI.Stark.coordOne 3) #[(t0.sub s0).add inj0, (t1.sub s1).add inj1, (t2.sub s2).add inj2] =
           #[(t0.sub s0).add inj0, (t1.sub s1).add inj1, (t2.sub s2).add inj2] from cMul3_one_left rfl]
       rw [← h]
       rfl
@@ -1553,9 +1555,9 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
       have hkpos : 0 < k := by omega
       have hksym : max c.toCertiFri.lookupGroupSize 1 = k := by
         unfold SysCircuit.toCertiFri; dsimp only; omega
-      have hgroups : CertiFri.Stark.lookupGroups c.toCertiFri.graph.lookups.size
+      have hgroups : Cryptix.CertiFRI.Stark.lookupGroups c.toCertiFri.graph.lookups.size
           c.toCertiFri.lookupGroupSize = (c.lookups.size + (k - 1)) / k := by
-        unfold CertiFri.Stark.lookupGroups SysCircuit.toCertiFri
+        unfold Cryptix.CertiFRI.Stark.lookupGroups SysCircuit.toCertiFri
         simp only [Array.size_map]
         rw [← hk, show max k 1 = k by omega]
         have hge1 : 1 ≤ (c.lookups.size + (k - 1)) / k := by
@@ -1620,8 +1622,8 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
                  else (Array.ofFn (n := 3) fun r' =>
                    s2Next.getD r'.val 0 + isLast * deltaScaled.getD r'.val 0).getD r.val 0) -
                   s2Cur.getD (g * 3 + r.val) 0
-              out ++ CertiFri.Stark.groupConstraint 3 g3Tbl
-                (chunk.map (CertiFri.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals))
+              out ++ Cryptix.CertiFRI.Stark.groupConstraint 3 g3Tbl
+                (chunk.map (Cryptix.CertiFRI.Stark.lookupMessage 3 g3Tbl #[b0, b1, b2] #[g0, g1, g2] vals))
                 (chunk.map fun lk => vals.getD lk.multiplicity 0) diff) #[]).foldl
               (fun folded v => folded * alpha + v) comp0 ∧
             (m < groups →
@@ -1658,10 +1660,10 @@ theorem oodComposition?_refines (c : SysCircuit) (vals s2Cur s2Next : Array EF)
       obtain ⟨hfinal, _⟩ := hind groups (Nat.le_refl _) stF hfold_all
       rw [← hcomp_eq, hfinal]
 
-/-- `recombineQuotient?` refines `CertiFri.Stark.quotientValue`. -/
+/-- `recombineQuotient?` refines `Cryptix.CertiFRI.Stark.quotientValue`. -/
 theorem recombineQuotient?_refines (rawRow : Array EF) (expectedSlices : Nat) (zetaPowN : EF)
     {quot : EF} (h : recombineQuotient? rawRow expectedSlices zetaPowN = some quot) :
-    quot = CertiFri.Stark.quotientValue (F := F) expectedSlices zetaPowN rawRow := by
+    quot = Cryptix.CertiFRI.Stark.quotientValue (F := F) expectedSlices zetaPowN rawRow := by
   unfold recombineQuotient? at h
   by_cases hsz : (rawRow.size != 3 * expectedSlices) = true
   · simp [hsz] at h
@@ -1700,7 +1702,7 @@ theorem recombineQuotient?_refines (rawRow : Array EF) (expectedSlices : Nat) (z
       simp only [Option.bind_some, Option.some.injEq] at hmap
       have hslice_eq : ∀ (r : Nat) (c0 c1 c2 : EF),
           rawRow[3 * r]? = some c0 → rawRow[3 * r + 1]? = some c1 → rawRow[3 * r + 2]? = some c2 →
-          CertiFri.Stark.fromExtBasis F (rawRow.extract (r * 3) ((r + 1) * 3)) =
+          Cryptix.CertiFRI.Stark.fromExtBasis F (rawRow.extract (r * 3) ((r + 1) * 3)) =
             (c0.add (c1.mul unitX)).add (c2.mul unitX2) := by
         intro r c0 c1 c2 h0 h1 h2
         have hlt2 : 3 * r + 2 < rawRow.size := by
@@ -1725,7 +1727,7 @@ theorem recombineQuotient?_refines (rawRow : Array EF) (expectedSlices : Nat) (z
           have hmul : r * 3 = 3 * r := by omega
           have hlt2' : 2 < min ((r + 1) * 3) rawRow.size - 3 * r := by omega
           simp only [hmul, hlt2', ↓reduceIte, h2, Option.getD_some]
-        unfold CertiFri.Stark.fromExtBasis
+        unfold Cryptix.CertiFRI.Stark.fromExtBasis
         rw [hex_sz]
         simp only [List.range_succ, List.range_zero, List.foldl_append, List.foldl_cons, List.foldl_nil,
           he0, he1, he2, goldilocksExt3_basisElem_0, goldilocksExt3_basisElem_1, goldilocksExt3_basisElem_2]
@@ -1739,7 +1741,7 @@ theorem recombineQuotient?_refines (rawRow : Array EF) (expectedSlices : Nat) (z
       have hgo : ∀ (l : List Nat) (init res : EF × EF),
           l.foldlM (m := Option) step init = some res →
           res = l.foldl (fun (acc : EF × EF) i =>
-            (acc.1 + acc.2 * CertiFri.Stark.fromExtBasis F (rawRow.extract (i * 3) ((i + 1) * 3)),
+            (acc.1 + acc.2 * Cryptix.CertiFRI.Stark.fromExtBasis F (rawRow.extract (i * 3) ((i + 1) * 3)),
               acc.2 * zetaPowN)) init := by
         intro l
         induction l with
@@ -1762,7 +1764,112 @@ theorem recombineQuotient?_refines (rawRow : Array EF) (expectedSlices : Nat) (z
       rw [← hmap, hgo (List.range expectedSlices) (GoldilocksExt3.zero, GoldilocksExt3.one) stF hf]
       rfl
 
-/-- **`checkCircuitOod` refines `CertiFri.Stark.circuitOk`** (and certifies `ζ^(2^logDeg) ≠ 1`). -/
+private theorem circuitOk_eval_abstract {F EF : Type} [FieldOps F] [FieldOps EF]
+    [TwoAdicOps F] [ExtensionOps F EF]
+    (c : Cryptix.CertiFRI.Stark.Circuit F) (logDeg : Nat)
+    (beta gamma accPrev accNext alpha zeta : EF)
+    (prepArr mainArr s2Arr : Array (Array EF)) (quotRow : Array EF)
+    (prepCur prepNext mainCur mainNext s2Cur s2Next vals : Array EF)
+    (isFirst isLast isTrans invVan comp quot : EF)
+    (hprep0 : prepArr.getD 0 #[] = prepCur) (hprep1 : prepArr.getD 1 #[] = prepNext)
+    (hm0 : mainArr.getD 0 #[] = mainCur) (hm1 : mainArr.getD 1 #[] = mainNext)
+    (hs0 : s2Arr.getD 0 #[] = s2Cur) (hs1 : s2Arr.getD 1 #[] = s2Next)
+    (hsf : (Cryptix.CertiFRI.Stark.selectorsAt (F := F) logDeg zeta).isFirstRow = isFirst)
+    (hsl : (Cryptix.CertiFRI.Stark.selectorsAt (F := F) logDeg zeta).isLastRow = isLast)
+    (hst : (Cryptix.CertiFRI.Stark.selectorsAt (F := F) logDeg zeta).isTransition = isTrans)
+    (hsi : (Cryptix.CertiFRI.Stark.selectorsAt (F := F) logDeg zeta).invVanishing = invVan)
+    (hsw : c.graph.sweep
+      { preprocessed := prepCur, preprocessedNext := prepNext,
+        main := mainCur, mainNext := mainNext, stage2 := s2Cur, stage2Next := s2Next,
+        publics := Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext,
+        isFirstRow := isFirst, isLastRow := isLast, isTransition := isTrans } = vals)
+    (hcomp :
+      (c.graph.constraintValues vals ++
+        Cryptix.CertiFRI.Stark.logupConstraintValues F c.graph.lookups vals s2Cur s2Next
+          (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext)
+          (Array.ofFn (n := ExtensionOps.degree (F := F) (EF := EF)) fun j =>
+            ((Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (3 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0 -
+              (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (2 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0) *
+              ExtensionOps.embed
+                (Cryptix.CertiFRI.fieldOfNat (2 ^ logDeg) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹)
+          isLast c.lookupGroupSize).foldl
+        (fun folded v => folded * alpha + v) 0 = comp)
+    (hq : Cryptix.CertiFRI.Stark.quotientValue (F := F) c.quotientDegree
+      (Cryptix.CertiFRI.fieldPowTwo zeta logDeg) quotRow = quot) :
+    Cryptix.CertiFRI.Stark.circuitOk c logDeg beta gamma accPrev accNext alpha zeta
+      prepArr mainArr s2Arr quotRow = (comp * invVan == quot) := by
+  unfold Cryptix.CertiFRI.Stark.circuitOk
+  rw [hprep0, hprep1, hm0, hm1, hs0, hs1]
+  dsimp only
+  rw [hsf, hsl, hst, hsw, hcomp, hsi, hq]
+
+private theorem checkCircuitOod_true_inv (c : SysCircuit) (logDeg : Nat)
+    (prepCur prepNext mainCur mainNext s2Cur s2Next quotRow : Array EF)
+    (beta gamma accPrev accNext alpha zeta : EF)
+    (h : checkCircuitOod c logDeg prepCur prepNext mainCur mainNext s2Cur s2Next quotRow
+      beta gamma accPrev accNext alpha zeta = true) :
+    ∃ (isFirst isLast isTrans invVan : EF) (vals : Array EF) (comp quot : EF),
+      traceSelectors? zeta logDeg = some (isFirst, isLast, isTrans, invVan) ∧
+      sweepGraph? c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
+        #[GoldilocksExt3.embed beta.c0, GoldilocksExt3.embed beta.c1, GoldilocksExt3.embed beta.c2,
+          GoldilocksExt3.embed gamma.c0, GoldilocksExt3.embed gamma.c1, GoldilocksExt3.embed gamma.c2,
+          GoldilocksExt3.embed accPrev.c0, GoldilocksExt3.embed accPrev.c1, GoldilocksExt3.embed accPrev.c2,
+          GoldilocksExt3.embed accNext.c0, GoldilocksExt3.embed accNext.c1, GoldilocksExt3.embed accNext.c2]
+        isFirst isLast isTrans = some vals ∧
+      oodComposition? c vals s2Cur s2Next beta gamma accPrev accNext isLast alpha
+        ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator logDeg)).inv = some comp ∧
+      recombineQuotient? quotRow c.quotientDegree (efPow2 zeta logDeg) = some quot ∧
+      (comp.mul invVan == quot) = true := by
+  have h_abs : ∀ {p : Prop} [Decidable p] {b : Bool}, (if p then false else b) = true → b = true := by
+    intro p _ b hh
+    by_cases hp : p
+    · rw [ite_eq_left hp] at hh; exact absurd hh Bool.false_ne_true
+    · rw [ite_eq_right hp] at hh; exact hh
+  have h_opt_all : ∀ (P : EF → EF → EF → Bool) (F_s : Option (EF × EF × EF × EF))
+      (F_w : EF → EF → EF → Option (Array EF))
+      (F_o : Array EF → EF → Option EF)
+      (F_q : Option EF),
+      (match F_s with
+        | none => false
+        | some (isFirst, isLast, isTrans, invVan) =>
+          match F_w isFirst isLast isTrans with
+          | none => false
+          | some vals =>
+            match F_o vals isLast with
+            | none => false
+            | some comp =>
+              match F_q with
+              | none => false
+              | some quot => P comp invVan quot) = true →
+      ∃ isFirst isLast isTrans invVan vals comp quot,
+        F_s = some (isFirst, isLast, isTrans, invVan) ∧
+        F_w isFirst isLast isTrans = some vals ∧
+        F_o vals isLast = some comp ∧
+        F_q = some quot ∧
+        P comp invVan quot = true := by
+    intro P F_s F_w F_o F_q hh
+    cases F_s with
+    | none => exact absurd hh Bool.false_ne_true
+    | some s =>
+      rcases s with ⟨isFirst, isLast, isTrans, invVan⟩
+      cases h1 : F_w isFirst isLast isTrans with
+      | none => simp only [h1] at hh; exact absurd hh Bool.false_ne_true
+      | some vals =>
+        simp only [h1] at hh
+        cases h2 : F_o vals isLast with
+        | none => simp only [h2] at hh; exact absurd hh Bool.false_ne_true
+        | some comp =>
+          simp only [h2] at hh
+          cases F_q with
+          | none => exact absurd hh Bool.false_ne_true
+          | some quot =>
+            exact ⟨isFirst, isLast, isTrans, invVan, vals, comp, quot, rfl, h1, h2, rfl, hh⟩
+  unfold checkCircuitOod at h
+  exact h_opt_all (fun a b d => a.mul b == d) _ _ _ _ (h_abs (h_abs (h_abs (h_abs (h_abs h)))))
+
+/-- **`checkCircuitOod` refines `Cryptix.CertiFRI.Stark.circuitOk`** (and certifies `ζ^(2^logDeg) ≠ 1`). -/
 theorem checkCircuitOod_refines_circuitOk (c : SysCircuit) (logDeg : Nat)
     (prepCur prepNext mainCur mainNext s2Cur s2Next quotRow : Array EF)
     (beta gamma accPrev accNext alpha zeta : EF)
@@ -1773,97 +1880,59 @@ theorem checkCircuitOod_refines_circuitOk (c : SysCircuit) (logDeg : Nat)
     (hs0 : s2Arr.getD 0 #[] = s2Cur) (hs1 : s2Arr.getD 1 #[] = s2Next)
     (h : checkCircuitOod c logDeg prepCur prepNext mainCur mainNext s2Cur s2Next quotRow
       beta gamma accPrev accNext alpha zeta = true) :
-    !(CertiFri.fieldPowTwo zeta logDeg == 1) = true ∧
-      CertiFri.Stark.circuitOk c.toCertiFri logDeg beta gamma accPrev accNext alpha zeta
+    !(Cryptix.CertiFRI.fieldPowTwo zeta logDeg == 1) = true ∧
+      Cryptix.CertiFRI.Stark.circuitOk c.toCertiFri logDeg beta gamma accPrev accNext alpha zeta
         prepArr mainArr s2Arr quotRow = true := by
-  unfold checkCircuitOod at h
-  dsimp only at h
-  by_cases h1 : logDeg ≥ 32
-  · simp [h1] at h
-  simp only [h1, ↓reduceIte] at h
-  by_cases h2 : (c.preprocessedHeight != 0 && (1 <<< logDeg != c.preprocessedHeight)) = true
-  · simp [h2] at h
-  simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h3 : (mainCur.size != c.mainWidth || mainNext.size != c.mainWidth) = true
-  · simp [h3] at h
-  simp only [h3, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h4 : (s2Cur.size != c.stage2Width || s2Next.size != c.stage2Width) = true
-  · simp [h4] at h
-  simp only [h4, Bool.false_eq_true, ↓reduceIte] at h
-  by_cases h5 : (prepCur.size != c.preprocessedWidth || prepNext.size != c.preprocessedWidth) = true
-  · simp [h5] at h
-  simp only [h5, Bool.false_eq_true, ↓reduceIte] at h
-  cases hsel : traceSelectors? zeta logDeg with
-  | none => simp [hsel] at h
-  | some sels =>
-    obtain ⟨isFirst, isLast, isTrans, invVan⟩ := sels
-    rw [hsel] at h
-    dsimp only at h
-    obtain ⟨_, hne1, hsf, hsl, hst, hsi⟩ := traceSelectors?_refines hsel
-    cases hsw : sweepGraph? c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
-        #[GoldilocksExt3.embed beta.c0, GoldilocksExt3.embed beta.c1, GoldilocksExt3.embed beta.c2,
-          GoldilocksExt3.embed gamma.c0, GoldilocksExt3.embed gamma.c1, GoldilocksExt3.embed gamma.c2,
-          GoldilocksExt3.embed accPrev.c0, GoldilocksExt3.embed accPrev.c1, GoldilocksExt3.embed accPrev.c2,
-          GoldilocksExt3.embed accNext.c0, GoldilocksExt3.embed accNext.c1, GoldilocksExt3.embed accNext.c2]
-        isFirst isLast isTrans with
-    | none => rw [hsw] at h; cases h
-    | some vals =>
-      rw [hsw] at h
-      dsimp only at h
-      cases hood : oodComposition? c vals s2Cur s2Next beta gamma accPrev accNext isLast alpha
-          ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator logDeg)).inv with
-      | none => rw [hood] at h; cases h
-      | some comp =>
-        rw [hood] at h
-        dsimp only at h
-        cases hq : recombineQuotient? quotRow c.quotientDegree (efPow2 zeta logDeg) with
-        | none => rw [hq] at h; cases h
-        | some quot =>
-          rw [hq] at h
-          dsimp only at h
-          refine ⟨hne1, ?_⟩
-          unfold CertiFri.Stark.circuitOk
-          have hsw_ref := sweepGraph?_refines c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
-            (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext) isFirst isLast isTrans hsw
-          have hpow : (1 <<< logDeg : Nat) = 2 ^ logDeg := by
-            rw [Nat.shiftLeft_eq, Nat.one_mul]
-          have hinj_eq :
-              ((CertiFri.fieldOfNat (2 ^ logDeg) : F) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹ =
-              ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator (F := F) logDeg)).inv := by
-            rw [hpow, goldilocks_fieldOfNat_eq_ofNat]; rfl
-          have hood_ref := oodComposition?_refines c vals s2Cur s2Next beta gamma accPrev accNext
-            isLast alpha _ hood
-          have hq_ref := recombineQuotient?_refines quotRow c.quotientDegree (efPow2 zeta logDeg) hq
-          dsimp only at hsw_ref hood_ref ⊢
-          rw [hprep0, hprep1, hm0, hm1, hs0, hs1]
-          have hview_sweep : c.toCertiFri.graph.sweep
-              { preprocessed := prepCur, preprocessedNext := prepNext,
-                main := mainCur, mainNext := mainNext,
-                stage2 := s2Cur, stage2Next := s2Next,
-                publics := CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext,
-                isFirstRow := (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isFirstRow,
-                isLastRow := (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isLastRow,
-                isTransition := (CertiFri.Stark.selectorsAt (F := F) logDeg zeta).isTransition } = vals := by
-            rw [← hsf, ← hsl, ← hst]
-            unfold CertiFri.Stark.Graph.sweep SysCircuit.toCertiFri
-            dsimp only
-            exact hsw_ref.symm
-          rw [hview_sweep, hinj_eq, ← hsl]
-          have hcomp_eq : (c.toCertiFri.graph.constraintValues vals ++
-              CertiFri.Stark.logupConstraintValues F c.toCertiFri.graph.lookups vals
-                s2Cur s2Next
-                (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext)
-                (Array.ofFn (n := ExtensionOps.degree (F := F) (EF := EF)) fun j =>
-                  ((CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
-                      (3 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0 -
-                    (CertiFri.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
-                      (2 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0) *
-                    ExtensionOps.embed ((Goldilocks.ofNat (1 <<< logDeg)).mul
-                      (TwoAdicOps.twoAdicGenerator logDeg)).inv)
-                isLast c.toCertiFri.lookupGroupSize).foldl
-              (fun folded v => folded * alpha + v) 0 = comp := hood_ref.symm
-          rw [hcomp_eq, ← hsi, sysCircuit_toCertiFri_quotientDegree, ← efPow2_eq_fieldPowTwo, ← hq_ref]
-          exact h
+  have h_inv := checkCircuitOod_true_inv c logDeg prepCur prepNext mainCur mainNext s2Cur s2Next quotRow beta gamma accPrev accNext alpha zeta h
+  obtain ⟨isFirst, isLast, isTrans, invVan, vals, comp, quot, hsel, hsw, hood, hq, heq⟩ := h_inv
+  obtain ⟨_, hne1, hsf, hsl, hst, hsi⟩ := traceSelectors?_refines hsel
+  have hsw_ref := sweepGraph?_refines c.nodes prepCur prepNext mainCur mainNext s2Cur s2Next
+    (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext) isFirst isLast isTrans hsw
+  have hpow : (1 <<< logDeg : Nat) = 2 ^ logDeg := by
+    rw [Nat.shiftLeft_eq, Nat.one_mul]
+  have hinj_eq :
+      ((Cryptix.CertiFRI.fieldOfNat (2 ^ logDeg) : F) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹ =
+      ((Goldilocks.ofNat (1 <<< logDeg)).mul (TwoAdicOps.twoAdicGenerator (F := F) logDeg)).inv := by
+    rw [hpow, goldilocks_fieldOfNat_eq_ofNat]; rfl
+  have hood_ref := oodComposition?_refines c vals s2Cur s2Next beta gamma accPrev accNext
+    isLast alpha _ hood
+  have hq_ref := recombineQuotient?_refines quotRow c.quotientDegree (efPow2 zeta logDeg) hq
+  dsimp only at hsw_ref hood_ref
+  have hsw_arg : c.toCertiFri.graph.sweep
+      { preprocessed := prepCur, preprocessedNext := prepNext,
+        main := mainCur, mainNext := mainNext, stage2 := s2Cur, stage2Next := s2Next,
+        publics := Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext,
+        isFirstRow := isFirst, isLastRow := isLast, isTransition := isTrans } = vals := by
+    unfold Cryptix.CertiFRI.Stark.Graph.sweep SysCircuit.toCertiFri
+    dsimp only
+    exact hsw_ref.symm
+  have hcomp_arg :
+      (c.toCertiFri.graph.constraintValues vals ++
+        Cryptix.CertiFRI.Stark.logupConstraintValues F c.toCertiFri.graph.lookups vals s2Cur s2Next
+          (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext)
+          (Array.ofFn (n := ExtensionOps.degree (F := F) (EF := EF)) fun j =>
+            ((Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (3 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0 -
+              (Cryptix.CertiFRI.Stark.lookupPublics (F := F) beta gamma accPrev accNext).getD
+                (2 * ExtensionOps.degree (F := F) (EF := EF) + j.val) 0) *
+              ExtensionOps.embed
+                (Cryptix.CertiFRI.fieldOfNat (2 ^ logDeg) * TwoAdicOps.twoAdicGenerator (F := F) logDeg)⁻¹)
+          isLast c.toCertiFri.lookupGroupSize).foldl
+        (fun folded v => folded * alpha + v) 0 = comp := by
+    rw [hinj_eq]
+    exact hood_ref.symm
+  have hq_arg :
+      Cryptix.CertiFRI.Stark.quotientValue (F := F) c.toCertiFri.quotientDegree
+        (Cryptix.CertiFRI.fieldPowTwo zeta logDeg) quotRow = quot := by
+    rw [sysCircuit_toCertiFri_quotientDegree, ← efPow2_eq_fieldPowTwo]
+    exact hq_ref.symm
+  refine ⟨hne1, ?_⟩
+  have h0 := circuitOk_eval_abstract (F := F) (EF := EF) c.toCertiFri logDeg
+    beta gamma accPrev accNext alpha zeta prepArr mainArr s2Arr quotRow
+    prepCur prepNext mainCur mainNext s2Cur s2Next vals isFirst isLast isTrans invVan comp quot
+    hprep0 hprep1 hm0 hm1 hs0 hs1 hsf.symm hsl.symm hst.symm hsi.symm
+    hsw_arg hcomp_arg hq_arg
+  exact h0.trans heq
 
 end CircuitOodRefinement
 

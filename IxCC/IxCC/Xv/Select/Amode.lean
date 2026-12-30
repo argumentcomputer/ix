@@ -108,7 +108,7 @@ single-use, unconsumed assignment of this block contributing address
 arithmetic, if the sum still encodes: the new sum and the statement. -/
 def foldOne (l : Lin) (used : List Nat) : List (Base VReg × Nat) → SelM (Option (Lin × Nat))
   | [] => pure none
-  | (t, m) :: rest => do
+  | (t, _m) :: rest => do
       let attempt : SelM (Option (Lin × Nat)) := do
         let .r x := t | return none
         unless ← singleUse x do return none

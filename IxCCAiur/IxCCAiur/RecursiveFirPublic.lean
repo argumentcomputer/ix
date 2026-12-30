@@ -1,4 +1,6 @@
 import IxCCAiur.RecursiveFirLayout
+import IxCCAiur.CompressionIntrinsicsProof
+import IxCCAiur.KernelPrimSpec
 
 /-! # Checked public entry of the recursive verifier over FIR inputs -/
 

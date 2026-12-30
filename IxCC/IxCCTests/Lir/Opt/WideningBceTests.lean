@@ -3,6 +3,7 @@ import IxCC.Lir.Opt.TagUnswitch
 import IxCC.Lir.Opt.Check
 import IxCC.Lir.WellFormed
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # End-to-End Tests: Validated Load/Store Widening, Masked/Variable-Step/Fuel BCE, and `stripMine4Program` in `Lir.Opt.run`
@@ -20,6 +21,8 @@ Exercises every pass and validation rule added on top of `Lir.Opt`:
 5. `Unroll.stripMine4Program` wired directly into `Lir.Opt.run`, checking 4-lane straight-line
    emission, `Program.wellFormed`, and bit-exact `Lir.eval` parity on boundary trip counts.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Lir.Opt.WideningBceTests
 
@@ -100,7 +103,7 @@ private def fnLoadW16 : Func :=
       term := .ret [.v 4]
     }] }
 
-#guard
+private def _guard_1 (_ : Unit) : Bool :=
   let g := gvnFunc fnLoadW16
   let p : Program := { funcs := #[fnLoadW16], main := 0 }
   let q := Lir.Opt.run p
@@ -136,7 +139,7 @@ private def fnLoadW32AddXor : Func :=
       term := .ret [.v 12]
     }] }
 
-#guard
+private def _guard_2 (_ : Unit) : Bool :=
   let g := gvnFunc fnLoadW32AddXor
   let p : Program := { funcs := #[fnLoadW32AddXor], main := 0 }
   let q := Lir.Opt.run p
@@ -181,7 +184,7 @@ private def fnLoadW64Permuted : Func :=
       term := .ret [.v 36]
     }] }
 
-#guard
+private def _guard_3 (_ : Unit) : Bool :=
   let g := gvnFunc fnLoadW64Permuted
   let p : Program := { funcs := #[fnLoadW64Permuted], main := 0 }
   let q := Lir.Opt.run p
@@ -209,7 +212,7 @@ private def fnLoadAcrossStore : Func :=
       term := .ret [.v 5]
     }] }
 
-#guard
+private def _guard_4 (_ : Unit) : Bool :=
   let g := gvnFunc fnLoadAcrossStore
   let p : Program := { funcs := #[fnLoadAcrossStore], main := 0 }
   let q := Lir.Opt.run p
@@ -240,7 +243,7 @@ private def fnStoreW32WithPostLoad : Func :=
       term := .ret [.v 6]
     }] }
 
-#guard
+private def _guard_5 (_ : Unit) : Bool :=
   let g := gvnFunc fnStoreW32WithPostLoad
   let p : Program := { funcs := #[fnStoreW32WithPostLoad], main := 0 }
   let q := Lir.Opt.run p
@@ -280,7 +283,7 @@ private def fnStoreW64 : Func :=
       term := .ret [.imm 0]
     }] }
 
-#guard
+private def _guard_6 (_ : Unit) : Bool :=
   let g := gvnFunc fnStoreW64
   let p : Program := { funcs := #[fnStoreW64], main := 0 }
   let q := Lir.Opt.run p
@@ -308,7 +311,7 @@ private def fnStoreW32Const : Func :=
       term := .ret [.imm 1]
     }] }
 
-#guard
+private def _guard_7 (_ : Unit) : Bool :=
   let g := gvnFunc fnStoreW32Const
   let p : Program := { funcs := #[fnStoreW32Const], main := 0 }
   let q := Lir.Opt.run p
@@ -348,7 +351,7 @@ private def fnLoadXorStoreW32 : Func :=
       term := .ret [.v 12]
     }] }
 
-#guard
+private def _guard_8 (_ : Unit) : Bool :=
   let g := gvnFunc fnLoadXorStoreW32
   let p : Program := { funcs := #[fnLoadXorStoreW32], main := 0 }
   let q := Lir.Opt.run p
@@ -363,7 +366,7 @@ private def fnLoadXorStoreW32 : Func :=
 
 /-! ## 3. Direct Checker Tests for `and_ult_trans`, `ultAddBound`, and `ultSubBound` -/
 
-#guard
+private def _guard_9 (_ : Unit) : Bool :=
   -- `and_ult_trans` (raw): `m < hi ⇒ (x &&& m) < hi`
   let f : PFact := { cond := .ult, width := .w64, lhs := .reg 1, rhs := .reg 2, result := true }
   condFromFactsEx [f] .ult .w64 (.bin .and .w64 (.reg 0) (.reg 1)) (.reg 2) == some true &&
@@ -418,7 +421,7 @@ private def fnMaskedLoop : Func :=
       { params := [], body := #[], term := .trap, cold := true }
     ] }
 
-#guard
+private def _guard_10 (_ : Unit) : Bool :=
   let g := TagUnswitch.unswitchFunc fnMaskedLoop
   let p : Program := { funcs := #[fnMaskedLoop], main := 0 }
   let q := Lir.Opt.run p
@@ -469,7 +472,7 @@ private def fnVarStepTaggedLoop : Func :=
       { params := [], body := #[], term := .trap, cold := true }
     ] }
 
-#guard
+private def _guard_11 (_ : Unit) : Bool :=
   let g := TagUnswitch.unswitchFunc fnVarStepTaggedLoop
   let p : Program := { funcs := #[fnVarStepTaggedLoop], main := 0 }
   let q := Lir.Opt.run p
@@ -525,7 +528,7 @@ private def fnFuelSubLoop : Func :=
       { params := [], body := #[], term := .ret [.v 11], cold := true }
     ] }
 
-#guard
+private def _guard_12 (_ : Unit) : Bool :=
   let g := TagUnswitch.unswitchFunc fnFuelSubLoop
   let p : Program := { funcs := #[fnFuelSubLoop], main := 0 }
   let q := Lir.Opt.run p
@@ -565,7 +568,7 @@ private def fnVecXorLoop : Func :=
       { params := [], body := #[], term := .ret [.imm 0] }
     ] }
 
-#guard
+private def _guard_13 (_ : Unit) : Bool :=
   let p : Program := { funcs := #[fnVecXorLoop], main := 0 }
   let q := Lir.Opt.run p
   let qF := q.funcs[0]!
@@ -589,5 +592,24 @@ private def fnVecXorLoop : Func :=
   -- Overlapping buffers (`dst = src + 4`) exercises guarded scalar fallback!
   evalMemU32s p [srcBase + 4, srcBase, 10] mem srcBase 12 ==
     evalMemU32s q [srcBase + 4, srcBase, 10] mem srcBase 12
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Lir.Opt.WideningBceTests"
+  r.check "L103" (_guard_1 ())
+  r.check "L139" (_guard_2 ())
+  r.check "L184" (_guard_3 ())
+  r.check "L212" (_guard_4 ())
+  r.check "L243" (_guard_5 ())
+  r.check "L283" (_guard_6 ())
+  r.check "L311" (_guard_7 ())
+  r.check "L351" (_guard_8 ())
+  r.check "L366" (_guard_9 ())
+  r.check "L421" (_guard_10 ())
+  r.check "L472" (_guard_11 ())
+  r.check "L528" (_guard_12 ())
+  r.check "L568" (_guard_13 ())
+  r.finish
 
 end IxCCTests.Lir.Opt.WideningBceTests

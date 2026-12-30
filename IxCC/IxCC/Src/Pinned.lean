@@ -42,7 +42,9 @@ namespace IxCC.Src.Pinned
 
 open IxCC.Ixon
 
-def addr (hex : String) : Ixon.Address := (Ixon.Address.fromString hex).getD default
+def addr (hex : String) : Ixon.Address :=
+  let h128 := if hex.length == 64 then String.ofList (List.replicate 64 '0') ++ hex else hex
+  (Ixon.Address.fromString h128).getD default
 
 /-- Primitive operations, keyed by their `primitives.tsv` name. -/
 def primRows : List (PrimOp × String × String) :=
@@ -124,13 +126,28 @@ def opaqueByValueRows : List (String × String) :=
 /-- Additional safe opaque-by-value pins outside `src-tables.tsv`:
 - `String.Internal.append`, whose kernel value is `fun _ _ => ""` and which every
   `panic!` / `mkPanicMessageWithDecl` closure reaches in Lean 4.34.1.
-- `mixHash`, `String.hash`, and `System.Platform.getNumBits`, safe Lean `Init` opaques
-  reached by `Std.HashSet` (e.g., `Ix.Kernel.evidenceLocal`). -/
+- `String.Internal.length`, `String.Internal.isEmpty`, and `String.Internal.foldl`
+  (Lean `v4.37.1` 64-byte `B2M16`), safe level-monomorphic `Init` opaques whose kernel
+  values are `Inhabited.default` (matching `String.Internal.append`).
+- `mixHash`, `String.hash`, `System.Platform.getNumBits`, and `Lean.opaqueId`
+  (pure total polymorphic identity `fun {α} a => a`, reached by `Init` well-founded
+  termination proofs such as `Array.qsort` / `List.merge`). -/
 def dr4OpaqueByValuePins : List Nat :=
-  [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f, -- String.Internal.append
-    0x20611cd4484cefd4bd83be6d6a592933f39e93173815c2d369ac13d54cfe5643, -- mixHash
-    0xdf7451bf3a9e80699913cc2b5eb3d44addbd7ed2a22e468bcd3513a21e070012, -- String.hash
-    0xe8b0ce9336fdebfe436dc9ef0bf8141a137dce0533ef15d544295567fcae2054 ] -- System.Platform.getNumBits
+  [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f, -- String.Internal.append (v4.34.1)
+    0xb22039bbf290cf94f4e556b4f5c5b4c3f3e4038b1620bf198ed972af93a7304a, -- String.Internal.append (v4.37.1)
+    0x20611cd4484cefd4bd83be6d6a592933f39e93173815c2d369ac13d54cfe5643, -- mixHash (v4.34.1)
+    0x716aa08e8979d86e2ccc776102829cd5e042db0af71e09beacbe4c1b6d64710b, -- mixHash (v4.37.1)
+    0xdf7451bf3a9e80699913cc2b5eb3d44addbd7ed2a22e468bcd3513a21e070012, -- String.hash (v4.34.1)
+    0xb3c02a5df202bf12ec14c66273d99d5f208966053305a20d8a6efae5a117271b, -- String.hash (v4.37.1)
+    0xe8b0ce9336fdebfe436dc9ef0bf8141a137dce0533ef15d544295567fcae2054, -- System.Platform.getNumBits
+    0x0b72afff01acab451f840f0e93396f85924a961296cc8bbad6214b9b0f2b8b6c56dd131e5c7f640bec974d0cfc3b7ebc89de5b136d90aae284e8d49d91a213c1, -- String.Internal.append (v4.37.1 B2M16)
+    0xde11e317b2ebe5672928f65914cc4349d45b10843228208719dbe43c1c57826713d7f8f5032af7c133d431981872d83efd75c036e628bbdbfc762947341f70f, -- String.Internal.length (v4.37.1 B2M16)
+    0xc2d1e36e1fa227bb720ef34a2d3b032c7a064ac709d47582c3f2828054e4b19f55f5358f17a9c380a493a0e2aa45538e433641d07794756f8356ee1143931a6, -- String.Internal.isEmpty (v4.37.1 B2M16)
+    0x4bac9733ac22cb92a40766ac23a9adffd684edd3280f5b27862adbf58c1aa490995d1086bfa523aaed77de1d684c9cc64fa0e734bb6a991fea39c3a5d88f3c1f, -- String.Internal.foldl (v4.37.1 B2M16)
+    0xd0aa9e0d140fbf727354ef9fdec720e12b72e31ee4682027db883ca00392ad62d8be46dc8bd430d75471145e9b2f21775e1a234db2e8bc9e554488cde92247c6, -- mixHash (v4.37.1 B2M16)
+    0x15ae467357746b1c5a42170c0718bf30d6e0ce62afe59ec1752a6e4ebc568cb7018bf94bb246057c1d146467ef352b5cc0c5ea70c74c1c7c723cb9f3f242fe88, -- String.hash (v4.37.1 B2M16)
+    0x65c896c249bb727b19d85e87f1ef0a369ec80a374aaaec40f050706edd9b96ec2e8e6363f8dcada83d8458ad3d2e44da21f1dc77a262f70ad35752bd96cca1f0, -- System.Platform.getNumBits (v4.37.1 B2M16)
+    0x6d34811628ccc98896bfb8f0338b8920c7f7324299d7e45ba7947e87cb8ef16e13d6bda182e3ee8cbce962101134c409f6c04050b77afd6956cf915e8e386f43 ] -- Lean.opaqueId (v4.37.1 B2M16)
 
 /-- `word-type`, `word-ctor`, `word-part` and `word` rows of `src-tables.tsv` (stage W1): kind,
 name and address. The words' constants have no kernel role, so ingress always takes these. -/
@@ -312,20 +329,13 @@ The recheck path compares addresses with pins, and the kernel has no byte
 literals and parses no hex strings cheaply (D17), so a pin is a 256-bit
 number: an address's bytes read big-endian. -/
 
-/-- An address as a 256-bit number, its bytes read big-endian. -/
+/-- An address as a 512-bit number, its bytes read big-endian. -/
 def addrNat (a : Ixon.Address) : Nat := a.hash.data.toList.foldl (fun n b => n * 256 + b.toNat) 0
 
-/-- The address whose number is `n` (`n < 2 ^ 256`): its 32 bytes, big-endian. -/
+/-- The address whose number is `n` (`n < 2 ^ 512`): its 64 bytes, big-endian. -/
 def addrOfNat (n : Nat) : Ixon.Address :=
-  Ixon.Address.ofFn fun i => UInt8.ofNat (n / 256 ^ (31 - i.val) % 256)
+  Ixon.Address.ofFn fun i => UInt8.ofNat (n / 256 ^ (63 - i.val) % 256)
 
-#guard PrimOp.all.all fun op =>
-  (Pins.fixed.prim? op).map addrOfNat == some (primAddr op)
-#guard [Pins.fixed.nat, Pins.fixed.natZero, Pins.fixed.natSucc, Pins.fixed.natRec,
-    Pins.fixed.bool, Pins.fixed.boolTrue, Pins.fixed.boolFalse, Pins.fixed.eq,
-    Pins.fixed.decIsFalse, Pins.fixed.decIsTrue] ==
-  ["Nat", "Nat.zero", "Nat.succ", "Nat.rec", "Bool", "Bool.true", "Bool.false", "Eq",
-    "Decidable.isFalse", "Decidable.isTrue"].map (some ∘ addrNat ∘ constAddr)
 /-- The `lazy` rows as the recheck path reads them: each row's address as a
 256-bit number and its by-name arity. -/
 def lazyPins : List (Nat × Nat) :=
@@ -360,22 +370,103 @@ def lazyPins : List (Nat × Nat) :=
     (0xa5fdd2b9dda72494da8456a3f5238df464d4c31b508f7d9f63d19b9f660a64f9, 2), -- Bool.or
     (0xce948c1b65e29bed8a29906edf2c590ba1437fdeb0f05c56a440f04bdf6b7389, 2) ] -- Bool.and
 
-#guard lazyRows.map (fun (_, hex, arity) => (addrNat (addr hex), arity)) == lazyPins
-#guard opaqueByValueRows.map (addrNat ∘ addr ∘ (·.2)) == Pins.fixed.opaqueByValue
-#guard stdAxiomRows.map (addrNat ∘ addr ∘ (·.2)) == Pins.fixed.stdAxioms
+/-- Companion Lean `v4.37.1` `lazy` rows whose content hashes drifted from `v4.34.1`.
+Kept separate from `lazyRows`/`lazyPins` so committed `v4.34.1` `src-tables.tsv` checks stay
+intact until Wave 5B's atomic refreeze. -/
+def lazyRowsV437 : List (String × String × Nat) :=
+  [ ("Decidable.byCases", "0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86", 5),
+    ("Ordering.then", "61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7", 2),
+    ("dite", "e373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d", 5),
+    ("instDecidableAnd", "d959a68ba30a352ac86fbd89b6b19ce3a115ded16f7af969cff37cf2db7f396d", 4),
+    ("instDecidableForall", "25990790fcaad188bd2dd23dabc7a9c22e065b408a0e3dd0f4eb09e9d9645366", 4),
+    ("instDecidableIte", "ed96c701835434ca0d78886938248f9c08e59ae6f2a853b4326540ea92e3cf47", 6),
+    ("instDecidableOr", "5a20f3acf5cb81888b5044ef7e0ccd1a65a786b404687d89c4ca30dcb90e5f09", 4),
+    ("ite", "62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0", 5) ]
+
+def lazyPinsV437 : List (Nat × Nat) :=
+  [ (0x0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86, 5), -- Decidable.byCases
+    (0x61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7, 2), -- Ordering.then
+    (0xe373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d, 5), -- dite
+    (0xd959a68ba30a352ac86fbd89b6b19ce3a115ded16f7af969cff37cf2db7f396d, 4), -- instDecidableAnd
+    (0x25990790fcaad188bd2dd23dabc7a9c22e065b408a0e3dd0f4eb09e9d9645366, 4), -- instDecidableForall
+    (0xed96c701835434ca0d78886938248f9c08e59ae6f2a853b4326540ea92e3cf47, 6), -- instDecidableIte
+    (0x5a20f3acf5cb81888b5044ef7e0ccd1a65a786b404687d89c4ca30dcb90e5f09, 4), -- instDecidableOr
+    (0x62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0, 5) ] -- ite
+
+/-- Companion 64-byte `B2M16` Lean `v4.37.1` `lazy` rows. -/
+def lazyRowsV437B2M16 : List (String × String × Nat) :=
+  [ ("Bool.Internal.and", "c2a968efbc5916eb78edf721e923620779b2d24992013672f3cacf4cb6519195930fc886970c3ac261265a26916b961602c6ece86a352913b259407c894ce1be", 2),
+    ("Bool.Internal.or", "600b1d6ac7596587ed395491a9295221e688c6878dafbedd096b80746d80962128c88fb6670dbffe14879a442c505b32b449cc814bedadc7639bb4e5cd43f8d5", 2),
+    ("Bool.dcond", "02e7f57b79a1c617d5aeb8d50ba8b422afda5df0b6c325301ec9a60f6501db22f38d66ea5babb7ff04b44a943bcf4b8ad46596cdbef7964081611a856f71c628", 4),
+    ("Decidable.byCases", "c3ffb92aec9e4e4b3e5539afc6f12a84efdda72a2216cf0fe93b6aad04ab23ab972b5fa1dff89cc3399fd2336a2731345ae6a9e43c4423cd878b2fe0d608f225", 5),
+    ("Empty.elim", "1a99fd207163c60e3989d694396bb837107a966ab3d3dca25bd69da2814e908a34a0fd0e39afd29fc96a235a52a90a112fb0b2e502d4ce160d0767827611bd9b", 2),
+    ("Eq.mp", "6cf62aad82a62e546b6376835c12b7d7eb8e1de63ccc01585af8c8739db941f09580bac1b05d88ce1bc97c3a43cc35ad026280c570aa459b6410e0e22591edb7", 4),
+    ("Eq.mpr", "a89c752019aa7463544a353439478f146017475603d0817f81817312c9a5a168d688796a250e1aafe2dc6b440f57240283132fb2c1159404d5103bf458b0b7f3", 4),
+    ("False.elim", "866345d70863c4d7cc8f61d5483c0a256f99d6ebfa3fdd5ea0ea1c0d238ab3d925d5d01658e898a3ec959139b00ddbee8232bfa3a244190b07383c7709f93441", 2),
+    ("IO.Promise.resultD", "6d1f7c0315e3a6ed5a51a2ca3e6a3a14ed27069f29b5a72356f22b69dccaafd3d44aa0faa21bebd465ca7b2dce7832de26abe513c3aff15083b6a7e1982959bd", 3),
+    ("Option.getD", "192090cf1dd19887ca7a50fb2a35c63d96549c2642b9585ee777712fa7f69b2c7d53000419297bfee75651517005b6b954011c4910626d9e0abd224b4ab10d8d", 3),
+    ("Option.or", "70cf09c6562876ad1700066ee21fc7d46fdcf4eb1cb3552c773126930dd0b793593464939c7049606db8abde247012da3856027fd2122f19c0c7db3adcdde279", 3),
+    ("Option.orElse", "329f1f35f44c7a1d8ec31147bfbedc1df9d74d2be959caffbc7bb0414dfa5e10cbf23574845ada4a265aa87e4c788c00d61b3224fc9759664d47646827dd54ca", 3),
+    ("Ordering.then", "486d61863a2b6bb5f5c97df6485018d33c9a0e9e35d9191009f996b4b138ba2bbeba004fdfedb72421c410c2e3d3959d63927e1f560f9adfcaaa786b2c66f04f", 2),
+    ("PEmpty.elim", "947cfa802ffebbfe1fe3e2d96d6ba1da8cab018a5ec2c256eac0f5883393b6f96fc1a1086ea7d7d83a5855e40265c03c8e20c2eb678b53a6b88eec7cb706a6c7", 2),
+    ("Quot.indep", "3d3c201e29cb6227320b380651fe10a2815b11ff3064d7f102b8d00c441bcf0e918851628af8adc0c1adca4fd1c0c2394f476441150d2a087e0a67eb9bfb2ae9", 5),
+    ("absurd", "cbd7af109408cc231d385d615a94e699e8f0186b2a1fcc467e95e5e4ece05c80d063f4934ce9ed80159352e9d0621e81ebc51d9b4a9f04d3eca10458ceeccdeb", 4),
+    ("andM", "5c8743f63fdd12a1adf11d2976e6a4544c45c10f97750825fe6e0e9e5d6c1c4d9dc505acedffd84767e2ee006034a235eaff6a820319ad39eec97ab16f86be9b", 6),
+    ("bool", "da726506edd1d38d7340722d4f5a9d1af9fd60c3b8f10d0bc285cca5694a7fd35a52ab922739fd64817a463ca668e5da6b701366bccf4c703eda6f9d432e663d", 6),
+    ("cast", "6cf62aad82a62e546b6376835c12b7d7eb8e1de63ccc01585af8c8739db941f09580bac1b05d88ce1bc97c3a43cc35ad026280c570aa459b6410e0e22591edb7", 4),
+    ("cond", "b38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9", 4),
+    ("dite", "004440d865b616059eed8830dbcb839b1aa56a2fc7718c4bef1a6aaff958fa5743ddbc2720daf5e09b0e8921c7ee845d835229b0b7b9a9eb8e3a64d9f02a578b", 5),
+    ("instDecidableAnd", "960536b0f73bf84d4cf8fa17a342cfbb9a3b3c3f197024e829b395fe12594120d80dc4d68a32e69ebc5843983a8fcc04eefb112cf921d722e7458224f5daef14", 4),
+    ("instDecidableForall", "fa48964f6a80287abe5c8f4379fac15b71746b64f7d368cc0c1228eb472599aadfc4ce4132886ad2c472a0c03d5581ec6dfc15d5e6dd6f9741ab2c1f627da643", 4),
+    ("instDecidableIte", "57ba35c8d7c9e1f51d75abeb29798d6affb195c900b1f46330a8daf922927a385688a80c2fb9c041be0c9a15d50d0ea85eed1d9abd05035307d712608fb2b61b", 6),
+    ("instDecidableOr", "73809f3da379ace7eccac5623e8804d68d529c4f3d0bb9d9968f7ad062a792456631516ee5d2e51d99b88dd2d4be0abe993b249cc562fc0bf1cbc33e6c694fb6", 4),
+    ("ite", "0a3a8bafdcf4b63bba16a27888ea3386f27eeb8585b86c5962e4f3a45fa398fe4f94b2649d95dfa02ae6586b6b1209f94d981a2333c6621bd38fd407050b2c31", 5),
+    ("notM", "f87b2eacf1c8948e617c1ca001ba1989f2bb45c7fd490e47d310660cff56cefa17c216f489becf58ec5ee95ad27f2c3d6690b957b9ab94684a84f691671f2404", 3),
+    ("orM", "de89a6e423d65d2ec97e0744116040ded6932e9757bde7b8db8ae5cb808472e87da41ff9b8fe4d88f2e22d8bbe65152c6a4e9842d7b5fbed8ea7d7a207691ad2", 6),
+    ("Bool.or", "f3bd08ed1cadfd685320d8316bf51254ecfeb04ed48c3696f3ccb5cc048bfb1bdf47fca32a5f0453fa6d7b3c2cf8e57dd8c2b261ccb9faf3d71cda0d24ee54b4", 2),
+    ("Bool.and", "3926add4904c86b01c9f9f6dc63831f277bdf76b8675db706bf292fe49a1a6f77825437910964a73c4913f494ed0d5372473bfacd182e49d76f550cde07338fb", 2) ]
+
+def lazyPinsV437B2M16 : List (Nat × Nat) :=
+  [ (0xc2a968efbc5916eb78edf721e923620779b2d24992013672f3cacf4cb6519195930fc886970c3ac261265a26916b961602c6ece86a352913b259407c894ce1be, 2), -- Bool.Internal.and
+    (0x600b1d6ac7596587ed395491a9295221e688c6878dafbedd096b80746d80962128c88fb6670dbffe14879a442c505b32b449cc814bedadc7639bb4e5cd43f8d5, 2), -- Bool.Internal.or
+    (0x02e7f57b79a1c617d5aeb8d50ba8b422afda5df0b6c325301ec9a60f6501db22f38d66ea5babb7ff04b44a943bcf4b8ad46596cdbef7964081611a856f71c628, 4), -- Bool.dcond
+    (0xc3ffb92aec9e4e4b3e5539afc6f12a84efdda72a2216cf0fe93b6aad04ab23ab972b5fa1dff89cc3399fd2336a2731345ae6a9e43c4423cd878b2fe0d608f225, 5), -- Decidable.byCases
+    (0x1a99fd207163c60e3989d694396bb837107a966ab3d3dca25bd69da2814e908a34a0fd0e39afd29fc96a235a52a90a112fb0b2e502d4ce160d0767827611bd9b, 2), -- Empty.elim
+    (0x6cf62aad82a62e546b6376835c12b7d7eb8e1de63ccc01585af8c8739db941f09580bac1b05d88ce1bc97c3a43cc35ad026280c570aa459b6410e0e22591edb7, 4), -- Eq.mp
+    (0xa89c752019aa7463544a353439478f146017475603d0817f81817312c9a5a168d688796a250e1aafe2dc6b440f57240283132fb2c1159404d5103bf458b0b7f3, 4), -- Eq.mpr
+    (0x866345d70863c4d7cc8f61d5483c0a256f99d6ebfa3fdd5ea0ea1c0d238ab3d925d5d01658e898a3ec959139b00ddbee8232bfa3a244190b07383c7709f93441, 2), -- False.elim
+    (0x6d1f7c0315e3a6ed5a51a2ca3e6a3a14ed27069f29b5a72356f22b69dccaafd3d44aa0faa21bebd465ca7b2dce7832de26abe513c3aff15083b6a7e1982959bd, 3), -- IO.Promise.resultD
+    (0x192090cf1dd19887ca7a50fb2a35c63d96549c2642b9585ee777712fa7f69b2c7d53000419297bfee75651517005b6b954011c4910626d9e0abd224b4ab10d8d, 3), -- Option.getD
+    (0x70cf09c6562876ad1700066ee21fc7d46fdcf4eb1cb3552c773126930dd0b793593464939c7049606db8abde247012da3856027fd2122f19c0c7db3adcdde279, 3), -- Option.or
+    (0x329f1f35f44c7a1d8ec31147bfbedc1df9d74d2be959caffbc7bb0414dfa5e10cbf23574845ada4a265aa87e4c788c00d61b3224fc9759664d47646827dd54ca, 3), -- Option.orElse
+    (0x486d61863a2b6bb5f5c97df6485018d33c9a0e9e35d9191009f996b4b138ba2bbeba004fdfedb72421c410c2e3d3959d63927e1f560f9adfcaaa786b2c66f04f, 2), -- Ordering.then
+    (0x947cfa802ffebbfe1fe3e2d96d6ba1da8cab018a5ec2c256eac0f5883393b6f96fc1a1086ea7d7d83a5855e40265c03c8e20c2eb678b53a6b88eec7cb706a6c7, 2), -- PEmpty.elim
+    (0x3d3c201e29cb6227320b380651fe10a2815b11ff3064d7f102b8d00c441bcf0e918851628af8adc0c1adca4fd1c0c2394f476441150d2a087e0a67eb9bfb2ae9, 5), -- Quot.indep
+    (0xcbd7af109408cc231d385d615a94e699e8f0186b2a1fcc467e95e5e4ece05c80d063f4934ce9ed80159352e9d0621e81ebc51d9b4a9f04d3eca10458ceeccdeb, 4), -- absurd
+    (0x5c8743f63fdd12a1adf11d2976e6a4544c45c10f97750825fe6e0e9e5d6c1c4d9dc505acedffd84767e2ee006034a235eaff6a820319ad39eec97ab16f86be9b, 6), -- andM
+    (0xda726506edd1d38d7340722d4f5a9d1af9fd60c3b8f10d0bc285cca5694a7fd35a52ab922739fd64817a463ca668e5da6b701366bccf4c703eda6f9d432e663d, 6), -- bool
+    (0x6cf62aad82a62e546b6376835c12b7d7eb8e1de63ccc01585af8c8739db941f09580bac1b05d88ce1bc97c3a43cc35ad026280c570aa459b6410e0e22591edb7, 4), -- cast
+    (0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9, 4), -- cond
+    (0x004440d865b616059eed8830dbcb839b1aa56a2fc7718c4bef1a6aaff958fa5743ddbc2720daf5e09b0e8921c7ee845d835229b0b7b9a9eb8e3a64d9f02a578b, 5), -- dite
+    (0x960536b0f73bf84d4cf8fa17a342cfbb9a3b3c3f197024e829b395fe12594120d80dc4d68a32e69ebc5843983a8fcc04eefb112cf921d722e7458224f5daef14, 4), -- instDecidableAnd
+    (0xfa48964f6a80287abe5c8f4379fac15b71746b64f7d368cc0c1228eb472599aadfc4ce4132886ad2c472a0c03d5581ec6dfc15d5e6dd6f9741ab2c1f627da643, 4), -- instDecidableForall
+    (0x57ba35c8d7c9e1f51d75abeb29798d6affb195c900b1f46330a8daf922927a385688a80c2fb9c041be0c9a15d50d0ea85eed1d9abd05035307d712608fb2b61b, 6), -- instDecidableIte
+    (0x73809f3da379ace7eccac5623e8804d68d529c4f3d0bb9d9968f7ad062a792456631516ee5d2e51d99b88dd2d4be0abe993b249cc562fc0bf1cbc33e6c694fb6, 4), -- instDecidableOr
+    (0x0a3a8bafdcf4b63bba16a27888ea3386f27eeb8585b86c5962e4f3a45fa398fe4f94b2649d95dfa02ae6586b6b1209f94d981a2333c6621bd38fd407050b2c31, 5), -- ite
+    (0xf87b2eacf1c8948e617c1ca001ba1989f2bb45c7fd490e47d310660cff56cefa17c216f489becf58ec5ee95ad27f2c3d6690b957b9ab94684a84f691671f2404, 3), -- notM
+    (0xde89a6e423d65d2ec97e0744116040ded6932e9757bde7b8db8ae5cb808472e87da41ff9b8fe4d88f2e22d8bbe65152c6a4e9842d7b5fbed8ea7d7a207691ad2, 6), -- orM
+    (0xf3bd08ed1cadfd685320d8316bf51254ecfeb04ed48c3696f3ccb5cc048bfb1bdf47fca32a5f0453fa6d7b3c2cf8e57dd8c2b261ccb9faf3d71cda0d24ee54b4, 2), -- Bool.or
+    (0x3926add4904c86b01c9f9f6dc63831f277bdf76b8675db706bf292fe49a1a6f77825437910964a73c4913f494ed0d5372473bfacd182e49d76f550cde07338fb, 2) ] -- Bool.and
+
+/-- Union of `v4.34.1`, `v4.37.1`, and `v4.37.1` 64-byte `B2M16` pinned `lazy` rows. -/
+def allLazyRows : List (String × String × Nat) := lazyRows ++ lazyRowsV437 ++ lazyRowsV437B2M16
+def allLazyPins : List (Nat × Nat) := lazyPins ++ lazyPinsV437 ++ lazyPinsV437B2M16
 /-- The word rows give exactly `Pins.fixed`'s word pins (and `Nat.le`'s, which ingress takes from
 the role table). -/
 def wordPinOf (kind name : String) : Option Nat :=
   (wordTableRows.find? fun (k, n, _) => k == kind && n == name).map (addrNat ∘ addr ∘ (·.2.2))
-#guard Pins.fixed.wordTypes == Width.all.filterMap fun w => (wordPinOf "word-type" w.name).map (w, ·)
-#guard Pins.fixed.wordCtors ==
-  Width.all.filterMap fun w => (wordPinOf "word-ctor" s!"{w.name}.ofBitVec").map (w, ·)
-#guard [Pins.fixed.bitVecOfFin, Pins.fixed.finMk, Pins.fixed.natLe] ==
-  ["BitVec.ofFin", "Fin.mk", "Nat.le"].map (wordPinOf "word-part")
-#guard Pins.fixed.wordOps == Width.all.flatMap fun w => (WordOp.primitives w).filterMap fun op =>
-  (wordPinOf "word" (op.leanName w)).map ((w, op), ·)
-#guard Pins.fixed.wordOps.length == 68 && wordTableRows.length == 79
-#guard PrimOp.all.all fun op => (Pins.fixed.prim? op).map (addrNat ∘ addrOfNat) == Pins.fixed.prim? op
+
+-- Pin table consistency guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 /-! ## Pins from a role binding
 
@@ -432,10 +523,6 @@ def inertAxiomRoles : List (String × Ix.Kernel.Role) :=
 `propext`, and `Classical.choice`. -/
 def userAxiomRoles : List (String × Ix.Kernel.Role) :=
   [ ("sorryAx", .sorryAx), ("propext", .propext), ("Classical.choice", .choice) ]
-
-#guard compilerTrustRoles.all (fun (_, r) => r.isCompilerTrust)
-#guard Ix.Kernel.Role.all.filter (·.isCompilerTrust) == compilerTrustRoles.map (·.2)
-#guard inertAxiomRoles.all (fun (_, r) => r == .sorryAx || r.isCompilerTrustAxiom)
 
 /-- The primitive pinned at `a`, if any. -/
 def primAt? (pins : Pins) (a : Ixon.Address) : Option PrimOp :=

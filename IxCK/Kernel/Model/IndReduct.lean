@@ -1,6 +1,14 @@
 module
 
 public import IxCK.Kernel.Model.IndTowerRead
+public import IxCK.Kernel.Model.IndGrade
+public import IxCK.Kernel.Model.IndFrame
+public import IxCK.Kernel.Model.IndRename
+public import IxCK.Kernel.Model.ClaimsJ
+import IxCK.Kernel.Model.IndRuns
+import IxCK.Kernel.Model.IndProjEta
+import IxCK.Kernel.Model.IndPointKit
+import IxCK.Kernel.Verify.BridgeWfImp
 public section
 
 /-!

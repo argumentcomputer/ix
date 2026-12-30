@@ -82,17 +82,17 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregateSource_ast_pinned
 /-- info: Ix.Cert.Aggr.aggregateProgram_ast_pinned : Ix.Cert.Aggr.AggregateProgramAstPinned MultiStark.aggregateProgram = true -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregateProgram_ast_pinned
-/-- info: 'Ix.Cert.Aggr.aggregateSource_exact_19_shape_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_exact_19_shape_arms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateSource_exact_19_shape_arms
-/-- info: 'Ix.Cert.Aggr.aggregateSource_discharge_eval_exact_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_discharge_eval_exact_arms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateSource_discharge_eval_exact_arms
-/-- info: 'Ix.Cert.Aggr.aggregateSource_bridge_cert_exact_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_bridge_cert_exact_arms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateSource_bridge_cert_exact_arms
-/-- info: 'Ix.Cert.Aggr.aggregateSource_eval_assumed_exact_arms' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_eval_assumed_exact_arms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateSource_eval_assumed_exact_arms
-/-- info: 'Ix.Cert.Aggr.aggregateSource_parse_eval_absent' does not depend on any axioms -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_parse_eval_absent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateSource_parse_eval_absent
-/-- info: 'Ix.Cert.Aggr.aggregateSource_security_envelope_literals_pinned' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.aggregateSource_security_envelope_literals_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateSource_security_envelope_literals_pinned
 /-- info: 'Ix.Cert.Aggr.aggregateDigest_eq' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateDigest_eq
@@ -120,7 +120,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.tree_rom_error_merge
 /-- info: 'Ix.Cert.Aggr.aggr_range_telescoping' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggr_range_telescoping
-/-- info: 'Ix.Cert.Aggr.securityEnvelopeOk_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.securityEnvelopeOk_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.securityEnvelopeOk_iff
 /-- info: 'Ix.Cert.Aggr.tree_rom_error_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.tree_rom_error_bound
@@ -292,7 +292,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                 (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
                   (∀ (w : ℕ),
                       ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                        CertiFri.P3.Goldilocks.order) →
+                        Cryptix.CertiFRI.P3.Goldilocks.order) →
                     (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                         ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
@@ -326,7 +326,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                                                     decide
                                                       ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
                                                   root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                              CertiFri.P3.Goldilocks.order →
+                                              Cryptix.CertiFRI.P3.Goldilocks.order →
                                             ∀
                                               (provWeight :
                                                 Aiur.Circuit.RuleClaims (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp) →
@@ -546,7 +546,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
     ∀ (m out : Aggr.ValidatorMode Address),
       m.toLinkedMode = some out → out.isLinked = true ∧ out.validatorCode ≠ 3 ∧ out.validatorCode ≠ 4 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked
-/-- info: 'Ix.Cert.Aggr.negative_control_weak_security_envelope' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.negative_control_weak_security_envelope' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.negative_control_weak_security_envelope
 /-- info: 'Ix.Cert.Aggr.negative_control_deceptive_high_blowup_envelope' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.negative_control_deceptive_high_blowup_envelope
@@ -554,7 +554,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.negative_control_a7_dropped_axiom
 /-- info: 'Ix.Cert.Aggr.negative_control_shape18_undischarged_eval' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.negative_control_shape18_undischarged_eval
-/-- info: 'Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked
 
 -- 6. Range-Leaf (Shape 10) Shard-Proof Tracking & Conditional-Shard Partition Model Composition
@@ -760,7 +760,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.tabledSys_row_budget_eq
 /-- info: 'Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregateProgramWithIxvmKeyPure_ast_pinned
-/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.mutated_fixed_drop_row_budget_fails_pin
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm

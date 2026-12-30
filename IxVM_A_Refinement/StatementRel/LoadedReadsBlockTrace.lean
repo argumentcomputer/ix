@@ -121,10 +121,10 @@ def GetCIBlockTraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Addre
 run hashed bytes `rawBytes` at `ixAddr a` that decode exactly to a record `c` with valid tables,
 and for an inductive-projection or constructor-projection record the returned pointer holds
 the converted value together with the binder plan of its type (`GetCIBlockTraceResult`). -/
-theorem get_ci_block_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
+theorem get_ci_block_trace_spec {a : Address64} {x_addr r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
     (hbounded : IxVM.Consistency.Bounded calls)
-    (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
+    (ha : RepAddress64Ref Core.addrTy h a x_addr)
     (ev : ObsFn W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       Hashed calls rawBytes ∧
@@ -319,13 +319,13 @@ theorem get_ci_block_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     have ext2a : Heap.Extends m2 m965 := by rw [hm973]; exact Heap.Extends.snoc m2 _
     have ext2b : Heap.Extends m965 m941 := by rw [hm951]; exact Heap.Extends.snoc m965 _
     have ext2 := ext2a.trans ext2b
-    have hnil965 : RepList Names.«Lists::Node<&[Field; 32]>» RepIxonAddressRef m965 []
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m2.length) := by
+    have hnil965 : RepList Names.«Lists::Node<&[Field; 64]>» RepIxonAddressRef m965 []
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m2.length) := by
       rw [hm973]; exact Lib.rep_store_nil m2
     have ha965 : RepIxonAddressRef m965 (Core.ixAddr a) x_addr :=
       (core_to_repIxonAddressRef ha).mono (ext1.trans ext2a)
     have hrecs : RepList addressListEnum RepIxonAddressRef m941 [Core.ixAddr a]
-        (.ptr (.enum Names.«Lists::Node<&[Field; 32]>») m965.length) := by
+        (.ptr (.enum Names.«Lists::Node<&[Field; 64]>») m965.length) := by
       rw [hm951, addressListEnum_eq]
       exact Lib.rep_store_cons repIxonAddressRef_heapMono₂ ha965 hnil965
     obtain ⟨ext3, tree, built, represented, _, htbl⟩ :=
@@ -333,7 +333,7 @@ theorem get_ci_block_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     have ext23 := ext2.trans ext3
     have ev987' : ObsFn W "Convert::convert_recursor"
         [x_recr, x_addr, .field ((0 : Nat) : F), x_sharing, x_refs,
-         .ptr (.enum Names.«Lists::Node<&[Field; 32]>») m965.length,
+         .ptr (.enum Names.«Lists::Node<&[Field; 64]>») m965.length,
          x_univs, v995, .field 0] m1046 v977 m978 cs985 := by
       simpa using ev987
     obtain ⟨ext4, blobs, hhp, htrace⟩ :=
@@ -353,6 +353,6 @@ theorem get_ci_block_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
       haddr, hexact, htables, ?_⟩
     simp only [GetCIBlockTraceResult, hc_info]
     exact ⟨blobs, tree, v977, hhp.sub (by rw [hc1071]; intro x hx; simp [hx]), built,
-      loadValue_snoc m978 v977, htrace.mono ext_snoc (fun _ hm => hm)⟩
+      loadValue_snoc_ix m978 v977, htrace.mono ext_snoc (fun _ hm => hm)⟩
 
 end IxVM.Refinement.Ingress

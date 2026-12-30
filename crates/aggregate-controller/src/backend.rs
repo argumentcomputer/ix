@@ -188,6 +188,12 @@ pub trait Backend: Identity + Sync {
   /// `count` resident provers with the same verifying keys.
   fn lanes(&self, count: usize) -> Result<Vec<Self::Lane>, String>;
 
+  /// Whether this backend's aggregation circuit exports `k = 4` quad-arity
+  /// shapes (`19` flat and `20` structural, `AggregationV7::aggr_quad*_v7`).
+  fn supports_quad_joins(&self) -> bool {
+    false
+  }
+
   /// Host memory the backend keeps resident for the whole run (programs,
   /// fixed tables), set aside before any record is admitted. Measured once
   /// the lanes exist.

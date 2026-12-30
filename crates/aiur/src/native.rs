@@ -32,7 +32,7 @@ use crate::field::FieldBackend;
 use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
-use crate::query::{DemandFixedStep, FixedStep, HitError};
+use crate::query::{DemandFixedStep, FixedStep, HitError, LeafProbe};
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
@@ -229,12 +229,10 @@ fn compute_direct_hints<B: FieldBackend<Word = u64>>(
 /// [`DirectReadArenas`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectIoRead {
-  /// `ixvm.io.read` / `kzg.io.read1`: `(Field, Field) -> Field`.
+  /// `ixvm.io.read`: `(Field, Field) -> Field`.
   Read1Scalar,
   /// `stark.io.read1`: `(Field, Field) -> [Field; 1]`.
   Read1,
-  /// `kzg.io.read4`: `(Field, Field) -> [Field; 4]`.
-  Read4,
   /// `stark.io.read8`: `(Field, Field) -> [Field; 8]`.
   Read8,
   /// `stark.io.read64`: `(Field, Field) -> [Field; 64]`.
@@ -252,11 +250,8 @@ impl DirectIoRead {
       return None;
     }
     let kind = match channel.as_str() {
-      "ixvm.io.read" | "kzg.io.read1" if *r#type == Type::Field => {
-        Self::Read1Scalar
-      },
+      "ixvm.io.read" if *r#type == Type::Field => Self::Read1Scalar,
       "stark.io.read1" if is_field_tuple(r#type, 1) => Self::Read1,
-      "kzg.io.read4" if is_field_tuple(r#type, 4) => Self::Read4,
       "stark.io.read8" if is_field_tuple(r#type, 8) => Self::Read8,
       "stark.io.read64" if is_field_tuple(r#type, 64) => Self::Read64,
       _ => return None,
@@ -268,7 +263,6 @@ impl DirectIoRead {
   pub const fn outputs(self) -> usize {
     match self {
       Self::Read1Scalar | Self::Read1 => 1,
-      Self::Read4 => 4,
       Self::Read8 => 8,
       Self::Read64 => 64,
     }
@@ -814,6 +808,19 @@ pub trait Kernel {
     args: &[B::Element],
     output: &mut Vec<B::Element>,
   ) -> Result<(), Failed>;
+
+  /// Demand-mode entry point monomorphized with `DEMAND = true` so sound
+  /// execution (`run`, `DEMAND = false`) pays zero demand branching or
+  /// bookkeeping overhead. Defaults to [`Self::run`] for legacy kernels.
+  fn run_demand<B: FieldBackend<Word = u64>>(
+    rt: &mut Runtime<'_, B>,
+    function: usize,
+    row: usize,
+    args: &[B::Element],
+    output: &mut Vec<B::Element>,
+  ) -> Result<(), Failed> {
+    Self::run(rt, function, row, args, output)
+  }
 }
 
 /// Stack reserved for the thread a native execution runs on. Pages are only
@@ -971,6 +978,24 @@ impl<const ROWS: usize> Tally<ROWS> {
     assert!(row < ROWS, "fixed-table row out of range");
     // SAFETY: `Runtime::tally` handed out this handle for arrays of `ROWS`
     // entries, which outlive every use its contract allows.
+    unsafe {
+      let narrow = self.narrow.as_ptr().add(row);
+      let count = (*narrow).wrapping_add(1);
+      *narrow = count;
+      if count == 0 {
+        *self.wraps.as_ptr().add(row) += 1;
+      }
+    }
+  }
+  /// Count one call that selected `row` without a bounds check.
+  ///
+  /// # Safety
+  ///
+  /// `row` must be strictly less than `ROWS`.
+  #[inline(always)]
+  unsafe fn bump_unchecked(self, row: usize) {
+    debug_assert!(row < ROWS);
+    // SAFETY: caller guarantees `row < ROWS`.
     unsafe {
       let narrow = self.narrow.as_ptr().add(row);
       let count = (*narrow).wrapping_add(1);
@@ -1213,7 +1238,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// pending one is an error; a new one is inserted before its body runs,
   /// exactly as the interpreter orders rows. Fixed widths let the key's
   /// hash, comparison and copy compile to straight-line code.
-  #[inline(never)]
+  #[inline(always)]
   pub fn begin<const N: usize, const M: usize>(
     &mut self,
     caller: usize,
@@ -1222,6 +1247,68 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     args: &[B::Element; N],
   ) -> Result<Begin, Failed> {
     if self.demand.is_some() {
+      self.begin_mode::<N, M, true>(caller, pc, function, args)
+    } else {
+      self.begin_mode::<N, M, false>(caller, pc, function, args)
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn update_cached_scc_cold(&mut self, caller: usize, scc: u32, height: u64) {
+    if let Some(sccs) = self.sccs
+      && sccs[caller] == scc
+      && let Some(top) = self.heights.last_mut()
+    {
+      top.1 = top.1.max(height.saturating_add(1));
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn record_started_refs_cold(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    row: usize,
+  ) -> Result<(), Failed> {
+    if let Some(plan) = self.refs {
+      self.note(caller, pc, row)?;
+      let refs = plan.functions[function].as_ref();
+      self.frames.push((refs, row, self.pending.mark()));
+    }
+    Ok(())
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn pop_scc_depth_cold(&mut self, scc: u32) -> Option<u64> {
+    if let Some((popped_scc, height)) = self.heights.pop() {
+      debug_assert_eq!(popped_scc, scc);
+      if let Some(parent) = self.heights.last_mut()
+        && parent.0 == scc
+      {
+        parent.1 = parent.1.max(height.saturating_add(1));
+      }
+      Some(height)
+    } else {
+      None
+    }
+  }
+
+  /// Const-monomorphized [`Self::begin`]: `DEMAND = false` eliminates all
+  /// demand-mode branches and bookkeeping from the sound hot loop, and skips
+  /// `heights` push/pop for non-SCC (`NO_SCC`) functions.
+  #[inline]
+  pub fn begin_mode<const N: usize, const M: usize, const DEMAND: bool>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+  ) -> Result<Begin, Failed> {
+    if DEMAND {
       return self.begin_demand::<N, M>(caller, pc, function, args);
     }
     let step = self.record.queries.tables[function]
@@ -1229,19 +1316,25 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     match step {
       FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
-          self.raise_cached(sccs, caller, function, height);
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.update_cached_scc_cold(caller, scc, height);
+          }
         }
-        self.note(caller, pc, row)?;
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
         Ok(Begin::Cached(row))
       },
       FixedStep::Started(row) => {
         if let Some(sccs) = self.sccs {
-          self.heights.push((sccs[function], 0));
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.heights.push((scc, 0));
+          }
         }
-        if let Some(plan) = self.refs {
-          self.note(caller, pc, row)?;
-          let refs = plan.functions[function].as_ref();
-          self.frames.push((refs, row, self.pending.mark()));
+        if self.refs.is_some() {
+          self.record_started_refs_cold(caller, pc, function, row)?;
         }
         Ok(Begin::Started(row))
       },
@@ -1253,7 +1346,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// Like [`Self::begin`], but on a cache hit reads the cached output directly
   /// into `output` while `tables[function]` is already borrowed and returns
   /// `Ok(None)`; on a cache miss returns `Ok(Some(row))`.
-  #[inline(never)]
+  #[inline(always)]
   pub fn begin_or_read<const N: usize, const M: usize>(
     &mut self,
     caller: usize,
@@ -1263,6 +1356,29 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &mut [B::Element; M],
   ) -> Result<Option<usize>, Failed> {
     if self.demand.is_some() {
+      self.begin_or_read_mode::<N, M, true>(caller, pc, function, args, output)
+    } else {
+      self.begin_or_read_mode::<N, M, false>(caller, pc, function, args, output)
+    }
+  }
+
+  /// Const-monomorphized [`Self::begin_or_read`]: `DEMAND = false` compiles
+  /// strictly to the sound lookup/start path with zero demand checks and skips
+  /// `heights` push/pop for non-SCC (`NO_SCC`) functions.
+  #[inline]
+  pub fn begin_or_read_mode<
+    const N: usize,
+    const M: usize,
+    const DEMAND: bool,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+  ) -> Result<Option<usize>, Failed> {
+    if DEMAND {
       return self
         .begin_or_read_demand::<N, M>(caller, pc, function, args, output);
     }
@@ -1271,25 +1387,496 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     match step {
       FixedStep::Cached(row, height) => {
         if let Some(sccs) = self.sccs {
-          self.raise_cached(sccs, caller, function, height);
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.update_cached_scc_cold(caller, scc, height);
+          }
         }
-        self.note(caller, pc, row)?;
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
         Ok(None)
       },
       FixedStep::Started(row) => {
         if let Some(sccs) = self.sccs {
-          self.heights.push((sccs[function], 0));
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.heights.push((scc, 0));
+          }
         }
-        if let Some(plan) = self.refs {
-          self.note(caller, pc, row)?;
-          let refs = plan.functions[function].as_ref();
-          self.frames.push((refs, row, self.pending.mark()));
+        if self.refs.is_some() {
+          self.record_started_refs_cold(caller, pc, function, row)?;
         }
         Ok(Some(row))
       },
       FixedStep::HitErr(err) => Err(self.begin_hit_err(caller, pc, err)),
       FixedStep::StorageErr(err) => Err(self.storage_err(caller, pc, err)),
     }
+  }
+
+  /// Sound-mode [`Self::finish_mode`] specialized for functions whose result
+  /// type consists solely of `Type::Field` (skipping `output_needs_check` at
+  /// compile time while preserving exact `sccs` depth tracking under arbitrary
+  /// trace chip groupings).
+  #[inline]
+  pub fn finish_unchecked<const M: usize>(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), Failed> {
+    let depth = if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC {
+        self.pop_scc_depth_cold(scc)
+      } else {
+        None
+      }
+    } else {
+      None
+    };
+    let err = {
+      let table = &mut self.record.queries.tables[function];
+      match table.finish_with_depth_fixed::<M>(row, output, depth) {
+        Ok(()) => {
+          if self.refs.is_some()
+            && let Some((_, finished, mark)) = self.frames.pop()
+          {
+            debug_assert_eq!(finished, row);
+            if let Some(refs) = &mut table.refs {
+              let budget = &table.budget;
+              self
+                .pending
+                .take(mark, |pending| refs.finish(row, pending, budget))
+                .err()
+                .map(crate::budget::StorageError::Resource)
+            } else {
+              None
+            }
+          } else {
+            None
+          }
+        },
+        Err(e) => Some(e),
+      }
+    };
+    match err {
+      None => Ok(()),
+      Some(e) => Err(self.storage_err(function, pc, e)),
+    }
+  }
+
+  /// Whether `function`'s query table has promoted to the flat `512 KiB`
+  /// `(u8, u8)` L2 direct-LUT (used by generated wrappers to skip speculative
+  /// body prefetches on 99.99%-hit small-domain tables like `xorByte`).
+  #[inline(always)]
+  pub fn has_direct_u8_pair(&self, function: usize) -> bool {
+    self.record.queries.tables[function].has_direct_u8_pair()
+  }
+
+  /// Sound-mode fast path for an immediately repeated identical call to a
+  /// statically non-recursive `N <= 2` function whose outputs are already live
+  /// in the caller's registers/buffer: bumps multiplicity on `mru_row[0]` and
+  /// propagates depth / caller refs without re-hashing or re-reading outputs.
+  #[inline(always)]
+  pub fn repeat_mru0_hit(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+  ) -> Result<(), Failed> {
+    let (row, height) = match self.record.queries.tables[function]
+      .bump_mru0_and_depth()
+    {
+      Ok(hit) => hit,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && sccs[caller] == scc
+        && let Some(top) = self.heights.last_mut()
+      {
+        top.1 = top.1.max(height.saturating_add(1));
+      }
+    }
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Propagates a pure leaf's height (`0`) to `caller` when a trace artifact
+  /// places both into the same depth rank. For ungrouped leaves (`NO_SCC`),
+  /// this is a single predicted-not-taken branch.
+  #[inline(always)]
+  fn note_pure_leaf_depth(&mut self, caller: usize, function: usize) {
+    if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && sccs[caller] == scc
+        && let Some(top) = self.heights.last_mut()
+      {
+        top.1 = top.1.max(1);
+      }
+    }
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `check_u24` (`1 -> 0`):
+  /// canonicalizes `args[0]` once, probes/hits in L1 MRU / direct-pages /
+  /// `RowIndex`, bumps the `256×256` `range_map` tally twice without redundant
+  /// bounds checks, and commits the completed row in one write.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_check_u24<
+    F: FnOnce(&mut Self, &[B::Element; 1]) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 1],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let x = field.to_u64(args[0]);
+    let canon = [x];
+    let mut empty = [field.zero(); 0];
+    let probe = match self.record.queries.tables[function]
+      .lookup_or_prepare_leaf_fixed::<1, 0, false>(&canon, &mut empty)
+    {
+      Ok(LeafProbe::Hit(row)) => {
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    if (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && x < (1u64 << 24)
+    {
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      unsafe {
+        t.bump_unchecked((((x & 0xff) << 8) | ((x >> 8) & 0xff)) as usize);
+        t.bump_unchecked((((x >> 16) & 0xff) << 8) as usize);
+      }
+      self.count(total_ic)?;
+    } else {
+      fallback(self, args)?;
+    }
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<1, 0>(&canon, args, &[], &empty, probe)
+    {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `check_u56` (`1 -> 0`).
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_check_u56<
+    F: FnOnce(&mut Self, &[B::Element; 1]) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 1],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let x = field.to_u64(args[0]);
+    let canon = [x];
+    let mut empty = [field.zero(); 0];
+    let probe = match self.record.queries.tables[function]
+      .lookup_or_prepare_leaf_fixed::<1, 0, false>(&canon, &mut empty)
+    {
+      Ok(LeafProbe::Hit(row)) => {
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    if (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && x < (1u64 << 56)
+    {
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      unsafe {
+        t.bump_unchecked((((x & 0xff) << 8) | ((x >> 8) & 0xff)) as usize);
+        t.bump_unchecked(
+          ((((x >> 16) & 0xff) << 8) | ((x >> 24) & 0xff)) as usize,
+        );
+        t.bump_unchecked(
+          ((((x >> 32) & 0xff) << 8) | ((x >> 40) & 0xff)) as usize,
+        );
+        t.bump_unchecked((((x >> 48) & 0xff) << 8) as usize);
+      }
+      self.count(total_ic)?;
+    } else {
+      fallback(self, args)?;
+    }
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<1, 0>(&canon, args, &[], &empty, probe)
+    {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `divmod_256_56` (`1 -> 2`):
+  /// avoids double `to_u64` on both inputs and outputs.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_divmod_256_56<
+    F: FnOnce(
+      &mut Self,
+      &[B::Element; 1],
+      &mut [B::Element; 2],
+    ) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 1],
+    output: &mut [B::Element; 2],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let x = field.to_u64(args[0]);
+    let canon = [x];
+    let fast_ok =
+      (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && x < (1u64 << 56);
+    let probe = if fast_ok {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<1, 2, false>(&canon, output)
+    } else {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<1, 2, true>(&canon, output)
+    };
+    let probe = match probe {
+      Ok(LeafProbe::Hit(row)) => {
+        if fast_ok {
+          *output = [
+            field.from_canonical_u64(x >> 8),
+            field.from_canonical_u64(x & 0xff),
+          ];
+        }
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    let out_canon = if fast_ok {
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      let b0 = x & 0xff;
+      unsafe {
+        t.bump_unchecked(((b0 << 8) | ((x >> 8) & 0xff)) as usize);
+        t.bump_unchecked(
+          ((((x >> 16) & 0xff) << 8) | ((x >> 24) & 0xff)) as usize,
+        );
+        t.bump_unchecked(
+          ((((x >> 32) & 0xff) << 8) | ((x >> 40) & 0xff)) as usize,
+        );
+        t.bump_unchecked((((x >> 48) & 0xff) << 8) as usize);
+      }
+      let q = x >> 8;
+      *output = [field.from_canonical_u64(q), field.from_canonical_u64(b0)];
+      self.count(total_ic)?;
+      [q, b0]
+    } else {
+      fallback(self, args, output)?;
+      [field.to_u64(output[0]), field.to_u64(output[1])]
+    };
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<1, 2>(
+        &canon, args, &out_canon, output, probe,
+      ) {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure `BytesLe` `sub_borrow_56` (`2 -> 2`):
+  /// avoids double `to_u64` on both inputs and outputs.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn call_bytes_le_sub_borrow_56<
+    F: FnOnce(
+      &mut Self,
+      &[B::Element; 2],
+      &mut [B::Element; 2],
+    ) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    range_map: usize,
+    total_ic: u64,
+    args: &[B::Element; 2],
+    output: &mut [B::Element; 2],
+    fallback: F,
+  ) -> Result<(), Failed> {
+    const U56: u64 = 1u64 << 56;
+    let field = self.program.field;
+    let a = field.to_u64(args[0]);
+    let b = field.to_u64(args[1]);
+    let canon = [a, b];
+    let fast_ok =
+      (self.direct_hints & DirectHint::BytesLe.bit()) != 0 && (a | b) < U56;
+    let probe = if fast_ok {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<2, 2, false>(&canon, output)
+    } else {
+      self.record.queries.tables[function]
+        .lookup_or_prepare_leaf_fixed::<2, 2, true>(&canon, output)
+    };
+    let probe = match probe {
+      Ok(LeafProbe::Hit(row)) => {
+        if fast_ok {
+          let ge = a >= b;
+          *output = [
+            field.from_canonical_u64(if ge { a - b } else { 0 }),
+            field.from_canonical_u64(u64::from(ge)),
+          ];
+        }
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    let out_canon = if fast_ok {
+      let ge = a >= b;
+      let rem = if ge { a - b } else { U56 + a - b };
+      // SAFETY: `self.tally` outlives this call and indices are `< 65536`.
+      let t = unsafe { self.tally::<65536>(range_map) };
+      unsafe {
+        t.bump_unchecked((((rem & 0xff) << 8) | ((rem >> 8) & 0xff)) as usize);
+        t.bump_unchecked(
+          ((((rem >> 16) & 0xff) << 8) | ((rem >> 24) & 0xff)) as usize,
+        );
+        t.bump_unchecked(
+          ((((rem >> 32) & 0xff) << 8) | ((rem >> 40) & 0xff)) as usize,
+        );
+        t.bump_unchecked((((rem >> 48) & 0xff) << 8) as usize);
+      }
+      let out0 = if ge { rem } else { 0 };
+      let out1 = u64::from(ge);
+      *output = [field.from_canonical_u64(out0), field.from_canonical_u64(out1)];
+      self.count(total_ic)?;
+      [out0, out1]
+    } else {
+      fallback(self, args, output)?;
+      [field.to_u64(output[0]), field.to_u64(output[1])]
+    };
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_with_canon::<2, 2>(
+        &canon, args, &out_canon, output, probe,
+      ) {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
+  }
+
+  /// Fused sound-mode execution for pure non-recursive leaf functions (zero
+  /// child `Call`s, zero `Load`/`Store`, `output_needs_check == false`).
+  ///
+  /// On a cache hit, bumps multiplicity, reads `output` (using L1 MRU / flat L2
+  /// LUT when available), propagates leaf depth if grouped, notes caller refs
+  /// if active, and returns immediately. On a cache miss, computes `output` via
+  /// `body` and commits the already-completed row (`count = 1`, `depth = 0`) in
+  /// one combined write at the already-probed slot, skipping `finish_mode` and
+  /// `frames` completely.
+  #[inline(always)]
+  pub fn call_pure_leaf<
+    const N: usize,
+    const M: usize,
+    F: FnOnce(
+      &mut Self,
+      &[B::Element; N],
+      &mut [B::Element; M],
+    ) -> Result<(), Failed>,
+  >(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+    body: F,
+  ) -> Result<(), Failed> {
+    let field = self.program.field;
+    let canon: [u64; N] = std::array::from_fn(|i| field.to_u64(args[i]));
+    let probe = match self.record.queries.tables[function]
+      .lookup_or_prepare_leaf_fixed::<N, M, true>(&canon, output)
+    {
+      Ok(LeafProbe::Hit(row)) => {
+        self.note_pure_leaf_depth(caller, function);
+        if self.refs.is_some() {
+          self.note(caller, pc, row)?;
+        }
+        return Ok(());
+      },
+      Ok(miss) => miss,
+      Err(err) => return Err(self.begin_hit_err(caller, pc, err)),
+    };
+    body(self, args, output)?;
+    let row = match self.record.queries.tables[function]
+      .insert_completed_leaf_u64::<N, M>(&canon, args, output, probe)
+    {
+      Ok(row) => row,
+      Err(err) => return Err(self.storage_err(caller, pc, err)),
+    };
+    self.note_pure_leaf_depth(caller, function);
+    if self.refs.is_some() {
+      self.note(caller, pc, row)?;
+    }
+    Ok(())
   }
 
   /// [`Self::begin`] for widths known only at run time.
@@ -1331,7 +1918,10 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     match table.start(args, outputs, hash) {
       Ok(row) => {
         if let Some(sccs) = self.sccs {
-          self.heights.push((sccs[function], 0));
+          let scc = sccs[function];
+          if scc != crate::trace::depth::NO_SCC {
+            self.heights.push((scc, 0));
+          }
         }
         if let Some(plan) = self.refs {
           self.note(caller, pc, row)?;
@@ -1413,7 +2003,23 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     row: usize,
     output: &mut [B::Element],
   ) {
-    if row == INTERCEPT_ROW
+    if self.demand.is_some() {
+      self.read_output_mode::<true>(function, row, output);
+    } else {
+      self.read_output_mode::<false>(function, row, output);
+    }
+  }
+
+  /// Const-monomorphized [`Self::read_output`].
+  #[inline(always)]
+  pub fn read_output_mode<const DEMAND: bool>(
+    &self,
+    function: usize,
+    row: usize,
+    output: &mut [B::Element],
+  ) {
+    if DEMAND
+      && row == INTERCEPT_ROW
       && let Some(demand) = self.demand.as_deref()
     {
       output.copy_from_slice(&demand.scratch.intercept_out[..output.len()]);
@@ -1486,25 +2092,29 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
           }
         },
         CallPolicy::MemoRetained => {
-          let table = &mut self.record.queries.tables[function];
-          match table.lookup_or_start_demand_fixed::<N, M>(
-            args,
-            None,
-            true,
-            true,
-            |_| false,
-          ) {
-            DemandFixedStep::Cached(row) => Step::Cached(row),
-            DemandFixedStep::Started { row, .. } => {
-              demand.depth += 1;
-              if demand.profile {
-                demand.stats.fn_calls[function] += 1;
-              }
-              Step::Started(row)
-            },
-            DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
-            DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
-            DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            let table = &mut self.record.queries.tables[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              None,
+              true,
+              true,
+              |_| false,
+            ) {
+              DemandFixedStep::Cached(row) => Step::Cached(row),
+              DemandFixedStep::Started { row, .. } => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+            }
           }
         },
         CallPolicy::MemoKeep => {
@@ -1680,25 +2290,29 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
           }
         },
         CallPolicy::MemoRetained => {
-          let table = &mut self.record.queries.tables[function];
-          match table.lookup_or_start_demand_fixed::<N, M>(
-            args,
-            Some(output),
-            true,
-            true,
-            |_| false,
-          ) {
-            DemandFixedStep::Cached(_) => Step::Cached,
-            DemandFixedStep::Started { row, .. } => {
-              demand.depth += 1;
-              if demand.profile {
-                demand.stats.fn_calls[function] += 1;
-              }
-              Step::Started(row)
-            },
-            DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
-            DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
-            DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            let table = &mut self.record.queries.tables[function];
+            match table.lookup_or_start_demand_fixed::<N, M>(
+              args,
+              Some(output),
+              true,
+              true,
+              |_| false,
+            ) {
+              DemandFixedStep::Cached(_) => Step::Cached,
+              DemandFixedStep::Started { row, .. } => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              DemandFixedStep::HitErr(HitError::Pending) => Step::Pending,
+              DemandFixedStep::HitErr(HitError::Overflow) => Step::Overflow,
+              DemandFixedStep::StorageErr(e) => Step::StorageErr(e),
+            }
           }
         },
         CallPolicy::MemoKeep => {
@@ -1982,7 +2596,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   /// Validate and record the result of `function`'s pending `row`, returned
   /// at `pc`. Generated code has already proven field and pointer shapes;
   /// only layouts with tags or padding are checked here.
-  #[inline(never)]
+  #[inline(always)]
   pub fn finish<const M: usize>(
     &mut self,
     function: usize,
@@ -1991,6 +2605,23 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &[B::Element; M],
   ) -> Result<(), Failed> {
     if self.demand.is_some() {
+      self.finish_mode::<M, true>(function, row, pc, output)
+    } else {
+      self.finish_mode::<M, false>(function, row, pc, output)
+    }
+  }
+
+  /// Const-monomorphized [`Self::finish`]: `DEMAND = false` eliminates all
+  /// demand checks and skips `heights` pop for non-SCC (`NO_SCC`) functions.
+  #[inline(never)]
+  pub fn finish_mode<const M: usize, const DEMAND: bool>(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), Failed> {
+    if DEMAND {
       return self.finish_demand(function, row, pc, output);
     }
     if self.program.output_needs_check[function]
@@ -1999,10 +2630,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     {
       return Err(self.fail(function, pc, &e));
     }
-    let depth = if self.sccs.is_some()
-      && let Some((scc, height)) = self.heights.pop()
-    {
-      if scc != crate::trace::depth::NO_SCC {
+    let depth = if let Some(sccs) = self.sccs {
+      let scc = sccs[function];
+      if scc != crate::trace::depth::NO_SCC
+        && let Some((popped_scc, height)) = self.heights.pop()
+      {
+        debug_assert_eq!(popped_scc, scc);
         if let Some(parent) = self.heights.last_mut()
           && parent.0 == scc
         {
@@ -2402,7 +3035,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   }
 
   /// Inline fast path for unobserved stream read hints (`ixvm.io.read`,
-  /// `stark.io.read{1,8,64}`, `kzg.io.read{1,4}`), reading directly from the
+  /// `stark.io.read{1,8,64}`), reading directly from the
   /// bound [`DirectReadArenas`] and falling back to [`Self::hint_fallback`] on
   /// any bounds error, observer, override, unbound channel, or non-native field.
   #[inline(always)]
@@ -2432,7 +3065,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     function: usize,
     args: &[B::Element; N],
   ) {
-    self.record.queries.tables[function].prefetch(args);
+    self.record.queries.tables[function].prefetch_fixed(args);
   }
 
   /// Start loading what [`Self::store`] of `values` reads first.
@@ -2453,7 +3086,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   }
 
   /// Store `values` at the ROM type of `function`/`pc`; returns its pointer.
-  #[inline(never)]
+  #[inline(always)]
   pub fn store<const N: usize>(
     &mut self,
     function: usize,
@@ -2461,6 +3094,21 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     values: &[B::Element; N],
   ) -> Result<B::Element, Failed> {
     if self.demand.is_some() {
+      self.store_mode::<N, true>(function, pc, values)
+    } else {
+      self.store_mode::<N, false>(function, pc, values)
+    }
+  }
+
+  /// Const-monomorphized [`Self::store`].
+  #[inline(never)]
+  pub fn store_mode<const N: usize, const DEMAND: bool>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    values: &[B::Element; N],
+  ) -> Result<B::Element, Failed> {
+    if DEMAND {
       return self.store_demand::<N>(function, pc, values);
     }
     let program = self.program;
@@ -2483,7 +3131,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     let Ok(address_usize) = usize::try_from(address) else {
       return Err(self.fail(function, pc, "ROM address overflow"));
     };
-    self.note(function, pc, address_usize)?;
+    if self.refs.is_some() {
+      self.note(function, pc, address_usize)?;
+    }
     Ok(program.field.from_u64(address))
   }
 
@@ -2512,7 +3162,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   }
 
   /// Load the ROM cell at `pointer` with the type of `function`/`pc`.
-  #[inline(never)]
+  #[inline(always)]
   pub fn load<const N: usize>(
     &mut self,
     function: usize,
@@ -2521,6 +3171,22 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &mut [B::Element; N],
   ) -> Result<(), Failed> {
     if self.demand.is_some() {
+      self.load_mode::<N, true>(function, pc, pointer, output)
+    } else {
+      self.load_mode::<N, false>(function, pc, pointer, output)
+    }
+  }
+
+  /// Const-monomorphized [`Self::load`].
+  #[inline(never)]
+  pub fn load_mode<const N: usize, const DEMAND: bool>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    pointer: B::Element,
+    output: &mut [B::Element; N],
+  ) -> Result<(), Failed> {
+    if DEMAND {
       return self.load_demand::<N>(function, pc, pointer, output);
     }
     let program = self.program;
@@ -2533,7 +3199,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       Err(err) => return Err(self.load_err(function, pc, err)),
     };
     output.copy_from_slice(words);
-    self.note(function, pc, address)?;
+    if self.refs.is_some() {
+      self.note(function, pc, address)?;
+    }
     Ok(())
   }
 
@@ -2697,6 +3365,553 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     self.count(total_ic)?;
     self.finish::<32>(function, row, ret_pc, &out)?;
     Ok(Some(out))
+  }
+
+  /// Native exact-tally fast path for compiled `MmcsV7::b2_round1_m1`
+  /// (`104 -> 81`): executes 7.75 packed `BLAKE2b-512` `G` quarter-rounds in
+  /// native `u64` registers while bumping the exact same `xor_map` (`191`
+  /// lookups) and `split7_map` (`56` lookups) fixed-table tallies, counting
+  /// `total_ic`, and finishing `row`. Returns `Ok(false)` to fall back to the
+  /// generated body whenever direct `u32.bytes` hints are disabled (e.g.
+  /// observer/override) or any input element exceeds its circuit range.
+  #[inline(never)]
+  #[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
+  pub fn b2_round1_m1_direct(
+    &mut self,
+    function: usize,
+    row: usize,
+    ret_pc: usize,
+    total_ic: u64,
+    xor_map: usize,
+    split7_map: usize,
+    a: &[B::Element; 104],
+    out: &mut [B::Element; 81],
+  ) -> Result<bool, Failed> {
+    if self.demand.is_some()
+      || (self.direct_hints & DirectHint::U32Bytes.bit()) == 0
+      || self.program.program.modulus <= (3u64 << 32)
+    {
+      return Ok(false);
+    }
+    const MAX_AM_LIMB: u64 = 2 * (u32::MAX as u64);
+    const U32_LIM: u64 = 1u64 << 32;
+    let fd = self.program.field;
+
+    let mut am_lo = [0u64; 4];
+    let mut am_hi = [0u64; 4];
+    for i in 0..4 {
+      let lo = fd.to_u64(a[i * 2]);
+      let hi = fd.to_u64(a[i * 2 + 1]);
+      if lo > MAX_AM_LIMB || hi > MAX_AM_LIMB {
+        return Ok(false);
+      }
+      am_lo[i] = lo;
+      am_hi[i] = hi;
+    }
+
+    let mut vb = [0u64; 4];
+    let mut byte_or = 0u64;
+    for i in 0..4 {
+      let off = 8 + i * 8;
+      let mut bytes = [0u8; 8];
+      for j in 0..8 {
+        let b = fd.to_u64(a[off + j]);
+        byte_or |= b;
+        bytes[j] = b as u8;
+      }
+      vb[i] = u64::from_le_bytes(bytes);
+    }
+
+    let mut vc = [0u64; 4];
+    let mut limb_or = 0u64;
+    for i in 0..4 {
+      let lo = fd.to_u64(a[40 + i * 2]);
+      let hi = fd.to_u64(a[40 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      vc[i] = lo | (hi << 32);
+    }
+
+    let mut vd = [0u64; 4];
+    for i in 0..4 {
+      let off = 48 + i * 8;
+      let mut bytes = [0u8; 8];
+      for j in 0..8 {
+        let b = fd.to_u64(a[off + j]);
+        byte_or |= b;
+        bytes[j] = b as u8;
+      }
+      vd[i] = u64::from_le_bytes(bytes);
+    }
+
+    let mut m0r = [0u64; 12];
+    for i in 0..12 {
+      let lo = fd.to_u64(a[80 + i * 2]);
+      let hi = fd.to_u64(a[80 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      m0r[i] = lo | (hi << 32);
+    }
+
+    if byte_or >= 256 || limb_or >= U32_LIM {
+      return Ok(false);
+    }
+
+    // SAFETY: `self.tally` handles outlive this call and do not alias.
+    let t_xor = unsafe { self.tally::<65536>(xor_map) };
+    let t_split7 = unsafe { self.tally::<65536>(split7_map) };
+
+    #[inline(always)]
+    fn bump8(t: Tally<65536>, lhs: u64, rhs: u64) {
+      let lb = lhs.to_le_bytes();
+      let rb = rhs.to_le_bytes();
+      t.bump((usize::from(lb[0]) << 8) | usize::from(rb[0]));
+      t.bump((usize::from(lb[1]) << 8) | usize::from(rb[1]));
+      t.bump((usize::from(lb[2]) << 8) | usize::from(rb[2]));
+      t.bump((usize::from(lb[3]) << 8) | usize::from(rb[3]));
+      t.bump((usize::from(lb[4]) << 8) | usize::from(rb[4]));
+      t.bump((usize::from(lb[5]) << 8) | usize::from(rb[5]));
+      t.bump((usize::from(lb[6]) << 8) | usize::from(rb[6]));
+      t.bump((usize::from(lb[7]) << 8) | usize::from(rb[7]));
+    }
+
+    #[inline(always)]
+    fn g_fused(
+      am_l: u64,
+      am_h: u64,
+      b: &mut u64,
+      c: &mut u64,
+      d: &mut u64,
+      y: u64,
+      t_xor: Tally<65536>,
+      t_split7: Tally<65536>,
+    ) -> u64 {
+      let sum_lo = am_l + (*b & 0xffff_ffff);
+      let res_lo = sum_lo & 0xffff_ffff;
+      let sum_hi = am_h + (*b >> 32) + (sum_lo >> 32);
+      let mut va = res_lo | ((sum_hi & 0xffff_ffff) << 32);
+      bump8(t_xor, *d, va);
+      *d = (*d ^ va).rotate_right(32);
+
+      *c = c.wrapping_add(*d);
+      bump8(t_xor, *b, *c);
+      *b = (*b ^ *c).rotate_right(24);
+
+      va = va.wrapping_add(*b).wrapping_add(y);
+      bump8(t_xor, *d, va);
+      *d = (*d ^ va).rotate_right(16);
+
+      *c = c.wrapping_add(*d);
+      bump8(t_split7, *b, *c);
+      *b = (*b ^ *c).rotate_right(63);
+      va
+    }
+
+    #[inline(always)]
+    fn g_full(
+      va: &mut u64,
+      vb: &mut u64,
+      vc: &mut u64,
+      vd: &mut u64,
+      x: u64,
+      y: u64,
+      t_xor: Tally<65536>,
+      t_split7: Tally<65536>,
+    ) {
+      *va = va.wrapping_add(*vb).wrapping_add(x);
+      bump8(t_xor, *vd, *va);
+      *vd = (*vd ^ *va).rotate_right(32);
+
+      *vc = vc.wrapping_add(*vd);
+      bump8(t_xor, *vb, *vc);
+      *vb = (*vb ^ *vc).rotate_right(24);
+
+      *va = va.wrapping_add(*vb).wrapping_add(y);
+      bump8(t_xor, *vd, *va);
+      *vd = (*vd ^ *va).rotate_right(16);
+
+      *vc = vc.wrapping_add(*vd);
+      bump8(t_split7, *vb, *vc);
+      *vb = (*vb ^ *vc).rotate_right(63);
+    }
+
+    let mut v = [0u64; 16];
+    // Column half (fused am[0..4]).
+    for i in 0..4 {
+      let mut b = vb[i];
+      let mut c = vc[i];
+      let mut d = vd[i];
+      v[i] = g_fused(am_lo[i], am_hi[i], &mut b, &mut c, &mut d, m0r[i], t_xor, t_split7);
+      v[4 + i] = b;
+      v[8 + i] = c;
+      v[12 + i] = d;
+    }
+
+    // Diagonal half: G4, G5, G6 full.
+    let (mut v0, mut v5, mut v10, mut v15) = (v[0], v[5], v[10], v[15]);
+    g_full(&mut v0, &mut v5, &mut v10, &mut v15, m0r[4], m0r[5], t_xor, t_split7);
+    v[0] = v0;
+    v[5] = v5;
+    v[10] = v10;
+    v[15] = v15;
+
+    let (mut v1, mut v6, mut v11, mut v12) = (v[1], v[6], v[11], v[12]);
+    g_full(&mut v1, &mut v6, &mut v11, &mut v12, m0r[6], m0r[7], t_xor, t_split7);
+    v[1] = v1;
+    v[6] = v6;
+    v[11] = v11;
+    v[12] = v12;
+
+    let (mut v2, mut v7, mut v8, mut v13) = (v[2], v[7], v[8], v[13]);
+    g_full(&mut v2, &mut v7, &mut v8, &mut v13, m0r[8], m0r[9], t_xor, t_split7);
+    v[2] = v2;
+    v[7] = v7;
+    v[8] = v8;
+    v[13] = v13;
+
+    // G7: `g_fn_p_no63_m1` defers byte 7 of `rotr16` (`hi_rem`) and `rotr63`.
+    let (mut v3, mut v4, mut v9, mut v14) = (v[3], v[4], v[9], v[14]);
+    v3 = v3.wrapping_add(v4).wrapping_add(m0r[10]);
+    bump8(t_xor, v14, v3);
+    v14 = (v14 ^ v3).rotate_right(32);
+
+    v9 = v9.wrapping_add(v14);
+    bump8(t_xor, v4, v9);
+    v4 = (v4 ^ v9).rotate_right(24);
+
+    let sum_lo = (v3 & 0xffff_ffff) + (v4 & 0xffff_ffff) + (m0r[11] & 0xffff_ffff);
+    let res_lo = sum_lo & 0xffff_ffff;
+    let sum_hi = (v3 >> 32) + (v4 >> 32) + (m0r[11] >> 32) + (sum_lo >> 32);
+    let res_hi_lo3 = sum_hi & 0x00ff_ffff;
+    let hi_rem = sum_hi >> 24;
+
+    let d7_bytes = v14.to_le_bytes();
+    let r7_bytes = (res_lo | (res_hi_lo3 << 32)).to_le_bytes();
+    for k in 0..7 {
+      t_xor.bump((usize::from(d7_bytes[k]) << 8) | usize::from(r7_bytes[k]));
+    }
+    let v14_out = [
+      d7_bytes[2] ^ r7_bytes[2],
+      d7_bytes[3] ^ r7_bytes[3],
+      d7_bytes[4] ^ r7_bytes[4],
+      d7_bytes[5] ^ r7_bytes[5],
+      d7_bytes[6] ^ r7_bytes[6],
+      d7_bytes[7],
+      d7_bytes[0] ^ r7_bytes[0],
+      d7_bytes[1] ^ r7_bytes[1],
+    ];
+    v[4] = v4;
+    v[9] = v9;
+
+    // Pack 81 output elements: `[v0..3 (WordP), v4..7 (U64), v8..11 (WordP), v12..15 (U64), hi_rem]`.
+    for i in 0..3 {
+      out[i * 2] = fd.from_canonical_u64(v[i] & 0xffff_ffff);
+      out[i * 2 + 1] = fd.from_canonical_u64(v[i] >> 32);
+    }
+    out[6] = fd.from_canonical_u64(res_lo);
+    out[7] = fd.from_canonical_u64(res_hi_lo3);
+    for i in 0..4 {
+      let bytes = v[4 + i].to_le_bytes();
+      let off = 8 + i * 8;
+      for j in 0..8 {
+        out[off + j] = fd.from_canonical_u64(u64::from(bytes[j]));
+      }
+    }
+    for i in 0..4 {
+      out[40 + i * 2] = fd.from_canonical_u64(v[8 + i] & 0xffff_ffff);
+      out[40 + i * 2 + 1] = fd.from_canonical_u64(v[8 + i] >> 32);
+    }
+    for (idx, word) in [(0usize, v[12]), (1usize, v[13]), (3usize, v[15])] {
+      let bytes = word.to_le_bytes();
+      let off = 48 + idx * 8;
+      for j in 0..8 {
+        out[off + j] = fd.from_canonical_u64(u64::from(bytes[j]));
+      }
+    }
+    for j in 0..8 {
+      out[64 + j] = fd.from_canonical_u64(u64::from(v14_out[j]));
+    }
+    out[80] = fd.from_canonical_u64(hi_rem);
+
+    self.count(total_ic)?;
+    self.finish::<81>(function, row, ret_pc, out)?;
+    Ok(true)
+  }
+
+  /// Native exact-tally fast path for compiled `MmcsV7::b2_round2_m1`
+  /// (`136 -> 81`): executes 15.75 packed `BLAKE2b-512` `G` quarter-rounds
+  /// (full round `2k` + round `2k+1` with `G15` deferring byte 7 of `rotr16`
+  /// and final `rotr63`) in native `u64` registers while bumping the exact
+  /// same `xor_map` (`383` lookups) and `split7_map` (`120` lookups)
+  /// fixed-table tallies, counting `total_ic`, and finishing `row`. Returns
+  /// `Ok(false)` to fall back to the generated body whenever direct
+  /// `u32.bytes` hints are disabled or any input element exceeds its range.
+  #[inline(never)]
+  #[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
+  pub fn b2_round2_m1_direct(
+    &mut self,
+    function: usize,
+    row: usize,
+    ret_pc: usize,
+    total_ic: u64,
+    xor_map: usize,
+    split7_map: usize,
+    a: &[B::Element; 136],
+    out: &mut [B::Element; 81],
+  ) -> Result<bool, Failed> {
+    if self.demand.is_some()
+      || (self.direct_hints & DirectHint::U32Bytes.bit()) == 0
+      || self.program.program.modulus <= (3u64 << 32)
+    {
+      return Ok(false);
+    }
+    const MAX_AM_LIMB: u64 = 2 * (u32::MAX as u64);
+    const U32_LIM: u64 = 1u64 << 32;
+    let fd = self.program.field;
+
+    let mut am_lo = [0u64; 4];
+    let mut am_hi = [0u64; 4];
+    for i in 0..4 {
+      let lo = fd.to_u64(a[i * 2]);
+      let hi = fd.to_u64(a[i * 2 + 1]);
+      if lo > MAX_AM_LIMB || hi > MAX_AM_LIMB {
+        return Ok(false);
+      }
+      am_lo[i] = lo;
+      am_hi[i] = hi;
+    }
+
+    let mut vb = [0u64; 4];
+    let mut byte_or = 0u64;
+    for i in 0..4 {
+      let off = 8 + i * 8;
+      let mut bytes = [0u8; 8];
+      for j in 0..8 {
+        let b = fd.to_u64(a[off + j]);
+        byte_or |= b;
+        bytes[j] = b as u8;
+      }
+      vb[i] = u64::from_le_bytes(bytes);
+    }
+
+    let mut vc = [0u64; 4];
+    let mut limb_or = 0u64;
+    for i in 0..4 {
+      let lo = fd.to_u64(a[40 + i * 2]);
+      let hi = fd.to_u64(a[40 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      vc[i] = lo | (hi << 32);
+    }
+
+    let mut vd = [0u64; 4];
+    for i in 0..4 {
+      let off = 48 + i * 8;
+      let mut bytes = [0u8; 8];
+      for j in 0..8 {
+        let b = fd.to_u64(a[off + j]);
+        byte_or |= b;
+        bytes[j] = b as u8;
+      }
+      vd[i] = u64::from_le_bytes(bytes);
+    }
+
+    let mut m0r = [0u64; 12];
+    for i in 0..12 {
+      let lo = fd.to_u64(a[80 + i * 2]);
+      let hi = fd.to_u64(a[80 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      m0r[i] = lo | (hi << 32);
+    }
+
+    let mut m1 = [0u64; 16];
+    for i in 0..16 {
+      let lo = fd.to_u64(a[104 + i * 2]);
+      let hi = fd.to_u64(a[104 + i * 2 + 1]);
+      limb_or |= lo | hi;
+      m1[i] = lo | (hi << 32);
+    }
+
+    if byte_or >= 256 || limb_or >= U32_LIM {
+      return Ok(false);
+    }
+
+    // SAFETY: `self.tally` handles outlive this call and do not alias.
+    let t_xor = unsafe { self.tally::<65536>(xor_map) };
+    let t_split7 = unsafe { self.tally::<65536>(split7_map) };
+
+    #[inline(always)]
+    fn bump8(t: Tally<65536>, lhs: u64, rhs: u64) {
+      let lb = lhs.to_le_bytes();
+      let rb = rhs.to_le_bytes();
+      t.bump((usize::from(lb[0]) << 8) | usize::from(rb[0]));
+      t.bump((usize::from(lb[1]) << 8) | usize::from(rb[1]));
+      t.bump((usize::from(lb[2]) << 8) | usize::from(rb[2]));
+      t.bump((usize::from(lb[3]) << 8) | usize::from(rb[3]));
+      t.bump((usize::from(lb[4]) << 8) | usize::from(rb[4]));
+      t.bump((usize::from(lb[5]) << 8) | usize::from(rb[5]));
+      t.bump((usize::from(lb[6]) << 8) | usize::from(rb[6]));
+      t.bump((usize::from(lb[7]) << 8) | usize::from(rb[7]));
+    }
+
+    #[inline(always)]
+    fn g_fused(
+      am_l: u64,
+      am_h: u64,
+      b: &mut u64,
+      c: &mut u64,
+      d: &mut u64,
+      y: u64,
+      t_xor: Tally<65536>,
+      t_split7: Tally<65536>,
+    ) -> u64 {
+      let sum_lo = am_l + (*b & 0xffff_ffff);
+      let res_lo = sum_lo & 0xffff_ffff;
+      let sum_hi = am_h + (*b >> 32) + (sum_lo >> 32);
+      let mut va = res_lo | ((sum_hi & 0xffff_ffff) << 32);
+      bump8(t_xor, *d, va);
+      *d = (*d ^ va).rotate_right(32);
+
+      *c = c.wrapping_add(*d);
+      bump8(t_xor, *b, *c);
+      *b = (*b ^ *c).rotate_right(24);
+
+      va = va.wrapping_add(*b).wrapping_add(y);
+      bump8(t_xor, *d, va);
+      *d = (*d ^ va).rotate_right(16);
+
+      *c = c.wrapping_add(*d);
+      bump8(t_split7, *b, *c);
+      *b = (*b ^ *c).rotate_right(63);
+      va
+    }
+
+    #[inline(always)]
+    fn g_full(
+      v: &mut [u64; 16],
+      ai: usize,
+      bi: usize,
+      ci: usize,
+      di: usize,
+      x: u64,
+      y: u64,
+      t_xor: Tally<65536>,
+      t_split7: Tally<65536>,
+    ) {
+      let (mut va, mut vb, mut vc, mut vd) = (v[ai], v[bi], v[ci], v[di]);
+      va = va.wrapping_add(vb).wrapping_add(x);
+      bump8(t_xor, vd, va);
+      vd = (vd ^ va).rotate_right(32);
+
+      vc = vc.wrapping_add(vd);
+      bump8(t_xor, vb, vc);
+      vb = (vb ^ vc).rotate_right(24);
+
+      va = va.wrapping_add(vb).wrapping_add(y);
+      bump8(t_xor, vd, va);
+      vd = (vd ^ va).rotate_right(16);
+
+      vc = vc.wrapping_add(vd);
+      bump8(t_split7, vb, vc);
+      vb = (vb ^ vc).rotate_right(63);
+      v[ai] = va;
+      v[bi] = vb;
+      v[ci] = vc;
+      v[di] = vd;
+    }
+
+    let mut v = [0u64; 16];
+    // Round 1 column half (fused am[0..4]).
+    for i in 0..4 {
+      let mut b = vb[i];
+      let mut c = vc[i];
+      let mut d = vd[i];
+      v[i] = g_fused(am_lo[i], am_hi[i], &mut b, &mut c, &mut d, m0r[i], t_xor, t_split7);
+      v[4 + i] = b;
+      v[8 + i] = c;
+      v[12 + i] = d;
+    }
+
+    // Round 1 diagonal half (all 4 full).
+    g_full(&mut v, 0, 5, 10, 15, m0r[4], m0r[5], t_xor, t_split7);
+    g_full(&mut v, 1, 6, 11, 12, m0r[6], m0r[7], t_xor, t_split7);
+    g_full(&mut v, 2, 7, 8, 13, m0r[8], m0r[9], t_xor, t_split7);
+    g_full(&mut v, 3, 4, 9, 14, m0r[10], m0r[11], t_xor, t_split7);
+
+    // Round 2 column half (all 4 full).
+    g_full(&mut v, 0, 4, 8, 12, m1[0], m1[1], t_xor, t_split7);
+    g_full(&mut v, 1, 5, 9, 13, m1[2], m1[3], t_xor, t_split7);
+    g_full(&mut v, 2, 6, 10, 14, m1[4], m1[5], t_xor, t_split7);
+    g_full(&mut v, 3, 7, 11, 15, m1[6], m1[7], t_xor, t_split7);
+
+    // Round 2 diagonal half: G12..G14 full, G15 defers byte 7 of `rotr16` and `rotr63`.
+    g_full(&mut v, 0, 5, 10, 15, m1[8], m1[9], t_xor, t_split7);
+    g_full(&mut v, 1, 6, 11, 12, m1[10], m1[11], t_xor, t_split7);
+    g_full(&mut v, 2, 7, 8, 13, m1[12], m1[13], t_xor, t_split7);
+
+    let (mut v3, mut v4, mut v9, mut v14) = (v[3], v[4], v[9], v[14]);
+    v3 = v3.wrapping_add(v4).wrapping_add(m1[14]);
+    bump8(t_xor, v14, v3);
+    v14 = (v14 ^ v3).rotate_right(32);
+
+    v9 = v9.wrapping_add(v14);
+    bump8(t_xor, v4, v9);
+    v4 = (v4 ^ v9).rotate_right(24);
+
+    let sum_lo = (v3 & 0xffff_ffff) + (v4 & 0xffff_ffff) + (m1[15] & 0xffff_ffff);
+    let res_lo = sum_lo & 0xffff_ffff;
+    let sum_hi = (v3 >> 32) + (v4 >> 32) + (m1[15] >> 32) + (sum_lo >> 32);
+    let res_hi_lo3 = sum_hi & 0x00ff_ffff;
+    let hi_rem = sum_hi >> 24;
+
+    let d7_bytes = v14.to_le_bytes();
+    let r7_bytes = (res_lo | (res_hi_lo3 << 32)).to_le_bytes();
+    for k in 0..7 {
+      t_xor.bump((usize::from(d7_bytes[k]) << 8) | usize::from(r7_bytes[k]));
+    }
+    let v14_out = [
+      d7_bytes[2] ^ r7_bytes[2],
+      d7_bytes[3] ^ r7_bytes[3],
+      d7_bytes[4] ^ r7_bytes[4],
+      d7_bytes[5] ^ r7_bytes[5],
+      d7_bytes[6] ^ r7_bytes[6],
+      d7_bytes[7],
+      d7_bytes[0] ^ r7_bytes[0],
+      d7_bytes[1] ^ r7_bytes[1],
+    ];
+    v[4] = v4;
+    v[9] = v9;
+
+    // Pack 81 output elements: `[v0..3 (WordP), v4..7 (U64), v8..11 (WordP), v12..15 (U64), hi_rem]`.
+    for i in 0..3 {
+      out[i * 2] = fd.from_canonical_u64(v[i] & 0xffff_ffff);
+      out[i * 2 + 1] = fd.from_canonical_u64(v[i] >> 32);
+    }
+    out[6] = fd.from_canonical_u64(res_lo);
+    out[7] = fd.from_canonical_u64(res_hi_lo3);
+    for i in 0..4 {
+      let bytes = v[4 + i].to_le_bytes();
+      let off = 8 + i * 8;
+      for j in 0..8 {
+        out[off + j] = fd.from_canonical_u64(u64::from(bytes[j]));
+      }
+    }
+    for i in 0..4 {
+      out[40 + i * 2] = fd.from_canonical_u64(v[8 + i] & 0xffff_ffff);
+      out[40 + i * 2 + 1] = fd.from_canonical_u64(v[8 + i] >> 32);
+    }
+    for (idx, word) in [(0usize, v[12]), (1usize, v[13]), (3usize, v[15])] {
+      let bytes = word.to_le_bytes();
+      let off = 48 + idx * 8;
+      for j in 0..8 {
+        out[off + j] = fd.from_canonical_u64(u64::from(bytes[j]));
+      }
+    }
+    for j in 0..8 {
+      out[64 + j] = fd.from_canonical_u64(u64::from(v14_out[j]));
+    }
+    out[80] = fd.from_canonical_u64(hi_rem);
+
+    self.count(total_ic)?;
+    self.finish::<81>(function, row, ret_pc, out)?;
+    Ok(true)
   }
 
   /// `a / b` for the division at `function`/`pc`.
@@ -2965,6 +4180,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     memory.budget = queries.budget.clone();
     let stream_bucket = memory.bucket_for_width(3);
     let addr_bucket = memory.bucket_for_width(32);
+    let addr64_bucket = memory.bucket_for_width(64);
 
     let num_functions = program.program.functions.len();
     let device_arenas = plan.resolve_io_read_arenas(&hints.bindings.sites);
@@ -3008,6 +4224,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
           program.field.zero(),
           stream_bucket,
           addr_bucket,
+          addr64_bucket,
         ),
         stats,
         profile,
@@ -3038,7 +4255,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       match rt.begin_demand_root(root, args, outputs, &mut output) {
         Ok(None) => {},
         Ok(Some(row)) => {
-          if K::run(&mut rt, root, row, args, &mut output).is_err() {
+          if K::run_demand(&mut rt, root, row, args, &mut output).is_err() {
             return Err(rt.take_failure());
           }
         },
@@ -4339,7 +5556,7 @@ mod tests {
         active: vec![0; num_fns],
         epochs: vec![0; num_fns],
         arenas: None,
-        scratch: DemandScratch::new(field.zero(), None, None),
+        scratch: DemandScratch::new(field.zero(), None, None, None),
         stats: DemandStats::default(),
         profile: false,
         depth: 0,
@@ -4553,7 +5770,7 @@ mod tests {
         active: vec![0; num_fns],
         epochs: vec![0; num_fns],
         arenas: None,
-        scratch: DemandScratch::new(field.zero(), None, None),
+        scratch: DemandScratch::new(field.zero(), None, None, None),
         stats: DemandStats::default(),
         profile: false,
         depth: 0,
@@ -4669,5 +5886,128 @@ mod tests {
       rt.finish::<1>(1, row, 0, &[f(0)]).unwrap();
     }
     assert_eq!(rt.demand.as_deref().unwrap().active[1], 0);
+  }
+
+  #[test]
+  fn const_demand_mode_and_no_scc_height_skip_preserve_exact_semantics() {
+    use crate::bytecode::{Entry, Function, Instruction, Program, Type, VERSION};
+    use crate::field::NativeField;
+    use crate::trace::depth::NO_SCC;
+    use crate::value::IoType;
+    use multi_stark::p3_goldilocks::Goldilocks;
+
+    // fn 0 (NO_SCC): leaf(x, y) -> x + y
+    // fn 1 (SCC 0): rec(n) -> if n == 0 then 0 else rec(n - 1) + leaf(n, 1)
+    let prog = Program {
+      version: VERSION,
+      modulus: 0xffff_ffff_0000_0001,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "leaf".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 3,
+          code: vec![
+            Instruction::Binary {
+              dest: 2,
+              operator: Binary::Add,
+              left: 0,
+              right: 1,
+            },
+            Instruction::Ret { value: vec![2] },
+          ],
+        },
+        Function {
+          name: "rec".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 4,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![0] },
+            Instruction::Literal { dest: 1, value: 1 },
+            Instruction::Binary {
+              dest: 2,
+              operator: Binary::Sub,
+              left: 0,
+              right: 1,
+            },
+            Instruction::Call { function: 1, args: vec![2], dest: vec![3] },
+            Instruction::Ret { value: vec![3] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "rec".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check_field::<Goldilocks>()
+    .unwrap();
+
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let (mut queries, memory) = hints.fresh_storage(None).unwrap();
+    let sccs = [NO_SCC, 0u32];
+    queries.track_depth(&sccs);
+
+    let mut rt = Runtime {
+      program: &prog,
+      sites: &hints.bindings.sites,
+      direct_hints: 0,
+      io_arenas: None,
+      failure: None,
+      sccs: Some(&sccs),
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: None,
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+
+    // Start SCC function rec(2) -> pushes height (0, 0).
+    let mut out1 = [f(0)];
+    let r2 = rt.begin_or_read_mode::<1, 1, false>(1, 0, 1, &[f(2)], &mut out1).unwrap().unwrap();
+    assert_eq!(rt.heights, vec![(0, 0)]);
+
+    // Start NO_SCC function leaf(2, 1) -> heights stack MUST NOT grow!
+    let l0 = rt.begin_or_read_mode::<2, 1, false>(1, 0, 0, &[f(2), f(1)], &mut out1).unwrap().unwrap();
+    assert_eq!(rt.heights, vec![(0, 0)]);
+    rt.finish_mode::<1, false>(0, l0, 1, &[f(3)]).unwrap();
+    assert_eq!(rt.heights, vec![(0, 0)]);
+    // Cache hit on NO_SCC leaf(2, 1) -> returns cached output without touching SCC height!
+    assert_eq!(
+      rt.begin_or_read_mode::<2, 1, false>(1, 0, 0, &[f(2), f(1)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1[0], f(3));
+    assert_eq!(rt.heights, vec![(0, 0)]);
+
+    // Nested SCC call rec(1) -> pushes (0, 0), finishes with height 0 -> bumps rec(2) height to 1!
+    let r1 = rt.begin_or_read_mode::<1, 1, false>(1, 0, 1, &[f(1)], &mut out1).unwrap().unwrap();
+    assert_eq!(rt.heights, vec![(0, 0), (0, 0)]);
+    rt.finish_mode::<1, false>(1, r1, 1, &[f(10)]).unwrap();
+    assert_eq!(rt.heights, vec![(0, 1)]);
+    rt.finish_mode::<1, false>(1, r2, 1, &[f(20)]).unwrap();
+    assert!(rt.heights.is_empty());
+    assert_eq!(rt.record.queries.tables[1].depth(r1), 0);
+    assert_eq!(rt.record.queries.tables[1].depth(r2), 1);
+    assert_eq!(rt.record.queries.tables[0].depth(l0), 0);
   }
 }

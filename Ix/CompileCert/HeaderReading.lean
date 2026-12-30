@@ -25,7 +25,8 @@ namespace Ix.CompileCert.HeaderReading
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.ExpressionState Ix.CompileCert.UniversePipeline
 open Ix.Kernel (Mode LevelParam)
 open Ix.Kernel.Reader
-open Ix.Sharing.Verify (BlockWireTablesWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (BlockResultCodecWF)
 
 variable {md : Mode}
 

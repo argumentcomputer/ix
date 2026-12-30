@@ -1,7 +1,7 @@
 import IxCCAiur.BigNatForward.Sim
 import IxCCAiur.TypedForward
-import IxCCAiur.FirPassCompose
-import IxCCAiur.GroundCompose
+import IxCCAiur.FirPassComposeDefs
+import IxCCAiur.GroundComposeFront
 
 /-! # End-to-End Square 1 → Square 4 Constructive Forward Simulation & Goldilocks `BigNat` Witness (`IxCCAiur.BigNatForward`)
 

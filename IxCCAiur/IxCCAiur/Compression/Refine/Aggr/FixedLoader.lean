@@ -1,18 +1,16 @@
 import IxCCAiur.Compression.Refine.Aggr.Dec
 import IxCCAiur.Compression.Refine.Outer.Transfer
-import IxCCAiur.Compression.Refine.Aggr.ShapesHash
+import IxCCAiur.Compression.Refine.Aggr.B2M16Refines
 import IxCCAiur.Compression.Refine.SysDes.System
 import Ix.Cert.MultiStarkSource.Obs.MAggrHint1
 import Ix.Cert.MultiStarkSource.Obs.MAggregation1
 import Ix.Cert.MultiStarkSource.Obs.MAggregation2
 import Ix.Cert.MultiStarkSource.Obs.MAggregation3
 
-/-! # Recovering the key of a source aggregation child
+/-! # Recovering the 64-byte `B2M16`-pinned key of a source aggregation child
 
-The loader reads a bounded byte stream, checks its packed digest and
-consumes the whole stream in the system decoder. This theorem concerns
-the observed source execution and does not assume a generic batch check.
--/
+The loader reads a bounded byte stream, hashes it with `B2M16::bytes_to_addr`, checks its
+64-byte address via `B2M16::address64_eq`, and consumes the whole stream in the system decoder. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -24,6 +22,7 @@ open MultiStark (F)
 open StarkWire CompressWrapPure
 open MultiStarkSource.Aggregate (W)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr bytes_to_addr_b2m16_refines address64_eq_refines)
 
 private theorem digest_proj {d : Digest32Words} {e r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
@@ -55,10 +54,11 @@ private theorem rest_nil {h : Heap F} {bs : ByteList} {v : SourceValue F}
 
 variable {kindV dv da r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
 
-/-- The read system and the asserted digest are tied to the same observed
-stream. The zero branch selects the IxVM key, the other branch the
-aggregation key. -/
-theorem load_sys_cases
+/-- The read system and the asserted 64-byte `B2M16` address are tied to the same observed
+stream. The zero branch selects the IxVM key address, the other branch the aggregation key. -/
+theorem load_sys_cases {aV aA : Addr64}
+    (hdv : kindV = .field 0 → RepAddr64 h aV dv)
+    (hda : kindV ≠ .field 0 → RepAddr64 h aA da)
     (ob : ObsFn W "Aggregation::aggr_load_sys" [kindV, dv, da] h r h' cs)
     (hb : FieldArgsBounded cs callBound) :
     Heap.Extends h h' ∧ ∃ kb : ByteArray,
@@ -67,27 +67,30 @@ theorem load_sys_cases
       RepSys h' (readSystem (WireBridge.ofBytes kb.data.toList)).val r ∧
       (readSystemStrict (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
       SysDes.ReadSystemAdmissible (readSystem (WireBridge.ofBytes kb.data.toList)).val ∧
-      ((kindV = .field 0 ∧ Proj8 (keyDigest kb.data.toList) dv) ∨
-        (kindV ≠ .field 0 ∧ Proj8 (keyDigest kb.data.toList) da)) ∧
+      ((kindV = .field 0 ∧ b2m16Addr kb.data.toList = aV) ∨
+        (kindV ≠ .field 0 ∧ b2m16Addr kb.data.toList = aA)) ∧
       ∃ cK ∈ cs, cK.name = readSystemName ∧ streamArg cK = some kb.data.toList := by
   rcases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_load_sys».obs ob with
-    ⟨k, sidx, slen, vb, m1, cs1, vd, mp, csP, vh, mh, csH, vseg, mseg, csSeg, m7, cs7, sys,
-      srest, -, -, ev1, evh, evp, hseg, evs, ld, rfl, rfl, hcalls⟩
+    ⟨k, sidx, slen, vb, m1, cs1, vd, mp, csP, vseg, mseg, csSeg, m7, cs7, sys,
+      srest, -, -, ev1, evh, hseg, evs, ld, rfl, rfl, hcalls⟩
   subst hcalls
   obtain ⟨e1, l, hll, hs⟩ := Refine.Outer.read_byte_stream_bounded ev1
     (hb.mono fun x hx => by simp [hx])
-  obtain ⟨ep, rfl⟩ := Refine.Aggregation.pack_hash_spec hs (lt_of_le_of_lt hll (by decide))
-    evh.erase evp.erase
+  obtain ⟨ep, hvd⟩ := bytes_to_addr_b2m16_refines (lt_of_le_of_lt hll (by decide)) hs evh
   obtain ⟨hpin, rfl⟩ :
-      ((kindV = .field 0 ∧ Proj8 (keyDigest l) dv) ∨
-       (kindV ≠ .field 0 ∧ Proj8 (keyDigest l) da)) ∧ mseg = mp := by
+      ((kindV = .field 0 ∧ b2m16Addr l = aV) ∨
+       (kindV ≠ .field 0 ∧ b2m16Addr l = aA)) ∧ mseg = mp := by
     cases hseg with
-    | n0 cs' hk ev _ =>
-      obtain ⟨hp, rfl, _⟩ := digest_proj (d := keyDigest l) ev
-      exact ⟨Or.inl ⟨hk, hp⟩, rfl⟩
-    | other cs' hk ev _ =>
-      obtain ⟨hp, rfl, _⟩ := digest_proj (d := keyDigest l) ev
-      exact ⟨Or.inr ⟨hk, hp⟩, rfl⟩
+    | n0 vq m2 cs' hk ev hq _ hm2 _ =>
+      obtain ⟨hr, rfl⟩ := address64_eq_refines hvd ((hdv hk).mono (e1.trans ep)) ev
+      have heq : b2m16Addr l = aV := by
+        by_contra hne; rw [hr] at hq; simp [hne] at hq
+      exact ⟨Or.inl ⟨hk, heq⟩, hm2⟩
+    | other vq m2 cs' hk ev hq _ hm2 _ =>
+      obtain ⟨hr, rfl⟩ := address64_eq_refines hvd ((hda hk).mono (e1.trans ep)) ev
+      have heq : b2m16Addr l = aA := by
+        by_contra hne; rw [hr] at hq; simp [hne] at hq
+      exact ⟨Or.inr ⟨hk, heq⟩, hm2⟩
   have hs' := stream_mono ep hs
   obtain ⟨e7, sysV', restV, rb, hv, hrb, himp⟩ :=
     Refine.SystemDeserialize.read_system_refines_admissible (kb := WireBridge.ofBytes l)
@@ -102,27 +105,31 @@ theorem load_sys_cases
   · simp
   · simp [streamArg, streamBytes_of_stream hs']
 
-theorem load_sys
+theorem load_sys {aV aA : Addr64}
+    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFn W "Aggregation::aggr_load_sys" [kindV, dv, da] h r h' cs)
     (hb : FieldArgsBounded cs callBound) :
     Heap.Extends h h' ∧ ∃ kb : ByteArray,
       kb.size ≤ 8 * callBound + 7 ∧
       (readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
       RepSys h' (readSystem (WireBridge.ofBytes kb.data.toList)).val r ∧
-      (Proj8 (keyDigest kb.data.toList) dv ∨ Proj8 (keyDigest kb.data.toList) da) := by
-  obtain ⟨ext, kb, bound, ok, rep, _, _, pin, _⟩ := load_sys_cases ob hb
+      (b2m16Addr kb.data.toList = aV ∨ b2m16Addr kb.data.toList = aA) := by
+  obtain ⟨ext, kb, bound, ok, rep, _, _, pin, _⟩ :=
+    load_sys_cases (fun _ => hdv) (fun _ => hda) ob hb
   exact ⟨ext, kb, bound, ok, rep, pin.imp And.right And.right⟩
 
-/-- Loading the recursive key checks the aggregation digest specifically. -/
-theorem load_sys_one
+/-- Loading the recursive key checks the 64-byte aggregation address specifically. -/
+theorem load_sys_one {aA : Addr64} (hda : RepAddr64 h aA da)
     (ob : ObsFn W "Aggregation::aggr_load_sys" [.field 1, dv, da] h r h' cs)
     (hb : FieldArgsBounded cs callBound) :
     Heap.Extends h h' ∧ ∃ kb : ByteArray,
       kb.size ≤ 8 * callBound + 7 ∧
       (readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
       RepSys h' (readSystem (WireBridge.ofBytes kb.data.toList)).val r ∧
-      Proj8 (keyDigest kb.data.toList) da := by
-  obtain ⟨ext, kb, bound, ok, rep, _, _, pin, _⟩ := load_sys_cases ob hb
+      b2m16Addr kb.data.toList = aA := by
+  obtain ⟨ext, kb, bound, ok, rep, _, _, pin, _⟩ :=
+    load_sys_cases (aV := aA)
+      (fun he => False.elim (one_ne_zero (Value.field.inj he))) (fun _ => hda) ob hb
   refine ⟨ext, kb, bound, ok, rep, ?_⟩
   rcases pin with ⟨he, _⟩ | ⟨_, ha⟩
   · exact False.elim (one_ne_zero (Value.field.inj he))
@@ -139,6 +146,5 @@ theorem load_sys_one
 /-- info: 'Refine.Aggr.FixedLoader.load_sys_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms load_sys_one
-
 
 end Refine.Aggr.FixedLoader

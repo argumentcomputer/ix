@@ -1,5 +1,6 @@
 import IxMP.Word
 import IxMP.Mpn.Cmp
+import IxCC.ExternCertified
 
 /-!
 # Kernels over one work buffer (`IxMP.Mpn.Work`)
@@ -106,6 +107,7 @@ def addWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
 termination_by e - a
 
 /-- Structural helper for `addWFast` driven by `rem = n - i`. -/
+@[extern_certified "ixmp_add_n" modern 4 0 1 0]
 def addWFastFuel (w : Array UInt64) (d a b n : Nat)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
     (i : Nat) (c : UInt64) : Nat → Array UInt64
@@ -157,6 +159,7 @@ def subWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
 termination_by e - a
 
 /-- Structural helper for `subWFast` driven by `rem = n - i`. -/
+@[extern_certified "ixmp_sub_n" modern 4 0 1 0]
 def subWFastFuel (w : Array UInt64) (d a b n : Nat)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
     (i : Nat) (c : UInt64) : Nat → Array UInt64
@@ -251,12 +254,48 @@ def addInWFast (w : Array UInt64) (d b n f : Nat)
     (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   addInWFastFuel w d b n f hd hb i c (n - i)
 
+/-- Structural 4×-unrolled helper for `addInW` when `d = b ∨ d + n ≤ b ∨ b + n ≤ d`
+(non-overlapping or self-doubling): hoists all 4 limb loads before the 4 `addCarry` ops so
+`CarryChain` fuses them into a single 4-limb `adc` chain. -/
+def addInWFast4Fuel (w : Array UInt64) (d b n f : Nat)
+    (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => addInWFast w d b n f hd hb i c
+  | fuel + 1 =>
+    if h4 : i + 3 < n then
+      let x0 := w[d + i]'(by omega)
+      let y0 := w[b + i]'(by omega)
+      let x1 := w[d + i + 1]'(by omega)
+      let y1 := w[b + i + 1]'(by omega)
+      let x2 := w[d + i + 2]'(by omega)
+      let y2 := w[b + i + 2]'(by omega)
+      let x3 := w[d + i + 3]'(by omega)
+      let y3 := w[b + i + 3]'(by omega)
+      let r0 := IxMP.Word.addCarryLo x0 y0 c
+      let c1 := IxMP.Word.addCarryOut x0 y0 c
+      let r1 := IxMP.Word.addCarryLo x1 y1 c1
+      let c2 := IxMP.Word.addCarryOut x1 y1 c1
+      let r2 := IxMP.Word.addCarryLo x2 y2 c2
+      let c3 := IxMP.Word.addCarryOut x2 y2 c2
+      let r3 := IxMP.Word.addCarryLo x3 y3 c3
+      let c4 := IxMP.Word.addCarryOut x3 y3 c3
+      let w1 := w.set (d + i) r0 (by omega)
+      let w2 := w1.set (d + i + 1) r1 (by rw [Array.size_set]; omega)
+      let w3 := w2.set (d + i + 2) r2 (by rw [Array.size_set, Array.size_set]; omega)
+      let w4 := w3.set (d + i + 3) r3 (by rw [Array.size_set, Array.size_set, Array.size_set]; omega)
+      addInWFast4Fuel w4 d b n f
+        (by rw [Array.size_set, Array.size_set, Array.size_set, Array.size_set]; exact hd)
+        (by rw [Array.size_set, Array.size_set, Array.size_set, Array.size_set]; exact hb)
+        (i + 4) c4 fuel
+    else addInWFast w d b n f hd hb i c
+
 /-- **`addInW w d b e f c`**: `w[d, f) := w[d, f) + w[b, e) + c` modulo `(2^64)^(f - d)`, for
 `e - b ≤ f - d`; past the source the carry is run by `incW` and stops when absorbed. -/
 def addInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
   let n := e - b
   if hd : d + n ≤ w.size then
-    if hb : b + n ≤ w.size then addInWFast w d b n f hd hb 0 c
+    if hb : b + n ≤ w.size then
+      if d = b || d + n ≤ b || b + n ≤ d then addInWFast4Fuel w d b n f hd hb 0 c n
+      else addInWFast w d b n f hd hb 0 c
     else addInWLoop w d b e f c
   else addInWLoop w d b e f c
 
@@ -295,12 +334,48 @@ def subInWFast (w : Array UInt64) (d b n f : Nat)
     (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   subInWFastFuel w d b n f hd hb i c (n - i)
 
+/-- Structural 4×-unrolled helper for `subInW` when `d = b ∨ d + n ≤ b ∨ b + n ≤ d`
+(non-overlapping or self): hoists all 4 limb loads before the 4 `subBorrow` ops so `CarryChain`
+fuses them into a single 4-limb `sbb` chain. -/
+def subInWFast4Fuel (w : Array UInt64) (d b n f : Nat)
+    (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => subInWFast w d b n f hd hb i c
+  | fuel + 1 =>
+    if h4 : i + 3 < n then
+      let x0 := w[d + i]'(by omega)
+      let y0 := w[b + i]'(by omega)
+      let x1 := w[d + i + 1]'(by omega)
+      let y1 := w[b + i + 1]'(by omega)
+      let x2 := w[d + i + 2]'(by omega)
+      let y2 := w[b + i + 2]'(by omega)
+      let x3 := w[d + i + 3]'(by omega)
+      let y3 := w[b + i + 3]'(by omega)
+      let r0 := IxMP.Word.subBorrowLo x0 y0 c
+      let c1 := IxMP.Word.subBorrowOut x0 y0 c
+      let r1 := IxMP.Word.subBorrowLo x1 y1 c1
+      let c2 := IxMP.Word.subBorrowOut x1 y1 c1
+      let r2 := IxMP.Word.subBorrowLo x2 y2 c2
+      let c3 := IxMP.Word.subBorrowOut x2 y2 c2
+      let r3 := IxMP.Word.subBorrowLo x3 y3 c3
+      let c4 := IxMP.Word.subBorrowOut x3 y3 c3
+      let w1 := w.set (d + i) r0 (by omega)
+      let w2 := w1.set (d + i + 1) r1 (by rw [Array.size_set]; omega)
+      let w3 := w2.set (d + i + 2) r2 (by rw [Array.size_set, Array.size_set]; omega)
+      let w4 := w3.set (d + i + 3) r3 (by rw [Array.size_set, Array.size_set, Array.size_set]; omega)
+      subInWFast4Fuel w4 d b n f
+        (by rw [Array.size_set, Array.size_set, Array.size_set, Array.size_set]; exact hd)
+        (by rw [Array.size_set, Array.size_set, Array.size_set, Array.size_set]; exact hb)
+        (i + 4) c4 fuel
+    else subInWFast w d b n f hd hb i c
+
 /-- **`subInW w d b e f c`**: `w[d, f) := w[d, f) - w[b, e) - c` modulo `(2^64)^(f - d)`, for
 `e - b ≤ f - d`; past the source the borrow is run by `decW` and stops when absorbed. -/
 def subInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
   let n := e - b
   if hd : d + n ≤ w.size then
-    if hb : b + n ≤ w.size then subInWFast w d b n f hd hb 0 c
+    if hb : b + n ≤ w.size then
+      if d = b || d + n ≤ b || b + n ≤ d then subInWFast4Fuel w d b n f hd hb 0 c n
+      else subInWFast w d b n f hd hb 0 c
     else subInWLoop w d b e f c
   else subInWLoop w d b e f c
 
@@ -340,6 +415,18 @@ def absDiffW (w : Array UInt64) (d a na b nb : Nat) (lt : Bool) : Array UInt64 :
 
 /-! ## Schoolbook rows and product -/
 
+private theorem work_u32_add1 {x : UInt32} (h : x.toNat + 1 < 2 ^ 32) :
+    (x + 1).toNat = x.toNat + 1 := by
+  change (x.toNat + 1) % 2 ^ 32 = x.toNat + 1; exact Nat.mod_eq_of_lt h
+
+private theorem work_u32_add2 {x : UInt32} (h : x.toNat + 2 < 2 ^ 32) :
+    (x + 2).toNat = x.toNat + 2 := by
+  change (x.toNat + 2) % 2 ^ 32 = x.toNat + 2; exact Nat.mod_eq_of_lt h
+
+private theorem work_u32_ofNat {n : Nat} (h : n < 2 ^ 32) :
+    (UInt32.ofNat n).toNat = n := by
+  change n % 2 ^ 32 = n; exact Nat.mod_eq_of_lt h
+
 /-- Loop fallback of `mulRowW`: `w[d, n) := w[a, e) * m + c`, carry limb into `w[d + n]`. -/
 def mulRowWLoop (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
   if a < e then
@@ -368,7 +455,7 @@ def mulRowWFastFuel (w : Array UInt64) (d a n : Nat) (m : UInt64)
       let lw := IxMP.Word.mulWideLo x m
       let r := IxMP.Word.addCarryLo lw c 0
       let k := IxMP.Word.addCarryOut lw c 0
-      let c' := hw + k
+      let c' := IxMP.Word.addCarryLo hw 0 k
       mulRowWFastFuel (w.set (d + i) r (by omega)) d a n m
         (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c' rem
     else w.set (d + n) c hd
@@ -379,12 +466,38 @@ def mulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   mulRowWFastFuel w d a n m hd ha i c (n - i)
 
+/-- Raw `UInt32`-indexed fast loop of `mulRowW` with unboxed counter `rem`:
+advances `d, a : UInt32` directly (zero tagged-`Nat` arithmetic or `d + i`/`a + i` recomputation). -/
+def mulRowWFastU32 (w : Array UInt64) (d a : UInt32) (m c : UInt64) :
+    (rem : Nat) → d.toNat + rem < w.size → a.toNat + rem ≤ w.size →
+    d.toNat + rem < 2 ^ 32 → a.toNat + rem < 2 ^ 32 → Array UInt64
+  | 0, hd, _, _, _ => w.set d.toNat c (by omega)
+  | rem' + 1, hd, ha, hd32, ha32 =>
+    let x := w[a.toNat]'(by omega)
+    let hw := IxMP.Word.mulWideHi x m
+    let lw := IxMP.Word.mulWideLo x m
+    let r := IxMP.Word.addCarryLo lw c 0
+    let k := IxMP.Word.addCarryOut lw c 0
+    let c' := IxMP.Word.addCarryLo hw 0 k
+    mulRowWFastU32 (w.set d.toNat r (by omega)) (d + 1) (a + 1) m c' rem'
+      (by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+      (by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+      (by rw [work_u32_add1 (by omega)]; omega)
+      (by rw [work_u32_add1 (by omega)]; omega)
+
 /-- **`mulRowW w d a e m c`**: `w[d, n) := w[a, e) * m + c` (`n = e - a`), the carry limb into
-`w[d + n]`. Dispatches to proof-indexed `mulRowWFast` when window bounds hold. -/
+`w[d + n]`. Dispatches to raw `UInt32` `mulRowWFastU32` when window bounds fit in `UInt32`. -/
 def mulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
   let n := e - a
   if hd : d + n < w.size then
-    if ha : a + n ≤ w.size then mulRowWFast w d a n m hd ha 0 c
+    if ha : a + n ≤ w.size then
+      if h32 : d + n < 2 ^ 32 ∧ a + n < 2 ^ 32 then
+        mulRowWFastU32 w (UInt32.ofNat d) (UInt32.ofNat a) m c (UInt32.ofNat n).toNat
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact hd)
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact ha)
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact h32.1)
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact h32.2)
+      else mulRowWFast w d a n m hd ha 0 c
     else mulRowWLoop w d a e m c
   else mulRowWLoop w d a e m c
 
@@ -420,9 +533,10 @@ def addMulRowWFastFuel (w : Array UInt64) (d a n : Nat) (m : UInt64)
       let lw := IxMP.Word.mulWideLo x m
       let s := IxMP.Word.addCarryLo lw t 0
       let k1 := IxMP.Word.addCarryOut lw t 0
+      let h1 := IxMP.Word.addCarryLo hw 0 k1
       let r := IxMP.Word.addCarryLo s c 0
       let k2 := IxMP.Word.addCarryOut s c 0
-      let c' := hw + k1 + k2
+      let c' := IxMP.Word.addCarryLo h1 0 k2
       addMulRowWFastFuel (w.set (d + i) r (by omega)) d a n m
         (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c' rem
     else w.set (d + n) c hd
@@ -433,12 +547,43 @@ def addMulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   addMulRowWFastFuel w d a n m hd ha i c (n - i)
 
+/-- Raw `UInt32`-indexed fast loop of `addMulRowW` with unboxed counter `rem`:
+advances `d, a : UInt32` directly (zero tagged-`Nat` arithmetic or `d + i`/`a + i` recomputation). -/
+@[extern_certified "ixmp_addmul1_adx" modern 4 0 1 0]
+def addMulRowWFastU32 (w : Array UInt64) (d a : UInt32) (m c : UInt64) :
+    (rem : Nat) → d.toNat + rem < w.size → a.toNat + rem ≤ w.size →
+    d.toNat + rem < 2 ^ 32 → a.toNat + rem < 2 ^ 32 → Array UInt64
+  | 0, hd, _, _, _ => w.set d.toNat c (by omega)
+  | rem' + 1, hd, ha, hd32, ha32 =>
+    let t := w[d.toNat]'(by omega)
+    let x := w[a.toNat]'(by omega)
+    let hw := IxMP.Word.mulWideHi x m
+    let lw := IxMP.Word.mulWideLo x m
+    let s := IxMP.Word.addCarryLo lw t 0
+    let k1 := IxMP.Word.addCarryOut lw t 0
+    let h1 := IxMP.Word.addCarryLo hw 0 k1
+    let r := IxMP.Word.addCarryLo s c 0
+    let k2 := IxMP.Word.addCarryOut s c 0
+    let c' := IxMP.Word.addCarryLo h1 0 k2
+    addMulRowWFastU32 (w.set d.toNat r (by omega)) (d + 1) (a + 1) m c' rem'
+      (by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+      (by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+      (by rw [work_u32_add1 (by omega)]; omega)
+      (by rw [work_u32_add1 (by omega)]; omega)
+
 /-- **`addMulRowW w d a e m c`**: `w[d, n) := w[d, n) + w[a, e) * m + c` (`n = e - a`), the carry
 limb into `w[d + n]` (the old limb there is overwritten). -/
 def addMulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
   let n := e - a
   if hd : d + n < w.size then
-    if ha : a + n ≤ w.size then addMulRowWFast w d a n m hd ha 0 c
+    if ha : a + n ≤ w.size then
+      if h32 : d + n < 2 ^ 32 ∧ a + n < 2 ^ 32 then
+        addMulRowWFastU32 w (UInt32.ofNat d) (UInt32.ofNat a) m c (UInt32.ofNat n).toNat
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact hd)
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact ha)
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact h32.1)
+          (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; exact h32.2)
+      else addMulRowWFast w d a n m hd ha 0 c
     else addMulRowWLoop w d a e m c
   else addMulRowWLoop w d a e m c
 
@@ -492,18 +637,20 @@ def addMul2RowWFastFuel (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
       let x := w[a + i]'(by omega)
       let h0 := IxMP.Word.mulWideHi x m0
       let l0 := IxMP.Word.mulWideLo x m0
-      let s0 := IxMP.Word.addCarryLo l0 t 0
-      let k1 := IxMP.Word.addCarryOut l0 t 0
-      let r := IxMP.Word.addCarryLo s0 c0 0
-      let k2 := IxMP.Word.addCarryOut s0 c0 0
-      let mid := h0 + k1 + k2
       let h1 := IxMP.Word.mulWideHi x m1
       let l1 := IxMP.Word.mulWideLo x m1
+      let s0 := IxMP.Word.addCarryLo l0 t 0
+      let k1 := IxMP.Word.addCarryOut l0 t 0
+      let h0a := IxMP.Word.addCarryLo h0 0 k1
       let s1 := IxMP.Word.addCarryLo l1 c1 0
       let k3 := IxMP.Word.addCarryOut l1 c1 0
+      let h1a := IxMP.Word.addCarryLo h1 0 k3
+      let r := IxMP.Word.addCarryLo s0 c0 0
+      let k2 := IxMP.Word.addCarryOut s0 c0 0
+      let mid := IxMP.Word.addCarryLo h0a 0 k2
       let c0' := IxMP.Word.addCarryLo s1 mid 0
       let k4 := IxMP.Word.addCarryOut s1 mid 0
-      let c1' := h1 + k3 + k4
+      let c1' := IxMP.Word.addCarryLo h1a 0 k4
       addMul2RowWFastFuel (w.set (d + i) r (by omega)) d a n m0 m1
         (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c0' c1' rem
     else
@@ -515,13 +662,175 @@ def addMul2RowWFast (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
     (hd : d + n + 1 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 : UInt64) : Array UInt64 :=
   addMul2RowWFastFuel w d a n m0 m1 hd ha i c0 c1 (n - i)
 
+private theorem am2w_d0 {d i n sz : Nat} (h2 : i + 1 < n) (hd : d + n + 1 < sz) : d + i < sz := by omega
+private theorem am2w_a0 {a i n sz : Nat} (h2 : i + 1 < n) (ha : a + n ≤ sz) : a + i < sz := by omega
+private theorem am2w_d1 {d i n sz : Nat} (h2 : i + 1 < n) (hd : d + n + 1 < sz) : d + i + 1 < sz := by omega
+private theorem am2w_a1 {a i n sz : Nat} (h2 : i + 1 < n) (ha : a + n ≤ sz) : a + i + 1 < sz := by omega
+private theorem am2w_set_lt {w : Array UInt64} {p : Nat} {v : UInt64} {hp : p < w.size}
+    {k : Nat} (hk : k < w.size) : k < (w.set p v hp).size := by
+  rw [Array.size_set]; exact hk
+private theorem am2w_set2_lt {w : Array UInt64} {p0 p1 : Nat} {v0 v1 : UInt64}
+    {h0 : p0 < w.size} {h1 : p1 < (w.set p0 v0 h0).size}
+    {k : Nat} (hk : k < w.size) : k < ((w.set p0 v0 h0).set p1 v1 h1).size := by
+  rw [Array.size_set, Array.size_set]; exact hk
+private theorem am2w_set2_le {w : Array UInt64} {p0 p1 : Nat} {v0 v1 : UInt64}
+    {h0 : p0 < w.size} {h1 : p1 < (w.set p0 v0 h0).size}
+    {k : Nat} (hk : k ≤ w.size) : k ≤ ((w.set p0 v0 h0).set p1 v1 h1).size := by
+  rw [Array.size_set, Array.size_set]; exact hk
+
+/-- 2×-unrolled proof-indexed fast loop of `addMul2RowW`: processes 2 limbs (`4 mulx`) per
+iteration with immediate per-limb stores (zero extra register pressure, bit-for-bit identical to
+`addMul2RowWLoop`). -/
+def addMul2RowWFast2Fuel (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
+    (hd : d + n + 1 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 : UInt64) : Nat → Array UInt64
+  | 0 => addMul2RowWFast w d a n m0 m1 hd ha i c0 c1
+  | fuel + 1 =>
+    if h2 : i + 1 < n then
+      let d0 := d + i
+      let a0 := a + i
+      let t0 := w[d0]'(am2w_d0 h2 hd)
+      let x0 := w[a0]'(am2w_a0 h2 ha)
+      let h0_0 := IxMP.Word.mulWideHi x0 m0
+      let l0_0 := IxMP.Word.mulWideLo x0 m0
+      let h1_0 := IxMP.Word.mulWideHi x0 m1
+      let l1_0 := IxMP.Word.mulWideLo x0 m1
+      let s0_0 := IxMP.Word.addCarryLo l0_0 t0 0
+      let k1_0 := IxMP.Word.addCarryOut l0_0 t0 0
+      let h0a_0 := IxMP.Word.addCarryLo h0_0 0 k1_0
+      let s1_0 := IxMP.Word.addCarryLo l1_0 c1 0
+      let k3_0 := IxMP.Word.addCarryOut l1_0 c1 0
+      let h1a_0 := IxMP.Word.addCarryLo h1_0 0 k3_0
+      let r0 := IxMP.Word.addCarryLo s0_0 c0 0
+      let k2_0 := IxMP.Word.addCarryOut s0_0 c0 0
+      let mid_0 := IxMP.Word.addCarryLo h0a_0 0 k2_0
+      let c0_1 := IxMP.Word.addCarryLo s1_0 mid_0 0
+      let k4_0 := IxMP.Word.addCarryOut s1_0 mid_0 0
+      let c1_1 := IxMP.Word.addCarryLo h1a_0 0 k4_0
+      let w1 := w.set d0 r0 (am2w_d0 h2 hd)
+      let d1 := d0 + 1
+      let a1 := a0 + 1
+      let t1 := w1[d1]'(am2w_set_lt (am2w_d1 h2 hd))
+      let x1 := w1[a1]'(am2w_set_lt (am2w_a1 h2 ha))
+      let h0_1 := IxMP.Word.mulWideHi x1 m0
+      let l0_1 := IxMP.Word.mulWideLo x1 m0
+      let h1_1 := IxMP.Word.mulWideHi x1 m1
+      let l1_1 := IxMP.Word.mulWideLo x1 m1
+      let s0_1 := IxMP.Word.addCarryLo l0_1 t1 0
+      let k1_1 := IxMP.Word.addCarryOut l0_1 t1 0
+      let h0a_1 := IxMP.Word.addCarryLo h0_1 0 k1_1
+      let s1_1 := IxMP.Word.addCarryLo l1_1 c1_1 0
+      let k3_1 := IxMP.Word.addCarryOut l1_1 c1_1 0
+      let h1a_1 := IxMP.Word.addCarryLo h1_1 0 k3_1
+      let r1 := IxMP.Word.addCarryLo s0_1 c0_1 0
+      let k2_1 := IxMP.Word.addCarryOut s0_1 c0_1 0
+      let mid_1 := IxMP.Word.addCarryLo h0a_1 0 k2_1
+      let c0_2 := IxMP.Word.addCarryLo s1_1 mid_1 0
+      let k4_1 := IxMP.Word.addCarryOut s1_1 mid_1 0
+      let c1_2 := IxMP.Word.addCarryLo h1a_1 0 k4_1
+      let w2 := w1.set d1 r1 (am2w_set_lt (am2w_d1 h2 hd))
+      addMul2RowWFast2Fuel w2 d a n m0 m1 (am2w_set2_lt hd) (am2w_set2_le ha) (i + 2) c0_2 c1_2 fuel
+    else addMul2RowWFast w d a n m0 m1 hd ha i c0 c1
+
+/-- 2×-unrolled raw `UInt32`-indexed fast loop of `addMul2RowW`: processes `2 * pairs` limbs
+(`4 mulx` per iteration) advancing `d, a : UInt32` directly with unboxed counter `pairs`
+(zero `i`, zero `n`, zero inner bounds checks, zero tagged-`Nat` arithmetic). -/
+@[extern_certified "ixmp_addmul2_adx" modern 5 0 1 48]
+def addMul2RowWFast2U32 (w : Array UInt64) (d a : UInt32) (m0 m1 c0 c1 : UInt64) :
+    (pairs : Nat) → d.toNat + 2 * pairs + 1 < w.size → a.toNat + 2 * pairs ≤ w.size →
+    d.toNat + 2 * pairs + 1 < 2 ^ 32 → a.toNat + 2 * pairs < 2 ^ 32 → Array UInt64
+  | 0, hd, _, hd32, _ =>
+    (w.set d.toNat c0 (by omega)).set (d + 1).toNat c1
+      (by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+  | pairs' + 1, hd, ha, hd32, ha32 =>
+    let t0 := w[d.toNat]'(by omega)
+    let x0 := w[a.toNat]'(by omega)
+    let h0_0 := IxMP.Word.mulWideHi x0 m0
+    let l0_0 := IxMP.Word.mulWideLo x0 m0
+    let h1_0 := IxMP.Word.mulWideHi x0 m1
+    let l1_0 := IxMP.Word.mulWideLo x0 m1
+    let s0_0 := IxMP.Word.addCarryLo l0_0 t0 0
+    let k1_0 := IxMP.Word.addCarryOut l0_0 t0 0
+    let h0a_0 := IxMP.Word.addCarryLo h0_0 0 k1_0
+    let s1_0 := IxMP.Word.addCarryLo l1_0 c1 0
+    let k3_0 := IxMP.Word.addCarryOut l1_0 c1 0
+    let h1a_0 := IxMP.Word.addCarryLo h1_0 0 k3_0
+    let r0 := IxMP.Word.addCarryLo s0_0 c0 0
+    let k2_0 := IxMP.Word.addCarryOut s0_0 c0 0
+    let mid_0 := IxMP.Word.addCarryLo h0a_0 0 k2_0
+    let c0_1 := IxMP.Word.addCarryLo s1_0 mid_0 0
+    let k4_0 := IxMP.Word.addCarryOut s1_0 mid_0 0
+    let c1_1 := IxMP.Word.addCarryLo h1a_0 0 k4_0
+    let w1 := w.set d.toNat r0 (by omega)
+    let d1 := d + 1
+    let a1 := a + 1
+    let t1 := w1[d1.toNat]'(by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+    let x1 := w1[a1.toNat]'(by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+    let h0_1 := IxMP.Word.mulWideHi x1 m0
+    let l0_1 := IxMP.Word.mulWideLo x1 m0
+    let h1_1 := IxMP.Word.mulWideHi x1 m1
+    let l1_1 := IxMP.Word.mulWideLo x1 m1
+    let s0_1 := IxMP.Word.addCarryLo l0_1 t1 0
+    let k1_1 := IxMP.Word.addCarryOut l0_1 t1 0
+    let h0a_1 := IxMP.Word.addCarryLo h0_1 0 k1_1
+    let s1_1 := IxMP.Word.addCarryLo l1_1 c1_1 0
+    let k3_1 := IxMP.Word.addCarryOut l1_1 c1_1 0
+    let h1a_1 := IxMP.Word.addCarryLo h1_1 0 k3_1
+    let r1 := IxMP.Word.addCarryLo s0_1 c0_1 0
+    let k2_1 := IxMP.Word.addCarryOut s0_1 c0_1 0
+    let mid_1 := IxMP.Word.addCarryLo h0a_1 0 k2_1
+    let c0_2 := IxMP.Word.addCarryLo s1_1 mid_1 0
+    let k4_1 := IxMP.Word.addCarryOut s1_1 mid_1 0
+    let c1_2 := IxMP.Word.addCarryLo h1a_1 0 k4_1
+    let w2 := w1.set d1.toNat r1 (by rw [Array.size_set, work_u32_add1 (by omega)]; omega)
+    addMul2RowWFast2U32 w2 (d + 2) (a + 2) m0 m1 c0_2 c1_2 pairs'
+      (by rw [Array.size_set, Array.size_set, work_u32_add2 (by omega)]; omega)
+      (by rw [Array.size_set, Array.size_set, work_u32_add2 (by omega)]; omega)
+      (by rw [work_u32_add2 (by omega)]; omega)
+      (by rw [work_u32_add2 (by omega)]; omega)
+
 /-- **`addMul2RowW w d a e m0 m1 c0 c1`**: two schoolbook rows in one pass over `w[a, e)`:
 `w[d, n + 2) := w[d, n) + w[a, e) * (m0 + 2^64 * m1) + (c0 + 2^64 * c1)` (`n = e - a`),
 overwriting `w[d + n]` and `w[d + n + 1]` with the two carry limbs. -/
 def addMul2RowW (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array UInt64 :=
   let n := e - a
   if hd : d + n + 1 < w.size then
-    if ha : a + n ≤ w.size then addMul2RowWFast w d a n m0 m1 hd ha 0 c0 c1
+    if ha : a + n ≤ w.size then
+      if h32 : d + n + 1 < 2 ^ 32 ∧ a + n < 2 ^ 32 then
+        let pairs := n / 2
+        if hodd : n % 2 = 1 then
+          let t0 := w[d]'(by omega)
+          let x0 := w[a]'(by omega)
+          let h0 := IxMP.Word.mulWideHi x0 m0
+          let l0 := IxMP.Word.mulWideLo x0 m0
+          let h1 := IxMP.Word.mulWideHi x0 m1
+          let l1 := IxMP.Word.mulWideLo x0 m1
+          let s0 := IxMP.Word.addCarryLo l0 t0 0
+          let k1 := IxMP.Word.addCarryOut l0 t0 0
+          let h0a := IxMP.Word.addCarryLo h0 0 k1
+          let s1 := IxMP.Word.addCarryLo l1 c1 0
+          let k3 := IxMP.Word.addCarryOut l1 c1 0
+          let h1a := IxMP.Word.addCarryLo h1 0 k3
+          let r0 := IxMP.Word.addCarryLo s0 c0 0
+          let k2 := IxMP.Word.addCarryOut s0 c0 0
+          let mid := IxMP.Word.addCarryLo h0a 0 k2
+          let c0' := IxMP.Word.addCarryLo s1 mid 0
+          let k4 := IxMP.Word.addCarryOut s1 mid 0
+          let c1' := IxMP.Word.addCarryLo h1a 0 k4
+          let w1 := w.set d r0 (by omega)
+          addMul2RowWFast2U32 w1 (UInt32.ofNat (d + 1)) (UInt32.ofNat (a + 1)) m0 m1 c0' c1'
+            (UInt32.ofNat pairs).toNat
+            (by rw [Array.size_set, work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+            (by rw [Array.size_set, work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+            (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+            (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+        else
+          addMul2RowWFast2U32 w (UInt32.ofNat d) (UInt32.ofNat a) m0 m1 c0 c1
+            (UInt32.ofNat pairs).toNat
+            (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+            (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+            (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+            (by rw [work_u32_ofNat (by omega), work_u32_ofNat (by omega)]; omega)
+      else addMul2RowWFast2Fuel w d a n m0 m1 hd ha 0 c0 c1 n
     else addMul2RowWLoop w d a e m0 m1 c0 c1
   else addMul2RowWLoop w d a e m0 m1 c0 c1
 
@@ -547,8 +856,148 @@ def addRows2WFuel (w : Array UInt64) (d a e b f : Nat) : Nat → Array UInt64
 def addRows2W (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
   addRows2WFuel w d a e b f (f - b)
 
+/-- Loop fallback of `addMul4RowW`. -/
+def addMul4RowWLoop (w : Array UInt64) (d a e : Nat) (m0 m1 m2 m3 c0 c1 c2 c3 : UInt64) :
+    Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        let t := w[d]
+        let x := w[a]
+        let h0 := IxMP.Word.mulWideHi x m0
+        let l0 := IxMP.Word.mulWideLo x m0
+        let s0 := IxMP.Word.addCarryLo l0 t 0
+        let k0a := IxMP.Word.addCarryOut l0 t 0
+        let r := IxMP.Word.addCarryLo s0 c0 0
+        let k0b := IxMP.Word.addCarryOut s0 c0 0
+        let mid0 := h0 + k0a + k0b
+        let h1 := IxMP.Word.mulWideHi x m1
+        let l1 := IxMP.Word.mulWideLo x m1
+        let s1 := IxMP.Word.addCarryLo l1 c1 0
+        let k1a := IxMP.Word.addCarryOut l1 c1 0
+        let c0' := IxMP.Word.addCarryLo s1 mid0 0
+        let k1b := IxMP.Word.addCarryOut s1 mid0 0
+        let mid1 := h1 + k1a + k1b
+        let h2 := IxMP.Word.mulWideHi x m2
+        let l2 := IxMP.Word.mulWideLo x m2
+        let s2 := IxMP.Word.addCarryLo l2 c2 0
+        let k2a := IxMP.Word.addCarryOut l2 c2 0
+        let c1' := IxMP.Word.addCarryLo s2 mid1 0
+        let k2b := IxMP.Word.addCarryOut s2 mid1 0
+        let mid2 := h2 + k2a + k2b
+        let h3 := IxMP.Word.mulWideHi x m3
+        let l3 := IxMP.Word.mulWideLo x m3
+        let s3 := IxMP.Word.addCarryLo l3 c3 0
+        let k3a := IxMP.Word.addCarryOut l3 c3 0
+        let c2' := IxMP.Word.addCarryLo s3 mid2 0
+        let k3b := IxMP.Word.addCarryOut s3 mid2 0
+        let c3' := h3 + k3a + k3b
+        addMul4RowWLoop (w.set d r hd) (d + 1) (a + 1) e m0 m1 m2 m3 c0' c1' c2' c3'
+      else w
+    else w
+  else if hd3 : d + 3 < w.size then
+    (((w.set d c0 (by omega)).set (d + 1) c1 (by rw [Array.size_set]; omega)).set (d + 2) c2
+      (by rw [Array.size_set, Array.size_set]; omega)).set (d + 3) c3
+      (by rw [Array.size_set, Array.size_set, Array.size_set]; exact hd3)
+  else w
+termination_by e - a
+
+/-- Structural helper for `addMul4RowWFast` driven by `rem = n - i`. -/
+def addMul4RowWFastFuel (w : Array UInt64) (d a n : Nat) (m0 m1 m2 m3 : UInt64)
+    (hd : d + n + 3 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 c2 c3 : UInt64) :
+    Nat → Array UInt64
+  | 0 =>
+    (((w.set (d + n) c0 (by omega)).set (d + n + 1) c1 (by rw [Array.size_set]; omega)).set
+      (d + n + 2) c2 (by rw [Array.size_set, Array.size_set]; omega)).set (d + n + 3) c3
+      (by rw [Array.size_set, Array.size_set, Array.size_set]; exact hd)
+  | rem + 1 =>
+    if hi : i < n then
+      let t := w[d + i]'(by omega)
+      let x := w[a + i]'(by omega)
+      let h0 := IxMP.Word.mulWideHi x m0
+      let l0 := IxMP.Word.mulWideLo x m0
+      let s0 := IxMP.Word.addCarryLo l0 t 0
+      let k0a := IxMP.Word.addCarryOut l0 t 0
+      let r := IxMP.Word.addCarryLo s0 c0 0
+      let k0b := IxMP.Word.addCarryOut s0 c0 0
+      let mid0 := h0 + k0a + k0b
+      let h1 := IxMP.Word.mulWideHi x m1
+      let l1 := IxMP.Word.mulWideLo x m1
+      let s1 := IxMP.Word.addCarryLo l1 c1 0
+      let k1a := IxMP.Word.addCarryOut l1 c1 0
+      let c0' := IxMP.Word.addCarryLo s1 mid0 0
+      let k1b := IxMP.Word.addCarryOut s1 mid0 0
+      let mid1 := h1 + k1a + k1b
+      let h2 := IxMP.Word.mulWideHi x m2
+      let l2 := IxMP.Word.mulWideLo x m2
+      let s2 := IxMP.Word.addCarryLo l2 c2 0
+      let k2a := IxMP.Word.addCarryOut l2 c2 0
+      let c1' := IxMP.Word.addCarryLo s2 mid1 0
+      let k2b := IxMP.Word.addCarryOut s2 mid1 0
+      let mid2 := h2 + k2a + k2b
+      let h3 := IxMP.Word.mulWideHi x m3
+      let l3 := IxMP.Word.mulWideLo x m3
+      let s3 := IxMP.Word.addCarryLo l3 c3 0
+      let k3a := IxMP.Word.addCarryOut l3 c3 0
+      let c2' := IxMP.Word.addCarryLo s3 mid2 0
+      let k3b := IxMP.Word.addCarryOut s3 mid2 0
+      let c3' := h3 + k3a + k3b
+      addMul4RowWFastFuel (w.set (d + i) r (by omega)) d a n m0 m1 m2 m3
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1)
+        c0' c1' c2' c3' rem
+    else
+      (((w.set (d + n) c0 (by omega)).set (d + n + 1) c1 (by rw [Array.size_set]; omega)).set
+        (d + n + 2) c2 (by rw [Array.size_set, Array.size_set]; omega)).set (d + n + 3) c3
+        (by rw [Array.size_set, Array.size_set, Array.size_set]; exact hd)
+
+/-- Proof-indexed fast loop of `addMul4RowW`. -/
+def addMul4RowWFast (w : Array UInt64) (d a n : Nat) (m0 m1 m2 m3 : UInt64)
+    (hd : d + n + 3 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 c2 c3 : UInt64) :
+    Array UInt64 :=
+  addMul4RowWFastFuel w d a n m0 m1 m2 m3 hd ha i c0 c1 c2 c3 (n - i)
+
+/-- **`addMul4RowW w d a e m0 m1 m2 m3 c0 c1 c2 c3`**: four schoolbook rows in one pass over
+`w[a, e)`. -/
+def addMul4RowW (w : Array UInt64) (d a e : Nat) (m0 m1 m2 m3 c0 c1 c2 c3 : UInt64) :
+    Array UInt64 :=
+  let n := e - a
+  if hd : d + n + 3 < w.size then
+    if ha : a + n ≤ w.size then addMul4RowWFast w d a n m0 m1 m2 m3 hd ha 0 c0 c1 c2 c3
+    else addMul4RowWLoop w d a e m0 m1 m2 m3 c0 c1 c2 c3
+  else addMul4RowWLoop w d a e m0 m1 m2 m3 c0 c1 c2 c3
+
+/-- Structural helper for `addRows4W` driven by `fuel` (`f - b ≤ fuel` suffices). -/
+def addRows4WFuel (w : Array UInt64) (d a e b f : Nat) : Nat → Array UInt64
+  | 0 => w
+  | fuel + 1 =>
+    if b + 3 < f then
+      if hb3 : b + 3 < w.size then
+        let m0 := w[b]'(by omega)
+        let m1 := w[b + 1]'(by omega)
+        let m2 := w[b + 2]'(by omega)
+        let m3 := w[b + 3]
+        addRows4WFuel (addMul4RowW w d a e m0 m1 m2 m3 0 0 0 0) (d + 4) a e (b + 4) f fuel
+      else w
+    else if b + 1 < f then
+      if hb1 : b + 1 < w.size then
+        let m0 := w[b]'(by omega)
+        let m1 := w[b + 1]
+        addRows4WFuel (addMul2RowW w d a e m0 m1 0 0) (d + 2) a e (b + 2) f fuel
+      else w
+    else if b < f then
+      if hb : b < w.size then
+        let m := w[b]
+        addMulRowW w d a e m 0
+      else w
+    else w
+
+/-- Rows `b ..< f` of a schoolbook product, four rows per pass (`addMul4RowW`), then two-row
+(`addMul2RowW`) and one-row (`addMulRowW`) tails. -/
+def addRows4W (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
+  addRows4WFuel w d a e b f (f - b)
+
 /-- **`mulBaseW w d a na b nb`**: `w[d, na + nb) := w[a, na) * w[b, nb)` (schoolbook, two rows per
-pass over `b`), for `0 < nb`. -/
+pass over `b` using spill-free ADX `addMul2RowW`), for `0 < nb`. -/
 def mulBaseW (w : Array UInt64) (d a na b nb : Nat) : Array UInt64 :=
   if 0 < nb then
     if hb : b < w.size then

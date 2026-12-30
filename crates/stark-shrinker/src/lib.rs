@@ -26,6 +26,7 @@ pub mod compact_codec;
 pub mod envelope;
 pub mod params;
 pub mod tiling2_backend;
+pub mod tiling2_v7_backend;
 pub mod v7;
 
 use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
@@ -67,6 +68,16 @@ pub use tiling2_backend::{
   Tiling2OuterConfig, Tiling2PinnedVkVerifier, decode_outer_vk_v6,
   decode_outer_vk_v6_zk, pack_tiling2_witness_parallel, read_fixed_blocks,
   read_single_fixed_block,
+};
+pub use tiling2_v7_backend::{
+  HOP3_MAX_CIRC, HOP3_MAX_CLAIM_VALS, HOP3_MAX_CLAIMED, HOP3_MAX_CLAIMS,
+  HOP3_MAX_CONSTS, HOP3_MAX_DAG_NODES, HOP3_MAX_FINAL_POLY,
+  HOP3_MAX_FRI_ROUNDS, HOP3_MAX_LEAF_VALS, HOP3_MAX_LKP_ARGS, HOP3_MAX_LOOKUPS,
+  HOP3_MAX_MATS, HOP3_MAX_NODES, HOP3_MAX_OPEN, HOP3_MAX_PINNED,
+  HOP3_MAX_QUERIES, HOP3_MAX_WIDTH, HOP3_MAX_ZEROS, TILING2_V7_DEFAULT_PARAMS,
+  Tiling2V7Config, Tiling2V7Prover, Tiling2V7VkStats, Tiling2V7Witness,
+  decode_v7_claims_bytes, encode_v7_claims_bytes, v7_claim_digest_64,
+  verify_v7_f900_envelope_from_vk_bytes, verify_v7_pinned_from_vk_bytes,
 };
 
 /// Convert a 32-byte BLAKE3 digest into the 8 canonical Goldilocks `u32` limb

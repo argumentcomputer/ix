@@ -15,15 +15,15 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompiledIxVMOuterAggrExtract
 
 open Aiur Aiur.Generic
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire (Key decodeKey encodeKey compactSingleOf)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey compactSingleOf)
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (batchClaimsFp callableIndexFast)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -323,25 +323,25 @@ theorem Result.known_target {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
     {cb : ByteArray} (hlen : cb.size < 2 ^ 35)
     (hcl : batchClaimsFp (pre cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
-         List.ofFn (packDigest8 (_root_.Address.blake3Pure cb)))]) :
+        (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey kA))) ++
+         List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure cb)))]) :
     (∃ m, ch l (.outer ko cp) = [.inner m] ∧ m.1 = encodeKey kA ∧ m.2.1 = cb ∧
       IsAggrNode kA kV m ∧ (∃ ad od, BoundClaim idxA m ad od) ∧
       (Complete kA kV (projectInnerCh ch) l m d →
         Extracted hΩ kA kV idxA idxV (projectInnerCh ch) l m d)) ∨
     (∃ x, x ≠ encodeKey kA ∧
-      _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) ∨
-    (∃ x, x ≠ cb ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb) := by
+      _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) ∨
+    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
   obtain ⟨m, hm, _, hstep, htree⟩ := h
   rcases outerCompactStepWitnessed_knownTarget hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
   · have ha := (isAggrNode_of_eq_encodeKey (kV := kV) (n := m) hkey hk).1
     exact Or.inl ⟨m, hm, hk, hc, ha, htree ha⟩
   · exact Or.inr hcol
 
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.Wire (ZkKey encodeZkKey)
-open CertiFri.P3.ByteFaithful (ZkSingleAttempt)
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.Wire (ZkKey encodeZkKey)
+open Cryptix.CertiFRI.P3.ByteFaithful (ZkSingleAttempt)
 open Refine.Outer (outerVerify_zk_source_sound_bits_123_7_closed)
 open private Refine.EndToEnd.CompiledIxVMOuterExtract.zkKeyWith_check_of_root
   from IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterExtract
@@ -378,7 +378,7 @@ theorem transparent_perChip
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
     fun cp => (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble
-  ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+  ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
         OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
     let specO := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt

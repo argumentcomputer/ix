@@ -13,11 +13,9 @@ aiur = { workspace = true, features = ["stark"] }
 blake3 = { workspace = true }
 ix-common = { workspace = true }
 ixon = { workspace = true }
-ix-proof-compression = { path = "../proof-compression", default-features = false }
 ix-prover = { path = "../ix-prover", default-features = false }
 lean-ffi = { workspace = true }
 memmap2 = { workspace = true }
-mimalloc = { workspace = true }
 multi-stark = { workspace = true }
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
@@ -56,8 +54,8 @@ syn = { version = "2", features = ["fold"] }
 
 [features]
 default = []
-parallel = ["aiur/parallel", "ix-proof-compression/parallel", "ix-prover/parallel", "stark-shrinker/parallel"]
-cuda = ["aiur/cuda", "ix-proof-compression/cuda", "ix-prover/cuda", "stark-shrinker/cuda"]
+parallel = ["aiur/parallel", "ix-prover/parallel", "stark-shrinker/parallel"]
+cuda = ["aiur/cuda", "ix-prover/cuda", "stark-shrinker/cuda"]
 # The native executors that `lake build ix` generates from the certified
 # formal programs into .lake/build/formal-generated. Without it the formal
 # prover runs every job on the interpreter, which produces identical records.

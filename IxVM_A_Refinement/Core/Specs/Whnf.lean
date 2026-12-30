@@ -130,7 +130,7 @@ def bvOpOf : Nat → Option Ix.Kernel.Role
   | _ => none
 
 /-- What a nonzero `(f, op)` from `prim_family(rc, a)` witnesses about `a`. -/
-def PrimAt (c : ScopedCtx) (a : Bytes.Address) (f op : F) : Prop :=
+def PrimAt (c : ScopedCtx) (a : Address64) (f op : F) : Prop :=
   (∃ role, c.t.addressOf? role = some (ixAddr a) ∧ c.inForce role) ∧
   (f = 1 → ∃ role, natOpOf (ZMod.val op) = some role ∧
     c.t.addressOf? role = some (ixAddr a) ∧ c.inForce role) ∧
@@ -172,7 +172,7 @@ def RecInfoAt (c : ScopedCtx) (h : Heap F) (k : KKey)
 
 /-- **`p` is the address of the recursor's major inductive**: the head of the domain of the
 major premise (binder `mI`) of the recursor's type is the constant at `p`. -/
-def MajorHead (c : ScopedCtx) (cv : Ix.Kernel.ConstantVal .anon) (mI : Nat) (p : Bytes.Address) :
+def MajorHead (c : ScopedCtx) (cv : Ix.Kernel.ConstantVal .anon) (mI : Nat) (p : Address64) :
     Prop :=
   ∃ us, (piDomAt mI cv.type).map (·.getAppFn) = some (.const (c.κ (ixAddr p)) us)
 
@@ -251,7 +251,7 @@ never-zero sort at the constructor's levels; `Red.proj`'s `FireSem` is then vacu
 licensed `Certs` is all `never` skips, which the proof reads off the stored types.) -/
 def red_proj : SpecFn := fun c args h r h' calls =>
   ∀ rc sa fidx scrut types, args = [rc, sa, fidx, scrut, types] → CoreGood c calls → c.rc h rc →
-    ∀ d Γ, c.types Γ h d types → ∀ (s : Bytes.Address) (i : F) S,
+    ∀ d Γ, c.types Γ h d types → ∀ (s : Address64) (i : F) S,
       RepAddr h s sa → fidx = .field i → c.κ (ixAddr s) ≠ unresolvedKey → c.tm d Γ h S scrut →
       ∀ x, r = .tuple [.field 1, x] →
         ∃ E, c.tm d Γ h' E x ∧ Red c.env d (.proj (c.κ (ixAddr s)) (ZMod.val i) S) E
@@ -265,7 +265,7 @@ def projection_definition_info : SpecFn := fun c args h r h' calls =>
     ∀ d Γ (a : F) V, arity = .field a → ZMod.val a < 4294967296 →
       c.tmk d Γ (ZMod.val a) h V val →
       ∀ (n f j : F) sp, r = .tuple [.field 1, .field n, sp, .field f, .field j] →
-        ∃ (s : Bytes.Address) (m : Nat), RepAddr h' s sp ∧ ZMod.val n = ZMod.val a + m ∧
+        ∃ (s : Address64) (m : Nat), RepAddr h' s sp ∧ ZMod.val n = ZMod.val a + m ∧
           ZMod.val j < ZMod.val n ∧
           stripLams m V = some (.proj (c.κ (ixAddr s)) (ZMod.val f)
             (.bvar (ZMod.val n - 1 - ZMod.val j)))
@@ -435,7 +435,7 @@ def red_iota : SpecFn := fun c args h r h' calls =>
     args = [rc, rt, lvls, sp, np, nm, nmi, ni, rules, rp, major, types] → CoreGood c calls →
     c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ k us nl kf cv mI rP rls (p : Bytes.Address) As M,
+      ∀ k us nl kf cv mI rP rls (p : Address64) As M,
         RecRedHyps c h k us lvls nl rt np ni nm nmi rules kf cv mI rP rls →
         us.length = cv.levelParams.length → RepAddr h p rp → MajorHead c cv mI p →
         c.tml d Γ h As sp → c.tm d Γ h M major → Red c.env d (As.getD mI (.bvar 0)) M →
@@ -458,7 +458,7 @@ def try_iota : SpecFn := fun c args h r h' calls =>
     args = [rc, rt, lvls, sp, np, nm, nmi, ni, rules, types, hd, rp] → CoreGood c calls →
     c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ k us nl kf cv mI rP rls (p : Bytes.Address) As,
+      ∀ k us nl kf cv mI rP rls (p : Address64) As,
         RecRedHyps c h k us lvls nl rt np ni nm nmi rules kf cv mI rP rls →
         us.length = cv.levelParams.length → RepAddr h p rp → MajorHead c cv mI p →
         c.tm d Γ h (.const k us) hd → c.tml d Γ h As sp →
@@ -473,7 +473,7 @@ with the rule's index `cidx` and parameter count `nparams`: tag `1` gives `fab` 
 def k_synth_fab : SpecFn := fun c args h r h' calls =>
   ∀ rc maj cidx np rp types, args = [rc, maj, cidx, np, rp, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ k nl rt ni nm nmi rules cv mI rP rl (p : Bytes.Address) M,
+      ∀ k nl rt ni nm nmi rules cv mI rP rl (p : Address64) M,
         RecInfoAt c h k nl rt np ni nm nmi rules (.field 1) (.recInfo cv mI rP [rl]) →
         rl.k = true →
         cidx = .field 0 → RepAddr h p rp → MajorHead c cv mI p → c.tm d Γ h M maj →
@@ -488,7 +488,7 @@ def try_k_synth_iota : SpecFn := fun c args h r h' calls =>
   ∀ rc rt lvls sp np nm nmi ni rules rp types,
     args = [rc, rt, lvls, sp, np, nm, nmi, ni, rules, rp, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ k us nl cv mI rP rls (p : Bytes.Address) As,
+      ∀ k us nl cv mI rP rls (p : Address64) As,
         RecRedHyps c h k us lvls nl rt np ni nm nmi rules (.field 1) cv mI rP rls →
         us.length = cv.levelParams.length → RepAddr h p rp → MajorHead c cv mI p →
         c.tml d Γ h As sp →
@@ -504,13 +504,13 @@ def eta_iota_fab : SpecFn := fun c args h r h' calls =>
   ∀ rc inl ity inp blk idx par major types,
     args = [rc, inl, ity, inp, blk, idx, par, major, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ k nl rt np ni nm nmi rules kf cv mI rP rl (p : Bytes.Address) ici nix nc u M,
+      ∀ k nl rt np ni nm nmi rules kf cv mI rP rl (p : Address64) ici nix nc u M,
         RecInfoAt c h k nl rt np ni nm nmi rules kf (.recInfo cv mI rP [rl]) →
         rl.eta = true →
         RepAddr h p par → MajorHead c cv mI p →
         c.env.find? (c.κ (ixAddr p)) = some ici →
         c.ci h (.construct kciEnum "Induct" [inl, ity, inp, nix, nc, u, blk, idx]) ici →
-        (∀ (b : Bytes.Address) (nPT : Nat) (i : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
+        (∀ (b : Address64) (nPT : Nat) (i : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
             (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat),
           ici = .indInfo cvT caps → inp = .field (nPT : F) → nPT < 2 ^ 56 → idx = .field i →
           RepAddr h b blk → c.env.find? rl.ctor = some (.ctorInfo cvc cnP cnF) →
@@ -573,7 +573,7 @@ def quot_certs : SpecFn := fun c args h r h' calls =>
   ∀ rc il addr lvls ra mk mklvls ma types,
     args = [rc, il, addr, lvls, ra, mk, mklvls, ma, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (a b : Bytes.Address) us mus RA MA, RepAddr h a addr → LvListRep h us lvls →
+      ∀ (a b : Address64) us mus RA MA, RepAddr h a addr → LvListRep h us lvls →
         c.tml d Γ h RA ra → RepAddr h b mk → LvListRep h mus mklvls → c.tml d Γ h MA ma →
         ((il = .field 1 ∧ c.t.addressOf? .quotLift = some (ixAddr a) ∧ c.inForce .quotLift ∧
             RA.length = 6 ∧ us.length = 2) ∨
@@ -600,7 +600,7 @@ def red_quot : SpecFn := fun c args h r h' calls =>
   ∀ rc il addr lvls sp types, args = [rc, il, addr, lvls, sp, types] → CoreGood c calls →
     c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (a : Bytes.Address) us As,
+      ∀ (a : Address64) us As,
         ((il = .field 1 ∧ c.t.addressOf? .quotLift = some (ixAddr a) ∧ c.inForce .quotLift) ∨
           (il = .field 0 ∧ c.t.addressOf? .quotInd = some (ixAddr a) ∧ c.inForce .quotInd)) →
         RepAddr h a addr → LvListRep h us lvls → c.tml d Γ h As sp →
@@ -613,7 +613,7 @@ Tag `0`: no claim. -/
 def try_quot_iota : SpecFn := fun c args h r h' calls =>
   ∀ rc addr lvls sp types, args = [rc, addr, lvls, sp, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (a : Bytes.Address) us As, RepAddr h a addr → LvListRep h us lvls → c.tml d Γ h As sp →
+      ∀ (a : Address64) us As, RepAddr h a addr → LvListRep h us lvls → c.tml d Γ h As sp →
         ∀ x, r = .tuple [.field 1, x] →
           ∃ E, c.tm d Γ h' E x ∧ Red c.env d (mkAppN (.const (c.κ (ixAddr a)) us) As) E
 
@@ -622,7 +622,7 @@ def try_quot_iota : SpecFn := fun c args h r h' calls =>
 /-- `prim_family(rc, a)`: returns a field pair `(f, op)`; a nonzero `f` gives `PrimAt c a f op`. -/
 def prim_family : SpecFn := fun c args h r h' calls =>
   ∀ rc ap, args = [rc, ap] → CoreGood c calls → c.rc h rc →
-    ∀ (a : Bytes.Address), RepAddr h a ap →
+    ∀ (a : Address64), RepAddr h a ap →
       ∃ (f op : F), r = .tuple [.field f, .field op] ∧ (f ≠ 0 → PrimAt c a f op)
 
 /-- `try_nat_dispatch_prewhnf(rc, head_addr, op, spine, types)`: the `Nat` natives after
@@ -633,7 +633,7 @@ reduced arguments) are `Red` of the application to the result. Tag `0`: no claim
 def try_nat_dispatch_prewhnf : SpecFn := fun c args h r h' calls =>
   ∀ rc ha op sp types, args = [rc, ha, op, sp, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (a : Bytes.Address) (o : F) role As, RepAddr h a ha → op = .field o →
+      ∀ (a : Address64) (o : F) role As, RepAddr h a ha → op = .field o →
         natOpOf (ZMod.val o) = some role → c.t.addressOf? role = some (ixAddr a) →
         c.inForce role → c.tml d Γ h As sp →
         ∀ (t : F) x, r = .tuple [.field t, x] → (t = 1 ∨ t = 2) →
@@ -647,7 +647,7 @@ def try_prim_dispatch : SpecFn := fun c args h r h' calls =>
   ∀ rc (f o : F) addr lvls sp types,
     args = [rc, .field f, .field o, addr, lvls, sp, types] → CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (a : Bytes.Address) us As, RepAddr h a addr → (f ≠ 0 → PrimAt c a f o) →
+      ∀ (a : Address64) us As, RepAddr h a addr → (f ≠ 0 → PrimAt c a f o) →
         LvListRep h us lvls → c.tml d Γ h As sp →
         ∀ (t : F) x, r = .tuple [.field t, x] → (t = 1 ∨ t = 2) →
           ∃ E, c.tm d Γ h' E x ∧ Red c.env d (mkAppN (.const (c.κ (ixAddr a)) us) As) E
@@ -709,7 +709,7 @@ def ConstHeadSpec : SpecFn := fun c args h r h' calls =>
   ∀ rc addr lvls hd sp types, args = [rc, addr, lvls, hd, sp, types] → CoreGood c calls →
     c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (a : Bytes.Address) us As, RepAddr h a addr → LvListRep h us lvls →
+      ∀ (a : Address64) us As, RepAddr h a addr → LvListRep h us lvls →
         c.tm d Γ h (.const (c.κ (ixAddr a)) us) hd → c.tml d Γ h As sp →
         ∃ E', c.tm d Γ h' E' r ∧ Red c.env d (mkAppN (.const (c.κ (ixAddr a)) us) As) E'
 
@@ -730,7 +730,7 @@ def ProjHeadSpec : SpecFn := fun c args h r h' calls =>
   ∀ rc sa fidx inner sp types, args = [rc, sa, fidx, inner, sp, types] → CoreGood c calls →
     c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (s : Bytes.Address) (i : F) S As, RepAddr h s sa → fidx = .field i →
+      ∀ (s : Address64) (i : F) S As, RepAddr h s sa → fidx = .field i →
         c.κ (ixAddr s) ≠ unresolvedKey → ProjPermitted c.κ (ixAddr s) →
         c.tm d Γ h S inner → c.tml d Γ h As sp →
         ∃ E', c.tm d Γ h' E' r ∧
@@ -750,7 +750,7 @@ def whnf_struct_core_proj : SpecFn := fun c args h r h' calls =>
   ∀ rc sa fidx inner sp types orig, args = [rc, sa, fidx, inner, sp, types, orig] →
     CoreGood c calls → c.rc h rc →
     ∀ d Γ, c.types Γ h d types →
-      ∀ (s : Bytes.Address) (i : F) S As, RepAddr h s sa → fidx = .field i →
+      ∀ (s : Address64) (i : F) S As, RepAddr h s sa → fidx = .field i →
         c.tm d Γ h S inner → c.tm d Γ h (.proj (c.κ (ixAddr s)) (ZMod.val i) S) orig →
         c.tml d Γ h As sp →
         ∃ E', c.tm d Γ h' E' r ∧
@@ -771,7 +771,7 @@ def se_parent_addr : SpecFn := fun c args h r h' calls =>
   ∀ rt skip, args = [rt, skip] → CoreGood c calls →
     ∀ d Γ k RT (n : F), c.tmk d Γ k h RT rt → skip = .field n →
       ∀ (t : F) pa, r = .tuple [.field t, pa] → t ≠ 0 →
-        ∃ (p : Bytes.Address) (us : List KLevel), RepAddr h' p pa ∧
+        ∃ (p : Address64) (us : List KLevel), RepAddr h' p pa ∧
           (piDomAt (ZMod.val n) RT).map (·.getAppFn) = some (.const (c.κ (ixAddr p)) us) ∧
           c.κ (ixAddr p) ≠ unresolvedKey
 
@@ -779,7 +779,7 @@ def se_parent_addr : SpecFn := fun c args h r h' calls =>
 `i, i + 1, …` of the major out of the structure at `parent`, up to `n_fields`. -/
 def apply_n_projs : SpecFn := fun c args h r h' calls =>
   ∀ hd par major nf i, args = [hd, par, major, nf, i] → CoreGood c calls →
-    ∀ d Γ H (p : Bytes.Address) M (n j : F), c.tm d Γ h H hd → RepAddr h p par →
+    ∀ d Γ H (p : Address64) M (n j : F), c.tm d Γ h H hd → RepAddr h p par →
       c.κ (ixAddr p) ≠ unresolvedKey → ProjPermitted c.κ (ixAddr p) →
       c.tm d Γ h M major → nf = .field n → i = .field j →
       ∃ m : Nat, j + (m : F) = n ∧
@@ -789,7 +789,7 @@ def apply_n_projs : SpecFn := fun c args h r h' calls =>
 /-- `se_addr_in(a, xs)`: exact membership (`Bytes::address_eq` decides). -/
 def se_addr_in : SpecFn := fun c args h r h' calls =>
   ∀ ap xs, args = [ap, xs] → CoreGood c calls →
-    ∀ (a : Bytes.Address) ms, RepAddr h a ap → RepList addrListEnum RepAddr h ms xs →
+    ∀ (a : Address64) ms, RepAddr h a ap → RepList addrListEnum RepAddr h ms xs →
       r = .field (if a ∈ ms then 1 else 0) ∧ h' = h
 
 /-! ### Heap syntax
@@ -825,14 +825,14 @@ def ChainEnd (h : Heap F) (q : SourceValue F) : Prop :=
 /-- **No constant of the heap term is at an address satisfying `P`** (heap syntax: every node,
 the parts of a `Let` included; a `Proj` node's structure address is not read, as IxVM's scans
 do not read it). -/
-inductive HeapClean (P : Bytes.Address → Prop) (h : Heap F) : SourceValue F → Prop where
+inductive HeapClean (P : Address64 → Prop) (h : Heap F) : SourceValue F → Prop where
   | bvar {p : SourceValue F} {xs : List (SourceValue F)} :
       loadValue h p = .ok (.construct kexprEnum "BVar" xs) → HeapClean P h p
   | srt {p : SourceValue F} {xs : List (SourceValue F)} :
       loadValue h p = .ok (.construct kexprEnum "Srt" xs) → HeapClean P h p
   | lit {p : SourceValue F} {xs : List (SourceValue F)} :
       loadValue h p = .ok (.construct kexprEnum "Lit" xs) → HeapClean P h p
-  | const {p ap lp : SourceValue F} {a : Bytes.Address} :
+  | const {p ap lp : SourceValue F} {a : Address64} :
       loadValue h p = .ok (.construct kexprEnum "Const" [ap, lp]) → RepAddr h a ap → ¬ P a →
       HeapClean P h p
   | app {p x y : SourceValue F} :
@@ -854,7 +854,7 @@ inductive HeapClean (P : Bytes.Address → Prop) (h : Heap F) : SourceValue F �
 /-- **The fields of a constructor type are clean**: the maximal `∀` chain of the heap term
 `ty` ends at a node other than a `∀` or a `Let` (`ChainEnd`) and has, after its first `p`
 domains, only domains that mention no address of `membs`. -/
-def FieldsClean (h : Heap F) (p : Nat) (membs : List Bytes.Address) (ty : SourceValue F) : Prop :=
+def FieldsClean (h : Heap F) (p : Nat) (membs : List Address64) (ty : SourceValue F) : Prop :=
   ∃ ds q, ForallChain h ty ds q ∧ ChainEnd h q ∧
     ∀ dp ∈ ds.drop p, HeapClean (· ∈ membs) h dp
 
@@ -862,7 +862,7 @@ def FieldsClean (h : Heap F) (p : Nat) (membs : List Bytes.Address) (ty : Source
 member `ind`, every constructor of `ind` (`0, …, ctors.size - 1`, the constant at the key of its
 projection record) is loaded with a type whose fields, after `ind`'s parameters, mention no
 address of `membs` (`FieldsClean`, on the loaded heap term). -/
-def MembersClean (c : ScopedCtx) (h : Heap F) (ms membs : List Bytes.Address) : Prop :=
+def MembersClean (c : ScopedCtx) (h : Heap F) (ms membs : List Address64) : Prop :=
   ∀ m ∈ ms, ∀ (cm cb : Ixon.Constant) (p : Ixon.InductiveProj) (xs : Array Ixon.MutConst)
       (ind : Ixon.Inductive),
     Ix.Cert.recordAt c.E (ixAddr m) = some cm → cm.info = .iPrj p →
@@ -905,7 +905,7 @@ the addresses of its members' projection records (`Ingress::build_recur_addrs`),
 inductive member's among them, when it is a block, and `[parent]` otherwise. -/
 def struct_block_member_addrs : SpecFn := fun c args h r h' calls =>
   ∀ par blk, args = [par, blk] → CoreGood c calls →
-    ∀ (p b : Bytes.Address), RepAddr h p par → RepAddr h b blk →
+    ∀ (p b : Address64), RepAddr h p par → RepAddr h b blk →
       ∀ cb, Ix.Cert.recordAt c.E (ixAddr b) = some cb →
         ∃ xs, RepList addrListEnum RepAddr h' xs r ∧
           (∀ ms, cb.info = .muts ms → ∀ i ind, ms[i]? = some (.indc ind) →
@@ -918,7 +918,7 @@ keys of their projection records) are loaded with types whose fields, after `n_p
 binders, mention no address of `members` (`FieldsClean`). Answer `1`: no claim. -/
 def struct_scan_ctors : SpecFn := fun c args h r h' calls =>
   ∀ blk idx nc np xs ci, args = [blk, idx, nc, np, xs, ci] → CoreGood c calls →
-    ∀ (b : Bytes.Address) (i n p j : F) ms, RepAddr h b blk → idx = .field i → nc = .field n →
+    ∀ (b : Address64) (i n p j : F) ms, RepAddr h b blk → idx = .field i → nc = .field n →
       np = .field p → RepList addrListEnum RepAddr h ms xs → ci = .field j →
       c.FamAt (ixAddr b) (ZMod.val i) → r ≠ .field 1 →
       ∀ t < ZMod.val (n - j),
@@ -945,8 +945,8 @@ parent's record is the inductive projection of a member of a block, `b` is that 
 `1`: no claim. -/
 def struct_is_rec : SpecFn := fun c args h r h' calls =>
   ∀ par, args = [par] → CoreGood c calls →
-    ∀ (p : Bytes.Address), RepAddr h p par → c.κ (ixAddr p) ≠ unresolvedKey → r ≠ .field 1 →
-      ∃ (b : Bytes.Address) (ms : List Bytes.Address), MembersClean c h' ms ms ∧
+    ∀ (p : Address64), RepAddr h p par → c.κ (ixAddr p) ≠ unresolvedKey → r ≠ .field 1 →
+      ∃ (b : Address64) (ms : List Address64), MembersClean c h' ms ms ∧
         (∀ (cm cb : Ixon.Constant) (pp : Ixon.InductiveProj) (xs : Array Ixon.MutConst)
             (ind : Ixon.Inductive),
           Ix.Cert.recordAt c.E (ixAddr p) = some cm → cm.info = .iPrj pp →

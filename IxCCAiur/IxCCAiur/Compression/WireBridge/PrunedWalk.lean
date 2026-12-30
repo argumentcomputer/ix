@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.WireBridge.MmcsOpening
-import CertiFriProofs.P3.GoldilocksWord
+import CryptixProofs.CertiFRI.P3.GoldilocksWord
 
 /-! # CertiFRI's pruned walk simulates the mirror's frontier walk (`WireBridge.PrunedWalk`)
 
@@ -25,7 +25,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Frontier
 
 /-- A node of CertiFRI's pruned walk under the pinned verifier's types. -/

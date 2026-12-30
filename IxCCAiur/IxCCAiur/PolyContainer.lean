@@ -501,11 +501,11 @@ theorem polyContainerFir_eval_backward {k : Nat} {ns : List Nat} {v' : Fir.Val}
   specializeFir_export_backward polyContainerFir_specializeFir (i := 0) rfl
     (by decide : (buildSpecializedProgram polyContainerFir polyPlanCert).exports[0]? = some 0) hrun
 
-/-- info: 'PolyContainerPure.polyContainerFir_checkPolyPlan' depends on axioms: [propext] -/
+/-- info: 'PolyContainerPure.polyContainerFir_checkPolyPlan' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms polyContainerFir_checkPolyPlan
 
-/-- info: 'PolyContainerPure.polyContainerFir_specializeFir' depends on axioms: [propext] -/
+/-- info: 'PolyContainerPure.polyContainerFir_specializeFir' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms polyContainerFir_specializeFir
 

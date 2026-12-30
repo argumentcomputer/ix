@@ -14,14 +14,7 @@ key graph.
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.Execution Aiur.Optimized
-open CertiFri.P3.Wire (Key)
-
-theorem buildIdOf_ok {bc : Bytecode IxVM_A.F} {x : String} {n : Nat}
-    (h : buildIdOf bc x = .ok n) : n = callableIndexOf bc x := by
-  unfold buildIdOf at h
-  split at h
-  · cases h; rfl
-  · cases h
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The callable numbering of a certificate built by `buildExported` is `buildIdOf` of the depth
 bytecode of the execution export. -/
@@ -37,7 +30,7 @@ theorem buildExported_id {groups : List (String × List String)}
   rename_i ex hex
   refine ⟨ex, hex, ?_⟩
   repeat (split at h <;> (try (cases h; done)))
-  all_goals (cases h; rfl)
+  cases h; rfl
 
 /-- **The IxVM key of a certificate built by `buildExported`, and its facts**: the callable
 numbering `id` of the certificate agrees with `callableIndexOf` of the certificate's bytecode

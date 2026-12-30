@@ -1,7 +1,7 @@
 import IxCCAiur.RecursiveFirInput
 import IxCC.Recheck.Proof.StructuredFront
 import IxCCAiur.StructuredEntryExports
-import IxCCAiur.FirPassCompose
+import IxCCAiur.FirPassComposeDefs
 
 /-! # Alignment of recursive verifier inputs through source erasure and FIR lowering -/
 namespace IxCC.AiurBackend.RecursiveFirInput

@@ -17,10 +17,10 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Ring0.runFuelBound_rw_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Ring0.runFuelBound_rw_confined
 
-/-- info: 'IxCC.Word.addCarry32_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.addCarry32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.addCarry32_spec
 
-/-- info: 'IxCC.Word.addCarry64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.addCarry64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.addCarry64_spec
 
 /-- info: 'IxCC.Word.clz32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -47,26 +47,26 @@ Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`. 
 /-- info: 'IxCC.Word.mulHi64_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Word.mulHi64_spec
 
-/-- info: 'IxCC.Word.saturatingAdd32_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.saturatingAdd32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.saturatingAdd32_spec
 
-/-- info: 'IxCC.Word.saturatingAdd64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.saturatingAdd64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.saturatingAdd64_spec
 
-/-- info: 'IxCC.Word.saturatingSub32_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.saturatingSub32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.saturatingSub32_spec
 
-/-- info: 'IxCC.Word.saturatingSub64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.saturatingSub64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.saturatingSub64_spec
 
-/-- info: 'IxCC.Word.sdiv32_srem32_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.sdiv32_srem32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.sdiv32_srem32_spec
 
-/-- info: 'IxCC.Word.sdiv64_srem64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.sdiv64_srem64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.sdiv64_srem64_spec
 
-/-- info: 'IxCC.Word.subBorrow32_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.subBorrow32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.subBorrow32_spec
 
-/-- info: 'IxCC.Word.subBorrow64_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Word.subBorrow64_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Word.subBorrow64_spec

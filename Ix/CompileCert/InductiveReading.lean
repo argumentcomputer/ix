@@ -40,7 +40,8 @@ namespace Ix.CompileCert.InductiveReading
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.ExpressionState Ix.CompileCert.UniversePipeline
 open Ix.Kernel (Mode LevelParam ConstRef)
 open Ix.Kernel.Reader
-open Ix.Sharing.Verify (BlockWireTablesWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (BlockResultCodecWF)
 
 variable {md : Mode}
 
@@ -316,16 +317,16 @@ theorem erase_singleton {info : Ixon.ConstantInfo} {payload : Ixon.Inductive}
   | muts members =>
     rcases members with ⟨list⟩
     rcases list with _ | ⟨member, _ | ⟨next, rest⟩⟩
-    · simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
+    · simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
     · cases member with
       | indc target =>
-        simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ix.Sharing.Exact.mapMutConstRoots] at same
+        simp [SharingRoots.erase, Ix.CompileM.mapRoots, Ix.CompileM.mapMutConstRoots] at same
         refine ⟨target, rfl, same.1, same.2.1, same.2.2.1, same.2.2.2.1, ?_⟩
         simpa using congrArg Array.toList same.2.2.2.2
       | defn _ | recr _ =>
-        simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ix.Sharing.Exact.mapMutConstRoots] at same
-    · simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
-  | _ => simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
+        simp [SharingRoots.erase, Ix.CompileM.mapRoots, Ix.CompileM.mapMutConstRoots] at same
+    · simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
+  | _ => simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
 
 theorem headers_transfer : ∀ {sources : List ConstructorVal} {payloads targets : List Ixon.Constructor},
     List.Forall₂ ProjectionLayout.CtorHeader sources payloads →

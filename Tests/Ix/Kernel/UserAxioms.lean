@@ -26,8 +26,8 @@ open Ix.Kernel.Admission
 
 namespace Tests.Ix.Kernel.UserAxioms
 
-/-- A 32-byte address of one repeated byte. -/
-def address (tag : UInt8) : Address := ⟨⟨Array.replicate 32 tag⟩⟩
+/-- A 64-byte address of one repeated byte. -/
+def address (tag : UInt8) : Address := ⟨⟨Array.replicate 64 tag⟩⟩
 
 /-- An input key. -/
 def key (tag : UInt8) : Key .anon := .id (address tag)
@@ -118,14 +118,34 @@ def foldChecks : Except String Unit := do
   need "an ill-typed theorem without user axioms: both folds decline alike"
     ((strict #[fromCheat]).toOption.isNone && agree (strict #[fromCheat]) (user #[fromCheat]))
 
+/-- The default table extended with synthetic bindings for any unbound
+`userAxiomRoles` (and their `.deps`, e.g. Lean 4.37.1's removed compiler-trust
+roles `Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`,
+`Lean.reduceBool`, `Lean.reduceNat`). -/
+def fullTable : RoleTable := Id.run do
+  let mut entries := table.bound.toList
+  let mut nextTag : UInt8 := 180
+  let missing := Role.all.filter fun r =>
+    (userAxiomRoles.contains r || userAxiomRoles.any fun u => u.deps.contains r) &&
+      (table.addressOf? r).isNone
+  for r in missing do
+    entries := entries ++ [(r, address nextTag)]
+    nextTag := nextTag + 1
+  RoleTable.ofEntries table.version entries table.evidence.toList
+
 /-- The role table's admission under each policy, and the entry over decoded
 records under it. -/
 def gateChecks : Except String Unit := do
   need "the default table binds sorryAx, propext and Classical.choice"
-    (userAxiomRoles.all fun r => (table.addressOf? r).isSome)
-  need "allowUser admits the default table" (admitAxiomPolicy .allowUser table).isOk
+    ([Role.propext, .choice, .sorryAx].all fun r => (table.addressOf? r).isSome)
+  if userAxiomRoles.any fun r => (table.addressOf? r).isNone then
+    need "allowUser refuses a default table leaving removed compiler-trust roles unbound"
+      (admitAxiomPolicy .allowUser table).toOption.isNone
+  need "fullTable binds every role in userAxiomRoles"
+    (userAxiomRoles.all fun r => (fullTable.addressOf? r).isSome)
+  need "allowUser admits the full axiom-role table" (admitAxiomPolicy .allowUser fullTable).isOk
   for r in userAxiomRoles do
-    let t := unbind r table
+    let t := unbind r fullTable
     need s!"the table without {repr r} leaves it unbound" (t.addressOf? r).isNone
     need s!"strict does not ask for {repr r}" (admitAxiomPolicy .strict t).isOk
     match admitAxiomPolicy .allowUser t with
@@ -138,8 +158,8 @@ def gateChecks : Except String Unit := do
     | _ => throw s!"the entry admitting user axioms runs without {repr r}"
     need s!"checkConstantsWithUserAxioms refuses the table without {repr r}"
       (checkConstantsWithUserAxioms (fun _ => address 0) t pre [] []).toOption.isNone
-  match checkConstantsUnder .allowUser (fun _ => address 0) table pre [] [],
-      checkConstantsWith (fun _ => address 0) table pre [] [] with
+  match checkConstantsUnder .allowUser (fun _ => address 0) fullTable pre [] [],
+      checkConstantsWith (fun _ => address 0) fullTable pre [] [] with
   | .ok (env, axs), .ok env' =>
     need "the prelude through the entry lists no user axiom" axs.isEmpty
     need "the prelude through the entry: the same environment as strict"

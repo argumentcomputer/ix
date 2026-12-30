@@ -3,7 +3,7 @@ import Ix.Cert.MultiStark.VerifierRefinement.Basic
 /-! # Endpoint 1 verifier refinement, part 3: the Fiat–Shamir transcript
 
 The executable `v6` transcript of `Ix.Cert.MultiStark.Transcript` against CertiFRI's
-`challenger3V6Batch` and the messages of `CertiFri.Stark`:
+`challenger3V6Batch` and the messages of `Cryptix.CertiFRI.Stark`:
 
 * `observeShape_eq`: the shape observation equals `shapeMessage` absorbed from `v6BatchInit`.
 * `batchChallenger_refines`: `batchChallenger` computes CertiFRI's batch lookup challenges
@@ -14,7 +14,7 @@ The executable `v6` transcript of `Ix.Cert.MultiStark.Transcript` against CertiF
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 section TranscriptRefinement
 
@@ -27,12 +27,12 @@ theorem option_bind_eq_some' {α β : Type} {o : Option α} {f : α → Option �
   | some a => exact ⟨a, rfl, h⟩
 
 theorem observeNat_eq_chal (s : ChallengerState) (n : Nat) :
-    observeNat s n = challenger3V6Batch.observe s (CertiFri.Stark.observeNat (F := F) (EF := EF) (D := D) n) := by
-  show s.observe3 (.base (Goldilocks.ofNat n)) = s.observe3 (.base (CertiFri.fieldOfNat n))
+    observeNat s n = challenger3V6Batch.observe s (Cryptix.CertiFRI.Stark.observeNat (F := F) (EF := EF) (D := D) n) := by
+  show s.observe3 (.base (Goldilocks.ofNat n)) = s.observe3 (.base (Cryptix.CertiFRI.fieldOfNat n))
   rw [goldilocks_fieldOfNat_eq_ofNat]
 
 theorem chal_observeNat (s : ChallengerState) (n : Nat) :
-    challenger3V6Batch.observe s (CertiFri.Stark.observeNat (F := F) (EF := EF) (D := D) n) =
+    challenger3V6Batch.observe s (Cryptix.CertiFRI.Stark.observeNat (F := F) (EF := EF) (D := D) n) =
       observeNat s n := (observeNat_eq_chal s n).symm
 
 theorem observeAll_nil' (s : ChallengerState) : challenger3V6Batch.observeAll s [] = s := rfl
@@ -81,8 +81,8 @@ theorem observeBit_eq (a : ChallengerState) (b : Bool) :
 theorem observeShape_eq (sys : StarkSystem) :
     observeShape (initialChallenger sys.params) sys =
       challenger3V6Batch.observeAll (v6BatchInit sys)
-        (CertiFri.Stark.shapeMessage sys.toCertiFri) := by
-  unfold observeShape CertiFri.Stark.shapeMessage
+        (Cryptix.CertiFRI.Stark.shapeMessage sys.toCertiFri) := by
+  unfold observeShape Cryptix.CertiFRI.Stark.shapeMessage
   rw [observeAll_cons', observeAll_flatMap']
   have hsz : sys.toCertiFri.circuits.size = sys.circuits.size := Array.size_map ..
   have hl : sys.toCertiFri.circuits.toList = sys.circuits.toList.map SysCircuit.toCertiFri :=
@@ -97,7 +97,7 @@ theorem observeShape_eq (sys : StarkSystem) :
   dsimp only [SysCircuit.toCertiFri]
 
 theorem observeAll_natArray (s : ChallengerState) (l : Array Nat) :
-    challenger3V6Batch.observeAll s (l.toList.map CertiFri.Stark.observeNat) =
+    challenger3V6Batch.observeAll s (l.toList.map Cryptix.CertiFRI.Stark.observeNat) =
       l.foldl (fun a n => observeNat a n) s := by
   rw [observeAll_map', ← Array.foldl_toList]
   apply list_foldl_congr
@@ -105,18 +105,18 @@ theorem observeAll_natArray (s : ChallengerState) (l : Array Nat) :
   exact chal_observeNat a n
 
 theorem observeAll_activeMessage (s : ChallengerState) (active : Array Bool) :
-    challenger3V6Batch.observeAll s (CertiFri.Stark.activeMessage active) =
+    challenger3V6Batch.observeAll s (Cryptix.CertiFRI.Stark.activeMessage active) =
       active.foldl (fun a b => observeNat a (if b then 1 else 0)) s := by
-  unfold CertiFri.Stark.activeMessage
+  unfold Cryptix.CertiFRI.Stark.activeMessage
   rw [observeAll_map', ← Array.foldl_toList]
   apply list_foldl_congr
   intro a b
   exact (observeBit_eq a b).symm
 
 theorem observeAll_claimsMessage (s : ChallengerState) (claims : Array (Array F)) :
-    challenger3V6Batch.observeAll s (CertiFri.Stark.claimsMessage claims) =
+    challenger3V6Batch.observeAll s (Cryptix.CertiFRI.Stark.claimsMessage claims) =
       observeClaims s claims := by
-  unfold CertiFri.Stark.claimsMessage observeClaims
+  unfold Cryptix.CertiFRI.Stark.claimsMessage observeClaims
   rw [observeAll_cons', observeAll_flatMap', chal_observeNat, ← Array.foldl_toList]
   apply list_foldl_congr
   intro a cl
@@ -136,10 +136,10 @@ private theorem header_step_refines (acc acc' : ChallengerState) (h : ShardHeade
         let acc := h.logDegrees.foldl (init := acc) fun a ld => observeNat a ld
         pure (observeClaims acc h.claims) : Option ChallengerState) = some acc') :
     challenger3V6Batch.observeAll acc
-      (CertiFri.Stark.activeMessage h.toCertiFri.active ++ [.digest h.toCertiFri.stage1Commit]
-        ++ CertiFri.Stark.observeNat h.toCertiFri.logDegrees.size ::
-          h.toCertiFri.logDegrees.toList.map CertiFri.Stark.observeNat
-        ++ CertiFri.Stark.claimsMessage h.toCertiFri.claims) = acc' := by
+      (Cryptix.CertiFRI.Stark.activeMessage h.toCertiFri.active ++ [.digest h.toCertiFri.stage1Commit]
+        ++ Cryptix.CertiFRI.Stark.observeNat h.toCertiFri.logDegrees.size ::
+          h.toCertiFri.logDegrees.toList.map Cryptix.CertiFRI.Stark.observeNat
+        ++ Cryptix.CertiFRI.Stark.claimsMessage h.toCertiFri.claims) = acc' := by
   obtain ⟨a1, h1, h2⟩ := option_bind_eq_some' hstep
   have h2' : observeClaims (h.logDegrees.foldl (fun a ld => observeNat a ld)
       (observeNat a1 h.logDegrees.size)) h.claims = acc' := Option.some.inj h2
@@ -158,7 +158,7 @@ private theorem header_step_refines (acc acc' : ChallengerState) (h : ShardHeade
 /-- Sampling the two lookup challenges. -/
 theorem sampleLookupChallenges_refines {s s' : ChallengerState} {beta gamma : EF}
     (hs : s.exhausted = false) (h : sampleLookupChallenges s = some (beta, gamma, s')) :
-    CertiFri.Stark.lookupChallenges challenger3V6Batch s = (beta, gamma, s') ∧
+    Cryptix.CertiFRI.Stark.lookupChallenges challenger3V6Batch s = (beta, gamma, s') ∧
       s'.exhausted = false := by
   unfold sampleLookupChallenges at h
   obtain ⟨⟨b, s1⟩, h1, h⟩ := option_bind_eq_some' h
@@ -171,7 +171,7 @@ theorem sampleLookupChallenges_refines {s s' : ChallengerState} {beta gamma : EF
   obtain ⟨hb, hg, hs'⟩ := h'
   subst hb hg hs'
   refine ⟨?_, observe3_preserves_not_exhausted (.ext g) hs2⟩
-  unfold CertiFri.Stark.lookupChallenges
+  unfold Cryptix.CertiFRI.Stark.lookupChallenges
   rw [hb1]
   show (b, (challenger3V6Batch.sampleExt (s1.observe3 (.ext b))).1,
     challenger3V6Batch.observe (challenger3V6Batch.sampleExt (s1.observe3 (.ext b))).2
@@ -187,10 +187,10 @@ private theorem headers_foldlM_refines : ∀ (L : List ShardHeader) (s0 s1 : Cha
         let acc := h.logDegrees.foldl (init := acc) fun a ld => observeNat a ld
         pure (observeClaims acc h.claims) : Option ChallengerState)) s0 = some s1 →
     challenger3V6Batch.observeAll s0 ((L.map ShardHeader.toCertiFri).flatMap fun h =>
-      CertiFri.Stark.activeMessage h.active ++ [.digest h.stage1Commit]
-        ++ CertiFri.Stark.observeNat h.logDegrees.size ::
-          h.logDegrees.toList.map CertiFri.Stark.observeNat
-        ++ CertiFri.Stark.claimsMessage h.claims) = s1
+      Cryptix.CertiFRI.Stark.activeMessage h.active ++ [.digest h.stage1Commit]
+        ++ Cryptix.CertiFRI.Stark.observeNat h.logDegrees.size ::
+          h.logDegrees.toList.map Cryptix.CertiFRI.Stark.observeNat
+        ++ Cryptix.CertiFRI.Stark.claimsMessage h.claims) = s1
   | [], s0, s1, h => Option.some.inj h
   | hd :: tl, s0, s1, h => by
     rw [List.foldlM_cons] at h
@@ -232,9 +232,9 @@ private theorem batchChallenger_eq (sys : StarkSystem) (pre : BatchPreamble) :
 `v6BatchInit sys` and `batchFirstMessage`, ending in a non-exhausted state. -/
 theorem batchChallenger_refines {sys : StarkSystem} {pre : BatchPreamble} {s : ChallengerState}
     {beta gamma : EF} (h : batchChallenger sys pre = some (s, beta, gamma)) :
-    CertiFri.Stark.lookupChallenges challenger3V6Batch
+    Cryptix.CertiFRI.Stark.lookupChallenges challenger3V6Batch
         (challenger3V6Batch.observeAll (v6BatchInit sys)
-          (CertiFri.Stark.batchFirstMessage sys.toCertiFri pre.toCertiFri)) = (beta, gamma, s) ∧
+          (Cryptix.CertiFRI.Stark.batchFirstMessage sys.toCertiFri pre.toCertiFri)) = (beta, gamma, s) ∧
       s.exhausted = false := by
   rw [batchChallenger_eq] at h
   obtain ⟨s1, h1, h⟩ := option_bind_eq_some' h
@@ -246,12 +246,12 @@ theorem batchChallenger_refines {sys : StarkSystem} {pre : BatchPreamble} {s : C
   obtain ⟨hs3, hb, hg⟩ := h'
   subst hs3 hb hg
   have hSex : (challenger3V6Batch.observeAll (v6BatchInit sys)
-      (CertiFri.Stark.batchFirstMessage sys.toCertiFri pre.toCertiFri)).exhausted = false :=
+      (Cryptix.CertiFRI.Stark.batchFirstMessage sys.toCertiFri pre.toCertiFri)).exhausted = false :=
     observeAll_preserves_not_exhausted _ (v6BatchInit_not_exhausted sys)
   have hfix : challenger3V6Batch.observeAll (observeShape (initialChallenger sys.params) sys)
-      (CertiFri.Stark.fixedMessage sys.toCertiFri) = s1 := by
+      (Cryptix.CertiFRI.Stark.fixedMessage sys.toCertiFri) = s1 := by
     unfold fixedStep? at h1
-    unfold CertiFri.Stark.fixedMessage StarkSystem.toCertiFri
+    unfold Cryptix.CertiFRI.Stark.fixedMessage StarkSystem.toCertiFri
     cases hpc : sys.preprocessedCommit with
     | none =>
       rw [hpc] at h1
@@ -274,11 +274,11 @@ theorem batchChallenger_refines {sys : StarkSystem} {pre : BatchPreamble} {s : C
     Array.toList_map ..
   have hhdr := headers_foldlM_refines pre.headers.toList _ s2 (by rw [Array.foldlM_toList]; exact h2)
   have hS : challenger3V6Batch.observeAll (v6BatchInit sys)
-      (CertiFri.Stark.batchFirstMessage sys.toCertiFri pre.toCertiFri) =
+      (Cryptix.CertiFRI.Stark.batchFirstMessage sys.toCertiFri pre.toCertiFri) =
       pre.messages.foldl (fun acc m =>
         (m.args.foldl (fun a v => a.observe3 (.base v)) (observeNat acc m.args.size)).observe3
           (.base m.multiplicity)) (observeNat s2 pre.messages.size) := by
-    unfold CertiFri.Stark.batchFirstMessage
+    unfold Cryptix.CertiFRI.Stark.batchFirstMessage
     rw [observeAll_append', observeAll_append', observeAll_append', ← observeShape_eq, hfix,
       observeAll_cons', chal_observeNat, observeAll_cons', chal_observeNat, hHs, hHl, hhdr, hMs,
       observeAll_flatMap', hMl, List.foldl_map, ← Array.foldl_toList]
@@ -297,8 +297,8 @@ are single roots. -/
 theorem shardAirChallenges_refines {bs : ChallengerState} (hbs : bs.exhausted = false)
     {shardIdx : Nat} {proof : ShardProof} {alpha zeta : EF} {post : ChallengerState}
     (h : shardAirChallenges bs shardIdx proof = some (alpha, zeta, post)) :
-    CertiFri.Stark.mainChallenges challenger3V6Batch
-        (challenger3V6Batch.observe bs (CertiFri.Stark.observeNat shardIdx)) proof.toCertiFri =
+    Cryptix.CertiFRI.Stark.mainChallenges challenger3V6Batch
+        (challenger3V6Batch.observe bs (Cryptix.CertiFRI.Stark.observeNat shardIdx)) proof.toCertiFri =
       { alpha := alpha, zeta := zeta, state := post } ∧ post.exhausted = false ∧
       proof.commitments.stage2Trace.size = 1 ∧ proof.commitments.quotientChunks.size = 1 := by
   unfold shardAirChallenges at h
@@ -320,11 +320,11 @@ theorem shardAirChallenges_refines {bs : ChallengerState} (hbs : bs.exhausted = 
   simp only [hs2, hq, ↓reduceDIte, Option.some.injEq] at h1 h3
   subst h1 h3
   have hfold : challenger3V6Batch.observeAll
-      (challenger3V6Batch.observe bs (CertiFri.Stark.observeNat shardIdx))
-      (CertiFri.Stark.secondMessage proof.toCertiFri) =
+      (challenger3V6Batch.observe bs (Cryptix.CertiFRI.Stark.observeNat shardIdx))
+      (Cryptix.CertiFRI.Stark.secondMessage proof.toCertiFri) =
       proof.intermediateAccumulators.foldl (fun acc v => acc.observe3 (.ext v))
         ((observeNat bs shardIdx).observe3 (.digest proof.commitments.stage2Trace[0])) := by
-    unfold CertiFri.Stark.secondMessage
+    unfold Cryptix.CertiFRI.Stark.secondMessage
     have hc : proof.toCertiFri.stage2Commit = proof.commitments.stage2Trace[0] := by
       show proof.commitments.stage2Trace.getD 0 default = _
       simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem (by omega : 0 < proof.commitments.stage2Trace.size)]
@@ -341,7 +341,7 @@ theorem shardAirChallenges_refines {bs : ChallengerState} (hbs : bs.exhausted = 
   have hqc : proof.toCertiFri.quotientCommit = proof.commitments.quotientChunks[0] := by
     show proof.commitments.quotientChunks.getD 0 default = _
     simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem (by omega : 0 < proof.commitments.quotientChunks.size)]
-  unfold CertiFri.Stark.mainChallenges
+  unfold Cryptix.CertiFRI.Stark.mainChallenges
   rw [hfold, hb2]
   dsimp only
   rw [hqc]

@@ -5,7 +5,7 @@ import IxCCAiur.Compression.WireBridge.PcsCommitsAgree
 Generalizes `WireBridge.PcsCommit` and `WireBridge.PcsCommitsAgree` from binary folding
 (`logArity = 1`, width `2`, shift `i + 1`) to arbitrary multi-arity schedules `arities : List Nat`
 (widths `2 ^ a` for `a ∈ {1, 2, 3}`, shifts `cumLogArity arities (i + 1)`), targeting CertiFRI's
-`CertiFri.Fri.commitChecksMulti` without restricting `logFinalPolyLen`.
+`Cryptix.CertiFRI.Fri.commitChecksMulti` without restricting `logFinalPolyLen`.
 
 * **One round.** `commitRound_prunedMmcs_width` generalizes `commitRound_prunedMmcs` from width
   `2` to any width `w` within BLAKE3's byte-counter range (`24 * w ≤ 1024 * 2 ^ 64`), reusing
@@ -30,7 +30,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## One multi-arity commit-phase opening -/
 

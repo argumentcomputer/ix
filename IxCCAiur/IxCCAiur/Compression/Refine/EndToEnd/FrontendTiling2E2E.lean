@@ -48,15 +48,15 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch compactSingleOf)
-open CertiFri.P3.ByteFaithful (ZkSingleAttempt)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch compactSingleOf)
+open Cryptix.CertiFRI.P3.ByteFaithful (ZkSingleAttempt)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
@@ -494,7 +494,7 @@ theorem fourStage_transparent_combine
             (((NTF + Q) + (NTF + NF) + W : ℕ) : ℝ) / 2 ^ 124)
     {Pf : Profile} {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (OuterStmt : BatchPreamble Goldilocks Digest → Prop)
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1056,7 +1056,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_sh
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1234,7 +1234,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_sha
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1436,7 +1436,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1614,7 +1614,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2628,7 +2628,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_handwritten_aggr_ca
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2806,7 +2806,7 @@ theorem compiled_frontend_tiling2_single_narrow_constructive_fixed_ixvm_aggr_cat
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -3008,7 +3008,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_handwritten_a
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -3186,7 +3186,7 @@ theorem compiled_frontend_tiling2_mixed_strict_narrow_constructive_fixed_ixvm_ag
     let NTF := fixedRootQueries GoldilocksExt3.starkModel sysF TF
     ∃ (verifyMF : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (_hvF : ComputesByteVerifier (fixedCheckOf profF keyF sysF TF) (NTF + NF) verifyMF)
-      (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +

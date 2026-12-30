@@ -380,6 +380,30 @@ def Finding.anchor : Finding → Name
 def underAny (prefixes : Array Name) (module : Name) : Bool :=
   prefixes.any (·.isPrefixOf module)
 
+/-- `name` is Lean 4.37+'s compiler-generated `T.ctorIdx` or `T.ctorIdx._impl`
+where `T` is an inductive type, `T.ctorIdx` is `implemented_by` `T.ctorIdx._impl`,
+and `T.ctorIdx._impl`'s body is literally `fun x => getObjTagNat T x`. -/
+def isCompilerCtorIdxImpl (env : Environment) (name : Name) : Bool :=
+  let source := match name with
+    | .str (.str p "ctorIdx") "_impl" => some (Name.str p "ctorIdx")
+    | .str _ "ctorIdx" => some name
+    | _ => none
+  match source with
+  | some s@(.str owner "ctorIdx") =>
+    let impl := Name.str s "_impl"
+    (match env.find? owner with | some (.inductInfo _) => true | _ => false) &&
+    Compiler.getImplementedBy? env s == some impl &&
+    (match env.find? impl with
+     | some (.defnInfo v) =>
+       let rec body : Lean.Expr → Lean.Expr
+         | .lam _ _ b _ => body b
+         | e => e
+       let b := body v.value
+       (match b.getAppFn with | .const `getObjTagNat _ => true | _ => false) &&
+       b.getAppArgs.back? == some (.bvar 0)
+     | _ => false)
+  | _ => false
+
 /-- `name` is a `@[computed_field]` override of one of `types`: `p._override`
 where `p` is a constructor, the `casesOn`, or a computed field of the type,
 and `p` is `implemented_by` exactly `name`. -/
@@ -420,6 +444,7 @@ def RuntimeRulings.admits (rulings : RuntimeRulings) (finding : Finding) :
     return if axioms.all rulings.csimpAxioms.contains then some "csimp" else none
   | .opaqueCode _ => return if partialIn env rulings.partialModules name then some "partial" else none
   | .implementedBy _ target =>
+    if isCompilerCtorIdxImpl env name && isCompilerCtorIdxImpl env target then return some "ctorIdx"
     if computedFieldOverride env rulings.computedFieldTypes target then return some "computed_field"
     if rulings.assumed.any (fun s => s.source == name && s.target == target) then return some "assumed"
     if rulings.implementations.contains (name, target) then return some "implemented_by"
@@ -427,6 +452,7 @@ def RuntimeRulings.admits (rulings : RuntimeRulings) (finding : Finding) :
       return some "elaboration"
     return none
   | .unsafe _ =>
+    if isCompilerCtorIdxImpl env name then return some "ctorIdx"
     if computedFieldOverride env rulings.computedFieldTypes name then return some "computed_field"
     if rulings.implementations.any fun (source, target) =>
         target == name && Compiler.getImplementedBy? env source == some name then

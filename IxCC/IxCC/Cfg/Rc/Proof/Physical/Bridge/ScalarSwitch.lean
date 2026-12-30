@@ -38,7 +38,7 @@ theorem scalar_switch {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat}
     (hg : Grows st' stF) (hC : Ext C stF)
     {addresses : AddressMap} {H : Own.Heap} {ctx : Word} {mem : X86.Memory} {rest : List Lir.Frame}
     {D : Nat → Prop} {sup : Nat} {ρ : Own.Env} {ρl : Lir.Env}
-    (hρ : FusedWords addresses D sup ρ ρl) (hsup : sup ≤ st.fresh) (hxD : ¬ D x)
+    (hρ : FusedWords addresses D sup ρ ρl) (_hsup : sup ≤ st.fresh) (hxD : ¬ D x)
     {v : Own.RVal} (hv : ρ.get? x = some v) {c : Key.CtorKey} {fs : List Own.RVal}
     (hac : v.asCtor T.known H = some (c, fs)) {e : Cfg.Edge} (hsel : Cfg.selectEdge c alts d = some e)
     (hdis : Dispatches T H v alts)

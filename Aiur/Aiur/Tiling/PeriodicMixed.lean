@@ -547,7 +547,7 @@ theorem compactParts_recvSig {tables : List (Compact F)} {mainT : Nat → Nat �
     obtain ⟨T, t, i, hi, hT, rfl⟩ := mem_compactParts hx
     rw [Compact.traceParts_getElem (S := S) _ hi]
     exact recvSig_of_recv (CPart.trace_recv _ _ _)
-  rw [List.filterMap_congr recv]
+  rw [List.filterMap_congr rfl recv]
   have a : ∀ {α : Type} (l : List α) (f : α → Option (F × F × F)),
       l.filterMap f = (l.map f).filterMap id := fun l f => by rw [List.filterMap_map]; rfl
   rw [a _ partSig, a _ chunkSig, compactParts_sig]

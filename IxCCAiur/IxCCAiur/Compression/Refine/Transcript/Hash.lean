@@ -33,17 +33,17 @@ abbrev cvV (d : Digest32) : SourceValue F := vecV (CompressWrapSpec.digest32ToCV
 /-! ## The context keys -/
 
 theorem transcriptBatchCv_eq :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords =
       CompressWrapSpec.digest32ToCV v6TranscriptBatchCv := by
   decide +kernel
 
 theorem merkleLeafCv_eq :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleLeaf.keyWords =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.keyWords =
       CompressWrapSpec.digest32ToCV v6MerkleLeafCv := by
   decide +kernel
 
 theorem merkleCompressCv_eq :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords =
       CompressWrapSpec.digest32ToCV v6MerkleCompressCv := by
   decide +kernel
 
@@ -81,7 +81,7 @@ theorem u32Onto_ofBytes (w : UInt32) (t : List UInt8) :
   have hw := w.toNat_lt
   simp only [u32Onto, ofBytes, _root_.Blake3.Pure.wordBytes, Vector.getElem_ofFn,
     Nat.toUInt8_eq, UInt8.toNat_ofNat', ByteList.cons.injEq, and_true]
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> (try norm_num) <;> omega
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num <;> omega
 
 /-- The mirror's `digest32Onto` pushes the 32 bytes of the chaining value. -/
 theorem digest32Onto_ofBytes (d : Digest32) (t : List UInt8) :

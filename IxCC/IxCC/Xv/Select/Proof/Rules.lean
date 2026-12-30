@@ -451,6 +451,7 @@ private theorem demoteMulxInst_cases (i : Inst VReg) :
   | vec16 _ _ _ _ => exact .inl rfl
   | vec _ => exact .inl rfl
   | call _ _ _ => exact .inl rfl
+  | externCall _ _ _ => exact .inl rfl
 
 /-- Replacing BMI2 `mulxVRM .w64` with x86-64-v1 `mulM .w64` preserves `Inst.exec` on every
 non-stuck execution. -/
@@ -759,10 +760,46 @@ theorem selectBinWith_base (i : Nat) (x : VReg) (o : Lir.BinOp) (w : X86.Width) 
     selectBinWith .base i x o w a b = selectBin i x o w a b := by
   cases o <;> rfl
 
+theorem selectBsr64With_base (x : VReg) (a : Lir.Arg) :
+    selectBsr64With .base x a = selectBsr64 x a := rfl
+
+theorem selectBsr64With_base_onlyBase {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St}
+    {is : List (Inst VReg)} (h : selectBsr64With .base x a c st = .ok (is, st')) :
+    ∀ inst ∈ is, instAllowsIsa .base inst = true := by
+  rw [selectBsr64With_base] at h
+  unfold selectBsr64 at h
+  rw [bind_ok] at h
+  obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+  sel_simp [Option.some.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  intro inst hi
+  rcases List.mem_append.1 hi with hpre | htail
+  · exact List.all_eq_true.1 (argReg_onlyBase h₁) inst hpre
+  · simp only [List.mem_singleton] at htail; subst htail
+    simp [instAllowsIsa, IsaTarget.allowsOp, IsaTarget.allowsTier, X86.Op.isaTier, row]
+
+theorem selectLzcnt64With_base_onlyBase {x : VReg} {a : Lir.Arg} {c : Ctx} {st st' : St}
+    {is : List (Inst VReg)} (h : selectLzcnt64With .base x a c st = .ok (is, st')) :
+    ∀ inst ∈ is, instAllowsIsa .base inst = true := by
+  unfold selectLzcnt64With at h
+  simp only [IsaTarget.allowsTier, Bool.false_eq_true, ↓reduceIte] at h
+  rw [bind_ok] at h
+  obtain ⟨⟨a', pre⟩, st₁, h₁, h⟩ := h
+  rw [fresh_bind] at h
+  sel_simp [Option.some.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  intro inst hi
+  rcases List.mem_append.1 hi with hpre | htail
+  · exact List.all_eq_true.1 (argReg_onlyBase h₁) inst hpre
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at htail
+    rcases htail with rfl | rfl <;>
+      simp [instAllowsIsa, IsaTarget.allowsOp, IsaTarget.allowsTier, X86.Op.isaTier, row]
+
 theorem selectAssignWith_base (i : Nat) (x : VReg) (r : Lir.Rhs) :
     selectAssignWith .base i x r = selectAssign i x r := by
   cases r with
   | bin o w a b => exact selectBinWith_base i x o w a b
+  | bsr64 a => exact selectBsr64With_base x a
   | _ => rfl
 
 /-! ### Exact execution preservation of `upgradeBmi2Inst` -/
@@ -961,6 +998,7 @@ theorem upgradeBmi2Inst_exec {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word}
   | vec16 _ _ _ _ => exact h
   | vec _ => exact h
   | call _ _ _ => exact h
+  | externCall _ _ _ => exact h
 
 private theorem upgradeBmi2Inst_is_op (o : X86.Op) (defs : List VReg) (args : List (XArg VReg)) :
     ∃ o' args', upgradeBmi2Inst (.op o defs args) = .op o' defs args' := by
@@ -1039,6 +1077,7 @@ theorem upgradeBmi2Inst_execXmm {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
   | vec16 _ _ _ _ => exact h
   | vec _ => exact h
   | call _ _ _ => exact h
+  | externCall _ _ _ => exact h
 
 private theorem execSeq_upgradeBmi2 {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word}
     {is : List (Inst VReg)} (h : execSeq ρ mem ctx is = some (ρ', mem')) :
@@ -1111,6 +1150,7 @@ private theorem upgradeBmi2Inst_uses (inst : Inst VReg) :
   | vec16 _ _ _ _ => rfl
   | vec _ => rfl
   | call _ _ _ => rfl
+  | externCall _ _ _ => rfl
 
 private theorem readsOf_upgradeBmi2 (is : List (Inst VReg)) :
     readsOf (is.map upgradeBmi2Inst) = readsOf is := by
@@ -1407,6 +1447,8 @@ theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {
             | ror => exact selectRotateWith_modern_ok hi (.inr rfl) h'
             | add | sub | mul | and | or | xor | udiv | urem =>
                 exact selectStmt_ok (s := .assign x (.bin _ w a b)) hi rfl h'
+        | bsr64 a =>
+            exact (selectBsr64With_ok .modern h').known.stmt
         | _ => exact selectStmt_ok hi hs h'
     | store _ _ _ => exact selectStmt_ok hi hs h'
     | call _ _ _ => simp [Lir.Stmt.isCall] at hs
@@ -1494,22 +1536,26 @@ private theorem upgradeBmi2Program_step_eq (p : VProgram) {s : State} {r : XStep
                 | call g args rets =>
                     simpa [upgradeBmi2Inst, enter_upgradeBmi2] using h
                 | op o defs args =>
-                    cases hex : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx with
+                    cases hex : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx (ExternSpec.defaultEnv p.externs) with
                     | none =>
                         simp [hex] at h; exact absurd h.symm hne
                     | some res =>
                         obtain ⟨ρ', xmms', mem'⟩ := res
-                        have hex' := upgradeBmi2Inst_execXmm hex
+                        have hex0 : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx = some (ρ', xmms', mem') := hex
+                        have hex' := upgradeBmi2Inst_execXmm hex0
                         simp only [hex] at h
                         obtain ⟨o', args', hEq⟩ := upgradeBmi2Inst_is_op o defs args
                         rw [hEq] at hex' ⊢
-                        simp [hex', ← h]
+                        have hex'' : (Inst.op o' defs args').execXmm fr.env s.xmms s.mem s.ctx
+                            (ExternSpec.defaultEnv (upgradeBmi2Program p).externs) = some (ρ', xmms', mem') := hex'
+                        simp [hex'', ← h]
                 | fused _ _ _ _ _ => exact h
                 | chain _ => exact h
                 | move _ _ => exact h
                 | zero _ => exact h
                 | vec16 _ _ _ _ => exact h
                 | vec _ => exact h
+                | externCall _ _ _ => exact h
               · have hpos' : ¬ (fr.pos < (upgradeBmi2Block b).body.size) := hsz ▸ hpos
                 simp only [hpos, ↓reduceDIte] at h
                 simp only [hpos', ↓reduceDIte]
@@ -1595,22 +1641,31 @@ private theorem demoteMulxProgram_step_eq (p : VProgram) {s : State} {r : XStep}
                 | call g args rets =>
                     simpa [demoteMulxInst, enter_demoteMulx] using h
                 | op o defs args =>
-                    cases hex : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx with
+                    cases hex : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx (ExternSpec.defaultEnv p.externs) with
                     | none =>
                         simp [hex] at h; exact absurd h.symm hne
                     | some res =>
                         obtain ⟨ρ', xmms', mem'⟩ := res
-                        have hex' := demoteMulxInst_execXmm hex
+                        have hex0 : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx = some (ρ', xmms', mem') := hex
+                        have hex' := demoteMulxInst_execXmm hex0
                         simp only [hex] at h
                         rcases demoteMulxInst_cases (.op o defs args) with hsame | ⟨lo, hi, factor, a, _, _, hdm⟩
-                        · rw [hsame]; simp [hex, ← h]
-                        · rw [hdm] at hex' ⊢; simp [hex', ← h]
+                        · rw [hsame]
+                          have hex'' : (Inst.op o defs args).execXmm fr.env s.xmms s.mem s.ctx
+                              (ExternSpec.defaultEnv (demoteMulxProgram p).externs) = some (ρ', xmms', mem') := hex
+                          simp [hex'', ← h]
+                        · rw [hdm] at hex' ⊢
+                          have hex'' : (Inst.op (X86.Op.mulM X86.Width.w64) [lo, hi] [factor, XArg.r a]).execXmm
+                              fr.env s.xmms s.mem s.ctx
+                              (ExternSpec.defaultEnv (demoteMulxProgram p).externs) = some (ρ', xmms', mem') := hex'
+                          simp [hex'', ← h]
                 | fused _ _ _ _ _ => exact h
                 | chain _ => exact h
                 | move _ _ => exact h
                 | zero _ => exact h
                 | vec16 _ _ _ _ => exact h
                 | vec _ => exact h
+                | externCall _ _ _ => exact h
               · have hpos' : ¬ (fr.pos < (demoteMulxBlock b).body.size) := hsz ▸ hpos
                 simp only [hpos, ↓reduceDIte] at h
                 simp only [hpos', ↓reduceDIte]

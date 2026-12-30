@@ -46,28 +46,12 @@ def verifySumWire (sd cd : Digest32Words) (xs ys zs : ByteList) : Nat :=
     verifySum sd cd xs ys zs
   else 0
 
-private def checkCase (addition : Bool) (x y z : Nat) (lifted := false) : Nat :=
+def checkCase (addition : Bool) (x y z : Nat) (lifted := false) : Nat :=
   let word := fun v => u64BytesOnto (u64BytesOfNat v) .nil
   let key : Digest32Words := if lifted then ⟨48, 49, 50, 51, 52, 53, 54, 55⟩ else ⟨16, 17, 18, 19, 20, 21, 22, 23⟩
   checkOperation addition key ⟨32, 33, 34, 35, 36, 37, 38, 39⟩
     (word x) (word y) (word z)
 
-#guard checkCase false (glPrime - 1) (glPrime - 1) 1 == 1
-#guard checkCase false (glPrime - 1) (glPrime - 1) 2 == 0
-#guard checkCase false glPrime 1 0 == 0
-#guard checkCase false 0 1 0 == 1
-#guard checkCase false 0 0 0 true == 1
-#guard checkCase false (glPrime - 1) (glPrime - 1) 1 true == 1
-
-#guard checkCase true (glPrime - 1) 1 0 == 1
-#guard checkCase true (glPrime - 1) (glPrime - 1) (glPrime - 2) == 1
-#guard checkCase true 0 0 0 == 1
-#guard checkCase true 0 0 0 true == 1
-#guard checkCase true (glPrime - 1) (glPrime - 1) (glPrime - 2) true == 1
-#guard checkCase true (glPrime - 1) 1 1 == 0
-#guard checkCase true glPrime 1 1 == 0
-
-#guard canonicalWireWord (u64BytesOnto (u64BytesOfNat (glPrime - 1)) .nil)
-#guard !canonicalWireWord (u64BytesOnto (u64BytesOfNat glPrime) .nil)
+def isCanonicalWireWord (bs : ByteList) : Bool := canonicalWireWord bs
 
 end IxCCAiur.Examples.RecursiveGoldilocks

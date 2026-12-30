@@ -117,19 +117,6 @@ def checks : List (String × Except String (SourceValue Rat × Heap Rat)) := [
   ("zero_hint", .error (reprStr (EvalError.hint .unavailable)))
 ]
 
-#guard checks.all fun (name, expected) => runSource name == expected && runSpecialized name == expected && runCore name == expected
-#guard runSource "ordered" [.tuple [0, 0]] == .ok (10, [])
-#guard runSource "ordered" [.tuple [3, 0]] == .ok (23, [])
-#guard runSpecialized "ordered" [.tuple [3, 4]] == .ok (7, [])
-#guard runSource "refutable" [.tuple [0, 8]] == .ok (8, [])
-#guard runSource "refutable" [.tuple [1, 8]] == .error (reprStr EvalError.patternMismatch)
-#guard runSource "pointer_match" [0] == .ok (5, [0, 5])
-#guard runSpecialized "pointer_match" [3] == .ok (8, [3, 5])
-#guard runSource "repeated_pattern" [0] == .ok (1, [])
-#guard runSource "repeated_pattern" [7] == .ok (2, [])
-#guard runSource "shadow" [6] == .ok (.tuple [6, 0], [])
-#guard (runSource "empty_pointer_arg" [.tuple []]).toOption.isNone
-
 def tables : Generic.Program Nat := aiur% "
 type Pair = [Field; 2];
 const key = [0, 1];
@@ -138,38 +125,9 @@ table outputs: Pair { [3; 2], [4, 5] }
 map lookup(a: Pair) -> Pair = inputs => outputs;
 fn main() -> Pair { lookup(key) }
 "
-#guard (do
-  let s ← Generic.prepare (tables.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  q.run "main" []) == .ok (.tuple [3, 3], [])
-#guard (do
-  let s ← Generic.prepare (tables.toField (ZMod 101))
-  let q ← Generic.specialize s ["main"]
-  return (← q.compile).system.chips.length).toOption.isSome
-
--- A typed provider sees the same tuple layout as the core evaluator.
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let hints := s.checkedHints fun _ key => match key with
-    | .field n => .ok (.field (n + 1))
-    | _ => .error .unavailable
-  s.run "repeated_hint" [] (hints := hints)) == .ok (.tuple [10, 10], [9])
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let hints := s.checkedHints fun _ _ => .ok (.tuple [.field 1, .field 2])
-  s.run "hinted" [0] (hints := hints)).toOption.isNone
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let option := (Generic.Instance.mk "Option" [.field]).symbol
-  let value : Constant Rat := .tuple [.construct option "None" [], .construct option "Some" [8]]
-  let hints := s.checkedHints fun _ _ => .ok value
-  return (← s.run "hinted" [0] (hints := hints)) == (value.toValue, [])) == .ok true
 
 -- Lengths and bounds remain natural numbers when literals change fields.
 instance : Fact (Nat.Prime 7) := ⟨by decide⟩
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 7))
-  s.run "static_length" []) == .ok (.field 0, [])
 
 -- Array/tuple distinction must survive table-map signature checking.
 run_cmd do
@@ -224,57 +182,99 @@ run_cmd do
 def duplicate : Generic.Program Nat := aiur% "
 fn main(a: [Field; 2]) -> Field { match a { [0; 2] => 1, [0, 0] => 2, _ => 3 } }
 "
-#guard (do
-  let s ← Generic.prepare (duplicate.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  return (← q.compile).system.chips.length).toOption.isNone
 
 def boundary : Generic.Program Nat := aiur% "
 enum E { A, B([&Field; 0]) }
 fn entry(x: E) -> Field { 0 }
 "
-#guard (do
-  let s ← Generic.prepare (boundary.toField Rat)
-  s.checkEntry "entry").toOption.isNone
 
 def collision : Generic.Program Nat := aiur% "
 fn main(a: [Field; 1]) -> Field { match a { [1] => 2, [102] => 3, _ => 4 } }
 "
-#guard (do
-  let s ← Generic.prepare (collision.toField (ZMod 101))
-  let q ← Generic.specialize s ["main"]
-  return (← q.compile).system.chips.length).toOption.isNone
 
 def shuffle : Generic.Program Nat := aiur% "
 fn index(a: [Field; 4]) -> Field { a[2] }
 fn slice(a: [Field; 4]) -> [Field; 2] { a[1..3] }
 fn repeated(a: Field) -> [Field; 4] { [a; 4] }
 "
--- No selector columns or lookup messages are introduced by static operations.
-#guard (do
-  let s ← Generic.prepare (shuffle.toField Rat)
-  let q ← Generic.specialize s ["index", "slice", "repeated"]
-  let chips := (← q.compile).system.chips
-  return chips.map (fun (c : Circuit.Chip Rat) => (c.numVars, c.sends.length, c.memory.length))) ==
-    .ok [(5, 0, 0), (6, 0, 0), (5, 0, 0)]
-
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s
-    ["all_slices", "nested", "generic_enum", "infer_empty_ctor", "const_match", "const_repeat",
-     "const_pattern", "slice_once", "slice_empty", "repeated", "separate", "empty_effect",
-     "ordered", "refutable", "pointers", "pointer_match", "hinted", "repeated_hint", "inactive"]
-  return (← q.compile).system.chips.length).toOption.isSome
 
 /-- info: 'Aiur.Generic.ArrayLowering.repeatValue_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Generic.ArrayLowering.repeatValue_iff
+
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"array check failed: {label}")
 
 def run : IO Unit := do
   for (name, expected) in checks do
     for actual in [runSource name, runSpecialized name, runCore name] do
       unless actual = expected do
         throw (IO.userError s!"array {name}: expected {repr expected}, got {repr actual}")
-  IO.println s!"Passed {3 * checks.length} array execution checks."
+  let guardChecks : List (String × Bool) := [
+    ("ordered 0 0", runSource "ordered" [.tuple [0, 0]] == .ok (10, [])),
+    ("ordered 3 0", runSource "ordered" [.tuple [3, 0]] == .ok (23, [])),
+    ("ordered 3 4", runSpecialized "ordered" [.tuple [3, 4]] == .ok (7, [])),
+    ("refutable 0 8", runSource "refutable" [.tuple [0, 8]] == .ok (8, [])),
+    ("refutable 1 8", runSource "refutable" [.tuple [1, 8]] == .error (reprStr EvalError.patternMismatch)),
+    ("pointer_match 0", runSource "pointer_match" [0] == .ok (5, [0, 5])),
+    ("pointer_match 3", runSpecialized "pointer_match" [3] == .ok (8, [3, 5])),
+    ("repeated_pattern 0", runSource "repeated_pattern" [0] == .ok (1, [])),
+    ("repeated_pattern 7", runSource "repeated_pattern" [7] == .ok (2, [])),
+    ("shadow", runSource "shadow" [6] == .ok (.tuple [6, 0], [])),
+    ("empty_pointer_arg rejected", (runSource "empty_pointer_arg" [.tuple []]).toOption.isNone),
+    ("tables run", (do
+      let s ← Generic.prepare (tables.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      q.run "main" []) == .ok (.tuple [3, 3], [])),
+    ("tables compile", (do
+      let s ← Generic.prepare (tables.toField (ZMod 101))
+      let q ← Generic.specialize s ["main"]
+      return (← q.compile).system.chips.length).toOption.isSome),
+    ("repeated_hint", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let hints := s.checkedHints fun _ key => match key with
+        | .field n => .ok (.field (n + 1))
+        | _ => .error .unavailable
+      s.run "repeated_hint" [] (hints := hints)) == .ok (.tuple [10, 10], [9])),
+    ("hinted bad rejected", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let hints := s.checkedHints fun _ _ => .ok (.tuple [.field 1, .field 2])
+      s.run "hinted" [0] (hints := hints)).toOption.isNone),
+    ("hinted option", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let option := (Generic.Instance.mk "Option" [.field]).symbol
+      let value : Constant Rat := .tuple [.construct option "None" [], .construct option "Some" [8]]
+      let hints := s.checkedHints fun _ _ => .ok value
+      return (← s.run "hinted" [0] (hints := hints)) == (value.toValue, [])) == .ok true),
+    ("static_length ZMod 7", (do
+      let s ← Generic.prepare (source.toField (ZMod 7))
+      s.run "static_length" []) == .ok (.field 0, [])),
+    ("duplicate rejected", (do
+      let s ← Generic.prepare (duplicate.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      return (← q.compile).system.chips.length).toOption.isNone),
+    ("boundary rejected", (do
+      let s ← Generic.prepare (boundary.toField Rat)
+      s.checkEntry "entry").toOption.isNone),
+    ("collision rejected", (do
+      let s ← Generic.prepare (collision.toField (ZMod 101))
+      let q ← Generic.specialize s ["main"]
+      return (← q.compile).system.chips.length).toOption.isNone),
+    ("shuffle widths", (do
+      let s ← Generic.prepare (shuffle.toField Rat)
+      let q ← Generic.specialize s ["index", "slice", "repeated"]
+      let chips := (← q.compile).system.chips
+      return chips.map (fun (c : Circuit.Chip Rat) => (c.numVars, c.sends.length, c.memory.length))) ==
+        .ok [(5, 0, 0), (6, 0, 0), (5, 0, 0)]),
+    ("source compile ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s
+        ["all_slices", "nested", "generic_enum", "infer_empty_ctor", "const_match", "const_repeat",
+         "const_pattern", "slice_once", "slice_empty", "repeated", "separate", "empty_effect",
+         "ordered", "refutable", "pointers", "pointer_match", "hinted", "repeated_hint", "inactive"]
+      return (← q.compile).system.chips.length).toOption.isSome)
+  ]
+  for (label, ok) in guardChecks do expect label ok
+  IO.println s!"Passed {3 * checks.length + guardChecks.length} array execution checks."
 
 end AiurArrayTests

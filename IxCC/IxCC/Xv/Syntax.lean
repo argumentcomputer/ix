@@ -1,6 +1,7 @@
 import IxCC.Lir.Syntax
 import IxCC.X86.Table.Rows
 import IxCC.X86.VecReg
+import IxCC.X86.ExternBlob
 
 /-!
 # Xv and Xl syntax
@@ -120,6 +121,8 @@ inductive Inst (ρ : Type) where
   | vec (vi : VecInst ρ)
   /-- A call; arguments and results sit where the convention puts them. -/
   | call (f : FunId) (args rets : List ρ)
+  /-- Generic open call to certified external machine-code blob `p.externs[id]?`. -/
+  | externCall (id : Nat) (args rets : List ρ)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A control edge; `args` bind the target's parameters in parallel. At Xl
@@ -157,6 +160,7 @@ structure Func (ρ : Type) where
 structure Program (ρ : Type) where
   funcs : Array (Func ρ)
   main : FunId
+  externs : Array X86.ExternBlob := #[]
   deriving DecidableEq, Repr, Inhabited
 
 /-- Xv: instructions over virtual registers. -/
@@ -200,6 +204,7 @@ def Inst.uses : Inst ρ → List ρ
   | .vec16 _ dst s1 s2 => dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []
   | .vec vi => vi.uses
   | .call _ args _ => args
+  | .externCall _ args _ => args
 
 def Inst.defs : Inst ρ → List ρ
   | .op _ defs _ => defs
@@ -210,6 +215,7 @@ def Inst.defs : Inst ρ → List ρ
   | .vec16 .. => []
   | .vec vi => vi.defs
   | .call _ _ rets => rets
+  | .externCall _ _ rets => rets
 
 def Term.edges : Term ρ → List (Edge ρ)
   | .jmp e => [e]

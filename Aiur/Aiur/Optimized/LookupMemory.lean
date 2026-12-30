@@ -187,7 +187,7 @@ theorem mergeMemoryMin_valid {ctx : Context F} (minSize : Nat) (slots : List (Pa
     induction groups with
     | nil => simp [memoryValid, memoryGroupsValid]
     | cons g gs ih =>
-        simp only [List.flatMap_cons, memoryValid, List.mem_append, forall_eq_or_imp,
+        simp only [List.flatMap_cons, memoryValid, List.mem_append,
           memoryGroupsValid, List.forall_mem_cons] at ih ⊢
         constructor
         · intro h
@@ -207,5 +207,53 @@ theorem mergeMemoryMin_valid {ctx : Context F} (minSize : Nat) (slots : List (Pa
   unfold mergeMemoryMin
   rw [flat, fold]
   simp [memoryGroupsValid]
+
+def insertMemoryDeg1 {ctx : Context F} (right : Payload ctx) : List (Payload ctx) → List (Payload ctx)
+  | [] => [right]
+  | left :: rest =>
+    if left.wires.map wireShape = right.wires.map wireShape then
+      if different : left.guard.exclusive right.guard = true then
+        if left.canJoinDeg1 right then
+          let joined := left.join right different
+          if joined.maxDegree ≤ 1 then joined :: rest
+          else left :: insertMemoryDeg1 right rest
+        else left :: insertMemoryDeg1 right rest
+      else left :: insertMemoryDeg1 right rest
+    else left :: insertMemoryDeg1 right rest
+
+theorem insertMemoryDeg1_valid {ctx : Context F} (right : Payload ctx) (slots : List (Payload ctx))
+    {a : Witness → F} (valid : ctx.Valid a) (rom : WireROM F) :
+    memoryValid rom a (insertMemoryDeg1 right slots) ↔ memoryValid rom a slots ∧ right.emitMemory.Valid rom a := by
+  induction slots with
+  | nil => simp [insertMemoryDeg1, memoryValid]
+  | cons left rest ih =>
+    unfold insertMemoryDeg1
+    split
+    · split
+      · split
+        · dsimp only
+          split
+          · rw [memoryValid_cons, memoryValid_cons, Payload.join_memory (by assumption) (by assumption) valid]
+            tauto
+          · rw [memoryValid_cons, memoryValid_cons, ih]; tauto
+        · rw [memoryValid_cons, memoryValid_cons, ih]; tauto
+      · rw [memoryValid_cons, memoryValid_cons, ih]; tauto
+    · rw [memoryValid_cons, memoryValid_cons, ih]; tauto
+
+def mergeMemoryDeg1 {ctx : Context F} (slots : List (Payload ctx)) : List (Payload ctx) :=
+  slots.foldl (fun acc slot => insertMemoryDeg1 slot acc) []
+
+theorem mergeMemoryDeg1_valid {ctx : Context F} (slots : List (Payload ctx))
+    {a : Witness → F} (valid : ctx.Valid a) (rom : WireROM F) :
+    memoryValid rom a (mergeMemoryDeg1 slots) ↔ memoryValid rom a slots := by
+  have fold (rest acc : List (Payload ctx)) :
+      memoryValid rom a (rest.foldl (fun acc slot => insertMemoryDeg1 slot acc) acc) ↔
+        memoryValid rom a acc ∧ memoryValid rom a rest := by
+    induction rest generalizing acc with
+    | nil => simp [memoryValid]
+    | cons slot rest ih =>
+      rw [List.foldl_cons, ih, insertMemoryDeg1_valid slot acc valid, memoryValid_cons]
+      tauto
+  simpa only [mergeMemoryDeg1, memoryValid, List.not_mem_nil, false_implies, implies_true, true_and] using fold slots []
 
 end Aiur.Optimized.LookupMerging

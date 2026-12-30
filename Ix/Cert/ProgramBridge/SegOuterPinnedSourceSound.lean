@@ -38,13 +38,13 @@ theorem. The two policy checks are conjuncts of the acceptance event: the verifi
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
   ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
   VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
-open CertiFri.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinned
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned (messagesOk batchRowsOk)
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
@@ -174,7 +174,7 @@ theorem segOuterVerify_pinned_source_sound_bits_124
             (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
   intro N NT
   obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   have hgate : KeyChecks.pinnedGateOk P sys = true := by
@@ -184,9 +184,9 @@ theorem segOuterVerify_pinned_source_sound_bits_124
     simp only [Bool.and_eq_true] at hkc
     exact hkc.2
   obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
-    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+    Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk
   have hplainC := hpl rfl
-  obtain ⟨hfixed, -, -⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, -, -⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
     VerifyBytesPinnedImported.keyWith_eq_self hroot
   have hsysW := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hroot
@@ -217,10 +217,10 @@ theorem segOuterVerify_pinned_source_sound_bits_124
     rcases hpre with rfl | rfl
     · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_plain_field_base_tight
         (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
-        (CertiFri.Stark.Preset.friOk_balanced hfri) hadm hpinOk hmainOk hplainC default
+        (Cryptix.CertiFRI.Stark.Preset.friOk_balanced hfri) hadm hpinOk hmainOk hplainC default
     · exact VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1UltraZk_keyed_plain_field_base_tight
         (sys := sys.withFixedCommit default) hw hck' (hsysW default) hT
-        (CertiFri.Stark.Preset.friOk_ultraZk hfri) hadm hpinOk hmainOk hplainC default
+        (Cryptix.CertiFRI.Stark.Preset.friOk_ultraZk hfri) hadm hpinOk hmainOk hplainC default
   obtain ⟨verifyM, hvM, hbound⟩ := hcore
   have hvM' : ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM := by
     have hfeq : fixedCheckOf P key (sys.withFixedCommit default) T = fixedCheckOf P key sys T := by
@@ -233,8 +233,8 @@ theorem segOuterVerify_pinned_source_sound_bits_124
       ((Bool.and_eq_true _ _).mp hgate).2
     rw [hfr]
     rcases hpre with rfl | rfl
-    · rw [CertiFri.Stark.Preset.friOk_balanced hfri]; decide
-    · rw [CertiFri.Stark.Preset.friOk_ultraZk hfri]; decide
+    · rw [Cryptix.CertiFRI.Stark.Preset.friOk_balanced hfri]; decide
+    · rw [Cryptix.CertiFRI.Stark.Preset.friOk_ultraZk hfri]; decide
   have hN48 := two_nt_add_pinnedBatchQueries_le_pow48 (fixedRootQueries_le_of_fixedTraceOk hT)
     hS16 hqLt
   have hSQ := pinnedSQ_le_two_mul_16 (sys.withFixedCommit default) P.bounds NT hS16

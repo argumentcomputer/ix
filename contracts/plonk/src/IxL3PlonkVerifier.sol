@@ -4,11 +4,11 @@ pragma solidity ^0.8.28;
 import {IPlonkVerifier} from "./IxPlonkVerifier.sol";
 
 /// @notice Legacy demonstration only. Do not deploy in production.
-/// Classical security is capped at about 100 bits for BN254 and 113 bits for BLS12-381.
+/// Classical security is capped at about 113 bits for BLS12-381 (EIP-2537).
 /// These pairing proofs offer zero bits of post-quantum security.
 /// @dev On-chain verifier adapter for Aiur L3 (`--aiur-stages`) terminal PLONK proofs.
 ///
-/// Both L3 (`CompressGL`) and L4 (`CompressGLFixed`) prove a two-layer
+/// L3 (`CompressGLBLS`) proves a two-layer
 /// `CompressWrap` statement over the root `ix_aggr` claim row:
 ///   1. `rootClaimsBytes` (160B) = `u64le(1) || u64le(18) || rootStatementPrefix[0..10] || packU32Le(expectedClaimDigest)[0..8]`
 ///   2. `sRoot = BLAKE3("ix/compress-wrap/v1\0" || rootVkBlake3 || BLAKE3(rootClaimsBytes))`

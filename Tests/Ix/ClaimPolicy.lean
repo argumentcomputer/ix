@@ -178,18 +178,18 @@ def statementTests : LSpec.Spec := do
   itBool "a claim with assumed leaves is covered by no theorem"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") (some (addr "leaves"))) (assumptionsDischarged := true)
       ["theorem: none", "circuitShardedComposed requires a closed, ordered partition", "NoBlockAssumedRef"])
-  itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and ChildKnowledgeAfter"
+  itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and relativized R24 PCD"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
       ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
        "Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth",
-       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"] &&
+       "WellFounded Dep", "relativized R24 PCD theorems", "distinct validators 14/15"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
       ["FixedIxvmKey"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate true)
       ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
        "Ix.Cert.Aggr.FixedIxvmKey",
        "Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123",
-       "WellFounded Dep", "ChildKnowledgeAfter"] &&
+       "WellFounded Dep", "relativized R24 PCD theorems"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate true)
       ["ix_aggregation_consumer_sound_pcd_depth"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed false false true)
@@ -655,12 +655,14 @@ helpers in `FormalKeys`, `FormalAggregate`, and CLI command parsers (`ProveCmd`,
 def compiledAggrTests : IO Spec := do
   let ixvmKey := "synthetic-compiled-ixvm-vk".toUTF8
   let aggrKey := "synthetic-fixed-aggr-vk".toUTF8
-  let pkgDigest := Address.blake3 "synthetic-compiled-ixvm-pkg".toUTF8
+  let pkgDigest := AddressV05.blake3 "synthetic-compiled-ixvm-pkg".toUTF8
   let ixvmKeyDigest := Ix.Cli.FormalKeys.keyDigest ixvmKey
-  let ixvmKeyHash := (Address.blake3 ixvmKey).hash
-  let wrongHash := (Address.blake3 "wrong-ixvm-vk".toUTF8).hash
+  let ixvmKeyB2m16 := Ix.Cli.FormalKeys.keyDigestB2m16 ixvmKey
+  let ixvmKeyHash := (Address.b2m16 ixvmKey).hash
+  let wrongHash := (Address.b2m16 "wrong-ixvm-vk".toUTF8).hash
   let zeroHex := String.ofList (List.replicate 64 '0')
-  let expectedAllowed := Aggr.allowedBlob ixvmKey 0 aggrKey 0
+  let expectedAllowed := Aggr.allowedOfDigests (Address.b2m16 ixvmKey).hash 0
+    (Address.b2m16 aggrKey).hash 0
   let noCommittedCompiled := (← Ix.Cli.FormalKeys.pinned? Ix.Cli.FormalKeys.compiledIxvmProgram).isNone
 
   -- 1. `FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`: positive & fail-closed controls
@@ -694,7 +696,7 @@ def compiledAggrTests : IO Spec := do
       (artifactDigest? := some pkgDigest)
       (explicitPkgDigest? := some (toString pkgDigest))
       (committedPinOverride? := some none))
-    "pins IxVM VK digest"
+    "pins IxVM VK B2M16 digest"
   let fixedWrongEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr
       ixvmKey 0 aggrKey 0 (some ixvmKeyHash)
@@ -716,7 +718,7 @@ def compiledAggrTests : IO Spec := do
     (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
       (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0)
       (committedPinOverride? := some none))
-    "aggregation verifying key is not the pinned one"
+    s!"{Ix.Cli.FormalKeys.aggrV7Program} verifying key is not the pinned one"
   let compiledAggrMissingEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pkgDigest ixvmKey 0 aggrKey 0
       (explicitVkDigest? := some ixvmKeyDigest)
@@ -726,7 +728,7 @@ def compiledAggrTests : IO Spec := do
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
       (explicitVkDigest? := some ixvmKeyDigest) (explicitEntry? := some 0)
       (committedPinOverride? := some none))
-    "aggregation verifying key is not the pinned one"
+    s!"{Ix.Cli.FormalKeys.aggrV7Program} verifying key is not the pinned one"
   let compiledPureMissingEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey 0 aggrKey 0
       (explicitVkDigest? := some ixvmKeyDigest)
@@ -1140,11 +1142,23 @@ def compiledAggrTests : IO Spec := do
        !statementSays cleanMember (route := compDevRoute) ["123-bit classical byte-ROM"] &&
        statementSays cleanMember (route := compZkRoute)
          ["CompiledIxVMOuterE2E", "outerVerify_zk_sound_bits_123_7"]
-     singleClassWithheld && axiomsWithheld && cleanCatalogAdmitted && memberRouteOk)
+     -- P1-1: CertiWHIR (F9 04 / F9 05) catalog roots must ALWAYS report `theorem: none` with
+     -- ZERO attribution to retired v6 `OuterCompact` or `CompiledIxVMOuterE2E` theorems.
+     let certiWhirWithheld := ctxs.all fun (vc, _, zk) =>
+       let s := Ix.Cli.CatalogAggregate.catalogTheoremLine vc true zk false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember]) (certiWhir := true)
+       contains s "theorem: none" &&
+       contains s "CertiWHIR (F9 04 / F9 05)" &&
+       contains s "PCS proximity" &&
+       !contains s "OuterCompact" &&
+       !contains s "outerVerify_" &&
+       !contains s "CompiledIxVM" &&
+       !contains s "aggregated_root_catalog_sound"
+     singleClassWithheld && axiomsWithheld && cleanCatalogAdmitted && memberRouteOk && certiWhirWithheld)
 
   -- 7b. Wave 5: 3-stage Catalog shrunk-STARK `CompressCmd.checkInput` + `admitForCompress`
   let catalogClaim : Ix.Claim := .catalog (addr "catalog-members")
-  let dummyCatalogWrapper : Ixon.Proof := { claim := catalogClaim, proof := "IXAGGR2\x00".toUTF8 }
+  let dummyCatalogWrapper : Ixon.Proof := { claim := catalogClaim, proof := "IXV7AG0\x00".toUTF8 }
   let checkCatalogStarkOk ← match ← (Ix.Cli.CompressCmd.checkInput dummyCatalogWrapper true).toBaseIO with
     | .ok () => pure true
     | .error _ => pure false
@@ -1189,10 +1203,14 @@ def compiledAggrTests : IO Spec := do
     Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1]⟩) == none
 
   let mkHopPinJson (hex : String) : String :=
-    "{\"vk_digest\":\"" ++ hex ++ "\",\"entry_call_channel\":1,\"entry_fn_index\":0}"
+    "{\"vk_digest\":\"" ++ hex ++ "\",\"entry_call_channel\":1,\"entry_fn_index\":0,\"tiling2_claim_shape\":null}"
   let sevenHopPinsJson := ",".intercalate (List.replicate 7 (mkHopPinJson zeroHex))
   let eightHopPinsJson := ",".intercalate (List.replicate 8 (mkHopPinJson zeroHex))
   let meta1Hop :=
+    "{\"entrypoint\":\"MultiStark::verify_multi_stark_proof\",\"shard_width\":8," ++
+    "\"request_template\":[[100,7,0,0,0,0,0,0],[101,7,0,0,0,0,0,0],[102,7,0,0,0,0,0,0]]," ++
+    "\"hop_pins\":[]}"
+  let metaMissingHopPins :=
     "{\"entrypoint\":\"MultiStark::verify_multi_stark_proof\",\"shard_width\":8," ++
     "\"request_template\":[[100,7,0,0,0,0,0,0],[101,7,0,0,0,0,0,0],[102,7,0,0,0,0,0,0]]}"
   let meta8Hop :=
@@ -1211,6 +1229,7 @@ def compiledAggrTests : IO Spec := do
     (match Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta1Hop with
       | .ok m => !m.statementRoot && m.hopPins.isEmpty && m.spec.shardWidth == 8
       | .error _ => false) &&
+    (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta metaMissingHopPins).isOk == false &&
     (match Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta8Hop with
       | .ok m => m.statementRoot && m.hopPins.length == 7 && m.spec.shardWidth == 8
       | .error _ => false) &&
@@ -1222,12 +1241,13 @@ def compiledAggrTests : IO Spec := do
 
   -- 8b. Outer-input pinning (`--outer-meta-digest`), `OuterInputs` FFI cross-check, and `--dev-keys` outer notice
   let sampleMetaBytes := meta1Hop.toUTF8
+  let sampleMetaAddrV05 := AddressV05.blake3 sampleMetaBytes
   let sampleMetaAddr := Address.blake3 sampleMetaBytes
-  let sampleMetaHex := toString sampleMetaAddr
+  let sampleMetaHex := toString sampleMetaAddrV05
   let outerMetaPinOk :=
     (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
         sampleMetaBytes none (some sampleMetaHex) false with
-      | .ok d => d == sampleMetaAddr.hash
+      | .ok d => d == sampleMetaAddrV05.hash
       | .error _ => false) &&
     (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
         sampleMetaBytes none (some zeroHex) false with
@@ -1283,42 +1303,56 @@ def compiledAggrTests : IO Spec := do
     !(Ix.Cli.FormalAggregate.validateOuterInputs "p" .leanWideV1 (some true) none
       (mkOuter true pinnedVk ByteArray.empty) (some "balanced")).isOk
 
-  let widePinsOk := [false, true].all fun zk =>
-    [("balanced", 58, 28), ("fast", 62, 24), ("compact", 55, 30)].all fun (profile, nq, pow) =>
-      match Ix.Cli.StarkShrinker.widePin Ix.Cli.StarkShrinker.pinText zk profile with
-      | .error _ => false
-      | .ok pin =>
-        let payload := "payload".toUTF8
-        let params := [4, 0, 8, 3, nq, 0, pow, 0, 0].foldl
-          Ix.Cert.MultiStark.StarkKey.pushU16LE ByteArray.empty
-        let header := Ix.Cli.StarkShrinker.magic ++
-          (⟨#[3, 0, 6, 0, 3, 0, if zk then 2 else 1, 1, 1, 1, 2]⟩ : ByteArray) ++
-          params ++ pin ++ (⟨Array.replicate 65 0⟩ : ByteArray)
-        let packet := Ix.Cert.MultiStark.StarkKey.pushU64LE header payload.size ++ payload
-        let validate := Ix.Cli.StarkShrinker.pinnedWideEntry (fun _ key => some (key, 0))
-        let changed := pin[0]! ^^^ 1
-        (validate packet pin).toOption == some 0 &&
-        !(validate packet (pin.set! 0 changed)).isOk &&
-        !(validate (packet.set! 38 changed) pin).isOk &&
-        !(validate (packet.set! 18 2) pin).isOk &&
-        !(validate (packet.set! 134 1) pin).isOk &&
-        (Ix.Cli.StarkShrinker.checkPayload packet payload).isOk &&
-        !(Ix.Cli.StarkShrinker.checkPayload packet "changed".toUTF8).isOk &&
-        !(Ix.Cli.StarkShrinker.checkPayload (packet.set! 135 0) payload).isOk &&
-        !(Ix.Cli.StarkShrinker.checkPayload (packet.push 0) payload).isOk
+  let synthShrinkerHex := String.ofList (List.replicate 64 'a')
+  let syntheticShrinkerPins : String :=
+    String.intercalate "\n" (
+      [false, true].flatMap fun zk =>
+        ["balanced", "fast", "compact"].map fun prof =>
+          s!"shrinker {if zk then "stark-zk" else "stark"} {prof} 1 compiled-trace-v1 {synthShrinkerHex}"
+    ) ++ "\n"
+  let widePinsOk :=
+    (Ix.Cli.StarkShrinker.widePin Ix.Cli.StarkShrinker.pinText false "balanced").isOk == false &&
+    [false, true].all fun zk =>
+      [("balanced", 58, 28), ("fast", 62, 24), ("compact", 55, 30)].all fun (profile, nq, pow) =>
+        match Ix.Cli.StarkShrinker.widePin syntheticShrinkerPins zk profile with
+        | .error _ => false
+        | .ok pin =>
+          let payload := "payload".toUTF8
+          let params := [4, 0, 8, 3, nq, 0, pow, 0, 0].foldl
+            Ix.Cert.MultiStark.StarkKey.pushU16LE ByteArray.empty
+          let header := Ix.Cli.StarkShrinker.magic ++
+            (⟨#[3, 0, 6, 0, 3, 0, if zk then 2 else 1, 1, 1, 1, 2]⟩ : ByteArray) ++
+            params ++ pin ++ (⟨Array.replicate 65 0⟩ : ByteArray)
+          let packet := Ix.Cert.MultiStark.StarkKey.pushU64LE header payload.size ++ payload
+          let validate := fun env key =>
+            Ix.Cli.StarkShrinker.pinnedWideEntry (fun _ key => some (key, 0)) env key syntheticShrinkerPins
+          let changed := pin[0]! ^^^ 1
+          (validate packet pin).toOption == some 0 &&
+          !(validate packet (pin.set! 0 changed)).isOk &&
+          !(validate (packet.set! 38 changed) pin).isOk &&
+          !(validate (packet.set! 18 2) pin).isOk &&
+          !(validate (packet.set! 134 1) pin).isOk &&
+          (Ix.Cli.StarkShrinker.checkPayload packet payload).isOk &&
+          !(Ix.Cli.StarkShrinker.checkPayload packet "changed".toUTF8).isOk &&
+          !(Ix.Cli.StarkShrinker.checkPayload (packet.set! 135 0) payload).isOk &&
+          !(Ix.Cli.StarkShrinker.checkPayload (packet.push 0) payload).isOk
   let fixedMemsegOk :=
-    let key := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    let keyV7Memseg := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 2,
       nodes := #[.const 1, .const 16], zeros := #[], lookups := #[⟨0, #[1]⟩]
     }
     (Ix.Cli.FormalAiur.checkFixedIxvmMemseg
-      (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128)).isOk &&
-      match Ix.Cli.FormalAiur.checkFixedIxvmMemseg key with
+      Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk).isOk &&
+      (match Ix.Cli.FormalAiur.checkFixedIxvmMemseg keyV7Memseg with
       | .ok _ => false
-      | .error e => contains e "forbidden MEMSEG"
+      | .error e => contains e "forbidden MEMSEG") &&
+      (match Ix.Cli.FormalAiur.checkFixedIxvmMemseg
+          (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) with
+      | .ok _ => false
+      | .error e => contains e "Protocol v6")
   let vkArityOk :=
-    let mkKey (ambiguous : Bool) := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    let mkKey (ambiguous : Bool) := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 4,
       nodes := #[.const 1, .const 7, .const 8, .const 0], zeros := #[],
@@ -1336,43 +1370,46 @@ def compiledAggrTests : IO Spec := do
         | .error pureErr => toString e == pureErr
         | .ok _ => false)
 
-  -- 8c. Wave 16 Finding 2: External-VK admission & quotientFits negative controls
-  --     Prove ALL 4 adversarial VKs are rejected by BOTH pure-Lean `StarkKey.validateV6`
-  --     (`--aggr-vk` / `pureOnly = true`) AND `validateExternalVkBytesForMode ... true`:
+  -- 8c. Wave 16 Finding 2 (Pure Protocol v7 layout-8): External-VK admission & quotientFits
+  --     negative controls. Prove ALL 4 adversarial Pure v7 VKs (plus retired v6 layout-7) are
+  --     rejected by BOTH pure-Lean `StarkKey.validateV7` AND `validateExternalVkBytesForMode ... true`:
   --     (1) 65-node `isTransition^(2^64)` graph, (2) `main_width == 0`,
-  --     (3) `preprocessed_height = 2^31` at `log_blowup = 2`, (4) `zetaBound > ROUND_BUDGET`.
+  --     (3) `preprocessed_height = 2^31` at `log_blowup = 3`, (4) `zetaBound > ROUND_BUDGET`.
   let mkTransAttack : ByteArray := Id.run do
     let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.isTransition]
     for i in [0:64] do
       nodes := nodes.push (.mul i i)
-    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes, zeros := #[64], lookups := #[]
     }
   let mkMainWidthZeroAttack : ByteArray :=
-    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 0, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes := #[], zeros := #[], lookups := #[]
     }
   let mkPrepHeight31Attack : ByteArray :=
-    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 2 ^ 31,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes := #[], zeros := #[], lookups := #[]
-    } 2
+    } 3
   let mkZetaOverflowAttack : ByteArray := Id.run do
     let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.var .main .current 0]
     for i in [0:31] do
       nodes := nodes.push (.mul i i)
-    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    -- Node 32 has degree 3 * 2^30 ≤ u32::MAX (passes recomputeDegrees?), while at
+    -- log_blowup = 3 (maxLogDeg = 29) 5 * zetaBound = 15 * 2^60 > ROUND_BUDGET (≈ 6 * 2^61).
+    nodes := nodes.push (.mul 31 30)
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes, zeros := #[], lookups := #[]
     }
   let vkAttackRejected (bytes : ByteArray) (needle : String) : IO Bool := do
-    let pureRej := match Ix.Cert.MultiStark.StarkKey.validateV6 bytes with
+    let pureRej := match Ix.Cert.MultiStark.StarkKey.validateV7 bytes with
       | .error e => contains e needle
       | .ok _ => false
     let modeRej ← failsSaying
@@ -1381,19 +1418,21 @@ def compiledAggrTests : IO Spec := do
     return pureRej && modeRej
   let vkSelfTestsOk := Ix.Cert.MultiStark.StarkKey.runSelfTests.isOk
   let vkValidSampleOk ← match ← (Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode
-      (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) true).toBaseIO with
-    | .ok d => pure (d.hash.size == 32)
+      Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk true).toBaseIO with
+    | .ok d => pure (d.hash.size == 64)
     | .error _ => pure false
+  let vkV6Rejected ← vkAttackRejected (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) "Protocol v6"
   let vkAtk1Rejected ← vkAttackRejected mkTransAttack "quotientFits"
   let vkAtk2Rejected ← vkAttackRejected mkMainWidthZeroAttack "main_width == 0"
   let vkAtk3Rejected ← vkAttackRejected mkPrepHeight31Attack "preprocessed_height exceeds"
   let vkAtk4Rejected ← vkAttackRejected mkZetaOverflowAttack "Admissible.pinningOk"
   let externalVkAdmissionOk :=
-    vkSelfTestsOk && vkValidSampleOk &&
+    vkSelfTestsOk && vkValidSampleOk && vkV6Rejected &&
     vkAtk1Rejected && vkAtk2Rejected && vkAtk3Rejected && vkAtk4Rejected
   let noticesOk :=
     [Ix.Cli.BatchVerifier.outerLeanNotice, Ix.Cli.BatchVerifier.outerZkNotice].all (fun msg =>
-      contains msg "checkLinked" && contains msg "witness tree" && contains msg "ChildKnowledgeAfter") &&
+      contains msg "checkLinked" && contains msg "witness tree" &&
+      contains msg "MultiStarkAggrPcd.outerShrink_relativized_pcd") &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "strict Lean outer verifier" &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerVerify_sound" &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "fixed-root hypothesis" &&
@@ -1532,15 +1571,20 @@ def compiledAggrTests : IO Spec := do
     (Ix.Cli.FormalAggregate.extractAggrEmbeddedAllowedWords (synthPreamble.extract 0 10)).isNone
 
   let aggrKeyDigest := Ix.Cli.FormalKeys.keyDigest aggrKey
+  let aggrKeyB2m16 := Ix.Cli.FormalKeys.keyDigestB2m16 aggrKey
   let synthIxvmPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.compiledIxvmProgram, identity := toString pkgDigest,
-      key := ixvmKeyDigest, entry := some 0 }
+      key := ixvmKeyDigest, keyB2m16 := some ixvmKeyB2m16, entry := some 0 }
   let synthAggrPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.compiledAggrProgram, identity := zeroHex,
-      key := aggrKeyDigest, entry := some 0 }
+      key := aggrKeyDigest, keyB2m16 := some aggrKeyB2m16, entry := some 0 }
+  let v7ParamsLine := Ix.Cli.FormalKeys.parametersLine
   let aggrCParseOk :=
-    (Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest} 0\n").isOk &&
-    !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest}\n").isOk
+    (Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\n{Ix.Cli.FormalKeys.compiledAggrProgram} {zeroHex} {aggrKeyDigest} 0\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\n{Ix.Cli.FormalKeys.compiledAggrProgram} {zeroHex} {aggrKeyDigest}\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-c {zeroHex} {aggrKeyDigest} 0\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\naggregation-c {zeroHex} {aggrKeyDigest} 0\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\nshrinker stark compact 1 compiled-trace-v1 {zeroHex}\n").isOk
   let aggrCCommittedOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggr
       aggrKey 0 (some ixvmKeyHash) (some synthIxvmPin) (some (some synthAggrPin))).toBaseIO with
     | .ok blob => pure (blob == expectedAllowed)
@@ -1552,11 +1596,11 @@ def compiledAggrTests : IO Spec := do
   let aggrCWrongKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggr
       "wrong-aggr-vk".toUTF8 0 (some ixvmKeyHash) (some synthIxvmPin) (some (some synthAggrPin)))
-    "aggregation-c verifying key is not the pinned one"
+    s!"{Ix.Cli.FormalKeys.compiledAggrProgram} verifying key is not the pinned one"
   let aggrCWrongEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggrVk
       aggrKey 1 (some synthIxvmPin) (some synthAggrPin))
-    "aggregation-c entry function index is not the pinned one"
+    s!"{Ix.Cli.FormalKeys.compiledAggrProgram} entry function index is not the pinned one"
   let dynamicAggrConflictFail ← failsSaying
     (Ix.Cli.FormalAiur.fixedIxvmVkEnabled (← parseVerify [
       "--aggregate", "--aggr-mode", "bogus", zeroHex]))
@@ -1573,13 +1617,14 @@ def compiledAggrTests : IO Spec := do
     aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail && fixedNoBleedOk
   let synthIxvmAPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.ixvmAProgram, identity := toString pkgDigest,
-      key := ixvmKeyDigest, entry := some 0 }
+      key := ixvmKeyDigest, keyB2m16 := some ixvmKeyB2m16, entry := some 0 }
   let synthAggrAPin : Ix.Cli.FormalKeys.Pin :=
     { program := Ix.Cli.FormalKeys.ixvmAFixedAggrProgram, identity := zeroHex,
-      key := aggrKeyDigest, entry := some 0 }
+      key := aggrKeyDigest, keyB2m16 := some aggrKeyB2m16, entry := some 0 }
   let aggrAParseOk :=
-    (Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-a {zeroHex} {aggrKeyDigest} 0\n").isOk &&
-    !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-a {zeroHex} {aggrKeyDigest}\n").isOk
+    (Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\n{Ix.Cli.FormalKeys.ixvmAFixedAggrProgram} {zeroHex} {aggrKeyDigest} 0\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\n{Ix.Cli.FormalKeys.ixvmAFixedAggrProgram} {zeroHex} {aggrKeyDigest}\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"{v7ParamsLine}\naggregation-a {zeroHex} {aggrKeyDigest} 0\n").isOk
   let aggrACommittedOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
       aggrKey 0 (some ixvmKeyHash) (some synthIxvmAPin) (some (some synthAggrAPin))).toBaseIO with
     | .ok blob => pure (blob == expectedAllowed)
@@ -1591,11 +1636,11 @@ def compiledAggrTests : IO Spec := do
   let aggrAWrongKeyFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
       "wrong-aggr-vk".toUTF8 0 (some ixvmKeyHash) (some synthIxvmAPin) (some (some synthAggrAPin)))
-    "aggregation-a verifying key is not the pinned one"
+    s!"{Ix.Cli.FormalKeys.ixvmAFixedAggrProgram} verifying key is not the pinned one"
   let aggrAWrongEntryFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForCommittedFixedIxvmAAggrVk
       aggrKey 1 (some synthIxvmAPin) (some synthAggrAPin))
-    "aggregation-a entry function index is not the pinned one"
+    s!"{Ix.Cli.FormalKeys.ixvmAFixedAggrProgram} entry function index is not the pinned one"
   let aggrANoBakedFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
       aggrKey 0 none (some synthIxvmAPin) (some (some synthAggrAPin)))
@@ -1603,7 +1648,7 @@ def compiledAggrTests : IO Spec := do
   let aggrAWrongBakedFail ← failsSaying
     (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
       aggrKey 0 (some wrongHash) (some synthIxvmAPin) (some (some synthAggrAPin)))
-    "pins IxVM VK digest"
+    "pins IxVM VK B2M16 digest"
   let aggrAPinOk :=
     aggrAParseOk && aggrACommittedOk && aggrAVkOk &&
     aggrAWrongKeyFail && aggrAWrongEntryFail && aggrANoBakedFail && aggrAWrongBakedFail
@@ -1675,7 +1720,7 @@ def compiledAggrTests : IO Spec := do
       outerInputsCheckOk
     itBool "ClaimPolicy.validateExternalVkBytesForMode pure-Lean mode validates without FFI and outer notices withhold production theorems under --dev-keys"
       (pureVkOnlyOk && noticesOk)
-    itBool "StarkKey.validateV6 and pure-Lean external VK mode reject quotientFits (isTransition^2^64), main_width=0, preprocessed_height=2^31, and zetaBound>ROUND_BUDGET"
+    itBool "StarkKey.validateV7 and pure-Lean external VK mode reject v6, quotientFits (isTransition^2^64), main_width=0, preprocessed_height=2^31, and zetaBound>ROUND_BUDGET"
       externalVkAdmissionOk
     itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk
@@ -1744,13 +1789,11 @@ def pinnedLiteralSupportTests : IO Spec := do
     | .ok (_, p) => pure p
     | .error _ => throw (IO.userError "L1 test parse failed")
   let hasSub (hay needle : String) : Bool := (hay.splitOn needle).length > 1
-  let savedMode ← Ix.Cli.BatchVerifier.modeRef.get
-  Ix.Cli.BatchVerifier.modeRef.set .lean
-  let (l1MovedRefused, l1ReqRefused, l1PositiveOk) ← try
+  let (l1MovedRefused, l1ReqRefused, l1PositiveOk) ← do
     let pBypass ← parseVerifyL1 ["--allow-custom-binding", toString (addr "p")]
     let (_, rMoved) ← IO.FS.withIsolatedStreams
       (admit pBypass movedClaim (bindingProof := some movedAddr) (envs := pure [movedEnv])
-        (route := .direct)).toBaseIO
+        (route := .direct) (vcfg := { mode := .lean })).toBaseIO
     let movedBlocked := match rMoved with
       | .error e => hasSub (toString e) "moves a pinned literal-support role"
       | .ok _ => false
@@ -1766,22 +1809,20 @@ def pinnedLiteralSupportTests : IO Spec := do
     let pCleanReq ← parseVerifyL1 ["--require-theorem", toString (addr "p")]
     let (_, rReq) ← IO.FS.withIsolatedStreams
       (admit pCleanReq pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
-        (route := .direct)).toBaseIO
+        (route := .direct) (vcfg := { mode := .lean })).toBaseIO
     let reqRefused := match rReq with
       | .error e => hasSub (toString e) "--require-theorem requires a proved soundness theorem"
       | .ok _ => false
     let pClean ← parseVerifyL1 [toString (addr "p")]
     let (_, rClean) ← IO.FS.withIsolatedStreams
       (admit pClean pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
-        (route := .direct)).toBaseIO
+        (route := .direct) (vcfg := { mode := .lean })).toBaseIO
     let positiveOk := match rClean with
       | .ok stmt =>
         pinnedOkAddr != defaultTable &&
         hasSub stmt "established by the binding proof verified with it"
       | .error _ => false
     pure (movedBlocked, reqRefused, positiveOk)
-  finally
-    Ix.Cli.BatchVerifier.modeRef.set savedMode
   return do
     itBool "IX-7: custom role table without table bytes refuses fail-closed" missingRefused
     itBool "IX-7: moved String.ofList role refuses without --allow-custom-literal-support" movedRefused

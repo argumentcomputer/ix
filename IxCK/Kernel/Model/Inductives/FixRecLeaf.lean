@@ -83,7 +83,7 @@ theorem fixRecBodyValid_of_sat {ℓ w u s nP n nIdx : Nat} {Fss₀ Fss Ess : Lis
     rwa [List.append_nil] at this
   obtain ⟨hv, hE, hEis⟩ := hvFss _ hsatP
   have hsh : shiftE (Ids.length + Fss.length + 1) 0 (consList (as₀ ++ is) ρ') = consList (as₀.take nP) ρ' := by
-    have := hfrP; unfold frP at this; rwa [Nat.add_comm Ids.length] at this
+    have := hfrP; unfold frP at this; simpa only [Nat.add_comm Fss.length Ids.length] using this
   have hv' : SumFieldsValid (consList (as₀ ++ is) ρ')
       (rChains (Ids.length + Fss.length + 1) Ids.length Fss Ess) := by
     refine rChains_validV ?_ ?_

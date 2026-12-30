@@ -18,7 +18,7 @@ open IxVM.Refinement.Core (KKey KExpr)
 /-- An actual constructor load and scope validation determine the reader type's scope without naming or blob-value correspondence. -/
 theorem observed_native_ctor_type_scope {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i j : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i j : F} {blockArg ptr result : SourceValue F}
     {nl ty blk indIdx ctorIdx np nf safe : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive} {ctor : Ixon.Constructor}
@@ -30,7 +30,7 @@ theorem observed_native_ctor_type_scope {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_cprj" [blockArg, .field i, .field j]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Ctor"
       [nl, ty, blk, indIdx, ctorIdx, np, nf, safe]))
     (extended : Heap.Extends h₁ h₂)
@@ -72,7 +72,7 @@ theorem observed_native_ctor_type_scope {base : Core.Ctx}
 /-- An actual former load and scope validation determine the reader type's scope independently of all member names. -/
 theorem observed_native_former_type_scope {base : Core.Ctx}
     {calls loadCalls scopeCalls : List (Call F)} {h₀ h₁ h₂ h₃ : Heap F}
-    {block : Bytes.Address} {i : F} {blockArg ptr result : SourceValue F}
+    {block : Address64} {i : F} {blockArg ptr result : SourceValue F}
     {nl ty np ni nc safe parent memberIndex : SourceValue F}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
     {members : Array Ixon.MutConst} {ind : Ixon.Inductive}
@@ -83,7 +83,7 @@ theorem observed_native_former_type_scope {base : Core.Ctx}
     (loaded : ObsFn Core.W "Ingress::get_ci_iprj" [blockArg, .field i]
       h₀ ptr h₁ loadCalls)
     (goodLoad : Core.Good base loadCalls)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h₀ block blockArg)
+    (blockRep : RepAddress64Ref Core.addrTy h₀ block blockArg)
     (tag : loadValue h₁ ptr = .ok (.construct Core.kciEnum "Induct"
       [nl, ty, np, ni, nc, safe, parent, memberIndex]))
     (extended : Heap.Extends h₁ h₂)
@@ -120,7 +120,7 @@ theorem observed_native_former_type_scope {base : Core.Ctx}
   exact ⟨varsBounded, levelsDefined, memberReader_read_noFvar read⟩
 
 /-- The actual constructor-scope package gives these reader bounds without semantic naming facts. -/
-theorem CtorScopeRead.type_scope_of_observations {base : Core.Ctx} {block : Bytes.Address} {i j : F}
+theorem CtorScopeRead.type_scope_of_observations {base : Core.Ctx} {block : Address64} {i j : F}
     {params levels : Nat} {calls : List (Call F)}
     (checked : CtorScopeRead block i j 0 params levels calls)
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
@@ -142,7 +142,7 @@ theorem CtorScopeRead.type_scope_of_observations {base : Core.Ctx} {block : Byte
   simpa only [frame.2.2.1] using levelsDefined
 
 /-- Every actual constructor-reader row inherits the observed scope check before any key agreement or annotation origin is requested. -/
-theorem native_ctor_reader_scope_of_observations {base : Core.Ctx} {block : Bytes.Address} {i : F}
+theorem native_ctor_reader_scope_of_observations {base : Core.Ctx} {block : Address64} {i : F}
     {params indices levels : Nat} {rc former bp sortLevel result : SourceValue F}
     {h h' : Heap F} {rootCalls loopCalls : List (Call F)}
     (source : Ingress.CanonicalRecordAt base.E (Core.ixAddr block))
@@ -150,7 +150,7 @@ theorem native_ctor_reader_scope_of_observations {base : Core.Ctx} {block : Byte
     (blockShape : source.value.info = .muts members)
     (memberAt : members.toList[ZMod.val i]? = some (.indc ind))
     (countBound : ind.ctors.size < 549755813888)
-    (blockRep : Bytes.RepAddressRef Core.addrTy h block bp)
+    (blockRep : RepAddress64Ref Core.addrTy h block bp)
     (subset : ∀ call ∈ loopCalls, call ∈ rootCalls)
     (loop : ObsFn Core.W "KernelCheck::check_inductive_shape_ctors"
       [rc, former, .field (params : F), .field (indices : F), .field (ind.ctors.size : F),

@@ -1,5 +1,5 @@
 import IxCC.Xv.Select.CarryChain
-import IxCC.Xv.Select.Proof.XvSteps
+import IxCC.Xv.Select.Proof.Pending
 import IxCC.Xv.Select.Proof.Place
 import IxCC.Xv.Validate.Proof.Seq
 import IxCC.Xv.Validate.Proof.RowSim
@@ -113,18 +113,39 @@ private inductive ListRel {α β : Type} (R : α → β → Prop) : List α → 
   | nil : ListRel R [] []
   | cons {a b as bs} : R a b → ListRel R as bs → ListRel R (a :: as) (b :: bs)
 
-private def execXmmSeq (ρ : Env) (xmms : X86.Xmms) (mem : Memory) (ctx : Word) :
-    List (Inst VReg) → Option (Env × X86.Xmms × Memory)
+private def execXmmSeq (ρ : Env) (xmms : X86.Xmms) (mem : Memory) (ctx : Word)
+    (is : List (Inst VReg)) (ext : ExternSpec.ExternEnv := ExternSpec.ExternEnv.empty) :
+    Option (Env × X86.Xmms × Memory) :=
+  match is with
   | [] => some (ρ, xmms, mem)
   | i :: is => do
-      let (ρ', xmms', mem') ← Inst.execXmm ρ xmms mem ctx i
-      execXmmSeq ρ' xmms' mem' ctx is
+      let (ρ', xmms', mem') ← Inst.execXmm ρ xmms mem ctx i ext
+      execXmmSeq ρ' xmms' mem' ctx is ext
+
+private theorem execXmm_ext_eq {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word}
+    {i : Inst VReg} {ext₁ ext₂ : ExternSpec.ExternEnv}
+    (hne : ∀ id a r, i ≠ .externCall id a r) :
+    Inst.execXmm ρ xmms mem ctx i ext₁ = Inst.execXmm ρ xmms mem ctx i ext₂ := by
+  cases i <;> first | rfl | exact absurd rfl (hne _ _ _)
+
+private theorem execXmmSeq_ext_eq {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word}
+    {ext₁ ext₂ : ExternSpec.ExternEnv} :
+    ∀ {is : List (Inst VReg)},
+      (∀ i ∈ is, ∀ id a r, i ≠ .externCall id a r) →
+      execXmmSeq ρ xmms mem ctx is ext₁ = execXmmSeq ρ xmms mem ctx is ext₂
+  | [], _ => rfl
+  | i :: is, h => by
+      simp only [execXmmSeq, bind]
+      rw [execXmm_ext_eq (ext₂ := ext₂) (h i (.head _))]
+      cases Inst.execXmm ρ xmms mem ctx i ext₂ with
+      | none => rfl
+      | some r => rcases r with ⟨ρ1, xm1, m1⟩; exact execXmmSeq_ext_eq (fun j hj => h j (.tail _ hj))
 
 private theorem execXmmSeq_append {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
-    {mem mem' : Memory} {ctx : Word} :
+    {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv} :
     ∀ {is js : List (Inst VReg)},
-      execXmmSeq ρ xmms mem ctx is = some (ρ', xmms', mem') →
-      execXmmSeq ρ xmms mem ctx (is ++ js) = execXmmSeq ρ' xmms' mem' ctx js
+      execXmmSeq ρ xmms mem ctx is ext = some (ρ', xmms', mem') →
+      execXmmSeq ρ xmms mem ctx (is ++ js) ext = execXmmSeq ρ' xmms' mem' ctx js ext
   | [], _, h => by
       simp only [execXmmSeq, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h; rfl
@@ -135,11 +156,11 @@ private theorem execXmmSeq_append {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
       exact execXmmSeq_append hrest
 
 private theorem execXmmSeq_append_inv {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
-    {mem mem' : Memory} {ctx : Word} :
+    {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv} :
     ∀ {is js : List (Inst VReg)},
-      execXmmSeq ρ xmms mem ctx (is ++ js) = some (ρ', xmms', mem') →
-      ∃ ρ1 xm1 m1, execXmmSeq ρ xmms mem ctx is = some (ρ1, xm1, m1) ∧
-        execXmmSeq ρ1 xm1 m1 ctx js = some (ρ', xmms', mem')
+      execXmmSeq ρ xmms mem ctx (is ++ js) ext = some (ρ', xmms', mem') →
+      ∃ ρ1 xm1 m1, execXmmSeq ρ xmms mem ctx is ext = some (ρ1, xm1, m1) ∧
+        execXmmSeq ρ1 xm1 m1 ctx js ext = some (ρ', xmms', mem')
   | [], _, h => ⟨ρ, xmms, mem, rfl, h⟩
   | i :: is, js, h => by
       simp only [List.cons_append, execXmmSeq, bind, Option.bind_eq_some_iff] at h
@@ -148,12 +169,15 @@ private theorem execXmmSeq_append_inv {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
       exact ⟨ρ2, xm2, m2, by simp [execXmmSeq, bind, h1, his], hjs⟩
 
 theorem execXmm_nonvec {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {i : Inst VReg}
-    (hnv : ∀ v, i ≠ .vec v) (hn16 : ∀ vop d s1 s2, i ≠ .vec16 vop d s1 s2) :
-    Inst.execXmm ρ xmms mem ctx i =
-      (Inst.exec ρ mem ctx i).map fun (ρ', mem') => (ρ', xmms, mem') := by
+    {ext : ExternSpec.ExternEnv}
+    (hnv : ∀ v, i ≠ .vec v) (hn16 : ∀ vop d s1 s2, i ≠ .vec16 vop d s1 s2)
+    (hnk : ∀ k a r, i ≠ .externCall k a r := by intro _ _ _ e; cases e) :
+    Inst.execXmm ρ xmms mem ctx i ext =
+      (Inst.exec ρ mem ctx i ext).map fun (ρ', mem') => (ρ', xmms, mem') := by
   cases i with
   | vec v => exact absurd rfl (hnv v)
   | vec16 vop d s1 s2 => exact absurd rfl (hn16 vop d s1 s2)
+  | externCall k a r => exact absurd rfl (hnk k a r)
   | op o defs args =>
     simp only [Inst.execXmm, Inst.exec, bind, pure]
     cases bindRow o defs args with
@@ -937,8 +961,8 @@ values wherever it writes. -/
 theorem inst_exec_agree_frame {i : Inst VReg}
     {ρ₁ ρ₂ ρ₁' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
     (hag : ∀ u ∈ i.uses, ρ₁[u]? = ρ₂[u]?)
-    (h : Inst.execXmm ρ₁ xmms mem ctx i = some (ρ₁', xmms', mem')) :
-    ∃ ρ₂', Inst.execXmm ρ₂ xmms mem ctx i = some (ρ₂', xmms', mem') ∧
+    {ext : ExternSpec.ExternEnv} (h : Inst.execXmm ρ₁ xmms mem ctx i ext = some (ρ₁', xmms', mem')) :
+    ∃ ρ₂', Inst.execXmm ρ₂ xmms mem ctx i ext = some (ρ₂', xmms', mem') ∧
       (∀ (u : VReg), ρ₁'[u]? = ρ₂'[u]? ∨ (ρ₁'[u]? = ρ₁[u]? ∧ ρ₂'[u]? = ρ₂[u]?)) ∧
       (∀ (u : VReg), u ∉ i.defs → ρ₁'[u]? = ρ₁[u]? ∧ ρ₂'[u]? = ρ₂[u]?) := by
   cases i with
@@ -953,7 +977,7 @@ theorem inst_exec_agree_frame {i : Inst VReg}
       (fun u hu' => hag u (by simp only [Inst.uses]; exact hu u (by simpa using hu'))) heb
     refine ⟨ρ₂', ?_, ?_, ?_⟩
     · rw [execXmm_nonvec (fun _ e => by cases e) (fun _ _ _ _ e => by cases e)]
-      have hex2 : Inst.exec ρ₂ mem ctx (.op o defs args) = some (ρ₂', m2) := by
+      have hex2 : Inst.exec ρ₂ mem ctx (.op o defs args) ext = some (ρ₂', m2) := by
         simp only [Inst.exec, bind, hbs, Option.bind_some, heb2, pure]
       rw [hex2]; rfl
     · intro u
@@ -979,7 +1003,7 @@ theorem inst_exec_agree_frame {i : Inst VReg}
         · exact .inr (huq u h2))) heb
     refine ⟨ρ₂', ?_, ?_, ?_⟩
     · rw [execXmm_nonvec (fun _ e => by cases e) (fun _ _ _ _ e => by cases e)]
-      have hex2 : Inst.exec ρ₂ mem ctx (.fused p pargs q defs cargs) = some (ρ₂', m2) := by
+      have hex2 : Inst.exec ρ₂ mem ctx (.fused p pargs q defs cargs) ext = some (ρ₂', m2) := by
         simp only [Inst.exec, bind, hpb, hqb, Option.bind_some, heb2, pure]
       rw [hex2]; rfl
     · intro u
@@ -1003,7 +1027,7 @@ theorem inst_exec_agree_frame {i : Inst VReg}
       (fun u hu' => hag u (by simp only [Inst.uses]; exact hu u hu')) heb
     refine ⟨ρ₂', ?_, ?_, ?_⟩
     · rw [execXmm_nonvec (fun _ e => by cases e) (fun _ _ _ _ e => by cases e)]
-      have hex2 : Inst.exec ρ₂ mem ctx (.chain parts) = some (ρ₂', m2) := by
+      have hex2 : Inst.exec ρ₂ mem ctx (.chain parts) ext = some (ρ₂', m2) := by
         simp only [Inst.exec, bind, hbp, Option.bind_some, heb2, pure]
       rw [hex2]; rfl
     · intro u
@@ -1021,7 +1045,7 @@ theorem inst_exec_agree_frame {i : Inst VReg}
     have hv2 : ρ₂[a]? = some v := (hag a (by simp [Inst.uses])).symm.trans hv
     refine ⟨ρ₂.insert x v, ?_, ?_, ?_⟩
     · rw [execXmm_nonvec (fun _ e => by cases e) (fun _ _ _ _ e => by cases e)]
-      have hex2 : Inst.exec ρ₂ mem ctx (.move x a) = some (ρ₂.insert x v, mem) := by
+      have hex2 : Inst.exec ρ₂ mem ctx (.move x a) ext = some (ρ₂.insert x v, mem) := by
         simp only [Inst.exec, bind, hv2, Option.bind_some, pure]
       rw [hex2]; rfl
     · intro u
@@ -1116,12 +1140,57 @@ theorem inst_exec_agree_frame {i : Inst VReg}
         rw [Std.HashMap.getElem?_insert, Std.HashMap.getElem?_insert]; simp [beq_false_of_ne hdu]
   | call f vs rs =>
     simp [Inst.execXmm] at h
+  | externCall k args rets =>
+    have hread : ∀ (xs : List VReg), (∀ u ∈ xs, ρ₁[u]? = ρ₂[u]?) → xs.mapM (fun x => ρ₁[x]?) = xs.mapM (fun x => ρ₂[x]?) := by
+      intro xs; induction xs with
+      | nil => intro _; rfl
+      | cons x xs ih =>
+          intro hxs
+          have hx0 := hxs x List.mem_cons_self
+          have htl := ih (fun u hu => hxs u (List.mem_cons_of_mem _ hu))
+          simp only [List.mapM_cons, hx0, bind] at htl ⊢
+          cases ρ₂[x]? <;> simp [htl]
+    have hbp : ∀ ps vs (r1 r2 r1' : Env), Lir.bindParams r1 ps vs = some r1' →
+        ∃ r2', Lir.bindParams r2 ps vs = some r2' ∧
+          (∀ (u : VReg), r1'[u]? = r2'[u]? ∨ (r1'[u]? = r1[u]? ∧ r2'[u]? = r2[u]?)) ∧
+          (∀ (u : VReg), u ∉ ps → r1'[u]? = r1[u]? ∧ r2'[u]? = r2[u]?) := by
+      intro ps; induction ps with
+      | nil =>
+          intro vs r1 r2 r1' hb
+          cases vs with
+          | nil =>
+              simp only [Lir.bindParams, Option.some.injEq] at hb; subst hb
+              exact ⟨r2, rfl, fun _ => .inr ⟨rfl, rfl⟩, fun _ _ => ⟨rfl, rfl⟩⟩
+          | cons _ _ => simp [Lir.bindParams] at hb
+      | cons p ps ih =>
+          intro vs r1 r2 r1' hb
+          cases vs with
+          | nil => simp [Lir.bindParams] at hb
+          | cons v vs =>
+              obtain ⟨r2', hb2, hdef, hfr⟩ := ih vs (r1.insert p v) (r2.insert p v) r1' hb
+              refine ⟨r2', hb2, fun u => ?_, fun u hu => ?_⟩
+              · rcases hdef u with he | ⟨h1, h2⟩
+                · exact .inl he
+                · by_cases hpu : p = u
+                  · subst hpu; left; rw [h1, h2]; simp
+                  · right; rw [h1, h2, Std.HashMap.getElem?_insert, Std.HashMap.getElem?_insert]
+                    simp [beq_false_of_ne hpu]
+              · simp only [List.mem_cons, not_or] at hu
+                obtain ⟨h1, h2⟩ := hfr u hu.2
+                rw [h1, h2, Std.HashMap.getElem?_insert, Std.HashMap.getElem?_insert]
+                simp [beq_false_of_ne (Ne.symm hu.1)]
+    have hrEq := hread args (fun u hu => hag u (by simpa [Inst.uses] using hu))
+    simp only [Inst.execXmm, hrEq, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+    obtain ⟨op, hop, u, hguard, argVals, hargs, ⟨retVals, m'⟩, hk, ρ1', hbp1, rfl, rfl, rfl⟩ := h
+    obtain ⟨ρ2', hbp2, hdef, hfr⟩ := hbp rets retVals ρ₁ ρ₂ ρ1' hbp1
+    exact ⟨ρ2', ⟨op, hop, u, hguard, argVals, hargs, (retVals, m'), hk, ρ2', hbp2, rfl, rfl, rfl⟩, hdef,
+      fun u hu => hfr u (by simpa [Inst.defs] using hu)⟩
 
 private theorem inst_exec_envEq {D : List VReg} {i : Inst VReg}
     {ρ₁ ρ₂ ρ₁' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
     (heq : EnvEq D ρ₁ ρ₂) (havoid : ∀ u ∈ i.uses, u ∉ D)
-    (h : Inst.execXmm ρ₁ xmms mem ctx i = some (ρ₁', xmms', mem')) :
-    ∃ ρ₂', Inst.execXmm ρ₂ xmms mem ctx i = some (ρ₂', xmms', mem') ∧ EnvEq D ρ₁' ρ₂' := by
+    {ext : ExternSpec.ExternEnv} (h : Inst.execXmm ρ₁ xmms mem ctx i ext = some (ρ₁', xmms', mem')) :
+    ∃ ρ₂', Inst.execXmm ρ₂ xmms mem ctx i ext = some (ρ₂', xmms', mem') ∧ EnvEq D ρ₁' ρ₂' := by
   obtain ⟨ρ₂', h2, hdef, _⟩ := inst_exec_agree_frame (fun u hu => heq u (havoid u hu)) h
   refine ⟨ρ₂', h2, fun u hu => ?_⟩
   rcases hdef u with he | ⟨h1, h2'⟩
@@ -1129,14 +1198,15 @@ private theorem inst_exec_envEq {D : List VReg} {i : Inst VReg}
   · rw [h1, h2']; exact heq u hu
 
 private theorem execXmmSeq_envEq {D : List VReg} :
-    ∀ {is : List (Inst VReg)} {ρ₁ ρ₂ ρ₁' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
+    ∀ {is : List (Inst VReg)} {ρ₁ ρ₂ ρ₁' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
+      {ext : ExternSpec.ExternEnv},
       EnvEq D ρ₁ ρ₂ → (∀ i ∈ is, ∀ u ∈ i.uses, u ∉ D) →
-      execXmmSeq ρ₁ xmms mem ctx is = some (ρ₁', xmms', mem') →
-      ∃ ρ₂', execXmmSeq ρ₂ xmms mem ctx is = some (ρ₂', xmms', mem') ∧ EnvEq D ρ₁' ρ₂'
-  | [], _, ρ₂, _, _, _, _, _, _, heq, _, h => by
+      execXmmSeq ρ₁ xmms mem ctx is ext = some (ρ₁', xmms', mem') →
+      ∃ ρ₂', execXmmSeq ρ₂ xmms mem ctx is ext = some (ρ₂', xmms', mem') ∧ EnvEq D ρ₁' ρ₂'
+  | [], _, ρ₂, _, _, _, _, _, _, _, heq, _, h => by
       simp only [execXmmSeq, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨ρ₂, rfl, heq⟩
-  | i :: is, ρ₁, ρ₂, ρ₁', xmms, xmms', mem, mem', ctx, heq, havoid, h => by
+  | i :: is, ρ₁, ρ₂, ρ₁', xmms, xmms', mem, mem', ctx, ext, heq, havoid, h => by
       simp only [execXmmSeq, bind, Option.bind_eq_some_iff] at h
       obtain ⟨⟨ρm, xmm, mm⟩, h1, hrest⟩ := h
       obtain ⟨ρm2, h1', heqm⟩ := inst_exec_envEq heq (havoid i (.head _)) h1
@@ -1152,6 +1222,148 @@ private theorem regsDisjoint_mem {xs ys : List VReg} (h : regsDisjoint xs ys = t
   cases this
 
 /-! ## 3. Commutation lemmas (`commute_chain_hoist`, `commute_sink_zero_chain`) -/
+
+/-- A memory-free, stack-free, non-SIMD defining instruction (`isRegOnlyHoist`)
+never modifies memory and executes identically under any memory `mem₂`. -/
+theorem regOnly_exec_mem_indep {i : Inst VReg} (hro : isRegOnlyHoist i = true)
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem₁ mem₁' : Memory} {ctx : Word}
+    (h : Inst.execXmm ρ xmms mem₁ ctx i = some (ρ', xmms', mem₁')) :
+    mem₁' = mem₁ ∧ ∀ mem₂, Inst.execXmm ρ xmms mem₂ ctx i = some (ρ', xmms', mem₂) := by
+  cases i with
+  | move dst src =>
+      simp only [Inst.execXmm, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+      obtain ⟨v, hv, rfl, rfl, rfl⟩ := h
+      exact ⟨rfl, fun mem₂ => ⟨v, hv, by simp⟩⟩
+  | zero x =>
+      simp only [Inst.execXmm, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+      obtain ⟨⟨core, fl⟩, hrun, rfl, rfl, rfl⟩ := h
+      have hmall : ∀ m ∈ [(zeroRow, [X86.Arg.reg .rax, X86.Arg.reg .rax])],
+          (X86.desc m.1).stack = .none ∧ (X86.desc m.1).vecSem = none ∧
+          ∀ a ∈ m.2, !a.isMem = true := by
+        intro m hm; simp only [List.mem_singleton] at hm; subst hm
+        refine ⟨rfl, rfl, ?_⟩
+        intro a ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+        rcases ha with rfl | rfl <;> rfl
+      obtain ⟨hcmem, hrun2⟩ := execRows_noMem hmall hrun
+      refine ⟨hcmem, fun mem₂ => ⟨({ core with memory := mem₂ }, fl), ?_, rfl, rfl, rfl⟩⟩
+      exact hrun2 mem₂
+  | op o defs args =>
+      cases defs with
+      | nil => simp [isRegOnlyHoist] at hro
+      | cons d ds =>
+          simp only [isRegOnlyHoist, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
+            List.all_eq_true, Bool.not_eq_true'] at hro
+          obtain ⟨⟨hst, hvc⟩, hargs⟩ := hro
+          have hnm : ∀ a ∈ args, xargNoMem a = true := fun a ha => by
+            have := hargs a ha; cases a <;> simp [isMemArg, xargNoMem] at this ⊢
+          simp only [Inst.execXmm, bind, Option.bind_eq_some_iff,
+            pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+          obtain ⟨bs, hbs, ⟨ρ2, m2, fl2⟩, heb, rfl, rfl, rfl⟩ := h
+          obtain ⟨_, _, hbnm⟩ := bindRow_uses_defs_nomem hbs
+          have hbnm' := hbnm hnm
+          unfold execBound at heb
+          simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at heb
+          obtain ⟨⟨margs, p⟩, hplace, vals, hvals, _, hguard, ⟨core, fl'⟩, hrun, rfl, rfl, rfl⟩ := heb
+          obtain ⟨_, _, hmargs⟩ := placeParts_loads_reads hplace
+          have hmall : ∀ m ∈ margs, (X86.desc m.1).stack = .none ∧ (X86.desc m.1).vecSem = none ∧
+              ∀ a ∈ m.2, !a.isMem = true := by
+            intro m hm
+            rcases hmargs (by intro part hp b hb; simp only [List.mem_singleton] at hp; subst hp; exact hbnm' b hb) m hm with hnil | ⟨hmnm, part, hp, hmo⟩
+            · simp at hnil
+            · simp only [List.mem_singleton] at hp; subst hp
+              rw [hmo]; exact ⟨hst, hvc, hmnm⟩
+          obtain ⟨hcmem, hrun2⟩ := execRows_noMem hmall hrun
+          refine ⟨hcmem, fun mem₂ => ⟨bs, hbs, (readBack core ρ p.reads.reverse, mem₂, fl'), ?_, rfl, rfl, rfl⟩⟩
+          unfold execBound
+          simp only [bind, hplace, Option.bind_some, hvals, hguard]
+          change (margs.foldlM rowStep ({ registers := loadRegisters ctx vals, memory := mem₂ }, {})).bind _ = _
+          rw [hrun2 mem₂]
+          simp [pure, readBack, X86.Core.readReg]
+  | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ | externCall _ _ _ => simp [isRegOnlyHoist] at hro
+
+/-- A pure store (`defs = []`) commutes right past a memory-free instruction `i`
+(`isRegOnlyHoist i`) whenever `i.defs` is disjoint from `s.uses`. -/
+theorem commute_store_regOnly {s i : Inst VReg}
+    (hs : isPureStore s = true) (hro : isRegOnlyHoist i = true)
+    (hdisj : regsDisjoint i.defs s.uses = true)
+    {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
+    (h : execXmmSeq ρ xmms mem ctx [s, i] = some (ρ', xmms', mem')) :
+    ∃ ρ'', execXmmSeq ρ xmms mem ctx [i, s] = some (ρ'', xmms', mem') ∧ EnvEq [] ρ' ρ'' := by
+  have hD := regsDisjoint_mem hdisj
+  have hsDefs : s.defs = [] := by
+    cases s with
+    | op o ds as => cases ds <;> simp [isPureStore, Inst.defs] at hs ⊢
+    | _ => simp [isPureStore] at hs
+  simp only [execXmmSeq, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨⟨ρ1, xm1, m1⟩, hs1, ⟨ρ2, xm2, m2⟩, hi1, rfl, rfl, rfl⟩ := h
+  have hρ1 : ∀ (u : VReg), ρ1[u]? = ρ[u]? := by
+    obtain ⟨_, _, _, hfr⟩ := inst_exec_agree_frame (ρ₂ := ρ) (fun _ _ => rfl) hs1
+    intro u; exact (hfr u (by simp [hsDefs])).1
+  obtain ⟨hmem1, himem⟩ := regOnly_exec_mem_indep hro hi1
+  rw [hmem1] at hi1 ⊢
+  have hi_mem : Inst.execXmm ρ1 xm1 mem ctx i = some (ρ2, xm2, mem) := himem mem
+  obtain ⟨ρi, hi2, hidef, hifr⟩ := inst_exec_agree_frame (ρ₂ := ρ) (fun u _ => hρ1 u) hi_mem
+  have hxm1 : xm1 = xmms := by
+    have hnvS : ∀ v, s ≠ .vec v := fun v e => by subst e; simp [isPureStore] at hs
+    have hn16S : ∀ vop d s1 s2, s ≠ .vec16 vop d s1 s2 := fun _ _ _ _ e => by subst e; simp [isPureStore] at hs
+    have hnkS : ∀ k a r, s ≠ .externCall k a r := fun _ _ _ e => by subst e; simp [isPureStore] at hs
+    rw [execXmm_nonvec hnvS hn16S hnkS, Option.map_eq_some_iff] at hs1
+    obtain ⟨⟨_, _⟩, _, he⟩ := hs1; simp only [Prod.mk.injEq] at he; exact he.2.1.symm
+  have hxm2 : xm2 = xmms := by
+    have hnvI : ∀ v, i ≠ .vec v := fun v e => by subst e; simp [isRegOnlyHoist] at hro
+    have hn16I : ∀ vop d s1 s2, i ≠ .vec16 vop d s1 s2 := fun _ _ _ _ e => by subst e; simp [isRegOnlyHoist] at hro
+    have hnkI : ∀ k a r, i ≠ .externCall k a r := fun _ _ _ e => by subst e; simp [isRegOnlyHoist] at hro
+    rw [execXmm_nonvec hnvI hn16I hnkI, Option.map_eq_some_iff] at hi2
+    obtain ⟨⟨_, _⟩, _, he⟩ := hi2; simp only [Prod.mk.injEq] at he; exact he.2.1.symm.trans hxm1
+  rw [hxm1] at hs1 hi2
+  rw [hxm2] at hi2 ⊢
+  have hagreeS : ∀ u ∈ s.uses, ρ[u]? = ρi[u]? := fun u hu => by
+    have hni : u ∉ i.defs := fun hm => hD u hm hu
+    exact (hifr u hni).2.symm
+  obtain ⟨ρs, hs2, _, hsfr⟩ := inst_exec_agree_frame (ρ₂ := ρi) hagreeS hs1
+  refine ⟨ρs, ?_, fun u _ => ?_⟩
+  · simp [execXmmSeq, bind, hi2, hs2]
+  · rw [(hsfr u (by simp [hsDefs])).2]
+    rcases hidef u with he | ⟨hia, hib⟩
+    · exact he
+    · rw [hia, hib]; exact hρ1 u
+
+/-- Commute a memory-free instruction `i` (`isRegOnlyHoist i`) left past a list of pure stores
+whose uses are disjoint from `i.defs`. -/
+theorem commute_sink_regOnly {i : Inst VReg} (hro : isRegOnlyHoist i = true) :
+    ∀ {sink : List (Inst VReg)} {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
+      (∀ s ∈ sink, isPureStore s = true) →
+      regsDisjoint i.defs (sink.flatMap Inst.uses) = true →
+      execXmmSeq ρ xmms mem ctx (sink ++ [i]) = some (ρ', xmms', mem') →
+      ∃ ρ'', execXmmSeq ρ xmms mem ctx (i :: sink) = some (ρ'', xmms', mem') ∧ EnvEq [] ρ' ρ''
+  | [], _, ρ', _, _, _, _, _, _, _, h => ⟨ρ', h, EnvEq.refl [] _⟩
+  | s :: rest, ρ, ρ', xmms, xmms', mem, mem', ctx, hst, hdisj, h => by
+      simp only [List.cons_append, execXmmSeq, bind, Option.bind_eq_some_iff] at h
+      obtain ⟨⟨ρ1, xm1, m1⟩, hs1, hrest⟩ := h
+      have hD := regsDisjoint_mem hdisj
+      have hdisjS : regsDisjoint i.defs s.uses = true := by
+        simp only [regsDisjoint, List.all_eq_true, Bool.not_eq_true']
+        intro d hd
+        cases hc : s.uses.contains d with
+        | false => rfl
+        | true => exact absurd (by simp [List.contains_iff_mem.1 hc]) (hD d hd)
+      have hdisjR : regsDisjoint i.defs (rest.flatMap Inst.uses) = true := by
+        simp only [regsDisjoint, List.all_eq_true, Bool.not_eq_true']
+        intro d hd
+        cases hc : (rest.flatMap Inst.uses).contains d with
+        | false => rfl
+        | true => exact absurd (by simp [List.contains_iff_mem.1 hc]) (hD d hd)
+      obtain ⟨ρ2, hrec, heq2⟩ := commute_sink_regOnly hro (fun x hx => hst x (.tail _ hx)) hdisjR hrest
+      have hsplit : (i :: rest : List (Inst VReg)) = [i] ++ rest := rfl
+      rw [hsplit] at hrec
+      obtain ⟨ρm, xmm, mm, hi, hrest2⟩ := execXmmSeq_append_inv hrec
+      have hsi : execXmmSeq ρ xmms mem ctx [s, i] = some (ρm, xmm, mm) := by
+        simp only [execXmmSeq, bind, hs1, Option.bind_some]; exact hi
+      obtain ⟨ρm', his, heqm⟩ := commute_store_regOnly (hst s (.head _)) hro hdisjS hsi
+      simp only [execXmmSeq, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at his
+      obtain ⟨⟨ρi, xmi, mi⟩, hi', ⟨ρs, xms, ms⟩, hs', rfl, rfl, rfl⟩ := his
+      obtain ⟨ρ'', hrest3, heq3⟩ := execXmmSeq_envEq heqm (fun _ _ _ _ => by simp) hrest2
+      exact ⟨ρ'', by simp [execXmmSeq, bind, hi', hs', hrest3], heq2.trans heq3⟩
 
 /-- A memory-free chain commutes right past an independent simple instruction `i`. -/
 private theorem commute_chain_one {parts : List (X86.Op × List VReg × List (XArg VReg))}
@@ -1187,8 +1399,9 @@ private theorem commute_chain_one {parts : List (X86.Op × List VReg × List (XA
   -- `i` is non-vec so xm2 = xmms
   have hnvI : ∀ v, i ≠ .vec v := fun v e => by subst e; simp [isSimpleInst] at hsimp
   have hn16I : ∀ vop d s1 s2, i ≠ .vec16 vop d s1 s2 := fun _ _ _ _ e => by subst e; simp [isSimpleInst] at hsimp
+  have hnkI : ∀ k a r, i ≠ .externCall k a r := fun _ _ _ e => by subst e; simp [isSimpleInst] at hsimp
   have hxm : xm2 = xmms := by
-    rw [execXmm_nonvec hnvI hn16I, Option.map_eq_some_iff] at hi1
+    rw [execXmm_nonvec hnvI hn16I hnkI, Option.map_eq_some_iff] at hi1
     obtain ⟨⟨_, _⟩, _, he⟩ := hi1; simp only [Prod.mk.injEq] at he; exact he.2.1.symm
   cases hxm
   -- Run `c1` on `(ρi, m2)`: ρi agrees with ρ on c1.uses because i.defs disjoint from c1.uses
@@ -1247,8 +1460,9 @@ private theorem commute_store_zero_chain {z : VReg} {parts2 : List (X86.Op × Li
     intro u; exact (hfr u (by simp [hsDefs])).1
   have hnvS : ∀ v, s ≠ .vec v := fun v e => by subst e; simp [isPureStore] at hs
   have hn16S : ∀ vop d s1 s2, s ≠ .vec16 vop d s1 s2 := fun _ _ _ _ e => by subst e; simp [isPureStore] at hs
+  have hnkS : ∀ k a r, s ≠ .externCall k a r := fun _ _ _ e => by subst e; simp [isPureStore] at hs
   have hxm1 : xm1 = xmms := by
-    rw [execXmm_nonvec hnvS hn16S, Option.map_eq_some_iff] at hs1
+    rw [execXmm_nonvec hnvS hn16S hnkS, Option.map_eq_some_iff] at hs1
     obtain ⟨⟨_, _⟩, _, he⟩ := hs1; simp only [Prod.mk.injEq] at he; exact he.2.1.symm
   cases hxm1
   -- zero z does not depend on memory
@@ -3079,6 +3293,18 @@ private theorem splice_carry_chain {parts1 parts2 fused : List (X86.Op × List V
 
 /-! ## 5. Single-step & call-free segment simulation (`fuseStep_ok`, `fuseSegFuel_ok`, `fuseRuns_ok`) -/
 
+private theorem isPureStore_ne_extern {i : Inst VReg} (h : isPureStore i = true) :
+    ∀ id a r, i ≠ .externCall id a r := by
+  cases i <;> simp [isPureStore] at h ⊢
+
+private theorem isRegOnlyHoist_ne_extern {i : Inst VReg} (h : isRegOnlyHoist i = true) :
+    ∀ id a r, i ≠ .externCall id a r := by
+  cases i <;> simp [isRegOnlyHoist] at h ⊢
+
+private theorem canHoistBefore_ne_extern {u d : List VReg} {i : Inst VReg}
+    (h : canHoistBefore u d i = true) : ∀ id a r, i ≠ .externCall id a r := by
+  cases i <;> simp [canHoistBefore, isSimpleInst] at h ⊢
+
 private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XArg VReg))}
     {c1Uses c1Defs : List VReg} :
     ∀ {lim : Nat} {inSink : Bool} {hoistRev sinkRev rest : List (Inst VReg)} {m : FuseMatch},
@@ -3086,8 +3312,13 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
       (inSink = false → sinkRev = []) →
       (∀ i ∈ hoistRev, canHoistBefore c1Uses c1Defs i = true) →
       (∀ s ∈ sinkRev, isPureStore s = true) →
-      hoistRev.reverse ++ sinkRev.reverse ++ rest =
-        m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after ∧
+      (∀ j ∈ m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after,
+        j ∈ hoistRev.reverse ++ sinkRev.reverse ++ rest) ∧
+      (∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv},
+        execXmmSeq ρ xmms mem ctx (hoistRev.reverse ++ sinkRev.reverse ++ rest) ext = some (ρ', xmms', mem') →
+        ∃ ρ'', execXmmSeq ρ xmms mem ctx
+          (m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after) ext = some (ρ'', xmms', mem') ∧
+          EnvEq [] ρ' ρ'') ∧
       (∀ i ∈ m.hoist, canHoistBefore c1Uses c1Defs i = true) ∧
       (∀ s ∈ m.sink, isPureStore s = true) ∧
       trySplice parts1 m.deadZero m.parts2 = some (m.fused, m.deadCarry) ∧
@@ -3098,11 +3329,19 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
   | lim + 1, inSink, hoistRev, sinkRev, i :: rest, m, h, hinv, hH, hS => by
       have hstep : (if !inSink && canHoistBefore c1Uses c1Defs i then
           scanWindow parts1 c1Uses c1Defs lim false (i :: hoistRev) sinkRev rest
+        else if inSink && isRegOnlyHoist i && canHoistBefore c1Uses c1Defs i &&
+                regsDisjoint i.defs (sinkRev.flatMap Inst.uses) then
+          scanWindow parts1 c1Uses c1Defs lim true (i :: hoistRev) sinkRev rest
         else if isPureStore i then
           scanWindow parts1 c1Uses c1Defs lim true hoistRev (i :: sinkRev) rest
         else none) = some m →
-        hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest) =
-          m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after ∧
+        (∀ j ∈ m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after,
+          j ∈ hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest)) ∧
+        (∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv},
+          execXmmSeq ρ xmms mem ctx (hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest)) ext = some (ρ', xmms', mem') →
+          ∃ ρ'', execXmmSeq ρ xmms mem ctx
+            (m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after) ext = some (ρ'', xmms', mem') ∧
+            EnvEq [] ρ' ρ'') ∧
         (∀ j ∈ m.hoist, canHoistBefore c1Uses c1Defs j = true) ∧
         (∀ s ∈ m.sink, isPureStore s = true) ∧
         trySplice parts1 m.deadZero m.parts2 = some (m.fused, m.deadCarry) ∧
@@ -3118,11 +3357,62 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
             (fun j hj => by rcases List.mem_cons.1 hj with rfl | h1; exact hc.2; exact hH j h1) hS
           simpa [List.reverse_cons, List.append_assoc] using ih
         · split at h'
-          · rename_i hst
-            have ih := scanWindow_spec h' (fun hf => nomatch hf) hH
-              (fun s hs => by rcases List.mem_cons.1 hs with rfl | h1; exact hst; exact hS s h1)
-            simpa [List.reverse_cons, List.append_assoc] using ih
-          · cases h'
+          · rename_i hroCond
+            simp only [Bool.and_eq_true] at hroCond
+            obtain ⟨⟨⟨_, hro⟩, hcan⟩, hdisjRev⟩ := hroCond
+            have hdisj : regsDisjoint i.defs (sinkRev.reverse.flatMap Inst.uses) = true := by
+              have h0 := regsDisjoint_mem hdisjRev
+              simp only [regsDisjoint, List.all_eq_true, Bool.not_eq_true']
+              intro d hd
+              cases hc : (sinkRev.reverse.flatMap Inst.uses).contains d with
+              | false => rfl
+              | true =>
+                obtain ⟨s, hs, hu⟩ := List.mem_flatMap.1 (List.contains_iff_mem.1 hc)
+                exact absurd (List.mem_flatMap.2 ⟨s, List.mem_reverse.1 hs, hu⟩) (h0 d hd)
+            obtain ⟨hsub, hex, hH', hS', hsp', hds', hda'⟩ := scanWindow_spec h' (fun hf => nomatch hf)
+              (fun j hj => by rcases List.mem_cons.1 hj with rfl | h1; exact hcan; exact hH j h1) hS
+            refine ⟨fun j hj => ?_, ?_, hH', hS', hsp', hds', hda'⟩
+            · have hm := hsub j hj
+              simp only [List.reverse_cons, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hm ⊢
+              rcases hm with ((h1 | rfl) | h2) | h3
+              · exact .inl (.inl h1)
+              · exact .inr (.inl rfl)
+              · exact .inl (.inr h2)
+              · exact .inr (.inr h3)
+            · intro ρ ρ' xmms xmms' mem mem' ctx ext hx
+              have hsplit1 : hoistRev.reverse ++ sinkRev.reverse ++ (i :: rest) =
+                  hoistRev.reverse ++ ((sinkRev.reverse ++ [i]) ++ rest) := by simp [List.append_assoc]
+              rw [hsplit1] at hx
+              obtain ⟨ρ1, xm1, m1, hHoist, hRest1⟩ := execXmmSeq_append_inv hx
+              obtain ⟨ρ2, xm2, m2, hSI, hTail⟩ := execXmmSeq_append_inv hRest1
+              have hSIne : ∀ j ∈ sinkRev.reverse ++ [i], ∀ id a r, j ≠ .externCall id a r := by
+                intro j hj; rcases List.mem_append.1 hj with hj | hj
+                · exact isPureStore_ne_extern (hS j (List.mem_reverse.1 hj))
+                · simp only [List.mem_singleton] at hj; subst hj; exact isRegOnlyHoist_ne_extern hro
+              rw [execXmmSeq_ext_eq (ext₂ := ExternSpec.ExternEnv.empty) hSIne] at hSI
+              obtain ⟨ρ2', hIS, heq1⟩ := commute_sink_regOnly hro (fun s hs => hS s (List.mem_reverse.1 hs)) hdisj hSI
+              have hISne : ∀ j ∈ i :: sinkRev.reverse, ∀ id a r, j ≠ .externCall id a r := by
+                intro j hj; rcases List.mem_cons.1 hj with rfl | hj
+                · exact isRegOnlyHoist_ne_extern hro
+                · exact isPureStore_ne_extern (hS j (List.mem_reverse.1 hj))
+              rw [execXmmSeq_ext_eq (ext₂ := ext) hISne] at hIS
+              obtain ⟨ρ3, hTail', heq2⟩ := execXmmSeq_envEq heq1 (fun _ _ _ _ => by simp) hTail
+              have hnew : execXmmSeq ρ xmms mem ctx ((i :: hoistRev).reverse ++ sinkRev.reverse ++ rest) ext =
+                  some (ρ3, xmms', mem') := by
+                have hsp : (i :: hoistRev).reverse ++ sinkRev.reverse ++ rest =
+                    hoistRev.reverse ++ ([i] ++ sinkRev.reverse) ++ rest := by simp [List.reverse_cons, List.append_assoc]
+                rw [hsp, List.append_assoc, execXmmSeq_append hHoist]
+                change execXmmSeq ρ1 xm1 m1 ctx ((i :: sinkRev.reverse) ++ rest) ext = some (ρ3, xmms', mem')
+                rw [execXmmSeq_append hIS]
+                exact hTail'
+              obtain ⟨ρ'', hfin, heq3⟩ := hex hnew
+              exact ⟨ρ'', hfin, heq2.trans heq3⟩
+          · split at h'
+            · rename_i hst
+              have ih := scanWindow_spec h' (fun hf => nomatch hf) hH
+                (fun s hs => by rcases List.mem_cons.1 hs with rfl | h1; exact hst; exact hS s h1)
+              simpa [List.reverse_cons, List.append_assoc] using ih
+            · cases h'
       cases i with
       | zero z =>
         cases rest with
@@ -3139,7 +3429,9 @@ private theorem scanWindow_spec {parts1 : List (X86.Op × List VReg × List (XAr
               · rename_i hcond
                 simp only [Option.some.injEq] at h; subst h
                 simp only [Bool.and_eq_true] at hcond
-                exact ⟨by simp [List.append_assoc], fun j hj => hH j (List.mem_reverse.1 hj),
+                exact ⟨fun _ hj => by simpa [List.append_assoc] using hj,
+                  fun hx => ⟨_, by simpa [List.append_assoc] using hx, EnvEq.refl [] _⟩,
+                  fun j hj => hH j (List.mem_reverse.1 hj),
                   fun s hs => hS s (List.mem_reverse.1 hs), hsp, hcond.1, hcond.2⟩
               · cases h
           | _ => exact hstep h
@@ -3193,22 +3485,22 @@ private theorem fuseStep_ok :
       fuseStep s = some (s', d) →
       (∀ i ∈ s, isCallInst i = false) →
       (∀ i ∈ s', isCallInst i = false) ∧
-      ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
-        execXmmSeq ρ xmms mem ctx s = some (ρ', xmms', mem') →
-        ∃ ρ'', execXmmSeq ρ xmms mem ctx s' = some (ρ'', xmms', mem') ∧ EnvEq d ρ' ρ''
+      ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv},
+        execXmmSeq ρ xmms mem ctx s ext = some (ρ', xmms', mem') →
+        ∃ ρ'', execXmmSeq ρ xmms mem ctx s' ext = some (ρ'', xmms', mem') ∧ EnvEq d ρ' ρ''
   | [], _, _, h, _ => by simp [fuseStep] at h
   | i :: rest, s', d, h, hnc => by
       have hrec : ∀ (ih : (fuseStep rest).map (fun (r', d) => (i :: r', d)) = some (s', d)),
           (∀ j ∈ s', isCallInst j = false) ∧
-          ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
-            execXmmSeq ρ xmms mem ctx (i :: rest) = some (ρ', xmms', mem') →
-            ∃ ρ'', execXmmSeq ρ xmms mem ctx s' = some (ρ'', xmms', mem') ∧ EnvEq d ρ' ρ'' := by
+          ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv},
+            execXmmSeq ρ xmms mem ctx (i :: rest) ext = some (ρ', xmms', mem') →
+            ∃ ρ'', execXmmSeq ρ xmms mem ctx s' ext = some (ρ'', xmms', mem') ∧ EnvEq d ρ' ρ'' := by
         intro ih
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at ih
         obtain ⟨⟨r', d'⟩, hr, rfl, rfl⟩ := ih
         obtain ⟨hnc', hexec⟩ := fuseStep_ok hr (fun j hj => hnc j (.tail _ hj))
         refine ⟨fun j hj => by rcases List.mem_cons.1 hj with rfl | h1; exact hnc j (.head _); exact hnc' j h1, ?_⟩
-        intro ρ ρ' xmms xmms' mem mem' ctx hx
+        intro ρ ρ' xmms xmms' mem mem' ctx ext hx
         simp only [execXmmSeq, bind, Option.bind_eq_some_iff] at hx
         obtain ⟨⟨ρ1, xm1, m1⟩, hi1, hrest⟩ := hx
         obtain ⟨ρ'', hrest', heq⟩ := hexec hrest
@@ -3216,36 +3508,62 @@ private theorem fuseStep_ok :
       cases i with
       | chain parts1 =>
         simp only [fuseStep] at h
-        cases hsc : scanWindow parts1 (Inst.uses (.chain parts1)) (Inst.defs (.chain parts1)) 12 false [] [] rest with
+        cases hsc : scanWindow parts1 (Inst.uses (.chain parts1)) (Inst.defs (.chain parts1)) scanWindowLimit false [] [] rest with
         | none =>
           rw [hsc] at h; exact hrec h
         | some m =>
           rw [hsc] at h
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨hrestEq, hH, hS, hspl, hdisjS, hdisjA⟩ := scanWindow_spec hsc (fun _ => rfl) (by simp) (by simp)
-          simp only [List.reverse_nil, List.nil_append] at hrestEq
+          obtain ⟨hrestSub, hrestExec, hH, hS, hspl, hdisjS, hdisjA⟩ := scanWindow_spec hsc (fun _ => rfl) (by simp) (by simp)
+          simp only [List.reverse_nil, List.nil_append] at hrestSub hrestExec
           obtain ⟨hok1, hok2⟩ := trySplice_ok_parts hspl
           have hnc' : ∀ j ∈ m.hoist ++ (.chain m.fused :: m.sink) ++ m.after, isCallInst j = false := by
             intro j hj
             simp only [List.mem_append, List.mem_cons] at hj
             rcases hj with (hj | h1) | hj
-            · exact hnc j (List.mem_cons_of_mem _ (by rw [hrestEq]; simp [hj]))
+            · exact hnc j (List.mem_cons_of_mem _ (hrestSub j (by simp [hj])))
             · rcases h1 with rfl | hj
               · rfl
-              · exact hnc j (List.mem_cons_of_mem _ (by rw [hrestEq]; simp [hj]))
-            · exact hnc j (List.mem_cons_of_mem _ (by rw [hrestEq]; simp [hj]))
+              · exact hnc j (List.mem_cons_of_mem _ (hrestSub j (by simp [hj])))
+            · exact hnc j (List.mem_cons_of_mem _ (hrestSub j (by simp [hj])))
           refine ⟨hnc', ?_⟩
-          intro ρ ρ' xmms xmms' mem mem' ctx hx
-          -- Rewrite source list as `([.chain parts1] ++ m.hoist) ++ (m.sink ++ [.zero z, .chain parts2]) ++ m.after`
-          have hsrc : (Inst.chain parts1 :: rest : List (Inst VReg)) =
-              ((.chain parts1 :: m.hoist) ++ (m.sink ++ [.zero m.deadZero, .chain m.parts2])) ++ m.after := by
-            rw [hrestEq]; simp [List.append_assoc]
-          rw [hsrc] at hx
-          obtain ⟨ρA, xmA, mA, hPre, hAfter⟩ := execXmmSeq_append_inv hx
+          intro ρ ρ' xmms xmms' mem mem' ctx ext hx
+          simp only [execXmmSeq, bind, Option.bind_eq_some_iff] at hx
+          obtain ⟨⟨ρC, xmC, mC⟩, hC0, hRest0⟩ := hx
+          obtain ⟨ρR, hRest1, heqR⟩ := hrestExec hRest0
+          have hx' : execXmmSeq ρ xmms mem ctx
+              (((.chain parts1 :: m.hoist) ++ (m.sink ++ [.zero m.deadZero, .chain m.parts2])) ++ m.after) ext =
+              some (ρR, xmms', mem') := by
+            have hsrc : ((.chain parts1 :: m.hoist) ++ (m.sink ++ [.zero m.deadZero, .chain m.parts2])) ++ m.after =
+                .chain parts1 :: (m.hoist ++ m.sink ++ [.zero m.deadZero, .chain m.parts2] ++ m.after) := by
+              simp [List.append_assoc]
+            rw [hsrc]; simp only [execXmmSeq, bind, hC0, Option.bind_some]
+            simpa [List.append_assoc] using hRest1
+          obtain ⟨ρA, xmA, mA, hPre, hAfter⟩ := execXmmSeq_append_inv hx'
           obtain ⟨ρ1, xm1, m1, hCH, hSZC⟩ := execXmmSeq_append_inv hPre
+          have hCHne : ∀ j ∈ (.chain parts1 :: m.hoist), ∀ id a r, j ≠ .externCall id a r := by
+            intro j hj; rcases List.mem_cons.1 hj with rfl | hj
+            · intro _ _ _ h; cases h
+            · exact canHoistBefore_ne_extern (hH j hj)
+          have hHCne : ∀ j ∈ (m.hoist ++ [.chain parts1]), ∀ id a r, j ≠ .externCall id a r := by
+            intro j hj; rcases List.mem_append.1 hj with hj | hj
+            · exact canHoistBefore_ne_extern (hH j hj)
+            · simp only [List.mem_singleton] at hj; subst hj; intro _ _ _ h; cases h
+          have hSZCne : ∀ j ∈ (m.sink ++ [.zero m.deadZero, .chain m.parts2]), ∀ id a r, j ≠ .externCall id a r := by
+            intro j hj; rcases List.mem_append.1 hj with hj | hj
+            · exact isPureStore_ne_extern (hS j hj)
+            · simp only [List.mem_cons, List.not_mem_nil, or_false] at hj; rcases hj with rfl | rfl <;> (intro _ _ _ h; cases h)
+          have hZCSne : ∀ j ∈ (.zero m.deadZero :: .chain m.parts2 :: m.sink), ∀ id a r, j ≠ .externCall id a r := by
+            intro j hj; rcases List.mem_cons.1 hj with rfl | hj
+            · intro _ _ _ h; cases h
+            · rcases List.mem_cons.1 hj with rfl | hj
+              · intro _ _ _ h; cases h
+              · exact isPureStore_ne_extern (hS j hj)
           -- Step 1: hoist m.hoist before chain1
+          rw [execXmmSeq_ext_eq (ext₂ := ExternSpec.ExternEnv.empty) hCHne] at hCH
           obtain ⟨ρ1', hHC, heq1⟩ := commute_chain_hoist hok1 hH hCH
+          rw [execXmmSeq_ext_eq (ext₂ := ext) hHCne] at hHC
           obtain ⟨ρH, xmH, mH, hHoist, hC1⟩ := execXmmSeq_append_inv hHC
           obtain ⟨ρA1, hSZC1, heq2⟩ := execXmmSeq_envEq heq1 (fun _ _ _ _ => by simp) hSZC
           -- Step 2: sink m.sink after [zero, chain2]
@@ -3262,7 +3580,9 @@ private theorem fuseStep_ok :
               rcases hm with rfl | hm'
               · exact absurd (.inl rfl) hnot
               · exact absurd (.inr (.inr hm')) hnot
+          rw [execXmmSeq_ext_eq (ext₂ := ExternSpec.ExternEnv.empty) hSZCne] at hSZC1
           obtain ⟨ρA2, hZCS, heq3⟩ := commute_sink_zero_chain hok2 hS hdisjS' hSZC1
+          rw [execXmmSeq_ext_eq (ext₂ := ext) hZCSne] at hZCS
           have hZCS_spl : (.zero m.deadZero :: .chain m.parts2 :: m.sink : List (Inst VReg)) =
               [.zero m.deadZero, .chain m.parts2] ++ m.sink := rfl
           rw [hZCS_spl] at hZCS
@@ -3270,10 +3590,17 @@ private theorem fuseStep_ok :
           -- Step 3: splice [chain1, zero, chain2] into [fused]
           have hTri : execXmmSeq ρH xmH mH ctx [.chain parts1, .zero m.deadZero, .chain m.parts2] =
               some (ρZC, xmZC, mZC) := by
+            have hTrine : ∀ j ∈ ([Inst.chain parts1, Inst.zero m.deadZero, Inst.chain m.parts2] : List (Inst VReg)),
+                ∀ id a r, j ≠ Inst.externCall id a r := by
+              intro j hj; simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
+              rcases hj with rfl | rfl | rfl <;> (intro _ _ _ h; cases h)
+            rw [execXmmSeq_ext_eq (ext₂ := ext) hTrine]
             simp only [execXmmSeq, bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hC1
             obtain ⟨⟨_, _, _⟩, hc1', rfl, rfl, rfl⟩ := hC1
             simp only [execXmmSeq, bind, hc1', Option.bind_some]; exact hZC
           obtain ⟨ρF, hFused, heqF⟩ := splice_carry_chain hspl hTri
+          have hFused' : Inst.execXmm ρH xmH mH ctx (.chain m.fused) ext = some (ρF, xmZC, mZC) := by
+            rw [execXmm_ext_eq (ext₂ := ExternSpec.ExternEnv.empty) (fun _ _ _ h => by cases h)]; exact hFused
           -- Step 4: run m.sink on ρF (sink avoids [c, z]!)
           have hSinkAvoid : ∀ s ∈ m.sink, ∀ u ∈ s.uses, u ∉ [m.deadCarry, m.deadZero] := by
             have h0 := regsDisjoint_mem hdisjS
@@ -3290,10 +3617,10 @@ private theorem fuseStep_ok :
           have heqPre : EnvEq [m.deadCarry, m.deadZero] ρA ρS :=
             ((heq2.trans heq3).mono (by simp)).trans heqS
           obtain ⟨ρ'', hAfter', heqEnd⟩ := execXmmSeq_envEq heqPre hAfterAvoid hAfter
-          refine ⟨ρ'', ?_, heqEnd⟩
+          refine ⟨ρ'', ?_, (heqR.mono (by simp)).trans heqEnd⟩
           rw [execXmmSeq_append (by
             rw [execXmmSeq_append hHoist]
-            simp only [execXmmSeq, bind, hFused, Option.bind_some]
+            simp only [execXmmSeq, bind, hFused', Option.bind_some]
             exact hSink')]
           exact hAfter'
       | _ =>
@@ -3305,9 +3632,9 @@ private theorem fuseSegFuel_ok :
       fuseSegFuel fuel s = (s', dead) →
       (∀ i ∈ s, isCallInst i = false) →
       (∀ i ∈ s', isCallInst i = false) ∧
-      ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
-        execXmmSeq ρ xmms mem ctx s = some (ρ', xmms', mem') →
-        ∃ ρ'', execXmmSeq ρ xmms mem ctx s' = some (ρ'', xmms', mem') ∧ EnvEq dead ρ' ρ''
+      ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv},
+        execXmmSeq ρ xmms mem ctx s ext = some (ρ', xmms', mem') →
+        ∃ ρ'', execXmmSeq ρ xmms mem ctx s' ext = some (ρ'', xmms', mem') ∧ EnvEq dead ρ' ρ''
   | 0, s, s', dead, h, hnc => by
       simp only [fuseSegFuel, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -3338,9 +3665,9 @@ private theorem fuseSegFuel_ok :
 private def SegOk (dead : List VReg) (s t : List (Inst VReg)) : Prop :=
   (∃ g vs rs, s = [.call g vs rs] ∧ t = [.call g vs rs]) ∨
   (s ≠ [] ∧ (∀ i ∈ s, isCallInst i = false) ∧ (∀ i ∈ t, isCallInst i = false) ∧
-    ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word},
-      execXmmSeq ρ xmms mem ctx s = some (ρ', xmms', mem') →
-      ∃ ρ'', execXmmSeq ρ xmms mem ctx t = some (ρ'', xmms', mem') ∧ EnvEq dead ρ' ρ'')
+    ∀ {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word} {ext : ExternSpec.ExternEnv},
+      execXmmSeq ρ xmms mem ctx s ext = some (ρ', xmms', mem') →
+      ∃ ρ'', execXmmSeq ρ xmms mem ctx t ext = some (ρ'', xmms', mem') ∧ EnvEq dead ρ' ρ'')
 
 private theorem SegOk.mono {D₁ D₂ : List VReg} (hsub : ∀ u ∈ D₁, u ∈ D₂) {s t : List (Inst VReg)}
     (h : SegOk D₁ s t) : SegOk D₂ s t := by
@@ -3505,12 +3832,14 @@ private theorem body_split {segs : List (List (Inst VReg))} {k : Nat} {seg : Lis
   simp only [List.flatten_append, List.flatten_cons] at h1
   rw [h1, List.append_assoc]
 
+private theorem optProgram_externs (q : VProgram) : (optProgram q).externs = q.externs := rfl
+
 private theorem step_noncall_eq {q : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms}
     {fr : Frame} {rest : List Frame} {f : Func VReg} {blk : Block VReg}
     (hf : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some blk)
     (hlt : fr.pos < blk.body.size) (hnc : isCallInst (blk.body[fr.pos]'hlt) = false) :
     Xv.step q { mem, ctx, xmms, stack := fr :: rest } =
-      match Inst.execXmm fr.env xmms mem ctx (blk.body[fr.pos]'hlt) with
+      match Inst.execXmm fr.env xmms mem ctx (blk.body[fr.pos]'hlt) (ExternSpec.defaultEnv q.externs) with
       | some (ρ, xmms', mem') =>
           .next { mem := mem', ctx, xmms := xmms', stack := { fr with pos := fr.pos + 1, env := ρ } :: rest } false
       | none => .stuck := by
@@ -3528,7 +3857,7 @@ private theorem execXmmSeq_star {q : VProgram} {xf : Func VReg} {xb : Block VReg
       xb.body.toList = A ++ is ++ B →
       (∀ i ∈ is, isCallInst i = false) →
       fr₀.pos = A.length →
-      execXmmSeq fr₀.env xmms₀ mem₀ ctx is = some (σ', xmms', mem') →
+      execXmmSeq fr₀.env xmms₀ mem₀ ctx is (ExternSpec.defaultEnv q.externs) = some (σ', xmms', mem') →
       Sem.Star (Xv.step q)
         { mem := mem₀, ctx, xmms := xmms₀, stack := fr₀ :: rest } 0
         { mem := mem', ctx, xmms := xmms', stack := { fr₀ with pos := A.length + is.length, env := σ' } :: rest }
@@ -3585,10 +3914,10 @@ private def FrameRel (q : VProgram) (isTop : Bool) (mem₁ mem₂ : Memory) (xmm
             fr.pos = off (hbo.segs.map Prod.fst) k + j ∧
             fr'.pos = off (hbo.segs.map Prod.snd) k ∧
             ∃ ρ₀, EnvEq dead ρ₀ fr'.env ∧
-              execXmmSeq ρ₀ xmms₂ mem₂ ctx (s.take j) = some (fr.env, xmms₁, mem₁) ∧
+              execXmmSeq ρ₀ xmms₂ mem₂ ctx (s.take j) (ExternSpec.defaultEnv q.externs) = some (fr.env, xmms₁, mem₁) ∧
               ∀ {ρEnd : Env} {xmEnd : X86.Xmms} {mEnd : Memory},
-                execXmmSeq ρ₀ xmms₂ mem₂ ctx s = some (ρEnd, xmEnd, mEnd) →
-                ∃ ρT, execXmmSeq ρ₀ xmms₂ mem₂ ctx t = some (ρT, xmEnd, mEnd) ∧ EnvEq dead ρEnd ρT)
+                execXmmSeq ρ₀ xmms₂ mem₂ ctx s (ExternSpec.defaultEnv q.externs) = some (ρEnd, xmEnd, mEnd) →
+                ∃ ρT, execXmmSeq ρ₀ xmms₂ mem₂ ctx t (ExternSpec.defaultEnv q.externs) = some (ρT, xmEnd, mEnd) ∧ EnvEq dead ρEnd ρT)
 
 private def StateRel (q : VProgram) (s₁ s₂ : Xv.State) : Prop :=
   s₁.ctx = s₂.ctx ∧
@@ -3874,9 +4203,9 @@ private theorem step_body_ne_final {q : VProgram} {mem : Memory} {ctx : Word} {x
   | call g vs rs =>
     simp only
     cases readAll fr.env vs >>= Xv.enter q g <;> simp
-  | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ | vec16 _ _ _ _ | vec _ =>
+  | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ | vec16 _ _ _ _ | vec _ | externCall _ _ _ =>
     simp only
-    cases Inst.execXmm fr.env xmms mem ctx _ <;> simp
+    cases Inst.execXmm fr.env xmms mem ctx _ (ExternSpec.defaultEnv q.externs) <;> simp
 
 private theorem flatten_map_singleton {α : Type} (l : List α) : (l.map fun x => [x]).flatten = l := by
   induction l with
@@ -3951,7 +4280,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                     exact .inl ⟨hfeq, rfl, fun h => nomatch h⟩
               | _ =>
                 rw [hi] at hstep
-                cases hx : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ (blk.body[fr.pos]'hlt) with
+                cases hx : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ (blk.body[fr.pos]'hlt) (ExternSpec.defaultEnv q.externs) with
                 | none => rw [hi] at hx; simp [hx] at hstep
                 | some res =>
                   obtain ⟨ρ1, xm1, m1⟩ := res
@@ -3960,7 +4289,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                   obtain ⟨rfl, rfl⟩ := hstep
                   have hst2 : Xv.step (optProgram q) { mem := mem₁, ctx := ctx₁, xmms := xmms₁, stack := fr :: rest₂ } =
                       .next { mem := m1, ctx := ctx₁, xmms := xm1, stack := { fr with pos := fr.pos + 1, env := ρ1 } :: rest₂ } false := by
-                    unfold Xv.step; simp only [hfq', hfeq, hbl, hlt, ↓reduceDIte, hi, hx]
+                    unfold Xv.step; simp only [hfq', hfeq, hbl, hlt, ↓reduceDIte, hi, optProgram_externs, hx]
                   refine ⟨_, .free hst2 (.refl _), rfl, ⟨rfl, rfl, rfl, fun _ => rfl, fun f1 hf1 => ?_⟩, hrest.nonTop_irrel⟩
                   rw [hfq] at hf1; injection hf1 with hf1; subst hf1
                   exact .inl ⟨hfeq, rfl, fun _ => ⟨rfl, rfl⟩⟩
@@ -4063,7 +4392,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                     rw [Array.getElem?_toList, Array.getElem?_eq_getElem hlt1] at h1'
                     exact Option.some.inj h1'
                   rw [step_noncall_eq hfq hb hlt1 (by rw [hget1]; exact hns i0 (.head _)), hget1] at hstep
-                  cases hx : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ i0 with
+                  cases hx : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ i0 (ExternSpec.defaultEnv q.externs) with
                   | none => simp [hx] at hstep
                   | some res =>
                     obtain ⟨ρ1, xm1, m1⟩ := res
@@ -4072,7 +4401,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                     cases sRest with
                     | nil =>
                       -- Single-instruction segment finished immediately: run full `t` on target!
-                      have hxS : execXmmSeq fr.env xmms₁ mem₁ ctx₁ [i0] = some (ρ1, xm1, m1) := by
+                      have hxS : execXmmSeq fr.env xmms₁ mem₁ ctx₁ [i0] (ExternSpec.defaultEnv q.externs) = some (ρ1, xm1, m1) := by
                         simp [execXmmSeq, bind, hx]
                       obtain ⟨ρT, hT, heqT⟩ := hsim hxS
                       have havT' : ∀ i ∈ t, ∀ u ∈ i.uses, u ∉ dead := by
@@ -4120,7 +4449,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
               rw [Array.getElem?_toList, Array.getElem?_eq_getElem hlt1] at h1'
               exact Option.some.inj h1'
             rw [step_noncall_eq hfq hb hlt1 (by rw [hget1]; exact hns _ (List.getElem_mem hjlt)), hget1] at hstep
-            cases hx : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ (s[j]'hjlt) with
+            cases hx : Inst.execXmm fr.env xmms₁ mem₁ ctx₁ (s[j]'hjlt) (ExternSpec.defaultEnv q.externs) with
             | none => simp [hx] at hstep
             | some res =>
               obtain ⟨ρ1, xm1, m1⟩ := res
@@ -4128,7 +4457,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
               obtain ⟨rfl, rfl⟩ := hstep
               have htakeNext : s.take (j + 1) = s.take j ++ [s[j]'hjlt] := by
                 rw [List.take_add_one, List.getElem?_eq_getElem hjlt]; simp
-              have hprefNext : execXmmSeq ρ₀ xmms₂ mem₂ ctx₁ (s.take (j + 1)) = some (ρ1, xm1, m1) := by
+              have hprefNext : execXmmSeq ρ₀ xmms₂ mem₂ ctx₁ (s.take (j + 1)) (ExternSpec.defaultEnv q.externs) = some (ρ1, xm1, m1) := by
                 rw [htakeNext, execXmmSeq_append hpref]; simp [execXmmSeq, bind, hx]
               by_cases hjEnd : j + 1 < s.length
               · -- Still mid-segment! Target waits at `off k` (0 steps = `.refl`).

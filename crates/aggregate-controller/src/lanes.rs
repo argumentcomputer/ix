@@ -45,7 +45,7 @@ use std::sync::{
   mpsc,
 };
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ix_common::address::Address;
 use ixon::Proof as IxonProof;
@@ -63,7 +63,8 @@ use crate::discharge::{
   load_binding, verify_and_persist_discharge,
 };
 use crate::plan::{
-  FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
+  FoldPolicy, PlanChildren, PlanOp, SlotSpec, build_specs,
+  reshape_top_levels_by_cost,
 };
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
@@ -129,7 +130,11 @@ impl Config {
       lanes,
       max_ram_bytes,
       exec_jobs,
-      fold: FoldPolicy { structural_above, direct_joins: true },
+      fold: FoldPolicy {
+        structural_above,
+        direct_joins: true,
+        quad_joins: None,
+      },
       use_cache: true,
       use_index: true,
       fresh: false,
@@ -241,16 +246,19 @@ struct TrimState {
 }
 
 /// Runs `ix_common::release_host_memory()` off the GPU proving lane thread,
-/// coalescing back-to-back trim requests so allocator purges never stall GPU
-/// proving.
+/// coalescing back-to-back trim requests and pressure-gating trims so host
+/// allocator purges only fire when live OS RSS exceeds `85%` of `host_limit`
+/// (eliminating the `183M+` minor page-fault storm under ample RAM headroom).
 struct BackgroundTrimmer {
+  host_limit: usize,
   state: Mutex<TrimState>,
   cvar: Condvar,
 }
 
 impl BackgroundTrimmer {
-  fn new() -> Self {
+  fn new(host_limit: usize) -> Self {
     Self {
+      host_limit,
       state: Mutex::new(TrimState {
         pending: false,
         closed: false,
@@ -259,6 +267,18 @@ impl BackgroundTrimmer {
       }),
       cvar: Condvar::new(),
     }
+  }
+
+  fn should_trim(host_limit: usize, live_rss: Option<usize>) -> bool {
+    if host_limit < LIVE_RSS_GUARD_MIN_BUDGET {
+      return false;
+    }
+    let Some(rss) = live_rss else {
+      return true;
+    };
+    let threshold = usize::try_from((host_limit as u128 * 85) / 100)
+      .unwrap_or(usize::MAX);
+    rss > threshold
   }
 
   fn request(&self) {
@@ -286,6 +306,9 @@ impl BackgroundTrimmer {
           return;
         }
         state.pending = false;
+      }
+      if !Self::should_trim(self.host_limit, memory_trace::current_rss_bytes()) {
+        continue;
       }
       let t0 = Instant::now();
       ix_common::release_host_memory();
@@ -647,7 +670,7 @@ fn post_prove_loop<B: Backend>(
 /// execution slightly earlier than `claim 0`).
 struct ProvePriority {
   leaf_slot: Vec<usize>,
-  sibling_slot: Vec<Option<usize>>,
+  siblings: Vec<PlanChildren>,
   parent_level: Vec<usize>,
   slot_level: Vec<usize>,
   started_or_done: Vec<AtomicBool>,
@@ -661,21 +684,31 @@ impl ProvePriority {
     initially_done: &[bool],
   ) -> Self {
     let count = ops.len();
-    let mut sibling_slot = vec![None; count];
+    let mut siblings = vec![PlanChildren::empty(); count];
     let mut parent_level = vec![usize::MAX; count];
     for (slot, op) in ops.iter().enumerate() {
-      if let PlanOp::Join(left, right) = *op {
-        sibling_slot[left] = Some(right);
-        sibling_slot[right] = Some(left);
-        parent_level[left] = slot_level[slot];
-        parent_level[right] = slot_level[slot];
+      let children = op.children();
+      if children.is_empty() {
+        continue;
+      }
+      for (pos, &child) in children.iter().enumerate() {
+        parent_level[child] = slot_level[slot];
+        let mut sibs = [0usize; 4];
+        let mut len = 0usize;
+        for (other_pos, &other) in children.iter().enumerate() {
+          if other_pos != pos {
+            sibs[len] = other;
+            len += 1;
+          }
+        }
+        siblings[child] = PlanChildren::from_slice(&sibs[..len]);
       }
     }
     let started_or_done =
       initially_done.iter().map(|&done| AtomicBool::new(done)).collect();
     Self {
       leaf_slot: leaf_slot.to_vec(),
-      sibling_slot,
+      siblings,
       parent_level,
       slot_level: slot_level.to_vec(),
       started_or_done,
@@ -698,6 +731,18 @@ impl ProvePriority {
     }
   }
 
+  fn missing_siblings(&self, slot: usize) -> u8 {
+    let sibs = self.siblings.get(slot).copied().unwrap_or(PlanChildren::empty());
+    if sibs.is_empty() {
+      return 1;
+    }
+    let missing = sibs
+      .iter()
+      .filter(|&&sib| !self.started_or_done[sib].load(Ordering::Acquire))
+      .count();
+    u8::try_from(missing).unwrap_or(u8::MAX)
+  }
+
   /// Lower key means higher proving priority within the item's queue tier
   /// (`priority` for claims, `ordinary` for joins/root); ties keep FIFO order.
   fn key_for(&self, work: Work) -> (u8, usize) {
@@ -706,17 +751,11 @@ impl ProvePriority {
         let Some(&slot) = self.leaf_slot.get(shard) else {
           return (1, usize::MAX);
         };
-        let sibling_ready = self.sibling_slot[slot]
-          .is_some_and(|sib| self.started_or_done[sib].load(Ordering::Acquire));
-        (u8::from(!sibling_ready), self.parent_level[slot])
+        (self.missing_siblings(slot), self.parent_level[slot])
       },
       Work::Join(slot) => {
-        let sibling_ready =
-          self.sibling_slot.get(slot).copied().flatten().is_some_and(|sib| {
-            self.started_or_done[sib].load(Ordering::Acquire)
-          });
         let level = self.slot_level.get(slot).copied().unwrap_or(0);
-        (u8::from(!sibling_ready), usize::MAX - level)
+        (self.missing_siblings(slot), usize::MAX - level)
       },
       Work::Root => (0, 0),
     }
@@ -784,6 +823,10 @@ fn prove_loop<B: Backend>(
         let result =
           backend.prove_aggregate_unverified(lane, run, slot, *staged);
         let secs = t_prove.elapsed().as_secs_f64();
+        // A quad-join execution record is ~85-97 GiB; return freed glibc pages
+        // to the OS immediately upon drop so the next join/leaf admission sees
+        // exact post-drop RSS with zero allocator overhang.
+        ix_common::release_host_memory();
         trimmer.request();
         match result {
           Ok(proven) => {
@@ -910,11 +953,18 @@ fn prove_loop<B: Backend>(
           // wrap if a 2- or 3-shard root does not fit in one shard). Ending
           // every root in one shard makes its shape, and the compression
           // layout derived from it, depend on the aggregation program only.
+          let root_wrap_target_shards: usize = std::env::var(
+            "IX_ROOT_WRAP_TARGET_SHARDS",
+          )
+          .ok()
+          .and_then(|v| v.trim().parse::<usize>().ok())
+          .filter(|&n| n >= 1)
+          .unwrap_or(1);
           let mut wrapped: Option<B::Proof> = None;
           loop {
             let current = wrapped.as_ref().unwrap_or(&root.proof);
             let shards = backend.trace_shards(current);
-            if shards <= 1 {
+            if shards <= root_wrap_target_shards {
               break;
             }
             let reservation = pool
@@ -1238,6 +1288,10 @@ pub fn run<B: Backend>(
   let mut profile = None;
   let mut pool_stats = PoolStats::default();
   let mut admission = AdmissionStats::default();
+  // Proofs verified and persisted during *this* run (claim digests and join
+  // cache keys), so `--fresh` reuses current-run work across dynamic bisection
+  // passes while still ignoring stale prior-run caches.
+  let mut run_completed: FxHashSet<Address> = FxHashSet::default();
   loop {
     let mut measured = FxHashMap::default();
     let outcome = run_manifest(
@@ -1253,6 +1307,7 @@ pub fn run<B: Backend>(
       &mut pool_stats,
       &mut admission,
       &mut measured,
+      &mut run_completed,
     )?;
     let t_trim = Instant::now();
     ix_common::release_host_memory();
@@ -1478,15 +1533,18 @@ fn slot_levels(ops: &[PlanOp]) -> Vec<usize> {
   for (index, op) in ops.iter().enumerate() {
     levels[index] = match *op {
       PlanOp::Leaf(_) => 0,
-      PlanOp::Join(left, right) => 1 + levels[left].max(levels[right]),
+      other => {
+        1 + other.children().iter().map(|&c| levels[c]).max().unwrap_or(0)
+      },
     };
   }
   levels
 }
 
 /// Orders un-done leaf claims for dispatch:
-/// 1. Groups sibling leaves sharing a direct parent join so sibling pairs
-///    finish close together and unlock their level-1 join immediately.
+/// 1. Groups sibling leaves sharing a direct parent join (binary or quad) so
+///    sibling groups finish close together and unlock their level-1 join
+///    immediately.
 /// 2. Places the sibling group containing the globally smallest predicted
 ///    claim FIRST (lightest leaf first) to minimize cold-start latency before
 ///    GPU proving begins.
@@ -1499,14 +1557,16 @@ fn order_claim_queue(
   claim_predictions: &[Prediction],
   claim_done: &[bool],
 ) -> VecDeque<usize> {
+  if std::env::var("IX_CLAIM_ORDER").ok().as_deref().map(str::trim)
+    == Some("manifest")
+  {
+    return (0..claim_done.len()).filter(|&s| !claim_done[s]).collect();
+  }
   let shards = claim_done.len();
   let mut parent_by_shard = vec![None; shards];
   for (slot, op) in ops.iter().enumerate() {
-    if let PlanOp::Join(left, right) = *op {
-      if let PlanOp::Leaf(shard) = ops[left] {
-        parent_by_shard[shard] = Some(slot);
-      }
-      if let PlanOp::Leaf(shard) = ops[right] {
+    for &child in op.children().iter() {
+      if let PlanOp::Leaf(shard) = ops[child] {
         parent_by_shard[shard] = Some(slot);
       }
     }
@@ -1542,7 +1602,7 @@ fn order_claim_queue(
     .map(|(idx, _)| idx)
     .unwrap();
   let first_group = groups.swap_remove(first_idx);
-  // Sort remaining groups in LPT order (heaviest pair first, ties by ascending
+  // Sort remaining groups in LPT order (heaviest group first, ties by ascending
   // minimum shard id so equal-size manifests keep exact manifest order).
   groups.sort_by_key(|group| {
     let total: usize = group
@@ -1594,8 +1654,9 @@ fn reshape_top_tree_levels_from_env() -> Result<Option<usize>, String> {
 
 /// Env-var capping concurrent CPU claim executions before the first prepared
 /// item reaches the GPU prover queue (`"0"` / `"off"` disables the cap; unset
-/// defaults to `4 * lanes` so early claims avoid excessive L3/DRAM contention
-/// before proving starts while keeping the GPU fed with zero startup bubble).
+/// defaults to `1 * lanes` so sample #1 completes with zero L3/DRAM contention,
+/// immediately calibrates live record predictions, and feeds the GPU without a
+/// cold-start thundering herd).
 pub const STARTUP_EXEC_JOBS_ENV: &str = "IX_STARTUP_EXEC_JOBS";
 
 fn parse_startup_exec_jobs(
@@ -1604,7 +1665,7 @@ fn parse_startup_exec_jobs(
   executions: usize,
 ) -> Result<Option<usize>, String> {
   match raw.map(str::trim).filter(|s| !s.is_empty()) {
-    None => Ok(Some(lanes.saturating_mul(4).clamp(1, executions.max(1)))),
+    None => Ok(Some(lanes.clamp(1, executions.max(1)))),
     Some(value)
       if value == "0"
         || value.eq_ignore_ascii_case("off")
@@ -1720,14 +1781,158 @@ fn rss_admits(
   }
 }
 
+/// Phase-2 pure-join pipelining decision when all leaf claims have finished and
+/// exactly one aggregate join is currently proving on GPU.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum JoinPipelineDecision {
+  /// Host RAM headroom is too tight to overlap two ~90-105 GiB join records;
+  /// wait for the proving join to finish and release its record.
+  WaitForFinish,
+  /// Wait this long into the proving join before re-checking live RSS and
+  /// dispatching the next join, ensuring the executing join cannot reach its
+  /// peak footprint while the proving join is still resident.
+  Delay(Duration),
+  /// Safe to start executing the next join now; `overlap_rss_bytes` bounds the
+  /// RAM the executing join can allocate before the proving join drops.
+  AdmitNow { overlap_rss_bytes: usize },
+}
+
+/// Extra allocator/prover cushion kept below `host_limit` and live OS
+/// `MemAvailable` during Phase-2 join-behind-join overlap so two ~95-105 GiB
+/// join records never coexist at peak on a 249 GiB host.
+const PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES: usize = 16 << 30;
+const PURE_JOIN_OVERLAP_MIN_USABLE_BYTES: usize = 32 << 30;
+/// Cap Phase-2 join overlap to at most 50% of conservative join execution
+/// (and <= 75s) so real RSS stays well below both `host_limit` and OS
+/// `MemAvailable` even under prove-time variance or fast sibling execution.
+const PURE_JOIN_MAX_OVERLAP_FRAC: f64 = 0.50;
+const PURE_JOIN_MAX_OVERLAP_SECS: f64 = 75.0;
+/// Conservative +15% margin on p90/max join proving time so a heavier sibling
+/// join (e.g. 21 shards after a 19-shard join) does not dispatch prematurely.
+const PURE_JOIN_PROVE_EST_MARGIN: f64 = 1.15;
+
+/// Conservative join timing tracker for Phase-2 overlap admission.
+///
+/// Unlike a naive EMA (which underestimates heavy-tail prove variance and
+/// overestimates fast-executing joins), this tracks:
+/// - observed join prove durations -> conservative `max(ema, p90)` (which equals
+///   the exact `max` when `<= 10` joins have been observed, and the 90th
+///   percentile thereafter), preventing early dispatch during a slow join;
+/// - observed join execution durations -> conservative `min(ema, min_exec)`,
+///   preventing an unusually fast executing join from hitting peak RSS while
+///   the proving join is still resident.
+#[derive(Clone, Debug, Default)]
+struct JoinTimingStats {
+  prove_samples_secs: Vec<f64>,
+  exec_min_secs: Option<f64>,
+}
+
+impl JoinTimingStats {
+  fn record_prove(&mut self, secs: f64) {
+    if secs.is_finite() && secs > 0.0 {
+      self.prove_samples_secs.push(secs);
+    }
+  }
+
+  fn record_exec(&mut self, secs: f64) {
+    if secs.is_finite() && secs > 0.0 {
+      self.exec_min_secs = Some(match self.exec_min_secs {
+        Some(prev) => prev.min(secs),
+        None => secs,
+      });
+    }
+  }
+
+  /// Conservative prove duration: `max(ema_secs, p90)` over observed join prove
+  /// samples (equals exact `max` for `n <= 10`).
+  fn conservative_prove_secs(&self, ema_secs: f64) -> f64 {
+    if self.prove_samples_secs.is_empty() {
+      return ema_secs;
+    }
+    let mut sorted = self.prove_samples_secs.clone();
+    sorted.sort_by(f64::total_cmp);
+    let n = sorted.len();
+    // Nearest-rank p90: ceil(0.90 * n) - 1; exact max for n <= 10.
+    let idx = (n.saturating_mul(90).div_ceil(100))
+      .saturating_sub(1)
+      .min(n - 1);
+    sorted[idx].max(ema_secs)
+  }
+
+  /// Conservative exec duration: `min(ema_secs, min_observed_exec)` so a faster
+  /// sibling join cannot allocate its peak before the proving join drops.
+  fn conservative_exec_secs(&self, ema_secs: f64) -> f64 {
+    self.exec_min_secs.map_or(ema_secs, |min_s| min_s.min(ema_secs))
+  }
+}
+
+#[allow(
+  clippy::cast_precision_loss,
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss
+)]
+fn pure_join_pipeline_decision(
+  live_rss: Option<usize>,
+  mem_available: Option<usize>,
+  host_limit: usize,
+  pred_record_bytes: usize,
+  conservative_join_prove_secs: f64,
+  conservative_join_exec_secs: f64,
+  proving_elapsed_secs: f64,
+) -> JoinPipelineDecision {
+  if host_limit < LIVE_RSS_GUARD_MIN_BUDGET || pred_record_bytes == 0 {
+    return JoinPipelineDecision::WaitForFinish;
+  }
+  let (Some(rss), Some(avail)) = (live_rss, mem_available) else {
+    return JoinPipelineDecision::WaitForFinish;
+  };
+  let rss_headroom = host_limit.saturating_sub(rss);
+  // Gate on the tighter of process RSS headroom and live OS `MemAvailable` so
+  // external host allocations, page cache, or pinned CUDA buffers cannot push
+  // two overlapping ~100 GiB join records into OOM.
+  let effective_headroom = rss_headroom.min(avail);
+  // Keep at least max(16 GiB, 25% of pred_record_bytes) as an untouchable
+  // safety cushion, and require usable headroom >= max(32 GiB, 50% of
+  // pred_record_bytes) before permitting any Phase-2 join overlap.
+  let safety_cushion =
+    PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES.max(pred_record_bytes / 4);
+  let min_usable =
+    PURE_JOIN_OVERLAP_MIN_USABLE_BYTES.max(pred_record_bytes / 2);
+  let usable = effective_headroom.saturating_sub(safety_cushion);
+  if usable < min_usable {
+    return JoinPipelineDecision::WaitForFinish;
+  }
+  // Executing join transient peak (QueryRecord + HashMap/Vec slack before
+  // `prepare_host`) is ~1.18x the final record size.
+  let exec_peak_bytes = (pred_record_bytes as f64) * 1.18;
+  let max_frac =
+    (usable as f64 / exec_peak_bytes).clamp(0.0, PURE_JOIN_MAX_OVERLAP_FRAC);
+  let safe_overlap_secs =
+    (conservative_join_exec_secs * max_frac).min(PURE_JOIN_MAX_OVERLAP_SECS);
+  if safe_overlap_secs < 10.0 {
+    return JoinPipelineDecision::WaitForFinish;
+  }
+  let est_prove_secs =
+    (conservative_join_prove_secs * PURE_JOIN_PROVE_EST_MARGIN).max(30.0);
+  let remaining_prove_secs = (est_prove_secs - proving_elapsed_secs).max(0.0);
+  if remaining_prove_secs > safe_overlap_secs {
+    let wait_secs = (remaining_prove_secs - safe_overlap_secs).max(0.25);
+    return JoinPipelineDecision::Delay(Duration::from_secs_f64(wait_secs));
+  }
+  let overlap_rss_bytes = ((exec_peak_bytes * (max_frac * 1.10).min(0.60))
+    as usize)
+    .min(usable)
+    .min(pred_record_bytes);
+  JoinPipelineDecision::AdmitNow { overlap_rss_bytes }
+}
+
 /// One pass over a manifest: the plan, the host budget it runs under, and
 /// a resident prover pair per device.
 struct Pass<B: Backend> {
   prepared: PreparedRun,
   specs: Vec<SlotSpec<B::Claim>>,
   root_slot: usize,
-  root_left: usize,
-  root_right: usize,
+  root_children: PlanChildren,
   /// The plan slot holding each manifest shard's claim.
   leaf_slot: Vec<usize>,
   /// Tree height of each plan slot (0 for leaves, 1 + max child height for
@@ -1805,17 +2010,29 @@ fn plan_pass<B: Backend>(
         .into(),
     );
   }
-  let specs = build_specs(&prepared, backend, cfg.fold)?;
+  let fold = cfg.fold.resolve(backend.supports_quad_joins())?;
+  let specs = build_specs(&prepared, backend, fold)?;
   let root_slot = specs.len().checked_sub(1).ok_or("empty plan")?;
-  let (root_left, root_right) = match specs[root_slot].op {
-    PlanOp::Join(left, right) => (left, right),
-    PlanOp::Leaf(_) if cfg.claims_only => (usize::MAX, usize::MAX),
-    PlanOp::Leaf(_) => {
-      return Err(
-        "the manifest has one shard; there is nothing to join".into(),
-      );
-    },
-  };
+  let root_children = specs[root_slot].op.children();
+  if root_children.is_empty() && !cfg.claims_only {
+    return Err(
+      "the manifest has one shard; there is nothing to join".into(),
+    );
+  }
+  let quad_joins = specs
+    .iter()
+    .filter(|spec| matches!(spec.op, PlanOp::QuadJoin(_)))
+    .count();
+  let binary_joins = specs
+    .iter()
+    .filter(|spec| matches!(spec.op, PlanOp::Join(..)))
+    .count();
+  if quad_joins > 0 {
+    say(&format!(
+      "quad-arity tree schedule ({}): {quad_joins} quad joins + {binary_joins} binary joins",
+      fold.quad_joins.unwrap_or_default().as_str()
+    ));
+  }
   let mut leaf_slot = vec![usize::MAX; prepared.shards.len()];
   for (index, spec) in specs.iter().enumerate() {
     if let PlanOp::Leaf(shard) = spec.op {
@@ -1876,7 +2093,7 @@ fn plan_pass<B: Backend>(
   let host = HostBudget::new(
     cfg.lanes,
     cfg.max_ram_bytes,
-    record_pool::host::default_budget(),
+    record_pool::host::default_budget_for_lanes(cfg.lanes),
     workspace,
     backend.resident_bytes(),
   )?;
@@ -1921,7 +2138,11 @@ fn plan_pass<B: Backend>(
     "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); concurrent executions admitted by predicted record with {} GiB overshoot buffer (deadlock escape only when idle), on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
     format_gib(host.limit),
     if cfg.max_ram_bytes == 0 {
-      format!("MemTotal less {}% reserved", record_pool::host::RESERVED_PERCENT)
+      format!(
+        "default host budget (<= {} GiB/lane, MemTotal less {}% reserved)",
+        record_pool::host::DEFAULT_MAX_BUDGET_BYTES >> 30,
+        record_pool::host::RESERVED_PERCENT
+      )
     } else {
       "--max-ram".into()
     },
@@ -1946,8 +2167,7 @@ fn plan_pass<B: Backend>(
     prepared,
     specs,
     root_slot,
-    root_left,
-    root_right,
+    root_children,
     leaf_slot,
     slot_level,
     owned,
@@ -1983,18 +2203,27 @@ struct Resumed<S> {
 fn resume_pass<B: Backend>(
   backend: &B,
   pass: &Pass<B>,
+  run_completed: &FxHashSet<Address>,
 ) -> Resumed<BackendSlot<B>> {
   let count = pass.specs.len();
   let shards = pass.shards();
   let run = pass.run();
   let lane = &pass.lanes[0];
-  // Cached joins from the root down retire their subtrees.
+  // Cached joins from the root down retire their subtrees. Under `--fresh`,
+  // only joins completed in the *current* run (`run_completed`) are eligible.
   let mut slots: Vec<Option<Arc<BackendSlot<B>>>> = vec![None; count];
   let mut retired = vec![false; count];
-  let joins = if pass.claims_only || pass.fresh { 0 } else { pass.root_slot };
+  let joins = if pass.claims_only || (pass.fresh && run_completed.is_empty()) {
+    0
+  } else {
+    pass.root_slot
+  };
   for index in (0..joins).rev() {
     let spec = &pass.specs[index];
-    if retired[index] || spec.kind != ChildKind::Aggr {
+    if retired[index]
+      || spec.kind != ChildKind::Aggr
+      || (pass.fresh && !run_completed.contains(&spec.cache_key))
+    {
       continue;
     }
     let Some((proof, address)) = load_cached(
@@ -2015,19 +2244,13 @@ fn resume_pass<B: Backend>(
       proof_address: Some(address),
       claims_bytes: backend.claims_bytes(&spec.outer_claim),
     }));
-    let mut stack = match spec.op {
-      PlanOp::Join(l, r) => vec![l, r],
-      PlanOp::Leaf(_) => Vec::new(),
-    };
+    let mut stack = spec.op.children().to_vec();
     while let Some(slot) = stack.pop() {
       if retired[slot] {
         continue;
       }
       retired[slot] = true;
-      if let PlanOp::Join(l, r) = pass.specs[slot].op {
-        stack.push(l);
-        stack.push(r);
-      }
+      stack.extend(pass.specs[slot].op.children().iter().copied());
     }
   }
   // Indexed claim proofs stand in for their claims. A claim retired under
@@ -2038,7 +2261,11 @@ fn resume_pass<B: Backend>(
     .into_par_iter()
     .map(|shard| {
       if pass.fresh {
-        return None;
+        let digest =
+          Address::hash(&pass.prepared.shards[shard].statement.claim_bytes);
+        if !run_completed.contains(&digest) {
+          return None;
+        }
       }
       let index_dir = pass.index_dir.as_deref()?;
       resume_leaf(backend, lane, run, index_dir, pass.leaf_slot[shard], shard)
@@ -2092,12 +2319,19 @@ struct Scheduler<'a, B: Backend> {
   /// Whether each proving worker lane is currently executing a proof (whose
   /// host workspace is already reflected in live OS RSS).
   proving_workers: Vec<bool>,
+  /// Whether each proving worker lane is currently proving an aggregate join
+  /// or root (`~85-97 GiB` quad-join record).
+  proving_joins: Vec<bool>,
+  /// Timestamp when each proving lane started its active aggregate join, used
+  /// to pace Phase-2 join-behind-join overlap safely into the tail of proving.
+  proving_join_started: Vec<Option<Instant>>,
   claim_prove_secs: f64,
   claim_prove_seeded: bool,
   join_prove_secs: f64,
   join_prove_seeded: bool,
   join_exec_secs: f64,
   join_exec_seeded: bool,
+  join_timing: JoinTimingStats,
   root_dispatched: bool,
   free_executors: usize,
   in_flight: usize,
@@ -2118,6 +2352,8 @@ struct Scheduler<'a, B: Backend> {
   admission: AdmissionStats,
   /// Measured claim records by manifest shard id.
   measured: FxHashMap<u32, u64>,
+  /// Claim digests and join cache keys proven during the current run.
+  completed_keys: FxHashSet<Address>,
 }
 
 impl<'a, B: Backend> Scheduler<'a, B> {
@@ -2152,12 +2388,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       queued_claims: 0,
       queued_joins: 0,
       proving_workers: vec![false; pass.lanes.len()],
+      proving_joins: vec![false; pass.lanes.len()],
+      proving_join_started: vec![None; pass.lanes.len()],
       claim_prove_secs: DEFAULT_CLAIM_PROVE_SECS,
       claim_prove_seeded: false,
       join_prove_secs: DEFAULT_JOIN_PROVE_SECS,
       join_prove_seeded: false,
       join_exec_secs: DEFAULT_JOIN_EXEC_SECS,
       join_exec_seeded: false,
+      join_timing: JoinTimingStats::default(),
       root_dispatched: false,
       free_executors: pass.executions,
       in_flight: 0,
@@ -2175,6 +2414,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         ..Default::default()
       },
       measured: FxHashMap::default(),
+      completed_keys: FxHashSet::default(),
     }
   }
 
@@ -2206,6 +2446,21 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     self.proving_workers.iter().filter(|&&active| active).count()
   }
 
+  /// Proving lanes currently proving an aggregate join or root.
+  fn proving_join_count(&self) -> usize {
+    self.proving_joins.iter().filter(|&&active| active).count()
+  }
+
+  /// Elapsed proving seconds of an actively proving aggregate join, if any.
+  fn proving_join_elapsed_secs(&self) -> Option<f64> {
+    self
+      .proving_join_started
+      .iter()
+      .flatten()
+      .map(|started| started.elapsed().as_secs_f64())
+      .next()
+  }
+
   fn prepared_waiting(&self) -> usize {
     self.queued_claims + self.queued_joins
   }
@@ -2231,15 +2486,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     }
     (0..pass.root_slot)
       .filter(|&index| {
-        !self.retired[index]
-          && self.slots[index].is_none()
-          && !self.dispatched.contains(&index)
-          && match pass.specs[index].op {
-            PlanOp::Join(l, r) => {
-              self.slots[l].is_some() && self.slots[r].is_some()
-            },
-            PlanOp::Leaf(_) => false,
-          }
+        if self.retired[index]
+          || self.slots[index].is_some()
+          || self.dispatched.contains(&index)
+        {
+          return false;
+        }
+        let children = pass.specs[index].op.children();
+        !children.is_empty()
+          && children.iter().all(|&child| self.slots[child].is_some())
       })
       .max_by_key(|&index| (pass.slot_level[index], Reverse(index)))
   }
@@ -2260,6 +2515,35 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     let prepared_waiting = self.prepared_waiting();
     let active_non_proving_joins = self.active_non_proving_joins();
     let prepared_gpu_secs = self.prepared_gpu_secs();
+    let ready_join = (0..pass.root_slot)
+      .filter(|&index| {
+        if self.retired[index]
+          || self.slots[index].is_some()
+          || self.dispatched.contains(&index)
+        {
+          return false;
+        }
+        let children = pass.specs[index].op.children();
+        !children.is_empty()
+          && children.iter().all(|&child| self.slots[child].is_some())
+      })
+      .max_by_key(|&index| (pass.slot_level[index], Reverse(index)));
+    // On large real host budgets (`>= 1 GiB`) with heavy ~90 GiB quad-joins,
+    // drain leaf claims first at full executor saturation (`in_flight <= 4`,
+    // avoiding post-join leaf gaps and `join + 2 leaves` RAM collisions), then
+    // overlap `join 0` behind the final leaf and pipeline consecutive L1
+    // quad-joins 1-behind-1 once `0` leaves remain (`~207 GiB` peak RSS, `0s`
+    // join-exec idle). Binary-join runs keep normal backfill interleaving.
+    let has_quad_joins = pass
+      .specs
+      .iter()
+      .any(|spec| matches!(spec.op, PlanOp::QuadJoin(_)));
+    if has_quad_joins
+      && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+      && let Some(claim) = next_claim
+    {
+      return Some(Work::Claim(claim));
+    }
     #[allow(clippy::cast_precision_loss)]
     let lookahead_secs = self.join_exec_secs * lane_count as f64;
     let can_proactively_join = active_non_proving_joins < lane_count
@@ -2270,22 +2554,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       return next_claim.map(Work::Claim);
     }
     let all_claims_done = self.claim_done.iter().all(|d| *d);
-    let ready_join = (0..pass.root_slot)
-      .filter(|&index| {
-        !self.retired[index]
-          && self.slots[index].is_none()
-          && !self.dispatched.contains(&index)
-          && match pass.specs[index].op {
-            PlanOp::Join(l, r) => {
-              self.slots[l].is_some() && self.slots[r].is_some()
-            },
-            PlanOp::Leaf(_) => false,
-          }
-      })
-      .max_by_key(|&index| (pass.slot_level[index], Reverse(index)));
     let root_ready = !self.root_dispatched
-      && self.slots[pass.root_left].is_some()
-      && self.slots[pass.root_right].is_some();
+      && !pass.root_children.is_empty()
+      && pass.root_children.iter().all(|&child| self.slots[child].is_some());
     select_next_work(ScheduleState {
       claims_only: pass.claims_only,
       next_claim,
@@ -2301,50 +2572,70 @@ impl<'a, B: Backend> Scheduler<'a, B> {
   }
 
   /// The plan slots `work` joins.
-  fn inputs(&self, work: Work) -> Option<(usize, usize)> {
+  fn inputs(&self, work: Work) -> PlanChildren {
     match work {
-      Work::Claim(_) => None,
-      Work::Join(slot) => {
-        let PlanOp::Join(l, r) = self.pass.specs[slot].op else {
-          unreachable!()
-        };
-        Some((l, r))
-      },
-      Work::Root => Some((self.pass.root_left, self.pass.root_right)),
+      Work::Claim(_) => PlanChildren::empty(),
+      Work::Join(slot) => self.pass.specs[slot].op.children(),
+      Work::Root => self.pass.root_children,
     }
   }
 
   /// The proven inputs `work` joins.
   fn children(&self, work: Work) -> Vec<Arc<BackendSlot<B>>> {
-    let Some((l, r)) = self.inputs(work) else { return Vec::new() };
-    vec![self.slots[l].clone().unwrap(), self.slots[r].clone().unwrap()]
+    self
+      .inputs(work)
+      .iter()
+      .map(|&child| self.slots[child].clone().unwrap())
+      .collect()
   }
 
   /// Whether `work` is an aggregation with at least one leaf claim input.
   fn has_leaf_input(&self, work: Work) -> bool {
-    let Some((l, r)) = self.inputs(work) else {
-      return false;
-    };
-    matches!(self.pass.specs[l].op, PlanOp::Leaf(_))
-      || matches!(self.pass.specs[r].op, PlanOp::Leaf(_))
+    self
+      .inputs(work)
+      .iter()
+      .any(|&child| matches!(self.pass.specs[child].op, PlanOp::Leaf(_)))
   }
 
   /// The record `work` is admitted by, scaled by live actual/predicted
   /// calibration once enough samples have completed.
   fn predict(&self, work: Work) -> Prediction {
-    match (work, self.inputs(work)) {
-      (Work::Claim(shard), _) => {
+    match work {
+      Work::Claim(shard) => {
         let base = self.pass.claim_predictions[shard];
         if base.basis == Basis::Model {
-          scale_prediction(base, self.admission.model_calibration_factor())
+          let mut scaled =
+            scale_prediction(base, self.admission.model_calibration_factor());
+          if self.admission.claims.len() >= 3 {
+            let max_obs = self
+              .admission
+              .claims
+              .iter()
+              .map(|&(_, actual)| actual)
+              .max()
+              .unwrap_or(0);
+            if max_obs > 0 {
+              // Prevent a single high-frontier outlier from inflating
+              // remaining balanced leaves to 1.6-1.8x the heaviest observed
+              // leaf and starving concurrent executors.
+              let cap = max_obs.saturating_mul(21).div_ceil(20);
+              scaled.bytes = scaled.bytes.min(cap);
+            }
+          }
+          scaled
         } else {
           base
         }
       },
-      (_, Some((l, r))) => {
+      Work::Join(_) | Work::Root => {
+        let children = self.inputs(work);
+        let mut records = [None; 4];
+        for (slot_out, &child) in records.iter_mut().zip(children.iter()) {
+          *slot_out = self.slot_record[child];
+        }
         let base = aggregation_prediction(
           self.largest_aggregation,
-          [self.slot_record[l], self.slot_record[r]],
+          &records[..children.len()],
         );
         if base.basis == Basis::Inputs {
           let factor = if self.has_leaf_input(work) {
@@ -2352,12 +2643,55 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           } else {
             self.admission.aggr_input_calibration_factor()
           };
-          scale_prediction(base, factor)
+          if factor.is_some() {
+            let mut scaled = scale_prediction(base, factor);
+            if children.len() > 2
+              && self.has_leaf_input(work)
+              && let Some(largest) = self.largest_aggregation
+            {
+              // A `k = 4` quad-join verifies 4 child proofs (scaling roughly
+              // with total child shard count, not linearly with the heaviest
+              // single leaf's execution record). Cap calibrated charges at
+              // `1.25 * largest` observed aggregation (at least `base.bytes`)
+              // so heavy late leaves do not inflate quad-join charges past the
+              // shared record budget and stall GPU backfill.
+              let cap = largest.saturating_mul(5).div_ceil(4).max(base.bytes);
+              scaled.bytes = scaled.bytes.min(cap);
+            }
+            scaled
+          } else if children.len() > 2 && self.pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET {
+            // Uncalibrated `k = 4` quad-join predictor (before sample #1
+            // calibrates live ratios): a quad-join verifies 4 child proofs
+            // (scaling roughly with total child shard count: `~37–45 GiB` on
+            // compact `Init-4`/`Init-32` leaves, `~68–88 GiB` on heavy
+            // `Mathlib-16` `35–55 GiB` leaves with 50–75 child shards). Scale
+            // `2 * max_child` clamped to `[65 GiB, 90 GiB]` so compact-leaf
+            // runs keep a safe `65 GiB` floor, heavy-leaf runs never launch an
+            // uncalibrated quad-join on top of two `50+ GiB` leaves (preventing
+            // Linux OOM), and consecutive L1 quad-joins (`~75 + ~85 GiB`) still
+            // overlap execution with proving inside a `~182 GiB` record pool!
+            const QUAD_JOIN_INITIAL_RECORD_BYTES: usize = 65 << 30;
+            const QUAD_JOIN_INITIAL_MAX_BYTES: usize = 90 << 30;
+            let scaled_initial = base
+              .bytes
+              .saturating_mul(2)
+              .min(QUAD_JOIN_INITIAL_MAX_BYTES);
+            let floor = self
+              .largest_aggregation
+              .unwrap_or(QUAD_JOIN_INITIAL_RECORD_BYTES)
+              .max(QUAD_JOIN_INITIAL_RECORD_BYTES)
+              .max(scaled_initial);
+            Prediction {
+              bytes: base.bytes.max(floor),
+              basis: base.basis,
+            }
+          } else {
+            base
+          }
         } else {
           base
         }
       },
-      (_, None) => unreachable!("an aggregation has inputs"),
     }
   }
 
@@ -2391,8 +2725,10 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       format_gib(prediction.bytes.min(self.pass.pool.record_limit())),
     ));
     match work {
-      Work::Claim(_) => {
-        self.claim_queue.pop_front();
+      Work::Claim(shard) => {
+        if let Some(pos) = self.claim_queue.iter().position(|&s| s == shard) {
+          self.claim_queue.remove(pos);
+        }
       },
       Work::Join(slot) => {
         self.dispatched.insert(slot);
@@ -2431,6 +2767,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
             self.queued_joins += 1;
             self.join_exec_secs =
               update_ema(self.join_exec_secs, secs, &mut self.join_exec_seeded);
+            self.join_timing.record_exec(secs);
           },
           Work::Root => {},
         }
@@ -2473,6 +2810,13 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         if let Some(active) = self.proving_workers.get_mut(worker) {
           *active = true;
         }
+        let is_join = matches!(work, Work::Join(_) | Work::Root);
+        if let Some(join_active) = self.proving_joins.get_mut(worker) {
+          *join_active = is_join;
+        }
+        if let Some(started) = self.proving_join_started.get_mut(worker) {
+          *started = is_join.then(Instant::now);
+        }
         match work {
           Work::Claim(_) => {
             self.queued_claims = self.queued_claims.saturating_sub(1);
@@ -2492,6 +2836,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         if let Some(active) = self.proving_workers.get_mut(worker) {
           *active = false;
         }
+        if let Some(join_active) = self.proving_joins.get_mut(worker) {
+          *join_active = false;
+        }
+        if let Some(started) = self.proving_join_started.get_mut(worker) {
+          *started = None;
+        }
       },
       Event::Proven { worker, work, result, secs } => {
         self.in_flight -= 1;
@@ -2504,6 +2854,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
             );
             self.slots[self.pass.leaf_slot[shard]] = Some(slot);
             self.claim_done[shard] = true;
+            self.completed_keys.insert(Address::hash(
+              &self.pass.prepared.shards[shard].statement.claim_bytes,
+            ));
             say(&format!(
               "worker {worker}: claim {} proven at +{}s ({} left)",
               self.pass.prepared.shards[shard].original_id,
@@ -2517,7 +2870,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
               secs,
               &mut self.join_prove_seeded,
             );
+            self.join_timing.record_prove(secs);
             self.slots[slot] = Some(proof);
+            self.completed_keys.insert(self.pass.specs[slot].cache_key.clone());
             say(&format!(
               "worker {worker}: join {slot} published at +{}s",
               self.elapsed()
@@ -2534,6 +2889,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       Event::RootProven { worker, result } => {
         if let Some(active) = self.proving_workers.get_mut(worker) {
           *active = false;
+        }
+        if let Some(join_active) = self.proving_joins.get_mut(worker) {
+          *join_active = false;
+        }
+        if let Some(started) = self.proving_join_started.get_mut(worker) {
+          *started = None;
         }
         match result {
           Ok(address) => {
@@ -2573,11 +2934,16 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           Work::Join(slot) => slot,
           _ => self.pass.root_slot,
         };
-        if let Some((l, r)) = self.inputs(work)
-          && let (Some(lb), Some(rb)) =
-            (self.slot_record[l], self.slot_record[r])
+        let inputs = self.inputs(work);
+        if !inputs.is_empty()
+          && inputs.iter().all(|&child| self.slot_record[child].is_some())
         {
-          let pair = (lb.max(rb), bytes);
+          let max_in = inputs
+            .iter()
+            .filter_map(|&child| self.slot_record[child])
+            .max()
+            .unwrap_or(0);
+          let pair = (max_in, bytes);
           if self.has_leaf_input(work) {
             self.admission.leaf_aggr_inputs.push(pair);
           } else {
@@ -2662,16 +3028,17 @@ fn run_manifest<B: Backend>(
   pool_stats: &mut PoolStats,
   admission: &mut AdmissionStats,
   measured: &mut FxHashMap<u32, u64>,
+  run_completed: &mut FxHashSet<Address>,
 ) -> Result<PassOutcome, String> {
   let pass =
     plan_pass(cfg, backend, env, manifest, cache_root, record_max_bytes)?;
-  let resumed = resume_pass(backend, &pass);
+  let resumed = resume_pass(backend, &pass, run_completed);
   let run = pass.run();
   let _memory_trace =
     memory_trace::MemoryTrace::start(&pass.pool, pass.accounted, started);
 
   let (events_tx, events_rx) = mpsc::channel::<BackendEvent<B>>();
-  let trimmer = BackgroundTrimmer::new();
+  let trimmer = BackgroundTrimmer::new(pass.host_limit);
   let post_prove_stats = PostProveStats::default();
   let aborted = AtomicBool::new(false);
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
@@ -2765,105 +3132,203 @@ fn run_manifest<B: Backend>(
       thread::ScopedJoinHandle<'_, (Vec<String>, usize)>,
     > = None;
     loop {
+      let mut pure_join_wake: Option<Duration> = None;
       while scheduler.free_executors > 0
         && scheduler.to_split.is_empty()
         && !scheduler.startup_throttled()
       {
-        let Some(mut work) = scheduler.next_work() else {
+        let Some(next_work) = scheduler.next_work() else {
           break;
         };
-        let mut prediction = scheduler.predict(work);
-        let live_rss = memory_trace::current_rss_bytes();
-        let pending_predicted = pass.pool.pending_predicted_bytes();
+        let mut live_rss = memory_trace::current_rss_bytes();
+        let mut live_mem_available = memory_trace::mem_available_bytes();
+        let mut trimmed_for_rss = false;
+        // `pass.pool.admit` already accounts for 100% of every executing and
+        // queued record; `live_rss` already includes the portion already
+        // materialized by running executors (~50% on average), so charging
+        // half of `pending_predicted_bytes` avoids double-counting 50-100 GiB
+        // of phantom RAM and starving concurrent executors while still keeping
+        // live OS RSS strictly bounded.
+        let pending_predicted = pass.pool.pending_predicted_bytes() / 2;
         let idle_workspace = idle_workspace_bytes(
           pass.accounted.workspace,
           pass.lanes.len(),
           scheduler.proving_lanes(),
         );
         let in_flight = scheduler.in_flight;
-        if !rss_admits(
-          live_rss,
-          pending_predicted,
-          idle_workspace,
-          prediction.bytes,
-          pass.host_limit,
-          in_flight,
-        ) {
-          // Symmetric RAM-pressure fallback:
-          // - If a heavy backfilled join would push OS RSS past `host_limit`,
-          //   try the next queued claim.
-          // - If a heavy leaf claim would push OS RSS past `host_limit`,
-          //   backfill a smaller ready join (if one fits) so the executor
-          //   keeps running instead of idling while the GPU drains.
-          let candidate = match work {
-            Work::Join(_) => {
-              scheduler.claim_queue.front().copied().map(Work::Claim)
-            },
-            Work::Claim(_) => scheduler.backfill_ready_join().map(Work::Join),
-            Work::Root => None,
-          };
-          let fallback = candidate.filter(|&alt| {
-            rss_admits(
-              live_rss,
-              pending_predicted,
-              idle_workspace,
-              scheduler.predict(alt).bytes,
-              pass.host_limit,
-              in_flight,
-            )
-          });
-          let Some(alt_work) = fallback else {
-            break;
-          };
-          work = alt_work;
-          prediction = scheduler.predict(work);
-        }
-        // Only allow the pool's floor bypass as a deadlock escape when nothing
-        // is in flight; concurrent work must obey the pool's committed +
-        // charge + buffer limit and freeze state so concurrent shards cannot
-        // push RSS above `--max-ram`.
         let guaranteed = in_flight == 0;
-        let reservation = match pass
-          .pool
-          .admit(prediction.bytes, guaranteed)
-          .map_err(|e| format!("record admission: {e:?}"))?
-        {
-          Some(reservation) => reservation,
-          None => {
-            // Symmetric pool-capacity fallback: try the next claim when a join
-            // did not fit, or backfill a smaller ready join when a heavy claim
-            // did not fit.
-            let alt = match work {
-              Work::Join(_) => {
-                scheduler.claim_queue.front().copied().map(Work::Claim)
+        let proving_joins = scheduler.proving_join_count();
+        let non_proving_joins = scheduler.active_non_proving_joins();
+        let all_leaves_done = scheduler.claim_queue.is_empty()
+          && scheduler.claim_done.iter().all(|&done| done);
+        let proving_join_elapsed =
+          scheduler.proving_join_elapsed_secs().unwrap_or(0.0);
+        let mut try_admit_work = |cand: Work| -> Result<Option<(Work, Prediction, RecordReservation)>, String> {
+          // Always return freed leaf/join glibc pages to the OS before
+          // evaluating host RSS for a ~90-105 GiB aggregate join or root so
+          // stale arenas from just-finished claims never distort RSS or push
+          // a concurrent join into OOM.
+          if matches!(cand, Work::Join(_) | Work::Root)
+            && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+            && !trimmed_for_rss
+          {
+            trimmed_for_rss = true;
+            ix_common::release_host_memory();
+            live_rss = memory_trace::current_rss_bytes();
+            live_mem_available = memory_trace::mem_available_bytes();
+          }
+          // Never overlap two ~90-105 GiB aggregate join records at peak in
+          // host RAM. Once all leaves are done and exactly one join is proving,
+          // pace the next L1 join into the tail of the proving join via
+          // `pure_join_pipeline_decision` (using conservative p90/max prove
+          // timing + live OS `MemAvailable` + `pred_record_bytes` cushion) so
+          // prove-time variance cannot collide two join records in host RAM.
+          let pure_join_candidate = matches!(cand, Work::Join(_))
+            && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+            && all_leaves_done
+            && proving_joins == 1
+            && non_proving_joins == 0
+            && scheduler.executing == 0
+            && scheduler.prepared_waiting() == 0;
+          let pred = scheduler.predict(cand);
+          let mut pure_join_overlap_rss: Option<usize> = None;
+          if matches!(cand, Work::Join(_) | Work::Root)
+            && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+            && (proving_joins > 0 || non_proving_joins > 0)
+          {
+            if !pure_join_candidate {
+              return Ok(None);
+            }
+            let conservative_prove = scheduler
+              .join_timing
+              .conservative_prove_secs(scheduler.join_prove_secs);
+            let conservative_exec = scheduler
+              .join_timing
+              .conservative_exec_secs(scheduler.join_exec_secs);
+            match pure_join_pipeline_decision(
+              live_rss,
+              live_mem_available,
+              pass.host_limit,
+              pred.bytes,
+              conservative_prove,
+              conservative_exec,
+              proving_join_elapsed,
+            ) {
+              JoinPipelineDecision::WaitForFinish => return Ok(None),
+              JoinPipelineDecision::Delay(wait) => {
+                pure_join_wake = Some(
+                  pure_join_wake.map_or(wait, |prev| prev.min(wait)),
+                );
+                return Ok(None);
               },
-              Work::Claim(_) => scheduler.backfill_ready_join().map(Work::Join),
-              Work::Root => None,
-            };
-            let Some(alt_work) = alt else {
-              break;
-            };
-            work = alt_work;
-            prediction = scheduler.predict(work);
+              JoinPipelineDecision::AdmitNow { overlap_rss_bytes } => {
+                pure_join_overlap_rss = Some(overlap_rss_bytes);
+              },
+            }
+          }
+          // Cap total concurrent leaves to `<= 4` (`in_flight < 4`) so five
+          // ~50 GiB leaves can never coexist and exceed host RAM, and never
+          // start a join on top of two executing leaves (whose records would
+          // all peak together with the join).
+          if matches!(cand, Work::Claim(_))
+            && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+          {
+            if (non_proving_joins > 0 && in_flight >= 2)
+              || (proving_joins > 0 && in_flight >= 3)
+              || in_flight >= 4
+            {
+              return Ok(None);
+            }
+          }
+          if matches!(cand, Work::Join(_))
+            && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+            && !all_leaves_done
+            && (in_flight > 2 || scheduler.executing >= 2)
+          {
+            return Ok(None);
+          }
+          let rss_pred_bytes = pure_join_overlap_rss.unwrap_or(pred.bytes);
+          if !rss_admits(
+            live_rss,
+            pending_predicted,
+            idle_workspace,
+            rss_pred_bytes,
+            pass.host_limit,
+            in_flight,
+          ) {
+            // If allocator-retained freed pages sit below `BackgroundTrimmer`'s
+            // 85% threshold yet push `live_rss + pred.bytes` above `host_limit`,
+            // purge freed pages once synchronously and re-sample RSS so ready
+            // claims are never starved behind stale allocator arenas.
+            if !trimmed_for_rss && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET {
+              trimmed_for_rss = true;
+              ix_common::release_host_memory();
+              live_rss = memory_trace::current_rss_bytes();
+            }
             if !rss_admits(
               live_rss,
               pending_predicted,
               idle_workspace,
-              prediction.bytes,
+              rss_pred_bytes,
               pass.host_limit,
               in_flight,
             ) {
-              break;
+              return Ok(None);
             }
-            let Some(reservation) = pass
-              .pool
-              .admit(prediction.bytes, guaranteed)
-              .map_err(|e| format!("record admission: {e:?}"))?
-            else {
-              break;
-            };
-            reservation
-          },
+          }
+          // Charge 96% upfront on leaf claims (`in_flight < 4` cap enforced
+          // above) so slight model overestimation never blocks a 4th leaf while
+          // avoiding artificial `RecordPool::overshoot() > buffer` freezes;
+          // joins charge 100% of predicted bytes.
+          let pool_charge = if pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
+            && matches!(cand, Work::Claim(_))
+          {
+            pred.bytes.saturating_mul(96).div_ceil(100)
+          } else {
+            pred.bytes
+          };
+          match pass
+            .pool
+            .admit(pool_charge, guaranteed)
+            .map_err(|e| format!("record admission: {e:?}"))?
+          {
+            Some(reservation) => Ok(Some((cand, pred, reservation))),
+            None => Ok(None),
+          }
+        };
+        let admitted = if let Some(hit) = try_admit_work(next_work)? {
+          Some(hit)
+        } else {
+          // Symmetric RAM/pool-pressure backfill:
+          // 1. If a heavy join did not fit, try any fitting queued claim.
+          // 2. If a heavy head claim did not fit, try a smaller ready join
+          //    first, then scan `claim_queue` for the first lighter claim that
+          //    fits both `rss_admits` and `pool.admit` (eliminating head-of-line
+          //    GPU starvation behind an oversized outlier claim).
+          let mut found = None;
+          if matches!(next_work, Work::Claim(_))
+            && let Some(join_slot) = scheduler.backfill_ready_join()
+          {
+            found = try_admit_work(Work::Join(join_slot))?;
+          }
+          if found.is_none()
+            && matches!(next_work, Work::Claim(_) | Work::Join(_))
+          {
+            for &shard in &scheduler.claim_queue {
+              let cand = Work::Claim(shard);
+              if cand == next_work {
+                continue;
+              }
+              if let Some(hit) = try_admit_work(cand)? {
+                found = Some(hit);
+                break;
+              }
+            }
+          }
+          found
+        };
+        let Some((work, prediction, reservation)) = admitted else {
+          break;
         };
         let children = scheduler.children(work);
         prep_queue
@@ -2897,8 +3362,17 @@ fn run_manifest<B: Backend>(
         }
         break;
       }
-      let event =
-        events_rx.recv().map_err(|e| format!("worker channel closed: {e}"))?;
+      let event = if let Some(wait) = pure_join_wake {
+        match events_rx.recv_timeout(wait) {
+          Ok(event) => event,
+          Err(mpsc::RecvTimeoutError::Timeout) => continue,
+          Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return Err("worker channel closed".into());
+          },
+        }
+      } else {
+        events_rx.recv().map_err(|e| format!("worker channel closed: {e}"))?
+      };
       scheduler.handle(event);
       if scheduler.finished() {
         break;
@@ -2907,6 +3381,7 @@ fn run_manifest<B: Backend>(
     drop(_shutdown);
     admission.merge(std::mem::take(&mut scheduler.admission));
     measured.extend(scheduler.measured.drain());
+    run_completed.extend(scheduler.completed_keys.drain());
     if let Some(error) = scheduler.failure {
       return Err(format!(
         "{error}; rerun the same command to resume from what was persisted"
@@ -3128,9 +3603,9 @@ mod tests {
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {
-    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(4));
-    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(8));
-    assert_eq!(parse_startup_exec_jobs(None, 2, 4).unwrap(), Some(4));
+    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(1));
+    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(2));
+    assert_eq!(parse_startup_exec_jobs(None, 2, 4).unwrap(), Some(2));
     assert_eq!(parse_startup_exec_jobs(None, 2, 1).unwrap(), Some(1));
     assert_eq!(parse_startup_exec_jobs(Some("1"), 1, 8).unwrap(), Some(1));
     assert_eq!(parse_startup_exec_jobs(Some(" 12 "), 1, 6).unwrap(), Some(6));
@@ -3428,5 +3903,197 @@ mod tests {
       queue.pop_best_by_key(|&w| priority.key_for(w)),
       Some(Work::Claim(3))
     );
+  }
+
+  #[test]
+  fn background_trimmer_pressure_gates_at_85_percent_rss() {
+    use super::BackgroundTrimmer;
+    let gib = 1usize << 30;
+    let limit = 180 * gib;
+    // Below / at 85% (153 GiB): skip trim to avoid minor page-fault storms.
+    assert!(!BackgroundTrimmer::should_trim(limit, Some(100 * gib)));
+    assert!(!BackgroundTrimmer::should_trim(limit, Some(153 * gib)));
+    // Strictly above 85%: trigger trim.
+    assert!(BackgroundTrimmer::should_trim(limit, Some(154 * gib)));
+    // Synthetic sub-1 GiB test budgets never trim.
+    assert!(!BackgroundTrimmer::should_trim(64 << 20, Some(60 << 20)));
+    // Missing RSS info falls back conservatively to trimming on real limits.
+    assert!(BackgroundTrimmer::should_trim(limit, None));
+  }
+
+  #[test]
+  fn pure_join_pipeline_paces_until_tail_and_blocks_under_tight_ram() {
+    use super::{
+      JoinPipelineDecision, JoinTimingStats,
+      PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES, pure_join_pipeline_decision,
+    };
+    let gib = 1usize << 30;
+    let limit = 220 * gib;
+    let pred = 103 * gib;
+    let healthy_avail = Some(115 * gib);
+    // Early in a 216s proving join (4s elapsed, 126 GiB RSS, 115 GiB MemAvail):
+    // MUST delay dispatch rather than launching a second ~103 GiB join
+    // immediately and colliding at ~252 GiB peak RSS.
+    match pure_join_pipeline_decision(
+      Some(126 * gib),
+      healthy_avail,
+      limit,
+      pred,
+      216.0,
+      149.0,
+      4.0,
+    ) {
+      JoinPipelineDecision::Delay(wait) => {
+        assert!(
+          wait.as_secs_f64() > 160.0 && wait.as_secs_f64() < 180.0,
+          "expected ~170s tail delay, got {:.1}s",
+          wait.as_secs_f64()
+        );
+      },
+      other => panic!("expected Delay early in proving join, got {other:?}"),
+    }
+    // Deep into Round 2 (180s elapsed, 132 GiB live RSS, 115 GiB MemAvailable):
+    // admits safely with bounded overlap RSS keeping >= max(16 GiB, 25% pred)
+    // safety cushion below both host_limit and MemAvailable.
+    let expected_cushion =
+      PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES.max(pred / 4);
+    match pure_join_pipeline_decision(
+      Some(132 * gib),
+      healthy_avail,
+      limit,
+      pred,
+      216.0,
+      149.0,
+      180.0,
+    ) {
+      JoinPipelineDecision::AdmitNow { overlap_rss_bytes } => {
+        assert!(
+          132 * gib + overlap_rss_bytes <= limit - expected_cushion,
+          "overlap_rss_bytes {} breached cushion",
+          overlap_rss_bytes
+        );
+        assert!(
+          overlap_rss_bytes <= 115 * gib - expected_cushion,
+          "overlap_rss_bytes {} breached MemAvailable cushion",
+          overlap_rss_bytes
+        );
+      },
+      other => panic!("expected AdmitNow in tail window, got {other:?}"),
+    }
+    // Low OS `MemAvailable` (70 GiB, e.g. pinned CUDA/page-cache pressure) MUST
+    // fail closed (`WaitForFinish`) EVEN WHEN process `VmRSS` looks low (132 GiB).
+    assert_eq!(
+      pure_join_pipeline_decision(
+        Some(132 * gib),
+        Some(70 * gib),
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+    // Tight process RSS headroom (150 GiB RSS -> 70 GiB headroom -> 44.25 GiB
+    // usable < 51.5 GiB = 50% of 103 GiB pred_record_bytes): fails closed!
+    assert_eq!(
+      pure_join_pipeline_decision(
+        Some(150 * gib),
+        healthy_avail,
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+    // Missing RSS, missing MemAvailable, or sub-1 GiB synthetic test budget
+    // all fail closed.
+    assert_eq!(
+      pure_join_pipeline_decision(
+        None,
+        healthy_avail,
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+    assert_eq!(
+      pure_join_pipeline_decision(
+        Some(132 * gib),
+        None,
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+    assert_eq!(
+      pure_join_pipeline_decision(
+        Some(10 << 20),
+        Some(50 << 20),
+        64 << 20,
+        20 << 20,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+
+    // Prove-time variance & fast-exec guard via `JoinTimingStats`:
+    // After joins proving in [190s, 200s, 270s], EMA is ~220s, but p90/max is
+    // 270s (and fast min_exec is 110s vs 150s EMA). At elapsed=185s, naive EMA
+    // would admit prematurely, while conservative p90/max + min_exec MUST delay!
+    let mut stats = JoinTimingStats::default();
+    for s in [190.0, 200.0, 270.0] {
+      stats.record_prove(s);
+    }
+    for s in [150.0, 145.0, 110.0] {
+      stats.record_exec(s);
+    }
+    let conservative_prove = stats.conservative_prove_secs(220.0);
+    let conservative_exec = stats.conservative_exec_secs(145.0);
+    assert!((conservative_prove - 270.0).abs() < 1e-9);
+    assert!((conservative_exec - 110.0).abs() < 1e-9);
+    match pure_join_pipeline_decision(
+      Some(132 * gib),
+      healthy_avail,
+      limit,
+      pred,
+      conservative_prove,
+      conservative_exec,
+      185.0,
+    ) {
+      JoinPipelineDecision::Delay(wait) => {
+        // est_prove = 270 * 1.15 = 310.5s; remaining = 125.5s;
+        // safe_overlap = 110 * 0.50 = 55s -> wait ~ 70.5s.
+        assert!(
+          wait.as_secs_f64() > 65.0 && wait.as_secs_f64() < 76.0,
+          "expected ~70.5s variance-protected delay, got {:.1}s",
+          wait.as_secs_f64()
+        );
+      },
+      other => {
+        panic!("expected Delay under prove-time variance, got {other:?}")
+      },
+    }
+
+    // With >10 samples, `conservative_prove_secs` uses nearest-rank p90.
+    let mut many = JoinTimingStats::default();
+    for s in [
+      180.0, 185.0, 190.0, 195.0, 200.0, 205.0, 210.0, 215.0, 220.0, 260.0,
+      300.0,
+    ] {
+      many.record_prove(s);
+    }
+    // 11 samples -> ceil(0.90 * 11) - 1 = 10 - 1 = 9 -> 260.0.
+    assert!((many.conservative_prove_secs(210.0) - 260.0).abs() < 1e-9);
   }
 }

@@ -370,6 +370,12 @@ theorem stepInstT_tracks (c : Ctx) {a : Tracked} (h : a.Inv) (inst : Inst VReg) 
     simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
     repeat' split
     all_goals first | exact ⟨h', e⟩ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
+  | externCall k args rets =>
+    unfold stepInstT stepInst
+    obtain ⟨h', e⟩ := h.callState (rets.zip (resultLocs rets.length)) (X86.SysV.callerSaved.toList.map Loc.reg)
+    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    repeat' split
+    all_goals first | exact ⟨h', e⟩ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | move dst src =>
     unfold stepInstT stepInst
     simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]

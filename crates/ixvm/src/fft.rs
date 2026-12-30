@@ -646,6 +646,7 @@ fn default_chip_gpu_eligible(name: &str) -> bool {
     "IxVMIO::read_claim"
       | "IxVMIO::read_info"
       | "IxVMIO::read_tag"
+      | "IxVMIO::read_tag64"
       | "StarkIO::read_info"
       | "KzgIO::read_length"
       | "KzgIO::div4"
@@ -1671,6 +1672,10 @@ mod tests {
     );
     assert!(
       chip_grouping_metrics(&mk_chip("IxVMIO::read_chunks16"), 10, 2)
+        .gpu_eligible
+    );
+    assert!(
+      chip_grouping_metrics(&mk_chip("IxVMIO::read_chunks32"), 10, 2)
         .gpu_eligible
     );
   }

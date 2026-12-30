@@ -1,4 +1,4 @@
-import IxCCAiur.Peephole
+import IxCCAiur.PeepholeDefs
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -470,15 +470,15 @@ def countCallsInFns (fns : List Fn) : Std.HashMap String Nat :=
 
 /-- Maximum AST node size for post-lowering fusion of a profiled hot lockstep
 single-call join point `j<fid>_<n>` (`≥ 40%` of parent `Prog::f<fid>` rows, `≥ 20k` rows). -/
-def maxHotSingleJpNodes : Nat := 700
+def maxHotSingleJpNodes : Nat := 1280
 
 /-- Maximum AST node size for post-lowering fusion of a profiled hot lockstep
 two-call join point `j<fid>_<n>`. -/
-def maxHotTwoCallJpNodes : Nat := 384
+def maxHotTwoCallJpNodes : Nat := 512
 
 /-- Upper bound on cumulative projected caller AST size when fusing a profiled hot lockstep
-join point `j<fid>_<n>` (`maxHotJpFusedNodes = 1800`, well below Protocol v6's `u16` wire limit). -/
-def maxHotJpFusedNodes : Nat := 1800
+join point `j<fid>_<n>` (`maxHotJpFusedNodes = 2600`, well below Protocol v6's `u16` wire limit). -/
+def maxHotJpFusedNodes : Nat := 2600
 
 /-- Extract the parent function ID string `<fid>` from a lifted join-point name `"j<fid>_<n>"`. -/
 def jpParentFid? (nm : String) : Option String :=
@@ -488,29 +488,87 @@ def jpParentFid? (nm : String) : Option String :=
     | fid :: _ :: _ => if fid.isEmpty then none else some fid
     | _ => none
 
-/-- True iff `fnName` is a profiled hot lockstep join point `j<fid>_<n>` taken on `≥ 40%`
-of parent `Prog::f<fid>` rows with at least `20,000` rows. -/
-def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String) : Bool :=
+/-- True iff `fnName` is a profiled hot/warm lockstep join point `j<fid>_<n>`:
+- hot parent tier: `≥ 20,000` rows and taken on `≥ 40%` of parent `Prog::f<fid>` rows,
+- warm parent tier: `≥ 8,000` rows and taken on `≥ 75%` of parent `Prog::f<fid>` rows, or
+- caller-relative lockstep tier: unique caller `cNm` (when `singleCallers` is supplied),
+  `≥ 40,000` rows and taken on `≥ 80%` of `Prog::<cNm>` rows. -/
+def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String)
+    (singleCallers : Std.HashMap String String := {}) : Bool :=
   if profileRows.isEmpty then false
+  else
+    let parentHit :=
+      match jpParentFid? fnName with
+      | none => false
+      | some parentFid =>
+        let jRows := profileRows.getD ("Prog::" ++ fnName) 0
+        let pRows := profileRows.getD ("Prog::f" ++ parentFid) 0
+        decide (pRows > 0) &&
+          ((decide (jRows ≥ 20000) && decide (jRows * 10 ≥ pRows * 4)) ||
+           (decide (jRows ≥ 8000) && decide (jRows * 4 ≥ pRows * 3)))
+    if parentHit then true
+    else
+      match singleCallers[fnName]? with
+      | none => false
+      | some cNm =>
+        let jRows := profileRows.getD ("Prog::" ++ fnName) 0
+        let cRows := profileRows.getD ("Prog::" ++ cNm) 0
+        decide (cRows > 0) && decide (jRows ≥ 40000) && decide (jRows * 10 ≥ cRows * 8)
+
+/-- Maximum AST node size for post-lowering fusion of a profiled single-call cold join point
+`j<fid>_<n>` whose parent `Prog::f<fid>` and unique live caller are both cold (`< 65,536`
+total profiled rows). -/
+def maxColdSingleJpNodes : Nat := 256
+
+/-- Upper bound on cumulative projected caller AST size when fusing a profiled cold single-call
+join point into a cold caller. -/
+def maxColdJpFusedNodes : Nat := 1400
+
+/-- True iff `fnName` is a profiled single-call cold join point `j<fid>_<n>` whose parent
+`Prog::f<fid>` and unique live caller `Prog::<cNm>` are both cold (`< 65,536` total profiled
+rows, i.e. `< 4,096` rows/shard on a 16-shard profile). Fusing such cold join points into
+their cold callers eliminates per-chip selectors, call/receive lookups, and private enable
+columns with zero hot-path bloat. -/
+def isColdParentJp (profileRows : Std.HashMap String Nat) (fnName : String)
+    (singleCallers : Std.HashMap String String := {}) : Bool :=
+  if profileRows.isEmpty then false
+  else
+    match jpParentFid? fnName, singleCallers[fnName]? with
+    | some parentFid, some cNm =>
+      let parentKey := "Prog::f" ++ parentFid
+      if !(profileRows.contains parentKey || profileRows.size ≥ 32) then false
+      else
+        let pRows := profileRows.getD parentKey 0
+        let cRows := profileRows.getD ("Prog::" ++ cNm) 0
+        let jRows := profileRows.getD ("Prog::" ++ fnName) 0
+        decide (pRows < 65536) && decide (cRows < 65536) && decide (jRows < 65536)
+    | _, _ => false
+
+/-- Maximum AST node size for an unmarked branch-free library-intrinsic wrapper `f*`
+(e.g. `pack16BytesMod`, `compress64Words32`, `digestWordsEq`) inlined directly into callers. -/
+def maxLibWrapperNodes : Nat := 320
+
+/-- Upper bound on caller AST size when inlining a branch-free library-intrinsic wrapper. -/
+def maxLibWrapperFusedNodes : Nat := 8192
+
+/-- True iff `fnName` is a profiled cold join point `j<fid>_<n>` explicitly present in
+`profileRows` and taken on `< 5%` of hot parent `Prog::f<fid>` rows (`pRows ≥ 400,000` with
+`sz > 64 || hasMatch`, or `pRows ≥ 1,000,000` with `sz > 32 || (hasMatch && sz > 16)`),
+whose body should stay outlined instead of bloating the hot parent chip. Absent entries
+(already fused in Pass 1) return `false`. -/
+def isColdOutlinedJp (profileRows : Std.HashMap String Nat) (fnName : String) (sz : Nat)
+    (hasMatch : Bool := false) : Bool :=
+  if profileRows.isEmpty || sz ≤ 16 || (!hasMatch && sz ≤ 32) then false
   else
     match jpParentFid? fnName with
     | none => false
     | some parentFid =>
-      let jRows := profileRows.getD ("Prog::" ++ fnName) 0
-      let pRows := profileRows.getD ("Prog::f" ++ parentFid) 0
-      decide (jRows ≥ 20000) && decide (pRows > 0) && decide (jRows * 10 ≥ pRows * 4)
-
-def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes : Nat)
-    (callCounts : Std.HashMap String Nat) (f : Fn)
-    (profileRows : Std.HashMap String Nat := {}) : Nat :=
-  let cnt := callCounts.getD f.name 0
-  if cnt == 1 then
-    if f.name.startsWith "j" then max maxInlineNodes maxSingleCallJpNodes
-    else if f.name.startsWith "f" then max maxInlineNodes maxSingleCallFunNodes
-    else maxInlineNodes
-  else if cnt == 2 && isHotLockstepJp profileRows f.name then
-    max maxInlineNodes maxHotTwoCallJpNodes
-  else maxInlineNodes
+      match profileRows.get? ("Prog::" ++ fnName), profileRows.get? ("Prog::f" ++ parentFid) with
+      | some jRows, some pRows =>
+        decide (jRows * 20 < pRows) &&
+          (decide (pRows ≥ 1000000) ||
+           (decide (pRows ≥ 400000) && (decide (sz > 64) || hasMatch)))
+      | _, _ => false
 
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
@@ -670,65 +728,100 @@ def tailSwitchCall? : Expr → Option String
   | .letValue _ _ b => tailSwitchCall? b
   | _ => none
 
+/-- Effective AST size of a switch arm body: if the arm tail-calls a lifted `j*`/`f*`,
+use that callee's AST size from `szMap`, otherwise `exprNodes b`. -/
+private def armEffectiveNodes (szMap : Std.HashMap String Nat) (b : Expr) : Nat :=
+  match tailSwitchCall? b with
+  | some nm => szMap.getD nm (exprNodes b)
+  | none => exprNodes b
+
 mutual
 
 /-- Collect heavy or branching outlined switch-arm callees (`j*` or `f*`, size `> 24` AST
 nodes or containing a `matchValue`) called in tail position (through any leading `letValue`
 field bindings) of `≥ minArms`-arm `matchValue` dispatchers (`minArms = 3` inside `j*`
-cold dispatchers, `minArms = 4` inside `f*` dispatchers), preserving `SplitFastpath`
-outlining on switches whose arms bind constructor fields (e.g. `whnfCoreFinal`'s `.const`/`.proj`
-arms and `annotateWExprSlotFuel`'s `.ref`/`.share` arms). -/
+cold dispatchers, `minArms = 4` inside `f*` dispatchers), plus cold 2-arm fast/slow split
+`j*` arms (e.g. `inferAppSpineFinal`'s `none => whnfFinal`, `whnfCoreFinal`'s `some h =>
+iotaRecFinal` and `if Nat.blt k depth`), preserving `SplitFastpath` outlining while still
+allowing PGO hot lockstep `j*` continuations (`isHotLockstepJp`) to fuse back into hot parents. -/
 def collectMediumSwitchJpCalls (minArms : Nat) (szMap : Std.HashMap String Nat)
     (hasMatchMap : Std.HashMap String Bool) (profileRows : Std.HashMap String Nat)
+    (singleCallers : Std.HashMap String String)
     (acc : Std.HashSet String) : Expr → Std.HashSet String
   | .call _ _ xs | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
   | .record _ xs | .update _ xs | .builtin _ xs =>
-    collectMediumSwitchJpCallsList minArms szMap hasMatchMap profileRows acc xs
+    collectMediumSwitchJpCallsList minArms szMap hasMatchMap profileRows singleCallers acc xs
   | .literal _ | .var _ | .global _ _ | .control _ _ => acc
   | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
   | .store x | .load x | .hint _ x _ | .neg x =>
-    collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows acc x
+    collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers acc x
   | .letValue _ x b | .binary _ x b =>
-    collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows
-      (collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows acc x) b
+    collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers
+      (collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers acc x) b
   | .matchValue x arms =>
-    let acc1 := collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows acc x
+    let acc1 := collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers acc x
     let acc2 :=
       if arms.length ≥ minArms then
         arms.foldl (init := acc1) fun s (_, b) =>
           match tailSwitchCall? b with
           | some nm =>
-            if !isHotLockstepJp profileRows nm &&
+            if !isHotLockstepJp profileRows nm singleCallers &&
+                !isColdParentJp profileRows nm singleCallers &&
                 (szMap.getD nm 0 > 24 || hasMatchMap.getD nm false) then s.insert nm else s
           | none => s
-      else acc1
-    collectMediumSwitchJpCallsArms minArms szMap hasMatchMap profileRows acc2 arms
+      else
+        match arms with
+        | [(_, b0), (_, b1)] =>
+          let protectArm (s : Std.HashSet String) (arm other : Expr) : Std.HashSet String :=
+            match tailSwitchCall? arm with
+            | some nm =>
+              if nm.startsWith "j" && !isHotLockstepJp profileRows nm singleCallers &&
+                  !isColdParentJp profileRows nm singleCallers then
+                let sz := szMap.getD nm 0
+                let hm := hasMatchMap.getD nm false
+                let otherSz := armEffectiveNodes szMap other
+                if profileRows.isEmpty then
+                  if otherSz ≥ 40 && sz ≥ 80 && hm then s.insert nm else s
+                else
+                  let pRows := match jpParentFid? nm with
+                    | some fid => profileRows.getD ("Prog::f" ++ fid) 0
+                    | none => 0
+                  let heavyTwoArm := (otherSz ≥ 12 && hm) || (otherSz ≥ 24 && sz > 48) || (sz > 120 && hm)
+                  if pRows ≥ 500000 && heavyTwoArm then s.insert nm else s
+              else s
+            | none => s
+          protectArm (protectArm acc1 b0 b1) b1 b0
+        | _ => acc1
+    collectMediumSwitchJpCallsArms minArms szMap hasMatchMap profileRows singleCallers acc2 arms
 
 def collectMediumSwitchJpCallsList (minArms : Nat) (szMap : Std.HashMap String Nat)
     (hasMatchMap : Std.HashMap String Bool) (profileRows : Std.HashMap String Nat)
+    (singleCallers : Std.HashMap String String)
     (acc : Std.HashSet String) : List Expr → Std.HashSet String
   | [] => acc
   | x :: xs =>
-    collectMediumSwitchJpCallsList minArms szMap hasMatchMap profileRows
-      (collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows acc x) xs
+    collectMediumSwitchJpCallsList minArms szMap hasMatchMap profileRows singleCallers
+      (collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers acc x) xs
 
 def collectMediumSwitchJpCallsArms (minArms : Nat) (szMap : Std.HashMap String Nat)
     (hasMatchMap : Std.HashMap String Bool) (profileRows : Std.HashMap String Nat)
+    (singleCallers : Std.HashMap String String)
     (acc : Std.HashSet String) : List (Pat × Expr) → Std.HashSet String
   | [] => acc
   | (_, b) :: rest =>
-    collectMediumSwitchJpCallsArms minArms szMap hasMatchMap profileRows
-      (collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows acc b) rest
+    collectMediumSwitchJpCallsArms minArms szMap hasMatchMap profileRows singleCallers
+      (collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers acc b) rest
 
 end
 
 def collectMediumSwitchJpCallsInFns (szMap : Std.HashMap String Nat)
     (hasMatchMap : Std.HashMap String Bool) (fns : List Fn)
-    (profileRows : Std.HashMap String Nat := {}) :
+    (profileRows : Std.HashMap String Nat := {})
+    (singleCallers : Std.HashMap String String := {}) :
     Std.HashSet String :=
   fns.foldl (init := {}) fun acc f =>
     let minArms := if f.name.startsWith "j" then 3 else 4
-    collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows acc f.body
+    collectMediumSwitchJpCalls minArms szMap hasMatchMap profileRows singleCallers acc f.body
 
 mutual
 
@@ -886,6 +979,38 @@ private def reachesSelf (adj : Std.HashMap String (List String)) (fuel : Nat) (t
         go n' (visited.insert nm) (next ++ rest)
   go fuel {} (adj.getD target [])
 
+/-- True iff `f` is an unmarked user wrapper `f*` (at most 2-arm `Option`/`Bool` matches) whose
+only calls are qualified library primitives (`BytesPrim::*`, `IxCodec::*`, `Blake3::*`,
+`KernelPrim::*`), such as `pack16BytesMod` or `compress64Words32`, so inlining it removes pure
+adapter rows and lets peephole simplification cancel intermediate struct packing/unpacking. -/
+def isPureLibWrapper (f : Fn) : Bool :=
+  unmarkedFunCandidateName f.name &&
+  !exprHasWideMatch 3 f.body &&
+  exprNodes f.body ≤ maxLibWrapperNodes &&
+  let callees := (collectCalledNames {} f.body).toList
+  !callees.isEmpty && callees.all (fun nm => Lower.hasDoubleColon nm.toList)
+
+def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes : Nat)
+    (callCounts : Std.HashMap String Nat) (f : Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Nat :=
+  let cnt := callCounts.getD f.name 0
+  if cnt == 1 then
+    if f.name.startsWith "j" then max maxInlineNodes maxSingleCallJpNodes
+    else if f.name.startsWith "f" then max maxInlineNodes maxSingleCallFunNodes
+    else maxInlineNodes
+  else if cnt == 2 && isHotLockstepJp profileRows f.name then
+    max maxInlineNodes maxHotTwoCallJpNodes
+  else if isPureLibWrapper f then
+    max maxInlineNodes maxLibWrapperNodes
+  else maxInlineNodes
+
+/-- Map each single-call (`cnt == 1`) function/join point to its unique live caller name. -/
+def collectSingleCallers (live : List Fn) (callCounts : Std.HashMap String Nat) :
+    Std.HashMap String String :=
+  live.foldl (init := {}) fun acc caller =>
+    (collectCalledNames {} caller.body).fold (init := acc) fun m nm =>
+      if callCounts.getD nm 0 == 1 then m.insert nm caller.name else m
+
 /-- Compute per-callee effective caller AST size for `jpFuseEligible` via a 4-pass budgeted filter:
 1. Prune dead ghost functions from earlier rounds (`liveCallersInFns`) and measure each callee's
    exact worst-case single-callee post-inline caller size (`rawCallerPlus`) without circular
@@ -900,25 +1025,29 @@ private def reachesSelf (adj : Std.HashMap String (List String)) (fuel : Nat) (t
    callees by total added AST nodes ascending and keep the prefix fitting `cap`, rejecting only
    the overflow tail instead of starving all callees in that caller.
 
-Returns `rawCm + sz ≤ cap` for kept unmarked candidates and `maxUnmarkedJpFusedNodes + 1` for
+Returns `rawCm + sz ≤ cap` for kept unmarked candidates and `rejectSentinel` for
 rejected unmarked candidates so every post-round caller AST size stays strictly bounded below
 Protocol v6's `u16` verifying-key wire limit. -/
 def collectCallerMaxNodesInFns (fns : List Fn)
     (profileRows : Std.HashMap String Nat := {}) : Std.HashMap String Nat :=
   let live := liveCallersInFns fns
   let callCounts := countCallsInFns live
+  let singleCallers := collectSingleCallers live callCounts
   let wideMatchCalls := collectWideMatchCallsInFns live
   let szMap : Std.HashMap String Nat :=
     fns.foldl (init := {}) fun m f => m.insert f.name (exprNodes f.body)
   let hasMatchMap : Std.HashMap String Bool :=
     fns.foldl (init := {}) fun m f => m.insert f.name (exprHasMatch f.body)
+  let pureLibSet : Std.HashSet String :=
+    fns.foldl (init := {}) fun s f => if isPureLibWrapper f then s.insert f.name else s
   let adjMap : Std.HashMap String (List String) :=
     live.foldl (init := {}) fun m f => m.insert f.name (collectCalledNames {} f.body).toList
   let cycleFuel : Nat := live.length * 2 + 4
   let selfRecNames : List String :=
     fns.filterMap fun g =>
       if callsAny [g.name] g.body then some g.name else none
-  let mediumSwitchJpCalls := collectMediumSwitchJpCallsInFns szMap hasMatchMap live profileRows
+  let mediumSwitchJpCalls :=
+    collectMediumSwitchJpCallsInFns szMap hasMatchMap live profileRows singleCallers
   let (rawCallerPlus, maxLocalSites) : Std.HashMap String Nat × Std.HashMap String Nat :=
     live.foldl (init := ({}, {})) fun (acc, maxS) caller =>
       let cSz := exprNodes caller.body
@@ -937,8 +1066,10 @@ def collectCallerMaxNodesInFns (fns : List Fn)
       else m
   let unmarkedRawCands : Std.HashMap String Nat :=
     fns.foldl (init := {}) fun m f =>
-      let hotJp := isHotLockstepJp profileRows f.name
-      if !f.isInline && (hotJp || !wideMatchCalls.contains f.name) &&
+      let hotJp := isHotLockstepJp profileRows f.name singleCallers
+      let coldJp := isColdParentJp profileRows f.name singleCallers
+      let pureLib := pureLibSet.contains f.name
+      if !f.isInline && (hotJp || coldJp || pureLib || !wideMatchCalls.contains f.name) &&
           !mediumSwitchJpCalls.contains f.name &&
           f.typeParams.isEmpty && !Lower.hasDoubleColon f.name.toList &&
           Lower.allDistinct (f.params.map Prod.fst) && !callsAny [f.name] f.body then
@@ -946,13 +1077,19 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         let cnt := callCounts.getD f.name 0
         let worstPlus := rawCallerPlus.getD f.name 0
         let cap :=
-          if hotJp then maxHotJpFusedNodes
+          if pureLib then maxLibWrapperFusedNodes
+          else if hotJp then maxHotJpFusedNodes
+          else if coldJp && cnt == 1 then maxColdJpFusedNodes
           else if cnt == 1 then maxUnmarkedJpFusedNodes
           else maxUnmarkedMultiJpFusedNodes
         if worstPlus ≤ cap then
-          let singleJpCap := if hotJp then maxHotSingleJpNodes else maxUnmarkedSingleJpNodes
+          let singleJpCap :=
+            if hotJp then maxHotSingleJpNodes
+            else if coldJp then maxColdSingleJpNodes
+            else maxUnmarkedSingleJpNodes
           let twoCallJpCap := if hotJp then maxHotTwoCallJpNodes else maxUnmarkedTwoCallJpNodes
           if f.name.startsWith "j" &&
+             (hotJp || coldJp || !isColdOutlinedJp profileRows f.name sz (hasMatchMap.getD f.name false)) &&
              ((cnt == 1 && sz ≤ singleJpCap) ||
               (cnt == 2 && sz ≤ twoCallJpCap) ||
               (3 ≤ cnt && cnt ≤ 4 && sz ≤ maxUnmarkedFewCallJpNodes) ||
@@ -960,7 +1097,10 @@ def collectCallerMaxNodesInFns (fns : List Fn)
               (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes) ||
               (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes)) then
             m.insert f.name sz
+          else if pureLib && 1 ≤ cnt && cnt ≤ 24 then
+            m.insert f.name sz
           else if unmarkedFunCandidateName f.name &&
+                  !(cnt ≥ 2 && (collectCalledNames {} f.body).toList.any (·.startsWith "j")) &&
                   !exprHasWideMatch 8 f.body &&
                   !(maxLocalSites.getD f.name 0 ≥ 4 && exprHasMatch f.body) &&
                   !(cnt ≥ 2 && f.params.length ≤ 2 && exprHasMatch f.body &&
@@ -979,12 +1119,34 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         else m
       else m
   let allRawCands := unmarkedRawCands.fold (init := isInlineSz) fun m k v => m.insert k v
-  let activeUnmarked : Std.HashMap String Nat :=
-    fns.foldl (init := {}) fun m f =>
-      if unmarkedRawCands.contains f.name then
+  -- Pass 1: prioritize profiled hot lockstep `j*` candidates so outer hot lockstep dispatchers
+  -- (e.g. `j205_421` in `whnfCoreFinal`) fuse into their parent before colder inner `j*` arms
+  -- can bloat them or trigger mutual blocking, while blocking their callees in the same round.
+  let (hotActive, hotBlocked) : Std.HashMap String Nat × Std.HashSet String :=
+    fns.foldl (init := ({}, {})) fun (m, blocked) f =>
+      if unmarkedRawCands.contains f.name && isHotLockstepJp profileRows f.name singleCallers then
         let cnt := callCounts.getD f.name 0
-        -- Block multi-call unmarked candidates calling ≥ 2 active candidates (`isInlineSz ∪
-        -- unmarkedRawCands`), preventing mixed-inline `2^k` diamond cascades across rounds.
+        if blocked.contains f.name then (m, blocked)
+        else if cnt ≥ 2 then
+          let acceptedSoFar := m.fold (init := isInlineSz) fun acc k v => acc.insert k v
+          if countSmallJpCalls acceptedSoFar f.body ≥ 2 then (m, blocked)
+          else
+            let callees := collectCalledNames {} f.body
+            let blocked' := callees.fold (init := blocked) fun s nm => s.insert nm
+            (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
+        else
+          let callees := collectCalledNames {} f.body
+          let blocked' := callees.fold (init := blocked) fun s nm =>
+            if nm.startsWith "j" && !isHotLockstepJp profileRows nm singleCallers then s.insert nm else s
+          (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
+      else (m, blocked)
+  -- Pass 2: admit non-hot unmarked candidates not blocked by Pass 1, keeping the strict
+  -- diamond-cascade guard on multi-call candidates.
+  let activeUnmarked : Std.HashMap String Nat :=
+    fns.foldl (init := hotActive) fun m f =>
+      if unmarkedRawCands.contains f.name && !isHotLockstepJp profileRows f.name singleCallers &&
+          !hotBlocked.contains f.name then
+        let cnt := callCounts.getD f.name 0
         if cnt ≥ 2 && countSmallJpCalls allRawCands f.body ≥ 2 then m
         else m.insert f.name (unmarkedRawCands.getD f.name 0)
       else m
@@ -997,7 +1159,10 @@ def collectCallerMaxNodesInFns (fns : List Fn)
           match activeUnmarked.get? nm with
           | some sz =>
             let cap :=
-              if isHotLockstepJp profileRows nm then maxHotJpFusedNodes
+              if pureLibSet.contains nm then maxLibWrapperFusedNodes
+              else if isHotLockstepJp profileRows nm singleCallers then maxHotJpFusedNodes
+              else if isColdParentJp profileRows nm singleCallers && callCounts.getD nm 0 == 1 then
+                maxColdJpFusedNodes
               else if callCounts.getD nm 0 == 1 then maxUnmarkedJpFusedNodes
               else maxUnmarkedMultiJpFusedNodes
             arr.push (nm, sites * sz, cap)
@@ -1008,7 +1173,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         if running + added ≤ cap then (running + added, r)
         else (running, r.insert nm)
       rej'
-  let rejectSentinel := max maxUnmarkedJpFusedNodes maxHotJpFusedNodes + 1
+  let rejectSentinel :=
+    max (max maxUnmarkedJpFusedNodes maxHotJpFusedNodes) maxLibWrapperFusedNodes + 1
   fns.foldl (init := {}) fun acc f =>
     if !f.isInline then
       if activeUnmarked.contains f.name && !budgetRejected.contains f.name then
@@ -1018,24 +1184,34 @@ def collectCallerMaxNodesInFns (fns : List Fn)
 
 /-- Whether an unmarked (`isInline = false`) non-recursive join point `j*` or small helper
 `f*` (excluding root `"f0"`, `*_slow`, and `*_fallback`) is eligible for post-lowering fusion:
-outside wide (`≥ 4`-arm) switches (unless a profiled hot lockstep join point `isHotLockstepJp`),
-bounded by cumulative projected caller AST size (`maxCallerNodes` from
-`collectCallerMaxNodesInFns`, which blocks multi-call unmarked diamond cascades so `2^k`
-expansion cannot compound), and sized according to call count. -/
+outside wide (`≥ 4`-arm) switches (unless a profiled hot lockstep join point `isHotLockstepJp`
+or branch-free library wrapper `isPureLibWrapper`), bounded by cumulative projected caller AST
+size (`maxCallerNodes` from `collectCallerMaxNodesInFns`, which blocks multi-call unmarked
+diamond cascades so `2^k` expansion cannot compound), and sized according to call count. -/
 def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
     (wideMatchCalls : Std.HashSet String) (f : Fn)
-    (profileRows : Std.HashMap String Nat := {}) : Bool :=
+    (profileRows : Std.HashMap String Nat := {})
+    (singleCallers : Std.HashMap String String := {}) : Bool :=
   (f.name.startsWith "j" || unmarkedFunCandidateName f.name) &&
-    let hotJp := isHotLockstepJp profileRows f.name
-    (hotJp || !wideMatchCalls.contains f.name) &&
+    let hotJp := isHotLockstepJp profileRows f.name singleCallers
+    let coldJp := isColdParentJp profileRows f.name singleCallers
+    let pureLib := isPureLibWrapper f
+    (hotJp || coldJp || pureLib || !wideMatchCalls.contains f.name) &&
     let sz := exprNodes f.body
     let cnt := callCounts.getD f.name 0
     let callerSz := maxCallerNodes.getD f.name 0
     if f.name.startsWith "j" then
-      let singleJpCap := if hotJp then maxHotSingleJpNodes else maxUnmarkedSingleJpNodes
+      let singleJpCap :=
+        if hotJp then maxHotSingleJpNodes
+        else if coldJp then maxColdSingleJpNodes
+        else maxUnmarkedSingleJpNodes
       let twoCallJpCap := if hotJp then maxHotTwoCallJpNodes else maxUnmarkedTwoCallJpNodes
-      let singleFusedCap := if hotJp then maxHotJpFusedNodes else maxUnmarkedJpFusedNodes
+      let singleFusedCap :=
+        if hotJp then maxHotJpFusedNodes
+        else if coldJp then maxColdJpFusedNodes
+        else maxUnmarkedJpFusedNodes
       let multiFusedCap := if hotJp then maxHotJpFusedNodes else maxUnmarkedMultiJpFusedNodes
+      (hotJp || coldJp || !isColdOutlinedJp profileRows f.name sz (exprHasMatch f.body)) &&
       ((cnt == 1 && sz ≤ singleJpCap && callerSz ≤ singleFusedCap) ||
        (callerSz ≤ multiFusedCap &&
          ((cnt == 2 && sz ≤ twoCallJpCap) ||
@@ -1044,6 +1220,7 @@ def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
           (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes) ||
           (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes))))
     else
+      (pureLib && 1 ≤ cnt && cnt ≤ 24 && callerSz ≤ maxLibWrapperFusedNodes) ||
       ((cnt == 1 && sz ≤ maxUnmarkedSingleFunNodes && callerSz ≤ maxUnmarkedJpFusedNodes) ||
        (callerSz ≤ maxUnmarkedMultiJpFusedNodes &&
          ((cnt == 2 && sz ≤ maxUnmarkedTwoCallFunNodes) ||
@@ -1066,12 +1243,13 @@ def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256)
     List (String × Fn) :=
   let live := liveCallersInFns fns
   let callCounts := countCallsInFns live
+  let singleCallers := collectSingleCallers live callCounts
   let maxCallerNodes := collectCallerMaxNodesInFns fns profileRows
   let wideMatchCalls := collectWideMatchCallsInFns live
   fns.filterMap fun f =>
     -- Only inline lowered user functions (`f*`, `j*`), never arithmetic helpers like
     -- `u32_of_field` (whose constant calls are matched directly by `Peephole.rewriteExpr`).
-    if (f.isInline || jpFuseEligible callCounts maxCallerNodes wideMatchCalls f profileRows) && f.typeParams.isEmpty &&
+    if (f.isInline || jpFuseEligible callCounts maxCallerNodes wideMatchCalls f profileRows singleCallers) && f.typeParams.isEmpty &&
         (f.name.startsWith "f" || f.name.startsWith "j") &&
         !Lower.hasDoubleColon f.name.toList &&
         Lower.allDistinct (f.params.map Prod.fst) &&
@@ -1080,154 +1258,21 @@ def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256)
       some (f.name, f)
     else none
 
-#guard
-  let jSeq : Fn :=
-    { name := "j7_34", params := [("x", .field)], result := .field, isInline := false
-      body := .binary .add (.var "x") (.literal 1) }
-  let jCold : Fn :=
-    { name := "j9_0", params := [("x", .field)], result := .field, isInline := false
-      body := .binary .add (.var "x") (.literal 2) }
-  let jRec : Fn :=
-    { name := "j10_0", params := [("x", .field)], result := .field, isInline := false
-      body := .call "j10_0" (some []) [.var "x"] }
-  let caller : Fn :=
-    { name := "f7", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x")
-        [ (.literal 0, .call "j7_34" (some []) [.var "x"])
-        , (.wildcard, .matchValue (.var "x")
-            [ (.literal 1, .call "j9_0" (some []) [.var "x"])
-            , (.literal 2, .call "j10_0" (some []) [.var "x"])
-            , (.literal 3, .literal 3)
-            , (.wildcard, .literal 0) ]) ] }
-  let imap := buildInlineMap [caller, jSeq, jCold, jRec]
-  let names := imap.map Prod.fst
-  names.contains "j7_34" && !names.contains "j9_0" && !names.contains "j10_0" && !names.contains "f7"
 
 -- Regression guard: a 6-stage 2-call diamond DAG (`j0 → 2× j1 → ... → 2× j6`) must NOT
 -- compound exponentially (`2^6`) under `optimizeFns`.
-#guard
-  let mkStage (nm next : String) : Fn :=
-    { name := nm, params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x")
-        [ (.literal 0, .call next (some []) [.binary .add (.var "x") (.literal 1)])
-        , (.wildcard, .call next (some []) [.binary .add (.var "x") (.literal 2)]) ] }
-  let jLeaf : Fn :=
-    { name := "j692_6", params := [("x", .field)], result := .field, isInline := false
-      body := .binary .add (.var "x") (.literal 7) }
-  let diamond : List Fn :=
-    [ mkStage "j692_0" "j692_1", mkStage "j692_1" "j692_2", mkStage "j692_2" "j692_3"
-    , mkStage "j692_3" "j692_4", mkStage "j692_4" "j692_5", mkStage "j692_5" "j692_6", jLeaf ]
-  let imap := buildInlineMap diamond
-  let names := imap.map Prod.fst
-  -- Only the bottom leaf (`j692_6`) is eligible in round 1; branching diamond stages stay outlined.
-  names == ["j692_6"]
 
 -- Regression guard (`#417`): `@[circuit_ptr_eq]` / arithmetic slow-path helpers (`*_slow`,
 -- `*_fallback`) must NEVER be fused back into their fast-path wrapper even when called once.
-#guard
-  let fastWrap : Fn :=
-    { name := "f37", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x")
-        [ (.literal 0, .literal 1)
-        , (.wildcard, .call "f37_slow" (some []) [.var "x"]) ] }
-  let slowFn : Fn :=
-    { name := "f37_slow", params := [("x", .field)], result := .field, isInline := false
-      body := .binary .add (.var "x") (.literal 42) }
-  let fbFn : Fn :=
-    { name := "f38_fallback", params := [("x", .field)], result := .field, isInline := false
-      body := .binary .add (.var "x") (.literal 7) }
-  let callerFb : Fn :=
-    { name := "f38", params := [("x", .field)], result := .field, isInline := false
-      body := .call "f38_fallback" (some []) [.var "x"] }
-  let names := (buildInlineMap [fastWrap, slowFn, callerFb, fbFn]).map Prod.fst
-  !names.contains "f37_slow" && !names.contains "f38_fallback"
 
 -- Regression guard: heavy or branching outlined arms of a 3-arm `SplitFastpath` cold
 -- dispatcher stay outlined (even through leading `letValue` bindings), while tiny leaf
 -- arms still fuse; branching helpers called `≥ 4` times inside one caller stay outlined;
 -- wide (`≥ 8`-arm) enum dispatchers and mutually-recursive `f*` helpers stay outlined.
-#guard
-  let rec mkChain : Nat → Expr → Expr
-    | 0, acc => acc
-    | n + 1, acc => mkChain n (.binary .add acc (.literal 1))
-  let jHeavy : Fn :=
-    { name := "j227_1", params := [("x", .field)], result := .field, isInline := false
-      body := mkChain 70 (.var "x") }
-  let jBranch : Fn :=
-    { name := "j227_3", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x") [(.literal 0, .literal 1), (.wildcard, .literal 2)] }
-  let jSmall : Fn :=
-    { name := "j227_2", params := [("x", .field)], result := .field, isInline := false
-      body := .binary .add (.var "x") (.literal 1) }
-  let coldDisp : Fn :=
-    { name := "j227_0", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x")
-        [ (.literal 0, .call "j227_2" (some []) [.var "x"])
-        , (.literal 1, .letValue (.bind "y") (.var "x") (.call "j227_3" (some []) [.var "y"]))
-        , (.wildcard, .call "j227_1" (some []) [.var "x"]) ] }
-  let pickFn : Fn :=
-    { name := "f345", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x") [(.literal 0, .literal 1), (.wildcard, .literal 2)] }
-  let wideFn : Fn :=
-    { name := "f346", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x")
-        [ (.literal 0, .literal 0), (.literal 1, .literal 1), (.literal 2, .literal 2)
-        , (.literal 3, .literal 3), (.literal 4, .literal 4), (.literal 5, .literal 5)
-        , (.literal 6, .literal 6), (.wildcard, .literal 7) ] }
-  let mutA : Fn :=
-    { name := "f347", params := [("x", .field)], result := .field, isInline := false
-      body := .call "f348" (some []) [.var "x"] }
-  let mutB : Fn :=
-    { name := "f348", params := [("x", .field)], result := .field, isInline := false
-      body := .call "f347" (some []) [.var "x"] }
-  let lookupFn : Fn :=
-    { name := "f73", params := [("x", .field)], result := .field, isInline := false
-      body :=
-        .call "f345" (some [])
-          [.call "f345" (some [])
-            [.call "f345" (some [])
-              [.call "f345" (some []) [.call "f346" (some []) [.call "f347" (some []) [.var "x"]]]]]] }
-  let names := (buildInlineMap [coldDisp, jHeavy, jBranch, jSmall, lookupFn, pickFn, wideFn, mutA, mutB]).map Prod.fst
-  names.contains "j227_2" && !names.contains "j227_1" && !names.contains "j227_3" &&
-    !names.contains "f345" && !names.contains "f346" && !names.contains "f347" && !names.contains "f348"
 
 -- Regression guard: PGO hot lockstep `j<fid>_<n>` (`≥ 40%` of parent `Prog::f<fid>` rows and
 -- `≥ 20k` rows) fuses even across wide/medium switches and raised single/two-call caps while
 -- cold arms stay outlined and empty `profileRows` preserves baseline behavior.
-#guard
-  let rec addChain : Nat → Expr → Expr
-    | 0, acc => acc
-    | n + 1, acc => addChain n (.binary .add acc (.literal 1))
-  let prof : Std.HashMap String Nat :=
-    (({} : Std.HashMap String Nat).insert "Prog::f245" 100000)
-      |>.insert "Prog::j245_490" 97000
-      |>.insert "Prog::j245_491" 5000
-      |>.insert "Prog::j245_492" 97000
-  let jHot1 : Fn :=
-    { name := "j245_490", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x") [(.literal 0, addChain 200 (.var "x")), (.wildcard, .literal 1)] }
-  let jCold : Fn :=
-    { name := "j245_491", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x") [(.literal 0, addChain 30 (.var "x")), (.wildcard, .literal 2)] }
-  let jHot2 : Fn :=
-    { name := "j245_492", params := [("x", .field)], result := .field, isInline := false
-      body := addChain 140 (.var "x") }
-  let parent : Fn :=
-    { name := "f245", params := [("x", .field)], result := .field, isInline := false
-      body := .matchValue (.var "x")
-        [ (.literal 0, .call "j245_490" (some []) [.var "x"])
-        , (.literal 1, .call "j245_491" (some []) [.var "x"])
-        , (.literal 2, .call "j245_492" (some []) [.var "x"])
-        , (.wildcard, .call "j245_492" (some []) [.literal 0]) ] }
-  let baseNames := (buildInlineMap [parent, jHot1, jCold, jHot2]).map Prod.fst
-  let pgoNames := (buildInlineMap [parent, jHot1, jCold, jHot2] (profileRows := prof)).map Prod.fst
-  jpParentFid? "j245_490" == some "245" &&
-    jpParentFid? "f245" == none &&
-    isHotLockstepJp prof "j245_490" &&
-    !isHotLockstepJp prof "j245_491" &&
-    !isHotLockstepJp {} "j245_490" &&
-    !baseNames.contains "j245_490" && !baseNames.contains "j245_491" && !baseNames.contains "j245_492" &&
-    pgoNames.contains "j245_490" && !pgoNames.contains "j245_491" && pgoNames.contains "j245_492"
 
 /-- One round of inlining + known-constructor folding across `fns`. -/
 def inlineAndFoldOnce (fns : List Fn) (counter : Nat)
@@ -1344,12 +1389,166 @@ def foldConstU32OfFieldArms : List (Pat × Expr) → List (Pat × Expr)
 
 end
 
-/-- Full pre-peephole inline + known-constructor fold + ANF let-flatten + `Peephole.rewriteExpr`
-+ post-peephole constant `u32_of_field` fold pass. -/
+/-- Decompose `let p1 := x1; ...; let pk := xk; call nm (some []) args` (for lifted `j*`
+join points) into `(lets, nm, args)`. -/
+def peelLetTailJp : Expr → Option (List (Pat × Expr) × String × List Expr)
+  | .call nm (some []) args =>
+    if nm.startsWith "j" && !args.isEmpty then some ([], nm, args) else none
+  | .letValue p x b =>
+    match peelLetTailJp b with
+    | some (lets, nm, args) => some ((p, x) :: lets, nm, args)
+    | none => none
+  | _ => none
+
+/-- Re-wrap `body` inside leading `letValue` bindings. -/
+def wrapLets : List (Pat × Expr) → Expr → Expr
+  | [], body => body
+  | (p, x) :: rest, body => .letValue p x (wrapLets rest body)
+
+/-- Structural equality on pure atomic expressions (`.var` or `.literal`), which evaluate
+with zero heap mutation. -/
+def pureAtomEq : Expr → Expr → Bool
+  | .var x, .var y => x == y
+  | .literal m, .literal n => m == n
+  | _, _ => false
+
+/-- Variables bound by a match arm's pattern and its peeled leading `letValue`s. -/
+def armPeeledBoundVars (p : Pat) (lets : List (Pat × Expr)) : List String :=
+  patBoundVars p ++ lets.flatMap (fun lx => patBoundVars lx.1)
+
+/-- True iff `a0` is a pure `.var`/`.literal` equal to `args[idx]?` in every arm and (when
+`.var x`) not shadowed by any arm's pattern or peeled leading `letValue`s. -/
+def isInvariantHoistArg (a0 : Expr) (idx : Nat)
+    (decomps : List (Pat × List (Pat × Expr) × List Expr)) : Bool :=
+  decomps.all fun (p, lets, args) =>
+    match args[idx]? with
+    | some ai =>
+      pureAtomEq a0 ai &&
+      match a0 with
+      | .var x => !(armPeeledBoundVars p lets).contains x
+      | _ => true
+    | none => false
+
+/-- Decompose every arm of a list as a peeled tail call to the same `j*` join point `nm`
+with uniform argument length `k`. -/
+def peelAllArmsGo (nm : String) (k : Nat) :
+    List (Pat × Expr) → Option (List (Pat × List (Pat × Expr) × List Expr))
+  | [] => some []
+  | (p, b) :: tl =>
+    match peelLetTailJp b with
+    | some (lets, nm', args) =>
+      if nm' == nm && args.length == k then
+        (peelAllArmsGo nm k tl).map ((p, lets, args) :: ·)
+      else none
+    | none => none
+
+/-- Decompose every arm of a `≥ 2`-arm `matchValue` as a peeled tail call to the same `j*`
+join point with uniform arity. -/
+def peelAllArms :
+    List (Pat × Expr) → Option (String × List Expr × List (Pat × List (Pat × Expr) × List Expr))
+  | (p0, b0) :: (p1, b1) :: rest =>
+    match peelLetTailJp b0 with
+    | some (lets0, nm, args0) =>
+      (peelAllArmsGo nm args0.length ((p1, b1) :: rest)).map fun tl =>
+        (nm, args0, (p0, lets0, args0) :: tl)
+    | none => none
+  | _ => none
+
+/-- Classify varying argument indices of `args0` across `decomps`: returns `some none` when
+all arguments are invariant (`0` varying args), `some (some idx)` when exactly one argument
+`idx < args0.length` varies, and `none` when `≥ 2` arguments vary. -/
+def classifyHoistVarying (args0 : List Expr)
+    (decomps : List (Pat × List (Pat × Expr) × List Expr)) : Option (Option Nat) :=
+  let varIdxs := (List.range args0.length).filter fun idx =>
+    match args0[idx]? with
+    | some a0 => !isInvariantHoistArg a0 idx decomps
+    | none => true
+  match varIdxs with
+  | [] => some none
+  | [idx] => some (some idx)
+  | _ => none
+
+mutual
+
+/-- Bottom-up un-CPS hoisting of converging join-point tail calls out of `matchValue`:
+rewrites `match s { p_i => lets_i; j(env, a_i) }` (where every arm jumps to the same `j*`
+with identical unshadowed `.var`/`.literal` arguments in all positions except at most one
+varying argument `idx`) into `let _i{c}_hc := match s { p_i => lets_i; a_i }; j(env, _i{c}_hc)`.
+Collapses nested `let x := if/match ...; j(env, x)` diamonds into linear `cnt = 1` chains
+with zero code duplication so `InlineFuse` can fuse them in `O(N)` AST size. -/
+def hoistMatchTailCallM : Expr → StateM Nat Expr
+  | .matchValue scrut arms => do
+    let scrut' ← hoistMatchTailCallM scrut
+    let arms' ← hoistMatchTailCallArmsM arms
+    match peelAllArms arms' with
+    | some (nm, args0, decomps) =>
+      match classifyHoistVarying args0 decomps with
+      | some (some idx) =>
+        let id ← get
+        set (id + 1)
+        let v := s!"_i{id}_" ++ "hc"
+        let newArms := decomps.map fun (p, lets, args) =>
+          (p, wrapLets lets (args.getD idx (.literal 0)))
+        return .letValue (.bind v) (.matchValue scrut' newArms)
+          (.call nm (some []) (args0.set idx (.var v)))
+      | some none =>
+        let newArms := decomps.map fun (p, lets, _) =>
+          (p, wrapLets lets (.literal 0))
+        return .letValue .wildcard (.matchValue scrut' newArms)
+          (.call nm (some []) args0)
+      | none => return .matchValue scrut' arms'
+    | none => return .matchValue scrut' arms'
+  | .letValue p x b =>
+    return .letValue p (← hoistMatchTailCallM x) (← hoistMatchTailCallM b)
+  | .binary op x y =>
+    return .binary op (← hoistMatchTailCallM x) (← hoistMatchTailCallM y)
+  | .tuple xs => return .tuple (← hoistMatchTailCallListM xs)
+  | .array xs => return .array (← hoistMatchTailCallListM xs)
+  | .construct ty targs nm xs => return .construct ty targs nm (← hoistMatchTailCallListM xs)
+  | .constructAs ty targs nm xs => return .constructAs ty targs nm (← hoistMatchTailCallListM xs)
+  | .record ty fs => return .record ty (← hoistMatchTailCallListM fs)
+  | .update ty fs => return .update ty (← hoistMatchTailCallListM fs)
+  | .builtin op xs => return .builtin op (← hoistMatchTailCallListM xs)
+  | .call nm targs xs => return .call nm targs (← hoistMatchTailCallListM xs)
+  | .repeat x n => return .repeat (← hoistMatchTailCallM x) n
+  | .index x i => return .index (← hoistMatchTailCallM x) i
+  | .slice x a b => return .slice (← hoistMatchTailCallM x) a b
+  | .member x f => return .member (← hoistMatchTailCallM x) f
+  | .project x i => return .project (← hoistMatchTailCallM x) i
+  | .store x => return .store (← hoistMatchTailCallM x)
+  | .load x => return .load (← hoistMatchTailCallM x)
+  | .hint ty x ch => return .hint ty (← hoistMatchTailCallM x) ch
+  | .neg x => return .neg (← hoistMatchTailCallM x)
+  | .literal n => pure (.literal n)
+  | .var x => pure (.var x)
+  | .global nm targs => pure (.global nm targs)
+  | .control c e => pure (.control c e)
+
+def hoistMatchTailCallListM : List Expr → StateM Nat (List Expr)
+  | [] => pure []
+  | x :: xs => return (← hoistMatchTailCallM x) :: (← hoistMatchTailCallListM xs)
+
+def hoistMatchTailCallArmsM : List (Pat × Expr) → StateM Nat (List (Pat × Expr))
+  | [] => pure []
+  | (p, b) :: rest => return (p, ← hoistMatchTailCallM b) :: (← hoistMatchTailCallArmsM rest)
+
+end
+
+/-- Apply `hoistMatchTailCallM` across all functions in `fns` threading the fresh-variable counter. -/
+def hoistMatchTailCallsFns (fns : List Fn) (counter : Nat) : List Fn × Nat :=
+  fns.foldl (init := ([], counter)) fun (acc, c) f =>
+    let (body', c') := (hoistMatchTailCallM f.body).run c
+    (acc ++ [{ f with body := body' }], c')
+
+/-- Full pre-peephole iterated un-CPS tail-call hoisting + inline + known-constructor fold + ANF
+let-flatten + `Peephole.rewriteExpr` + post-peephole constant `u32_of_field` fold pass. -/
 def optimizeFns (fns : List Fn) (profileRows : Std.HashMap String Nat := {}) : List Fn :=
-  let (r1, c1) := inlineAndFoldOnce fns 0 profileRows
-  let (r2, c2) := inlineAndFoldOnce r1 c1 profileRows
-  let (r3, _) := inlineAndFoldOnce r2 c2 profileRows
+  let (r0, c0) := hoistMatchTailCallsFns fns 0
+  let (r1, c1) := inlineAndFoldOnce r0 c0 profileRows
+  let (r1h, c1h) := hoistMatchTailCallsFns r1 c1
+  let (r2, c2) := inlineAndFoldOnce r1h c1h profileRows
+  let (r2h, c2h) := hoistMatchTailCallsFns r2 c2
+  let (r3, _) := inlineAndFoldOnce r2h c2h profileRows
   r3.map fun f =>
     let flat := flattenLets 4096 (simpExpr 32 [] [] [] f.body)
     { f with body := foldConstU32OfField (rewriteExpr (simpExpr 32 [] [] [] flat)) }

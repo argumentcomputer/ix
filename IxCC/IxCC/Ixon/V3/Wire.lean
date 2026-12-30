@@ -65,7 +65,7 @@ def countLimit : Nat := 4096
 hash-consed subexpressions in their sharing table. -/
 def sharingLimit : Nat := 16384
 
-def exprDepthLimit : Nat := 256
+def exprDepthLimit : Nat := 1024
 
 /-- Aggregate expanded universe constructors per constant (ix's bounded
 decoder charges succ chains by their length). -/
@@ -154,49 +154,71 @@ def ixonExprs (c : _root_.Ixon.Constant) : Array _root_.Ixon.Expr :=
       | .recr r => recr r
   | _ => #[]
 
-/-- Whether every expression in `roots`, with the shares of `sharing`
-expanded, is at most `limit` deep: an explicit post-order, each sharing entry's
-height memoized, so linear in the stored expressions; false on a sharing entry
-that reaches itself. -/
-def expandedWithin (sharing : Array _root_.Ixon.Expr) (limit : Nat)
-    (roots : Array _root_.Ixon.Expr) : Bool := Id.run do
-  let mut memo : Std.HashMap UInt64 Nat := {}
-  let mut active : Std.HashSet UInt64 := {}
-  for e0 in roots do
-    let mut stack : Array (_root_.Ixon.Expr × Bool) := #[(e0, false)]
-    let mut vals : Array Nat := #[]
-    while !stack.isEmpty do
-      let some (x, after) := stack.back? | break
-      stack := stack.pop
+/-- Structural post-order height walk for one root expression, with explicit
+fuel (zero `while`/`repeatM.impl` loops). Returns `none` on cycle, height > `limit`,
+or exhausted fuel. -/
+private def expandedWithinLoop (sharing : Array _root_.Ixon.Expr) (limit : Nat) :
+    Nat → Std.HashMap UInt64 Nat → Std.HashSet UInt64 →
+    Array (_root_.Ixon.Expr × Bool) → Array Nat →
+    Option (Std.HashMap UInt64 Nat × Std.HashSet UInt64 × Array Nat)
+  | 0, memo, active, stack, vals =>
+    if stack.isEmpty then some (memo, active, vals) else none
+  | fuel + 1, memo, active, stack, vals =>
+    match stack.back? with
+    | none => some (memo, active, vals)
+    | some (x, after) =>
+      let stack := stack.pop
       match x with
       | .share i =>
         if after then
-          memo := memo.insert i (vals.back?.getD 0)
-          active := active.erase i
+          let memo := memo.insert i (vals.back?.getD 0)
+          let active := active.erase i
+          expandedWithinLoop sharing limit fuel memo active stack vals
         else if let some h := memo[i]? then
-          vals := vals.push h
+          expandedWithinLoop sharing limit fuel memo active stack (vals.push h)
         else if active.contains i then
-          return false
+          none
         else
           match sharing[i.toNat]? with
           | some s =>
-            active := active.insert i
-            stack := (stack.push (x, true)).push (s, false)
-          | none => vals := vals.push 1
+            let active := active.insert i
+            let stack := (stack.push (x, true)).push (s, false)
+            expandedWithinLoop sharing limit fuel memo active stack vals
+          | none =>
+            expandedWithinLoop sharing limit fuel memo active stack (vals.push 1)
       | _ =>
         let cs := ixonChildren x
         if cs.isEmpty then
-          vals := vals.push 1
+          expandedWithinLoop sharing limit fuel memo active stack (vals.push 1)
         else if after then
           let k := cs.length
           let h := (vals.extract (vals.size - k) vals.size).foldl max 0 + 1
-          if h > limit then return false
-          vals := (vals.extract 0 (vals.size - k)).push h
+          if h > limit then none
+          else
+            let vals := (vals.extract 0 (vals.size - k)).push h
+            expandedWithinLoop sharing limit fuel memo active stack vals
         else
-          stack := stack.push (x, true)
-          for c in cs do stack := stack.push (c, false)
-    if vals.back?.getD 0 > limit then return false
-  return true
+          let stack := cs.foldl (fun st c => st.push (c, false)) (stack.push (x, true))
+          expandedWithinLoop sharing limit fuel memo active stack vals
+
+private def expandedWithinRoots (sharing : Array _root_.Ixon.Expr) (limit fuel : Nat)
+    (memo : Std.HashMap UInt64 Nat) (active : Std.HashSet UInt64) :
+    List _root_.Ixon.Expr → Bool
+  | [] => true
+  | e0 :: rest =>
+    match expandedWithinLoop sharing limit fuel memo active #[(e0, false)] #[] with
+    | none => false
+    | some (memo', active', vals) =>
+      if vals.back?.getD 0 > limit then false
+      else expandedWithinRoots sharing limit fuel memo' active' rest
+
+/-- Whether every expression in `roots`, with the shares of `sharing`
+expanded, is at most `limit` deep: an explicit post-order, each sharing entry's
+height memoized, so linear in the stored expressions; false on a sharing entry
+that reaches itself. Fuel-bounded structural recursion (zero `repeatM.impl`). -/
+def expandedWithin (sharing : Array _root_.Ixon.Expr) (limit : Nat)
+    (roots : Array _root_.Ixon.Expr) : Bool :=
+  expandedWithinRoots sharing limit 16777216 {} {} roots.toList
 
 /-- **A record within the depth the kernel walks**: every expression of its
 payload and of its sharing table, shares expanded, at most `kernelDepthLimit`
@@ -212,7 +234,7 @@ structure DecodedExpr (bytes : ByteArray) where
   value : Expr
   canonical : exprBytes value = bytes
 
-def decodeExpr (bytes : ByteArray) (maxBytes : Nat := 1024 * 1024)
+def decodeExpr (bytes : ByteArray) (maxBytes : Nat := 1048576)
     (depth : Nat := exprDepthLimit) : Except String (DecodedExpr bytes) := do
   if bytes.size > maxBytes then throw "ixon-v5: expression byte budget exceeded"
   let value := V4.exprOfIx (← _root_.Ixon.deExpr bytes)
@@ -225,7 +247,7 @@ structure DecodedConstant (bytes : ByteArray) where
   value : Constant
   canonical : constantBytes value = bytes
 
-def decodeConstant (bytes : ByteArray) (maxBytes : Nat := 1024 * 1024) :
+def decodeConstant (bytes : ByteArray) (maxBytes : Nat := 1048576) :
     Except String (DecodedConstant bytes) := do
   if bytes.size > maxBytes then throw "ixon-v5: constant byte budget exceeded"
   let decoded ← _root_.Ixon.Canonical.deConstant maxBytes univNodeLimit bytes

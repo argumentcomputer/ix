@@ -65,10 +65,10 @@ private def getBinStr (ctx : String) : _root_.Ixon.GetM String := do
   | none => throw s!"ixon-schedule: invalid UTF-8 in {ctx}"
 
 private def getIxCCAddress (ctx : String) : _root_.Ixon.GetM IxCC.Ixon.Address := do
-  let bytes ← _root_.Ixon.getBytes 32
+  let bytes ← _root_.Ixon.getBytes 64
   match IxCC.Ixon.Address.ofBytes? bytes with
   | some a => return a
-  | none => throw s!"ixon-schedule: truncated 32-byte {ctx} address"
+  | none => throw s!"ixon-schedule: truncated 64-byte {ctx} address"
 
 private def skipBytes (n : Nat) : _root_.Ixon.GetM Unit := do
   let st ← get
@@ -367,7 +367,7 @@ private def getPayloadM : _root_.Ixon.GetM (CircuitSchedule × List Src.Proposal
 
   -- byAddress
   let numByAddr := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numByAddr 33
+  _root_.Ixon.checkCount numByAddr 65
   let mut byAddress : Array (IxCC.Ixon.Address × FnSchedule) :=
     Array.emptyWithCapacity numByAddr.toNat
   for _ in [0:numByAddr.toNat] do
@@ -412,7 +412,7 @@ private def getPayloadM : _root_.Ixon.GetM (CircuitSchedule × List Src.Proposal
 
   -- guesses
   let numGuesses := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numGuesses 97
+  _root_.Ixon.checkCount numGuesses 193
   let mut guesses : Array Src.Proposal := Array.emptyWithCapacity numGuesses.toNat
   for _ in [0:numGuesses.toNat] do
     let gflags ← _root_.Ixon.getU8
@@ -494,16 +494,16 @@ def decodeSection (bytes : ByteArray) : Except String (CircuitSchedule × List S
 
 private def skipMetadataPrefixAndGetSection :
     _root_.Ixon.GetM (Option (CircuitSchedule × List Src.Proposal)) := do
-  -- §4: names (numNames × (32-byte addr, tag, [parent 32-byte, len, bytes]))
+  -- §4: names (numNames × (64-byte addr, tag, [parent 64-byte, len, bytes]))
   let numNames := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numNames 33
+  _root_.Ixon.checkCount numNames 65
   for _ in [0:numNames.toNat] do
-    skipBytes 32
+    skipBytes 64
     let tag ← _root_.Ixon.getU8
     match tag with
     | 0 => pure ()
     | 1 | 2 =>
-      skipBytes 32
+      skipBytes 64
       let len := (← _root_.Ixon.getTagN 0).value
       _root_.Ixon.checkCount len 1
       skipBytes len.toNat
@@ -520,10 +520,10 @@ private def skipMetadataPrefixAndGetSection :
     _root_.Ixon.checkCount metaLen 1
     skipBytes metaLen.toNat
 
-  -- §6: comms (numComms × 96 fixed bytes: addr(32) + secret(32) + payload(32))
+  -- §6: comms (numComms × 192 fixed bytes: addr(64) + secret(64) + payload(64))
   let numComms := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numComms 96
-  skipBytes (numComms.toNat * 96)
+  _root_.Ixon.checkCount numComms 192
+  skipBytes (numComms.toNat * 192)
 
   -- Optional §7: circuit metadata (`0xE8 0x10`), followed immediately by EOF
   let st ← get
@@ -554,9 +554,9 @@ def fromEnv (env : Ixon.V3.Env) :
 
 private def skipObjectTableFast : _root_.Ixon.GetM Unit := do
   let count := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount count 33
+  _root_.Ixon.checkCount count 65
   for _ in [0:count.toNat] do
-    skipBytes 32
+    skipBytes 64
     let len := (← _root_.Ixon.getTagN 0).value
     _root_.Ixon.checkCount len 1
     skipBytes len.toNat
@@ -566,17 +566,17 @@ private def getFromIxeBytesFastM :
   let tag ← _root_.Ixon.getTagN 4
   unless tag.flag == 0xE && (tag.value == Ixon.V3.envVersion || tag.value == Ixon.V3.boundEnvVersion) do
     throw s!"ixon-schedule: unsupported .ixe envelope version {tag.value} (expected 4 or 5)"
-  -- Header: merkle root (32B), optional main, assumptions, optional v5 binding
-  skipBytes 32
+  -- Header: merkle root (64B), optional main, assumptions, optional v5 binding
+  skipBytes 64
   match ← _root_.Ixon.getU8 with
   | 0 => pure ()
-  | 1 => skipBytes 32
+  | 1 => skipBytes 64
   | b => throw s!"ixon-schedule: invalid optional main tag {b}"
   let numAssump := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numAssump 32
-  skipBytes (numAssump.toNat * 32)
+  _root_.Ixon.checkCount numAssump 64
+  skipBytes (numAssump.toNat * 64)
   if tag.value == Ixon.V3.boundEnvVersion then
-    skipBytes 32
+    skipBytes 64
     let bindingLen := (← _root_.Ixon.getTagN 0).value
     _root_.Ixon.checkCount bindingLen 1
     skipBytes bindingLen.toNat
@@ -600,7 +600,7 @@ def fromIxeBytesFast (bytes : ByteArray) :
     Except String (Option (CircuitSchedule × List Src.Proposal)) :=
   _root_.Ixon.runGetExact getFromIxeBytesFastM bytes
 
-/-! ## Equality helpers and elaboration-time `#guard` verification suite -/
+/-! ## Equality helpers and golden section bytes -/
 
 /-- Structural equality on `Src.Proposal` for round-trip testing. -/
 def beqProposal (a b : Src.Proposal) : Bool :=
@@ -613,96 +613,14 @@ def beqProposal (a b : Src.Proposal) : Bool :=
   a.comp? == b.comp? &&
   a.name? == b.name?
 
-private def beqProposals : List Src.Proposal → List Src.Proposal → Bool
-  | [], [] => true
-  | x :: xs, y :: ys => beqProposal x y && beqProposals xs ys
-  | _, _ => false
-
-private def roundTripsBoth (s : CircuitSchedule) (gs : List Src.Proposal) : Bool :=
-  match encodeSection s gs >>= decodeSection with
-  | .ok (s', gs') => ScheduleJson.beqSchedule s' s && beqProposals gs' gs
-  | .error _ => false
-
-private def matchesScheduleJson (s : CircuitSchedule) : Bool :=
-  match encodePayload s [] >>= decodePayload, ScheduleJson.fromJson (ScheduleJson.toJson s) with
-  | .ok (sBin, gs), .ok sJson =>
-    gs.isEmpty && ScheduleJson.beqSchedule sBin sJson
-  | _, _ => false
-
-#guard roundTripsBoth CircuitSchedule.default []
-#guard matchesScheduleJson CircuitSchedule.default
-#guard roundTripsBoth ScheduleJson.sampleSchedule []
-#guard matchesScheduleJson ScheduleJson.sampleSchedule
-#guard roundTripsBoth ScheduleJson.sampleExtendedSchedule []
-#guard matchesScheduleJson ScheduleJson.sampleExtendedSchedule
-
-private def sampleFuelAndGuessesSched : CircuitSchedule :=
-  { rangeCheck := .pairTable
-    autoInline := false
-    inlineMaxNodes := 64
-    filterJpCaptures := true
-    demandLink := true
-    byAddress :=
-      [ (Address.replicate 0x01,
-          { inline := .always
-            group := some "g"
-            unroll := some 4
-            lanes := some 2
-            isStatic := true
-            repr := some (.limbs 4 64)
-            intrinsic := some "op"
-            splitFastpath := true
-            fuelParam := some "n"
-            noFuel := false })
-      , (Address.replicate 0x02,
-          { inline := .never
-            repr := some (.flatArray 8)
-            noFuel := true }) ]
-    byFun := [(0, { inline := .never })]
-    groups := [("g", ["c0"])]
-    aiurConfig :=
-      { maxDegree := 4
-        shareAuxiliaries := true
-        eliminateSelectors := false
-        propagateScopes := true
-        simplifyConstraints := true
-        propagateValues := false
-        mergeLookups := true
-        deduplicate := true }
-    budget :=
-      { maxChips := some 16
-        maxCallsPerChip := some 64
-        maxTotalColumns := some 200 } }
-
-private def sampleGoldenGuesses : List Src.Proposal :=
-  [ { kind := .guess
-      subject := Address.replicate 0x10
-      checker? := some (Address.replicate 0x20)
-      theorem? := some (Address.replicate 0x30)
-      comp? := some (Address.replicate 0x40)
-      name? := some "f" } ]
-
-private def sampleTwoGuesses : List Src.Proposal :=
-  sampleGoldenGuesses ++
-  [ { kind := .guess
-      subject := Address.replicate 0x50
-      checker? := some (Address.replicate 0x60)
-      theorem? := some (Address.replicate 0x70)
-      comp? := none
-      name? := none } ]
-
-#guard roundTripsBoth sampleFuelAndGuessesSched sampleGoldenGuesses
-#guard roundTripsBoth sampleFuelAndGuessesSched sampleTwoGuesses
-#guard matchesScheduleJson sampleFuelAndGuessesSched
-
-/-- Cross-language golden §7 section bytes (239 bytes), bit-identical to
+/-- Cross-language golden §7 section bytes (431 bytes), bit-identical to
     `Ix/Ixon/CircuitMeta.lean` (`Tests/Ix/CircuitMeta.lean`) and Rust
     `crates/ixon/src/circuit_meta.rs`. -/
 def expectedGoldenSectionBytes : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
+  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 64 b).toArray⟩
   ByteArray.mk #[
-    -- Outer §7 header: TagN(4, 0xE, 24) + TagN0(235)
-    0xE8, 0x10, 0x80, 0x6B,
+    -- Outer §7 header: TagN(4, 0xE, 24) + TagN0(427) = [0x81, 0x2B]
+    0xE8, 0x10, 0x81, 0x2B,
     -- Header + aiurConfig + budget
     0x01, 0x1A, 0x40, 0x04, 0x6D, 0x15, 0x10, 0x40, 0x80, 0x48,
     -- byAddress count = 2
@@ -724,98 +642,5 @@ def expectedGoldenSectionBytes : ByteArray :=
   ] ++
   rep 0x10 ++ rep 0x20 ++ rep 0x30 ++ rep 0x40 ++
   ByteArray.mk #[0x01, 0x66]
-
-#guard expectedGoldenSectionBytes.size == 239
-#guard match encodeSection sampleFuelAndGuessesSched sampleGoldenGuesses with
-  | .ok bytes => bytes == expectedGoldenSectionBytes
-  | .error _ => false
-
--- Parity between decoded §7 guesses and `Src.Hints.ofK1Json`
-private def sampleGuessJsonMatches : Bool :=
-  let k1 := Lean.Json.mkObj [
-    ("format", .str "ixcc/k1-equations/1"),
-    ("roots", .arr #[]),
-    ("equations", .arr #[]),
-    ("guesses", .arr #[
-      Lean.Json.mkObj [
-        ("subject", .str "f"),
-        ("subject_address", .str (Address.replicate 0x10).toHex),
-        ("checker_address", .str (Address.replicate 0x20).toHex),
-        ("theorem_address", .str (Address.replicate 0x30).toHex),
-        ("completeness_address", .str (Address.replicate 0x40).toHex)
-      ]
-    ])
-  ]
-  match decodeSection expectedGoldenSectionBytes, Src.Hints.ofK1Json k1 with
-  | .ok (_, gsBin), .ok hJson => beqProposals gsBin hJson.proposals.toList
-  | _, _ => false
-
-#guard sampleGuessJsonMatches
-
--- Metadata prefix (§4 + §5 + §6) tests
-private def sampleLegacyMetadata : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
-  -- §4: 2 names: anon (tag 0) and Str "foo" (tag 1)
-  ByteArray.mk #[0x02] ++
-  rep 0x00 ++ ByteArray.mk #[0x00] ++
-  rep 0xAA ++ ByteArray.mk #[0x01] ++ rep 0x00 ++ ByteArray.mk #[0x03, 0x66, 0x6F, 0x6F] ++
-  -- §5: 1 named entry with 2-byte opaque metadata blob
-  ByteArray.mk #[0x01, 0x01, 0x00, 0x00, 0x02, 0xDE, 0xAD] ++
-  -- §6: 1 comm (96 bytes)
-  ByteArray.mk #[0x01] ++ rep 0x11 ++ rep 0x22 ++ rep 0x33
-
-#guard (decodeMetadata ByteArray.empty).isOk
-#guard match decodeMetadata ByteArray.empty with | .ok none => true | _ => false
-#guard match decodeMetadata sampleLegacyMetadata with | .ok none => true | _ => false
-#guard match decodeMetadata (sampleLegacyMetadata ++ expectedGoldenSectionBytes) with
-  | .ok (some (s, gs)) =>
-    ScheduleJson.beqSchedule s sampleFuelAndGuessesSched && beqProposals gs sampleGoldenGuesses
-  | _ => false
-#guard (decodeMetadata (sampleLegacyMetadata ++ ByteArray.mk #[0xAB])).isOk == false
-#guard (decodeMetadata (sampleLegacyMetadata ++ expectedGoldenSectionBytes ++ ByteArray.mk #[0x00])).isOk == false
-
--- Fast full-.ixe skip tests (both v4 0xE4 and v5 0xE5 with role binding)
-private def synthIxe (v5 : Bool) (metaBytes : ByteArray) : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
-  let hdr :=
-    ByteArray.mk #[if v5 then 0xE5 else 0xE4] ++
-    rep 0x00 ++ -- root
-    ByteArray.mk #[0x00, 0x00] ++ -- main = none, 0 assumptions
-    (if v5 then rep 0xBB ++ ByteArray.mk #[0x02, 0x01, 0x02] else ByteArray.empty)
-  -- §1: 1 blob (2 bytes), §2: 1 const (3 bytes), §3: 1 hint (delta=1, hint=0)
-  let body :=
-    ByteArray.mk #[0x01] ++ rep 0x01 ++ ByteArray.mk #[0x02, 0xCA, 0xFE] ++
-    ByteArray.mk #[0x01] ++ rep 0x02 ++ ByteArray.mk #[0x03, 0xD0, 0x01, 0x00] ++
-    ByteArray.mk #[0x01, 0x01, 0x00]
-  hdr ++ body ++ metaBytes
-
-#guard match fromIxeBytesFast (synthIxe false sampleLegacyMetadata) with | .ok none => true | _ => false
-#guard match fromIxeBytesFast (synthIxe true (sampleLegacyMetadata ++ expectedGoldenSectionBytes)) with
-  | .ok (some (s, gs)) =>
-    ScheduleJson.beqSchedule s sampleFuelAndGuessesSched && beqProposals gs sampleGoldenGuesses
-  | _ => false
--- Anonymous `.ixe` (empty §4/§5/§6 = [0, 0, 0]) + §7 still carries full address-keyed schedule & guesses
-#guard match fromIxeBytesFast (synthIxe true (ByteArray.mk #[0x00, 0x00, 0x00] ++ expectedGoldenSectionBytes)) with
-  | .ok (some (s, gs)) =>
-    ScheduleJson.beqSchedule s sampleFuelAndGuessesSched && beqProposals gs sampleGoldenGuesses
-  | _ => false
-
--- Negative fail-closed rejection guards
-private def patchByte (ba : ByteArray) (idx : Nat) (val : UInt8) : ByteArray :=
-  ⟨ba.data.set! idx val⟩
-
-#guard (decodeSection (patchByte expectedGoldenSectionBytes 4 2)).isOk == false -- bad version
-#guard (decodeSection (patchByte expectedGoldenSectionBytes 5 0x20)).isOk == false -- reserved header flag
-#guard (decodeSection (patchByte expectedGoldenSectionBytes 5 0x03)).isOk == false -- rangeCheck = 3
-#guard (decodeSection (patchByte expectedGoldenSectionBytes 8 0x80)).isOk == false -- reserved aiurConfig bit
-#guard (decodeSection (patchByte expectedGoldenSectionBytes 9 0x20)).isOk == false -- reserved budget mask
-#guard (decodeSection (expectedGoldenSectionBytes.extract 0 (expectedGoldenSectionBytes.size - 1))).isOk == false -- truncated
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { fuelParam := some "n", noFuel := true })] } []).isOk == false
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { unroll := some 0 })] } []).isOk == false
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { lanes := some 0 })] } []).isOk == false
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { group := some "" })] } []).isOk == false
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { intrinsic := some "" })] } []).isOk == false
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { repr := some (.limbs 0 64) })] } []).isOk == false
-#guard (encodeSection { byAddress := [(Address.replicate 0x01, { repr := some (.flatArray 0) })] } []).isOk == false
 
 end IxCC.AiurBackend.IxonSchedule

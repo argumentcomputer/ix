@@ -54,23 +54,29 @@ namespace Ix.Kernel.PinGen
 
 /-! ## `Decidable` case analysis -/
 
+private theorem decCasesOn {c : Prop} {motive : Decidable c → Prop}
+    (d : Decidable c) (hf : ∀ h : ¬c, motive (isFalse h)) (ht : ∀ h : c, motive (isTrue h)) :
+    motive d :=
+  Bool.casesOn (motive := fun b => ∀ (r : b.Reflects c), motive ⟨b, r⟩)
+    d.decide hf ht d.reflects_decide
+
 /-- `dite` at a true condition. -/
 private theorem dpos {c : Prop} {d : Decidable c} {α : Sort u} {t : c → α} {e : ¬c → α}
     (hc : c) : @dite α c d t e = t hc :=
-  Decidable.casesOn (motive := fun d => @dite α c d t e = t hc) d
+  decCasesOn (motive := fun d => @dite α c d t e = t hc) d
     (fun hn => absurd hc hn) (fun _ => rfl)
 
 /-- `dite` at a false condition. -/
 private theorem dneg {c : Prop} {d : Decidable c} {α : Sort u} {t : c → α} {e : ¬c → α}
     (hn : ¬c) : @dite α c d t e = e hn :=
-  Decidable.casesOn (motive := fun d => @dite α c d t e = e hn) d
+  decCasesOn (motive := fun d => @dite α c d t e = e hn) d
     (fun _ => rfl) (fun hc => absurd hc hn)
 
 /-- `dite` is a congruence in its branches. -/
 private theorem dcongr {c : Prop} {d : Decidable c} {α : Sort u} {t1 t2 : c → α}
     {e1 e2 : ¬c → α} (ht : ∀ h, t1 h = t2 h) (he : ∀ h, e1 h = e2 h) :
     @dite α c d t1 e1 = @dite α c d t2 e2 :=
-  Decidable.casesOn (motive := fun d => @dite α c d t1 e1 = @dite α c d t2 e2) d he ht
+  decCasesOn (motive := fun d => @dite α c d t1 e1 = @dite α c d t2 e2) d he ht
 
 /-! ## The `Nat.div`/`Nat.mod` certificate theorems
 
@@ -116,7 +122,7 @@ private theorem modEqModCore (x y : Nat) (hy : 0 < y) : Nat.mod x y = Nat.modCor
     exact e.symm
   | succ n =>
     show @ite Nat (y ≤ n + 1) (Nat.decLe y (n + 1)) (Nat.modCore (n + 1) y) (n + 1) = _
-    exact Decidable.casesOn (motive := fun d =>
+    exact decCasesOn (motive := fun d =>
         @ite Nat (y ≤ n + 1) d (Nat.modCore (n + 1) y) (n + 1) = Nat.modCore (n + 1) y)
       (Nat.decLe y (n + 1))
       (fun hnle => by with_unfolding_all exact ((dpos hy).trans (dneg hnle)).symm)
@@ -148,7 +154,7 @@ theorem modBaseGtCert : ∀ (x y : Nat), Nat.ble y x = Bool.false →
   | zero => rfl
   | succ n =>
     show @ite Nat (y ≤ n + 1) (Nat.decLe y (n + 1)) (Nat.modCore (n + 1) y) (n + 1) = _
-    exact Decidable.casesOn (motive := fun d =>
+    exact decCasesOn (motive := fun d =>
         @ite Nat (y ≤ n + 1) d (Nat.modCore (n + 1) y) (n + 1) = n + 1)
       (Nat.decLe y (n + 1)) (fun _ => rfl) (fun h => absurd h hnle)
 
@@ -162,7 +168,7 @@ theorem modBaseZeroCert : ∀ (x y : Nat),
   | zero => rfl
   | succ n =>
     show @ite Nat (y ≤ n + 1) (Nat.decLe y (n + 1)) (Nat.modCore (n + 1) y) (n + 1) = _
-    exact Decidable.casesOn (motive := fun d =>
+    exact decCasesOn (motive := fun d =>
         @ite Nat (y ≤ n + 1) d (Nat.modCore (n + 1) y) (n + 1) = n + 1)
       (Nat.decLe y (n + 1)) (fun _ => rfl)
       (fun _ => by with_unfolding_all exact dneg hny)
@@ -190,7 +196,7 @@ theorem divBaseGtCert : ∀ (x y : Nat), Nat.ble y x = Bool.false →
   have hnle : ¬ (y ≤ x) := fun h =>
     Bool.noConfusion ((Nat.ble_eq_true_of_le h).symm.trans hf)
   with_unfolding_all
-    exact Decidable.casesOn (motive := fun d => @dite Nat (0 < y) d
+    exact decCasesOn (motive := fun d => @dite Nat (0 < y) d
         (fun hy => Nat.div.go y hy (Nat.succ x) x (Nat.lt_succ_self x)) (fun _ => 0) = 0)
       (Nat.decLt 0 y) (fun _ => rfl) (fun _ => dneg hnle)
 
@@ -360,7 +366,7 @@ private theorem goTwo (hy : 0 < 2) : ∀ (f v : Nat) (h : v < f),
   | succ f ih =>
     intro v h
     with_unfolding_all
-      exact Decidable.casesOn (motive := fun d =>
+      exact decCasesOn (motive := fun d =>
           (@dite Nat (2 ≤ v) d (fun hle => Nat.modCore.go 2 hy f (v - 2)
               (Nat.div_rec_fuel_lemma hy hle h)) (fun _ => v) = 0 ∨
             @dite Nat (2 ≤ v) d (fun hle => Nat.modCore.go 2 hy f (v - 2)
@@ -382,7 +388,7 @@ private theorem modTwoGo (v : Nat) :
   | succ n =>
     show @ite Nat (2 ≤ n + 1) (Nat.decLe 2 (n + 1)) (Nat.modCore (n + 1) 2) (n + 1) = _
     with_unfolding_all
-      exact Decidable.casesOn (motive := fun d =>
+      exact decCasesOn (motive := fun d =>
           @ite Nat (2 ≤ n + 1) d (Nat.modCore (n + 1) 2) (n + 1) =
             Nat.modCore.go 2 (Nat.le_of_ble_eq_true rfl) (n + 1 + 1) (n + 1)
               (Nat.lt_succ_self _))
@@ -430,7 +436,7 @@ private theorem bitwiseZeroRightId (f : Bool → Bool → Bool) (z : Nat)
     (h1 : f false true = true) (h2 : f true false = true) : Nat.bitwise f z 0 = z := by
   refine (bitwiseZeroRight f z).trans ?_
   rw [h1, h2]
-  exact Decidable.casesOn (motive := fun d =>
+  exact decCasesOn (motive := fun d =>
       @ite Nat (z = 0) d (if true = true then 0 else 0) (if true = true then z else 0) = z)
     (instDecidableEqNat z 0) (fun _ => rfl) (fun h => h.symm)
 
@@ -483,7 +489,7 @@ theorem landRecCert : ∀ (x y : Nat),
       have h0 : Nat.bitwise and ((n + 1) / 2) 0 = 0 := by
         refine (bitwiseZeroRight and ((n + 1) / 2)).trans ?_
         with_unfolding_all
-          exact Decidable.casesOn (motive := fun d =>
+          exact decCasesOn (motive := fun d =>
               @dite Nat ((n + 1) / 2 = 0) d (fun _ => 0) (fun _ => 0) = 0)
             (instDecidableEqNat ((n + 1) / 2) 0) (fun _ => rfl) (fun _ => rfl)
       with_unfolding_all exact (congrArg (fun t => 2 * t) h0).symm

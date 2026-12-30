@@ -40,8 +40,22 @@ pub const CROSS_BINDING_SHAPE: u8 = 15;
 /// literal classes, or of catalogs, into a `Catalog` claim.
 pub const CATALOG_SHAPE: u8 = 16;
 
-/// The packed Blake3 digest of `bytes`: eight little-endian `u32` words
-/// (`MultiStark.digestGs`).
+/// Shape 19 (`AggregationV7::aggr_quad_v7`): flat 4-child aggregation
+/// (`((c0 + c1) + (c2 + c3))`, arbitrary child kinds streamed on IO channel 6
+/// key 1).
+pub const QUAD_FLAT_SHAPE: u8 = 19;
+
+/// Shape 20 (`AggregationV7::aggr_quad_structural_v7`): structural 4-child
+/// aggregation (`node_hash(node_hash(r0, r1), node_hash(r2, r3))`, arbitrary
+/// child kinds streamed on IO channel 6 key 1).
+pub const QUAD_STRUCTURAL_SHAPE: u8 = 20;
+
+pub const fn quad_shape_code(structural: bool) -> u8 {
+  if structural { QUAD_STRUCTURAL_SHAPE } else { QUAD_FLAT_SHAPE }
+}
+
+/// The packed `B2M16[..32]` digest of `bytes`: eight little-endian `u32` words
+/// (`MultiStark.digestGs`, `B2M16::pack_digest`).
 pub fn packed_digest(bytes: &[u8]) -> Vec<u64> {
   crate::streams::digest_key(bytes)
 }
@@ -60,23 +74,79 @@ pub fn serialize_claims(claims: &[&[u64]]) -> Vec<u8> {
   out
 }
 
-/// `Aggr.allowedBlob`: both verifying-key digests with their entry indices.
+/// `Aggr.allowedBlob`: both verifying-key `B2M16` (64-byte) digests with their entry indices.
 pub fn allowed_blob(
   ixvm_key: &[u8],
   ixvm_index: u64,
   aggr_key: &[u8],
   aggr_index: u64,
 ) -> Vec<u8> {
-  let mut out = Vec::with_capacity(80);
-  out.extend_from_slice(blake3::hash(ixvm_key).as_bytes());
+  let mut out = Vec::with_capacity(144);
+  out.extend_from_slice(ix_common::address::Address::hash(ixvm_key).as_bytes());
   out.extend_from_slice(&ixvm_index.to_le_bytes());
-  out.extend_from_slice(blake3::hash(aggr_key).as_bytes());
+  out.extend_from_slice(ix_common::address::Address::hash(aggr_key).as_bytes());
   out.extend_from_slice(&aggr_index.to_le_bytes());
   out
 }
 
 /// The version of the aggregate cache-key layout.
 pub const CACHE_VERSION: u64 = 2;
+
+/// Byte length of a Protocol `v7` (`Ext5` = 40 B) shard-range statement
+/// (`tag(1) || vk_b2m16(64) || count(4) || start(4) || end(4) || ext5(40) || active(4)`).
+pub const V7_RANGE_STATEMENT_LEN: usize = 121;
+
+/// Domain-separated cache-key FRI parameter encoding for Protocol `v7`
+/// (`MultiStark::ix_aggr_v7`), distinct from Protocol `v6` so cache entries
+/// never collide across protocols.
+pub fn v7_fri_parameter_bytes(
+  log_blowup: usize,
+  cap_height: usize,
+  log_final_poly_len: usize,
+  max_log_arity: usize,
+  num_queries: usize,
+  commit_pow_bits: usize,
+  query_pow_bits: usize,
+) -> Vec<u8> {
+  let mut out = Vec::with_capacity(4 + 7 * 8);
+  out.extend_from_slice(b"v7\0\0");
+  for v in [
+    log_blowup,
+    cap_height,
+    log_final_poly_len,
+    max_log_arity,
+    num_queries,
+    commit_pow_bits,
+    query_pow_bits,
+  ] {
+    out.extend_from_slice(&(v as u64).to_le_bytes());
+  }
+  out
+}
+
+/// Encode a canonical 121-byte Protocol `v7` shard-range statement matching
+/// `AggregationV7::aggr_parse_range_v7` / `aggr_output_range_v7`.
+pub fn encode_v7_range_statement(
+  vk_b2m16: &[u8; 64],
+  count: u32,
+  start: u32,
+  end: u32,
+  residual_ext5: [u64; 5],
+  active_count: u32,
+) -> Vec<u8> {
+  let mut out = Vec::with_capacity(V7_RANGE_STATEMENT_LEN);
+  out.push(0xE8);
+  out.extend_from_slice(vk_b2m16);
+  out.extend_from_slice(&count.to_le_bytes());
+  out.extend_from_slice(&start.to_le_bytes());
+  out.extend_from_slice(&end.to_le_bytes());
+  for limb in residual_ext5 {
+    out.extend_from_slice(&limb.to_le_bytes());
+  }
+  out.extend_from_slice(&active_count.to_le_bytes());
+  debug_assert_eq!(out.len(), V7_RANGE_STATEMENT_LEN);
+  out
+}
 
 /// The claims and cache keys of a proof system whose claims are canonical
 /// field words: the call channel, the entry index, then the packed digest
@@ -87,7 +157,7 @@ pub struct WordIdentity {
   pub ixvm_index: u64,
   pub aggr_index: u64,
   pub allowed: Vec<u8>,
-  aggr_key_digest: [u8; 32],
+  aggr_key_digest: [u8; 64],
   /// The FRI parameters of `ix_aggr` proofs, which the verifying key does
   /// not bind, so a cache entry from other parameters is never reused.
   fri_bytes: Vec<u8>,
@@ -107,7 +177,7 @@ impl WordIdentity {
       ixvm_index,
       aggr_index,
       allowed: allowed_blob(ixvm_key, ixvm_index, aggr_key, aggr_index),
-      aggr_key_digest: *blake3::hash(aggr_key).as_bytes(),
+      aggr_key_digest: *ix_common::address::Address::hash(aggr_key).as_bytes(),
       fri_bytes,
     }
   }
@@ -134,7 +204,7 @@ impl crate::backend::Identity for WordIdentity {
   }
 
   fn cache_key(&self, outer: &Vec<u64>) -> ix_common::address::Address {
-    let mut bytes = Vec::with_capacity(8 + 32 + self.fri_bytes.len() + 256);
+    let mut bytes = Vec::with_capacity(8 + 64 + self.fri_bytes.len() + 256);
     bytes.extend_from_slice(&CACHE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&self.aggr_key_digest);
     bytes.extend_from_slice(&self.fri_bytes);

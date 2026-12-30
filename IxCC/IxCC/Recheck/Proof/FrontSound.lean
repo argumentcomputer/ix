@@ -407,7 +407,7 @@ theorem ofCert_allRel {cfg : Src.Table.Config} {P : Src.Program} {tc : Src.Table
     | array op thm' =>
       unfold Src.Table.entryOf at he
       simp only [bind, Except.bind, pure, Except.pure] at he
-      cases hck : Src.Table.checkArrayEntry Src.Table.ArrayPins.fixed P c op thm' <;> simp [hck] at he
+      cases hck : Src.Table.checkArrayEntry (Src.Table.ArrayPins.forProgram P) P c op thm' <;> simp [hck] at he
     | limb op thm' =>
       unfold Src.Table.entryOf at he
       simp only [bind, Except.bind, pure, Except.pure] at he
@@ -445,8 +445,8 @@ private theorem entriesAux_any_arr (F : Nat × Src.Resolve → Bool) (hF : ∀ k
       (Src.NatMap.entriesAux m k w acc).any F = (anyArr m || acc.any F)
   | .leaf, _, _, acc => by simp [Src.NatMap.entriesAux, anyArr]
   | .node v z o, k, w, acc => by
-    have hz := entriesAux_any_arr F hF z k (2 * w) (Src.NatMap.entriesAux o (k + w) (2 * w) acc)
-    have ho := entriesAux_any_arr F hF o (k + w) (2 * w) acc
+    have hz := entriesAux_any_arr F hF z k (w + w) (Src.NatMap.entriesAux o (k + w) (w + w) acc)
+    have ho := entriesAux_any_arr F hF o (k + w) (w + w) acc
     cases v with
     | none =>
       simp only [Src.NatMap.entriesAux]
@@ -469,7 +469,7 @@ private theorem anyArr_setF : ∀ (fuel : Nat) (m : Src.NatMap Src.Resolve) (k :
   | 0, _, _, _, h, _ => absurd h (Nat.not_lt_zero _)
   | fuel + 1, .leaf, k, x, hk, hx => by
     have hx0 : x.any arrB = false := by simpa [Src.NatMap.get?] using hx
-    unfold Src.NatMap.setF
+    rw [Src.NatMap.setF_succ_eq]
     simp only [Src.NatMap.parts]
     by_cases hk0 : k = 0
     · subst hk0; simp [anyArr, hx0]
@@ -483,20 +483,20 @@ private theorem anyArr_setF : ∀ (fuel : Nat) (m : Src.NatMap Src.Resolve) (k :
         simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr, hih]
         rfl
   | fuel + 1, .node v z o, k, x, hk, hx => by
-    unfold Src.NatMap.setF
+    rw [Src.NatMap.setF_succ_eq]
     simp only [Src.NatMap.parts]
     by_cases hk0 : k = 0
     · subst hk0
-      simp only [Src.NatMap.get?, BEq.rfl, ↓reduceIte] at hx
+      simp only [Src.NatMap.get?_node_eq, BEq.rfl, ↓reduceIte] at hx
       simp [anyArr, hx]
     · have hk0' : (k == 0) = false := by simpa using hk0
       by_cases he : k % 2 = 0
       · have he' : (k % 2 == 0) = true := by simpa using he
-        simp only [Src.NatMap.get?, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
+        simp only [Src.NatMap.get?_node_eq, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
         simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr,
           anyArr_setF fuel z (k / 2) x (by omega) hx]
       · have he' : (k % 2 == 0) = false := by simpa using he
-        simp only [Src.NatMap.get?, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
+        simp only [Src.NatMap.get?_node_eq, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
         simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr,
           anyArr_setF fuel o (k / 2) x (by omega) hx]
 
@@ -2014,6 +2014,7 @@ private theorem entryOf_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0
     simp only [Src.Table.entryOf, checkWord_withTable]
   | array op thm =>
     simp only [Src.Table.entryOf, checkArrayEntry_withTable]
+    rfl
   | limb op thm =>
     simp only [Src.Table.entryOf, checkLimb_withTable]
   | csimp g thm => exact checkCsimp_withTable p t0 f g thm
@@ -2102,7 +2103,7 @@ private theorem pinnedLazyRequiredLoop_withTable (p : Src.Program) (t0 : Src.Tab
     change (match p.decl? k with
       | some (.defn .defn .safe _ _ _) =>
         let a := Src.Pinned.addrNat (p.addr k)
-        match Src.Pinned.lazyPins.find? (fun (pair : Nat × Nat) => pair.1 == a) with
+        match Src.Pinned.allLazyPins.find? (fun (pair : Nat × Nat) => pair.1 == a) with
         | some (_, arity) =>
           if lazy.get? k == some arity then
             Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy k
@@ -2319,7 +2320,7 @@ info: 'IxCC.Recheck.allRelTerms_of_check' depends on axioms: [propext, Classical
 #print axioms allRelTerms_of_check
 
 /--
-info: 'IxCC.Recheck.frontTableRefines_of_ofCert' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.Recheck.frontTableRefines_of_ofCert' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms frontTableRefines_of_ofCert

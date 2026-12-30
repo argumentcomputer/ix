@@ -255,8 +255,6 @@ def checkGroupedCases : Bool :=
   | .ok b => b
   | .error _ => false
 
-#guard checkGroupedCases
-
 /-! ### `N9b`: per-call & per-slot exclusivity in `Depth.Classify` -/
 
 /-- Two unmerged mutually-exclusive intra-SCC sends on the same channel are
@@ -279,8 +277,6 @@ def checkN9bUnmergedExclusive : Bool :=
     if name == "branch" then some [("branch", [⟨0, 0⟩]), ("branch", [⟨0, 1⟩])] else none
   let cfg := Depth.plan branchExclusiveSys calls []
   (cfg.plan "branch").slots == [.exact, .exact] && Depth.certify cfg branchExclusiveSys
-
-#guard checkN9bUnmergedExclusive
 
 /-- A chip with one exclusive-branch intra-SCC slot and two co-firing intra-SCC
 slots on the same channel upgrades the exclusive slot to `.exact` while keeping
@@ -311,6 +307,13 @@ def checkN9bPerSlotExclusive : Bool :=
   let cfg := Depth.planWithSlots mixedSlotSys calls slotCalls [16, 8]
   (cfg.plan "mix").slots == [.exact, .gap, .gap] && Depth.certify cfg mixedSlotSys
 
-#guard checkN9bPerSlotExclusive
+def run : IO Unit := do
+  unless checkGroupedCases do
+    throw (IO.userError "AiurDepthTests.checkGroupedCases failed")
+  unless checkN9bUnmergedExclusive do
+    throw (IO.userError "AiurDepthTests.checkN9bUnmergedExclusive failed")
+  unless checkN9bPerSlotExclusive do
+    throw (IO.userError "AiurDepthTests.checkN9bPerSlotExclusive failed")
+  IO.println "Passed 3 depth plan checks."
 
 end AiurDepthTests

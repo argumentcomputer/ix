@@ -46,7 +46,7 @@ theorem mapWithKeyAux_get? {α β : Type} (f : Nat → α → β) :
     | zero => simp [mapWithKeyAux, Src.NatMap.get?]
     | succ n' =>
       by_cases he : (n' + 1) % 2 = 0
-      · simp only [mapWithKeyAux, Src.NatMap.get?, Nat.add_eq_zero_iff, Nat.one_ne_zero,
+      · simp only [mapWithKeyAux, Src.NatMap.get?_node_eq, Nat.add_eq_zero_iff, Nat.one_ne_zero,
           and_false, ↓reduceIte, beq_iff_eq, he]
         rw [mapWithKeyAux_get? f z k (2 * w) ((n' + 1) / 2)]
         have hdiv : 2 * ((n' + 1) / 2) = n' + 1 := by omega
@@ -55,7 +55,7 @@ theorem mapWithKeyAux_get? {α β : Type} (f : Nat → α → β) :
                 rw [Nat.mul_comm 2 w, Nat.mul_assoc]
             _ = w * (n' + 1) := by rw [hdiv]
         rw [hmul]
-      · simp only [mapWithKeyAux, Src.NatMap.get?, Nat.add_eq_zero_iff, Nat.one_ne_zero,
+      · simp only [mapWithKeyAux, Src.NatMap.get?_node_eq, Nat.add_eq_zero_iff, Nat.one_ne_zero,
           and_false, ↓reduceIte, beq_iff_eq, he]
         rw [mapWithKeyAux_get? f o (k + w) (2 * w) ((n' + 1) / 2)]
         have hdiv : 2 * ((n' + 1) / 2) + 1 = n' + 1 := by omega

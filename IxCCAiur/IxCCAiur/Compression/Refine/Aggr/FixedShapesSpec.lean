@@ -55,7 +55,7 @@ open Refine.Aggr.FixedBindingPrim
    DischargeBindingRel CrossBindingRel CatalogJoinRel BridgeCertRel DynamicLinkExtRel
    DischargeEvalMode2 DischargeEvalMode3a DischargeEvalRel
    discharge_binding cross_binding catalog_join dynamic_link discharge_eval)
-open CertiFri.P3.ByteOracle CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open private reachable from IxCCAiur.Compression.Refine.StarkVerifier.FixedSource
 
 set_option hygiene false in

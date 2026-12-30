@@ -110,7 +110,7 @@ proof certify a different decoded claim array. The statement concerns
 decoded claims, without assuming a unique byte encoding. -/
 theorem reject_claim_change {tbl' : FlatIxvmTables} {kb' cb' : ByteArray}
     (ok : checkEntry tbl kb cb pb = true)
-    (changed : CertiFri.P3.Wire.decodeClaims cb ≠ CertiFri.P3.Wire.decodeClaims cb') :
+    (changed : Cryptix.CertiFRI.P3.Wire.decodeClaims cb ≠ Cryptix.CertiFRI.P3.Wire.decodeClaims cb') :
     checkEntry tbl' kb' cb' pb = false := by
   apply Bool.eq_false_iff.mpr
   intro other
@@ -152,11 +152,11 @@ theorem reject_failed_weights (failed : fixedRowWeightsWithRom tbl = none) :
   obtain ⟨_, hw, _⟩ := (checkEntry_spec ok).2.1
   cases failed.symm.trans hw
 
-/-- info: 'WireBridge.FixedChild.checkEntry_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.checkEntry_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkEntry_iff
 
-/-- info: 'WireBridge.FixedChild.checkEntry_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.checkEntry_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkEntry_spec
 
@@ -164,19 +164,19 @@ theorem reject_failed_weights (failed : fixedRowWeightsWithRom tbl = none) :
 #guard_msgs (whitespace := lax) in
 #print axioms reject_claim_change
 
-/-- info: 'WireBridge.FixedChild.reject_empty_claims' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.reject_empty_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms reject_empty_claims
 
-/-- info: 'WireBridge.FixedChild.reject_empty_proof' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.reject_empty_proof' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms reject_empty_proof
 
-/-- info: 'WireBridge.FixedChild.reject_zero_claims' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.reject_zero_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms reject_zero_claims
 
-/-- info: 'WireBridge.FixedChild.reject_failed_weights' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.FixedChild.reject_failed_weights' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms reject_failed_weights
 

@@ -7,10 +7,10 @@ use ixon::proof::Claim;
 struct ClaimRoots {
   tag: u8,
   validator: u8,
-  binding: [u8; 32],
-  axioms: Option<[u8; 32]>,
-  eval: Option<[u8; 32]>,
-  linked: Option<[u8; 32]>,
+  binding: [u8; 64],
+  axioms: Option<[u8; 64]>,
+  eval: Option<[u8; 64]>,
+  linked: Option<[u8; 64]>,
 }
 
 impl ClaimRoots {
@@ -21,10 +21,10 @@ impl ClaimRoots {
     if !matches!(tag, 0xe4 | 0xe5) || format != 4 {
       return Err("invalid evaluation claim header".into());
     }
-    let _spec = array::<32>(&mut rest)?;
+    let _spec = array::<64>(&mut rest)?;
     let binding = array(&mut rest)?;
     let axioms = optional_address(&mut rest)?;
-    let _target = array::<32>(&mut rest)?;
+    let _target = array::<64>(&mut rest)?;
     let _assumptions = optional_address(&mut rest)?;
     let (eval, linked) = match validator {
       10 | 11 | 16 | 17 => (Some(array(&mut rest)?), None),
@@ -70,9 +70,9 @@ impl ClaimRoots {
 }
 
 fn removed_leaf(
-  before: &[[u8; 32]],
-  after: &[[u8; 32]],
-) -> Result<[u8; 32], String> {
+  before: &[[u8; 64]],
+  after: &[[u8; 64]],
+) -> Result<[u8; 64], String> {
   let mut remaining = after.iter().peekable();
   let mut removed = None;
   for leaf in before {
@@ -88,14 +88,14 @@ fn removed_leaf(
   removed.ok_or_else(|| "no evaluation assumption was removed".into())
 }
 
-fn circuit_leaf_type(bytes: &[u8]) -> Result<[u8; 32], String> {
+fn circuit_leaf_type(bytes: &[u8]) -> Result<[u8; 64], String> {
   let mut rest = bytes
     .strip_prefix(&[0xe8, 0x0e])
     .ok_or("invalid evaluation assumption preimage")?;
-  let _lhs = array::<32>(&mut rest)?;
-  let _rhs = array::<32>(&mut rest)?;
+  let _lhs = array::<64>(&mut rest)?;
+  let _rhs = array::<64>(&mut rest)?;
   let typ = array(&mut rest)?;
-  if rest.len() != 41 || rest[0] != 1 {
+  if rest.len() != 73 || rest[0] != 1 {
     return Err("linked discharge requires a circuit reference".into());
   }
   Ok(typ)
@@ -167,10 +167,8 @@ pub(super) fn project(
       let output =
         out.linked.ok_or("dynamic discharge requires a linked output")?;
       if let Some(previous) = c.linked {
-        let mut h = blake3::Hasher::new();
-        h.update(&[0]);
-        h.update(&added);
-        if previous != *h.finalize().as_bytes() {
+        let leaf = ixon::merkle::leaf_hash(&ixon::Address::from_bytes(added));
+        if previous != *leaf.as_bytes() {
           w.assumption_trees[0] = slots.tree(previous)?;
           w.assumption_trees[1] = slots.tree(output)?;
         }
@@ -192,17 +190,17 @@ mod tests {
   fn eval_selectors_distinguish_assumed_linked_and_discharged_claims() {
     let claim = |validator: u8, tag: u8| {
       let mut bytes = vec![tag, 4, validator];
-      bytes.extend([1; 32]);
-      bytes.extend([2; 32]);
+      bytes.extend([1; 64]);
+      bytes.extend([2; 64]);
       bytes.push(0);
-      bytes.extend([3; 32]);
+      bytes.extend([3; 64]);
       bytes.push(0);
       match validator {
-        10 | 11 | 16 | 17 => bytes.extend([4; 32]),
+        10 | 11 | 16 | 17 => bytes.extend([4; 64]),
         12 | 13 => {
           bytes.push(1);
-          bytes.extend([4; 32]);
-          bytes.extend([5; 32]);
+          bytes.extend([4; 64]);
+          bytes.extend([5; 64]);
         },
         _ => {},
       }
@@ -266,9 +264,9 @@ mod tests {
 
   #[test]
   fn removed_leaf_is_unique_and_output_is_a_subset() {
-    let a = [1; 32];
-    let b = [2; 32];
-    let c = [3; 32];
+    let a = [1; 64];
+    let b = [2; 64];
+    let c = [3; 64];
     assert_eq!(removed_leaf(&[a, b, c], &[a, c]).unwrap(), b);
     assert!(removed_leaf(&[a, b], &[a, b]).is_err());
     assert!(removed_leaf(&[a, b, c], &[a]).is_err());

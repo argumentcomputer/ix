@@ -133,7 +133,8 @@ def mem (bytes : Word → UInt8) : Memory :=
 def core (args : List Word) (bytes : Word → UInt8) : Core :=
   { registers := R.driver.regs args
     memory := R.mem bytes
-    xmms := R.driver.otherXmm }
+    xmms := R.driver.otherXmm
+    zmms := R.driver.otherZmm }
 
 /-- Initial `ByteEval.State` for an upper-half Ring-0 SIP call at `entry`. -/
 def initState (entry : Word) (args : List Word) (bytes : Word → UInt8) : X86.ByteEval.State :=

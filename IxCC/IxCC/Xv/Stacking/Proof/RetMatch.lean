@@ -59,7 +59,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   obtain ⟨hlenV, hgetV⟩ := readAll_get hread
   -- The new core
   have hspNew : (core₁.setReg .rsp (ret.returnSlot + 8)).readReg .rsp = a₁.sp := by
-    rw [Validate.readReg_setReg, if_pos rfl, hact.slot]
+    rw [Validate.readReg_setReg, ite_eq_left rfl, hact.slot]
     apply word_eq
     have h₁ := span.high
     have h₂ := span.top
@@ -68,7 +68,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       rw [addr_toNat (by omega), e₁]
     rw [show (8 : Word) = UInt64.ofNat 8 from rfl, e₂, hsp]
   have hregNew : ∀ r, r ≠ .rsp → (core₁.setReg .rsp (ret.returnSlot + 8)).readReg r = core₁.readReg r :=
-    fun r hr => by rw [Validate.readReg_setReg, if_neg hr]
+    fun r hr => by rw [Validate.readReg_setReg, ite_eq_right hr]
   -- Registers outside the callee's allowed changes are the caller's at the call.
   have hcallerReg : ∀ r, r ∉ a.allow → r ≠ .rsp → (core₁.setReg .rsp (ret.returnSlot + 8)).readReg r = a₁.regs r :=
     fun r hr hsp' => by rw [hregNew r hsp', hkeep r hr hsp', hentry r hsp']
@@ -123,7 +123,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   have hmem : (core₁.setReg .rsp (ret.returnSlot + 8)).memory = m.core.memory := hm₁
   have hchain := Chain.retop (fr := fr₁) (fr' := resumed fr₁) rfl hrest
   rw [← hmem] at hchain hact₁
-  refine ⟨_, _, hst, rfl, rfl, by simp, hm.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁, ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.insts, hpos₁.term, hpos₁.pos⟩, hcont⟩,
+  refine ⟨_, _, hst, rfl, rfl, rfl, by simp, hm.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁, ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.instsRaw, hpos₁.term, hpos₁.pos⟩, hcont⟩,
     ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁,
     X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩⟩, hchain, hglob⟩
   · -- Registers

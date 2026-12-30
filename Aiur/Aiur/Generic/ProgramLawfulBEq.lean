@@ -1,5 +1,5 @@
 import Aiur.Generic.LawfulBEq
-import Aiur.Optimized.SimplifyExpr
+import Aiur.Optimized.SimplifyExpr.Defs
 
 /-!
 # `==` on programs is equality

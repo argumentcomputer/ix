@@ -232,6 +232,16 @@ reaches: `tests-corpus`'s budget survey). See
 it. -/
 def maxBackWork : Nat := 1 <<< 28
 
+/-- Back-end work budget for P8 (`Anf.Defun`) closure dispatchers.
+`Defun.dispatchWork` computes `M * K² * (|ctors| + K + 1)` over the `K`
+freshly tagged closure keys; under `maxBackWork` (`2^28`) this capped `K`
+around 255 (`M = 8`) to 510 (`M = 1`) despite the 32k tag space
+(`Defun.maxClosureKeys = 0x7F00`). `maxDispatchWork` (`2^34`) admits
+`>510`-arity closure sets (up to ~2048 keys at `M = 1`, ~1024 at `M = 8`)
+while `Defun.checkDispatchers` still bounds each dispatcher's AST nodes by
+`maxGlobalNodes` and total nodes by `maxProgramNodes`. -/
+def maxDispatchWork : Nat := 1 <<< 34
+
 /-- Captured tokens one plain-RC ownership certificate may make the ownership checker take
 (`Own.Plain.Certificate.capturedWork`: over the body map, the sum over jumps of the target join's
 captured list and over join declarations of their own). A join may capture its whole lexical

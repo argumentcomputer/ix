@@ -95,17 +95,17 @@ theorem wrapper_head {cs : Checked} {blk : BlockId} (seg : Straight.Segment cs b
     (fun _ => nofun) rfl he7 (by rw [executeInstr_lea, hc8]; rfl)
   have seg8 := seg7.right
   have r8 : ∀ r, r ≠ .r15 → c8.readReg r = c7.readReg r := by
-    intro r hr; rw [hc8, Validate.readReg_setReg, if_neg hr]
+    intro r hr; rw [hc8, Validate.readReg_setReg, ite_eq_right hr]
   have m8 : c8.memory = c6.memory := by rw [hc8, ← m7]; rfl
   have hrsp8 : c8.readReg .rsp = entrySpOf core₀ := by
-    rw [r8 _ (by decide), r7, if_pos rfl]
+    rw [r8 _ (by decide), r7, ite_eq_left rfl]
     apply word_eq
     rw [sub_ofNat_toNat (by rw [hrsp6]; omega), hrsp6, hE]
     omega
   have h15₈ : c8.readReg .r15 = ctx := by
-    rw [hc8, Validate.readReg_setReg, if_pos rfl]
+    rw [hc8, Validate.readReg_setReg, ite_eq_left rfl]
     simp only [MemAddr.eval]
-    rw [r7, if_neg (by decide), hg6 _ (by decide), base.rdi]
+    rw [r7, ite_eq_right (by decide), hg6 _ (by decide), base.rdi]
     simp [signExtend32]
   -- `mov [r15 − 64], rsp`
   have hctxW : ∀ i < 16, c8.memory.writable (ctx - 64 + UInt64.ofNat i) = true := fun i hi => by
@@ -124,10 +124,10 @@ theorem wrapper_head {cs : Checked} {blk : BlockId} (seg : Straight.Segment cs b
     (fun _ => nofun) rfl he9 (by rw [executeInstr_mov, hc10]; rfl)
   have seg10 := seg9.right
   have r10 : ∀ r, r ≠ .r11 → c10.readReg r = c9.readReg r := by
-    intro r hr; rw [hc10, Validate.readReg_setReg, if_neg hr]
+    intro r hr; rw [hc10, Validate.readReg_setReg, ite_eq_right hr]
   have m10 : c10.memory = c6.memory.write64 (ctx - 64) (entrySpOf core₀) := by rw [hc10, ← m9]; rfl
   have h11₁₀ : c10.readReg .r11 = entrySpOf core₀ := by
-    rw [hc10, Validate.readReg_setReg, if_pos rfl, r9, hrsp8]
+    rw [hc10, Validate.readReg_setReg, ite_eq_left rfl, r9, hrsp8]
   -- `sub r11, [r15 − 48]`
   have h15₁₀ : c10.readReg .r15 = ctx := by rw [r10 _ (by decide), r9, h15₈]
   have hbudgetB : ∀ i < 8, c10.memory.bytes (ctx - 48 + UInt64.ofNat i) =
@@ -150,10 +150,10 @@ theorem wrapper_head {cs : Checked} {blk : BlockId} (seg : Straight.Segment cs b
       rw [hsub, hc11]; rfl)
   have seg11 := seg10.right
   have r11 : ∀ r, r ≠ .r11 → c11.readReg r = c10.readReg r := by
-    intro r hr; rw [hc11, Validate.readReg_setReg, if_neg hr]
+    intro r hr; rw [hc11, Validate.readReg_setReg, ite_eq_right hr]
   have m11 : c11.memory = c6.memory.write64 (ctx - 64) (entrySpOf core₀) := by rw [hc11, ← m10]; rfl
   have h11₁₁ : c11.readReg .r11 = limitOf core₀ ctx := by
-    rw [hc11, Validate.readReg_setReg, if_pos rfl, h11₁₀]; rfl
+    rw [hc11, Validate.readReg_setReg, ite_eq_left rfl, h11₁₀]; rfl
   -- `mov [r15 − 56], r11`
   have h15₁₁ : c11.readReg .r15 = ctx := by rw [r11 _ (by decide), h15₁₀]
   have hev12 : stackLimitCell.eval c11 = ctx - 56 := by rw [stackLimitCell_eval, h15₁₁]
@@ -172,7 +172,7 @@ theorem wrapper_head {cs : Checked} {blk : BlockId} (seg : Straight.Segment cs b
     simpa using this
   · rw [r12, r11 _ (by decide), r10 _ (by decide), r9, hrsp8]
   · rw [r12, h15₁₁]
-  · rw [r12, r11 _ h3, r10 _ h3, r9, r8 _ h2, r7, if_neg h1, hg6 r h1]
+  · rw [r12, r11 _ h3, r10 _ h3, r9, r8 _ h2, r7, ite_eq_right h1, hg6 r h1]
   · rw [hmem12]; simp [hrd6]
   · rw [hmem12]; simp [hwr6]
   · rw [hmem12, Memory.write64_bytes_outside _ _ _ _ fun j hj e => hc (8 + j) (by omega) (by rw [e, hctx8 j hj]),

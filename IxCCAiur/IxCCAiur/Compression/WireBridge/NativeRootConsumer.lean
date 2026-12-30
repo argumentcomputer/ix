@@ -54,9 +54,9 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (ClaimsFor Digest8)
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.Exec.Stark (FixedTrace)
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.Stark (System)
 
 /-- **The circuit accepts the child `n`**: for some kind, the mirror of the deployed child check
 `Aggregation::aggr_load_sys` / `Aggregation::aggr_verify_child`, with expected key digests `dV`
@@ -86,7 +86,7 @@ theorem vmChildStatement_of_pinned {kA kV : Key} {sysV : System Goldilocks Diges
   obtain rfl : key = keyWith kV e := Option.some.inj (hk'.symm.trans hk)
   rw [batchPolicyOk_keyWith] at hpol
   obtain ⟨-, -, _, -, hbs, -⟩ := keyOk_checks hkey
-  rw [aiurProfile_keyWith hbs e, ← CertiFri.Stark.Profile.verifyBytesPinnedOf_keyedDigest] at hv
+  rw [aiurProfile_keyWith hbs e, ← Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_keyedDigest] at hv
   exact leafFacts_of_accepted hsV hrootV hdecK hfixed ⟨e, he⟩ ⟨_, hv⟩ hpol hcl (hH hV)
 
 /-- **On runnable children the heuristic's content is the base-field statement.** With the key
@@ -214,12 +214,12 @@ private theorem facts_of_accepted_leaf_weak {kV : Key}
     let pre := (ByteLinkPinned.pinnedBatchOf o.2.2).batch.preamble
     messagesOk kV pre.headers.size pre.messages = true ∧
     batchRowsOk kV pre = true ∧
-    (∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
+    (∀ q ∈ Cryptix.CertiFRI.Exec.Stark.shardPairs pre,
       (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
-    (∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+    (∀ q ∈ Cryptix.CertiFRI.Exec.Stark.shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 →
       Ix.Cert.IxVMBridge.batchClaimsFp pre = [Ix.Cert.IxVMBridge.claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith kV d).toPinnedSystem = some (sysV.withFixedCommit d) :=
@@ -229,7 +229,7 @@ private theorem facts_of_accepted_leaf_weak {kV : Key}
   have htwo := VerifyBytesPinnedKeyed.twoAdic_of_verifyBytesPinnedOfWith (qlog := fun _ => 0)
     hdecK hsys hfixed hacc
   obtain ⟨-, -, key', sys', expected, msgs, pb, hk', hs', -, hc, hm, hb, -, hchk, hcl, hms, -⟩ :=
-    CertiFri.Stark.Profile.verifyBytesPinnedOf_acceptsWith (qlog := fun _ => 0) hacc
+    Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_acceptsWith (qlog := fun _ => 0) hacc
   rw [hdecK e] at hk'
   cases hk'
   rw [hsys e] at hs'
@@ -237,9 +237,9 @@ private theorem facts_of_accepted_leaf_weak {kV : Key}
   have hpb : ByteLinkPinned.pinnedBatchOf o.2.2 = pb := by simp [ByteLinkPinned.pinnedBatchOf, hb]
   simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
-  simp only [CertiFri.Stark.Profile.pinnedBatchCheckOfWith,
-    CertiFri.Stark.Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  simp only [Cryptix.CertiFRI.Stark.Profile.pinnedBatchCheckOfWith,
+    Cryptix.CertiFRI.Stark.Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : pinnedBuild kV = some sysV := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -279,7 +279,7 @@ theorem vmChildStatement_of_pinnedWeak {kA kV : Key} {sysV : System Goldilocks D
   obtain ⟨⟨-, hpol⟩, hv⟩ := hweak
   rw [batchPolicyOk_keyWith] at hpol
   obtain ⟨-, -, _, -, hbs, -⟩ := keyOk_checks hkey
-  rw [aiurProfile_keyWith hbs e, ← CertiFri.Stark.Profile.verifyBytesPinnedOf_keyedDigestWith,
+  rw [aiurProfile_keyWith hbs e, ← Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_keyedDigestWith,
     he] at hv
   obtain ⟨hm, hr, hh, ht, hl, hc⟩ :=
     facts_of_accepted_leaf_weak (o := (c.2.1, proofMessagesBytes c.2.2, c.2.2))

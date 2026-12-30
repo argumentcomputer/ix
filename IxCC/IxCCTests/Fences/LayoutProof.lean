@@ -15,16 +15,16 @@ a lock-step simulation (`lin_safe`, `lin_step`, `lin_safeSteps`,
 stacked program to the laid-out one. Generated from the proof modules'
 public theorems; expected messages are preserved verbatim. -/
 
-/-- info: 'IxCC.X86.Layout.Proof.wellFormed_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.wellFormed_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.wellFormed_iff
 
-/-- info: 'IxCC.X86.Layout.Proof.wellFormed_block' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.wellFormed_block' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.wellFormed_block
 
 /-- info: 'IxCC.X86.Layout.Proof.hasBlock_iff' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.hasBlock_iff
 
-/-- info: 'IxCC.X86.Layout.Proof.jump_valid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.jump_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.jump_valid
 
 /-- info: 'IxCC.X86.Layout.Proof.ChainN.zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -54,22 +54,22 @@ public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.tunnel_hasBlock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.tunnel_hasBlock
 
-/-- info: 'IxCC.X86.Layout.Proof.instr_targetsValid_congr' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Layout.Proof.instr_targetsValid_congr' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.instr_targetsValid_congr
 
 /-- info: 'IxCC.X86.Layout.Proof.tunnel_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.tunnel_wellFormed
 
-/-- info: 'IxCC.X86.Layout.Proof.goto_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.goto_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.goto_congr
 
-/-- info: 'IxCC.X86.Layout.Proof.executeInstr_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.executeInstr_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.executeInstr_congr
 
-/-- info: 'IxCC.X86.Layout.Proof.executeTerminator_congr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.executeTerminator_congr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.executeTerminator_congr
 
-/-- info: 'IxCC.X86.Layout.Proof.goto_valid' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.goto_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.goto_valid
 
 /-- info: 'IxCC.X86.Layout.Proof.TRel.eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -120,40 +120,40 @@ public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.Order.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.Order.check_sound
 
-/-- info: 'IxCC.X86.Layout.Proof.OperationSafe.noFrames' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.OperationSafe.noFrames' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.OperationSafe.noFrames
 
 /-- info: 'IxCC.X86.Layout.Proof.exec_pair' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.exec_pair
 
-/-- info: 'IxCC.X86.Layout.Proof.write?_bytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.write?_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.write?_bytes
 
-/-- info: 'IxCC.X86.Layout.Proof.store_bytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.store_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.store_bytes
 
-/-- info: 'IxCC.X86.Layout.Proof.writeSlots_bytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.writeSlots_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.writeSlots_bytes
 
-/-- info: 'IxCC.X86.Layout.Proof.writeImplicits_memory' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.writeImplicits_memory' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.writeImplicits_memory
 
-/-- info: 'IxCC.X86.Layout.Proof.stage_bytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.stage_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.stage_bytes
 
-/-- info: 'IxCC.X86.Layout.Proof.run_bytes_outside' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.run_bytes_outside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.run_bytes_outside
 
-/-- info: 'IxCC.X86.Layout.Proof.exec_bytes_outside' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.exec_bytes_outside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.exec_bytes_outside
 
-/-- info: 'IxCC.X86.Layout.Proof.TokensAt.bytes' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.TokensAt.bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.TokensAt.bytes
 
-/-- info: 'IxCC.X86.Layout.Proof.TokensAt.suffix' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.TokensAt.suffix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.TokensAt.suffix
 
-/-- info: 'IxCC.X86.Layout.Proof.TokensAt.exec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.TokensAt.exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.TokensAt.exec
 
 /-- info: 'IxCC.X86.Layout.Proof.linearize_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -192,7 +192,7 @@ public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.linBlk_terminator' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.linBlk_terminator
 
-/-- info: 'IxCC.X86.Layout.Proof.call_target' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.call_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.call_target
 
 /-- info: 'IxCC.X86.Layout.Proof.FramesRel.slots' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -240,16 +240,16 @@ public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.OperationSafe.transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.OperationSafe.transfer
 
-/-- info: 'IxCC.X86.Layout.Proof.nextHoles_registers' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.nextHoles_registers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.nextHoles_registers
 
 /-- info: 'IxCC.X86.Layout.Proof.calleeSavedSnapshot_registers' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.calleeSavedSnapshot_registers
 
-/-- info: 'IxCC.X86.Layout.Proof.calleeSavedMatch_registers' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.calleeSavedMatch_registers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.calleeSavedMatch_registers
 
-/-- info: 'IxCC.X86.Layout.Proof.read64?_tokens' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.read64?_tokens' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.read64?_tokens
 
 /-- info: 'IxCC.X86.Layout.Proof.linTerm_branch' depends on axioms: [Quot.sound] -/
@@ -258,10 +258,10 @@ public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.lin_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.lin_safe
 
-/-- info: 'IxCC.X86.Layout.Proof.PC.next?_rename' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Layout.Proof.PC.next?_rename' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.PC.next?_rename
 
-/-- info: 'IxCC.X86.Layout.Proof.PC.next?_block' does not depend on any axioms -/
+/-- info: 'IxCC.X86.Layout.Proof.PC.next?_block' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.PC.next?_block
 
 /-- info: 'IxCC.X86.Layout.Proof.LRel.ofTrapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -279,7 +279,7 @@ public theorems; expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Layout.Proof.fused_flagsOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.fused_flagsOnly
 
-/-- info: 'IxCC.X86.Layout.Proof.write64_bytes_outside'' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Layout.Proof.write64_bytes_outside'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.write64_bytes_outside'
 
 /-- info: 'IxCC.X86.Layout.Proof.lin_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/

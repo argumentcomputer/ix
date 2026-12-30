@@ -427,11 +427,20 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       refine ⟨by simp [h₂, hlen, headArity, prim_arity], (wfList_iff).2 fun a ha' => ?_⟩
       obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha'
       exact h₁ b hb
-  | _, _, _, _, _, .word _ _ ha, hcx, hlen, hr => by
+  | _, _, _, _, _, .word hdw _ _ ha, hcx, hlen, hr => by
     cases hr with
     | prim hra =>
       obtain ⟨h₁, h₂⟩ := argsR_wf ha hcx fun a ha' => hra _ (List.mem_map.2 ⟨a, ha', rfl⟩)
-      refine ⟨by simp [h₂, hlen, headArity, Prim.arity], (wfList_iff).2 fun a ha' => ?_⟩
+      refine ⟨by simp [h₂, hlen, headArity, Prim.arity, Src.WordOp.srcArity, hdw], (wfList_iff).2 fun a ha' => ?_⟩
+      obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha'
+      exact h₁ b hb
+  | _, _, _, _, _, .wordDivWide (op := op) hdw _ ha, hcx, _, hr => by
+    cases hr with
+    | prim hra =>
+      obtain ⟨h₁, h₂⟩ := argsR_wf ha hcx fun a ha' => hra _ (List.mem_map.2 ⟨a, ha', rfl⟩)
+      have har3 : Prim.arity (.word .w64 op) = 3 := by
+        cases op <;> simp [Src.WordOp.isDivWide, Prim.arity, Src.WordOp.arity] at hdw ⊢
+      refine ⟨by simp [h₂, har3], (wfList_iff).2 fun a ha' => ?_⟩
       obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha'
       exact h₁ b hb
   | _, _, _, _, _, .array (op := op) (bt := bt) (bf := bf) (v1 := v1) (v2 := v2) (v3 := v3)

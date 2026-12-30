@@ -10,17 +10,17 @@ variable {next : Continuation F} {handlers : Handlers F}
 /-- The expression-level claim used in the compiler induction. The source
 body still has lexical exits; the generated body invokes their continuations. -/
 def Correct (world : SourceSemantics.World F) (calls : CallRelation F) (env : Renaming)
-    (expr code : Expr F) (next : Continuation F) (handlers : Handlers F) : Prop :=
+    (expr bodyCode : Expr F) (next : Continuation F) (handlers : Handlers F) : Prop :=
   ∀ source target before result after, ScopeRel env source target →
-    (OpenSource.EvalExpr world calls [] target code before result after ↔
+    (OpenSource.EvalExpr world calls [] target bodyCode before result after ↔
       Exec world calls [] source expr
         (fun v h => next.run world calls target v h result after)
         (fun t v h => handlers.run world calls target t v h result after) before)
 
 def ArgsCorrect (world : SourceSemantics.World F) (calls : CallRelation F) (env : Renaming)
-    (exprs : List (Expr F)) (code : Expr F) (next : Continuation F) (handlers : Handlers F) : Prop :=
+    (exprs : List (Expr F)) (bodyCode : Expr F) (next : Continuation F) (handlers : Handlers F) : Prop :=
   ∀ source target before result after, ScopeRel env source target →
-    (OpenSource.EvalExpr world calls [] target code before result after ↔
+    (OpenSource.EvalExpr world calls [] target bodyCode before result after ↔
       ExecArgs world calls [] source exprs
         (fun vs h => next.run world calls target (.tuple vs) h result after)
         (fun t v h => handlers.run world calls target t v h result after) before)
@@ -45,10 +45,10 @@ theorem renamed_none (plain : Consts.dependencies pat = []) :
 continuations retain their surrounding scope, even if the source shadows it. -/
 theorem branch_iff
     (built : bindings pat (reserved env next handlers) = .ok bound)
-    (compiled : Correct world calls (bound ++ env) body code next handlers)
+    (compiled : Correct world calls (bound ++ env) body bodyCode next handlers)
     (fresh : Fresh input env next handlers) (scope : ScopeRel env source target) :
     (∃ bs, world.matchPattern [] heap (renamePattern bound pat) value = .ok (some bs) ∧
-      OpenSource.EvalExpr world calls [] (bs ++ (input, value) :: target) code heap result after) ↔
+      OpenSource.EvalExpr world calls [] (bs ++ (input, value) :: target) bodyCode heap result after) ↔
     ∃ bs, world.matchPattern [] heap pat value = .ok (some bs) ∧
       Exec world calls [] (bs ++ source) body
         (fun v h => next.run world calls target v h result after)
@@ -57,7 +57,7 @@ theorem branch_iff
   have branch (bs : Environment F Nat)
       (matched : world.matchPattern [] heap pat value = .ok (some bs)) :
       OpenSource.EvalExpr world calls [] (renameBindings bound bs ++ (input, value) :: target)
-        code heap result after ↔
+        bodyCode heap result after ↔
       Exec world calls [] (bs ++ source) body
         (fun v h => next.run world calls target v h result after)
         (fun t v h => handlers.run world calls target t v h result after) heap := by
@@ -122,9 +122,9 @@ theorem selected_congr {arms others : List (Pattern F × Expr F)}
 
 theorem eval_let_var :
     OpenSource.EvalExpr world calls [] ((input, value) :: target)
-      (.letValue pat (.var input) code) before result after ↔
+      (.letValue pat (.var input) bodyCode) before result after ↔
     ∃ bs, world.matchPattern [] before pat value = .ok (some bs) ∧
-      OpenSource.EvalExpr world calls [] (bs ++ (input, value) :: target) code before result after := by
+      OpenSource.EvalExpr world calls [] (bs ++ (input, value) :: target) bodyCode before result after := by
   constructor
   · intro h; cases h with
     | letValue ev matched body =>

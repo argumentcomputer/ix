@@ -4,7 +4,7 @@ set_option autoImplicit false
 
 /-! # From the CertiFRI batch statement to the sharded Aiur statement
 
-`CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase` gives, for an accepted batch, base-field
+`Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase` gives, for an accepted batch, base-field
 stage-1 tables `t q` (one per pair `q` of `shardPairs pre`) on which every zero of the key
 vanishes, which agree with the stage-1 tuples `w` on the trace domain, whose fixed columns are
 the fixed traces `T`, and whose lookup messages, together with the claims and messages of the
@@ -27,7 +27,7 @@ read off the tables:
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark
 open Aiur Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling (Ledger trimZeros)
@@ -78,9 +78,9 @@ theorem flatMap_flatMap_eq {α β γ : Type} (f : α → List β) (g : β → Li
     rw [List.flatMap_cons, List.flatMap_append, List.flatMap_cons, flatMap_flatMap_eq f g xs]
 
 theorem balanced_of_perm {K : Type} [Field K] [DecidableEq K] {l l' : List (K × List K)}
-    (hp : l.Perm l') (h : CertiFri.Stark.Model.Balanced l) :
-    CertiFri.Stark.Model.Balanced l' := by
-  unfold CertiFri.Stark.Model.Balanced at h ⊢
+    (hp : l.Perm l') (h : Cryptix.CertiFRI.Stark.Model.Balanced l) :
+    Cryptix.CertiFRI.Stark.Model.Balanced l' := by
+  unfold Cryptix.CertiFRI.Stark.Model.Balanced at h ⊢
   intro p
   rw [← ((hp.filter _).map Prod.fst).sum_eq]
   exact h p
@@ -173,32 +173,32 @@ end FieldFacts
 
 section Table
 
-theorem tableTrace_height (kc : CertiFri.Stark.Circuit Goldilocks) (k : ℕ)
+theorem tableTrace_height (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (k : ℕ)
     (tt : ℕ → ℕ → Goldilocks) : (tableTrace kc k tt).height = 2 ^ k := rfl
 
-theorem tableTrace_mainRow_lt {kc : CertiFri.Stark.Circuit Goldilocks} {k : ℕ}
+theorem tableTrace_mainRow_lt {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks} {k : ℕ}
     {tt : ℕ → ℕ → Goldilocks} {r j : ℕ} (hj : j < kc.mainWidth) :
     (tableTrace kc k tt).mainRow r j = baseToFp (tt r (kc.preprocessedWidth + j)) :=
   ite_eq_left hj
 
-theorem tableTrace_mainRow_ge {kc : CertiFri.Stark.Circuit Goldilocks} {k : ℕ}
+theorem tableTrace_mainRow_ge {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks} {k : ℕ}
     {tt : ℕ → ℕ → Goldilocks} {r j : ℕ} (hj : ¬ j < kc.mainWidth) :
     (tableTrace kc k tt).mainRow r j = 0 :=
   ite_eq_right hj
 
-theorem tableTrace_prepRow_lt {kc : CertiFri.Stark.Circuit Goldilocks} {k : ℕ}
+theorem tableTrace_prepRow_lt {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks} {k : ℕ}
     {tt : ℕ → ℕ → Goldilocks} {r j : ℕ} (hj : j < kc.preprocessedWidth) :
     (tableTrace kc k tt).prepRow r j = baseToFp (tt r j) :=
   ite_eq_left hj
 
-theorem tableTrace_prepRow_ge {kc : CertiFri.Stark.Circuit Goldilocks} {k : ℕ}
+theorem tableTrace_prepRow_ge {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks} {k : ℕ}
     {tt : ℕ → ℕ → Goldilocks} {r j : ℕ} (hj : ¬ j < kc.preprocessedWidth) :
     (tableTrace kc k tt).prepRow r j = 0 :=
   ite_eq_right hj
 
 /-- On row `r < 2 ^ k`, the main, next-main and fixed values of `tableRow` are the columns of
 `tableTrace`. -/
-theorem tableRow_agree (kc : CertiFri.Stark.Circuit Goldilocks) (k : ℕ)
+theorem tableRow_agree (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (k : ℕ)
     (tt : ℕ → ℕ → Goldilocks) {r : ℕ} (hr : r < 2 ^ k) :
     (∀ j, ((tableRow kc Goldilocks.toZMod k tt r).main.getD j 0 : Fp) =
       (tableTrace kc k tt).mainRow r j) ∧
@@ -224,7 +224,7 @@ theorem tableRow_agree (kc : CertiFri.Stark.Circuit Goldilocks) (k : ℕ)
 `tt` of `2 ^ k` rows, every constraint of the lowered circuit holds on every row of its
 `tableTrace`. -/
 theorem tableTrace_airSatisfied
-    {sys : CertiFri.Stark.System Goldilocks Digest} {lowered : List (CompiledCircuit Fp)}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {lowered : List (CompiledCircuit Fp)}
     (hsem : KeyGraphSem sys lowered) (hws : ∀ c ∈ lowered, c.WellStructured)
     {ci : ℕ} (hci : ci < lowered.length) {k : ℕ}
     (hk : k ≤ TwoAdicOps.twoAdicity (F := Goldilocks)) (tt : ℕ → ℕ → Goldilocks)
@@ -283,7 +283,7 @@ theorem tableTrace_airSatisfied
 
 /-- On row `r < 2 ^ k` of the trace domain, the stage-1 row of a tuple `s` that takes the values
 of the table `tt` has, in `Fp3Model`, the columns of `tableTrace`. -/
-theorem colsPlainRow_agree {sys : CertiFri.Stark.System Goldilocks Digest}
+theorem colsPlainRow_agree {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     (logDegrees : Array ℕ) (p : ℕ × ℕ)
     (hk : logDegrees.getD p.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
     (s : Fin (w1 (sys.circuits.getD p.1 default)) → Fp3Model[X]) (tt : ℕ → ℕ → Goldilocks)
@@ -368,7 +368,7 @@ theorem colsPlainRow_agree {sys : CertiFri.Stark.System Goldilocks Digest}
 taking the values of the table `tt`, are a permutation of the images in `Fp3Model` of the
 lowered lookup messages of `tableTrace`. -/
 theorem stage1Items_perm
-    {sys : CertiFri.Stark.System Goldilocks Digest} {lowered : List (CompiledCircuit Fp)}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {lowered : List (CompiledCircuit Fp)}
     (hsem : KeyGraphSem sys lowered) (hws : ∀ c ∈ lowered, c.WellStructured)
     (hdr : ShardHeader Goldilocks Digest) (p : ℕ × ℕ) (hci : p.1 < lowered.length)
     (hk : hdr.logDegrees.getD p.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
@@ -418,7 +418,7 @@ end Table
 section Batch
 
 theorem batchItemsJ_perm (pre : BatchPreamble Goldilocks Digest)
-    {sys : CertiFri.Stark.System Goldilocks Digest}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     (w : Selection (K := Fp3Model) sys) :
     (batchItemsJ GoldilocksExt3.starkModel sys pre w).Perm
       ((pre.headers.toList.flatMap fun (h : ShardHeader Goldilocks Digest) =>
@@ -470,7 +470,7 @@ equal up to trailing zeros to the encoded root, and the chip and boundary side c
 traces read off the stage-1 tables (`shardTraces`) satisfy `LoweredSystemSatisfiedSharded` with
 the messages of the batch as boundary ledger. -/
 theorem loweredSystemSatisfiedSharded_of_fieldPlainBase
-    {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest}
     {source : Aiur.Circuit.System Fp} {id : String → Except String Nat}
     (callableId : String → Nat) (plan : Grouping.Plan source id)
@@ -571,7 +571,7 @@ theorem loweredSystemSatisfiedSharded_of_fieldPlainBase
       unfold stage1Items colsItems circuitItems
       simp only [hlk]
       simp
-  have hbalBase : CertiFri.Stark.Model.Balanced
+  have hbalBase : Cryptix.CertiFRI.Stark.Model.Balanced
       (allBase.map fun it => (ε it.1, it.2.map ε)) := by
     refine balanced_of_perm ?_ hbal
     refine (batchItemsJ_perm pre w).trans ?_
@@ -630,7 +630,7 @@ theorem loweredSystemSatisfiedSharded_of_fieldPlainBase
 from CertiFRI's base-field batch statement, `KeyGraphSem` against `lowerVectorizedFullSystem`,
 and `FixedTableSem`, the sharded stage-1 traces satisfy `LoweredVectorizedSystemSatisfiedSharded`. -/
 theorem loweredVectorizedSystemSatisfiedSharded_of_fieldPlainBase
-    {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest}
     {source : Aiur.Circuit.System Fp} {id : String → Except String Nat}
     (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
@@ -731,7 +731,7 @@ theorem loweredVectorizedSystemSatisfiedSharded_of_fieldPlainBase
       unfold stage1Items colsItems circuitItems
       simp only [hlk]
       simp
-  have hbalBase : CertiFri.Stark.Model.Balanced
+  have hbalBase : Cryptix.CertiFRI.Stark.Model.Balanced
       (allBase.map fun it => (ε it.1, it.2.map ε)) := by
     refine balanced_of_perm ?_ hbal
     refine (batchItemsJ_perm pre w).trans ?_

@@ -271,6 +271,9 @@ theorem byteAddr_term_in {b : Nat} (hb : b < 49) :
     simp only [Shell.terminatorMatches, Shell.targets, Bool.and_eq_true] at ht
     have := decodeAt_lt (decodes_some ht.2)
     omega
+  | externBlob _ =>
+    rw [h] at ht
+    simp [Shell.terminatorMatches] at ht
 
 theorem byteAddr_below {b j : Nat} (h : byteAddr ce b j < fileBase + ce.bytes.size) :
     byteAddr ce b j < dataBase := by

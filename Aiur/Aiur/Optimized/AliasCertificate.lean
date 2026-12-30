@@ -56,19 +56,20 @@ theorem ScopedChip.substitute_premises (chip : ScopedChip F) (replace : Witness 
   change (chip.calls.map _).toList.filterMap _ = _
   simp only [Array.toList_map, List.filterMap_map]
   apply List.filterMap_congr
-  intro call member
-  simp only [Function.comp_def, ScopedChip.substitute_activation]
-  split
-  · congr 1
-    have fixedResult : call.result.map assignment =
-        call.result.map (fun id => (replace id).denote assignment) := by
-      apply WireValue.map_congr
-      intro id present
-      rw [fixed id (List.mem_append_right _ (List.mem_flatMap.mpr ⟨call, member, present⟩))]
-      rfl
-    simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def,
-      Polynomial.denote_simplify, Polynomial.denote_subst, fixedResult]
   · rfl
+  · intro call member
+    simp only [Function.comp_def, ScopedChip.substitute_activation]
+    split
+    · congr 1
+      have fixedResult : call.result.map assignment =
+          call.result.map (fun id => (replace id).denote assignment) := by
+        apply WireValue.map_congr
+        intro id present
+        rw [fixed id (List.mem_append_right _ (List.mem_flatMap.mpr ⟨call, member, present⟩))]
+        rfl
+      simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def,
+        Polynomial.denote_simplify, Polynomial.denote_subst, fixedResult]
+    · rfl
 
 namespace Alias
 

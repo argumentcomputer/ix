@@ -2853,7 +2853,7 @@ structure FastMemberReader (md : Mode) where
   fcx : FastECx md
   tbl : Array (ReadM (CExpr md))
 
-def FastMemberReader.mk' (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+@[specialize md] def FastMemberReader.mk' (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (src : Ixon.Constant) (param : Nat → LevelParam)
     (self : Nat → Option (ReadM (CName md))) : FastMemberReader md :=
   let ecx : ECx md := ⟨cx, src, src.univs.map (convUniv param), self⟩
@@ -2861,7 +2861,7 @@ def FastMemberReader.mk' (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCac
   ⟨fcx, src.sharing.foldl (fun tbl entry => tbl.push (convExprFastWith fcx lits tbl entry))
     (Array.mkEmpty src.sharing.size)⟩
 
-def FastMemberReader.read (m : FastMemberReader md) (lits : LitCache m.fcx.ecx.cx.blob)
+@[specialize md] def FastMemberReader.read (m : FastMemberReader md) (lits : LitCache m.fcx.ecx.cx.blob)
     (e : Ixon.Expr) : ReadM (CExpr md) :=
   convExprFastWith m.fcx lits m.tbl e
 
@@ -2895,7 +2895,7 @@ are converted at most once per distinct blob address (`IX-39`). Each helper is
 proved equal to its uncached counterpart on standard axioms only, keeping all
 existing logical definitions and theorems unchanged. -/
 
-def readDefinitionWith (cx : Ctx md) (st : State md) (heights : CName md → Nat)
+@[specialize md] def readDefinitionWith (cx : Ctx md) (st : State md) (heights : CName md → Nat)
     (ref : ConstRef Address) (lps : List LevelParam) (mr : FastMemberReader md)
     (lits : LitCache mr.fcx.ecx.cx.blob) (d : Ixon.Definition) : ReadM (CDecl md × Bool) := do
   let name ← cx.memberKey ref
@@ -3109,7 +3109,7 @@ private theorem finishInductiveReadWith_eq (cx : Ctx md) (lits : LitCache cx.blo
   unfold finishInductiveReadWith finishInductiveRead
   simp only [lowerTwinsWith_eq]
 
-def readRecordWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+@[specialize md] def readRecordWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (st : State md) (owner : Address) (c : Ixon.Constant) : ReadM (Read md) := do
   match c.info with
   | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ =>
@@ -3177,7 +3177,7 @@ def readRecordWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
       pure { decls := out, projRewrites := rewrites }
     else malformed "a block mixes recursors and definitions"
 
-private theorem readRecordWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+theorem readRecordWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (st : State md) (owner : Address) (c : Ixon.Constant) :
     readRecordWith cx lits ic st owner c = readRecord cx st owner c := by
   unfold readRecordWith readRecord
@@ -3367,5 +3367,114 @@ and `InternCache md` across every record (`readRecordsBare_eq_fast`). -/
     (fun lits ic st a c => readRecordBareWith_eq cx lits ic st a c)]
   unfold readRecordsBare
   simp only [Array.forIn_toList]
+
+def literalEdgesStep (natTargets strTargets : Array Address)
+    (out : Std.HashMap Address (Array Address)) (a : Address) (nat str : Bool) :
+    Std.HashMap Address (Array Address) :=
+  let ts := (if str then strTargets else if nat then natTargets else #[]).filter (· != a)
+  if ts.isEmpty then out else out.insert a ts
+
+def literalEdgesChunks {α : Type} (c : Nat) : List α → List (List α)
+  | [] => []
+  | a :: l => (a :: l.take c) :: literalEdgesChunks c (l.drop c)
+termination_by l => l.length
+decreasing_by simp only [List.length_drop, List.length_cons]; omega
+
+private theorem literalEdgesChunks_flatten {α : Type} (c : Nat) :
+    ∀ (l : List α), (literalEdgesChunks c l).flatten = l
+  | [] => by simp [literalEdgesChunks]
+  | a :: l => by
+    rw [literalEdgesChunks, List.flatten_cons, literalEdgesChunks_flatten c (l.drop c),
+      List.cons_append, List.take_append_drop]
+termination_by l => l.length
+decreasing_by simp only [List.length_drop, List.length_cons]; omega
+
+private theorem literalEdges_task_get {α : Type} (f : Unit → α) : (Task.spawn f).get = f () := rfl
+
+private theorem literalEdges_foldl_chunk (natTargets strTargets : Array Address) :
+    ∀ (cs : List (List (Address × Ixon.Constant))) (out : Std.HashMap Address (Array Address)),
+      cs.foldl (fun acc chunk =>
+        (chunk.map fun (a, c) => (a, literalKinds c)).foldl
+          (fun m (a, nat, str) => literalEdgesStep natTargets strTargets m a nat str) acc) out =
+      cs.flatten.foldl
+        (fun m (a, c) =>
+          let (nat, str) := literalKinds c
+          literalEdgesStep natTargets strTargets m a nat str) out
+  | [], _ => rfl
+  | c :: rest, out => by
+    have hinner : ∀ (xs : List (Address × Ixon.Constant)) (acc : Std.HashMap Address (Array Address)),
+        (xs.map fun (a, c) => (a, literalKinds c)).foldl
+          (fun m (a, nat, str) => literalEdgesStep natTargets strTargets m a nat str) acc =
+        xs.foldl (fun m (a, c) =>
+          let (nat, str) := literalKinds c
+          literalEdgesStep natTargets strTargets m a nat str) acc := by
+      intro xs
+      induction xs with
+      | nil => intro _; rfl
+      | cons hd tl ih => intro acc; exact ih _
+    rw [List.foldl_cons, List.flatten_cons, List.foldl_append, hinner, literalEdges_foldl_chunk]
+
+/-- Task-parallel `literalEdges` (`literalEdges_eq_fast`): computes `literalKinds`
+in parallel across 32 chunks via `Task.spawn` and folds only the literal-bearing
+records into `out` in exact record order. -/
+@[noinline] def literalEdgesFast (roles : Std.HashMap (ConstRef Address) (CName md))
+    (records : Array (Address × Ixon.Constant)) : Std.HashMap Address (Array Address) :=
+  let byName : Std.HashMap (CName md) Address := roles.fold (fun m r n => m.insert n r.block) {}
+  let targets (names : List (CName md)) : Array Address :=
+    names.foldl (fun acc n => match byName[n]? with
+      | some a => if acc.contains a then acc else acc.push a
+      | none => acc) #[]
+  let natTargets := targets natLitSupportNames
+  let strTargets := targets strLitSupportNames
+  let chunk := Nat.max 256 ((records.size + 31) / 32)
+  let tasks : List (Task (List (Address × Bool × Bool))) :=
+    (literalEdgesChunks (chunk - 1) records.toList).map fun ch =>
+      Task.spawn fun _ => ch.map fun (a, c) => (a, literalKinds c)
+  tasks.foldl (fun acc t =>
+    t.get.foldl (fun m (a, nat, str) =>
+      literalEdgesStep natTargets strTargets m a nat str) acc) {}
+
+@[csimp] theorem literalEdges_eq_fast : @literalEdges = @literalEdgesFast := by
+  funext md roles records
+  unfold literalEdges literalEdgesFast
+  dsimp only [Id.run, bind, pure]
+  have hstep : ∀ (natT strT : Array Address),
+      (fun (x : Address × Ixon.Constant) (__s : Std.HashMap Address (Array Address)) =>
+        if (Array.filter (fun x_1 => x_1 != x.1)
+              (if (literalKinds x.2).2 = true then strT
+               else if (literalKinds x.2).1 = true then natT
+               else #[])).isEmpty = true then
+          ForInStep.yield __s
+        else
+          ForInStep.yield (__s.insert x.1
+            (Array.filter (fun x_1 => x_1 != x.1)
+              (if (literalKinds x.2).2 = true then strT
+               else if (literalKinds x.2).1 = true then natT
+               else #[])))) =
+      (fun (x : Address × Ixon.Constant) (__s : Std.HashMap Address (Array Address)) =>
+        ForInStep.yield (literalEdgesStep natT strT __s x.1 (literalKinds x.2).1 (literalKinds x.2).2)) := by
+    intro natT strT
+    funext x __s
+    unfold literalEdgesStep
+    dsimp only
+    cases (Array.filter (fun x_1 => x_1 != x.1)
+      (if (literalKinds x.2).2 = true then strT
+       else if (literalKinds x.2).1 = true then natT else #[])).isEmpty <;> simp
+  rw [hstep, array_forIn_id_yield_eq_foldl]
+  have h1 : ∀ (tasks : List (List (Address × Ixon.Constant)))
+      (f : List (Address × Ixon.Constant) → List (Address × Bool × Bool))
+      (g : Std.HashMap Address (Array Address) → (Address × Bool × Bool) → Std.HashMap Address (Array Address))
+      (init : Std.HashMap Address (Array Address)),
+      (tasks.map fun ch => Task.spawn fun _ => f ch).foldl (fun acc t => List.foldl g acc t.get) init =
+      tasks.foldl (fun acc ch => List.foldl g acc (f ch)) init := by
+    intro tasks f g
+    induction tasks with
+    | nil => intro _; rfl
+    | cons ch rest ih =>
+      intro init
+      rw [List.map_cons, List.foldl_cons, List.foldl_cons, literalEdges_task_get]
+      exact ih _
+  rw [h1, literalEdges_foldl_chunk, literalEdgesChunks_flatten]
+  rw [← Array.foldl_toList]
 
 end Ix.Kernel.Reader

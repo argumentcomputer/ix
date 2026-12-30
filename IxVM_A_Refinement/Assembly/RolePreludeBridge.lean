@@ -19,6 +19,8 @@ Discharges the committed-fallback and role-table obligations of `RolePreludeInpu
 
 namespace IxVM.Refinement.Assembly
 
+set_option maxRecDepth 100000
+
 open Ix.Kernel (ConstRef Mode Role)
 open Ix.Kernel.Reader
 
@@ -734,13 +736,13 @@ theorem prelude_in_bound_or_mutual
     subst hr3
     have hrec_eq : recs = IxVM.Refinement.RoleVal.committedPrelude := by
       rw [IxVM.Refinement.RoleVal.preludeRecords_eq] at hrecs
-      injection hrecs with h; exact h.symm
+      exact (Except.ok.inj hrecs).symm
     have hrecs_list : recs.toList = IxVM.Refinement.RoleVal.committedPreludeList := by
       rw [hrec_eq]; rfl
     obtain ⟨ev0, hev_ok, _, hev_defn₀⟩ := IxVM.Refinement.RoleVal.evidenceRecords_spec
     have hev_eq : evs = ev0 := by
       rw [hev_ok] at hevs
-      injection hevs with h; exact h.symm
+      exact (Except.ok.inj hevs).symm
     have hevs_defn : ∀ p ∈ evs.toList, ∃ d, p.2.info = .defn d := by
       rw [hev_eq]; exact hev_defn₀
     let cx := contextOf (md := .anon) t recs [] evs blobs
@@ -797,7 +799,7 @@ theorem prelude_in_bound_or_mutual
             cases k with
             | role r' =>
               rw [hm] at hmk_opt
-              injection hmk_opt with hr'
+              have hr' := Option.some.inj hmk_opt
               subst hr'; rfl
             | id _ | aux _ _ => rw [hm] at hmk_opt; cases hmk_opt
         have hrole_map : cx.roles.names[ref']? = some (.role s) :=

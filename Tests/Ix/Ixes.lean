@@ -17,7 +17,7 @@ private def u32 (n : Nat) : ByteArray := n.toUInt32.toLEBytes
 private def u64 (n : Nat) : ByteArray := n.toUInt64.toLEBytes
 
 private def fakeAddr (tag : UInt8) : ByteArray :=
-  ByteArray.mk (Array.replicate 32 tag)
+  ByteArray.mk (Array.replicate 64 tag)
 
 /-- One shard record: `id ‖ heartbeats ‖ own_size ‖ cross_ingress ‖
     assumption_root(absent) ‖ blocks(1) ‖ foreign_blocks(0)`. -/

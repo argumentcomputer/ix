@@ -1,4 +1,4 @@
-import IxCC.Rt.Rc.Array.Proof.OpsExtract
+import IxCC.Rt.Rc.Array.Proof.OpsCopy
 
 /-! # The increments of the copying paths (`Ops.incs`), specified
 

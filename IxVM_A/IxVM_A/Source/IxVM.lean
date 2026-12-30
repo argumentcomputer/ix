@@ -12,11 +12,11 @@ namespace IxVM_A
 aiur_module Entry as IxVM where
 
 def verify_serde := aiur_fn⟦
-  fn verify_serde(digest: [Field; 32]) -> () {
-      let digest = Blake3::address_from_fields(digest);
+  fn verify_serde(digest: [Field; 64]) -> () {
+      let digest = B2M16::address_from_fields(digest);
       let (idx, len) = IxVMCompat::io_get_info(2, digest);
       let bytes = IxByteStream::read_byte_stream(2, idx, len);
-      Blake3::verify_bytes_against(bytes, digest);
+      B2M16::verify_bytes_against(bytes, digest);
       let (constant, rest) = IxonDeserialize::get_constant(bytes);
       let Lists::Node::Nil = (*(rest));
       let output = IxonSerialize::put_constant(constant, (&(Lists::Node::Nil)));
@@ -26,14 +26,14 @@ def verify_serde := aiur_fn⟦
 ⟧
 
 def verify_constant := aiur_fn⟦
-  fn verify_constant(digest: [Field; 32]) -> () {
-      KernelClaim::run_check(KernelRoles::role_ctx_assumed(IxVMCompat::default_binding_addr()), (&(Blake3::address_from_fields(digest))))
+  fn verify_constant(digest: [Field; 64]) -> () {
+      KernelClaim::run_check(KernelRoles::role_ctx_assumed(IxVMCompat::default_binding_addr()), (&(B2M16::address_from_fields(digest))))
   }
 ⟧
 
 def verify_transitive := aiur_fn⟦
-  fn verify_transitive(digest: [Field; 32]) -> () {
-      KernelClaim::run_check_transitive(KernelRoles::role_ctx_assumed(IxVMCompat::default_binding_addr()), (&(Blake3::address_from_fields(digest))))
+  fn verify_transitive(digest: [Field; 64]) -> () {
+      KernelClaim::run_check_transitive(KernelRoles::role_ctx_assumed(IxVMCompat::default_binding_addr()), (&(B2M16::address_from_fields(digest))))
   }
 ⟧
 
@@ -54,7 +54,7 @@ def check_primitives := aiur_fn⟦
       assert_eq!(UInt64::eq(r0, [UInt8::BYTE_4,UInt8::BYTE_0,UInt8::BYTE_0,UInt8::BYTE_0,UInt8::BYTE_0,UInt8::BYTE_0,UInt8::BYTE_0,UInt8::BYTE_0]), 1, "remainder");
 
       let empty = (&(Lists::Node::Nil));
-      let zero_addr = (&([UInt8::BYTE_0; 32]));
+      let zero_addr = (&([UInt8::BYTE_0; 64]));
       let rc = (&(KernelRoles::RoleCtxNode::Assumed((&(KernelRoles::RoleTableNode::Mk(
         zero_addr,
         KernelRoles::RoleMap::Node(1, KernelRoleSpec::role_nat_zero(), zero_addr, (&(KernelRoles::RoleMap::Nil)), (&(KernelRoles::RoleMap::Nil))),
@@ -89,8 +89,8 @@ def verify_claim := aiur_fn⟦
 ⟧
 
 def verify_check_env := aiur_fn⟦
-  fn verify_check_env(digest: [Field; 32]) -> () {
-      KernelClaim::run_check_env(KernelRoles::role_ctx_assumed(IxVMCompat::default_binding_addr()), (&(Blake3::address_from_fields(digest))), Options::Option::None)
+  fn verify_check_env(digest: [Field; 64]) -> () {
+      KernelClaim::run_check_env(KernelRoles::role_ctx_assumed(IxVMCompat::default_binding_addr()), (&(B2M16::address_from_fields(digest))), Options::Option::None)
   }
 ⟧
 
@@ -111,7 +111,7 @@ def check_port_cases := aiur_fn⟦
       IxVMCompat::audit_div((&(Lists::Node::Cons([UInt8::BYTE_123, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Cons([UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil)))))))), (&(Lists::Node::Cons([UInt8::BYTE_5, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Cons([UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil)))))))), (&(Lists::Node::Cons([UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil))))), (&(Lists::Node::Cons([UInt8::BYTE_128, UInt8::BYTE_0, UInt8::BYTE_251, UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_255, UInt8::BYTE_255], (&(Lists::Node::Nil))))));
       let empty = (&(Lists::Node::Nil));
       let rc = (&(KernelRoles::RoleCtxNode::Assumed((&(KernelRoles::RoleTableNode::Mk(
-        (&([UInt8::BYTE_0; 32])),
+        (&([UInt8::BYTE_0; 64])),
         KernelRoles::RoleMap::Nil,
         RBTreeMap::RBTreeMap::Nil,
         KernelRoles::RoleMap::Nil))), RBTreeMap::RBTreeMap::Nil)));

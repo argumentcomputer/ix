@@ -1,5 +1,6 @@
 import IxCC.X86.Table.Rows
 import IxCC.X86.Table.Chain
+import IxCC.X86.ExternBlob
 
 /-!
 # Typed x86-64 v0 target syntax
@@ -68,6 +69,8 @@ inductive Terminator where
       (ifTrue ifFalse : BlockId) (falseReach : Reach := .rel32)
   | tailCall (target : BlockId)
   | ret
+  /-- Closed certified `IxMP` leaf assembly kernel block (ends in `ret`). -/
+  | externBlob (k : ExternBlob)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 structure Block where
@@ -259,6 +262,7 @@ def Terminator.form : Terminator → Form
   | .branch .. => .compareBranch
   | .tailCall .. => .tailCall
   | .ret => .ret
+  | .externBlob _ => .simd
 
 /-- The table's mnemonics are all inside the v0 fragment. -/
 theorem Mnemonic.inV0 (mn : Mnemonic) : mn.form.InV0 := by
@@ -307,7 +311,7 @@ def Terminator.targetsValid (program : Program) : Terminator → Bool
   | .jump target | .tailCall target => program.hasBlock target
   | .branch _ _ _ ifTrue ifFalse _ =>
       program.hasBlock ifTrue && program.hasBlock ifFalse
-  | .ret => true
+  | .ret | .externBlob _ => true
 
 def Block.targetsValid (program : Program) (block : Block) : Bool :=
   block.instructions.all (Instr.targetsValid program) &&
@@ -341,7 +345,13 @@ def Terminator.wellFormed : Terminator → Bool
   | .branch producer args condition _ _ _ =>
       Op.rows.contains producer && producer.linear && (desc producer).flagsIn.isEmpty &&
         producer.argsOk args && FusedOk producer (Op.jccRel32 condition)
+  | .externBlob blob => blob.wellFormed
   | .jump _ | .tailCall _ | .ret => true
+
+/-- Standard non-kernel terminator (`jump`, `branch`, `tailCall`, `ret`). -/
+def Terminator.isStandard : Terminator → Bool
+  | .externBlob _ => false
+  | _ => true
 
 def Program.wellFormed (program : Program) : Bool :=
   !program.blocks.isEmpty &&
@@ -354,6 +364,18 @@ def Program.wellFormed (program : Program) : Bool :=
 structure Checked where
   program : Program
   valid : program.wellFormed = true
+
+theorem Checked.externBlob_wf (checked : Checked) {idx : Nat} {block : Block} {blob : ExternBlob}
+    (found : checked.program.blocks[idx]? = some block)
+    (term : block.terminator = .externBlob blob) : blob.wellFormed = true := by
+  have hall := checked.valid
+  simp only [Program.wellFormed, Bool.and_eq_true, Array.all_eq_true] at hall
+  have hlt : idx < checked.program.blocks.size := (Array.getElem?_eq_some_iff.mp found).1
+  have hget : checked.program.blocks[idx] = block := (Array.getElem?_eq_some_iff.mp found).2
+  have hb := hall.2 idx hlt
+  rw [hget, term] at hb
+  simp only [Terminator.wellFormed] at hb
+  exact hb.2
 
 inductive ValidationError where
   | malformedControl

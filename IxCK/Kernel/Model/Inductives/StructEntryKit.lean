@@ -1,6 +1,8 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.StructRecLawKit
+public import IxCK.Kernel.Model.Inductives.SpineKit
+import IxCK.Kernel.Model.IndDomGrade
 public section
 
 /-!
@@ -38,45 +40,6 @@ universe w
 variable {V : Type w} [SetTheory V]
 
 /-! ## The peel -/
-
-/-- A `mkPisAV` tower is a `PiTeleAV` over its reversed domains. -/
-theorem piTeleAV_mkPisAV :
-    ∀ (ds : List (Nat × Nat × AnnotTerm)) (b : AnnotTerm),
-      PiTeleAV ds.length (mkPisAV ds b) ((ds.map (·.2.2)).reverse) b
-  | [], _ => PiTeleAV.nil
-  | d :: ds, b => by
-    simp only [List.length_cons, mkPisAV, List.map_cons, List.reverse_cons]
-    exact PiTeleAV.cons (piTeleAV_mkPisAV ds b)
-
-/-- **The fit-free peel**: the syntactic Π-peel of a tower along a
-spine of the tower's length is the body's instantiation sequence
-(`teleFitPA_of_tower`'s spine, memberships dropped). -/
-theorem peelPis_of_piTeleAV :
-    ∀ (k : Nat) {T : AnnotTerm} {Γ : List AnnotTerm} {R : AnnotTerm},
-      PiTeleAV k T Γ R → ∀ {ws : List AnnotTerm}, ws.length = k →
-      Ix.Kernel.Model.AnnotTerm.peelPis T ws
-        = some (Ix.Kernel.Model.AnnotTerm.instSeq ws (k - 1) R) := by
-  intro k
-  induction k with
-  | zero =>
-    intro T Γ R h ws hlen
-    cases h
-    obtain rfl := List.length_eq_zero_iff.mp hlen
-    rfl
-  | succ k ihk =>
-    intro T Γ R h ws hlen
-    obtain ⟨u, v, A, B, Γ', rfl, rfl, htail⟩ := h.succ_inv
-    match ws, hlen with
-    | w :: ws', hlen =>
-    have hlen' : ws'.length = k := by simpa using hlen
-    have hinst := htail.inst w 0
-    have := ihk hinst hlen'
-    rw [show Ix.Kernel.Model.AnnotTerm.instSeq (w :: ws') (k + 1 - 1) R
-        = Ix.Kernel.Model.AnnotTerm.instSeq ws' (k - 1) (R.inst w k) from by
-      rw [AnnotTerm.instSeq_cons]
-      simp only [Nat.add_sub_cancel]]
-    rw [show (0 : Nat) + k = k from Nat.zero_add k] at this
-    exact this
 
 /-- The instantiation sequence of a `.pi` is a `.pi` over the
 sequence of its domain. -/

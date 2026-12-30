@@ -313,7 +313,7 @@ private theorem scan_ext_fuel_aux {x_tbl x_lim x_needs : SourceValue F} {h₀ : 
          {x_refs x_used r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
          calls.length ≤ fuel → Heap.Extends h₀ h →
          i + refs.length < 8589934592 →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
          Claim.RepSortedIdxFrom h idxs i x_used →
          ObsFn Obs.W "KernelRoles::op_order_scan_list"
            [x_tbl, x_lim, x_needs, x_refs, x_used, .field (i : F)] h r h' calls →
@@ -495,7 +495,7 @@ private theorem scan_ext_fuel_aux {x_tbl x_lim x_needs : SourceValue F} {h₀ : 
       obtain ⟨ext_seg, hnm_seg, entered₁, hcl₁, hown⟩ := hseg
       obtain ⟨ext_idx, hidxs⟩ := Claim.const_idxs_of_spec (hrep.mono ext_seg) ev467
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem m457 c.refs.toList
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem m457 c.refs.toList
             x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
@@ -616,7 +616,7 @@ theorem op_order_scan_except_ext_spec {x_tbl x_lim x_needs : SourceValue F} {h�
     ∀ (refs : List _root_.Address) {i : Nat} {x_refs x_used x_a r : SourceValue F}
       {h h' : Heap F} {calls : List (Call F)},
       Heap.Extends h₀ h → i + refs.length < 8589934592 →
-      RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem h refs x_refs →
+      RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem h refs x_refs →
       Claim.RepSortedIdxFrom h idxs i x_used →
       BaseSeams.addr h x_a a →
       ObsFn Obs.W "KernelRoles::op_order_scan_except"
@@ -648,7 +648,7 @@ theorem op_order_scan_except_ext_spec {x_tbl x_lim x_needs : SourceValue F} {h�
             (i ∈ idxs → b ≠ a → Ok b ∨ (b ∈ entered₁ ∧ NotOp t b)) := by
         cases sg171 with
         | n1 m43 y52 y82 cs92 cs118 ev94 _ _ ev120 hc153 =>
-          obtain ⟨_, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨_, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm; subst hh43'
           rcases seam b x_b v163 h m164 cs118 hbase hb_rep ev120 with
             hok | ⟨hno, r', h₁, h₂, cs', hext, evr, hsub, _⟩
@@ -660,7 +660,7 @@ theorem op_order_scan_except_ext_spec {x_tbl x_lim x_needs : SourceValue F} {h�
             exact ⟨ev120.heap_extends, entered₁, hcl.mono hsub',
               fun _ _ => Or.inr ⟨hmem, hno⟩⟩
         | other v42 m43 y52 y82 cs92 ev94 op88 op58 hne154 _ he161 _ =>
-          obtain ⟨hy, hh43⟩ := Lib.address_eq_spec ev94 hb₀ ha₀
+          obtain ⟨hy, hh43⟩ := Lib.address_eq64_spec ev94 hb₀ ha₀
           have hh43' : h = m43 := hh43.symm; subst hh43'
           refine ⟨by rw [he161], [], scanClosedExt_nil cs166 t Ok, fun hin hne => ?_⟩
           exfalso
@@ -1071,7 +1071,7 @@ private theorem validate_op_equations_scan {t : Ix.Kernel.RoleTable} {bAddr : _r
             have extRawToNeeds : Heap.Extends rawHeap needsHeap :=
               extToScope.trans (extIdx.trans (guardRun.heap_extends.trans
                 (walkRun.heap_extends.trans extNeeds)))
-            have hrefs_needs : RepList Obs.Names.«Lists::Node<&[Field; 32]>» Claim.RepAddrElem
+            have hrefs_needs : RepList Obs.Names.«Lists::Node<&[Field; 64]>» Claim.RepAddrElem
                 needsHeap c.refs.toList refsPtr := by
               obtain ⟨_, _, refsVal, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
               injection hv_c with _ _ hargs_c

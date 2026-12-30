@@ -45,7 +45,8 @@ termination_by n - i
 
 /-- **`lshiftPush a s`**: the `a.size + 1` limbs of `a * 2^s`, for `s < 64`. -/
 def lshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
-  lshiftFast (Array.emptyWithCapacity (a.size + 1)) a a.size s (Nat.le_refl _) 0 0
+  if s = 0 then a.push s
+  else lshiftFast (Array.emptyWithCapacity (a.size + 1)) a a.size s (Nat.le_refl _) 0 0
 
 /-- Push the limbs `i ..` of `a / 2^s` onto `dst` up to index `last`, where `x = a[i]`. -/
 def rshiftLoopN (dst a : Array UInt64) (last : Nat) (s : UInt64) (i : Nat) (x : UInt64) :
@@ -83,7 +84,8 @@ def rshiftFast (dst a : Array UInt64) (n : Nat) (s : UInt64) (ha : n ≤ a.size)
 
 /-- **`rshiftPush a s`**: the `a.size` limbs of `a / 2^s`, for `s < 64`. -/
 def rshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
-  if h : 0 < a.size then
+  if s = 0 then a
+  else if h : 0 < a.size then
     rshiftFast (Array.emptyWithCapacity a.size) a a.size s (Nat.le_refl _) 0 a[0]
   else a
 

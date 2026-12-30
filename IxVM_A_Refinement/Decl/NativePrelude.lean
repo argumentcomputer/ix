@@ -98,8 +98,8 @@ theorem NativePreludeCalls.scope_to_mentions {rc nl ty blockArg : SourceValue F}
 /-- The occurrence checker receives the actual singleton parent-block list. -/
 theorem NativePreludeCalls.blocksRep {rc nl ty blockArg : SourceValue F}
     {initial : Heap F} {calls : List (Call F)} (prelude : NativePreludeCalls rc nl ty blockArg initial calls)
-    {block : Bytes.Address} (represented : Bytes.RepAddressRef addrTy initial block blockArg) :
-    RepList addrListEnum (Bytes.RepAddressRef addrTy) prelude.mentionsBefore [block]
+    {block : Address64} (represented : RepAddress64Ref addrTy initial block blockArg) :
+    RepList addrListEnum (RepAddress64Ref addrTy) prelude.mentionsBefore [block]
       (.ptr (.enum addrListEnum) prelude.blocksNil.length) := by
   have consExtended : Heap.Extends prelude.blocksNil prelude.mentionsBefore := by
     rw [prelude.consBlocks]
@@ -113,7 +113,7 @@ theorem NativePreludeCalls.blocksRep {rc nl ty blockArg : SourceValue F}
     rw [prelude.consBlocks]
     simp
   exact RepLinkedList.cons consCell
-    (Bytes.repAddressRef_heapMono₂ addrTy
+    (repAddress64Ref_heapMono₂ addrTy
       (prelude.initialExtended.trans prelude.scope_to_mentions) represented)
     (RepLinkedList.nil nilCell)
 
@@ -121,13 +121,13 @@ theorem NativePreludeCalls.blocksRep {rc nl ty blockArg : SourceValue F}
 Raw query facts and coverage are supplied by the actual root trace. -/
 theorem NativePreludeCalls.noSelf {raw : ScopedCtx} [raw.TableKeyed] {rc nl ty blockArg : SourceValue F}
     {initial : Heap F} {calls : List (Call F)} (prelude : NativePreludeCalls rc nl ty blockArg initial calls)
-    {block : Bytes.Address} {T : KKey} {levels params indices ctors : Nat} {i : F} {type : KExpr}
+    {block : Address64} {T : KKey} {levels params indices ctors : Nat} {i : F} {type : KExpr}
     (peer : OneTypePeerReads raw block T levels params indices ctors i)
     (records : RawRecordFacts raw) (good : Good raw.toCtx calls)
     (covered : RawRecordCoverage raw calls)
     (represented : TmExact raw.κ 0 (fun _ => default) initial 0 type ty)
     (noProjection : noProjAt T type = true)
-    (blockRep : Bytes.RepAddressRef addrTy initial block blockArg) : type.mentionsConst T = false :=
+    (blockRep : RepAddress64Ref addrTy initial block blockArg) : type.mentionsConst T = false :=
   expr_mentions_block_zero_observed_spec peer records (good.sub prelude.mentionsSubset)
     (covered.sub prelude.mentionsSubset)
     (represented.mono (prelude.initialExtended.trans prelude.scope_to_mentions))

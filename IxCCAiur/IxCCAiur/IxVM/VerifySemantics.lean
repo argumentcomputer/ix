@@ -2,12 +2,16 @@ import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.PureVerify
-import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.PureSoundness
 import IxCCAiur.IxVM.EvalSound
 import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.WireLift
 import IxCK.Kernel.Units
 import IxCK.Kernel.Verify.Inductives.StructWF
+import Mathlib.Tactic.Set
+import Mathlib.Basic.IsEmpty.Defs
+
+set_option linter.unusedTactic false
 
 /-! # Non-Vacuous Byte-Tied End-to-End Semantic Soundness of `IxCCAiur.IxVM.verify` (`IxCCAiur.IxVM.VerifySemantics`)
 
@@ -20,8 +24,8 @@ vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty
    - `constTrieLookup_insert_mem`, `addrSetContains_insert_mem`, `addrNatLookup_insert_mem`,
      `recsTrieLookup_cons_mem`.
    - `keyOfAddr_isAux_false`: every direct role-table key has `isAux = false`.
-   - `digestWordsOk_blake3PureWords`, `addressOfDigestWords_inj`, and
-     `keyOfAddr_inj_of_authRoleTable`: distinct `DigestWordsOk` addresses never collide under
+   - `addr64Ok_b2m16PureAddr64`, `addressOfAddr64_inj`, and
+     `keyOfAddr_inj_of_authRoleTable`: distinct `Addr64Ok` addresses never collide under
      `keyOfAddr rt` for any `AuthRoleTableIn`-authenticated role table.
 2. **Store authentication & full self-contained collector invariants (`LoadedEnvInv`)**:
    - `AuthRoleTableIn`, `AuthATreeIn`, `AuthConstStrictIn`, `BlobTrieAuthIn`, `RecsTrieAuthStrict`.
@@ -37,7 +41,7 @@ vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty
      `env.find? (keyOfAddr rt addr) = some ci`, either `DeclMatchesSingleton` holds (exact
      byte-tied kind, `levelParams`, and `Rules.Annot 0 declTy ci.toConstantVal.type`), or
      `reservedBasisNames.contains (keyOfAddr rt addr) = true` (the 19 pinned basis roles), or
-     `Blake3CollisionAt raw` (`∃ raw', raw' ≠ raw ∧ blake3PureWords raw' = blake3PureWords raw`).
+     `Blake3CollisionAt raw` (`∃ raw', raw' ≠ raw ∧ b2m16PureAddr64 raw' = b2m16PureAddr64 raw`).
 4. **Non-vacuous stored-seed & claim-bytes frontier semantics (`SeedStoredInEnv`)**:
    - `SeedStoredInEnv`, `not_seedStoredInEnv_empty`, `seedStoredInEnv_env_nonempty`.
    - `ClaimBytesSelfContained` & `claimStoreFrontier_eq_none_of_claimBytes`: discharges
@@ -64,7 +68,7 @@ vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty
 
 ## Scope Notes
 - `Blake3CollisionAt` and `RoleTableCollisionAt` in this module compare raw `Wire.ByteList`s
-  (whose entries are unbounded `Nat`s while `blake3PureWords` hashes `UInt8.ofNat`, mod 256,
+  (whose entries are unbounded `Nat`s while `b2m16PureAddr64` hashes `UInt8.ofNat`, mod 256,
   making `Blake3CollisionAt` trivially provable on any non-empty `ByteList`). Those internal
   `ByteList` lemmas are retired as consumer-facing headlines; for **run-hashed `ByteArray`
   collision escapes** (`ClaimBytesCollision`, `RoleTableBytesCollision`, `ConstBytesCollision`
@@ -98,36 +102,40 @@ theorem digestWordsEq_refl (a : DigestWords) : digestWordsEq a a = true := by
   cases a
   simp [digestWordsEq]
 
-private theorem constBucketLookup_insert_mem (k k' : DigestWords) (v' : LoadedConst) :
+theorem addr64Eq_refl (a : Addr64) : addr64Eq a a = true := by
+  cases a
+  simp [addr64Eq, digestWordsEq_refl]
+
+private theorem constBucketLookup_insert_mem (k k' : Addr64) (v' : LoadedConst) :
     ∀ (es : ConstBucket) {lc : LoadedConst},
       constBucketLookup k (constBucketInsert k' v' es) = some lc →
       (k = k' ∧ lc = v') ∨ constBucketLookup k es = some lc
   | .nil, _, h => by
     unfold constBucketInsert constBucketLookup at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true =>
       rw [heq] at h
       cases h
-      exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+      exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | .cons ek ev rest, _, h => by
     unfold constBucketInsert at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold constBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
         rw [h2] at h
         cases h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
       | false =>
         rw [h2] at h
         exact Or.inr h
     | false =>
       rw [h1] at h; dsimp only at h
       unfold constBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
         rw [h2] at h
         exact Or.inr h
@@ -179,25 +187,25 @@ private theorem constTriePick_step (rk : RadixKey) (rem c : Nat) (t : ConstTrie)
     simp only [constTrieDescendRem, hc, constTriePick_eq]
     cases quadOfCrumb c <;> rfl
 
-private theorem constTrieLookupAux_eq_descendRem (k : DigestWords) (t : ConstTrie) :
-    constTrieLookupAux k.w0 t = constTrieDescendRem (mkRadixKey k) 6 t := by
+private theorem constTrieLookupAux_eq_descendRem (k : Addr64) (t : ConstTrie) :
+    constTrieLookupAux k.lo.w0 t = constTrieDescendRem (mkRadixKey k) 6 t := by
   rw [constTriePick_step _ 5 _ _ rfl,
       constTriePick_step _ 4 _ _ rfl,
       constTriePick_step _ 3 _ _ rfl,
       constTriePick_step _ 2 _ _ rfl]
   unfold constTrieLookupAux
   dsimp only
-  cases ht4 : constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
-      (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
-        (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
-          (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  cases ht4 : constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c3
+      (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c2
+        (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c1
+          (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c0 t))) with
   | empty | leaf _ _ | bucket _ =>
     exact (constTrieDescendRem_nonBranch _ 2 _ trivial).symm
   | branch a0 a1 a2 a3 =>
     rw [constTriePick_step _ 1 _ _ rfl, constTriePick_step _ 0 _ _ rfl]
     rfl
 
-private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : DigestWords) :
+private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : Addr64) :
     constTrieLookup t k = constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) 6 t) k := by
   cases t with
   | empty => rfl
@@ -208,18 +216,18 @@ private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : DigestWords) 
     rw [constTrieLookupAux_eq_descendRem]
 
 private theorem constTrieSplitLeaf_mem
-    (k k' ek : DigestWords) (v' ev : LoadedConst) :
+    (k k' ek : Addr64) (v' ev : LoadedConst) :
     ∀ (rem : Nat) {lc : LoadedConst},
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
         (constTrieSplitLeaf (mkRadixKey k') (mkRadixKey ek) v' ev (.leaf k' v') (.leaf ek ev) rem)) k = some lc →
       (k = k' ∧ lc = v') ∨ constTrieLookupLeaf (.leaf ek ev) k = some lc
   | 0, _, h => by
     simp only [constTrieSplitLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf, constBucketLookup] at h
-    cases h1 : digestWordsEq k' k with
-    | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩
+    cases h1 : addr64Eq k' k with
+    | true => rw [h1] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true h1).symm, rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true => rw [h2] at h; cases h; exact Or.inr (by simp only [constTrieLookupLeaf, h2])
   | rem + 1, _, h => by
@@ -235,40 +243,40 @@ private theorem constTrieSplitLeaf_mem
       | (rw [constTrieDescendRem_nonBranch _ rem (.leaf ek ev) trivial] at h; exact Or.inr h)
       | (rw [constTrieDescendRem_nonBranch _ rem (.leaf k' v') trivial] at h
          simp only [constTrieLookupLeaf] at h
-         cases h1 : digestWordsEq k' k with
+         cases h1 : addr64Eq k' k with
          | false => rw [h1] at h; exact nomatch h
-         | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩)
+         | true => rw [h1] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true h1).symm, rfl⟩)
 
 private theorem constTrieDescendRem_insertAux_mem
-    (k k' : DigestWords) (v' : LoadedConst) :
+    (k k' : Addr64) (v' : LoadedConst) :
     ∀ (rem : Nat) (t : ConstTrie) {lc : LoadedConst},
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
         (constTrieInsertAux (mkRadixKey k') v' rem t)) k = some lc →
       (k = k' ∧ lc = v') ∨ constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem t) k = some lc
   | 0, .empty, _, h => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | 0, .leaf ek ev, _, h => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       simp only [constTrieLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; cases h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
       simp only [constTrieLookupLeaf, constBucketLookup] at h
-      cases h2 : digestWordsEq k' k with
-      | true => rw [h2] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, rfl⟩
+      cases h2 : addr64Eq k' k with
+      | true => rw [h2] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true h2).symm, rfl⟩
       | false =>
         rw [h2] at h; dsimp only at h
-        cases h3 : digestWordsEq ek k with
+        cases h3 : addr64Eq ek k with
         | false => rw [h3] at h; exact nomatch h
         | true =>
           rw [h3] at h; cases h
@@ -281,21 +289,21 @@ private theorem constTrieDescendRem_insertAux_mem
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
     rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf k' v') trivial] at h
     simp only [constTrieLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | rem + 1, .leaf ek ev, _, h => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v') trivial] at h
       simp only [constTrieLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; cases h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
       rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
@@ -316,7 +324,7 @@ private theorem constTrieDescendRem_insertAux_mem
       | exact constTrieDescendRem_insertAux_mem k k' v' rem _ h
       | exact Or.inr h
 
-theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : LoadedConst)
+theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : Addr64) (v' : LoadedConst)
     {lc : LoadedConst}
     (h : constTrieLookup (constTrieInsert t k' v') k = some lc) :
     (k = k' ∧ lc = v') ∨ constTrieLookup t k = some lc := by
@@ -324,9 +332,9 @@ theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : Lo
   | empty =>
     unfold constTrieInsert constTrieLookup constTrieLookupLeaf at h
     dsimp only at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | leaf ek ev =>
     rw [constTrieLookup_eq_descendRem] at h ⊢
     exact constTrieDescendRem_insertAux_mem k k' v' 6 (.leaf ek ev) h
@@ -337,31 +345,31 @@ theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : Lo
     rw [constTrieLookup_eq_descendRem] at h ⊢
     exact constTrieDescendRem_insertAux_mem k k' v' 6 (.bucket es) h
 
-private theorem addrNatBucketLookup_insert_ne_zero (k k' : DigestWords) (v' : Nat) :
+private theorem addrNatBucketLookup_insert_ne_zero (k k' : Addr64) (v' : Nat) :
     ∀ (es : AddrNatBucket),
       addrNatBucketLookup k (addrNatBucketInsert k' v' es) ≠ 0 →
       k = k' ∨ addrNatBucketLookup k es ≠ 0
   | .nil, h => by
     unfold addrNatBucketInsert addrNatBucketLookup at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd rfl h
-    | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+    | true => exact Or.inl (addr64Eq_eq_true heq).symm
   | .cons ek ev rest, h => by
     unfold addrNatBucketInsert at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold addrNatBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
-        exact Or.inl ((digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1))
+        exact Or.inl ((addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1))
       | false =>
         rw [h2] at h
         exact Or.inr h
     | false =>
       rw [h1] at h; dsimp only at h
       unfold addrNatBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
         rw [h2] at h
         exact Or.inr h
@@ -413,25 +421,25 @@ private theorem addrNatPick_step (rk : RadixKey) (rem c : Nat) (t : AddrNatTrie)
     simp only [addrNatDescendRem, hc, addrNatPick_eq]
     cases quadOfCrumb c <;> rfl
 
-theorem addrNatLookupAux_eq_descendRem (k : DigestWords) (t : AddrNatTrie) :
-    addrNatLookupAux k.w0 t = addrNatDescendRem (mkRadixKey k) 6 t := by
+theorem addrNatLookupAux_eq_descendRem (k : Addr64) (t : AddrNatTrie) :
+    addrNatLookupAux k.lo.w0 t = addrNatDescendRem (mkRadixKey k) 6 t := by
   rw [addrNatPick_step _ 5 _ _ rfl,
       addrNatPick_step _ 4 _ _ rfl,
       addrNatPick_step _ 3 _ _ rfl,
       addrNatPick_step _ 2 _ _ rfl]
   unfold addrNatLookupAux
   dsimp only
-  cases ht4 : addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
-      (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
-        (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
-          (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  cases ht4 : addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c3
+      (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c2
+        (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c1
+          (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c0 t))) with
   | empty | leaf _ _ | bucket _ =>
     exact (addrNatDescendRem_nonBranch _ 2 _ trivial).symm
   | branch a0 a1 a2 a3 =>
     rw [addrNatPick_step _ 1 _ _ rfl, addrNatPick_step _ 0 _ _ rfl]
     rfl
 
-theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : DigestWords) :
+theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : Addr64) :
     addrNatLookup t k = addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) 6 t) k := by
   cases t with
   | empty => rfl
@@ -442,18 +450,18 @@ theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : DigestWords) :
     rw [addrNatLookupAux_eq_descendRem]
 
 private theorem addrNatSplitLeaf_ne_zero
-    (k k' ek : DigestWords) (v' ev : Nat) :
+    (k k' ek : Addr64) (v' ev : Nat) :
     ∀ (rem : Nat),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatSplitLeaf (mkRadixKey k') (mkRadixKey ek) v' ev (.leaf k' v') (.leaf ek ev) rem)) k ≠ 0 →
       k = k' ∨ addrNatLookupLeaf (.leaf ek ev) k ≠ 0
   | 0, h => by
     simp only [addrNatSplitLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf, addrNatBucketLookup] at h
-    cases h1 : digestWordsEq k' k with
-    | true => exact Or.inl (digestWordsEq_eq_true h1).symm
+    cases h1 : addr64Eq k' k with
+    | true => exact Or.inl (addr64Eq_eq_true h1).symm
     | false =>
       rw [h1] at h; dsimp only at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact absurd rfl h
       | true => rw [h2] at h; exact Or.inr (by simp only [addrNatLookupLeaf, h2]; exact h)
   | rem + 1, h => by
@@ -469,36 +477,36 @@ private theorem addrNatSplitLeaf_ne_zero
       | (rw [addrNatDescendRem_nonBranch _ rem .empty trivial] at h; exact absurd rfl h)
       | (rw [addrNatDescendRem_nonBranch _ rem (.leaf k' v') trivial] at h;
          simp only [addrNatLookupLeaf] at h;
-         cases h1 : digestWordsEq k' k with
+         cases h1 : addr64Eq k' k with
          | false => rw [h1] at h; exact absurd rfl h
-         | true => exact Or.inl (digestWordsEq_eq_true h1).symm)
+         | true => exact Or.inl (addr64Eq_eq_true h1).symm)
 
 private theorem addrNatDescendRem_insertAux_ne_zero
-    (k k' : DigestWords) (v' : Nat) :
+    (k k' : Addr64) (v' : Nat) :
     ∀ (rem : Nat) (t : AddrNatTrie),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatInsertAux (mkRadixKey k') v' rem t)) k ≠ 0 →
       k = k' ∨ addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem t) k ≠ 0
   | 0, .empty, h => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd rfl h
-    | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+    | true => exact Or.inl (addr64Eq_eq_true heq).symm
   | 0, .leaf ek ev, h => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; simp only [addrNatLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact absurd rfl h
-      | true => exact Or.inl ((digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1))
+      | true => exact Or.inl ((addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1))
     | false =>
       rw [h1] at h; simp only [addrNatLookupLeaf, addrNatBucketLookup] at h
-      cases h2 : digestWordsEq k' k with
-      | true => exact Or.inl (digestWordsEq_eq_true h2).symm
+      cases h2 : addr64Eq k' k with
+      | true => exact Or.inl (addr64Eq_eq_true h2).symm
       | false =>
         rw [h2] at h; dsimp only at h
-        cases h3 : digestWordsEq ek k with
+        cases h3 : addr64Eq ek k with
         | false => rw [h3] at h; exact absurd rfl h
         | true =>
           rw [h3] at h
@@ -512,19 +520,19 @@ private theorem addrNatDescendRem_insertAux_ne_zero
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey] at h
     rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf k' v') trivial] at h
     simp only [addrNatLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd rfl h
-    | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+    | true => exact Or.inl (addr64Eq_eq_true heq).symm
   | rem + 1, .leaf ek ev, h => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek v') trivial] at h
       simp only [addrNatLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact absurd rfl h
-      | true => exact Or.inl ((digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1))
+      | true => exact Or.inl ((addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1))
     | false =>
       rw [h1] at h; dsimp only at h
       rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
@@ -545,7 +553,7 @@ private theorem addrNatDescendRem_insertAux_ne_zero
       | exact addrNatDescendRem_insertAux_ne_zero k k' v' rem _ h
       | exact Or.inr h
 
-theorem addrSetContains_insert_mem (t : AddrNatTrie) (k k' : DigestWords)
+theorem addrSetContains_insert_mem (t : AddrNatTrie) (k k' : Addr64)
     (h : addrSetContains (addrSetInsert t k') k = true) :
     k = k' ∨ addrSetContains t k = true := by
   unfold addrSetContains at h ⊢
@@ -559,9 +567,9 @@ theorem addrSetContains_insert_mem (t : AddrNatTrie) (k k' : DigestWords)
     | empty =>
       unfold addrNatInsert addrNatLookup addrNatLookupLeaf at hne
       dsimp only at hne
-      cases heq : digestWordsEq k' k with
+      cases heq : addr64Eq k' k with
       | false => rw [heq] at hne; exact absurd rfl hne
-      | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+      | true => exact Or.inl (addr64Eq_eq_true heq).symm
     | leaf ek ev =>
       rw [addrNatLookup_eq_descendRem] at hne ⊢
       exact addrNatDescendRem_insertAux_ne_zero k k' 1 6 (.leaf ek ev) hne
@@ -586,7 +594,7 @@ private theorem mem_listAppendWorkItem {xs ys : List WorkItem} {x : WorkItem} :
     simp only [listAppendWorkItem, List.mem_cons, ih, or_assoc]
 
 private theorem not_exit_mem_mkWorkItems (enf : Bool) :
-    ∀ (xs : List DigestWords) (a : DigestWords) (b : Bool),
+    ∀ (xs : List Addr64) (a : Addr64) (b : Bool),
       WorkItem.exit a b ∉ mkWorkItems enf xs
   | [], _, _, h => nomatch h
   | _ :: tl, a, b, h => by
@@ -595,7 +603,7 @@ private theorem not_exit_mem_mkWorkItems (enf : Bool) :
     | tail _ hrest => exact not_exit_mem_mkWorkItems enf tl a b hrest
 
 private theorem not_exit_mem_mkAssumedWorkItems :
-    ∀ (xs : List DigestWords) (a : DigestWords) (b : Bool),
+    ∀ (xs : List Addr64) (a : Addr64) (b : Bool),
       WorkItem.exit a b ∉ mkAssumedWorkItems xs
   | [], _, _, h => nomatch h
   | _ :: tl, a, b, h => by
@@ -605,49 +613,49 @@ private theorem not_exit_mem_mkAssumedWorkItems :
 
 /-! ### Exact Radix Membership (`AddrNatTrie`, `AddrModelTrie`, `RecsTrie`) & Model-Key Isolation -/
 
-private theorem addrNatBucketLookup_insert_eq (k k' : DigestWords) (v' v : Nat) (hv : v ≠ 0) :
+private theorem addrNatBucketLookup_insert_eq (k k' : Addr64) (v' v : Nat) (hv : v ≠ 0) :
     ∀ (es : AddrNatBucket),
       addrNatBucketLookup k (addrNatBucketInsert k' v' es) = v →
       (k = k' ∧ v = v') ∨ addrNatBucketLookup k es = v
   | .nil, h => by
     unfold addrNatBucketInsert addrNatBucketLookup at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd h.symm hv
-    | true => rw [heq] at h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, h.symm⟩
+    | true => rw [heq] at h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, h.symm⟩
   | .cons ek ev rest, h => by
     unfold addrNatBucketInsert at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold addrNatBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
         rw [h2] at h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), h.symm⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), h.symm⟩
       | false =>
         rw [h2] at h; exact Or.inr h
     | false =>
       rw [h1] at h; dsimp only at h
       unfold addrNatBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true => rw [h2] at h; exact Or.inr h
       | false =>
         rw [h2] at h
         exact addrNatBucketLookup_insert_eq k k' v' v hv rest h
 
 private theorem addrNatSplitLeaf_eq
-    (k k' ek : DigestWords) (v' ev v : Nat) (hv : v ≠ 0) :
+    (k k' ek : Addr64) (v' ev v : Nat) (hv : v ≠ 0) :
     ∀ (rem : Nat),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatSplitLeaf (mkRadixKey k') (mkRadixKey ek) v' ev (.leaf k' v') (.leaf ek ev) rem)) k = v →
       (k = k' ∧ v = v') ∨ addrNatLookupLeaf (.leaf ek ev) k = v
   | 0, h => by
     simp only [addrNatSplitLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf, addrNatBucketLookup] at h
-    cases h1 : digestWordsEq k' k with
-    | true => rw [h1] at h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, h.symm⟩
+    cases h1 : addr64Eq k' k with
+    | true => rw [h1] at h; exact Or.inl ⟨(addr64Eq_eq_true h1).symm, h.symm⟩
     | false =>
       rw [h1] at h; dsimp only at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact absurd h.symm hv
       | true => rw [h2] at h; exact Or.inr (by simp only [addrNatLookupLeaf, h2]; exact h)
   | rem + 1, h => by
@@ -663,38 +671,38 @@ private theorem addrNatSplitLeaf_eq
       | (rw [addrNatDescendRem_nonBranch _ rem .empty trivial] at h; exact absurd h.symm hv)
       | (rw [addrNatDescendRem_nonBranch _ rem (.leaf k' v') trivial] at h;
          simp only [addrNatLookupLeaf] at h;
-         cases h1 : digestWordsEq k' k with
+         cases h1 : addr64Eq k' k with
          | false => rw [h1] at h; exact absurd h.symm hv
-         | true => rw [h1] at h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, h.symm⟩)
+         | true => rw [h1] at h; exact Or.inl ⟨(addr64Eq_eq_true h1).symm, h.symm⟩)
 
 private theorem addrNatDescendRem_insertAux_eq
-    (k k' : DigestWords) (v' v : Nat) (hv : v ≠ 0) :
+    (k k' : Addr64) (v' v : Nat) (hv : v ≠ 0) :
     ∀ (rem : Nat) (t : AddrNatTrie),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatInsertAux (mkRadixKey k') v' rem t)) k = v →
       (k = k' ∧ v = v') ∨ addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem t) k = v
   | 0, .empty, h => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd h.symm hv
-    | true => rw [heq] at h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, h.symm⟩
+    | true => rw [heq] at h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, h.symm⟩
   | 0, .leaf ek ev, h => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; simp only [addrNatLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact absurd h.symm hv
       | true =>
         rw [h2] at h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), h.symm⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), h.symm⟩
     | false =>
       rw [h1] at h; simp only [addrNatLookupLeaf, addrNatBucketLookup] at h
-      cases h2 : digestWordsEq k' k with
-      | true => rw [h2] at h; exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, h.symm⟩
+      cases h2 : addr64Eq k' k with
+      | true => rw [h2] at h; exact Or.inl ⟨(addr64Eq_eq_true h2).symm, h.symm⟩
       | false =>
         rw [h2] at h; dsimp only at h
-        cases h3 : digestWordsEq ek k with
+        cases h3 : addr64Eq ek k with
         | false => rw [h3] at h; exact absurd h.symm hv
         | true => rw [h3] at h; exact Or.inr (by simp only [addrNatDescendRem, addrNatLookupLeaf, h3]; exact h)
   | 0, .bucket es, h => by
@@ -706,21 +714,21 @@ private theorem addrNatDescendRem_insertAux_eq
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey] at h
     rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf k' v') trivial] at h
     simp only [addrNatLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd h.symm hv
-    | true => rw [heq] at h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, h.symm⟩
+    | true => rw [heq] at h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, h.symm⟩
   | rem + 1, .leaf ek ev, h => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek v') trivial] at h
       simp only [addrNatLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact absurd h.symm hv
       | true =>
         rw [h2] at h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), h.symm⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), h.symm⟩
     | false =>
       rw [h1] at h; dsimp only at h
       rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
@@ -741,15 +749,15 @@ private theorem addrNatDescendRem_insertAux_eq
       | exact addrNatDescendRem_insertAux_eq k k' v' v hv rem _ h
       | exact Or.inr h
 
-theorem addrNatLookup_insert_mem (t : AddrNatTrie) (k k' : DigestWords) (v' v : Nat) (hv : v ≠ 0)
+theorem addrNatLookup_insert_mem (t : AddrNatTrie) (k k' : Addr64) (v' v : Nat) (hv : v ≠ 0)
     (h : addrNatLookup (addrNatInsert t k' v') k = v) :
     (k = k' ∧ v = v') ∨ addrNatLookup t k = v := by
   cases t with
   | empty =>
     unfold addrNatInsert addrNatLookup addrNatLookupLeaf at h; dsimp only at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact absurd h.symm hv
-    | true => rw [heq] at h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, h.symm⟩
+    | true => rw [heq] at h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, h.symm⟩
   | leaf ek ev =>
     rw [addrNatLookup_eq_descendRem] at h ⊢
     exact addrNatDescendRem_insertAux_eq k k' v' v hv 6 (.leaf ek ev) h
@@ -760,79 +768,79 @@ theorem addrNatLookup_insert_mem (t : AddrNatTrie) (k k' : DigestWords) (v' v : 
     rw [addrNatLookup_eq_descendRem] at h ⊢
     exact addrNatDescendRem_insertAux_eq k k' v' v hv 6 (.bucket es) h
 
-private theorem recsBucketLookup_cons_mem (k k' : DigestWords) (lc' : LoadedConst) :
+private theorem recsBucketLookup_cons_mem (k k' : Addr64) (lc' : LoadedConst) :
     ∀ (es : RecsBucket) {lc : LoadedConst},
       lc ∈ recsBucketLookup k (recsBucketCons k' lc' es) →
       (k = k' ∧ lc = lc') ∨ lc ∈ recsBucketLookup k es
   | .nil, _, h => by
     unfold recsBucketCons recsBucketLookup at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true =>
       rw [heq] at h; dsimp only at h
       cases h with
-      | head => exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+      | head => exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
       | tail _ hm => exact nomatch hm
   | .cons ek ev rest, _, h => by
     unfold recsBucketCons at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold recsBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
         rw [h2] at h; dsimp only at h
         cases h with
-        | head => exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        | head => exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
         | tail _ hm => exact Or.inr hm
       | false => rw [h2] at h; exact Or.inr h
     | false =>
       rw [h1] at h; dsimp only at h
       unfold recsBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true => rw [h2] at h; exact Or.inr h
       | false => rw [h2] at h; exact recsBucketLookup_cons_mem k k' lc' rest h
 
 private theorem recsTrieLookupAux_consAux_mem
-    (k k' : DigestWords) (lc' : LoadedConst) (r r' : SplitRadix6) :
+    (k k' : Addr64) (lc' : LoadedConst) (r r' : SplitRadix6) :
     ∀ (rem depth : Nat) (t : RecsTrie) {lc : LoadedConst},
       lc ∈ recsTrieLookupAux k r depth (recsTrieConsAux k' lc' r' rem depth t) →
       (k = k' ∧ lc = lc') ∨ lc ∈ recsTrieLookupAux k r depth t
   | 0, _, .empty, _, h => by
     unfold recsTrieConsAux recsTrieLookupAux at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true =>
       rw [heq] at h; dsimp only at h
       cases h with
-      | head => exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+      | head => exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
       | tail _ hm => exact nomatch hm
   | 0, _, .leaf ek ev, _, h => by
     unfold recsTrieConsAux at h; dsimp only at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold recsTrieLookupAux at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; dsimp only at h
         cases h with
-        | head => exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        | head => exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
         | tail _ hm => exact Or.inr hm
     | false =>
       rw [h1] at h; dsimp only at h
       unfold recsTrieLookupAux recsBucketLookup at h
-      cases h2 : digestWordsEq k' k with
+      cases h2 : addr64Eq k' k with
       | true =>
         rw [h2] at h; dsimp only at h
         cases h with
-        | head => exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, rfl⟩
+        | head => exact Or.inl ⟨(addr64Eq_eq_true h2).symm, rfl⟩
         | tail _ hm => exact nomatch hm
       | false =>
         rw [h2] at h; dsimp only at h
         unfold recsBucketLookup at h
-        cases h3 : digestWordsEq ek k with
+        cases h3 : addr64Eq ek k with
         | false => rw [h3] at h; exact nomatch h
         | true => rw [h3] at h; exact Or.inr (by unfold recsTrieLookupAux; rw [h3]; exact h)
   | 0, _, .bucket es, _, h => by
@@ -842,25 +850,25 @@ private theorem recsTrieLookupAux_consAux_mem
   | 0, _, .branch _ _ _ _, _, h => Or.inr h
   | rem + 1, _, .empty, _, h => by
     unfold recsTrieConsAux recsTrieLookupAux at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true =>
       rw [heq] at h; dsimp only at h
       cases h with
-      | head => exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+      | head => exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
       | tail _ hm => exact nomatch hm
   | rem + 1, depth, .leaf ek ev, _, h => by
     unfold recsTrieConsAux at h; dsimp only at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold recsTrieLookupAux at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; dsimp only at h
         cases h with
-        | head => exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        | head => exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
         | tail _ hm => exact Or.inr hm
     | false =>
       rw [h1] at h; dsimp only at h
@@ -871,10 +879,10 @@ private theorem recsTrieLookupAux_consAux_mem
         first
         | (rcases recsTrieLookupAux_consAux_mem k k' lc' r r' rem (Nat.succ depth) _ h with hHit | hOld
            · exact Or.inl hHit
-           · cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at hOld <;>
+           · cases heqQ : quadAt (splitRadix6Fast ek.lo.w0) depth <;> rw [heqQ] at hOld <;>
                dsimp only [recsTrieLookupAux] at hOld ⊢ <;>
                (first | exact Or.inr hOld | exact nomatch hOld))
-        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at h <;>
+        | (cases heqQ : quadAt (splitRadix6Fast ek.lo.w0) depth <;> rw [heqQ] at h <;>
              dsimp only [recsTrieLookupAux] at h ⊢ <;>
              (first | exact Or.inr h | exact nomatch h))
   | rem + 1, _, .bucket es, _, h => by
@@ -891,42 +899,42 @@ private theorem recsTrieLookupAux_consAux_mem
       | exact recsTrieLookupAux_consAux_mem k k' lc' r r' rem (Nat.succ depth) _ h
       | exact Or.inr h
 
-private theorem recsTrieLookup_eq_aux (t : RecsTrie) (k : DigestWords) :
-    recsTrieLookup t k = recsTrieLookupAux k (splitRadix6Fast k.w0) 0 t := by
+private theorem recsTrieLookup_eq_aux (t : RecsTrie) (k : Addr64) :
+    recsTrieLookup t k = recsTrieLookupAux k (splitRadix6Fast k.lo.w0) 0 t := by
   cases t <;> rfl
 
-theorem recsTrieLookup_cons_mem (t : RecsTrie) (k k' : DigestWords) (lc' : LoadedConst)
+theorem recsTrieLookup_cons_mem (t : RecsTrie) (k k' : Addr64) (lc' : LoadedConst)
     {lc : LoadedConst} (h : lc ∈ recsTrieLookup (recsTrieCons t k' lc') k) :
     (k = k' ∧ lc = lc') ∨ lc ∈ recsTrieLookup t k := by
   cases t with
   | empty =>
     unfold recsTrieCons recsTrieLookup at h; dsimp only at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
     | true =>
       rw [heq] at h; dsimp only at h
       cases h with
-      | head => exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+      | head => exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
       | tail _ hm => exact nomatch hm
   | leaf ek ev =>
     rw [recsTrieLookup_eq_aux] at h ⊢
-    exact recsTrieLookupAux_consAux_mem k k' lc' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+    exact recsTrieLookupAux_consAux_mem k k' lc' (splitRadix6Fast k.lo.w0) (splitRadix6Fast k'.lo.w0) 6 0
       (.leaf ek ev) h
   | branch c0 c1 c2 c3 =>
     rw [recsTrieLookup_eq_aux] at h ⊢
-    exact recsTrieLookupAux_consAux_mem k k' lc' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+    exact recsTrieLookupAux_consAux_mem k k' lc' (splitRadix6Fast k.lo.w0) (splitRadix6Fast k'.lo.w0) 6 0
       (.branch c0 c1 c2 c3) h
   | bucket es =>
     rw [recsTrieLookup_eq_aux] at h ⊢
-    exact recsTrieLookupAux_consAux_mem k k' lc' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+    exact recsTrieLookupAux_consAux_mem k k' lc' (splitRadix6Fast k.lo.w0) (splitRadix6Fast k'.lo.w0) 6 0
       (.bucket es) h
 
-theorem keyOfAddr_isAux_false (rt : WRoleTable) (a : DigestWords) :
+theorem keyOfAddr_isAux_false (rt : WRoleTable) (a : Addr64) :
     (keyOfAddr rt a).isAux = false := by
   unfold keyOfAddr
   cases lookupRoleByAddr rt a <;> rfl
 
-/-! ### `DigestWordsOk` for `blake3PureWords` and Role-Table Key Injectivity -/
+/-! ### `Addr64Ok` for `b2m16PureAddr64` and Role-Table Key Injectivity -/
 
 private theorem popWordLE_bounds {s : ByteList} (hs : ByteListOk s) :
     (popWordLE s).word < 2 ^ 32 ∧ ByteListOk (popWordLE s).rest := by
@@ -949,7 +957,7 @@ private theorem popWordLE_bounds {s : ByteList} (hs : ByteListOk s) :
           omega
 
 theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
-    DigestWordsOk (parseAddrWords s).addr := by
+    DigestWordsOk (parseAddrWords s).addr ∧ ByteListOk (parseAddrWords s).rest := by
   obtain ⟨hw0, hr0⟩ := popWordLE_bounds hs
   obtain ⟨hw1, hr1⟩ := popWordLE_bounds hr0
   obtain ⟨hw2, hr2⟩ := popWordLE_bounds hr1
@@ -957,26 +965,29 @@ theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
   obtain ⟨hw4, hr4⟩ := popWordLE_bounds hr3
   obtain ⟨hw5, hr5⟩ := popWordLE_bounds hr4
   obtain ⟨hw6, hr6⟩ := popWordLE_bounds hr5
-  obtain ⟨hw7, _⟩ := popWordLE_bounds hr6
+  obtain ⟨hw7, hr7⟩ := popWordLE_bounds hr6
   unfold parseAddrWords
   dsimp only
   split
-  · exact ⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩
-  · exact WireLift.digestWordsOk_zero
+  · exact ⟨⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩, hr7⟩
+  · exact ⟨WireLift.digestWordsOk_zero, hs⟩
 
-theorem digestWordsOk_blake3PureWords (bs : ByteList) :
-    DigestWordsOk (blake3PureWords bs) := by
-  rw [blake3PureWords_eq_ixcc]
-  have h : ∀ ba : ByteArray, DigestWordsOk (digestWordsOfByteList (byteListOfByteArray ba)) := by
-    intro ba
-    unfold digestWordsOfByteList
-    exact digestWordsOk_parseAddrWords (WireLift.byteListOk_ofByteArray ba)
-  exact h (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
+theorem addr64Ok_parseAddr64 {s : ByteList} (hs : ByteListOk s) :
+    Addr64Ok (parseAddr64 s).addr := by
+  obtain ⟨hLo, hrLo⟩ := digestWordsOk_parseAddrWords hs
+  obtain ⟨hHi, _⟩ := digestWordsOk_parseAddrWords hrLo
+  unfold parseAddr64
+  dsimp only
+  split
+  · exact WireLift.addr64Ok_zero
+  · split
+    · exact WireLift.addr64Ok_zero
+    · exact ⟨hLo, hHi⟩
 
-theorem addressOfDigestWords_inj {a b : DigestWords}
-    (ha : DigestWordsOk a) (hb : DigestWordsOk b)
-    (heq : addressOfDigestWords a = addressOfDigestWords b) : a = b := by
-  rw [← digestWordsOfAddress_ofDigestWords ha, ← digestWordsOfAddress_ofDigestWords hb, heq]
+theorem addressOfAddr64_inj {a b : Addr64}
+    (ha : Addr64Ok a) (hb : Addr64Ok b)
+    (heq : addressOfAddr64 a = addressOfAddr64 b) : a = b := by
+  rw [← addr64OfAddress_ofAddr64 ha, ← addr64OfAddress_ofAddr64 hb, heq]
 
 private theorem mem_revRoleBindingsAux {b : WRoleBinding} :
     ∀ (xs acc : List WRoleBinding),
@@ -1022,7 +1033,7 @@ private theorem parseRoleBindingsAux_byAddr_mem :
         intro a' v' hlk'
         rcases addrNatLookup_insert_mem byAddr a' _ _ (Nat.succ v') (Nat.succ_ne_zero v') hlk' with
           ⟨rfl, hveq⟩ | hOld
-        · exact ⟨{ roleIdx := (parseU8 s).val, addr := (parseAddrWords (parseU8 s).rest).addr },
+        · exact ⟨{ roleIdx := (parseU8 s).val, addr := (parseAddr64 (parseU8 s).rest).addr },
             List.mem_cons_self, rfl, Nat.succ.inj hveq.symm⟩
         · obtain ⟨b, hb, ha', hr'⟩ := hinv a' v' hOld
           exact ⟨b, List.mem_cons_of_mem _ hb, ha', hr'⟩
@@ -1122,20 +1133,20 @@ private theorem parseWRoleTableExact_byAddr_mem {raw : ByteList} {rt : WRoleTabl
 
 /-! ## Section 2: Store Authentication Predicates & Self-Contained Collector Provenance -/
 
-/-- A role table at `addr` is present in `p.roles`, BLAKE3-authenticated against `addr`,
-parsed exactly by `parseWRoleTableExact`, and passes `checkWRoleTable`. -/
-def AuthRoleTableIn (p : VerifyParams) (addr : DigestWords) (rt : WRoleTable) : Prop :=
+/-- A role table at `addr` is present in `p.roles` (keyed by `addr.lo`), `B2M16`-authenticated
+against all 64 bytes `addr`, parsed exactly by `parseWRoleTableExact`, and passes `checkWRoleTable`. -/
+def AuthRoleTableIn (p : VerifyParams) (addr : Addr64) (rt : WRoleTable) : Prop :=
   ∃ raw : ByteList,
-    (addr, raw) ∈ p.roles ∧
-    blake3PureWords raw = addr ∧
+    (addr.lo, raw) ∈ p.roles ∧
+    b2m16PureAddr64 raw = addr ∧
     parseWRoleTableExact raw = some rt ∧
     checkWRoleTable rt = true
 
 /-- **Role-table key injectivity:** for any authenticated role table `rt`, distinct
-`DigestWordsOk` addresses (in particular any BLAKE3 digests) never map to the same kernel key. -/
-theorem keyOfAddr_inj_of_authRoleTable {p : VerifyParams} {rAddr : DigestWords} {rt : WRoleTable}
+`Addr64Ok` addresses (in particular any BLAKE3 digests) never map to the same kernel key. -/
+theorem keyOfAddr_inj_of_authRoleTable {p : VerifyParams} {rAddr : Addr64} {rt : WRoleTable}
     (hRT : AuthRoleTableIn p rAddr rt)
-    {a₁ a₂ : DigestWords} (h1 : DigestWordsOk a₁) (h2 : DigestWordsOk a₂)
+    {a₁ a₂ : Addr64} (h1 : Addr64Ok a₁) (h2 : Addr64Ok a₂)
     (heq : keyOfAddr rt a₁ = keyOfAddr rt a₂) : a₁ = a₂ := by
   obtain ⟨raw, _, _, hp, _⟩ := hRT
   obtain ⟨hasc, hbyAddr⟩ := parseWRoleTableExact_byAddr_mem hp
@@ -1145,7 +1156,7 @@ theorem keyOfAddr_inj_of_authRoleTable {p : VerifyParams} {rAddr : DigestWords} 
     cases hl2 : lookupRoleByAddr rt a₂ with
     | none =>
       rw [hl1, hl2] at heq
-      exact addressOfDigestWords_inj h1 h2 (Key.id.inj heq)
+      exact addressOfAddr64_inj h1 h2 (Key.id.inj heq)
     | some _ => rw [hl1, hl2] at heq; exact nomatch heq
   | some r1 =>
     cases hl2 : lookupRoleByAddr rt a₂ with
@@ -1173,16 +1184,16 @@ theorem keyOfAddr_inj_of_authRoleTable {p : VerifyParams} {rAddr : DigestWords} 
 /-- Two `AuthRoleTableIn` witnesses sharing the same role-table address `bindAddr` either
 decode the exact same `WRoleTable` or exhibit a concrete BLAKE3 collision between the role-table
 bytes in `pB.roles` and `pT.roles`. -/
-theorem authRoleTableIn_unique_or_collision {pB pT : VerifyParams} {bindAddr : DigestWords}
+theorem authRoleTableIn_unique_or_collision {pB pT : VerifyParams} {bindAddr : Addr64}
     {rtB rtT : WRoleTable}
     (hB : AuthRoleTableIn pB bindAddr rtB) (hT : AuthRoleTableIn pT bindAddr rtT) :
     rtB = rtT ∨
     (∃ rawB rawT : ByteList,
-      (bindAddr, rawB) ∈ pB.roles ∧
-      (bindAddr, rawT) ∈ pT.roles ∧
+      (bindAddr.lo, rawB) ∈ pB.roles ∧
+      (bindAddr.lo, rawT) ∈ pT.roles ∧
       rawB ≠ rawT ∧
-      blake3PureWords rawB = bindAddr ∧
-      blake3PureWords rawT = bindAddr) := by
+      b2m16PureAddr64 rawB = bindAddr ∧
+      b2m16PureAddr64 rawT = bindAddr) := by
   obtain ⟨rawB, hmemB, hhashB, hpB, _⟩ := hB
   obtain ⟨rawT, hmemT, hhashT, hpT, _⟩ := hT
   by_cases hraw : rawB = rawT
@@ -1191,28 +1202,28 @@ theorem authRoleTableIn_unique_or_collision {pB pT : VerifyParams} {bindAddr : D
     exact Or.inl (Option.some.inj hpT)
   · exact Or.inr ⟨rawB, rawT, hmemB, hmemT, hraw, hhashB, hhashT⟩
 
-/-- An `AssumptionTree` rooted at `root` is present in `p.trees`, carries the `0xE2` (`226`)
-tag, parses completely under `parseATreeBodyPure wireParseFuel`, Merkle-hashes to `root`,
-and has leaf addresses `leaves`. -/
-def AuthATreeIn (p : VerifyParams) (root : DigestWords) (leaves : List DigestWords) : Prop :=
+/-- An `AssumptionTree` rooted at `root` is present in `p.trees` (keyed by `root.lo`), carries
+the `0xE2` (`226`) tag, parses completely under `parseATreeBodyPure wireParseFuel`, Merkle-hashes
+to `root`, and has leaf addresses `leaves`. -/
+def AuthATreeIn (p : VerifyParams) (root : Addr64) (leaves : List Addr64) : Prop :=
   ∃ raw body : ByteList,
-    (root, raw) ∈ p.trees ∧
+    (root.lo, raw) ∈ p.trees ∧
     raw = .cons 226 body ∧
     let parsed := parseATreeBodyPure wireParseFuel body
     parsed.ok = true ∧
     parsed.rest = .nil ∧
     parsed.rootHash = root ∧
-    digestWordsListToList parsed.leaves = leaves
+    addr64ListToList parsed.leaves = leaves
 
-/-- A constant record at `addr` is present in `p.consts`, BLAKE3-authenticated against `addr`,
-and parses under `parseWConstantWithRefs`. -/
-def AuthConstStrictIn (p : VerifyParams) (addr : DigestWords) : Prop :=
+/-- A constant record at `addr` is present in `p.consts` (keyed by `addr.lo`), `B2M16`-authenticated
+against all 64 bytes `addr`, and parses under `parseWConstantWithRefs`. -/
+def AuthConstStrictIn (p : VerifyParams) (addr : Addr64) : Prop :=
   ∃ raw pc,
-    (addr, raw) ∈ p.consts ∧
-    blake3PureWords raw = addr ∧
+    (addr.lo, raw) ∈ p.consts ∧
+    b2m16PureAddr64 raw = addr ∧
     parseWConstantWithRefs raw = some pc
 
-theorem loadRoleTableStore_sound {p : VerifyParams} {addr : DigestWords} {rt : WRoleTable}
+theorem loadRoleTableStore_sound {p : VerifyParams} {addr : Addr64} {rt : WRoleTable}
     (h : loadRoleTableStore p.index addr = some rt) :
     AuthRoleTableIn p addr rt := by
   unfold loadRoleTableStore Store.readRole at h
@@ -1233,12 +1244,12 @@ theorem loadRoleTableStore_sound {p : VerifyParams} {addr : DigestWords} {rt : W
         cases h
         exact ⟨raw, hmem, hhash, hp, hchk⟩
 
-theorem loadAssumptionTreeStore_sound {p : VerifyParams} {root : DigestWords}
+theorem loadAssumptionTreeStore_sound {p : VerifyParams} {root : Addr64}
     {res : ParseATreeLoad}
     (h : loadAssumptionTreeStore p.index root = res) (hok : res.ok = true) :
-    AuthATreeIn p root (digestWordsListToList res.leaves) := by
+    AuthATreeIn p root (addr64ListToList res.leaves) := by
   unfold loadAssumptionTreeStore Store.readTree at h
-  cases hlk : blobTrieLookup p.index.trees root with
+  cases hlk : keyBlobTrieLookup p.index.trees root.lo with
   | none => rw [hlk] at h; subst h; exact nomatch hok
   | some raw =>
     rw [hlk] at h; dsimp only at h
@@ -1262,24 +1273,24 @@ theorem loadAssumptionTreeStore_sound {p : VerifyParams} {root : DigestWords}
           | cons _ _ => rw [hprest] at h; subst h; exact nomatch hok
           | nil =>
             rw [hprest] at h; dsimp only at h
-            cases hroot : digestWordsEq parsed.rootHash root with
+            cases hroot : addr64Eq parsed.rootHash root with
             | false => rw [hroot] at h; subst h; exact nomatch hok
             | true =>
               rw [hroot] at h
               subst h
-              exact ⟨.cons 226 body, body, hmem, rfl, hpok, hprest, digestWordsEq_eq_true hroot, rfl⟩
+              exact ⟨.cons 226 body, body, hmem, rfl, hpok, hprest, addr64Eq_eq_true hroot, rfl⟩
 
-theorem axiomsTreeOkStore_sound {p : VerifyParams} {axAddr : DigestWords}
+theorem axiomsTreeOkStore_sound {p : VerifyParams} {axAddr : Addr64}
     (h : axiomsTreeOkStore p.index true axAddr = true) :
     ∃ axLeaves, AuthATreeIn p axAddr axLeaves := by
   unfold axiomsTreeOkStore at h
-  exact ⟨digestWordsListToList (loadAssumptionTreeStore p.index axAddr).leaves,
+  exact ⟨addr64ListToList (loadAssumptionTreeStore p.index axAddr).leaves,
     loadAssumptionTreeStore_sound rfl h⟩
 
-def AuthConstStore (s : Store) (addr : DigestWords) : Prop :=
+def AuthConstStore (s : Store) (addr : Addr64) : Prop :=
   ∃ raw pc, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc
 
-def AuthConstStoreEq (s : Store) (addr : DigestWords) (c : WConstant) : Prop :=
+def AuthConstStoreEq (s : Store) (addr : Addr64) (c : WConstant) : Prop :=
   ∃ raw pc, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc ∧ pc.c = c
 
 def ConstTrieAuthStrict (s : Store) (t : ConstTrie) : Prop :=
@@ -1291,7 +1302,7 @@ def BlobTrieAuthStrict (s : Store) (t : BlobTrie) : Prop :=
 /-- Every literal blob loaded in `t` is present in `p.blobs` and BLAKE3-authenticated against
 its lookup key. -/
 def BlobTrieAuthIn (p : VerifyParams) (t : BlobTrie) : Prop :=
-  ∀ addr bs, blobTrieLookup t addr = some bs → (addr, bs) ∈ p.blobs ∧ blake3PureWords bs = addr
+  ∀ addr bs, blobTrieLookup t addr = some bs → (addr.lo, bs) ∈ p.blobs ∧ b2m16PureAddr64 bs = addr
 
 def RecsTrieAuthStrict (s : Store) (t : RecsTrie) : Prop :=
   ∀ k lc, lc ∈ recsTrieLookup t k →
@@ -1318,14 +1329,14 @@ private def VisitedAuthStrict (s : Store) (visiting : AddrNatTrie) (st : LoadedE
 private def ExitAuthStrict (s : Store) (todo : List WorkItem) : Prop :=
   ∀ addr b, WorkItem.exit addr b ∈ todo → b = false ∧ AuthConstStore s addr
 
-private theorem authConstStore_to_verifyParams {p : VerifyParams} {addr : DigestWords}
+private theorem authConstStore_to_verifyParams {p : VerifyParams} {addr : Addr64}
     (h : AuthConstStore p.index addr) : AuthConstStrictIn p addr := by
   obtain ⟨raw, pc, hread, hparse⟩ := h
   obtain ⟨hlk, hhash⟩ := readAuth_sound hread
   exact ⟨raw, pc, index_consts_mem hlk, hhash, hparse⟩
 
 private theorem loadBlobsStore_authStrict {s : Store} :
-    ∀ {ds : List DigestWords} {acc acc' : BlobTrie},
+    ∀ {ds : List Addr64} {acc acc' : BlobTrie},
       BlobTrieAuthStrict s acc →
       loadBlobsStore s ds acc = some acc' →
       BlobTrieAuthStrict s acc'
@@ -1348,7 +1359,7 @@ private theorem loadBlobsStore_authStrict {s : Store} :
         · exact hr
         · exact hacc addr bs' hOld
 
-private theorem loadedEnvInv_withBlobs {s : Store} {st : LoadedEnv} {ds : List DigestWords}
+private theorem loadedEnvInv_withBlobs {s : Store} {st : LoadedEnv} {ds : List Addr64}
     {blobs' : BlobTrie} (hinv : LoadedEnvInv s st)
     (hb : loadBlobsStore s ds st.blobs = some blobs') :
     LoadedEnvInv s { st with blobs := blobs' } where
@@ -1403,9 +1414,9 @@ private theorem recordLoadedConst_inv {s : Store} {lc : LoadedConst} {st : Loade
         rw [hinfo] at hm; exact hinv.recs k lc' hm
 
 private theorem recordLoadedConst_mk_inv {s : Store}
-    {addr : DigestWords} {c : WConstant} {hintTag : Nat} {usedRefs : WConstRefs}
+    {addr : Addr64} {c : WConstant} {hintTag : Nat} {usedRefs : WConstRefs}
     {refsExact : Bool} {usedShare : Option IdxBoolTree} {st : LoadedEnv} {blobs' : BlobTrie}
-    {ds : List DigestWords}
+    {ds : List Addr64}
     (hinv : LoadedEnvInv s st)
     (hb : loadBlobsStore s ds st.blobs = some blobs')
     (hlc : AuthConstStoreEq s addr c) :
@@ -1415,7 +1426,7 @@ private theorem recordLoadedConst_mk_inv {s : Store}
   recordLoadedConst_inv (lc := { addr, c, hintTag, usedRefs, refsExact, usedShare })
     (st := { st with blobs := blobs' }) (loadedEnvInv_withBlobs hinv hb) hlc
 
-private theorem loadOneEvOpt_sound {s : Store} {consts : ConstTrie} {a : DigestWords}
+private theorem loadOneEvOpt_sound {s : Store} {consts : ConstTrie} {a : Addr64}
     {pc : ParsedWConst} {cached : Bool}
     (h : (match constTrieLookup consts a with
           | some existing =>
@@ -1444,7 +1455,7 @@ private theorem loadOneEvOpt_sound {s : Store} {consts : ConstTrie} {a : DigestW
         exact Or.inr ⟨cBytes, pc, hr, hp, rfl⟩
 
 private theorem loadOneEvDPrj_authStrict {s : Store} {rt : WRoleTable}
-    {blk : DigestWords} {baseDeps : List DigestWords} {st st1 : LoadedEnv} {r : EvProofLoad}
+    {blk : Addr64} {baseDeps : List Addr64} {st st1 : LoadedEnv} {r : EvProofLoad}
     (hr : (let blkOpt : Option (ParsedWConst × Bool) :=
              match constTrieLookup st1.consts blk with
              | some existing =>
@@ -1485,7 +1496,7 @@ private theorem loadOneEvDPrj_authStrict {s : Store} {rt : WRoleTable}
                            { st1 with blobs := blobs2 }
                      let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
                      { ok := true, st := st2,
-                       childDeps := listAppendDigestWords baseDeps (listAppendDigestWords bcDeps bLitDeps) })
+                       childDeps := listAppendAddr64 baseDeps (listAppendAddr64 bcDeps bLitDeps) })
           = r)
     (hinv1 : LoadedEnvInv s st1)
     (hord1 : st1.orderSet = st.orderSet) :
@@ -1512,7 +1523,7 @@ private theorem loadOneEvDPrj_authStrict {s : Store} {rt : WRoleTable}
       · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, hord1⟩
 
 private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
-    {addr : DigestWords} {st : LoadedEnv}
+    {addr : Addr64} {st : LoadedEnv}
     (hinv : LoadedEnvInv s st) :
     LoadedEnvInv s (loadOneEvConstStore s rt addr st).st ∧
     (loadOneEvConstStore s rt addr st).st.orderSet = st.orderSet := by
@@ -1561,7 +1572,7 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
           exact ⟨hinv1, rfl⟩
 
 private theorem loadEvProofsStore_authStrict {s : Store} {rt : WRoleTable} :
-    ∀ (ps : List DigestWords) {st : LoadedEnv},
+    ∀ (ps : List Addr64) {st : LoadedEnv},
       LoadedEnvInv s st →
       LoadedEnvInv s (loadEvProofsStore s rt ps st).st ∧
       (loadEvProofsStore s rt ps st).st.orderSet = st.orderSet
@@ -1580,7 +1591,7 @@ private theorem loadEvProofsStore_authStrict {s : Store} {rt : WRoleTable} :
       | true => exact ⟨hinv2, hord2.trans hord1⟩
 
 private theorem loadEvProofsStore_blobs_authStrict {s : Store} {rt : WRoleTable}
-    {ps ds : List DigestWords} {st : LoadedEnv} {blobs' : BlobTrie}
+    {ps ds : List Addr64} {st : LoadedEnv} {blobs' : BlobTrie}
     (hinv : LoadedEnvInv s st)
     (hb : loadBlobsStore s ds st.blobs = some blobs') :
     LoadedEnvInv s (loadEvProofsStore s rt ps { st with blobs := blobs' }).st ∧
@@ -1589,7 +1600,7 @@ private theorem loadEvProofsStore_blobs_authStrict {s : Store} {rt : WRoleTable}
 
 private theorem collectOwnedNodeStore_selfContained_authStrict
     {s : Store} {rt : WRoleTable} {asmSet ownedSet : AddrNatTrie}
-    {addr : DigestWords} {pc : ParsedWConst} {alreadyCached childEnforce : Bool}
+    {addr : Addr64} {pc : ParsedWConst} {alreadyCached childEnforce : Bool}
     {st : LoadedEnv} {todo : List WorkItem}
     (hinv : LoadedEnvInv s st)
     (hself : AuthConstStoreEq s addr pc.c)
@@ -1816,26 +1827,26 @@ or every member projection and inductive constructor projection of a non-empty `
 is stored in `env` under its role-table key `keyOfAddr rt`, AND the record at `addr` is
 BLAKE3-authenticated in `p.consts` and parsed by `parseWConstantWithRefs`. -/
 def SeedStoredInEnv (rt : WRoleTable) (p : VerifyParams) (env : Env .anon)
-    (addr : DigestWords) : Prop :=
+    (addr : Addr64) : Prop :=
   ∃ raw pc,
-    (addr, raw) ∈ p.consts ∧
-    blake3PureWords raw = addr ∧
+    (addr.lo, raw) ∈ p.consts ∧
+    b2m16PureAddr64 raw = addr ∧
     parseWConstantWithRefs raw = some pc ∧
     match pc.c.info with
     | .muts ms =>
       ms ≠ [] ∧
       (∀ (idx : Nat) (m : WMutConst), ms[idx]? = some m →
-        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr blake3PureWords addr idx m)) = some ci) ∧
+        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr b2m16PureAddr64 addr idx m)) = some ci) ∧
         match m with
         | .indc ind =>
           ∀ ct ∈ ind.ctors,
-            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords addr idx ct.cidx)) = some ci
+            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr b2m16PureAddr64 addr idx ct.cidx)) = some ci
         | .defn _ | .recr _ => True)
     | _ =>
       ∃ ci, env.find? (keyOfAddr rt addr) = some ci
 
 /-- **Anti-vacuity**: `Env.empty` can NEVER satisfy `SeedStoredInEnv` for any seed. -/
-theorem not_seedStoredInEnv_empty {rt : WRoleTable} {p : VerifyParams} {addr : DigestWords} :
+theorem not_seedStoredInEnv_empty {rt : WRoleTable} {p : VerifyParams} {addr : Addr64} :
     ¬ SeedStoredInEnv rt p Env.empty addr := by
   intro ⟨_, pc, _, _, _, hstore⟩
   cases hinfo : pc.c.info with
@@ -1854,7 +1865,7 @@ theorem not_seedStoredInEnv_empty {rt : WRoleTable} {p : VerifyParams} {addr : D
 
 /-- Every environment witnessing `SeedStoredInEnv` is strictly non-empty (`env.consts ≠ []`). -/
 theorem seedStoredInEnv_env_nonempty {rt : WRoleTable} {p : VerifyParams} {env : Env .anon}
-    {addr : DigestWords} (h : SeedStoredInEnv rt p env addr) :
+    {addr : Addr64} (h : SeedStoredInEnv rt p env addr) :
     env.consts ≠ [] := by
   intro hemp
   cases env with
@@ -1864,16 +1875,16 @@ theorem seedStoredInEnv_env_nonempty {rt : WRoleTable} {p : VerifyParams} {env :
     exact not_seedStoredInEnv_empty h
 
 private theorem seedCtorsStored_sound {rt : WRoleTable} {trie : FinalTrie .anon} {env : Env .anon}
-    {blockAddr : DigestWords} {idx : Nat}
+    {blockAddr : Addr64} {idx : Nat}
     (hfind : ∀ k, finalFind? trie k = env.find? k) :
     ∀ {ctors : List WCtor},
-      seedCtorsStored rt blake3PureWords trie blockAddr idx ctors = true →
+      seedCtorsStored rt b2m16PureAddr64 trie blockAddr idx ctors = true →
       ∀ ct ∈ ctors,
-        ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords blockAddr idx ct.cidx)) = some ci
+        ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr b2m16PureAddr64 blockAddr idx ct.cidx)) = some ci
   | [], _, _, hmem => nomatch hmem
   | ct :: rest, h, ct', hmem => by
     unfold seedCtorsStored at h
-    cases hs : (finalFind? trie (keyOfAddr rt (mutCtorProjAddr blake3PureWords blockAddr idx ct.cidx))).isSome with
+    cases hs : (finalFind? trie (keyOfAddr rt (mutCtorProjAddr b2m16PureAddr64 blockAddr idx ct.cidx))).isSome with
     | false => rw [hs] at h; exact nomatch h
     | true =>
       rw [hs] at h
@@ -1884,29 +1895,29 @@ private theorem seedCtorsStored_sound {rt : WRoleTable} {trie : FinalTrie .anon}
       | tail _ hrest => exact seedCtorsStored_sound hfind h ct' hrest
 
 private theorem seedMutsStored_sound {rt : WRoleTable} {trie : FinalTrie .anon} {env : Env .anon}
-    {blockAddr : DigestWords}
+    {blockAddr : Addr64}
     (hfind : ∀ k, finalFind? trie k = env.find? k) :
     ∀ {ms : List WMutConst} (base : Nat),
-      seedMutsStored rt blake3PureWords trie blockAddr base ms = true →
+      seedMutsStored rt b2m16PureAddr64 trie blockAddr base ms = true →
       ∀ (i : Nat) (m : WMutConst), ms[i]? = some m →
-        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr blake3PureWords blockAddr (base + i) m)) = some ci) ∧
+        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr b2m16PureAddr64 blockAddr (base + i) m)) = some ci) ∧
         match m with
         | .indc ind =>
           ∀ ct ∈ ind.ctors,
-            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords blockAddr (base + i) ct.cidx)) = some ci
+            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr b2m16PureAddr64 blockAddr (base + i) ct.cidx)) = some ci
         | .defn _ | .recr _ => True
   | [], _, _, _, _, hget => by simp at hget
   | m :: rest, base, h, i, m', hget => by
     unfold seedMutsStored at h
     dsimp only at h
-    cases hs : (finalFind? trie (keyOfAddr rt (mutMemberProjAddr blake3PureWords blockAddr base m))).isSome with
+    cases hs : (finalFind? trie (keyOfAddr rt (mutMemberProjAddr b2m16PureAddr64 blockAddr base m))).isSome with
     | false => rw [hs] at h; exact nomatch h
     | true =>
       rw [hs] at h
       cases m with
       | indc ind =>
         dsimp only at h
-        cases hct : seedCtorsStored rt blake3PureWords trie blockAddr base ind.ctors with
+        cases hct : seedCtorsStored rt b2m16PureAddr64 trie blockAddr base ind.ctors with
         | false => rw [hct] at h; exact nomatch h
         | true =>
           rw [hct] at h
@@ -1940,10 +1951,10 @@ private theorem seedMutsStored_sound {rt : WRoleTable} {trie : FinalTrie .anon} 
           exact ih
 
 private theorem seedStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
-    {trie : FinalTrie .anon} {env : Env .anon} {addr : DigestWords}
+    {trie : FinalTrie .anon} {env : Env .anon} {addr : Addr64}
     (hauth : ConstTrieAuthStrict p.index st.consts)
     (hfind : ∀ k, finalFind? trie k = env.find? k)
-    (hseed : seedStored rt blake3PureWords st trie addr = true) :
+    (hseed : seedStored rt b2m16PureAddr64 st trie addr = true) :
     SeedStoredInEnv rt p env addr := by
   unfold seedStored at hseed
   cases hlk : constTrieLookup st.consts addr with
@@ -1973,13 +1984,13 @@ theorem seedsStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
     {trie : FinalTrie .anon} {env : Env .anon}
     (hauth : ConstTrieAuthStrict p.index st.consts)
     (hfind : ∀ k, finalFind? trie k = env.find? k) :
-    ∀ {seeds : List DigestWords},
-      seedsStored rt blake3PureWords st trie seeds = true →
+    ∀ {seeds : List Addr64},
+      seedsStored rt b2m16PureAddr64 st trie seeds = true →
       ∀ a ∈ seeds, SeedStoredInEnv rt p env a
   | [], _, _, hm => nomatch hm
   | a :: rest, h, a', hm => by
     unfold seedsStored at h
-    cases h1 : seedStored rt blake3PureWords st trie a with
+    cases h1 : seedStored rt b2m16PureAddr64 st trie a with
     | false => rw [h1] at h; exact nomatch h
     | true =>
       rw [h1] at h
@@ -1988,7 +1999,7 @@ theorem seedsStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
       | tail _ htl => exact seedsStored_sound hauth hfind h a' htl
 
 private theorem anyAddrIsInertRole_eq_false {rt : WRoleTable} :
-    ∀ {xs : List DigestWords},
+    ∀ {xs : List Addr64},
       anyAddrIsInertRole rt xs = false →
       ∀ a ∈ xs, addrIsInertRole rt a = false
   | [], _, _, hm => nomatch hm
@@ -2019,17 +2030,17 @@ private theorem mem_nonInertBindingAddrs :
       | true => exact mem_nonInertBindingAddrs htl hni
       | false => exact List.Mem.tail _ (mem_nonInertBindingAddrs htl hni)
 
-private theorem digestWordsInList_mem {target : DigestWords} :
-    ∀ {xs : DigestWordsList},
-      digestWordsInList target xs = true →
-      target ∈ digestWordsListToList xs
+private theorem digestWordsInList_mem {target : Addr64} :
+    ∀ {xs : Addr64List},
+      addr64InList target xs = true →
+      target ∈ addr64ListToList xs
   | .nil, h => nomatch h
   | .cons hd tl, h => by
-    unfold digestWordsInList at h
-    unfold digestWordsListToList
-    cases heq : digestWordsEq target hd with
+    unfold addr64InList at h
+    unfold addr64ListToList
+    cases heq : addr64Eq target hd with
     | true =>
-      rw [digestWordsEq_eq_true heq]
+      rw [addr64Eq_eq_true heq]
       exact List.Mem.head _
     | false =>
       rw [heq] at h
@@ -2051,9 +2062,9 @@ theorem model_and_consistent_of_bundle (V : Type w) [SetTheory V]
 /-! ## Section 3B: Byte-Tied Kept-In Provenance & Claim-Bytes Frontier -/
 
 /-- Concrete BLAKE3 collision witness against byte string `raw`: a distinct byte string `raw'`
-whose pure BLAKE3-256 digest equals `blake3PureWords raw`. -/
+whose pure BLAKE3-256 digest equals `b2m16PureAddr64 raw`. -/
 def Blake3CollisionAt (raw : ByteList) : Prop :=
-  ∃ raw' : ByteList, raw' ≠ raw ∧ blake3PureWords raw' = blake3PureWords raw
+  ∃ raw' : ByteList, raw' ≠ raw ∧ b2m16PureAddr64 raw' = b2m16PureAddr64 raw
 
 /-- `ci` is one of the 19 pinned kernel basis constants (`Nat`, `Eq`, `PUnit`, `Empty`, `False`, `Quot`). -/
 def PinnedBasis (ci : ConstantInfo .anon) : Prop :=
@@ -2557,7 +2568,7 @@ theorem runCertifiedKernelTrie_keptIn (V : Type w) [SetTheory V]
 /-- Concrete provenance of a `.muts` block projection image `serWProjConstant v idx optCidx blk`:
 `blk` is a `.muts ms` block loaded in `st.consts` (or `st.recsByMajor`), and `(v, idx, optCidx)`
 identifies an actual member `ms[idx]?` (or constructor `ct ∈ ind.ctors`) of that block. -/
-def LoadedBlockProjOrigin (st : LoadedEnv) (v idx : Nat) (optCidx : Option Nat) (blk : DigestWords) : Prop :=
+def LoadedBlockProjOrigin (st : LoadedEnv) (v idx : Nat) (optCidx : Option Nat) (blk : Addr64) : Prop :=
   ∃ (blkLC : LoadedConst) (ms : List WMutConst),
     (constTrieLookup st.consts blk = some blkLC ∨
      ∃ k, blkLC ∈ recsTrieLookup st.recsByMajor k ∧ blkLC.addr = blk) ∧
@@ -2568,13 +2579,13 @@ def LoadedBlockProjOrigin (st : LoadedEnv) (v idx : Nat) (optCidx : Option Nat) 
      (v = 7 ∧ (∃ wd, ms[idx]? = some (.defn wd)) ∧ optCidx = none))
 
 /-- Exact provenance of every `ConstantInfo` member placed inside an `.indDecl block _` built
-by `convertMutsIndBlock rt blake3PureWords st`. -/
+by `convertMutsIndBlock rt b2m16PureAddr64 st`. -/
 def IndBlockMemberOrigin (rt : WRoleTable) (st : LoadedEnv) (c₀ : ConstantInfo .anon) : Prop :=
   c₀.name.isAux = true ∨
   reservedBasisNames.contains c₀.name = true ∨
   (∃ v idx optCidx blk, (v = 4 ∨ v = 5 ∨ v = 6) ∧
     LoadedBlockProjOrigin st v idx optCidx blk ∧
-    c₀.name = keyOfAddr rt (blake3PureWords (serWProjConstant v idx optCidx blk))) ∨
+    c₀.name = keyOfAddr rt (b2m16PureAddr64 (serWProjConstant v idx optCidx blk))) ∨
   (∃ recAddr recLC r, constTrieLookup st.consts recAddr = some recLC ∧
     recLC.c.info = .recr r ∧
     c₀.name = keyOfAddr rt recAddr) ∨
@@ -2582,17 +2593,17 @@ def IndBlockMemberOrigin (rt : WRoleTable) (st : LoadedEnv) (c₀ : ConstantInfo
     recLC.c.info = .recr r ∧
     c₀.name = keyOfAddr rt recLC.addr)
 
-/-- Exact provenance of every `Declaration .anon` emitted by `buildDeclsFromLoaded rt blake3PureWords st`. -/
+/-- Exact provenance of every `Declaration .anon` emitted by `buildDeclsFromLoaded rt b2m16PureAddr64 st`. -/
 def DeclFromLoaded (rt : WRoleTable) (st : LoadedEnv) (d : Declaration .anon) : Prop :=
-  (∃ (srcAddr : DigestWords) (lc : LoadedConst) (pre1 : Bool),
+  (∃ (srcAddr : Addr64) (lc : LoadedConst) (pre1 : Bool),
     constTrieLookup st.consts srcAddr = some lc ∧
     (match lc.c.info with | .defn _ | .axio _ | .quot _ => True | _ => False) ∧
     wSingletonToDeclPre rt srcAddr lc.c (hintOfTag lc.hintTag) st.blobs = some (d, pre1)) ∨
   (∃ (block : List (ConstantInfo .anon)) (nP : Nat),
     d = .indDecl block nP ∧ ∀ c₀ ∈ block, IndBlockMemberOrigin rt st c₀) ∨
-  (∃ (idx : Nat) (blk : DigestWords) (cv : ConstantVal .anon),
+  (∃ (idx : Nat) (blk : Addr64) (cv : ConstantVal .anon),
     LoadedBlockProjOrigin st 7 idx none blk ∧
-    cv.name = keyOfAddr rt (blake3PureWords (serWProjConstant 7 idx none blk)) ∧
+    cv.name = keyOfAddr rt (b2m16PureAddr64 (serWProjConstant 7 idx none blk)) ∧
     ((∃ val hint, d = .defnDecl cv val hint) ∨
      (∃ val, d = .thmDecl cv val) ∨
      (∃ val, d = .opaqueDecl cv val)))
@@ -2611,7 +2622,9 @@ private theorem mem_listRevPrependDecl {xs acc : List (Declaration .anon)} {d : 
     unfold listRevPrependDecl
     rw [ih]
     simp only [List.mem_cons]
-    tauto
+    constructor
+    · intro h; rcases h with h | rfl | h; exact Or.inl (Or.inr h); exact Or.inl (Or.inl rfl); exact Or.inr h
+    · intro h; rcases h with (rfl | h) | h; exact Or.inr (Or.inl rfl); exact Or.inl h; exact Or.inr (Or.inr h)
 
 private theorem mem_listReverseDecl {xs : List (Declaration .anon)} {d : Declaration .anon} :
     d ∈ listReverseDecl xs ↔ d ∈ xs := by
@@ -2619,7 +2632,7 @@ private theorem mem_listReverseDecl {xs : List (Declaration .anon)} {d : Declara
   rw [mem_listRevPrependDecl]
   simp
 
-private theorem convertWCtors_origin {rt : WRoleTable} {st : LoadedEnv} {blockAddr : DigestWords}
+private theorem convertWCtors_origin {rt : WRoleTable} {st : LoadedEnv} {blockAddr : Addr64}
     {indIdx indLvls numParams : Nat} {shareTree : IdxExprTree} {ctx : ConvCtx}
     {blkLC : LoadedConst} {ms : List WMutConst} {ind : WInd}
     (hBlkLk : constTrieLookup st.consts blockAddr = some blkLC)
@@ -2627,7 +2640,7 @@ private theorem convertWCtors_origin {rt : WRoleTable} {st : LoadedEnv} {blockAd
     (hAt : ms[indIdx]? = some (.indc ind)) :
     ∀ {cs : List WCtor} {pos : Nat} {out : List (ConstantInfo .anon)},
       (∀ ct ∈ cs, ct ∈ ind.ctors) →
-      convertWCtors rt blake3PureWords blockAddr indIdx indLvls numParams shareTree ctx cs pos = some out →
+      convertWCtors rt b2m16PureAddr64 blockAddr indIdx indLvls numParams shareTree ctx cs pos = some out →
       ∀ c₀ ∈ out, IndBlockMemberOrigin rt st c₀
   | [], _, _, _, h, _, hm => by unfold convertWCtors at h; cases h; exact nomatch hm
   | ct :: _, _, _, hSub, h, c₀, hm => by
@@ -2716,10 +2729,10 @@ private theorem selectRecsForInd_mem {asm : AddrNatTrie} {hasBlockRecs : Bool}
 
 private theorem convertLoadedRecLC_origin {rt : WRoleTable} {st : LoadedEnv}
     {indLvls numParams numInds : Nat} {kSingle? : Option Bool}
-    {firstIndAddr : DigestWords} {firstCtorKeys : List (Key .anon)}
-    {k : DigestWords} {lc : LoadedConst} {out : List (ConstantInfo .anon)}
+    {firstIndAddr : Addr64} {firstCtorKeys : List (Key .anon)}
+    {k : Addr64} {lc : LoadedConst} {out : List (ConstantInfo .anon)}
     (hmem : lc ∈ recsTrieLookup st.recsByMajor k)
-    (h : convertLoadedRecLC rt blake3PureWords st indLvls numParams numInds kSingle?
+    (h : convertLoadedRecLC rt b2m16PureAddr64 st indLvls numParams numInds kSingle?
       firstIndAddr firstCtorKeys lc = some out) :
     ∀ c₀ ∈ out, IndBlockMemberOrigin rt st c₀ := by
   unfold convertLoadedRecLC at h
@@ -2752,7 +2765,7 @@ private theorem convertLoadedRecLC_origin {rt : WRoleTable} {st : LoadedEnv}
         rw [← hrms0] at h
         set rRefsTree := buildIdxDigestTree lc.c.refs
         set rRefKeysTree := buildRefKeysTree rt lc.c.refs
-        set rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords lc.addr 0 rms)
+        set rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt b2m16PureAddr64 lc.addr 0 rms)
         generalize hrmsEq : rms = rms' at h
         have hShift0 : ∀ i x, rms'[i]? = some x → rms[0 + i]? = some x :=
           fun i x hx => by rw [← hrmsEq] at hx; simpa using hx
@@ -2792,21 +2805,21 @@ private theorem convertLoadedRecLC_origin {rt : WRoleTable} {st : LoadedEnv}
 
 private theorem collectExternalRecs_origin {rt : WRoleTable} {st : LoadedEnv}
     {indLvls numParams numInds : Nat} {kSingle? : Option Bool}
-    {firstIndAddr : DigestWords} {firstCtorKeys : List (Key .anon)} {k : DigestWords} :
+    {firstIndAddr : Addr64} {firstCtorKeys : List (Key .anon)} {k : Addr64} :
     ∀ {lcs : List LoadedConst} {out : List (ConstantInfo .anon)},
       (∀ lc ∈ lcs, lc ∈ recsTrieLookup st.recsByMajor k) →
-      collectExternalRecs rt blake3PureWords st indLvls numParams numInds kSingle?
+      collectExternalRecs rt b2m16PureAddr64 st indLvls numParams numInds kSingle?
         firstIndAddr firstCtorKeys lcs = some out →
       ∀ c₀ ∈ out, IndBlockMemberOrigin rt st c₀
   | [], _, _, h, _, hm => by unfold collectExternalRecs at h; cases h; exact nomatch hm
   | lc :: rest, _, hsub, h, c₀, hm => by
     unfold collectExternalRecs at h
-    cases h1 : convertLoadedRecLC rt blake3PureWords st indLvls numParams numInds kSingle?
+    cases h1 : convertLoadedRecLC rt b2m16PureAddr64 st indLvls numParams numInds kSingle?
         firstIndAddr firstCtorKeys lc with
     | none => rw [h1] at h; exact nomatch h
     | some rInfos =>
       rw [h1] at h; dsimp only at h
-      cases h2 : collectExternalRecs rt blake3PureWords st indLvls numParams numInds kSingle?
+      cases h2 : collectExternalRecs rt b2m16PureAddr64 st indLvls numParams numInds kSingle?
           firstIndAddr firstCtorKeys rest with
       | none => rw [h2] at h; exact nomatch h
       | some restRs =>
@@ -2951,14 +2964,14 @@ private theorem synthBlockRecs_origin {rt : WRoleTable} {st : LoadedEnv}
     | some _ => intro c₀ hm; exact Or.inl (synthBlockRecsGeneral_aux h c₀ hm)
 
 private theorem collectBlockRecs_origin {rt : WRoleTable} {st : LoadedEnv}
-    {blockAddr : DigestWords} {blkLC : LoadedConst} {c : WConstant} {ms : List WMutConst}
+    {blockAddr : Addr64} {blkLC : LoadedConst} {c : WConstant} {ms : List WMutConst}
     {numParams indLvls : Nat} {refsTree : IdxDigestTree} {refKeysTree recurKeysTree : IdxKeyTree}
     {ctorKeys : List (Key .anon)} {numInline totalInlineRules : Nat} {inlineK? : Option Bool}
     (hBlkLk : constTrieLookup st.consts blockAddr = some blkLC)
     (hBlkInfo : blkLC.c.info = .muts ms) :
     ∀ {idx : Nat} {ms' : List WMutConst} {blockRecs : List (ConstantInfo .anon)},
       (∀ k x, ms'[k]? = some x → ms[idx + k]? = some x) →
-      convertMutsIndBlock.collectBlockRecs rt blake3PureWords st blockAddr c numParams indLvls
+      convertMutsIndBlock.collectBlockRecs rt b2m16PureAddr64 st blockAddr c numParams indLvls
         refsTree refKeysTree recurKeysTree ctorKeys numInline totalInlineRules inlineK? idx ms' =
         some blockRecs →
       ∀ c₀ ∈ blockRecs, IndBlockMemberOrigin rt st c₀
@@ -2991,12 +3004,12 @@ private theorem collectBlockRecs_origin {rt : WRoleTable} {st : LoadedEnv}
       exact nomatch hBRecs
 
 private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
-    {trieOpt : Option (FinalTrie .anon)} {blockAddr : DigestWords}
+    {trieOpt : Option (FinalTrie .anon)} {blockAddr : Addr64}
     {blkLC : LoadedConst} {c : WConstant} {ms : List WMutConst} {natOps : Bool}
     {d : Declaration .anon}
     (hBlkLk : constTrieLookup st.consts blockAddr = some blkLC)
     (hBlkInfo : blkLC.c.info = .muts ms)
-    (h : convertMutsIndBlock rt blake3PureWords st trieOpt blockAddr c ms natOps = some d) :
+    (h : convertMutsIndBlock rt b2m16PureAddr64 st trieOpt blockAddr c ms natOps = some d) :
     ∃ block nP, d = .indDecl block nP ∧ ∀ c₀ ∈ block, IndBlockMemberOrigin rt st c₀ := by
   unfold convertMutsIndBlock at h
   dsimp only at h
@@ -3015,7 +3028,7 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
   obtain ⟨firstPos, firstInd⟩ := fp
   set refsTree := buildIdxDigestTree c.refs
   set refKeysTree := buildRefKeysTree rt c.refs
-  set recurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords blockAddr 0 ms)
+  set recurKeysTree := buildIdxKeyTree (mutRecurKeys rt b2m16PureAddr64 blockAddr 0 ms)
   set univsTree := buildIdxLevelTree (mapWUnivs c.univs)
   set ctx : ConvCtx := { refsTree, refKeysTree, recurKeysTree, univsTree, blobs := st.blobs }
   split at h; · exact nomatch h
@@ -3104,28 +3117,28 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
         · exact hBRecsOrig c₀ hB
         · exact hExtOrig c₀ hE
 
-private def MutsDefnDeclShape (rt : WRoleTable) (st : LoadedEnv) (blockAddr : DigestWords)
+private def MutsDefnDeclShape (rt : WRoleTable) (st : LoadedEnv) (blockAddr : Addr64)
     (d : Declaration .anon) : Prop :=
   ∃ (idx : Nat) (cv : ConstantVal .anon),
     LoadedBlockProjOrigin st 7 idx none blockAddr ∧
-    cv.name = keyOfAddr rt (blake3PureWords (serWProjConstant 7 idx none blockAddr)) ∧
+    cv.name = keyOfAddr rt (b2m16PureAddr64 (serWProjConstant 7 idx none blockAddr)) ∧
     ((∃ val hint, d = .defnDecl cv val hint) ∨
      (∃ val, d = .thmDecl cv val) ∨
      (∃ val, d = .opaqueDecl cv val))
 
 private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
-    {blockAddr : DigestWords} {blkLC : LoadedConst} {c : WConstant} {ms : List WMutConst}
+    {blockAddr : Addr64} {blkLC : LoadedConst} {c : WConstant} {ms : List WMutConst}
     {ds : List (Declaration .anon)} {pre : Bool}
     (hBlkLk : constTrieLookup st.consts blockAddr = some blkLC)
     (hBlkInfo : blkLC.c.info = .muts ms)
-    (h : convertMutsDefnBlock rt blake3PureWords st blockAddr c ms = some (ds, pre)) :
+    (h : convertMutsDefnBlock rt b2m16PureAddr64 st blockAddr c ms = some (ds, pre)) :
     ∀ d ∈ ds, MutsDefnDeclShape rt st blockAddr d := by
   unfold convertMutsDefnBlock at h
   dsimp only at h
   set conv : ConvCtx :=
     { refsTree := buildIdxDigestTree c.refs
       refKeysTree := buildRefKeysTree rt c.refs
-      recurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords blockAddr 0 ms)
+      recurKeysTree := buildIdxKeyTree (mutRecurKeys rt b2m16PureAddr64 blockAddr 0 ms)
       univsTree := buildIdxLevelTree (mapWUnivs c.univs)
       blobs := st.blobs }
   set rctx := mkRootConvCtx conv c.binders c.sharing
@@ -3186,10 +3199,10 @@ private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       | tail _ htl => exact ih (Nat.succ idx) (Nat.add rootOff 2) hShiftNext hrest d htl
 
 /-- **Builder backward provenance:** every `Declaration .anon` emitted by
-`buildDeclsFromLoaded rt blake3PureWords st` satisfies `DeclFromLoaded rt st d`. -/
+`buildDeclsFromLoaded rt b2m16PureAddr64 st` satisfies `DeclFromLoaded rt st d`. -/
 theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
     {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
-    (h : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk)) :
+    (h : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk)) :
     ∀ d ∈ ds, DeclFromLoaded rt st d := by
   unfold buildDeclsFromLoaded at h
   dsimp only at h
@@ -3260,7 +3273,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
             | true =>
               rw [hindc] at hbl; dsimp only at hbl
               split at hbl; · exact nomatch hbl
-              cases h1 : convertMutsIndBlock rt blake3PureWords st none addr lc.c ms with
+              cases h1 : convertMutsIndBlock rt b2m16PureAddr64 st none addr lc.c ms with
               | some dInd =>
                 rw [h1] at hbl; dsimp only at hbl
                 obtain ⟨blk, nP, rfl, horig⟩ := convertMutsIndBlock_origin hlk hinfo h1
@@ -3277,7 +3290,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                 | none => rw [hplan] at hbl; exact nomatch hbl
                 | some acc =>
                   rw [hplan] at hbl; dsimp only at hbl
-                  cases h2 : convertMutsIndBlock rt blake3PureWords st (some acc.trie) addr lc.c ms with
+                  cases h2 : convertMutsIndBlock rt b2m16PureAddr64 st (some acc.trie) addr lc.c ms with
                   | none => rw [h2] at hbl; exact nomatch hbl
                   | some dInd =>
                     rw [h2] at hbl; dsimp only at hbl
@@ -3297,7 +3310,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                 · exact nomatch hbl
               | false =>
                 rw [hallR] at hbl; dsimp only at hbl
-                cases hdef : convertMutsDefnBlock rt blake3PureWords st addr lc.c ms with
+                cases hdef : convertMutsDefnBlock rt b2m16PureAddr64 st addr lc.c ms with
                 | none => rw [hdef] at hbl; exact nomatch hbl
                 | some res =>
                   rw [hdef] at hbl; dsimp only at hbl
@@ -3320,13 +3333,13 @@ def ConstOriginInLoaded (rt : WRoleTable) (st : LoadedEnv) (ci : ConstantInfo .a
 on `(addr, c)` (exact `levelParams`, exact kind, `Rules.Annot 0 declTy ci.toConstantVal.type`,
 and `Rules.Annot 0 declVal ciVal`). -/
 def DeclMatchesSingleton (rt : WRoleTable) (blobs : BlobTrie)
-    (addr : DigestWords) (c : WConstant) (ci : ConstantInfo .anon) : Prop :=
+    (addr : Addr64) (c : WConstant) (ci : ConstantInfo .anon) : Prop :=
   ∃ (hintTag : Nat) (d : Declaration .anon) (pre1 : Bool),
     wSingletonToDeclPre rt addr c (hintOfTag hintTag) blobs = some (d, pre1) ∧
     StoredFromDecl d ci
 
 theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
-    {blk : DigestWords} {pc : ParsedWConst}
+    {blk : Addr64} {pc : ParsedWConst}
     (hv : v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7)
     (hp : parseWConstantWithRefs (serWProjConstant v idx optCidx blk) = some pc) :
     (∀ wd, pc.c.info ≠ .defn wd) ∧ (∀ a, pc.c.info ≠ .axio a) := by
@@ -3347,7 +3360,7 @@ theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
         cases h2 : (parseTagN0Small (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
         · dsimp only at hok ⊢
-          cases h3 : (parseAddrWords (parseTagN0Small (parseTagN0Small rest).rest).rest).ok <;> rw [h3] at hok
+          cases h3 : (parseAddr64 (parseTagN0Small (parseTagN0Small rest).rest).rest).ok <;> rw [h3] at hok
           · exact nomatch hok
           · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 5 rest) =
@@ -3358,7 +3371,7 @@ theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok
       · exact nomatch hok
       · dsimp only at hok ⊢
-        cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
+        cases h2 : (parseAddr64 (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
         · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 6 rest) =
@@ -3369,7 +3382,7 @@ theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok
       · exact nomatch hok
       · dsimp only at hok ⊢
-        cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
+        cases h2 : (parseAddr64 (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
         · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 7 rest) =
@@ -3380,7 +3393,7 @@ theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok
       · exact nomatch hok
       · dsimp only at hok ⊢
-        cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
+        cases h2 : (parseAddr64 (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
         · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   unfold parseWConstantWithRefs at hp
@@ -3426,7 +3439,7 @@ private theorem find?_name_eq {env : Env .anon} {k : Key .anon} {ci : ConstantIn
   exact beq_iff_eq.mp hs
 
 theorem wSingletonToDeclPre_decl_name {rt : WRoleTable}
-    {srcAddr : DigestWords} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
+    {srcAddr : Addr64} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
     {d₀ : Declaration .anon} {pre1 : Bool}
     (h : wSingletonToDeclPre rt srcAddr c hint blobs = some (d₀, pre1)) :
     match d₀ with
@@ -3482,37 +3495,37 @@ theorem wSingletonToDeclPre_decl_name {rt : WRoleTable}
 
 /-- **Master Byte-Tied Kept-In Theorem:**
 for ANY singleton `.defn` (`.defn`/`.thm`/`.opaq`) or `.axio` constant `(addr, raw)` with
-`blake3PureWords raw = addr` and `parseWConstantWithRefs raw = some pc` that is stored at
+`b2m16PureAddr64 raw = addr` and `parseWConstantWithRefs raw = some pc` that is stored at
 `env.find? (keyOfAddr rt addr) = some ci` in a verified environment with `ConstOriginInLoaded`:
 EITHER
 1. `DeclMatchesSingleton rt st.blobs addr pc.c ci` (exact byte-tied constant:
    exact kind, `levelParams`, and `Rules.Annot 0 declTy ci.toConstantVal.type`), OR
 2. `reservedBasisNames.contains (keyOfAddr rt addr) = true` (one of the 19 pinned basis roles —
    impossible for every `.id _` key and all 89 non-basis roles), OR
-3. `Blake3CollisionAt raw` (`∃ raw', raw' ≠ raw ∧ blake3PureWords raw' = blake3PureWords raw`). -/
-theorem singleton_keptIn_of_origin {p : VerifyParams} {rAddr addr : DigestWords}
+3. `Blake3CollisionAt raw` (`∃ raw', raw' ≠ raw ∧ b2m16PureAddr64 raw' = b2m16PureAddr64 raw`). -/
+theorem singleton_keptIn_of_origin {p : VerifyParams} {rAddr addr : Addr64}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon} {ci : ConstantInfo .anon}
     {raw : ByteList} {pc : ParsedWConst}
     (hRT : AuthRoleTableIn p rAddr rt)
     (hInv : LoadedEnvInv p.index st)
     (hFind : env.find? (keyOfAddr rt addr) = some ci)
     (hOrig : ConstOriginInLoaded rt st ci)
-    (hHash : blake3PureWords raw = addr)
+    (hHash : b2m16PureAddr64 raw = addr)
     (hParse : parseWConstantWithRefs raw = some pc)
     (hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a)) :
     DeclMatchesSingleton rt st.blobs addr pc.c ci ∨
     reservedBasisNames.contains (keyOfAddr rt addr) = true ∨
     Blake3CollisionAt raw := by
   have hciName : ci.name = keyOfAddr rt addr := find?_name_eq hFind
-  have hOkAddr : DigestWordsOk addr := hHash ▸ digestWordsOk_blake3PureWords raw
+  have hOkAddr : Addr64Ok addr := hHash ▸ addr64Ok_b2m16PureAddr64 raw
   have hNotAux : ci.name.isAux = false := hciName ▸ keyOfAddr_isAux_false rt addr
-  have hProjColl : ∀ (v idx : Nat) (optCidx : Option Nat) (blk : DigestWords),
+  have hProjColl : ∀ (v idx : Nat) (optCidx : Option Nat) (blk : Addr64),
       (v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7) →
-      keyOfAddr rt (blake3PureWords (serWProjConstant v idx optCidx blk)) = keyOfAddr rt addr →
+      keyOfAddr rt (b2m16PureAddr64 (serWProjConstant v idx optCidx blk)) = keyOfAddr rt addr →
       Blake3CollisionAt raw := by
     intro v idx optCidx blk hv hkeyDirect
-    have hEqAddr : blake3PureWords (serWProjConstant v idx optCidx blk) = addr :=
-      keyOfAddr_inj_of_authRoleTable hRT (digestWordsOk_blake3PureWords _) hOkAddr hkeyDirect
+    have hEqAddr : b2m16PureAddr64 (serWProjConstant v idx optCidx blk) = addr :=
+      keyOfAddr_inj_of_authRoleTable hRT (addr64Ok_b2m16PureAddr64 _) hOkAddr hkeyDirect
     refine ⟨serWProjConstant v idx optCidx blk, ?_, hEqAddr.trans hHash.symm⟩
     intro hRawEq
     have hpProj : parseWConstantWithRefs (serWProjConstant v idx optCidx blk) = some pc :=
@@ -3521,7 +3534,7 @@ theorem singleton_keptIn_of_origin {p : VerifyParams} {rAddr addr : DigestWords}
     rcases hKind with ⟨wd, hwd⟩ | ⟨a, ha⟩
     · exact hNoDefn wd hwd
     · exact hNoAxio a ha
-  have hRecColl : ∀ (recAddr : DigestWords) (recC : WConstant) (r : WRec),
+  have hRecColl : ∀ (recAddr : Addr64) (recC : WConstant) (r : WRec),
       AuthConstStoreEq p.index recAddr recC →
       recC.info = .recr r →
       keyOfAddr rt recAddr = keyOfAddr rt addr →
@@ -3530,7 +3543,7 @@ theorem singleton_keptIn_of_origin {p : VerifyParams} {rAddr addr : DigestWords}
     obtain ⟨recRaw, recPC, hRead, hRecParse, hRecCEq⟩ := hAuth
     obtain ⟨_, hRecHash⟩ := readAuth_sound hRead
     have hAddrEq : recAddr = addr :=
-      keyOfAddr_inj_of_authRoleTable hRT (hRecHash ▸ digestWordsOk_blake3PureWords recRaw) hOkAddr hkeyDirect
+      keyOfAddr_inj_of_authRoleTable hRT (hRecHash ▸ addr64Ok_b2m16PureAddr64 recRaw) hOkAddr hkeyDirect
     refine ⟨recRaw, ?_, hRecHash.trans (hAddrEq.trans hHash.symm)⟩
     intro hRawEq
     subst hRawEq
@@ -3565,7 +3578,7 @@ theorem singleton_keptIn_of_origin {p : VerifyParams} {rAddr addr : DigestWords}
       obtain ⟨srcRaw, srcPC, hSrcRead, hSrcParse, hSrcCEq⟩ := hInv.consts srcAddr lc hlk
       obtain ⟨_, hSrcHash⟩ := readAuth_sound hSrcRead
       have hSrcAddrEq : srcAddr = addr :=
-        keyOfAddr_inj_of_authRoleTable hRT (hSrcHash ▸ digestWordsOk_blake3PureWords srcRaw) hOkAddr hEqKey.symm
+        keyOfAddr_inj_of_authRoleTable hRT (hSrcHash ▸ addr64Ok_b2m16PureAddr64 srcRaw) hOkAddr hEqKey.symm
       subst hSrcAddrEq
       by_cases hRawEq : srcRaw = raw
       · subst hRawEq
@@ -3608,7 +3621,7 @@ theorem rulesAnnot_const_eq {d : Nat} {k : Key .anon} {us : List Level} {e' : Ix
 
 /-- Extract the exact annotated type of a matched singleton constant (`DeclMatchesSingleton`). -/
 theorem declMatchesSingleton_type_annot {rt : WRoleTable} {blobs : BlobTrie}
-    {addr : DigestWords} {c : WConstant} {ci : ConstantInfo .anon}
+    {addr : Addr64} {c : WConstant} {ci : ConstantInfo .anon}
     (h : DeclMatchesSingleton rt blobs addr c ci)
     (hKind : (∃ wd, c.info = .defn wd) ∨ (∃ a, c.info = .axio a)) :
     ∃ (hintTag : Nat) (d₀ : Declaration .anon) (pre1 : Bool) (cv₀ : ConstantVal .anon),
@@ -3677,7 +3690,7 @@ theorem declMatchesSingleton_type_annot {rt : WRoleTable} {blobs : BlobTrie}
 /-- Extract the exact annotated type AND value of a matched singleton `.defn`
 (`wd.kind = .defn`, `wd.safety = .safe`). -/
 theorem declMatchesSingleton_defn_annot {rt : WRoleTable} {blobs : BlobTrie}
-    {addr : DigestWords} {c : WConstant} {wd : WDef} {ci : ConstantInfo .anon}
+    {addr : Addr64} {c : WConstant} {wd : WDef} {ci : ConstantInfo .anon}
     (h : DeclMatchesSingleton rt blobs addr c ci)
     (hInfo : c.info = .defn wd) (hKind : wd.kind = .defn) (hSafe : wd.safety = .safe) :
     ∃ (hintTag : Nat) (pre1 : Bool) (cv₀ : ConstantVal .anon) (val₀ type' val' : Ix.Kernel.Expr .anon),
@@ -3708,13 +3721,13 @@ def ClaimBytesSelfContained (claim : ByteList) : Prop :=
   match hdr.kind with
   | .check | .checkEnv =>
     let pCtx := parseClaimContext hdr.rest
-    let pA := parseAddrWords pCtx.rest
-    (parseOptAddrWords pA.rest).hasAddr = false
+    let pA := parseAddr64 pCtx.rest
+    (parseOptAddr64 pA.rest).hasAddr = false
   | .eval =>
     let pCtx := parseClaimContext hdr.rest
-    let pIn := parseAddrWords pCtx.rest
-    let pOut := parseAddrWords pIn.rest
-    (parseOptAddrWords pOut.rest).hasAddr = false
+    let pIn := parseAddr64 pCtx.rest
+    let pOut := parseAddr64 pIn.rest
+    (parseOptAddr64 pOut.rest).hasAddr = false
   | .binding | .reveal | .contains | .retired | .unknown => True
 
 /-- **Claim-bytes discharge of `claimStoreFrontier = none`:**
@@ -3795,30 +3808,30 @@ theorem claimStoreFrontier_eq_none_of_binding {p : VerifyParams}
 under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pTarget : ParseAddrWords)
-    (pAsm : ParseOptAddrWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pTarget : ParseAddr64)
+    (pAsm : ParseOptAddr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
     hdr.kind = .check ∧
     isCheckValidator hdr.validator = true ∧
     parseClaimContext hdr.rest = pCtx ∧
     pCtx.ok = true ∧
-    parseAddrWords pCtx.rest = pTarget ∧
+    parseAddr64 pCtx.rest = pTarget ∧
     pTarget.ok = true ∧
-    parseOptAddrWords pTarget.rest = pAsm ∧
+    parseOptAddr64 pTarget.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
     checkTrailingEvalRootStore p.index hdr.validator pAsm.rest = true ∧
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.check
-          { spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          { spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
             literalClass := false }
-          (addressOfDigestWords pTarget.addr)
+          (addressOfAddr64 pTarget.addr)
           none)) ∧
     AuthRoleTableIn p pCtx.bindingAddr rt ∧
     (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
@@ -3836,31 +3849,31 @@ def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
 under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pRoot : ParseAddrWords)
-    (pAsm : ParseOptAddrWords) (rt : WRoleTable) (st : LoadedEnv)
-    (seeds : List DigestWords) (env : Env .anon),
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pRoot : ParseAddr64)
+    (pAsm : ParseOptAddr64) (rt : WRoleTable) (st : LoadedEnv)
+    (seeds : List Addr64) (env : Env .anon),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
     hdr.kind = .checkEnv ∧
     isCheckValidator hdr.validator = true ∧
     parseClaimContext hdr.rest = pCtx ∧
     pCtx.ok = true ∧
-    parseAddrWords pCtx.rest = pRoot ∧
+    parseAddr64 pCtx.rest = pRoot ∧
     pRoot.ok = true ∧
-    parseOptAddrWords pRoot.rest = pAsm ∧
+    parseOptAddr64 pRoot.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
     checkTrailingEvalRootStore p.index hdr.validator pAsm.rest = true ∧
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.checkEnv
-          { spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          { spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
             literalClass := false }
-          (addressOfDigestWords pRoot.addr)
+          (addressOfAddr64 pRoot.addr)
           none)) ∧
     AuthRoleTableIn p pCtx.bindingAddr rt ∧
     (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
@@ -3879,9 +3892,9 @@ def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
 under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pIn pOut : ParseAddrWords)
-    (pAsm : ParseOptAddrWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pIn pOut : ParseAddr64)
+    (pAsm : ParseOptAddr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
     (hsem : EvalSound.EvalPairSemantic env (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
@@ -3889,24 +3902,24 @@ def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
     hdr.validator = 3 ∧
     parseClaimContext hdr.rest = pCtx ∧
     pCtx.ok = true ∧
-    parseAddrWords pCtx.rest = pIn ∧
+    parseAddr64 pCtx.rest = pIn ∧
     pIn.ok = true ∧
-    parseAddrWords pIn.rest = pOut ∧
+    parseAddr64 pIn.rest = pOut ∧
     pOut.ok = true ∧
-    parseOptAddrWords pOut.rest = pAsm ∧
+    parseOptAddr64 pOut.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
     pAsm.rest = .nil ∧
     (ByteListOk p.claim →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.eval
-          { spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          { spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := false
             literalClass := false }
-          (addressOfDigestWords pIn.addr)
-          (addressOfDigestWords pOut.addr)
+          (addressOfAddr64 pIn.addr)
+          (addressOfAddr64 pOut.addr)
           none)) ∧
     AuthRoleTableIn p pCtx.bindingAddr rt ∧
     (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
@@ -3941,22 +3954,22 @@ delivers `BindingRoleShapes env`, `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals
 `LoadedEnvInv` and `ConstOriginInLoaded` provenance. -/
 def BindingSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pSpec pBind : ParseAddrWords) (rt : WRoleTable) (st : LoadedEnv)
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pSpec pBind : ParseAddr64) (rt : WRoleTable) (st : LoadedEnv)
     (ctx : FinalEnv .anon) (env : Env .anon) (ev : Evidences .anon),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
     hdr.kind = .binding ∧
     hdr.validator = 3 ∧
-    parseAddrWords hdr.rest = pSpec ∧
+    parseAddr64 hdr.rest = pSpec ∧
     pSpec.ok = true ∧
-    pSpec.addr = specDigestWords ∧
-    parseAddrWords pSpec.rest = pBind ∧
+    pSpec.addr = specDigest64 ∧
+    parseAddr64 pSpec.rest = pBind ∧
     pBind.ok = true ∧
     pBind.rest = .nil ∧
     (ByteListOk p.claim →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
-        .ok (.binding (addressOfDigestWords specDigestWords) (addressOfDigestWords pBind.addr))) ∧
+        .ok (.binding (addressOfAddr64 specDigest64) (addressOfAddr64 pBind.addr))) ∧
     AuthRoleTableIn p pBind.addr rt ∧
     allRolesBoundB rt = true ∧
     (∀ r : Role, ∃ b ∈ rt.bound, b.roleIdx = roleIdx r) ∧
@@ -3989,20 +4002,20 @@ def BindingSemantic (V : Type w) [SetTheory V]
 
 /-- Semantic conclusion for an accepted `Contains` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pTree pTarget : ParseAddrWords) (leaves : List DigestWords),
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pTree pTarget : ParseAddr64) (leaves : List Addr64),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
     hdr.kind = .contains ∧
     hdr.validator = 0 ∧
-    parseAddrWords hdr.rest = pTree ∧
+    parseAddr64 hdr.rest = pTree ∧
     pTree.ok = true ∧
-    parseAddrWords pTree.rest = pTarget ∧
+    parseAddr64 pTree.rest = pTarget ∧
     pTarget.ok = true ∧
     pTarget.rest = .nil ∧
     (ByteListOk p.claim →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
-        .ok (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr))) ∧
+        .ok (.contains (addressOfAddr64 pTree.addr) (addressOfAddr64 pTarget.addr))) ∧
     AuthATreeIn p pTree.addr leaves ∧
     pTarget.addr ∈ leaves
 
@@ -4010,26 +4023,26 @@ def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
 (`S8-08` part 2): authenticates the claim header (`.reveal`, validator `0`), commitment address
 `pComm.addr`, reveal-info payload `pInfo.val`, optional binding address `pBind`, and exhibits a
 genuine BLAKE3 commitment preimage `cBytes` present in `p.consts` (`p.index.readConst pComm.addr =
-some cBytes` and `blake3PureWords cBytes = pComm.addr`) satisfying `verifyRevealStreamWith`. -/
+some cBytes` and `b2m16PureAddr64 cBytes = pComm.addr`) satisfying `verifyRevealStreamWith`. -/
 def RevealSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pComm : ParseAddrWords) (pInfo : ParseRevealInfo)
-    (pBind : ParseOptAddrWords) (cBytes : ByteList),
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pComm : ParseAddr64) (pInfo : ParseRevealInfo)
+    (pBind : ParseOptAddr64) (cBytes : ByteList),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
     hdr.kind = .reveal ∧
     hdr.validator = 0 ∧
-    parseAddrWords hdr.rest = pComm ∧
+    parseAddr64 hdr.rest = pComm ∧
     pComm.ok = true ∧
     parseRevealInfo pComm.rest = pInfo ∧
     pInfo.ok = true ∧
-    parseOptAddrWords pInfo.rest = pBind ∧
+    parseOptAddr64 pInfo.rest = pBind ∧
     pBind.ok = true ∧
     pBind.rest = .nil ∧
-    (pComm.addr, cBytes) ∈ p.consts ∧
+    (pComm.addr.lo, cBytes) ∈ p.consts ∧
     p.index.readConst pComm.addr = some cBytes ∧
-    blake3PureWords cBytes = pComm.addr ∧
-    verifyRevealStreamWith blake3PureWords cBytes pInfo.val pBind.hasAddr pBind.addr = true
+    b2m16PureAddr64 cBytes = pComm.addr ∧
+    verifyRevealStreamWith b2m16PureAddr64 cBytes pInfo.val pBind.hasAddr pBind.addr = true
 
 /-- **Headline Theorem 1: Self-contained `Check` semantic soundness directly on
 `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
@@ -4076,7 +4089,7 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
           | some res =>
             obtain ⟨ctx, env⟩ := res
             rw [hrun] at h; dsimp only at h
-            cases hseeds : seedsStored rt blake3PureWords st ctx.trie seeds with
+            cases hseeds : seedsStored rt b2m16PureAddr64 st ctx.trie seeds with
             | false => rw [hseeds] at h; exact nomatch h
             | true =>
               unfold prepareCheckStore at hprep
@@ -4089,12 +4102,12 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                 | false => rw [hcok] at hprep; exact nomatch hprep
                 | true =>
                   rw [hcok] at hprep; dsimp only at hprep
-                  set pTarget := parseAddrWords pCtx.rest with hpTarget
+                  set pTarget := parseAddr64 pCtx.rest with hpTarget
                   cases htok : pTarget.ok with
                   | false => rw [htok] at hprep; exact nomatch hprep
                   | true =>
                     rw [htok] at hprep; dsimp only at hprep
-                    set pAsm := parseOptAddrWords pTarget.rest with hpAsm
+                    set pAsm := parseOptAddr64 pTarget.rest with hpAsm
                     cases haok : pAsm.ok with
                     | false => rw [haok] at hprep; exact nomatch hprep
                     | true =>
@@ -4212,7 +4225,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
           | some res =>
             obtain ⟨ctx, env⟩ := res
             rw [hrun] at h; dsimp only at h
-            cases hseeds : seedsStored rt blake3PureWords st ctx.trie seeds with
+            cases hseeds : seedsStored rt b2m16PureAddr64 st ctx.trie seeds with
             | false => rw [hseeds] at h; exact nomatch h
             | true =>
               unfold prepareCheckEnvStore at hprep
@@ -4225,12 +4238,12 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                 | false => rw [hcok] at hprep; exact nomatch hprep
                 | true =>
                   rw [hcok] at hprep; dsimp only at hprep
-                  set pRoot := parseAddrWords pCtx.rest with hpRoot
+                  set pRoot := parseAddr64 pCtx.rest with hpRoot
                   cases hrok : pRoot.ok with
                   | false => rw [hrok] at hprep; exact nomatch hprep
                   | true =>
                     rw [hrok] at hprep; dsimp only at hprep
-                    set pAsm := parseOptAddrWords pRoot.rest with hpAsm
+                    set pAsm := parseOptAddr64 pRoot.rest with hpAsm
                     cases haok : pAsm.ok with
                     | false => rw [haok] at hprep; exact nomatch hprep
                     | true =>
@@ -4256,7 +4269,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                               | nil => rw [hleaves] at hprep; exact nomatch hprep
                               | cons hdLeaf tlLeaf =>
                                 rw [hleaves] at hprep; dsimp only at hprep
-                                set ownedList := digestWordsListToList (.cons hdLeaf tlLeaf)
+                                set ownedList := addr64ListToList (.cons hdLeaf tlLeaf)
                                 cases hinert : anyAddrIsInertRole rt' ownedList with
                                 | true => rw [hinert] at hprep; exact nomatch hprep
                                 | false =>
@@ -4301,7 +4314,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                               rw [hleaves] at ht
                                               exact ht
                                             have hSeedsNe : ownedList ≠ [] := by
-                                              change hdLeaf :: digestWordsListToList tlLeaf ≠ []
+                                              change hdLeaf :: addr64ListToList tlLeaf ≠ []
                                               simp
                                             have hAllStored := seedsStored_sound hInv.consts hfind hseeds
                                             have hAllNonInert := anyAddrIsInertRole_eq_false hinert
@@ -4382,17 +4395,17 @@ theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
               | false => rw [hcok] at hprep; exact nomatch hprep
               | true =>
                 rw [hcok] at hprep; dsimp only at hprep
-                set pIn := parseAddrWords pCtx.rest with hpIn
+                set pIn := parseAddr64 pCtx.rest with hpIn
                 cases hiok : pIn.ok with
                 | false => rw [hiok] at hprep; exact nomatch hprep
                 | true =>
                   rw [hiok] at hprep; dsimp only at hprep
-                  set pOut := parseAddrWords pIn.rest with hpOut
+                  set pOut := parseAddr64 pIn.rest with hpOut
                   cases hook : pOut.ok with
                   | false => rw [hook] at hprep; exact nomatch hprep
                   | true =>
                     rw [hook] at hprep; dsimp only at hprep
-                    set pAsm := parseOptAddrWords pOut.rest with hpAsm
+                    set pAsm := parseOptAddr64 pOut.rest with hpAsm
                     cases haok : pAsm.ok with
                     | false => rw [haok] at hprep; exact nomatch hprep
                     | true =>
@@ -4529,8 +4542,8 @@ theorem verify_binding_semantic (V : Type w) [SetTheory V]
         hInv, blobTrieAuthStrict_to_verifyParams hInv.blobs,
         hOrig⟩
       intro hByteOk
-      have hSpecEq : digestWordsEq pSpec.addr specDigestWords = true := by
-        rw [hSpecAddr]; exact digestWordsEq_refl specDigestWords
+      have hSpecEq : addr64Eq pSpec.addr specDigest64 = true := by
+        rw [hSpecAddr]; exact addr64Eq_refl specDigest64
       exact wireBinding_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
         hpSpec hSpecOk hSpecEq hpBind hBindOk hBindRest
 
@@ -4588,12 +4601,12 @@ theorem verify_contains_semantic
       | true =>
         rw [hval] at h; dsimp only at h
         have hvalEq : hdr.validator = 0 := Nat.eq_of_beq_eq_true hval
-        set pTree := parseAddrWords hdr.rest with hpTree
+        set pTree := parseAddr64 hdr.rest with hpTree
         cases htok : pTree.ok with
         | false => rw [htok] at h; exact nomatch h
         | true =>
           rw [htok] at h; dsimp only at h
-          set pTarget := parseAddrWords pTree.rest with hpTarget
+          set pTarget := parseAddr64 pTree.rest with hpTarget
           cases htgok : pTarget.ok with
           | false => rw [htgok] at h; exact nomatch h
           | true =>
@@ -4607,10 +4620,10 @@ theorem verify_contains_semantic
               | false => rw [htrok] at h; exact nomatch h
               | true =>
                 rw [htrok] at h; dsimp only at h
-                cases hmem : digestWordsInList pTarget.addr tRes.leaves with
+                cases hmem : addr64InList pTarget.addr tRes.leaves with
                 | false => rw [hmem] at h; exact nomatch h
                 | true =>
-                  refine ⟨hhash, hdr, pTree, pTarget, digestWordsListToList tRes.leaves,
+                  refine ⟨hhash, hdr, pTree, pTarget, addr64ListToList tRes.leaves,
                     hhdr.symm, hok, hKind, hvalEq, hpTree.symm, htok,
                     hpTarget.symm, htgok, hrest, ?_,
                     loadAssumptionTreeStore_sound htRes.symm htrok,
@@ -4647,7 +4660,7 @@ theorem verify_reveal_semantic
       | true =>
         rw [hval] at h; dsimp only at h
         have hvalEq : hdr.validator = 0 := Nat.eq_of_beq_eq_true hval
-        set pComm := parseAddrWords hdr.rest with hpComm
+        set pComm := parseAddr64 hdr.rest with hpComm
         cases hcok : pComm.ok with
         | false => rw [hcok] at h; exact nomatch h
         | true =>
@@ -4657,7 +4670,7 @@ theorem verify_reveal_semantic
           | false => rw [hiok] at h; exact nomatch h
           | true =>
             rw [hiok] at h; dsimp only at h
-            set pBind := parseOptAddrWords pInfo.rest with hpBind
+            set pBind := parseOptAddr64 pInfo.rest with hpBind
             cases hbok : pBind.ok with
             | false => rw [hbok] at h; exact nomatch h
             | true =>
@@ -4670,7 +4683,7 @@ theorem verify_reveal_semantic
                 | none => rw [hread] at h; exact nomatch h
                 | some cBytes =>
                   rw [hread] at h; dsimp only at h
-                  cases hrev : verifyRevealStreamWith blake3PureWords cBytes pInfo.val pBind.hasAddr pBind.addr with
+                  cases hrev : verifyRevealStreamWith b2m16PureAddr64 cBytes pInfo.val pBind.hasAddr pBind.addr with
                   | false => rw [hrev] at h; exact nomatch h
                   | true =>
                     obtain ⟨hlk, hchash⟩ := readAuth_sound hread
@@ -4796,16 +4809,16 @@ kernel provenance `ConstOriginInLoaded rt st ci`, and in EVERY `Model V env` at 
 assignment its type denotes a set inhabited by `M.cval ci.name φ`. -/
 def SeedAllInhabited (V : Type w) [SetTheory V]
     (rt : WRoleTable) (p : VerifyParams) (st : LoadedEnv) (env : Env .anon)
-    (addr : DigestWords) : Prop :=
+    (addr : Addr64) : Prop :=
   ∃ raw pc,
-    (addr, raw) ∈ p.consts ∧
-    blake3PureWords raw = addr ∧
+    (addr.lo, raw) ∈ p.consts ∧
+    b2m16PureAddr64 raw = addr ∧
     parseWConstantWithRefs raw = some pc ∧
     match pc.c.info with
     | .muts ms =>
       ms ≠ [] ∧
       (∀ (idx : Nat) (m : WMutConst), ms[idx]? = some m →
-        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr blake3PureWords addr idx m)) = some ci ∧
+        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr b2m16PureAddr64 addr idx m)) = some ci ∧
           ConstOriginInLoaded rt st ci ∧
           ∀ (M : Ix.Kernel.Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V),
             ∃ T, Denotes M.cval env φ ρ ci.toConstantVal.type T ∧
@@ -4813,7 +4826,7 @@ def SeedAllInhabited (V : Type w) [SetTheory V]
         match m with
         | .indc ind =>
           ∀ ct ∈ ind.ctors,
-            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords addr idx ct.cidx)) = some ci ∧
+            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr b2m16PureAddr64 addr idx ct.cidx)) = some ci ∧
               ConstOriginInLoaded rt st ci ∧
               ∀ (M : Ix.Kernel.Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V),
                 ∃ T, Denotes M.cval env φ ρ ci.toConstantVal.type T ∧
@@ -4827,7 +4840,7 @@ def SeedAllInhabited (V : Type w) [SetTheory V]
             SetTheory.Mem (M.cval ci.name φ) T
 
 private theorem seedAllInhabited_of_stored (V : Type w) [SetTheory V]
-    {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv} {env : Env .anon} {addr : DigestWords}
+    {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv} {env : Env .anon} {addr : Addr64}
     (hSeed : SeedStoredInEnv rt p env addr)
     (hOrig : ∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci) :
     SeedAllInhabited V rt p st env addr := by
@@ -4855,9 +4868,9 @@ private theorem seedAllInhabited_of_stored (V : Type w) [SetTheory V]
     exact ⟨ci, hf, hOrig ci hciMem, fun M φ ρ => M.mem ci hciMem φ ρ⟩
 
 private theorem seedStoredInEnv_singleton_find_or_collision {rt : WRoleTable} {p : VerifyParams}
-    {env : Env .anon} {addr : DigestWords} {raw : ByteList} {pc : ParsedWConst}
+    {env : Env .anon} {addr : Addr64} {raw : ByteList} {pc : ParsedWConst}
     (hSeed : SeedStoredInEnv rt p env addr)
-    (hHash : blake3PureWords raw = addr)
+    (hHash : b2m16PureAddr64 raw = addr)
     (hParse : parseWConstantWithRefs raw = some pc)
     (hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a)) :
     (∃ ci, env.find? (keyOfAddr rt addr) = some ci) ∨ Blake3CollisionAt raw := by
@@ -4871,7 +4884,7 @@ private theorem seedStoredInEnv_singleton_find_or_collision {rt : WRoleTable} {p
     · rw [ha] at hStore; exact Or.inl hStore
   · exact Or.inr ⟨raw', hRawEq, hHash'.trans hHash.symm⟩
 
-private theorem singleton_false_collision {p : VerifyParams} {rAddr addr : DigestWords}
+private theorem singleton_false_collision {p : VerifyParams} {rAddr addr : Addr64}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon} {ci : ConstantInfo .anon}
     {raw : ByteList} {pc : ParsedWConst}
     (hRT : AuthRoleTableIn p rAddr rt)
@@ -4879,7 +4892,7 @@ private theorem singleton_false_collision {p : VerifyParams} {rAddr addr : Diges
     (hOrig : ∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
     (hCons : Ix.Kernel.Consistent env)
     (hFind : env.find? (keyOfAddr rt addr) = some ci)
-    (hHash : blake3PureWords raw = addr)
+    (hHash : b2m16PureAddr64 raw = addr)
     (hParse : parseWConstantWithRefs raw = some pc)
     (hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a))
     (hNotRes : reservedBasisNames.contains (keyOfAddr rt addr) = false)
@@ -4908,7 +4921,7 @@ private theorem singleton_false_collision {p : VerifyParams} {rAddr addr : Diges
   · rw [hNotRes] at hRes; exact nomatch hRes
   · exact hCol
 
-private theorem wSingletonToDeclPre_defn_lps_nil {rt : WRoleTable} {addr : DigestWords}
+private theorem wSingletonToDeclPre_defn_lps_nil {rt : WRoleTable} {addr : Addr64}
     {c : WConstant} {wd : WDef} {hint : ReducibilityHint} {blobs : BlobTrie}
     {cv₀ : ConstantVal .anon} {val₀ : Ix.Kernel.Expr .anon} {hint' : ReducibilityHint} {pre1 : Bool}
     (hInfo : c.info = .defn wd) (hKind : wd.kind = .defn) (hSafe : wd.safety = .safe)
@@ -4940,7 +4953,7 @@ theorem verify_check_seeds_inhabited (V : Type w) [SetTheory V]
       Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.Consistent env ∧
       SeedAllInhabited V rt p st env
-        (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr := by
+        (parseAddr64 (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨_, hdr, pCtx, pTarget, _, rt, st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
@@ -4960,9 +4973,9 @@ theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained p.claim) :
-    ∃ (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords) (env : Env .anon),
+    ∃ (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64) (env : Env .anon),
       AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt ∧
-      AuthATreeIn p (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr seeds ∧
+      AuthATreeIn p (parseAddr64 (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr seeds ∧
       seeds ≠ [] ∧
       LoadedEnvInv p.index st ∧
       BlobTrieAuthIn p st.blobs ∧
@@ -4982,13 +4995,13 @@ theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
 
 /-- Concrete role-table BLAKE3 collision between a `Binding` run `pB` and a typing run `pT`
 sharing the role-table address `bindAddr`. -/
-def RoleTableCollisionAt (pB pT : VerifyParams) (bindAddr : DigestWords) : Prop :=
+def RoleTableCollisionAt (pB pT : VerifyParams) (bindAddr : Addr64) : Prop :=
   ∃ rawB rawT : ByteList,
-    (bindAddr, rawB) ∈ pB.roles ∧
-    (bindAddr, rawT) ∈ pT.roles ∧
+    (bindAddr.lo, rawB) ∈ pB.roles ∧
+    (bindAddr.lo, rawT) ∈ pT.roles ∧
     rawB ≠ rawT ∧
-    blake3PureWords rawB = bindAddr ∧
-    blake3PureWords rawT = bindAddr
+    b2m16PureAddr64 rawB = bindAddr ∧
+    b2m16PureAddr64 rawT = bindAddr
 
 /-- **Binding + Self-Contained `Check` Composition (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`):**
 given an accepted `Binding` run `(pB, dB)` and an accepted self-contained `Check` run `(pT, dT)`
@@ -5007,10 +5020,10 @@ theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
     (hKindT : (parseClaimHeader pT.claim).kind = .check)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let targetAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     CheckSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
@@ -5070,14 +5083,14 @@ theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
     (hKindT : (parseClaimHeader pT.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let rootAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     CheckEnvSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
-      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List DigestWords) (envB envT : Env .anon),
+      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
         AuthRoleTableIn pT bindAddr rt ∧
         AuthATreeIn pT rootAddr seeds ∧
@@ -5136,11 +5149,11 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
     (hKindT : (parseClaimHeader pT.claim).kind = .eval)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let pIn := parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest
-    let pOut := parseAddrWords pIn.rest
+    let pIn := parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest
+    let pOut := parseAddr64 pIn.rest
     BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     EvalSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
@@ -5190,7 +5203,7 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
 
 /-! ## Section 7: Axiom Audit Fences -/
 
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.keyOfAddr_inj_of_authRoleTable' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.keyOfAddr_inj_of_authRoleTable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyOfAddr_inj_of_authRoleTable
 

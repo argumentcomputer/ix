@@ -933,40 +933,41 @@ def refineJmpArgs (Γ : Ctx) : List Bool → List Arg → List Bool × Bool
 
 mutual
 def refineJUniqCode (Γ : Ctx) (c : Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool) : JUniq × Bool :=
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool)
+    (natCells : Bool := false) : JUniq × Bool :=
   match c with
   | .act (.inc x n) k =>
     match Γ.inc x n with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .act (.dec x) k =>
     match Γ.dec x with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .bind x r k =>
-    match bindStep Γ x r borrows uniqs ctors with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    match bindStepN Γ x r borrows uniqs ctors natCells .leaf known.natSucc with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .reset s x ctor fields uniq k =>
     match Γ.reset ctors s x ctor fields uniq known with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .reuse x s ctor args uniq k =>
     match Γ.reuse ctors x s ctor args uniq known with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .dropSlot s k =>
     match Γ.dropSlot s with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .ensureUnique dst src k =>
     match Γ.ensureUnique dst src with
-    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st natCells
     | .error _ => st
   | .jp j ps captured _ body k =>
     let us := st.1.getD j []
-    let st1 := refineJUniqCode (Γ.enterWith captured ps us) body borrows uniqs ctors known st
-    refineJUniqCode Γ k borrows uniqs ctors known st1
+    let st1 := refineJUniqCode (Γ.enterWith captured ps us) body borrows uniqs ctors known st natCells
+    refineJUniqCode Γ k borrows uniqs ctors known st1 natCells
   | .jmp j args =>
     let us := st.1.getD j []
     if us.isEmpty then st
@@ -974,23 +975,25 @@ def refineJUniqCode (Γ : Ctx) (c : Code) (borrows : BorrowSigs) (uniqs : UniqSi
       let (us', ch) := refineJmpArgs Γ us args
       if ch then (st.1.insert j us', true) else st
   | .case x alts d =>
-    let st1 := refineJUniqAlts Γ x alts borrows uniqs ctors known st
-    refineJUniqOpt Γ d borrows uniqs ctors known st1
+    let st1 := refineJUniqAlts Γ x alts borrows uniqs ctors known st natCells
+    refineJUniqOpt Γ d borrows uniqs ctors known st1 natCells
   | .ret .. | .tcall .. | .trap => st
 
 def refineJUniqAlts (Γ : Ctx) (x : Var) (alts : List Alt) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool) : JUniq × Bool :=
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool)
+    (natCells : Bool := false) : JUniq × Bool :=
   match alts with
   | [] => st
   | .mk key body :: rest =>
-    let st1 := refineJUniqCode (Γ.setCtor x key) body borrows uniqs ctors known st
-    refineJUniqAlts Γ x rest borrows uniqs ctors known st1
+    let st1 := refineJUniqCode (Γ.setCtor x key) body borrows uniqs ctors known st natCells
+    refineJUniqAlts Γ x rest borrows uniqs ctors known st1 natCells
 
 def refineJUniqOpt (Γ : Ctx) (d : Option Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool) : JUniq × Bool :=
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool)
+    (natCells : Bool := false) : JUniq × Bool :=
   match d with
   | none => st
-  | some c => refineJUniqCode Γ c borrows uniqs ctors known st
+  | some c => refineJUniqCode Γ c borrows uniqs ctors known st natCells
 end
 
 /-- Prune all-`false` join masks so joins with no `@[unique]` params take the fast `takeArgs` path. -/
@@ -1001,12 +1004,13 @@ def pruneJUniq (ju : JUniq) : JUniq :=
 /-- Total fuel-bounded optimistic fixed-point inferring join-point `@[unique]` masks for one function
 body (outside the TCB; validated fail-closed by `checkCode`). -/
 def inferJUniq (Γ0 : Ctx) (body : Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : JUniq :=
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (natCells : Bool := false) : JUniq :=
   let init := seedJUniqCode body .leaf
   let rec go : Nat → JUniq → JUniq
     | 0, ju => ju
     | fuel + 1, ju =>
-      let (ju', ch) := refineJUniqCode Γ0 body borrows uniqs ctors known (ju, false)
+      let (ju', ch) := refineJUniqCode Γ0 body borrows uniqs ctors known (ju, false) natCells
       if ch then go fuel ju' else ju'
   pruneJUniq (go 64 init)
 
@@ -1019,7 +1023,7 @@ def effectiveJUniq (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
     (allowUniqReset : Bool := true) (natCells : Bool := false) : JUniq :=
   let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
-  let ju := inferJUniq Γ0 body borrows uniqs ctors known
+  let ju := inferJUniq Γ0 body borrows uniqs ctors known natCells
   if (checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset natCells).isOk then ju
   else .leaf
 
@@ -1034,7 +1038,7 @@ def checkBodyE (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     Except String Unit := do
   unless erases body fd.body do throw "ownership code does not erase to the Fir body"
   let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
-  let ju := inferJUniq Γ0 body borrows uniqs ctors known
+  let ju := inferJUniq Γ0 body borrows uniqs ctors known natCells
   match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset natCells with
   | .ok () => .ok ()
   | .error e =>
@@ -1972,15 +1976,15 @@ private def refineDunArgs (Γ : DeepCtx) :
 mutual
 private def refineDunCode (selfFn : FunId) (Γ : DeepCtx) (c : Code) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (known : Lam.Known) (jUniqs : JUniq)
-    (st : DunSigs × JDun × Bool) : DunSigs × JDun × Bool :=
+    (st : DunSigs × JDun × Bool) (natCells : Bool := false) : DunSigs × JDun × Bool :=
   match c with
   | .act (.inc x n) k =>
     match Γ.inc x n with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st natCells
     | .error _ => st
   | .act (.dec x) k =>
     match Γ.dec x with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st natCells
     | .error _ => st
   | .bind x r k =>
     let st1 := match r with
@@ -1990,30 +1994,30 @@ private def refineDunCode (selfFn : FunId) (Γ : DeepCtx) (c : Code) (borrows : 
         let (ds', ch) := refineDunArgs Γ bs ds args
         if ch then (st.1.insert g (ds', retD), st.2.1, true) else st
       | _ => st
-    match Γ.bindStepDeep x r borrows uniqs st1.1 ctors with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st1
+    match Γ.bindStepDeepN x r borrows uniqs st1.1 ctors natCells known.natSucc with
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st1 natCells
     | .error _ => st1
   | .reset s x ctor fields uniq k =>
     match Γ.reset ctors s x ctor fields uniq known with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st natCells
     | .error _ => st
   | .reuse x s ctor args uniq k =>
     match Γ.reuse ctors x s ctor args uniq known with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st natCells
     | .error _ => st
   | .dropSlot s k =>
     match Γ.dropSlot s with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st natCells
     | .error _ => st
   | .ensureUnique dst src k =>
     match Γ.ensureUnique dst src with
-    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st
+    | .ok Γ' => refineDunCode selfFn Γ' k borrows uniqs ctors known jUniqs st natCells
     | .error _ => st
   | .jp j ps captured _ body k =>
     let us := jUniqs.getD j []
     let ds := st.2.1.getD j []
-    let st1 := refineDunCode selfFn (Γ.enterWith captured ps us ds) body borrows uniqs ctors known jUniqs st
-    refineDunCode selfFn Γ k borrows uniqs ctors known jUniqs st1
+    let st1 := refineDunCode selfFn (Γ.enterWith captured ps us ds) body borrows uniqs ctors known jUniqs st natCells
+    refineDunCode selfFn Γ k borrows uniqs ctors known jUniqs st1 natCells
   | .jmp j args =>
     let ds := st.2.1.getD j []
     if ds.isEmpty then st
@@ -2021,8 +2025,8 @@ private def refineDunCode (selfFn : FunId) (Γ : DeepCtx) (c : Code) (borrows : 
       let (ds', ch) := refineDunArgs Γ [] ds args
       if ch then (st.1, st.2.1.insert j ds', true) else st
   | .case x alts d =>
-    let st1 := refineDunAlts selfFn Γ x alts borrows uniqs ctors known jUniqs st
-    refineDunOpt selfFn Γ d borrows uniqs ctors known jUniqs st1
+    let st1 := refineDunAlts selfFn Γ x alts borrows uniqs ctors known jUniqs st natCells
+    refineDunOpt selfFn Γ d borrows uniqs ctors known jUniqs st1 natCells
   | .ret a =>
     let (ds, retD) := st.1.getD selfFn ([], false)
     if retD then
@@ -2045,25 +2049,26 @@ private def refineDunCode (selfFn : FunId) (Γ : DeepCtx) (c : Code) (borrows : 
 
 private def refineDunAlts (selfFn : FunId) (Γ : DeepCtx) (x : Var) (alts : List Alt)
     (borrows : BorrowSigs) (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (known : Lam.Known)
-    (jUniqs : JUniq) (st : DunSigs × JDun × Bool) : DunSigs × JDun × Bool :=
+    (jUniqs : JUniq) (st : DunSigs × JDun × Bool) (natCells : Bool := false) : DunSigs × JDun × Bool :=
   match alts with
   | [] => st
   | .mk key body :: rest =>
-    let st1 := refineDunCode selfFn (Γ.setCtor x key) body borrows uniqs ctors known jUniqs st
-    refineDunAlts selfFn Γ x rest borrows uniqs ctors known jUniqs st1
+    let st1 := refineDunCode selfFn (Γ.setCtor x key) body borrows uniqs ctors known jUniqs st natCells
+    refineDunAlts selfFn Γ x rest borrows uniqs ctors known jUniqs st1 natCells
 
 private def refineDunOpt (selfFn : FunId) (Γ : DeepCtx) (d : Option Code)
     (borrows : BorrowSigs) (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (known : Lam.Known)
-    (jUniqs : JUniq) (st : DunSigs × JDun × Bool) : DunSigs × JDun × Bool :=
+    (jUniqs : JUniq) (st : DunSigs × JDun × Bool) (natCells : Bool := false) : DunSigs × JDun × Bool :=
   match d with
   | none => st
-  | some c => refineDunCode selfFn Γ c borrows uniqs ctors known jUniqs st
+  | some c => refineDunCode selfFn Γ c borrows uniqs ctors known jUniqs st natCells
 end
 
 /-- Total fuel-bounded optimistic fixed-point inferring `(duns, jDunsMap)` bounded above by
 `(uniqs, jUniqsMap)` (outside the TCB; validated fail-closed by `checkDeepOwned`). -/
 def inferDun (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (jUniqsMap : Src.NatMap JUniq := .leaf) :
+    (uniqs : UniqSigs := .leaf) (jUniqsMap : Src.NatMap JUniq := .leaf)
+    (natCells : Bool := false) :
     DunSigs × Src.NatMap JDun :=
   let initDuns : DunSigs := (List.range F.size).foldl (init := .leaf) fun acc f =>
     match F.fun? f with
@@ -2088,7 +2093,7 @@ def inferDun (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSi
           let ju := jUniqsMap.getD f .leaf
           let jd0 := jmAcc.getD f .leaf
           let Γ0 := DeepCtx.entryWith (fd.params.map (·.1)) bs us ds
-          let (d1, jd1, ch1) := refineDunCode f Γ0 body borrows uniqs F.ctors F.known ju (dAcc, jd0, chAcc)
+          let (d1, jd1, ch1) := refineDunCode f Γ0 body borrows uniqs F.ctors F.known ju (dAcc, jd0, chAcc) natCells
           (d1, jmAcc.insert f jd1, ch1)
         | _, _ => (dAcc, jmAcc, chAcc)
       if ch then go fuel d' jm' else (d', jm')
@@ -2130,12 +2135,12 @@ end
 /-- The join `@[unique]` masks `inferJUniq` proposes for every numbered function with a body,
 omitting empty ones. -/
 def inferJUniqMap (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) : Src.NatMap JUniq :=
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Src.NatMap JUniq :=
   (List.range F.size).foldl (init := .leaf) fun acc f =>
     match F.fun? f, candidate.get? f with
     | some fd, some body =>
       let Γ0 := Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
-      let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known
+      let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known natCells
       match ju with
       | .leaf => acc
       | _ => acc.insert f ju
@@ -2156,9 +2161,9 @@ def seedJUniqMap (F : Fir.Program) (candidate : Src.NatMap Code) : Src.NatMap JU
 /-- Candidate A: the deep-uniqueness signatures and join deep masks `inferDun` derives over the
 `inferJUniq` join masks. -/
 def ownSigsA (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) : OwnSigs :=
-  let jUniqs := inferJUniqMap F candidate borrows uniqs
-  let (duns, jDuns) := inferDun F candidate borrows uniqs jUniqs
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
+  let jUniqs := inferJUniqMap F candidate borrows uniqs natCells
+  let (duns, jDuns) := inferDun F candidate borrows uniqs jUniqs natCells
   { duns, jUniqs, jDuns }
 
 /-- Candidate C: no deep-uniqueness signatures and, for every numbered function with a body, the
@@ -2182,7 +2187,7 @@ otherwise. The checker, `ArrayUniq`/`DropUniq` codegen and the Cfg proofs all re
 value. -/
 def ownSigs (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
-  let sa := ownSigsA F candidate borrows uniqs
+  let sa := ownSigsA F candidate borrows uniqs natCells
   if sigsAccepted F candidate borrows uniqs natCells sa then sa else
   ownSigsC F candidate borrows uniqs natCells
 

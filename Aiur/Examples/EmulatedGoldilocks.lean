@@ -3,13 +3,13 @@ import Aiur.Artifact
 import Aiur.Trace.Export
 
 /-! Compiled arithmetic and canonical-encoding boundary for Goldilocks
-emulated in BN254 Fr. The trace accompanies the bytecode so the same library
+emulated in BLS12-381 Fr. The trace accompanies the bytecode so the same library
 can be checked by the interpreter and the generic proving adapter. -/
 namespace EmulatedGoldilocksFixture
 open Aiur
 
-abbrev F := Library.Field.BN254.F
-abbrev modulus := Library.Field.BN254.modulus
+abbrev F := Library.Field.BLS12381.F
+abbrev modulus := Library.Field.BLS12381.modulus
 
 def dependencies : Modules.Program Nat :=
   Library.U8.templates.append Library.Field.declarations

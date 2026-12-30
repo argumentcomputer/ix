@@ -1,5 +1,4 @@
-import IxVM_A.Obs.Bytes
-import IxVM_A.Obs.UInt8
+import IxVM_A_Refinement.Ingress.Blake3World
 import Aiur.Generic.Refinement.Obs
 import Aiur.Library.Bytes.Correctness
 import Aiur.Library.U64.Goldilocks
@@ -23,7 +22,7 @@ walking the bindings one name at a time (`find_here`, `find_skip`). -/
 namespace IxVM.Refinement.Lib
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
-open IxVM.Refinement.Obs (W)
+open IxVM.Refinement.Blake3Obs (W)
 open IxVM_A (F)
 
 set_option maxRecDepth 100000
@@ -133,7 +132,7 @@ theorem computes_toField {n : String} {u : F}
   obtain ⟨hv, hm2⟩ := computes_var hn _ _ _ dv
   obtain ⟨hvs2, hm, -⟩ := a2.nil_inv
   subst hvs hvs2 hv
-  obtain ⟨hr, hh, -⟩ := Obs.«UInt8::to_field».obs ev
+  obtain ⟨hr, hh, -⟩ := Blake3Obs.«UInt8::to_field».obs ev
   exact ⟨hr, hh.trans (hm.trans hm2)⟩
 
 /-- `let n = e; rest`. -/
@@ -317,11 +316,11 @@ the five levels two `let`s pack a limb of each address and a `match` compares th
 theorem tail_computes {x y : SourceValue F} {h : Heap F} {a b : Bytes.Address}
     (hx : ∀ v, loadValue h x = .ok v → v = .tuple (addrCell F a))
     (hy : ∀ v, loadValue h y = .ok v → v = .tuple (addrCell F b)) :
-    ComputesAt h [("a", x), ("b", y)] IxVM_A.Bytes.address_eq_tail.body
+    ComputesAt h [("a", x), ("b", y)] IxVM_A_Refinement.Blake3World.Bytes.address_eq_tail.body
       (Bytes.addressEqTail F a b) := by
   unfold addrCell at hx hy
   unfold Bytes.addressEqTail
-  simp only [IxVM_A.Bytes.address_eq_tail]
+  simp only [IxVM_A_Refinement.Blake3World.Bytes.address_eq_tail]
   refine computes_let_array (by bytes_lookup) hx (by repeat constructor) ?_
   refine computes_let_array (by bytes_lookup) hy (by repeat constructor) ?_
 
@@ -369,11 +368,12 @@ theorem tail_eval {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hy : ∀ v, loadValue h y = .ok v → v = .tuple (addrCell F b))
     (ev : ObsFn W "Bytes::address_eq_tail" [x, y] h r h' cs) :
     r = .field (Bytes.addressEqTail F a b) ∧ h' = h := by
-  have d0 := ObsFn.function_inv (s := IxVM_A.source) IxVM_A.Bytes.address_eq_tail.lookup
-    (by simp [IxVM_A.Bytes.address_eq_tail, ControlLower.hasControl]) ev
+  have d0 := ObsFn.function_inv (s := IxVM_A_Refinement.Blake3World.source)
+    IxVM_A_Refinement.Blake3World.Bytes.address_eq_tail.lookup
+    (by simp [IxVM_A_Refinement.Blake3World.Bytes.address_eq_tail, ControlLower.hasControl]) ev
   first
     | exact tail_computes hx hy r h' cs d0
-    | (simp only [IxVM_A.Bytes.address_eq_tail, List.map, List.zip, List.zipWith] at d0
+    | (simp only [IxVM_A_Refinement.Blake3World.Bytes.address_eq_tail, List.map, List.zip, List.zipWith] at d0
        exact tail_computes hx hy r h' cs d0)
 
 /-! ## `Bytes::address_eq` -/
@@ -386,7 +386,7 @@ theorem address_eq_model {x y r : SourceValue F} {h h' : Heap F} {cs : List (Cal
     r = .field (Bytes.addressEq F a b) ∧ h' = h := by
   have hxl := load_addr ha
   have hyl := load_addr hb
-  rcases Obs.«Bytes::address_eq».obs ev with
+  rcases Blake3Obs.«Bytes::address_eq».obs ev with
     ⟨v1, v13, m26, x34, y35, m36, cs45, v48, cs62, v65, cs83, ld11, ld23, pr57, ev47, pr74, ev64,
       op41, ev85, -⟩ |
     ⟨v1, v13, v25, m26, x34, y35, m36, cs45, v48, cs62, v65, ld11, ld23, pr57, ev47, pr74, ev64,
@@ -398,9 +398,9 @@ theorem address_eq_model {x y r : SourceValue F} {h h' : Heap F} {cs : List (Cal
     have h48 := projectValue_zero pr57
     have h65 := projectValue_zero pr74
     subst h48 h65
-    obtain ⟨e1, e2, -⟩ := Obs.«UInt8::to_field».obs ev47
+    obtain ⟨e1, e2, -⟩ := Blake3Obs.«UInt8::to_field».obs ev47
     subst e1 e2
-    obtain ⟨e3, e4, -⟩ := Obs.«UInt8::to_field».obs ev64
+    obtain ⟨e3, e4, -⟩ := Blake3Obs.«UInt8::to_field».obs ev64
     subst e3 e4
     simp only [evalBinOp, Except.ok.injEq] at op41
     have e0 := Value.field.inj op41
@@ -416,9 +416,9 @@ theorem address_eq_model {x y r : SourceValue F} {h h' : Heap F} {cs : List (Cal
     have h48 := projectValue_zero pr57
     have h65 := projectValue_zero pr74
     subst h48 h65
-    obtain ⟨e1, e2, -⟩ := Obs.«UInt8::to_field».obs ev47
+    obtain ⟨e1, e2, -⟩ := Blake3Obs.«UInt8::to_field».obs ev47
     subst e1 e2
-    obtain ⟨e3, e4, -⟩ := Obs.«UInt8::to_field».obs ev64
+    obtain ⟨e3, e4, -⟩ := Blake3Obs.«UInt8::to_field».obs ev64
     subst e3 e4
     simp only [evalBinOp, Except.ok.injEq] at op41
     subst op41

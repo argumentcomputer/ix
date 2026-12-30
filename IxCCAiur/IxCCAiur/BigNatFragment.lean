@@ -1,7 +1,7 @@
 import IxCC.Src.Hints
 import IxCC.Src.Pinned
 import IxCCAiur.BigNatLower
-import IxCCAiur.TypedBackward
+import IxCCAiur.TypedBackwardCore
 
 /-! # Executable fragment accepted by whole-program BigNat backward simulation -/
 

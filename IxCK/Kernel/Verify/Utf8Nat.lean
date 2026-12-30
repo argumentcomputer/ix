@@ -46,7 +46,7 @@ theorem string_toByteArray_data_toList_eq_utf8 (s : String) :
   have h1 : s = String.ofList s.toList := String.ofList_toList.symm
   have h2 : s.toByteArray = (s.toList.flatMap String.utf8EncodeChar).toByteArray := by
     conv => lhs; rw [h1]
-    exact String.toByteArray_ofList
+    rw [String.toByteArray_ofList, List.utf8Encode, ← utf8_byteArray_mk_eq_toByteArray]
   have h3 : (ByteArray.mk (Array.mk s.toByteArray.data.toList) : ByteArray) = s.toByteArray := by
     cases s.toByteArray
     simp

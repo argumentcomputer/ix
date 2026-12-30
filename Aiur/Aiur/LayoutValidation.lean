@@ -1,4 +1,5 @@
-import Aiur.WireCanonical
+import Aiur.WireRoundtrip
+import Mathlib.Algebra.Field.Basic
 import Mathlib.Algebra.BigOperators.Group.List.Basic
 
 namespace Aiur
@@ -116,11 +117,9 @@ mutual
       (decoded : Layout.decodeConstructor constructors tag payload start = some value) :
       (tagTests constructors.length tag start).sum = 1 ∧
         Layout.AdmissibleConstructors constructors tag payload start := by
-    cases constructors with
-    | nil => simp [Layout.decodeConstructor] at decoded
-    | cons pair rest =>
-        rcases hpair : pair with ⟨name, layout⟩
-        rw [hpair] at decoded tags safe
+    match constructors with
+    | [] => simp [Layout.decodeConstructor] at decoded
+    | (name, layout) :: rest =>
         simp only [Layout.decodeConstructor] at decoded
         split at decoded
         · rename_i selected
@@ -152,9 +151,7 @@ mutual
           exact ⟨by simpa [tagTests, notSelected] using sum,
             ⟨fun h => (notSelected h).elim, acceptable⟩⟩
   termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  decreasing_by all_goals (simp_wf; omega)
 end
 
 end Aiur

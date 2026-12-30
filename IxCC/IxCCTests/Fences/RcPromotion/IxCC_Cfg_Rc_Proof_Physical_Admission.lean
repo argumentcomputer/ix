@@ -17,11 +17,11 @@ import IxCC.Cfg.Rc.Proof.Physical.Admission
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_source_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_source_bounds
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.functionBounds_block' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.functionBounds_block' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.functionBounds_block
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.functionBounds_marker' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.functionBounds_marker' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.functionBounds_marker
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.functionBounds_params' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.functionBounds_params' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.functionBounds_params

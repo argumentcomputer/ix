@@ -382,7 +382,7 @@ private theorem pow10_19_lt_base (j : Nat) : 10 ^ (19 * 2 ^ j) < (2 ^ 64) ^ (2 ^
 private theorem size_zeroPush_dec (acc : Array UInt64) (z : UInt64) : ∀ n,
     (zeroPush acc z n).size = acc.size + n
   | 0 => by rw [zeroPush, Nat.add_zero]
-  | n + 1 => by rw [zeroPush, size_zeroPush_dec _ z n, Array.size_push]; omega
+  | n + 1 => by rw [zeroPush_succ, size_zeroPush_dec _ z n, Array.size_push]; omega
 
 private theorem limbAt_zeroPush_dec (acc : Array UInt64) (z : UInt64) : ∀ n k,
     limbAt (zeroPush acc z n) k =
@@ -394,7 +394,7 @@ private theorem limbAt_zeroPush_dec (acc : Array UInt64) (z : UInt64) : ∀ n k,
     · rw [ite_eq_left hk]
     · rw [ite_eq_right hk, ite_eq_right hk, limbAt_of_le (by omega)]
   | n + 1, k => by
-    rw [zeroPush, limbAt_zeroPush_dec (acc.push z) z n k, Array.size_push]
+    rw [zeroPush_succ, limbAt_zeroPush_dec (acc.push z) z n k, Array.size_push]
     by_cases hk1 : k < acc.size
     · rw [ite_eq_left (by omega : k < acc.size + 1), ite_eq_left hk1, limbAt_push,
         ite_eq_right (by omega : ¬ k = acc.size)]
@@ -511,7 +511,7 @@ theorem buildPowTableLoop_ok : ∀ (m j : Nat) (cur : Natural) (acc : Array UInt
           rw [← hA2, limbAt_zeroPush_dec, ite_eq_right (by omega), ite_eq_left (by omega)]
         rw [h1, h2, Nat.mul_zero, Nat.add_zero, hcur]
     by_cases hm : m = 0
-    · rw [ite_eq_left hm, hm]; exact hok1
+    · rw [ite_eq_left hm, hm, hA2]; exact hok1
     · rw [ite_eq_right hm]
       have hsq : (sqrFast cur).toNat = 10 ^ (19 * 2 ^ (j + 1)) := by
         rw [toNat_sqrFast, hcur, ← Nat.pow_add]
@@ -521,7 +521,7 @@ theorem buildPowTableLoop_ok : ∀ (m j : Nat) (cur : Natural) (acc : Array UInt
       have h2j : 2 * 2 ^ j = 2 ^ (j + 1) := by rw [Nat.pow_succ, Nat.mul_comm]
       rw [h2j]
       have h := buildPowTableLoop_ok m (j + 1) (sqrFast cur) a2 hsq hsa2 hok1
-      rw [show j + 1 + m = j + (m + 1) by omega] at h
+      rw [show j + 1 + m = j + (m + 1) by omega, ← hA2] at h
       exact h
 
 theorem buildPowTable_ok (lv : Nat) : PowTableOk lv (buildPowTable lv) := by
@@ -1526,8 +1526,8 @@ private theorem divModCoreWindow_eq (a tab b : Array UInt64) (off len : Nat)
     (hlen : 2 ≤ len) (h : off + len ≤ tab.size) (hbsz : b.size = len)
     (hbag : ∀ i (hi : i < len), b[i]'(by omega) = tab[off + i]'(by omega)) :
     divModCoreWindow a tab off len hlen h = divModCore a b := by
-  unfold divModCoreWindow divModCore
-  rw [dite_eq_left (by omega : 2 ≤ b.size)]
+  unfold divModCoreWindow
+  rw [divModCore_eq_shifted a b (by omega)]
   dsimp only
   have h1 : b[b.size - 1]'(by omega) = tab[off + len - 1]'(by omega) := by
     have := hbag (len - 1) (by omega)
@@ -1576,7 +1576,7 @@ private theorem divModPow_ok (x : Natural) (tab : Array UInt64) (k : Nat)
       omega
     rw [hyNat] at hxlt
     have hq0 : (ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size)).toNat = 0 := by
-      rw [toNat_ofLimbs, appendFrom, dite_eq_right (Nat.lt_irrefl _)]
+      rw [toNat_ofLimbs, appendFrom_unfold, dite_eq_right (Nat.lt_irrefl _)]
       rfl
     exact ⟨by rw [hq0, Nat.div_eq_of_lt hxlt], (Nat.mod_eq_of_lt hxlt).symm⟩
   · rw [ite_eq_right hlt]
@@ -1589,7 +1589,7 @@ private theorem divModPow_ok (x : Natural) (tab : Array UInt64) (k : Nat)
           have hsch : divModFast x (getPow tab k) = ⟨div22 x (getPow tab k), mod22 x (getPow tab k)⟩ := by
             unfold divModFast
             have hc : ((getPow tab k).limbs.size < bzThreshold ||
-                x.limbs.size < (getPow tab k).limbs.size || (getPow tab k).limbs.size < 4) = true := by
+                x.limbs.size < (getPow tab k).limbs.size + bzMinQ || (getPow tab k).limbs.size < 4) = true := by
               rw [hsz]; simp [hbz]
             rw [ite_eq_left hc]
             unfold divModSchool
@@ -1611,7 +1611,7 @@ private theorem divModPow_ok (x : Natural) (tab : Array UInt64) (k : Nat)
                   trimWindowLen tab (chunkCount k - 1) (chunkCount k) - 1]'(by omega))))⟩ := by
             unfold divModFast
             have hc : ((getPow tab k).limbs.size < bzThreshold ||
-                x.limbs.size < (getPow tab k).limbs.size || (getPow tab k).limbs.size < 4) = true := by
+                x.limbs.size < (getPow tab k).limbs.size + bzMinQ || (getPow tab k).limbs.size < 4) = true := by
               rw [hsz]; simp [hbz]
             rw [ite_eq_left hc]
             unfold divModSchool
@@ -1628,6 +1628,12 @@ private theorem divModPow_ok (x : Natural) (tab : Array UInt64) (k : Nat)
                   chunkCount k - 1 + trimWindowLen tab (chunkCount k - 1) (chunkCount k) - 1 := by omega
               simpa only [hidx] using h1
             rw [hcore, htop, hsz]
+            congr 2
+            apply Array.ext'
+            rw [Array.toList_extract, List.extract_eq_take_drop,
+              List.take_of_length_le (by rw [List.length_drop, Array.length_toList]; omega),
+              toList_appendFrom _ _ _ _ rfl]
+            rfl
           rw [← hsch]; exact hfastOk
       · rw [dite_eq_right h2]; exact hfastOk
     · rw [ite_eq_right hbz]; exact hfastOk
@@ -2027,8 +2033,7 @@ private theorem list_toByteArray_eq : ∀ (ls : List UInt8), ls.toByteArray = By
 
 private theorem utf8Encode_ascii (l : List Char) (hall : ∀ c ∈ l, c.val.toNat < 128) :
     l.utf8Encode = ByteArray.mk (l.map fun c => c.val.toUInt8).toArray := by
-  change (l.flatMap String.utf8EncodeChar).toByteArray = _
-  rw [flatMap_utf8EncodeChar_ascii l hall, list_toByteArray_eq]
+  rw [List.utf8Encode, flatMap_utf8EncodeChar_ascii l hall]
 
 /-- **`toDecimalBytes x` equals `(Nat.toDigits 10 x.toNat).utf8Encode`.** -/
 theorem toDecimalBytes_eq_utf8Encode (x : Natural) :

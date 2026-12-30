@@ -1798,7 +1798,7 @@ private theorem run_check_transitive_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr :
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          RCFullRep t bAddr lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs →
          RepSortedIdxFrom h idxs i x_consts →
          ObsFn Obs.W "KernelClaim::walk_refs_transitive"
            [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls →
@@ -1985,7 +1985,7 @@ private theorem run_check_transitive_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr :
       have ext_guard : Heap.Extends m540 m_quot := ev561.heap_extends.trans ev_quot.heap_extends
       obtain ⟨ext_idx, hidxs⟩ := const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev621
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem m611 c.refs.toList x_refs := by
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem m611 c.refs.toList x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
         simp only [List.cons.injEq] at hargs_c
@@ -2146,27 +2146,27 @@ theorem run_check_transitive_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Addr
 
 private theorem addrVal_of_load {h : Heap F} {p v : SourceValue F} {a : _root_.Address}
     (ha : BaseSeams.addr h p a) (hl : loadValue h p = .ok v) :
-    ∃ d : Bytes.Address, v = Ingress.digestV d ∧ ixAddr d = a := by
+    ∃ d : Address64, v = Ingress.digestV64 d ∧ ixAddr d = a := by
   obtain ⟨d, hd, hix⟩ := ha
   exact ⟨d, Ingress.load_repAddressRef hd hl, hix⟩
 
-private theorem addr_of_snoc {h : Heap F} {d : Bytes.Address} {a : _root_.Address}
+private theorem addr_of_snoc {h : Heap F} {d : Address64} {a : _root_.Address}
     (hix : ixAddr d = a) :
-    BaseSeams.addr (h ++ [Ingress.digestV d]) (.ptr (Ingress.digestV d).type h.length) a :=
-  ⟨d, repAddressRef_of_load_digestV (Ingress.loadValue_snoc h (Ingress.digestV d)), hix⟩
+    BaseSeams.addr (h ++ [Ingress.digestV64 d]) (.ptr (Ingress.digestV64 d).type h.length) a :=
+  ⟨d, repAddressRef_of_load_digestV (Ingress.loadValue_snoc_ix h (Ingress.digestV64 d)), hix⟩
 
 private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra) :
     ∀ (fuel : Nat),
-      (∀ {d_b d_a : Bytes.Address} {addr : _root_.Address}
+      (∀ {d_b d_a : Address64} {addr : _root_.Address}
          {r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
          calls.length ≤ fuel →
          ixAddr d_b = b.address →
          ixAddr d_a = addr →
          ObsFn Obs.W "IxVMCompat::check_owned"
-           [Ingress.digestV d_b, .field 3, Ingress.digestV d_a] h r h' calls →
+           [Ingress.digestV64 d_b, .field 3, Ingress.digestV64 d_a] h r h' calls →
          V.HashedCollision extra calls ∨
          (Heap.Extends h h' ∧
           ClaimableSeed calls t addr ∧
@@ -2192,7 +2192,7 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
          calls.length ≤ fuel →
          i + refs.length < 8589934592 →
          RCFullRep t b.address lim h x_rc →
-         RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem h refs x_refs →
+         RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem h refs x_refs →
          RepSortedIdxFrom h idxs i x_consts →
          ObsFn Obs.W "KernelClaim::env_walk_refs_all"
            [x_rc, x_refs, x_consts, .field (i : F)] h r h' calls →
@@ -2209,14 +2209,14 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
     · intro d_b d_a addr r h h' calls hfuel hix_b hix_a ev
       obtain ⟨v1, m2, cs12, m18, v35, m36, cs46, m59, cs72, m85,
         rfl, ev14, rfl, ev48, rfl, ev74, hc95⟩ := Obs.«IxVMCompat::check_owned».obs ev
-      have ext_s1 := Heap.Extends.snoc h (Ingress.digestV d_b)
+      have ext_s1 := Heap.Extends.snoc h (Ingress.digestV64 d_b)
       rcases role_ctx_for_validator_spec (V := V) hadm hb_extra (addr_of_snoc hix_b) ev14 with
         hcoll | ⟨ext_rc, hrc⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc95]; simp [hcl]) hcoll)
-      have ext_s2 := Heap.Extends.snoc m2 (Ingress.digestV d_a)
+      have ext_s2 := Heap.Extends.snoc m2 (Ingress.digestV64 d_a)
       obtain ⟨ext_ac, hseed⟩ :=
         assert_claimable_spec (hrc.mono ext_s2) (addr_of_snoc hix_a) ev48
-      have ext_s3 := Heap.Extends.snoc m36 (Ingress.digestV d_a)
+      have ext_s3 := Heap.Extends.snoc m36 (Ingress.digestV64 d_a)
       have hlt_ewa_calls : cs72.length < calls.length := by
         rw [hc95]
         simp only [List.length_cons, List.length_append]
@@ -2433,7 +2433,7 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
       have ext_guard : Heap.Extends m700 m_quot := ev721.heap_extends.trans ev_quot.heap_extends
       obtain ⟨ext_idx, hidxs⟩ := const_idxs_of_spec (hrep.mono (ext_seg.trans ext_guard)) ev781
       have hrefs_rep :
-          RepList Obs.Names.«Lists::Node<&[Field; 32]>» RepAddrElem m771 c.refs.toList x_refs := by
+          RepList Obs.Names.«Lists::Node<&[Field; 64]>» RepAddrElem m771 c.refs.toList x_refs := by
         obtain ⟨_, _, refsPtr, _, _, hv_c, _, _, hr_list, _, _⟩ := hrep
         injection hv_c with _ _ hargs_c
         simp only [List.cons.injEq] at hargs_c
@@ -2620,12 +2620,12 @@ theorem check_owned_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra)
-    {d_b d_a : Bytes.Address} {addr : _root_.Address}
+    {d_b d_a : Address64} {addr : _root_.Address}
     {r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hix_b : ixAddr d_b = b.address)
     (hix_a : ixAddr d_a = addr)
     (ev : ObsFn Obs.W "IxVMCompat::check_owned"
-      [Ingress.digestV d_b, .field 3, Ingress.digestV d_a] h r h' calls) :
+      [Ingress.digestV64 d_b, .field 3, Ingress.digestV64 d_a] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧
      ClaimableSeed calls t addr ∧
@@ -2639,11 +2639,11 @@ theorem walk_leaves_owned_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
     (hb_extra : b.bytes ∈ extra)
-    (as : List Bytes.Address) :
+    (as : List Address64) :
     ∀ {lim : Nat} {x_rc x_leaves r : SourceValue F}
       {h h' : Heap F} {calls : List (Call F)},
       RCFullRep t b.address lim h x_rc →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h as x_leaves →
+      RepList addrListEnum (RepAddress64Ref addrTy) h as x_leaves →
       ObsFn Obs.W "KernelClaim::walk_leaves_owned" [x_rc, x_leaves] h r h' calls →
       V.HashedCollision extra calls ∨
       (Heap.Extends h h' ∧
@@ -2673,13 +2673,13 @@ theorem walk_leaves_owned_spec {V : View} {extra : List ByteArray}
       obtain ⟨rfl, hp_b⟩ := role_ctx_binding_spec hrc ev73
       obtain ⟨d_b, rfl, hix_b⟩ := addrVal_of_load hp_b ld67
       obtain ⟨rfl, rfl⟩ := role_ctx_validator_spec hrc ev93
-      have hv58 : v58 = Ingress.digestV aB := Ingress.load_repAddressRef ha_ref ld110
+      have hv58 : v58 = Ingress.digestV64 aB := Ingress.load_repAddressRef ha_ref ld110
       subst hv58
       rcases check_owned_spec (V := V) hadm hb_extra hix_b rfl ev55 with
         hcoll | ⟨ext1, hseed_hd, recs₁, hmem₁, hcl₁, hdep₁⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc134]; simp [hcl]) hcoll)
       rcases ih (hrc.mono ext1)
-          (repList_heapMono₂ _ (Bytes.repAddressRef_heapMono₂ addrTy) ext1 hrest) ev117 with
+          (repList_heapMono₂ _ (repAddress64Ref_heapMono₂ addrTy) ext1 hrest) ev117 with
         hcoll | ⟨ext2, hseed_tl, recs₂, hmem₂, hcl₂, hdep₂⟩
       · exact .inl (hashedCollision_mono (fun cl hcl => by rw [hc134]; simp [hcl]) hcoll)
       have hsub₁ : ∀ cl ∈ cs53, cl ∈ calls := fun cl hcl => by rw [hc134]; simp [hcl]

@@ -7,6 +7,7 @@ public import Ix.Cli.Common
 public import Ix.Compile.BinderData
 public import Ix.Compile.KernelAnnotate
 public import Ix.EnvScope
+public import Ix.Compile.LiveChecks
 public section
 
 /-!
@@ -82,82 +83,47 @@ runs, so its reference count is decremented inside `dropAsync`'s task. -/
 @[noinline] private def keepAlive (α : Type) (x : α) : IO α :=
   pure x
 
-/-- Drop a large arena or environment (`CompileState`, `Ixon.Env`,
-`Ix.Environment`, `Lean.Environment`) on a background dedicated task and await
-teardown so its memory is reclaimed before the next phase allocates. -/
-private def dropSync (α : Type) (x : α) : IO Unit := do
-  let task ← IO.asTask (prio := .dedicated) do
-    let _ ← keepAlive α x
-    pure ()
-  let _ ← IO.wait task
-
-private def isProofConstant : Lean.ConstantInfo → Bool
-  | .thmInfo _ | .opaqueInfo _ => true
-  | _ => false
+/-- Release a large arena or environment (`CompileState`, `Ixon.Env`,
+`Ix.Environment`, `Lean.Environment`) synchronously before returning an
+already-completed task so freed pages return to the OS before the next
+compilation or live-verification phase allocates on top of them. -/
+private def dropAsync (α : Type) (x : α) : IO (Task (Except IO.Error Unit)) := do
+  let _ ← keepAlive α x
+  pure (Task.pure (.ok ()))
 
 /-- **The certified compiler's input**: the canonical environment of a prepared
-list. For large inputs with multiple workers, builds a single shared `CanonBase`
-backbone over non-theorem declarations (definitions, inductives, constructors,
-recursors, axioms, quotients) so shared types and combinators are never duplicated
-across workers, then canonicalizes theorem/opaque batches of bounded size in waves
-against that read-only backbone while preserving exact insertion order. -/
+list, canonicalized on `workers` tasks over consecutive slices, joined in order. -/
 def canonInput (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat) :
-    Ix.Environment := Id.run do
-  if consts.size ≤ 4096 || workers ≤ 1 then
-    let items := Ix.CanonM.canonChunk consts
-    let mut m := Std.HashMap.emptyWithCapacity consts.size
-    for (n, c) in items do
-      m := m.insert n c
-    return { consts := m }
-  -- Phase 1: partition into shared code backbone and proof declarations.
-  let mut codePositions : Array Nat := #[]
-  let mut codeConsts : Array (Lean.Name × Lean.ConstantInfo) := #[]
-  let mut proofPositions : Array Nat := #[]
-  let mut proofConsts : Array (Lean.Name × Lean.ConstantInfo) := #[]
-  for h : i in [:consts.size] do
-    let entry := consts[i]
-    if isProofConstant entry.2 then
-      proofPositions := proofPositions.push i
-      proofConsts := proofConsts.push entry
-    else
-      codePositions := codePositions.push i
-      codeConsts := codeConsts.push entry
-  let (codeCanon, codeState) :=
-    Ix.CanonM.canonConstArray codeConsts (Ix.CanonM.CanonState.withCapacity codeConsts.size)
-  let base := codeState.toBase
-  -- Phase 2: canonicalize proof declarations in bounded waves against read-only `base`,
-  -- interleaving already-canonicalized code entries in exact original index order.
-  let mut m := Std.HashMap.emptyWithCapacity consts.size
-  let mut codeIdx := 0
-  let batchSize := 1024
-  let waveWidth := max 1 (min workers 16)
-  let totalProofs := proofConsts.size
-  let mut proofOff := 0
-  while proofOff < totalProofs do
-    let mut tasks : Array (Nat × Task (Array (Ix.Name × Ix.ConstantInfo))) :=
-      Array.emptyWithCapacity waveWidth
-    for _ in [:waveWidth] do
-      if proofOff ≥ totalProofs then break
-      let hi := min totalProofs (proofOff + batchSize)
-      let slice := proofConsts.extract proofOff hi
-      let startOff := proofOff
-      tasks := tasks.push (startOff, Task.spawn fun _ => Ix.CanonM.canonChunkWithBase base slice)
-      proofOff := hi
-    for (startOff, t) in tasks do
-      let canonSlice := t.get
-      for h : j in [:canonSlice.size] do
-        let pos := proofPositions[startOff + j]!
-        while codeIdx < codePositions.size && codePositions[codeIdx]! < pos do
-          if let some (cn, cc) := codeCanon[codeIdx]? then
-            m := m.insert cn cc
-          codeIdx := codeIdx + 1
-        let (pn, pc) := canonSlice[j]
-        m := m.insert pn pc
-  while codeIdx < codeCanon.size do
-    if let some (cn, cc) := codeCanon[codeIdx]? then
-      m := m.insert cn cc
-    codeIdx := codeIdx + 1
-  return { consts := m }
+    Ix.Environment :=
+  let size := max 1 ((consts.size + workers - 1) / workers)
+  let tasks := (Ix.CanonM.chunks consts size).map fun part =>
+    Task.spawn fun _ => Ix.CanonM.canonChunk part
+  { consts := tasks.foldl (init := Std.HashMap.emptyWithCapacity consts.size) fun m t =>
+      t.get.foldl (fun m (n, c) => m.insert n c) m }
+
+/-- Shared-names `canonInput`: pre-canonicalizes all `Lean.Name`s onto compact
+contiguous pages before parallel `Ix.Expr` canonicalization so surviving
+`Ix.Name`s never pin freed `Ix.Expr` pages in RSS (`canonInput_eq_shared`). -/
+@[expose] def canonInputShared (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat) :
+    Ix.Environment :=
+  let sharedNames := Ix.CanonM.preseedNames consts workers
+  let size := max 1 ((consts.size + workers - 1) / workers)
+  let tasks := (Ix.CanonM.chunks consts size).map fun part =>
+    Task.spawn fun _ => Ix.CanonM.canonChunkWith sharedNames part
+  { consts := tasks.foldl (init := Std.HashMap.emptyWithCapacity consts.size) fun m t =>
+      t.get.foldl (fun m (n, c) => m.insert n c) m }
+
+private theorem task_get_spawn_canon {α : Type} (fn : Unit → α) (prio : Task.Priority) :
+    (Task.spawn fn prio).get = fn () := rfl
+
+@[csimp] theorem canonInput_eq_shared : @canonInput = @canonInputShared := by
+  funext consts workers
+  unfold canonInput canonInputShared
+  dsimp only
+  congr 1
+  rw [← Array.foldl_toList, ← Array.foldl_toList, Array.toList_map, Array.toList_map,
+      List.foldl_map, List.foldl_map]
+  simp only [task_get_spawn_canon, Ix.CanonM.canonChunkWith_eq]
 
 /-- A failure that `failures` reports for a name that is not an input constant. -/
 def failureOutside (env : Ix.Environment) (failures : Ix.Cert.Failures) : Option Ix.Name :=
@@ -249,11 +215,10 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
     (annotated : Bool) (workers : Nat := 32) (log : String → IO Unit := fun _ => pure ())
     (defaultRoles : Bool := true) (binderData : Bool := false) (keepAnnotator : Bool := false)
     (modeCheck : ModeChecker := noModeChecker) (deferModeCheck : Bool := false)
-    (installExtra : List (Lean.Name × Lean.ConstantInfo) := [])
-    (canonWorkers : Nat := workers) (installWorkers : Nat := workers) :
+    (installExtra : List (Lean.Name × Lean.ConstantInfo) := []) :
     IO (Except String CertifiedOut) := do
   let t0 ← IO.monoMsNow
-  let env ← IO.lazyPure fun _ => canonInput prepared.toArray canonWorkers
+  let env ← IO.lazyPure fun _ => canonInput prepared.toArray workers
   let inputs := env.consts.size
   unless inputs == prepared.length do
     return .error s!"source accounting: {prepared.length} prepared constants collapsed to {inputs} input entries"
@@ -268,20 +233,18 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
     | .ok pre =>
       -- the install's environment: the input, with `installExtra` beside it (never compiled)
       let installEnv ← if installExtra.isEmpty then pure env else
-        IO.lazyPure fun _ =>
-          let extra := canonInput installExtra.toArray canonWorkers
-          { env with consts := extra.consts.fold (fun m n c => m.insert n c) env.consts }
+        IO.lazyPure fun _ => canonInput (prepared ++ installExtra).toArray workers
       unless installExtra.isEmpty do
         log s!"binder data: {installExtra.length} recursor(s) and their closure installed beside \
           the input"
-      let task ← Ix.Compile.KernelAnnotate.installTask installEnv pre installWorkers abandon
+      let task ← Ix.Compile.KernelAnnotate.installTask installEnv pre workers abandon
       install? := some task
       env := { env with binderAnnotator? := some (Ix.Compile.KernelAnnotate.annotator env task) }
   else if annotated then
     env := { env with binderAnnotator? := some (Ix.Compile.BinderData.modeOnlyAnnotator env) }
   let t1 ← IO.monoMsNow
   let report ← try
-    (·.1) <$> Ix.Compile.ReadyCompile.reportIO { workers } env
+    (·.1) <$> Ix.Compile.ReadyCompile.reportIO { workers, lookahead := 8192 } env
   catch e =>
     abandon.set true
     throw e
@@ -305,7 +268,7 @@ def compileCertifiedPrepared (prepared : List (Lean.Name × Lean.ConstantInfo))
   if let some n := failureOutside env failures then
     return .error s!"source accounting: failure name '{n.pretty}' is outside the original input"
   let annotator? := if keepAnnotator then env.binderAnnotator? else none
-  dropSync _ env
+  let _ ← dropAsync _ env
   let existing ← match Ix.RoleBinding.sourceAddresses ixe with
     | .ok m => pure m
     | .error e => return .error e
@@ -362,8 +325,7 @@ holds, beside the input, the recursors the input lacks (`installRecursors`). -/
 def compileCertified (source : Lean.Environment) (constants : List (Lean.Name × Lean.ConstantInfo))
     (workers : Nat := 32) (log : String → IO Unit := fun _ => pure ())
     (defaultRoles : Bool := true) (binderData : Bool := true) (keepAnnotator : Bool := false)
-    (modeCheck : ModeChecker := noModeChecker) (deferModeCheck : Bool := false)
-    (canonWorkers : Nat := workers) (installWorkers : Nat := workers) :
+    (modeCheck : ModeChecker := noModeChecker) (deferModeCheck : Bool := false) :
     IO (Except String CertifiedOut) := do
   let t0 ← IO.monoMsNow
   let (prepared, annotated) ← match prepareCertified source constants with
@@ -373,13 +335,13 @@ def compileCertified (source : Lean.Environment) (constants : List (Lean.Name ×
 {(← IO.monoMsNow) - t0}ms"
   let installExtra := if binderData then installRecursors source prepared else []
   compileCertifiedPrepared prepared annotated workers log defaultRoles binderData keepAnnotator
-    modeCheck deferModeCheck installExtra canonWorkers installWorkers
+    modeCheck deferModeCheck installExtra
 
-/-- Check that `addr` is a 32-byte address present in `artifact.consts`. -/
+/-- Check that `addr` is a 64-byte address present in `artifact.consts`. -/
 @[expose] def checkCircuitMetaAddr (artifact : Ixon.Env) (ctx : String) (addr : Address) :
     Except String Unit := do
-  if addr.hash.size != 32 then
-    throw s!"circuit_meta: {ctx} address must be 32 bytes, got {addr.hash.size}"
+  if addr.hash.size != 64 then
+    throw s!"circuit_meta: {ctx} address must be 64 bytes, got {addr.hash.size}"
   unless artifact.consts.contains addr do
     throw s!"circuit_meta: {ctx} address {addr} is not present in artifact constants"
 
@@ -430,47 +392,6 @@ regardless of `annotated`. -/
     let _ ← modeCheck artifact
   if let some cm := circuitMeta? then
     validateCircuitMeta artifact cm
-
-/-- Whether `lc'` preserves the serialized bytes and decoded record of `lc`.
-Identical uncached windows compare backing buffers directly without re-parsing;
-all other representations compare both `rawBytes` and `get?`. -/
-@[expose] def lazyConstantPreserved (lc lc' : Ixon.LazyConstant) : Bool :=
-  if lc.off == lc'.off && lc.len == lc'.len &&
-     lc.cache.isNone && lc'.cache.isNone &&
-     lc.buf == lc'.buf then
-    true
-  else
-    lc.rawBytes == lc'.rawBytes && lc.get? == lc'.get?
-
-/-- Whether `artifact` preserves every constant (address, raw bytes, and decoded
-record), blob, reducibility hint, root (`main`), assumption set, and existing
-role binding of `ixe`. Applies to both finalized and `--anon`-stripped
-artifacts. -/
-@[expose] def finalizedExtendsAnon (ixe artifact : Ixon.Env) : Bool :=
-  (ixe.consts.toList.all fun (a, lc) =>
-    match artifact.consts.get? a with
-    | some lc' => lazyConstantPreserved lc lc'
-    | none => false) &&
-  (ixe.blobs.toList.all fun (a, b) => artifact.blobs.get? a == some b) &&
-  (ixe.anonHints.toList.all fun (a, h) => artifact.anonHints.get? a == some h) &&
-  (artifact.main == ixe.main) &&
-  (ixe.assumptions.toList.all fun a => artifact.assumptions.contains a) &&
-  (artifact.assumptions.toList.all fun a => ixe.assumptions.contains a) &&
-  (match ixe.roleBinding with
-   | none => true
-   | some b => artifact.roleBinding == some b)
-
-/-- Whether `artifact` extends `ixe` while preserving every constant, blob,
-reducibility hint, root (`main`), assumption set, existing role binding, and
-every published entry's exact name and address in `named` (without altering
-published addresses). For `--anon`-stripped artifacts, use
-`finalizedExtendsAnon`. -/
-@[expose] def finalizedExtends (ixe artifact : Ixon.Env) : Bool :=
-  finalizedExtendsAnon ixe artifact &&
-  (ixe.named.toList.all fun (n, d) =>
-    match artifact.named.getKey? n, artifact.named.get? n with
-    | some k, some d' => Ix.Name.beqRaw k n && d'.addr == d.addr
-    | _, _ => false)
 
 /-- Up to three recorded failures, root causes first (`Ix.Cli.rootCausesFirst`). -/
 def recordedFailures (failures : Std.HashMap Ix.Name String) : String :=
@@ -529,15 +450,13 @@ inductive Finalization where
   /-- Not finalized: a constant failed to compile, and a partial artifact was
   not allowed. -/
   | refused
-  /-- `finalize`, `validateFinalized`, `checkCircuitMetaAnon`, or
-  `Ixon.serEnvWithCircuitMeta` failed. -/
+  /-- `finalize`, `validateFinalized`, `checkCircuitMetaAnon`, live R56
+  certification checks, `Ixon.serEnvWithCircuitMeta`, or decoded round-trip
+  verification failed. -/
   | failed (error : String)
   /-- The finalized artifact, after `strip`, and its serialization (including
   any validated §7 circuit-metadata section). -/
   | done (artifact : Ixon.Env) (bytes : ByteArray)
-  /-- The finalized artifact, after `strip`, streamed atomically to `outPath?`
-  with its written byte count. -/
-  | written (artifact : Ixon.Env) (bytesWritten : Nat)
 
 /-- **The certified compile, finalized**, as the compile commands run it:
 `compileCertified`; then, unless a constant failed and `allowPartial` is false,
@@ -582,9 +501,7 @@ def compileAndFinalize (source : Lean.Environment)
     (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
     (circuitMeta : CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta) :=
       fun _ _ => .ok none)
-    (canonWorkers : Nat := workers)
-    (installWorkers : Nat := workers)
-    (outPath? : Option System.FilePath := none) :
+    (allowedAliases : Option (List (Ix.Name × Ix.Name)) := none) :
     IO (Except String (CertifiedOut × Finalization)) := do
   let inline := binderData == .inline
   let backend := Ix.RoleBinding.Compile.certifiedBackend workers defaultRoles inline modeCheck
@@ -593,34 +510,44 @@ def compileAndFinalize (source : Lean.Environment)
     else pure none
   let run : IO (Except String (CertifiedOut × Finalization)) := do
     let out ← match ← compileCertified source constants workers log defaultRoles (binderData := inline)
-        (modeCheck := modeCheck) (deferModeCheck := !inline || !defaultRoles)
-        (canonWorkers := canonWorkers) (installWorkers := installWorkers) with
+        (modeCheck := modeCheck) (deferModeCheck := !inline || !defaultRoles) with
       | .ok out => pure out
       | .error e => return .error e
     log s!"rss after the compile: {← Ix.Cli.residentSetSize}"
     if !allowPartial && !out.failures.isEmpty then return .ok (out, .refused)
     try
       let t0 ← IO.monoMsNow
-      let artifact ← Ix.RoleBinding.Compile.finalize backend source certSource
-        (.plain constants) out.env limits (existing? := out.existing?)
-        (prefetched? := certificates?) (binderData := inline)
-      let tb ← IO.monoMsNow
-      log s!"finalize: {tb - t0}ms, rss {← Ix.Cli.residentSetSize}"
-      let artifact ← match binderData with
+      let baseEnv ← match binderData with
         | .post =>
-          let (artifact, binders) ← IO.ofExcept (Ix.Compile.BinderData.apply artifact)
-          log s!"binder data: {(← IO.monoMsNow) - tb}ms, rss {← Ix.Cli.residentSetSize}; \
+          -- Run `BinderData.apply` BEFORE `finalize` so `finalize` extends the
+          -- already-annotated environment without post-`finalize` re-addressing.
+          let prelim ← if out.env.roleBinding.isSome then pure out.env else
+            Ix.RoleBinding.Compile.finalize backend source certSource
+              (.plain constants) out.env limits (existing? := out.existing?)
+              (prefetched? := certificates?) (binderData := false)
+          let (annotated, binders) ← IO.ofExcept (Ix.Compile.BinderData.apply prelim)
+          log s!"binder data: {(← IO.monoMsNow) - t0}ms, rss {← Ix.Cli.residentSetSize}; \
             {binders.summary}"
-          onBinders binders artifact
-          let undecided := Ix.Compile.KernelAnnotate.undecidedSafe artifact workers
+          onBinders binders annotated
+          let undecided := Ix.Compile.KernelAnnotate.undecidedSafe annotated workers
           unless undecided.isEmpty do
             throw (IO.userError s!"binder data: {undecided.size} safe record(s) with an undecided \
               binder")
-          pure artifact
+          pure annotated
+        | _ => pure out.env
+      let tf ← IO.monoMsNow
+      let artifact ← Ix.RoleBinding.Compile.finalize backend source certSource
+        (.plain constants) baseEnv limits
+        (existing? := if binderData == .post then none else out.existing?)
+        (prefetched? := certificates?) (binderData := inline)
+      let tb ← IO.monoMsNow
+      log s!"finalize: {tb - tf}ms, rss {← Ix.Cli.residentSetSize}"
+      let artifact ← match binderData with
+        | .post => pure artifact
         | .inline =>
           -- the records `finalize` added (support, certificates, evidence) too
           let added : Array (Address × Ixon.LazyConstant) := artifact.consts.fold (init := #[])
-            fun acc a lc => if out.env.consts.contains a then acc else acc.push (a, lc)
+            fun acc a lc => if baseEnv.consts.contains a then acc else acc.push (a, lc)
           let addedUndecided := added.filterMap fun (a, lc) => match lc.get? with
             | some c =>
               if !Ix.Compile.KernelAnnotate.unsafeOrPartial c &&
@@ -643,20 +570,33 @@ def compileAndFinalize (source : Lean.Environment)
               binder")
           pure artifact
         | .off => pure artifact
+      -- Live R56 `CompileCorrect.finalizedCheckedFull` checks before `strip` and serialization.
+      unless finalizedExtends baseEnv artifact do
+        throw (IO.userError "live cert check: finalizedExtends failed")
+      if !allowPartial && defaultRoles && binderData != .off then
+        let t ← IO.ofExcept Ix.Kernel.Reader.defaultTable
+        unless LiveChecks.roleEvidenceCheck do
+          throw (IO.userError "live cert check: roleEvidenceCheck failed")
+        IO.ofExcept (LiveChecks.artifactCheck t baseEnv)
+        let canon := canonInput out.prepared.toArray workers
+        let roots := LiveChecks.logicalRoots out.prepared
+        let sub := LiveChecks.closure canon roots
+        match Ix.LeanIngress.checkSourceCollapsedBundledAt baseEnv t sub (Ix.Cert.blocksOf sub) with
+        | .ok _ => pure ()
+        | .error e =>
+          throw (IO.userError s!"live cert check: checkSourceCollapsedBundledAt failed: {e}")
+        if let some allowed := allowedAliases then
+          IO.ofExcept (LiveChecks.aliasFiberAuditCheck artifact sub allowed)
+        IO.ofExcept (LiveChecks.finalizeExtendsCheck t baseEnv artifact)
       let cm? ← IO.ofExcept (circuitMeta out artifact)
       IO.ofExcept (validateFinalized out.annotated modeCheck artifact cm?)
       let t1 ← IO.monoMsNow
       let artifact := strip artifact
       IO.ofExcept (checkCircuitMetaAnon artifact cm?)
-      match outPath? with
-      | none =>
-        let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
-        log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
-        return .ok (out, .done artifact bytes)
-      | some outPath =>
-        let writtenBytes ← IO.ofExcept (← Ix.RoleBinding.Compile.writeEnvAtomic outPath artifact cm? workers)
-        log s!"serialize ({writtenBytes} bytes): {(← IO.monoMsNow) - t1}ms"
-        return .ok (out, .written artifact writtenBytes)
+      let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
+      IO.ofExcept (LiveChecks.checkDecodedRoundTrip artifact cm? bytes)
+      log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
+      return .ok (out, .done artifact bytes)
     catch e => return .ok (out, .failed e.toString)
   try run
   finally

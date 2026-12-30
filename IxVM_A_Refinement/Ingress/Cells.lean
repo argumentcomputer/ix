@@ -72,7 +72,7 @@ theorem RawConvExpr.addrIn_used {refs recurAddrs : List _root_.Address} {univs :
     {sharing : List Ixon.Expr} {blobs : List (_root_.Address × ByteArray)} {h : Heap F}
     {bound : Nat} {e : Ixon.Expr} {p : SourceValue F}
     (raw : RawConvExpr refs recurAddrs univs sharing blobs h bound e p) :
-    ∀ a : Bytes.Address, AddrIn h p a →
+    ∀ a : Address64, AddrIn h p a →
       CellUsed refs recurAddrs sharing e (Core.ixAddr a) := by
   induction raw with
   | var hidx cell =>
@@ -90,7 +90,7 @@ theorem RawConvExpr.addrIn_used {refs recurAddrs : List _root_.Address} {univs :
       obtain ⟨-, hargs⟩ := cell_args cell c'
       injection hargs with h1 _
       rw [← h1] at ra'
-      have hda : d = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra'
+      have hda : d = a := repAddress64Ref_inj ra ra'
       refine Or.inl ⟨rIdx.toNat, Or.inl (List.mem_singleton.mpr rfl), ?_⟩
       rw [← hda, hd]
       exact href
@@ -102,7 +102,7 @@ theorem RawConvExpr.addrIn_used {refs recurAddrs : List _root_.Address} {univs :
       obtain ⟨-, hargs⟩ := cell_args cell c'
       injection hargs with h1 _
       rw [← h1] at ra'
-      have hda : d = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra'
+      have hda : d = a := repAddress64Ref_inj ra ra'
       refine Or.inr ?_
       rw [← hda, hd]
       exact List.mem_of_getElem? hrec
@@ -114,7 +114,7 @@ theorem RawConvExpr.addrIn_used {refs recurAddrs : List _root_.Address} {univs :
       obtain ⟨-, hargs⟩ := cell_args cell c'
       injection hargs with h1 _
       rw [← h1] at ra'
-      have hda : d = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra'
+      have hda : d = a := repAddress64Ref_inj ra ra'
       refine Or.inl ⟨tIdx.toNat, Or.inl (List.mem_cons.mpr (Or.inl rfl)), ?_⟩
       rw [← hda, hd]
       exact href
@@ -217,7 +217,7 @@ theorem RawConvExpr.projIn_used {refs recurAddrs : List _root_.Address} {univs :
     {sharing : List Ixon.Expr} {blobs : List (_root_.Address × ByteArray)} {h : Heap F}
     {bound : Nat} {e : Ixon.Expr} {p : SourceValue F}
     (raw : RawConvExpr refs recurAddrs univs sharing blobs h bound e p) :
-    ∀ a : Bytes.Address, ProjIn h p a → RefUsed refs sharing e (Core.ixAddr a) := by
+    ∀ a : Address64, ProjIn h p a → RefUsed refs sharing e (Core.ixAddr a) := by
   induction raw with
   | var hidx cell =>
     intro a hin
@@ -242,7 +242,7 @@ theorem RawConvExpr.projIn_used {refs recurAddrs : List _root_.Address} {univs :
       obtain ⟨-, hargs⟩ := cell_args cell c'
       injection hargs with h1 _
       rw [← h1] at ra'
-      have hda : d = a := Bytes.repAddressRef_inj U32.Goldilocks.compatible ra ra'
+      have hda : d = a := repAddress64Ref_inj ra ra'
       refine ⟨tIdx.toNat, Or.inl (List.mem_cons.mpr (Or.inl rfl)), ?_⟩
       rw [← hda, hd]
       exact href
@@ -353,7 +353,7 @@ theorem RawConvExpr.tmC_rekey {κ₁ κ₂ : _root_.Address → Core.KKey}
 
 /-- The cells of a loaded definition are those of its type and its value. -/
 private theorem ciAddrIn_defn_inv {h : Heap F} {nl ty val sf hint : SourceValue F}
-    {a : Bytes.Address}
+    {a : Address64}
     (hin : CIAddrIn h (.construct Core.kciEnum "Defn" [nl, ty, val, sf, hint]) a) :
     AddrIn h ty a ∨ AddrIn h val a := by
   generalize hv : (Value.construct Core.kciEnum "Defn" [nl, ty, val, sf, hint] :
@@ -375,7 +375,7 @@ private theorem ciAddrIn_defn_inv {h : Heap F} {nl ty val sf hint : SourceValue 
   | _ => injection hv with _ htag _; exact absurd htag (by decide)
 
 /-- The cells of a loaded opaque constant are those of its type. -/
-private theorem ciAddrIn_opaq_inv {h : Heap F} {nl ty val u : SourceValue F} {a : Bytes.Address}
+private theorem ciAddrIn_opaq_inv {h : Heap F} {nl ty val u : SourceValue F} {a : Address64}
     (hin : CIAddrIn h (.construct Core.kciEnum "Opaque" [nl, ty, val, u]) a) : AddrIn h ty a := by
   generalize hv : (Value.construct Core.kciEnum "Opaque" [nl, ty, val, u] :
     SourceValue F) = v at hin
@@ -389,7 +389,7 @@ private theorem ciAddrIn_opaq_inv {h : Heap F} {nl ty val u : SourceValue F} {a 
   | _ => injection hv with _ htag _; exact absurd htag (by decide)
 
 /-- The cells of a loaded theorem are those of its type and its value. -/
-private theorem ciAddrIn_thm_inv {h : Heap F} {nl ty val : SourceValue F} {a : Bytes.Address}
+private theorem ciAddrIn_thm_inv {h : Heap F} {nl ty val : SourceValue F} {a : Address64}
     (hin : CIAddrIn h (.construct Core.kciEnum "Thm" [nl, ty, val]) a) :
     AddrIn h ty a ∨ AddrIn h val a := by
   generalize hv : (Value.construct Core.kciEnum "Thm" [nl, ty, val] : SourceValue F) = v at hin
@@ -416,7 +416,7 @@ theorem RawDefnValRep.ciAddrIn_used {c : Ixon.Constant} {d : Ixon.Definition}
     {recurAddrs : List _root_.Address} {blobs : List (_root_.Address × ByteArray)} {h : Heap F}
     {v : SourceValue F} (hinfo : c.info = .defn d)
     (raw : RawDefnValRep c.refs.toList recurAddrs c.univs.toList c.sharing.toList blobs h d v)
-    {a : Bytes.Address} (hin : CIAddrIn h v a) :
+    {a : Address64} (hin : CIAddrIn h v a) :
     (∃ i ∈ usedRefIdxs c, c.refs.toList[i]? = some (Core.ixAddr a)) ∨
       Core.ixAddr a ∈ recurAddrs := by
   obtain ⟨-, tyPtr, valPtr, hint, rfl, hty, hval⟩ := raw

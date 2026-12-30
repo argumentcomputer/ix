@@ -17,12 +17,12 @@ open Ix.Kernel (Expr ConstantInfo BinderMeta)
 /-- One declared-type answer retains its actual load and physical type root. -/
 def RawTypeAt (c : ScopedCtx) (κ : _root_.Address → KKey) (rootCalls : List (Call F))
     (key : KKey) (parameters : List KLevel) (output : KExpr) : Prop :=
-  ∃ (address : Bytes.Address) (ci : ConstantInfo .anon) (raw : KExpr)
+  ∃ (address : Address64) (ci : ConstantInfo .anon) (raw : KExpr)
     (ap ptr value typePtr : SourceValue F) (before loaded beforeType beforeInst : Heap F)
     (loadCalls typeCalls : List (Call F)),
     key = κ (ixAddr address) ∧ c.env.find? (c.κ (ixAddr address)) = some ci ∧
     parameters.length = ci.toConstantVal.levelParams.length ∧
-    Bytes.RepAddressRef addrTy before address ap ∧
+    RepAddress64Ref addrTy before address ap ∧
     ObsFn W "Ingress::get_ci" [ap] before ptr loaded loadCalls ∧
     (⟨"Ingress::get_ci", [ap], before⟩ : Call F) ∈ rootCalls ∧
     loadValue loaded ptr = .ok value ∧
@@ -118,7 +118,7 @@ private theorem infer_raw_go (rawKey : _root_.Address → KKey) [∀ a, Resolved
         RawInferTrace (RawTypeAt c rawKey rootCalls) (RawDeltaAt c rawKey rootCalls) context R result := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro d k Γ R E context p ctx budget r h h' calls length good subset types scopedRep rawCtx physical observed
     obtain ⟨image, raw⟩ := physical
     match Obs.«KernelGuard::infer_shape».obs observed with

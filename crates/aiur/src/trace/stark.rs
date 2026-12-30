@@ -58,16 +58,23 @@ pub mod zk;
 #[cfg(test)]
 pub use batch::StageOne;
 pub use batch::{
-  ShardFeed, StreamPlan, Streamed, VerifyingKey, fri_parameter_bytes,
+  PhaseTimings, ShardFeed, StreamPlan, Streamed, VerifyingKey,
+  fri_parameter_bytes,
 };
 pub use lookup_groups::{
   DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
 };
 pub use rom::{RomLayout, rom_lanes};
-pub use stark_key::{CircuitWireStats, batch::decode_batch_proof};
+pub use stark_key::{
+  CircuitWireStats,
+  batch::{
+    decode_batch_proof, decode_v7_batch_proof, decode_v7_zk_batch_proof,
+  },
+};
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
 pub use v7::{
-  V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,
+  V7Backend, V7BatchProof, V7IncrementalRun, V7Parameters, V7Retention,
+  V7Streamed, V7ZkBackend, V7ZkBatchProof,
 };
 pub use witness::ValidatedRecord;
 pub use zk::{ZkBackend, ZkProof};

@@ -2245,7 +2245,7 @@ and native `Pinned.keyHasUnsegmentedRom k = true`, then any accepting in-circuit
 `StarkVerifier::assert_unsegmented_rom_shards_ok` execution forces a single shard
 (`(headersL H).length = 1`). -/
 theorem assert_unsegmented_rom_shards_ok_single_shard_of_mirror
-    {C : SysCircuitList} {k : CertiFri.P3.Wire.Key} {H : ShardHeaderList}
+    {C : SysCircuitList} {k : Cryptix.CertiFRI.P3.Wire.Key} {H : ShardHeaderList}
     {vc vh r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hc : RepSysCircuits h C vc) (hok : ∀ c ∈ circuitsL C, CircuitOk c)
     (hh : RepHeaders h H vh) (hlen : (headersL H).length < 2 ^ 56)

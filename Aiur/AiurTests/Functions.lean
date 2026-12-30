@@ -61,7 +61,11 @@ module Data {
 -- whole module, including parameter metadata, forward calls, and recursion.
 example : identity.body = .var "x" := rfl
 example : assembled = original := rfl
-#guard (Modules.checkTemplates assembled).isOk
+
+def run : IO Unit := do
+  unless (Modules.checkTemplates assembled).isOk do
+    throw (IO.userError "AiurFunctionTests: Modules.checkTemplates assembled failed")
+  IO.println "Passed 1 function-template check."
 
 -- The rejected quotations below are `example`s, not `def`s: `#guard_msgs` absorbs the
 -- expected error, but a `def` would still be added with `sorry` as its value, and the

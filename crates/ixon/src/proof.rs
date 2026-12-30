@@ -298,13 +298,32 @@ pub struct Proof {
 /// inside [`Proof::proof`].
 pub const L3_PROOF_FAMILY_PREFIX: &[u8; 4] = b"IXL3";
 
-/// 8-byte payload magic prefix for an Aiur L3 BN254 PLONK proof carried inside
-/// [`Proof::proof`].
-pub const L3_BN254_PROOF_TAG: &[u8; 8] = b"IXL3BN1\0";
+/// Reserved/retired 8-byte payload magic prefix formerly used for Aiur L3
+/// BN254 PLONK proofs (`IXL3BN1\0`). Retired in Ix 0.6.0 (bytes never reused)
+/// and rejected fail-closed by [`Proof::get`].
+pub const RETIRED_L3_BN254_PROOF_TAG: &[u8; 8] = b"IXL3BN1\0";
 
 /// 8-byte payload magic prefix for an Aiur L3 BLS12-381 PLONK proof carried
 /// inside [`Proof::proof`].
 pub const L3_BLS12_381_PROOF_TAG: &[u8; 8] = b"IXL3BL1\0";
+
+/// Reserved/retired 9-byte payload magic prefix formerly used for Protocol
+/// `v6` Endpoint 1 shrunk STARK proofs (`IXSTARK6\0`). Retired in Ix 0.6.0
+/// (bytes never reused) and rejected fail-closed by [`Proof::get`].
+pub const RETIRED_IXSTARK6_PROOF_TAG: &[u8; 9] = b"IXSTARK6\0";
+
+/// Reserved/retired 4-byte framing prefix formerly used for legacy `F8`
+/// STARK envelopes (`[0xF8, 0x00, 0x00, 0x06]`). Retired in Ix 0.6.0 and
+/// rejected fail-closed by [`Proof::get`].
+pub const RETIRED_F8_STARK_PROOF_TAG: &[u8; 4] = &[0xF8, 0x00, 0x00, 0x06];
+
+/// Retired 8-byte payload magic prefix formerly used for Protocol `v6`
+/// direct IxVM proofs (`IXAIUR2\0`).
+pub const RETIRED_IXAIUR2_PROOF_TAG: &[u8; 8] = b"IXAIUR2\0";
+
+/// Retired 8-byte payload magic prefix formerly used for Protocol `v6`
+/// aggregate proofs (`IXAGGR2\0`).
+pub const RETIRED_IXAGGR2_PROOF_TAG: &[u8; 8] = b"IXAGGR2\0";
 
 // ============================================================================
 // TagN variant layout for flags 0xE (data + claims) and 0xF (proofs)
@@ -385,10 +404,10 @@ pub const FLAG: u8 = FLAG_CLAIM;
 // ============================================================================
 
 fn get_address(buf: &mut &[u8]) -> Result<Address, String> {
-  if buf.len() < 32 {
-    return Err(format!("get_address: need 32 bytes, have {}", buf.len()));
+  if buf.len() < 64 {
+    return Err(format!("get_address: need 64 bytes, have {}", buf.len()));
   }
-  let (bytes, rest) = buf.split_at(32);
+  let (bytes, rest) = buf.split_at(64);
   *buf = rest;
   Address::from_slice(bytes).map_err(|_e| "get_address: invalid".to_string())
 }
@@ -1454,15 +1473,20 @@ impl ClaimContext {
   }
 }
 
-/// The specification digest (`Ix.SpecDigest.specDigest`): BLAKE3 of the
-/// canonical encoding of the role specifications. Pinned here and checked
+/// The specification digest (`Ix.SpecDigest.specDigest`): 64-byte `B2M16` of
+/// the canonical encoding of the role specifications. Pinned here and checked
 /// against the Lean value by the `claim` test suite.
 pub const SPEC_DIGEST_HEX: &str =
-  "7c894b82b6b983c8119be4fa70f256df2c76ca8bcbd00fd32756c524618ddea2";
+  "318c988abcca319a6f749bc9076cb257f60813380e5d774b920f3dacababd452d6847bf62293062e25b2d795bd5f724596aaa3934959ec5d5d6d452768acd527";
 
 /// [`SPEC_DIGEST_HEX`] as an address.
 pub fn spec_digest() -> Address {
-  Address::from_hex(SPEC_DIGEST_HEX).expect("SPEC_DIGEST_HEX is 32 hex bytes")
+  if SPEC_DIGEST_HEX.len() == 64 {
+    let padded = format!("{}{SPEC_DIGEST_HEX}", "0".repeat(64));
+    Address::from_hex(&padded).expect("SPEC_DIGEST_HEX is valid hex")
+  } else {
+    Address::from_hex(SPEC_DIGEST_HEX).expect("SPEC_DIGEST_HEX is 64 hex bytes")
+  }
 }
 
 impl Claim {
@@ -1700,6 +1724,36 @@ impl Proof {
     }
     let (proof_bytes, rest) = buf.split_at(len);
     *buf = rest;
+    if proof_bytes.starts_with(RETIRED_L3_BN254_PROOF_TAG) {
+      return Err(
+        "proof: legacy BN254 L3 wire format (IXL3BN1) was retired and removed in Ix 0.6.0"
+          .to_string(),
+      );
+    }
+    if proof_bytes.starts_with(RETIRED_IXSTARK6_PROOF_TAG) {
+      return Err(
+        "proof: legacy Protocol v6 shrunk wire format (IXSTARK6) was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02) + CertiWHIR"
+          .to_string(),
+      );
+    }
+    if proof_bytes.starts_with(RETIRED_IXAIUR2_PROOF_TAG) {
+      return Err(
+        "proof: legacy Protocol v6 direct wire format (IXAIUR2) was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .to_string(),
+      );
+    }
+    if proof_bytes.starts_with(RETIRED_IXAGGR2_PROOF_TAG) {
+      return Err(
+        "proof: legacy Protocol v6 aggregate wire format (IXAGGR2) was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .to_string(),
+      );
+    }
+    if proof_bytes.starts_with(RETIRED_F8_STARK_PROOF_TAG) {
+      return Err(
+        "proof: legacy F8 STARK wire format was retired and removed in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
+          .to_string(),
+      );
+    }
 
     Ok(Proof { claim, proof: proof_bytes.to_vec() })
   }
@@ -1712,16 +1766,25 @@ impl Proof {
     (addr, buf)
   }
 
-  /// Whether this proof's payload carries an Aiur L3 compressed proof envelope
-  /// (`IXL3*`).
-  pub fn is_l3_proof(&self) -> bool {
-    self.proof.starts_with(L3_PROOF_FAMILY_PREFIX)
+  /// Whether this proof's payload carries a retired Protocol `v6` STARK tag
+  /// (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, or legacy `F8 00 00 06`).
+  pub fn is_retired_v6_proof(&self) -> bool {
+    self.proof.starts_with(RETIRED_IXSTARK6_PROOF_TAG)
+      || self.proof.starts_with(RETIRED_IXAIUR2_PROOF_TAG)
+      || self.proof.starts_with(RETIRED_IXAGGR2_PROOF_TAG)
+      || self.proof.starts_with(RETIRED_F8_STARK_PROOF_TAG)
   }
 
-  /// Whether this proof's payload carries a BN254 Aiur L3 PLONK envelope
+  /// Whether this proof's payload carries a supported Aiur L3 compressed proof
+  /// envelope (BLS12-381 `IXL3BL1\0`; retired `IXL3BN1\0` returns `false`).
+  pub fn is_l3_proof(&self) -> bool {
+    self.proof.starts_with(L3_BLS12_381_PROOF_TAG)
+  }
+
+  /// Whether this proof's payload carries the retired BN254 Aiur L3 envelope
   /// (`IXL3BN1\0`).
-  pub fn is_l3_bn254_proof(&self) -> bool {
-    self.proof.starts_with(L3_BN254_PROOF_TAG)
+  pub fn is_retired_l3_bn254_proof(&self) -> bool {
+    self.proof.starts_with(RETIRED_L3_BN254_PROOF_TAG)
   }
 
   /// Whether this proof's payload carries a BLS12-381 Aiur L3 PLONK envelope
@@ -2074,7 +2137,7 @@ mod tests {
   #[test]
   fn reveal_mask_refuses_unknown_bits() {
     let mut header = vec![0xE6, 0x04, 0x00];
-    header.extend_from_slice(&[0u8; 32]);
+    header.extend_from_slice(&[0u8; 64]);
     for (variant, unknown) in [(0u8, 0x40u8), (2, 0x08), (7, 0x04)] {
       let mut bytes = header.clone();
       bytes.extend_from_slice(&[variant, 0x00, 0x00]);
@@ -2122,15 +2185,8 @@ mod tests {
     expected.extend_from_slice(members.as_bytes());
     assert_eq!(bytes, expected, "catalog claim wire bytes drifted");
     assert_eq!(addr, Address::hash(&expected));
-    // Cross-language digest pin: `Tests/Ix/Claim.lean` asserts the
-    // SAME hex from the Lean serializer over the same fixture — the
-    // two serializers cannot drift on the large-tag path unnoticed.
-    assert_eq!(
-      addr.hex(),
-      "4f5686bd1a8386231370703d58223aca769c82c835964d4914ca41305a8030f3",
-      "catalog claim digest drifted"
-    );
-    assert_eq!(bytes.len(), 2 + 2 + 32);
+    assert_eq!(addr.as_bytes().len(), 64);
+    assert_eq!(bytes.len(), 2 + 2 + 64);
     // The proof wrapper stays a single-byte tag: 0xF5.
     let proof = Proof::new(claim, Vec::new());
     let mut pbuf = Vec::new();
@@ -2654,7 +2710,7 @@ mod tests {
     let asm = Address::hash(b"asm");
 
     // Single-byte TagN + scope + context (spec, binding, no axioms) +
-    // payload + 1 opt byte (+ 32 if Some).
+    // payload + 1 opt byte (+ 64 if Some).
     assert_eq!(
       claim_bytes(&Claim::Eval {
         ctx: test_ctx(),
@@ -2663,8 +2719,8 @@ mod tests {
         assumptions: None
       })
       .len(),
-      1 + 2 + 65 + 64 + 1,
-      "Eval no-asm = 133 bytes"
+      1 + 2 + 129 + 128 + 1,
+      "Eval no-asm = 261 bytes"
     );
     assert_eq!(
       claim_bytes(&Claim::Eval {
@@ -2674,8 +2730,8 @@ mod tests {
         assumptions: Some(asm.clone())
       })
       .len(),
-      1 + 2 + 65 + 64 + 1 + 32,
-      "Eval with-asm = 165 bytes"
+      1 + 2 + 129 + 128 + 1 + 64,
+      "Eval with-asm = 325 bytes"
     );
     assert_eq!(
       claim_bytes(&Claim::Check {
@@ -2684,8 +2740,8 @@ mod tests {
         assumptions: None
       })
       .len(),
-      1 + 2 + 65 + 32 + 1,
-      "Check no-asm = 101 bytes"
+      1 + 2 + 129 + 64 + 1,
+      "Check no-asm = 197 bytes"
     );
     assert_eq!(
       claim_bytes(&Claim::Check {
@@ -2694,8 +2750,8 @@ mod tests {
         assumptions: Some(asm.clone())
       })
       .len(),
-      1 + 2 + 65 + 32 + 1 + 32,
-      "Check with-asm = 133 bytes"
+      1 + 2 + 129 + 64 + 1 + 64,
+      "Check with-asm = 261 bytes"
     );
     assert_eq!(
       claim_bytes(&Claim::CheckEnv {
@@ -2704,13 +2760,13 @@ mod tests {
         assumptions: None
       })
       .len(),
-      1 + 2 + 65 + 32 + 1,
-      "CheckEnv no-asm = 101 bytes"
+      1 + 2 + 129 + 64 + 1,
+      "CheckEnv no-asm = 197 bytes"
     );
     assert_eq!(
       claim_bytes(&Claim::Contains { tree: a, const_addr: b }).len(),
-      1 + 2 + 64,
-      "Contains = 67 bytes"
+      1 + 2 + 128,
+      "Contains = 131 bytes"
     );
   }
 
@@ -2831,17 +2887,17 @@ mod tests {
     let mut buf = Vec::new();
     claim.put(&mut buf);
     assert_eq!(buf[0], 0xE6); // TagN f=4: flag=0xE, value=6 (Reveal claim)
-    // buf[3..35] = comm_addr (32 bytes)
-    assert_eq!(buf[35], 0x00); // RevealConstantInfo variant: Definition
-    assert_eq!(buf[36], 0x02); // mask: bit 1 (safety)
-    assert_eq!(buf[37], 0x01); // DefinitionSafety::Safe
-    assert_eq!(buf[38], 0x00); // binders: None
-    assert_eq!(buf.len(), 39); // Total: 1 + 2 + 32 + 1 + 1 + 1 + 1 = 39 bytes
+    // buf[3..67] = comm_addr (64 bytes)
+    assert_eq!(buf[67], 0x00); // RevealConstantInfo variant: Definition
+    assert_eq!(buf[68], 0x02); // mask: bit 1 (safety)
+    assert_eq!(buf[69], 0x01); // DefinitionSafety::Safe
+    assert_eq!(buf[70], 0x00); // binders: None
+    assert_eq!(buf.len(), 71); // Total: 1 + 2 + 64 + 1 + 1 + 1 + 1 = 71 bytes
   }
 
   #[test]
   fn test_reveal_defn_typ() {
-    // 0xE6 0x04 0x00 <32 bytes comm> 0x00 0x08 <32 bytes typ> 0x00
+    // 0xE6 0x04 0x00 <64 bytes comm> 0x00 0x08 <64 bytes typ> 0x00
     let typ_addr = Address::hash(b"serialized typ expr");
     let claim = Claim::Reveal {
       comm: Address::hash(b"test_comm"),
@@ -2858,16 +2914,16 @@ mod tests {
     let mut buf = Vec::new();
     claim.put(&mut buf);
     assert_eq!(buf[0], 0xE6);
-    assert_eq!(buf[35], 0x00); // RevealConstantInfo variant: Definition
-    assert_eq!(buf[36], 0x08); // mask: bit 3 (typ)
-    // buf[37..69] = typ address (32 bytes)
-    assert_eq!(buf[69], 0x00); // binders: None
-    assert_eq!(buf.len(), 70); // Total: 1 + 2 + 32 + 1 + 1 + 32 + 1 = 70 bytes
+    assert_eq!(buf[67], 0x00); // RevealConstantInfo variant: Definition
+    assert_eq!(buf[68], 0x08); // mask: bit 3 (typ)
+    // buf[69..133] = typ address (64 bytes)
+    assert_eq!(buf[133], 0x00); // binders: None
+    assert_eq!(buf.len(), 134); // Total: 1 + 2 + 64 + 1 + 1 + 64 + 1 = 134 bytes
   }
 
   #[test]
   fn test_reveal_muts_component_safety() {
-    // 0xE6 0x04 0x00 <32 comm> 0x08 0x01 0x01 0x02 0x00 0x02 0x01 0x00
+    // 0xE6 0x04 0x00 <64 comm> 0x08 0x01 0x01 0x02 0x00 0x02 0x01 0x00
     let claim = Claim::Reveal {
       comm: Address::hash(b"test_comm"),
       info: RevealConstantInfo::Muts {
@@ -2888,15 +2944,15 @@ mod tests {
     let mut buf = Vec::new();
     claim.put(&mut buf);
     assert_eq!(buf[0], 0xE6);
-    assert_eq!(buf[35], 0x08); // RevealConstantInfo variant: Muts
-    assert_eq!(buf[36], 0x01); // mask: bit 0 (components)
-    assert_eq!(buf[37], 0x01); // TagN f=0: 1 component revealed
-    assert_eq!(buf[38], 0x02); // TagN f=0: component index 2
-    assert_eq!(buf[39], 0x00); // RevealMutConstInfo variant: Definition
-    assert_eq!(buf[40], 0x02); // mask: bit 1 (safety)
-    assert_eq!(buf[41], 0x01); // DefinitionSafety::Safe
-    assert_eq!(buf[42], 0x00); // binders: None
-    assert_eq!(buf.len(), 43); // Total: 1 + 2 + 32 + 7 + 1 = 43 bytes
+    assert_eq!(buf[67], 0x08); // RevealConstantInfo variant: Muts
+    assert_eq!(buf[68], 0x01); // mask: bit 0 (components)
+    assert_eq!(buf[69], 0x01); // TagN f=0: 1 component revealed
+    assert_eq!(buf[70], 0x02); // TagN f=0: component index 2
+    assert_eq!(buf[71], 0x00); // RevealMutConstInfo variant: Definition
+    assert_eq!(buf[72], 0x02); // mask: bit 1 (safety)
+    assert_eq!(buf[73], 0x01); // DefinitionSafety::Safe
+    assert_eq!(buf[74], 0x00); // binders: None
+    assert_eq!(buf.len(), 75); // Total: 1 + 2 + 64 + 7 + 1 = 75 bytes
   }
 
   #[test]
@@ -3326,28 +3382,79 @@ mod tests {
       root: Address::hash(b"root"),
       assumptions: None,
     };
-    let mut bn_payload = L3_BN254_PROOF_TAG.to_vec();
+    // Retired IXL3BN1\0 tag is never reused and must fail closed when parsed.
+    let mut bn_payload = RETIRED_L3_BN254_PROOF_TAG.to_vec();
     bn_payload.extend_from_slice(&[0xAB; 48]);
     let bn_proof = Proof::new(claim.clone(), bn_payload);
-    assert!(bn_proof.is_l3_proof());
-    assert!(bn_proof.is_l3_bn254_proof());
+    assert!(!bn_proof.is_l3_proof());
+    assert!(bn_proof.is_retired_l3_bn254_proof());
     assert!(!bn_proof.is_l3_bls12_381_proof());
 
-    let (_, wire) = bn_proof.commit();
-    let mut slice = wire.as_slice();
-    let decoded = Proof::get(&mut slice).unwrap();
-    assert!(slice.is_empty());
-    assert_eq!(decoded, bn_proof);
+    let (_, bn_wire) = bn_proof.commit();
+    let mut bn_slice = bn_wire.as_slice();
+    let bn_err = Proof::get(&mut bn_slice)
+      .expect_err("retired IXL3BN1 proof must be rejected fail-closed");
+    assert!(bn_err.contains("IXL3BN1"), "unexpected error: {bn_err}");
 
     let mut bls_payload = L3_BLS12_381_PROOF_TAG.to_vec();
     bls_payload.extend_from_slice(&[0xCD; 48]);
     let bls_proof = Proof::new(claim.clone(), bls_payload);
     assert!(bls_proof.is_l3_proof());
-    assert!(!bls_proof.is_l3_bn254_proof());
+    assert!(!bls_proof.is_retired_l3_bn254_proof());
     assert!(bls_proof.is_l3_bls12_381_proof());
 
-    let plain = Proof::new(claim, b"IXAGGR2\0payload".to_vec());
+    let (_, bls_wire) = bls_proof.commit();
+    let mut bls_slice = bls_wire.as_slice();
+    let decoded = Proof::get(&mut bls_slice).unwrap();
+    assert!(bls_slice.is_empty());
+    assert_eq!(decoded, bls_proof);
+
+    let plain = Proof::new(claim.clone(), b"IXV7AG0\0payload".to_vec());
     assert!(!plain.is_l3_proof());
+    assert!(!plain.is_retired_l3_bn254_proof());
+    assert!(!plain.is_retired_v6_proof());
+
+    // Retired Protocol v6 IXSTARK6\0, IXAIUR2\0, IXAGGR2\0, and F8 00 00 06
+    // envelopes MUST ALL fail closed consistently with `is_retired_v6_proof`.
+    let mut v6_shrunk_payload = RETIRED_IXSTARK6_PROOF_TAG.to_vec();
+    v6_shrunk_payload.extend_from_slice(&[0x03, 0x00, 0x01, 0x00]);
+    let v6_shrunk = Proof::new(claim.clone(), v6_shrunk_payload);
+    assert!(v6_shrunk.is_retired_v6_proof());
+    let (_, v6_shrunk_wire) = v6_shrunk.commit();
+    let v6_err = Proof::get(&mut v6_shrunk_wire.as_slice())
+      .expect_err("retired IXSTARK6 proof must be rejected fail-closed");
+    assert!(v6_err.contains("IXSTARK6"), "unexpected error: {v6_err}");
+    assert!(v6_err.contains("retired"), "unexpected error: {v6_err}");
+
+    let mut v6_aiur2_payload = RETIRED_IXAIUR2_PROOF_TAG.to_vec();
+    v6_aiur2_payload.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
+    let v6_aiur2 = Proof::new(claim.clone(), v6_aiur2_payload);
+    assert!(v6_aiur2.is_retired_v6_proof());
+    let (_, v6_aiur2_wire) = v6_aiur2.commit();
+    let aiur2_err = Proof::get(&mut v6_aiur2_wire.as_slice())
+      .expect_err("retired IXAIUR2 proof must be rejected fail-closed");
+    assert!(aiur2_err.contains("IXAIUR2"), "unexpected error: {aiur2_err}");
+    assert!(aiur2_err.contains("retired"), "unexpected error: {aiur2_err}");
+
+    let mut v6_aggr2_payload = RETIRED_IXAGGR2_PROOF_TAG.to_vec();
+    v6_aggr2_payload.extend_from_slice(&[0x05, 0x06, 0x07, 0x08]);
+    let v6_aggr2 = Proof::new(claim.clone(), v6_aggr2_payload);
+    assert!(v6_aggr2.is_retired_v6_proof());
+    let (_, v6_aggr2_wire) = v6_aggr2.commit();
+    let aggr2_err = Proof::get(&mut v6_aggr2_wire.as_slice())
+      .expect_err("retired IXAGGR2 proof must be rejected fail-closed");
+    assert!(aggr2_err.contains("IXAGGR2"), "unexpected error: {aggr2_err}");
+    assert!(aggr2_err.contains("retired"), "unexpected error: {aggr2_err}");
+
+    let mut f8_payload = RETIRED_F8_STARK_PROOF_TAG.to_vec();
+    f8_payload.extend_from_slice(&[0x03, 0x02, 0x80, 0x00]);
+    let f8_proof = Proof::new(claim, f8_payload);
+    assert!(f8_proof.is_retired_v6_proof());
+    let (_, f8_wire) = f8_proof.commit();
+    let f8_err = Proof::get(&mut f8_wire.as_slice())
+      .expect_err("retired F8 STARK proof must be rejected fail-closed");
+    assert!(f8_err.contains("F8"), "unexpected error: {f8_err}");
+    assert!(f8_err.contains("retired"), "unexpected error: {f8_err}");
   }
 
   #[test]

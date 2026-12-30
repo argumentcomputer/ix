@@ -50,7 +50,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact Ix.Cert.MultiStark.OuterCompiled
 open Ix.Cert.MultiStark.Ep1Claim

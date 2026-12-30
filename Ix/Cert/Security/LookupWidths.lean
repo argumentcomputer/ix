@@ -7,7 +7,7 @@ and the raw integer balance proof in `GuardedArity`. -/
 
 namespace Ix.Cert.Security
 
-open CertiFri.P3 CertiFri.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
 
 /-- Key-only check. For example, a cutoff of 79 and width 140 admits
 lookup arities 3 through 79 and 140, including dynamic channel tags. -/

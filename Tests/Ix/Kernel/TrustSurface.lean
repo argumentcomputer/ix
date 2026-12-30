@@ -314,14 +314,14 @@ def bypassTokens : List String := ["skipKernelTC", "addDeclWithoutChecking", "ad
 
 /-- The certified libraries the kernel-bypass scan covers. -/
 def bypassDirs : Array System.FilePath :=
-  #["IxCK", "Ix", "IxVM_A_Refinement", "IxSharingVerify", "Aiur/Aiur", "IxVM_A/IxVM_A",
+  #["IxCK", "Ix", "IxVM_A_Refinement", "Aiur/Aiur", "IxVM_A/IxVM_A",
     "MultiStark/MultiStark", "Models/SetTheory/IxSetTheoryModel",
     "IxCC/IxCC", "IxCC/IxCCGrounding", "IxCC/IxCCCorrect",
     "IxCCAiur", "Models/KernelBridge"]
 
 /-- Library root files the kernel-bypass scan covers besides `bypassDirs`. -/
 def bypassRootFiles : Array String :=
-  #["Ix.lean", "IxSharingVerify.lean", "FormalAiurKeys.lean", "FormalCodegen.lean",
+  #["Ix.lean", "FormalAiurKeys.lean", "FormalCodegen.lean",
     "Aiur/Aiur.lean", "IxVM_A/IxVM_A.lean", "MultiStark/MultiStark.lean",
     "Models/SetTheory/IxSetTheoryModel.lean",
     "IxCC/IxCC.lean", "IxCC/IxCCGrounding.lean", "IxCC/IxCCCorrect.lean",
@@ -390,7 +390,6 @@ def allow : List (String × List String) := [
   ("Ix/Cert/TableAdmissionCore.lean", ["ofReduceBool", "trustCompiler"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),
   ("Ix/Cert/Aggr/CoverageProof.lean", ["sorryAx"]),
-  ("Ix/Address/Admission.lean", ["implemented_by"]),
   ("Ix/Cert/ProgramBridge/DynMemsegSplit.lean", ["addDecl"]),
   ("Ix/Cert/ProgramBridge/DynMemsegDerived.lean", ["addDecl"]),
   ("Ix/KernelDisplay/Peek.lean", ["unsafe", "unsafeCast"])]

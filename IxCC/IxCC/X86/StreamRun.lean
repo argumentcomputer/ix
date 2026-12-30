@@ -11,19 +11,22 @@ attribute [local simp] pure Except.pure Functor.map Except.map bind Except.bind
 
 def CallFree (program : Program) : Prop :=
   ∀ (blockIndex : Nat) (block : Block), program.blocks[blockIndex]? = some block →
-    ∀ (index : Nat) (instruction : Instr), block.instructions[index]? = some instruction →
-      Encode.linearInstruction instruction = true
+    (∀ (index : Nat) (instruction : Instr), block.instructions[index]? = some instruction →
+      Encode.linearInstruction instruction = true) ∧
+    block.terminator.isStandard = true
 
 def callFree (program : Program) : Bool :=
-  program.blocks.all (fun block => block.instructions.all Encode.linearInstruction)
+  program.blocks.all (fun block => block.instructions.all Encode.linearInstruction && block.terminator.isStandard)
 
 theorem callFree_sound {program : Program} (accepted : callFree program = true) : CallFree program := by
-  intro blockIndex block found index instruction foundInstruction
+  intro blockIndex block found
   obtain ⟨blockBound, blockEqual⟩ := Array.getElem?_eq_some_iff.mp found
-  obtain ⟨indexBound, instructionEqual⟩ := Array.getElem?_eq_some_iff.mp foundInstruction
   have row := Array.all_eq_true.mp accepted blockIndex blockBound
   rw [blockEqual] at row
-  have cell := Array.all_eq_true.mp row index indexBound
+  simp only [Bool.and_eq_true] at row
+  refine ⟨fun index instruction foundInstruction => ?_, row.2⟩
+  obtain ⟨indexBound, instructionEqual⟩ := Array.getElem?_eq_some_iff.mp foundInstruction
+  have cell := Array.all_eq_true.mp row.1 index indexBound
   simpa [instructionEqual] using cell
 
 @[simp] theorem advance_returns (machine : Machine) (core : Core) :
@@ -79,12 +82,15 @@ theorem linear_progress {checked : Checked} {output : Encode.Output} {externals 
           rw [agreement] at nextRunning
           contradiction
       | decode rip => simp [evaluated, LinearResult] at agreement
+      | reservedMxcsr _ => simp [evaluated, LinearResult] at agreement
+      | unaligned64 _ => simp [evaluated, LinearResult] at agreement
 
 theorem control_progress {checked : Checked} {output : Encode.Output} {externals : ExternalTargets}
     (valid : Valid checked.program output externals) (runtime : Runtime) (machine : Machine)
     (base : Word) (state : ByteEval.State) (related : RunningAt checked.program base machine state)
     {block : Block} (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
     (position : machine.pc.offset.toNat = block.instructions.size)
+    (std : block.terminator.isStandard = true)
     (nextRunning : (step runtime checked machine).status = .running) :
     ∃ count after, 0 < count ∧ count ≤ 3 ∧ ByteEval.run output.text base count state = .ok after ∧
       RunningAt checked.program base (step runtime checked machine) after := by
@@ -97,6 +103,7 @@ theorem control_progress {checked : Checked} {output : Encode.Output} {externals
   cases term : block.terminator with
   | ret =>
       simp [sourceStep, term, executeTerminator, related.returns] at nextRunning
+  | externBlob _ => simp [term, Terminator.isStandard] at std
   | jump target | tailCall target =>
       rw [term] at accepted bound
       change targets _ _ _ .jump 5 target = true at accepted
@@ -148,13 +155,13 @@ theorem running_progress {checked : Checked} {output : Encode.Output} {externals
   cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
   | some instruction =>
       obtain ⟨after, evaluated, next⟩ := linear_progress valid runtime machine base state related found
-        foundInstruction (free _ _ found _ _ foundInstruction) nextRunning
+        foundInstruction ((free _ _ found).1 _ _ foundInstruction) nextRunning
       exact ⟨1, after, by decide, by decide, by simp [ByteEval.run, evaluated], next⟩
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction
         omega
-      exact control_progress valid runtime machine base state related found position nextRunning
+      exact control_progress valid runtime machine base state related found position (free _ _ found).2 nextRunning
 
 theorem halting_ret {checked : Checked} {output : Encode.Output} {externals : ExternalTargets}
     (valid : Valid checked.program output externals) (free : CallFree checked.program)
@@ -168,7 +175,7 @@ theorem halting_ret {checked : Checked} {output : Encode.Output} {externals : Ex
   cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
   | some instruction =>
       have agreement := linear_step valid runtime machine related.running base state.rip state.flags
-        related.pc found foundInstruction (free _ _ found _ _ foundInstruction)
+        related.pc found foundInstruction ((free _ _ found).1 _ _ foundInstruction)
       cases evaluated : ByteEval.step output.text base ⟨machine.core, state.rip, state.flags⟩ with
       | ok after => simp only [evaluated, LinearResult] at agreement; rw [agreement.2.1] at halted; contradiction
       | error fault =>
@@ -178,6 +185,8 @@ theorem halting_ret {checked : Checked} {output : Encode.Output} {externals : Ex
               rw [agreement] at halted
               contradiction
           | decode rip => simp [evaluated, LinearResult] at agreement
+          | reservedMxcsr _ => simp [evaluated, LinearResult] at agreement
+          | unaligned64 _ => simp [evaluated, LinearResult] at agreement
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction
@@ -188,6 +197,7 @@ theorem halting_ret {checked : Checked} {output : Encode.Output} {externals : Ex
         unfold Machine.goto
         split <;> simp [Machine.trap, related.running]
       cases term : block.terminator with
+      | externBlob _ => have := (free _ _ found).2; simp [term, Terminator.isStandard] at this
       | ret =>
           constructor
           · simp [sourceStep, term, executeTerminator, related.returns]

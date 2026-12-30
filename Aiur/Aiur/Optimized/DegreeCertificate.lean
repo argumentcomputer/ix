@@ -274,7 +274,7 @@ theorem definition_sound (checked : CertificateWith allowed source target defini
       (source.activation definition.1).denote assignment ≠ 0 →
       assignment id = (replacement values id).denote assignment := by
     induction id using Nat.strong_induction_on with
-    | h id ih =>
+    | ind id ih =>
       intro definition member same active
       obtain ⟨support, earlier, expansion, equation, present, owner, polynomial⟩ :=
         checked.2.2.2.2.2.2.2.1 definition member

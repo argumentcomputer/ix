@@ -58,6 +58,9 @@ def verboseFlag (description : String := "Print verbose diagnostic output.") : C
 def jsonFlag (description : String := "Print machine-readable JSON to stdout.") : Cli.Flag :=
   boolFlag "json" description
 
+def ixonFlag (description : String := "Emit canonical IxON ToolReport (E9 0F 00 06) to stdout.") : Cli.Flag :=
+  boolFlag "ixon" description
+
 /-- Benchmark row file output flags (distinct from `--json`, which prints to stdout). -/
 def benchOutFlags : Array Cli.Flag := #[
   strFlag "bench-out" "Write one `Ix.Benchmark.Results` JSON row to this file.",
@@ -86,7 +89,7 @@ def ixvmBackendFlags : Array Cli.Flag := #[
   strFlag "ixvm-compiled-pin" "Explicit `ixcc-aiur-pin/1` JSON pin file (default: `<--ixvm-compiled>.pin.json`).",
   strFlag "ixvm-compiled-pin-digest" "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes.",
   strFlag "ixvm-compiled-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C `.ixa` bytes.",
-  strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Protocol v6 verifying key.",
+  strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Pure Protocol v7 verifying key.",
   natFlag "ixvm-compiled-entry" "Pin the compiled IxVM-C entry function index."
 ]
 
@@ -102,8 +105,8 @@ def frontendArtifactFlags : Array Cli.Flag := #[
   strFlag "frontend-pin" "Explicit `ixcc-aiur-pin/1` JSON provenance pin for a certified frontend artifact (default: `<--frontend-artifact>.pin.json`).",
   strFlag "frontend-pin-digest" "Pin the 64-hex BLAKE3 digest of `--frontend-pin` bytes.",
   strFlag "frontend-digest" "Pin the 64-hex BLAKE3 digest of `--frontend-artifact` bytes.",
-  strFlag "frontend-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 frontend verifying key (file or 64-hex store address).",
-  strFlag "frontend-vk-digest" "Pin the 64-hex BLAKE3 digest of the frontend Protocol v6 verifying key.",
+  strFlag "frontend-vk" "Pure-Lean zero-FFI verification using raw Pure Protocol v7 frontend verifying key (file or 64-hex store address).",
+  strFlag "frontend-vk-digest" "Pin the 64-hex BLAKE3 digest of the frontend Pure Protocol v7 verifying key.",
   natFlag "frontend-entry" "Pin the frontend entry function index (`IxVM::verify_claim`).",
   strFlag "frontend-circuit" "Explicit certified frontend circuit selector: `parse`, `elab-stx`, `elab`, or `ixon-lite` (auto-selected from claim if omitted)."
 ]
@@ -112,7 +115,7 @@ def frontendArtifactFlags : Array Cli.Flag := #[
 def aggrBackendFlags : Array Cli.Flag := #[
   strFlag "aggr-artifact" "Explicit formal aggregation `.ixa` artifact path.",
   strFlag "aggr-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aggr-artifact`.",
-  strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKey, default when `aggregation-c` / `aggregation-a` is pinned) or `dynamic` (dynamic `MultiStark::ix_aggr`)."
+  strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKeyV7, default when `aggregation-v7-c` / `aggregation-v7-a` is pinned) or `dynamic` (dynamic `MultiStark::ix_aggr_v7`)."
 ]
 
 /-- Shared recursive verifier artifact override flags (`prove env`, `compress`, `verify`, `dev codegen`). -/
@@ -125,16 +128,16 @@ def verifierArtifactFlags : Array Cli.Flag := #[
 def outerVerifyFlags : Array Cli.Flag := #[
   strFlag "outer-vk" "DEV ONLY: explicit compact outer verifying key file or 64-hex store address for custom `lean-tiling2-v1` chains.",
   strFlag "outer-vk-digest" "DEV ONLY: pin the 64-hex BLAKE3 digest of `--outer-vk` bytes.",
-  strFlag "outer-meta" "DEV ONLY: explicit outer metadata JSON file or 64-hex store address for custom `lean-tiling2-v1` chains.",
+  strFlag "outer-meta" "DEV ONLY: explicit outer metadata IxON ArtifactPin (E9 12 00 06) or legacy JSON file, or 64-hex store address, for custom `lean-tiling2-v1` chains.",
   strFlag "outer-meta-digest" "DEV ONLY: pin the 64-hex BLAKE3 digest of `--outer-meta` bytes."
 ]
 
 /-- Shared Endpoint 1 STARK compression flags (`compress` and `prove env --compress`). -/
 def ep1CompressFlags : Array Cli.Flag := #[
-  strFlag "mode" "Endpoint 1 STARK mode: `stark` (default, transparent Protocol v6) or `stark-zk` (hiding Protocol v6-zk).",
-  strFlag "profile" "Outer FRI profile: `compact` (default: q=55/qpow=30 at lb=4; q=44/qpow=30 at lb=5), `balanced` (q=58/qpow=28; lb=5 q=45/qpow=28), or `fast` (q=62/qpow=24; lb=5 q=47/qpow=24).",
-  natFlag "hops" "Endpoint 1 shrinking hop count (default: 1 for fast ~5 MiB 1-hop `compiled-trace-v1`; pass 4 or `--tiling2-bundle` / IX_TILING2_BUNDLE_DIR for < 500 KiB multi-hop `lean-tiling2-v1`).",
-  strFlag "tiling2-bundle" "Directory containing a `lean-tiling2-v1` multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and selects multi-hop shrinking).",
+  strFlag "mode" "Endpoint 1 Pure Protocol v7 + Option D2 CertiWHIR mode: `stark` (default, transparent `F9 04`, < 512,000 B / < 500 KiB) or `stark-zk` (ZOOK MSB ZK `F9 05`, < 560,000 B / < 550 KiB, Option D2 m=23).",
+  strFlag "profile" "Outer CertiWHIR / FRI profile: `compact` (default, CDHZ25), `balanced` (CDHZ25), or `fast` (v7-J).",
+  natFlag "hops" "Endpoint 1 shrinking hop count (default: 1; Option D2 CertiWHIR produces < 512,000 B / < 500 KiB transparent `F9 04` or < 560,000 B / < 550 KiB m=23 ZK `F9 05`).",
+  strFlag "tiling2-bundle" "Optional Hop 2.5 narrow-tiling / multi-hop bundle directory (`bundle.json`).",
   strFlag "spill-dir" "Directory for disk-backed outer LDE spilling (overrides IX_SHRINK_SPILL_DIR; `none` disables).",
   natFlag "gpu-device" "CUDA device index (requires a CUDA build)."
 ]
@@ -164,21 +167,20 @@ def claimPolicyDevDynamicFlags : Array Cli.Flag := #[
   strArrayFlag "allow-linked-circuit" "DEV ONLY: allowlist entry `VK:ENTRY[:ixonAddrPair]:TARGET:CERT:EVAL` for Mode-3a linked claims."
 ]
 
-/-- Legacy BN254 / BLS12-381 pairing flags — confined strictly to `ix legacy`. -/
+/-- Legacy BLS12-381 pairing flags — confined strictly to `ix legacy` (BN254/EP3 removed in Ix 0.6.0). -/
 def legacyPairingFlags : Array Cli.Flag := #[
   strFlag "aiur-stages" "Legacy `ix-aiur-stages-v1` manifest path.",
   strFlag "aiur-stages-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-stages` manifest bytes.",
-  strFlag "aiur-chain" "Legacy GL-to-BN chain manifest path.",
+  strFlag "aiur-chain" "Retired legacy pairing chain manifest path.",
   strFlag "aiur-chain-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-chain` manifest bytes.",
-  strFlag "aiur-gl" "Legacy CompressGL compiler artifact path.",
+  strFlag "aiur-gl" "Retired legacy CompressGL compiler artifact path.",
   strFlag "aiur-gl-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-gl` bytes.",
-  strFlag "aiur-kzg-key" "Legacy CompressGL KZG verifier key path.",
+  strFlag "aiur-kzg-key" "Retired legacy CompressGL KZG verifier key path.",
   strFlag "aiur-kzg-key-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-kzg-key` bytes.",
-  natFlag "aiur-max-log-height" "Legacy CompressGL max log height (default 24, range 1..28).",
-  natFlag "aiur-quotient-degree" "Legacy CompressGL quotient degree (default 2).",
+  natFlag "aiur-max-log-height" "Retired legacy CompressGL max log height (default 24, range 1..28).",
+  natFlag "aiur-quotient-degree" "Retired legacy CompressGL quotient degree (default 2).",
   boolFlag "dev-srs" "Use known-trapdoor development KZG SRS (not production-secure).",
-  strFlag "curve" "Legacy pairing curve: `bn254` (default) or `bls12-381`.",
-  boolFlag "bn254" "Shorthand for `--curve bn254`.",
+  strFlag "curve" "Legacy pairing curve: `bls12-381` (default; BN254/EP3 was removed in Ix 0.6.0).",
   boolFlag "bls12-381" "Shorthand for `--curve bls12-381`."
 ]
 

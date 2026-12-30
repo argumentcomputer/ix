@@ -179,48 +179,7 @@ instance : Serialize Univ where
   put := putUniv
   get := getUniv
 
-/-! Elaboration-time roundtrip and canonicity checks. -/
-
-private def univRoundtrips (u : Univ) : Bool :=
-  match (de (ser u) : Except String Univ) with
-  | .ok u' => u' == u
-  | .error _ => false
-
-#guard univRoundtrips .zero
-#guard univRoundtrips (.succ (.succ .zero))
-#guard univRoundtrips (.succ (.max (.var 0) (.var 1)))
-#guard univRoundtrips (.max (.var 0) (.succ (.var 1)))
-#guard univRoundtrips (.imax .zero (.var 40))
-
-private def chunkedSucc : Univ :=
-  Univ.addSucc (maxSuccExpansion + 1) .zero
-
--- The boundary is canonical: one full chunk, then a final run of one.
-#guard ser chunkedSucc == ByteArray.mk #[0x21, 0x00, 0x10, 0x01, 0x00]
-#guard univRoundtrips chunkedSucc
-
-private def univRejects (bytes : Array UInt8) : Bool :=
-  match (de (ByteArray.mk bytes) : Except String Univ) with
-  | .ok _ => false
-  | .error _ => true
-
--- succ(size 1) over a base that is itself an encoded succ: non-canonical
-#guard univRejects #[0x01, 0x01, 0x00]
-
--- max/imax with a nonzero size field: non-canonical (the encoder always
--- writes 0; accepting other sizes would split one value across addresses)
-#guard univRejects #[0x41, 0x00, 0x00]        -- max, small-form size 1
-#guard univRejects #[0x81, 0x00, 0x00]        -- imax, small-form size 1
-#guard univRejects #[0x60, 0x20, 0x00, 0x00]  -- max, large-form size 32
-
-private def oversizedSucc : ByteArray := runPut do
-  putTag2 ⟨Univ.FLAG_ZERO_SUCC, (maxSuccExpansion + 1).toUInt64⟩
-  putTag2 ⟨Univ.FLAG_ZERO_SUCC, 0⟩
-
--- The RLE count is rejected before allocating any successor nodes.
-#guard (match (de oversizedSucc : Except String Univ) with
-  | .error msg => msg == s!"getUniv: succ expansion {maxSuccExpansion + 1} exceeds limit {maxSuccExpansion}"
-  | .ok _ => false)
+/-! Roundtrip and canonicity checks live in `IxCCTests.ProdGuards` (`tests-guards`). -/
 
 namespace UnivLaws
 

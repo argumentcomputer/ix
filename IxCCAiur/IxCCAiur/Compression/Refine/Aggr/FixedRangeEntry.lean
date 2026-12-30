@@ -1,14 +1,13 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedDispatch
 import IxCCAiur.Compression.Refine.Aggr.FixedKeyDigest
-import IxCCAiur.Compression.Refine.Aggr.ShapesPreimage
+import IxCCAiur.Compression.Refine.Aggr.B2M16Refines
 import IxCCAiur.Compression.Refine.Range.ParseRange
 
-/-! # Fixed aggregation range controllers
+/-! # Fixed 64-byte `B2M16` aggregation range controllers
 
 A range join verifies two recursive children, the root verifies one
 recursive child and checks a fixed preamble, and a range leaf consumes
-the shard proofs directly.
--/
+the shard proofs directly. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
@@ -20,7 +19,7 @@ run_cmd do
   let names := ["Aggregation::aggr_child_range", "Aggregation::aggr_output_range",
     "Aggregation::aggr_range_leaf", "Aggregation::aggr_range_join", "Aggregation::aggr_range_root"]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => names.contains f.name
   unless selected.length == names.length do throwError "missing fixed range function"
@@ -44,15 +43,18 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open StarkWire CompressWrapPure AggregatePure WireBridge Refine.Lenient
 open CompressWrapSpec RecursionEntryPure Refine.StarkVerifier
+open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 AllowedParams64 b2m16Addr b2m16KeyDigest
+  pack_hash_b2m16_spec parseRange64)
 open Refine.EndToEnd.CompiledIxVMOuterAggrExtract
 open Refine.EndToEnd.CompiledIxVMAggrExtract
-open Refine.EndToEnd.CompiledIxVMAggrExecution (ChildResult)
+open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open FixedDispatch (matchesFunction lookup_of_match)
 open MultiStarkSource.Transfer
 open private reachable from IxCCAiur.Compression.Refine.StarkVerifier.FixedSource
 
 private def helpers := ["Aggregation::aggr_load_preimage", "Aggregation::aggr_parse_range",
-  "StarkIO::read_byte_stream", "Blake3::hash", "Blake3::pack_digest"]
+  "StarkIO::read_byte_stream", "B2M16::hash", "B2M16::pack_digest"]
 
 def check (s : Source F) : Bool :=
   matchesFunction s "Aggregation::aggr_child_range" Code.Aggregation.aggr_child_range &&
@@ -63,7 +65,7 @@ def check (s : Source F) : Bool :=
   sharedCalls s MultiStarkSource.Aggregate.source (helpers ++ reachable helpers) &&
   FixedDispatch.check s && FixedClaims.check s && StarkVerifier.FixedSource.check s
 
-variable {s : Source F} {ap : AllowedParams} {ad : Digest32Words}
+variable {s : Source F} {ap : AllowedParams64} {ad : Digest32Words}
   {h t : Heap F} {r od : SourceValue F} {cs : List (Call F)}
 
 private theorem shared {name : String} {args : List (SourceValue F)}
@@ -72,20 +74,14 @@ private theorem shared {name : String} {args : List (SourceValue F)}
   simp only [check, Bool.and_eq_true] at ok
   exact obs_of_sharedCalls ok.1.1.1.2 (List.mem_append_left _ mem) ob
 
-private theorem address : Refine.Range.ReadAddressLeaf := by
-  intro l v out a b calls stream obs
-  obtain ⟨ext, _, x, bs, d, rest, rd, val, rep, next, _⟩ :=
-    Refine.Aggregation.read_address_refines stream obs
-  exact ⟨ext, _, bs, d, rest, rd, val, rep, next⟩
-
-/-- A range statement names its batch and both endpoints and carries
+/-- A 64-byte `B2M16` range statement names its batch and both endpoints and carries
 the extension-field residual recovered by the parser. -/
 def Statement (digest : SourceValue F) (t : Heap F) (out : SourceValue F) : Prop :=
-  ∃ bs : List UInt8, bs.length ≤ 8 * callBound + 7 ∧ digest = wordsV (keyDigest bs) ∧
-    (aggrParseRange (ofBytes bs)).ok = 1 ∧ ∃ dv,
-    let p := aggrParseRange (ofBytes bs)
+  ∃ bs : List UInt8, bs.length ≤ 8 * callBound + 7 ∧ digest = wordsV (b2m16KeyDigest bs) ∧
+    (parseRange64 (ofBytes bs)).ok = 1 ∧ ∃ dv,
+    let p := parseRange64 (ofBytes bs)
     out = .tuple [dv, u64V p.lo, u64V p.hi, extV p.residual] ∧
-    Refine.Aggregation.RepAddr t p.batchDigest dv
+    RepAddr64 t p.batchDigest dv
 
 private theorem preimage {digest v : SourceValue F} {m : Heap F} {ds : List (Call F)}
     (ok : check s = true)
@@ -97,9 +93,8 @@ private theorem preimage {digest v : SourceValue F} {m : Heap F} {ds : List (Cal
       (shared ok load (by decide +kernel))
   obtain ⟨_, bs, len, hs⟩ := Refine.Outer.read_byte_stream_bounded stream
     (bound.mono fun _ hx => by simp [hx])
-  obtain ⟨ext, hv⟩ := Refine.Aggregation.pack_hash_spec hs (lt_of_le_of_lt len (by decide))
-    hash.erase pack.erase
-  obtain ⟨_, parsed, rest⟩ := Refine.Range.aggr_parse_range_refines address
+  obtain ⟨ext, hv⟩ := pack_hash_b2m16_spec (lt_of_le_of_lt len (by decide)) hs hash pack
+  obtain ⟨_, parsed, rest⟩ := Refine.Range.aggr_parse_range_refines Refine.Range.readAddressLeaf64
     (s := ofBytes bs) ⟨bs, rfl, MultiStarkSource.Aggregate.Sample.stream_mono ext hs⟩
     (shared ok parse (by decide +kernel))
   exact ⟨bs, len, eq.symm.trans hv, parsed, rest⟩
@@ -115,33 +110,29 @@ theorem output (ok : check s = true)
   obtain ⟨_, bs, len, hs⟩ := Refine.Outer.read_byte_stream_bounded
     (shared ok stream (by decide +kernel))
     (bound.mono fun _ hx => by rw [trace]; simp [hx])
-  obtain ⟨ext, hv⟩ := Refine.Aggregation.pack_hash_spec hs (lt_of_le_of_lt len (by decide))
-    (shared ok hash (by decide +kernel)).erase (shared ok pack (by decide +kernel)).erase
-  obtain ⟨_, parsed, rest⟩ := Refine.Range.aggr_parse_range_refines address
+  obtain ⟨ext, hv⟩ := pack_hash_b2m16_spec (lt_of_le_of_lt len (by decide)) hs
+    (shared ok hash (by decide +kernel)) (shared ok pack (by decide +kernel))
+  obtain ⟨_, parsed, rest⟩ := Refine.Range.aggr_parse_range_refines Refine.Range.readAddressLeaf64
     (s := ofBytes bs) ⟨bs, rfl, MultiStarkSource.Aggregate.Sample.stream_mono ext hs⟩
     (shared ok parse (by decide +kernel))
   exact ⟨bs, len, eq.symm.trans hv, parsed, rest⟩
 
-/-- Exact recursive slot, bytes, and statement used by a range controller.
-The recursive verifier conclusion retains its two serialization caps. -/
-def Child (s : Source F) (ap : AllowedParams) (ad : Digest32Words) (key : SourceValue F)
+/-- Exact recursive slot, bytes, and statement used by a range controller. -/
+def Child (s : Source F) (ap : AllowedParams64) (ad : Digest32Words) (key : SourceValue F)
     (h t : Heap F) (r : SourceValue F) (cs : List (Call F)) : Prop :=
-  ∃ digest m calls, calls ⊆ cs ∧
+  ∃ digest dv da m calls, calls ⊆ cs ∧
     ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field 1, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-        natV ap.aggrIdx, wordsV ad] h (wordsV digest) m calls ∧
+      [.field 1, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h (wordsV digest) m calls ∧
     WordsCanon digest ∧ Statement (wordsV digest) t r ∧
-    ∃ kb cb pb : ByteArray, keyDigest kb.data.toList = ap.selfVkDigest ∧ cb.size = 160 ∧
+    ∃ kb cb pb : ByteArray, b2m16Addr kb.data.toList = ap.selfVkAddr ∧ cb.size = 160 ∧
       BoundClaim ap.aggrIdx (kb, cb, pb) ad digest ∧
-      aggrVerifyChildBytes 1 ap.ixvmVkDigest ap.selfVkDigest
-        (ofUInt8List kb.data.toList) (ofUInt8List cb.data.toList) (ofUInt8List pb.data.toList) = 1 ∧
-      (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → ChildResult ap ad (kb, cb, pb))
+      (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → checkChildKey kb 18 = true →
+        verifyBatchBytesPinnedWeak kb cb pb = true)
 
-theorem child {key : SourceValue F} (ok : check s = true)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+theorem child {dv da key : SourceValue F} (ok : check s = true)
+    (hda : RepAddr64 h ap.selfVkAddr da) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (ob : ObsFn s.world "Aggregation::aggr_child_range"
-      [key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-        natV ap.aggrIdx, wordsV ad] h r t cs)
+      [key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h r t cs)
     (args : FieldArgsBounded cs callBound) (sample : SampleBound 64 cs) :
     Child s ap ad key h t r cs := by
   have checked := ok
@@ -150,10 +141,10 @@ theorem child {key : SourceValue F} (ok : check s = true)
     (lookup_of_match checked.1.1.1.1.1.1.1.1) ob
   rename_i dispatch load parse trace
   obtain ⟨digest, rfl, dgOk, verified⟩ :=
-    FixedDispatch.recursive (ap := ap) checked.1.1.2 checked.2 checked.1.2 canon idx adOk
+    FixedDispatch.recursive (ap := ap) checked.1.1.2 checked.2 checked.1.2 hda idx adOk
       dispatch (args.mono fun _ hx => by rw [trace]; simp [hx])
       (sample.mono fun _ hx => by rw [trace]; simp [hx])
-  refine ⟨digest, _, _, ?_, dispatch, dgOk,
+  refine ⟨digest, dv, da, _, _, ?_, dispatch, dgOk,
     preimage ok load parse (args.mono fun _ hx => by rw [trace]; simp [hx]), verified⟩
   intro x hx; rw [trace]; simp [hx]
 
@@ -167,9 +158,9 @@ private theorem within {name : String} {args : List (SourceValue F)} {ds : List 
     (ob : ObsFn s.world name args h r t ds) (sub : ds ⊆ cs) :
     Within s cs name args h r t := ⟨_, sub, ob⟩
 
-/-- A join verifies both child slots and compares the two digests, the
-outer endpoints, the internal boundary and the sum of the residuals. -/
-def Join (s : Source F) (ap : AllowedParams) (ad : Digest32Words) (od : SourceValue F)
+/-- A join verifies both child slots and compares the two 64-byte addresses via
+`B2M16::address64_eq`, the outer endpoints, the internal boundary and the sum of residuals. -/
+def Join (s : Source F) (ap : AllowedParams64) (ad : Digest32Words) (od : SourceValue F)
     (h : Heap F) (r : SourceValue F) (t : Heap F) (cs : List (Call F)) : Prop :=
     r = .tuple [] ∧ ∃ a b c lc rc ld llo lhi lr rd rlo rhi rr d lo hi residual,
     Heap.Extends a b ∧ Heap.Extends b c ∧ lc ⊆ cs ∧ rc ⊆ cs ∧
@@ -177,8 +168,8 @@ def Join (s : Source F) (ap : AllowedParams) (ad : Digest32Words) (od : SourceVa
     Child s ap ad (.field 1) a b (.tuple [rd, rlo, rhi, rr]) rc ∧
     Statement od c (.tuple [d, lo, hi, residual]) ∧
     ∃ m1 m2 m3 m4 m5 m6 m7 m8 m9 middle low high sum,
-    Within s cs "Bytes::address_eq" [ld, rd] c (.field 1) m1 ∧
-    Within s cs "Bytes::address_eq" [d, ld] m1 (.field 1) m2 ∧
+    Within s cs "B2M16::address64_eq" [ld, rd] c (.field 1) m1 ∧
+    Within s cs "B2M16::address64_eq" [d, ld] m1 (.field 1) m2 ∧
     Within s cs "UInt64::to_field" [lhi] m2 middle m3 ∧
     Within s cs "UInt64::to_field" [rlo] m3 middle m4 ∧
     Within s cs "UInt64::to_field" [lo] m4 low m5 ∧
@@ -188,11 +179,10 @@ def Join (s : Source F) (ap : AllowedParams) (ad : Digest32Words) (od : SourceVa
     Within s cs "Pcs::eg3_add" [lr, rr] m8 sum m9 ∧
     Within s cs "Pcs::eg3_eq" [sum, residual] m9 (.field 1) t
 
-theorem join (ok : check s = true)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+theorem join {dv da : SourceValue F} (ok : check s = true)
+    (hda : RepAddr64 h ap.selfVkAddr da) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (ob : ObsFn s.world "Aggregation::aggr_range_join"
-      [wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-        natV ap.aggrIdx, wordsV ad, od] h r t cs)
+      [dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad, od] h r t cs)
     (args : FieldArgsBounded cs callBound) (sample : SampleBound 64 cs) :
     Join s ap ad od h r t cs := by
   unfold Join
@@ -208,8 +198,8 @@ theorem join (ok : check s = true)
   rw [a8] at e7
   rw [a10, ← fin] at e10
   refine ⟨ret, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, right.heap_extends, parent.heap_extends, ?_, ?_,
-    child ok canon idx adOk left (args.mono ?_) (sample.mono ?_),
-    child ok canon idx adOk right (args.mono ?_) (sample.mono ?_),
+    child ok hda idx adOk left (args.mono ?_) (sample.mono ?_),
+    child ok (hda.mono left.heap_extends) idx adOk right (args.mono ?_) (sample.mono ?_),
     output ok parent (args.mono ?_), _, _, _, _, _, _, _, _, _, _, _, _, _,
     within e1 ?_, within e2 ?_, within e3 ?_, within e4 ?_, within e5 ?_,
     within e6 ?_, within e7 ?_, within e8 ?_, within e9 ?_, within e10 ?_⟩
@@ -217,10 +207,8 @@ theorem join (ok : check s = true)
 
 open MultiStarkSource.Aggregate.Obs.Names
 
-/-- A leaf verifies a slice of the preamble. This is the actual range
-verifier invocation, including the two dropped lists, start, count and
-residual comparison. It is not an invocation of the recursive verifier. -/
-def Leaf (s : Source F) (vk expected : Digest32Words) (od r : SourceValue F)
+/-- A leaf verifies a slice of the preamble. -/
+def Leaf (s : Source F) (vk expected : Addr64) (od r : SourceValue F)
     (t : Heap F) (cs : List (Call F)) : Prop :=
     vk = expected ∧ r = .tuple [] ∧
     ∃ a b c d lo hi residual headers messages pinned z0 lch fch input,
@@ -243,11 +231,10 @@ def Leaf (s : Source F) (vk expected : Digest32Words) (od r : SourceValue F)
     evalBinOp .add pidx plen = .ok stop ∧
     Within s cs "Pcs::eg3_eq" [total, residual] m7 (.field 1) t
 
-theorem leaf {vk selfVk expected : Digest32Words}
+theorem leaf {vk expected : Addr64} {dv da : SourceValue F}
     (ok : check s = true) (pin : FixedKeyDigest.check s expected = true)
-    (canon : WordsCanon vk)
-    (ob : ObsFn s.world "Aggregation::aggr_range_leaf"
-      [wordsV vk, wordsV selfVk, od] h r t cs)
+    (hdv : RepAddr64 h vk dv)
+    (ob : ObsFn s.world "Aggregation::aggr_range_leaf" [dv, da, od] h r t cs)
     (args : FieldArgsBounded cs callBound) :
     Leaf s vk expected od r t cs := by
   unfold Leaf
@@ -261,7 +248,7 @@ theorem leaf {vk selfVk expected : Digest32Words}
   rw [aCount] at read
   rw [← aStop] at add
   rw [aEq, ← fin] at eq
-  refine ⟨FixedKeyDigest.eq_of_obs pin canon key, ret,
+  refine ⟨FixedKeyDigest.eq_of_obs pin hdv key, ret,
     _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     output ok parent (args.mono ?_), within preamble ?_, within challenge ?_,
     _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
@@ -269,14 +256,12 @@ theorem leaf {vk selfVk expected : Digest32Words}
     within dropH ?_, within dropP ?_, within verify ?_, add, within eq ?_⟩
   all_goals intro x hx; rw [trace]; simp only [List.mem_cons, List.mem_append, hx, true_or, or_true]
 
-/-- At the root the single recursive range names the batch preamble.
-Recover the policy checks, balance test and ten-word claim projection
-from that same preamble, with the exact outputs compared by the code. -/
-def Root (s : Source F) (ap : AllowedParams) (ad expected : Digest32Words)
+/-- At the root the single recursive range names the batch preamble. -/
+def Root (s : Source F) (ap : AllowedParams64) (ad : Digest32Words) (expected : Addr64)
     (od : SourceValue F) (h : Heap F) (r : SourceValue F) (t : Heap F) (cs : List (Call F)) : Prop :=
-    ap.ixvmVkDigest = expected ∧ ∃ a b c lc d lo hi residual headers messages pinned keyResult,
+    ap.ixvmVkAddr = expected ∧ ∃ a b c lc dv d lo hi residual headers messages pinned keyResult,
     lc ⊆ cs ∧ Child s ap ad (.field 0) h a (.tuple [d, lo, hi, residual]) lc ∧
-    Within s cs "FixedIxvmKey::assert_vk_digest" [wordsV ap.ixvmVkDigest] a keyResult b ∧
+    Within s cs "FixedIxvmKey::assert_vk_digest" [dv] a keyResult b ∧
     Within s cs "Aggregation::aggr_load_preamble" [.field 1, d, .field 1] b
       (.tuple [headers, messages, pinned]) c ∧
     ∃ m1 m2 m3 m4 m5 m6 m7 m8 m9 n,
@@ -302,12 +287,12 @@ def Root (s : Source F) (ap : AllowedParams) (ad expected : Digest32Words)
     Within s cs "Aggregation::aggr_claim_digest" [claim, .field 2] m17 digest m18 ∧
     Within s cs "Aggregation::aggr_assert_digest" [digest, od] m18 r t
 
-theorem root {expected : Digest32Words} (ok : check s = true)
-    (pin : FixedKeyDigest.check s expected = true) (vk : WordsCanon ap.ixvmVkDigest)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+theorem root {expected : Addr64} {dv da : SourceValue F} (ok : check s = true)
+    (pin : FixedKeyDigest.check s expected = true)
+    (hdv : RepAddr64 h ap.ixvmVkAddr dv) (hda : RepAddr64 h ap.selfVkAddr da)
+    (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (ob : ObsFn s.world "Aggregation::aggr_range_root"
-      [wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest, natV ap.verifyIdx,
-        natV ap.aggrIdx, wordsV ad, od] h r t cs)
+      [dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad, od] h r t cs)
     (args : FieldArgsBounded cs callBound) (sample : SampleBound 64 cs) :
     Root s ap ad expected od h r t cs := by
   unfold Root
@@ -329,8 +314,9 @@ theorem root {expected : Digest32Words} (ok : check s = true)
   rw [a15] at e15
   rw [a16] at e16
   rw [a17] at e17
-  refine ⟨FixedKeyDigest.eq_of_obs pin vk key, _, _, _, _, _, _, _, _, _, _, _, _, ?_,
-    child ok canon idx adOk left (args.mono ?_) (sample.mono ?_),
+  refine ⟨FixedKeyDigest.eq_of_obs pin (hdv.mono left.heap_extends) key,
+    _, _, _, _, dv, _, _, _, _, _, _, _, _, ?_,
+    child ok hda idx adOk left (args.mono ?_) (sample.mono ?_),
     within key ?_, within preamble ?_, _, _, _, _, _, _, _, _, _, _,
     within len ?_, within e2 ?_, within e3 ?_, within e4 ?_, within e5 ?_,
     within e6 ?_, within e7 ?_, within e8 ?_, within e9 ?_,

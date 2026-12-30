@@ -61,9 +61,10 @@ def addPushFast (dst a b : Array UInt64) (n m : Nat)
   else carryPushFast dst a m ha i c
 termination_by n - i
 
-/-- Single-pass addition of `a` and `b` (`b.size ≤ a.size`) into a pre-sized fresh array. -/
+/-- Single-pass addition of `a` and `b` (`b.size ≤ a.size`) into a fresh array via 4×-unrolled
+`Mpn.addPushFast4`. -/
 def addCorePush (a b : Array UInt64) (h : b.size ≤ a.size) : Array UInt64 :=
-  addPushFast (Array.emptyWithCapacity (a.size + 1)) a b b.size a.size h (Nat.le_refl _) (Nat.le_refl _) 0 0
+  Mpn.addPushFast4 (Array.emptyWithCapacity (a.size + 1)) a b b.size a.size h (Nat.le_refl _) (Nat.le_refl _) 0 0
 
 /-- **The limbs of `a + b`**, single-pass out-of-place addition over shared operands (no `a.push 0`
 pre-copy of a shared operand). -/

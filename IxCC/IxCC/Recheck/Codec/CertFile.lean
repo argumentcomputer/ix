@@ -46,9 +46,6 @@ def Cert.readBack (c : Cert) : Except Err Cert.Read :=
   | .ok d => .ok ⟨bytes, d, h⟩
   | .error e => .error e
 
-#guard (Cert.ofBytes (Cert.toBytes {})).isOk
-#guard (Cert.ofBytes (Cert.toBytes { allowRbp := true })).toOption.map (·.allowRbp) == some true
-#guard (Cert.ofBytes (frame .rc (putCert {}))).isOk == false
-#guard (Cert.ofBytes ByteArray.empty).isOk == false
+-- Codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck

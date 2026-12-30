@@ -29,31 +29,62 @@ def rbtree_map_balance := aiur_fn⟦
     }
 ⟧
 
+def rbtree_map_balance_left := aiur_fn⟦
+  fn rbtree_map_balance_left<V>(key: Bytes::AddressRef, value: V, yk: Bytes::AddressRef, yv: V,
+        ll: &RBTreeMap::RBTreeMap<V>, lr: &RBTreeMap::RBTreeMap<V>, right: RBTreeMap::RBTreeMap<V>)
+        -> RBTreeMap::RBTreeMap<V> {
+      match (*(ll)) {
+        RBTreeMap::RBTreeMap::Node(0, xk, xv, a, b) => {
+          RBTreeMap::RBTreeMap::Node(0, yk, yv,
+            (&(RBTreeMap::RBTreeMap::Node(1, xk, xv, a, b))),
+            (&(RBTreeMap::RBTreeMap::Node(1, key, value, lr, (&(right)))))) } ,
+        _ => {
+          match (*(lr)) {
+            RBTreeMap::RBTreeMap::Node(0, zk, zv, b, c) => {
+              RBTreeMap::RBTreeMap::Node(0, zk, zv,
+                (&(RBTreeMap::RBTreeMap::Node(1, yk, yv, ll, b))),
+                (&(RBTreeMap::RBTreeMap::Node(1, key, value, c, (&(right)))))) } ,
+            _ => {
+              rbtree_map_balance_right(key, value,
+                RBTreeMap::RBTreeMap::Node(0, yk, yv, ll, lr), right) } ,
+          } } ,
+      }
+    }
+⟧
+
+def rbtree_map_balance_right := aiur_fn⟦
+  fn rbtree_map_balance_right<V>(key: Bytes::AddressRef, value: V, left: RBTreeMap::RBTreeMap<V>,
+        right: RBTreeMap::RBTreeMap<V>) -> RBTreeMap::RBTreeMap<V> {
+      match right {
+        RBTreeMap::RBTreeMap::Node(0, zk, zv, rl, rr) => {
+          match (*(rl)) {
+            RBTreeMap::RBTreeMap::Node(0, yk, yv, b, c) => {
+              RBTreeMap::RBTreeMap::Node(0, yk, yv,
+                (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), b))),
+                (&(RBTreeMap::RBTreeMap::Node(1, zk, zv, c, rr)))) } ,
+            _ => {
+              match (*(rr)) {
+                RBTreeMap::RBTreeMap::Node(0, wk, wv, c, d) => {
+                  RBTreeMap::RBTreeMap::Node(0, zk, zv,
+                    (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), rl))),
+                    (&(RBTreeMap::RBTreeMap::Node(1, wk, wv, c, d)))) } ,
+                _ => {
+                  RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), (&(right))) } ,
+              } } ,
+          } } ,
+        _ => {
+          RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), (&(right))) } ,
+      }
+    }
+⟧
+
 def rbtree_map_balance_fix := aiur_fn⟦
   fn rbtree_map_balance_fix<V>(key: Bytes::AddressRef, value: V, left: RBTreeMap::RBTreeMap<V>, right: RBTreeMap::RBTreeMap<V>) -> RBTreeMap::RBTreeMap<V> {
-      match (left, right) {
-
-        (RBTreeMap::RBTreeMap::Node(0, yk, yv, &RBTreeMap::RBTreeMap::Node(0, xk, xv, a, b), c), d) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, xk, xv, a, b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, c, (&(d)))))) } ,
-
-        (RBTreeMap::RBTreeMap::Node(0, xk, xv, a, &RBTreeMap::RBTreeMap::Node(0, yk, yv, b, c)), d) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, xk, xv, a, b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, c, (&(d)))))) } ,
-
-        (a, RBTreeMap::RBTreeMap::Node(0, zk, zv, &RBTreeMap::RBTreeMap::Node(0, yk, yv, b, c), d)) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(a)), b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, zk, zv, c, d)))) } ,
-
-        (a, RBTreeMap::RBTreeMap::Node(0, yk, yv, b, &RBTreeMap::RBTreeMap::Node(0, zk, zv, c, d))) => {
-          RBTreeMap::RBTreeMap::Node(0, yk, yv,
-            (&(RBTreeMap::RBTreeMap::Node(1, key, value, (&(a)), b))),
-            (&(RBTreeMap::RBTreeMap::Node(1, zk, zv, c, d)))) } ,
-
-        _ => {  RBTreeMap::RBTreeMap::Node(1, key, value, (&(left)), (&(right))) } ,
+      match left {
+        RBTreeMap::RBTreeMap::Node(0, yk, yv, ll, lr) => {
+          rbtree_map_balance_left(key, value, yk, yv, ll, lr, right) } ,
+        _ => {
+          rbtree_map_balance_right(key, value, left, right) } ,
       }
     }
 ⟧
@@ -122,8 +153,8 @@ def canon_ord_then := aiur_fn⟦
     }
 ⟧
 
-def canon_addr_cmp := aiur_fn⟦
-  fn canon_addr_cmp(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
+def canon_addr_cmp_ne := aiur_fn⟦
+  fn canon_addr_cmp_ne(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
       let xa = (*(x));
       let ya = (*(y));
       let xv = UInt8::to_field(xa[0]) * 16777216 + UInt8::to_field(xa[1]) * 65536 + UInt8::to_field(xa[2]) * 256 + UInt8::to_field(xa[3]);
@@ -139,6 +170,15 @@ def canon_addr_cmp := aiur_fn⟦
             1 => {  0 } ,
             0 => {  2 } ,
           } } ,
+      }
+    }
+⟧
+
+def canon_addr_cmp := aiur_fn⟦
+  fn canon_addr_cmp(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
+      match ptr_eq(x, y) {
+        1 => {  1 } ,
+        _ => {  canon_addr_cmp_ne(x, y) } ,
       }
     }
 ⟧
@@ -159,8 +199,32 @@ def canon_addr_cmp_tail := aiur_fn⟦
                                               UInt8::to_field(ya[20]), UInt8::to_field(ya[21]), UInt8::to_field(ya[22]), UInt8::to_field(ya[23])),
                 canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[24]), UInt8::to_field(xa[25]), UInt8::to_field(xa[26]), UInt8::to_field(xa[27]),
                                                 UInt8::to_field(ya[24]), UInt8::to_field(ya[25]), UInt8::to_field(ya[26]), UInt8::to_field(ya[27])),
-                               canon_addr_chunk(UInt8::to_field(xa[28]), UInt8::to_field(xa[29]), UInt8::to_field(xa[30]), UInt8::to_field(xa[31]),
-                                                UInt8::to_field(ya[28]), UInt8::to_field(ya[29]), UInt8::to_field(ya[30]), UInt8::to_field(ya[31]))))))))
+                  canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[28]), UInt8::to_field(xa[29]), UInt8::to_field(xa[30]), UInt8::to_field(xa[31]),
+                                                  UInt8::to_field(ya[28]), UInt8::to_field(ya[29]), UInt8::to_field(ya[30]), UInt8::to_field(ya[31])),
+                                 canon_addr_cmp_tail2(x, y))))))))
+    }
+⟧
+
+def canon_addr_cmp_tail2 := aiur_fn⟦
+  fn canon_addr_cmp_tail2(x: Bytes::AddressRef, y: Bytes::AddressRef) -> Field {
+      let xa = (*(x));
+      let ya = (*(y));
+      canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[32]), UInt8::to_field(xa[33]), UInt8::to_field(xa[34]), UInt8::to_field(xa[35]),
+                                      UInt8::to_field(ya[32]), UInt8::to_field(ya[33]), UInt8::to_field(ya[34]), UInt8::to_field(ya[35])),
+        canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[36]), UInt8::to_field(xa[37]), UInt8::to_field(xa[38]), UInt8::to_field(xa[39]),
+                                        UInt8::to_field(ya[36]), UInt8::to_field(ya[37]), UInt8::to_field(ya[38]), UInt8::to_field(ya[39])),
+          canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[40]), UInt8::to_field(xa[41]), UInt8::to_field(xa[42]), UInt8::to_field(xa[43]),
+                                          UInt8::to_field(ya[40]), UInt8::to_field(ya[41]), UInt8::to_field(ya[42]), UInt8::to_field(ya[43])),
+            canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[44]), UInt8::to_field(xa[45]), UInt8::to_field(xa[46]), UInt8::to_field(xa[47]),
+                                            UInt8::to_field(ya[44]), UInt8::to_field(ya[45]), UInt8::to_field(ya[46]), UInt8::to_field(ya[47])),
+              canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[48]), UInt8::to_field(xa[49]), UInt8::to_field(xa[50]), UInt8::to_field(xa[51]),
+                                              UInt8::to_field(ya[48]), UInt8::to_field(ya[49]), UInt8::to_field(ya[50]), UInt8::to_field(ya[51])),
+                canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[52]), UInt8::to_field(xa[53]), UInt8::to_field(xa[54]), UInt8::to_field(xa[55]),
+                                                UInt8::to_field(ya[52]), UInt8::to_field(ya[53]), UInt8::to_field(ya[54]), UInt8::to_field(ya[55])),
+                  canon_ord_then(canon_addr_chunk(UInt8::to_field(xa[56]), UInt8::to_field(xa[57]), UInt8::to_field(xa[58]), UInt8::to_field(xa[59]),
+                                                  UInt8::to_field(ya[56]), UInt8::to_field(ya[57]), UInt8::to_field(ya[58]), UInt8::to_field(ya[59])),
+                                 canon_addr_chunk(UInt8::to_field(xa[60]), UInt8::to_field(xa[61]), UInt8::to_field(xa[62]), UInt8::to_field(xa[63]),
+                                                  UInt8::to_field(ya[60]), UInt8::to_field(ya[61]), UInt8::to_field(ya[62]), UInt8::to_field(ya[63])))))))))
     }
 ⟧
 

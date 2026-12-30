@@ -82,15 +82,13 @@ theorem compareOf_sem {op : Lam.Prim} {c : Lir.Cond} (hc : Rt.Lower.compareOf op
   cases op <;> simp only [Rt.Lower.compareOf, reduceCtorEq, Option.some.injEq] at hc <;> subst hc
   · by_cases h : a = b
     · subst h
-      simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.Cond.holds,
-        X86.Encode.truncate64]
+      simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.Cond.holds]
     · have h' : a.toNat ≠ b.toNat := fun e => h (UInt64.toNat_inj.mp e)
-      simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.Cond.holds,
-        X86.Encode.truncate64]
+      simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.Cond.holds]
       rw [beq_false_of_ne h', beq_false_of_ne h]
   · simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.Cond.holds,
-      X86.Encode.truncate64, UInt64.le_iff_toNat_le]
-  · simp [Lam.Prim.sem, Lir.Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt]
+      UInt64.le_iff_toNat_le]
+  · simp [Lam.Prim.sem, Lir.Cond.holds, UInt64.lt_iff_toNat_lt]
 
 /-- **A comparison on naturals below `2^64`** read raw (`UInt64.ofNat`): the machine compare
 decides as the model does. -/

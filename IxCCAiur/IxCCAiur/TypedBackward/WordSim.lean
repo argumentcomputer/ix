@@ -1,6 +1,9 @@
 import IxCCAiur.TypedBackward.WordCoerce
+import IxCCAiur.TypedBackward
 
 set_option autoImplicit false
+
+set_option linter.unusedTactic false
 
 namespace IxCC.AiurBackend.TypedBackward
 

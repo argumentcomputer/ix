@@ -384,6 +384,7 @@ theorem role_int_neg_succ_step (c : ScopedCtx) {args h r h' calls}
   obtain ⟨rfl, rfl, -⟩ := d0.literal_inv
   exact ⟨congrArg Value.field (by decide), rfl⟩
 
+set_option maxRecDepth 2000 in
 theorem role_bit_vec_of_nat_step (c : ScopedCtx) {args h r h' calls}
     (ev : ObsFn W "KernelRoleSpec::role_bit_vec_of_nat" args h r h' calls) :
     Specs.Roles.role_bit_vec_of_nat c args h r h' calls := by

@@ -288,8 +288,8 @@ private theorem record_eq_of_hashed {rootCalls cs : List (Call F)} {E₀ : Ixon.
 private theorem get_ci_record_eq {rootCalls cs : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    {a : Bytes.Address} {xa p : SourceValue F} {h m : Heap F}
-    (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
+    {a : Address64} {xa p : SourceValue F} {h m : Heap F}
+    (ra : RepAddress64Ref addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     {rawBytes : ByteArray} {c : Ixon.Constant}
     (hh : Hashed cs rawBytes) (ha : Address.blake3Pure rawBytes = ixAddr a)
     (hde : Ixon.deConstantExact rawBytes = .ok c) :
@@ -359,9 +359,9 @@ private theorem held_of_agree {E₀ R : Ixon.Env}
 private theorem get_ci_dprj_block_stored {rootCalls cs : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    {a : Bytes.Address} {xa p : SourceValue F} {h m : Heap F}
+    {a : Address64} {xa p : SourceValue F} {h m : Heap F}
     {c cb : Ixon.Constant} {prj : Ixon.DefinitionProj} {blkBytes : ByteArray}
-    (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
+    (ra : RepAddress64Ref addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     (hcE : recordOf E₀ (ixAddr a) = some c) (hci : c.info = .dPrj prj)
     (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = prj.block)
     (hexB : Ixon.deConstantExact blkBytes = .ok cb) :
@@ -377,9 +377,9 @@ private theorem get_ci_dprj_block_stored {rootCalls cs : List (Call F)} {E₀ : 
 private theorem get_ci_iprj_block_stored {rootCalls cs : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    {a : Bytes.Address} {xa p : SourceValue F} {h m : Heap F}
+    {a : Address64} {xa p : SourceValue F} {h m : Heap F}
     {c cb : Ixon.Constant} {prj : Ixon.InductiveProj} {blkBytes : ByteArray}
-    (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
+    (ra : RepAddress64Ref addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     (hcE : recordOf E₀ (ixAddr a) = some c) (hci : c.info = .iPrj prj)
     (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = prj.block)
     (hexB : Ixon.deConstantExact blkBytes = .ok cb) :
@@ -395,9 +395,9 @@ private theorem get_ci_iprj_block_stored {rootCalls cs : List (Call F)} {E₀ : 
 private theorem get_ci_cprj_block_stored {rootCalls cs : List (Call F)} {E₀ : Ixon.Env}
     (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
     (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    {a : Bytes.Address} {xa p : SourceValue F} {h m : Heap F}
+    {a : Address64} {xa p : SourceValue F} {h m : Heap F}
     {c cb : Ixon.Constant} {prj : Ixon.ConstructorProj} {blkBytes : ByteArray}
-    (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
+    (ra : RepAddress64Ref addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     (hcE : recordOf E₀ (ixAddr a) = some c) (hci : c.info = .cPrj prj)
     (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = prj.block)
     (hexB : Ixon.deConstantExact blkBytes = .ok cb) :
@@ -521,9 +521,9 @@ theorem defnLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Address64}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSa : Held R (ixAddr a))
-    (ra : Bytes.RepAddressRef addrTy h a xa)
+    (ra : RepAddress64Ref addrTy h a xa)
     (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs) (ldci : loadValue m p = .ok ci) :
     (∀ xnl xty xval xsf xh,
       ci = .construct "KernelTypes::KConstantInfo" "Defn" [xnl, xty, xval, xsf, xh] →
@@ -920,7 +920,8 @@ theorem modeledAnswers_stepStore {rootCalls : List (Call F)} {t : Ix.Kernel.Role
     intro hcol
     apply (hst.good Ix.Kernel.Env.empty none).1
     rcases hcol with ⟨x, held, bytes, hp, hh, hne, hx⟩ |
-      ⟨x, held, image, blk, cb, ms, hp, hb, hex, hms, himg, hne, hx⟩ | ⟨bytes, hp, hx⟩
+      ⟨x, held, image, blk, cb, ms, hp, hb, hex, hms, himg, hne, hx⟩ | ⟨bytes, hp, hx⟩ |
+      ⟨held, bytes, hp, hh, hne, hpk⟩
     · refine .inl ⟨x, held, bytes, ?_, hh, hne, hx⟩
       rcases hp with h | h | h
       · exact .inr (.inr (hpre x held h))
@@ -931,10 +932,11 @@ theorem modeledAnswers_stepStore {rootCalls : List (Call F)} {t : Ix.Kernel.Role
       · exact .inr (.inr (hpre x held h))
       · exact .inr (.inl h)
       · exact .inr (.inr h)
-    · refine .inr (.inr ⟨bytes, ?_, hx⟩)
+    · refine .inr (.inr (.inl ⟨bytes, ?_, hx⟩))
       rcases hp with h | h
       · exact .inr (hpre _ bytes h).1
       · exact .inr h
+    · exact .inr (.inr (.inr ⟨held, bytes, hp, hh, hne, hpk⟩))
   have hbd_root : Bounded rootCalls := (hst.good Ix.Kernel.Env.empty none).2
   intro xblk r h m cs ba hsub _ rba ev
   have hnc_cs : ¬ View.HashedCollision { env := E₀' } [] cs :=
@@ -962,21 +964,21 @@ theorem indInfo_of_get_ci {rootCalls : List (Call F)} {E₀ R : Ixon.Env}
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
-    {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Bytes.Address}
+    {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)} {a : Address64}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSa : Held R (ixAddr a))
-    (ra : Bytes.RepAddressRef addrTy h a xa)
+    (ra : RepAddress64Ref addrTy h a xa)
     (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs) (ldci : loadValue m p = .ok ci) :
     (∀ xnl xty xnp xni xnc xrec xblk xidx,
       ci = .construct "KernelTypes::KConstantInfo" "Induct"
         [xnl, xty, xnp, xni, xnc, xrec, xblk, xidx] →
-      ∃ (info : IndInfo) (ba : Bytes.Address),
+      ∃ (info : IndInfo) (ba : Address64),
         indInfoAt E₀ (ixAddr a) = some (some info) ∧
         info.nl < 4294967296 ∧ info.np < 72057594037927936 ∧
         info.nctors < 72057594037927936 ∧ info.idx < 72057594037927936 ∧
         Held R info.blk ∧
         xnl = .field (info.nl : F) ∧ xnp = .field (info.np : F) ∧
         xnc = .field (info.nctors : F) ∧ ixAddr ba = info.blk ∧
-        Bytes.RepAddressRef addrTy m ba xblk ∧ xidx = .field (info.idx : F)) ∧
+        RepAddress64Ref addrTy m ba xblk ∧ xidx = .field (info.idx : F)) ∧
     ((∀ vs : List (SourceValue F), vs.length = 8 →
         ci ≠ .construct "KernelTypes::KConstantInfo" "Induct" vs) →
       indInfoAt E₀ (ixAddr a) = some none) := by
@@ -1058,14 +1060,14 @@ theorem ctorLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {ba : Bytes.Address} {xblk p ci : SourceValue F} {i j : Nat}
+    {ba : Address64} {xblk p ci : SourceValue F} {i j : Nat}
     {h m : Heap F} {cs : List (Call F)}
     (hi : i < 18446744069414584321) (hj : j < 18446744069414584321)
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSb : Held R (ixAddr ba))
-    (rba : Bytes.RepAddressRef addrTy h ba xblk)
+    (rba : RepAddress64Ref addrTy h ba xblk)
     (ev : ObsFn W "Ingress::get_ci_cprj" [xblk, .field (i : F), .field (j : F)] h p m cs)
     (ldci : loadValue m p = .ok ci) :
-    ∃ (ty : KExpr) (nl np nf : Nat) (xty xblk' : SourceValue F) (ba' : Bytes.Address)
+    ∃ (ty : KExpr) (nl np nf : Nat) (xty xblk' : SourceValue F) (ba' : Address64)
       (xcidx xuns : SourceValue F),
       ci = .construct kciEnum "Ctor"
         [.field (nl : F), xty, xblk', .field (i : F), xcidx, .field (np : F),
@@ -1074,7 +1076,7 @@ theorem ctorLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
       ctorTypeAt t E₀ (ixAddr ba) i j = some ty ∧
       nl < 4294967296 ∧ np < 72057594037927936 ∧ nf < 72057594037927936 ∧
       TmOExact (Core.keyOf t) m ty xty ∧ AddrIn (Held R) (Core.keyOf t) ty ∧
-      ixAddr ba' = ixAddr ba ∧ Bytes.RepAddressRef addrTy m ba' xblk' := by
+      ixAddr ba' = ixAddr ba ∧ RepAddress64Ref addrTy m ba' xblk' := by
   have hbd_cs : Bounded cs := RomBound.bounded_mono hbd hsub
   obtain ⟨-, -, -, blkBytes, cb, ms, ind, ct, blobs, v, hhB, haB, hexB, -, hcb, hms, hct,
     hhp, hld, hrawC, tree, plan, built, planned, hcit⟩ :=
@@ -1209,15 +1211,15 @@ theorem recrLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {a : Bytes.Address} {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)}
+    {a : Address64} {xa p ci : SourceValue F} {h m : Heap F} {cs : List (Call F)}
     {rb : _root_.Address} {crb : Ixon.Constant} {rs : Array Ixon.MutConst} {k : Nat}
     {r : Ixon.Recursor}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSrb : Held R rb) (hcrbE : recordOf E₀ rb = some crb)
     (hmuts : crb.info = .muts rs) (hk : rs[k]? = some (.recr r))
     (ha_addr : ixAddr a = memberAddr rb k (.recr r))
-    (ra : Bytes.RepAddressRef addrTy h a xa)
+    (ra : RepAddress64Ref addrTy h a xa)
     (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs) (ldci : loadValue m p = .ok ci) :
-    ∃ (ty : KExpr) (tyPtr rulesPtr blkPtr : SourceValue F) (ba : Bytes.Address),
+    ∃ (ty : KExpr) (tyPtr rulesPtr blkPtr : SourceValue F) (ba : Address64),
       ci = .construct kciEnum "Rec"
         [.field (r.lvls.toNat : F), tyPtr,
           .field (r.params.toNat : F), .field (r.indices.toNat : F),
@@ -1230,7 +1232,7 @@ theorem recrLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
       loadedAt t (fun x => E₀.blobs.get? x) crb (blockSelf t rb rs) r.lvls.toNat
         (mutsRoot rs k) r.typ = some ty ∧
       TmOExact (Core.keyOf t) m ty tyPtr ∧ AddrIn (Held R) (Core.keyOf t) ty ∧
-      ixAddr ba = rb ∧ Bytes.RepAddressRef addrTy m ba blkPtr ∧
+      ixAddr ba = rb ∧ RepAddress64Ref addrTy m ba blkPtr ∧
       RecRulesRep t E₀ (Held R) rb crb rs r.lvls.toNat (mutsRoot rs k) m 0 r.rules.toList
         rulesPtr := by
   have hbd_cs : Bounded cs := RomBound.bounded_mono hbd hsub
@@ -1298,14 +1300,14 @@ theorem recrLoad_rawConvExpr {rootCalls : List (Call F)} {E₀ R : Ixon.Env}
     (hbd : Bounded rootCalls)
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
-    {a : Bytes.Address} {xa p ci xnl tyPtr xnp xni xnm xnmi xrules xk xu xblk xidx : SourceValue F}
+    {a : Address64} {xa p ci xnl tyPtr xnp xni xnm xnmi xrules xk xu xblk xidx : SourceValue F}
     {h m : Heap F} {cs : List (Call F)}
     {rb : _root_.Address} {crb : Ixon.Constant} {rs : Array Ixon.MutConst} {k : Nat}
     {r : Ixon.Recursor}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSrb : Held R rb) (hcrbE : recordOf E₀ rb = some crb)
     (hmuts : crb.info = .muts rs) (hk : rs[k]? = some (.recr r))
     (ha_addr : ixAddr a = memberAddr rb k (.recr r))
-    (ra : Bytes.RepAddressRef addrTy h a xa)
+    (ra : RepAddress64Ref addrTy h a xa)
     (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs) (ldci : loadValue m p = .ok ci)
     (hci : ci = .construct kciEnum "Rec"
       [xnl, tyPtr, xnp, xni, xnm, xnmi, xrules, xk, xu, xblk, xidx]) :
@@ -1453,10 +1455,10 @@ theorem guard_definition_value_spec {rootCalls : List (Call F)} {t : Ix.Kernel.R
     (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
     (hcl : UsedClosed R)
     (hlv : StoreLevelsOk t E₀ (Held R))
-    {a : Bytes.Address} {us : List KLevel} {xa xus r : SourceValue F}
+    {a : Address64} {us : List KLevel} {xa xus r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSa : Held R (ixAddr a))
-    (ra : Bytes.RepAddressRef addrTy h a xa) (rus : RepKLevelList h us xus)
+    (ra : RepAddress64Ref addrTy h a xa) (rus : RepKLevelList h us xus)
     (ev : ObsFn W "KernelGuard::definition_value" [xa, xus] h r h' cs) :
     ∃ (nl : Nat) (val : KExpr),
       defnValAt t E₀ (ixAddr a) = some (nl, val) ∧

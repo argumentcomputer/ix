@@ -22,19 +22,19 @@ equal least heights of the two profiles, so equal padded fixed tables), the hidi
 `sZ` and the padded fixed traces `T` of the program under it satisfy `OuterLink`.
 -/
 
-namespace CertiFri.Stark
+namespace Cryptix.CertiFRI.Stark
 
 deriving instance DecidableEq for Node
 deriving instance DecidableEq for Lookup
 deriving instance DecidableEq for Graph
 
-end CertiFri.Stark
+end Cryptix.CertiFRI.Stark
 
 namespace Ix.Cert.ProgramBridge
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.IxVMBridge (callableIndexFast)

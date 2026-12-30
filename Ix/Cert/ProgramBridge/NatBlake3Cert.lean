@@ -1,7 +1,7 @@
 import Blake3.Pure
 import Ix.Address.Pure
-import CertiFriP3.Blake3
-import CertiFriP3.DomainSep
+import Cryptix.CertiFRI.P3.Blake3
+import Cryptix.CertiFRI.P3.DomainSep
 
 set_option autoImplicit false
 
@@ -13,7 +13,7 @@ that runs inside Lean 4's kernel (`decide +kernel`) ~145× faster than `Blake3.P
 
 1. **`Blake3.Pure.hash` / `Address.blake3Pure`** (unkeyed plain BLAKE3 over `ByteArray`, used for
    `.key.bin` / `.ixa` / `.source.bin` digest pins in `CompiledPackage` and `ShippedLinkGate`).
-2. **`CertiFri.P3.Blake3.hashBlocksWith` / `CertiFri.P3.Blake3Domain.verifyingKey.hash`** (domain-
+2. **`Cryptix.CertiFRI.P3.Blake3.hashBlocksWith` / `Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.hash`** (domain-
    separated `derive_key("multi-stark/v6/vk")`, used for `vkDigestOf` inside `Key.check`).
 
 ## Canonical Merkle-Tree Sharding & Byte-Stream Alignment
@@ -22,7 +22,7 @@ that runs inside Lean 4's kernel (`decide +kernel`) ~145× faster than `Blake3.P
   Each `≤ 1024 B` chunk is verified independently (`pureSubtreeCV_leaf`, `certifriSubtreeCV_leaf`);
   internal binary-tree nodes combine two concrete 8-word `NatCV`s with a single compression
   (`pureSubtreeCV_node`, `certifriSubtreeCV_node`); the root node delivers `Blake3.Pure.hash`,
-  `Address.blake3Pure`, or `CertiFri.P3.Blake3Domain.verifyingKey.hash` directly.
+  `Address.blake3Pure`, or `Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.hash` directly.
 - **`ChunkStreamSeg` & `ByteTree`**: per-circuit byte-segment streaming (`remIn ++ seg =
   fullChunks.flatten ++ remOut`) and binary byte-tree equivalence (`ByteTree.bytes_eq_flatten_leaves`)
   so `encKey key` and `vkDigestPreimage` stream into 1024-byte leaves without ever flattening a
@@ -32,7 +32,7 @@ Zero `sorry`, zero `admit`, zero custom axioms, zero `native_decide`, zero `bv_d
 
 namespace Ix.Cert.ProgramBridge.NatBlake3Cert
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 /-! ## Section 1: Flat-`Nat` State & Unrolled CPS Compression -/
 
@@ -107,12 +107,12 @@ def NatBlock.isU32 (m : NatBlock) : Prop :=
   m.m8 < M32 ∧ m.m9 < M32 ∧ m.m10 < M32 ∧ m.m11 < M32 ∧
   m.m12 < M32 ∧ m.m13 < M32 ∧ m.m14 < M32 ∧ m.m15 < M32
 
-/-- Convert `NatCV` to `CertiFri.P3.Digest`. -/
+/-- Convert `NatCV` to `Cryptix.CertiFRI.P3.Digest`. -/
 def NatCV.toDigest (cv : NatCV) : Digest :=
   ⟨UInt32.ofNat cv.w0, UInt32.ofNat cv.w1, UInt32.ofNat cv.w2, UInt32.ofNat cv.w3,
    UInt32.ofNat cv.w4, UInt32.ofNat cv.w5, UInt32.ofNat cv.w6, UInt32.ofNat cv.w7⟩
 
-/-- Convert `CertiFri.P3.Digest` to `NatCV`. -/
+/-- Convert `Cryptix.CertiFRI.P3.Digest` to `NatCV`. -/
 def NatCV.ofDigest (d : Digest) : NatCV :=
   ⟨d.w0.toNat, d.w1.toNat, d.w2.toNat, d.w3.toNat,
    d.w4.toNat, d.w5.toNat, d.w6.toNat, d.w7.toNat⟩
@@ -122,8 +122,8 @@ def NatCV.toPure (cv : NatCV) : Blake3.Pure.CV :=
   #v[UInt32.ofNat cv.w0, UInt32.ofNat cv.w1, UInt32.ofNat cv.w2, UInt32.ofNat cv.w3,
      UInt32.ofNat cv.w4, UInt32.ofNat cv.w5, UInt32.ofNat cv.w6, UInt32.ofNat cv.w7]
 
-/-- Convert `NatBlock` to `CertiFri.P3.Blake3.Block`. -/
-def NatBlock.toCertiFri (m : NatBlock) : CertiFri.P3.Blake3.Block :=
+/-- Convert `NatBlock` to `Cryptix.CertiFRI.P3.Blake3.Block`. -/
+def NatBlock.toCertiFri (m : NatBlock) : Cryptix.CertiFRI.P3.Blake3.Block :=
   ⟨UInt32.ofNat m.m0, UInt32.ofNat m.m1, UInt32.ofNat m.m2, UInt32.ofNat m.m3,
    UInt32.ofNat m.m4, UInt32.ofNat m.m5, UInt32.ofNat m.m6, UInt32.ofNat m.m7,
    UInt32.ofNat m.m8, UInt32.ofNat m.m9, UInt32.ofNat m.m10, UInt32.ofNat m.m11,
@@ -148,10 +148,10 @@ def ivNat : NatCV :=
 
 /-- Precomputed `derive_key("multi-stark/v6/vk")` context key as `NatCV`. -/
 def v6VkKeyNat : NatCV :=
-  ⟨CertiFri.P3.v6VkKey.w0.toNat, CertiFri.P3.v6VkKey.w1.toNat,
-   CertiFri.P3.v6VkKey.w2.toNat, CertiFri.P3.v6VkKey.w3.toNat,
-   CertiFri.P3.v6VkKey.w4.toNat, CertiFri.P3.v6VkKey.w5.toNat,
-   CertiFri.P3.v6VkKey.w6.toNat, CertiFri.P3.v6VkKey.w7.toNat⟩
+  ⟨Cryptix.CertiFRI.P3.v6VkKey.w0.toNat, Cryptix.CertiFRI.P3.v6VkKey.w1.toNat,
+   Cryptix.CertiFRI.P3.v6VkKey.w2.toNat, Cryptix.CertiFRI.P3.v6VkKey.w3.toNat,
+   Cryptix.CertiFRI.P3.v6VkKey.w4.toNat, Cryptix.CertiFRI.P3.v6VkKey.w5.toNat,
+   Cryptix.CertiFRI.P3.v6VkKey.w6.toNat, Cryptix.CertiFRI.P3.v6VkKey.w7.toNat⟩
 
 /-- Little-endian 4-byte encoding of a 32-bit `Nat`. -/
 def wordToBytesNat (w : Nat) : List UInt8 :=
@@ -402,9 +402,9 @@ private theorem gNatTuple_spec {a b c d mx my : Nat}
     let r := gNatTuple a b c d mx my
     r.1 < M32 ∧ r.2.1 < M32 ∧ r.2.2.1 < M32 ∧ r.2.2.2 < M32 ∧
     (UInt32.ofNat r.1, UInt32.ofNat r.2.1, UInt32.ofNat r.2.2.1, UInt32.ofNat r.2.2.2) =
-      CertiFri.P3.Blake3.quarter (UInt32.ofNat a) (UInt32.ofNat b)
+      Cryptix.CertiFRI.P3.Blake3.quarter (UInt32.ofNat a) (UInt32.ofNat b)
         (UInt32.ofNat c) (UInt32.ofNat d) (UInt32.ofNat mx) (UInt32.ofNat my) := by
-  unfold gNatTuple gNatK CertiFri.P3.Blake3.quarter
+  unfold gNatTuple gNatK Cryptix.CertiFRI.P3.Blake3.quarter
   dsimp only
   let a1 := (a + b + mx) % M32
   let x1 := d ^^^ a1
@@ -480,7 +480,7 @@ private def NatState.isU32 (s : NatState) : Prop :=
   s.v8 < M32 ∧ s.v9 < M32 ∧ s.v10 < M32 ∧ s.v11 < M32 ∧
   s.v12 < M32 ∧ s.v13 < M32 ∧ s.v14 < M32 ∧ s.v15 < M32
 
-private def NatState.toCertiFri (s : NatState) : CertiFri.P3.Blake3.State :=
+private def NatState.toCertiFri (s : NatState) : Cryptix.CertiFRI.P3.Blake3.State :=
   ⟨UInt32.ofNat s.v0, UInt32.ofNat s.v1, UInt32.ofNat s.v2, UInt32.ofNat s.v3,
    UInt32.ofNat s.v4, UInt32.ofNat s.v5, UInt32.ofNat s.v6, UInt32.ofNat s.v7,
    UInt32.ofNat s.v8, UInt32.ofNat s.v9, UInt32.ofNat s.v10, UInt32.ofNat s.v11,
@@ -505,7 +505,7 @@ private theorem roundNatK_eq_roundNatS {α : Type}
 private theorem roundNatS_spec {s : NatState} {m : NatBlock}
     (hs : s.isU32) (hm : m.isU32) :
     (roundNatS s m).isU32 ∧
-      (roundNatS s m).toCertiFri = CertiFri.P3.Blake3.round s.toCertiFri m.toCertiFri := by
+      (roundNatS s m).toCertiFri = Cryptix.CertiFRI.P3.Blake3.round s.toCertiFri m.toCertiFri := by
   obtain ⟨hv0, hv1, hv2, hv3, hv4, hv5, hv6, hv7, hv8, hv9, hv10, hv11, hv12, hv13, hv14, hv15⟩ := hs
   obtain ⟨hm0, hm1, hm2, hm3, hm4, hm5, hm6, hm7, hm8, hm9, hm10, hm11, hm12, hm13, hm14, hm15⟩ := hm
   unfold roundNatS roundNatK
@@ -522,7 +522,7 @@ private theorem roundNatS_spec {s : NatState} {m : NatBlock}
            hq7.2.1, hq4.2.1, hq5.2.1, hq6.2.1,
            hq6.2.2.1, hq7.2.2.1, hq4.2.2.1, hq5.2.2.1,
            hq5.2.2.2.1, hq6.2.2.2.1, hq7.2.2.2.1, hq4.2.2.2.1⟩, ?_⟩
-  unfold CertiFri.P3.Blake3.round NatState.toCertiFri NatBlock.toCertiFri
+  unfold Cryptix.CertiFRI.P3.Blake3.round NatState.toCertiFri NatBlock.toCertiFri
   dsimp only
   rw [← hq0.2.2.2.2, ← hq1.2.2.2.2, ← hq2.2.2.2.2, ← hq3.2.2.2.2]
   dsimp only
@@ -554,12 +554,12 @@ private theorem ui64_hi_eq (counter : Nat) :
   have h64 : (2 : Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 := by decide
   rw [h64, Nat.mod_mul_left_div_self, Nat.mod_mod]
 
-/-- `compressNat` preserves `< 2 ^ 32` and equals `CertiFri.P3.Blake3.compress`. -/
+/-- `compressNat` preserves `< 2 ^ 32` and equals `Cryptix.CertiFRI.P3.Blake3.compress`. -/
 theorem compressNat_spec {cv : NatCV} {m : NatBlock} {counter blockLen flags : Nat}
     (hcv : cv.isU32) (hm : m.isU32) (hbl : blockLen < M32) (hfl : flags < M32) :
     (compressNat cv m counter blockLen flags).isU32 ∧
       (compressNat cv m counter blockLen flags).toDigest =
-        CertiFri.P3.Blake3.compress cv.toDigest m.toCertiFri counter.toUInt64
+        Cryptix.CertiFRI.P3.Blake3.compress cv.toDigest m.toCertiFri counter.toUInt64
           (UInt32.ofNat blockLen) (UInt32.ofNat flags) := by
   let s0 : NatState :=
     ⟨cv.w0, cv.w1, cv.w2, cv.w3, cv.w4, cv.w5, cv.w6, cv.w7,
@@ -633,28 +633,28 @@ theorem compressNat_spec {cv : NatCV} {m : NatBlock} {counter blockLen flags : N
   refine ⟨⟨nat_xor_lt_M32 v0 v8, nat_xor_lt_M32 v1 v9, nat_xor_lt_M32 v2 v10, nat_xor_lt_M32 v3 v11,
            nat_xor_lt_M32 v4 v12, nat_xor_lt_M32 v5 v13, nat_xor_lt_M32 v6 v14, nat_xor_lt_M32 v7 v15⟩, ?_⟩
   have hs7Eq : (roundNatS (roundNatS (roundNatS (roundNatS (roundNatS (roundNatS (roundNatS s0 m) m1) m2) m3) m4) m5) m6).toCertiFri =
-      CertiFri.P3.Blake3.rounds 7
+      Cryptix.CertiFRI.P3.Blake3.rounds 7
         ⟨cv.toDigest.w0, cv.toDigest.w1, cv.toDigest.w2, cv.toDigest.w3,
          cv.toDigest.w4, cv.toDigest.w5, cv.toDigest.w6, cv.toDigest.w7,
-         CertiFri.P3.Blake3.iv.w0, CertiFri.P3.Blake3.iv.w1,
-         CertiFri.P3.Blake3.iv.w2, CertiFri.P3.Blake3.iv.w3,
+         Cryptix.CertiFRI.P3.Blake3.iv.w0, Cryptix.CertiFRI.P3.Blake3.iv.w1,
+         Cryptix.CertiFRI.P3.Blake3.iv.w2, Cryptix.CertiFRI.P3.Blake3.iv.w3,
          counter.toUInt64.toUInt32, (counter.toUInt64 >>> 32).toUInt32,
          UInt32.ofNat blockLen, UInt32.ofNat flags⟩ m.toCertiFri := by
     rw [hr7.2, hr6.2, hr5.2, hr4.2, hr3.2, hr2.2, hr1.2]
     have hs0Eq : s0.toCertiFri =
         ⟨cv.toDigest.w0, cv.toDigest.w1, cv.toDigest.w2, cv.toDigest.w3,
          cv.toDigest.w4, cv.toDigest.w5, cv.toDigest.w6, cv.toDigest.w7,
-         CertiFri.P3.Blake3.iv.w0, CertiFri.P3.Blake3.iv.w1,
-         CertiFri.P3.Blake3.iv.w2, CertiFri.P3.Blake3.iv.w3,
+         Cryptix.CertiFRI.P3.Blake3.iv.w0, Cryptix.CertiFRI.P3.Blake3.iv.w1,
+         Cryptix.CertiFRI.P3.Blake3.iv.w2, Cryptix.CertiFRI.P3.Blake3.iv.w3,
          counter.toUInt64.toUInt32, (counter.toUInt64 >>> 32).toUInt32,
          UInt32.ofNat blockLen, UInt32.ofNat flags⟩ := by
-      unfold s0 NatState.toCertiFri NatCV.toDigest CertiFri.P3.Blake3.iv
+      unfold s0 NatState.toCertiFri NatCV.toDigest Cryptix.CertiFRI.P3.Blake3.iv
       dsimp only
       rw [ui64_hi_eq, ui64_lo_eq]
       rfl
     rw [hs0Eq]
     rfl
-  unfold CertiFri.P3.Blake3.compress
+  unfold Cryptix.CertiFRI.P3.Blake3.compress
   dsimp only
   rw [← hs7Eq]
   unfold NatCV.toDigest NatState.toCertiFri
@@ -662,62 +662,62 @@ theorem compressNat_spec {cv : NatCV} {m : NatBlock} {counter blockLen flags : N
   rw [ui32_ofNat_xor v0 v8, ui32_ofNat_xor v1 v9, ui32_ofNat_xor v2 v10, ui32_ofNat_xor v3 v11,
       ui32_ofNat_xor v4 v12, ui32_ofNat_xor v5 v13, ui32_ofNat_xor v6 v14, ui32_ofNat_xor v7 v15]
 
-/-! ## Section 4: Equivalence Between `CertiFri.P3.Blake3.compress` and `Blake3.Pure.compress` -/
+/-! ## Section 4: Equivalence Between `Cryptix.CertiFRI.P3.Blake3.compress` and `Blake3.Pure.compress` -/
 
-/-- Convert a `CertiFri.P3.Digest` to a `Blake3.Pure.CV`. -/
+/-- Convert a `Cryptix.CertiFRI.P3.Digest` to a `Blake3.Pure.CV`. -/
 def digestToPure (d : Digest) : Blake3.Pure.CV :=
   #v[d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7]
 
-private def stateToPure (s : CertiFri.P3.Blake3.State) : Blake3.Pure.Block :=
+private def stateToPure (s : Cryptix.CertiFRI.P3.Blake3.State) : Blake3.Pure.Block :=
   #v[s.v0, s.v1, s.v2, s.v3, s.v4, s.v5, s.v6, s.v7,
      s.v8, s.v9, s.v10, s.v11, s.v12, s.v13, s.v14, s.v15]
 
-private def blockToPure (m : CertiFri.P3.Blake3.Block) : Blake3.Pure.Block :=
+private def blockToPure (m : Cryptix.CertiFRI.P3.Blake3.Block) : Blake3.Pure.Block :=
   #v[m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7,
      m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15]
 
-private theorem g_step0 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step0 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 0 4 8 12 x y =
-      let (v0, v4, v8, v12) := CertiFri.P3.Blake3.quarter s.v0 s.v4 s.v8 s.v12 x y
+      let (v0, v4, v8, v12) := Cryptix.CertiFRI.P3.Blake3.quarter s.v0 s.v4 s.v8 s.v12 x y
       stateToPure { s with v0, v4, v8, v12 } := rfl
 
-private theorem g_step1 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step1 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 1 5 9 13 x y =
-      let (v1, v5, v9, v13) := CertiFri.P3.Blake3.quarter s.v1 s.v5 s.v9 s.v13 x y
+      let (v1, v5, v9, v13) := Cryptix.CertiFRI.P3.Blake3.quarter s.v1 s.v5 s.v9 s.v13 x y
       stateToPure { s with v1, v5, v9, v13 } := rfl
 
-private theorem g_step2 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step2 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 2 6 10 14 x y =
-      let (v2, v6, v10, v14) := CertiFri.P3.Blake3.quarter s.v2 s.v6 s.v10 s.v14 x y
+      let (v2, v6, v10, v14) := Cryptix.CertiFRI.P3.Blake3.quarter s.v2 s.v6 s.v10 s.v14 x y
       stateToPure { s with v2, v6, v10, v14 } := rfl
 
-private theorem g_step3 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step3 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 3 7 11 15 x y =
-      let (v3, v7, v11, v15) := CertiFri.P3.Blake3.quarter s.v3 s.v7 s.v11 s.v15 x y
+      let (v3, v7, v11, v15) := Cryptix.CertiFRI.P3.Blake3.quarter s.v3 s.v7 s.v11 s.v15 x y
       stateToPure { s with v3, v7, v11, v15 } := rfl
 
-private theorem g_step4 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step4 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 0 5 10 15 x y =
-      let (v0, v5, v10, v15) := CertiFri.P3.Blake3.quarter s.v0 s.v5 s.v10 s.v15 x y
+      let (v0, v5, v10, v15) := Cryptix.CertiFRI.P3.Blake3.quarter s.v0 s.v5 s.v10 s.v15 x y
       stateToPure { s with v0, v5, v10, v15 } := rfl
 
-private theorem g_step5 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step5 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 1 6 11 12 x y =
-      let (v1, v6, v11, v12) := CertiFri.P3.Blake3.quarter s.v1 s.v6 s.v11 s.v12 x y
+      let (v1, v6, v11, v12) := Cryptix.CertiFRI.P3.Blake3.quarter s.v1 s.v6 s.v11 s.v12 x y
       stateToPure { s with v1, v6, v11, v12 } := rfl
 
-private theorem g_step6 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step6 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 2 7 8 13 x y =
-      let (v2, v7, v8, v13) := CertiFri.P3.Blake3.quarter s.v2 s.v7 s.v8 s.v13 x y
+      let (v2, v7, v8, v13) := Cryptix.CertiFRI.P3.Blake3.quarter s.v2 s.v7 s.v8 s.v13 x y
       stateToPure { s with v2, v7, v8, v13 } := rfl
 
-private theorem g_step7 (s : CertiFri.P3.Blake3.State) (x y : UInt32) :
+private theorem g_step7 (s : Cryptix.CertiFRI.P3.Blake3.State) (x y : UInt32) :
     Blake3.Pure.g (stateToPure s) 3 4 9 14 x y =
-      let (v3, v4, v9, v14) := CertiFri.P3.Blake3.quarter s.v3 s.v4 s.v9 s.v14 x y
+      let (v3, v4, v9, v14) := Cryptix.CertiFRI.P3.Blake3.quarter s.v3 s.v4 s.v9 s.v14 x y
       stateToPure { s with v3, v4, v9, v14 } := rfl
 
-private theorem pure_round_eq_certifri (s : CertiFri.P3.Blake3.State)
-    (m : CertiFri.P3.Blake3.Block) (m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 : UInt32)
+private theorem pure_round_eq_certifri (s : Cryptix.CertiFRI.P3.Blake3.State)
+    (m : Cryptix.CertiFRI.P3.Blake3.Block) (m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 : UInt32)
     (sched : Vector (Fin 16) 16)
     (h0 : (blockToPure m)[sched[0]] = m0) (h1 : (blockToPure m)[sched[1]] = m1)
     (h2 : (blockToPure m)[sched[2]] = m2) (h3 : (blockToPure m)[sched[3]] = m3)
@@ -728,52 +728,52 @@ private theorem pure_round_eq_certifri (s : CertiFri.P3.Blake3.State)
     (h12 : (blockToPure m)[sched[12]] = m12) (h13 : (blockToPure m)[sched[13]] = m13)
     (h14 : (blockToPure m)[sched[14]] = m14) (h15 : (blockToPure m)[sched[15]] = m15) :
     Blake3.Pure.round (stateToPure s) (blockToPure m) sched =
-      stateToPure (CertiFri.P3.Blake3.round s
+      stateToPure (Cryptix.CertiFRI.P3.Blake3.round s
         ⟨m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15⟩) := by
-  unfold Blake3.Pure.round CertiFri.P3.Blake3.round
+  unfold Blake3.Pure.round Cryptix.CertiFRI.P3.Blake3.round
   rw [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15]
   dsimp only
   rw [g_step0]
-  rcases CertiFri.P3.Blake3.quarter s.v0 s.v4 s.v8 s.v12 m0 m1 with ⟨v0, v4, v8, v12⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter s.v0 s.v4 s.v8 s.v12 m0 m1 with ⟨v0, v4, v8, v12⟩
   dsimp only
   rw [g_step1]
-  rcases CertiFri.P3.Blake3.quarter s.v1 s.v5 s.v9 s.v13 m2 m3 with ⟨v1, v5, v9, v13⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter s.v1 s.v5 s.v9 s.v13 m2 m3 with ⟨v1, v5, v9, v13⟩
   dsimp only
   rw [g_step2]
-  rcases CertiFri.P3.Blake3.quarter s.v2 s.v6 s.v10 s.v14 m4 m5 with ⟨v2, v6, v10, v14⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter s.v2 s.v6 s.v10 s.v14 m4 m5 with ⟨v2, v6, v10, v14⟩
   dsimp only
   rw [g_step3]
-  rcases CertiFri.P3.Blake3.quarter s.v3 s.v7 s.v11 s.v15 m6 m7 with ⟨v3, v7, v11, v15⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter s.v3 s.v7 s.v11 s.v15 m6 m7 with ⟨v3, v7, v11, v15⟩
   dsimp only
   rw [g_step4]
-  rcases CertiFri.P3.Blake3.quarter v0 v5 v10 v15 m8 m9 with ⟨v0', v5', v10', v15'⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter v0 v5 v10 v15 m8 m9 with ⟨v0', v5', v10', v15'⟩
   dsimp only
   rw [g_step5]
-  rcases CertiFri.P3.Blake3.quarter v1 v6 v11 v12 m10 m11 with ⟨v1', v6', v11', v12'⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter v1 v6 v11 v12 m10 m11 with ⟨v1', v6', v11', v12'⟩
   dsimp only
   rw [g_step6]
-  rcases CertiFri.P3.Blake3.quarter v2 v7 v8 v13 m12 m13 with ⟨v2', v7', v8', v13'⟩
+  rcases Cryptix.CertiFRI.P3.Blake3.quarter v2 v7 v8 v13 m12 m13 with ⟨v2', v7', v8', v13'⟩
   dsimp only
   rw [g_step7]
 
-/-- `CertiFri.P3.Blake3.compress` and `Blake3.Pure.compress` compute the exact same 8 words. -/
-theorem certifri_compress_eq_pure (cv : Digest) (m : CertiFri.P3.Blake3.Block)
+/-- `Cryptix.CertiFRI.P3.Blake3.compress` and `Blake3.Pure.compress` compute the exact same 8 words. -/
+theorem certifri_compress_eq_pure (cv : Digest) (m : Cryptix.CertiFRI.P3.Blake3.Block)
     (counter : UInt64) (blockLen flags : UInt32) :
-    digestToPure (CertiFri.P3.Blake3.compress cv m counter blockLen flags) =
+    digestToPure (Cryptix.CertiFRI.P3.Blake3.compress cv m counter blockLen flags) =
       Blake3.Pure.compress (digestToPure cv) (blockToPure m) counter blockLen flags := by
-  unfold Blake3.Pure.compress CertiFri.P3.Blake3.compress
+  unfold Blake3.Pure.compress Cryptix.CertiFRI.P3.Blake3.compress
   have hfold :
       Blake3.Pure.schedules.foldl (fun state schedule => Blake3.Pure.round state (blockToPure m) schedule)
         (Blake3.Pure.initialWords (digestToPure cv) counter blockLen flags) =
-      stateToPure (CertiFri.P3.Blake3.rounds 7
+      stateToPure (Cryptix.CertiFRI.P3.Blake3.rounds 7
         ⟨cv.w0, cv.w1, cv.w2, cv.w3, cv.w4, cv.w5, cv.w6, cv.w7,
-         CertiFri.P3.Blake3.iv.w0, CertiFri.P3.Blake3.iv.w1,
-         CertiFri.P3.Blake3.iv.w2, CertiFri.P3.Blake3.iv.w3,
+         Cryptix.CertiFRI.P3.Blake3.iv.w0, Cryptix.CertiFRI.P3.Blake3.iv.w1,
+         Cryptix.CertiFRI.P3.Blake3.iv.w2, Cryptix.CertiFRI.P3.Blake3.iv.w3,
          counter.toUInt32, (counter >>> 32).toUInt32, blockLen, flags⟩ m) := by
-    let s0 : CertiFri.P3.Blake3.State :=
+    let s0 : Cryptix.CertiFRI.P3.Blake3.State :=
       ⟨cv.w0, cv.w1, cv.w2, cv.w3, cv.w4, cv.w5, cv.w6, cv.w7,
-       CertiFri.P3.Blake3.iv.w0, CertiFri.P3.Blake3.iv.w1,
-       CertiFri.P3.Blake3.iv.w2, CertiFri.P3.Blake3.iv.w3,
+       Cryptix.CertiFRI.P3.Blake3.iv.w0, Cryptix.CertiFRI.P3.Blake3.iv.w1,
+       Cryptix.CertiFRI.P3.Blake3.iv.w2, Cryptix.CertiFRI.P3.Blake3.iv.w3,
        counter.toUInt32, (counter >>> 32).toUInt32, blockLen, flags⟩
     have hinit : Blake3.Pure.initialWords (digestToPure cv) counter blockLen flags = stateToPure s0 := rfl
     rw [hinit]
@@ -911,7 +911,7 @@ theorem cvToBytesNat_eq_pure {cv : NatCV} (hcv : cv.isU32) :
       have hmod : i % 4 = i - 28 := by omega
       simp only [hdiv, hmod]; rfl
 
-/-! ## Section 5: Chunk Reading Equivalence (`readChunkNat` ↔ `Blake3.Pure` & `CertiFri.P3.Blake3`) -/
+/-! ## Section 5: Chunk Reading Equivalence (`readChunkNat` ↔ `Blake3.Pure` & `Cryptix.CertiFRI.P3.Blake3`) -/
 
 private def readWord (bs : List UInt8) : Nat × Nat × List UInt8 :=
   readWordK bs fun w n r => (w, n, r)
@@ -1091,7 +1091,7 @@ private theorem readBlock_spec (bs : List UInt8) :
     let (blk, n, r) := readBlock bs
     blk.isU32 ∧ n = min 64 bs.length ∧ r = bs.drop 64 ∧
     blk.toPure = Blake3.Pure.blockWords (bs.take 64) ∧
-    blk.toCertiFri = CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ 0 := by
+    blk.toCertiFri = Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ 0 := by
   unfold readBlock readBlockK
   simp only [readWordK_eq]
   rcases h0 : readWord bs with ⟨m0, n0, r1⟩
@@ -1223,7 +1223,7 @@ private theorem readBlock_spec (bs : List UInt8) :
     | 14, _ => exact hw14.1
     | 15, _ => exact hw15.1
     | _ + 16, hi => omega
-  · unfold NatBlock.toCertiFri CertiFri.P3.Blake3.bytesBlock
+  · unfold NatBlock.toCertiFri Cryptix.CertiFRI.P3.Blake3.bytesBlock
     simp only [Nat.mul_zero, Nat.zero_add, hw0.2, hw1.2, hw2.2, hw3.2, hw4.2, hw5.2, hw6.2, hw7.2,
       hw8.2, hw9.2, hw10.2, hw11.2, hw12.2, hw13.2, hw14.2, hw15.2]
 
@@ -1231,8 +1231,8 @@ private theorem readBlock_spec (bs : List UInt8) :
 def NatOutput.toPure (o : NatOutput) : Blake3.Pure.Output :=
   ⟨o.cv.toPure, o.block.toPure, UInt32.ofNat o.blockLen, o.counter.toUInt64, UInt32.ofNat o.flags⟩
 
-/-- `NatOutput` converted to `CertiFri.P3.Blake3.Node`. -/
-def NatOutput.toCertiFri (o : NatOutput) : CertiFri.P3.Blake3.Node :=
+/-- `NatOutput` converted to `Cryptix.CertiFRI.P3.Blake3.Node`. -/
+def NatOutput.toCertiFri (o : NatOutput) : Cryptix.CertiFRI.P3.Blake3.Node :=
   ⟨o.cv.toDigest, o.block.toCertiFri, o.counter.toUInt64, UInt32.ofNat o.blockLen, UInt32.ofNat o.flags⟩
 
 /-- Validity invariant on `NatOutput`. -/
@@ -1314,22 +1314,22 @@ theorem readChunkNat_pure_spec {counter : Nat} {bs : List UInt8} {out : NatOutpu
   rw [← hivEq]
   exact hspec.2.2.2
 
-/-- `CertiFri.P3.Blake3` single-chunk node on a `≤ 1024 B` byte slice `bs` at chunk index `counter`. -/
+/-- `Cryptix.CertiFRI.P3.Blake3` single-chunk node on a `≤ 1024 B` byte slice `bs` at chunk index `counter`. -/
 def certifriChunkNode (key : Digest) (flags : UInt32) (counter : Nat) (bs : List UInt8) :
-    CertiFri.P3.Blake3.Node :=
+    Cryptix.CertiFRI.P3.Blake3.Node :=
   let blocks := max 1 ((bs.length + 63) / 64)
-  { cv := CertiFri.P3.Blake3.chainBlocksWith flags (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩)
+  { cv := Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩)
       0 counter.toUInt64 (blocks - 1) 0 key
-    block := CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (blocks - 1)
+    block := Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (blocks - 1)
     counter := counter.toUInt64
     blockLen := (bs.length - 64 * (blocks - 1)).toUInt32
     flags := flags ||| if blocks = 1 then
-      CertiFri.P3.Blake3.flagChunkStart ||| CertiFri.P3.Blake3.flagChunkEnd
-    else CertiFri.P3.Blake3.flagChunkEnd }
+      Cryptix.CertiFRI.P3.Blake3.flagChunkStart ||| Cryptix.CertiFRI.P3.Blake3.flagChunkEnd
+    else Cryptix.CertiFRI.P3.Blake3.flagChunkEnd }
 
 private theorem bytesBlock_drop64 (bs : List UInt8) (i : Nat) :
-    CertiFri.P3.Blake3.bytesBlock ⟨(bs.drop 64).toArray⟩ i =
-      CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (i + 1) := by
+    Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨(bs.drop 64).toArray⟩ i =
+      Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (i + 1) := by
   have hw : ∀ k, LittleEndian.word32 ⟨(bs.drop 64).toArray⟩ (64 * i + 4 * k) =
       LittleEndian.word32 ⟨bs.toArray⟩ (64 * (i + 1) + 4 * k) := by
     intro k
@@ -1339,37 +1339,37 @@ private theorem bytesBlock_drop64 (bs : List UInt8) (i : Nat) :
     simp only [Vector.getElem_ofFn, List.getElem?_drop]
     congr 2
     omega
-  unfold CertiFri.P3.Blake3.bytesBlock
+  unfold Cryptix.CertiFRI.P3.Blake3.bytesBlock
   simp only [hw]
 
 private theorem chainBlocksWith_congr_ge (flags : UInt32)
-    (f g : Nat → CertiFri.P3.Blake3.Block) (counter : UInt64) :
+    (f g : Nat → Cryptix.CertiFRI.P3.Blake3.Block) (counter : UInt64) :
     ∀ (count j : Nat) (cv : Digest),
       (∀ i, j ≤ i → i < j + count → f i = g i) →
-      CertiFri.P3.Blake3.chainBlocksWith flags f 0 counter count j cv =
-      CertiFri.P3.Blake3.chainBlocksWith flags g 0 counter count j cv := by
+      Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags f 0 counter count j cv =
+      Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags g 0 counter count j cv := by
   intro count
   induction count with
   | zero => intro _ _ _; rfl
   | succ count ih =>
     intro j cv hfg
-    unfold CertiFri.P3.Blake3.chainBlocksWith
+    unfold Cryptix.CertiFRI.P3.Blake3.chainBlocksWith
     simp only [Nat.zero_add]
     rw [hfg j (Nat.le_refl _) (by omega)]
     exact ih (j + 1) _ (fun i h1 h2 => hfg i (by omega) (by omega))
 
 private theorem chainBlocksWith_shift_ge1 (flags : UInt32)
-    (f : Nat → CertiFri.P3.Blake3.Block) (counter : UInt64) :
+    (f : Nat → Cryptix.CertiFRI.P3.Blake3.Block) (counter : UInt64) :
     ∀ (count j : Nat) (cv : Digest),
       1 ≤ j →
-      CertiFri.P3.Blake3.chainBlocksWith flags (fun i => f (i + 1)) 0 counter count j cv =
-      CertiFri.P3.Blake3.chainBlocksWith flags f 0 counter count (j + 1) cv := by
+      Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags (fun i => f (i + 1)) 0 counter count j cv =
+      Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags f 0 counter count (j + 1) cv := by
   intro count
   induction count with
   | zero => intro _ _ _; rfl
   | succ count ih =>
     intro j cv hj
-    unfold CertiFri.P3.Blake3.chainBlocksWith
+    unfold Cryptix.CertiFRI.P3.Blake3.chainBlocksWith
     have hj0 : j ≠ 0 := by omega
     have hj1 : j + 1 ≠ 0 := by omega
     simp only [hj0, hj1, ↓reduceIte, Nat.zero_add]
@@ -1384,16 +1384,16 @@ private theorem readChunkAux_certifri_spec (domainFlags counter : Nat) (hdfl : d
       let blocks := max 1 ((bs.length + 63) / 64)
       let j0 := if isStart then 0 else 1
       out.toCertiFri =
-        { cv := CertiFri.P3.Blake3.chainBlocksWith (UInt32.ofNat domainFlags)
-            (fun i => CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (i - j0))
+        { cv := Cryptix.CertiFRI.P3.Blake3.chainBlocksWith (UInt32.ofNat domainFlags)
+            (fun i => Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (i - j0))
             0 counter.toUInt64 (blocks - 1) j0 cv.toDigest
-          block := CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (blocks - 1)
+          block := Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (blocks - 1)
           counter := counter.toUInt64
           blockLen := (bs.length - 64 * (blocks - 1)).toUInt32
           flags := UInt32.ofNat domainFlags |||
             if isStart && blocks == 1 then
-              CertiFri.P3.Blake3.flagChunkStart ||| CertiFri.P3.Blake3.flagChunkEnd
-            else CertiFri.P3.Blake3.flagChunkEnd } := by
+              Cryptix.CertiFRI.P3.Blake3.flagChunkStart ||| Cryptix.CertiFRI.P3.Blake3.flagChunkEnd
+            else Cryptix.CertiFRI.P3.Blake3.flagChunkEnd } := by
   intro fuel
   induction fuel with
   | zero => intro _ _ _ _ _ _ _ h; cases h
@@ -1418,7 +1418,7 @@ private theorem readChunkAux_certifri_spec (domainFlags counter : Nat) (hdfl : d
         nat_or_lt_M32 hdfl (by cases isStart <;> decide)
       refine ⟨by omega, by omega, ⟨hcv, hblkU, hblLt, hflLt⟩, ?_⟩
       simp only [hblocks, Nat.sub_self, Nat.mul_zero, Nat.sub_zero, beq_self_eq_true, Bool.and_true,
-        CertiFri.P3.Blake3.chainBlocksWith, NatOutput.toCertiFri, hblkCF, hblEq, Nat.toUInt32]
+        Cryptix.CertiFRI.P3.Blake3.chainBlocksWith, NatOutput.toCertiFri, hblkCF, hblEq, Nat.toUInt32]
       cases isStart
       · simp only [Bool.false_eq_true, ↓reduceIte, ui32_ofNat_or hdfl (by decide : 2 < M32)]
         rfl
@@ -1450,8 +1450,8 @@ private theorem readChunkAux_certifri_spec (domainFlags counter : Nat) (hdfl : d
         simp [this]
       rw [hbeqf]
       simp only [Bool.false_eq_true, ↓reduceIte]
-      have hblkEq : CertiFri.P3.Blake3.bytesBlock ⟨(bs.drop 64).toArray⟩ (max 1 (((b :: rs).length + 63) / 64) - 1) =
-          CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (max 1 (((b :: rs).length + 63) / 64) - 1 + 1) :=
+      have hblkEq : Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨(bs.drop 64).toArray⟩ (max 1 (((b :: rs).length + 63) / 64) - 1) =
+          Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (max 1 (((b :: rs).length + 63) / 64) - 1 + 1) :=
         bytesBlock_drop64 bs _
       have hblenEq : (b :: rs).length - 64 * (max 1 (((b :: rs).length + 63) / 64) - 1) =
           bs.length - 64 * (max 1 (((b :: rs).length + 63) / 64) - 1 + 1) := by omega
@@ -1461,7 +1461,7 @@ private theorem readChunkAux_certifri_spec (domainFlags counter : Nat) (hdfl : d
       rw [hcomp.2, hblkCF]
       have hflU : UInt32.ofNat (if isStart then domainFlags ||| 1 else domainFlags) =
           UInt32.ofNat domainFlags |||
-            if (if isStart then 0 else 1) = 0 then CertiFri.P3.Blake3.flagChunkStart else 0 := by
+            if (if isStart then 0 else 1) = 0 then Cryptix.CertiFRI.P3.Blake3.flagChunkStart else 0 := by
         cases isStart
         · simp only [Bool.false_eq_true, ↓reduceIte]
           have h10 : (1 : Nat) ≠ 0 := by omega
@@ -1469,12 +1469,12 @@ private theorem readChunkAux_certifri_spec (domainFlags counter : Nat) (hdfl : d
         · simp only [↓reduceIte, ui32_ofNat_or hdfl (by decide : 1 < M32)]
           rfl
       rw [hflU]
-      conv => rhs; rw [CertiFri.P3.Blake3.chainBlocksWith]
+      conv => rhs; rw [Cryptix.CertiFRI.P3.Blake3.chainBlocksWith]
       simp only [Nat.zero_add, Nat.sub_self]
       cases isStart
       · simp only [Bool.false_eq_true, ↓reduceIte]
         rw [← chainBlocksWith_shift_ge1 (UInt32.ofNat domainFlags)
-          (fun i => CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (i - 1)) counter.toUInt64 _ 1 _ (by omega)]
+          (fun i => Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (i - 1)) counter.toUInt64 _ 1 _ (by omega)]
         exact chainBlocksWith_congr_ge _ _ _ _ _ 1 _ fun i hi _ => by
           rw [bytesBlock_drop64 bs (i - 1)]
           have : i - 1 + 1 = i + 1 - 1 := by omega
@@ -1746,19 +1746,19 @@ theorem address_blake3Pure_of_root_node {k lenR : Nat} {bs bsL bsR : List UInt8}
   unfold Address.blake3Pure
   rw [blake3Pure_hash_of_root_node_eq hbs hL hR hrPos hrLe hRoot]
 
-/-! ## Section 7: Canonical BLAKE3 Merkle-Tree Composition (`CertiFri.P3.Blake3` & `vkDigestOf`) -/
+/-! ## Section 7: Canonical BLAKE3 Merkle-Tree Composition (`Cryptix.CertiFRI.P3.Blake3` & `vkDigestOf`) -/
 
-/-- Canonical binary-tree specification matching `CertiFri.P3.Blake3.rootNodeWith` under explicit
+/-- Canonical binary-tree specification matching `Cryptix.CertiFRI.P3.Blake3.rootNodeWith` under explicit
 `(key, flags)`. -/
 def subtreeWith (key : Digest) (flags : UInt32) (counter : Nat) (input : List UInt8) :
-    CertiFri.P3.Blake3.Node :=
+    Cryptix.CertiFRI.P3.Blake3.Node :=
   if _h : input.length ≤ 1024 then
     certifriChunkNode key flags counter input
   else
     let split := Blake3.Pure.leftLen input.length
     let left := subtreeWith key flags counter (input.take split)
     let right := subtreeWith key flags (counter + split / 1024) (input.drop split)
-    CertiFri.P3.Blake3.parentNodeWith key flags left.chainingValue right.chainingValue
+    Cryptix.CertiFRI.P3.Blake3.parentNodeWith key flags left.chainingValue right.chainingValue
 termination_by input.length
 decreasing_by
   · have := Blake3.Pure.leftLen_lt (size := input.length) (by omega)
@@ -1771,7 +1771,7 @@ theorem subtreeWith_append_pow2 {key : Digest} {flags : UInt32} {counter k : Nat
     (hlLen : bsL.length = 2 ^ k * 1024) (hrPos : 0 < bsR.length)
     (hrLe : bsR.length ≤ 2 ^ k * 1024) :
     subtreeWith key flags counter (bsL ++ bsR) =
-      CertiFri.P3.Blake3.parentNodeWith key flags
+      Cryptix.CertiFRI.P3.Blake3.parentNodeWith key flags
         (subtreeWith key flags counter bsL).chainingValue
         (subtreeWith key flags (counter + 2 ^ k) bsR).chainingValue := by
   have hbig : ¬ ((bsL ++ bsR).length ≤ 1024) := by
@@ -1786,11 +1786,11 @@ theorem subtreeWith_append_pow2 {key : Digest} {flags : UInt32} {counter k : Nat
   have hdiv : 2 ^ k * 1024 / 1024 = 2 ^ k := Nat.mul_div_cancel _ (by decide)
   rw [htake, hdrop, hdiv]
 
-/-! ### Stack-to-Tree Equivalence for `CertiFri.P3.Blake3.rootNodeWith` -/
+/-! ### Stack-to-Tree Equivalence for `Cryptix.CertiFRI.P3.Blake3.rootNodeWith` -/
 
 private theorem bytesBlock_slice_eq (bs : List UInt8) (chunk j : Nat) (hj : j < 16) :
-    CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (16 * chunk + j) =
-      CertiFri.P3.Blake3.bytesBlock ⟨((bs.drop (1024 * chunk)).take 1024).toArray⟩ j := by
+    Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩ (16 * chunk + j) =
+      Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨((bs.drop (1024 * chunk)).take 1024).toArray⟩ j := by
   have hw : ∀ k, k < 16 →
       LittleEndian.word32 ⟨bs.toArray⟩ (64 * (16 * chunk + j) + 4 * k) =
       LittleEndian.word32 ⟨((bs.drop (1024 * chunk)).take 1024).toArray⟩ (64 * j + 4 * k) := by
@@ -1803,7 +1803,7 @@ private theorem bytesBlock_slice_eq (bs : List UInt8) (chunk j : Nat) (hj : j < 
     simp only [hlt, ↓reduceIte]
     congr 2
     omega
-  unfold CertiFri.P3.Blake3.bytesBlock
+  unfold Cryptix.CertiFRI.P3.Blake3.bytesBlock
   simp only [hw 0 (by omega), hw 1 (by omega), hw 2 (by omega), hw 3 (by omega),
     hw 4 (by omega), hw 5 (by omega), hw 6 (by omega), hw 7 (by omega),
     hw 8 (by omega), hw 9 (by omega), hw 10 (by omega), hw 11 (by omega),
@@ -1813,27 +1813,27 @@ private theorem chainBlocksWith_chunkSlice (flags : UInt32) (bs : List UInt8)
     (chunk : Nat) (counter : UInt64) :
     ∀ (count j : Nat) (cv : Digest),
       j + count ≤ 16 →
-      CertiFri.P3.Blake3.chainBlocksWith flags (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩)
+      Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩)
         (16 * chunk) counter count j cv =
-      CertiFri.P3.Blake3.chainBlocksWith flags
-        (CertiFri.P3.Blake3.bytesBlock ⟨((bs.drop (1024 * chunk)).take 1024).toArray⟩)
+      Cryptix.CertiFRI.P3.Blake3.chainBlocksWith flags
+        (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨((bs.drop (1024 * chunk)).take 1024).toArray⟩)
         0 counter count j cv := by
   intro count
   induction count with
   | zero => intro _ _ _; rfl
   | succ count ih =>
     intro j cv hle
-    unfold CertiFri.P3.Blake3.chainBlocksWith
+    unfold Cryptix.CertiFRI.P3.Blake3.chainBlocksWith
     simp only [Nat.zero_add]
     rw [bytesBlock_slice_eq bs chunk j (by omega)]
     exact ih (j + 1) _ (by omega)
 
 private theorem chunkNodeWith_eq_certifriChunkNode (key : Digest) (flags : UInt32)
     (bs : List UInt8) (chunk : Nat) :
-    CertiFri.P3.Blake3.chunkNodeWith key flags bs.length
-      (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩) chunk =
+    Cryptix.CertiFRI.P3.Blake3.chunkNodeWith key flags bs.length
+      (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩) chunk =
     certifriChunkNode key flags chunk ((bs.drop (1024 * chunk)).take 1024) := by
-  unfold CertiFri.P3.Blake3.chunkNodeWith certifriChunkNode
+  unfold Cryptix.CertiFRI.P3.Blake3.chunkNodeWith certifriChunkNode
   have hlen : ((bs.drop (1024 * chunk)).take 1024).length = min 1024 (bs.length - 1024 * chunk) := by
     simp [List.length_take, List.length_drop]
   rw [hlen]
@@ -1843,15 +1843,15 @@ private theorem chunkNodeWith_eq_certifriChunkNode (key : Digest) (flags : UInt3
   rw [bytesBlock_slice_eq bs chunk _ hblLe]
 
 private theorem pushChunksWith_add (key : Digest) (flags : UInt32) (len : Nat)
-    (block : Nat → CertiFri.P3.Blake3.Block) (a b start : Nat) (stack : List Digest) :
-    CertiFri.P3.Blake3.pushChunksWith key flags len block (a + b) start stack =
-      CertiFri.P3.Blake3.pushChunksWith key flags len block b (start + a)
-        (CertiFri.P3.Blake3.pushChunksWith key flags len block a start stack) := by
+    (block : Nat → Cryptix.CertiFRI.P3.Blake3.Block) (a b start : Nat) (stack : List Digest) :
+    Cryptix.CertiFRI.P3.Blake3.pushChunksWith key flags len block (a + b) start stack =
+      Cryptix.CertiFRI.P3.Blake3.pushChunksWith key flags len block b (start + a)
+        (Cryptix.CertiFRI.P3.Blake3.pushChunksWith key flags len block a start stack) := by
   induction a generalizing start stack with
-  | zero => simp [CertiFri.P3.Blake3.pushChunksWith]
+  | zero => simp [Cryptix.CertiFRI.P3.Blake3.pushChunksWith]
   | succ a ih =>
     rw [Nat.succ_add]
-    conv => lhs; rw [CertiFri.P3.Blake3.pushChunksWith]
+    conv => lhs; rw [Cryptix.CertiFRI.P3.Blake3.pushChunksWith]
     rw [ih (start + 1)]
     have hst : start + 1 + a = start + (a + 1) := by omega
     rw [hst]
@@ -1861,9 +1861,9 @@ private theorem subtreeWith_slice_pow2 (key : Digest) (flags : UInt32) (bs : Lis
     ∀ (k start : Nat) (stack : List Digest),
       2 ^ k ∣ start →
       (start + 2 ^ k) * 1024 ≤ bs.length →
-      CertiFri.P3.Blake3.pushChunksWith key flags bs.length
-        (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩) (2 ^ k) start stack =
-      CertiFri.P3.Blake3.pushChunkWith key flags stack
+      Cryptix.CertiFRI.P3.Blake3.pushChunksWith key flags bs.length
+        (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩) (2 ^ k) start stack =
+      Cryptix.CertiFRI.P3.Blake3.pushChunkWith key flags stack
         (subtreeWith key flags start ((bs.drop (1024 * start)).take (2 ^ k * 1024))).chainingValue
         (start / 2 ^ k + 1) := by
   intro k
@@ -1871,8 +1871,8 @@ private theorem subtreeWith_slice_pow2 (key : Digest) (flags : UInt32) (bs : Lis
   | zero =>
     intro start stack _ _
     simp only [Nat.pow_zero, Nat.one_mul, Nat.div_one]
-    conv => lhs; rw [CertiFri.P3.Blake3.pushChunksWith]
-    conv => lhs; rw [CertiFri.P3.Blake3.pushChunksWith]
+    conv => lhs; rw [Cryptix.CertiFRI.P3.Blake3.pushChunksWith]
+    conv => lhs; rw [Cryptix.CertiFRI.P3.Blake3.pushChunksWith]
     rw [chunkNodeWith_eq_certifriChunkNode]
     rw [subtreeWith]
     have hle : ((bs.drop (1024 * start)).take 1024).length ≤ 1024 := by
@@ -1895,12 +1895,12 @@ private theorem subtreeWith_slice_pow2 (key : Digest) (flags : UInt32) (bs : Lis
       rw [hq, Nat.pow_succ, Nat.mul_assoc, Nat.mul_div_cancel_left _ (Nat.two_pow_pos k)]
     have hodd : (start / 2 ^ k + 1) % 2 ≠ 0 := by omega
     have hpushOdd : ∀ (s : List Digest) (c : Digest),
-        CertiFri.P3.Blake3.pushChunkWith key flags s c (start / 2 ^ k + 1) = c :: s := by
+        Cryptix.CertiFRI.P3.Blake3.pushChunkWith key flags s c (start / 2 ^ k + 1) = c :: s := by
       intro s c
       cases s with
       | nil => rfl
       | cons top rest =>
-        unfold CertiFri.P3.Blake3.pushChunkWith
+        unfold Cryptix.CertiFRI.P3.Blake3.pushChunkWith
         simp [hodd]
     rw [hpushOdd]
     rw [ih (start + 2 ^ k) _ hdvdR hbound2]
@@ -1911,7 +1911,7 @@ private theorem subtreeWith_slice_pow2 (key : Digest) (flags : UInt32) (bs : Lis
       have hdivS : start / 2 ^ (k + 1) = q := by
         rw [hq, Nat.mul_div_cancel_left _ (Nat.two_pow_pos (k + 1))]
       omega
-    conv => lhs; rw [CertiFri.P3.Blake3.pushChunkWith]
+    conv => lhs; rw [Cryptix.CertiFRI.P3.Blake3.pushChunkWith]
     simp only [heven, ↓reduceIte, hhalf]
     have hsplit : (bs.drop (1024 * start)).take (2 ^ (k + 1) * 1024) =
         (bs.drop (1024 * start)).take (2 ^ k * 1024) ++
@@ -1937,12 +1937,12 @@ private theorem finishNodeWith_eq_subtreeWith_strict (key : Digest) (flags : UIn
       (∀ m, 2 ^ m < count → 2 ^ (m + 1) ∣ start) →
       (count = 1 ∨ (start + count - 1) * 1024 < bs.length) →
       bs.length ≤ (start + count) * 1024 →
-      CertiFri.P3.Blake3.finishNodeWith key flags
-        (CertiFri.P3.Blake3.pushChunksWith key flags bs.length
-          (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩) (count - 1) start stack)
-        (CertiFri.P3.Blake3.chunkNodeWith key flags bs.length
-          (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩) (start + count - 1)) =
-      CertiFri.P3.Blake3.finishNodeWith key flags stack
+      Cryptix.CertiFRI.P3.Blake3.finishNodeWith key flags
+        (Cryptix.CertiFRI.P3.Blake3.pushChunksWith key flags bs.length
+          (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩) (count - 1) start stack)
+        (Cryptix.CertiFRI.P3.Blake3.chunkNodeWith key flags bs.length
+          (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩) (start + count - 1)) =
+      Cryptix.CertiFRI.P3.Blake3.finishNodeWith key flags stack
         (subtreeWith key flags start (bs.drop (1024 * start))) := by
   intro count
   induction count using Nat.strongRecOn with
@@ -1950,7 +1950,7 @@ private theorem finishNodeWith_eq_subtreeWith_strict (key : Digest) (flags : UIn
     intro start stack hc1 hdvd hlo hhi
     by_cases h1 : count = 1
     · subst h1
-      simp only [Nat.sub_self, Nat.add_sub_cancel, CertiFri.P3.Blake3.pushChunksWith]
+      simp only [Nat.sub_self, Nat.add_sub_cancel, Cryptix.CertiFRI.P3.Blake3.pushChunksWith]
       rw [chunkNodeWith_eq_certifriChunkNode]
       have hdropLen : (bs.drop (1024 * start)).length ≤ 1024 := by
         simp only [List.length_drop]; omega
@@ -1979,12 +1979,12 @@ private theorem finishNodeWith_eq_subtreeWith_strict (key : Digest) (flags : UIn
         rw [hq, Nat.pow_succ, Nat.mul_assoc, Nat.mul_div_cancel_left _ (Nat.two_pow_pos k)]
       have hodd : (start / 2 ^ k + 1) % 2 ≠ 0 := by omega
       have hpushOdd : ∀ (s : List Digest) (c : Digest),
-          CertiFri.P3.Blake3.pushChunkWith key flags s c (start / 2 ^ k + 1) = c :: s := by
+          Cryptix.CertiFRI.P3.Blake3.pushChunkWith key flags s c (start / 2 ^ k + 1) = c :: s := by
         intro s c
         cases s with
         | nil => rfl
         | cons top rest =>
-          unfold CertiFri.P3.Blake3.pushChunkWith; simp [hodd]
+          unfold Cryptix.CertiFRI.P3.Blake3.pushChunkWith; simp [hodd]
       rw [hpushOdd]
       have hidxEq : start + count - 1 = (start + 2 ^ k) + (count - 2 ^ k) - 1 := by omega
       rw [hidxEq]
@@ -2005,7 +2005,7 @@ private theorem finishNodeWith_eq_subtreeWith_strict (key : Digest) (flags : UIn
         (by have hsum : start + 2 ^ k + (count - 2 ^ k) = start + count := by omega
             rwa [hsum])
       rw [hrec]
-      conv => lhs; rw [CertiFri.P3.Blake3.finishNodeWith]
+      conv => lhs; rw [Cryptix.CertiFRI.P3.Blake3.finishNodeWith]
       have hsplit : bs.drop (1024 * start) =
           (bs.drop (1024 * start)).take (2 ^ k * 1024) ++
           bs.drop (1024 * (start + 2 ^ k)) := by
@@ -2027,12 +2027,12 @@ private theorem finishNodeWith_eq_subtreeWith_strict (key : Digest) (flags : UIn
       rw [← hsplit] at hsub'
       rw [hsub']
 
-/-- `CertiFri.P3.Blake3.rootNodeWith` equals the canonical binary tree `subtreeWith`. -/
+/-- `Cryptix.CertiFRI.P3.Blake3.rootNodeWith` equals the canonical binary tree `subtreeWith`. -/
 theorem certifri_rootNodeWith_eq_subtreeWith (key : Digest) (flags : UInt32) (bs : List UInt8) :
-    CertiFri.P3.Blake3.rootNodeWith key flags bs.length
-      (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩) =
+    Cryptix.CertiFRI.P3.Blake3.rootNodeWith key flags bs.length
+      (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩) =
     subtreeWith key flags 0 bs := by
-  unfold CertiFri.P3.Blake3.rootNodeWith
+  unfold Cryptix.CertiFRI.P3.Blake3.rootNodeWith
   have h := finishNodeWith_eq_subtreeWith_strict key flags bs
     (max 1 ((bs.length + 1023) / 1024)) 0 []
     (by omega) (fun _ _ => Nat.dvd_zero _)
@@ -2040,9 +2040,9 @@ theorem certifri_rootNodeWith_eq_subtreeWith (key : Digest) (flags : UInt32) (bs
         · left; omega
         · right; omega)
     (by omega)
-  simpa [CertiFri.P3.Blake3.finishNodeWith] using h
+  simpa [Cryptix.CertiFRI.P3.Blake3.finishNodeWith] using h
 
-/-- Compositional subtree chaining-value certificate for `CertiFri.P3.Blake3.hashBlocksWith`
+/-- Compositional subtree chaining-value certificate for `Cryptix.CertiFRI.P3.Blake3.hashBlocksWith`
 (including `Blake3Domain.verifyingKey.hash` / `vkDigestOf`). -/
 def CertiFriSubtreeCV (keyCV : NatCV) (domainFlags counter : Nat)
     (bs : List UInt8) (len : Nat) (cv : NatCV) : Prop :=
@@ -2067,14 +2067,14 @@ def checkCertiFriParent (keyCV : NatCV) (domainFlags : Nat)
     (cvL cvR expectedCV : NatCV) : Bool :=
   (parentOutputNat keyCV domainFlags cvL cvR).chainingValue == expectedCV
 
-/-- Executable kernel-fast single-chunk (`≤ 1024 B`) root check returning a `CertiFri.P3.Digest`. -/
+/-- Executable kernel-fast single-chunk (`≤ 1024 B`) root check returning a `Cryptix.CertiFRI.P3.Digest`. -/
 def checkCertiFriSingleRoot (keyCV : NatCV) (domainFlags : Nat)
     (bs : List UInt8) (expected : Digest) : Bool :=
   match readChunkNat keyCV domainFlags 0 bs with
   | some (out, _) => out.rootCV.toDigest == expected
   | none => false
 
-/-- Executable kernel-fast multi-chunk root-parent check returning a `CertiFri.P3.Digest`. -/
+/-- Executable kernel-fast multi-chunk root-parent check returning a `Cryptix.CertiFRI.P3.Digest`. -/
 def checkCertiFriRootParent (keyCV : NatCV) (domainFlags : Nat)
     (cvL cvR : NatCV) (expected : Digest) : Bool :=
   (parentOutputNat keyCV domainFlags cvL cvR).rootCV.toDigest == expected
@@ -2125,24 +2125,24 @@ theorem certifriSubtreeCV_node {keyCV : NatCV} {domainFlags counter k lenR : Nat
   refine ⟨by simp [hLenL, hLenR], hcomp.1, ?_⟩
   rw [subtreeWith_append_pow2 hLenL (by omega) (by omega)]
   rw [← hEqL, ← hEqR]
-  unfold NatOutput.chainingValue parentOutputNat CertiFri.P3.Blake3.Node.chainingValue
-    CertiFri.P3.Blake3.parentNodeWith
+  unfold NatOutput.chainingValue parentOutputNat Cryptix.CertiFRI.P3.Blake3.Node.chainingValue
+    Cryptix.CertiFRI.P3.Blake3.parentNodeWith
   dsimp only
   rw [hcomp.2]
   have hflEq : UInt32.ofNat (domainFlags ||| 4) =
-      CertiFri.P3.Blake3.flagParent ||| UInt32.ofNat domainFlags := by
+      Cryptix.CertiFRI.P3.Blake3.flagParent ||| UInt32.ofNat domainFlags := by
     rw [ui32_ofNat_or hdfl (by decide : 4 < M32)]
     exact UInt32.or_comm _ _
   rw [hflEq]
   rfl
 
-/-- Single-chunk (`≤ 1024 B`) root theorem for `CertiFri.P3.Blake3.hashBlocksWith`. -/
+/-- Single-chunk (`≤ 1024 B`) root theorem for `Cryptix.CertiFRI.P3.Blake3.hashBlocksWith`. -/
 theorem certifriHashWith_of_single_chunk {keyCV : NatCV} {domainFlags : Nat}
     {bs : List UInt8} {expected : Digest}
     (hkey : keyCV.isU32) (hdfl : domainFlags < M32)
     (h : checkCertiFriSingleRoot keyCV domainFlags bs expected = true) :
-    CertiFri.P3.Blake3.hashBlocksWith keyCV.toDigest (UInt32.ofNat domainFlags)
-      bs.length (CertiFri.P3.Blake3.bytesBlock ⟨bs.toArray⟩) = expected := by
+    Cryptix.CertiFRI.P3.Blake3.hashBlocksWith keyCV.toDigest (UInt32.ofNat domainFlags)
+      bs.length (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨bs.toArray⟩) = expected := by
   unfold checkCertiFriSingleRoot at h
   cases hr : readChunkNat keyCV domainFlags 0 bs with
   | none => simp [hr] at h
@@ -2154,15 +2154,15 @@ theorem certifriHashWith_of_single_chunk {keyCV : NatCV} {domainFlags : Nat}
     have hfl8 : out.flags ||| 8 < M32 := nat_or_lt_M32 hflU (by decide)
     have hcomp := compressNat_spec (counter := 0) hcvU hblkU hblU hfl8
     have hcnt : out.counter = 0 := readChunkAux_counter domainFlags 0 16 keyCV true 0 bs out n hr
-    unfold CertiFri.P3.Blake3.hashBlocksWith
+    unfold Cryptix.CertiFRI.P3.Blake3.hashBlocksWith
     rw [certifri_rootNodeWith_eq_subtreeWith, subtreeWith]
     have hle' : bs.length ≤ 1024 := by omega
-    simp only [hle', ↓reduceDIte, ← houtCF, CertiFri.P3.Blake3.Node.rootDigest]
+    simp only [hle', ↓reduceDIte, ← houtCF, Cryptix.CertiFRI.P3.Blake3.Node.rootDigest]
     rw [← h, NatOutput.rootCV, hcomp.2]
     simp only [NatOutput.toCertiFri, hcnt, ui32_ofNat_or hflU (by decide : 8 < M32)]
     rfl
 
-/-- Multi-chunk root theorem for `CertiFri.P3.Blake3.hashBlocksWith`. -/
+/-- Multi-chunk root theorem for `Cryptix.CertiFRI.P3.Blake3.hashBlocksWith`. -/
 theorem certifriHashWith_of_root_node {keyCV : NatCV} {domainFlags k lenR : Nat}
     {bsL bsR : List UInt8} {cvL cvR : NatCV} {expected : Digest}
     (hkey : keyCV.isU32) (hdfl : domainFlags < M32)
@@ -2170,8 +2170,8 @@ theorem certifriHashWith_of_root_node {keyCV : NatCV} {domainFlags k lenR : Nat}
     (hR : CertiFriSubtreeCV keyCV domainFlags (2 ^ k) bsR lenR cvR)
     (hrPos : 0 < lenR) (hrLe : lenR ≤ 2 ^ k * 1024)
     (hRoot : checkCertiFriRootParent keyCV domainFlags cvL cvR expected = true) :
-    CertiFri.P3.Blake3.hashBlocksWith keyCV.toDigest (UInt32.ofNat domainFlags)
-      (bsL ++ bsR).length (CertiFri.P3.Blake3.bytesBlock ⟨(bsL ++ bsR).toArray⟩) = expected := by
+    Cryptix.CertiFRI.P3.Blake3.hashBlocksWith keyCV.toDigest (UInt32.ofNat domainFlags)
+      (bsL ++ bsR).length (Cryptix.CertiFRI.P3.Blake3.bytesBlock ⟨(bsL ++ bsR).toArray⟩) = expected := by
   unfold checkCertiFriRootParent at hRoot
   simp only [beq_iff_eq] at hRoot
   obtain ⟨hLenL, hU32L, hEqL⟩ := hL
@@ -2184,28 +2184,28 @@ theorem certifriHashWith_of_root_node {keyCV : NatCV} {domainFlags k lenR : Nat}
   have hfl48 : ((domainFlags ||| 4) ||| 8) < M32 := nat_or_lt_M32 hfl4 (by decide)
   have hcomp := compressNat_spec (counter := 0) (blockLen := 64) (flags := (domainFlags ||| 4) ||| 8)
     hkey hpairU (by decide) hfl48
-  unfold CertiFri.P3.Blake3.hashBlocksWith
+  unfold Cryptix.CertiFRI.P3.Blake3.hashBlocksWith
   rw [certifri_rootNodeWith_eq_subtreeWith, subtreeWith_append_pow2 hLenL (by omega) (by omega)]
-  simp only [Nat.zero_add, CertiFri.P3.Blake3.Node.rootDigest, CertiFri.P3.Blake3.parentNodeWith]
+  simp only [Nat.zero_add, Cryptix.CertiFRI.P3.Blake3.Node.rootDigest, Cryptix.CertiFRI.P3.Blake3.parentNodeWith]
   rw [← hRoot, NatOutput.rootCV, parentOutputNat]
   dsimp only
   rw [hcomp.2, ← hEqL, ← hEqR]
   have hflEq : UInt32.ofNat ((domainFlags ||| 4) ||| 8) =
-      (CertiFri.P3.Blake3.flagParent ||| UInt32.ofNat domainFlags) ||| CertiFri.P3.Blake3.flagRoot := by
+      (Cryptix.CertiFRI.P3.Blake3.flagParent ||| UInt32.ofNat domainFlags) ||| Cryptix.CertiFRI.P3.Blake3.flagRoot := by
     rw [ui32_ofNat_or hfl4 (by decide : 8 < M32), ui32_ofNat_or hdfl (by decide : 4 < M32)]
     rw [UInt32.or_comm (UInt32.ofNat domainFlags)]
     rfl
   rw [hflEq]
   rfl
 
-/-- `v6VkKeyNat` is valid `< 2 ^ 32` and equals `CertiFri.P3.v6VkKey`. -/
+/-- `v6VkKeyNat` is valid `< 2 ^ 32` and equals `Cryptix.CertiFRI.P3.v6VkKey`. -/
 theorem v6VkKeyNat_isU32 : v6VkKeyNat.isU32 :=
-  ⟨CertiFri.P3.v6VkKey.w0.toBitVec.isLt, CertiFri.P3.v6VkKey.w1.toBitVec.isLt,
-   CertiFri.P3.v6VkKey.w2.toBitVec.isLt, CertiFri.P3.v6VkKey.w3.toBitVec.isLt,
-   CertiFri.P3.v6VkKey.w4.toBitVec.isLt, CertiFri.P3.v6VkKey.w5.toBitVec.isLt,
-   CertiFri.P3.v6VkKey.w6.toBitVec.isLt, CertiFri.P3.v6VkKey.w7.toBitVec.isLt⟩
+  ⟨Cryptix.CertiFRI.P3.v6VkKey.w0.toBitVec.isLt, Cryptix.CertiFRI.P3.v6VkKey.w1.toBitVec.isLt,
+   Cryptix.CertiFRI.P3.v6VkKey.w2.toBitVec.isLt, Cryptix.CertiFRI.P3.v6VkKey.w3.toBitVec.isLt,
+   Cryptix.CertiFRI.P3.v6VkKey.w4.toBitVec.isLt, Cryptix.CertiFRI.P3.v6VkKey.w5.toBitVec.isLt,
+   Cryptix.CertiFRI.P3.v6VkKey.w6.toBitVec.isLt, Cryptix.CertiFRI.P3.v6VkKey.w7.toBitVec.isLt⟩
 
-theorem v6VkKeyNat_toDigest : v6VkKeyNat.toDigest = CertiFri.P3.v6VkKey := by
+theorem v6VkKeyNat_toDigest : v6VkKeyNat.toDigest = Cryptix.CertiFRI.P3.v6VkKey := by
   simp [v6VkKeyNat, NatCV.toDigest]
 
 /-- Specialized leaf certificate for `Blake3Domain.verifyingKey` (`derive_key("multi-stark/v6/vk")`). -/
@@ -2224,16 +2224,16 @@ theorem vkDigestSubtreeCV_node {counter k lenR : Nat} {bsL bsR : List UInt8}
     CertiFriSubtreeCV v6VkKeyNat 64 counter (bsL ++ bsR) (2 ^ k * 1024 + lenR) cvP :=
   certifriSubtreeCV_node v6VkKeyNat_isU32 (by decide) hL hR hrPos hrLe hP
 
-/-- Single-chunk root theorem for `CertiFri.P3.Blake3Domain.verifyingKey.hash` (`vkDigestOf`). -/
+/-- Single-chunk root theorem for `Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.hash` (`vkDigestOf`). -/
 theorem certifriVerifyingKeyHash_of_single_chunk {bs : List UInt8} {expected : Digest}
     (h : checkCertiFriSingleRoot v6VkKeyNat 64 bs expected = true) :
-    CertiFri.P3.Blake3Domain.verifyingKey.hash ⟨bs.toArray⟩ = expected := by
+    Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.hash ⟨bs.toArray⟩ = expected := by
   have h1 := certifriHashWith_of_single_chunk v6VkKeyNat_isU32 (by decide : 64 < M32) h
-  simpa [CertiFri.P3.Blake3Domain.hash, CertiFri.P3.Blake3Domain.keyWords,
-    CertiFri.P3.Blake3Domain.domainFlags, CertiFri.P3.Blake3.flagDeriveKeyMaterial,
+  simpa [Cryptix.CertiFRI.P3.Blake3Domain.hash, Cryptix.CertiFRI.P3.Blake3Domain.keyWords,
+    Cryptix.CertiFRI.P3.Blake3Domain.domainFlags, Cryptix.CertiFRI.P3.Blake3.flagDeriveKeyMaterial,
     v6VkKeyNat_toDigest, ByteArray.size] using h1
 
-/-- Multi-chunk root theorem for `CertiFri.P3.Blake3Domain.verifyingKey.hash` (`vkDigestOf`). -/
+/-- Multi-chunk root theorem for `Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.hash` (`vkDigestOf`). -/
 theorem certifriVerifyingKeyHash_of_root_node {k lenR : Nat} {bs bsL bsR : List UInt8}
     {cvL cvR : NatCV} {expected : Digest}
     (hbs : bs = bsL ++ bsR)
@@ -2241,12 +2241,12 @@ theorem certifriVerifyingKeyHash_of_root_node {k lenR : Nat} {bs bsL bsR : List 
     (hR : CertiFriSubtreeCV v6VkKeyNat 64 (2 ^ k) bsR lenR cvR)
     (hrPos : 0 < lenR) (hrLe : lenR ≤ 2 ^ k * 1024)
     (hRoot : checkCertiFriRootParent v6VkKeyNat 64 cvL cvR expected = true) :
-    CertiFri.P3.Blake3Domain.verifyingKey.hash ⟨bs.toArray⟩ = expected := by
+    Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.hash ⟨bs.toArray⟩ = expected := by
   subst hbs
   have h1 := certifriHashWith_of_root_node v6VkKeyNat_isU32 (by decide : 64 < M32)
     hL hR hrPos hrLe hRoot
-  simpa [CertiFri.P3.Blake3Domain.hash, CertiFri.P3.Blake3Domain.keyWords,
-    CertiFri.P3.Blake3Domain.domainFlags, CertiFri.P3.Blake3.flagDeriveKeyMaterial,
+  simpa [Cryptix.CertiFRI.P3.Blake3Domain.hash, Cryptix.CertiFRI.P3.Blake3Domain.keyWords,
+    Cryptix.CertiFRI.P3.Blake3Domain.domainFlags, Cryptix.CertiFRI.P3.Blake3.flagDeriveKeyMaterial,
     v6VkKeyNat_toDigest, ByteArray.size] using h1
 
 /-! ## Section 8: Per-Segment Byte-Stream & Binary Byte-Tree Alignment -/

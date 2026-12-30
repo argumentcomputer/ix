@@ -457,7 +457,7 @@ theorem card_logup_pair_bad_or_zero_denom_le {α : Type*} [DecidableEq α] {S S_
 `validate_preamble` in `crates/aiur/src/trace/stark/batch.rs:230-252` and
 `Ix.Cert.MultiStark.Preamble.checkClosurePairs`). -/
 def DisjointIntervals (ivls : List (ℕ × ℕ)) : Prop :=
-  (∀ iv ∈ ivls, iv.1 ≤ iv.2 ∧ iv.2 < CertiFri.P3.Goldilocks.order) ∧
+  (∀ iv ∈ ivls, iv.1 ≤ iv.2 ∧ iv.2 < Cryptix.CertiFRI.P3.Goldilocks.order) ∧
   (∀ i (hi : i + 1 < ivls.length), ivls[i].2 ≤ ivls[i + 1].1)
 
 /-- Coverage indicator of an interval list at `x : ℕ`: number of intervals `[a, b)` with `a ≤ x < b`. -/
@@ -513,7 +513,7 @@ theorem intervalCover_le_one {ivls : List (ℕ × ℕ)} (hd : DisjointIntervals 
 
 /-- Coverage is `0` at `p - 1` because every interval ends strictly below `p`. -/
 theorem intervalCover_last {ivls : List (ℕ × ℕ)} (hd : DisjointIntervals ivls) :
-    intervalCover ivls (CertiFri.P3.Goldilocks.order - 1) = 0 := by
+    intervalCover ivls (Cryptix.CertiFRI.P3.Goldilocks.order - 1) = 0 := by
   unfold intervalCover
   rw [List.length_eq_zero_iff, List.filter_eq_nil_iff]
   intro iv hiv
@@ -524,12 +524,12 @@ theorem intervalCover_last {ivls : List (ℕ × ℕ)} (hd : DisjointIntervals iv
 /-- Telescoping difference for a single interval `[a, b) ⊆ [0, p)` at every `x : Fp`:
 `(I(x) : Fp) - (I(x - 1) : Fp) = (if x = a then 1 else 0) - (if x = b then 1 else 0)`. -/
 private theorem single_interval_diff {a b : ℕ} (hab : a ≤ b)
-    (hb : b < CertiFri.P3.Goldilocks.order) (x : Fp) :
+    (hb : b < Cryptix.CertiFRI.P3.Goldilocks.order) (x : Fp) :
     ((if a ≤ x.val ∧ x.val < b then (1 : ℕ) else 0 : ℕ) : Fp) -
     ((if a ≤ (x - 1).val ∧ (x - 1).val < b then (1 : ℕ) else 0 : ℕ) : Fp) =
       (if x = (a : Fp) then (1 : Fp) else 0) - (if x = (b : Fp) then (1 : Fp) else 0) := by
-  have hp : CertiFri.P3.Goldilocks.order = Aiur.Library.U32.Goldilocks.modulus := rfl
-  have hxv : x.val < CertiFri.P3.Goldilocks.order := by rw [hp]; exact ZMod.val_lt x
+  have hp : Cryptix.CertiFRI.P3.Goldilocks.order = Aiur.Library.U32.Goldilocks.modulus := rfl
+  have hxv : x.val < Cryptix.CertiFRI.P3.Goldilocks.order := by rw [hp]; exact ZMod.val_lt x
   have ha_eq : (x = (a : Fp)) ↔ x.val = a := by
     constructor
     · intro h; rw [h, ZMod.val_natCast, Nat.mod_eq_of_lt (by rw [← hp]; omega)]
@@ -540,13 +540,13 @@ private theorem single_interval_diff {a b : ℕ} (hab : a ≤ b)
     · intro h; rw [← h, ZMod.natCast_zmod_val]
   by_cases hx0 : x.val = 0
   · have hx_zero : x = 0 := by rw [← ZMod.natCast_zmod_val x, hx0]; simp
-    have hprev : (x - 1).val = CertiFri.P3.Goldilocks.order - 1 := by
+    have hprev : (x - 1).val = Cryptix.CertiFRI.P3.Goldilocks.order - 1 := by
       rw [hx_zero, zero_sub]
-      have : (-1 : Fp) = ((CertiFri.P3.Goldilocks.order - 1 : ℕ) : Fp) := by
-        have hp0 : (CertiFri.P3.Goldilocks.order : Fp) = 0 := by rw [hp]; exact ZMod.natCast_self _
-        have hpos : 1 ≤ CertiFri.P3.Goldilocks.order := by unfold CertiFri.P3.Goldilocks.order; omega
+      have : (-1 : Fp) = ((Cryptix.CertiFRI.P3.Goldilocks.order - 1 : ℕ) : Fp) := by
+        have hp0 : (Cryptix.CertiFRI.P3.Goldilocks.order : Fp) = 0 := by rw [hp]; exact ZMod.natCast_self _
+        have hpos : 1 ≤ Cryptix.CertiFRI.P3.Goldilocks.order := by unfold Cryptix.CertiFRI.P3.Goldilocks.order; omega
         rw [Nat.cast_sub hpos, hp0, Nat.cast_one, zero_sub]
-      rw [this, ZMod.val_natCast, Nat.mod_eq_of_lt (by rw [← hp]; unfold CertiFri.P3.Goldilocks.order; omega)]
+      rw [this, ZMod.val_natCast, Nat.mod_eq_of_lt (by rw [← hp]; unfold Cryptix.CertiFRI.P3.Goldilocks.order; omega)]
     simp only [hprev, hx0, ha_eq, hb_eq]
     split_ifs <;> try (exfalso; omega)
     all_goals (push_cast; ring)
@@ -605,10 +605,10 @@ disjoint preamble intervals `ivls` send `-1 @ a_j` and `+1 @ b_j`:
 Then for EVERY address `x : Fp`, `m x = intervalCover ivls x.val ≤ 1`! -/
 theorem memseg_balance_implies_unique {ivls : List (ℕ × ℕ)} (hd : DisjointIntervals ivls)
     {m : Fp → ℕ}
-    (hsum : (∑ x : Fp, m x) + 1 < CertiFri.P3.Goldilocks.order)
+    (hsum : (∑ x : Fp, m x) + 1 < Cryptix.CertiFRI.P3.Goldilocks.order)
     (hbal : ∀ x : Fp, ((m x : Fp) - (m (x - 1) : Fp)) + memsegBoundary ivls x = 0) :
     ∀ x : Fp, m x = intervalCover ivls x.val ∧ m x ≤ 1 := by
-  have hp : CertiFri.P3.Goldilocks.order = Aiur.Library.U32.Goldilocks.modulus := rfl
+  have hp : Cryptix.CertiFRI.P3.Goldilocks.order = Aiur.Library.U32.Goldilocks.modulus := rfl
   -- Step 1: `(m x : Fp) - (I(x) : Fp)` is invariant under `x ↦ x + 1`, hence constant on `Fp`!
   have hconst_step : ∀ x : Fp,
       (m x : Fp) - (intervalCover ivls x.val : Fp) =
@@ -631,12 +631,12 @@ theorem memseg_balance_implies_unique {ivls : List (ℕ × ℕ)} (hd : DisjointI
   have hconst_all : ∀ x : Fp,
       (m x : Fp) - (intervalCover ivls x.val : Fp) =
         (m (-1 : Fp) : Fp) := by
-    have hm1 : (-1 : Fp).val = CertiFri.P3.Goldilocks.order - 1 := by
-      have hp0 : (CertiFri.P3.Goldilocks.order : Fp) = 0 := by rw [hp]; exact ZMod.natCast_self _
-      have hpos : 1 ≤ CertiFri.P3.Goldilocks.order := by unfold CertiFri.P3.Goldilocks.order; omega
-      have : (-1 : Fp) = ((CertiFri.P3.Goldilocks.order - 1 : ℕ) : Fp) := by
+    have hm1 : (-1 : Fp).val = Cryptix.CertiFRI.P3.Goldilocks.order - 1 := by
+      have hp0 : (Cryptix.CertiFRI.P3.Goldilocks.order : Fp) = 0 := by rw [hp]; exact ZMod.natCast_self _
+      have hpos : 1 ≤ Cryptix.CertiFRI.P3.Goldilocks.order := by unfold Cryptix.CertiFRI.P3.Goldilocks.order; omega
+      have : (-1 : Fp) = ((Cryptix.CertiFRI.P3.Goldilocks.order - 1 : ℕ) : Fp) := by
         rw [Nat.cast_sub hpos, hp0, Nat.cast_one, zero_sub]
-      rw [this, ZMod.val_natCast, Nat.mod_eq_of_lt (by rw [← hp]; unfold CertiFri.P3.Goldilocks.order; omega)]
+      rw [this, ZMod.val_natCast, Nat.mod_eq_of_lt (by rw [← hp]; unfold Cryptix.CertiFRI.P3.Goldilocks.order; omega)]
     have hI_last : intervalCover ivls (-1 : Fp).val = 0 := by
       rw [hm1]; exact intervalCover_last hd
     intro x
@@ -665,8 +665,8 @@ theorem memseg_balance_implies_unique {ivls : List (ℕ × ℕ)} (hd : DisjointI
   have hm1_zero : m (-1 : Fp) = 0 := by
     by_contra hne
     have hpos : 1 ≤ m (-1 : Fp) := Nat.pos_of_ne_zero hne
-    have hge : CertiFri.P3.Goldilocks.order ≤ ∑ x : Fp, m x := by
-      calc CertiFri.P3.Goldilocks.order
+    have hge : Cryptix.CertiFRI.P3.Goldilocks.order ≤ ∑ x : Fp, m x := by
+      calc Cryptix.CertiFRI.P3.Goldilocks.order
           = Fintype.card Fp := by rw [ZMod.card, hp]
         _ = ∑ _x : Fp, 1 := by simp
         _ ≤ ∑ x : Fp, m x := Finset.sum_le_sum fun x _ => by rw [hnat x]; omega
@@ -740,12 +740,12 @@ theorem reweightRows_length {source : Aiur.Circuit.System Fp} {id : String → E
 field weights `∑_{i ∈ providers} w_i = (d : Fp)` in `Fp`, and `d > 0`, then `providers`
 is nonempty (so at least one active provider row exists for that message!). -/
 theorem exists_provider_of_field_balance {ι : Type*} (providers : List ι) (w : ι → Fp)
-    {d : ℕ} (hd_pos : 0 < d) (hd_lt : d < CertiFri.P3.Goldilocks.order)
+    {d : ℕ} (hd_pos : 0 < d) (hd_lt : d < Cryptix.CertiFRI.P3.Goldilocks.order)
     (hbal : (providers.map w).sum = (d : Fp)) :
     providers ≠ [] := by
   intro hnil
   rw [hnil, List.map_nil, List.sum_nil] at hbal
-  have hp : CertiFri.P3.Goldilocks.order = Aiur.Library.U32.Goldilocks.modulus := rfl
+  have hp : Cryptix.CertiFRI.P3.Goldilocks.order = Aiur.Library.U32.Goldilocks.modulus := rfl
   have hd_ne : (d : Fp) ≠ 0 := by
     intro h0
     have hmod := (ZMod.natCast_eq_zero_iff d Aiur.Library.U32.Goldilocks.modulus).mp h0

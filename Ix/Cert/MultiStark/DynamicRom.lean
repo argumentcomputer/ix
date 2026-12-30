@@ -1,7 +1,7 @@
-import CertiFriProofs.Theory.Oracle.MerkleFrozen
-import CertiFriProofs.Theory.Oracle.MerkleCommitted
-import CertiFriProofs.Theory.Oracle.FiatShamirInterp
-import CertiFriProofs.P3.GoldilocksExt3MultiAritySoundness
+import CryptixProofs.CertiFRI.Theory.Oracle.MerkleFrozen
+import CryptixProofs.CertiFRI.Theory.Oracle.MerkleCommitted
+import CryptixProofs.CertiFRI.Theory.Oracle.FiatShamirInterp
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3MultiAritySoundness
 import Ix.Cert.MultiStark.PrunedSoundness
 import Ix.Cert.MultiStark.SmallHeight
 import Ix.Cert.MultiStark.AirSoundness
@@ -27,9 +27,9 @@ instantiations:
    heights incur zero probability distortion.
 2. **`settles_of_depends_on_digests`:** Any log interpretation `interp` that reads
    committed Merkle openings solely at roots listed in `digestsOf m` (for rounds `< r`)
-   satisfies `CertiFri.Oracle.Settles interp (Hit digestsOf r)`.
+   satisfies `Cryptix.CertiFRI.Oracle.Settles interp (Hit digestsOf r)`.
 3. **`soundness_dynamic_rom`:** Composes
-   `CertiFri.Oracle.prob_fsExperiment_bind_interp_le` and `prob_hasBad_hit_le`
+   `Cryptix.CertiFRI.Oracle.prob_fsExperiment_bind_interp_le` and `prob_hasBad_hit_le`
    for any `r`-round adaptive state function `doomed` that is round-by-round sound
    (`RbrSound`), giving the ROM bound
      `(Q + r + R) * εmax + (max M 3 + 3) * (Q + r + R) ^ 2 / (4 * |D|)`.
@@ -43,7 +43,7 @@ instantiations:
    - `fractionLE_ood_poly_root` & `fractionLE_zeta_ood` (`(2 * |D| + d) / |K|`).
 5. **Concrete `Fp^3` Tensor-STARK & Multi-Arity Instantiations (`Section 6`):**
    Discharges every hypothesis of `soundness_dynamic_rom` directly for
-   `CertiFri.P3.GoldilocksExt3.starkModel` over shape-independent
+   `Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel` over shape-independent
    `UTensorChal Fp3Model fslots slots width` for BOTH binary tensor-batched FRI
    (`soundness_dynamic_rom_starkTensor_fp3_ud`) and multi-arity (`2^a`, covering
    8-ary folding) tensor-batched FRI (`soundness_dynamic_rom_starkTensorMulti_fp3_ud`).
@@ -53,7 +53,7 @@ Zero `sorry`, standard axioms only.
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.Oracle CertiFri.Oracle.MerkleRO Polynomial
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.MerkleRO Polynomial
 
 /-! ## 1. Shape-Independent Multi-STARK Challenge Space -/
 
@@ -217,7 +217,7 @@ omit [DecidableEq D] in
 /-- **Dynamic Merkle Commitment Stability (`Settles`):**
 Suppose a log interpretation `interp l j m` depends on `l` ONLY through the openings
 `Opens l root dims index rows` of roots `root ∈ digestsOf m` (for rounds `j < r`),
-and ignores rounds `j ≥ r`. Then `interp` satisfies `CertiFri.Oracle.Settles`
+and ignores rounds `j ≥ r`. Then `interp` satisfies `Cryptix.CertiFRI.Oracle.Settles`
 with respect to `Hit digestsOf r`!
 
 This works for ANY adaptive prover message type `Msg` whose `digestsOf m` extracts
@@ -318,7 +318,7 @@ section StageBounds
 
 private lemma card_K_real_ne_zero : (Fintype.card K : ℝ) ≠ 0 := by
   rw [K.card_K]
-  unfold CertiFri.P3.Goldilocks.order
+  unfold Cryptix.CertiFRI.P3.Goldilocks.order
   norm_num
 
 /-- **Round 0 (`β` LogUp soundness, single-point separation) as `FractionLE`:**
@@ -425,7 +425,7 @@ base field (`ζ.c1 = 0 ∧ ζ.c2 = 0`). Prefer the tight `fractionLE_zeta_in_dom
 (`2 * |D| / |K|`). -/
 theorem fractionLE_zeta_in_base :
     FractionLE (fun ζ : K => ζ.c1 = 0 ∧ ζ.c2 = 0)
-      (1 / ((CertiFri.P3.Goldilocks.order : ℝ) ^ 2)) := by
+      (1 / ((Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2)) := by
   classical
   refine ⟨Finset.univ.filter fun ζ : K => ζ.c1 = 0 ∧ ζ.c2 = 0, ?_,
     fun ζ hζ => by simp only [Finset.mem_filter, Finset.mem_univ, true_and]; exact hζ⟩
@@ -477,7 +477,7 @@ end StageBounds
 
 section ConcreteFp3DynamicRom
 
-open CertiFri.Stark CertiFri.Exec CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.GoldilocksExt3 OracleComp
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt3 OracleComp
 
 private lemma length_chalDigests_tensor_le {D : Type} [DecidableEq D]
     {fslots slots width : ℕ} (B : Bounds) (r : ℕ)
@@ -495,7 +495,7 @@ private lemma length_chalDigests_tensor_le {D : Type} [DecidableEq D]
   exact Nat.mul_le_mul_left _ (List.length_take_le _ _)
 
 /-- **Concrete `Fp^3` Binary Tensor-STARK Adaptive Dynamic-ROM Soundness:**
-Instantiates `soundness_dynamic_rom` directly for `CertiFri.P3.GoldilocksExt3.starkModel`
+Instantiates `soundness_dynamic_rom` directly for `Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel`
 over the shape-independent challenge family `UTensorChal Fp3Model fslots slots width`,
 discharging `RbrSound`, empty-transcript doom, and Merkle-hit `Settles` unconditionally
 via `GoldilocksExt3.rbrSound_starkTensor_ud`, `sdoomedTensor_nil_fp3`, and
@@ -542,7 +542,7 @@ theorem soundness_dynamic_rom_starkTensor_fp3_ud
 
 /-- **Concrete `Fp^3` Multi-Arity (`2^a`, covering 8-ary folding) Tensor-STARK Adaptive
 Dynamic-ROM Soundness:**
-Instantiates `soundness_dynamic_rom` directly for `CertiFri.P3.GoldilocksExt3.starkModel`
+Instantiates `soundness_dynamic_rom` directly for `Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel`
 with variable per-round folding arity `maxLogArity ≥ 1` (covering binary, 4-ary, and
 8-ary FRI schedules) over shape-independent `UTensorChal Fp3Model fslots slots width`,
 discharging `RbrSound`, empty-transcript doom, and Merkle-hit `Settles` unconditionally

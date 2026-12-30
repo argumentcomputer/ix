@@ -27,7 +27,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
 
 /-! ## Decoder plumbing -/
 
@@ -99,7 +99,7 @@ def StepRel (s : CommitPhaseMultiStep) (a : CommitPhaseStep GoldilocksExt3 (Prun
     PathsRel s.openingProof a.openingProof
 
 def FriRel (f : StarkWire.FriProof)
-    (a : CertiFri.FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest)
+    (a : Cryptix.CertiFRI.FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest)
       (PrunedPaths Digest)) : Prop :=
   LRel CapRel (merkleCapListToList f.commitPhaseCommits) a.commitPhaseCommits.toList ∧
     WordsRel f.commitPowWitnesses a.commitPowWitnesses ∧

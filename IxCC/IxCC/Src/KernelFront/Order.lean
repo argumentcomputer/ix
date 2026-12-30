@@ -121,7 +121,8 @@ record, by address. The result holds the addresses of `constants` only, each
 once. -/
 def wholeEnv (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (constants : Array (KAddr × KConstant)) : Array KAddr := Id.run do
-  let input : RecordStore := constants.foldl (fun m (a, c) => m.insert a c) {}
+  let input : RecordStore := constants.foldl (fun m (a, c) => m.insert a c)
+    (Std.HashMap.emptyWithCapacity constants.size)
   let mut store := input
   for (a, c) in pre.records do
     unless store.contains a do store := store.insert a c
@@ -129,15 +130,17 @@ def wholeEnv (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (fun m (a, c) => if store.contains a then m else m.insert a c) {}
   let records := store.toArray
   let look : Store := fun a => store[a]? <|> evidence[a]?
+  let indexTask := Task.spawn fun _ => buildIndex look records
   let roles : Bindings .anon := bindingsOf look t
-  let index := buildIndex look records
   let extra := mergeEdges (groundEdges roles.names) (literalEdges roles.names records)
   let first := pre.records.foldl (fun acc (a, c) =>
     let o := owner a c
     if acc.contains o then acc else acc.push o) #[]
-  let mut seen : Std.HashSet KAddr := {}
-  let mut out : Array KAddr := #[]
-  for address in order store extra first do
+  let ordered := order store extra first
+  let index := indexTask.get
+  let mut seen : Std.HashSet KAddr := Std.HashSet.emptyWithCapacity store.size
+  let mut out : Array KAddr := Array.mkEmpty store.size
+  for address in ordered do
     if seen.contains address then continue
     seen := seen.insert address
     out := out.push address
@@ -145,7 +148,7 @@ def wholeEnv (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
       unless seen.contains r || !store.contains r do
         seen := seen.insert r
         out := out.push r
-  let mut projections : Array KAddr := #[]
+  let mut projections : Array KAddr := Array.mkEmpty (store.size - out.size)
   for (a, c) in records do
     let o := owner a c
     if o != a && seen.contains o && !seen.contains a then projections := projections.push a

@@ -67,14 +67,44 @@ inductive Error where
   | symbols (symbol : String)
   deriving Repr, Inhabited
 
+private def renderValidationError : X86.ValidationError → String
+  | .malformedControl => "malformedControl"
+  | .malformedInstruction => "malformedInstruction"
+
+private def renderEncodeError : X86.Encode.Error → String
+  | .malformedControl => "malformedControl"
+  | .missingBlock target => s!"missingBlock {target}"
+  | .displacementOutOfRange src tgt => s!"displacementOutOfRange {src} {tgt}"
+  | .invalidPatch off sz => s!"invalidPatch {off} {sz}"
+
+private def renderStreamError : X86.Stream.Error → String
+  | .encoder e => s!"encoder ({renderEncodeError e})"
+  | .invalidStream => "invalidStream"
+
+private def renderElfWriteError : X86.ELF.Error → String
+  | .invalidExportName => "invalidExportName"
+  | .missingEntryBlock b => s!"missingEntryBlock {b}"
+  | .invalidEntryOffset off sz => s!"invalidEntryOffset {off} {sz}"
+  | .invalidRelocation off sz => s!"invalidRelocation {off} {sz}"
+  | .invalidRelocationAddend off addend => s!"invalidRelocationAddend {off} {addend}"
+  | .duplicateSymbol name => s!"duplicateSymbol {name}"
+  | .missingString name => s!"missingString {name}"
+  | .missingSymbol name => s!"missingSymbol {name}"
+  | .rodataSymbolWithoutSection name => s!"rodataSymbolWithoutSection {name}"
+  | .invalidRodataSymbol name off sz rsz => s!"invalidRodataSymbol {name} {off} {sz} {rsz}"
+
+private def renderElfCheckedError : X86.ELF.CheckedError → String
+  | .writer e => s!"writer ({renderElfWriteError e})"
+  | .invalidObject => "invalidObject"
+
 def Error.toString : Error → String
   | .select why => s!"selection: {why}"
   | .alloc why => s!"allocation: {why}"
   | .stacking e => e.toString
   | .layout why => why
-  | .check e => s!"x86 validation: {repr e}"
-  | .stream e => s!"stream: {repr e}"
-  | .elf e => s!"ELF: {repr e}"
+  | .check e => s!"x86 validation: {renderValidationError e}"
+  | .stream e => s!"stream: {renderStreamError e}"
+  | .elf e => s!"ELF: {renderElfCheckedError e}"
   | .symbols s => s!"stacking: two exports share the symbol {s}"
 
 instance : ToString Error := ⟨Error.toString⟩
@@ -155,6 +185,56 @@ def finish (main : Lir.FunId) (stacked : Stacking.Stacked) (program : X86.Progra
       exports := exports.filter (·.1 != entry.symbol), provenance }).mapError .elf
   pure { stacked, program, checked, plan, encoded := stream.output, object := object.bytes,
          exportName := entry.symbol, exports }
+
+/-- Compiled twin of `shareChecked`: defers computing the fallback
+`planForProgramK program` until block sharing does not produce a smaller
+checked program, avoiding a wasted relaxation pass whenever sharing shrinks
+the block count. -/
+def shareCheckedFast (program : X86.Program) (checked0 : X86.Checked)
+    (exports : List (String × X86.BlockId)) (plan? : Option X86.Compact.EncodingPlan) :
+    X86.Program × X86.Checked × List (String × X86.BlockId) × X86.Compact.EncodingPlan × Option (Array Nat) :=
+  match X86.BlockSharing.shareProgramChecked program with
+  | some (shared, map) =>
+      if shared.blocks.size < program.blocks.size then
+        match shared.checkK with
+        | .ok sc =>
+            let splan := X86.Layout.planForProgramK shared { relaxShort := true, alignLoops := true }
+            (shared, sc, X86.BlockSharing.remapExports map exports, splan, some map)
+        | .error _ =>
+            let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+            (program, checked0, exports, plan0, none)
+      else
+        let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+        (program, checked0, exports, plan0, none)
+  | none =>
+      let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+      (program, checked0, exports, plan0, none)
+
+theorem shareChecked_eq_fast (program : X86.Program) (checked0 : X86.Checked)
+    (exports : List (String × X86.BlockId)) (plan? : Option X86.Compact.EncodingPlan) :
+    shareChecked program checked0 exports
+        (plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })) =
+      shareCheckedFast program checked0 exports plan? := rfl
+
+/-- Compiled twin of `finish` (`finish_csimp`): only runs `planForProgramK` on
+the unshared program when `shareCheckedFast` keeps it. -/
+def finishFast (main : Lir.FunId) (stacked : Stacking.Stacked) (program : X86.Program)
+    (exports : List (String × X86.BlockId)) (provenance : X86.ELF.Provenance)
+    (plan? : Option X86.Compact.EncodingPlan := none) :
+    Except Error Artifact := do
+  let checked0 ← program.checkK.mapError .check
+  let (program, checked, exports, plan, _) := shareCheckedFast program checked0 exports plan?
+  let stream ← (X86.StreamCompact.encodeKWith checked plan).mapError .stream
+  let some entry := stacked.exports.find? (·.fn == main) | throw (.stacking .noEntry)
+  let object ← (X86.ELF.writeCheckedK
+    { encoded := stream.output, entryBlock := program.entry, exportName := entry.symbol,
+      exports := exports.filter (·.1 != entry.symbol), provenance }).mapError .elf
+  pure { stacked, program, checked, plan, encoded := stream.output, object := object.bytes,
+         exportName := entry.symbol, exports }
+
+@[csimp] theorem finish_csimp : @finish = @finishFast := by
+  funext main stacked program exports provenance plan?
+  rfl
 
 /-- A symbol two exports share, if any (the first export's, in order). -/
 def sharedSymbol? : List Stacking.Export → Option String

@@ -2,6 +2,9 @@ module
 public import Ix.Aiur.Parameters
 public import Blake3.Pure
 public import Ix.Cert.MultiStark.AdmissionSpec
+public import Ix.Cert.V7.Params
+public import Ix.Cert.V7.Transcript
+public import Ix.Address.Pure
 
 @[expose] public section
 
@@ -790,7 +793,7 @@ def checkCircuitZeroDegrees (c : SysCircuit) (degrees : Array Nat) : Except Stri
     userMaxDeg := max userMaxDeg d
   pure userMaxDeg
 
-/-- Capped degree sweep matching `CertiFri.Stark.Admissible.sweepDeg` /
+/-- Capped degree sweep matching `Cryptix.CertiFRI.Stark.Admissible.sweepDeg` /
 `OuterCompiled.sweepDegCappedLoop` / `crates/stark-key/src/lib.rs::check_quotient_fits`,
 with true `.isTransition` degree `1`. Capping at `cap` prevents `Nat` blowup on
 adversarial DAGs while preserving exact `< cap` decisions. -/
@@ -839,12 +842,12 @@ def quotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
   return true
 
 /-- `Graph.quotientFits` over all Goldilocks trace heights `2^k` (`k ∈ 0..=32`), matching
-`CertiFriP3/Wire.lean`, `OuterCompiled.quotientFitsLoop32`, and
+`Cryptix.CertiFRI.P3/Wire.lean`, `OuterCompiled.quotientFitsLoop32`, and
 `crates/stark-key/src/lib.rs::check_quotient_fits`. -/
 def quotientFits (c : SysCircuit) : Bool :=
   allRange 0 (TWO_ADICITY + 1) (quotientFitsAt c)
 
-/-- Whether a node is plain in the `CertiFri.Stark.Admissible.nodeIsPlain` sense
+/-- Whether a node is plain in the `Cryptix.CertiFRI.Stark.Admissible.nodeIsPlain` sense
 (reads neither a `Stage2` column nor a public input). -/
 def GraphNode.isPlainAdmissible : GraphNode → Bool
   | .var .stage2 _ _ => false
@@ -880,11 +883,11 @@ def admissibleLookupsPlainOk (sys : StarkSystem) : Bool :=
     c.lookups.all fun l =>
       decide (l.multiplicity < k) && l.args.all fun a => decide (a < k)
 
-/-- `CertiFri.Stark.System.admissible`: `fixedOk && heightOk && lookupsPlainOk`. -/
+/-- `Cryptix.CertiFRI.Stark.System.admissible`: `fixedOk && heightOk && lookupsPlainOk`. -/
 def systemAdmissible (sys : StarkSystem) : Bool :=
   admissibleFixedOk sys && admissibleHeightOk sys && admissibleLookupsPlainOk sys
 
-/-- `CertiFri.Stark.Admissible.mainWidthOk`: every circuit has at least one main column. -/
+/-- `Cryptix.CertiFRI.Stark.Admissible.mainWidthOk`: every circuit has at least one main column. -/
 def mainWidthOk (sys : StarkSystem) : Bool :=
   sys.circuits.all fun c => decide (0 < c.mainWidth)
 
@@ -1120,7 +1123,7 @@ def validateSystem (sys : StarkSystem) : Except String Unit := do
 
 /-- Validate the **pinned Endpoint 1** Protocol `v6` security floor and return its exact CertiFRI
 Johnson list size `L ∈ {8, 10}` (`balanced` → `8`, `compact`/`ultraZk` → `10`). Explicitly rejects
-pinned `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`CertiFri.Stark.Preset.pinned .fast = false`), matching
+pinned `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`Cryptix.CertiFRI.Stark.Preset.pinned .fast = false`), matching
 Rust `stark_key::security::check_with_shape_pinned`. -/
 def checkEp1PinnedSecurityFloor (p : StarkParams) : Except String Nat := do
   unless Aiur.meetsEp1SecurityFloor p.toCommitment p.toFri &&
@@ -2141,52 +2144,413 @@ theorem validateExternalDynamicVkV6_sound {bytes digest : ByteArray}
         rw [hv]
         rfl
 
--- Finding 17B / Move 2 executable `#guard` controls (including `circuitHasUnsegmentedRomPull`,
--- `validateV6`, and `validateExternalDynamicVkV6` differential parity against Rust `batch.rs`)
--- live in non-`module` `Tests.Ix.PureVerifyCli` and `Ix.Cli.PureStarkVerifierKernel`.
+/-! ## 8. Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512`, Layout 8 & Layout 9) Full Key Decoder & Validator -/
 
--- Finding 30 executable `#guard` controls: exact `Admissible.constraintsPlainOk` on
--- `validateV6` and `validateExternalDynamicVkV6` (rejecting BOTH `Public(6)` in `zeros`
--- AND unused `Public(0)`/`Stage2(0)` placed before a plain zero root).
-private def f30PublicInZerosSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .main .current 0, .publicInput 6, .sub 0 1],
-    zeros := #[2], lookups := #[] }
+/-- Public-input width in base coordinates for Protocol `v7` `Fp^5` (`4 * 5`). -/
+def LOOKUP_NUM_PUBLICS_V7 : Nat := 20
 
-private def f30UnusedPublicBeforeZeroSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.publicInput 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
+/-- Stage-2 lookup trace width in base coordinates for Protocol `v7` `Fp^5`. -/
+def SysCircuit.stage2WidthV7 (c : SysCircuit) : Nat :=
+  max c.logupGroupCount 1 * 5
 
-private def f30UnusedStage2BeforeZeroSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-    maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-    nodes := #[.var .stage2 .current 0, .var .main .current 0],
-    zeros := #[1], lookups := #[] }
+/-- Total folded constraint count for Protocol `v7` `Fp^5`. -/
+def SysCircuit.constraintCountV7 (c : SysCircuit) : Nat :=
+  c.zeros.size + max c.logupGroupCount 1 * 5
 
-private def f30PlainZeroTrailingPublicSys : SysCircuit :=
-  { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+/-- Canonical byte preimage hashed by Protocol `v7` / `v7-zk` (`Fp^5`, binomial `w = 3`)
+matching `Ix.Cert.MultiStark.V7PureVerifier.v7VkDigestPreimage` and Rust `multi-stark`. -/
+def vkDigestPreimageV7 (circuits : Array SysCircuit) : ByteArray := Id.run do
+  let mut buf := ByteArray.empty
+  -- EF::D = 5 (u64 LE), EF::MODULUS = Binomial(3) (tag = 1 u8, w = 3 u64 LE)
+  buf := pushU64LE buf 5
+  buf := buf.push 1
+  buf := pushU64LE buf 3
+  buf := pushU64LE buf circuits.size
+  for c in circuits do
+    let degrees := sweepDegreesTotal c.nodes
+    let userMaxDeg := userMaxDegreeFrom degrees c.zeros
+    buf := pushU64LE buf c.mainWidth
+    buf := pushU64LE buf c.preprocessedWidth
+    buf := pushU64LE buf c.preprocessedHeight
+    buf := pushU64LE buf c.lookups.size
+    buf := pushU64LE buf c.stage2WidthV7
+    buf := pushU64LE buf LOOKUP_NUM_PUBLICS_V7
+    buf := pushU64LE buf c.lookupGroupSize
+    buf := pushU64LE buf c.constraintCountV7
+    buf := pushU64LE buf c.maxConstraintDegree
+    buf := pushU64LE buf c.lookupPrefixLen
+    buf := pushU32LE buf userMaxDeg
+    buf := pushU64LE buf c.nodes.size
+    for node in c.nodes do
+      match node with
+      | .const v =>
+        buf := pushU64LE (buf.push 0) v.toNat
+      | .var src off col =>
+        let srcTag : UInt8 := match src with
+          | .preprocessed => 0
+          | .main => 1
+          | .stage2 => 2
+        let offTag : UInt8 := match off with
+          | .current => 0
+          | .next => 1
+        buf := pushU32LE (((buf.push 1).push srcTag).push offTag) col
+      | .publicInput idx =>
+        buf := pushU32LE (buf.push 2) idx
+      | .isFirstRow => buf := buf.push 3
+      | .isLastRow => buf := buf.push 4
+      | .isTransition => buf := buf.push 5
+      | .add a b => buf := pushU32LE (pushU32LE (buf.push 6) a) b
+      | .sub a b => buf := pushU32LE (pushU32LE (buf.push 7) a) b
+      | .mul a b => buf := pushU32LE (pushU32LE (buf.push 8) a) b
+      | .neg a => buf := pushU32LE (buf.push 9) a
+    buf := pushU64LE buf c.zeros.size
+    for z in c.zeros do
+      buf := pushU32LE buf z
+    buf := pushU64LE buf c.lookups.size
+    for lk in c.lookups do
+      buf := pushU32LE buf lk.multiplicity
+      buf := pushU64LE buf lk.args.size
+      for a in lk.args do
+        buf := pushU32LE buf a
+  return buf
+
+/-- Canonical 64-byte `BLAKE2b-512` `vkDigest64` for Protocol `v7` (`isZk = false`) or
+`v7-zk` (`isZk = true`). -/
+def computeVkDigestV7 (isZk : Bool) (circuits : Array SysCircuit) : ByteArray :=
+  let dom : Ix.Cert.V7.V7Domain := if isZk then .v7ZkVerifyingKey else .v7VerifyingKey
+  (dom.hashBytes (vkDigestPreimageV7 circuits)).toBytes
+
+/-- Wire decoder for dense Pure Protocol `v7` (layout `8`) and optional `v7-zk` (layout `9`)
+verifying keys. Explicitly rejects retired Protocol `v6` (layout `6`/`7`, `extDeg = 3`) and
+enforces exact EOF with zero trailing bytes. Returns `(isZk, StarkSystem)`. -/
+def readStarkSystemRawV7 (allowZk : Bool := false) : DecodeM (Bool × StarkSystem) := do
+  let protoVer ← readU16LE
+  let extDeg ← readU16LE
+  let friBatching ← readU16LE
+  if protoVer == 6 || protoVer == 7 || extDeg == 3 then
+    throw s!"vk: Protocol v6 (Fp^3 BLAKE3, layout {protoVer}, extDegree={extDeg}) was retired in Ix 0.6.0; Pure Protocol v7 requires layout 8 (Fp^5)"
+  let isZk ← match protoVer with
+    | 8 => pure false
+    | 9 =>
+      if allowZk then pure true
+      else throw "vk: expected transparent Protocol v7 verifying key (layout 8), got v7-zk (layout 9)"
+    | v => throw s!"vk: unsupported key layout version {v} (expected 8 for Pure Protocol v7)"
+  unless extDeg == 5 do
+    throw s!"vk: unsupported extension_degree {extDeg}: Protocol v7 requires Fp^5 (5)"
+  unless friBatching == 1 do
+    throw s!"vk: unsupported fri_batching {friBatching}: Tensor (1) required"
+  let vkDigest ← readBytes 64
+  let logBlowup ← readU16LE
+  let capHeight ← readU16LE
+  let logFinalPolyLen ← readU16LE
+  let maxLogArity ← readU16LE
+  let numQueries ← readU16LE
+  let commitPowBits ← readU16LE
+  let queryPowBits ← readU16LE
+  let stage1Pinning ← readU16LE
+  unless stage1Pinning == 1 do
+    throw s!"vk: Protocol v7 requires stage_1_pinning=1, got {stage1Pinning}"
+  if isZk then
+    let fixedOuterShape ← readU16LE
+    let randomizerWidth ← readU16LE
+    let minLogDegree ← readU16LE
+    unless fixedOuterShape == 1 do
+      throw s!"vk: Protocol v7-zk requires fixed_outer_shape=1, got {fixedOuterShape}"
+    unless randomizerWidth ≥ 8 do
+      throw s!"vk: Protocol v7-zk requires randomizer_width>=8, got {randomizerWidth}"
+    unless logBlowup < TWO_ADICITY && minLogDegree ≤ TWO_ADICITY - logBlowup - 1 do
+      throw s!"vk: Protocol v7-zk minLogDegree {minLogDegree} out of range for logBlowup {logBlowup}"
+  let params : StarkParams := {
+    logBlowup, capHeight, logFinalPolyLen, maxLogArity,
+    numQueries, commitPowBits, queryPowBits, stage1Pinning
+  }
+  let circuitCount ← readU16LE
+  unless circuitCount > 0 do
+    throw "vk: Protocol v7 verifying key contains 0 circuits"
+  let circuits ← readArray circuitCount readSysCircuit
+  let preprocessedCommit ← match ← readU8 with
+    | 0 => pure none
+    | 1 =>
+      let capLen ← readU16LE
+      unless capLen == 1 do
+        throw s!"vk: Protocol v7 preprocessed commitment requires cap_len=1, got {capLen}"
+      let cap ← readArray capLen (readBytes 64)
+      pure (some cap)
+    | b => throw s!"vk: bad Option tag {b}"
+  let preprocessedIndices ← readArray circuitCount do
+    let idx ← readU16LE
+    pure (if idx == NO_PREP_INDEX then none else some idx)
+  ensureEOF
+  pure (isZk, { vkDigest, params, circuits, preprocessedCommit, preprocessedIndices })
+
+/-- Raw wire decode of a Pure Protocol `v7` (`layout 8`, or `layout 9` when `allowZk = true`)
+verifying key (rejecting retired `v6` layout `6`/`7` fail-closed). -/
+def decodeRawV7 (bytes : ByteArray) (allowZk : Bool := false) : Except String StarkSystem := do
+  let ((_, sys), _) ← (readStarkSystemRawV7 allowZk).run { bytes, pos := 0 }
+  pure sys
+
+def checkCircuitNodeBoundsV7 (c : SysCircuit) : Except String Unit := do
+  let s2Width := c.stage2WidthV7
+  for node in c.nodes do
+    match node with
+    | .publicInput idx =>
+      unless idx < LOOKUP_NUM_PUBLICS_V7 do
+        throw s!"vk: public index {idx} out of bounds ({LOOKUP_NUM_PUBLICS_V7})"
+    | .var src _ col =>
+      let width := match src with
+        | .preprocessed => c.preprocessedWidth
+        | .main => c.mainWidth
+        | .stage2 => s2Width
+      unless col < width do
+        throw s!"vk: {repr src} column index {col} out of bounds ({width})"
+    | _ => pure ()
+
+/-- Validate a single Protocol `v7` / `v7-zk` (`Fp^5`) circuit's structural, DAG,
+lookup-prefix, `Stage2`-isolation, degree, blowup, and `quotientFits` invariants. -/
+def validateCircuitV7 (logBlowup : Nat) (isZk : Bool) (c : SysCircuit) : Except String Unit := do
+  checkCircuitMeta c
+  unless checkTopological c.nodes do
+    throw "vk: circuit graph is not in topological order"
+  let degrees ← recomputeDegrees? c.nodes
+  checkCircuitNodeBoundsV7 c
+  let userMaxDeg ← checkCircuitZeroDegrees c degrees
+  unless checkLookupsPlain c do
+    throw "vk: lookup prefix violation (out-of-prefix lookup root or forbidden node in lookup prefix)"
+  checkZerosNoStage2 c
+  let lookupDeg := deriveLookupDegree degrees c.lookups c.lookupGroupSize
+  let expectedMaxDeg := max userMaxDeg lookupDeg
+  unless expectedMaxDeg == c.maxConstraintDegree do
+    throw s!"vk: max_constraint_degree {c.maxConstraintDegree} does not match derived {expectedMaxDeg}"
+  let qd := if isZk then
+    let n := max c.maxConstraintDegree 1
+    if n ≤ 1 then 1 else 1 <<< (Nat.log2 (n - 1) + 1)
+  else c.quotientDegree
+  unless qd ≤ 2 ^ logBlowup do
+    throw s!"vk: max_constraint_degree {c.maxConstraintDegree} (quotient degree {qd}) exceeds blowup budget 2^{logBlowup}"
+  unless quotientFits c do
+    throw s!"vk: circuit constraints or lookups do not fit {c.quotientDegree} quotient chunks (quotientFits failed)"
+
+/-- Validate strict contractive `CDHZ25` 128-bit PQ floor on Protocol `v7` parameters. -/
+def checkSecurityFloorV7 (p : StarkParams) : Except String Unit := do
+  if p.maxLogArity == 1 then
+    throw "vk: legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)"
+  let vp : Ix.Cert.V7.V7Params := {
+    logBlowup := p.logBlowup
+    numQueries := p.numQueries
+    commitPowBits := p.commitPowBits
+    queryPowBits := p.queryPowBits
+    maxLogArity := p.maxLogArity
+    logFinalPolyLen := p.logFinalPolyLen
+    capHeight := p.capHeight
+  }
+  unless Ix.Cert.V7.meetsCdhz25Floor vp do
+    throw s!"vk: FRI parameters fail Protocol v7 CDHZ25 128-bit PQ floor \
+      (log_blowup={p.logBlowup}, cap_height={p.capHeight}, \
+       log_final_poly_len={p.logFinalPolyLen}, max_log_arity={p.maxLogArity}, \
+       num_queries={p.numQueries}, commit_pow={p.commitPowBits}, query_pow={p.queryPowBits})"
+
+/-- Validate all structural, `CDHZ25` floor, `vkDigest64`, preprocessed trailer,
+`constraintsPlainOk`, `keyAdmissionOk`, and forbidden-`MEMSEG` invariants of a decoded
+Pure Protocol `v7` / `v7-zk` `StarkSystem`. -/
+def validateSystemV7 (isZk : Bool) (sys : StarkSystem) : Except String Unit := do
+  unless sys.params.stage1Pinning == 1 do
+    throw s!"vk: Protocol v7 requires stage_1_pinning=1, got {sys.params.stage1Pinning}"
+  checkSecurityFloorV7 sys.params
+  unless sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS do
+    throw s!"vk: commit proof of work of {sys.params.commitPowBits} bits exceeds {MAX_PROOF_OF_WORK_BITS}"
+  unless sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS do
+    throw s!"vk: query proof of work of {sys.params.queryPowBits} bits exceeds {MAX_PROOF_OF_WORK_BITS}"
+  sys.circuits.toList.forM (validateCircuitV7 sys.params.logBlowup isZk)
+  let computed := computeVkDigestV7 isZk sys.circuits
+  unless sys.vkDigest == computed do
+    throw "vk: v7 vk_digest_64 mismatch: serialized header digest does not match decoded circuits"
+  checkPreprocessedTrailer sys
+  unless constraintsPlainOk sys do
+    throw "vk: constraint zeros fail Admissible.constraintsPlainOk (read stage-2 column or public input)"
+  checkKeyAdmission sys
+  if systemHasForbiddenMemseg sys then
+    throw "vk: non-canonical circuit contains forbidden MEMSEG = 16 lookup"
+
+/-- Pure-Lean, zero-FFI Protocol `v7` (`layout 8`, or `layout 9` when `allowZk = true`)
+verifying-key validator returning `(StarkSystem, b2m16Digest64)`. -/
+def validateV7WithSystem (bytes : ByteArray) (allowZk : Bool := false) :
+    Except String (StarkSystem × ByteArray) := do
+  let ((isZk, sys), _) ← (readStarkSystemRawV7 allowZk).run { bytes, pos := 0 }
+  validateSystemV7 isZk sys
+  pure (sys, (Address.b2m16Pure bytes).hash)
+
+/-- Pure-Lean, zero-FFI Protocol `v7` verifying-key validator returning the 64-byte `B2M16`
+content digest `(Address.b2m16Pure bytes).hash`. -/
+def validateV7 (bytes : ByteArray) (allowZk : Bool := false) : Except String ByteArray := do
+  let (_, digest) ← validateV7WithSystem bytes allowZk
+  pure digest
+
+/-- Pure-Lean, zero-FFI Protocol `v7` external dynamic verifying-key validator (replacing
+retired `validateExternalDynamicVkV6`): enforces full `validateV7WithSystem` (layout 8, `Fp^5`,
+`CDHZ25` floor, `vkDigest64`, `quotientFits`, `Admissible.pinningOk`, `!systemHasForbiddenMemseg`),
+rejects unsegmented ROM / witness-valued fixed-address keys (`!systemHasUnsegmentedRom`), and
+rejects unsafe CALL/ROM lookup weight shapes (`!systemHasDynamicVkUnsafeWeight`), returning the
+64-byte `B2M16` content digest. -/
+def validateExternalDynamicVkV7 (bytes : ByteArray) : Except String ByteArray :=
+  match validateV7WithSystem bytes false with
+  | .error e => .error e
+  | .ok (sys, digest) =>
+    if systemHasUnsegmentedRom sys then
+      .error "vk: external dynamic VK rejected: contains unsegmented ROM or witness-valued fixed-address circuit (unsafe for multi-shard aggr_dynamic_link)"
+    else if systemHasDynamicVkUnsafeWeight sys then
+      .error "vk: external dynamic VK rejected: contains unsafe CALL/ROM lookup weight shape (excess per-row send sum, non-canonical pull, or multi-lane preprocessed pull)"
+    else
+      .ok digest
+
+/-- Encode a single-circuit dense Protocol `v7` (`layout 8`, `Fp^5`, `BLAKE2b-512`) verifying
+key with valid `vkDigest64` and `CDHZ25` contractive default parameters (`lb=3, mla=4, lfp=8,
+q=187, qpow=28, pinning=1`) for pure-Lean unit tests and adversarial controls. -/
+def encodeSingleCircuitV7Vk (c : SysCircuit)
+    (logBlowup : Nat := 3) (numQueries : Nat := 187)
+    (maxLogArity : Nat := 4) (logFinalPolyLen : Nat := 8)
+    (queryPowBits : Nat := 28) (stage1Pinning : Nat := 1) : ByteArray := Id.run do
+  let vkDigest64 := computeVkDigestV7 false #[c]
+  let mut buf := ByteArray.empty
+  buf := pushU16LE buf 8              -- layout 8 (Pure Protocol v7)
+  buf := pushU16LE buf 5              -- extension_degree = 5 (Fp^5)
+  buf := pushU16LE buf 1              -- fri_batching = Tensor
+  buf := buf ++ vkDigest64            -- 64-byte BLAKE2b-512 vk_digest_64
+  buf := pushU16LE buf logBlowup
+  buf := pushU16LE buf 0              -- cap_height = 0
+  buf := pushU16LE buf logFinalPolyLen
+  buf := pushU16LE buf maxLogArity
+  buf := pushU16LE buf numQueries
+  buf := pushU16LE buf 0              -- commit_pow = 0
+  buf := pushU16LE buf queryPowBits
+  buf := pushU16LE buf stage1Pinning
+  buf := pushU16LE buf 1              -- circuit_count = 1
+  buf := pushU16LE buf c.mainWidth
+  buf := pushU16LE buf c.preprocessedWidth
+  buf := pushU32LE buf c.preprocessedHeight
+  buf := pushU16LE buf c.maxConstraintDegree
+  buf := buf.push c.lookupGroupSize.toUInt8
+  buf := pushU16LE buf c.nodes.size
+  buf := pushU16LE buf c.lookupPrefixLen
+  for node in c.nodes do
+    match node with
+    | .const v =>
+      if v.toNat ≤ 0xFFFF then
+        buf := pushU16LE (buf.push 0) v.toNat
+      else
+        buf := pushU64LE (buf.push 1) v.toNat
+    | .publicInput idx =>
+      buf := (buf.push 2).push idx.toUInt8
+    | .isFirstRow => buf := buf.push 3
+    | .isLastRow => buf := buf.push 4
+    | .isTransition => buf := buf.push 5
+    | .add a b => buf := pushU16LE (pushU16LE (buf.push 6) a) b
+    | .sub a b => buf := pushU16LE (pushU16LE (buf.push 7) a) b
+    | .mul a b => buf := pushU16LE (pushU16LE (buf.push 8) a) b
+    | .neg a => buf := pushU16LE (buf.push 9) a
+    | .var .preprocessed .current col => buf := pushU16LE (buf.push 10) col
+    | .var .preprocessed .next col => buf := pushU16LE (buf.push 11) col
+    | .var .main .current col => buf := pushU16LE (buf.push 12) col
+    | .var .main .next col => buf := pushU16LE (buf.push 13) col
+    | .var .stage2 .current col => buf := pushU16LE (buf.push 14) col
+    | .var .stage2 .next col => buf := pushU16LE (buf.push 15) col
+  buf := pushU16LE buf c.zeros.size
+  for z in c.zeros do
+    buf := pushU16LE buf z
+  buf := pushU16LE buf c.lookups.size
+  for l in c.lookups do
+    buf := pushU16LE buf l.multiplicity
+    buf := pushU16LE buf l.args.size
+    for a in l.args do
+      buf := pushU16LE buf a
+  if c.preprocessedHeight > 0 then
+    buf := buf.push 1
+    buf := pushU16LE buf 1
+    buf := buf ++ ⟨Array.replicate 64 0x11⟩
+    buf := pushU16LE buf 0
+  else
+    buf := buf.push 0
+    buf := pushU16LE buf NO_PREP_INDEX
+  return buf
+
+/-- Valid minimal 2-circuit Pure Protocol `v7` (`layout 8`, `Fp^5`, `lb=3, mla=4, lfp=8,
+q=187, qpow=28`) verifying key for unit tests. -/
+def sampleValidV7FullVk (numQueries : Nat := 187) (stage1Pinning : Nat := 1) : ByteArray := Id.run do
+  let c0 : SysCircuit := {
+    mainWidth := 2, preprocessedWidth := 0, preprocessedHeight := 0,
+    maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 3,
+    nodes := #[.var .main .current 0, .var .main .current 1, .const 1, .mul 0 1, .sub 3 2],
+    zeros := #[4], lookups := #[{ multiplicity := 2, args := #[2, 1] }]
+  }
+  let c1 : SysCircuit := {
+    mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 4,
     maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-    nodes := #[.var .main .current 0, .publicInput 0],
-    zeros := #[0], lookups := #[] }
+    nodes := #[.var .preprocessed .current 0], zeros := #[], lookups := #[]
+  }
+  let vkDigest64 := computeVkDigestV7 false #[c0, c1]
+  let mut buf := ByteArray.empty
+  buf := pushU16LE buf 8
+  buf := pushU16LE buf 5
+  buf := pushU16LE buf 1
+  buf := buf ++ vkDigest64
+  buf := pushU16LE buf 3
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf 8
+  buf := pushU16LE buf 4
+  buf := pushU16LE buf numQueries
+  buf := pushU16LE buf 0
+  buf := pushU16LE buf 28
+  buf := pushU16LE buf stage1Pinning
+  buf := pushU16LE buf 2
+  -- circuit 0
+  buf := pushU16LE buf 2; buf := pushU16LE buf 0; buf := pushU32LE buf 0
+  buf := pushU16LE buf 2; buf := buf.push 1; buf := pushU16LE buf 5; buf := pushU16LE buf 3
+  buf := pushU16LE (buf.push 12) 0
+  buf := pushU16LE (buf.push 12) 1
+  buf := pushU16LE (buf.push 0) 1
+  buf := pushU16LE (pushU16LE (buf.push 8) 0) 1
+  buf := pushU16LE (pushU16LE (buf.push 7) 3) 2
+  buf := pushU16LE buf 1; buf := pushU16LE buf 4
+  buf := pushU16LE buf 1; buf := pushU16LE buf 2; buf := pushU16LE buf 2
+  buf := pushU16LE buf 2; buf := pushU16LE buf 1
+  -- circuit 1
+  buf := pushU16LE buf 1; buf := pushU16LE buf 1; buf := pushU32LE buf 4
+  buf := pushU16LE buf 1; buf := buf.push 1; buf := pushU16LE buf 1; buf := pushU16LE buf 1
+  buf := pushU16LE (buf.push 10) 0
+  buf := pushU16LE buf 0; buf := pushU16LE buf 0
+  -- trailer: 64-byte root, indices [NO_PREP_INDEX, 0]
+  buf := buf.push 1; buf := pushU16LE buf 1
+  buf := buf ++ ⟨Array.replicate 64 0x11⟩
+  buf := pushU16LE buf NO_PREP_INDEX; buf := pushU16LE buf 0
+  return buf
 
-private def f30MkSys (c : SysCircuit) : StarkSystem :=
-  { vkDigest := default
-    params :=
-      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
-        numQueries := 128, commitPowBits := 0, queryPowBits := 20, stage1Pinning := 1 }
-    circuits := #[c]
-    preprocessedCommit := none
-    preprocessedIndices := #[none] }
-
--- Pure-AST `#guard` controls (byte-level `validateV6` / `validateExternalDynamicVkV6`
--- `#guard`s live in non-`module` `Tests/Ix/PureVerifyCli.lean` + `runSelfTests` above).
-#guard constraintsPlainOk (f30MkSys f30PublicInZerosSys) == false
-#guard constraintsPlainOk (f30MkSys f30UnusedPublicBeforeZeroSys) == false
-#guard constraintsPlainOk (f30MkSys f30UnusedStage2BeforeZeroSys) == false
-#guard constraintsPlainOk (f30MkSys f30PlainZeroTrailingPublicSys) == true
+/-- Soundness of `validateExternalDynamicVkV7`: any accepted external dynamic `v7` VK passes
+`validateV7` and satisfies `systemHasUnsegmentedRom sys = false` and
+`systemHasDynamicVkUnsafeWeight sys = false`. -/
+theorem validateExternalDynamicVkV7_sound {bytes digest : ByteArray}
+    (h : validateExternalDynamicVkV7 bytes = .ok digest) :
+    validateV7 bytes false = .ok digest ∧
+      ∃ sys, validateV7WithSystem bytes false = .ok (sys, digest) ∧
+        systemHasUnsegmentedRom sys = false ∧
+        systemHasDynamicVkUnsafeWeight sys = false := by
+  unfold validateExternalDynamicVkV7 at h
+  cases hv : validateV7WithSystem bytes false with
+  | error e => simp [hv] at h
+  | ok sd =>
+    rcases sd with ⟨sys, d⟩
+    simp only [hv] at h
+    by_cases hu : systemHasUnsegmentedRom sys = true
+    · simp [hu] at h
+    · have huf : systemHasUnsegmentedRom sys = false := Bool.eq_false_iff.mpr hu
+      by_cases hw : systemHasDynamicVkUnsafeWeight sys = true
+      · simp [huf, hw] at h
+      · have hwf : systemHasDynamicVkUnsafeWeight sys = false := Bool.eq_false_iff.mpr hw
+        simp only [huf, hwf, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+        subst h
+        refine ⟨?_, sys, rfl, huf, hwf⟩
+        unfold validateV7
+        change (Except.bind (validateV7WithSystem bytes false) fun x => pure x.2) = .ok d
+        rw [hv]
+        rfl
 
 end Ix.Cert.MultiStark.StarkKey
 

@@ -146,11 +146,46 @@ theorem addPushFast_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
     rw [addPushFast, dite_eq_left hin, addPushLoop, dite_eq_left hin, dite_eq_left hia]
     exact addPushFast_eq_loop a b hab k _ (i + 1) _ ha hb (by omega) hin
 
+theorem addPushFast4Fuel_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    ∀ (fuel : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (ha : a.size ≤ a.size) (hb : b.size ≤ b.size),
+      i ≤ b.size →
+      addPushFast4Fuel dst a b b.size a.size hab ha hb i c fuel = addPushLoop dst a b i c
+  | 0, dst, i, c, ha, hb, hi => by
+    rw [addPushFast4Fuel]
+    exact addPushFast_eq_loop a b hab (b.size - i) dst i c ha hb rfl hi
+  | fuel + 1, dst, i, c, ha, hb, hi => by
+    rw [addPushFast4Fuel]
+    by_cases h4 : i + 3 < b.size
+    · have hb0 : i < b.size := by omega
+      have hb1 : i + 1 < b.size := by omega
+      have hb2 : i + 2 < b.size := by omega
+      have ha0 : i < a.size := by omega
+      have ha1 : i + 1 < a.size := by omega
+      have ha2 : i + 2 < a.size := by omega
+      have ha3 : i + 3 < a.size := by omega
+      rw [dite_eq_left h4,
+          addPushLoop_step dst a b i c hb0 ha0,
+          addPushLoop_step _ a b (i + 1) _ hb1 ha1,
+          addPushLoop_step _ a b (i + 2) _ hb2 ha2,
+          addPushLoop_step _ a b (i + 3) _ h4 ha3]
+      exact addPushFast4Fuel_eq_loop a b hab fuel _ (i + 4) _ ha hb (by omega)
+    · rw [dite_eq_right h4]
+      exact addPushFast_eq_loop a b hab (b.size - i) dst i c ha hb rfl hi
+
+theorem addPushFast4_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    ∀ (K : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (ha : a.size ≤ a.size) (hb : b.size ≤ b.size),
+      b.size - i ≤ K → i ≤ b.size →
+      addPushFast4 dst a b b.size a.size hab ha hb i c = addPushLoop dst a b i c := by
+  intro _ dst i c ha hb _ hi
+  exact addPushFast4Fuel_eq_loop a b hab (b.size - i) dst i c ha hb hi
+
 theorem addPush_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
     addPush a b = addPushLoop (Array.emptyWithCapacity (a.size + 1)) a b 0 0 := by
   rw [addPush, dite_eq_left hab]
-  exact addPushFast_eq_loop a b hab b.size (Array.emptyWithCapacity (a.size + 1)) 0 0
-    (Nat.le_refl _) (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+  exact addPushFast4_eq_loop a b hab b.size (Array.emptyWithCapacity (a.size + 1)) 0 0
+    (Nat.le_refl _) (Nat.le_refl _) (Nat.le_of_eq (Nat.sub_zero _)) (Nat.zero_le _)
 
 /-- **`addPush` is addition**: for `b.size ≤ a.size`, `a.size + 1` limbs with the value `a + b`. -/
 theorem addPush_spec (a b : Array UInt64) (hab : b.size ≤ a.size) :
@@ -286,11 +321,46 @@ theorem subPushFast_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
     rw [subPushFast, dite_eq_left hin, subPushLoop, dite_eq_left hin, dite_eq_left hia]
     exact subPushFast_eq_loop a b hab k _ (i + 1) _ ha hb (by omega) hin
 
+theorem subPushFast4Fuel_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    ∀ (fuel : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (ha : a.size ≤ a.size) (hb : b.size ≤ b.size),
+      i ≤ b.size →
+      subPushFast4Fuel dst a b b.size a.size hab ha hb i c fuel = subPushLoop dst a b i c
+  | 0, dst, i, c, ha, hb, hi => by
+    rw [subPushFast4Fuel]
+    exact subPushFast_eq_loop a b hab (b.size - i) dst i c ha hb rfl hi
+  | fuel + 1, dst, i, c, ha, hb, hi => by
+    rw [subPushFast4Fuel]
+    by_cases h4 : i + 3 < b.size
+    · have hb0 : i < b.size := by omega
+      have hb1 : i + 1 < b.size := by omega
+      have hb2 : i + 2 < b.size := by omega
+      have ha0 : i < a.size := by omega
+      have ha1 : i + 1 < a.size := by omega
+      have ha2 : i + 2 < a.size := by omega
+      have ha3 : i + 3 < a.size := by omega
+      rw [dite_eq_left h4,
+          subPushLoop_step dst a b i c hb0 ha0,
+          subPushLoop_step _ a b (i + 1) _ hb1 ha1,
+          subPushLoop_step _ a b (i + 2) _ hb2 ha2,
+          subPushLoop_step _ a b (i + 3) _ h4 ha3]
+      exact subPushFast4Fuel_eq_loop a b hab fuel _ (i + 4) _ ha hb (by omega)
+    · rw [dite_eq_right h4]
+      exact subPushFast_eq_loop a b hab (b.size - i) dst i c ha hb rfl hi
+
+theorem subPushFast4_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    ∀ (K : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (ha : a.size ≤ a.size) (hb : b.size ≤ b.size),
+      b.size - i ≤ K → i ≤ b.size →
+      subPushFast4 dst a b b.size a.size hab ha hb i c = subPushLoop dst a b i c := by
+  intro _ dst i c ha hb _ hi
+  exact subPushFast4Fuel_eq_loop a b hab (b.size - i) dst i c ha hb hi
+
 theorem subPush_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
     subPush a b = subPushLoop (Array.emptyWithCapacity a.size) a b 0 0 := by
   rw [subPush, dite_eq_left hab]
-  exact subPushFast_eq_loop a b hab b.size (Array.emptyWithCapacity a.size) 0 0
-    (Nat.le_refl _) (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+  exact subPushFast4_eq_loop a b hab b.size (Array.emptyWithCapacity a.size) 0 0
+    (Nat.le_refl _) (Nat.le_refl _) (Nat.le_of_eq (Nat.sub_zero _)) (Nat.zero_le _)
 
 /-- **`subPush` is subtraction**: for `b.size ≤ a.size` and `b ≤ a`, `a.size` limbs with the value
 `a - b`. -/

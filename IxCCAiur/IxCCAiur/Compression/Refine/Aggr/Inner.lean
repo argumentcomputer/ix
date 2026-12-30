@@ -23,7 +23,7 @@ def innerPart0 : List String := [
   "${\"name\":\"Lists::concat\",\"types\":[\"field\"]}",
   "${\"name\":\"Lists::concat\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
   "${\"name\":\"Lists::concat\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":8}}]}",
-  "${\"name\":\"Lists::concat\",\"types\":[{\"ptr\":{\"target\":{\"array\":{\"element\":\"field\",\"length\":32}}}}]}",
+  "${\"name\":\"Lists::concat\",\"types\":[{\"ptr\":{\"target\":{\"array\":{\"element\":\"field\",\"length\":64}}}}]}",
   "${\"name\":\"Lists::concat\",\"types\":[{\"ptr\":{\"target\":{\"named\":{\"args\":[{\"array\":{\"element\":\"field\",\"length\":8}}],\"name\":\"Lists::Node\"}}}}]}",
   "${\"name\":\"Lists::drop\",\"types\":[\"field\"]}",
   "${\"name\":\"Lists::drop\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
@@ -31,8 +31,7 @@ def innerPart0 : List String := [
   "${\"name\":\"Lists::drop\",\"types\":[{\"named\":{\"args\":[],\"name\":\"ProofDeserialize::ShardHeader\"}}]}",
   "${\"name\":\"Lists::drop\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysNode\"}}]}",
   "${\"name\":\"Lists::drop\",\"types\":[{\"ptr\":{\"target\":{\"named\":{\"args\":[{\"ptr\":{\"target\":{\"named\":{\"args\":[{\"array\":{\"element\":\"field\",\"length\":3}}],\"name\":\"Lists::Node\"}}}}],\"name\":\"Lists::Node\"}}}}]}",
-  "${\"name\":\"Lists::is_empty\",\"types\":[\"field\"]}",
-  "${\"name\":\"Lists::is_empty\",\"types\":[{\"ptr\":{\"target\":{\"array\":{\"element\":\"field\",\"length\":32}}}}]}",
+  "${\"name\":\"Lists::is_empty\",\"types\":[{\"ptr\":{\"target\":{\"array\":{\"element\":\"field\",\"length\":64}}}}]}",
   "${\"name\":\"Lists::length\",\"types\":[\"field\"]}",
   "${\"name\":\"Lists::length\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
   "${\"name\":\"Lists::length\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":8}}]}",
@@ -92,18 +91,21 @@ def innerPart0 : List String := [
   "Aggregation::aggr_load_optional_tree",
   "Aggregation::aggr_load_preamble",
   "Aggregation::aggr_load_preimage",
+  "Aggregation::aggr_load_preimage_addr",
   "Aggregation::aggr_load_sys",
   "Aggregation::aggr_next_assumption",
   "Aggregation::aggr_node_hash",
   "Aggregation::aggr_only_claim",
-  "Aggregation::aggr_opt_address_eq"
-  ]
-
-def innerPart1 : List String := [
+  "Aggregation::aggr_opt_address_eq",
+  "Aggregation::aggr_order_8w",
   "Aggregation::aggr_output_range",
   "Aggregation::aggr_pack_address",
   "Aggregation::aggr_pack_be4",
-  "Aggregation::aggr_pair_hashes",
+  "Aggregation::aggr_pack_le4",
+  "Aggregation::aggr_pair_hashes"
+  ]
+
+def innerPart1 : List String := [
   "Aggregation::aggr_parse_binding",
   "Aggregation::aggr_parse_catalog",
   "Aggregation::aggr_parse_check",
@@ -114,10 +116,12 @@ def innerPart1 : List String := [
   "Aggregation::aggr_parse_eval_discharge_out",
   "Aggregation::aggr_parse_range",
   "Aggregation::aggr_parse_tree_body",
+  "Aggregation::aggr_put_32",
   "Aggregation::aggr_put_address",
   "Aggregation::aggr_put_addresses",
   "Aggregation::aggr_put_u64",
   "Aggregation::aggr_range_leaf",
+  "Aggregation::aggr_read_32",
   "Aggregation::aggr_read_address",
   "Aggregation::aggr_read_bits_n",
   "Aggregation::aggr_read_byte",
@@ -146,29 +150,49 @@ def innerPart1 : List String := [
   "Aggregation::aggr_skip_tagn0_n",
   "Aggregation::aggr_verify_eq_check_record",
   "Aggregation::aggr_verify_range",
-  "Blake3::address_to_fields",
-  "Blake3::bytes_to_addr",
+  "B2M16::address64_eq",
+  "B2M16::address64_eq_tail",
+  "B2M16::address64_to_fields",
+  "B2M16::bytes_to_addr",
+  "B2M16::compress_chunk_blocks",
+  "B2M16::digest64_to_addr",
+  "B2M16::fold_stack",
+  "B2M16::hash",
+  "B2M16::hash_chunks",
+  "B2M16::leaf_init",
+  "B2M16::merge_stack",
+  "B2M16::node_init_nonroot",
+  "B2M16::node_init_root",
+  "B2M16::pack7",
+  "B2M16::pack_digest",
+  "B2M16::take_block128",
+  "B2M16::take_chunk_blocks",
+  "B2M16::take_word8",
+  "B2M16::take_words4",
+  "Blake2b512::add2_xor_rotr24",
+  "Blake2b512::add2_xor_rotr63",
+  "Blake2b512::add3_xor_rotr16",
+  "Blake2b512::add3_xor_rotr32",
+  "Blake2b512::blake2b_round",
+  "Blake2b512::compress",
+  "Blake2b512::compress_pair",
+  "Blake2b512::g_fn",
+  "Blake2b512::hi32",
+  "Blake2b512::iv",
+  "Blake2b512::lo32",
+  "Blake2b512::u64_xor",
   "Blake3::bytes_to_block",
   "Blake3::compress",
-  "Blake3::compress_block",
-  "Blake3::compress_chunks",
   "Blake3::compress_init",
   "Blake3::compress_inner_j",
-  "Blake3::compress_layer",
-  "Blake3::digest_bytes",
-  "Blake3::finish",
   "Blake3::g_function",
-  "Blake3::hash",
-  "Blake3::hash_blocks",
   "Blake3::iv",
-  "Blake3::next_layer",
-  "Blake3::pack_digest",
-  "Blake3::pack_word",
   "Blake3::pad_block",
-  "Blake3::permute_state",
+  "Blake3::permute_state"
+  ]
+
+def innerPart2 : List String := [
   "Blake3::take_block",
-  "Bytes::address_eq",
-  "Bytes::address_eq_tail",
   "Fields::is_zero",
   "Goldilocks::eg_add",
   "Goldilocks::eg_eq",
@@ -176,10 +200,7 @@ def innerPart1 : List String := [
   "Goldilocks::eg_mul",
   "Goldilocks::eg_neg",
   "Goldilocks::eg_sub",
-  "Goldilocks::gl_add"
-  ]
-
-def innerPart2 : List String := [
+  "Goldilocks::gl_add",
   "Goldilocks::gl_eq",
   "Goldilocks::gl_inv_nonzero",
   "Goldilocks::gl_is_zero",
@@ -253,13 +274,13 @@ def innerPart2 : List String := [
   "Pcs::ro_fold_2pt",
   "Pcs::ro_fold_3pt",
   "Pcs::rollin",
-  "Pcs::round_max_width",
-  "Pcs::round_onto",
-  "Pcs::rows_pop",
-  "Pcs::sample_ext_n"
+  "Pcs::round_max_width"
   ]
 
 def innerPart3 : List String := [
+  "Pcs::round_onto",
+  "Pcs::rows_pop",
+  "Pcs::sample_ext_n",
   "Pcs::sample_query_indices",
   "Pcs::scale_ext_list",
   "Pcs::select_rows",
@@ -336,13 +357,13 @@ def innerPart3 : List String := [
   "StarkHash::b3_w4_onto",
   "StarkHash::digest_eq",
   "StarkHash::v6_merkle_compress_cv",
-  "StarkHash::v6_merkle_leaf_cv"
+  "StarkHash::v6_merkle_leaf_cv",
+  "StarkHash::v6_transcript_batch_cv",
+  "StarkIO::read_byte_stream",
+  "StarkVerifier::accs_onto"
   ]
 
 def innerPart4 : List String := [
-  "StarkHash::v6_transcript_batch_cv",
-  "StarkIO::read_byte_stream",
-  "StarkVerifier::accs_onto",
   "StarkVerifier::active_onto",
   "StarkVerifier::add_clique_pairs",
   "StarkVerifier::add_cross_pairs",
@@ -511,12 +532,12 @@ def innerPart5 : List String := [
   "StarkVerifier::ood_fold",
   "StarkVerifier::ood_loop",
   "StarkVerifier::ood_prep_rows",
-  "StarkVerifier::opt_commit_cap",
-  "StarkVerifier::overflow_weight_of",
-  "StarkVerifier::pair_in_list"
+  "StarkVerifier::opt_commit_cap"
   ]
 
 def innerPart6 : List String := [
+  "StarkVerifier::overflow_weight_of",
+  "StarkVerifier::pair_in_list",
   "StarkVerifier::partition_aff_terms",
   "StarkVerifier::peel_mbools_loop",
   "StarkVerifier::pick_best_mbool",
@@ -629,7 +650,6 @@ def innerPart7 : List String := [
   "UInt32::add_xor_rotr12",
   "UInt32::add_xor_rotr7",
   "UInt32::compact",
-  "UInt32::compact_field",
   "UInt32::from_bytes",
   "UInt32::from_field",
   "UInt32::from_fields",

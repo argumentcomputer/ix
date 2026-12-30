@@ -98,14 +98,20 @@ def programSources (dir : System.FilePath := "IxVM_A/IxVM_A/Source") :
     let text ← IO.FS.readFile file
     let lines := text.splitOn "\n"
     let named := lines.dropWhile fun l => !l.trimAscii.toString.startsWith "aiur_module "
-    let lines ← if !named.isEmpty then pure named else do
+    if !named.isEmpty then
+      out := out.push (file, "\n".intercalate (named.filter
+        fun l => !l.trimAscii.toString.startsWith "--"))
+    else if (text.splitOn "aiur⟦").length ≥ 2 then
       let (head :: _ :: _) := text.splitOn "\n⟧"
-        | throw (IO.userError s!"{file} has no Aiur declarations")
+        | throw (IO.userError s!"{file} has malformed Aiur declarations")
       let parts := head.splitOn "aiur⟦"
       unless parts.length ≥ 2 do throw (IO.userError s!"{file} has no Aiur declarations")
-      pure ((parts.getLastD "").splitOn "\n")
-    out := out.push (file, "\n".intercalate (lines.filter
-      fun l => !l.trimAscii.toString.startsWith "--"))
+      out := out.push (file, "\n".intercalate (((parts.getLastD "").splitOn "\n").filter
+        fun l => !l.trimAscii.toString.startsWith "--"))
+    else if (text.splitOn "aiur_fn⟦").length ≥ 2 || (text.splitOn "hint::<").length ≥ 2 then
+      throw (IO.userError s!"{file} has Aiur/hint syntax outside aiur_module / aiur⟦⟧")
+    -- Pure-Lean specification/theorem modules in the directory (e.g. AggregationV10.lean)
+    -- carry no Aiur declarations or hint calls and are skipped.
   if out.isEmpty then throw (IO.userError s!"{dir} holds no module files")
   return out
 

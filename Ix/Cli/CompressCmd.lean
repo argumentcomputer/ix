@@ -4,22 +4,31 @@ public import Ix.Cli.Compression
 public import Ix.Cli.CompressionCmd
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.FormalAggregate
+public import Ix.Cli.WhirD2
 public import Ix.Cli.FormalCompress
 public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
 public import Ix.Cli.Options
 
-/-! # `ix compress`: Endpoint 1 STARK Proof Shrinker (`Ix.Cli.CompressCmd`)
+/-! # `ix compress`: Pure Protocol `v7` + Option D2 `CertiWHIR` Compression (`Ix.Cli.CompressCmd`)
 
-Shrinks a formal aggregate root (`IXAGGR2`, `CheckEnv` or `Catalog`) into a compact
-Endpoint 1 STARK (`IXSTARK6\0` v3):
-- `--mode stark|stark-zk` (default `stark`: transparent Protocol `v6`; `stark-zk`: hiding `v6-zk`)
-- `--profile compact|balanced|fast` (default `compact`: `lb=4, q=55, qpow=30` for 1-hop / `lb=5, q=44, qpow=30` for multi-hop)
-- `--hops <N>` (default `1` for fast ~5 MiB 1-hop `compiled-trace-v1`; pass `--hops 4` or
-  `--tiling2-bundle <DIR>` / `IX_TILING2_BUNDLE_DIR` for < 500 KiB multi-hop `lean-tiling2-v1`)
+Production `ix compress` compresses a verified Pure Protocol `v7` aggregate root (`CheckEnv`
+or `Catalog`, `F9 00` / `IXV7AG0\0`) into a cryptographically bound Option D2 (`WHIR-in-WHIR`,
+`WhirEnvelopeHeaderV2`, `envelopeVersion = 2`) proof:
+- `--mode stark` emits `F9 04 00 06` Transparent (`< 512,000 B`),
+- `--mode stark-zk` emits `F9 05 00 06` ZOOK MSB Hiding ZK (`< 560,000 B`, `64 B` leaf salts),
+- ALWAYS cryptographically verifies the input Pure `v7` aggregate proof in BOTH Lean
+  (`FormalAggregate.verifyAggrWrapper`) and Rust (`multi_stark::System::verify_batch_statement`),
+  enforces frozen pinned `aggregation-v7{,-a,-c}-vk64` digests on release `ix compress`, proves
+  `Hop 3` (`PROG_VERIFY_BATCH_V7`) + `Hop 4` (`WhirVerAir`), and self-verifies before writing!
+- Legacy `v1` standalone PCS stubs (`envelopeVersion = 1`) are retired and never emitted.
 
-All legacy BN254 / BLS12-381 KZG/PLONK pairing endpoints are confined to `ix legacy compress`
-(`runLegacyCompressCmd` / `Ix.Cli.AiurStages.legacyCompressCmd`). -/
+Legacy Protocol `v6` (`Fp^3` BLAKE3: `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)
+was retired in Ix 0.6.0 and is rejected fail-closed.
+
+All legacy BLS12-381 KZG/PLONK pairing commands are confined to `ix legacy compress`
+(`runLegacyCompressCmd` / `Ix.Cli.AiurStages.legacyCompressCmd`); legacy BN254 (`EP3`)
+was removed in Ix 0.6.0. -/
 
 public section
 namespace Ix.Cli.CompressCmd
@@ -28,7 +37,7 @@ open Ix.Cli.Options
 
 /-- Selected compression output and its setup policy. -/
 structure Options where
-  curve : String := "bn254"
+  curve : String := "bls12-381"
   /-- `some zk` shrinks into an Endpoint 1 STARK (`stark-zk` when `zk = true`);
   `none` compresses through a legacy pairing backend (`ix legacy compress`). -/
   stark : Option Bool := some false
@@ -65,15 +74,11 @@ def Options.ofEp1 (ep1 : Ep1CompressOptions) : Options := {
 }
 
 /-- Resolve the default lowering when neither `--hops` nor `--tiling2-bundle` was passed:
-if `IX_TILING2_BUNDLE_DIR` is set and non-empty, use that multi-hop `lean-tiling2-v1` bundle;
-otherwise default to 1-hop `compiled-trace-v1` (`hops := some 1`) so `ix compress` works out of
-the box without requiring an external multi-hop bundle. -/
+default to 1-hop `compiled-trace-v1` (`hops := some 1`) so `ix compress` works out of the box
+without requiring an external multi-hop bundle. -/
 def Options.resolveDefaultHops (opts : Options) : IO Options := do
   if opts.hops.isSome || opts.tiling2Bundle.isSome then
     return opts
-  if let some dir ← IO.getEnv "IX_TILING2_BUNDLE_DIR" then
-    if !dir.isEmpty then
-      return { opts with tiling2Bundle := some dir }
   return { opts with hops := some 1 }
 
 def resolveCurve (p : Cli.Parsed) : Except String String :=
@@ -104,32 +109,26 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
         throw <| IO.userError s!"--hops must be between 1 and {StarkShrinker.maxAiurHops} (got {h})"
     if opts.hops == some 1 && opts.tiling2Bundle.isSome then
       throw <| IO.userError "--hops 1 cannot be combined with --tiling2-bundle"
+    let modeCapStr := if zk then "< 560,000 B ZK" else "< 512,000 B transparent"
     let loweringDesc := if opts.isOneHop then
-        "1-hop compiled-trace-v1 (~5 MiB)"
+        "1-hop Pure v7 contractive (mla=4, lfp=8)"
       else
         match opts.hops with
-        | some h => s!"{h}-hop lean-tiling2-v1 (< 500 KiB)"
-        | none => "multi-hop lean-tiling2-v1 (< 500 KiB)"
-    let paramsDesc := if opts.isOneHop then
-        match opts.profile with
-        | .compact =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate)"
-        | .balanced =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate)"
-        | .fast =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST ({loweringDesc}, IXSTARK6 v3, lb=4, q=62, qpow=24, mla=3, lfp=8, compact-v1, 145.21b classical Johnson query-phase estimate)"
-      else
-        match opts.profile with
-        | .compact =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=44, qpow=30, mla=3, lfp=8, compact-v1, 138.02b classical Johnson query-phase estimate)"
-        | .balanced =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=45, qpow=28, mla=3, lfp=8, compact-v1, 138.48b classical Johnson query-phase estimate)"
-        | .fast =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=47, qpow=24, mla=3, lfp=8, compact-v1, 139.39b classical Johnson query-phase estimate)"
+        | some h => s!"{h}-hop Pure v7 CertiWHIR ({modeCapStr})"
+        | none => s!"multi-hop Pure v7 CertiWHIR ({modeCapStr})"
+    let paramsDesc :=
+      match opts.profile with
+      | .compact =>
+        s!"CheckEnv/Catalog: Pure v7 CDHZ25 compact ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
+      | .balanced =>
+        s!"CheckEnv/Catalog: Pure v7 CDHZ25 balanced ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
+      | .fast =>
+        s!"CheckEnv/Catalog: Pure v7 CDHZ25 fast ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
+    let d2Plan ← IO.ofExcept (WhirD2.resolveCompressPlan zk opts.profile)
     if zk then
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v6-zk; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, {paramsDesc})"
+      return s!"Pure Protocol v7 + Option D2 CertiWHIR (--mode stark-zk, zero-knowledge; {d2Plan.describe}; {paramsDesc})"
     else
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark, Protocol v6, transparent NON-ZK, {paramsDesc})"
+      return s!"Pure Protocol v7 + Option D2 CertiWHIR (--mode stark, transparent NON-ZK; {d2Plan.describe}; {paramsDesc})"
   -- Legacy pairing path (`opts.stark == none`)
   if FormalAiur.compiledIxvmSelected p then
     throw <| IO.userError "legacy pairing compression requires `--backend ixvm-a`"
@@ -139,18 +138,23 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     throw <| IO.userError "--spill-dir applies to Endpoint 1 STARK shrinking, not legacy pairing compression"
   if opts.hops.isSome || opts.tiling2Bundle.isSome then
     throw <| IO.userError "--hops and --tiling2-bundle apply to Endpoint 1 STARK shrinking, not legacy pairing compression"
-  let some aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
-  if opts.curve != "bn254" then
-    throw <| IO.userError "--aiur-gl / --aiur-chain produce BN254 KZG proofs; BLS12-381 needs --aiur-stages"
-  let setup ← AiurCompression.preflightOptions aiur opts.devSrs
-  return s!"{aiur.label} under the {setup} KZG setup (a pairing endpoint: legacy demonstration, not supported in production)"
+  let some _aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
+  throw <| IO.userError "legacy BN254 --aiur-gl / --aiur-chain paths were removed in Ix 0.6.0; \
+    BLS12-381 requires --aiur-stages, or use production `ix compress`"
 
 /-- Refuse an input other than an uncompressed proof of a `CheckEnv` (or `Catalog`
 for native STARK shrinking) claim. -/
 def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit := do
   if Compression.isCompressed wrapper.proof || StarkShrinker.isShrunk wrapper.proof
-      || FormalAggregate.isL3Proof wrapper.proof then
+      || StarkShrinker.isCertiWhir wrapper.proof
+      || FormalAggregate.isL3Proof wrapper.proof
+      || FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
     throw <| IO.userError "proof is already compressed or shrunk"
+  if FormalAggregate.isRetiredV6Proof wrapper.proof then
+    throw <| IO.userError (FormalAggregate.retiredV6ErrorMessage "compression input")
+  if nativeStark && FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+    throw <| IO.userError "Option D2 CertiWHIR compression requires a transparent Pure Protocol v7 \
+      aggregate root (IXV7AG0 or F9 00 00 06); F9 02 00 06 v7-zk roots are already hiding STARK proofs"
   match wrapper.claim with
   | .checkEnv .. => pure ()
   | .catalog _ =>
@@ -161,7 +165,7 @@ def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit :=
 /-- Admit `claim` for compression: non-catalog claims go through `ClaimPolicy.admit`;
 a `.catalog` root with native STARK shrinking is formatted via `ClaimPolicy.statement`. -/
 def admitForCompress (p : Cli.Parsed) (claim : Ix.Claim) (nativeStark : Bool)
-    (route : ClaimPolicy.Route) : IO String := do
+    (route : ClaimPolicy.Route) (vcfg : BatchVerifier.Config := {}) : IO String := do
   match claim with
   | .catalog _ =>
     unless nativeStark do
@@ -169,16 +173,26 @@ def admitForCompress (p : Cli.Parsed) (claim : Ix.Claim) (nativeStark : Bool)
     let base ← IO.ofExcept (ClaimPolicy.statement claim (route := route))
     pure (base ++
       "\n  note: verifying the shrunk catalog proof requires `ix verify --aggregate --ixc <CATALOG>`")
-  | _ => ClaimPolicy.admit p claim (route := route)
+  | _ => ClaimPolicy.admit p claim (route := route) (vcfg := vcfg)
 
-/-- Load the terminal envelope identified by a legacy stage run before publishing its proof. -/
-def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray) := do
+/-- Typed summary decoded from a legacy stage envelope check. -/
+structure StageEnvelopeSummary where
+  envelopeDigest : String
+  l3EnvelopeVerified : Bool
+  verifierBundlePath : Option String := none
+  verifierBundleDigest : Option String := none
+  deriving BEq, Repr, Inhabited
+
+/-- Load the terminal envelope identified by a legacy stage run before publishing its proof.
+Parses the legacy stage-run summary string once at the outer edge into a typed
+`StageEnvelopeSummary` (retained solely for `Tests.CompressionCli` compatibility). -/
+def readStageEnvelope (summary out curve : String) : IO (StageEnvelopeSummary × ByteArray) := do
   let json ← IO.ofExcept (Lean.Json.parse summary)
   let l3 ← IO.ofExcept <| (json.getObjVal? "l3").mapError fun _ =>
     "the compression stages completed without producing an L3 proof"
-  let verified := json.getObjVal? "checks" >>= fun checks =>
-    checks.getObjValAs? Bool "l3_envelope_verified"
-  unless verified.toOption == some true do
+  let verified := (json.getObjVal? "checks" >>= fun checks =>
+    checks.getObjValAs? Bool "l3_envelope_verified").toOption.getD false
+  unless verified do
     throw (IO.userError "the compression stages did not verify the L3 envelope")
   let digest ← IO.ofExcept (l3.getObjValAs? String "envelope_blake3")
   let envelopePath := System.FilePath.mk out / "l3-proof.bin"
@@ -186,44 +200,18 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
   unless toString (Address.blake3 l3ProofBytes) == digest do
     throw (IO.userError s!"{envelopePath} differs from the envelope verified by this run")
   let tag ← match curve with
-    | "bn254" => pure FormalAggregate.l3Bn254ProofTag
+    | "bn254" => throw (IO.userError "BN254 (EP3) was removed in Ix 0.6.0; expected bls12-381")
     | "bls12-381" => pure FormalAggregate.l3Bls12381ProofTag
     | _ => throw (IO.userError s!"unknown L3 curve {curve}")
   unless l3ProofBytes.extract 0 tag.size == tag do
     throw (IO.userError s!"{envelopePath} does not carry the {curve} L3 proof tag")
-  return (l3, l3ProofBytes)
-
-private def resolveTiling2BundleDir (explicit? : Option String) : IO System.FilePath := do
-  if let some dir := explicit? then
-    if !dir.isEmpty then return System.FilePath.mk dir
-  if let some dir ← IO.getEnv "IX_TILING2_BUNDLE_DIR" then
-    if !dir.isEmpty then return System.FilePath.mk dir
-  let root ← FormalAiur.repoRoot
-  let primary := root / ".lake" / "aiur" / "tiling2-4hop"
-  if ← (primary / "bundle.json").pathExists then
-    return primary
-  let fallback := root / "tools" / "ep1-tiling2"
-  if ← (fallback / "bundle.json").pathExists then
-    return fallback
-  return primary
-
-private def resolveBundleFile (bundleDir : System.FilePath) (rel : String) : System.FilePath :=
-  if rel.startsWith "/" then System.FilePath.mk rel else bundleDir / rel
-
-private def requireBundleFile (bundleDir : System.FilePath) (label rel : String) : IO Unit := do
-  if rel.isEmpty then
-    throw <| IO.userError s!"tiling2 bundle {label} path is empty"
-  let path := resolveBundleFile bundleDir rel
-  unless ← path.pathExists do
-    throw <| IO.userError s!"tiling2 bundle {label} not found at {path}"
-
-private def optionalNonEmptyString (j : Lean.Json) (field : String) :
-    Except String (Option String) := do
-  match j.getObjVal? field with
-  | .error _ | .ok .null => return none
-  | .ok val =>
-    let s ← val.getStr?.mapError fun e => s!"{field}: {e}"
-    return if s.isEmpty then none else some s
+  let summaryTyped : StageEnvelopeSummary := {
+    envelopeDigest := digest
+    l3EnvelopeVerified := true
+    verifierBundlePath := (l3.getObjValAs? String "verifier_bundle_path").toOption
+    verifierBundleDigest := (l3.getObjValAs? String "verifier_bundle_blake3").toOption
+  }
+  return (summaryTyped, l3ProofBytes)
 
 /-- Whether `pinText` (`tools/formal-aiur.keys`) carries a well-formed
 `shrinker <mode> <profile> <hops> <lowering> <64-hex>` pin line. -/
@@ -238,120 +226,41 @@ def hasShrinkerPin (pinText mode profile : String) (hops : Nat) (lowering : Stri
         key.length == 64 && key.all isLowerHexChar
     | _ => false
 
-/-- Parse `bundleDir/bundle.json`, verify all referenced hop artifacts exist on
-disk, and return the bundle's hop count. -/
-private def validateTiling2BundleFiles (bundleDir : System.FilePath) : IO Nat := do
-  let manifestPath := bundleDir / "bundle.json"
-  unless ← manifestPath.pathExists do
-    throw <| IO.userError s!"lean-tiling2-v1 bundle manifest not found at {manifestPath} \
-      (also checked tools/ep1-tiling2/bundle.json); build it via \
-      `Scripts/BuildEp1Tiling2Bundle.sh`, pass `--tiling2-bundle <DIR>` (or set \
-      IX_TILING2_BUNDLE_DIR), or pass `--hops 1` to use the fast ~5 MiB 1-hop shrinker"
-  let manifestText ← IO.FS.readFile manifestPath
-  let doc ← IO.ofExcept <| (Lean.Json.parse manifestText).mapError fun e =>
-    s!"invalid {manifestPath}: {e}"
-  let ver ← IO.ofExcept <| (doc.getObjValAs? Nat "version").mapError fun e =>
-    s!"{manifestPath}: version: {e}"
-  unless ver == 1 do
-    throw <| IO.userError
-      s!"unsupported tiling2 bundle version {ver} in {manifestPath} (expected 1)"
-  let hops ← IO.ofExcept <| (doc.getObjValAs? Nat "hops").mapError fun e =>
-    s!"{manifestPath}: hops: {e}"
-  if hops == 0 || hops > StarkShrinker.maxAiurHops then
-    throw <| IO.userError
-      s!"{manifestPath}: hops={hops} out of supported range 1..={StarkShrinker.maxAiurHops}"
-  let intermediate ← match doc.getObjVal? "intermediate" with
-    | .error _ | .ok .null => pure #[]
-    | .ok arr => IO.ofExcept <| arr.getArr?.mapError fun e =>
-        s!"{manifestPath}: intermediate: {e}"
-  unless hops == intermediate.size + 1 do
-    throw <| IO.userError
-      s!"{manifestPath}: hops={hops} disagrees with {intermediate.size} intermediate hop(s)"
-  for i in [:intermediate.size] do
-    let h := intermediate[i]!
-    let label := s!"intermediate[{i}]"
-    let pkg ← IO.ofExcept <| (h.getObjValAs? String "package").mapError fun e =>
-      s!"{manifestPath}: {label}.package: {e}"
-    requireBundleFile bundleDir s!"{label}.package" pkg
-    if let some fri ← IO.ofExcept (optionalNonEmptyString h "fri") then
-      unless fri == "binary" || fri == "balanced" || fri == "fast" || fri == "compact" do
-        throw <| IO.userError
-          s!"{manifestPath}: {label}.fri: unknown preset `{fri}` \
-            (expected binary, balanced, fast, or compact)"
-    let kind ← IO.ofExcept <| (h.getObjValAs? String "kind").mapError fun e =>
-      s!"{manifestPath}: {label}.kind: {e}"
-    match kind with
-    | "wide" =>
-      if let some layout ← IO.ofExcept (optionalNonEmptyString h "layout") then
-        requireBundleFile bundleDir s!"{label}.layout" layout
-    | "tiling2" =>
-      let layout ← IO.ofExcept <| (h.getObjValAs? String "layout_json").mapError fun e =>
-        s!"{manifestPath}: {label}.layout_json: {e}"
-      let fixed ← IO.ofExcept <| (h.getObjValAs? String "fixed_bin").mapError fun e =>
-        s!"{manifestPath}: {label}.fixed_bin: {e}"
-      requireBundleFile bundleDir s!"{label}.layout_json" layout
-      requireBundleFile bundleDir s!"{label}.fixed_bin" fixed
-      if let some tables ← IO.ofExcept (optionalNonEmptyString h "tables_bin") then
-        requireBundleFile bundleDir s!"{label}.tables_bin" tables
-    | other =>
-      throw <| IO.userError
-        s!"{manifestPath}: {label}: unknown intermediate hop kind `{other}` \
-          (expected `wide` or `tiling2`)"
-  let outer ← IO.ofExcept <| (doc.getObjVal? "outer").mapError fun e =>
-    s!"{manifestPath}: outer: {e}"
-  let outerPkg ← IO.ofExcept <| (outer.getObjValAs? String "package").mapError fun e =>
-    s!"{manifestPath}: outer.package: {e}"
-  let outerLayout ← IO.ofExcept <| (outer.getObjValAs? String "layout_json").mapError fun e =>
-    s!"{manifestPath}: outer.layout_json: {e}"
-  let outerFixed ← IO.ofExcept <| (outer.getObjValAs? String "fixed_bin").mapError fun e =>
-    s!"{manifestPath}: outer.fixed_bin: {e}"
-  requireBundleFile bundleDir "outer.package" outerPkg
-  requireBundleFile bundleDir "outer.layout_json" outerLayout
-  requireBundleFile bundleDir "outer.fixed_bin" outerFixed
-  if let some tables ← IO.ofExcept (optionalNonEmptyString outer "tables_bin") then
-    requireBundleFile bundleDir "outer.tables_bin" tables
-  return hops
+/-- Pure Protocol `v7` + `CertiWHIR` compression uses pinned Pure `v7` verifying keys
+(`tools/formal-aiur.keys`) directly and does not require legacy `v6` `tiling2` bundles or
+retired `shrinker` pin lines. Retained for API compatibility. -/
+def checkTiling2Bundle (_opts : Options) : IO Unit :=
+  pure ()
 
-/-- Verify that the `lean-tiling2-v1` multi-hop bundle manifest parses, all
-referenced hop artifacts exist, hop count matches any explicit `--hops N`, and
-(unless `--dev-keys` is set) a matching `shrinker` pin exists in `tools/formal-aiur.keys`. -/
-def checkTiling2Bundle (opts : Options) : IO Unit := do
-  if let some isZk := opts.stark then
-    unless opts.isOneHop do
-      let bundleDir ← resolveTiling2BundleDir opts.tiling2Bundle
-      let hops ← validateTiling2BundleFiles bundleDir
-      if let some requestedHops := opts.hops then
-        unless hops == requestedHops do
-          throw <| IO.userError s!"--hops {requestedHops} does not match bundle {bundleDir} ({hops} hops)"
-      unless opts.devKeys do
-        let mode := if isZk then "stark-zk" else "stark"
-        let profile := s!"{opts.profile.label}-lb5"
-        unless hasShrinkerPin StarkShrinker.pinText mode profile hops "lean-tiling2-v1" do
-          throw <| IO.userError s!"no pinned verifying key in tools/formal-aiur.keys for \
-            `shrinker {mode} {profile} {hops} lean-tiling2-v1`; populate it via \
-            `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 {bundleDir}`, \
-            pass --dev-keys for unpinned development proving, or pass --hops 1"
+/-- Preflight admissibility check for Option D2 (`WHIR-in-WHIR`) `CertiWHIR` compression.
+Production `ix compress` and `ix prove env --compress` are enabled with pinned
+`aggregation-v7{,-a,-c}-vk64` + full `Hop 3` (`PROG_VERIFY_BATCH_V7`) + `Hop 4` (`WhirVerAir`)
+binding; dev-only flags (`--diagnostic-pcs-only`) remain prohibited on release commands. -/
+def checkCertiWhirCompressAdmissible (p : Cli.Parsed) (devMode : Bool := false) : IO Unit := do
+  if !devMode && p.hasFlag "diagnostic-pcs-only" then
+    throw <| IO.userError "--diagnostic-pcs-only is not available on release `ix compress`; use `ix dev compress`"
 
-private def isDisableCacheToken (s : String) : Bool :=
-  match s.trimAscii.toString.toLower with
-  | "0" | "off" | "none" | "false" => true
-  | _ => false
+/-- Resolve the canonical Option D2 `WhirD2.CompressPlan` for `(isZk, profile, shardCount)`. -/
+def optionD2CompressPlan (isZk : Bool) (profile : CompressProfile) (shardCount : Nat := 8) :
+    Except String WhirD2.CompressPlan :=
+  WhirD2.resolveCompressPlan isZk profile shardCount
 
-private def resolveProverKeyCacheDir : IO String := do
-  for var in #["IX_SHRINK_PROVER_CACHE", "IX_PROVER_KEY_CACHE"] do
-    if let some raw ← IO.getEnv var then
-      let trimmed := raw.trimAscii.toString
-      if !trimmed.isEmpty then
-        return if isDisableCacheToken trimmed then "none" else trimmed
-  return ""
-
-/-- Shrink the aggregate root `addr` (`CheckEnv` or `Catalog`) into an
-`IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker. -/
+/-- Compress a verified Pure Protocol `v7` (`F9 00` / `IXV7AG0\0`) aggregate root (`CheckEnv`
+or `Catalog`) into a cryptographically bound Option D2 (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`,
+`F9 04 00 06` `< 512,000 B` Transparent or `F9 05 00 06` `< 560,000 B` ZOOK MSB ZK) proof.
+ALWAYS cryptographically verifies the input Pure `v7` aggregate proof in BOTH Lean
+(`FormalAggregate.verifyAggrWrapper`) and Rust (`multi_stark::System::verify_batch_statement`),
+enforces frozen pinned `aggregation-v7{,-a,-c}-vk64` digests unless `allowUnpinnedDevKeys = true`
+(`ix dev compress --dev-keys`), and checks strict mode-aware output caps & `v2` prefix. -/
 private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (setup : String) (vk statement : ByteArray) (isZk : Bool) (profile : CompressProfile)
-    (devKeys : Bool) (spillDir : Option String) (oneHop : Bool) (tiling2Bundle : Option String) :
+    (setup : String) (ctx : FormalAggregate.VerifyContext) (statement : ByteArray)
+    (isZk : Bool) (profile : CompressProfile) (allowUnpinnedDevKeys : Bool := false) :
     IO ByteArray := do
-  let profileCode := profile.code
+  match wrapper.claim with
+  | .checkEnv .. | .catalog _ => pure ()
+  | _ => throw <| IO.userError "CertiWHIR compression requires a CheckEnv or Catalog claim"
+  -- Fail closed: cryptographically verify the input Pure v7 aggregate proof in Lean before compressing.
+  FormalAggregate.verifyAggrWrapper ctx wrapper
   let (hasDevice, device) ← match (p.flag? "gpu-device").map (·.as! Nat) with
     | some d => pure (true, d.toUInt32)
     | none => do
@@ -361,78 +270,49 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
         pure (true, first.toUInt32)
       else
         pure (false, (0 : UInt32))
-  let spillStr := spillDir.getD ""
+  let presetCode : UInt8 := match profile with
+    | .balanced => Ix.Cert.V7.WhirEnvelopePreset.cdhz25.code
+    | .compact | .fast => Ix.Cert.V7.WhirEnvelopePreset.v7J.code
+  let modeCap := Ix.Cert.Whir.whirMaxEnvelopeBytesForMode isZk
+  let modeLabel := if isZk then s!"v7-whir-128-zk (F9 05 v2, < {modeCap} B)"
+                   else s!"v7-whir-128 (F9 04 v2, < {modeCap} B)"
   let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
-  if !oneHop then
-    match wrapper.claim with
-    | .checkEnv .. | .catalog _ => pure ()
-    | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
-    let bundleDir ← resolveTiling2BundleDir tiling2Bundle
-    let _ ← validateTiling2BundleFiles bundleDir
-    let cacheDir ← resolveProverKeyCacheDir
-    if devKeys then
-      IO.eprintln StarkShrinker.devKeysWarning
+  Compression.releaseGpuMemory
+  let out ←
+    if allowUnpinnedDevKeys then
+      IO.eprintln s!"[DEV UNPINNED KEYS] Compressing verified Pure v7 aggregate root {addr} into Option D2 CertiWHIR {modeLabel} ({setup})."
+      StarkShrinker.compressV7CertiWhirDiagnosticRaw ctx.aggr.key statement rawAggr isZk presetCode hasDevice device
     else
-      StarkShrinker.noteIgnoredDevVariables
-    Compression.releaseGpuMemory
-    let keysLabel := if devKeys then "unpinned development keys" else "pinned keys"
-    IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [lean-tiling2-v1, {keysLabel}]."
-    return ← StarkShrinker.shrinkAiurTiling2Raw
-      bundleDir.toString vk statement rawAggr
-      isZk profileCode hasDevice device
-      spillStr cacheDir StarkShrinker.pinText devKeys
-  let verifierPath ← FormalAiur.verifierArtifactPath p
-  let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-  match wrapper.claim with
-  | .checkEnv .. =>
-    let (outerPath, outerDigest, hop1Path, hop1Layout, wideBin, wideCache) ← if devKeys then
-        IO.eprintln StarkShrinker.devKeysWarning
-        let root? ← try some <$> FormalAiur.repoRoot catch _ => pure none
-        let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
-        let (outerPath, hop1Path, hop1Layout) ←
-          StarkShrinker.resolveAiurArtifacts verifierPath true
-        pure (outerPath, ByteArray.empty, hop1Path, hop1Layout, wideBin, wideCache)
-      else
-        StarkShrinker.noteIgnoredDevVariables
-        pure (verifierPath, pinnedDigest, "", "", "", "")
-    Compression.releaseGpuMemory
-    let hopsLabel := if hop1Path.isEmpty then "1-hop Aiur v3"
-      else "2-hop Aiur v3 (CompressWrap -> StarkShrink)"
-    let keysLabel := if devKeys then "unpinned development keys" else "pinned keys"
-    IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [{hopsLabel}, {keysLabel}]."
-    StarkShrinker.shrinkAiurRaw
-      outerPath outerDigest hop1Path hop1Layout
-      vk statement rawAggr
-      isZk profileCode hasDevice device
-      wideBin wideCache spillStr StarkShrinker.pinText devKeys
-  | .catalog _ =>
-    if devKeys then
-      throw <| IO.userError "--dev-keys applies only to CheckEnv roots; \
-        Catalog roots shrink with the pinned 1-hop Aiur v3 configuration"
-    StarkShrinker.noteIgnoredDevVariables
-    Compression.releaseGpuMemory
-    IO.eprintln s!"Shrinking catalog aggregate root {addr} with {setup} [1-hop Aiur v3, pinned keys]."
-    StarkShrinker.shrinkAiurRaw verifierPath pinnedDigest "" "" vk statement rawAggr
-      isZk profileCode hasDevice device "" "" spillStr StarkShrinker.pinText false
-  | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
+      IO.eprintln s!"Compressing verified Pure v7 aggregate root {addr} into bound Option D2 CertiWHIR {modeLabel} ({setup})."
+      StarkShrinker.compressV7CertiWhirRaw ctx.aggr.key statement rawAggr isZk presetCode hasDevice device
+  unless Ix.Cert.Whir.isWhirV2EnvelopePrefix out do
+    throw <| IO.userError "Option D2 CertiWHIR compressor did not emit a canonical WhirEnvelopeHeaderV2 (envelopeVersion=2) envelope"
+  unless out.size < modeCap do
+    throw <| IO.userError s!"Option D2 CertiWHIR envelope ({out.size} B) violates strict mode cap (< {modeCap} B)"
+  return out
 
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
 same claim and return its address. -/
 private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (opts : Options) (setup : String)
-    (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
+    (vctx? : Option FormalAggregate.VerifyContext := none)
+    (vcfg : BatchVerifier.Config := {}) (devMode : Bool := false) : IO Address := do
   checkInput wrapper opts.stark.isSome
-  unless FormalCompress.isFormalRoot wrapper.proof do
-    throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
+  unless FormalCompress.isCompressibleRoot wrapper.proof do
+    if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+      throw <| IO.userError "Option D2 CertiWHIR compression requires a transparent Pure Protocol v7 \
+        aggregate root (IXV7AG0 or F9 00 00 06); F9 02 00 06 v7-zk roots are already hiding STARK proofs"
+    throw <| IO.userError "compression requires a transparent Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
   checkTiling2Bundle opts
+  let allowUnpinnedDevKeys := devMode && (opts.devKeys || p.hasFlag "diagnostic-pcs-only")
   let ctx ← match vctx? with
     | some c => pure c
-    | none => FormalAggregate.verifyContext p
+    | none => FormalAggregate.verifyContext p vcfg
   let statement := ctx.statementBytes wrapper.claim
   let proof ← match opts.stark, opts.aiur with
     | some zk, _ =>
-      shrink p addr wrapper setup ctx.aggr.key statement zk opts.profile opts.devKeys
-        opts.spillDir opts.isOneHop opts.tiling2Bundle
+      shrink p addr wrapper setup ctx statement zk opts.profile
+        (allowUnpinnedDevKeys := allowUnpinnedDevKeys)
     | none, none => throw (IO.userError Compression.stagesRequired)
     | none, some aiur => do
       Compression.checkClaim (Ix.Claim.ser wrapper.claim) statement
@@ -449,13 +329,18 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
 
 /-- Compress a stored aggregate proof and return the compressed proof address. -/
 def compressRoot (p : Cli.Parsed) (addr : Address) (opts : Options)
-    (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
+    (vctx? : Option FormalAggregate.VerifyContext := none)
+    (vcfg : BatchVerifier.Config := {}) (devMode : Bool := false) : IO Address := do
   if opts.fresh && opts.aiur.isSome then AiurCompression.resetOutput (← outputDirectory opts addr)
   let setup ← preflight p opts
-  compressProof p addr (← Compression.readProof addr) opts setup vctx?
+  compressProof p addr (← Compression.readProof addr) opts setup vctx? vcfg devMode
 
-/-- Handler for production `ix compress`: Endpoint 1 STARK shrinking only. -/
-def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
+/-- Handler for `ix compress` (`devMode = false`, enforcing pinned `aggregation-v7{,-a,-c}-vk64`)
+and `ix dev compress` (`devMode = true`, permitting `--dev-keys` / `--diagnostic-pcs-only` for
+unpinned-key Option D2 v2 compression). -/
+def runCompressCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed)
+    (devMode : Bool := false) : IO UInt32 := do
+  let vcfg := BatchVerifier.Config.select p hooks
   let ep1 ←
     try
       FormalAiur.rejectIxvmACompiledConflict p
@@ -476,30 +361,38 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let compiledMode := FormalAiur.compiledIxvmSelected p
     let prelimRoute : ClaimPolicy.Route :=
       if compiledMode then .compiledAggregated else .aggregate
-    let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute
+    let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute vcfg
+    -- Fail closed before loading `.ixa`/VK artifacts unless input is a transparent Pure v7 root.
+    unless FormalCompress.isCompressibleRoot wrapper.proof do
+      if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+        throw <| IO.userError "Option D2 CertiWHIR compression requires a transparent Pure Protocol v7 \
+          aggregate root (IXV7AG0 or F9 00 00 06); F9 02 00 06 v7-zk roots are already hiding STARK proofs"
+      throw <| IO.userError "compression requires a transparent Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
+    checkCertiWhirCompressAdmissible p devMode
     let (vctx?, statement) ← if compiledMode || (← FormalAiur.fixedIxvmVkEnabled p) then
-        let c ← FormalAggregate.verifyContext p
-        let s ← admitForCompress p wrapper.claim true (c.route false)
+        let c ← FormalAggregate.verifyContext p vcfg
+        let s ← admitForCompress p wrapper.claim true (c.route false) vcfg
         pure (some c, s)
       else
         pure (none, prelimStatement)
     IO.eprintln s!"Compressing a proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}:\n\
       {statement}"
-    let result ← compressProof p addr wrapper opts setup vctx?
+    let result ← compressProof p addr wrapper opts setup vctx? vcfg devMode
     if p.hasFlag "json" then
-      IO.println (Lean.Json.mkObj [
-        ("ok", Lean.Json.bool true),
-        ("proof", Lean.Json.str (toString result)),
-        ("mode", Lean.Json.str ep1.mode.label),
-        ("profile", Lean.Json.str ep1.profile.label),
-        ("hops", match opts.hops with | some h => Lean.toJson h | none => Lean.Json.null)
-      ]).compress
+      let hopsStr := match opts.hops with | some h => toString h | none => "none"
+      IO.println s!"ok proof={result} mode={ep1.mode.label} profile={ep1.profile.label} hops={hopsStr}"
     else
       IO.println (toString result)
     return exitOk
   catch e =>
     IO.eprintln s!"compress: {e}"
     return exitError
+
+def runCompressCmd (p : Cli.Parsed) : IO UInt32 :=
+  runCompressCmdWith {} p false
+
+def runDevCompressCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runCompressCmdWith hooks p true
 
 /-- Handler for `ix legacy compress` (`--aiur-gl` / `--aiur-chain`; `--aiur-stages` is
 dispatched by `Ix.Cli.AiurStages.legacyCompressCmd`). -/
@@ -554,7 +447,7 @@ def runLegacyCompressCmd (p : Cli.Parsed) : IO UInt32 := do
 def legacyCompressBaseCmd : Cli.Cmd :=
   withFlags `[Cli|
     compress VIA runLegacyCompressCmd;
-    "Legacy pairing compression (BN254 / BLS12-381 KZG/PLONK; not supported in production — see docs/legacy-pairing.md). Production proofs use `ix compress`."
+    "Legacy BLS12-381 pairing compression (BN254/EP3 removed in Ix 0.6.0; not supported in production — see docs/legacy-pairing.md). Production proofs use `ix compress`."
     FLAGS:
       "memory-gb" : Nat; "Memory budget in GiB for --aiur-stages (default: manifest's memory_gb)."
       "cache" : String; "Export cache directory for --aiur-stages (default: manifest's cache)."
@@ -570,10 +463,11 @@ def legacyCompressBaseCmd : Cli.Cmd :=
 end Ix.Cli.CompressCmd
 
 open Ix.Cli.CompressCmd Ix.Cli.Options in
-def compressCmd : Cli.Cmd :=
+def compressCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := fun p => runCompressCmdWith hooks p false
   withFlags `[Cli|
-    compress VIA runCompressCmd;
-    "Shrink a formal aggregate CheckEnv or Catalog root into an Endpoint 1 STARK (IXSTARK6 v3; default: --mode stark --profile compact --hops 1, ~5 MiB). Pass --hops 4 or --tiling2-bundle <dir> (or set IX_TILING2_BUNDLE_DIR) for < 500 KiB 4-hop lean-tiling2-v1 shrinking."
+    compress VIA handler;
+    "Compress a verified Pure Protocol v7 aggregate CheckEnv or Catalog root into a bound Option D2 CertiWHIR WHIR-in-WHIR proof (WhirEnvelopeHeaderV2: F9 04 < 512,000 B transparent or F9 05 < 560,000 B ZOOK MSB ZK, verified pure-Lean by `ix verify`)."
 
     ARGS:
       proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."
@@ -581,7 +475,24 @@ def compressCmd : Cli.Cmd :=
      claimPolicyBaseFlags ++ #[jsonFlag])
 
 open Ix.Cli.CompressCmd Ix.Cli.Options in
-def devCompressCmd : Cli.Cmd :=
-  withFlags compressCmd ixvmDevFlags
+def compressCmd : Cli.Cmd := compressCmdWith {}
+
+open Ix.Cli.CompressCmd Ix.Cli.Options in
+def devCompressCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runDevCompressCmdWith hooks
+  withFlags `[Cli|
+    compress VIA handler;
+    "DEV ONLY (NOT A RELEASE COMPRESSOR): Pure Protocol v7 Option D2 compression with developer flags (--dev-keys, --allow-uncertified-ixvm, --diagnostic-pcs-only for unpinned-key Option D2 WhirEnvelopeHeaderV2 envelopes)."
+
+    ARGS:
+      proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."
+  ] (ep1CompressFlags ++ ixvmBackendFlags ++ ixvmDevFlags ++ aggrBackendFlags ++
+     verifierArtifactFlags ++ claimPolicyBaseFlags ++ #[
+       jsonFlag,
+       boolFlag "diagnostic-pcs-only" "DEV ONLY: run bound Option D2 CertiWHIR v2 compression with unpinned dev keys (verifies inner Pure v7 proof in both Lean and Rust first; zero legacy v1 PCS stubs)."
+     ])
+
+open Ix.Cli.CompressCmd Ix.Cli.Options in
+def devCompressCmd : Cli.Cmd := devCompressCmdWith {}
 
 end

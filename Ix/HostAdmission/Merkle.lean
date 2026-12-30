@@ -6,7 +6,7 @@ public import Ix.Address.Admission
 
 namespace Ix.HostAdmission.Merkle
 
-def padding : Address := ⟨ByteArray.mk (Array.replicate 32 0)⟩
+def padding : Address := ⟨ByteArray.mk (Array.replicate 64 0)⟩
 def leaf (a : Address) : Address := Address.admissionHash (ByteArray.mk #[0] ++ a.hash)
 def node (a b : Address) : Address := Address.admissionHash (ByteArray.mk #[1] ++ a.hash ++ b.hash)
 
@@ -60,7 +60,7 @@ theorem tree_some_of_nonempty (xs : List Address) (nonempty : xs ≠ []) :
 node domain1, and32-zero odd padding. Empty input is represented only by none. -/
 def root (addresses : Array Address) : Except String (Option Address) := do
   for address in addresses do
-    unless address.hash.size == 32 do throw "host root: address width is not 32 bytes"
+    unless address.hash.size == 64 do throw "host root: address width is not 64 bytes"
   let sorted := addresses.qsort fun a b => a.cmpBytes b == .lt
   let unique := sorted.foldl (fun (out : List Address) a =>
     if out.head? == some a then out else a :: out) [] |>.reverse

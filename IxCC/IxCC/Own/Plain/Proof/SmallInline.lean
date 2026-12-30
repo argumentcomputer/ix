@@ -50,8 +50,7 @@ theorem inlineFun_params (fenv : InlineEnv) (self : FunId) (fd : Fun) (bud : Nat
 private theorem natMap_get?_succ {α : Type} (v : Option α) (z o : Src.NatMap α) (n : Nat) :
     (Src.NatMap.node v z o).get? (n + 1) =
       if (n + 1) % 2 = 0 then z.get? ((n + 1) / 2) else o.get? ((n + 1) / 2) := by
-  conv => lhs; unfold Src.NatMap.get?
-  simp
+  simp [Src.NatMap.get?_node_eq]
 
 private theorem mapFunsWhere_get? (pred : FunId → Bool) (step : FunId → Fun → Nat → Fun × Nat) :
     ∀ (m : Src.NatMap Fun) (base w bud key : Nat),
@@ -145,9 +144,10 @@ theorem buildInlineEnvWith_valid (A : CopyGate.Gate) (P : Program) (cyclic selfO
           let c := codeCost fd.body
           if !cyclic.contains g then
             let straight := isStraightLine fd.body
-            let smallOk := c ≤ maxSmallSize
+            let smallOk := (straight && c ≤ maxSmallSize) || c ≤ 32
             let singleOk := counts.getD g 0 == 1 && !(Src.NatSet.ofList P.exports).contains g && c ≤ maxSingleUseSize
-            if (smallOk || singleOk) && (straight || !hasCloCtor fd.body) then
+            let leafOk := counts.getD g 0 ≤ 2 && !(Src.NatSet.ofList P.exports).contains g && c ≤ 280 && isLeafCode fd.body
+            if (smallOk || singleOk || leafOk) && (straight || !hasCloCtor fd.body) then
               env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false,
                 CopyGate.denied A P fd.key⟩
             else env

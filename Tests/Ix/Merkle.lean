@@ -5,6 +5,7 @@
 
 module
 public import Ix.Merkle
+public import Ix.Address.Pure
 public import LSpec
 
 open LSpec
@@ -112,6 +113,54 @@ private def joinMembershipUnits : LSpec.Spec := do
      let path := (merkleProofCanonical rightLeaves c).get!
      verifyMerkleProof joined c (path.push (leftRoot, true)))
 
+/-! ## `Ix 1.0` Single-Compression `128 B` `BLAKE2b-512` Merkle Tests -/
+
+private def addrV1 (seed : String) : AddressV1 :=
+  AddressV1.b2m16Pure seed.toUTF8
+
+private def v1Units : LSpec.Spec := do
+  itBool "v1 canonical empty → none" (merkleRootCanonicalV1 #[] == none)
+  itBool "v1 canonical single = leafHashV1"
+    (let a := addrV1 "a"; merkleRootCanonicalV1 #[a] == some (leafHashV1 a))
+  itBool "v1 sort & dedup invariant (CVE-2012-2459 defense)"
+    (let a := addrV1 "a"; let b := addrV1 "b"
+     merkleRootCanonicalV1 #[b, a, a] == merkleRootCanonicalV1 #[a, b]
+       && merkleRootCanonicalV1 #[a, a] == some (leafHashV1 a)
+       && !(merkleRootCanonicalV1 #[a, a] == some (nodeHashV1 (leafHashV1 a) (leafHashV1 a))))
+  itBool "v1 single-block 128 B domain sep matches Blake2b512 directly"
+    (let a := addrV1 "a"; let b := addrV1 "b"
+     let directNode : AddressV1 :=
+       ⟨(Ix.Crypto.Blake2b512.hashWithSaltPersonal ByteArray.empty
+          Ix.Crypto.Blake2b512.DomainTag.ixMrkNode.personal (a.hash ++ b.hash)).toBytes⟩
+     let directLeaf : AddressV1 :=
+       ⟨(Ix.Crypto.Blake2b512.hashWithSaltPersonal ByteArray.empty
+          Ix.Crypto.Blake2b512.DomainTag.ixMrkLeaf.personal a.hash).toBytes⟩
+     nodeHashV1 a b == directNode
+       && leafHashV1 a == directLeaf
+       && !(leafHashV1 a == nodeHashV1 a zeroAddressV1)
+       && !(merkleJoinV1 a b == merkleJoinV1 b a))
+  itBool "v1 odd-leaf canonical proof round-trip and non-member rejection"
+    (let a := addrV1 "a"; let b := addrV1 "b"; let c := addrV1 "c"; let x := addrV1 "x"
+     let leaves := #[a, b, c]
+     let root := (merkleRootCanonicalV1 leaves).get!
+     let pa := (merkleProofCanonicalV1 leaves a).get!
+     let pb := (merkleProofCanonicalV1 leaves b).get!
+     let pc := (merkleProofCanonicalV1 leaves c).get!
+     verifyMerkleProofV1 root a pa
+       && verifyMerkleProofV1 root b pb
+       && verifyMerkleProofV1 root c pc
+       && (merkleProofCanonicalV1 leaves x == none)
+       && !verifyMerkleProofV1 root x pa)
+  itBool "v1 join composes membership"
+    (let a := addrV1 "a"; let b := addrV1 "b"; let c := addrV1 "c"
+     let lr := (merkleRootCanonicalV1 #[a, b]).get!
+     let rr := (merkleRootCanonicalV1 #[c]).get!
+     let joined := merkleJoinV1 lr rr
+     let pa := (merkleProofCanonicalV1 #[a, b] a).get!
+     let pc := (merkleProofCanonicalV1 #[c] c).get!
+     verifyMerkleProofV1 joined a (pa.push (rr, false))
+       && verifyMerkleProofV1 joined c (pc.push (lr, true)))
+
 /-! ## Suite -/
 
 public def Tests.Merkle.suite : LSpec.Spec := do
@@ -120,3 +169,4 @@ public def Tests.Merkle.suite : LSpec.Spec := do
   joinUnits
   membershipUnits
   joinMembershipUnits
+  v1Units

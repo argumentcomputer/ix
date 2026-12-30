@@ -20,7 +20,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Lists in the field model -/
 
@@ -154,7 +154,7 @@ def WeightsAgree (params : FriParams) (claims : PcsClaims)
       (maxOpeningsPerHeight params.logBlowup (claimShape claims))
 
 /-- **The challenges of CertiFRI's PCS run agree on the weights.** -/
-theorem pcsChallenges_weightsAgree (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsChallenges_weightsAgree (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) :
     WeightsAgree params claims (pcsChallenges s params claims proof) :=
   ⟨rfl, rfl⟩
@@ -183,7 +183,7 @@ theorem pcsQueriesAgree_of_W {a : PcsArgs} {params : FriParams} {claims : PcsCla
 /-- **`PcsRun` from an accepted mirror PCS check**, with the query and commit-phase agreements
 taken at challenges that also agree on the weights. -/
 theorem pcsRun_of_agreeW {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}

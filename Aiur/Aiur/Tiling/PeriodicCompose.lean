@@ -90,28 +90,29 @@ theorem padded2_proj {bound : Nat} (sep : S.Separated bound) {p : Part F}
   rw [← Finsupp.mapDomain_comp]
   conv_rhs => rw [← Finsupp.mapDomain_id (v := p.narrow)]
   apply Finsupp.mapDomain_congr
-  intro v hv
-  have arity : ∀ tag s rest, v = tag :: s :: rest → S.system.arityAt (tag, s) = some rest.length := by
-    intro tag s rest e
-    subst e
-    rcases Part.narrow_support (Finsupp.mem_support_iff.mp hv) with ⟨cp, e⟩ | ⟨cp, c, hc, e⟩
-    · simp only [Part.tuple, List.cons.injEq] at e
-      obtain ⟨rfl, rfl, rfl⟩ := e
-      exact arityU cp
-    · simp only [Part.chunkTuple, List.cons.injEq] at e
-      obtain ⟨rfl, rfl, rfl⟩ := e
-      simpa using (rowsIn.2 cp c hc).2
-  obtain ⟨tag, s, rest, rfl, hkey⟩ := rowKey_of_support (Finsupp.mem_support_iff.mp hv)
-  have ok := List.all_eq_true.mp req2 _ hkey
-  cases hl : S.buses.lookup (tag, s) with
-  | none => simp [hl] at ok
-  | some e =>
-      obtain ⟨code, lane⟩ := e
-      have ar := arity tag s rest rfl
-      simp only [System.arityAt] at ar
-      simp only [Function.comp_apply, id, encode2, hl, proj2, List.cons_append,
-        unpack_code sep (List.mem_of_lookup_eq_some hl)]
-      simp [System.proj, System.arityOf, ar, List.take_append_of_le_length, Nat.add_comm]
+  · rfl
+  · intro v hv
+    have arity : ∀ tag s rest, v = tag :: s :: rest → S.system.arityAt (tag, s) = some rest.length := by
+      intro tag s rest e
+      subst e
+      rcases Part.narrow_support (Finsupp.mem_support_iff.mp hv) with ⟨cp, e⟩ | ⟨cp, c, hc, e⟩
+      · simp only [Part.tuple, List.cons.injEq] at e
+        obtain ⟨rfl, rfl, rfl⟩ := e
+        exact arityU cp
+      · simp only [Part.chunkTuple, List.cons.injEq] at e
+        obtain ⟨rfl, rfl, rfl⟩ := e
+        simpa using (rowsIn.2 cp c hc).2
+    obtain ⟨tag, s, rest, rfl, hkey⟩ := rowKey_of_support (Finsupp.mem_support_iff.mp hv)
+    have ok := List.all_eq_true.mp req2 _ hkey
+    cases hl : S.buses.lookup (tag, s) with
+    | none => simp [hl] at ok
+    | some e =>
+        obtain ⟨code, lane⟩ := e
+        have ar := arity tag s rest rfl
+        simp only [System.arityAt] at ar
+        simp only [Function.comp_apply, id, encode2, hl, proj2, List.cons_append,
+          unpack_code sep (List.mem_of_lookup_eq_some hl)]
+        simp [System.proj, System.arityOf, ar, List.take_append_of_le_length, Nat.add_comm]
 
 end Sharded
 

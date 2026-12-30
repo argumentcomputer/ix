@@ -44,10 +44,7 @@ fn plan() -> Vec<SlotSpec<()>> {
 
 fn check_children(spec: &SlotSpec<()>, children: &[Arc<usize>]) {
   let actual: Vec<_> = children.iter().map(|child| **child).collect();
-  match spec.op {
-    PlanOp::Leaf(_) => assert!(actual.is_empty()),
-    PlanOp::Join(left, right) => assert_eq!(actual, vec![left, right]),
-  }
+  assert_eq!(actual, spec.op.children().as_slice());
 }
 
 /// A worker that completes every slot while preparing it, so the fused

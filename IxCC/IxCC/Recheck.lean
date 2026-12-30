@@ -1,7 +1,7 @@
 import IxCC.Recheck.Err
 import IxCC.Recheck.Cert
 import IxCC.Recheck.Run
-import IxCC.Recheck.DefAsserts
+import IxCC.Recheck.DefAssertsCore
 import IxCC.Recheck.Produce
 import IxCC.Own.Plain.Certificate
 

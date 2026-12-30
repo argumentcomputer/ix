@@ -1,4 +1,4 @@
-import IxCC.Xv.Select.Proof.RegSimdScalar
+import IxCC.Xv.Select.Proof.RegSimdCommon
 
 /-!
 # Vector Sequence Execution & Translation Validation Soundness (`validateVecSlice_sound`)
@@ -347,14 +347,6 @@ private theorem symStepVec_vbin_inv {base : Option (Base VReg)} {rowOffs : Array
       simp only [symStepVec, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨_, _, a, ha, b, hb, rfl⟩ := h
       exact ⟨rfl, rfl, ⟨a, b, ha, hb⟩, _, _, rfl⟩
-
-/-- Execute a `List (VecInst VReg)` in `Xv`. -/
-def execVecSeq (ρ : Env) (xmms : X86.Xmms) (mem : Memory) (ctx : Word) :
-    List (VecInst VReg) → Option (Env × X86.Xmms × Memory)
-  | [] => some (ρ, xmms, mem)
-  | vi :: vis => do
-      let (ρ', xmms', mem') ← vi.exec ρ xmms mem ctx
-      execVecSeq ρ' xmms' mem' ctx vis
 
 private structure VecInv (base : Option (Base VReg)) (rowOffs : Array Int32)
     (mem₀ : Memory) (init : Nat → Fin 4 → UInt32) (baseAddr : Word)
@@ -1031,20 +1023,6 @@ private theorem mem_eq_of_rows {rowOffs : Array Int32} {baseAddr : Word} {m1 m2 
     rw [haddr] at hbyte
     exact hbyte
   · exact hout p fun r hr' b hb heq => hin ⟨r, hr', b, hb, heq⟩
-
-/-- Environment agreement outside `dead` registers. -/
-def EnvEq (D : List VReg) (ρ σ : Env) : Prop :=
-  ∀ u, u ∉ D → ρ[u]? = σ[u]?
-
-theorem EnvEq.refl (D : List VReg) (ρ : Env) : EnvEq D ρ ρ :=
-  fun _ _ => rfl
-
-theorem EnvEq.insert {D : List VReg} {ρ σ : Env} (h : EnvEq D ρ σ) (x : VReg) (v : Word) :
-    EnvEq D (ρ.insert x v) (σ.insert x v) := by
-  intro u hu
-  by_cases hx : x = u
-  · subst hx; simp
-  · rw [env_insert_ne hx, env_insert_ne hx]; exact h u hu
 
 /-- **Main translation-validation theorem**: if `validateVecSlice` accepts
 `(base, rowOffs, slice, vec, dead)` and `slice` succeeds on `(ρ₀, mem₀, ctx)`,

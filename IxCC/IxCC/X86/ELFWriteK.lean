@@ -23,21 +23,6 @@ open IxCC.X86.Encode
 
 /-! ## The writer -/
 
-def zerosK (count : Nat) : List UInt8 := List.replicate count 0
-
-def naturalBytesK (count value : Nat) : List UInt8 := le count (UInt64.ofNat value)
-
-def u16K (value : Nat) : List UInt8 := naturalBytesK 2 value
-def u32K (value : Nat) : List UInt8 := naturalBytesK 4 value
-def u64K (value : Nat) : List UInt8 := naturalBytesK 8 value
-def word64K (value : UInt64) : List UInt8 := le 8 value
-
-def padToK (input : List UInt8) (size : Nat) : List UInt8 :=
-  input ++ zerosK (size - input.length)
-
-def padAlignmentK (input : List UInt8) (alignment : Nat) : List UInt8 :=
-  padToK input (alignUp input.length alignment)
-
 /-- A string's UTF-8 bytes. -/
 def utf8 (s : String) : List UInt8 := s.toUTF8.data.toList
 
@@ -55,7 +40,7 @@ def noteNameK : List UInt8 := utf8 "IXCC" ++ [0]
 def provenanceNoteK (provenance : Provenance) : List UInt8 :=
   let description := provenance.bytesK
   u32K noteNameK.length ++ u32K description.length ++ u32K 0x43495801 ++
-    padAlignmentK noteNameK 4 ++ padAlignmentK description 4
+    padAlignment4K noteNameK ++ padAlignment4K description
 
 structure StringTableK where
   bytes : List UInt8
@@ -223,13 +208,13 @@ def writeK (input : Input) : Except Error (List UInt8) := do
       let note := provenanceNoteK input.provenance
       let sectionStrings := buildStringTableK sectionNamesK
 
-      let textOffset := alignUp 64 16
-      let relocationOffset := alignUp (textOffset + text.length) 8
-      let noteOffset := alignUp (relocationOffset + relocations.length) 4
-      let symbolOffset := alignUp (noteOffset + note.length) 8
+      let textOffset := alignUp16 64
+      let relocationOffset := alignUp8 (textOffset + text.length)
+      let noteOffset := alignUp4 (relocationOffset + relocations.length)
+      let symbolOffset := alignUp8 (noteOffset + note.length)
       let stringOffset := symbolOffset + symbolTable.length
       let sectionStringOffset := stringOffset + strings.bytes.length
-      let sectionHeadersOffset := alignUp (sectionStringOffset + sectionStrings.bytes.length) 8
+      let sectionHeadersOffset := alignUp8 (sectionStringOffset + sectionStrings.bytes.length)
 
       let textName ← requireOffsetK sectionStrings ".text"
       let relocationName ← requireOffsetK sectionStrings ".rela.text"
@@ -282,15 +267,15 @@ def writeK (input : Input) : Except Error (List UInt8) := do
       let note := provenanceNoteK input.provenance
       let sectionStrings := buildStringTableK sectionNamesWithRodataK
 
-      let textOffset := alignUp 64 16
-      let relocationOffset := alignUp (textOffset + text.length) 8
-      let noteOffset := alignUp (relocationOffset + relocations.length) 4
-      let symbolOffset := alignUp (noteOffset + note.length) 8
+      let textOffset := alignUp16 64
+      let relocationOffset := alignUp8 (textOffset + text.length)
+      let noteOffset := alignUp4 (relocationOffset + relocations.length)
+      let symbolOffset := alignUp8 (noteOffset + note.length)
       let stringOffset := symbolOffset + symbolTable.length
       let stackNoteOffset := stringOffset + strings.bytes.length
-      let rodataOffset := alignUp stackNoteOffset 8
+      let rodataOffset := alignUp8 stackNoteOffset
       let sectionStringOffset := rodataOffset + rodata.length
-      let sectionHeadersOffset := alignUp (sectionStringOffset + sectionStrings.bytes.length) 8
+      let sectionHeadersOffset := alignUp8 (sectionStringOffset + sectionStrings.bytes.length)
 
       let textName ← requireOffsetK sectionStrings ".text"
       let relocationName ← requireOffsetK sectionStrings ".rela.text"
@@ -354,6 +339,10 @@ theorem padAlignment_toList (input : ByteArray) (alignment : Nat) :
     (padAlignment input alignment).data.toList = padAlignmentK input.data.toList alignment := by
   simp only [padAlignment, padAlignmentK, padTo_toList, size_eq_length]
 
+theorem padAlignment4_toList (input : ByteArray) :
+    (padAlignment4 input).data.toList = padAlignment4K input.data.toList := by
+  simp only [padAlignment4, padAlignment4K, padTo_toList, size_eq_length]
+
 theorem provenance_bytes_toList (provenance : Provenance) :
     provenance.bytes.data.toList = provenance.bytesK := by
   cases provenance <;> simp only [Provenance.bytes, Provenance.bytesK, provenanceDomain, provenanceDomainK,
@@ -361,7 +350,7 @@ theorem provenance_bytes_toList (provenance : Provenance) :
 
 theorem provenanceNote_toList (provenance : Provenance) :
     (provenanceNote provenance).data.toList = provenanceNoteK provenance := by
-  simp only [provenanceNote, provenanceNoteK, ByteArray.toList_data_append, padAlignment_toList,
+  simp only [provenanceNote, provenanceNoteK, ByteArray.toList_data_append, padAlignment4_toList,
     provenance_bytes_toList, size_eq_length]
   rfl
 
@@ -809,5 +798,467 @@ theorem writeCheckedK_eq (input : Input) : writeCheckedK input = writeChecked in
     by_cases accepted : check input bytes = true
     · rw [dite_eq_left (by rw [checkK_eq]; exact accepted), dite_eq_left accepted]
     · rw [dite_eq_right (by rw [checkK_eq]; exact accepted), dite_eq_right accepted]
+
+/-- Compiled code runs the `ByteArray`-backed `writeChecked` in place of `writeCheckedK`. -/
+@[csimp] theorem writeCheckedK_csimp : @writeCheckedK = @writeChecked :=
+  funext writeCheckedK_eq
+
+/-! ## Parametric `ixir2` provenance note lemmas (avoid kernel-reducing `root.hash`) -/
+
+private theorem provenanceDomainK_len : provenanceDomainK.length = 29 := rfl
+private theorem noteNameK_len : noteNameK.length = 5 := rfl
+
+private theorem byteArray_getElem?_append_left (a b : List UInt8) (i : Nat) (hi : i < a.length) :
+    (⟨⟨a ++ b⟩⟩ : ByteArray)[i]? = (⟨⟨a⟩⟩ : ByteArray)[i]? := by
+  simp only [ELFRead.getElem?_mk, List.getElem?_append_left hi]
+
+private theorem natural_append_left (a b : List UInt8) (off : Nat) :
+    ∀ n, off + n ≤ a.length →
+      ELFRead.natural ⟨⟨a ++ b⟩⟩ off n = ELFRead.natural ⟨⟨a⟩⟩ off n
+  | 0, _ => rfl
+  | n + 1, h => by
+    unfold ELFRead.natural
+    rw [natural_append_left a b off n (by omega),
+      byteArray_getElem?_append_left a b (off + n) (by omega)]
+
+theorem provenanceBytesK_ixir2_length (root : Ixon.Address) :
+    (Provenance.bytesK (.ixir2 root)).length = 94 := by
+  have hL : root.hash.data.toList.length = 64 := root.hash_size
+  simp only [Provenance.bytesK, List.length_append, List.length_cons, List.length_nil,
+    provenanceDomainK_len, hL]
+
+theorem provenanceNoteK_ixir2_eq (root : Ixon.Address) :
+    provenanceNoteK (.ixir2 root) =
+      (u32K 5 ++ u32K 94 ++ u32K 0x43495801 ++ padAlignment4K noteNameK) ++
+        Provenance.bytesK (.ixir2 root) ++ [0, 0] := by
+  unfold provenanceNoteK
+  dsimp only
+  have hLen := provenanceBytesK_ixir2_length root
+  rw [noteNameK_len, hLen]
+  unfold padAlignment4K padToK
+  rw [hLen]
+  simp only [List.append_assoc]
+  rfl
+
+theorem provenanceNoteK_ixir2_length (root : Ixon.Address) :
+    (provenanceNoteK (.ixir2 root)).length = 116 := by
+  rw [provenanceNoteK_ixir2_eq root]
+  have hHdr : (u32K 5 ++ u32K 94 ++ u32K 0x43495801 ++ padAlignment4K noteNameK).length = 20 := rfl
+  simp only [List.length_append, List.length_cons, List.length_nil, hHdr,
+    provenanceBytesK_ixir2_length root]
+
+private def ixir2NoteHdr : List UInt8 :=
+  u32K 5 ++ u32K 94 ++ u32K 0x43495801 ++ padAlignment4K noteNameK
+
+private theorem ixir2NoteHdr_checks :
+    ixir2NoteHdr.length = 20 ∧
+    ELFRead.natural ⟨⟨ixir2NoteHdr⟩⟩ 0 4 = some 5 ∧
+    ELFRead.natural ⟨⟨ixir2NoteHdr⟩⟩ 4 4 = some 94 ∧
+    ELFRead.natural ⟨⟨ixir2NoteHdr⟩⟩ 8 4 = some 0x43495801 ∧
+    (ixir2NoteHdr.drop 12).take 5 = ("IXCC".toUTF8.push 0).data.toList ∧
+    (ixir2NoteHdr.drop 17).take 3 = [0, 0, 0] := by
+  decide
+
+private theorem byteArray_mk_size (l : List UInt8) : (⟨⟨l⟩⟩ : ByteArray).size = l.length := rfl
+
+theorem noteK_provenanceNoteK_ixir2 (root : Ixon.Address) :
+    ELFRead.noteK ⟨⟨provenanceNoteK (.ixir2 root)⟩⟩ =
+      some ⟨"IXCC".toUTF8.push 0, 0x43495801, ⟨⟨Provenance.bytesK (.ixir2 root)⟩⟩⟩ := by
+  have ⟨hHdrLen, hH0, hH4, hH8, hHName, hHPad⟩ := ixir2NoteHdr_checks
+  let desc := Provenance.bytesK (.ixir2 root)
+  have hNoteEq : provenanceNoteK (.ixir2 root) = ixir2NoteHdr ++ (desc ++ [0, 0]) := by
+    rw [provenanceNoteK_ixir2_eq root, List.append_assoc]; rfl
+  have hDescLen : desc.length = 94 := provenanceBytesK_ixir2_length root
+  have hTotLen : (ixir2NoteHdr ++ (desc ++ [0, 0])).length = 116 := by
+    simp only [List.length_append, List.length_cons, List.length_nil, hHdrLen, hDescLen]
+  have hN0 : ELFRead.natural ⟨⟨ixir2NoteHdr ++ (desc ++ [0, 0])⟩⟩ 0 4 = some 5 := by
+    rw [natural_append_left ixir2NoteHdr _ 0 4 (by omega)]; exact hH0
+  have hN4 : ELFRead.natural ⟨⟨ixir2NoteHdr ++ (desc ++ [0, 0])⟩⟩ 4 4 = some 94 := by
+    rw [natural_append_left ixir2NoteHdr _ 4 4 (by omega)]; exact hH4
+  have hN8 : ELFRead.natural ⟨⟨ixir2NoteHdr ++ (desc ++ [0, 0])⟩⟩ 8 4 = some 0x43495801 := by
+    rw [natural_append_left ixir2NoteHdr _ 8 4 (by omega)]; exact hH8
+  have hSName : ((ixir2NoteHdr ++ (desc ++ [0, 0])).drop 12).take 5 = ("IXCC".toUTF8.push 0).data.toList := by
+    rw [List.drop_append_of_le_length (by omega),
+      List.take_append_of_le_length (by simp [hHdrLen])]
+    exact hHName
+  have hSDesc : ((ixir2NoteHdr ++ (desc ++ [0, 0])).drop 20).take 94 = desc := by
+    rw [← hHdrLen, List.drop_left, ← hDescLen, List.take_left]
+  have hSNamePad : ((ixir2NoteHdr ++ (desc ++ [0, 0])).drop 17).take 3 = [0, 0, 0] := by
+    rw [List.drop_append_of_le_length (by omega),
+      List.take_append_of_le_length (by simp [hHdrLen])]
+    exact hHPad
+  have hSDescPad : ((ixir2NoteHdr ++ (desc ++ [0, 0])).drop 114).take 2 = [0, 0] := by
+    have h114 : (ixir2NoteHdr ++ desc).length = 114 := by simp [hHdrLen, hDescLen]
+    rw [← List.append_assoc, ← h114, List.drop_left]; rfl
+  rw [hNoteEq]
+  unfold ELFRead.noteK
+  rw [hN0, hN4, hN8]
+  simp only [ELFRead.sliceK, ELFRead.sliceL, byteArray_mk_size, hTotLen, ELFRead.aligned4,
+    show 12 + 5 ≤ 116 by decide, show 12 + (5 + 3) / 4 * 4 + 94 ≤ 116 by decide,
+    show 12 + 5 + ((5 + 3) / 4 * 4 - 5) ≤ 116 by decide,
+    show 12 + (5 + 3) / 4 * 4 + 94 + ((94 + 3) / 4 * 4 - 94) ≤ 116 by decide,
+    ↓reduceIte,
+    show (5 + 3) / 4 * 4 = 8 by decide, show (94 + 3) / 4 * 4 = 96 by decide,
+    show 12 + 8 = 20 by decide, show 12 + 5 = 17 by decide, show 8 - 5 = 3 by decide,
+    show 20 + 94 = 114 by decide, show 96 - 94 = 2 by decide,
+    hSName, hSDesc, hSNamePad, hSDescPad,
+    ELFRead.require, Bind.bind, Option.bind, Pure.pure]
+  rfl
+
+private def ixir2ProvPfx : List UInt8 := provenanceDomainK ++ [RootKind.ixir2.tag]
+
+private theorem ixir2ProvPfx_checks :
+    ixir2ProvPfx.length = 30 ∧
+    ixir2ProvPfx.take 28 = "ixcc/x86-object-provenance/1".toUTF8.data.toList ∧
+    ELFRead.natural ⟨⟨ixir2ProvPfx⟩⟩ 28 1 = some 0 ∧
+    ELFRead.natural ⟨⟨ixir2ProvPfx⟩⟩ 29 1 = some 1 := by
+  decide
+
+theorem provenanceK_bytesK_ixir2 (root : Ixon.Address) :
+    ELFRead.provenanceK ⟨⟨Provenance.bytesK (.ixir2 root)⟩⟩ = some (.ixir2 root.hash) := by
+  have ⟨hPfxLen, hDomPfx, hZeroPfx, hKindPfx⟩ := ixir2ProvPfx_checks
+  let bs := root.hash.data.toList
+  have hEq : Provenance.bytesK (.ixir2 root) = ixir2ProvPfx ++ bs := rfl
+  have hBsLen : bs.length = 64 := root.hash_size
+  have hTotLen : (ixir2ProvPfx ++ bs).length = 94 := by simp [hPfxLen, hBsLen]
+  have hDom : ((ixir2ProvPfx ++ bs).drop 0).take 28 = "ixcc/x86-object-provenance/1".toUTF8.data.toList := by
+    rw [List.drop_zero, List.take_append_of_le_length (by omega)]; exact hDomPfx
+  have hZero : ELFRead.natural ⟨⟨ixir2ProvPfx ++ bs⟩⟩ 28 1 = some 0 := by
+    rw [natural_append_left ixir2ProvPfx bs 28 1 (by omega)]; exact hZeroPfx
+  have hKind : ELFRead.natural ⟨⟨ixir2ProvPfx ++ bs⟩⟩ 29 1 = some 1 := by
+    rw [natural_append_left ixir2ProvPfx bs 29 1 (by omega)]; exact hKindPfx
+  have hRoot : ((ixir2ProvPfx ++ bs).drop 30).take 64 = bs := by
+    rw [← hPfxLen, List.drop_left, ← hBsLen, List.take_length]
+  rw [hEq]
+  unfold ELFRead.provenanceK
+  dsimp only
+  have hDomSz : "ixcc/x86-object-provenance/1".toUTF8.size = 28 := rfl
+  have hDomEq : (⟨⟨"ixcc/x86-object-provenance/1".toUTF8.data.toList⟩⟩ ==
+      "ixcc/x86-object-provenance/1".toUTF8) = true := rfl
+  simp only [hDomSz, ELFRead.sliceK, ELFRead.sliceL, byteArray_mk_size, hTotLen,
+    show 0 + 28 ≤ 94 by decide, show 28 + 2 + 64 ≤ 94 by decide, ↓reduceIte,
+    show 28 + 1 = 29 by decide, show 28 + 2 = 30 by decide,
+    hDom, hDomEq, hZero, hKind, hRoot, ELFRead.require, Bind.bind, Option.bind, Pure.pure]
+  rfl
+
+/-! ## Linear-time `writeK` evaluators (avoid exponential `padToK` / `alignUp` expansion) -/
+
+/-- Unwrap `ELF.writeK` output (total fallback to `[]` on error), avoiding inline `match`
+kernel-reduction blowups in proofs that rewrite `ELF.writeK`. -/
+def unwrapWriteK : Except Error (List UInt8) → List UInt8
+  | .ok bs => bs
+  | .error _ => []
+
+private theorem padToK_step (xs : List UInt8) (n target : Nat)
+    (hn : xs.length = n) (hle : n ≤ target) :
+    padToK xs target = xs ++ zerosK (target - n) ∧ (padToK xs target).length = target := by
+  refine ⟨by simp [padToK, hn], ?_⟩
+  simp only [padToK, zerosK, List.length_append, List.length_replicate, hn]
+  omega
+
+private theorem leNat_len_eq (count n : Nat) : (Encode.leNat count n).length = count := by
+  induction count generalizing n with
+  | zero => rfl
+  | succ k ih => simp only [Encode.leNat, List.length_cons, ih]
+
+private theorem le_len_eq (count : Nat) (v : UInt64) : (Encode.le count v).length = count :=
+  leNat_len_eq count v.toNat
+
+theorem elfHeaderK_length (shOff sc sn : Nat) : (elfHeaderK shOff sc sn).length = 64 := by
+  simp only [elfHeaderK, u16K, u32K, u64K, naturalBytesK,
+    List.length_append, List.length_cons, List.length_nil, le_len_eq]
+
+private theorem padChain_noRodata
+    (hdr text rel note sym str shstr shdrs : List UInt8)
+    (tLen rLen nLen symLen strLen shstrLen : Nat)
+    (tOff relOff nOff symOff strOff shstrOff shOff : Nat)
+    (hHdr : hdr.length = 64)
+    (hT : text.length = tLen) (hR : rel.length = rLen) (hN : note.length = nLen)
+    (hSym : sym.length = symLen) (hStr : str.length = strLen) (hShstr : shstr.length = shstrLen)
+    (h1 : 64 ≤ tOff) (h2 : tOff + tLen ≤ relOff) (h3 : relOff + rLen ≤ nOff)
+    (h4 : nOff + nLen ≤ symOff) (h5 : symOff + symLen ≤ strOff)
+    (h6 : strOff + strLen ≤ shstrOff) (h7 : shstrOff + shstrLen ≤ shOff) :
+    padToK (padToK (padToK (padToK (padToK (padToK (padToK hdr tOff ++ text) relOff ++ rel)
+      nOff ++ note) symOff ++ sym) strOff ++ str) shstrOff ++ shstr) shOff ++ shdrs =
+    hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str ++ zerosK (shstrOff - (strOff + strLen)) ++ shstr ++
+      zerosK (shOff - (shstrOff + shstrLen)) ++ shdrs := by
+  have ⟨p1, l1⟩ := padToK_step hdr 64 tOff hHdr h1
+  rw [p1]
+  have l1' : (hdr ++ zerosK (tOff - 64) ++ text).length = tOff + tLen := by
+    rw [List.length_append, ← p1, l1, hT]
+  have ⟨p2, l2⟩ := padToK_step _ (tOff + tLen) relOff l1' h2
+  rw [p2]
+  have l2' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel).length = relOff + rLen := by
+    rw [List.length_append, ← p2, l2, hR]
+  have ⟨p3, l3⟩ := padToK_step _ (relOff + rLen) nOff l2' h3
+  rw [p3]
+  have l3' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note).length = nOff + nLen := by
+    rw [List.length_append, ← p3, l3, hN]
+  have ⟨p4, l4⟩ := padToK_step _ (nOff + nLen) symOff l3' h4
+  rw [p4]
+  have l4' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym).length = symOff + symLen := by
+    rw [List.length_append, ← p4, l4, hSym]
+  have ⟨p5, l5⟩ := padToK_step _ (symOff + symLen) strOff l4' h5
+  rw [p5]
+  have l5' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str).length = strOff + strLen := by
+    rw [List.length_append, ← p5, l5, hStr]
+  have ⟨p6, l6⟩ := padToK_step _ (strOff + strLen) shstrOff l5' h6
+  rw [p6]
+  have l6' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str ++ zerosK (shstrOff - (strOff + strLen)) ++ shstr).length = shstrOff + shstrLen := by
+    rw [List.length_append, ← p6, l6, hShstr]
+  have ⟨p7, _⟩ := padToK_step _ (shstrOff + shstrLen) shOff l6' h7
+  rw [p7]
+
+private theorem padChain_rodata
+    (hdr text rel note sym str ro shstr shdrs : List UInt8)
+    (tLen rLen nLen symLen strLen roLen shstrLen : Nat)
+    (tOff relOff nOff symOff strOff roOff shstrOff shOff : Nat)
+    (hHdr : hdr.length = 64)
+    (hT : text.length = tLen) (hR : rel.length = rLen) (hN : note.length = nLen)
+    (hSym : sym.length = symLen) (hStr : str.length = strLen)
+    (hRo : ro.length = roLen) (hShstr : shstr.length = shstrLen)
+    (h1 : 64 ≤ tOff) (h2 : tOff + tLen ≤ relOff) (h3 : relOff + rLen ≤ nOff)
+    (h4 : nOff + nLen ≤ symOff) (h5 : symOff + symLen ≤ strOff)
+    (h6 : strOff + strLen ≤ roOff) (h7 : roOff + roLen ≤ shstrOff)
+    (h8 : shstrOff + shstrLen ≤ shOff) :
+    padToK (padToK (padToK (padToK (padToK (padToK (padToK (padToK hdr tOff ++ text) relOff ++ rel)
+      nOff ++ note) symOff ++ sym) strOff ++ str) roOff ++ ro) shstrOff ++ shstr) shOff ++ shdrs =
+    hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str ++ zerosK (roOff - (strOff + strLen)) ++ ro ++
+      zerosK (shstrOff - (roOff + roLen)) ++ shstr ++
+      zerosK (shOff - (shstrOff + shstrLen)) ++ shdrs := by
+  have ⟨p1, l1⟩ := padToK_step hdr 64 tOff hHdr h1
+  rw [p1]
+  have l1' : (hdr ++ zerosK (tOff - 64) ++ text).length = tOff + tLen := by
+    rw [List.length_append, ← p1, l1, hT]
+  have ⟨p2, l2⟩ := padToK_step _ (tOff + tLen) relOff l1' h2
+  rw [p2]
+  have l2' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel).length = relOff + rLen := by
+    rw [List.length_append, ← p2, l2, hR]
+  have ⟨p3, l3⟩ := padToK_step _ (relOff + rLen) nOff l2' h3
+  rw [p3]
+  have l3' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note).length = nOff + nLen := by
+    rw [List.length_append, ← p3, l3, hN]
+  have ⟨p4, l4⟩ := padToK_step _ (nOff + nLen) symOff l3' h4
+  rw [p4]
+  have l4' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym).length = symOff + symLen := by
+    rw [List.length_append, ← p4, l4, hSym]
+  have ⟨p5, l5⟩ := padToK_step _ (symOff + symLen) strOff l4' h5
+  rw [p5]
+  have l5' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str).length = strOff + strLen := by
+    rw [List.length_append, ← p5, l5, hStr]
+  have ⟨p6, l6⟩ := padToK_step _ (strOff + strLen) roOff l5' h6
+  rw [p6]
+  have l6' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str ++ zerosK (roOff - (strOff + strLen)) ++ ro).length = roOff + roLen := by
+    rw [List.length_append, ← p6, l6, hRo]
+  have ⟨p7, l7⟩ := padToK_step _ (roOff + roLen) shstrOff l6' h7
+  rw [p7]
+  have l7' : (hdr ++ zerosK (tOff - 64) ++ text ++ zerosK (relOff - (tOff + tLen)) ++ rel ++
+      zerosK (nOff - (relOff + rLen)) ++ note ++ zerosK (symOff - (nOff + nLen)) ++ sym ++
+      zerosK (strOff - (symOff + symLen)) ++ str ++ zerosK (roOff - (strOff + strLen)) ++ ro ++
+      zerosK (shstrOff - (roOff + roLen)) ++ shstr).length = shstrOff + shstrLen := by
+    rw [List.length_append, ← p7, l7, hShstr]
+  have ⟨p8, _⟩ := padToK_step _ (shstrOff + shstrLen) shOff l7' h8
+  rw [p8]
+
+/-- Linear-time specialization of `writeK` for zero-relocation objects without `.rodata`. -/
+theorem writeK_noRodata_noReloc_eq (input : Input)
+    (tLen entryOff nLen symLen strLen shstrLen : Nat)
+    (tOff relOff nOff symOff strOff shstrOff shOff : Nat)
+    (exports : List (String × Nat))
+    (strings sectionStrings : StringTableK)
+    (symtab : List UInt8)
+    (nText nRel nNote nSym nStr nStack nShstr : Nat)
+    (hRelocs : input.encoded.relocations = #[])
+    (hRo : input.rodata = none)
+    (hRoExps : input.rodataExports = [])
+    (hValidName : validNameK input.exportName = true)
+    (hEntry : input.encoded.blockOffsets.toList[input.entryBlock.toNat]? = some entryOff)
+    (hTxLen : input.encoded.text.data.toList.length = tLen)
+    (hEntryLt : entryOff < tLen)
+    (hExpOff : exportOffsetsK input.encoded []
+      (input.exportName :: input.exports.map (·.1)) input.exports = .ok exports)
+    (hStrings : buildStringTableK (input.exportName :: input.exports.map (·.1)) = strings)
+    (hSymtab : symbolBytesK tLen entryOff input.exportName exports [] [] strings = .ok symtab)
+    (hShstrings : buildStringTableK sectionNamesK = sectionStrings)
+    (hNoteLen : (provenanceNoteK input.provenance).length = nLen)
+    (hSymLen : symtab.length = symLen)
+    (hStrLen : strings.bytes.length = strLen)
+    (hShstrLen : sectionStrings.bytes.length = shstrLen)
+    (htOff : alignUp16 64 = tOff)
+    (hrelOff : alignUp8 (tOff + tLen) = relOff)
+    (hnOff : alignUp4 (relOff + 0) = nOff)
+    (hsymOff : alignUp8 (nOff + nLen) = symOff)
+    (hstrOff : symOff + symLen = strOff)
+    (hshstrOff : strOff + strLen = shstrOff)
+    (hshOff : alignUp8 (shstrOff + shstrLen) = shOff)
+    (hLe1 : 64 ≤ tOff) (hLe2 : tOff + tLen ≤ relOff) (hLe3 : relOff ≤ nOff)
+    (hLe4 : nOff + nLen ≤ symOff) (hLe5 : symOff + symLen ≤ strOff)
+    (hLe6 : strOff + strLen ≤ shstrOff) (hLe7 : shstrOff + shstrLen ≤ shOff)
+    (ho1 : requireOffsetK sectionStrings ".text" = .ok nText)
+    (ho2 : requireOffsetK sectionStrings ".rela.text" = .ok nRel)
+    (ho3 : requireOffsetK sectionStrings ".note.ixcc" = .ok nNote)
+    (ho4 : requireOffsetK sectionStrings ".symtab" = .ok nSym)
+    (ho5 : requireOffsetK sectionStrings ".strtab" = .ok nStr)
+    (ho6 : requireOffsetK sectionStrings ".note.GNU-stack" = .ok nStack)
+    (ho7 : requireOffsetK sectionStrings ".shstrtab" = .ok nShstr) :
+    writeK input = .ok (
+      elfHeaderK shOff 8 7 ++
+      zerosK (tOff - 64) ++ input.encoded.text.data.toList ++
+      zerosK (relOff - (tOff + tLen)) ++
+      zerosK (nOff - relOff) ++ provenanceNoteK input.provenance ++
+      zerosK (symOff - (nOff + nLen)) ++ symtab ++
+      zerosK (strOff - (symOff + symLen)) ++ strings.bytes ++
+      zerosK (shstrOff - (strOff + strLen)) ++ sectionStrings.bytes ++
+      zerosK (shOff - (shstrOff + shstrLen)) ++
+      (zerosK 64 ++
+        sectionHeaderK { name := nText, sectionType := 1, flags := 0x6, offset := tOff, size := tLen, alignment := 16 } ++
+        sectionHeaderK { name := nRel, sectionType := 4, offset := relOff, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
+        sectionHeaderK { name := nNote, sectionType := 7, offset := nOff, size := nLen, alignment := 4 } ++
+        sectionHeaderK { name := nSym, sectionType := 2, offset := symOff, size := symLen, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
+        sectionHeaderK { name := nStr, sectionType := 3, offset := strOff, size := strLen, alignment := 1 } ++
+        sectionHeaderK { name := nStack, sectionType := 1, offset := shstrOff, size := 0, alignment := 1 } ++
+        sectionHeaderK { name := nShstr, sectionType := 3, offset := shstrOff, size := shstrLen, alignment := 1 })) := by
+  have hNotLe : ¬ (tLen ≤ entryOff) := by omega
+  have hRel0 : relocationBytesK tLen (3 + exports.length) [] [] = .ok [] := rfl
+  have hCheckNoRo : checkNoRodataExportsK [] = .ok () := rfl
+  have hEmpArr : (#[] : Array Encode.Relocation).toList = [] := rfl
+  unfold writeK
+  simp only [hValidName, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    hEntry, hTxLen, hNotLe, hRelocs, hEmpArr, List.map_nil, List.eraseDups_nil,
+    List.all_nil, List.contains_nil, hRoExps, List.append_nil, hRo,
+    hExpOff, hCheckNoRo, hStrings, hSymtab, hRel0, hShstrings,
+    hNoteLen, hSymLen, hStrLen, hShstrLen, List.length_nil,
+    htOff, hrelOff, hnOff, hsymOff, hstrOff, hshstrOff, hshOff,
+    ho1, ho2, ho3, ho4, ho5, ho6, ho7,
+    Bind.bind, Except.bind, Pure.pure, Except.pure]
+  have hChain := padChain_noRodata
+    (elfHeaderK shOff 8 7) input.encoded.text.data.toList [] (provenanceNoteK input.provenance)
+    symtab strings.bytes sectionStrings.bytes
+    (zerosK 64 ++
+      sectionHeaderK { name := nText, sectionType := 1, flags := 0x6, offset := tOff, size := tLen, alignment := 16 } ++
+      sectionHeaderK { name := nRel, sectionType := 4, offset := relOff, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
+      sectionHeaderK { name := nNote, sectionType := 7, offset := nOff, size := nLen, alignment := 4 } ++
+      sectionHeaderK { name := nSym, sectionType := 2, offset := symOff, size := symLen, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
+      sectionHeaderK { name := nStr, sectionType := 3, offset := strOff, size := strLen, alignment := 1 } ++
+      sectionHeaderK { name := nStack, sectionType := 1, offset := shstrOff, size := 0, alignment := 1 } ++
+      sectionHeaderK { name := nShstr, sectionType := 3, offset := shstrOff, size := shstrLen, alignment := 1 })
+    tLen 0 nLen symLen strLen shstrLen tOff relOff nOff symOff strOff shstrOff shOff
+    (elfHeaderK_length shOff 8 7) hTxLen rfl hNoteLen hSymLen hStrLen hShstrLen
+    hLe1 hLe2 (by omega) hLe4 hLe5 hLe6 hLe7
+  simpa only [Nat.add_zero, List.append_nil, hstrOff, hshstrOff] using congrArg Except.ok hChain
+
+/-- Linear-time specialization of `writeK` for zero-relocation objects with `.rodata`. -/
+theorem writeK_rodata_noReloc_eq (input : Input) (roBytes : ByteArray)
+    (tLen roLen entryOff nLen symLen strLen shstrLen : Nat)
+    (tOff relOff nOff symOff strOff stackOff roOff shstrOff shOff : Nat)
+    (exports : List (String × Nat))
+    (strings sectionStrings : StringTableK)
+    (symtab : List UInt8)
+    (nText nRel nNote nSym nStr nStack nRo nShstr : Nat)
+    (hRelocs : input.encoded.relocations = #[])
+    (hRo : input.rodata = some roBytes)
+    (hValidName : validNameK input.exportName = true)
+    (hEntry : input.encoded.blockOffsets.toList[input.entryBlock.toNat]? = some entryOff)
+    (hTxLen : input.encoded.text.data.toList.length = tLen)
+    (hRoLen : roBytes.data.toList.length = roLen)
+    (hEntryLt : entryOff < tLen)
+    (hExpOff : exportOffsetsK input.encoded []
+      (input.exportName :: (input.exports.map (·.1) ++ input.rodataExports.map (·.name)))
+      input.exports = .ok exports)
+    (hCheckRo : checkRodataExportsK roLen []
+      (input.exportName :: (input.exports.map (·.1) ++ input.rodataExports.map (·.name)))
+      input.rodataExports = .ok ())
+    (hStrings : buildStringTableK
+      (input.exportName :: (input.exports.map (·.1) ++ input.rodataExports.map (·.name))) = strings)
+    (hSymtab : symbolBytesK tLen entryOff input.exportName exports input.rodataExports [] strings = .ok symtab)
+    (hShstrings : buildStringTableK sectionNamesWithRodataK = sectionStrings)
+    (hNoteLen : (provenanceNoteK input.provenance).length = nLen)
+    (hSymLen : symtab.length = symLen)
+    (hStrLen : strings.bytes.length = strLen)
+    (hShstrLen : sectionStrings.bytes.length = shstrLen)
+    (htOff : alignUp16 64 = tOff)
+    (hrelOff : alignUp8 (tOff + tLen) = relOff)
+    (hnOff : alignUp4 (relOff + 0) = nOff)
+    (hsymOff : alignUp8 (nOff + nLen) = symOff)
+    (hstrOff : symOff + symLen = strOff)
+    (hstackOff : strOff + strLen = stackOff)
+    (hroOff : alignUp8 stackOff = roOff)
+    (hshstrOff : roOff + roLen = shstrOff)
+    (hshOff : alignUp8 (shstrOff + shstrLen) = shOff)
+    (hLe1 : 64 ≤ tOff) (hLe2 : tOff + tLen ≤ relOff) (hLe3 : relOff ≤ nOff)
+    (hLe4 : nOff + nLen ≤ symOff) (hLe5 : symOff + symLen ≤ strOff)
+    (hLe6 : strOff + strLen ≤ roOff) (hLe7 : roOff + roLen ≤ shstrOff)
+    (hLe8 : shstrOff + shstrLen ≤ shOff)
+    (ho1 : requireOffsetK sectionStrings ".text" = .ok nText)
+    (ho2 : requireOffsetK sectionStrings ".rela.text" = .ok nRel)
+    (ho3 : requireOffsetK sectionStrings ".note.ixcc" = .ok nNote)
+    (ho4 : requireOffsetK sectionStrings ".symtab" = .ok nSym)
+    (ho5 : requireOffsetK sectionStrings ".strtab" = .ok nStr)
+    (ho6 : requireOffsetK sectionStrings ".note.GNU-stack" = .ok nStack)
+    (ho7 : requireOffsetK sectionStrings ".rodata" = .ok nRo)
+    (ho8 : requireOffsetK sectionStrings ".shstrtab" = .ok nShstr) :
+    writeK input = .ok (
+      elfHeaderK shOff 9 8 ++
+      zerosK (tOff - 64) ++ input.encoded.text.data.toList ++
+      zerosK (relOff - (tOff + tLen)) ++
+      zerosK (nOff - relOff) ++ provenanceNoteK input.provenance ++
+      zerosK (symOff - (nOff + nLen)) ++ symtab ++
+      zerosK (strOff - (symOff + symLen)) ++ strings.bytes ++
+      zerosK (roOff - (strOff + strLen)) ++ roBytes.data.toList ++
+      zerosK (shstrOff - (roOff + roLen)) ++ sectionStrings.bytes ++
+      zerosK (shOff - (shstrOff + shstrLen)) ++
+      (zerosK 64 ++
+        sectionHeaderK { name := nText, sectionType := 1, flags := 0x6, offset := tOff, size := tLen, alignment := 16 } ++
+        sectionHeaderK { name := nRel, sectionType := 4, offset := relOff, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
+        sectionHeaderK { name := nNote, sectionType := 7, offset := nOff, size := nLen, alignment := 4 } ++
+        sectionHeaderK { name := nSym, sectionType := 2, offset := symOff, size := symLen, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
+        sectionHeaderK { name := nStr, sectionType := 3, offset := strOff, size := strLen, alignment := 1 } ++
+        sectionHeaderK { name := nStack, sectionType := 1, offset := stackOff, size := 0, alignment := 1 } ++
+        sectionHeaderK { name := nRo, sectionType := 1, flags := 0x2, offset := roOff, size := roLen, alignment := 8 } ++
+        sectionHeaderK { name := nShstr, sectionType := 3, offset := shstrOff, size := shstrLen, alignment := 1 })) := by
+  have hNotLe : ¬ (tLen ≤ entryOff) := by omega
+  have hRel0 : relocationBytesK tLen (3 + exports.length + input.rodataExports.length) [] [] = .ok [] := rfl
+  have hEmpArr : (#[] : Array Encode.Relocation).toList = [] := rfl
+  unfold writeK
+  simp only [hValidName, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    hEntry, hTxLen, hNotLe, hRelocs, hEmpArr, List.map_nil, List.eraseDups_nil,
+    List.all_nil, List.contains_nil, List.append_nil, hRo, hRoLen,
+    hExpOff, hCheckRo, hStrings, hSymtab, hRel0, hShstrings,
+    hNoteLen, hSymLen, hStrLen, hShstrLen, List.length_nil,
+    htOff, hrelOff, hnOff, hsymOff, hstrOff, hstackOff, hroOff, hshstrOff, hshOff,
+    ho1, ho2, ho3, ho4, ho5, ho6, ho7, ho8,
+    Bind.bind, Except.bind, Pure.pure, Except.pure]
+  have hChain := padChain_rodata
+    (elfHeaderK shOff 9 8) input.encoded.text.data.toList [] (provenanceNoteK input.provenance)
+    symtab strings.bytes roBytes.data.toList sectionStrings.bytes
+    (zerosK 64 ++
+      sectionHeaderK { name := nText, sectionType := 1, flags := 0x6, offset := tOff, size := tLen, alignment := 16 } ++
+      sectionHeaderK { name := nRel, sectionType := 4, offset := relOff, size := 0, link := 4, info := 1, alignment := 8, entrySize := 24 } ++
+      sectionHeaderK { name := nNote, sectionType := 7, offset := nOff, size := nLen, alignment := 4 } ++
+      sectionHeaderK { name := nSym, sectionType := 2, offset := symOff, size := symLen, link := 5, info := 2, alignment := 8, entrySize := 24 } ++
+      sectionHeaderK { name := nStr, sectionType := 3, offset := strOff, size := strLen, alignment := 1 } ++
+      sectionHeaderK { name := nStack, sectionType := 1, offset := stackOff, size := 0, alignment := 1 } ++
+      sectionHeaderK { name := nRo, sectionType := 1, flags := 0x2, offset := roOff, size := roLen, alignment := 8 } ++
+      sectionHeaderK { name := nShstr, sectionType := 3, offset := shstrOff, size := shstrLen, alignment := 1 })
+    tLen 0 nLen symLen strLen roLen shstrLen tOff relOff nOff symOff strOff roOff shstrOff shOff
+    (elfHeaderK_length shOff 9 8) hTxLen rfl hNoteLen hSymLen hStrLen hRoLen hShstrLen
+    hLe1 hLe2 (by omega) hLe4 hLe5 hLe6 hLe7 hLe8
+  simpa only [Nat.add_zero, List.append_nil, hstrOff, hstackOff, hshstrOff] using congrArg Except.ok hChain
 
 end IxCC.X86.ELF

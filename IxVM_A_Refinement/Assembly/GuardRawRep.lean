@@ -24,7 +24,7 @@ private theorem level_rep_go :
       ∃ l', RepKLevel h' l' r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro l ls p params r h h' cs hlen hl hp ev
     match Obs.«KernelGuard::level_inst_raw».obs ev with
     | .Zero (he21 := hr) (he22 := hh) .. =>
@@ -86,7 +86,7 @@ private theorem levels_rep_go :
       ∃ ls', RepKLevelList h' ls' r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro ls ps p params r h h' cs hlen hl hp ev
     match Obs.«KernelGuard::levels_inst_raw».obs ev with
     | .Nil (he21 := hr) (he22 := hh) .. =>
@@ -125,7 +125,7 @@ private theorem expr_rep_go (κ : _root_.Address → KKey) :
       ∃ E', Tm κ d Γ h' k E' r := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
-  | h fuel ih =>
+  | ind fuel ih =>
     intro walk d k Γ E ps p params r h h' cs hlen hE hp ev
     cases walk with
     | false =>
@@ -154,7 +154,7 @@ private theorem expr_rep_go (κ : _root_.Address → KKey) :
         obtain ⟨ls', hls'⟩ := levels_inst_raw_rep hls hp child
         subst hr hh
         exact ⟨.const (κ (ixAddr a)) ls',
-          SubstAux.tm_store_const (Bytes.repAddressRef_heapMono₂ addrTy child.heap_extends ha)
+          SubstAux.tm_store_const (repAddress64Ref_heapMono₂ addrTy child.heap_extends ha)
             hls' (LvEqList.refl _)⟩
       | .App (cs179 := first) (cs207 := second) (ld12 := ld) (he164 := hr) (hm163 := hh)
           (ev181 := e1) (ev209 := e2) (hc226 := hc) .. =>
@@ -219,7 +219,7 @@ private theorem expr_rep_go (κ : _root_.Address → KKey) :
         obtain ⟨E', hE''⟩ := ih children.length hlt false (Nat.le_refl _) hE' hp child
         subst hr hh
         exact ⟨.proj (κ (ixAddr a)) i.val E',
-          SubstAux.tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy child.heap_extends ha) hE''⟩
+          SubstAux.tm_store_proj (repAddress64Ref_heapMono₂ addrTy child.heap_extends ha) hE''⟩
 
 /-- The classifier's raw expression substitution returns a represented expression. This weak
 statement deliberately does not identify the result with a canonical substituted AST. -/

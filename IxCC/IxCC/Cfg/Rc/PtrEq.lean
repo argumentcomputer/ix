@@ -46,13 +46,18 @@ def nodupNat : List Nat → Bool
 def mergeBudget (a b : Nat × Nat) : Nat × Nat :=
   (Nat.max a.1 b.1, Nat.max a.2 b.2)
 
-/-- Aggregate `Option (Nat × Nat)` budgets across a list, returning `none` if any element fails. -/
+/-- Aggregate `Option (Nat × Nat)` budgets across a list, short-circuiting on `none`.
+Nested `match` (rather than a 2-scrutinee `match`) guarantees strict call-by-value compilation
+never evaluates `checkAllBudget f rest` after `f x` returns `none`. -/
 def checkAllBudget {α : Type} (f : α → Option (Nat × Nat)) : List α → Option (Nat × Nat)
   | [] => some (0, 0)
   | x :: rest =>
-    match f x, checkAllBudget f rest with
-    | some b1, some b2 => some (mergeBudget b1 b2)
-    | _, _ => none
+    match f x with
+    | none => none
+    | some b1 =>
+      match checkAllBudget f rest with
+      | none => none
+      | some b2 => some (mergeBudget b1 b2)
 
 /-! ## Section 2: Candidate Specification & Case-Alt Lookup -/
 
@@ -175,12 +180,14 @@ def checkPureUnaryStats (P : Fir.Program) (cert : ShapeCert) (fsh : FunShapes) :
         | some hfd =>
           match hfd.params with
           | [(hp, _)] =>
-            match checkPureUnaryStats P cert (cert.fn h) fuel [] [hp] [] hfd.body,
-                  checkPureUnaryStats P cert fsh fuel ujps
-                    (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k with
-            | some (clkH, gainH), some (clkK, gainK) =>
-              some (Nat.max (clkH + 1) clkK, gainH + gainK)
-            | _, _ => none
+            match checkPureUnaryStats P cert (cert.fn h) fuel [] [hp] [] hfd.body with
+            | none => none
+            | some (clkH, gainH) =>
+              match checkPureUnaryStats P cert fsh fuel ujps
+                  (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k with
+              | none => none
+              | some (clkK, gainK) =>
+                some (Nat.max (clkH + 1) clkK, gainH + gainK)
           | _ => none
         | none => none
       else none
@@ -1207,15 +1214,33 @@ def isNatMeasureBody (P : Fir.Program) (pvars : List Var) (body : Code) : Bool :
     | _, _ => false
   | _, _ => false
 
+mutual
+private def codeJpCount : Code → Nat
+  | .bind _ _ k => codeJpCount k
+  | .jp _ _ _ b k => 1 + codeJpCount b + codeJpCount k
+  | .case _ alts d => altsJpCount alts + optJpCount d
+  | .jmp _ _ | .ret _ | .tcall _ _ | .trap => 0
+
+private def altsJpCount : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => codeJpCount b + altsJpCount rest
+
+private def optJpCount : Option Code → Nat
+  | none => 0
+  | some c => codeJpCount c
+end
+
 /-- Automatic, fail-closed discovery of all ctor-depth-bounded certified reflexive equality
 functions in `(P, cert)` (covering both 2-arg `[a, b]` and 3-arg `[ctx, a, b]` functions,
-plus bounded 3-arg `Nat`-countdown array-equality helpers). -/
+plus bounded 3-arg `Nat`-countdown array-equality helpers). Skips functions with more than
+12 join points so `checkReflCodeAux` never hits exponential path explosion on large derived
+`DecidableEq` decision DAGs (soundness holds unconditionally via `guardReflCandsCtorBounded_sound`). -/
 def discoverPtrEqCandsCtorBounded (P : Fir.Program) (cert : ShapeCert) : List PtrEqCand :=
   let seeds : List PtrEqCand :=
     P.funList.flatMap fun (fid, fd) =>
       let pvars := fd.params.map Prod.fst
       let okArity := fd.params.length == 2 || fd.params.length == 3
-      if fid < P.size && okArity && nodupNat pvars then
+      if fid < P.size && okArity && nodupNat pvars && codeJpCount fd.body ≤ 12 then
         let pfxLen := fd.params.length - 2
         let isNatMeas := pfxLen == 1 && isNatMeasureBody P pvars fd.body
         match pvars.drop pfxLen with

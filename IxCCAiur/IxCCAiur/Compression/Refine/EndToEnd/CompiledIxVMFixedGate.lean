@@ -14,10 +14,10 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMFixedGate
 
-open CertiFri CertiFri.P3 CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open Ix.Cert.Aggr.Recursion (familyGate)
@@ -55,7 +55,7 @@ private theorem gate_of_pinned (hd : decodeKey kb = some k)
     familyGate (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true := by
   simp only [verifyBatchBytesPinned, verifyBatchBytesPinnedWith, hd, Bool.and_eq_true] at strong
   simp only [familyGate, decide_eq_true_eq]
-  refine ⟨⟨root, ?_⟩, ⟨CertiFri.P3.Encoding.keyedDigest, ?_⟩, strong.1.2⟩
+  refine ⟨⟨root, ?_⟩, ⟨Cryptix.CertiFRI.P3.Encoding.keyedDigest, ?_⟩, strong.1.2⟩
   · rw [VerifyBytesPinnedImported.keyWith_eq_self hr, encodeKey_of_decodeKey hd]
   · rw [Profile.verifyBytesPinnedOf_keyedDigest]
     exact strong.2
@@ -103,7 +103,7 @@ theorem gates_of_imported {P : Profile} {T : FixedTrace Goldilocks}
       (WireBridge.batchQuotientDomainOk k pb = true ∨ batchLogDegLeB 23 pb = true →
         familyGate (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true) := by
   obtain ⟨k, _, hd, _, _, _, _, hr, _⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec checked
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec checked
   simp only [checkClaim, Bool.and_eq_true, beq_iff_eq] at claim
   obtain ⟨leaf, weak, pol⟩ := weak_of_accepts key acc claim.1 claim.2 hd hr
   refine ⟨k, hd, (encodeKey_of_decodeKey hd).symm, leaf, pol, weak, ?_⟩

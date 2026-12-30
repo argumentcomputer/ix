@@ -2,6 +2,8 @@ module
 
 public import IxCK.Kernel.Model.IndAnnotKit
 import IxCK.Kernel.Model.Annot.BitInst
+import IxCK.Kernel.Model.IndRuns
+import IxCK.Kernel.Verify.BridgeWfImp
 public section
 
 /-!

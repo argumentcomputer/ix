@@ -41,10 +41,18 @@ theorem obs_toIxVM {S : List String}
     ∃ cs', ObsFn IxVM_A.source.world name args h r h' cs' :=
   (EvalFn.transfer ag ob.erase hn).observe
 
+/-- A derivation of a function both worlds agree on is an observed one in the standalone BLAKE3 world. -/
+theorem obs_toBlake3 {S : List String}
+    (ag : Agree W IxVM_A_Refinement.Blake3World.source.world (· ∈ S)) {name : String}
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hn : name ∈ S) (ob : ObsFn W name args h r h' cs) :
+    ∃ cs', ObsFn IxVM_A_Refinement.Blake3World.source.world name args h r h' cs' :=
+  (EvalFn.transfer ag ob.erase hn).observe
+
 /-- The functions `Bytes::address_eq` reaches. -/
 def addressEqNames : List String := multistark_closure% "Bytes::address_eq"
 
-theorem addressEq_agree : Agree W IxVM_A.source.world (· ∈ addressEqNames) :=
+theorem addressEq_agree : Agree W IxVM_A_Refinement.Blake3World.source.world (· ∈ addressEqNames) :=
   agree_of_sourceAgree (fuel := 2) (by decide +kernel) rfl
 
 /-- The functions `UInt32::less_than_fields` reaches. -/
@@ -67,7 +75,7 @@ theorem address_eq_refines {x y r : SourceValue F} {h h' : Heap F} {cs : List (C
     r = natV (digestBytesEq d e) ∧ h' = h := by
   obtain ⟨a, rfl, ha⟩ := hx
   obtain ⟨b, rfl, hb⟩ := hy
-  obtain ⟨cs', ob'⟩ := obs_toIxVM addressEq_agree (by decide +kernel) ob
+  obtain ⟨cs', ob'⟩ := obs_toBlake3 addressEq_agree (by decide +kernel) ob
   obtain ⟨hr, hh⟩ := IxVM.Refinement.Lib.address_eq_spec ob' ha hb
   refine ⟨?_, hh⟩
   rw [hr, digestBytesEq_addrDB, natV_ite]

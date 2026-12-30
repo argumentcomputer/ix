@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxCC.ExternCertified
 
 /-!
 # Subtraction kernels (`IxMP.Mpn.Sub`)
@@ -25,6 +26,7 @@ loops before W-b (`IxMP.Mpn.subBorrowOut_eq`). -/
   (if x < y then 1 else 0) + (if x - y < c then 1 else 0)
 
 /-- The loop of `subN` from limb `i`, with borrow `c` (0 or 1). -/
+@[extern_certified "ixmp_sub_n" modern 4 0 1 0]
 def subNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : Array UInt64)
     (bOff n : Nat) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (hb : bOff + n ≤ b.size)
     (i : Nat) (c : UInt64) : Array UInt64 :=
@@ -40,6 +42,7 @@ termination_by n - i
 
 /-- **`subN`**: `dst[dOff, n) := a[aOff, n) - b[bOff, n) - bin` modulo `(2^64)^n`, and the borrow
 out (0 or 1) into `dst[dOff + n]`. Every other limb of `dst` is unchanged. -/
+@[extern_certified "ixmp_sub_n" modern 4 0 1 0]
 def subN (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : Array UInt64)
     (bOff n : Nat) (bin : Bool) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size)
     (hb : bOff + n ≤ b.size) : Array UInt64 :=

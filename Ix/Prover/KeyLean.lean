@@ -1,9 +1,14 @@
 import IxVM_A.Package
 import MultiStark.Package
+import MultiStark.Modules.V7.AggregateV7Package
 import Aiur.Tiling.Ixa
 import Aiur.Optimized.Vectorize
+import Ix.Cert.V7.Params
 import Ix.Cert.MultiStark.IxVMKey
+import Ix.Cert.MultiStark.StarkKey
+import Ix.Cert.MultiStark.V7PureVerifier
 import Ix.Cert.ProgramBridge.MultiStarkKeys
+import Cryptix.Merkle.Blake2b8Way
 import Std.Data.HashSet
 
 /-! # The verifying keys of the certified Aiur programs, computed in Lean
@@ -39,10 +44,122 @@ namespace Ix.FormalKeyLean
 
 open Aiur Aiur.Trace Aiur.Optimized Aiur.Execution Aiur.MultiStarkSpec
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.FormalKey
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI.P3.Wire
 
 /-- The key parameters of the certified programs' batch backends (`batchKeyParams`). -/
 def keyParams : KeyParams := batchKeyParams
+
+/-- The Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM, `mla=4, lfp=8`)
+key parameters pinned in `tools/formal-aiur.keys`. -/
+def v7KeyParams : Ix.Cert.V7.V7Params := Ix.Cert.V7.innerLb3Arity16Params
+
+/-- Pure Protocol `v7` extension degree (`Fp^5`). -/
+def v7ExtDegree : Nat := Ix.Cert.V7.ExtDegree.fp5.degree
+
+/-- Minimum preprocessed trace height under `v7KeyParams` (`2^(lfp + 1) = 512`). -/
+def v7MinHeight : Nat :=
+  if v7KeyParams.logFinalPolyLen > 0 then 1 <<< (v7KeyParams.logFinalPolyLen + 1) else 1
+
+private def v7NumPublics : Nat := 20
+
+private def v7Stage2Width (c : KeyCircuit) : Nat :=
+  c.lookupGroups * v7ExtDegree
+
+private def v7ConstraintCount (c : KeyCircuit) : Nat :=
+  c.graph.zeros.size + c.lookupGroups * v7ExtDegree
+
+private def v7NodeBoundsOk (c : KeyCircuit) : Bool :=
+  let s2w := v7Stage2Width c
+  c.graph.nodes.all fun nd =>
+    match nd with
+    | .pub i => decide (i < v7NumPublics)
+    | .var col =>
+      let w := match col.source with
+        | .preprocessed => c.preprocessedWidth
+        | .main => c.mainWidth
+        | .stage2 => s2w
+      decide (col.index < w)
+    | _ => true
+
+private def v7ValidateKeyCircuit (logBlowup : Nat) (c : KeyCircuit) : Option Nat := do
+  if c.mainWidth == 0 then none
+  let h := c.preprocessedHeight
+  if h == 0 then
+    if c.preprocessedWidth != 0 then none
+  else if h &&& (h - 1) != 0 then none
+  if !(1 ≤ c.lookupGroupSize && c.lookupGroupSize ≤ Cryptix.CertiFRI.P3.Wire.maxLookupGroup) then none
+  if !(c.lookupPrefixLen ≤ c.graph.nodes.size) then none
+  let degrees ← recomputeDegrees? c.graph.nodes
+  if !v7NodeBoundsOk c then none
+  if !c.graph.zeros.all (· < c.graph.nodes.size) then none
+  if !c.graph.lookups.all (fun l => (lookupRoots l).all (· < c.lookupPrefixLen)) then none
+  if !c.contextsOk then none
+  let userMax := c.graph.zeros.foldl (fun acc z => max acc (degrees.getD z 0)) 0
+  if max userMax (c.lookupDegree degrees) != c.maxConstraintDegree then none
+  if !decide (c.quotientDegree ≤ 2 ^ logBlowup) then none
+  some userMax
+
+private def v7VkDigestPreimage (circuits : Array KeyCircuit) (userMax : Array Nat) : ByteArray :=
+  let bytes : List UInt8 :=
+    encU64 v7ExtDegree ++ encU8 1 ++ encU64 3 ++ encU64 circuits.size
+      ++ (circuits.toList.zipIdx.flatMap fun (c, i) =>
+        encU64 c.mainWidth ++ encU64 c.preprocessedWidth ++ encU64 c.preprocessedHeight
+          ++ encU64 c.graph.lookups.size ++ encU64 (v7Stage2Width c) ++ encU64 v7NumPublics
+          ++ encU64 c.lookupGroupSize ++ encU64 (v7ConstraintCount c) ++ encU64 c.maxConstraintDegree
+          ++ encU64 c.lookupPrefixLen ++ encU32 (userMax.getD i 0)
+          ++ encU64 c.graph.nodes.size
+          ++ (c.graph.nodes.toList.flatMap fun
+            | .const a => encU8 0 ++ encFelt a
+            | .var col =>
+              encU8 1 ++ encU8 (sourceCode col.source) ++ encU8 (if col.next then 1 else 0)
+                ++ encU32 col.index
+            | .pub idx => encU8 2 ++ encU32 idx
+            | .isFirstRow => encU8 3
+            | .isLastRow => encU8 4
+            | .isTransition => encU8 5
+            | .add a b => encU8 6 ++ encU32 a ++ encU32 b
+            | .sub a b => encU8 7 ++ encU32 a ++ encU32 b
+            | .mul a b => encU8 8 ++ encU32 a ++ encU32 b
+            | .neg a => encU8 9 ++ encU32 a)
+          ++ encU64 c.graph.zeros.size
+          ++ encMany encU32 c.graph.zeros
+          ++ encU64 c.graph.lookups.size
+          ++ (c.graph.lookups.toList.flatMap fun l =>
+            encU32 l.multiplicity ++ encU64 l.args.size ++ encMany encU32 l.args))
+  ⟨bytes.toArray⟩
+
+private def v7KeyCircuitToCircuit (c : KeyCircuit) :
+    Cryptix.CertiFRI.Stark.Circuit Cryptix.CertiFRI.P3.Goldilocks where
+  graph := c.graph
+  mainWidth := c.mainWidth
+  preprocessedWidth := c.preprocessedWidth
+  preprocessedHeight := c.preprocessedHeight
+  stage2Width := v7Stage2Width c
+  lookupGroupSize := c.lookupGroupSize
+  constraintCount := v7ConstraintCount c
+  maxConstraintDegree := c.maxConstraintDegree
+
+/-- Encode a Pure Protocol `v7` layout-8 dense verifying key (`Fp^5`, `BLAKE2b-512`). -/
+def encodeV7KeyBytes (p : Ix.Cert.V7.V7Params)
+    (vkDigest64 : Cryptix.CertiFRI.P3.Digest64)
+    (circuits : Array KeyCircuit)
+    (prepCommit : Option Cryptix.CertiFRI.P3.Digest64)
+    (prepIndices : Array (Option Nat)) : ByteArray :=
+  let commitBytes : List UInt8 :=
+    match prepCommit with
+    | none => encU8 0
+    | some root => encU8 1 ++ encU16 1 ++ root.toBytes.data.toList
+  let bytes : List UInt8 :=
+    encU16 8 ++ encU16 v7ExtDegree ++ encU16 1
+      ++ vkDigest64.toBytes.data.toList
+      ++ encU16 p.logBlowup ++ encU16 p.capHeight ++ encU16 p.logFinalPolyLen
+      ++ encU16 p.maxLogArity ++ encU16 p.numQueries ++ encU16 p.commitPowBits
+      ++ encU16 p.queryPowBits ++ encU16 1
+      ++ encU16 circuits.size
+      ++ encMany encKeyCircuit circuits
+      ++ commitBytes
+      ++ encMany encPrepIndex prepIndices
+  ⟨bytes.toArray⟩
 
 /-! ## The exporter's plan -/
 
@@ -141,6 +258,72 @@ def ExportPlan.keyInputs (p : ExportPlan Fp) : Except String KeyInputs := do
 def KeyInputs.key (k : KeyInputs) : Except String Key :=
   formalKeyOf keyParams k.inputs k.tables
 
+/-- **The Pure Protocol `v7` key inputs of an exporter plan**, lowered with
+`v7KeyParams.logBlowup = 3`, preprocessed tables padded to `v7MinHeight = 512`,
+and segmented vectorized ROM circuits. -/
+def ExportPlan.keyInputsV7 (p : ExportPlan Fp) : Except String KeyInputs := do
+  let fixedMaps ← fixedMapsOf p.bytecode
+  let romWidths := romWidthsOf p.bytecode (p.system.chips.any fun c => !c.memory.isEmpty)
+  let functions := lowerPlanFunctionsOrdered (callableIdOf p.bytecode) p.plan
+  let fixedRaw := lowerFixedTables (F := Fp) fixedMaps v7KeyParams.logBlowup
+  let fixed := fixedRaw.map fun c =>
+    if c.preprocessed.height == 0 then c
+    else
+      let h := max c.preprocessed.height v7MinHeight
+      { c with
+        preprocessed := { c.preprocessed with height := h }
+        lookupGroupSize :=
+          if Aiur.MultiStarkSpec.pairLookups c.mainWidth h v7KeyParams.logBlowup then 2 else 1 }
+  let roms := lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized
+  pure {
+    inputs := functions ++ fixed ++ roms
+    tables := (fixedSourceOf ZMod.val p.bytecode).fixedTables v7MinHeight
+  }
+
+/-- Encode Pure Protocol `v7` layout-8 verifying key bytes from `KeyInputs`
+(zero Rust FFI; commits fixed tables with `Blake2b8Way.v7BaseHasher`). -/
+def KeyInputs.v7KeyBytes (k : KeyInputs) : Except String ByteArray := do
+  let csList ← Ix.Cert.MultiStark.KeyGraph.keyCircuitsOf Ix.Cert.MultiStark.FormalKey.toFelt
+    v7KeyParams.logBlowup v7ExtDegree k.inputs
+  let circuits := csList.toArray
+  unless circuits.size > 0 && circuits.size < 65536 && circuits.all (·.wireOk) do
+    throw "v7 key circuits fail wire limits"
+  let some userMax := circuits.mapM (v7ValidateKeyCircuit v7KeyParams.logBlowup)
+    | throw "v7 key circuit fails v7ValidateKeyCircuit"
+  let prepIndices := Ix.Cert.MultiStark.FormalKey.prepIndices circuits
+  let vkDigest64 :=
+    Cryptix.CertiFRI.P3.V7.Blake2bDomain.v7VerifyingKey.hashBytes
+      (v7VkDigestPreimage circuits userMax)
+  let fri : Cryptix.CertiFRI.FriParams := {
+    logBlowup := v7KeyParams.logBlowup
+    logFinalPolyLen := v7KeyParams.logFinalPolyLen
+    maxLogArity := v7KeyParams.maxLogArity
+    numQueries := v7KeyParams.numQueries
+    commitPowBits := v7KeyParams.commitPowBits
+    queryPowBits := v7KeyParams.queryPowBits
+  }
+  let prepCommit : Option Cryptix.CertiFRI.P3.Digest64 ←
+    if prepIndices.any Option.isSome then
+      let sys0 : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks
+          Cryptix.CertiFRI.P3.Digest64 := {
+        circuits := circuits.map v7KeyCircuitToCircuit
+        preprocessedCommit := some default
+        preprocessedIndices := prepIndices
+        fri
+        maxLogDegree := twoAdicity - v7KeyParams.logBlowup
+      }
+      let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys0 k.tables
+      unless Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys0 T do
+        throw "v7 fixed trace shape check failed"
+      pure (some (Cryptix.CertiFRI.P3.FixedKeygen.fixedRootWith
+        Cryptix.Merkle.Blake2b8Way.v7BaseHasher sys0 T))
+    else
+      pure none
+  let vkBytes := encodeV7KeyBytes v7KeyParams vkDigest64 circuits prepCommit prepIndices
+  unless (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkBytes).isSome do
+    throw "encoded v7 key failed V7PureVerifier.decodeV7Key roundtrip"
+  pure vkBytes
+
 /-! ## The certified programs -/
 
 /-- The IxVM claim program's plan, as `IxVM_A.compilePackage` exports it. -/
@@ -149,7 +332,15 @@ def ixvmPlan : Except String (ExportPlan Fp) := do
   let exported ← IxVM_A.source.exportExecution entries
   exportPlanOfSource IxVM_A.modulus IxVM_A.source entries exported IxVM_A.functionGroups
 
-/-- The recursive verifier's (`aggregate = false`) or the aggregation program's plan, as
+/-- The compact Pure Protocol `v7` recursive aggregation program's plan, as
+`MultiStark.V7.compileAggregateV7Package` exports it. -/
+def aggregationV7Plan : Except String (ExportPlan Fp) := do
+  let prepared ← Modules.prepare MultiStark.V7.aggregateV7CompactProgram [MultiStark.aggregateV7Entry]
+  let exported ← prepared.exportExecution
+  exportPlanOfSource MultiStark.modulus prepared.environment.source prepared.entries exported
+    MultiStark.aggregateV7FunctionGroups
+
+/-- The recursive verifier's (`aggregate = false`) or the legacy aggregation program's plan, as
 `MultiStark.compilePackage aggregate` exports it. -/
 def multiStarkPlan (aggregate : Bool) : Except String (ExportPlan Fp) := do
   let (source, entry, _) := MultiStark.selected aggregate
@@ -161,6 +352,7 @@ def multiStarkPlan (aggregate : Bool) : Except String (ExportPlan Fp) := do
 /-- The certified programs whose keys are computed here. -/
 inductive Program where
   | ixvm
+  | aggregationV7
   | verifier
   | aggregation
   deriving BEq, Repr, Inhabited
@@ -168,18 +360,31 @@ inductive Program where
 /-- The name of a program in the pin file. -/
 def Program.name : Program → String
   | .ixvm => "ixvm-a"
+  | .aggregationV7 => "aggregation-v7"
   | .verifier => "verifier"
   | .aggregation => "aggregation"
 
 /-- The exporter's plan of a program from its source. -/
 def Program.plan : Program → Except String (ExportPlan Fp)
   | .ixvm => ixvmPlan
+  | .aggregationV7 => aggregationV7Plan
   | .verifier => multiStarkPlan false
   | .aggregation => multiStarkPlan true
 
 /-- **The key inputs of a program from its source.** -/
 def Program.keyInputs (p : Program) : Except String KeyInputs := do
   (← p.plan).keyInputs
+
+/-- **The Pure Protocol `v7` verifying key bytes of a program**, computed in Lean from its source. -/
+def Program.v7KeyBytes : Program → Except String (Array String × ByteArray)
+  | .ixvm => do
+    let k ← (← ixvmPlan).keyInputsV7
+    pure ((k.inputs.map (·.name)).toArray, ← k.v7KeyBytes)
+  | .aggregationV7 => do
+    let k ← (← aggregationV7Plan).keyInputsV7
+    pure ((k.inputs.map (·.name)).toArray, ← k.v7KeyBytes)
+  | .verifier | .aggregation =>
+    throw "Protocol v6 program retired in Ix 0.6.0; use Pure v7 (`ixvm-a` or `aggregation-v7`)"
 
 /-- The names of the circuits of a program's key and the key, computed in Lean from its source.
 Every key is the key of a certified compilation: the IxVM key that of the certificate
@@ -194,6 +399,8 @@ def Program.sourceKey : Program → Except String (Array String × Key)
     let inputs ← certInputs cert ex
     let key ← formalKeyOfCert cert ex
     pure ((inputs.map (·.name)).toArray, key)
+  | .aggregationV7 =>
+    throw "aggregation-v7 is a Pure Protocol v7 program; use Program.v7KeyBytes"
   | .verifier => do
     let (_, _, names, key) ← Ix.Cert.ProgramBridge.recursionSpec.build
     pure (names, key)
@@ -340,5 +547,62 @@ def ixaKeyInputs (bytes : ByteArray) : Except String KeyInputs := do
   let inputs := functions ++ lowerFixedTables (F := Fp) fixedMaps keyParams.logBlowup ++
     lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized
   pure { inputs, tables := (fixedSourceOf ZMod.val bc).fixedTables }
+
+open Aiur.Tiling.Ixa in
+/-- **The Pure Protocol `v7` key inputs of a compiled package** (`.ixa`), lowered with
+`v7KeyParams.logBlowup = 3`, preprocessed tables padded to `v7MinHeight = 512`, and
+segmented vectorized ROM circuits (matching `crates/aiur/src/trace/stark/v7.rs`). -/
+def ixaKeyInputsV7 (bytes : ByteArray) : Except String KeyInputs := do
+  let pkg ← decodePackage (F := Fp) Aiur.Library.U32.Goldilocks.modulus bytes
+  let bc := pkg.program.bytecode
+  let callableId := callableIdOf bc
+  let groups := pkg.trace.groups
+  let chips := pkg.trace.chips.map (·.1)
+  let groupedNames : Std.HashSet String :=
+    groups.foldl (init := {}) fun s g =>
+      g.members.foldl (init := s) fun s m => s.insert m.name
+  let mut vecMap : Std.HashMap String Nat := {}
+  for (chipName, lanes) in pkg.trace.vectorized do
+    unless 2 ≤ lanes && lanes ≤ 16 do
+      throw s!"vectorized chip {chipName} has invalid lane count {lanes} (expected 2..=16)"
+    if vecMap.contains chipName then
+      throw s!"duplicate vectorized chip {chipName}"
+    if groupedNames.contains chipName then
+      throw s!"vectorized chip {chipName} also appears in a function group"
+    vecMap := vecMap.insert chipName lanes
+  let mut emitted : List String := []
+  let mut functions : List (CircuitInput Fp) := []
+  let mut matchedVec : Std.HashSet String := {}
+  for c in chips do
+    match groups.find? fun g => g.members.any (·.name == c.name) with
+    | some g =>
+      if !emitted.contains g.name then
+        emitted := g.name :: emitted
+        functions := functions ++ [igroupInput g]
+    | none =>
+      match vecMap[c.name]? with
+      | some lanes =>
+        unless lanes * (c.width + 1) < 65536 do
+          throw s!"vectorized chip {c.name} ({lanes} lanes, width {c.width}) exceeds u16 main_width limit"
+        matchedVec := matchedVec.insert c.name
+        functions := functions ++ [ichipVectorizedInput callableId c lanes]
+      | none =>
+        functions := functions ++ [ichipInput callableId c]
+  unless matchedVec.size == vecMap.size do
+    throw "unknown vectorized chip"
+  let fixedMaps ← fixedMapsOf bc
+  let romWidths := romWidthsOf bc (chips.any fun c => !c.memory.isEmpty)
+  let fixedRaw := lowerFixedTables (F := Fp) fixedMaps v7KeyParams.logBlowup
+  let fixed := fixedRaw.map fun c =>
+    if c.preprocessed.height == 0 then c
+    else
+      let h := max c.preprocessed.height v7MinHeight
+      { c with
+        preprocessed := { c.preprocessed with height := h }
+        lookupGroupSize :=
+          if Aiur.MultiStarkSpec.pairLookups c.mainWidth h v7KeyParams.logBlowup then 2 else 1 }
+  let inputs := functions ++ fixed ++
+    lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized
+  pure { inputs, tables := (fixedSourceOf ZMod.val bc).fixedTables v7MinHeight }
 
 end Ix.FormalKeyLean

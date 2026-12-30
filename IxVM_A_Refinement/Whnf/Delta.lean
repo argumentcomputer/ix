@@ -219,7 +219,7 @@ theorem pdi_strong (c : ScopedCtx) (N : Nat) :
       ∀ {d : Nat} {Γ : Nat → KExpr} {K : Nat} {V : KExpr}, arity = .field (K : F) →
         c.tmk d Γ K h V val →
       ∀ {xa sp xf xj : SourceValue F}, r = .tuple [.field 1, xa, sp, xf, xj] →
-        ∃ (n f j i : F) (s : Bytes.Address) (m : Nat) (X : KExpr) (bp : SourceValue F),
+        ∃ (n f j i : F) (s : Address64) (m : Nat) (X : KExpr) (bp : SourceValue F),
           xa = .field n ∧ xf = .field f ∧ xj = .field j ∧ RepAddr h s sp ∧ h' = h ∧
           n = ((K + m : Nat) : F) ∧ ZMod.val i < ZMod.val n ∧ ZMod.val n < 4294967296 ∧
           j = n - 1 - i ∧ RomBound.HeapDescent h (.enum kexprEnum) val m ∧ m < 549755813889 ∧
@@ -304,7 +304,7 @@ theorem pdi_top (c : ScopedCtx) {val : SourceValue F} {a : F} {h h' : Heap F} {r
     (good : CoreGood c calls) (ha : ZMod.val a < 4294967296) {d : Nat} {Γ : Nat → KExpr}
     {V : KExpr} (hV : c.tmk d Γ (ZMod.val a) h V val) {xa sp xf xj : SourceValue F}
     (hr : r = .tuple [.field 1, xa, sp, xf, xj]) :
-    ∃ (n f j : F) (s : Bytes.Address) (m : Nat), xa = .field n ∧ xf = .field f ∧
+    ∃ (n f j : F) (s : Address64) (m : Nat), xa = .field n ∧ xf = .field f ∧
       xj = .field j ∧ RepAddr h s sp ∧ h' = h ∧ ZMod.val n = ZMod.val a + m ∧
       ZMod.val j < ZMod.val n ∧
       Specs.Whnf.stripLams m V = some (.proj (c.κ (ixAddr s)) (ZMod.val f)
@@ -612,7 +612,7 @@ theorem try_reduce_core (c : ScopedCtx) {args : List (SourceValue F)} {h h' : He
         (.ptr (.enum kexprEnum) m208.length) := by
       subst hm248
       exact .proj List.getElem?_concat_length
-        (Bytes.repAddressRef_heapMono₂ addrTy ((ext165.trans e220).trans (Heap.Extends.snoc _ _))
+        (repAddress64Ref_heapMono₂ addrTy ((ext165.trans e220).trans (Heap.Extends.snoc _ _))
           hs)
         (Tm.mono (e220.trans (Heap.Extends.snoc _ _)) hAt)
     have happ := ih.get (.whnf .apply_spine) (by lt_calls) ev328 _ v276 rfl

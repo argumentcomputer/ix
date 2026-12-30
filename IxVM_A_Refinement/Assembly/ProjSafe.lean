@@ -103,7 +103,7 @@ private theorem uint8_eq_zero_of_lt_one {x : UInt8} (h : x.toNat < 2 ^ 0) : x = 
 private theorem getAddress_consumed {s s' : Ixon.GetState} {a : _root_.Address}
     (h : (Ixon.Serialize.get : Ixon.GetM _root_.Address) s = .ok a s') :
     AddressWireWF a ∧ Consumed s s' a.hash := by
-  have hdef : (Ixon.Serialize.get : Ixon.GetM _root_.Address) = Address.mk <$> Ixon.getBytes 32 := rfl
+  have hdef : (Ixon.Serialize.get : Ixon.GetM _root_.Address) = Address.mk <$> Ixon.getBytes 64 := rfl
   rw [hdef] at h
   obtain ⟨chunk, hbytes, rfl⟩ := map_ok_inv h
   exact getBytes_consumed hbytes
@@ -433,10 +433,14 @@ theorem AuthenticExactStore.resolve_inj {store : Ix.Kernel.Reader.Store}
   refine ⟨fun ha => ?_, fun ha' => ?_⟩
   · obtain ⟨bytes, hbl, hdec⟩ := hauth a c ha
     obtain ⟨hbs, _⟩ := deConstantExact_proj_eq_serConstant hdec hemp hp
-    rw [← hbs, hbl]
+    rw [← hbs]
+    change a = _root_.Address.blake3Pure bytes
+    rw [hbl]
   · obtain ⟨bytes, hbl, hdec⟩ := hauth a' c ha'
     obtain ⟨hbs, _⟩ := deConstantExact_proj_eq_serConstant hdec hemp hp
-    rw [← hbs, hbl]
+    rw [← hbs]
+    change a' = _root_.Address.blake3Pure bytes
+    rw [hbl]
 
 theorem list_find?_pred {α : Type} {p : α → Bool} :
     ∀ {xs : List α} {x : α}, xs.find? p = some x → p x = true
@@ -842,7 +846,7 @@ theorem dprj_store_eq_of_mutsMemberChecked
   have hwf_dprj :
       (⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
     rw [Ingress.emptyTablesConstant_wireWF]
-    show (Core.ixAddr b_arr).hash.size = 32
+    show (Core.ixAddr b_arr).hash.size = 64
     exact b_arr.size_toArray
   have hser_dprj :
       bytes = Ixon.serConstant ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ := by
@@ -894,7 +898,7 @@ theorem dprj_store_eq_of_mutsMemberChecked
           subst m199
           rw [hv1]
           exact ⟨TagN.u64Value i, _, b_arr, rfl, hrepi,
-            Aiur.Library.Bytes.repAddressRef_heapMono₂ Core.addrTy
+            IxVM.Refinement.repAddress64Ref_heapMono₂ Core.addrTy
               (e1.trans (e2.trans (e3.trans (e4.trans e5)))) hb_ref, rfl⟩
         | Indc _ _ hv67 _ _ _ =>
           simp only [Core.Specs.Callees.mutCtor] at hv67
@@ -911,11 +915,48 @@ theorem dprj_store_eq_of_mutsMemberChecked
           Aiur.RepLinkedList.nil c3, Aiur.RepLinkedList.nil c4⟩
         (Aiur.RepLinkedList.nil c5)
       rw [List.append_nil] at hbytes
-      have hstream : Ingress.Stream m283
+      have hstream : Ingress.Stream64 m283
           (Ixon.serConstant ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩).data.toList
           v282 := hbytes
-      have hcall_b3 := (Ingress.bytes_to_addr_spec hstream ev323).2.2
-      have hcall_pa : (⟨"Blake3::hash", [v282], m283⟩ : Call F) ∈ cs_pa := by
+      have hlen_dprj :
+          (Ixon.serConstant ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩).data.toList.length <
+            18446744073709551616 := by
+        have hcwf : Ixon.Verify.Codec.NonrecursiveConstant.NonrecursiveConstantWireWF
+            ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ :=
+          { info := .dPrj b_arr.size_toArray
+            sharingCount := by show (#[] : Array Ixon.Expr).size < UInt64.size; decide
+            sharingEntries := by simp
+            refsCount := by show (#[] : Array _root_.Address).size < UInt64.size; decide
+            refsEntries := by simp
+            univsCount := by show (#[] : Array Ixon.Univ).size < UInt64.size; decide
+            univsEntries := by simp
+            binders := by simp [Ixon.bindersWireWF] }
+        have hser : Ixon.serConstant ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ =
+            Ixon.Verify.Codec.NonrecursiveConstant.nonrecursiveConstantBytes
+              ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ := by
+          unfold Ixon.serConstant
+          exact (Ixon.Verify.Codec.NonrecursiveConstant.putConstant_writes_nonrecursive _ hcwf).runPut
+        rw [hser]
+        have hsz : (Ixon.Verify.Codec.tag0Bytes (UInt64.ofNat i)).size ≤ 9 := by
+          unfold Ixon.Verify.Codec.tag0Bytes
+          rw [Ixon.Verify.Codec.tagNBytes_size]
+          unfold Ixon.tagNByteWidth
+          repeat' split
+          all_goals omega
+        have ht4 : (Ixon.Verify.Codec.tag4Bytes Ixon.Constant.FLAG Ixon.ConstantInfo.CONST_DPRJ).size = 1 := by decide
+        have ht0 : (Ixon.Verify.Codec.tag0Bytes 0).size = 1 := by decide
+        have hbd0 : (Ixon.Verify.Codec.ConstantTables.bindersBytes #[]).size = 1 := by decide
+        have hba : (Core.ixAddr b_arr).hash.size = 64 := b_arr.size_toArray
+        change (Ixon.Verify.Codec.NonrecursiveConstant.nonrecursiveConstantBytes
+          ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩).size < 18446744073709551616
+        simp [Ixon.Verify.Codec.NonrecursiveConstant.nonrecursiveConstantBytes,
+          Ixon.Verify.Codec.NonrecursiveConstant.nonrecursiveInfoBytes,
+          Ixon.Verify.Codec.NonrecursiveConstant.definitionProjBytes,
+          Ixon.Verify.Codec.ConstantTables.listBytes,
+          ByteArray.size_append, ht4, ht0, hbd0, hba]
+        omega
+      have hcall_b3 := (Ingress.b2m16_bytes_to_addr_spec hstream hlen_dprj ev323).2.2
+      have hcall_pa : (⟨"B2M16::hash", [v282], m283⟩ : Call F) ∈ cs_pa := by
         rw [hc332]; simp [hcall_b3]
       have hhash_pa :
           Hashed cs_pa (Ixon.serConstant ⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩) :=

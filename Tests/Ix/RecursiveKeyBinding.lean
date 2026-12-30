@@ -1,14 +1,14 @@
 import Aiur.Library.U32.Hints
 import Aiur.Library.U64.Hints
 import MultiStark.Program
-import CertiFriP3.Wire
+import Cryptix.CertiFRI.P3.Wire
 
 /-! Cross-check the deployed Aiur key reader against the v6 key writer and digest in CertiFRI. -/
 
 namespace Tests.Ix.RecursiveKeyBinding
 
 open Aiur
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI.P3.Wire
 
 private def fixtureReader : Modules.Program Nat := aiur⟦
 module KeyControl {

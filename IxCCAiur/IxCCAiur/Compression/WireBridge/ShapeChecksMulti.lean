@@ -5,18 +5,18 @@ import IxCCAiur.Compression.WireBridge.BucketSemantics
 
 Generalizes `WireBridge.ShapeChecks` from binary folding with a constant final polynomial to
 multi-arity folding (`maxLogArity ∈ {1, 2, 3}`, fold factors `2, 4, 8`) and an arbitrary final
-polynomial of length `2 ^ logFinalPolyLen`, matching CertiFRI's `CertiFri.Fri.shapeOkMultiArity`
-and `CertiFri.Fri.scheduleOfShape`.
+polynomial of length `2 ^ logFinalPolyLen`, matching CertiFRI's `Cryptix.CertiFRI.Fri.shapeOkMultiArity`
+and `Cryptix.CertiFRI.Fri.scheduleOfShape`.
 
 All theorems are parametric in `canonicalScheduleOk = true`, the single schedule check matching
-the proof's per-round log-arities against `CertiFri.foldSchedule` on the mirror's distinct
+the proof's per-round log-arities against `Cryptix.CertiFRI.foldSchedule` on the mirror's distinct
 descending log-heights (`collectHeightsDesc`):
 
 1. **Canonical schedule** (`canonicalScheduleOk`, `collectHeightsDesc_eq_distinctLogHeights`,
-   `schedule_eq_scheduleOfShape_multi`): reuses `CertiFri.foldSchedule` directly with no duplicate
+   `schedule_eq_scheduleOfShape_multi`): reuses `Cryptix.CertiFRI.foldSchedule` directly with no duplicate
    schedule definition. Under `ShapeDegrees`, `collectHeightsDesc` equals
-   `CertiFri.Fri.distinctLogHeights`, so `canonicalScheduleOk = true` identifies the proof's
-   step arities with `CertiFri.Fri.scheduleOfShape` and, for `maxLogArity ∈ {1, 2, 3}`, bounds
+   `Cryptix.CertiFRI.Fri.distinctLogHeights`, so `canonicalScheduleOk = true` identifies the proof's
+   step arities with `Cryptix.CertiFRI.Fri.scheduleOfShape` and, for `maxLogArity ∈ {1, 2, 3}`, bounds
    every round log-arity to `{1, 2, 3}` (matching `verifyQueryMulti`).
 2. **Final polynomial length** (`finalPolyLenOk`, `constOk_of_pos`, `certiFriConstOk_multi`):
    checks `extGlListLen opening.finalPoly == 2 ^ logFinalPolyLen` (enforced by `pcsFriVerify`).
@@ -30,13 +30,13 @@ descending log-heights (`collectHeightsDesc`):
    `allHeightsGeFinal`): because `verifyQueryMulti` accepts only after consuming `roRest` down to
    `.nil` and terminating at `logFinal = logBlowup + logFinalPolyLen`, every opened matrix height
    satisfies `params.logFinalHeight ≤ m.logDegree + params.logBlowup` (the exact field of
-   `CertiFri.Fri.shapeOk` and `shapeOkMultiArity`), lands on a round boundary, and (for the first
+   `Cryptix.CertiFRI.Fri.shapeOk` and `shapeOkMultiArity`), lands on a round boundary, and (for the first
    bucket `b0`) pins `treeDepthOkMulti` and `logDegrees ≠ .nil` whenever `numQueries > 0`.
 5. **Schedule validity and `shapeOkMultiArity`** (`scheduleValid_of_canonicalScheduleOk`,
    `scheduleValid_of_pcsFriVerify`, `stepsMultiOk`, `foldScheduleOkMulti`, `mirrorShapeOkMulti`,
    `pcsFriVerify_shapeMulti`, `friShapeOkMultiArity_of_pcsArgs`): establishes
-   `CertiFri.Fri.scheduleValid`, sibling counts `2 ^ a - 1`, and the full
-   `CertiFri.Fri.shapeOkMultiArity` predicate for downstream multi-arity PCS bridges.
+   `Cryptix.CertiFRI.Fri.scheduleValid`, sibling counts `2 ^ a - 1`, and the full
+   `Cryptix.CertiFRI.Fri.shapeOkMultiArity` predicate for downstream multi-arity PCS bridges.
 -/
 
 set_option autoImplicit false
@@ -44,9 +44,9 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
-/-! ## Distinct descending heights and `CertiFri.foldSchedule` -/
+/-! ## Distinct descending heights and `Cryptix.CertiFRI.foldSchedule` -/
 
 /-- The log-arities extracted from commit-phase steps are the `logArity` fields in order. -/
 theorem natListToList_extractStepArities : ∀ steps : CommitPhaseMultiStepList,
@@ -129,19 +129,19 @@ theorem shape_flatten_ne_nil_of_logDegrees {logDegrees : NatList} {shape : Fri.C
 /-! ## 1. Canonical schedule -/
 
 /-- Whether `opening`'s commit-phase log-arities equal CertiFRI's canonical Plonky3 /
-`multi-stark` schedule `CertiFri.foldSchedule` on the mirror's distinct descending log-heights,
+`multi-stark` schedule `Cryptix.CertiFRI.foldSchedule` on the mirror's distinct descending log-heights,
 stopping at `logBlowup + logFinalPolyLen` with cap `maxLogArity`. -/
 def canonicalScheduleOkProof (logDegrees : NatList)
     (logBlowup logFinalPolyLen maxLogArity : Nat) (opening : StarkWire.FriProof) : Bool :=
   natListToList (extractStepArities opening.commitPhaseOpenings) ==
-    CertiFri.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
+    Cryptix.CertiFRI.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
       (logBlowup + logFinalPolyLen) maxLogArity
 
 theorem canonicalScheduleOkProof_spec (logDegrees : NatList)
     (logBlowup logFinalPolyLen maxLogArity : Nat) (opening : StarkWire.FriProof) :
     canonicalScheduleOkProof logDegrees logBlowup logFinalPolyLen maxLogArity opening = true ↔
       natListToList (extractStepArities opening.commitPhaseOpenings) =
-        CertiFri.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
+        Cryptix.CertiFRI.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
           (logBlowup + logFinalPolyLen) maxLogArity :=
   beq_iff_eq
 
@@ -186,10 +186,10 @@ theorem schedule_eq_scheduleOfShape_multi_proof {logDegrees : NatList}
   rw [(canonicalScheduleOkProof_spec _ _ _ _ _).mp hc] at ha
   have hp := collectHeightsDesc_sorted logDegrees .nil logBlowup List.Pairwise.nil
   cases hdh : natListToList (collectHeightsDesc logDegrees logBlowup .nil) with
-  | nil => rw [hdh, CertiFri.foldSchedule] at ha; cases ha
+  | nil => rw [hdh, Cryptix.CertiFRI.foldSchedule] at ha; cases ha
   | cons tallest rest =>
     rw [hdh] at hp ha
-    obtain ⟨h1, h2⟩ := CertiFri.foldSchedule_bounds hp (by omega) a ha
+    obtain ⟨h1, h2⟩ := Cryptix.CertiFRI.foldSchedule_bounds hp (by omega) a ha
     exact ⟨h1, h2, by omega⟩
 
 /-- The canonical schedule check subsumes the binary shape checks (`maxLogArity = 1`,
@@ -205,7 +205,7 @@ theorem canonicalScheduleOk_of_binary {logDegrees : NatList} {logBlowup : Nat}
   | nil => exact absurd hdh (collectHeightsDesc_ne_nil hne logBlowup)
   | cons tallest rest =>
     rw [hdh] at hp
-    rw [CertiFri.foldSchedule_binary hp, Nat.add_zero]
+    rw [Cryptix.CertiFRI.foldSchedule_binary hp, Nat.add_zero]
     have hmax := collectHeightsDesc_head_eq_max hdh
     unfold treeDepthOk depthOk at hd
     rw [beq_iff_eq.mp hd] at hmax
@@ -236,8 +236,8 @@ theorem canonicalSchedule_bounds_and_sum {logDegrees : NatList}
       (by rw [hdh]; exact List.mem_cons_self)
     have htle : logBlowup + logFinalPolyLen ≤ tallest := htall ▸ hge ld₀ hld₀
     rw [heq, hmax]
-    refine ⟨CertiFri.foldSchedule_bounds hp (by omega), ?_⟩
-    rw [CertiFri.foldSchedule_sum hp (by omega)]
+    refine ⟨Cryptix.CertiFRI.foldSchedule_bounds hp (by omega), ?_⟩
+    rw [Cryptix.CertiFRI.foldSchedule_sum hp (by omega)]
     omega
 
 /-! ## 2. Final polynomial length and `constOk` -/
@@ -663,7 +663,7 @@ theorem allHeightsGeFinal_of_pcsArgs {a : PcsArgs} (hacc : a.Accepts) (hnq : 0 <
   fun ld hld => ((first_query_heights hacc hnq).2.2.2.2 ld hld).1
 
 /-- **Every matrix in `shape` satisfies `p.logFinalHeight ≤ m.logDegree + p.logBlowup`**
-(the exact condition in `CertiFri.Fri.shapeOk` and `CertiFri.Fri.shapeOkMultiArity`), derived from
+(the exact condition in `Cryptix.CertiFRI.Fri.shapeOk` and `Cryptix.CertiFRI.Fri.shapeOkMultiArity`), derived from
 `verifyQueryMulti` consuming `roRest` on an accepted `pcsFriVerify` run with `numQueries > 0`. -/
 theorem allHeightsGeFinal {postZetaInput : ByteList} {stage1 stage2 qOpened : OpenedRound}
     {prepOpt : PreprocessedOpt} {opening : StarkWire.FriProof}
@@ -683,9 +683,9 @@ theorem allHeightsGeFinal {postZetaInput : ByteList} {stage1 stage2 qOpened : Op
       prepIndices logDegrees zeta logBlowup logFinalPolyLen maxLogArity numQueries
       commitPowBits queryPowBits pinning z0) hok hnq hlb hfp hsh
 
-/-! ## 5. `CertiFri.Fri.scheduleValid` -/
+/-! ## 5. `Cryptix.CertiFRI.Fri.scheduleValid` -/
 
-/-- Unfolds `CertiFri.Fri.scheduleValid` into its three `Prop` conjuncts: per-round bounds
+/-- Unfolds `Cryptix.CertiFRI.Fri.scheduleValid` into its three `Prop` conjuncts: per-round bounds
 `1 ≤ a ≤ p.maxLogArity`, total reduction `arities.sum + p.logFinalHeight = logMaxHeight`, and
 every matrix height landing on a round boundary. -/
 theorem scheduleValid_iff (p : FriParams) (shape : Fri.ClaimShape) (arities : List Nat) :
@@ -775,7 +775,7 @@ def stepsMultiOk (maxLogArity : Nat) : CommitPhaseMultiStepList → Bool
       stepsMultiOk maxLogArity rest
 
 /-- `maxLogArity ∈ {1, 2, 3}`, one commit-phase step per commit round, valid per-step arity and
-sibling counts `2 ^ a - 1`, and step arities matching `CertiFri.foldSchedule`. -/
+sibling counts `2 ^ a - 1`, and step arities matching `Cryptix.CertiFRI.foldSchedule`. -/
 def foldScheduleOkMulti (logDegrees : NatList)
     (logBlowup logFinalPolyLen maxLogArity : Nat) (opening : StarkWire.FriProof) : Bool :=
   decide (1 ≤ maxLogArity ∧ maxLogArity ≤ 3) &&
@@ -888,7 +888,7 @@ theorem pcsFriVerify_shapeMulti {a : PcsArgs} (hacc : a.Accepts) (hnq : 0 < a.nu
   exact ⟨⟨hma1, hma3⟩, (PcsArgs.accepts_spec hacc).2.2.2.2.2.2,
     stepsMultiOk_of_pcsFriVerify hacc hnq, hc⟩
 
-/-- **`CertiFri.Fri.shapeOkMultiArity` at `Fri.scheduleOfShape` from an accepted `pcsFriVerify`
+/-- **`Cryptix.CertiFRI.Fri.shapeOkMultiArity` at `Fri.scheduleOfShape` from an accepted `pcsFriVerify`
 run**, parametric in `canonicalScheduleOk = true` and `claimsShapeOk = true`. -/
 theorem friShapeOkMultiArity_of_pcsArgs {a : PcsArgs} (hacc : a.Accepts)
     (hnq0 : 0 < a.numQueries) (hma1 : 1 ≤ a.maxLogArity)

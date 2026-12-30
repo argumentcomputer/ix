@@ -68,10 +68,10 @@ theorem ind_exprLvEq_of_paddr_load_obs {calls : List (Call F)} {t : Ix.Kernel.Ro
     {paddr : _root_.Address} {pInfoTy : KExpr} {cvM : ConstantVal .anon} {capsM : IndCaps .anon}
     (hfind : env.find? (Core.keyOf t paddr) = some (.indInfo cvM capsM))
     (hlps : cvM.levelParams = List.range cvM.levelParams.length)
-    (hobs : ∃ (h₁ h₂ : Heap F) (a_b : Bytes.Address) (ap ptr : SourceValue F)
+    (hobs : ∃ (h₁ h₂ : Heap F) (a_b : Address64) (ap ptr : SourceValue F)
       (cs₁ : List (Call F)) (nl ty_p np_v ni_v nc_v u_v blk_v idx_v : SourceValue F),
       (∀ cl ∈ cs₁, cl ∈ calls) ∧
-      Bytes.RepAddressRef addrTy h₁ a_b ap ∧
+      RepAddress64Ref addrTy h₁ a_b ap ∧
       ixAddr a_b = paddr ∧
       ObsFn W "Ingress::get_ci" [ap] h₁ ptr h₂ cs₁ ∧
       loadValue h₂ ptr = .ok (.construct kciEnum "Induct"
@@ -117,11 +117,11 @@ theorem ctor_exprLvEq_of_rules_ctor_load {calls : List (Call F)} {t : Ix.Kernel.
     (hfindM : env.find? (Core.keyOf t (Core.iprjAddr blk idx)) = some (.indInfo cvM capsM))
     (hfindC : env.find? (Core.keyOf t (Core.cprjAddr blk idx j)) = some (.ctorInfo cvC nPc nFj))
     (hlps : cvC.levelParams = List.range cvC.levelParams.length)
-    (hobs : ∃ (h₁ h₂ : Heap F) (b_b : Bytes.Address) (bp ptr : SourceValue F)
+    (hobs : ∃ (h₁ h₂ : Heap F) (b_b : Address64) (bp ptr : SourceValue F)
       (cs₁ : List (Call F)) (cnl cnp cnf : Nat)
       (xty xblk' xcidx xuns : SourceValue F),
       (∀ cl ∈ cs₁, cl ∈ calls) ∧
-      Bytes.RepAddressRef addrTy h₁ b_b bp ∧
+      RepAddress64Ref addrTy h₁ b_b bp ∧
       ixAddr b_b = blk ∧
       idx < 18446744069414584321 ∧ j < 18446744069414584321 ∧
       ObsFn W "Ingress::get_ci_cprj" [bp, .field (idx : F), .field (j : F)] h₁ ptr h₂ cs₁ ∧

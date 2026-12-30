@@ -46,12 +46,16 @@ def maxGrowth : Nat := 160
 
 /-- `Lir.Opt.maxLocalOptBlocks` (`Driver.lean` imports this file, so it cannot be used here;
 `Driver.lean` checks the two are equal). -/
-def maxFuncBlocks : Nat := 2500
+def maxFuncBlocks : Nat := 6000
 
 /-- `Lir.Opt.isTrivialStub` (same reason; `Driver.lean` checks the two agree). -/
 def trivialStub (F : Func) : Bool :=
   F.blocks.size == 0 || (F.blocks.size == 1 && F.blocks[0]!.body.isEmpty) ||
-  (F.params.isEmpty && F.blocks.size > 400)
+  (F.params.isEmpty && F.blocks.size > 1600 &&
+    !(List.range F.blocks.size).any fun b =>
+      match F.blocks[b]? with
+      | some blk => blk.term.edges.any fun e => decide (e.target ≤ b)
+      | none => false)
 
 /-! ## Renaming the copied region -/
 

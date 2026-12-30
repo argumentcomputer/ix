@@ -1,10 +1,10 @@
 import IxCCAiur.Compression.StarkWire
-import CertiFriP3.Wire
+import Cryptix.CertiFRI.P3.Wire
 
 /-! # Primitive readers of the two wire decoders (`WireBridge.Prim`)
 
 `StarkWire` reads a `ByteList` of natural numbers with readers returning monomorphic records
-`{ ok, val, rest }`; CertiFRI's `CertiFri.P3.Wire` reads a `List UInt8` with `Option`-valued
+`{ ok, val, rest }`; CertiFRI's `Cryptix.CertiFRI.P3.Wire` reads a `List UInt8` with `Option`-valued
 decoders. On the bytes `ofBytes bs` of a byte list `bs` the primitive readers of the two sides
 are the same function:
 
@@ -27,7 +27,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
 
 /-! ## Conversions -/
 

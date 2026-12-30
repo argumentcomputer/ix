@@ -987,7 +987,7 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
           locs := locs.set! j (some (.reg r))
           if o.kind == .use then
             match (← get).fixedUse[ix r]! with
-            | some w => if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {repr r}"
+            | some w => if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {gprName r}"
             | none => modify fun p => { p with fixedUse := p.fixedUse.set! (ix r) (some o.v) }
           else modify fun p => { p with blocked := p.blocked.set! (ix r) true }
           modify fun p => { p with fixedReg := p.fixedReg.set! (ix r) true }
@@ -1225,7 +1225,7 @@ private def isEntryPrefix (f : Func VReg) (preds : Array (List Label)) (b : Labe
   let mut cur := b
   for _ in [:4] do
     if cur == 0 then return true
-    if f.blocks[cur]!.body.any (fun | .call .. => true | _ => false) then return false
+    if f.blocks[cur]!.body.any (fun | .call .. | .externCall .. => true | _ => false) then return false
     match preds[cur]! with
     | [p] => cur := p
     | _ => return false
@@ -1250,7 +1250,7 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
     -- Check if `s` is an entry-prefix conditional header with no direct calls in `s`.
     let entryHeader := isEntryPrefix cfg.f cfg.g.preds fromBlock && !cfg.chaos.enabled &&
       block.term.edges.length ≥ 2 &&
-      !block.body.any (fun | .call .. => true | _ => false)
+      !block.body.any (fun | .call .. | .externCall .. => true | _ => false)
     let mut keepAbiParam : Std.HashMap VReg X86.GPR := {}
     if entryHeader then
       for ((p, a), pIdx) in (block.params.zip args).zipIdx do
@@ -1441,6 +1441,7 @@ private def allocBlock (b : Label) : M Unit := do
     let inst := block.body[i]
     let clob := match inst with
       | .call g .. => cfg.env.clobbers g
+      | .externCall .. => X86.SysV.callerSaved.toList
       | _ => []
     let isMove := match inst with | .move .. => true | _ => false
     locs := locs.push (← allocAt b i inst.operands clob isMove)

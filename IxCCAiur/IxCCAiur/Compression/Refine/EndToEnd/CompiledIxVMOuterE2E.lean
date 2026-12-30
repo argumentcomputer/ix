@@ -11,7 +11,7 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.CompiledLeaf
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 import IxCCAiur.PartitionCoherence
-import CertiFriProofs.P3.VerifyBytesPinnedMultiBaseTight
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedMultiBaseTight
 
 /-!
 # Full 3-Stage Compiled IxVM → Aggregation → Outer Compression / Shrinker E2E Soundness
@@ -116,24 +116,24 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch
    compactSingleOf decodeKey_encodeKey)
-open CertiFri.P3.ByteFaithful (ZkSingleAttempt)
-open CertiFri.P3.VerifyBytesPinnedImported (keyWith_eq_self)
+open Cryptix.CertiFRI.P3.ByteFaithful (ZkSingleAttempt)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedImported (keyWith_eq_self)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.OuterCompiled
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.MultiStarkRefinement (packDigest8 address_blake3Pure_size packDigest8_inj)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 addressV05_blake3Pure_size packDigest8V05_inj)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp callableIndexFast)
@@ -401,13 +401,13 @@ private theorem threeStageOuterSpec_withStmt_self {KO AttO : Type}
 /-- Constructive `ThreeStageOuterSpec` for a transparent outer STARK with imported fixed traces. -/
 noncomputable def outerTransparentImportedSpec (P : Profile) (kO : Key)
     (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
-    {verifyM : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {verifyM : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf P kO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
         ByteQueries.byteBatchQueries sysO.fri.numQueries P.bounds.shards) verifyM) :
     ThreeStageOuterSpec Digest
-      (Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest) where
+      (Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest) where
   setupO := keygenRoot sysO TO
   queryBoundSetupO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
   setupO_queryBound := queryBound_keygenRootComp .v6Batch sysO TO
@@ -435,13 +435,13 @@ noncomputable def outerTransparentImportedSpec (P : Profile) (kO : Key)
 noncomputable def outerTransparentNoFixedSpec (P : Profile) (kO : Key)
     (sysO : System Goldilocks Digest)
     {V : (DomainSep.KeyedInput → Digest) →
-      CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest → Bool}
-    {verifyM : CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest → Bool}
+    {verifyM : Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier V
       (ByteQueries.byteBatchQueries sysO.fri.numQueries P.bounds.shards) verifyM) :
     ThreeStageOuterSpec Unit
-      (CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest) where
+      (Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest) where
   setupO := .pure ()
   queryBoundSetupO := 0
   setupO_queryBound := queryBound_pure () 0
@@ -876,17 +876,17 @@ theorem outerVerify_sound_bits_124 {profile : String} {key claims proof fixed : 
   have hcases := outerPreset_cases hpre
   refine ⟨P, hP, hv, ?_⟩
   rcases hcase with hnf | ⟨T, hT, himp⟩
-  · obtain ⟨sys, hks, hw, _, _, hsysOk⟩ := CertiFri.P3.KeyChecked.keyChecksOneShardNoFixed_spec hnf
-    obtain ⟨_, hS1, _⟩ := CertiFri.P3.KeyChecked.oneShardSysOk_spec hsysOk
+  · obtain ⟨sys, hks, hw, _, _, hsysOk⟩ := Cryptix.CertiFRI.P3.KeyChecked.keyChecksOneShardNoFixed_spec hnf
+    obtain ⟨_, hS1, _⟩ := Cryptix.CertiFRI.P3.KeyChecked.oneShardSysOk_spec hsysOk
     obtain ⟨sys', hks', hs⟩ := outerSoundNoFixed_of_check hcases hd hnf
     rw [hks] at hks'; cases hks'
     refine Or.inr ⟨k, sys, hd, hks, hw, hS1, hs, ?_⟩
     intro verifyM _ A adv Q W _ _ output N SQ htb
     exact TightBound.prob_le_of_min_le htb (outerNoFixed_tightBound_bits_124 hS1 hks hw Q W)
   · obtain ⟨k', sys, hd', hks, hw, _, hFT, _, hsysOk⟩ :=
-      CertiFri.P3.KeyChecked.keyChecksOneShardImported_spec himp
+      Cryptix.CertiFRI.P3.KeyChecked.keyChecksOneShardImported_spec himp
     rw [hd] at hd'; cases hd'
-    obtain ⟨_, hS1, _⟩ := CertiFri.P3.KeyChecked.oneShardSysOk_spec hsysOk
+    obtain ⟨_, hS1, _⟩ := Cryptix.CertiFRI.P3.KeyChecked.oneShardSysOk_spec hsysOk
     obtain ⟨k'', sys', hd'', hks', hs⟩ := outerSoundImported_of_check hcases himp
     rw [hd] at hd''; cases hd''
     rw [hks] at hks'; cases hks'
@@ -905,6 +905,7 @@ private theorem sum_div_pow123_le_max_div_pow122 {wO wA : ℝ} :
         div_le_div_of_nonneg_right hm (by positivity)
     _ = (max wO wA) / (2 : ℝ) ^ 122 := by ring
 
+set_option maxRecDepth 4000 in
 /-- Arithmetic union bound combining 124-bit outer soundness with 123-bit inner PCD soundness. -/
 theorem outer124_add_aggr123_le {wO wA : ℝ} (hwO : 0 ≤ wO) (_hwA : 0 ≤ wA) :
     wO / 2 ^ 124 + wA / 2 ^ 123 ≤ (wO + wA) / 2 ^ 123 ∧
@@ -949,10 +950,10 @@ theorem outer_aggr_concrete_kappa_123 {p workTotal : ℝ} {d : ℕ} {κ : ℕ �
 
 /-- **Deterministic Outer-to-Inner Lenient Mirror Bridge:**
 Given `OuterMirrorLenientHolds pre` on an outer preamble carrying claims for `(a, b)` and known
-verifier claims `cb₀` (`cb₀.size < 2^35`, `packDigest8 (Address.blake3Pure cb₀) = b`), either:
+verifier claims `cb₀` (`cb₀.size < 2^35`, `packDigest8V05 (AddressV05.blake3Pure cb₀) = b`), either:
 1. the lenient recursive verifier mirror `Refine.Outer.verifyMultiStarkProofPureF` accepts
    `(kb, cb₀, pb)` at some `kb.size < 2^64`, `fuel`, and `(sd, cd)` matching `(a, b)`, OR
-2. a concrete 256-bit BLAKE3 collision `cb ≠ cb₀ ∧ Address.blake3Pure cb = Address.blake3Pure cb₀`
+2. a concrete 256-bit BLAKE3 collision `cb ≠ cb₀ ∧ AddressV05.blake3Pure cb = AddressV05.blake3Pure cb₀`
    occurred! -/
 theorem outerMirrorLenient_to_pureF_or_collision
     {pre : BatchPreamble Goldilocks Digest}
@@ -960,17 +961,17 @@ theorem outerMirrorLenient_to_pureF_or_collision
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) :=
   knownClaims_of_lenient (hMirror a b hclaims) cb₀ hcb₀ hb₀
 
 /-- **Fuel-parameterized mirror statement of `MultiStark::verify_multi_stark_proof`:**
@@ -980,9 +981,9 @@ def RecursionEntryMirrorF (fuel : Nat) (a b : Digest8) : Prop :=
   ∃ (kb cb : ByteArray) (sd cd : StarkWire.Digest32Words),
     kb.size < 2 ^ 64 ∧ cb.size < 2 ^ 64 ∧
     StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) = sd ∧
-    packDigest8 (_root_.Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+    packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
     StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes cb.data.toList)) = cd ∧
-    packDigest8 (_root_.Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
+    packDigest8V05 (_root_.AddressV05.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
     (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (WireBridge.ofBytes cb.data.toList)).ok = 1 ∧
     (Refine.SysDes.readClaimsLax (WireBridge.ofBytes cb.data.toList)).rest = .nil ∧
@@ -1002,30 +1003,30 @@ theorem recursionEntryMirrorF_to_lenient {fuel : Nat} {a b : Digest8}
     ⟨fuel, pb, hp⟩⟩
 
 /-- **Fuel-preserving known-claims dichotomy:** given `RecursionEntryMirrorF fuel a b` and known
-verifier claims `cb₀` (`cb₀.size < 2 ^ 35`, `packDigest8 (Address.blake3Pure cb₀) = b`), preserves
+verifier claims `cb₀` (`cb₀.size < 2 ^ 35`, `packDigest8V05 (AddressV05.blake3Pure cb₀) = b`), preserves
 the concrete execution fuel `fuel` or exhibits a target-scoped 256-bit BLAKE3 collision against
 `cb₀`. -/
 theorem knownClaims_of_lenientF {fuel : Nat} {a b : Digest8}
     (h : RecursionEntryMirrorF fuel a b)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) := by
   obtain ⟨kb, cb, sd, cd, hkb64, -, -, hka, hsda, -, hcbB, hcdb, -, -, -, hacc⟩ := h
   by_cases heq : cb = cb₀
   · subst heq
     obtain ⟨pb, hp⟩ := hacc hcb₀
     exact .inl ⟨kb, pb, sd, cd, hkb64, hka, hsda, hcdb, hp⟩
   · refine .inr ⟨cb, heq, ?_⟩
-    exact packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀)
+    exact packDigest8V05_inj (addressV05_blake3Pure_size cb) (addressV05_blake3Pure_size cb₀)
       (hcbB.trans hb₀.symm)
 
 /-- **Fuel-parameterized outer preamble mirror predicate (`OuterMirrorLenientFHolds fuel pre`):**
@@ -1050,17 +1051,17 @@ theorem outerMirrorLenientF_to_pureF_or_collision
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b) :
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b) :
     (∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧ digest8OfWords sd = a ∧
       digest8OfWords cd = b ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) :=
   knownClaims_of_lenientF (hMirror a b hclaims) cb₀ hcb₀ hb₀
 
 /-- **Fuel-64 + `VerifierEntries.streamsFit` Upgrade to CertiFRI's Weak Pinned Verifier:**
@@ -1091,8 +1092,8 @@ theorem verifyMultiStarkProofPureF_to_pinnedWeak
     (hwt : WireBridge.keyRowWeightsMirrorOk k = true)
     (hbounds : FixedTables.programKeyBoundsOk kb = true) :
     Pinned.verifyBatchBytesPinnedWeak kb cb₀ pb = true ∧
-      packDigest8 (_root_.Address.blake3Pure kb) = digest8OfWords sd ∧
-      packDigest8 (_root_.Address.blake3Pure cb₀) = digest8OfWords cd := by
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = digest8OfWords sd ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = digest8OfWords cd := by
   obtain ⟨hsd, hcd, hcore⟩ := verifyMultiStarkProofWithFloorF_eq_one_iff.mp hPureF
   have hcore64 :
       Refine.Lenient.verifyBatchBytesCoreF 64 1
@@ -1169,11 +1170,11 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b)
     (isOuterHop : Bool := false)
     (hfuel : isOuterHop = false → fuel ≤ 64)
     (hClose : ∀ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = a →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -1193,10 +1194,10 @@ theorem outerMirrorLenient_to_pinnedWeak_of_fuel64
           WireBridge.keyRowWeightsMirrorOk k = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧
       NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) := by
   rcases outerMirrorLenientF_to_pureF_or_collision hMirror hclaims cb₀ hcb₀ hb₀ with
     ⟨kb, pb, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
   · have hC := hClose kb pb sd cd hpa hPureF
@@ -1225,7 +1226,7 @@ theorem outerLink_fixedTraceOk_of_check
   have hdecK : decodeKey (encodeKey key) = some key :=
     decodeKey_encodeKey key (Key.wireOk_spec hw) hck
   obtain ⟨k', sys', hd', hs', _, _, hFT, _, _⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksOneShardImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksOneShardImported_spec hkc
   rw [hdecK] at hd'; cases hd'
   rw [hsys] at hs'; cases hs'
   exact ⟨hS1, hFT⟩
@@ -1359,7 +1360,7 @@ private theorem threeStageJoint_bounds
 private abbrev OuterTransparent124BoundFor (Pf : Profile) (keyO : Key)
     (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
     (OuterStmt : BatchPreamble Goldilocks Digest → Prop)
-    (verifyM : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    (verifyM : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool) : Prop :=
   let N := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
   let NT := fixedRootQueries GoldilocksExt3.starkModel sysO TO
@@ -1403,7 +1404,7 @@ private theorem outerTransparent124Bound_of_tight
     {S₁ S₂ : BatchPreamble Goldilocks Digest → Prop}
     (hS1 : Pf.bounds.shards = 1) (hsysO : keyO.toSystem = some sysO)
     (hwO : keyO.wireOk = true) (hFT : fixedTraceOk sysO TO = true)
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1564,7 +1565,7 @@ private abbrev TwoKeyInnerPcdStep
 private abbrev ThreeStageT124Step
     (Pf : Profile) (keyO : Key) (sysO : System Goldilocks Digest) (TO : FixedTrace Goldilocks)
     (OuterStmt : BatchPreamble Goldilocks Digest → Prop)
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1652,7 +1653,7 @@ private abbrev ThreeStageZkStep
 private theorem threeStage_transparent124_step
     {Pf : Profile} {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     {OuterStmt : BatchPreamble Goldilocks Digest → Prop}
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1793,7 +1794,7 @@ private theorem threeStage_transparent124_of_compiledAggrPcd
         TwoKeyInnerPcdStep kA TA sysA kV sysV TV R Class κ
           (CompiledAggrClauses sem batchClaim sourceA entryA kA kV execChildren LeafValid (Accepts R.verifier) R.Good R.children)
           InnerFails) :
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1864,7 +1865,7 @@ private theorem threeStage_transparent124_of_handwrittenPcd
       fun rel R Class κ =>
         TwoKeyInnerPcdStep kA TA sysA kV sysV TV R Class κ
           (HandwrittenAggrClauses kA kV rel (Accepts R.verifier) R.Good R.children) InnerFails) :
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2034,11 +2035,11 @@ theorem compiled_ixvm_outer_raw_imported_vset_e2e_bits_123_strict_withCap
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -2057,7 +2058,7 @@ theorem compiled_ixvm_outer_raw_imported_vset_e2e_bits_123_strict_withCap
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf P kO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2252,11 +2253,11 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -2275,7 +2276,7 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap :
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2368,7 +2369,7 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap :
 /-- **Concrete-`κ` + Fixed-Budget (`2^60` / `2^80`) Closed Transparent Outer E2E (`rowCap ≤ 2^39`).** -/
 theorem compiled_ixvm_outer_compact_vset_concrete_kappa_123_strict_withCap :
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2528,11 +2529,11 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -2551,7 +2552,7 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -2740,11 +2741,11 @@ theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_withCap :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -3013,11 +3014,11 @@ theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -3230,7 +3231,7 @@ theorem compiled_ixvm_outer_compact_canonical_vset_bits_123_strict_withCap
              ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)) ∧
            _root_.Aggr.AggrNodeHolds sem
              ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -3553,7 +3554,7 @@ private theorem outerTiling2_pinnedVk_wire_fixedTraceOk
     split at hP <;> simp at hP
     all_goals subst hP; rfl
   have hFT : fixedTraceOk sysO TO = true := by
-    simpa [CertiFri.P3.KeyChecked.fixedTraceOk_eq] using hTO
+    simpa [Cryptix.CertiFRI.P3.KeyChecked.fixedTraceOk_eq] using hTO
   exact ⟨hS1, hwO, hFT⟩
 
 /-- **Polymorphic `LeanTiling2V1` Outer-to-Inner Mirror Adapter (`OuterTiling2SingleMirrorBridge`):**
@@ -3609,11 +3610,11 @@ theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
     (hclaims : batchClaimsFp pre =
       [(1 : Fp) :: (recursionEntryIndex : Fp) :: (List.ofFn a ++ List.ofFn b)])
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b)
     (isOuterHop : Bool := false)
     (hfuel : isOuterHop = false → fuel ≤ 64)
     (hClose : ∀ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = a →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -3633,10 +3634,10 @@ theorem outerTiling2SingleMirrorBridge_to_pinnedWeak_of_fuel64
           WireBridge.keyRowWeightsMirrorOk k = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧
       NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) :=
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) :=
   outerMirrorLenient_to_pinnedWeak_of_fuel64 (hHop pre hSrc) hclaims cb₀ hcb₀ hb₀ isOuterHop hfuel hClose
 
 
@@ -3740,7 +3741,7 @@ theorem compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap
           let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
           ((∃ T k sys, fixedTraceOfBytes fixed = some T ∧ decodeKey vkBytes = some k ∧
               k.toSystem = some sys ∧ OuterSoundImportedBits124 P vkBytes k sys T ∧
-              ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+              ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
                     OracleComp ByteAns Bool)
                 (hvO : ComputesByteVerifier (fixedSingleCheckOf P k sys T)
                   (fixedRootQueries GoldilocksExt3.starkModel sys T +
@@ -3821,7 +3822,7 @@ theorem compiled_ixvm_ep1_balanced_outer_e2e_bits_123_strict_withCap
                       p ≤ max workO workI / 2 ^ 122 + ∑ k : Fin d, κ k Q_in) ∨
            (∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
               OuterSoundNoFixedBits124 P vkBytes k sys ∧
-              ∃ (vO : CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+              ∃ (vO : Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
                     OracleComp ByteAns Bool)
                 (hvO : ComputesByteVerifier (fun G a => P.singleCheckOf G k sys a.claims a.proof)
                   (ByteQueries.byteBatchQueries sys.fri.numQueries P.bounds.shards) vO)
@@ -4007,7 +4008,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_outer_vset_e2e_bits_123_strict
             IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
             ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
             (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-            ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+            ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
                   OracleComp ByteAns Bool)
               (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
                 (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -4128,7 +4129,7 @@ theorem compiled_ixvm_ep1_balanced_strict_tiling2_mixed_outer_vset_e2e_bits_123_
             IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
             ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
             (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-            ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+            ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
                   OracleComp ByteAns Bool)
               (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
                 (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -4309,7 +4310,7 @@ theorem compiled_ixvm_tiling2_single_outer_vset_e2e_bits_123_strict_withCap
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -4483,7 +4484,7 @@ theorem compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_wit
       IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
       ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
       (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-      ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
             OracleComp ByteAns Bool)
         (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
           (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -4571,7 +4572,7 @@ theorem compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_wit
     outerVerify_tiling2Single_sound_of_outerVerify LO hacc hkO hdecO hsysO hfixedO
   rcases hcase with hnf | ⟨T', hT', himp⟩
   · exfalso
-    obtain ⟨sys', hsys', -, -, hnone, -⟩ := CertiFri.P3.KeyChecked.keyChecksOneShardNoFixed_spec hnf
+    obtain ⟨sys', hsys', -, -, hnone, -⟩ := Cryptix.CertiFRI.P3.KeyChecked.keyChecksOneShardNoFixed_spec hnf
     cases hsysO.symm.trans hsys'
     have h0 : (sysO.preprocessedIndices.getD 0 none).isSome = true := LO.packedFixed.hasFixed
     cases hidx : sysO.preprocessedIndices[0]? with
@@ -4583,7 +4584,7 @@ theorem compiled_ixvm_tiling2_single_of_outerVerify_vset_e2e_bits_123_strict_wit
   · rw [hfixedO] at hT'
     cases hT'
     obtain ⟨k', sys', hd', hs', hwO, _, hFT, _, _⟩ :=
-      CertiFri.P3.KeyChecked.keyChecksOneShardImported_spec himp
+      Cryptix.CertiFRI.P3.KeyChecked.keyChecksOneShardImported_spec himp
     rw [hdecO] at hd'
     cases hd'
     rw [hsysO] at hs'
@@ -4682,7 +4683,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_outer_vset_e2e_bits_123_strict_withCa
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -4860,7 +4861,7 @@ theorem compiled_ixvm_tiling2_mixed_guarded_outer_vset_e2e_bits_123_strict_withC
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -4950,7 +4951,7 @@ theorem compiled_ixvm_tiling2_mixed_guarded_outer_vset_e2e_bits_123_strict_withC
   cases hs'
   have hS1 : Pf.bounds.shards = 1 := outerProfile_shards_eq_one hP
   have hFT : fixedTraceOk sysO TO = true := by
-    simpa [CertiFri.P3.KeyChecked.fixedTraceOk_eq] using hTO
+    simpa [Cryptix.CertiFRI.P3.KeyChecked.fixedTraceOk_eq] using hTO
   obtain ⟨vO, hvO, htb⟩ :=
     outerVerify_tiling2Mixed_sound_of_outerCompact hP hpre LO hdecO hsysO hkO hTO hRootO
   have hOuter124 := outerTransparent124Bound_of_tight hS1 hsysO hwO hFT hvO htb (fun _ h => h)
@@ -5144,7 +5145,7 @@ theorem compiledLeafClaimWords_to_claimFp (verifyIdx : Nat) (claimDigest : _root
 theorem compiledLeafClaimWords_to_claimsFor
     {cfg : CompiledLeaf.CompiledLeafConfig} {claimDigest : _root_.Address} {claimsBytes : ByteArray}
     (hIdx : cfg.verifyIdx < 2 ^ 64)
-    (hWire : CertiFri.P3.Wire.decodeClaims claimsBytes =
+    (hWire : Cryptix.CertiFRI.P3.Wire.decodeClaims claimsBytes =
       some #[CompiledLeaf.compiledLeafClaimWords cfg.verifyIdx claimDigest]) :
     ClaimsFor cfg.verifyIdx (IxVM.Refinement.packDigest claimDigest) claimsBytes :=
   ⟨CompiledLeaf.compiledLeafClaimWords cfg.verifyIdx claimDigest, hWire,
@@ -5170,7 +5171,7 @@ theorem compiledLeafAccepted_vs_compiledIxVM
       ∃ claimsBytes proofBytes : ByteArray,
         ClaimsFor cfg.verifyIdx (IxVM.Refinement.packDigest claimDigest) claimsBytes ∧
         Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes = true ∧
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true := by
   obtain ⟨vkBytes, claimsBytes, proofBytes, hVkMatch, hClMatch, hVerify⟩ := hAcc
   by_cases heq : vkBytes = vkV
@@ -5179,11 +5180,11 @@ theorem compiledLeafAccepted_vs_compiledIxVM
       compiledLeafClaimWords_to_claimsFor hIdx
         (Ix.Cert.MultiStark.decodeClaims_ok_implies_wire claimsBytes _ hClMatch),
       hVerify, ?_⟩
-    exact (hCong CertiFri.P3.Encoding.keyedDigest claimsBytes
+    exact (hCong Cryptix.CertiFRI.P3.Encoding.keyedDigest claimsBytes
       (Pinned.proofMessagesBytes proofBytes) proofBytes).symm.trans
       (Pinned.verifyBatchBytes_pinnedOf hdecV hStage1 hVerify)
   · refine Or.inl ⟨vkBytes, vkBytes, by simp, vkV, by simp, heq, ?_⟩
-    exact hVkMatch.trans hVkPin
+    exact congrArg CompiledLeaf.packDigest8F (hVkMatch.trans hVkPin)
 
 /-- Direct driver-certified (`strictOk`) `CompiledLeafAccepted` → `IxVMVSetLeafConclusion` bridge
 (parametric `rowCap`). -/
@@ -5249,7 +5250,7 @@ theorem compiledLeafAccepted_sound_driver_strict_withCap
     (hAcc : CompiledLeaf.CompiledLeafAccepted cfg claimDigest)
     (hBatchRest : ∀ (claimsBytes proofBytes : ByteArray),
       ClaimsFor idxV (IxVM.Refinement.packDigest claimDigest) claimsBytes →
-      (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+      (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true →
       Pinned.batchPolicyOkWithCap rowCap kV (Pinned.proofMessagesBytes proofBytes) proofBytes = true ∧
       BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysV
@@ -5281,13 +5282,13 @@ theorem compiledLeafAccepted_sound_driver_strict_withCap
   have eV : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
   subst sysV'
   obtain ⟨k', sys', hd', hs', hWire, hckV, -, -, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hchkV
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hchkV
   have hkEq' : k' = kV := Option.some.inj (hd'.symm.trans hdecV)
   subst k'
   have hsysEq' : sys' = sysV := Option.some.inj (hs'.symm.trans hsV)
   subst sys'
   have hAdm : sysV.admissible = true :=
-    (CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk).2.2.1
+    (Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk).2.2.1
   have hKeyEq : keyWith kV (FixedKeygen.fixedRoot sysV TV) = kV :=
     keyWith_eq_self hPreRoot
   have hTmpl : (keyWith kV default).check = true := by
@@ -5304,7 +5305,7 @@ theorem compiledLeafAccepted_sound_driver_strict_withCap
           (IxVM.Refinement.packDigest claimDigest)
           (claimsBytes, Pinned.proofMessagesBytes proofBytes, proofBytes) := by
       refine ⟨hsV, hPreRoot, hWire, hTmpl, hAdm, ?_, hPol, hCl, hStmt⟩
-      exact ⟨CertiFri.P3.Encoding.keyedDigest,
+      exact ⟨Cryptix.CertiFRI.P3.Encoding.keyedDigest,
         (FixedKeygen.fixedRoot sysV TV), by
           have hKeyEq : keyWith kV (FixedKeygen.fixedRoot sysV TV) = kV :=
             keyWith_eq_self hPreRoot
@@ -5506,7 +5507,7 @@ theorem compiled_ixvm_outer_compact_compiledLeaf_vset_e2e_bits_123_strict_withCa
             _root_.Aggr.AggrDerivation19 semLeaf batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds semLeaf (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -5626,7 +5627,7 @@ theorem compiledLeaf_pinnedAggrTree_sharded_model_topoOrdered (W : Type u) [Ix.K
     {batchClaim : Nat → ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) → (EvalAssumption → Prop) → Prop}
     {mode : ValidatorMode _root_.Address} (hDis : mode.isBindingDischarged = true)
-    {b : _root_.Address} (hbSize : b.hash.size = 32) {assumed : Bool} {V : IxVM.Refinement.View}
+    {b : _root_.Address} (hbSize : b.hash.size = 64) {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List CompiledLeaf.CompiledShardEntry} {S : _root_.Address → Prop}
     (hLeaf : CompiledLeaf.CompiledLeafSound cfg RunOk Verdict)
     (hPart : CompiledLeaf.CompiledClosedPartition cfg b assumed V entries)
@@ -5638,11 +5639,11 @@ theorem compiledLeaf_pinnedAggrTree_sharded_model_topoOrdered (W : Type u) [Ix.K
       IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true →
       ∃ t, IxCCAiur.IxVM.PartitionGlue.RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : CompiledLeaf.CompiledShardEntry)
-      (p : IxCCAiur.IxVM.VerifyParams) (seeds : List IxCCAiur.IxVM.Wire.DigestWords),
+      (p : IxCCAiur.IxVM.VerifyParams) (seeds : List IxCCAiur.IxVM.Wire.Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       IxCCAiur.IxVM.PartitionGlue.shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ IxCCAiur.IxVM.WireLift.addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : CompiledLeaf.CompiledShardEntry)
       (p : IxCCAiur.IxVM.VerifyParams) (s : _root_.Address)
       (raw : IxCCAiur.IxVM.Wire.ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
@@ -5650,7 +5651,7 @@ theorem compiledLeaf_pinnedAggrTree_sharded_model_topoOrdered (W : Type u) [Ix.K
       IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p →
       (let d := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (IxCCAiur.IxVM.WireLift.digestWordsOfAddress s) = some raw →
+      p.index.readConst (IxCCAiur.IxVM.WireLift.addr64OfAddress s) = some raw →
       Ixon.deConstantExact (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -5830,7 +5831,7 @@ theorem compiled_ixvm_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2e_bi
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -5993,7 +5994,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -6148,7 +6149,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -6874,7 +6875,7 @@ theorem compiled_ixvm_outer_compact_aggr_catalog_vset_e2e_bits_123_strict_withCa
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -7032,7 +7033,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_s
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -7178,7 +7179,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_st
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -7784,7 +7785,7 @@ theorem outerZkPinnedVk_facts
     outerVerify_zk_sound_pinnedVk_bits_123_7 hacc hkO hdecO hsysO hTO hRootO
   rw [hP] at hP2; cases hP2
   have hdecEnc : decodeZkKey (encodeZkKey keyO) = some keyO :=
-    CertiFri.P3.VerifyBytesZkSingleImported.decodeZkKey_encodeZkKey_of_fixedRoot hwO hrwO hmlO hckO hRootO
+    Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.decodeZkKey_encodeZkKey_of_fixedRoot hwO hrwO hmlO hckO hRootO
   have hchkEnc : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true := by
     unfold Profile.zkKeyChecksSingleImported ZkKeyChecks.keyOk at hchkVk ⊢
     rw [hdecO] at hchkVk
@@ -8907,11 +8908,11 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
     (hRargs : R.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
     (hclaims : batchClaimsFp pre = requestClaimRows base.S base.idOf R.root)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
-    (hb₀ : packDigest8 (_root_.Address.blake3Pure cb₀) = b)
+    (hb₀ : packDigest8V05 (_root_.AddressV05.blake3Pure cb₀) = b)
     (isOuterHop : Bool := false)
     (hfuel : isOuterHop = false → fuel ≤ 64)
     (hClose : ∀ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
-      packDigest8 (_root_.Address.blake3Pure kb) = a →
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a →
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
@@ -8931,10 +8932,10 @@ theorem outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
           WireBridge.keyRowWeightsMirrorOk k = true ∧
           FixedTables.programKeyBoundsOk kb = true) :
     (∃ (kb pb : ByteArray),
-      packDigest8 (_root_.Address.blake3Pure kb) = a ∧
+      packDigest8V05 (_root_.AddressV05.blake3Pure kb) = a ∧
       NarrowHopVerifierAccepted isOuterHop kb cb₀ pb) ∨
     (∃ cb : ByteArray, cb ≠ cb₀ ∧
-      _root_.Address.blake3Pure cb = _root_.Address.blake3Pure cb₀) := by
+      _root_.AddressV05.blake3Pure cb = _root_.AddressV05.blake3Pure cb₀) := by
   rcases knownClaims_of_lenientF (hMirror a b R hRname hRargs hclaims) cb₀ hcb₀ hb₀ with
     ⟨kb, pb, sd, cd, _, hpa, _, _, hPureF⟩ | hCol
   · have hC := hClose kb pb sd cd hpa hPureF
@@ -9148,11 +9149,11 @@ theorem outerVerify_narrowPinned_tiling2Single_obs_sound_bits_124
             (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
   intro N NT
   obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
-    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+    Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk
   have hplainC := hpl rfl
   have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
     VerifyBytesPinnedImported.keyWith_eq_self hroot
@@ -9272,11 +9273,11 @@ theorem outerVerify_narrowPinned_tiling2Mixed_obs_sound_bits_124
             (((NT + Q) + (NT + N) + W : ℕ) : ℝ) / 2 ^ 124 := by
   intro N NT
   obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   obtain ⟨-, hfri, hadm, hpinOk, hmainOk, -, hpl⟩ :=
-    CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+    Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk
   have hplainC := hpl rfl
   have hkd : keyWith key (FixedKeygen.fixedRoot sys T) = key :=
     VerifyBytesPinnedImported.keyWith_eq_self hroot
@@ -9471,7 +9472,7 @@ theorem compiled_ixvm_tiling2_single_narrow_constructive_outer_vset_e2e_bits_123
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -9657,7 +9658,7 @@ theorem compiled_ixvm_tiling2_mixed_strict_narrow_constructive_outer_vset_e2e_bi
     IxVMKeyPinFacts certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -10215,11 +10216,11 @@ theorem compiled_ixvm_outer_raw_imported_vset_e2e_bits_123_strict_withCap_fused
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -10238,7 +10239,7 @@ theorem compiled_ixvm_outer_raw_imported_vset_e2e_bits_123_strict_withCap_fused
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf P kO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -10421,11 +10422,11 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap_fused
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -10444,7 +10445,7 @@ theorem compiled_ixvm_outer_compact_vset_e2e_bits_123_strict_withCap_fused
             _root_.Aggr.AggrDerivation19 sem batchClaim
               (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
             _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -10629,11 +10630,11 @@ theorem compiled_ixvm_outer_zk_vset_e2e_bits_123_strict_withCap_fused
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -10845,7 +10846,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_full_vset_e2e_bits_123_with
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -10926,7 +10927,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_full_vset_e2e_bits_123_withC
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11010,7 +11011,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11096,7 +11097,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11182,7 +11183,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_w
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11268,7 +11269,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_wi
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11353,7 +11354,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_dynamicLink_e2e_bits_123_wi
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11439,7 +11440,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_dynamicLink_e2e_bits_123_wit
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11525,7 +11526,7 @@ theorem compiled_ixvm_outer_compact_handwritten_aggr_linkedCheckEnv_e2e_bits_123
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -11612,7 +11613,7 @@ theorem compiled_ixvm_outer_compact_fixed_ixvm_aggr_linkedCheckEnv_e2e_bits_123_
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool)
       (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
         (fixedRootQueries GoldilocksExt3.starkModel sysO TO +

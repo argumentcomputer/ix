@@ -1,6 +1,6 @@
 import Ix.Aiur.Parameters
-import CertiFri.MultiArity
-import CertiFri.TensorBatching
+import Cryptix.CertiFRI.MultiArity
+import Cryptix.CertiFRI.TensorBatching
 import Ix.Cert.Security.SecurityAudit
 
 /-! # Release `0.5` Shipped-Parameter & Shape-Ceiling Bridge (`Ix.Cert.Security.ParamBridge`)
@@ -12,13 +12,13 @@ formally proved soundness theorems:
    (`lean_mirror_matches` for inner `v6` defaults and security floors) and
    `crates/stark-shrinker/tests/param_mirror.rs` (`ep1_lean_mirror_matches_all_shipped_profiles`
    for all three shipped Endpoint 1 `OuterFriParams` profiles + `STAGE_1_PINNING_V6 = 1`).
-2. **`Ix.Aiur.Parameters` ↔ `CertiFri.FriParams`**: proved by definitional equality (`rfl`) below
+2. **`Ix.Aiur.Parameters` ↔ `Cryptix.CertiFRI.FriParams`**: proved by definitional equality (`rfl`) below
    via `toCertiFriParams` for:
    - Inner `v6` default (`defaultCommitmentParameters`, `defaultFriParameters`) → exact hypotheses
      of `CertiFri`'s `v6` binary pinned classical ROM and 64-bit QROM theorems;
-   - Endpoint 1 `balanced` (`ep1Balanced*`) = `CertiFri.FriParams.compact400KBBalanced` (`rfl`);
-   - Endpoint 1 `compact` (`ep1Compact*`) = `CertiFri.FriParams.ultraCompact400KBZk` (`rfl`);
-   - Endpoint 1 `fast` (`ep1Fast*`) = `CertiFri.FriParams.compact400KBFast` (`rfl`).
+   - Endpoint 1 `balanced` (`ep1Balanced*`) = `Cryptix.CertiFRI.FriParams.compact400KBBalanced` (`rfl`);
+   - Endpoint 1 `compact` (`ep1Compact*`) = `Cryptix.CertiFRI.FriParams.ultraCompact400KBZk` (`rfl`);
+   - Endpoint 1 `fast` (`ep1Fast*`) = `Cryptix.CertiFRI.FriParams.compact400KBFast` (`rfl`).
 3. **Production-Key Shape-Ceiling Bridge (`IxVm2p23_*ShShape`, `IxVmC2p23_*ShShape`)**: ties
    `InnerV6ShapeCeiling` definitionally (`rfl`) to `IxVm2p23_{64,4096}ShShape` and
    `IxVmC2p23_{64,4096}ShShape` in `Ix.Cert.Security.SecurityAudit`, and provides the pure
@@ -33,16 +33,16 @@ Every theorem below depends on zero custom axioms (pure `rfl` / kernel `decide`)
 
 namespace Ix.Cert.Security.ParamBridge
 
-open CertiFri CertiFri.Fri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Ix.Cert.Security
 
-/-! ## 1. Machine-Checked `Ix.Aiur.Parameters` ↔ `CertiFri.FriParams` Conversion -/
+/-! ## 1. Machine-Checked `Ix.Aiur.Parameters` ↔ `Cryptix.CertiFRI.FriParams` Conversion -/
 
 /-- Canonical projection from Ix's mirrored `Aiur.CommitmentParameters` + `Aiur.FriParameters`
-to `CertiFri.FriParams`. `capHeight` is checked separately to be `0` (matching CertiFRI's
+to `Cryptix.CertiFRI.FriParams`. `capHeight` is checked separately to be `0` (matching CertiFRI's
 single-root Merkle commitment scheme). -/
 def toCertiFriParams (cp : Aiur.CommitmentParameters) (fp : Aiur.FriParameters) :
-    CertiFri.FriParams where
+    Cryptix.CertiFRI.FriParams where
   logBlowup := cp.logBlowup
   logFinalPolyLen := fp.logFinalPolyLen
   maxLogArity := fp.maxLogArity
@@ -50,10 +50,10 @@ def toCertiFriParams (cp : Aiur.CommitmentParameters) (fp : Aiur.FriParameters) 
   commitPowBits := fp.commitProofOfWorkBits
   queryPowBits := fp.queryProofOfWorkBits
 
-/-- Exact `CertiFri.FriParams` value of shipped inner `v6` defaults
+/-- Exact `Cryptix.CertiFRI.FriParams` value of shipped inner `v6` defaults
 (`logBlowup = 2, logFinalPolyLen = 0, maxLogArity = 1, numQueries = 128, commitPowBits = 0,
 queryPowBits = 20`). -/
-def innerDefaultCertiFriParams : CertiFri.FriParams where
+def innerDefaultCertiFriParams : Cryptix.CertiFRI.FriParams where
   logBlowup := 2
   logFinalPolyLen := 0
   maxLogArity := 1
@@ -95,10 +95,10 @@ theorem innerDefault_eq_v6Johnson :
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `balanced` profile
 (`OuterFriParams::COMPACT_400KB_BALANCED` / `AIUR_DEFAULT_PARAMS`) equals
-`CertiFri.FriParams.compact400KBBalanced`. -/
+`Cryptix.CertiFRI.FriParams.compact400KBBalanced`. -/
 theorem ep1Balanced_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1BalancedCommitmentParameters Aiur.ep1BalancedFriParameters =
-      CertiFri.FriParams.compact400KBBalanced := rfl
+      Cryptix.CertiFRI.FriParams.compact400KBBalanced := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `balanced` `capHeight = 0`. -/
 theorem ep1Balanced_capHeight_eq :
@@ -106,10 +106,10 @@ theorem ep1Balanced_capHeight_eq :
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `compact` profile
 (`OuterFriParams::ULTRA_COMPACT_400KB_ZK` / `AIUR_COMPACT_PARAMS`) equals
-`CertiFri.FriParams.ultraCompact400KBZk`. -/
+`Cryptix.CertiFRI.FriParams.ultraCompact400KBZk`. -/
 theorem ep1Compact_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1CompactCommitmentParameters Aiur.ep1CompactFriParameters =
-      CertiFri.FriParams.ultraCompact400KBZk := rfl
+      Cryptix.CertiFRI.FriParams.ultraCompact400KBZk := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `compact` `capHeight = 0`. -/
 theorem ep1Compact_capHeight_eq :
@@ -117,11 +117,11 @@ theorem ep1Compact_capHeight_eq :
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `fast` profile
 (`OuterFriParams::COMPACT_400KB_FAST` / `AIUR_FAST_PARAMS`) equals
-`CertiFri.FriParams.compact400KBFast` (`logBlowup = 4`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
+`Cryptix.CertiFRI.FriParams.compact400KBFast` (`logBlowup = 4`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
 `numQueries = 62`, `commitPowBits = 0`, `queryPowBits = 24`). -/
 theorem ep1Fast_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1FastCommitmentParameters Aiur.ep1FastFriParameters =
-      CertiFri.FriParams.compact400KBFast := rfl
+      Cryptix.CertiFRI.FriParams.compact400KBFast := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `fast` `capHeight = 0`. -/
 theorem ep1Fast_capHeight_eq :
@@ -129,24 +129,24 @@ theorem ep1Fast_capHeight_eq :
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `balanced-lb5` profile
 (`OuterFriParams::COMPACT_400KB_BALANCED_LB5` / `AIUR_LB5_DEFAULT_PARAMS`) equals
-`CertiFri.FriParams.compact400KBBalancedLb5`. -/
+`Cryptix.CertiFRI.FriParams.compact400KBBalancedLb5`. -/
 theorem ep1BalancedLb5_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1BalancedLb5CommitmentParameters Aiur.ep1BalancedLb5FriParameters =
-      CertiFri.FriParams.compact400KBBalancedLb5 := rfl
+      Cryptix.CertiFRI.FriParams.compact400KBBalancedLb5 := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `compact-lb5` profile
 (`OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5` / `AIUR_LB5_COMPACT_PARAMS`) equals
-`CertiFri.FriParams.ultraCompact400KBZkLb5`. -/
+`Cryptix.CertiFRI.FriParams.ultraCompact400KBZkLb5`. -/
 theorem ep1CompactLb5_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1CompactLb5CommitmentParameters Aiur.ep1CompactLb5FriParameters =
-      CertiFri.FriParams.ultraCompact400KBZkLb5 := rfl
+      Cryptix.CertiFRI.FriParams.ultraCompact400KBZkLb5 := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `fast-lb5` profile
 (`OuterFriParams::COMPACT_400KB_FAST_LB5` / `AIUR_LB5_FAST_PARAMS`) equals
-`CertiFri.FriParams.compact400KBFastLb5`. -/
+`Cryptix.CertiFRI.FriParams.compact400KBFastLb5`. -/
 theorem ep1FastLb5_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1FastLb5CommitmentParameters Aiur.ep1FastLb5FriParameters =
-      CertiFri.FriParams.compact400KBFastLb5 := rfl
+      Cryptix.CertiFRI.FriParams.compact400KBFastLb5 := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `balanced` parameters and
 `ep1Stage1PinningV6` satisfy `Release05Ep1BalancedProfile` directly. -/
@@ -354,7 +354,7 @@ def circuitQuotientChunks (maxDegree : Nat) : Nat :=
   2 ^ (if n = 0 then 0 else n.log2 + 1)
 
 /-- Number of LogUp constraint groups for `lookups` with `groupSize`, matching
-`CertiFri.Stark.lookupGroups`. -/
+`Cryptix.CertiFRI.Stark.lookupGroups`. -/
 def circuitLookupGroups (lookups groupSize : Nat) : Nat :=
   let gs := max groupSize 1
   max ((lookups + (gs - 1)) / gs) 1
@@ -363,7 +363,7 @@ def circuitLookupGroups (lookups groupSize : Nat) : Nat :=
 claims/messages headroom (`rowItemBound B = shards * claimsPerShard + lookupRows + messages`).
 `maxZ` and `cosetBound` are evaluated at the full-cap decoded system degree
 `sysMaxLogDegree = max maxLogDegree (32 - key.logBlowup)` (e.g., `2^30` for inner `v6`),
-matching `CertiFri.Stark.zetaBound sys` and `cosetBound sys` on real decoded keys. -/
+matching `Cryptix.CertiFRI.Stark.zetaBound sys` and `cosetBound sys` on real decoded keys. -/
 structure ConcreteShapeMetrics where
   maxLogDegree : Nat
   sysMaxLogDegree : Nat

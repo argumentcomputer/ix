@@ -1,5 +1,5 @@
 import IxCCAiur.FieldLower
-import IxCCAiur.InlineFuseProof
+import IxCCAiur.WorldTransform
 import IxCCAiur.TypedGadgets
 import Mathlib.Data.ZMod.Basic
 import Mathlib.FieldTheory.Finite.Basic

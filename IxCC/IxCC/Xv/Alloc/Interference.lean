@@ -39,15 +39,15 @@ def K : Nat := 13
 @[inline] def allColorsMaskOf (allowRbp : Bool) : UInt16 := if allowRbp then 0x3FFF else 0x1FFF
 
 /-- Compile-time node budget for graph coloring (falls back to linear scan above). -/
-def maxVRegs : Nat := 2500
+def maxVRegs : Nat := 8000
 
 /-- Compile-time per-block live-set budget for graph coloring (falls back to linear scan above,
 avoiding quadratic clique/spill-slot blowup on functions with hundreds of simultaneously live
 values). -/
-def maxLive : Nat := 180
+def maxLive : Nat := 400
 
 /-- Compile-time virtual-virtual interference edge budget. -/
-def maxEdges : Nat := 150000
+def maxEdges : Nat := 500000
 
 /-- Color index `0..13` to allocatable GPR: caller-saved (`0..8`, with RC-saved
 `5..7`), then callee-saved (`9..13`, with `rbp` at index `13`). -/
@@ -250,7 +250,7 @@ private def collectVRegs (env : Xl.Env) (f : Func VReg) : Except String (Array V
     for i in [:nb + 1] do
       let ops := opsAt block i
       let isCall := if h' : i < nb then
-          match block.body[i] with | .call .. => true | _ => false
+          match block.body[i] with | .call .. | .externCall .. => true | _ => false
         else false
       let mut fixedSeen : Array (Option VReg) := Array.replicate 16 none
       for o in ops do
@@ -263,12 +263,12 @@ private def collectVRegs (env : Xl.Env) (f : Func VReg) : Except String (Array V
               throw s!"block {b} instruction {i}: a stack operand outside call arguments"
         | .fixed r =>
             if Xl.reserved r || (!env.allowRbp && r == .rbp) then
-              throw s!"block {b} instruction {i}: reserved fixed register {repr r}"
+              throw s!"block {b} instruction {i}: reserved fixed register {gprName r}"
             if o.kind == .use then
               let ri := gprIndex r
               match fixedSeen[ri]! with
               | some w =>
-                  if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {repr r}"
+                  if w != o.v then throw s!"block {b} instruction {i}: two values fixed to {gprName r}"
               | none => fixedSeen := fixedSeen.set! ri (some o.v)
         | _ => pure ()
     for e in block.term.edges do
@@ -310,6 +310,10 @@ private def computeDefers (f : Func VReg) (env : Xl.Env) (preds : Array (List La
                 match block.body[j] with
                 | .call g .. =>
                     (env.clobbers g).contains rFix ||
+                      (block.body[j].operands).any fun o =>
+                        match o.con with | .fixed r => r == rFix && (o.kind == .define || o.v != x) | _ => false
+                | .externCall .. =>
+                    X86.SysV.callerSaved.toList.contains rFix ||
                       (block.body[j].operands).any fun o =>
                         match o.con with | .fixed r => r == rFix && (o.kind == .define || o.v != x) | _ => false
                 | inst =>
@@ -384,8 +388,12 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let ops := opsAt block i
       for x in opDefs ops do live := live.erase x
       if !block.cold then
-        if let .call gId .. := block.body[i]! then
-          let mut cMask := regsMaskIn allowRbp (env.clobbers gId)
+        let callClob? : Option (List X86.GPR) := match block.body[i]! with
+          | .call gId .. => some (env.clobbers gId)
+          | .externCall .. => some X86.SysV.callerSaved.toList
+          | _ => none
+        if let some clobList := callClob? then
+          let mut cMask := regsMaskIn allowRbp clobList
           for o in ops do
             if o.kind == .define then
               if let .fixed r := o.con then
@@ -563,13 +571,14 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let opsA := ops.toArray
       let isCallInst : Bool :=
         if h : i < nb then
-          match block.body[i] with | .call .. => true | _ => false
+          match block.body[i] with | .call .. | .externCall .. => true | _ => false
         else false
       let clobMask : UInt16 :=
         if block.cold then 0
         else if h : i < nb then
           match block.body[i] with
           | .call gId .. => regsMaskIn allowRbp (env.clobbers gId)
+          | .externCall .. => regsMaskIn allowRbp X86.SysV.callerSaved.toList
           | _ => 0
         else 0
       let isMoveInst : Bool :=

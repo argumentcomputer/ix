@@ -43,48 +43,48 @@ def FamNew (c : ScopedCtx) (new : List (ConstantInfo .anon)) (b : _root_.Address
 stored constant is one of `new` (the premise added to each field), with the call-coverage
 premises dropped (a prefix context allows every call). -/
 structure NewLoads (c : ScopedCtx) (new : List (ConstantInfo .anon)) : Prop where
-  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address),
+  getCI : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr → (∃ cn ∈ new, cn.name = keyOf c.t (ixAddr a)) →
+    RepAddress64Ref addrTy h a addr → (∃ cn ∈ new, cn.name = keyOf c.t (ixAddr a)) →
       ∃ ci, c.env.find? (c.κ (ixAddr a)) = some ci ∧ CIPtrRep c.κ h' ptr ci
   getCprj : ∀ (bp ptr : SourceValue F) (i j : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs →
       FamNew c new (ixAddr b) (ZMod.val i) → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
       (∃ ci₀, CIPtrRep c.κ h' ptr ci₀) ∧
       ∀ cv nP nF, c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) (ZMod.val j))) =
           some (.ctorInfo cv nP nF) → CIPtrRep c.κ h' ptr (.ctorInfo cv nP nF)
   getIprj : ∀ (bp ptr : SourceValue F) (i : F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address),
+      (b : Address64),
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs →
       FamNew c new (ixAddr b) (ZMod.val i) → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
       ∃ ci, c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some ci ∧ CIPtrRep c.κ h' ptr ci
   inductRecord : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty np ni nc u blk idx : SourceValue F),
+      (a : Address64) (nl ty np ni nc u blk idx : SourceValue F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (∃ cn ∈ new, cn.name = keyOf c.t (ixAddr a)) → Good c.toCtx cs →
-      Bytes.RepAddressRef addrTy h a addr →
+      RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]) →
-    ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
-      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ Bytes.RepAddressRef addrTy h' b blk ∧
+    ∃ (cm : Ixon.Constant) (b : Address64) (i : F),
+      Ix.Cert.recordAt c.E (ixAddr a) = some cm ∧ RepAddress64Ref addrTy h' b blk ∧
       idx = .field i ∧ cm.info = .iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩
   projTables : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h b bp → ip = .field i →
+    RepAddress64Ref addrTy h b bp → ip = .field i →
     FamNew c new (ixAddr b) (ZMod.val i) →
     ProjPermitted c.κ (iprjAddr (ixAddr b) (ZMod.val i)) →
     (∃ ci, c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some ci ∧
       CIPtrRep c.κ h' ptr ci) ∧
     ∀ (sap sptr nl ty np u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-      (s : Bytes.Address),
+      (s : Address64),
     ObsFn W "Ingress::get_ci" [sap] h1 sptr h2 cs1 → Good c.toCtx cs1 →
-    Bytes.RepAddressRef addrTy h1 s sap →
+    RepAddress64Ref addrTy h1 s sap →
     loadValue h2 sptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat),
       c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
       (cvC.type.stripPis 1).isSome = true →
@@ -104,14 +104,14 @@ structure NewLoads (c : ScopedCtx) (new : List (ConstantInfo .anon)) : Prop wher
         ∃ bs body, cvC.type.stripPis (nP + nF) = some (bs, body) ∧
           ∀ bm ∈ bs, bm.2.pw = Ix.Kernel.Level.zeronessOf tbl.structSort
   projTablesAt : ∀ (bp sap ptr nl ty np u blk : SourceValue F) (h h' h1 h2 : Heap F)
-      (cs cs1 : List (Call F)) (b s : Bytes.Address) (i : F),
+      (cs cs1 : List (Call F)) (b s : Address64) (i : F),
     ObsFn W "KernelModeled::proj_allowed_at" [bp, .field i] h (.field 1) h' cs → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h b bp →
+    RepAddress64Ref addrTy h b bp →
     ObsFn W "Ingress::get_ci" [sap] h1 ptr h2 cs1 → Good c.toCtx cs1 →
-    Bytes.RepAddressRef addrTy h1 s sap →
+    RepAddress64Ref addrTy h1 s sap →
     loadValue h2 ptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat),
       c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →
       ConstantInfo.ctorInfo cvC nP nF ∈ new → 0 < nF →
@@ -130,14 +130,14 @@ structure NewLoads (c : ScopedCtx) (new : List (ConstantInfo .anon)) : Prop wher
           tbl.guards = Ix.Kernel.structProjGuards cvC.type nP nF sorts) ∧
         ∃ bs body, cvC.type.stripPis (nP + nF) = some (bs, body) ∧
           ∀ bm ∈ bs, bm.2.pw = Ix.Kernel.Level.zeronessOf tbl.structSort
-  unitLike : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Bytes.Address)
-      (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+  unitLike : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F)) (a : Address64)
+      (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon)
       (cvC : Ix.Kernel.ConstantVal .anon) (nPc : Nat),
-    ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good c.toCtx cs → Bytes.RepAddressRef addrTy h a ap →
+    ObsFn W "Ingress::get_ci" [ap] h ptr h' cs → Good c.toCtx cs → RepAddress64Ref addrTy h a ap →
     loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     c.env.find? (c.κ (ixAddr a)) = some (.indInfo cvT caps) →
     FewInductives c.toCtx (ixAddr b) →
     c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some (.ctorInfo cvC nPc 0) →
@@ -146,37 +146,37 @@ structure NewLoads (c : ScopedCtx) (new : List (ConstantInfo .anon)) : Prop wher
       (Ix.Kernel.reservedBasisNames.contains (c.κ (ixAddr a)) = false ∨
         (ZMod.val p = 0 ∧ ∀ us, Ix.Kernel.isUnitLikeTy c.env (.const (c.κ (ixAddr a)) us) = true))
   unitLikeRaw : ∀ (ap ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a : Bytes.Address) (nl ty u blk : SourceValue F) (p i : F) (b : Bytes.Address)
+      (a : Address64) (nl ty u blk : SourceValue F) (p i : F) (b : Address64)
       (cvT : Ix.Kernel.ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon),
     ObsFn W "Ingress::get_ci" [ap] h ptr h' cs →
-    Good c.toCtx cs → Bytes.RepAddressRef addrTy h a ap →
+    Good c.toCtx cs → RepAddress64Ref addrTy h a ap →
     loadValue h' ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field p, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     c.env.find? (c.κ (ixAddr a)) = some (.indInfo cvT caps) →
     ConstantInfo.indInfo cvT caps ∈ new → FewInductives c.toCtx (ixAddr b) →
     ZeroFieldCtorLoad c b i → NonrecursiveLoad c a →
     caps.unitlike = true ∧ caps.unitParams = ZMod.val p ∧
       (Ix.Kernel.reservedBasisNames.contains (c.κ (ixAddr a)) = false ∨
         (ZMod.val p = 0 ∧ ∀ us, Ix.Kernel.isUnitLikeTy c.env (.const (c.κ (ixAddr a)) us) = true))
-  eta : ∀ (ac b sa : Bytes.Address) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
+  eta : ∀ (ac b sa : Address64) (i : F) (j : Nat) (cvc cvT : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel)
       (bp ptr nl ty np u blk idx : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F)),
     c.env.find? (c.κ (ixAddr ac)) = some (.ctorInfo cvc cnP cnF) →
     cvc.name = c.κ (cprjAddr (ixAddr b) (ZMod.val i) j) → 0 < cnF →
     ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h1 ptr h2 cs1 → Good c.toCtx cs1 →
-    Bytes.RepAddressRef addrTy h1 b bp →
+    RepAddress64Ref addrTy h1 b bp →
     loadValue h2 ptr =
       .ok (.construct kciEnum "Induct" [nl, ty, np, .field 0, .field 1, u, blk, idx]) →
     c.env.find? (c.κ (iprjAddr (ixAddr b) (ZMod.val i))) = some (.indInfo cvT caps) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_modeled" [bq] h3 (.field 0) h4 cs3 ∧ Good c.toCtx cs3 ∧
-        Bytes.RepAddressRef addrTy h3 b bq) →
+        RepAddress64Ref addrTy h3 b bq) →
     piSortAt cnP (posOf cvT.levelParams cvT.type) = some l →
     (¬ ∀ φ, Ix.Kernel.Level.eval φ (Ix.Kernel.Level.subst (List.range us.length) us l) = 0) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Good c.toCtx cs5 ∧
-        Bytes.RepAddressRef addrTy h5 sa sp) →
+        RepAddress64Ref addrTy h5 sa sp) →
     ixAddr sa = iprjAddr (ixAddr b) (ZMod.val i) →
     (ConstantInfo.ctorInfo cvc cnP cnF ∈ new ∨ ConstantInfo.indInfo cvT caps ∈ new) →
     (caps.eta = true ∧ caps.etaCtor = some (c.κ (ixAddr ac)) ∧ caps.etaFields = cnF ∧
@@ -184,21 +184,21 @@ structure NewLoads (c : ScopedCtx) (new : List (ConstantInfo .anon)) : Prop wher
       EtaUseFacts c.env (c.κ (iprjAddr (ixAddr b) (ZMod.val i)))
       (c.κ (ixAddr ac)) cvT caps cnP cnF
   etaIota : ∀ (pp ptr nl ty u blk : SourceValue F) (h1 h2 : Heap F) (cs1 : List (Call F))
-      (pa b : Bytes.Address) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
+      (pa b : Address64) (i m : F) (cvT cvc : Ix.Kernel.ConstantVal .anon)
       (caps : Ix.Kernel.IndCaps .anon) (cnP cnF : Nat) (us : List KLevel) (l : KLevel),
     ObsFn W "Ingress::get_ci" [pp] h1 ptr h2 cs1 → Good c.toCtx cs1 →
-    Bytes.RepAddressRef addrTy h1 pa pp →
+    RepAddress64Ref addrTy h1 pa pp →
     loadValue h2 ptr = .ok (.construct kciEnum "Induct"
       [nl, ty, .field m, .field 0, .field 1, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h2 b blk →
+    RepAddress64Ref addrTy h2 b blk →
     c.env.find? (c.κ (ixAddr pa)) = some (.indInfo cvT caps) →
     c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) = some (.ctorInfo cvc cnP cnF) →
     (∃ (bq : SourceValue F) (h3 h4 : Heap F) (cs3 : List (Call F)),
       ObsFn W "KernelModeled::block_is_multi" [bq] h3 (.field 0) h4 cs3 ∧ Good c.toCtx cs3 ∧
-        Bytes.RepAddressRef addrTy h3 b bq) →
+        RepAddress64Ref addrTy h3 b bq) →
     (∃ (sp v : SourceValue F) (h5 h6 : Heap F) (cs5 : List (Call F)),
       ObsFn W "KernelWhnf::struct_is_rec" [sp] h5 v h6 cs5 ∧ v ≠ .field 1 ∧ Good c.toCtx cs5 ∧
-        Bytes.RepAddressRef addrTy h5 pa sp) →
+        RepAddress64Ref addrTy h5 pa sp) →
     piSortAt (ZMod.val m) (posOf cvT.levelParams cvT.type) = some l →
     (Ix.Kernel.Level.subst (List.range us.length) us l).isNeverZero = true →
     (ConstantInfo.indInfo cvT caps ∈ new ∨ ConstantInfo.ctorInfo cvc cnP cnF ∈ new) →
@@ -208,19 +208,19 @@ structure NewLoads (c : ScopedCtx) (new : List (ConstantInfo .anon)) : Prop wher
       EtaUseFacts c.env (c.κ (ixAddr pa))
       (c.κ (cprjAddr (ixAddr b) (ZMod.val i) 0)) cvT caps cnP cnF
   inductBlock : ∀ (addr ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (a b : Bytes.Address) (nl ty np ni nc u blk : SourceValue F) (i : F),
+      (a b : Address64) (nl ty np ni nc u blk : SourceValue F) (i : F),
     ObsFn W "Ingress::get_ci" [addr] h ptr h' cs →
       (∃ cn ∈ new, cn.name = keyOf c.t (ixAddr a)) → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h a addr →
+    RepAddress64Ref addrTy h a addr →
     loadValue h' ptr = .ok (.construct kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, .field i]) →
-    Bytes.RepAddressRef addrTy h' b blk →
+    RepAddress64Ref addrTy h' b blk →
     ∃ (cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Ix.Cert.recordAt c.E (ixAddr b) = some cb ∧ cb.info = .muts xs ∧
       xs[ZMod.val i]? = some (.indc ind)
   projCtorTele : ∀ (bp ip ptr : SourceValue F) (h h' : Heap F) (cs : List (Call F))
-      (b : Bytes.Address) (i : F),
+      (b : Address64) (i : F),
     ObsFn W "KernelModeled::proj_ctor" [bp, ip] h ptr h' cs → Good c.toCtx cs →
-    Bytes.RepAddressRef addrTy h b bp → ip = .field i →
+    RepAddress64Ref addrTy h b bp → ip = .field i →
     ∀ (j : Nat) (cvC : Ix.Kernel.ConstantVal .anon) (nP nF : Nat)
       (tbl : Ix.Kernel.ProjTable .anon),
       c.env.find? (c.κ (cprjAddr (ixAddr b) (ZMod.val i) j)) = some (.ctorInfo cvC nP nF) →

@@ -137,7 +137,7 @@ zero `∀ rt`/`∀ mk`/`∀ blobs`):** pure 3-way run-hashed `ByteArray` collisi
 theorem verify_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hNoAdv : p.advice = [])
@@ -145,11 +145,11 @@ theorem verify_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
       ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
@@ -166,18 +166,18 @@ pure 3-way run-hashed `ByteArray` collision disjunct unconditionally for arbitra
 theorem verify_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
@@ -193,7 +193,7 @@ ALL check validators `3, 4, 10, 11`).** -/
 theorem verify_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hNoAdv : p.advice = [])
@@ -201,14 +201,14 @@ theorem verify_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
       ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn p
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
         seeds →
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
@@ -225,21 +225,21 @@ pure 3-way run-hashed `ByteArray` collision disjunct unconditionally for arbitra
 theorem verify_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn p
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
         seeds →
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
@@ -257,7 +257,7 @@ theorem verify_binding_and_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniver
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hBOk : PartitionGlue.ParamsByteListOk pB)
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
@@ -270,13 +270,13 @@ theorem verify_binding_and_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniver
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let bindAddr :=
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr
@@ -311,7 +311,7 @@ theorem verify_binding_and_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUni
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hBOk : PartitionGlue.ParamsByteListOk pB)
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
@@ -324,16 +324,16 @@ theorem verify_binding_and_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUni
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn pT
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr
         seeds →
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let bindAddr :=
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr
@@ -376,7 +376,7 @@ theorem verify_check_seeds_inhabited_VSet (hΩ : VSet.OmegaUniverses.{u})
       Nonempty (@Ix.Kernel.Model .anon VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) env) ∧
       Ix.Kernel.Consistent env ∧
       @SeedAllInhabited.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) rt p st env
-        (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr :=
+        (parseAddr64 (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr :=
   @verify_check_seeds_inhabited.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
     p d0 d1 d2 d3 d4 d5 d6 d7 h hKind hSC
 
@@ -389,9 +389,9 @@ theorem verify_checkEnv_seeds_inhabited_VSet (hΩ : VSet.OmegaUniverses.{u})
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained p.claim) :
-    ∃ (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords) (env : Env .anon),
+    ∃ (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64) (env : Env .anon),
       AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt ∧
-      AuthATreeIn p (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr seeds ∧
+      AuthATreeIn p (parseAddr64 (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr seeds ∧
       seeds ≠ [] ∧
       LoadedEnvInv p.index st ∧
       BlobTrieAuthIn p st.blobs ∧
@@ -415,10 +415,10 @@ theorem verify_binding_and_check_composed_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hKindT : (parseClaimHeader pT.claim).kind = .check)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let targetAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     @CheckSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
@@ -460,16 +460,16 @@ theorem verify_binding_and_checkEnv_composed_VSet (hΩ : VSet.OmegaUniverses.{u}
     (hKindT : (parseClaimHeader pT.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let rootAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     @CheckEnvSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
-      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List DigestWords) (envB envT : Env .anon),
+      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
         AuthRoleTableIn pT bindAddr rt ∧
         AuthATreeIn pT rootAddr seeds ∧
@@ -507,11 +507,11 @@ theorem verify_binding_and_eval_composed_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hKindT : (parseClaimHeader pT.claim).kind = .eval)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let pIn := parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest
-    let pOut := parseAddrWords pIn.rest
+    let pIn := parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest
+    let pOut := parseAddr64 pIn.rest
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     @EvalSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
@@ -551,18 +551,18 @@ unconditionally eliminates `ModelAdviceRemapsAddr` for arbitrary `p.advice`. -/
 theorem ixvmC_conclusion_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hConc : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
       (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
     RoleTableBytesCollision (toPureVerifyParams p)
@@ -580,18 +580,18 @@ run-hashed BLAKE3 collision. -/
 theorem ixvmC_conclusion_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hConc : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
       (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
     RoleTableBytesCollision (toPureVerifyParams p)
@@ -607,7 +607,7 @@ arbitrary `p.advice`). -/
 theorem ixvmC_conclusion_check_no_False_noAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (_hNoAdv : p.advice = [])
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
@@ -615,11 +615,11 @@ theorem ixvmC_conclusion_check_no_False_noAdvice_VSet (hΩ : VSet.OmegaUniverses
       (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
     RoleTableBytesCollision (toPureVerifyParams p)
@@ -634,21 +634,21 @@ ALL check validators `3, 4, 10, 11`, arbitrary `p.advice`, zero `ModelAdviceRema
 theorem ixvmC_conclusion_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hConc : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
       (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn (toPureVerifyParams p)
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
         seeds →
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision (toPureVerifyParams p) refClaim ∨
     RoleTableBytesCollision (toPureVerifyParams p)
@@ -666,7 +666,7 @@ theorem ixvmC_conclusion_binding_and_check_no_False_VSet (hΩ : VSet.OmegaUniver
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : G}
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : G}
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRefB : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
     (hConcB : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) pB
@@ -679,13 +679,13 @@ theorem ixvmC_conclusion_binding_and_check_no_False_VSet (hΩ : VSet.OmegaUniver
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let bindAddr :=
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr
@@ -718,7 +718,7 @@ theorem ixvmC_conclusion_binding_and_checkEnv_no_False_VSet (hΩ : VSet.OmegaUni
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : G}
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : G}
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRefB : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
     (hConcB : @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) pB
@@ -731,16 +731,16 @@ theorem ixvmC_conclusion_binding_and_checkEnv_no_False_VSet (hΩ : VSet.OmegaUni
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn (toPureVerifyParams pT)
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr
         seeds →
-      WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let bindAddr :=
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr
@@ -906,23 +906,23 @@ theorem ixvmC_sound_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       let p' := toPureVerifyParams p
       let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (ClaimBytesCollision p' refClaim ∨
        RoleTableBytesCollision p'
@@ -1113,16 +1113,16 @@ theorem ixvmC_certified_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
       (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp)
       rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let compiled := compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program prepared.entries
@@ -1132,7 +1132,7 @@ theorem ixvmC_certified_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
         let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
         PartitionGlue.ParamsByteListOk p' ∧
         IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
         @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (ClaimBytesCollision p' refClaim ∨
          RoleTableBytesCollision p'
@@ -1311,23 +1311,23 @@ theorem ixvmC_fused_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       let p' := toPureVerifyParams p
       let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (ClaimBytesCollision p' refClaim ∨
        RoleTableBytesCollision p'
@@ -1488,8 +1488,8 @@ theorem verify_check_axiomsTree_sound_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hHasAx : (parseClaimContext (parseClaimHeader p.claim).rest).hasAxioms = true) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pTarget := parseAddrWords pCtx.rest
-    ∃ (axLeaves : List DigestWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
+    let pTarget := parseAddr64 pCtx.rest
+    ∃ (axLeaves : List Addr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
       AuthATreeIn p pCtx.axiomsAddr axLeaves ∧
       AuthRoleTableIn p pCtx.bindingAddr rt ∧
       @EnvModelT.{u + 1} .anon VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) .verified env ∧
@@ -1512,8 +1512,8 @@ theorem verify_checkEnv_axiomsTree_sound_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hHasAx : (parseClaimContext (parseClaimHeader p.claim).rest).hasAxioms = true) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pRoot := parseAddrWords pCtx.rest
-    ∃ (axLeaves seeds : List DigestWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
+    let pRoot := parseAddr64 pCtx.rest
+    ∃ (axLeaves seeds : List Addr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
       AuthATreeIn p pCtx.axiomsAddr axLeaves ∧
       AuthATreeIn p pRoot.addr seeds ∧
       seeds ≠ [] ∧
@@ -1538,9 +1538,9 @@ theorem verify_eval_axiomsTree_sound_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hHasAx : (parseClaimContext (parseClaimHeader p.claim).rest).hasAxioms = true) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pIn := parseAddrWords pCtx.rest
-    let pOut := parseAddrWords pIn.rest
-    ∃ (axLeaves : List DigestWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
+    let pIn := parseAddr64 pCtx.rest
+    let pOut := parseAddr64 pIn.rest
+    ∃ (axLeaves : List Addr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
       (hsem : EvalSound.EvalPairSemantic env (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
       AuthATreeIn p pCtx.axiomsAddr axLeaves ∧
       AuthRoleTableIn p pCtx.bindingAddr rt ∧
@@ -1570,10 +1570,10 @@ theorem verify_binding_and_check_composed_runHashed_VSet (hΩ : VSet.OmegaUniver
     (hKindT : (parseClaimHeader pT.claim).kind = .check)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let targetAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     @CheckSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
@@ -1618,16 +1618,16 @@ theorem verify_binding_and_checkEnv_composed_runHashed_VSet (hΩ : VSet.OmegaUni
     (hKindT : (parseClaimHeader pT.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let rootAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     @CheckEnvSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (GenuineRoleTableCollisionAt pB pT bindAddr ∨
-      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List DigestWords) (envB envT : Env .anon),
+      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
         AuthRoleTableIn pT bindAddr rt ∧
         AuthATreeIn pT rootAddr seeds ∧
@@ -1824,23 +1824,23 @@ theorem ixvmC_inlineFuse_except_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       let p' := toPureVerifyParams p
       let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (ClaimBytesCollision p' refClaim ∨
        RoleTableBytesCollision p'
@@ -1936,23 +1936,23 @@ theorem ixvmC_inlineFuse_except_alias_check_no_False_VSet (hΩ : VSet.OmegaUnive
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       let p' := toPureVerifyParams p
       let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (ClaimBytesCollision p' refClaim ∨
        RoleTableBytesCollision p'
@@ -2406,23 +2406,23 @@ theorem ixvmC_alias_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       let p' := toPureVerifyParams p
       let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (ClaimBytesCollision p' refClaim ∨
        RoleTableBytesCollision p'
@@ -2509,12 +2509,12 @@ theorem ixvmC_alias_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hRef : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
@@ -2523,13 +2523,13 @@ theorem ixvmC_alias_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
       let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       ((∀ seeds,
           AuthATreeIn p'
-            (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+            (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
             seeds →
-          WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+          WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
        ClaimBytesCollision p' refClaim ∨
        RoleTableBytesCollision p'
          (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
@@ -2714,7 +2714,7 @@ theorem verify_leaf_fidelity_VSet
     (hNoAsmSteps : ∀ cis, ClaimVerify.InterleavedStep.assumed cis ∉ r.steps)
     (hPrim : r.fin.prim = PrimEnable.none) :
     letI := VSet.setTheoryOfOmegaUniverses hΩ
-    IxCCAiur.IxVM.blake3PureWords p.claim = d ∧
+    (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo = d ∧
     (∀ k, Ix.Kernel.finalFind? r.fin.trie k = r.env.find? k) ∧
     (∀ a ∈ r.seeds, Fidelity.LeafSeedStored r a) ∧
     Fidelity.OwnedPublicFidelity r ∧
@@ -2741,7 +2741,7 @@ theorem ixvmC_conclusion_fidelity_VSet
     (hNoAsmSteps : ∀ cis, ClaimVerify.InterleavedStep.assumed cis ∉ r.steps)
     (hPrim : r.fin.prim = PrimEnable.none) :
     letI := VSet.setTheoryOfOmegaUniverses hΩ
-    IxCCAiur.IxVM.blake3PureWords (toPureVerifyParams p).claim = d ∧
+    (IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim).lo = d ∧
     (∀ k, Ix.Kernel.finalFind? r.fin.trie k = r.env.find? k) ∧
     (∀ a ∈ r.seeds, Fidelity.LeafSeedStored r a) ∧
     Fidelity.OwnedPublicFidelity r ∧

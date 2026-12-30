@@ -21,10 +21,10 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- `shardRestB` without the three layout checks. -/
-def shardCoreBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def shardCoreBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest) (a : PinnedBatch) (i : Nat)
     (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Bool :=
   decide ((challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
@@ -38,7 +38,7 @@ def shardCoreBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
       (shardClaims k S a i P) P.openingProof
     && openedBytesOk p.openingProof
 
-theorem shardRestB_eq (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+theorem shardRestB_eq (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) (i : Nat) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) :
@@ -54,7 +54,7 @@ theorem shardRestB_eq (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
     simp
 
 /-- `restKeyedAtB` with `shardCoreB` in place of `shardRestB`. -/
-def restDerivedAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def restDerivedAtBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Bool :=
   decide ((challenger3V6Batch.observeAll (v6BatchInit k)
@@ -68,7 +68,7 @@ def restDerivedAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
       | _, _ => false
 
 /-- `restDerivedAtB` on the decoded bytes, false when the batch or the system does not decode. -/
-def restDerivedBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+def restDerivedBQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
     (k : Key) : Bool :=
   match decodeBatchPinned pb, k.toPinnedSystem with
   | some a, some S =>
@@ -78,7 +78,7 @@ def restDerivedBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : By
 
 /-- **The strict root entry with the layout checks derived**: the mirror's root verifier, at most
 one claim no longer than the key's longest lookup message, and `restDerivedB`. -/
-def verifyRootBytesStrictDerivedQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+def verifyRootBytesStrictDerivedQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
     (kb cb pb : ByteArray) : Bool :=
   verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
@@ -101,7 +101,7 @@ abbrev verifyRootBytesStrictDerivedWeak := verifyRootBytesStrictDerivedQ (fun _ 
 `verifyRootBytesStrictDerived` accepts `kb`, `cb`, `pb`, `decodeKey kb = some k`,
 `Pinned.keyOk k` and the key passes `FixedTables.programKeyBoundsOk`, then
 `Pinned.verifyBatchBytesPinned kb cb pb` accepts. -/
-theorem verifyBatchBytesPinnedQ_of_strictDerived {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_strictDerived {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (h : verifyRootBytesStrictDerivedQ qlog r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb
       pb = true)
@@ -162,7 +162,7 @@ bound, under key checks alone.** If `verifyRootBytesStrictDerivedWeak` accepts `
 `decodeKey kb = some k`, `Pinned.keyOk k` and the key passes `FixedTables.programKeyBoundsOk`,
 then `Pinned.verifyBatchBytesPinnedWeak kb cb pb` accepts. CertiFRI's soundness and knowledge
 soundness theorems hold for that verifier with the bounds of the shipped one
-(`CertiFriProofs.P3.VerifyBytesPinnedWeak`). -/
+(`CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeak`). -/
 theorem verifyBatchBytesPinnedWeak_of_strictDerived
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (h : verifyRootBytesStrictDerivedWeak r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb

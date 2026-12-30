@@ -193,8 +193,8 @@ def cfkPushU32Bytes (arr : Array UInt8) (w : UInt32) : Array UInt8 :=
   (((arr.push b0).push b1).push b2).push b3
 
 def cfkReadAddress (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Address :=
-  if Nat.ble (pos + 8) nWords then
-    let a0 := Array.emptyWithCapacity 32
+  if Nat.ble (pos + 16) nWords then
+    let a0 := Array.emptyWithCapacity 64
     let a1 := cfkPushU32Bytes a0 (ws.getD pos 0)
     let a2 := cfkPushU32Bytes a1 (ws.getD (pos + 1) 0)
     let a3 := cfkPushU32Bytes a2 (ws.getD (pos + 2) 0)
@@ -203,7 +203,15 @@ def cfkReadAddress (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Addre
     let a6 := cfkPushU32Bytes a5 (ws.getD (pos + 5) 0)
     let a7 := cfkPushU32Bytes a6 (ws.getD (pos + 6) 0)
     let a8 := cfkPushU32Bytes a7 (ws.getD (pos + 7) 0)
-    ⟨true, ⟨ByteArray.mk a8⟩, pos + 8⟩
+    let a9 := cfkPushU32Bytes a8 (ws.getD (pos + 8) 0)
+    let a10 := cfkPushU32Bytes a9 (ws.getD (pos + 9) 0)
+    let a11 := cfkPushU32Bytes a10 (ws.getD (pos + 10) 0)
+    let a12 := cfkPushU32Bytes a11 (ws.getD (pos + 11) 0)
+    let a13 := cfkPushU32Bytes a12 (ws.getD (pos + 12) 0)
+    let a14 := cfkPushU32Bytes a13 (ws.getD (pos + 13) 0)
+    let a15 := cfkPushU32Bytes a14 (ws.getD (pos + 14) 0)
+    let a16 := cfkPushU32Bytes a15 (ws.getD (pos + 15) 0)
+    ⟨true, ⟨ByteArray.mk a16⟩, pos + 16⟩
   else
     ⟨false, ⟨ByteArray.empty⟩, pos⟩
 
@@ -927,7 +935,8 @@ def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .
     (nextPos : Nat) : CfkPhaseAWork :=
   match w with
   | ⟨_, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, _⟩ =>
-    let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+    let st0 : CachedCheckState .anon :=
+      ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
     match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
     | .error _ => cfkFailWork nextPos
     | .ok st1 =>
@@ -1263,6 +1272,220 @@ def cfkProcessDeclsGo (ws : Array UInt32) (nWords : Nat)
                     (cfkRunParIndDecl w0 rBlk.val rNP.val rPlan.val rPlan.pos)
           | _ => cfkFailWork rTag.pos
 
+/-! ## SoA `DualArena` `CFK1` Decoder (harvested from `IxCK/Experimental/X86/Wire.lean`)
+
+Provides a zero-`USize`, zero-`unsafe`, hash-consed Structure-of-Arrays `CFK1` level &
+expression decoder targeting `DualArena .anon` alongside `CfkExprTables` without
+modifying any of the 7 exported `native_*` ABI roots or `StatementLock` theorems. -/
+
+structure CfkDualArenaRes where
+  ok      : Bool
+  arena   : DualArena .anon
+  lvlIds  : Array ArenaLevelId
+  exprIds : Array ArenaExprId
+  pos     : Nat
+
+def cfkReadLevelArenaGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → DualArena .anon → Array ArenaLevelId → CfkRes (DualArena .anon × Array ArenaLevelId)
+  | 0, pos, d, acc => ⟨true, (d, acc), pos⟩
+  | rem + 1, pos, d, acc =>
+    let rT := cfkReadNat ws nWords pos
+    if !rT.ok then ⟨false, (d, acc), rT.pos⟩
+    else match rT.val with
+      | 0 =>
+        let (d1, id) := d.mkLvlZero
+        cfkReadLevelArenaGo ws nWords rem rT.pos d1 (acc.push id)
+      | 1 =>
+        let rA := cfkReadNat ws nWords rT.pos
+        if !rA.ok || !Nat.blt rA.val acc.size then ⟨false, (d, acc), rA.pos⟩
+        else
+          let (d1, id) := d.mkLvlSucc (acc.getD rA.val 0)
+          if id == notFound32 then ⟨false, (d1, acc), rA.pos⟩
+          else cfkReadLevelArenaGo ws nWords rem rA.pos d1 (acc.push id)
+      | 2 =>
+        let rA := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rA.pos
+        if !rA.ok || !rB.ok || !Nat.blt rA.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, (d, acc), rB.pos⟩
+        else
+          let (d1, id) := d.mkLvlMax (acc.getD rA.val 0) (acc.getD rB.val 0)
+          if id == notFound32 then ⟨false, (d1, acc), rB.pos⟩
+          else cfkReadLevelArenaGo ws nWords rem rB.pos d1 (acc.push id)
+      | 3 =>
+        let rA := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rA.pos
+        if !rA.ok || !rB.ok || !Nat.blt rA.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, (d, acc), rB.pos⟩
+        else
+          let (d1, id) := d.mkLvlIMax (acc.getD rA.val 0) (acc.getD rB.val 0)
+          if id == notFound32 then ⟨false, (d1, acc), rB.pos⟩
+          else cfkReadLevelArenaGo ws nWords rem rB.pos d1 (acc.push id)
+      | 4 =>
+        let rP := cfkReadNat ws nWords rT.pos
+        if !rP.ok || !Nat.blt rP.val 0x100000000 then ⟨false, (d, acc), rP.pos⟩
+        else
+          let (d1, id) := d.mkLvlParam (UInt32.ofNat rP.val)
+          if id == notFound32 then ⟨false, (d1, acc), rP.pos⟩
+          else cfkReadLevelArenaGo ws nWords rem rP.pos d1 (acc.push id)
+      | _ => ⟨false, (d, acc), rT.pos⟩
+
+def cfkReadLevelArenaIdsGo (ws : Array UInt32) (nWords : Nat) (lvls : Array ArenaLevelId) :
+    Nat → Nat → Array ArenaLevelId → CfkRes (Array ArenaLevelId)
+  | 0, pos, acc => ⟨true, acc, pos⟩
+  | rem + 1, pos, acc =>
+    let rId := cfkReadNat ws nWords pos
+    if !rId.ok || !Nat.blt rId.val lvls.size then ⟨false, acc, rId.pos⟩
+    else cfkReadLevelArenaIdsGo ws nWords lvls rem rId.pos (acc.push (lvls.getD rId.val 0))
+
+def cfkReadDualArenaExprsGo (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array ArenaLevelId) :
+    Nat → Nat → DualArena .anon → Array ArenaExprId → CfkRes (DualArena .anon × Array ArenaExprId)
+  | 0, pos, d, acc => ⟨true, (d, acc), pos⟩
+  | rem + 1, pos, d, acc =>
+    let rT := cfkReadNat ws nWords pos
+    if !rT.ok then ⟨false, (d, acc), rT.pos⟩
+    else match rT.val with
+      | 0 =>
+        let rI := cfkReadNat ws nWords rT.pos
+        if !rI.ok then ⟨false, (d, acc), rI.pos⟩
+        else
+          let (d1, id) := d.mkBVar rI.val
+          if id == notFound32 then ⟨false, (d1, acc), rI.pos⟩
+          else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rI.pos d1 (acc.push id)
+      | 1 =>
+        let rI := cfkReadNat ws nWords rT.pos
+        let rTy := cfkReadNat ws nWords rI.pos
+        if !rI.ok || !rTy.ok || !Nat.blt rTy.val acc.size then ⟨false, (d, acc), rTy.pos⟩
+        else
+          let (d1, id) := d.mkFVar rI.val (acc.getD rTy.val 0)
+          if id == notFound32 then ⟨false, (d1, acc), rTy.pos⟩
+          else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rTy.pos d1 (acc.push id)
+      | 2 =>
+        let rU := cfkReadNat ws nWords rT.pos
+        if !rU.ok || !Nat.blt rU.val lvls.size then ⟨false, (d, acc), rU.pos⟩
+        else
+          let (d1, id) := d.mkSort (lvls.getD rU.val 0)
+          if id == notFound32 then ⟨false, (d1, acc), rU.pos⟩
+          else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rU.pos d1 (acc.push id)
+      | 3 =>
+        let rK := cfkReadKey ws nWords rT.pos
+        if !rK.ok then ⟨false, (d, acc), rK.pos⟩
+        else
+          let rN := cfkReadNat ws nWords rK.pos
+          if !rN.ok || !Nat.ble rN.val (nWords - rN.pos) then ⟨false, (d, acc), rN.pos⟩
+          else
+            let rUs := cfkReadLevelArenaIdsGo ws nWords lvls rN.val rN.pos (Array.emptyWithCapacity rN.val)
+            if !rUs.ok then ⟨false, (d, acc), rUs.pos⟩
+            else
+              let (d1, id) := d.mkConst (ctx.internKey rK.val) rUs.val
+              if id == notFound32 then ⟨false, (d1, acc), rUs.pos⟩
+              else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rUs.pos d1 (acc.push id)
+      | 4 =>
+        let rF := cfkReadNat ws nWords rT.pos
+        let rA := cfkReadNat ws nWords rF.pos
+        if !rF.ok || !rA.ok || !Nat.blt rF.val acc.size || !Nat.blt rA.val acc.size then
+          ⟨false, (d, acc), rA.pos⟩
+        else
+          let (d1, id) := d.mkApp (acc.getD rF.val 0) (acc.getD rA.val 0)
+          if id == notFound32 then ⟨false, (d1, acc), rA.pos⟩
+          else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rA.pos d1 (acc.push id)
+      | 5 =>
+        let rTy := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rTy.pos
+        if !rTy.ok || !rB.ok || !Nat.blt rTy.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, (d, acc), rB.pos⟩
+        else
+          let rBm := cfkReadBinderMeta ws nWords rB.pos
+          if !rBm.ok then ⟨false, (d, acc), rBm.pos⟩
+          else
+            let (d1, id) := d.mkLam (acc.getD rTy.val 0) (acc.getD rB.val 0) rBm.val
+            if id == notFound32 then ⟨false, (d1, acc), rBm.pos⟩
+            else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rBm.pos d1 (acc.push id)
+      | 6 =>
+        let rTy := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rTy.pos
+        if !rTy.ok || !rB.ok || !Nat.blt rTy.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, (d, acc), rB.pos⟩
+        else
+          let rBm := cfkReadBinderMeta ws nWords rB.pos
+          if !rBm.ok then ⟨false, (d, acc), rBm.pos⟩
+          else
+            let (d1, id) := d.mkForallE (acc.getD rTy.val 0) (acc.getD rB.val 0) rBm.val
+            if id == notFound32 then ⟨false, (d1, acc), rBm.pos⟩
+            else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rBm.pos d1 (acc.push id)
+      | 7 =>
+        let rTy := cfkReadNat ws nWords rT.pos
+        let rV := cfkReadNat ws nWords rTy.pos
+        let rB := cfkReadNat ws nWords rV.pos
+        if !rTy.ok || !rV.ok || !rB.ok ||
+            !Nat.blt rTy.val acc.size || !Nat.blt rV.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, (d, acc), rB.pos⟩
+        else
+          let rLm := cfkReadLetMeta ws nWords rB.pos
+          if !rLm.ok then ⟨false, (d, acc), rLm.pos⟩
+          else
+            let (d1, id) := d.mkLetE (acc.getD rTy.val 0) (acc.getD rV.val 0) (acc.getD rB.val 0) rLm.val
+            if id == notFound32 then ⟨false, (d1, acc), rLm.pos⟩
+            else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rLm.pos d1 (acc.push id)
+      | 8 =>
+        let rN := cfkReadBigNat ws nWords rT.pos
+        if !rN.ok then ⟨false, (d, acc), rN.pos⟩
+        else
+          let (d1, id) := d.mkNatLit rN.val
+          if id == notFound32 then ⟨false, (d1, acc), rN.pos⟩
+          else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rN.pos d1 (acc.push id)
+      | 9 =>
+        let rLen := cfkReadNat ws nWords rT.pos
+        if !rLen.ok || !Nat.ble rLen.val (nWords - rLen.pos) then
+          ⟨false, (d, acc), rLen.pos⟩
+        else
+          let rCs := cfkReadCharListGo ws nWords rLen.val rLen.pos []
+          if !rCs.ok then ⟨false, (d, acc), rCs.pos⟩
+          else
+            let (d1, id) := d.mkStrLit (String.ofList rCs.val)
+            if id == notFound32 then ⟨false, (d1, acc), rCs.pos⟩
+            else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rCs.pos d1 (acc.push id)
+      | 10 =>
+        let rS := cfkReadKey ws nWords rT.pos
+        if !rS.ok then ⟨false, (d, acc), rS.pos⟩
+        else
+          let rIdx := cfkReadNat ws nWords rS.pos
+          let rSub := cfkReadNat ws nWords rIdx.pos
+          if !rIdx.ok || !rSub.ok || !Nat.blt rSub.val acc.size then
+            ⟨false, (d, acc), rSub.pos⟩
+          else
+            let (d1, id) := d.mkProj (ctx.internKey rS.val) rIdx.val (acc.getD rSub.val 0)
+            if id == notFound32 then ⟨false, (d1, acc), rSub.pos⟩
+            else cfkReadDualArenaExprsGo ctx ws nWords lvls rem rSub.pos d1 (acc.push id)
+      | _ => ⟨false, (d, acc), rT.pos⟩
+
+/-- Decode a `CFK1` chunk's level and expression tables straight into a hash-consed SoA
+`DualArena .anon` (header validated: `cfk1Magic`, `byteLen % 4 = 0`, bounds checked). -/
+def cfkReadDualArena (ctx : FinalHEnv .anon) (words : Array UInt32) (byteLen : Nat) :
+    CfkDualArenaRes :=
+  let d0 := DualArena.ofEmpty (md := .anon) 64
+  let nWords := byteLen / 4
+  if Nat.blt nWords 3 || !Nat.beq (byteLen % 4) 0 || Nat.blt words.size nWords then
+    ⟨false, d0, #[], #[], 0⟩
+  else if words.getD 0 (0 : UInt32) != cfk1Magic then
+    ⟨false, d0, #[], #[], 0⟩
+  else
+    let rNL := cfkReadNat words nWords 3
+    if !rNL.ok || !Nat.ble rNL.val (nWords - rNL.pos) then
+      ⟨false, d0, #[], #[], rNL.pos⟩
+    else
+      let rLvls := cfkReadLevelArenaGo words nWords rNL.val rNL.pos d0 (Array.emptyWithCapacity rNL.val)
+      if !rLvls.ok then
+        ⟨false, rLvls.val.1, rLvls.val.2, #[], rLvls.pos⟩
+      else
+        let rNE := cfkReadNat words nWords rLvls.pos
+        if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then
+          ⟨false, rLvls.val.1, rLvls.val.2, #[], rNE.pos⟩
+        else
+          let rEs := cfkReadDualArenaExprsGo ctx words nWords rLvls.val.2 rNE.val rNE.pos
+            rLvls.val.1 (Array.emptyWithCapacity rNE.val)
+          ⟨rEs.ok, rEs.val.1, rLvls.val.2, rEs.val.2, rEs.pos⟩
+
 /-! ## The 7 Exported Placed ABI Roots -/
 
 /-- Root 1: allocate an empty `PhaseAEnv` sized for `capHint` constants. -/
@@ -1447,18 +1670,20 @@ def nativeEnvTaskCount (env : PhaseAEnv) : Nat :=
 - `valid = 0`: `mode = 1` adversarial ill-typed `Prop : Prop := Prop` (must reject in Phase B!) -/
 def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=
   if valid == (1 : UInt32) then
-    let w := Array.emptyWithCapacity 44
+    let w := Array.emptyWithCapacity 52
     let w := (((((w.push cfk1Magic).push 1).push 1).push 1).push 0).push 7
     let w := (((((((w.push 2).push 0).push 0).push 0).push 0).push 1).push 6).push 1
     let w := (((((((w.push 2).push 0).push 6).push 0).push 3).push 0).push 5).push 1
     let w := (((((((w.push 1).push 0).push 5).push 0).push 5).push 0).push 0).push 0
     let w := (((((((w.push 2).push 0).push 0).push 0).push 0).push 0).push 0).push 0
+    let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
     let w := (((((w.push 0).push 0).push 0).push 4).push 6).push 1
     w
   else
-    let w := Array.emptyWithCapacity 26
+    let w := Array.emptyWithCapacity 34
     let w := (((((w.push cfk1Magic).push 1).push 1).push 1).push 0).push 1
     let w := ((((((w.push 2).push 0).push 0).push 0).push 1).push 0).push 0
+    let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
     let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
     let w := ((((w.push 0).push 0).push 1).push 0).push 0
     w
@@ -1472,12 +1697,12 @@ def nativeSelfTest (caseId : Nat) : Nat :=
   let fuel : Nat := 100000
   if Nat.beq caseId 0 then
     let env0 := nativeEnvEmpty 16
-    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 1) 176
+    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 1) 208
     let r := nativeCheckBatch env1 0 1 fuel
     if Nat.beq r 1 then 1 else 0
   else if Nat.beq caseId 1 then
     let env0 := nativeEnvEmpty 16
-    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 0) 104
+    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 0) 136
     let r := nativeCheckBatch env1 0 1 fuel
     if Nat.ble cfCheckErrBit r then 0 else 1
   else

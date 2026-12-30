@@ -1,8 +1,8 @@
 import Ix.Cert.MultiStark.KeyBoundsCore
-import CertiFriProofs.Exec.Stark.PinnedLink
-import CertiFriProofs.Exec.Stark.PcsSoundTensor
-import CertiFriProofs.Exec.Stark.AdmissibleSound
-import CertiFriProofs.Exec.Stark.Shard
+import CryptixProofs.CertiFRI.Exec.Stark.PinnedLink
+import CryptixProofs.CertiFRI.Exec.Stark.PcsSoundTensor
+import CryptixProofs.CertiFRI.Exec.Stark.AdmissibleSound
+import CryptixProofs.CertiFRI.Exec.Stark.Shard
 
 /-! # Per-key bounds that replace per-proof runnable checks (`Ix.Cert.MultiStark.KeyBounds`)
 
@@ -29,11 +29,11 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.KeyBounds
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 
 /-! ## The checks -/
 
-theorem claimLenOk_spec {k : CertiFri.P3.Wire.Key} {len : Nat} (h : claimLenOk k len = true) :
+theorem claimLenOk_spec {k : Cryptix.CertiFRI.P3.Wire.Key} {len : Nat} (h : claimLenOk k len = true) :
     len ≤ max 3 (Ix.Cert.MultiStark.Pinned.maxLookupLen k) :=
   of_decide_eq_true h
 

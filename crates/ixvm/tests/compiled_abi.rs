@@ -34,8 +34,8 @@ fn compiled_ixvm_probe_program() -> Program {
   let word8 = Type::Tuple { items: vec![Type::Field; 8] };
   let dm64_key = Type::Tuple { items: vec![word8.clone(), word8.clone()] };
   let dm64_out = Type::Tuple { items: vec![Type::Field; 4] };
-  let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
-  let addr_key = Type::Tuple { items: vec![Type::Field, addr32] };
+  let addr64 = Type::Tuple { items: vec![Type::Field; 64] };
+  let addr_key = Type::Tuple { items: vec![Type::Field, addr64] };
 
   // Registers for `IxVM::verify_claim`:
   // 0..8   : input claim digest words
@@ -52,13 +52,13 @@ fn compiled_ixvm_probe_program() -> Program {
   // 38     : literal 7
   // 39     : first_claim_byte + 7 (checker expected value)
   // 40     : literal 2 (constant channel)
-  // 41..73 : 32-byte address [1, 0, ..., 0]
-  // 73, 74 : (const_off, const_len) from ixvm.io.info(2, addr)
-  // 75     : literal 3 (tag channel)
-  // 76     : tag from ixvm.io.tag(3, addr)
-  // 77     : expected tag = 99
-  // 78     : first constant byte from ixvm.io.read(2, const_off)
-  // 79     : expected first constant byte = 0xAB
+  // 41..105: 64-byte address [1, 0, ..., 0]
+  // 105, 106: (const_off, const_len) from ixvm.io.info(2, addr)
+  // 107    : literal 3 (tag channel)
+  // 108    : tag from ixvm.io.tag(3, addr)
+  // 109    : expected tag = 99
+  // 110    : first constant byte from ixvm.io.read(2, const_off)
+  // 111    : expected first constant byte = 0xAB
   let mut code = vec![
     // 1. ixvm.io.claim(digest[0..8]) -> (8, 9)
     Instruction::Hint {
@@ -146,33 +146,33 @@ fn compiled_ixvm_probe_program() -> Program {
     Instruction::Literal { dest: 40, value: 2 },
     Instruction::Literal { dest: 41, value: 1 },
   ]);
-  for i in 1..32 {
+  for i in 1..64 {
     code.push(Instruction::Literal { dest: 41 + i, value: 0 });
   }
   let mut info_key = vec![40];
-  info_key.extend(41..73);
-  let mut tag_key = vec![75];
-  tag_key.extend(41..73);
+  info_key.extend(41..105);
+  let mut tag_key = vec![107];
+  tag_key.extend(41..105);
   code.extend([
     Instruction::Hint {
       channel: "ixvm.io.info".into(),
       key_type: addr_key.clone(),
       r#type: pair.clone(),
       key: info_key,
-      dest: vec![73, 74],
+      dest: vec![105, 106],
     },
-    Instruction::Literal { dest: 75, value: 3 },
+    Instruction::Literal { dest: 107, value: 3 },
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key,
       r#type: Type::Field,
       key: tag_key,
-      dest: vec![76],
+      dest: vec![108],
     },
-    Instruction::Literal { dest: 77, value: 99 },
+    Instruction::Literal { dest: 109, value: 99 },
     Instruction::AssertEq {
-      left: vec![76],
-      right: vec![77],
+      left: vec![108],
+      right: vec![109],
       message: Some("tag mismatch".into()),
       runtime_check: true,
     },
@@ -180,13 +180,13 @@ fn compiled_ixvm_probe_program() -> Program {
       channel: "ixvm.io.read".into(),
       key_type: pair,
       r#type: Type::Field,
-      key: vec![40, 73],
-      dest: vec![78],
+      key: vec![40, 105],
+      dest: vec![110],
     },
-    Instruction::Literal { dest: 79, value: 0xAB },
+    Instruction::Literal { dest: 111, value: 0xAB },
     Instruction::AssertEq {
-      left: vec![78],
-      right: vec![79],
+      left: vec![110],
+      right: vec![111],
       message: Some("constant byte mismatch".into()),
       runtime_check: true,
     },
@@ -200,7 +200,7 @@ fn compiled_ixvm_probe_program() -> Program {
       name: "IxVM::verify_claim".into(),
       params: vec![Type::Field; 8],
       result: Type::Tuple { items: vec![] },
-      registers: 80,
+      registers: 112,
       code,
     }],
     enums: vec![],
@@ -248,9 +248,9 @@ fn advice_helper_program() -> Program {
 }
 
 fn sample_streams(claim_key: &[u64]) -> Streams {
-  let mut unread_addr = vec![0u64; 32];
+  let mut unread_addr = vec![0u64; 64];
   unread_addr[0] = 9;
-  let mut addr = vec![0u64; 32];
+  let mut addr = vec![0u64; 64];
   addr[0] = 1;
   Streams(vec![
     Stream { channel: 0, key: claim_key.to_vec(), values: vec![42, 1, 2] },
@@ -346,26 +346,26 @@ fn compiled_ixvm_hints_execute_and_reject_tampered_advice_and_streams() {
 
 fn channel8_probe_program() -> Program {
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
-  let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
-  let addr_key = Type::Tuple { items: vec![Type::Field, addr32] };
+  let addr64 = Type::Tuple { items: vec![Type::Field; 64] };
+  let addr_key = Type::Tuple { items: vec![Type::Field, addr64] };
 
   let mut code =
     vec![Instruction::Literal { dest: 3, value: ixvm::LAZY_ASSUMED_CHANNEL }];
-  for r in 4..36 {
+  for r in 4..68 {
     code.push(Instruction::Literal { dest: r, value: 0 });
   }
   let mut sentinel_key = vec![3];
-  sentinel_key.extend(4..36);
-  let mut a_ch8_key = vec![3, 37];
-  a_ch8_key.extend(5..36);
-  let mut b_ch8_key = vec![3, 39];
-  b_ch8_key.extend(5..36);
-  let mut a_ch3_key = vec![41, 37];
-  a_ch3_key.extend(5..36);
-  let mut a_ch2_info_key = vec![44, 37];
-  a_ch2_info_key.extend(5..36);
-  let mut b_ch4_info_key = vec![47, 39];
-  b_ch4_info_key.extend(5..36);
+  sentinel_key.extend(4..68);
+  let mut a_ch8_key = vec![3, 69];
+  a_ch8_key.extend(5..68);
+  let mut b_ch8_key = vec![3, 71];
+  b_ch8_key.extend(5..68);
+  let mut a_ch3_key = vec![73, 69];
+  a_ch3_key.extend(5..68);
+  let mut a_ch2_info_key = vec![76, 69];
+  a_ch2_info_key.extend(5..68);
+  let mut b_ch4_info_key = vec![79, 71];
+  b_ch4_info_key.extend(5..68);
 
   code.extend([
     Instruction::Hint {
@@ -373,72 +373,72 @@ fn channel8_probe_program() -> Program {
       key_type: addr_key.clone(),
       r#type: Type::Field,
       key: sentinel_key,
-      dest: vec![36],
+      dest: vec![68],
     },
     Instruction::AssertEq {
-      left: vec![36],
+      left: vec![68],
       right: vec![0],
       message: Some("ch8 sentinel mismatch".into()),
       runtime_check: true,
     },
-    Instruction::Literal { dest: 37, value: 1 },
+    Instruction::Literal { dest: 69, value: 1 },
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key.clone(),
       r#type: Type::Field,
       key: a_ch8_key,
-      dest: vec![38],
+      dest: vec![70],
     },
     Instruction::AssertEq {
-      left: vec![38],
+      left: vec![70],
       right: vec![1],
       message: Some("ch8 needed addr mismatch".into()),
       runtime_check: true,
     },
-    Instruction::Literal { dest: 39, value: 2 },
+    Instruction::Literal { dest: 71, value: 2 },
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key.clone(),
       r#type: Type::Field,
       key: b_ch8_key,
-      dest: vec![40],
+      dest: vec![72],
     },
     Instruction::AssertEq {
-      left: vec![40],
+      left: vec![72],
       right: vec![2],
       message: Some("ch8 skipped addr mismatch".into()),
       runtime_check: true,
     },
-    Instruction::Literal { dest: 41, value: 3 },
+    Instruction::Literal { dest: 73, value: 3 },
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key.clone(),
       r#type: Type::Field,
       key: a_ch3_key,
-      dest: vec![42],
+      dest: vec![74],
     },
-    Instruction::Literal { dest: 43, value: 99 },
+    Instruction::Literal { dest: 75, value: 99 },
     Instruction::AssertEq {
-      left: vec![42],
-      right: vec![43],
+      left: vec![74],
+      right: vec![75],
       message: Some("ch3 tag mismatch".into()),
       runtime_check: true,
     },
-    Instruction::Literal { dest: 44, value: 2 },
+    Instruction::Literal { dest: 76, value: 2 },
     Instruction::Hint {
       channel: "ixvm.io.info".into(),
       key_type: addr_key.clone(),
       r#type: pair.clone(),
       key: a_ch2_info_key,
-      dest: vec![45, 46],
+      dest: vec![77, 78],
     },
-    Instruction::Literal { dest: 47, value: 4 },
+    Instruction::Literal { dest: 79, value: 4 },
     Instruction::Hint {
       channel: "ixvm.io.info".into(),
       key_type: addr_key,
       r#type: pair,
       key: b_ch4_info_key,
-      dest: vec![48, 49],
+      dest: vec![80, 81],
     },
     Instruction::Ret { value: vec![] },
   ]);
@@ -450,7 +450,7 @@ fn channel8_probe_program() -> Program {
       name: "IxVM::verify_claim".into(),
       params: vec![Type::Field; 3],
       result: Type::Tuple { items: vec![] },
-      registers: 50,
+      registers: 82,
       code,
     }],
     enums: vec![],
@@ -470,14 +470,14 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
   let field = NativeField::<Val>::new();
   let prog = channel8_probe_program().check_field::<Val>().unwrap();
 
-  let mut unread = [0u8; 32];
+  let mut unread = [0u8; 64];
   unread[0] = 9;
-  let mut addr_a = [0u8; 32];
+  let mut addr_a = [0u8; 64];
   addr_a[0] = 1;
-  let mut addr_b = [0u8; 32];
+  let mut addr_b = [0u8; 64];
   addr_b[0] = 2;
 
-  let to_key = |a: [u8; 32]| a.into_iter().map(u64::from).collect::<Vec<_>>();
+  let to_key = |a: [u8; 64]| a.into_iter().map(u64::from).collect::<Vec<_>>();
   let streams = Streams(vec![
     Stream { channel: 2, key: to_key(unread), values: vec![0x11] },
     Stream { channel: 2, key: to_key(addr_a), values: vec![0xAB, 0xCD] },
@@ -563,8 +563,8 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
 fn certified_params_entry_program() -> Program {
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-  let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
-  let addr_key = Type::Tuple { items: vec![Type::Field, bytes32.clone()] };
+  let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
+  let addr_key = Type::Tuple { items: vec![Type::Field, bytes64.clone()] };
 
   let mut code = vec![
     Instruction::Literal { dest: 8, value: 0 },
@@ -623,29 +623,29 @@ fn certified_params_entry_program() -> Program {
       message: Some("span len mismatch".into()),
       runtime_check: true,
     },
-    // 5. ixvm.params.tagkey(3, 0) -> 26..58; ixvm.io.tag(3, tagkey) == 99
+    // 5. ixvm.params.tagkey(3, 0) -> 26..90; ixvm.io.tag(3, tagkey) == 99
     Instruction::Hint {
       channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
       key_type: pair,
-      r#type: bytes32,
+      r#type: bytes64,
       key: vec![10, 8],
-      dest: (26..58).collect(),
+      dest: (26..90).collect(),
     },
   ];
   let mut tag_in = vec![10];
-  tag_in.extend(26..58);
+  tag_in.extend(26..90);
   code.extend([
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key,
       r#type: Type::Field,
       key: tag_in,
-      dest: vec![58],
+      dest: vec![90],
     },
-    Instruction::Literal { dest: 59, value: 99 },
+    Instruction::Literal { dest: 91, value: 99 },
     Instruction::AssertEq {
-      left: vec![58],
-      right: vec![59],
+      left: vec![90],
+      right: vec![91],
       message: Some("tag mismatch".into()),
       runtime_check: true,
     },
@@ -659,7 +659,7 @@ fn certified_params_entry_program() -> Program {
       name: ixvm::IXVM_ENTRY.into(),
       params: vec![Type::Field; 8],
       result: Type::Tuple { items: vec![] },
-      registers: 60,
+      registers: 92,
       code,
     }],
     enums: vec![],
@@ -793,7 +793,7 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
   let field = NativeField::<Val>::new();
   let args_u64 = [1u64, 2, 3, 4, 5, 6, 7, 8];
   let args = field.decode(&args_u64).unwrap();
-  let mut addr = vec![0u64; 32];
+  let mut addr = vec![0u64; 64];
   addr[0] = 7;
   let streams = Streams(vec![
     Stream {
@@ -949,7 +949,7 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
   std::fs::write(&ixa_path, &pkg_bytes).unwrap();
 
   let args_u64 = [1u64, 2, 3, 4, 5, 6, 7, 8];
-  let mut addr = vec![0u64; 32];
+  let mut addr = vec![0u64; 64];
   addr[0] = 7;
   let inv = Invocation {
     entry: ixvm::IXVM_ENTRY.into(),

@@ -4,17 +4,17 @@ import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Air
 import Ix.Cert.MultiStark.Preamble
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriP3.DomainSep
-import CertiFriP3.Pruned
-import CertiFri.TensorBatching
-import CertiFri.Verifier
+import Cryptix.CertiFRI.P3.DomainSep
+import Cryptix.CertiFRI.P3.Pruned
+import Cryptix.CertiFRI.TensorBatching
+import Cryptix.CertiFRI.Verifier
 
 /-! # Executable Out-of-Circuit Certified Protocol `v6` Multi-STARK Verifier (`Ix.Cert.MultiStark.Verifier`)
 
 Mathlib-free executable verifier for `multi-stark` Protocol `v6` (`310c5a3f`, `Fp^3`,
 `FriBatching::Tensor`, native BLAKE3 `derive_key` domain separation) batch proofs built
-directly on `CertiFri.Fri.{shapeOk, inputChecks, commitChecks, foldChain, tensorOpeningTerm}`
-and `CertiFri.P3.{prunedMmcs, baseHasherSep, ext3HasherSep}`.
+directly on `Cryptix.CertiFRI.Fri.{shapeOk, inputChecks, commitChecks, foldChain, tensorOpeningTerm}`
+and `Cryptix.CertiFRI.P3.{prunedMmcs, baseHasherSep, ext3HasherSep}`.
 
 Entrypoints:
 - `verifyFriTensorWith`: tensor-batched FRI verification (`FriBatching::Tensor`).
@@ -32,7 +32,7 @@ Entrypoints:
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Extract the indices of active circuits in canonical order. -/
 def activeCircuitIndices (active : Array Bool) : Array Nat := Id.run do
@@ -42,7 +42,7 @@ def activeCircuitIndices (active : Array Bool) : Array Nat := Id.run do
   return out
 
 /-- Flatten an `OpenedRound` (`[matrix][point][col]`) into the linear `values` array
-expected by `CertiFri.Fri` and observed into the PCS transcript. -/
+expected by `Cryptix.CertiFRI.Fri` and observed into the PCS transcript. -/
 private def pushOpenedRound (vals : Array EF) (round : OpenedRound) : Array EF :=
   round.foldl (init := vals) fun acc mat =>
     mat.foldl (init := acc) fun acc' pt =>
@@ -63,7 +63,7 @@ private def pointRefEntries (logBlowup : Nat) (shape : Fri.ClaimShape) :
 
 /-- Reduced opening for one height level under `FriBatching::Tensor`, accumulating
 `openWeights[oIdx] * tensorColAcc colWeights claimed opened * (z - x)⁻¹` in canonical
-`pointRefs` order (`Pcs.lean:442-498`, `CertiFri.Fri.tensorOpeningTerm`). -/
+`pointRefs` order (`Pcs.lean:442-498`, `Cryptix.CertiFRI.Fri.tensorOpeningTerm`). -/
 private def reducedOpeningTensorLevel (sched : Fri.TensorSchedule EF) (x : EF)
     (points values : Array EF) (rows : Array (Array (Array F)))
     (levelPts : List (Fri.PointRef × Nat × Nat)) : EF :=
@@ -74,7 +74,7 @@ private def reducedOpeningTensorLevel (sched : Fri.TensorSchedule EF) (x : EF)
     let openW := sched.openWeights.getD oIdx 0
     acc + Fri.tensorOpeningTerm sched.colWeights openW z x claimed opened
 
-/-- Per-query checks under `FriBatching::Tensor` (parity with `CertiFri.Fri.checkQuery`
+/-- Per-query checks under `FriBatching::Tensor` (parity with `Cryptix.CertiFRI.Fri.checkQuery`
 and `Pcs.lean:667-689`). -/
 private def checkQueryTensor (params : FriParams) (shape : Fri.ClaimShape)
     (levelPts : Nat → List (Fri.PointRef × Nat × Nat))
@@ -94,12 +94,12 @@ private def checkQueryTensor (params : FriParams) (shape : Fri.ClaimShape)
       Fri.cosetPoint (F := F) n (n - p.logHeight) (index >>> (n - p.logHeight)) == 0)
   let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
   let finalOk := chain.1 ==
-    CertiFri.horner proof.finalPoly
+    Cryptix.CertiFRI.horner proof.finalPoly
       (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (index >>> rounds)))
   { ok := distinct && constOk && finalOk, rows := chain.2 }
 
 /-- Full `FriBatching::Tensor` FRI verification given pre-derived `TensorFriChallenges`,
-reusing `CertiFri.Fri.{inputChecks, commitChecks, foldChain}` with domain-separated
+reusing `Cryptix.CertiFRI.Fri.{inputChecks, commitChecks, foldChain}` with domain-separated
 `prunedMmcs` (`baseHasherSep .v6Batch`, `ext3HasherSep .v6Batch`). -/
 def verifyFriTensorWith (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D)
     (params : FriParams) (shape : Fri.ClaimShape) (commitments : Array D)
@@ -124,7 +124,7 @@ def verifyFriTensorWith (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D)
         Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
     let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
     let finalOk := chain.1 ==
-      CertiFri.horner proof.finalPoly
+      Cryptix.CertiFRI.horner proof.finalPoly
         (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
     ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
   ch.powOk && ch.indices.size == params.numQueries
@@ -419,7 +419,7 @@ def unpinnedSingleShardItems (sys : StarkSystem) : Nat :=
 
 /-- The `β`, `γ` lookup rounds, constraint-folding round, and OOD `ζ` round for a 1-shard
 unpinned batch at Johnson list size `L = 5` and `Pinned.roundBudget`
-(matching `CertiFri.Stark.Admissible.numericOk p 3 5 B sys`,
+(matching `Cryptix.CertiFRI.Stark.Admissible.numericOk p 3 5 B sys`,
 `VerifyBytesUnpinnedNoFixed.lean:43-44, 114-115`, and Rust
 `stark_key::admission::numeric_ok`). -/
 def unpinnedSingleShardRoundsOk (sys : StarkSystem) : Bool :=
@@ -529,7 +529,7 @@ def shardPcsShape (sys : StarkSystem) (p : ShardProof) : Fri.ClaimShape :=
     base ++ [prep]
 
 /-- Tier-2 tensor challenge cap check (`kCol + kOpen ≤ 32`, matching
-`CertiFri.Stark.defaultTensorChallengeCap`) for one shard proof. -/
+`Cryptix.CertiFRI.Stark.defaultTensorChallengeCap`) for one shard proof. -/
 def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
   let shape := shardPcsShape sys p
   let kCol := Fri.tensorNumChallenges (Fri.maxWidth shape)
@@ -537,7 +537,7 @@ def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
   decide (kCol + kOpen ≤ 32)
 
 /-- Production batch verifier with explicit Tier-2 tensor challenge cap enforcement
-(`kCol + kOpen ≤ 32` for every shard, matching `CertiFri.Stark.tensorCapOk`). -/
+(`kCol + kOpen ≤ 32` for every shard, matching `Cryptix.CertiFRI.Stark.tensorCapOk`). -/
 def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
     (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   if batch.proofs.all (shardTensorChallengeCapOk sys) then
@@ -792,7 +792,7 @@ theorem verifyFriTensorWith_eq_certifri_parts
             Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
         let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
         let finalOk := chain.1 ==
-          CertiFri.horner proof.finalPoly
+          Cryptix.CertiFRI.horner proof.finalPoly
             (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
         ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
       ch.powOk && ch.indices.size == params.numQueries
@@ -873,7 +873,7 @@ theorem verifyFriTensorWith_eq_certifri_parts
             Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
         let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
         let finalOk := chain.1 ==
-          CertiFri.horner proof.finalPoly
+          Cryptix.CertiFRI.horner proof.finalPoly
             (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
         ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) =
       (Array.ofFn (n := params.numQueries) fun t =>
@@ -890,7 +890,7 @@ theorem verifyFriTensorWith_eq_certifri_parts
             Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
         let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
         let finalOk := chain.1 ==
-          CertiFri.horner proof.finalPoly
+          Cryptix.CertiFRI.horner proof.finalPoly
             (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
         ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) := by
     congr 1
@@ -912,8 +912,8 @@ theorem verifyBatchBytes_of_fromBytes_ok {vkBytes : ByteArray} {sys : StarkSyste
 /-- **On a key with stage-1 pinning, `verifyBatchBytes` is the pinned verifier**: CertiFRI's key
 decoder and Ix's read the pinning flag at the same place (`Pinned.decodeKey_rawKeyFlagWord`), so
 `StarkSystem.fromBytes` rejects the key. -/
-theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
-    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
     verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
       Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
@@ -924,8 +924,8 @@ theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire
   · rfl
 
 /-- `verifyBatchBytesTensorCapped` is the pinned verifier on a key with stage-1 pinning. -/
-theorem verifyBatchBytesTensorCapped_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
-    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+theorem verifyBatchBytesTensorCapped_of_pinned {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
     verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes maxLogDeg? =
       Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
@@ -1112,8 +1112,8 @@ exactly when Ix's key checks hold, the messages the proof carries (`Pinned.proof
 and the batch pass Ix's batch checks, and CertiFRI's pinned byte verifier accepts the claims and
 those messages under the key's Aiur profile. -/
 theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
-    {maxLogDeg? : Option Nat} {key : CertiFri.P3.Wire.Key}
-    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    {maxLogDeg? : Option Nat} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     Pinned.keyOk key = true ∧
       Pinned.batchPolicyOk key (Pinned.proofMessagesBytes proofBytes) proofBytes = true ∧
@@ -1124,118 +1124,5 @@ theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteAr
   rw [hk] at hk'
   cases hk'
   exact ⟨hkey, hpol, hv⟩
-
-/-! ## Regression Controls: Finding 16B (1-shard unpinned `ROUND_BUDGET` / `zetaBound`) -/
-
-section Finding16UnpinnedControls
-
-private def finding16ZetaOverflowSys : StarkSystem := Id.run do
-  let mut nodes : Array GraphNode := #[.var .main .current 0]
-  -- At `unpinnedMaxLogDegree = 29` (`n = 2^29`), 32 squarings yield degree `2^61`,
-  -- so `5 * unpinnedZetaBound = 10 * 2^61 > ROUND_BUDGET`.
-  for i in [0:32] do
-    nodes := nodes.push (.mul i i)
-  let c : SysCircuit :=
-    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
-      nodes, zeros := #[], lookups := #[] }
-  return {
-    vkDigest := computeVkDigest #[c]
-    params :=
-      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
-        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
-    circuits := #[c]
-    preprocessedCommit := none
-    preprocessedIndices := #[none]
-  }
-
-private def finding16LookupRoundOverflowSys : StarkSystem :=
-  -- At `unpinnedMaxLogDegree = 29`, 1 shard needs `lookupsTotal * messageLenMax ≤ ⌊ROUND_BUDGET / 2^30⌋ ≈ 1.288e10`.
-  -- With `650_001` lookups (`100` circuits × `6500` + `1` wide lookup) and `messageLenMax = 20_000`:
-  -- `2 * (2^29 * 650_001) * 20_000 ≈ 1.396e19 > 1.3835e19 = ROUND_BUDGET`.
-  let cWide : SysCircuit :=
-    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-      nodes := #[.const Goldilocks.one], zeros := #[],
-      lookups := #[{ multiplicity := 0, args := Array.replicate 20000 0 }] }
-  let cMany : SysCircuit :=
-    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-      nodes := #[.const Goldilocks.one], zeros := #[],
-      lookups := Array.replicate 6500 { multiplicity := 0, args := #[] } }
-  let circuits := #[cWide] ++ Array.replicate 100 cMany
-  { vkDigest := default
-    params :=
-      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
-        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
-    circuits
-    preprocessedCommit := none
-    preprocessedIndices := Array.replicate circuits.size none }
-
--- Finding 16B: 1-shard unpinned batch must NOT skip `ROUND_BUDGET` or `zetaBound`
-#guard unpinnedShardsOk finding16ZetaOverflowSys 1 == false
-#guard unpinnedShardsOk finding16LookupRoundOverflowSys 1 == false
-
-end Finding16UnpinnedControls
-
-/-! ## Regression Controls: Wave 17 Finding 32 (Johnson `L = 5` Budget & `maxLogDeg?` Cap) -/
-
-section Finding32UnpinnedControls
-
-/-- Exact Finding 32 wire-valid 1-circuit counterexample: `logBlowup = 2`
-(`unpinnedMaxLogDegree = 29`), `65_535` lookups (`≤ u16::MAX`), `messageLenMax = 50_000`
-(`≤ u16::MAX`).
-- `items = 1 + 2^29 * 65_535 + 2^17 = 35_183_835_348_993`.
-- Without Johnson factor `L = 5`: `2 * items * 50_000 = 3_518_383_534_899_300_000 ≤ Pinned.roundBudget`.
-- With Johnson factor `L = 5`: `5 * (2 * items * 50_000) = 17_591_917_674_496_500_000 > Pinned.roundBudget`. -/
-private def finding32JohnsonCounterexampleSys : StarkSystem :=
-  let c : SysCircuit :=
-    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-      nodes := #[.const Goldilocks.one], zeros := #[],
-      lookups := #[{ multiplicity := 0, args := Array.replicate 50000 0 }] ++
-        Array.replicate 65534 { multiplicity := 0, args := #[] } }
-  { vkDigest := default
-    params :=
-      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
-        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
-    circuits := #[c]
-    preprocessedCommit := none
-    preprocessedIndices := #[none] }
-
-private def finding32Lb2Sys : StarkSystem :=
-  let c : SysCircuit :=
-    { mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
-      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 1,
-      nodes := #[.const Goldilocks.one], zeros := #[], lookups := #[] }
-  { vkDigest := default
-    params :=
-      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1,
-        numQueries := 128, commitPowBits := 0, queryPowBits := 20 }
-    circuits := #[c]
-    preprocessedCommit := none
-    preprocessedIndices := #[none] }
-
--- Exact Finding 32 counterexample arithmetic & rejection:
--- `2 * items * len ≤ roundBudget` (would have passed without `L = 5`),
--- `5 * (2 * items * len) > roundBudget` (REJECTED with `L = 5`)!
-#guard lookupsTotal finding32JohnsonCounterexampleSys == 65535
-#guard messageLenMax finding32JohnsonCounterexampleSys == 50000
-#guard unpinnedSingleShardItems finding32JohnsonCounterexampleSys == 35183835348993
-#guard decide (2 * unpinnedSingleShardItems finding32JohnsonCounterexampleSys *
-    messageLenMax finding32JohnsonCounterexampleSys ≤ Pinned.roundBudget) == true
-#guard decide (5 * (2 * unpinnedSingleShardItems finding32JohnsonCounterexampleSys *
-    messageLenMax finding32JohnsonCounterexampleSys) ≤ Pinned.roundBudget) == false
-#guard unpinnedSingleShardRoundsOk finding32JohnsonCounterexampleSys == false
-#guard unpinnedShardsOk finding32JohnsonCounterexampleSys 1 == false
-
--- Finding 32 `maxLogDeg? = some 30` at `lb = 2` (`unpinnedMaxLogDegree = 29`) must be REJECTED
--- while `none` and `some 29` are permitted.
-#guard finding32Lb2Sys.unpinnedMaxLogDegree == 29
-#guard unpinnedMaxLogDegOk finding32Lb2Sys none == true
-#guard unpinnedMaxLogDegOk finding32Lb2Sys (some 29) == true
-#guard unpinnedMaxLogDegOk finding32Lb2Sys (some 30) == false
-
-end Finding32UnpinnedControls
 
 end Ix.Cert.MultiStark

@@ -46,22 +46,7 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.Progress
 open IxCC.Shape (Shape arrows)
 
-/-! ## The word operations of the judgment -/
-
-/-- **The operand and result shapes of a word operation**, `wordArgs` and the limb components:
-`clz64`, `mulWideLo`, `mulWideHi` (binary) and the carry and borrow components (ternary). F6w never
-sticks on them (`wordValueT_ok`). Not the decisions (not primitives in W1) and not `divWideQ`,
-`divWideR` (stuck when the high word is not below the divisor). -/
-def wordArgsT (w : Width) : WordOp → Option (List Shape × Shape)
-  | .ofNat => some ([.nat], .word w)
-  | .toNat => some ([.word w], .nat)
-  | .convert w' => some ([.word w], .word w')
-  | .complement | .neg | .clz64 => some ([.word w], .word w)
-  | .add | .sub | .mul | .div | .mod | .land | .lor | .xor | .shiftLeft | .shiftRight
-  | .mulWideLo | .mulWideHi => some ([.word w, .word w], .word w)
-  | .addCarryLo | .addCarryOut | .subBorrowLo | .subBorrowOut =>
-    some ([.word w, .word w, .word w], .word w)
-  | .decEq | .decLt | .decLe | .divWideQ | .divWideR => none
+/-! ## The word operations of the judgment (`wordArgsT` is defined in `IxCC.Shape.Src.CheckCore`) -/
 
 /-- `wordArgsT` extends `wordArgs`. -/
 theorem wordArgsT_of_wordArgs {w : Width} {op : WordOp} {x : List Shape × Shape}
@@ -681,10 +666,10 @@ theorem HeadOkT.arity (hsig : SigOkT p sig) {h : Head} {ls : Levels} {σs : List
       simp [Program.headArity, hdecl, Decl.recArity, hpre] <;> omega
     | word w op ls σs τ h hτ =>
       cases op <;> simp only [wordArgs, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h <;>
-        (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.arity])
+        (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.srcArity, WordOp.isDivWide, WordOp.arity])
   | word w op ls σs τ h hτ =>
     cases op <;> simp only [wordArgsT, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h <;>
-      (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.arity])
+      (obtain ⟨rfl, -⟩ := h; simp [Program.headArity, WordOp.srcArity, WordOp.isDivWide, WordOp.arity])
   | arrEmpty sα e hk => rfl
   | arrSize sα e => rfl
   | arrPush sα e hk => rfl
@@ -1357,7 +1342,10 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
       (slots : List Slot), wordArgsT w op = some (σs, τ) → wordResOk sig τ = true →
       EnvOkT p sig slots σs → ResOkT p sig τ (fire p k (.word w op) ls slots) := by
     intro w op ls σs τ slots hw hτ hslots
-    rw [fire_word]
+    have hndw : (w == .w64 && op.isDivWide) = false := by
+      cases w <;> cases op <;> simp [wordArgsT, WordOp.isDivWide] at hw ⊢
+    rw [fire_word, show Program.wordForceSlots w op slots = some slots by
+      simp [Program.wordForceSlots, hndw]]
     refine ResOkT.forceAll_bind hslot hslots fun vs hok => ?_
     obtain ⟨v, hv, hvo⟩ := wordValueT_ok hsig hw hτ hok
     rw [hv]

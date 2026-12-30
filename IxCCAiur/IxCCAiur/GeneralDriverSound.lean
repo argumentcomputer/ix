@@ -1336,7 +1336,7 @@ theorem generalCertified_forward_sq1_to_sq5_checkRunSub (V : Type w) [Ix.Kernel.
 
 /-! ## 6. Axiom Footprint Pins -/
 
-/-- info: 'IxCC.AiurBackend.GeneralDriverSound.firView_eq_groundCompose' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.GeneralDriverSound.firView_eq_groundCompose' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms firView_eq_groundCompose
 

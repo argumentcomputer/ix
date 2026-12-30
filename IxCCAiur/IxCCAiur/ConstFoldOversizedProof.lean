@@ -2,6 +2,7 @@ import IxCCAiur.GuessLowerProof
 import IxCCAiur.ShapesRefine
 import IxCC.Fir.Proof.Shape
 import IxCC.Fir.Proof.Mono
+import Batteries.Tactic.OpenPrivate
 
 /-! # Whole-Program Backward Simulation for `GuessLower.foldOversizedNatCmp`
 
@@ -553,7 +554,7 @@ private theorem rhsReadsVar_foldSmallClosedCallRhs (P : Program) (fsh : FunShape
   cases r with
   | arg _ | ctor _ _ | proj _ _ _ | prim _ _ => exact h
   | call g as =>
-    unfold foldSmallClosedCallRhs; dsimp only
+    unfold foldSmallClosedCallRhs
     split
     · split
       · split
@@ -734,7 +735,7 @@ private theorem foldOversizedNatCmp_backward_aux
   have hC : P_ov.ctors = P.ctors := rfl
   intro k
   induction k using Nat.strong_induction_on with
-  | h k ihK =>
+  | ind k ihK =>
     have hCall : ∀ (f : FunId) (vs : List Fir.Val) (v : Fir.Val),
         ValsOk cert arrEnc (cert.fn f).params vs →
         evalCall P_ov k f vs = .ok v →

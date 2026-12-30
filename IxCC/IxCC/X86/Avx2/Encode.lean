@@ -4,7 +4,7 @@ import IxCC.X86.EncodeFields
 /-!
 # Verified VEX 2-Byte (`C5`) & 3-Byte (`C4`) Encoder for 256-bit AVX2 (`IxCC.X86.Avx2.Encode`)
 
-Encodes all 22 `Avx2Instr` forms across all 16 `ymm0..ymm15` registers and arbitrary
+Encodes all 30 `Avx2Instr` forms across all 16 `ymm0..ymm15` registers and arbitrary
 `X86.MemAddr` addressing modes (reusing `IxCC.X86.Encode.memoryTail` for ModRM/SIB/disp):
 - Emits canonical minimal 2-byte VEX (`0xC5`) whenever `map = 0F ∧ ¬w ∧ ¬x ∧ ¬b`
   (matching `gas`/`llvm-mc`/`objdump`, e.g., `vzeroupper = C5 F8 77`).

@@ -1,3 +1,4 @@
+import IxCCAiur.CompressionCore
 import IxCCAiur.BigNatProof
 import IxCCAiur.Compression.StarkWire
 import Ix.Cert.MultiStarkRefinement.FieldBridge
@@ -17,8 +18,8 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open Gadgets (FieldCompatible)
 open Lower (Fn Expr callE vE letE qualified qualifyExprF)
 open KernelPrimSpec
-open private KernelPrimSpec.kpEvalFnN_inv KernelPrimSpec.evalFn_to_evalFnN
-  KernelPrimSpec.evalFnN_to_evalFn from IxCCAiur.KernelPrimSpec
+open private KernelPrimSpec.kpEvalFnN_inv from IxCCAiur.KernelPrimBaseWorld
+open private KernelPrimSpec.evalFn_to_evalFnN KernelPrimSpec.evalFnN_to_evalFn from IxCCAiur.KernelPrimCore
 
 variable {F : Type} [Field F] [DecidableEq F]
 

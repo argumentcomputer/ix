@@ -86,7 +86,7 @@ def inst (a : Facts) (i : Inst Loc) : Facts :=
   let a := i.uses.foldl noteLoc a
   let a := i.defs.foldl noteDef a
   match i with
-  | .call .. => { a with calls := true }
+  | .call .. | .externCall .. => { a with calls := true }
   | _ => a
 
 def term (a : Facts) (t : Term Loc) : Facts :=

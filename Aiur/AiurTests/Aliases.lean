@@ -51,12 +51,6 @@ fn literal() -> Scalar { 108 }
 fn singleton(x: (Scalar,)) -> (Scalar,) { x }
 "
 
--- Type metadata is normalized, while alias declarations and code remain.
-#guard source.aliases.length == 10
-#guard (source.findFunction? "main").map (·.params) == some [("x", .field)]
-#guard (source.findFunction? "literal").map (·.body) == some (.literal 108)
-#guard (source.findFunction? "singleton").map (·.result) == some (.tuple [.field])
-
 def runSource (name : String) (args : List (SourceValue Rat)) := do
   let s ← Generic.prepare (source.toField Rat)
   s.run name args
@@ -65,27 +59,6 @@ def runSpecialized (name : String) (args : List (SourceValue Rat)) := do
   let s ← Generic.prepare (source.toField Rat)
   let q ← Generic.specialize s [name]
   q.run name args
-
-#guard runSource "main" [.field 17] == .ok (.field 17, [])
-#guard runSpecialized "main" [.field 17] == .ok (.field 17, [])
-#guard runSpecialized "explicit" [.field 19] == .ok (.field 19, [])
-#guard runSpecialized "nested" [.field 23] == .ok (.field 23, [])
-#guard runSpecialized "swapped" [.field 31] == runSource "swapped" [.field 31]
-#guard runSpecialized "fixed" [.field 31] == runSource "fixed" [.field 31]
-#guard runSpecialized "none" [] == runSource "none" []
-#guard (runSpecialized "read" [.field 29]).map Prod.fst == .ok (.field 29)
-#guard runSource "read" [.field 29] == runSpecialized "read" [.field 29]
-
--- Aliases do not make new specialization keys or nominal enum identities.
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let q ← Generic.specialize s ["main", "explicit", "fixed", "none"]
-  return (q.program.functions.filter fun (decl : Aiur.Function Rat) =>
-    (Generic.Instance.ofSymbol decl.name).toOption.any (fun (key : Generic.Instance) => key.name == "identity")).length) == .ok 1
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  let q ← Generic.specialize s ["main", "explicit", "fixed", "none"]
-  return q.program.enums.length) == .ok 1
 
 def mapped : Generic.Program Nat := aiur% "
 type Item = Box<Field>;
@@ -97,26 +70,6 @@ map lookup(x: Item) -> Item = keys => outputs;
 fn main(x: Field) -> Field { let Item::New(y) = lookup(Item::New(x)); y }
 "
 
-#guard (do
-  let s ← Generic.prepare (mapped.toField Rat)
-  let q ← Generic.specialize s ["main"]
-  q.run "main" [.field 2]) == .ok (.field 4, [])
-#guard (do
-  let s ← Generic.prepare (source.toField Rat)
-  s.run "hint_entry" [.field 2] 100 (s.checkedHints (fun _ _ => .ok (.field 41)))) ==
-    .ok (.field 41, [])
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  s.run "literal" []) == .ok (.field 7, [])
-#guard (do
-  let s ← Generic.prepare (source.toField (ZMod 101))
-  let q ← Generic.specialize s ["main", "read", "nested", "swapped", "hint_entry"]
-  return (← q.compile).system.chips.length).toOption.isSome
-#guard (do
-  let s ← Generic.prepare (mapped.toField (ZMod 101))
-  let q ← Generic.specialize s ["main"]
-  return (← q.compile).system.maps.length) == .ok 1
-
 -- The shared preparation API also expands hand-built, field-valued ASTs.
 def handBuilt : Generic.Program Nat := {
   aliases := [{ name := "Scalar", target := .field }]
@@ -127,9 +80,6 @@ def handBuilt : Generic.Program Nat := {
     body := .var "x"
   }]
 }
-#guard (do
-  let s ← Generic.prepare (handBuilt.toField Rat)
-  s.run "main" [.field 13]) == .ok (.field 13, [])
 
 run_cmd do
   let bad := [
@@ -178,9 +128,6 @@ type Public = Hidden;
 enum Hidden { Empty, Pointer(&Field) }
 fn main(x: Public) -> Field { 0 }
 "
-#guard (do
-  let s ← Generic.prepare (pointerInput.toField Rat)
-  return (← Generic.specialize s ["main"]).program.functions.length).toOption.isNone
 
 def collidingKeys : Generic.Program Nat := aiur% "
 type Scalar = Field;
@@ -188,7 +135,6 @@ table keys: (Scalar,) { (1,), (102,) }
 table outputs: Scalar { 0, 1 }
 map lookup(x: Scalar) -> Scalar = keys => outputs;
 "
-#guard (Generic.prepare (collidingKeys.toField (ZMod 101))).toOption.isNone
 
 -- The ordering of the pass is field agnostic, including expansion errors.
 example (p : Generic.Program Nat) (F : Type) [NatCast F] :
@@ -199,6 +145,9 @@ example (p : Generic.Program Nat) (F : Type) [NatCast F] :
 #guard_msgs in
 #print axioms Aiur.Generic.expandAliases_toField
 
+private def expect (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw (IO.userError s!"alias check failed: {label}")
+
 def run : IO Unit := do
   let checks := [
     ("alias inference", runSource "main" [.field 17], .ok (.field 17, [])),
@@ -208,6 +157,57 @@ def run : IO Unit := do
   ]
   for (name, actual, expected) in checks do
     unless actual = expected do throw (IO.userError s!"{name}: expected {repr expected}, got {repr actual}")
-  IO.println s!"Passed {checks.length} alias execution checks."
+  let guardChecks : List (String × Bool) := [
+    ("aliases length", source.aliases.length == 10),
+    ("main params", (source.findFunction? "main").map (·.params) == some [("x", .field)]),
+    ("literal body", (source.findFunction? "literal").map (·.body) == some (.literal 108)),
+    ("singleton result", (source.findFunction? "singleton").map (·.result) == some (.tuple [.field])),
+    ("main source", runSource "main" [.field 17] == .ok (.field 17, [])),
+    ("main specialized", runSpecialized "main" [.field 17] == .ok (.field 17, [])),
+    ("explicit", runSpecialized "explicit" [.field 19] == .ok (.field 19, [])),
+    ("nested", runSpecialized "nested" [.field 23] == .ok (.field 23, [])),
+    ("swapped", runSpecialized "swapped" [.field 31] == runSource "swapped" [.field 31]),
+    ("fixed", runSpecialized "fixed" [.field 31] == runSource "fixed" [.field 31]),
+    ("none", runSpecialized "none" [] == runSource "none" []),
+    ("read fst", (runSpecialized "read" [.field 29]).map Prod.fst == .ok (.field 29)),
+    ("read eq", runSource "read" [.field 29] == runSpecialized "read" [.field 29]),
+    ("identity dedup", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let q ← Generic.specialize s ["main", "explicit", "fixed", "none"]
+      return (q.program.functions.filter fun (decl : Aiur.Function Rat) =>
+        (Generic.Instance.ofSymbol decl.name).toOption.any (fun (key : Generic.Instance) => key.name == "identity")).length) == .ok 1),
+    ("enum dedup", (do
+      let s ← Generic.prepare (source.toField Rat)
+      let q ← Generic.specialize s ["main", "explicit", "fixed", "none"]
+      return q.program.enums.length) == .ok 1),
+    ("mapped", (do
+      let s ← Generic.prepare (mapped.toField Rat)
+      let q ← Generic.specialize s ["main"]
+      q.run "main" [.field 2]) == .ok (.field 4, [])),
+    ("hint_entry", (do
+      let s ← Generic.prepare (source.toField Rat)
+      s.run "hint_entry" [.field 2] 100 (s.checkedHints (fun _ _ => .ok (.field 41)))) ==
+        .ok (.field 41, [])),
+    ("literal ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      s.run "literal" []) == .ok (.field 7, [])),
+    ("compile ZMod 101", (do
+      let s ← Generic.prepare (source.toField (ZMod 101))
+      let q ← Generic.specialize s ["main", "read", "nested", "swapped", "hint_entry"]
+      return (← q.compile).system.chips.length).toOption.isSome),
+    ("compile mapped ZMod 101", (do
+      let s ← Generic.prepare (mapped.toField (ZMod 101))
+      let q ← Generic.specialize s ["main"]
+      return (← q.compile).system.maps.length) == .ok 1),
+    ("handBuilt", (do
+      let s ← Generic.prepare (handBuilt.toField Rat)
+      s.run "main" [.field 13]) == .ok (.field 13, [])),
+    ("pointerInput rejected", (do
+      let s ← Generic.prepare (pointerInput.toField Rat)
+      return (← Generic.specialize s ["main"]).program.functions.length).toOption.isNone),
+    ("collidingKeys rejected", (Generic.prepare (collidingKeys.toField (ZMod 101))).toOption.isNone)
+  ]
+  for (label, ok) in guardChecks do expect label ok
+  IO.println s!"Passed {checks.length + guardChecks.length} alias execution checks."
 
 end AiurAliasTests

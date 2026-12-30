@@ -21,7 +21,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 
 namespace Ix.Cert.MultiStarkRefinement
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. Preamble Bound Checks (`assert_shard_count_ok`, `at_most_row_bound`, `lookups_ok`) -/

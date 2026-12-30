@@ -1454,7 +1454,6 @@ theorem shift_takeEdge_sim {F : Func} {fnId : FunId} {mem : X86.Memory} {ctx : W
               refine ⟨ρ₂', ?_, ρ₁', rfl, hlt, hb1', hext', hdps'⟩
               simp only [shiftEdge, evalArgs_mono hext hva, hTB', hTBp, hbp2]
               congr 1
-              simp
 
 /-- Target TRMC step at a matched TRMC block (`fr₁.pos = site.prefixLen`): takes
 exact clock charge `1` via dedicated split blocks (`firstBlk`/`linkBlk`) to reach

@@ -123,7 +123,7 @@ theorem late_nat_rec_check_spec_traced {c : ScopedCtx} (hc : ScopedCoreFacts c)
     (hkeep : ∀ x, c.κ x ≠ unresolvedKey → κ₂ x = c.κ x)
     (hwl₂ : WrapLoads c.toCtx κ₂ find₂)
     {cst : Ixon.Constant} {rc' : Ixon.Recursor}
-    {T recC : KKey} {b₀ bT bRec bRB : Bytes.Address} {idx k nP nIdx : Nat} {large : Bool}
+    {T recC : KKey} {b₀ bT bRec bRB : Address64} {idx k nP nIdx : Nat} {large : Bool}
     {pty₀ ttyReg rec_ty₀ : KExpr}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)}
     {rls : List (RecRule .anon)}
@@ -136,7 +136,7 @@ theorem late_nat_rec_check_spec_traced {c : ScopedCtx} (hc : ScopedCoreFacts c)
     (hrecblk : Ix.Cert.recordAt c.E (ixAddr bRB) = some cst)
     (hcst : cst.info = .recr rc')
     (hT : c.κ (ixAddr bT) = T)
-    (hκ₂_inj : ∀ a : Bytes.Address, κ₂ (ixAddr a) = T → a = bT)
+    (hκ₂_inj : ∀ a : Address64, κ₂ (ixAddr a) = T → a = bT)
     (hRec : κ₂ (ixAddr bRec) = recC)
     (hidx : idx < 72057594037927936)
     (hCres : ∀ i, i < ctors_info.length → c.κ (cprjAddr (ixAddr b₀) idx i) ≠ unresolvedKey)
@@ -152,10 +152,10 @@ theorem late_nat_rec_check_spec_traced {c : ScopedCtx} (hc : ScopedCoreFacts c)
     (hhead : NatCtorRetHeadT b₀ idx nP ctors_info x_block cs)
     (hgood : CoreGood c cs)
     (hrc : RCRep c.t c.lim h x_rc)
-    (hb₀_blk : Bytes.RepAddressRef addrTy h b₀ x_block)
-    (hbRB : Bytes.RepAddressRef addrTy h bRB x_rec_blk)
-    (hbT : Bytes.RepAddressRef addrTy h bT x_parent_addr)
-    (hbRec : Bytes.RepAddressRef addrTy h bRec x_addr)
+    (hb₀_blk : RepAddress64Ref addrTy h b₀ x_block)
+    (hbRB : RepAddress64Ref addrTy h bRB x_rec_blk)
+    (hbT : RepAddress64Ref addrTy h bT x_parent_addr)
+    (hbRec : RepAddress64Ref addrTy h bRec x_addr)
     (hpty : Tm c.κ 0 (fun _ => default) h 0 pty₀ x_pty)
     (hdef : DefnLevelsClosed c.env)
     (hreg : TracedBinders c.env (nP + nIdx) pty₀ ttyReg)

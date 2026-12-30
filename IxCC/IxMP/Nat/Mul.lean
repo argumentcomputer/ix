@@ -5,24 +5,41 @@ import IxMP.Mpn.Row
 /-!
 # Schoolbook multiplication of naturals (`IxMP.Nat.Mul`)
 
-`mulLimbs a b`: one accumulator of `a.size + b.size` limbs; row 0 is `IxMP.Mpn.mulRow`
-(`acc[0, a.size + 1) := a * b[0]`), subsequent rows advance two at a time via `IxMP.Mpn.addMul2Row`
-with a one-row `IxMP.Mpn.addMulRow` tail when `b.size` is even. No allocation per row: each row
-updates the accumulator in place. The accumulator starts as `a ++ b` in a fresh array (`initAcc`:
-limbs pushed from the operands, never an array of literals, lane S's R5; the operands are only read,
-R8); the rows overwrite every limb. Any arrays (canonical or not).
-`Natural.mul` (in `IxMP.Nat.MulFast`) runs these rows over the shorter operand below the Karatsuba
-threshold. Proved in `IxMP.Nat.Proof.Mul`.
+`mulLimbs a b`:
+* when `b.size = 0`, empty;
+* when `b.size = 1`, single-pass `IxMP.Mpn.mul1Push a b[0]` (`0 → empty`, `1 → a`, zero pre-fill copy);
+* otherwise, one accumulator of `a.size + b.size` limbs; row 0 is `IxMP.Mpn.mulRow`, subsequent rows
+  advance four at a time via `IxMP.Mpn.addMul4Row`, then `IxMP.Mpn.addMul2Row`, then a one-row
+  `IxMP.Mpn.addMulRow` tail. No allocation per row: each row updates the accumulator in place.
+Proved in `IxMP.Nat.Proof.Mul`.
 -/
 
 set_option autoImplicit false
 
 namespace IxMP.Natural
 
-/-- `acc` with the limbs `b[i ..]` appended. -/
-def appendFrom (acc b : Array UInt64) (i : Nat) : Array UInt64 :=
-  if h : i < b.size then appendFrom (acc.push b[i]) b (i + 1) else acc
+/-- Loop fallback of `appendFrom`. -/
+def appendFromLoop (acc b : Array UInt64) (i : Nat) : Array UInt64 :=
+  if h : i < b.size then appendFromLoop (acc.push b[i]) b (i + 1) else acc
 termination_by b.size - i
+
+private theorem af4_0 {i n : Nat} (h : i + 3 < n) : i < n := by omega
+private theorem af4_1 {i n : Nat} (h : i + 3 < n) : i + 1 < n := by omega
+private theorem af4_2 {i n : Nat} (h : i + 3 < n) : i + 2 < n := by omega
+
+/-- 4×-unrolled structural loop for `appendFrom`. -/
+def appendFrom4Fuel (acc b : Array UInt64) (i : Nat) : Nat → Array UInt64
+  | 0 => appendFromLoop acc b i
+  | fuel + 1 =>
+    if h3 : i + 3 < b.size then
+      let acc1 := (((acc.push (b[i]'(af4_0 h3))).push (b[i + 1]'(af4_1 h3))).push
+        (b[i + 2]'(af4_2 h3))).push (b[i + 3]'h3)
+      appendFrom4Fuel acc1 b (i + 4) fuel
+    else appendFromLoop acc b i
+
+/-- `acc` with the limbs `b[i ..]` appended (4× unrolled). -/
+def appendFrom (acc b : Array UInt64) (i : Nat) : Array UInt64 :=
+  appendFrom4Fuel acc b i (b.size - i)
 
 /-- The initial accumulator of a product: `a ++ b` in a fresh array (its limbs are overwritten by the
 rows; built from the operands, which are only read: lane S's R5 and R8). -/
@@ -41,14 +58,19 @@ def mulRowsFuel (a b acc : Array UInt64) (j : Nat) : Nat → Array UInt64
     else acc
 
 /-- Rows `j ..< b.size` of the schoolbook product into `acc`, two rows per pass (`addMul2Row`)
-with a one-row tail (`addMulRow`). -/
+with a one-row (`addMulRow`) tail. -/
 def mulRows (a b acc : Array UInt64) (j : Nat) : Array UInt64 :=
   mulRowsFuel a b acc j (b.size - j)
 
-/-- **The limbs of `a * b`** (`a.size + b.size` of them when `b` is not empty), for any limb arrays
-(not normalized). -/
+/-- **The limbs of `a * b`**, for any limb arrays (not normalized). Single-limb `b` takes the
+zero-prefill `Mpn.mul1Push` fast path. -/
 def mulLimbs (a b : Array UInt64) : Array UInt64 :=
-  if hb : 0 < b.size then mulRows a b (Mpn.mulRow (initAcc a b) a b[0]) 1
-  else #[]
+  if hb0 : b.size = 0 then Array.emptyWithCapacity 0
+  else if hb1 : b.size = 1 then
+    let m := b[0]'(by omega)
+    if m = 0 then Array.emptyWithCapacity 0
+    else if m = 1 then a
+    else Mpn.mul1Push a m
+  else mulRows a b (Mpn.mulRow (initAcc a b) a (b[0]'(by omega))) 1
 
 end IxMP.Natural

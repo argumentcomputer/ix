@@ -66,6 +66,9 @@ def main (args : List String) : IO UInt32 := do
   if args == ["statement-words"] then
     let ok ← IxCCTests.Grounding.StatementWords.run
     return if ok then 0 else 1
+  if args == ["dead-let"] then
+    let ok ← IxCCTests.Grounding.LetTyped.runDeadLetUnit
+    return if ok then 0 else 1
   let ok1 ← IxCCTests.Grounding.run
   let ok2 ← IxCCTests.Grounding.NoCanon.run
   let ok3 ← IxCCTests.Grounding.Zeta.run

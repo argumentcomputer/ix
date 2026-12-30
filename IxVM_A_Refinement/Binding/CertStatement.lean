@@ -453,12 +453,12 @@ theorem certStmt_open {t : Ix.Kernel.RoleTable} (htwf : t.wf = true) {r : Role}
     {k : Nat} {st : List KExpr × KExpr}
     (hget : (Ix.Kernel.divModCertStmts (Ix.Kernel.Key.role r : KKey))[k]? = some st)
     {Ec : Ixon.Env} {env : Ix.Kernel.Env .anon} {lim : Nat} {val : KExpr}
-    {x_tbl x_a x_val : SourceValue F} {b : Bytes.Address} {h₀ : Heap F}
-    (htbl : TableRep t h₀ x_tbl) (hb : Bytes.RepAddressRef addrTy h₀ b x_a)
+    {x_tbl x_a x_val : SourceValue F} {b : Address64} {h₀ : Heap F}
+    (htbl : TableRep t h₀ x_tbl) (hb : RepAddress64Ref addrTy h₀ b x_a)
     (hkb : keyOf t (ixAddr b) = .role r) (hv : TmC (keyOf t) h₀ val x_val)
     (hvcells : ∀ h₂, Heap.Extends h₀ h₂ → ∀ x, AddrIn h₂ x_val x →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
-    (hnamed : ∀ x : Bytes.Address, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
+    (hnamed : ∀ x : Address64, certNamedOk r (keyOf t (ixAddr x)) = true → x ≠ b →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci)
     {v1044 v1030 x_eqn x_types v1123 : SourceValue F}
     {h m1048 m1033 m1098 m1017 m1124 : Heap F} {cs1 cs2 cs3 cs4 : List (Call F)}
@@ -496,7 +496,7 @@ theorem certStmt_open {t : Ix.Kernel.RoleTable} (htwf : t.wf = true) {r : Role}
   have hTn : T.constsResolveBy (certNamedOk r) = true := by
     rw [constsResolveBy_eqUpTo _ hEq]; exact hnm
   have ext2 := ev1043.heap_extends
-  have hb1 := Bytes.repAddressRef_heapMono₂ addrTy (ext0.trans ext1) hb
+  have hb1 := repAddress64Ref_heapMono₂ addrTy (ext0.trans ext1) hb
   have hv1 := hv.mono (ext0.trans ext1)
   -- the replacement, at the table's keying
   have hS : TmC (keyOf t) m1033 (Expr.substConstAll (.role r) val T) v1030 := by

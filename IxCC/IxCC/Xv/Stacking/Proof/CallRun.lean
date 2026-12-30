@@ -123,10 +123,10 @@ theorem prologue_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes 
     (by simp [Core.readReg, Core.setReg, Registers.set])
     (fun r h1 h2 => by
       show (core'.setReg .rsp _).readReg r = _
-      rw [Validate.readReg_setReg, if_neg h1, h_regs r h1 h2])
+      rw [Validate.readReg_setReg, ite_eq_right h1, h_regs r h1 h2])
     (fun h => h_r11 fun e => h (by
       show (core'.setReg .rsp (a.sp - 8 - UInt64.ofNat gl.size)).readReg .r11 = m.core.readReg .r11
-      rw [Validate.readReg_setReg, if_neg (by decide)]; exact e))
+      rw [Validate.readReg_setReg, ite_eq_right (by decide)]; exact e))
     (by show mem'.readable = _; rw [hr', h_mem]; rfl) (by show mem'.writable = _; rw [hw', h_mem]; rfl)
     (fun x hx => by
       show mem'.bytes x = _

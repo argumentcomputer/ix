@@ -187,7 +187,7 @@ fn role(input: &mut &[u8]) -> Result<Role, String> {
 
 fn address(input: &mut &[u8]) -> Result<Address, String> {
   let (bytes, rest) =
-    input.split_at_checked(32).ok_or("role table: truncated address")?;
+    input.split_at_checked(64).ok_or("role table: truncated address")?;
   let address = Address::from_slice(bytes).map_err(|e| e.to_string())?;
   *input = rest;
   Ok(address)

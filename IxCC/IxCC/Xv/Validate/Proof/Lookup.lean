@@ -22,8 +22,8 @@ open IxCC.Xv
 /-! ## Functions -/
 
 /-- The context `func` checks a function's blocks in. -/
-def funcCtx (env : Xl.Env) (f : Func VReg) (o : Output) : Ctx :=
-  { env, numSlots := o.numSlots, stackParams := f.params.length - Xl.nArgRegs }
+def funcCtx (env : Xl.Env) (f : Func VReg) (o : Output) (externs : Array X86.ExternBlob := #[]) : Ctx :=
+  { env, numSlots := o.numSlots, stackParams := f.params.length - Xl.nArgRegs, externs }
 
 /-- The certificates and parameters `func` checks edges against. -/
 def funcInfo (f : Func VReg) (o : Output) : BlockInfo := blockInfo f.blocks.toList o.blocks
@@ -48,16 +48,17 @@ theorem checkBlocks_ok {c : Ctx} {fi : Nat} {info : BlockInfo} :
         | succ k => exact ih k b' bo (by simpa using hb') (by simpa using ho)
 
 /-- What `Validate.func` establishes. -/
-structure FuncOk (env : Xl.Env) (f : Func VReg) (o : Output) : Prop where
+structure FuncOk (env : Xl.Env) (f : Func VReg) (o : Output) (externs : Array X86.ExternBlob := #[]) : Prop where
   len : f.blocks.size = o.blocks.length
   params : f.params.Nodup
   entry : ∃ o0 rest, o.blocks = o0 :: rest ∧ (AState.ofList o0.cert).le (entryState f.params) = true
   blocks : ∀ (L : Nat) b bo, f.blocks[L]? = some b → o.blocks[L]? = some bo →
-    checkBlock (funcCtx env f o) (funcInfo f o) b bo = .ok ()
+    checkBlock (funcCtx env f o externs) (funcInfo f o) b bo = .ok ()
 
 set_option linter.unusedSimpArgs false in
-theorem func_ok {env : Xl.Env} {fi : Nat} {f : Func VReg} {o : Output} (h : func env fi f o = .ok ()) :
-    FuncOk env f o := by
+theorem func_ok {env : Xl.Env} {fi : Nat} {f : Func VReg} {o : Output}
+    {externs : Array X86.ExternBlob} (h : func env fi f o externs = .ok ()) :
+    FuncOk env f o externs := by
   unfold func at h
   simp only [bind, Except.bind] at h
   cases h₀ : sizeOk f o <;>
@@ -217,15 +218,15 @@ theorem applyBlock_ok {b : Block VReg} {bo : BlockOut} {bl : Block Loc} (h : app
 
 /-! ## Programs -/
 
-theorem program_go_ok {env : Xl.Env} :
-    ∀ {fs : List (Func VReg)} {os : List Output} {i : Nat}, program.go env fs os i = .ok () →
-      fs.length = os.length ∧ ∀ (k : Nat) f, fs[k]? = some f → ∃ o, os[k]? = some o ∧ func env (i + k) f o = .ok ()
+theorem program_go_ok {env : Xl.Env} {p : VProgram} :
+    ∀ {fs : List (Func VReg)} {os : List Output} {i : Nat}, program.go env p fs os i = .ok () →
+      fs.length = os.length ∧ ∀ (k : Nat) f, fs[k]? = some f → ∃ o, os[k]? = some o ∧ func env (i + k) f o p.externs = .ok ()
   | [], [], _, _ => ⟨rfl, by simp⟩
   | [], _ :: _, _, h => by simp [program.go, throw, throwThe, MonadExceptOf.throw] at h
   | _ :: _, [], _, h => by simp [program.go, throw, throwThe, MonadExceptOf.throw] at h
   | f :: fs, o :: os, i, h => by
       simp only [program.go, bind, Except.bind] at h
-      cases hf : func env i f o with
+      cases hf : func env i f o p.externs with
       | error e => simp [hf] at h
       | ok u =>
         simp only [hf] at h
@@ -266,9 +267,10 @@ theorem applyProgram_go_ok :
 applied. -/
 structure Accepted (env : Xl.Env) (p : VProgram) (outs : List Output) (q : LProgram) : Prop where
   main : q.main = p.main
+  externs : q.externs = p.externs
   size : q.funcs.size = p.funcs.size
   funcs : ∀ (fi : Nat) f, p.funcs[fi]? = some f → ∃ o g, outs[fi]? = some o ∧ q.funcs[fi]? = some g ∧
-    func env fi f o = .ok () ∧ Alloc.apply f o = .ok g
+    func env fi f o p.externs = .ok () ∧ Alloc.apply f o = .ok g
 
 theorem accepted_of_run {env : Xl.Env} {p : VProgram} {outs : List Output} {q : LProgram}
     (h : Validate.run env p outs = .ok q) : Accepted env p outs q := by
@@ -286,7 +288,7 @@ theorem accepted_of_run {env : Xl.Env} {p : VProgram} {outs : List Output} {q : 
       subst h
       obtain ⟨hl₁, hf₁⟩ := program_go_ok hp
       obtain ⟨hl₂, hf₂⟩ := applyProgram_go_ok ha
-      refine ⟨rfl, by simp [hl₂], fun fi f hf => ?_⟩
+      refine ⟨rfl, rfl, by simp [hl₂], fun fi f hf => ?_⟩
       obtain ⟨o, ho, hv⟩ := hf₁ fi f (by simpa using hf)
       obtain ⟨g, hg, happ⟩ := hf₂ fi f o (by simpa using hf) ho
       exact ⟨o, g, ho, by simpa using hg, by simpa using hv, happ⟩

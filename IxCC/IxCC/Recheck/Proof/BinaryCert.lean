@@ -1,17 +1,17 @@
 import IxCC.Recheck.BinaryCert
 
 /-!
-# Round-Trip and Fail-Closed Proofs for Streamed Binary Certificates (`E9 09`)
+# Round-Trip and Fail-Closed Proofs for `Recheck` Binary Certificate Bodies
 
 Proves:
-- `decode_encode_binaryCert`: lossless decode/encode round-trip for every
-  well-formed `BinaryCert`.
-- `binaryCert_ct_verified_preserved`: `ctVerified`, `targetClass`, and every
-  per-function `ctVerified` bit survive binary encode/decode identically.
-- Fail-closed rejection theorems: `decodeBinaryCert_bad_magic`,
-  `decodeBinaryCert_bad_version`, `decodeBinaryCert_truncated_header`,
-  `decodeBinaryCert_truncated_payload`, `decodeBinaryCert_trailing`, and
-  `decodeBinaryCert_bad_checksum`.
+- `decode_encode_recheckBodyV1`: lossless decode/encode round-trip for every
+  well-formed `BinaryCert` body (carried inside `UnifiedBinaryCertV1` under
+  `PayloadKind.recheckCert`).
+- `recheckBodyV1_ct_verified_preserved`: `ctVerified`, `targetClass`, and every
+  per-function `ctVerified` bit survive body encode/decode identically.
+- Fail-closed rejection theorems: `decodeRecheckBodyV1_truncated`,
+  `decodeRecheckBodyV1_bad_targetClass`, `decodeRecheckBodyV1_trailing`,
+  `decodeRecheckBodyV1_records_consistent`, and `toCertBackHalf_rejects_mismatch`.
 -/
 
 set_option autoImplicit false
@@ -280,40 +280,12 @@ theorem putBody_toList (buf : ByteArray) (bc : BinaryCert) :
   rw [putBool_toList, putBool_toList, putTargetClass_toList]
   simp [List.append_assoc]
 
-/-! ## Checksum correspondence -/
+/-! ## Body encoder ↔ spec list equivalence -/
 
-theorem fnv1aRangeGo_eq_foldl {bytes : ByteArray} {idx : Nat} {xs : List UInt8}
-    (hp : HasPrefixAt bytes idx xs) (acc : UInt64) :
-    fnv1aRangeGo bytes idx xs.length acc = xs.foldl fnv1aStep acc := by
-  induction xs generalizing idx acc with
-  | nil => rfl
-  | cons b bs ih =>
-    rcases hp with ⟨h, hget, hrest⟩
-    unfold fnv1aRangeGo
-    simp only [h, ↓reduceDIte, hget]
-    exact ih hrest (fnv1aStep acc b)
-
-theorem fnv1aRange_eq_fnv1aList {bytes : ByteArray} {start : Nat} {xs : List UInt8}
-    (hp : HasPrefixAt bytes start xs) :
-    fnv1aRange bytes start xs.length = fnv1aList xs :=
-  fnv1aRangeGo_eq_foldl hp fnvOffsetBasis
-
-theorem encodeBinaryCert_toList (bc : BinaryCert) :
-    (encodeBinaryCert bc).data.toList = specBinaryCert bc := by
-  unfold encodeBinaryCert specBinaryCert
-  dsimp only
-  have hbody : (putBody ByteArray.empty bc).data.toList = specBody bc := by
-    rw [putBody_toList, empty_toList, List.nil_append]
-  have hsize : (putBody ByteArray.empty bc).size = (specBody bc).length := by
-    rw [byteArray_size_eq, hbody]
-  have hhash : fnv1aRange (putBody ByteArray.empty bc) 0 (putBody ByteArray.empty bc).size =
-      fnv1aList (specBody bc) := by
-    have hself := HasPrefixAt_self (putBody ByteArray.empty bc)
-    rw [hbody] at hself
-    rw [hsize]
-    exact fnv1aRange_eq_fnv1aList hself
-  rw [appendBytes_toList, putU64LE_toList, putNatLE_toList, appendBytes_toList, hbody, hhash, hsize]
-  simp [magicTag4, ixVersion, List.append_assoc]
+theorem encodeRecheckBodyV1_toList (bc : BinaryCert) :
+    (encodeRecheckBodyV1 bc).data.toList = specBody bc := by
+  unfold encodeRecheckBodyV1
+  rw [putBody_toList, empty_toList, List.nil_append]
 
 /-! ## Primitive round-trip lemmas -/
 
@@ -834,250 +806,82 @@ theorem getBody_ok {bytes : ByteArray} {pos : Nat} {bc : BinaryCert}
         (specListCompact_length_pos specCompactNat) holen horder hporder]; dsimp only
   simp [specBody, Nat.add_assoc]
 
-/-! ## Top-level round-trip & `ctVerified` preservation theorems -/
+/-! ## Body round-trip & `ctVerified` preservation theorems -/
 
-/-- **Lossless binary certificate round-trip**: every well-formed `BinaryCert`
-encodes to an `E9 09` stream and decodes back identically. -/
-theorem decode_encode_binaryCert (bc : BinaryCert) (hwf : bc.wf) :
-    decodeBinaryCert (encodeBinaryCert bc) = .ok bc := by
-  have htoList : (encodeBinaryCert bc).data.toList = specBinaryCert bc :=
-    encodeBinaryCert_toList bc
-  have hself : HasPrefixAt (encodeBinaryCert bc) 0 (specBinaryCert bc) := by
+/-- **Lossless `recheckCert` body round-trip**: every well-formed `BinaryCert`
+encodes to its canonical body bytes and decodes back identically. -/
+theorem decode_encode_recheckBodyV1 (bc : BinaryCert) (hwf : bc.wf) :
+    decodeRecheckBodyV1 (encodeRecheckBodyV1 bc) = .ok bc := by
+  have htoList : (encodeRecheckBodyV1 bc).data.toList = specBody bc :=
+    encodeRecheckBodyV1_toList bc
+  have hself : HasPrefixAt (encodeRecheckBodyV1 bc) 0 (specBody bc) := by
     rw [← htoList]
-    exact HasPrefixAt_self (encodeBinaryCert bc)
-  have hsize : (encodeBinaryCert bc).size = headerSize + (specBody bc).length := by
+    exact HasPrefixAt_self (encodeRecheckBodyV1 bc)
+  have hsize : (encodeRecheckBodyV1 bc).size = (specBody bc).length := by
     rw [byteArray_size_eq, htoList]
-    simp [specBinaryCert, headerSize, natToLEBytes_length]
-    omega
-  unfold specBinaryCert at hself
-  simp only [List.append_assoc] at hself
-  obtain ⟨hphdr4, hrest1⟩ := HasPrefixAt_append.mp hself
-  obtain ⟨hplen, hrest2⟩ := HasPrefixAt_append.mp hrest1
-  obtain ⟨hphash, hpbody⟩ := HasPrefixAt_append.mp hrest2
-  have hlen4 : ([0xE9, 0x09, 0x01, 0x00] : List UInt8).length = 4 := rfl
-  have hlen8a : (natToLEBytes 8 (specBody bc).length).length = 8 := natToLEBytes_length 8 _
-  have hlen8b : (natToLEBytes 8 (fnv1aList (specBody bc)).toNat).length = 8 := natToLEBytes_length 8 _
-  simp only [Nat.zero_add, hlen4, hlen8a, hlen8b] at hplen hphash hpbody
-  rcases hphdr4 with ⟨hb0, hget0, hb1, hget1, hb2, hget2, hb3, hget3, _⟩
-  have hblen : (specBody bc).length < u64Limit := hwf.2.2.2.2.2
   have hcons : funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions = true := hwf.2.2.1
-  have hplenToNat : (UInt64.ofNat (specBody bc).length).toNat = (specBody bc).length :=
-    uint64_toNat_ofNat_lt hblen
-  have hgetLen : getU64LE (encodeBinaryCert bc) 4 = .ok (UInt64.ofNat (specBody bc).length, 12) :=
-    getU64LE_nat_ok hblen hplen
-  have hgetHash : getU64LE (encodeBinaryCert bc) 12 = .ok (fnv1aList (specBody bc), 20) :=
-    getU64LE_ok hphash
-  have hhashEq : fnv1aRange (encodeBinaryCert bc) headerSize (UInt64.ofNat (specBody bc).length).toNat =
-      fnv1aList (specBody bc) := by
-    rw [hplenToNat]
-    exact fnv1aRange_eq_fnv1aList (by simpa [headerSize] using hpbody)
-  have hbodyOk : getBody (encodeBinaryCert bc) 20 = .ok (bc, 20 + (specBody bc).length) :=
-    getBody_ok hwf (by simpa using hpbody)
-  have hnotLt2 : ¬ ((encodeBinaryCert bc).size < 2) := by
-    simp only [hsize, headerSize]; omega
-  have hnotLt4 : ¬ ((encodeBinaryCert bc).size < 4) := by
-    simp only [hsize, headerSize]; omega
-  have hnotLtHdr : ¬ ((encodeBinaryCert bc).size < headerSize) := by omega
-  have hnotLtPay : ¬ ((encodeBinaryCert bc).size < headerSize + (UInt64.ofNat (specBody bc).length).toNat) := by omega
-  have hnotGtPay : ¬ ((encodeBinaryCert bc).size > headerSize + (UInt64.ofNat (specBody bc).length).toNat) := by omega
-  unfold decodeBinaryCert
-  simp only [hnotLt2, hnotLt4, hnotLtHdr, ↓reduceDIte, ↓reduceIte,
-    hget0, hget1, hget2, hget3, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
-    bind, Except.bind, hgetLen, hgetHash, hnotLtPay, hnotGtPay, hhashEq, hbodyOk]
-  simp [headerSize, hplenToNat, hcons]
+  have hbodyOk : getBody (encodeRecheckBodyV1 bc) 0 = .ok (bc, (specBody bc).length) := by
+    simpa only [Nat.zero_add] using getBody_ok hwf hself
+  unfold decodeRecheckBodyV1
+  simp only [bind, Except.bind, hbodyOk, hsize, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    hcons, Bool.not_true]
 
 /-- **Constant-time verification metadata preservation**: encoding and decoding
-a well-formed `BinaryCert` preserves `ctVerified`, `targetClass`, and every
+a well-formed `BinaryCert` body preserves `ctVerified`, `targetClass`, and every
 per-function `ctVerified` bit identically. -/
-theorem binaryCert_ct_verified_preserved (bc bc' : BinaryCert) (hwf : bc.wf)
-    (hdec : decodeBinaryCert (encodeBinaryCert bc) = .ok bc') :
+theorem recheckBodyV1_ct_verified_preserved (bc bc' : BinaryCert) (hwf : bc.wf)
+    (hdec : decodeRecheckBodyV1 (encodeRecheckBodyV1 bc) = .ok bc') :
     bc'.ctVerified = bc.ctVerified ∧
     bc'.targetClass = bc.targetClass ∧
     bc'.functions.map (·.ctVerified) = bc.functions.map (·.ctVerified) := by
-  rw [decode_encode_binaryCert bc hwf] at hdec
+  rw [decode_encode_recheckBodyV1 bc hwf] at hdec
   cases hdec
   exact ⟨rfl, rfl, rfl⟩
 
 /-! ## Fail-closed negative rejection theorems -/
 
-/-- Any byte stream with a non-`E9 09` magic prefix is rejected fail-closed. -/
-theorem decodeBinaryCert_bad_magic (bytes : ByteArray) (hsz : 2 ≤ bytes.size)
-    (hbad : bytes.data[0]'(by rw [data_size_eq]; omega) ≠ 0xE9 ∨
-            bytes.data[1]'(by rw [data_size_eq]; omega) ≠ 0x09) :
-    (decodeBinaryCert bytes).isOk = false := by
-  have hnotLt2 : ¬ (bytes.size < 2) := by omega
-  have hcond : (bytes.data[0]'(by rw [data_size_eq]; omega) != 0xE9 ||
-                bytes.data[1]'(by rw [data_size_eq]; omega) != 0x09) = true := by
-    rcases hbad with h0 | h1
-    · simp [bne_iff_ne, h0]
-    · simp [bne_iff_ne, h1]
-  unfold decodeBinaryCert
-  simp only [hnotLt2, ↓reduceDIte, hcond, ↓reduceIte]
-  rfl
+/-- Any empty byte array is rejected fail-closed by `decodeRecheckBodyV1`. -/
+theorem decodeRecheckBodyV1_truncated (bytes : ByteArray) (hsz : bytes.size = 0) :
+    (decodeRecheckBodyV1 bytes).isOk = false := by
+  have hnotLt : ¬ (0 < bytes.size) := by omega
+  unfold decodeRecheckBodyV1 getBody getTargetClass getU8
+  simp only [hnotLt, ↓reduceDIte, bind, Except.bind, Except.isOk, Except.toBool]
 
-/-- Any byte stream with an unsupported version (≠ `01 00`) is rejected fail-closed. -/
-theorem decodeBinaryCert_bad_version (bytes : ByteArray) (hsz : 4 ≤ bytes.size)
-    (hbad : bytes.data[2]'(by rw [data_size_eq]; omega) ≠ 0x01 ∨
-            bytes.data[3]'(by rw [data_size_eq]; omega) ≠ 0x00) :
-    (decodeBinaryCert bytes).isOk = false := by
-  have hnotLt2 : ¬ (bytes.size < 2) := by omega
-  have hnotLt4 : ¬ (bytes.size < 4) := by omega
-  have hcond : (bytes.data[2]'(by rw [data_size_eq]; omega) != 0x01 ||
-                bytes.data[3]'(by rw [data_size_eq]; omega) != 0x00) = true := by
-    rcases hbad with h2 | h3
-    · simp [bne_iff_ne, h2]
-    · simp [bne_iff_ne, h3]
-  unfold decodeBinaryCert
-  simp only [hnotLt2, ↓reduceDIte]
-  split
-  · rfl
-  · simp [Except.isOk, Except.toBool]
+/-- Any body starting with an invalid `TargetClass` tag (≠ `0x00`, `0x01`) is rejected fail-closed. -/
+theorem decodeRecheckBodyV1_bad_targetClass (bytes : ByteArray) (hsz : 0 < bytes.size)
+    (hbad : TargetClass.ofUInt8? (bytes.data[0]'(by rw [data_size_eq]; omega)) = none) :
+    (decodeRecheckBodyV1 bytes).isOk = false := by
+  unfold decodeRecheckBodyV1 getBody getTargetClass getU8
+  simp only [hsz, ↓reduceDIte, bind, Except.bind, hbad, Except.isOk, Except.toBool]
 
-/-- Any byte stream shorter than the 20-byte header is rejected fail-closed. -/
-theorem decodeBinaryCert_truncated_header (bytes : ByteArray) (hsz : bytes.size < headerSize) :
-    (decodeBinaryCert bytes).isOk = false := by
-  unfold decodeBinaryCert
-  by_cases h2 : bytes.size < 2
-  · simp only [h2, ↓reduceDIte]; rfl
-  · simp only [h2, ↓reduceDIte]
-    split
-    · rfl
-    · by_cases h4 : bytes.size < 4
-      · simp only [h4, ↓reduceDIte]; rfl
-      · simp only [h4, ↓reduceDIte]
-        split
-        · rfl
-        · simp [Except.isOk, Except.toBool]
+/-- Any body with unconsumed trailing bytes past `getBody` is rejected fail-closed. -/
+theorem decodeRecheckBodyV1_trailing (bytes : ByteArray) (bc : BinaryCert) (endPos : Nat)
+    (hbody : getBody bytes 0 = .ok (bc, endPos))
+    (htrail : endPos ≠ bytes.size) :
+    (decodeRecheckBodyV1 bytes).isOk = false := by
+  have hne : (endPos != bytes.size) = true := by simp [bne_iff_ne, htrail]
+  unfold decodeRecheckBodyV1
+  simp only [bind, Except.bind, hbody, hne, ↓reduceIte, Except.isOk, Except.toBool]
 
-/-- Any byte stream shorter than `headerSize + payloadLen` is rejected fail-closed. -/
-theorem decodeBinaryCert_truncated_payload (bytes : ByteArray) (payloadLen : UInt64) (pos1 : Nat)
-    (hlen : getU64LE bytes 4 = .ok (payloadLen, pos1))
-    (htrunc : bytes.size < headerSize + payloadLen.toNat) :
-    (decodeBinaryCert bytes).isOk = false := by
-  unfold decodeBinaryCert
-  by_cases h2 : bytes.size < 2
-  · simp only [h2, ↓reduceDIte]; rfl
-  · simp only [h2, ↓reduceDIte]
-    split
-    · rfl
-    · by_cases h4 : bytes.size < 4
-      · simp only [h4, ↓reduceDIte]; rfl
-      · simp only [h4, ↓reduceDIte]
-        split
-        · rfl
-        · by_cases hhdr : bytes.size < headerSize
-          · simp only [hhdr, ↓reduceIte]; rfl
-          · simp only [hhdr, ↓reduceIte, bind, Except.bind, hlen]
-            cases hhash : getU64LE bytes pos1 with
-            | error e => rfl
-            | ok p => simp only [htrunc, ↓reduceIte]; rfl
-
-/-- Any byte stream with extra trailing bytes past `headerSize + payloadLen` is rejected fail-closed. -/
-theorem decodeBinaryCert_trailing (bytes : ByteArray) (payloadLen : UInt64) (pos1 : Nat)
-    (hlen : getU64LE bytes 4 = .ok (payloadLen, pos1))
-    (htrail : bytes.size > headerSize + payloadLen.toNat) :
-    (decodeBinaryCert bytes).isOk = false := by
-  have hnotLt : ¬ (bytes.size < headerSize + payloadLen.toNat) := by omega
-  unfold decodeBinaryCert
-  by_cases h2 : bytes.size < 2
-  · simp only [h2, ↓reduceDIte]; rfl
-  · simp only [h2, ↓reduceDIte]
-    split
-    · rfl
-    · by_cases h4 : bytes.size < 4
-      · simp only [h4, ↓reduceDIte]; rfl
-      · simp only [h4, ↓reduceDIte]
-        split
-        · rfl
-        · by_cases hhdr : bytes.size < headerSize
-          · simp only [hhdr, ↓reduceIte]; rfl
-          · simp only [hhdr, ↓reduceIte, bind, Except.bind, hlen]
-            cases hhash : getU64LE bytes pos1 with
-            | error e => rfl
-            | ok p => simp only [hnotLt, htrail, ↓reduceIte]; rfl
-
-/-- Any byte stream whose FNV-1a payload checksum disagrees with the header checksum
-is rejected fail-closed. -/
-theorem decodeBinaryCert_bad_checksum (bytes : ByteArray)
-    (payloadLen expectedHash : UInt64) (pos1 pos2 : Nat)
-    (hlen : getU64LE bytes 4 = .ok (payloadLen, pos1))
-    (hhash : getU64LE bytes pos1 = .ok (expectedHash, pos2))
-    (hmismatch : fnv1aRange bytes headerSize payloadLen.toNat ≠ expectedHash) :
-    (decodeBinaryCert bytes).isOk = false := by
-  have hne : (fnv1aRange bytes headerSize payloadLen.toNat != expectedHash) = true := by
-    simp [bne_iff_ne, hmismatch]
-  unfold decodeBinaryCert
-  by_cases h2 : bytes.size < 2
-  · simp only [h2, ↓reduceDIte]; rfl
-  · simp only [h2, ↓reduceDIte]
-    split
-    · rfl
-    · by_cases h4 : bytes.size < 4
-      · simp only [h4, ↓reduceDIte]; rfl
-      · simp only [h4, ↓reduceDIte]
-        split
-        · rfl
-        · by_cases hhdr : bytes.size < headerSize
-          · simp only [hhdr, ↓reduceIte]; rfl
-          · simp only [hhdr, ↓reduceIte, bind, Except.bind, hlen, hhash]
-            by_cases hlt : bytes.size < headerSize + payloadLen.toNat
-            · simp only [hlt, ↓reduceIte]; rfl
-            · by_cases hgt : bytes.size > headerSize + payloadLen.toNat
-              · simp only [hlt, hgt, ↓reduceIte]; rfl
-              · simp only [hlt, hgt, hne, ↓reduceIte]; rfl
-
-/-- Any successfully decoded `BinaryCert` satisfies contiguous `funId` numbering and per-record
-`allowRbp`/`ctVerified` consistency with the header. -/
-theorem decodeBinaryCert_records_consistent {bytes : ByteArray} {bc : BinaryCert}
-    (hok : decodeBinaryCert bytes = .ok bc) :
+/-- Any successfully decoded `BinaryCert` body satisfies contiguous `funId` numbering and
+per-record `allowRbp`/`ctVerified` consistency with the header. -/
+theorem decodeRecheckBodyV1_records_consistent {bytes : ByteArray} {bc : BinaryCert}
+    (hok : decodeRecheckBodyV1 bytes = .ok bc) :
     funcRecordsConsistent bc.allowRbp bc.ctVerified bc.functions = true := by
-  unfold decodeBinaryCert at hok
-  by_cases h0 : bytes.size < 2
-  · simp [h0] at hok
-  · simp only [h0, ↓reduceDIte] at hok
-    by_cases hmag : (bytes.data[0]'(by rw [data_size_eq]; omega) != 0xE9 ||
-                     bytes.data[1]'(by rw [data_size_eq]; omega) != 0x09) = true
-    · simp [hmag] at hok
-    · simp only [hmag, Bool.false_eq_true, ↓reduceIte] at hok
-      by_cases h2 : bytes.size < 4
-      · simp [h2] at hok
-      · simp only [h2, ↓reduceDIte] at hok
-        by_cases hver : (bytes.data[2]'(by rw [data_size_eq]; omega) != 0x01 ||
-                         bytes.data[3]'(by rw [data_size_eq]; omega) != 0x00) = true
-        · simp [hver] at hok
-        · simp only [hver, Bool.false_eq_true, ↓reduceIte] at hok
-          by_cases hhdr : bytes.size < headerSize
-          · simp [hhdr] at hok
-          · simp only [hhdr, ↓reduceIte, bind, Except.bind] at hok
-            cases hlen : getU64LE bytes 4 with
-            | error _ => simp [hlen] at hok
-            | ok p1 =>
-              simp only [hlen] at hok
-              cases hhash : getU64LE bytes p1.2 with
-              | error _ => simp [hhash] at hok
-              | ok p2 =>
-                simp only [hhash] at hok
-                by_cases hlt : bytes.size < headerSize + p1.1.toNat
-                · simp [hlt] at hok
-                · simp only [hlt, ↓reduceIte] at hok
-                  by_cases hgt : bytes.size > headerSize + p1.1.toNat
-                  · simp [hgt] at hok
-                  · simp only [hgt, ↓reduceIte] at hok
-                    by_cases hck : (fnv1aRange bytes headerSize p1.1.toNat != p2.1) = true
-                    · simp [hck] at hok
-                    · simp only [hck, Bool.false_eq_true, ↓reduceIte] at hok
-                      cases hbody : getBody bytes p2.2 with
-                      | error _ => simp [hbody] at hok
-                      | ok pb =>
-                        simp only [hbody] at hok
-                        by_cases hend : (pb.2 != headerSize + p1.1.toNat) = true
-                        · simp [hend] at hok
-                        · simp only [hend, Bool.false_eq_true, ↓reduceIte] at hok
-                          by_cases hcons : (!funcRecordsConsistent pb.1.allowRbp pb.1.ctVerified pb.1.functions) = true
-                          · simp [hcons] at hok
-                          · simp only [hcons, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hok
-                            subst hok
-                            simpa using hcons
+  unfold decodeRecheckBodyV1 at hok
+  simp only [bind, Except.bind] at hok
+  cases hbody : getBody bytes 0 with
+  | error _ => simp [hbody] at hok
+  | ok pb =>
+    simp only [hbody] at hok
+    by_cases hend : (pb.2 != bytes.size) = true
+    · simp [hend] at hok
+    · simp only [hend, Bool.false_eq_true, ↓reduceIte] at hok
+      by_cases hcons : (!funcRecordsConsistent pb.1.allowRbp pb.1.ctVerified pb.1.functions) = true
+      · simp [hcons] at hok
+      · simp only [hcons, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hok
+        subst hok
+        simpa using hcons
 
 private theorem extractBackHalfAux_err_of_mismatch :
     ∀ {recs : List FuncCertRecord} {r : FuncCertRecord},

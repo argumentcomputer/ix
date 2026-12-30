@@ -278,7 +278,7 @@ theorem byte_build {D : Driver} (hDreg : D.region = UInt64.ofNat input.layout.re
     intro hc
     unfold layList
     simp only [hmem, ← hvB', ← hvL', hRn, hHn]
-    rw [if_neg hc]
+    rw [ite_eq_right hc]
   have hlayS : cond → layList D c.memory.bytes bs =
       some (((⟨(writeCells c.memory.bytes vB nilWord bs.reverse).1, fun _ => true, fun _ => true⟩ : Memory).write
         .w64 (D.region + 24) (writeCells c.memory.bytes vB nilWord bs.reverse).2.1).bytes,
@@ -286,7 +286,7 @@ theorem byte_build {D : Driver} (hDreg : D.region = UInt64.ofNat input.layout.re
     intro hc
     unfold layList
     simp only [hmem, ← hvB', ← hvL', hRn, hHn]
-    rw [if_pos hc]
+    rw [ite_eq_left hc]
   -- a failed check: the `heap` report's block, the memory as it was
   have toHeap : ∀ {k : Nat} {c' : Core} {fl' : ByteEval.Flags},
       ByteEval.run ce.bytes fetchBase k ⟨c, baddr ce 23 0, fl⟩ = .ok ⟨c', baddr ce 40 0, fl'⟩ →

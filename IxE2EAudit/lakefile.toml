@@ -1,0 +1,47 @@
+name = "ix-e2e-audit"
+allowNonModules = true
+defaultTargets = ["IxE2EAudit", "e2e-statement-lock"]
+
+# Standalone audit-only leaf Lake package (`IxE2EAudit`).
+#
+# Inspects the full kernel `Expr.forallE` telescopes of registered `.release`
+# capstone theorems across `ix`, `ix-cc`, and `ix-cc-argument` without introducing
+# any circularity or pulling Mathlib into `ix-cc` or `ix-ck`. Nothing in `ix`,
+# `ix-cc`, `ix-ck`, `ix-cc-aiur`, or `ix-cc-argument` imports `ix-e2e-audit`.
+#
+# Shares the root workspace's `packagesDir` (`../.lake/packages`) so no external
+# dependencies are re-fetched.
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "ix"
+path = ".."
+
+[[require]]
+name = "ix-cc"
+path = "../IxCC"
+
+[[require]]
+name = "ix-cc-argument"
+path = "../IxCCArgument"
+
+[[lean_lib]]
+name = "IxE2EAudit"
+srcDir = ".."
+roots = [
+  "IxE2EAudit.Core",
+  "IxE2EAudit.E2EStatementLock",
+  "IxE2EAudit.NonVacuity",
+  "IxE2EAudit.Registry",
+  "IxE2EAudit.AuditEnv",
+  "IxE2EAudit.Tests",
+  "IxE2EAudit.Main"
+]
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "e2e-statement-lock"
+srcDir = ".."
+root = "IxE2EAudit.Main"
+supportInterpreter = true
+leanOptions = { warningAsError = true }

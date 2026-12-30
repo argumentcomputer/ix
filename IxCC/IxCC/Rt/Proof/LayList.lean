@@ -1,3 +1,4 @@
+import IxCC.Rt.Proof.ByteList
 import IxCC.Rt.Proof.Alloc
 import IxCC.Rt.Proof.CxInit
 import IxCC.Own.Proof.Immortal
@@ -30,13 +31,6 @@ open IxCC.X86.Exe.Bytes (consHeader byteWord nilWord writeCells layList
   writeCells_nil writeCells_cons writeCells_snoc writeCells_addr writeCells_head
   writeCells_outside write_bytes_perm write_bytes_congr)
 open IxCC.Rt.Lower (Tables)
-
-/-! ## Canonical Fir byte list -/
-
-/-- Canonical Fir value of `List UInt8` over `nilInfo` and `consInfo`. -/
-def firByteList (nilInfo consInfo : Fir.CtorInfo) : List UInt8 → Fir.Val
-  | [] => .ctor nilInfo []
-  | b :: bs => .ctor consInfo [.lit (.nat b.toNat), firByteList nilInfo consInfo bs]
 
 /-! ## List snoc induction -/
 

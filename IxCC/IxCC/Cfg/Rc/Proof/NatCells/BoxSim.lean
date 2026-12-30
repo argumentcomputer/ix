@@ -23,51 +23,108 @@ open IxCC.Own.Plain.NatDemand (maxArgVar maxArgsVar maxRhsVar maxCodeVar maxAlts
 /-! ## The counter of `boxCode` only grows -/
 
 mutual
-theorem boxCode_le (c : Ctx) (jps : List (JoinId × List Var)) :
-    ∀ (code : Code) (n : Nat), n ≤ (boxCode c jps code n).2
+theorem boxCodeCore_le (c : Ctx) (jps : List (JoinId × List Var)) :
+    ∀ (code : Code) (n : Nat), n ≤ (boxCodeCore c jps code n).2
   | .bind x rhs k, n => by
-    simp only [boxCode]
+    simp only [boxCodeCore]
     have := boxBind_le c x rhs n
-    have := boxCode_le c jps k (boxBind c x rhs n).2
+    have := boxCodeCore_le c jps k (boxBind c x rhs n).2
     omega
   | .jp j ps r b k, n => by
-    simp only [boxCode]
-    have := boxCode_le c ((j, ps) :: jps) b n
-    have := boxCode_le c ((j, ps) :: jps) k (boxCode c ((j, ps) :: jps) b n).2
+    simp only [boxCodeCore]
+    have := boxCodeCore_le c ((j, ps) :: jps) b n
+    have := boxCodeCore_le c ((j, ps) :: jps) k (boxCodeCore c ((j, ps) :: jps) b n).2
     omega
   | .jmp j as, n => by
-    simp only [boxCode]
+    simp only [boxCodeCore]
     exact boxArgs_le c _ as n
   | .case x alts d, n => by
-    simp only [boxCode]
+    simp only [boxCodeCore]
     have := boxAlts_le c jps alts n
     have := boxOpt_le c jps d (boxAlts c jps alts n).2
     omega
   | .ret a, n => by
-    simp only [boxCode]
+    simp only [boxCodeCore]
     exact coerceIf_le _ _ a n
   | .tcall g as, n => by
-    simp only [boxCode]
+    simp only [boxCodeCore]
     have := boxArgs_le c (c.paramsTagged g) as n
     split
     · exact Nat.le_trans this (Nat.le_add_right _ _)
     · exact this
-  | .trap, n => by simp [boxCode]
+  | .trap, n => by simp [boxCodeCore]
 theorem boxAlts_le (c : Ctx) (jps : List (JoinId × List Var)) :
     ∀ (alts : List Alt) (n : Nat), n ≤ (boxAlts c jps alts n).2
   | [], n => by simp [boxAlts]
   | .mk key b :: rest, n => by
     simp only [boxAlts]
-    have := boxCode_le c jps b n
-    have := boxAlts_le c jps rest (boxCode c jps b n).2
+    have := boxCodeCore_le c jps b n
+    have := boxAlts_le c jps rest (boxCodeCore c jps b n).2
     omega
 theorem boxOpt_le (c : Ctx) (jps : List (JoinId × List Var)) :
     ∀ (d : Option Code) (n : Nat), n ≤ (boxOpt c jps d n).2
   | none, n => by simp [boxOpt]
   | some b, n => by
     simp only [boxOpt]
-    exact boxCode_le c jps b n
+    exact boxCodeCore_le c jps b n
 end
+
+mutual
+theorem unboxCode_le (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) :
+    ∀ (code : Code) (n : Nat), n ≤ (unboxCode c jps hoisted code n).2
+  | .bind x (.call g as) k, n => by
+    simp only [unboxCode]
+    have h1 := unboxArgs_le c hoisted (c.paramsPromoted g) as n
+    have h2 := unboxCode_le c jps (hoisted.erase x) k (unboxArgs c hoisted (c.paramsPromoted g) as n).2.2
+    exact Nat.le_trans h1 h2
+  | .bind x (.proj _ _ _) k, n => by
+    simp only [unboxCode]
+    split
+    · exact Nat.le_trans (Nat.le_succ n) (unboxCode_le c jps (hoisted.insert x n) k (n + 1))
+    · exact unboxCode_le c jps (hoisted.erase x) k n
+  | .bind x (.arg _) k, n | .bind x (.ctor _ _) k, n | .bind x (.prim _ _) k, n => by
+    simp only [unboxCode]
+    exact unboxCode_le c jps (hoisted.erase x) k n
+  | .jp j ps r b k, n => by
+    simp only [unboxCode]
+    have := unboxCode_le c ((j, ps) :: jps) .leaf b n
+    have := unboxCode_le c ((j, ps) :: jps) hoisted k (unboxCode c ((j, ps) :: jps) .leaf b n).2
+    omega
+  | .jmp j as, n => by
+    simp only [unboxCode]
+    exact unboxArgs_le c hoisted _ as n
+  | .case x alts d, n => by
+    simp only [unboxCode]
+    have := unboxAlts_le c jps hoisted alts n
+    have := unboxOpt_le c jps hoisted d (unboxAlts c jps hoisted alts n).2
+    omega
+  | .ret _, n => by simp [unboxCode]
+  | .tcall g as, n => by
+    simp only [unboxCode]
+    exact unboxArgs_le c hoisted (c.paramsPromoted g) as n
+  | .trap, n => by simp [unboxCode]
+theorem unboxAlts_le (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) :
+    ∀ (alts : List Alt) (n : Nat), n ≤ (unboxAlts c jps hoisted alts n).2
+  | [], n => by simp [unboxAlts]
+  | .mk key b :: rest, n => by
+    simp only [unboxAlts]
+    have := unboxCode_le c jps hoisted b n
+    have := unboxAlts_le c jps hoisted rest (unboxCode c jps hoisted b n).2
+    omega
+theorem unboxOpt_le (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) :
+    ∀ (d : Option Code) (n : Nat), n ≤ (unboxOpt c jps hoisted d n).2
+  | none, n => by simp [unboxOpt]
+  | some b, n => by
+    simp only [unboxOpt]
+    exact unboxCode_le c jps hoisted b n
+end
+
+theorem boxCode_le (c : Ctx) (jps : List (JoinId × List Var)) (code : Code) (n : Nat) :
+    n ≤ (boxCode c jps code n).2 := by
+  unfold boxCode
+  split
+  · exact unboxCode_le c jps .leaf code n
+  · exact boxCodeCore_le c jps code n
 
 /-! ## The setting -/
 
@@ -116,13 +173,16 @@ theorem bnd_of (E : SimEnv S T cert) {f : FunId} {fs : FunShapes} {ρ : Env}
     (hρ : EnvOk cert arrEnc fs ρ) (hn : Narrow cert fs f) : Bnd (E.ctx f) ρ := by
   intro a ha v hv
   have hle : (argShape (cert.fn f) a).le (.natLt (2 ^ 64)) = true := by
-    rcases ha with ha | ha
+    rcases ha with ha | ha | ha
     · cases a with
       | var y =>
         have h := E.wbound f y (by have := E.ctxF f; simp only [Ctx.isW] at ha; rwa [this] at ha)
         exact h
       | _ => simp [Ctx.isW] at ha
     · simp only [Ctx.needsUnbox, Bool.and_eq_true] at ha
+      rw [E.ctxCert f, E.ctxF f] at ha
+      exact ha.2
+    · simp only [Ctx.needsParamUnbox, Bool.and_eq_true] at ha
       rw [E.ctxCert f, E.ctxF f] at ha
       exact ha.2
   exact valOk_le_natLt hle (argShape_valOk hρ hn hv)
@@ -225,10 +285,10 @@ theorem altsOk_mem {fs : FunShapes} {key : Key.CtorKey} {b : Code} :
 theorem evalAlts_sim {k : Nat} {ρs ρt : Env} {Js Jt : List JEntry} {key : Key.CtorKey} (c : Ctx)
     (jps : List (JoinId × List Var)) {b : Nat} {d : Option Code}
     (hd : ∀ dc, d = some dc → ∀ n, b ≤ n →
-      SoE (eval S k ρs Js dc) (eval T k ρt Jt (boxCode c jps dc n).1)) :
+      SoE (eval S k ρs Js dc) (eval T k ρt Jt (boxCodeCore c jps dc n).1)) :
     ∀ (alts : List Alt) (n m : Nat), b ≤ n → b ≤ m →
       (∀ body, Alt.mk key body ∈ alts → ∀ n, b ≤ n →
-        SoE (eval S k ρs Js body) (eval T k ρt Jt (boxCode c jps body n).1)) →
+        SoE (eval S k ρs Js body) (eval T k ρt Jt (boxCodeCore c jps body n).1)) →
       SoE (evalAlts S k ρs Js key alts d)
         (evalAlts T k ρt Jt key (boxAlts c jps alts n).1 (boxOpt c jps d m).1)
   | [], _, m, _, hm, _ => by
@@ -244,7 +304,33 @@ theorem evalAlts_sim {k : Nat} {ρs ρt : Env} {Js Jt : List JEntry} {key : Key.
     · next h =>
       subst h
       exact harms body List.mem_cons_self n hn
-    · exact evalAlts_sim c jps hd rest _ m (Nat.le_trans hn (boxCode_le c jps body n)) hm
+    · exact evalAlts_sim c jps hd rest _ m (Nat.le_trans hn (boxCodeCore_le c jps body n)) hm
+        fun body' hb n' hn' => harms body' (List.mem_cons_of_mem _ hb) n' hn'
+
+theorem evalAlts_unbox_sim {k : Nat} {ρs ρt : Env} {Js Jt : List JEntry} {key : Key.CtorKey}
+    (c : Ctx) (jps : List (JoinId × List Var)) (hoisted : Src.NatMap Var) {b : Nat} {d : Option Code}
+    (hd : ∀ dc, d = some dc → ∀ n, b ≤ n →
+      SoE (eval S k ρs Js dc) (eval T k ρt Jt (unboxCode c jps hoisted dc n).1)) :
+    ∀ (alts : List Alt) (n m : Nat), b ≤ n → b ≤ m →
+      (∀ body, Alt.mk key body ∈ alts → ∀ n, b ≤ n →
+        SoE (eval S k ρs Js body) (eval T k ρt Jt (unboxCode c jps hoisted body n).1)) →
+      SoE (evalAlts S k ρs Js key alts d)
+        (evalAlts T k ρt Jt key (unboxAlts c jps hoisted alts n).1 (unboxOpt c jps hoisted d m).1)
+  | [], _, m, _, hm, _ => by
+    simp only [unboxAlts]
+    rw [Fir.evalAlts_nil, Fir.evalAlts_nil]
+    cases d with
+    | none => exact SoE.stuck _
+    | some dc => exact hd dc rfl m hm
+  | .mk key' body :: rest, n, m, hn, hm, harms => by
+    simp only [unboxAlts]
+    rw [Fir.evalAlts_cons, Fir.evalAlts_cons]
+    split
+    · next h =>
+      subst h
+      exact harms body List.mem_cons_self n hn
+    · exact evalAlts_unbox_sim c jps hoisted hd rest _ m
+        (Nat.le_trans hn (unboxCode_le c jps hoisted body n)) hm
         fun body' hb n' hn' => harms body' (List.mem_cons_of_mem _ hb) n' hn'
 
 end IxCC.Cfg.Rc.NatCells.Box

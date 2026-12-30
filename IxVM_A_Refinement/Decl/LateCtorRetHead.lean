@@ -113,7 +113,7 @@ theorem natRetHeadT_of_ixon {refs recurAddrs : List _root_.Address}
 block record at `b₀` return literally (`CtorRetHeadAt`), then at every good `get_ci_cprj` load
 the loaded type has the literal return shape. The field count of the load witness is the
 record's (`hload`, with the bound the load keeps). -/
-theorem natCtorRetHeadT_of_ixon {c : Ctx} {b₀ : Bytes.Address} {cb : Ixon.Constant}
+theorem natCtorRetHeadT_of_ixon {c : Ctx} {b₀ : Address64} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {ind : Ixon.Inductive} {idx k nP : Nat}
     {ctors_info : List (KKey × Nat × KExpr × KExpr × List Nat)} {x_block : SourceValue F}
     {cs : List (Call F)} {κ : _root_.Address → KKey}
