@@ -38,44 +38,9 @@ def uint8ListEq : List UInt8 → List UInt8 → Bool
     | [] => false
     | y :: ys' => Nat.beq x.toNat y.toNat && uint8ListEq xs ys'
 
-private theorem uint8ListEq_eq_dec : ∀ (xs ys : List UInt8), uint8ListEq xs ys = decide (xs = ys)
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | x :: xs, y :: ys => by
-    simp only [uint8ListEq, uint8ListEq_eq_dec xs ys]
-    by_cases hxy : x = y
-    · subst hxy
-      have hr : Nat.beq x.toNat x.toNat = true := Nat.beq_refl _
-      simp only [hr, Bool.true_and]
-      by_cases hxs : xs = ys <;> simp [hxs]
-    · have hne : x.toNat ≠ y.toNat := fun h => hxy (UInt8.toNat_inj.mp h)
-      have hf : Nat.beq x.toNat y.toNat = false := by
-        cases h : Nat.beq x.toNat y.toNat with
-        | false => rfl
-        | true => exact absurd (Nat.eq_of_beq_eq_true h) hne
-      simp [hf, hxy]
-
 /-- Byte-first structural equality on `Address` (`addressEq_eq` proves it equals `BEq.beq`). -/
 def addressEq (a b : Address) : Bool :=
   uint8ListEq a.hash.data.toList b.hash.data.toList
-
-private theorem addressEq_eq_dec_kt (a b : Address) : addressEq a b = decide (a = b) := by
-  unfold addressEq
-  rw [uint8ListEq_eq_dec]
-  cases a with | mk ha =>
-  cases b with | mk hb =>
-  cases ha with | mk da =>
-  cases hb with | mk db =>
-  cases da with | mk la =>
-  cases db with | mk lb =>
-  by_cases h : la = lb
-  · subst h; simp
-  · simp [h]
-
-@[csimp] theorem addressEq_eq_fast : @addressEq = @addrBeqFast := by
-  funext a b
-  rw [addressEq_eq_dec_kt, addrBeqFast_eq]
 
 /-- First-order equality on `Role` via its bijective index (`0..107`), avoiding 108-ctor `DecidableEq`. -/
 @[inline] def roleEqFO (a b : Role) : Bool :=
@@ -118,23 +83,6 @@ def derivedListEqFO : List Derived → List Derived → Bool
 zero `List.hasDecEq`, zero `Char` decoding). -/
 def stringEqFO (a b : String) : Bool :=
   uint8ListEq a.toByteArray.data.toList b.toByteArray.data.toList
-
-@[inline] def stringEqFOFast (a b : String) : Bool := a == b
-
-@[csimp] theorem stringEqFO_eq_fast : @stringEqFO = @stringEqFOFast := by
-  funext a b
-  unfold stringEqFO stringEqFOFast
-  rw [uint8ListEq_eq_dec, Bool.eq_iff_iff]
-  simp only [decide_eq_true_eq, beq_iff_eq]
-  constructor
-  · intro h
-    have hd : a.toByteArray.data = b.toByteArray.data := Array.toList_inj.mp h
-    have hba : a.toByteArray = b.toByteArray := by
-      cases h1 : a.toByteArray
-      cases h2 : b.toByteArray
-      simp_all
-    exact String.toByteArray_inj.mp hba
-  · intro h; subst h; rfl
 
 /-- First-order structural equality on `Name` (nested single-scrutinee `match`,
 zero `DecidableEq Name`, zero `String.decEq`). -/
@@ -179,102 +127,6 @@ def keyEqFO : Key md → Key md → Bool
     | .id _ => false
     | .role _ => false
     | .aux k₂ d₂ => derivedEqFO d₁ d₂ && keyEqFO k₁ k₂
-
-private def derivedOfTagArgKT (t a : Nat) : Option Derived :=
-  match t with
-  | 0 => some .model | 1 => some .impl | 2 => some .tag | 3 => some .auxFamily
-  | 4 => some (.member a) | 5 => some (.ctor a) | 6 => some .recursor | 7 => some (.iota a)
-  | 8 => some .eta | 9 => some .unitlike | 10 => some (.projModel a) | 11 => some .projIota
-  | 12 => some (.projFn a) | 13 => some .projTable | 14 => some (.pack a)
-  | 15 => some (.unpack a) | 16 => some (.unpackPack a) | 17 => some (.packUnpack a)
-  | 18 => some (.congrPack a) | 19 => some .unpackAll | 20 => some .packUnpackAll
-  | 21 => some .implRec | _ => none
-
-private theorem derivedOfTagArgKT_self (d : Derived) :
-    derivedOfTagArgKT (derivedTag d) (derivedArg d) = some d := by
-  cases d <;> rfl
-
-private theorem derivedEqFO_eq_beq_kt (a b : Derived) : derivedEqFO a b = (a == b) := by
-  unfold derivedEqFO
-  rw [Bool.eq_iff_iff]
-  simp only [Bool.and_eq_true, beq_iff_eq]
-  constructor
-  · intro ⟨ht, ha⟩
-    have h1 := derivedOfTagArgKT_self a
-    rw [Nat.eq_of_beq_eq_true ht, Nat.eq_of_beq_eq_true ha, derivedOfTagArgKT_self] at h1
-    exact (Option.some.inj h1).symm
-  · intro h; subst h; exact ⟨Nat.beq_refl _, Nat.beq_refl _⟩
-
-private theorem roleEqFO_eq_beq_kt (a b : Role) : roleEqFO a b = (a == b) := by
-  unfold roleEqFO
-  rw [Bool.eq_iff_iff]
-  simp only [beq_iff_eq]
-  exact ⟨fun h => Role.toIdx_inj (Nat.eq_of_beq_eq_true h), fun h => by subst h; exact Nat.beq_refl _⟩
-
-private theorem nameEqFO_eq_beq_kt : ∀ (a b : Name), nameEqFO a b = (a == b)
-  | .anonymous, b => by
-    cases b with
-    | anonymous => exact (beq_self_eq_true Name.anonymous).symm
-    | str _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | num _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-  | .str p₁ s₁, b => by
-    cases b with
-    | anonymous => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | str p₂ s₂ =>
-      have hs := congrFun (congrFun stringEqFO_eq_fast s₁) s₂
-      unfold stringEqFOFast at hs
-      simp only [nameEqFO, hs, nameEqFO_eq_beq_kt p₁ p₂]
-      rw [Bool.eq_iff_iff]
-      simp only [Bool.and_eq_true, beq_iff_eq, Name.str.injEq]
-      exact ⟨fun ⟨hs, hp⟩ => ⟨hp, hs⟩, fun ⟨hp, hs⟩ => ⟨hs, hp⟩⟩
-    | num _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-  | .num p₁ n₁, b => by
-    cases b with
-    | anonymous => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | str _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | num p₂ n₂ =>
-      simp only [nameEqFO, nameEqFO_eq_beq_kt p₁ p₂]
-      rw [Bool.eq_iff_iff]
-      simp only [Bool.and_eq_true, beq_iff_eq, Name.num.injEq]
-      exact ⟨fun ⟨hn, hp⟩ => ⟨hp, Nat.eq_of_beq_eq_true hn⟩,
-             fun ⟨hp, hn⟩ => ⟨by subst hn; exact Nat.beq_refl _, hp⟩⟩
-
-private theorem keyIdEqFO_eq_beq_kt {md : Mode} (a b : md.Id) : keyIdEqFO a b = (a == b) := by
-  cases md with
-  | anon => exact (addressEq_eq_dec_kt a b).trans (by rw [Bool.eq_iff_iff]; simp)
-  | «meta» => exact (addressEq_eq_dec_kt a b).trans (by rw [Bool.eq_iff_iff]; simp)
-  | source => exact nameEqFO_eq_beq_kt a b
-
-private theorem keyEqFO_eq_beq_aux : ∀ {md : Mode} (a b : Key md), keyEqFO a b = (a == b)
-  | _, .id a, b => by
-    cases b with
-    | id b' =>
-      simp only [keyEqFO, keyIdEqFO_eq_beq_kt]
-      rw [Bool.eq_iff_iff]; simp only [beq_iff_eq, Key.id.injEq]
-    | role _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | aux _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-  | _, .role r₁, b => by
-    cases b with
-    | id _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | role r₂ =>
-      simp only [keyEqFO, roleEqFO_eq_beq_kt]
-      rw [Bool.eq_iff_iff]; simp only [beq_iff_eq, Key.role.injEq]
-    | aux _ _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-  | _, .aux k₁ d₁, b => by
-    cases b with
-    | id _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | role _ => exact (beq_false_of_ne (by intro h; cases h)).symm
-    | aux k₂ d₂ =>
-      simp only [keyEqFO, derivedEqFO_eq_beq_kt, keyEqFO_eq_beq_aux k₁ k₂]
-      rw [Bool.eq_iff_iff]
-      simp only [Bool.and_eq_true, beq_iff_eq, Key.aux.injEq]
-      exact ⟨fun ⟨hd, hk⟩ => ⟨hk, hd⟩, fun ⟨hk, hd⟩ => ⟨hd, hk⟩⟩
-
-@[inline] def keyEqFOFast {md : Mode} (a b : Key md) : Bool := a == b
-
-@[csimp] theorem keyEqFO_eq_fast : @keyEqFO = @keyEqFOFast := by
-  funext md a b
-  exact keyEqFO_eq_beq_aux a b
 
 /-! ## 2-bit crumb stream over `Address` bytes -/
 
