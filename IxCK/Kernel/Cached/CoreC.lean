@@ -72,7 +72,7 @@ full-grade `infer` slot is the io slot, so a body written against
   | .const n us =>
     match fe.find? n with
     | some (.defnInfo cv v hint) =>
-      if us.length == cv.levelParams.length then some (n, us, cv, v, hint)
+      if sameLen us cv.levelParams then some (n, us, cv, v, hint)
       else none
     | _ => none
   | _ => none
@@ -1018,7 +1018,7 @@ arguments with the recursor's own number of levels
   | .const c us =>
     match fe.find? c with
     | some (.recInfo cv mI _ _) =>
-      iotaNumArgs e 0 == mI + 1 && us.length == cv.levelParams.length
+      iotaNumArgs e 0 == mI + 1 && sameLen us cv.levelParams
     | _ => false
   | _ => false
 
@@ -1505,7 +1505,7 @@ decreasing_by
   | .const c us =>
     match fe.find? c with
     | some (.recInfo cv mI rP rules) =>
-      if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen e 0 then
+      if sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen e 0 then
         let args := Expr.getAppArgsArr e
         if hmI : mI < args.size then do
           match ← iotaRecStepArrI mode r fe depth c us cv mI rP rules e args hmI with
@@ -1583,7 +1583,7 @@ theorem whnfAppI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth n
         LoopStep.run (whnfCoreLoopFast mode r fe cheap depth n) := by
   rw [whnfAppI, whnfAppR]
   by_cases hi : i < args.size
-  · rw [dif_pos hi, dif_pos hi]
+  · rw [dite_eq_left hi, dite_eq_left hi]
     dsimp only
     cases v
     case lam ty body mb =>
@@ -1602,17 +1602,17 @@ theorem whnfAppI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth n
       | some e'' =>
         simp only [LoopStep.ite_bind, bind_assoc]
         by_cases h : (i + 1 == args.size) = true
-        · rw [if_pos h]
+        · rw [ite_eq_left h]
           have hge : ¬ i + 1 < args.size := by simp at h; omega
           simp only [LoopStep.run, pure_bind]
           have hfn : (fun v' => whnfAppI mode r fe depth
               (whnfCoreLoopFast mode r fe cheap depth n) v' args (i + 1)) = pure :=
-            funext fun v' => by rw [whnfAppI, dif_neg hge]
+            funext fun v' => by rw [whnfAppI, dite_eq_right hge]
           rw [hfn, bind_pure]
-        · rw [if_neg h]
+        · rw [ite_eq_right h]
           exact congrArg _ (funext fun v' => whnfAppI_factor r fe cheap depth n v' args (i + 1))
       | none => exact whnfAppI_factor r fe cheap depth n _ args (i + 1)
-  · rw [dif_neg hi, dif_neg hi]
+  · rw [dite_eq_right hi, dite_eq_right hi]
     simp [LoopStep.run]
 termination_by (args.size - i, 0)
 decreasing_by
@@ -1628,7 +1628,7 @@ theorem betaPeelI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth 
         LoopStep.run (whnfCoreLoopFast mode r fe cheap depth n) := by
   rw [betaPeelI, betaPeelR]
   by_cases hi : i < args.size
-  · rw [dif_pos hi, dif_pos hi]
+  · rw [dite_eq_left hi, dite_eq_left hi]
     dsimp only
     cases t
     case lam ty body mb =>
@@ -1643,7 +1643,7 @@ theorem betaPeelI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth 
     all_goals
       simp only [bind_assoc]
       exact congrArg _ (funext fun v => whnfAppI_factor r fe cheap depth n v args i)
-  · rw [dif_neg hi, dif_neg hi]
+  · rw [dite_eq_right hi, dite_eq_right hi]
     simp [LoopStep.run]
 termination_by (args.size - i, 1)
 decreasing_by
@@ -1669,6 +1669,7 @@ theorem whnfStuckI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth
       cases ci with
       | recInfo cv mI rP rules =>
         dsimp only
+        simp only [sameLen_eq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
         split
         · split
           · simp only [bind_assoc]
@@ -1710,9 +1711,9 @@ theorem whnfCoreStepI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (de
   case app f a =>
     simp only [whnfCoreStepI, whnfCoreStepR]
     by_cases hs : isStuckHeadC (Expr.getAppFn (.app f a)) = true
-    · rw [if_pos hs, if_pos hs]
+    · rw [ite_eq_left hs, ite_eq_left hs]
       exact whnfStuckI_factor mode r fe cheap depth n _ _
-    · rw [if_neg hs, if_neg hs]
+    · rw [ite_eq_right hs, ite_eq_right hs]
       simp only [bind_assoc]
       exact congrArg _ (funext fun v => whnfAppI_factor mode r fe cheap depth n v _ 0)
   case proj sn i pe =>
@@ -2751,8 +2752,8 @@ case). -/
 inlining the getter/setter lambdas beta-reduce away and the memo probe
 compiles into the record field's own closure.  A compiler attribute
 only — the term the proofs unfold is unchanged. -/
-@[inline] def memoEI (get' : CState md → Std.HashMap (Expr md) (Expr md))
-    (set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md)
+@[inline] def memoEI (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
     (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun d e => do
     match (get' (← get))[e]? with
@@ -2760,7 +2761,7 @@ only — the term the proofs unfold is unchanged. -/
     | none =>
       let r ← f d e
       modify fun st =>
-          let mp := get' st
+        let mp := get' st
         let st := set' st ∅
         set' st (mp.insert e r)
       pure r
@@ -2777,14 +2778,14 @@ index pair (`@[inline]` as `memoEI`). -/
       modify fun st =>
         let mp := st.defeqC
         let st := { st with defeqC := ∅ }
-        { st with defeqC := mp.insert (a, b) r }
+        { st with defeqC := mp.insert a b r }
       pure r
 
 /-- Memoize a reduction entry point, skipping insertion when the result is
 unchanged (`r == e`, task #556 P-A2): avoids polluting `whnfCoreC` /
 `whnfCoreCheapC` with stuck spines and stuck projections. -/
-@[inline] def memoRedEI (get' : CState md → Std.HashMap (Expr md) (Expr md))
-    (set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md)
+@[inline] def memoRedEI (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
     (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun d e => do
     match (get' (← get))[e]? with
@@ -2844,8 +2845,8 @@ themselves without probing or writing `whnfC`. -/
 before probing `whnfCoreC` / `whnfCoreCheapC`, and skipping memo insertion when
 the answer is unchanged (`memoRedEI`, task #556). -/
 @[inline] def memoWhnfCoreI (fe : FEnv md)
-    (get' : CState md → Std.HashMap (Expr md) (Expr md))
-    (set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md)
+    (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
     (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun d e =>
     if isWhnfCoreStuck fe e then pure e
@@ -2903,8 +2904,8 @@ spines before probing `whnfC`. -/
     else memoEI (·.whnfC) (fun st mp => { st with whnfC := mp }) f d e
 
 /-- `infer` / `inferIO` wrapper short-circuiting `sort` and `fvar` before probing `inferC`/`inferIOC`. -/
-@[inline] def memoInferI (get' : CState md → Std.HashMap (Expr md) (Expr md))
-    (set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md)
+@[inline] def memoInferI (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
     (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun d e =>
     match e with
@@ -3432,9 +3433,8 @@ private theorem annotateLamsIFast_eq (r : CoreFnsI md) (fe : FEnv md) (d : Nat) 
     | .const T _ => do
       match fe.findProj? T i with
       | some entry => do
-        let targs := Expr.getAppArgsC te
         if hT : T = sn then do
-          unless targs.length = entry.numParams do
+          unless Expr.appSpineLen te 0 = entry.numParams do
             throw (.invalid "projection parameter mismatch")
           pure (reuseProjWith e T i pe e' (by rw [he, hT]))
         else
@@ -3444,6 +3444,15 @@ private theorem annotateLamsIFast_eq (r : CoreFnsI md) (fe : FEnv md) (d : Nat) 
             CheckError.invalid "projection index out of range"
           else .notImplemented "projection on a non-structure-like type")
     | _ => throw (.notImplemented "projection on a non-structure type")
+
+private theorem appSpineLen_eq_getAppArgsAccC_len (e : Expr md) :
+    ∀ acc : List (Expr md), Expr.appSpineLen e acc.length = (Expr.getAppArgsAccC e acc).length := by
+  induction e with
+  | app f a ihf _ =>
+    intro acc
+    simp only [Expr.appSpineLen, Expr.getAppArgsAccC]
+    exact ihf (a :: acc)
+  | _ => intro acc; rfl
 
 private theorem annotateBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (e : Expr md) :
@@ -3478,7 +3487,8 @@ private theorem annotateBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : N
       | none => rfl
       | some entry =>
         by_cases hT : T = sn
-        · simp only [hT, ↓reduceDIte, ↓reduceIte, reuseProjWith_eq]
+        · simp only [hT, ↓reduceDIte, ↓reduceIte, reuseProjWith_eq, Expr.getAppArgsC,
+            ← appSpineLen_eq_getAppArgsAccC_len te [], List.length_nil]
         · simp only [hT, ↓reduceDIte, ↓reduceIte, LoopStep.throw_bind]
     all_goals rfl
 
@@ -3656,6 +3666,16 @@ literal-support flags. -/
 @[specialize mode md r] def inferBodyIFast (r : CoreFnsI md) (fe : FEnv md)
     (natOk strOk : Bool) (depth : Nat) (e : Expr md) : (CheckCM md) (Expr md) :=
   match e with
+  | .const n us => do
+    match fe.find? n with
+    | none => throw (unknownConstError n)
+    | some ci =>
+      unless !ci.isTowerEntry do
+        throw (.invalid msg!"projection table entry used as a constant {n}")
+      let cv := ci.toConstantVal
+      unless sameLen us cv.levelParams do
+        throw (.invalid msg!"incorrect number of universe levels for {n}")
+      constTyAtWithM n cv us
   | .lit (.natVal _) =>
     if natOk then pure (Expr.const natName [])
     else throw (.invalid "Nat literal without the Nat basis declarations")
@@ -3699,6 +3719,8 @@ private theorem inferBodyIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     inferBodyIFast mode r fe (natLitSupportedF fe) (strLitSupportedF fe) depth e =
       inferBodyI mode r fe depth e := by
   cases e with
+  | const n us =>
+    simp only [inferBodyIFast, inferBodyI, pure_bind, sameLen_eq, beq_iff_eq]
   | lit l => cases l <;> rfl
   | app f a =>
     cases f
@@ -3744,6 +3766,16 @@ literal-support flags. -/
           pure (Expr.instantiate1C body a 0)
         | _ => throw (.invalid (Msg.withTerms "function expected"
           [("argument", a), ("function has type", w)]))
+  | .const n us => do
+    match fe.find? n with
+    | none => throw (unknownConstError n)
+    | some ci =>
+      unless !ci.isTowerEntry do
+        throw (.invalid msg!"projection table entry used as a constant {n}")
+      let cv := ci.toConstantVal
+      unless sameLen us cv.levelParams do
+        throw (.invalid msg!"incorrect number of universe levels for {n}")
+      constTyAtWithM n cv us
   | .lit (.natVal _) =>
     if natOk then pure (Expr.const natName [])
     else throw (.invalid "Nat literal without the Nat basis declarations")
@@ -3758,6 +3790,8 @@ private theorem inferBodyIOIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : Na
     inferBodyIOIFast mode r fe (natLitSupportedF fe) (strLitSupportedF fe) depth e =
       inferBodyIOI mode r fe depth e := by
   cases e with
+  | const n us =>
+    simp only [inferBodyIOIFast, inferBodyIOI, inferBodyI, pure_bind, sameLen_eq, beq_iff_eq]
   | lit l => cases l <;> rfl
   | app f a =>
     cases f
@@ -4009,7 +4043,7 @@ private theorem defeqBodyNoEqIFast_eq (r : CoreFnsI md) (fe : FEnv md) (depth : 
       defeqBodyI mode r fe depth a b := by
   rw [← defeqBodyIFast_eq]
   unfold defeqBodyIFast defeqBodyNoEqIFast
-  rw [if_neg hne]
+  rw [ite_eq_right hne]
 
 /-- Zero-`Prod`-allocation `defeq` memo wrapper using `getDefeqC` on cache hits
 and skipping the redundant second `a == b` check on misses. -/
@@ -4026,7 +4060,7 @@ and skipping the redundant second `a == b` check on misses. -/
         modify fun st =>
           let mp := st.defeqC
           let st := { st with defeqC := ∅ }
-          { st with defeqC := mp.insert (a, b) r }
+          { st with defeqC := mp.insert a b r }
         pure r
 
 private theorem memoDefeqIFast_eq (f g : Nat → Expr md → Expr md → (CheckCM md) Bool)
@@ -4044,7 +4078,60 @@ private theorem memoDefeqIFast_eq (f g : Nat → Expr md → Expr md → (CheckC
     generalize getDefeqC st.defeqC a b = hit
     split <;> simp only [hfg heq]
 
-/-- `memoAnnotI` using cached literal-support flags. -/
+/-- Borrowed-probe `memoEI` for `coreKnotIFast`: reads `get' st` via `modifyGet`
+without bumping `st`'s reference count on cache probes. Definitionally equal to `memoEI`. -/
+@[inline] def memoEIFast (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e => do
+    match ← modifyGet fun st => ((get' st)[e]?, st) with
+    | some r => pure r
+    | none =>
+      let r ← f d e
+      modify fun st =>
+        let mp := get' st
+        let st := set' st ∅
+        set' st (mp.insert e r)
+      pure r
+
+private theorem memoEIFast_eq (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) (d : Nat) (e : Expr md) :
+    memoEIFast get' set' f d e = memoEI get' set' f d e := by
+  funext st; rfl
+
+/-- `memoInferI` using borrowed-probe `memoEIFast`. -/
+@[inline] def memoInferIFast (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    match e with
+    | .sort u => pure (Expr.sort (.succ u))
+    | .fvar idx ty => if idx < d then pure ty else throw (.invalid "free variable out of scope")
+    | _ => memoEIFast get' set' f d e
+
+private theorem memoInferIFast_eq (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) (d : Nat) (e : Expr md) :
+    memoInferIFast get' set' f d e = memoInferI get' set' f d e := by
+  cases e <;> first | rfl | exact memoEIFast_eq get' set' f d _
+
+/-- `memoWhnfI` using borrowed-probe `memoEIFast`. -/
+@[inline] def memoWhnfIFast (fe : FEnv md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) : Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun d e =>
+    if isWhnfStuck fe e then pure e
+    else memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp }) f d e
+
+private theorem memoWhnfIFast_eq (fe : FEnv md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) (d : Nat) (e : Expr md) :
+    memoWhnfIFast fe f d e = memoWhnfI fe f d e := by
+  unfold memoWhnfIFast memoWhnfI
+  split
+  · rfl
+  · exact memoEIFast_eq _ _ f d e
+
+/-- `memoAnnotI` using cached literal-support flags and borrowed-probe `memoEIFast`. -/
 @[inline] def memoAnnotIFast (natOk strOk : Bool)
     (f : Nat → Expr md → (CheckCM md) (Expr md)) :
     Nat → Expr md → (CheckCM md) (Expr md) :=
@@ -4059,7 +4146,16 @@ private theorem memoDefeqIFast_eq (f g : Nat → Expr md → Expr md → (CheckC
       if strOk then pure e
       else throw (.notImplemented
         "string literals before the String support declarations")
-    | _ => memoEI (·.annotC) (fun st mp => { st with annotC := mp }) f d e
+    | _ => memoEIFast (·.annotC) (fun st mp => { st with annotC := mp }) f d e
+
+private theorem memoAnnotIFast_eq (fe : FEnv md)
+    (f : Nat → Expr md → (CheckCM md) (Expr md)) (d : Nat) (e : Expr md) :
+    memoAnnotIFast (natLitSupportedF fe) (strLitSupportedF fe) f d e = memoAnnotI fe f d e := by
+  unfold memoAnnotIFast memoAnnotI
+  cases e with
+  | lit l => cases l <;> rfl
+  | bvar _ | sort _ | const _ _ | fvar _ _ => rfl
+  | _ => exact memoEIFast_eq _ _ f d _
 
 /-- Compute `strLitSupportedF fe` reusing an already-computed `natOk = natLitSupportedF fe`. -/
 @[inline, specialize md] def strLitSupportedAfterNat (fe : FEnv md) (natOk : Bool) : Bool :=
@@ -4087,7 +4183,7 @@ mutual
         -- zero `CoreFnsI` closure allocation on non-recursor `.const` apps, zero double lookup.
         match fe.find? cn with
         | some (.recInfo cv mI rP rules) =>
-          if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen e 0 then
+          if sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen e 0 then
             let args := Expr.getAppArgsArr e
             if hmI : mI < args.size then
               let r : CoreFnsI md :=
@@ -4125,7 +4221,7 @@ mutual
               annotate := fastAnnotate fe natOk strOk fuel
               inferIO := fastInferIO fe natOk strOk fuel } fe true d e
         else
-          memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+          memoEIFast (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
             (fun d e => whnfCoreBodyI mode
               { whnfCore := fastWhnfCore fe natOk strOk fuel
                 whnf := fastWhnf fe natOk strOk fuel
@@ -4143,7 +4239,7 @@ mutual
             annotate := fastAnnotate fe natOk strOk fuel
             inferIO := fastInferIO fe natOk strOk fuel } fe true d e
       else
-        memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+        memoEIFast (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
           (fun d e => whnfCoreBodyI mode
             { whnfCore := fastWhnfCore fe natOk strOk fuel
               whnf := fastWhnf fe natOk strOk fuel
@@ -4164,7 +4260,7 @@ mutual
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: whnf")
   | 1, d, e =>
-    memoWhnfI fe
+    memoWhnfIFast fe
       (fun d e => whnfBodyIFast
         { whnfCore := fastWhnfCore fe natOk strOk 0
           whnf := fastWhnf fe natOk strOk 0
@@ -4178,8 +4274,8 @@ mutual
     | .const c us =>
       match fe.find? c with
       | some (.defnInfo cv v _) =>
-        if us.length == cv.levelParams.length then
-          memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+        if sameLen us cv.levelParams then
+          memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp })
             (fun d _ => do
               let v' ← constValAtWithM c cv v us
               whnfLoopFastN
@@ -4192,8 +4288,71 @@ mutual
                 fe natOk d (whnfLoopFuel - 1) v') d e
         else pure e
       | _ => pure e
+    | .app g _ =>
+      match Expr.getAppFn g with
+      | .sort _ | .fvar .. | .forallE .. | .lit _ => pure e
+      | .const c us =>
+        match fe.find? c with
+        | some (.defnInfo cv v _) =>
+          if !us.isEmpty || !isNatReduceKey c then
+            if sameLen us cv.levelParams then
+              memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp })
+                (fun d _ => do
+                  let v' ← constValAtWithM c cv v us
+                  whnfLoopFastN
+                    { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+                      whnf := fastWhnf fe natOk strOk (fuel + 1)
+                      infer := fastInfer fe natOk strOk (fuel + 1)
+                      defeq := fastDefeq fe natOk strOk (fuel + 1)
+                      annotate := fastAnnotate fe natOk strOk (fuel + 1)
+                      inferIO := fastInferIO fe natOk strOk (fuel + 1) }
+                    fe natOk d (whnfLoopFuel - 1) (Expr.reApplySpine v' e)) d e
+            else
+              memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp }) (fun _ _ => pure e) d e
+          else
+            memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp })
+              (fun d e => whnfBodyIFast
+                { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+                  whnf := fastWhnf fe natOk strOk (fuel + 1)
+                  infer := fastInfer fe natOk strOk (fuel + 1)
+                  defeq := fastDefeq fe natOk strOk (fuel + 1)
+                  annotate := fastAnnotate fe natOk strOk (fuel + 1)
+                  inferIO := fastInferIO fe natOk strOk (fuel + 1) } fe natOk d e) d e
+        | some (.recInfo cv mI _ _) =>
+          if !(sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen e 0) &&
+              (!us.isEmpty || !isNatReduceKey c) then
+            memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp }) (fun _ _ => pure e) d e
+          else
+            memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp })
+              (fun d e => whnfBodyIFast
+                { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+                  whnf := fastWhnf fe natOk strOk (fuel + 1)
+                  infer := fastInfer fe natOk strOk (fuel + 1)
+                  defeq := fastDefeq fe natOk strOk (fuel + 1)
+                  annotate := fastAnnotate fe natOk strOk (fuel + 1)
+                  inferIO := fastInferIO fe natOk strOk (fuel + 1) } fe natOk d e) d e
+        | _ =>
+          if !us.isEmpty || !isNatReduceKey c then pure e
+          else
+            memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp })
+              (fun d e => whnfBodyIFast
+                { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+                  whnf := fastWhnf fe natOk strOk (fuel + 1)
+                  infer := fastInfer fe natOk strOk (fuel + 1)
+                  defeq := fastDefeq fe natOk strOk (fuel + 1)
+                  annotate := fastAnnotate fe natOk strOk (fuel + 1)
+                  inferIO := fastInferIO fe natOk strOk (fuel + 1) } fe natOk d e) d e
+      | _ =>
+        memoEIFast (·.whnfC) (fun st mp => { st with whnfC := mp })
+          (fun d e => whnfBodyIFast
+            { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
+              whnf := fastWhnf fe natOk strOk (fuel + 1)
+              infer := fastInfer fe natOk strOk (fuel + 1)
+              defeq := fastDefeq fe natOk strOk (fuel + 1)
+              annotate := fastAnnotate fe natOk strOk (fuel + 1)
+              inferIO := fastInferIO fe natOk strOk (fuel + 1) } fe natOk d e) d e
     | _ =>
-      memoWhnfI fe
+      memoWhnfIFast fe
         (fun d e => whnfBodyIFast
           { whnfCore := fastWhnfCore fe natOk strOk (fuel + 1)
             whnf := fastWhnf fe natOk strOk (fuel + 1)
@@ -4206,7 +4365,7 @@ mutual
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _, _ => throw (.internal "fuel exhausted: infer")
   | fuel + 1, d, e =>
-    memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
+    memoInferIFast (·.inferC) (fun st mp => { st with inferC := mp })
       (fun d e => inferBodyIFast mode
         { whnfCore := fastWhnfCore fe natOk strOk fuel
           whnf := fastWhnf fe natOk strOk fuel
@@ -4245,7 +4404,7 @@ mutual
   | 0, _, _ => throw (.internal "fuel exhausted: infer")
   | fuel + 1, d, e =>
     if mode.ioGate then
-      memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+      memoInferIFast (·.inferIOC) (fun st mp => { st with inferIOC := mp })
         (fun d e => inferBodyIOIFast mode
           { whnfCore := fastWhnfCore fe natOk strOk fuel
             whnf := fastWhnf fe natOk strOk fuel
@@ -4254,7 +4413,7 @@ mutual
             annotate := fastAnnotate fe natOk strOk fuel
             inferIO := fastInferIO fe natOk strOk fuel } fe natOk strOk d e) d e
     else
-      memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
+      memoInferIFast (·.inferC) (fun st mp => { st with inferC := mp })
         (fun d e => inferBodyIFast mode
           { whnfCore := fastWhnfCore fe natOk strOk fuel
             whnf := fastWhnf fe natOk strOk fuel
@@ -4274,6 +4433,47 @@ set_option warn.classDefReducibility false in
     defeq := fastDefeq mode fe natOk strOk fuel
     annotate := fastAnnotate mode fe natOk strOk fuel
     inferIO := fastInferIO mode fe natOk strOk fuel }
+
+private theorem reduceNatIFast_none_of_not_natKey (r : CoreFnsI md) (fe : FEnv md)
+    (natOk : Bool) (d : Nat) {g a : Expr md} {c : Key md} {us : List Level}
+    (hg : Expr.getAppFn g = .const c us)
+    (hnot : (!us.isEmpty || !isNatReduceKey c) = true) :
+    reduceNatIFast r fe natOk d (.app g a) = pure none := by
+  unfold reduceNatIFast
+  cases g with
+  | const c' us' =>
+    cases us' with
+    | cons _ _ => rfl
+    | nil =>
+      simp only [Expr.getAppFn, Expr.const.injEq] at hg
+      rcases hg with ⟨rfl, rfl⟩
+      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_or, Bool.not_eq_true'] at hnot
+      cases c' with
+      | role r => cases r <;> simp_all [isNatReduceKey]
+      | id _ | aux _ _ => rfl
+  | app g' b' =>
+    cases g' with
+    | const c' us' =>
+      cases us' with
+      | cons _ _ => rfl
+      | nil =>
+        simp only [Expr.getAppFn, Expr.const.injEq] at hg
+        rcases hg with ⟨rfl, rfl⟩
+        simp only [List.isEmpty_nil, Bool.not_true, Bool.false_or, Bool.not_eq_true'] at hnot
+        have hnone : NatBinOp.ofKey? c' = none := by
+          cases c' with
+          | role r => cases r <;> simp_all [isNatReduceKey, NatBinOp.ofKey?]
+          | id _ | aux _ _ => rfl
+        simp only [hnone]
+    | _ => rfl
+  | _ => rfl
+
+private theorem memoEI_congr_eq (get' : CState md → FlatExprMap md)
+    (set' : CState md → FlatExprMap md → CState md)
+    {f g : Nat → Expr md → (CheckCM md) (Expr md)} {d : Nat} {e : Expr md}
+    (h : f d e = g d e) :
+    memoEI get' set' f d e = memoEI get' set' g d e := by
+  unfold memoEI; rw [h]
 
 private theorem coreKnotIFast_eq (fe : FEnv md) :
     ∀ fuel, coreKnotI mode fe fuel = coreKnotIFast mode fe fuel
@@ -4315,7 +4515,7 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
           whnfCoreBodyI mode (coreKnotI mode fe fuel) fe c d (.app g a) =
             (match fe.find? cn with
             | some (.recInfo cv mI rP rules) =>
-              if us.length = cv.levelParams.length ∧ mI + 1 ≤ Expr.appSpineLen (.app g a) 0 then
+              if sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen (.app g a) 0 then
                 let args := Expr.getAppArgsArr (.app g a)
                 if hmI : mI < args.size then
                   let r := coreKnotI mode fe fuel
@@ -4381,13 +4581,13 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
             dsimp only
             rw [hconst g a cn us hgf, hknot]
             rfl
-          | _ => simp only [hknot]
-        | _ => simp only [hknot]
+          | _ => simp only [hknot, memoEIFast_eq]
+        | _ => simp only [hknot, memoEIFast_eq]
     · funext d e
       cases fuel with
       | zero =>
         rw [fastWhnf.eq_def]
-        simp only [hknot, whnfBodyIFast_eq]
+        simp only [hknot, whnfBodyIFast_eq, memoWhnfIFast_eq]
       | succ fuel' =>
         rw [fastWhnf.eq_def]
         cases e with
@@ -4398,7 +4598,7 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
               memoWhnfI fe (fun d e => whnfBodyI (coreKnotI mode fe (fuel' + 1)) fe d e) d (.const c us) =
               match fe.find? c with
               | some (.defnInfo cv v _) =>
-                if us.length == cv.levelParams.length then
+                if sameLen us cv.levelParams then
                   memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
                     (fun d _ => do
                       let v' ← constValAtWithM c cv v us
@@ -4413,68 +4613,207 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
               cases ci with
               | defnInfo cv v hint =>
                 dsimp only
-                by_cases hlen : (us.length == cv.levelParams.length) = true
-                · have hne : (us.length != cv.levelParams.length) = false := by
-                    simp [bne, hlen]
-                  rw [if_neg (by simp [hne]), if_pos hlen]
-                  unfold memoEI
-                  dsimp only
-                  refine congrArg _ (funext fun st => ?_)
-                  cases st.whnfC[(Expr.const c us : Expr md)]? with
-                  | some _ => rfl
-                  | none =>
-                    dsimp only
-                    have hbody : whnfBodyI (coreKnotI mode fe (fuel' + 1)) fe d (.const c us) =
-                        (do
-                          let v' ← constValAtWithM c cv v us
-                          whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe (natLitSupportedF fe) d
-                            (whnfLoopFuel - 1) v') := by
-                      have hfl : (whnfLoopFuel - 1) + 1 = whnfLoopFuel := by
-                        unfold whnfLoopFuel; rfl
-                      have hstep : whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
-                          (natLitSupportedF fe) d ((whnfLoopFuel - 1) + 1) (.const c us) =
-                          (do
-                            match ← whnfStepRFast (coreKnotI mode fe (fuel' + 1)) fe
-                                (natLitSupportedF fe) d ((whnfLoopFuel - 1) != 0) (.const c us) with
-                            | .next e' =>
-                              whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
-                                (natLitSupportedF fe) d (whnfLoopFuel - 1) e'
-                            | .done x => pure x) := rfl
-                      rw [hfl] at hstep
-                      rw [← whnfBodyIFast_eq, whnfBodyIFast, hstep, whnfStepRFast]
-                      have hwc : (coreKnotI mode fe (fuel' + 1)).whnfCore false d (.const c us) =
-                          pure (.const c us) := rfl
-                      rw [hwc, pure_bind]
-                      have hrn : reduceNatIFast (coreKnotI mode fe (fuel' + 1)) fe (natLitSupportedF fe)
-                          d (.const c us) = pure none := rfl
-                      rw [hrn, pure_bind]
-                      have hunf : unfoldDefinitionI fe (.const c us) =
-                          (constValAtWithM c cv v us >>= fun v' => pure (some v')) := by
-                        unfold unfoldDefinitionI unfoldInfoC unfoldWithInfoI
-                        simp only [Expr.getAppFn, hfc, hlen, ↓reduceIte, Expr.reApplySpine,
-                          bind_assoc, pure_bind]
-                      rw [hunf]
-                      simp only [bind_assoc, pure_bind]
-                    rw [hbody]
-                · have hne : (us.length != cv.levelParams.length) = true := by
-                    simp [bne, hlen]
-                  rw [if_pos hne, if_neg hlen]
+                by_cases hlen : sameLen us cv.levelParams = true
+                · have hlen' : (us.length == cv.levelParams.length) = true := by
+                    rw [← sameLen_eq]; exact hlen
+                  have hne : (us.length != cv.levelParams.length) = false := by
+                    simp [bne, hlen']
+                  rw [ite_eq_right (by simp [hne]), ite_eq_left hlen]
+                  refine memoEI_congr_eq _ _ ?_
+                  have hfl : (whnfLoopFuel - 1) + 1 = whnfLoopFuel := by
+                    unfold whnfLoopFuel; rfl
+                  have hstep : whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                      (natLitSupportedF fe) d ((whnfLoopFuel - 1) + 1) (.const c us) =
+                      (do
+                        match ← whnfStepRFast (coreKnotI mode fe (fuel' + 1)) fe
+                            (natLitSupportedF fe) d ((whnfLoopFuel - 1) != 0) (.const c us) with
+                        | .next e' =>
+                          whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                            (natLitSupportedF fe) d (whnfLoopFuel - 1) e'
+                        | .done x => pure x) := rfl
+                  rw [hfl] at hstep
+                  rw [← whnfBodyIFast_eq, whnfBodyIFast, hstep, whnfStepRFast]
+                  have hwc : (coreKnotI mode fe (fuel' + 1)).whnfCore false d (.const c us) =
+                      pure (.const c us) := rfl
+                  rw [hwc, pure_bind]
+                  have hrn : reduceNatIFast (coreKnotI mode fe (fuel' + 1)) fe (natLitSupportedF fe)
+                      d (.const c us) = pure none := rfl
+                  rw [hrn, pure_bind]
+                  have hunf : unfoldDefinitionI fe (.const c us) =
+                      (constValAtWithM c cv v us >>= fun v' => pure (some v')) := by
+                    unfold unfoldDefinitionI unfoldInfoC unfoldWithInfoI
+                    simp only [Expr.getAppFn, hfc, hlen, ↓reduceIte, Expr.reApplySpine,
+                      bind_assoc, pure_bind]
+                  rw [hunf]
+                  simp only [bind_assoc, pure_bind]
+                · have hlen' : (us.length == cv.levelParams.length) = false := by
+                    rw [← sameLen_eq]; exact Bool.eq_false_iff.mpr hlen
+                  have hne : (us.length != cv.levelParams.length) = true := by
+                    simp [bne, hlen']
+                  rw [ite_eq_left hne, ite_eq_right hlen]
               | _ => rfl
           rw [hconstWhnf]
           dsimp only
           rw [← hknot]
+          simp only [memoEIFast_eq]
           rfl
-        | bvar _ | app _ _ | letE _ _ _ _ | proj _ _ _ =>
-          simp only [hknot, whnfBodyIFast_eq]
-    · funext d e; simp only [fastInfer, hknot, inferBodyIFast_eq]
+        | app g a =>
+          have hwcApp : ∀ (cn : Key md) (us : List Level),
+              Expr.getAppFn g = .const cn us →
+              (∀ cv mI rP rules, fe.find? cn = some (.recInfo cv mI rP rules) →
+                (sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen (.app g a) 0) = false) →
+              (coreKnotI mode fe (fuel' + 1)).whnfCore false d (.app g a) = pure (.app g a) := by
+            intro cn us hgf hnotRec
+            rw [hknot]; dsimp only; rw [fastWhnfCore.eq_def]
+            simp only [hgf]
+            cases hfc : fe.find? cn with
+            | none => rfl
+            | some ci =>
+              cases ci with
+              | recInfo cv mI rP rules =>
+                dsimp only
+                rw [ite_eq_right (by rw [hnotRec cv mI rP rules hfc]; exact Bool.false_ne_true)]
+              | _ => rfl
+          have hfl : (whnfLoopFuel - 1) + 1 = whnfLoopFuel := by
+            unfold whnfLoopFuel; rfl
+          cases hgf : Expr.getAppFn g with
+          | sort _ | fvar _ _ | forallE _ _ _ | lit _ =>
+            simp only [memoWhnfI, isWhnfStuck, hgf, ↓reduceIte]
+          | const c us =>
+            dsimp only
+            unfold memoWhnfI isWhnfStuck
+            simp only [hgf]
+            cases hfc : fe.find? c with
+            | none =>
+              dsimp only
+              cases hu : us.isEmpty with
+              | false => simp only [Bool.not_false, Bool.true_or, ↓reduceIte]
+              | true =>
+                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.false_or]
+                cases c with
+                | role r =>
+                  cases r <;>
+                    simp only [isNatReduceKey, NatBinOp.ofKey?, Option.isNone,
+                      Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+                      hknot, whnfBodyIFast_eq, memoEIFast_eq]
+                | id _ | aux _ _ =>
+                  simp only [isNatReduceKey, NatBinOp.ofKey?, Option.isNone,
+                    Bool.not_false, ↓reduceIte]
+            | some ci =>
+              cases ci with
+              | defnInfo cv v hint =>
+                dsimp only
+                rw [ite_eq_right Bool.false_ne_true]
+                by_cases hnot : (!us.isEmpty || !isNatReduceKey c) = true
+                · rw [ite_eq_left hnot]
+                  have hwc : (coreKnotI mode fe (fuel' + 1)).whnfCore false d (.app g a) =
+                      pure (.app g a) :=
+                    hwcApp c us hgf (fun _ _ _ _ h => by rw [hfc] at h; exact nomatch h)
+                  have hrn : reduceNatIFast (coreKnotI mode fe (fuel' + 1)) fe
+                      (natLitSupportedF fe) d (.app g a) = pure none :=
+                    reduceNatIFast_none_of_not_natKey _ fe _ d hgf hnot
+                  by_cases hlen : sameLen us cv.levelParams = true
+                  · rw [ite_eq_left hlen, ← hknot, memoEIFast_eq]
+                    refine memoEI_congr_eq _ _ ?_
+                    have hstep : whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                        (natLitSupportedF fe) d ((whnfLoopFuel - 1) + 1) (.app g a) =
+                        (do
+                          match ← whnfStepRFast (coreKnotI mode fe (fuel' + 1)) fe
+                              (natLitSupportedF fe) d ((whnfLoopFuel - 1) != 0) (.app g a) with
+                          | .next e' =>
+                            whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                              (natLitSupportedF fe) d (whnfLoopFuel - 1) e'
+                          | .done x => pure x) := rfl
+                    rw [hfl] at hstep
+                    rw [← whnfBodyIFast_eq, whnfBodyIFast, hstep, whnfStepRFast,
+                      hwc, pure_bind, hrn, pure_bind]
+                    have hunf : unfoldDefinitionI fe (.app g a) =
+                        (constValAtWithM c cv v us >>= fun v' =>
+                          pure (some (Expr.reApplySpine v' (.app g a)))) := by
+                      unfold unfoldDefinitionI unfoldInfoC unfoldWithInfoI
+                      simp only [Expr.getAppFn, hgf, hfc, hlen, ↓reduceIte, bind_assoc, pure_bind]
+                    rw [hunf]; simp only [bind_assoc, pure_bind]
+                  · rw [ite_eq_right hlen, memoEIFast_eq]
+                    refine memoEI_congr_eq _ _ ?_
+                    have hstep : whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                        (natLitSupportedF fe) d ((whnfLoopFuel - 1) + 1) (.app g a) =
+                        (do
+                          match ← whnfStepRFast (coreKnotI mode fe (fuel' + 1)) fe
+                              (natLitSupportedF fe) d ((whnfLoopFuel - 1) != 0) (.app g a) with
+                          | .next e' =>
+                            whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                              (natLitSupportedF fe) d (whnfLoopFuel - 1) e'
+                          | .done x => pure x) := rfl
+                    rw [hfl] at hstep
+                    rw [← whnfBodyIFast_eq, whnfBodyIFast, hstep, whnfStepRFast,
+                      hwc, pure_bind, hrn, pure_bind]
+                    have hunf : unfoldDefinitionI fe (.app g a) = pure none := by
+                      unfold unfoldDefinitionI unfoldInfoC
+                      simp only [Expr.getAppFn, hgf, hfc, ite_eq_right hlen]
+                    rw [hunf]; simp only [pure_bind]
+                · rw [ite_eq_right hnot]; simp only [hknot, whnfBodyIFast_eq, memoEIFast_eq]
+              | recInfo cv mI rP rules =>
+                dsimp only
+                rw [ite_eq_right Bool.false_ne_true]
+                by_cases hcond : (!(sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen (.app g a) 0) &&
+                    (!us.isEmpty || !isNatReduceKey c)) = true
+                · rw [ite_eq_left hcond, memoEIFast_eq]
+                  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+                  rcases hcond with ⟨hnotRec, hnot⟩
+                  have hwc : (coreKnotI mode fe (fuel' + 1)).whnfCore false d (.app g a) =
+                      pure (.app g a) :=
+                    hwcApp c us hgf (fun _ _ _ _ h => by
+                      rw [hfc] at h; cases h; exact hnotRec)
+                  have hrn : reduceNatIFast (coreKnotI mode fe (fuel' + 1)) fe
+                      (natLitSupportedF fe) d (.app g a) = pure none :=
+                    reduceNatIFast_none_of_not_natKey _ fe _ d hgf hnot
+                  refine memoEI_congr_eq _ _ ?_
+                  have hstep : whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                      (natLitSupportedF fe) d ((whnfLoopFuel - 1) + 1) (.app g a) =
+                      (do
+                        match ← whnfStepRFast (coreKnotI mode fe (fuel' + 1)) fe
+                            (natLitSupportedF fe) d ((whnfLoopFuel - 1) != 0) (.app g a) with
+                        | .next e' =>
+                          whnfLoopFastN (coreKnotI mode fe (fuel' + 1)) fe
+                            (natLitSupportedF fe) d (whnfLoopFuel - 1) e'
+                        | .done x => pure x) := rfl
+                  rw [hfl] at hstep
+                  rw [← whnfBodyIFast_eq, whnfBodyIFast, hstep, whnfStepRFast,
+                    hwc, pure_bind, hrn, pure_bind]
+                  have hunf : unfoldDefinitionI fe (.app g a) = pure none := by
+                    unfold unfoldDefinitionI unfoldInfoC
+                    simp only [Expr.getAppFn, hgf, hfc]
+                  rw [hunf]; simp only [pure_bind]
+                · rw [ite_eq_right hcond]; simp only [hknot, whnfBodyIFast_eq, memoEIFast_eq]
+              | _ =>
+                dsimp only
+                cases hu : us.isEmpty with
+                | false => simp only [Bool.not_false, Bool.true_or, ↓reduceIte]
+                | true =>
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.false_or]
+                  cases c with
+                  | role r =>
+                    cases r <;>
+                      simp only [isNatReduceKey, NatBinOp.ofKey?, Option.isNone,
+                        Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+                        hknot, whnfBodyIFast_eq, memoEIFast_eq]
+                  | id _ | aux _ _ =>
+                    simp only [isNatReduceKey, NatBinOp.ofKey?, Option.isNone,
+                      Bool.not_false, ↓reduceIte]
+          | _ =>
+            simp only [memoWhnfI, isWhnfStuck, hgf, Bool.false_eq_true, ↓reduceIte,
+              hknot, whnfBodyIFast_eq, memoEIFast_eq]
+        | bvar _ | letE _ _ _ _ | proj _ _ _ =>
+          simp only [hknot, whnfBodyIFast_eq, memoWhnfIFast_eq]
+    · funext d e; simp only [fastInfer, hknot, inferBodyIFast_eq, memoInferIFast_eq]
     · funext d a b
       rw [fastDefeq, ← hknot]
       exact (memoDefeqIFast_eq _ _ d a b (fun hne => defeqBodyNoEqIFast_eq mode _ fe d hne)).symm
-    · funext d e; simp only [fastAnnotate, hknot, annotateBodyIFast_eq]; rfl
+    · funext d e; simp only [fastAnnotate, hknot, annotateBodyIFast_eq, memoAnnotIFast_eq]
     · funext d e
       cases hgate : mode.ioGate with
-      | true => simp only [fastInferIO, hgate, ↓reduceIte, hio, inferBodyIOIFast_eq]
-      | false => simp only [fastInferIO, hgate, Bool.false_eq_true, ↓reduceIte, hknot, inferBodyIFast_eq]
+      | true => simp only [fastInferIO, hgate, ↓reduceIte, hio, inferBodyIOIFast_eq, memoInferIFast_eq]
+      | false => simp only [fastInferIO, hgate, Bool.false_eq_true, ↓reduceIte, hknot, inferBodyIFast_eq, memoInferIFast_eq]
 
 @[csimp] theorem coreKnotI_eq_fast : @coreKnotI = @coreKnotIFast := by
   funext mode md fe fuel

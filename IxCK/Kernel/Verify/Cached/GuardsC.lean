@@ -858,7 +858,7 @@ theorem etaCtorShapeC_spec' {env : Env md} {e : Expr md} {ex : Expr md}
     | rfl
     | (generalize env.find? _ = ci
        rcases ci with _ | ci <;> try rfl
-       cases ci <;> rfl)
+       cases ci <;> simp only [Expr.appSpineLen_zero])
 
 open Expr in
 /-- The reducibility-hint readout agrees with the spec's `headHint` on
@@ -894,20 +894,14 @@ open Expr in
 `unfoldableHead` on the erasure (again a spine-head read). -/
 theorem unfoldableHeadC_spec {env : Env md} {e : Expr md} :
     unfoldableHeadC (mkFEnv env) e = unfoldableHead env e := by
-  show (match Expr.getAppFn e with
-      | .const nm us =>
-        match (mkFEnv env).find? nm with
-        | some (.defnInfo cv _ _) => us.length == cv.levelParams.length
-        | _ => false
-      | _ => false) = _
-  rw [unfoldableHead]
+  unfold unfoldableHeadC unfoldableHead
   cases Expr.getAppFn e with
   | const nm us =>
     dsimp only
     rw [mkFEnv_find?]
     cases env.find? nm with
     | none => rfl
-    | some ci => cases ci <;> rfl
+    | some ci => cases ci <;> simp only [sameLen_eq]
   | _ => rfl
 
 open Expr in

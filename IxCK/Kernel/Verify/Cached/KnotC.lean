@@ -56,15 +56,9 @@ theorem CSOK.insertWhnfCoreC {s : CState md} (hs : CSOK mode env s)
   refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, ?_, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro k v hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : i == k
-  · rw [if_pos hk] at hl
-    cases hl
-    rw [← beq_sound hk]
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.whnfCoreC k v hl
+  rcases FlatExprMap.mem_insert hl with ⟨rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.whnfCoreC k v h'
 
 theorem CSOK.insertWhnfCoreCheapC {s : CState md} (hs : CSOK mode env s)
     {i j : Expr md}
@@ -74,15 +68,9 @@ theorem CSOK.insertWhnfCoreCheapC {s : CState md} (hs : CSOK mode env s)
   refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, ?_, hs.whnfC, hs.inferC,
     hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro k v hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : i == k
-  · rw [if_pos hk] at hl
-    cases hl
-    rw [← beq_sound hk]
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.whnfCoreCheapC k v hl
+  rcases FlatExprMap.mem_insert hl with ⟨rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.whnfCoreCheapC k v h'
 
 theorem CSOK.insertWhnfC {s : CState md} (hs : CSOK mode env s)
     {i j : Expr md}
@@ -92,15 +80,9 @@ theorem CSOK.insertWhnfC {s : CState md} (hs : CSOK mode env s)
   refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, ?_, hs.inferC, hs.inferIOC,
     hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro k v hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : i == k
-  · rw [if_pos hk] at hl
-    cases hl
-    rw [← beq_sound hk]
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.whnfC k v hl
+  rcases FlatExprMap.mem_insert hl with ⟨rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.whnfC k v h'
 
 theorem CSOK.insertInferC {s : CState md} (hs : CSOK mode env s)
     {i j : Expr md}
@@ -110,15 +92,9 @@ theorem CSOK.insertInferC {s : CState md} (hs : CSOK mode env s)
   refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, ?_,
     hs.inferIOC, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
   intro k v hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : i == k
-  · rw [if_pos hk] at hl
-    cases hl
-    rw [← beq_sound hk]
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.inferC k v hl
+  rcases FlatExprMap.mem_insert hl with ⟨rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.inferC k v h'
 
 /-- Insert into the io memo (task #172 B4): the entry is backed by an
 io-slot run — the weaker clause. -/
@@ -131,15 +107,9 @@ theorem CSOK.insertInferIOC {s : CState md} (hs : CSOK mode env s)
     hs.inferC, ?_, hs.annotC, hs.defeqC, hs.lsimp, hs.eqv,
     hs.instC⟩
   intro k v hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : i == k
-  · rw [if_pos hk] at hl
-    cases hl
-    rw [← beq_sound hk]
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.inferIOC k v hl
+  rcases FlatExprMap.mem_insert hl with ⟨rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.inferIOC k v h'
 
 theorem CSOK.insertAnnotC {s : CState md} (hs : CSOK mode env s)
     {i j : Expr md}
@@ -150,36 +120,22 @@ theorem CSOK.insertAnnotC {s : CState md} (hs : CSOK mode env s)
     hs.inferC, hs.inferIOC, ?_, hs.defeqC, hs.lsimp, hs.eqv,
     hs.instC⟩
   intro k v hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : i == k
-  · rw [if_pos hk] at hl
-    cases hl
-    rw [← beq_sound hk]
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.annotC k v hl
+  rcases FlatExprMap.mem_insert hl with ⟨rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.annotC k v h'
 
 theorem CSOK.insertDefeqC {s : CState md} (hs : CSOK mode env s)
     {i j : Expr md} {r : Bool}
     (hrun : ∃ F, ∀ d, (Expr.wscopedB d i) = true →
       (Expr.wscopedB d j) = true →
       isDefEqCore mode env F d i j = .ok r) :
-    CSOK mode env { s with defeqC := s.defeqC.insert (i, j) r } := by
+    CSOK mode env { s with defeqC := s.defeqC.insert i j r } := by
   refine ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, hs.annotC, ?_, hs.lsimp, hs.eqv, hs.instC⟩
   intro a b r' hl
-  simp only at hl
-  rw [Std.HashMap.getElem?_insert] at hl
-  by_cases hk : ((i, j) : Expr md × Expr md) == (a, b)
-  · rw [if_pos hk] at hl
-    obtain ⟨hia, hjb⟩ := pairKey_inv hk
-    have hjb' : j = b := beq_sound hjb
-    cases hl
-    rw [← hia, ← hjb']
-    exact hrun
-  · rw [if_neg hk] at hl
-    exact hs.defeqC a b r' hl
+  rcases FlatDefeqMap.mem_insert hl with ⟨rfl, rfl, rfl⟩ | h'
+  · exact hrun
+  · exact hs.defeqC a b r' h'
 
 end Inserts
 
@@ -453,7 +409,7 @@ private theorem memoEI_whnfCoreFull_sim (henv : EnvWF env)
       rw [hl] at hr
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨F, hall⟩ := hs.whnfCoreC i _ hl
+      obtain ⟨F, hall⟩ := hs.whnfCoreC i _ (FlatExprMap.mem_of_get? hl)
       have hrun := hall d hw.to_wscopedB
       exact ⟨hs, j, ⟨rfl, whnfCore_WScoped henv F hrun hw⟩, F, hrun⟩
     | none =>
@@ -598,7 +554,7 @@ theorem memoEI_whnf_sim (henv : EnvWF env)
       rw [hl] at hr
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨F, hall⟩ := hs.whnfC i _ hl
+      obtain ⟨F, hall⟩ := hs.whnfC i _ (FlatExprMap.mem_of_get? hl)
       have hrun := hall d hw.to_wscopedB
       exact ⟨hs, j, ⟨rfl, whnf_WScoped henv F hrun hw⟩, F, hrun⟩
     | none =>
@@ -668,7 +624,7 @@ theorem memoEI_infer_sim (henv : EnvWF env)
       rw [hl] at hr
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨F, hall⟩ := hs.inferC i _ hl
+      obtain ⟨F, hall⟩ := hs.inferC i _ (FlatExprMap.mem_of_get? hl)
       have hrun := hall d hw.to_wscopedB
       exact ⟨hs, j,
         ⟨rfl, inferTypeCore_WScoped henv F hrun hw⟩, F, hrun⟩
@@ -752,7 +708,7 @@ theorem memoEI_inferIO_sim (hgb : mode.betaGate = true) (henv : EnvWF env)
       rw [hl] at hr
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨F, hall⟩ := hs.inferIOC i _ hl
+      obtain ⟨F, hall⟩ := hs.inferIOC i _ (FlatExprMap.mem_of_get? hl)
       have hrun := hall d hw.to_wscopedB
       exact ⟨hs, j,
         ⟨rfl, inferTypeIO_WScoped henv F hrun hw⟩, F, hrun⟩
@@ -828,7 +784,7 @@ theorem memoEI_annotate_sim (henv : EnvWF env)
       rw [hl] at hr
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨F, hall⟩ := hs.annotC i _ hl
+      obtain ⟨F, hall⟩ := hs.annotC i _ (FlatExprMap.mem_of_get? hl)
       have hrun := hall d hw.to_wscopedB
       exact ⟨hs, j,
         ⟨rfl, annotateCore_WScoped F _ hrun hw⟩, F, hrun⟩
@@ -899,7 +855,7 @@ theorem memoBI_defeq_sim (henv : EnvWF env)
       rw [hl] at hr
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨F, hall⟩ := hs.defeqC i j _ hl
+      obtain ⟨F, hall⟩ := hs.defeqC i j _ (FlatDefeqMap.mem_of_get? hl)
       exact ⟨hs, r, rfl, F, hall d hwa.to_wscopedB hwb.to_wscopedB⟩
     | none =>
       rw [hl] at hr

@@ -745,7 +745,7 @@ private theorem unfoldInfoC_none {e : Expr md}
       | defnInfo cv v hint =>
         dsimp only at h ⊢
         by_cases hlen : us.length = cv.levelParams.length
-        · simp [hlen] at h
+        · simp [sameLen_eq, hlen] at h
         · exact beq_false_of_ne hlen
       | _ => rfl
   | _ => rfl
@@ -772,6 +772,7 @@ private theorem unfoldInfoC_some {e : Expr md}
       cases ci with
       | defnInfo cv' v' h' =>
         dsimp only at hs
+        rw [sameLen_eq] at hs
         by_cases hlen : (us'.length == cv'.levelParams.length) = true
         · rw [if_pos hlen] at hs
           cases hs

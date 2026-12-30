@@ -292,7 +292,7 @@ private theorem simplifyMemo_spec {mp : Std.HashMap Level Level}
 unchanged; its value is irrelevant to the loop simulations, which hold
 for every peel fuel. -/
 theorem peelFuelToM_eff (hs : CSOK mode env s₀) (pi : Bool)
-    (sel : CState md → Std.HashMap (Expr md) (Expr md)) (t : Expr md) :
+    (sel : CState md → FlatExprMap md) (t : Expr md) :
     CEff mode env s₀ (fun _ => True) (peelFuelToM pi sel t) := by
   intro v' s' hrun
   have h : peelFuelToM pi sel t s₀ = .ok (peelFuelTo pi (sel s₀) peelFuel t 0, s₀) := rfl

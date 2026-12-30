@@ -487,7 +487,7 @@ theorem unfoldDefinitionC_eff {s₀ : CState md} (hs : CSOK mode env s₀)
       | defnInfo cv value hint =>
         dsimp only
         by_cases hlen : us.length = cv.levelParams.length
-        · simp only [hlen, beq_self_eq_true, ↓reduceIte]
+        · simp only [sameLen_eq, hlen, beq_self_eq_true, ↓reduceIte]
           refine CEff.bind (unfoldWithInfoI_eff hs hfn hfc hlen) ?_
           intro s₁ r hs₁ hr
           unfold unfoldDefinition at hr
@@ -498,7 +498,7 @@ theorem unfoldDefinitionC_eff {s₀ : CState md} (hs : CSOK mode env s₀)
           rw [if_pos hlen] at hr
           exact CEff.pure hs₁ (by show _ = _; exact (Option.some.inj hr).symm)
         · have hbeq : (us.length == cv.levelParams.length) = false := beq_false_of_ne hlen
-          simp only [hbeq, hlen, Bool.false_eq_true, ↓reduceIte]
+          simp only [sameLen_eq, hbeq, hlen, Bool.false_eq_true, ↓reduceIte]
           exact CEff.pure hs trivial
       | _ => exact CEff.pure hs trivial
   | _ => exact CEff.pure hs trivial

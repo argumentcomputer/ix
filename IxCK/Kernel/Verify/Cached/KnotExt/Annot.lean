@@ -70,7 +70,7 @@ private theorem throw_bind_eq {α β : Type} (e : CheckError md) (k : α → Che
   simp [throw, throwThe, MonadExceptOf.throw, StateT.lift, bind, StateT.bind, Except.bind]
 
 private theorem peelFuelToM_bind_eq {β : Type} (pi : Bool)
-    (sel : CState md → Std.HashMap (Expr md) (Expr md)) (t : Expr md)
+    (sel : CState md → FlatExprMap md) (t : Expr md)
     (k : Nat → CheckCM md β) (s : CState md) :
     (peelFuelToM pi sel t >>= k) s = k (peelFuelTo pi (sel s) peelFuel t 0) s := rfl
 
@@ -483,11 +483,11 @@ section MemoWrapperExt
 variable {fe₁ fe₂ : FEnv md}
 
 theorem memoWhnfCoreI_ext (hExt : ClosedExt fe₁ fe₂)
-    {get' : CState md → Std.HashMap (Expr md) (Expr md)}
-    {set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md}
+    {get' : CState md → FlatExprMap md}
+    {set' : CState md → FlatExprMap md → CState md}
     {f₁ f₂ : Nat → Expr md → (CheckCM md) (Expr md)}
     (hget : ∀ (s : CState md) (k : Expr md) (r : Expr md),
-      StateClosed fe₁ s → (get' s)[k]? = some r → constsResolveFP fe₁ r = true)
+      StateClosed fe₁ s → (get' s).Mem k r → constsResolveFP fe₁ r = true)
     (hset : ∀ (s : CState md) (k : Expr md) (r : Expr md),
       StateClosed fe₁ s → constsResolveFP fe₁ r = true →
       StateClosed fe₁ (set' (set' s ∅) ((get' s).insert k r)))
@@ -572,11 +572,11 @@ theorem memoWhnfI_ext (hExt : ClosedExt fe₁ fe₂)
       (fun _ k _ hs' hr => hs'.insert_whnfC k hr) hs hf
 
 theorem memoInferI_ext
-    {get' : CState md → Std.HashMap (Expr md) (Expr md)}
-    {set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md}
+    {get' : CState md → FlatExprMap md}
+    {set' : CState md → FlatExprMap md → CState md}
     {f₁ f₂ : Nat → Expr md → (CheckCM md) (Expr md)}
     (hget : ∀ (s : CState md) (k : Expr md) (r : Expr md),
-      StateClosed fe₁ s → (get' s)[k]? = some r → constsResolveFP fe₁ r = true)
+      StateClosed fe₁ s → (get' s).Mem k r → constsResolveFP fe₁ r = true)
     (hset : ∀ (s : CState md) (k : Expr md) (r : Expr md),
       StateClosed fe₁ s → constsResolveFP fe₁ r = true →
       StateClosed fe₁ (set' (set' s ∅) ((get' s).insert k r)))

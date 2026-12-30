@@ -542,11 +542,29 @@ any bucket array. -/
   indShapeKeysNodup {} (bare.map (·.name)) &&
   decide (((idx.inner.inner.size + bare.length) * 4) / 3 ≤ idx.inner.inner.buckets.size)
 
+theorem frozenOK_none {md : Mode}
+    {idx : Std.HashMap (Key md) (Nat × ConstantInfo md)} :
+    FrozenOK md idx none := by
+  cases md <;> trivial
+
+/-- Overwrite `feR`'s bare recursors in place with `recInfos` without allocating
+a new bucket array. -/
+@[inline] def reuseRecFEnv (feR : FEnv md) (env₂ : Env md) (vis₂ : Nat)
+    (recInfos : List (ConstantInfo md)) : FEnv md :=
+  match feR with
+  | ⟨_, idxR, _, none, _, _⟩ =>
+    ⟨⟨recInfos.reverse ++ env₂.consts⟩, pushAllIdx recInfos vis₂ idxR,
+     vis₂ + recInfos.length, none, none, frozenOK_none⟩
+  | ⟨_, idxR, _, some ovR', _, _⟩ =>
+    ⟨⟨recInfos.reverse ++ env₂.consts⟩, idxR,
+     vis₂ + recInfos.length, some (pushAllIdx recInfos vis₂ ovR'), none, frozenOK_none⟩
+
 /-- Guard checking whether bare recursors can be pushed in place onto `fe`
 and overwritten in place with the ruled recursors without resizing or
 duplicating any bucket array (works for both flat `fe.idx` and overlay `ov`). -/
 @[noinline, specialize md] def canReuseRecIdxFe
     (fe : @& FEnv md) (bare : List (ConstantInfo md)) : Bool :=
+  fe.frozen.isNone &&
   match fe.overlay with
   | none => canReuseRecIdx fe.idx bare
   | some ov =>
@@ -560,7 +578,7 @@ borrowed (`@&`), dropping `blockOpsC mode feR` and `fe₂View` before `feR.idx`
     (g : ClassGen md) (cvGs : List (ConstantVal md)) (recCls : List Nat)
     (elim : Level) (auxLen : Nat) :
     (CheckCM md) (List (ConstantInfo md)) := do
-  let fe₂View : FEnv md := ⟨env₂, feR.idx, vis₂, feR.overlay⟩
+  let fe₂View : FEnv md := { feR with env := env₂, visibleBelow := vis₂ }
   flushC
   let out ← classRecsRulesOk (blockOpsC mode feR) structWalkersC fe₂View feR g
     (classRecOf recCls cvGs) (Level.zeronessOf elim) cvGs recCls
@@ -604,15 +622,7 @@ borrowed (`@&`), dropping `blockOpsC mode feR` and `fe₂View` before `feR.idx`
       let env₂ := fe₂.env
       let feR := FEnv.pushAll bare fe₂
       let recInfos ← genRecRulesAndStream mode feR env₂ vis₀ vis₂ pC g cvGs rd.recCls elim auxList.length
-      let ⟨_, idxR, _, ovR⟩ := feR
-      let fe₃ : FEnv md :=
-        match ovR with
-        | none =>
-          ⟨⟨recInfos.reverse ++ env₂.consts⟩, pushAllIdx recInfos vis₂ idxR,
-           vis₂ + recInfos.length, none⟩
-        | some ovR' =>
-          ⟨⟨recInfos.reverse ++ env₂.consts⟩, idxR,
-           vis₂ + recInfos.length, some (pushAllIdx recInfos vis₂ ovR')⟩
+      let fe₃ := reuseRecFEnv feR env₂ vis₂ recInfos
       pure fe₃
     else do
       let feR := FEnv.pushAll bare fe₂
@@ -1086,33 +1096,35 @@ private theorem pushAll_props :
     · rw [hconsts]; simp only [FEnv.push, List.reverse_cons, List.append_assoc, List.singleton_append]
 
 private theorem pushAll_eq_mk_none :
-    ∀ (cis : List (ConstantInfo md)) (fe : FEnv md), fe.overlay = none →
+    ∀ (cis : List (ConstantInfo md)) (fe : FEnv md), fe.overlay = none → fe.frozen = none →
       FEnv.pushAll cis fe =
         ⟨⟨cis.reverse ++ fe.env.consts⟩, pushAllIdx cis fe.visibleBelow fe.idx,
-         fe.visibleBelow + cis.length, none⟩
-  | [], fe, hov => by
-    cases fe with | mk env idx vis ov => cases env; cases hov; simp [FEnv.pushAll, pushAllIdx]
-  | ci :: rest, fe, hov => by
+         fe.visibleBelow + cis.length, none, none, frozenOK_none⟩
+  | [], fe, hov, hfroz => by
+    cases fe with | mk env idx vis ov froz hf => cases env; cases hov; cases hfroz; simp [FEnv.pushAll, pushAllIdx]
+  | ci :: rest, fe, hov, _ => by
     unfold FEnv.pushAll pushAllIdx
     have hov' : (fe.push ci).overlay = none := by simp [FEnv.push, hov]
-    rw [pushAll_eq_mk_none rest (fe.push ci) hov']
+    have hfroz' : (fe.push ci).frozen = none := rfl
+    rw [pushAll_eq_mk_none rest (fe.push ci) hov' hfroz']
     simp only [FEnv.push, hov, List.reverse_cons, List.append_assoc, List.singleton_append,
       List.length_cons]
     congr 1; omega
 
 private theorem pushAll_eq_mk_some :
     ∀ (cis : List (ConstantInfo md)) (fe : FEnv md)
-      (ov : Std.HashMap (Key md) (Nat × ConstantInfo md)), fe.overlay = some ov →
+      (ov : Std.HashMap (Key md) (Nat × ConstantInfo md)), fe.overlay = some ov → fe.frozen = none →
       FEnv.pushAll cis fe =
         ⟨⟨cis.reverse ++ fe.env.consts⟩, fe.idx,
-         fe.visibleBelow + cis.length, some (pushAllIdx cis fe.visibleBelow ov)⟩
-  | [], fe, ov, hov => by
-    cases fe with | mk env idx vis ov' => cases env; cases hov; simp [FEnv.pushAll, pushAllIdx]
-  | ci :: rest, fe, ov, hov => by
+         fe.visibleBelow + cis.length, some (pushAllIdx cis fe.visibleBelow ov), none, frozenOK_none⟩
+  | [], fe, ov, hov, hfroz => by
+    cases fe with | mk env idx vis ov' froz hf => cases env; cases hov; cases hfroz; simp [FEnv.pushAll, pushAllIdx]
+  | ci :: rest, fe, ov, hov, _ => by
     unfold FEnv.pushAll pushAllIdx
     have hov' : (fe.push ci).overlay = some (ov.insert ci.name (fe.visibleBelow, ci)) := by
       simp [FEnv.push, hov]
-    rw [pushAll_eq_mk_some rest (fe.push ci) _ hov']
+    have hfroz' : (fe.push ci).frozen = none := rfl
+    rw [pushAll_eq_mk_some rest (fe.push ci) _ hov' hfroz']
     simp only [FEnv.push, hov, List.reverse_cons, List.append_assoc, List.singleton_append,
       List.length_cons]
     congr 1; omega
@@ -1774,22 +1786,28 @@ end HashMapOverwrite
   split
   · rename_i hReuse
     change canReuseRecIdxFe fe₂ bare = true at hReuse
+    have hFroz : fe₂.frozen = none := by
+      unfold canReuseRecIdxFe at hReuse
+      simp only [Bool.and_eq_true] at hReuse
+      exact Option.isNone_iff_eq_none.mp hReuse.1
     have hFindNone : ∀ ci ∈ bare, fe₂.find? ci.name = none := by
       unfold canReuseRecIdxFe at hReuse
+      simp only [Bool.and_eq_true] at hReuse
+      have hReuse' := hReuse.2
       cases hov : fe₂.overlay with
       | none =>
-        rw [hov] at hReuse
-        unfold canReuseRecIdx at hReuse
-        simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hReuse
+        rw [hov] at hReuse'
+        unfold canReuseRecIdx at hReuse'
+        simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hReuse'
         intro ci hci
-        exact find?_none_of_contains_false hov (hReuse.1.1 ci hci)
+        exact find?_none_of_contains_false hov (hReuse'.1.1 ci hci)
       | some ov =>
-        rw [hov] at hReuse
-        simp only [Bool.and_eq_true, List.all_eq_true] at hReuse
+        rw [hov] at hReuse'
+        simp only [Bool.and_eq_true, List.all_eq_true] at hReuse'
         intro ci hci
-        exact Option.isNone_iff_eq_none.mp (hReuse.2 ci hci)
-    have hFe₂ViewFind : (⟨fe₂.env, feR.idx, fe₂.visibleBelow, feR.overlay⟩ : FEnv md).find? = fe₂.find? := by
-      have h1 : (⟨fe₂.env, feR.idx, fe₂.visibleBelow, feR.overlay⟩ : FEnv md).find? =
+        exact Option.isNone_iff_eq_none.mp (hReuse'.2 ci hci)
+    have hFe₂ViewFind : ({ feR with env := fe₂.env, visibleBelow := fe₂.visibleBelow } : FEnv md).find? = fe₂.find? := by
+      have h1 : ({ feR with env := fe₂.env, visibleBelow := fe₂.visibleBelow } : FEnv md).find? =
           (feR.restrictTo fe₂.visibleBelow).find? := rfl
       rw [h1]
       refine (find?_restrictTo_pushAll bare fe₂ (Nat.le_refl _) ?_).trans (restrictTo_find?_self fe₂)
@@ -1813,10 +1831,10 @@ end HashMapOverwrite
     rw [checkCM_bind_assoc]
     refine checkCM_bind_eq rfl fun _ sR4 _ => ?_
     have hRecInfosEq :
-        blockRecInfosT (⟨fe₂.env, feR.idx, fe₂.visibleBelow, feR.overlay⟩ : FEnv md).find?
-          (structWalkersC.resolve ⟨fe₂.env, feR.idx, fe₂.visibleBelow, feR.overlay⟩) pB 0 out =
+        blockRecInfosT ({ feR with env := fe₂.env, visibleBelow := fe₂.visibleBelow } : FEnv md).find?
+          (structWalkersC.resolve { feR with env := fe₂.env, visibleBelow := fe₂.visibleBelow }) pB 0 out =
         blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out := by
-      have hRes : structWalkersC.resolve ⟨fe₂.env, feR.idx, fe₂.visibleBelow, feR.overlay⟩ =
+      have hRes : structWalkersC.resolve { feR with env := fe₂.env, visibleBelow := fe₂.visibleBelow } =
           structWalkersC.resolve fe₂ := funext (constsResolveFC_congr_find? hFe₂ViewFind)
       rw [hFe₂ViewFind, hRes]
     let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
@@ -1832,34 +1850,33 @@ end HashMapOverwrite
         blockRecInfosT_names fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
       rw [hBareNames, hRecNames, hOutNames]
     have hFe3Eq :
-        (match feR.overlay with
-         | none => (⟨⟨recInfos.reverse ++ fe₂.env.consts⟩,
-             pushAllIdx recInfos fe₂.visibleBelow feR.idx,
-             fe₂.visibleBelow + recInfos.length, none⟩ : FEnv md)
-         | some ovR' => (⟨⟨recInfos.reverse ++ fe₂.env.consts⟩,
-             feR.idx, fe₂.visibleBelow + recInfos.length,
-             some (pushAllIdx recInfos fe₂.visibleBelow ovR')⟩ : FEnv md)) =
+        reuseRecFEnv feR fe₂.env fe₂.visibleBelow recInfos =
         FEnv.pushAll recInfos fe₂ := by
       unfold canReuseRecIdxFe at hReuse
+      simp only [Bool.and_eq_true] at hReuse
+      have hReuse' := hReuse.2
       cases hov : fe₂.overlay with
       | none =>
-        rw [hov] at hReuse
-        unfold canReuseRecIdx at hReuse
-        simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hReuse
-        obtain ⟨⟨hAbs, hNodupB⟩, hCap⟩ := hReuse
+        rw [hov] at hReuse'
+        unfold canReuseRecIdx at hReuse'
+        simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hReuse'
+        obtain ⟨⟨hAbs, hNodupB⟩, hCap⟩ := hReuse'
         have hNodup : (bare.map (·.name)).Nodup :=
           of_decide_eq_true (indShapeKeysNodup_empty (bare.map (·.name)) ▸ hNodupB)
         have hFeREq : feR = ⟨⟨bare.reverse ++ fe₂.env.consts⟩,
             pushAllIdx bare fe₂.visibleBelow fe₂.idx,
-            fe₂.visibleBelow + bare.length, none⟩ := pushAll_eq_mk_none bare fe₂ hov
+            fe₂.visibleBelow + bare.length, none, none, frozenOK_none⟩ :=
+          pushAll_eq_mk_none bare fe₂ hov hFroz
         rw [hFeREq]
+        unfold reuseRecFEnv
         dsimp only
-        rw [pushAll_eq_mk_none recInfos fe₂ hov,
-          hashMap_overwrite_pushAll bare recInfos fe₂.visibleBelow fe₂.idx hNamesEq hNodup hAbs hCap]
+        rw [pushAll_eq_mk_none recInfos fe₂ hov hFroz]
+        congr 1
+        exact hashMap_overwrite_pushAll bare recInfos fe₂.visibleBelow fe₂.idx hNamesEq hNodup hAbs hCap
       | some ov =>
-        rw [hov] at hReuse
-        simp only [Bool.and_eq_true] at hReuse
-        have hCR := hReuse.1
+        rw [hov] at hReuse'
+        simp only [Bool.and_eq_true] at hReuse'
+        have hCR := hReuse'.1
         unfold canReuseRecIdx at hCR
         simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hCR
         obtain ⟨⟨hAbs, hNodupB⟩, hCap⟩ := hCR
@@ -1867,11 +1884,14 @@ end HashMapOverwrite
           of_decide_eq_true (indShapeKeysNodup_empty (bare.map (·.name)) ▸ hNodupB)
         have hFeREq : feR = ⟨⟨bare.reverse ++ fe₂.env.consts⟩,
             fe₂.idx, fe₂.visibleBelow + bare.length,
-            some (pushAllIdx bare fe₂.visibleBelow ov)⟩ := pushAll_eq_mk_some bare fe₂ ov hov
+            some (pushAllIdx bare fe₂.visibleBelow ov), none, frozenOK_none⟩ :=
+          pushAll_eq_mk_some bare fe₂ ov hov hFroz
         rw [hFeREq]
+        unfold reuseRecFEnv
         dsimp only
-        rw [pushAll_eq_mk_some recInfos fe₂ ov hov,
-          hashMap_overwrite_pushAll bare recInfos fe₂.visibleBelow ov hNamesEq hNodup hAbs hCap]
+        rw [pushAll_eq_mk_some recInfos fe₂ ov hov hFroz]
+        congr 1
+        exact congrArg some (hashMap_overwrite_pushAll bare recInfos fe₂.visibleBelow ov hNamesEq hNodup hAbs hCap)
     rw [checkCM_if_bind_assoc]
     dsimp only [pB, fe₂, fe₁, feR, bare, bareSpecs] at hRecInfosEq hFeRVis0 hFe3Eq ⊢
     rw [hRecInfosEq, hFeRVis0]

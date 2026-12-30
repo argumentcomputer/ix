@@ -1900,19 +1900,6 @@ reallocation on large `.ixe` bundles. -/
 @[extern "rs_read_file_fast"]
 private opaque readFileFastRaw (path : @& String) (workers : UInt32) : IO ByteArray
 
-/-- Flush outputs and immediately exit the process when running as a CLI command,
-skipping multi-second heap teardown after all worker tasks have joined and all
-output files have been written. -/
-private def finishCheckExit (out : Option IO.FS.Handle) (fastExit : Bool) (code : UInt32) :
-    IO UInt32 := do
-  if fastExit then
-    if let some h := out then h.flush
-    (← IO.getStdout).flush
-    (← IO.getStderr).flush
-    fastExitRaw code
-    IO.Process.exit code.toUInt8
-  return code
-
 /-- Lightweight whole-artifact index built directly from `splitVcMap` (~6ms)
 without copying 104k entries into a new `RecordStore`, sorting 104k addresses,
 computing a duplicate 312ms `postorder`, or building `fastKeysOf` / `Hints`.
@@ -1991,6 +1978,33 @@ private structure FastBoundRow where
   key : Key .anon
   producer : Address
   isTier : Bool
+
+/-- Pure live-value anchor called AFTER `fastExitRaw` so Lean's RC insertion keeps
+large heap graphs alive past `_exit` without `IO.mkRef` or `lean_mark_mt`. -/
+@[noinline] private def keepLiveAfterExit
+    (items : @& Array Ix.KernelCheck.WholeFast.KeepItem)
+    (rows : @& Array FastBoundRow := #[])
+    (lite? : @& Option LightweightWholeSetup := none) : IO Unit :=
+  if items.size == 0x7fffffff || rows.size == 0x7fffffff || (lite?.isSome && items.size == 0x7ffffffe) then
+    IO.eprintln ""
+  else pure ()
+
+/-- Flush outputs and immediately exit the process when running as a CLI command,
+skipping multi-second heap teardown after all worker tasks have joined and all
+output files have been written. -/
+private def finishCheckExit (out : Option IO.FS.Handle) (fastExit : Bool) (code : UInt32)
+    (keep : Array Ix.KernelCheck.WholeFast.KeepItem := #[])
+    (keepRows : Array FastBoundRow := #[])
+    (keepLite? : Option LightweightWholeSetup := none) :
+    IO UInt32 := do
+  if fastExit then
+    if let some h := out then h.flush
+    (← IO.getStdout).flush
+    (← IO.getStderr).flush
+    fastExitRaw code
+    keepLiveAfterExit keep keepRows keepLite?
+    IO.Process.exit code.toUInt8
+  return code
 
 private def pickMinTargetErr (cur : Option (String × CheckLeanTargets.Error))
     (lbl : String) (err : CheckLeanTargets.Error) : Option (String × CheckLeanTargets.Error) :=
@@ -2355,6 +2369,9 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
   let splitVbMap := split.vbMap
   let splitHasTier := split.hasTier
   let splitPreSorted := split.preSorted
+  let splitLitMasks : Ix.KernelCheck.WholeFast.PreLitMasks o.settings.limits splitVcMap :=
+    { addrs := split.litMasks.addrs, masks := split.litMasks.masks,
+      hSz := split.litMasks.hSz, hSound := split.litMasks.hSound }
   if isPar then
     -- Mark `table` and `pre` persistent single-threaded BEFORE spawning `prepTask`
     -- and `certifyFastIO`. `splitEnv`/`splitVcMap`/`splitVbMap` are already
@@ -2377,6 +2394,9 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     let lite := lightweightWholeSetup splitVcMap splitEnv.blobs table pre
     let tpSetup ← IO.monoMsNow
     let selWorkers := if isPar then Nat.min 4 (Nat.max 1 (o.cfg.workers / 4)) else 1
+    if isPar && selWorkers > 1 then
+      let _ ← unsafe Runtime.markPersistent lite
+      let _ ← unsafe Runtime.markPersistent fm.namedRows
     let selRes := selectAndBindRowsFast lite fm.namedRows selWorkers
     if isPar then
       if let .ok (br, _) := selRes then
@@ -2393,7 +2413,7 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
       let prepTask ← IO.asTask (prio := .dedicated) runPrep
       let tCertStart ← IO.monoMsNow
       let certifyRes ← Ix.KernelCheck.WholeFast.certifyFastIO splitEnv o.settings.limits pins
-        splitVcMap splitVbMap o.cfg.workers (persist := true) phaseLog (some splitPreSorted)
+        splitVcMap splitVbMap o.cfg.workers (persist := true) phaseLog (some splitPreSorted) (some splitLitMasks)
       let tWhole1 ← IO.monoMsNow
       if phaseLog then
         IO.eprintln s!"[overlap] certifyFastIO={tWhole1 - tCertStart}ms"
@@ -2413,7 +2433,7 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
         | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
       let tCertStart ← IO.monoMsNow
       let certifyRes ← Ix.KernelCheck.WholeFast.certifyFastIO splitEnv o.settings.limits pins
-        splitVcMap splitVbMap 1 (persist := false) phaseLog (some splitPreSorted)
+        splitVcMap splitVbMap 1 (persist := false) phaseLog (some splitPreSorted) (some splitLitMasks)
       let tWhole1 ← IO.monoMsNow
       if phaseLog then
         IO.eprintln s!"[overlap] certifyFastIO={tWhole1 - tCertStart}ms prepDur={dm - tWhole0}ms"
@@ -2431,9 +2451,12 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     if !o.cfg.silent then
       IO.eprintln s!"{o.cfg.tag} {boundRows.size} selected subjects, {producerCount} producers, {lite.storeSize} records; workers {o.cfg.workers}; 0 omitted by cap"
     let tn : TierNotice := { axioms := res.tierAxioms, main := res.tierMain }
+    let coverage := WholeCoverage.ofFast res
+    if isPar then
+      let _ ← unsafe Runtime.markPersistent coverage.tierKeys
     let now ← IO.monoMsNow
     let report ← match wholeOnlyReportFast lite namedRows boundRows table.bound.size inputMs
-        (ArtifactAdmission.ofRun res.checked.run) (some res.statement) (WholeCoverage.ofFast res)
+        (ArtifactAdmission.ofRun res.checked.run) (some res.statement) coverage
         (now - tRep0) artifactMs (now - tWhole0) tn o.cfg.workers with
       | .ok r => pure r
       | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
@@ -2459,7 +2482,9 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
       allowUserAxioms := false, pins, prepareMs := inputMs, settings := o.settings, verifiedCache := none
     }
     emitReport o shellPrep report out ((← IO.monoMsNow) - started) v2?
-    return some (← finishCheckExit out fastExit (runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined))
+    let keepAll := res.keepItems ++ #[.env splitEnv, .namedRows namedRows]
+    return some (← finishCheckExit out fastExit (runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined)
+      (keep := keepAll) (keepRows := boundRows) (keepLite? := some lite))
   | .error hostErr =>
     let wholeErr := limitOr o.settings (Ix.Cli.KernelLimits.hostLimitOf hostErr) (.artifact (toString hostErr))
     if let .declined _ := wholeErr then return some (← finishCheckExit out fastExit (← refuse out wholeErr))
