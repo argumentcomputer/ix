@@ -338,7 +338,7 @@ def vkDigest64Hex : PinnedAggrV7Program → String
   | .hop25Tiling2V7A =>
     "73178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c3"
   | .hop25Tiling2V7C =>
-    "aa498ac37b9ad9e36ab8cb83306b1c587dd520c0f663f24ad40116e86eda9626f53be16264fff9253ca71d1be0658e8120e0c5d0d97f88255851ea136958c32d"
+    "d71fa72361d01287305ac691f01614bd13d5b893440cde3cb5f680e07ba46f0608b1437ecf388c94ef99bda75d6ed409a13755cf906218ba59303b180c0a9698"
 
 /-- Frozen Option 1A `Digest64` (8 little-endian `UInt64` words) for each pinned inner VK
 (`Blake2bDomain.v7VkAuth`, matching `tools/formal-aiur.keys` bit-for-bit). -/
@@ -356,8 +356,8 @@ def vkDigest64 : PinnedAggrV7Program → Digest64
     ⟨0x5ff27af718881773, 0xf6bf2016f23f35aa, 0x32c2f08d72cbe1c8, 0x6fda1acc46e7ddf1,
      0x5243e051204713b3, 0x8685aa4fdf227c33, 0xbc203f83beb3cb63, 0xc33798f1a65d820f⟩
   | .hop25Tiling2V7C =>
-    ⟨0xe3d99a7bc38a49aa, 0x581c6b3083cbb86a, 0x4af263f6c020d57d, 0x2696da6ee81601d4,
-     0x25f9ff6462e13bf5, 0x818e65e01b1da73c, 0x25887fd9d0c5e020, 0x2dc3586913ea5158⟩
+    ⟨0x8712d06123a71fd7, 0xbd1416f091c65a30, 0x3cde0c4493b8d513, 0x066fa47be080f6b5,
+     0x948c38cf7e43b108, 0x09d46e5da7bd99ef, 0xba186290cf5537a1, 0x98960a0c183b3059⟩
 
 /-- Optional Option 1A `DOM_V7_VK_AUTH` slot for `aggregation-v7-c`. -/
 def optionalAggregationV7CVk64? : Option Digest64 := some aggregationV7C.vkDigest64
