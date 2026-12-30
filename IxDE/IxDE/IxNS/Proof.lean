@@ -751,7 +751,7 @@ private theorem applySingleOp_setDelegation_err_of_protected_ancestor
             cases hvu : claim.validUntil with
             | none =>
               dsimp only
-              cases (!st.isLocalOverlay && claim.prefix_.isLocalIn) with
+              cases (!st.isLocalOverlay && claim.prefix_.isReservedLocal) with
               | true => exact ⟨_, rfl⟩
               | false =>
                 rw [ite_eq_right Bool.false_ne_true]
@@ -761,7 +761,7 @@ private theorem applySingleOp_setDelegation_err_of_protected_ancestor
               by_cases hlt : vu < claim.validFrom
               · rw [ite_eq_left hlt]; exact ⟨_, rfl⟩
               · rw [ite_eq_right hlt]
-                cases (!st.isLocalOverlay && claim.prefix_.isLocalIn) with
+                cases (!st.isLocalOverlay && claim.prefix_.isReservedLocal) with
                 | true => exact ⟨_, rfl⟩
                 | false =>
                   rw [ite_eq_right Bool.false_ne_true]
@@ -1647,7 +1647,17 @@ private theorem validateAncestorMonotonicity_err_of_ctx
             exact ⟨_, rfl⟩
           | true =>
             simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-            exact ih hRest
+            cases hNePfx : (a.prefix_ != deleg.prefix_) with
+            | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact ih hRest
+            | true =>
+              simp only [↓reduceIte]
+              cases hTtl : a.covenant.maxTtlEpochs with
+              | none => dsimp only; exact ih hRest
+              | some ancMax =>
+                dsimp only
+                cases hChk : checkMaxTtlMonotonic ancMax deleg with
+                | error e => dsimp only; exact ⟨e, rfl⟩
+                | ok u => cases u; dsimp only; exact ih hRest
 
 private theorem validateAncestorMonotonicity_err_of_deleg
     (ancestors : List IxNSDelegationClaim) (deleg : IxNSDelegationClaim)
@@ -1688,7 +1698,17 @@ private theorem validateAncestorMonotonicity_err_of_deleg
             exact ⟨_, rfl⟩
           | true =>
             simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-            exact ih hRest
+            cases hNePfx : (a.prefix_ != deleg.prefix_) with
+            | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact ih hRest
+            | true =>
+              simp only [↓reduceIte]
+              cases hTtl : a.covenant.maxTtlEpochs with
+              | none => dsimp only; exact ih hRest
+              | some ancMax =>
+                dsimp only
+                cases hChk : checkMaxTtlMonotonic ancMax deleg with
+                | error e => dsimp only; exact ⟨e, rfl⟩
+                | ok u => cases u; dsimp only; exact ih hRest
 
 private theorem checkAncestorsSatisfiedBy_ok_mem
     (ancestors : List IxNSDelegationClaim) (zonePrefix : IxNsName) (ck : ClaimKindSummary)
@@ -1746,66 +1766,245 @@ private theorem checkAncestorsSubsume_ok_mem
           simp only [hs, ↓reduceIte] at hOk
           exact ih hOk anc hRest hPre
 
-private theorem validateProposedMutations_ok_mem
-    (ancestors : List IxNSDelegationClaim) (deleg : IxNSDelegationClaim)
-    (existingSubs : List IxNSDelegationClaim) (ctxPred : SubtreePredicate)
-    (isLocalOverlay : Bool) (verifyClaimKind : ClaimKindVerifier)
-    (mutations : List ProposedZoneMutation)
-    (hOk : validateProposedMutations ancestors deleg existingSubs ctxPred isLocalOverlay
-      verifyClaimKind mutations = .ok ()) :
-    ∀ m ∈ mutations,
-      validateProposedMutation ancestors deleg existingSubs ctxPred isLocalOverlay
-        verifyClaimKind m = .ok () := by
-  induction mutations with
-  | nil => intro _ hm; cases hm
+private theorem insertBindingSorted_mem_ne (nm k : NsName) (addr v : Address)
+    (bs : List (NsName × Address)) (hNe : k ≠ nm) :
+    (k, v) ∈ NsTrie.insertBindingSorted nm addr bs ↔ (k, v) ∈ bs := by
+  induction bs with
+  | nil =>
+    simp only [NsTrie.insertBindingSorted, List.mem_singleton, List.not_mem_nil, iff_false]
+    intro h
+    exact hNe (congrArg Prod.fst h)
   | cons hd tl ih =>
-    unfold validateProposedMutations at hOk
-    cases hHd : validateProposedMutation ancestors deleg existingSubs ctxPred isLocalOverlay
+    rcases hd with ⟨hk, hv⟩
+    unfold NsTrie.insertBindingSorted
+    cases hEq : (nm == hk) with
+    | true =>
+      have hNmHk : nm = hk := (nsName_beq_iff nm hk).mp hEq
+      subst hNmHk
+      simp only [↓reduceIte, List.mem_cons]
+      constructor
+      · intro h
+        rcases h with h1 | h2
+        · exact False.elim (hNe (congrArg Prod.fst h1))
+        · exact Or.inr h2
+      · intro h
+        rcases h with h1 | h2
+        · exact False.elim (hNe (congrArg Prod.fst h1))
+        · exact Or.inr h2
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hLt : NsName.lt nm hk with
+      | true =>
+        simp only [↓reduceIte, List.mem_cons]
+        constructor
+        · intro h
+          rcases h with h1 | h2
+          · exact False.elim (hNe (congrArg Prod.fst h1))
+          · exact h2
+        · intro h
+          exact Or.inr h
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih]
+
+private theorem deleteBindingSorted_mem_ne (nm k : NsName) (v : Address)
+    (bs : List (NsName × Address)) (hNe : k ≠ nm) :
+    (k, v) ∈ NsTrie.deleteBindingSorted nm bs ↔ (k, v) ∈ bs := by
+  induction bs with
+  | nil => simp [NsTrie.deleteBindingSorted]
+  | cons hd tl ih =>
+    rcases hd with ⟨hk, hv⟩
+    unfold NsTrie.deleteBindingSorted
+    cases hEq : (nm == hk) with
+    | true =>
+      have hNmHk : nm = hk := (nsName_beq_iff nm hk).mp hEq
+      subst hNmHk
+      simp only [↓reduceIte, List.mem_cons]
+      constructor
+      · intro h; exact Or.inr h
+      · intro h
+        rcases h with h1 | h2
+        · exact False.elim (hNe (congrArg Prod.fst h1))
+        · exact h2
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih]
+
+private theorem applyProposedMutation_preserves_outside_prefix
+    (pfx : NsName) (curTrie nextTrie : NsTrie)
+    (curSubs nextSubs : List IxNSDelegationClaim) (m : ProposedZoneMutation)
+    (hIn : pfx.isPrefixOf m.targetPrefix = true)
+    (hApp : applyProposedMutation curTrie curSubs m = .ok (nextTrie, nextSubs)) :
+    (∀ k v, pfx.isPrefixOf k = false → ((k, v) ∈ nextTrie.bindings ↔ (k, v) ∈ curTrie.bindings)) ∧
+    (∀ d, pfx.isPrefixOf d.prefix_ = false → (d ∈ nextSubs ↔ d ∈ curSubs)) := by
+  cases m with
+  | bind nm proofAddr ck =>
+    dsimp only [ProposedZoneMutation.targetPrefix] at hIn
+    unfold applyProposedMutation at hApp; dsimp only at hApp
+    cases hIns : curTrie.insert nm proofAddr with
+    | error _ => rw [hIns] at hApp; cases hApp
+    | ok t' =>
+      rw [hIns] at hApp
+      simp only [Except.ok.injEq, Prod.mk.injEq] at hApp
+      rcases hApp with ⟨rfl, rfl⟩
+      refine ⟨?_, fun _ _ => Iff.rfl⟩
+      intro k v hOut
+      have hNe : k ≠ nm := fun hEq => by subst hEq; rw [hIn] at hOut; cases hOut
+      unfold NsTrie.insert at hIns
+      obtain ⟨hk, _, h1⟩ := except_bind_ok_inv hIns
+      obtain ⟨hv, _, h2⟩ := except_bind_ok_inv h1
+      simp only [pure, Except.pure, Except.ok.injEq] at h2
+      subst h2
+      exact insertBindingSorted_mem_ne nm k proofAddr v curTrie.bindings hNe
+  | unbind nm =>
+    dsimp only [ProposedZoneMutation.targetPrefix] at hIn
+    unfold applyProposedMutation at hApp; dsimp only at hApp
+    cases hGet : curTrie.get nm with
+    | none => rw [hGet] at hApp; cases hApp
+    | some _ =>
+      rw [hGet] at hApp
+      simp only [Except.ok.injEq, Prod.mk.injEq] at hApp
+      rcases hApp with ⟨rfl, rfl⟩
+      refine ⟨?_, fun _ _ => Iff.rfl⟩
+      intro k v hOut
+      have hNe : k ≠ nm := fun hEq => by subst hEq; rw [hIn] at hOut; cases hOut
+      unfold NsTrie.delete
+      cases hHk : nm.hashKey with
+      | error _ => exact Iff.rfl
+      | ok _ => exact deleteBindingSorted_mem_ne nm k v curTrie.bindings hNe
+  | setSubDelegation sub =>
+    dsimp only [ProposedZoneMutation.targetPrefix] at hIn
+    unfold applyProposedMutation at hApp; dsimp only at hApp
+    cases hAddr : sub.address with
+    | error _ => rw [hAddr] at hApp; cases hApp
+    | ok subAddr =>
+      rw [hAddr] at hApp; dsimp only at hApp
+      cases hIns : curTrie.insert sub.prefix_ subAddr with
+      | error _ => rw [hIns] at hApp; cases hApp
+      | ok t' =>
+        rw [hIns] at hApp
+        simp only [Except.ok.injEq, Prod.mk.injEq] at hApp
+        rcases hApp with ⟨rfl, rfl⟩
+        refine ⟨?_, ?_⟩
+        · intro k v hOut
+          have hNe : k ≠ sub.prefix_ := fun hEq => by subst hEq; rw [hIn] at hOut; cases hOut
+          unfold NsTrie.insert at hIns
+          obtain ⟨_, _, h1⟩ := except_bind_ok_inv hIns
+          obtain ⟨_, _, h2⟩ := except_bind_ok_inv h1
+          simp only [pure, Except.pure, Except.ok.injEq] at h2
+          subst h2
+          exact insertBindingSorted_mem_ne sub.prefix_ k subAddr v curTrie.bindings hNe
+        · intro d hOut
+          have hNePfx : d.prefix_ ≠ sub.prefix_ := fun hEq => by rw [hEq, hIn] at hOut; cases hOut
+          have hNeD : d ≠ sub := fun hEq => hNePfx (congrArg IxNSDelegationClaim.prefix_ hEq)
+          have hBne : (d.prefix_ != sub.prefix_) = true := nsName_bne_of_ne hNePfx
+          simp [List.mem_cons, List.mem_filter, hNeD, hBne]
+  | revokeSubDelegation pfxRev revEp newSeq =>
+    dsimp only [ProposedZoneMutation.targetPrefix] at hIn
+    unfold applyProposedMutation at hApp; dsimp only at hApp
+    cases hFind : curSubs.find? (fun d => d.prefix_ == pfxRev) with
+    | none => rw [hFind] at hApp; cases hApp
+    | some existing =>
+      rw [hFind] at hApp; dsimp only at hApp
+      let updated : IxNSDelegationClaim :=
+        { existing with policySeq := newSeq, revokedAtEpoch := some revEp }
+      have hExPfx : existing.prefix_ = pfxRev :=
+        (nsName_beq_iff existing.prefix_ pfxRev).mp (by simpa using List.find?_some hFind)
+      cases hAddr : updated.address with
+      | error _ => rw [hAddr] at hApp; cases hApp
+      | ok updAddr =>
+        rw [hAddr] at hApp; dsimp only at hApp
+        cases hIns : curTrie.insert pfxRev updAddr with
+        | error _ => rw [hIns] at hApp; cases hApp
+        | ok t' =>
+          rw [hIns] at hApp
+          simp only [Except.ok.injEq, Prod.mk.injEq] at hApp
+          rcases hApp with ⟨rfl, rfl⟩
+          refine ⟨?_, ?_⟩
+          · intro k v hOut
+            have hNe : k ≠ pfxRev := fun hEq => by subst hEq; rw [hIn] at hOut; cases hOut
+            unfold NsTrie.insert at hIns
+            obtain ⟨_, _, h1⟩ := except_bind_ok_inv hIns
+            obtain ⟨_, _, h2⟩ := except_bind_ok_inv h1
+            simp only [pure, Except.pure, Except.ok.injEq] at h2
+            subst h2
+            exact insertBindingSorted_mem_ne pfxRev k updAddr v curTrie.bindings hNe
+          · intro d hOut
+            have hNePfx : d.prefix_ ≠ pfxRev := fun hEq => by rw [hEq, hIn] at hOut; cases hOut
+            have hUpdPfx : updated.prefix_ = pfxRev := hExPfx
+            have hNeD : d ≠ updated := fun hEq => by
+              have := congrArg IxNSDelegationClaim.prefix_ hEq
+              rw [hUpdPfx] at this; exact hNePfx this
+            have hBne : (d.prefix_ != pfxRev) = true := nsName_bne_of_ne hNePfx
+            simp only [List.mem_cons, List.mem_filter, hBne, and_true]
+            exact ⟨fun h => h.elim (fun hEq => False.elim (hNeD hEq)) id, Or.inr⟩
+
+private theorem validateAndApplyProposedMutations_ok_mem
+    (ancestors : List IxNSDelegationClaim) (deleg : IxNSDelegationClaim)
+    (ctxPred : SubtreePredicate) (isLocalOverlay : Bool) (verifyClaimKind : ClaimKindVerifier)
+    (curTrie newTrie : NsTrie) (curSubs newSubs : List IxNSDelegationClaim)
+    (mutations : List ProposedZoneMutation)
+    (hOk : validateAndApplyProposedMutations ancestors deleg ctxPred isLocalOverlay
+      verifyClaimKind curTrie curSubs mutations = .ok (newTrie, newSubs)) :
+    (∀ m ∈ mutations, ∃ subsM,
+      validateProposedMutation ancestors deleg subsM ctxPred isLocalOverlay verifyClaimKind m = .ok ()) ∧
+    (∀ k v, deleg.prefix_.isPrefixOf k = false → ((k, v) ∈ newTrie.bindings ↔ (k, v) ∈ curTrie.bindings)) ∧
+    (∀ d, deleg.prefix_.isPrefixOf d.prefix_ = false → (d ∈ newSubs ↔ d ∈ curSubs)) := by
+  induction mutations generalizing curTrie curSubs with
+  | nil =>
+    simp only [validateAndApplyProposedMutations, Except.ok.injEq, Prod.mk.injEq] at hOk
+    rcases hOk with ⟨rfl, rfl⟩
+    exact ⟨(fun _ hm => by cases hm), (fun _ _ _ => Iff.rfl), (fun _ _ => Iff.rfl)⟩
+  | cons hd tl ih =>
+    unfold validateAndApplyProposedMutations at hOk
+    cases hHd : validateProposedMutation ancestors deleg curSubs ctxPred isLocalOverlay
         verifyClaimKind hd with
     | error _ => rw [hHd] at hOk; cases hOk
     | ok u =>
-      cases u
-      rw [hHd] at hOk
-      intro m hm
-      rcases List.mem_cons.mp hm with rfl | hTl
-      · exact hHd
-      · exact ih hOk m hTl
-
-private theorem validateProposedMutations_err_of_mem
-    (ancestors : List IxNSDelegationClaim) (deleg : IxNSDelegationClaim)
-    (existingSubs : List IxNSDelegationClaim) (ctxPred : SubtreePredicate)
-    (isLocalOverlay : Bool) (verifyClaimKind : ClaimKindVerifier)
-    (mutations : List ProposedZoneMutation) (m : ProposedZoneMutation) (err : TransitionError)
-    (hMem : m ∈ mutations)
-    (hErr : validateProposedMutation ancestors deleg existingSubs ctxPred isLocalOverlay
-      verifyClaimKind m = .error err) :
-    ∃ e, validateProposedMutations ancestors deleg existingSubs ctxPred isLocalOverlay
-      verifyClaimKind mutations = .error e := by
-  cases hRes : validateProposedMutations ancestors deleg existingSubs ctxPred isLocalOverlay
-      verifyClaimKind mutations with
-  | error e => exact ⟨e, rfl⟩
-  | ok u =>
-    cases u
-    have hM := validateProposedMutations_ok_mem ancestors deleg existingSubs ctxPred isLocalOverlay
-      verifyClaimKind mutations hRes m hMem
-    rw [hErr] at hM; cases hM
+      cases u; rw [hHd] at hOk; dsimp only at hOk
+      cases hApp : applyProposedMutation curTrie curSubs hd with
+      | error _ => rw [hApp] at hOk; cases hOk
+      | ok nxt =>
+        rcases nxt with ⟨nextTrie, nextSubs⟩
+        rw [hApp] at hOk; dsimp only at hOk
+        obtain ⟨hMemTl, hTrieTl, hSubsTl⟩ := ih nextTrie nextSubs hOk
+        have hHdIn : deleg.prefix_.isPrefixOf hd.targetPrefix = true := by
+          unfold validateProposedMutation at hHd
+          cases hAnon : hd.targetPrefix.isAnonymous with
+          | true => simp [hAnon] at hHd
+          | false =>
+            simp only [hAnon, Bool.false_eq_true, ↓reduceIte] at hHd
+            cases hPre : deleg.prefix_.isPrefixOf hd.targetPrefix with
+            | false => simp [hPre] at hHd
+            | true => rfl
+        obtain ⟨hTrieHd, hSubsHd⟩ := applyProposedMutation_preserves_outside_prefix
+          deleg.prefix_ curTrie nextTrie curSubs nextSubs hd hHdIn hApp
+        refine ⟨?_, ?_, ?_⟩
+        · intro m hm
+          rcases List.mem_cons.mp hm with rfl | hTl
+          · exact ⟨curSubs, hHd⟩
+          · exact hMemTl m hTl
+        · intro k v hOut
+          exact (hTrieTl k v hOut).trans (hTrieHd k v hOut)
+        · intro d hOut
+          exact (hSubsTl d hOut).trans (hSubsHd d hOut)
 
 private theorem validateCustomTransition_elim
     {parentCp : EpochCheckpointV1} {ancestors : List IxNSDelegationClaim}
-    {deleg : IxNSDelegationClaim} {existingSubs : List IxNSDelegationClaim}
-    {expectedOldState : Address} {evidence : ZoneTransitionEvidence}
+    {deleg : IxNSDelegationClaim} {oldTrie : NsTrie}
+    {oldSubs : List IxNSDelegationClaim} {evidence : ZoneTransitionEvidence}
     {mutations : List ProposedZoneMutation} {isLocalOverlay : Bool}
     {verifier : TransitionProofVerifier} {verifyClaimKind : ClaimKindVerifier}
-    {fq? : Option Address}
-    (hOk : validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
-      evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok ()) :
+    {fq? : Option Address} {newTrie : NsTrie} {newSubs : List IxNSDelegationClaim}
+    (hOk : validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
+      evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok (newTrie, newSubs)) :
     ∃ fnAddr mode,
       deleg.covenant.transitionPolicy = .custom fnAddr mode ∧
       evidence.fnAddr = fnAddr ∧
       validateParentBinding parentCp deleg.prefix_ evidence.ctx fq? = .ok () ∧
+      oldTrie.rootAddress = evidence.oldState ∧
       validateAncestorMonotonicity ancestors deleg evidence.ctx.inheritedPredicate = .ok () ∧
-      validateProposedMutations ancestors deleg existingSubs evidence.ctx.inheritedPredicate
-        isLocalOverlay verifyClaimKind mutations = .ok () ∧
+      validateAndApplyProposedMutations ancestors deleg evidence.ctx.inheritedPredicate
+        isLocalOverlay verifyClaimKind oldTrie oldSubs mutations = .ok (newTrie, newSubs) ∧
+      newTrie.rootAddress = evidence.newState ∧
       verifyProofModeAndEnvelope mode isLocalOverlay deleg.prefix_ evidence verifier = .ok () := by
   unfold validateCustomTransition at hOk
   cases hPol : deleg.covenant.transitionPolicy with
@@ -1837,20 +2036,42 @@ private theorem validateCustomTransition_elim
         | error _ => rw [h] at hOk; cases hOk
         | ok u => cases u; rfl
       rw [hPb] at hOk; dsimp only at hOk
-      split at hOk; · cases hOk
+      have hOldEq : oldTrie.rootAddress = evidence.oldState := by
+        cases hEq : (oldTrie.rootAddress == evidence.oldState) with
+        | true => exact (addr_beq_iff _ _).mp hEq
+        | false =>
+          have hb : (oldTrie.rootAddress != evidence.oldState) = true := by simp [bne, hEq]
+          rw [hb, ite_eq_left rfl] at hOk; cases hOk
+      have hOldBne : (oldTrie.rootAddress != evidence.oldState) = false := by
+        rw [hOldEq]; exact addr_bne_self _
+      rw [hOldBne, ite_eq_right Bool.false_ne_true] at hOk
       have hAm : validateAncestorMonotonicity ancestors deleg evidence.ctx.inheritedPredicate = .ok () := by
         cases h : validateAncestorMonotonicity ancestors deleg evidence.ctx.inheritedPredicate with
         | error _ => rw [h] at hOk; cases hOk
         | ok u => cases u; rfl
       rw [hAm] at hOk; dsimp only at hOk
-      have hPm : validateProposedMutations ancestors deleg existingSubs
-          evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations = .ok () := by
-        cases h : validateProposedMutations ancestors deleg existingSubs
-            evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations with
-        | error _ => rw [h] at hOk; cases hOk
-        | ok u => cases u; rfl
-      rw [hPm] at hOk; dsimp only at hOk
-      exact ⟨fnAddr, mode, rfl, hFnEq, hPb, hAm, hPm, hOk⟩
+      cases hPm : validateAndApplyProposedMutations ancestors deleg evidence.ctx.inheritedPredicate
+          isLocalOverlay verifyClaimKind oldTrie oldSubs mutations with
+      | error _ => rw [hPm] at hOk; cases hOk
+      | ok res =>
+        rcases res with ⟨expTrie, expSubs⟩
+        rw [hPm] at hOk; dsimp only at hOk
+        have hNewEq : expTrie.rootAddress = evidence.newState := by
+          cases hEq : (expTrie.rootAddress == evidence.newState) with
+          | true => exact (addr_beq_iff _ _).mp hEq
+          | false =>
+            have hb : (expTrie.rootAddress != evidence.newState) = true := by simp [bne, hEq]
+            rw [hb, ite_eq_left rfl] at hOk; cases hOk
+        have hNewBne : (expTrie.rootAddress != evidence.newState) = false := by
+          rw [hNewEq]; exact addr_bne_self _
+        rw [hNewBne, ite_eq_right Bool.false_ne_true] at hOk
+        cases hPrf : verifyProofModeAndEnvelope mode isLocalOverlay deleg.prefix_ evidence verifier with
+        | error _ => rw [hPrf] at hOk; cases hOk
+        | ok u =>
+          cases u; rw [hPrf] at hOk
+          simp only [Except.ok.injEq, Prod.mk.injEq] at hOk
+          rcases hOk with ⟨rfl, rfl⟩
+          exact ⟨fnAddr, mode, rfl, hFnEq, hPb, hOldEq, hAm, rfl, hNewEq, hPrf⟩
 
 private theorem isOk_false_of_not_ok {ε : Type} (x : Except ε Unit)
     (h : x ≠ .ok ()) : x.isOk = false := by
@@ -1858,48 +2079,154 @@ private theorem isOk_false_of_not_ok {ε : Type} (x : Except ε Unit)
   | error _ => rfl
   | ok u => cases u; exact False.elim (h rfl)
 
+private theorem isOk_false_of_forall_not_ok {ε α : Type} (x : Except ε α)
+    (h : ∀ v, x ≠ .ok v) : x.isOk = false := by
+  cases x with
+  | error _ => rfl
+  | ok v => exact False.elim (h v rfl)
+
+private theorem verifyDelegatedZoneTransition_elim
+    {parentSnap : ZoneSnapshot} {parentCp : EpochCheckpointV1}
+    {deleg : IxNSDelegationClaim} {oldChildSnap newChildSnap : ZoneSnapshot}
+    {evidence : ZoneTransitionEvidence} {mutations : List ProposedZoneMutation}
+    {isLocalOverlay : Bool} {verifier : TransitionProofVerifier}
+    {verifyClaimKind : ClaimKindVerifier} {fq? : Option Address}
+    (hOk : verifyDelegatedZoneTransition parentSnap parentCp deleg oldChildSnap newChildSnap
+      evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok ()) :
+    parentSnap.epochSeq = parentCp.epochSeq ∧
+    parentSnap.delegations.contains deleg = true ∧
+    oldChildSnap.stateRoot = evidence.oldState ∧
+    newChildSnap.stateRoot = evidence.newState ∧
+    ∃ expectedNewTrie expectedNewSubs,
+      validateCustomTransition parentCp parentSnap.delegations deleg oldChildSnap.trie
+        oldChildSnap.delegations evidence mutations isLocalOverlay verifier verifyClaimKind fq? =
+        .ok (expectedNewTrie, expectedNewSubs) ∧
+      (newChildSnap == {
+        oldChildSnap with
+        epochSeq := newChildSnap.epochSeq
+        rootProofAddr := newChildSnap.rootProofAddr
+        trie := expectedNewTrie
+        delegations := expectedNewSubs
+      }) = true := by
+  unfold verifyDelegatedZoneTransition at hOk
+  split at hOk; · cases hOk
+  have hEpEq : parentSnap.epochSeq = parentCp.epochSeq := by
+    cases hEq : (parentSnap.epochSeq == parentCp.epochSeq) with
+    | true => exact beq_iff_eq.mp hEq
+    | false =>
+      have hb : (parentSnap.epochSeq != parentCp.epochSeq) = true := by simp [bne, hEq]
+      rw [hb, ite_eq_left rfl] at hOk; cases hOk
+  have hEpBne : (parentSnap.epochSeq != parentCp.epochSeq) = false := by
+    simp [bne, hEpEq]
+  rw [hEpBne, ite_eq_right Bool.false_ne_true] at hOk
+  have hDelMem : parentSnap.delegations.contains deleg = true := by
+    cases hC : parentSnap.delegations.contains deleg with
+    | true => rfl
+    | false => simp [hC] at hOk
+  rw [hDelMem] at hOk; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hOk
+  split at hOk; · cases hOk
+  split at hOk; · cases hOk
+  split at hOk; · cases hOk
+  split at hOk; · cases hOk
+  have hOldEq : oldChildSnap.stateRoot = evidence.oldState := by
+    cases hEq : (oldChildSnap.stateRoot == evidence.oldState) with
+    | true => exact (addr_beq_iff _ _).mp hEq
+    | false =>
+      have hb : (oldChildSnap.stateRoot != evidence.oldState) = true := by simp [bne, hEq]
+      rw [hb, ite_eq_left rfl] at hOk; cases hOk
+  have hOldBne : (oldChildSnap.stateRoot != evidence.oldState) = false := by
+    rw [hOldEq]; exact addr_bne_self _
+  rw [hOldBne, ite_eq_right Bool.false_ne_true] at hOk
+  cases hVal : validateCustomTransition parentCp parentSnap.delegations deleg
+      oldChildSnap.trie oldChildSnap.delegations evidence mutations
+      isLocalOverlay verifier verifyClaimKind fq? with
+  | error _ => rw [hVal] at hOk; cases hOk
+  | ok res =>
+    rcases res with ⟨expTrie, expSubs⟩
+    rw [hVal] at hOk; dsimp only at hOk
+    let expSnap : ZoneSnapshot := {
+      oldChildSnap with
+      epochSeq := newChildSnap.epochSeq
+      rootProofAddr := newChildSnap.rootProofAddr
+      trie := expTrie
+      delegations := expSubs
+    }
+    have hSnapEq : (newChildSnap == expSnap) = true := by
+      cases hEq : (newChildSnap == expSnap) with
+      | true => rfl
+      | false =>
+        have hb : (newChildSnap != expSnap) = true := by simp [bne, hEq]
+        change (if (newChildSnap != expSnap) = true then _ else _) = (Except.ok () : Except TransitionError Unit) at hOk
+        rw [hb, ite_eq_left rfl] at hOk; cases hOk
+    have hSnapBne : (newChildSnap != expSnap) = false := by simp [bne, hSnapEq]
+    change (if (newChildSnap != expSnap) = true then _ else
+            if (expSnap.stateRoot != evidence.newState) = true then _ else
+            if (newChildSnap.stateRoot != evidence.newState) = true then _ else
+              (Except.ok () : Except TransitionError Unit)) = Except.ok () at hOk
+    rw [hSnapBne, ite_eq_right Bool.false_ne_true] at hOk
+    cases hExpNew : (expSnap.stateRoot != evidence.newState) with
+    | true => rw [hExpNew, ite_eq_left rfl] at hOk; cases hOk
+    | false =>
+      rw [hExpNew, ite_eq_right Bool.false_ne_true] at hOk
+      have hNewEq : newChildSnap.stateRoot = evidence.newState := by
+        cases hEq : (newChildSnap.stateRoot == evidence.newState) with
+        | true => exact (addr_beq_iff _ _).mp hEq
+        | false =>
+          have hb : (newChildSnap.stateRoot != evidence.newState) = true := by simp [bne, hEq]
+          rw [hb, ite_eq_left rfl] at hOk; cases hOk
+      exact ⟨hEpEq, hDelMem, hOldEq, hNewEq, expTrie, expSubs, rfl, hSnapEq⟩
+
 /-- **Theorem 7a (`custom_transition_preserves_inherited_predicate`):**
     Even under `.custom fnAddr proofMode`, NO programmable child zone can weaken an ancestor's
-    `SubtreePredicate`:
+    `SubtreePredicate` OR smuggle an unlinked state advance (`P1-1`):
     1. Any covering ancestor `anc` whose `SubtreePredicate` does not subsume `evidence.ctx.inheritedPredicate`
        causes `validateCustomTransition` to fail closed.
     2. Any covering ancestor `anc` whose `SubtreePredicate` does not subsume `deleg.covenant.subtreePredicate`
        causes `validateCustomTransition` to fail closed.
-    3. Whenever `validateCustomTransition` succeeds (`.ok ()`), EVERY proposed `.bind` leaf satisfies
-       `evidence.ctx.inheritedPredicate`, `deleg.covenant.subtreePredicate`, AND EVERY covering ancestor's
-       `SubtreePredicate` (blocking e.g. `sorry`-tainted theorems under `.mathlib.*`), AND EVERY
-       proposed `.setSubDelegation` is monotonically subsumed by EVERY covering ancestor! -/
+    3. Whenever `validateCustomTransition` succeeds (`.ok (newTrie, newSubs)`):
+       - `oldTrie.rootAddress = evidence.oldState` AND `newTrie.rootAddress = evidence.newState`,
+       - `(newTrie, newSubs)` is the exact deterministic result of applying `mutations`,
+       - EVERY proposed `.bind` leaf satisfies `evidence.ctx.inheritedPredicate`,
+         `deleg.covenant.subtreePredicate`, AND EVERY covering ancestor's `SubtreePredicate`,
+       - EVERY proposed `.setSubDelegation` is monotonically subsumed by EVERY covering ancestor!
+    4. **Deterministic `oldChildSnap → newChildSnap` linkage (`P1-1` & `P2-7`):**
+       - Passing `mutations := []` with `evidence.newState ≠ oldTrie.rootAddress` ALWAYS fails closed!
+       - Whenever `verifyDelegatedZoneTransition` returns `.ok ()`, `parentSnap.epochSeq = parentCp.epochSeq`,
+         `deleg ∈ parentSnap.delegations`, `oldChildSnap.stateRoot = evidence.oldState`,
+         `newChildSnap.stateRoot = evidence.newState`, and `newChildSnap` matches the exact deterministic
+         snapshot produced by applying `mutations` to `oldChildSnap`! Passing `mutations := []` with a
+         tampered `newChildSnap` (modified `trie` or `delegations`) ALWAYS fails closed! -/
 theorem custom_transition_preserves_inherited_predicate :
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address) (anc : IxNSDelegationClaim),
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address) (anc : IxNSDelegationClaim),
       anc ∈ ancestors →
       anc.prefix_.isPrefixOf deleg.prefix_ = true →
       anc.covenant.subtreePredicate.subsumes evidence.ctx.inheritedPredicate = false →
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
         evidence mutations isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address) (anc : IxNSDelegationClaim),
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address) (anc : IxNSDelegationClaim),
       anc ∈ ancestors →
       anc.prefix_.isPrefixOf deleg.prefix_ = true →
       anc.covenant.subtreePredicate.subsumes deleg.covenant.subtreePredicate = false →
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
         evidence mutations isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address),
-      validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
-        evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok () →
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address)
+       (newTrie : NsTrie) (newSubs : List IxNSDelegationClaim),
+      validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
+        evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok (newTrie, newSubs) →
+      oldTrie.rootAddress = evidence.oldState ∧
+      newTrie.rootAddress = evidence.newState ∧
       (∀ nm proofAddr ck,
         .bind nm proofAddr ck ∈ mutations →
         evidence.ctx.inheritedPredicate.satisfiedBy ck = true ∧
@@ -1911,38 +2238,58 @@ theorem custom_transition_preserves_inherited_predicate :
         evidence.ctx.inheritedPredicate.subsumes sub.covenant.subtreePredicate = true ∧
         deleg.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate = true ∧
         ∀ anc ∈ ancestors, anc.prefix_.isPrefixOf deleg.prefix_ = true →
-          anc.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate = true)) := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
+          anc.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate = true)) ∧
+    (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (isLocalOverlay : Bool)
+       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
+       (fq? : Option Address),
+      evidence.newState ≠ oldTrie.rootAddress →
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
+        evidence [] isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
+    (∀ (parentSnap : ZoneSnapshot) (parentCp : EpochCheckpointV1)
+       (deleg : IxNSDelegationClaim) (oldChildSnap newChildSnap : ZoneSnapshot)
+       (evidence : ZoneTransitionEvidence) (isLocalOverlay : Bool)
+       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
+       (fq? : Option Address),
+      (newChildSnap != { oldChildSnap with epochSeq := newChildSnap.epochSeq, rootProofAddr := newChildSnap.rootProofAddr }) = true →
+      (verifyDelegatedZoneTransition parentSnap parentCp deleg oldChildSnap newChildSnap
+        evidence [] isLocalOverlay verifier verifyClaimKind fq?).isOk = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
       isLocalOverlay verifier verifyClaimKind fq? anc hMem hPre hWeak
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨_, _, _, _, _, hAm, _, _⟩ := validateCustomTransition_elim hOk
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨_, _, _, _, _, _, hAm, _, _, _⟩ := validateCustomTransition_elim hOk
     obtain ⟨e, hErr⟩ := validateAncestorMonotonicity_err_of_ctx ancestors deleg
       evidence.ctx.inheritedPredicate anc hMem hPre hWeak
     rw [hErr] at hAm; cases hAm
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
       isLocalOverlay verifier verifyClaimKind fq? anc hMem hPre hWeak
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨_, _, _, _, _, hAm, _, _⟩ := validateCustomTransition_elim hOk
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨_, _, _, _, _, _, hAm, _, _, _⟩ := validateCustomTransition_elim hOk
     obtain ⟨e, hErr⟩ := validateAncestorMonotonicity_err_of_deleg ancestors deleg
       evidence.ctx.inheritedPredicate anc hMem hPre hWeak
     rw [hErr] at hAm; cases hAm
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
-      isLocalOverlay verifier verifyClaimKind fq? hOk
-    obtain ⟨_, _, _, _, _, _, hPm, _⟩ := validateCustomTransition_elim hOk
-    refine ⟨?_, ?_⟩
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
+      isLocalOverlay verifier verifyClaimKind fq? newTrie newSubs hOk
+    obtain ⟨_, _, _, _, _, hOldEq, _, hPm, hNewEq, _⟩ := validateCustomTransition_elim hOk
+    obtain ⟨hMemAll, _, _⟩ := validateAndApplyProposedMutations_ok_mem ancestors deleg
+      evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind oldTrie newTrie
+      oldSubs newSubs mutations hPm
+    refine ⟨hOldEq, hNewEq, ?_, ?_⟩
     · intro nm proofAddr ck hMem
-      have hM := validateProposedMutations_ok_mem ancestors deleg existingSubs
-        evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations hPm _ hMem
+      obtain ⟨subsM, hM⟩ := hMemAll _ hMem
       unfold validateProposedMutation at hM
       dsimp only [ProposedZoneMutation.targetPrefix] at hM
       split at hM; · cases hM
       split at hM; · cases hM
       split at hM; · cases hM
       split at hM; · cases hM
-      cases hProt : checkNotProtectedSubDelegation existingSubs deleg.delegateAid nm with
+      cases hProt : checkNotProtectedSubDelegation subsM deleg.delegateAid nm with
       | error _ => rw [hProt] at hM; cases hM
       | ok u =>
         cases u; rw [hProt] at hM; dsimp only at hM
@@ -1957,8 +2304,7 @@ theorem custom_transition_preserves_inherited_predicate :
             simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hM
             exact ⟨rfl, rfl, checkAncestorsSatisfiedBy_ok_mem ancestors deleg.prefix_ ck hM⟩
     · intro sub hMem
-      have hM := validateProposedMutations_ok_mem ancestors deleg existingSubs
-        evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations hPm _ hMem
+      obtain ⟨subsM, hM⟩ := hMemAll _ hMem
       unfold validateProposedMutation at hM
       dsimp only [ProposedZoneMutation.targetPrefix] at hM
       cases hA : sub.prefix_.isAnonymous with
@@ -1969,7 +2315,7 @@ theorem custom_transition_preserves_inherited_predicate :
         | true => rw [hB, ite_eq_left rfl] at hM; cases hM
         | false =>
           rw [hB, ite_eq_right Bool.false_ne_true] at hM
-          cases hC : (!isLocalOverlay && sub.prefix_.isLocalIn) with
+          cases hC : (!isLocalOverlay && sub.prefix_.isReservedLocal) with
           | true => rw [hC, ite_eq_left rfl] at hM; cases hM
           | false =>
             rw [hC, ite_eq_right Bool.false_ne_true] at hM
@@ -1994,71 +2340,108 @@ theorem custom_transition_preserves_inherited_predicate :
                     | true => rw [hH, ite_eq_left rfl] at hM; cases hM
                     | false =>
                       rw [hH, ite_eq_right Bool.false_ne_true] at hM
-                      cases hProt : checkNotProtectedSubDelegation existingSubs deleg.delegateAid sub.prefix_ with
+                      cases hProt : checkNotProtectedSubDelegation subsM deleg.delegateAid sub.prefix_ with
                       | error _ => rw [hProt] at hM; cases hM
                       | ok u =>
                         cases u; rw [hProt] at hM; dsimp only at hM
-                        cases h1 : evidence.ctx.inheritedPredicate.subsumes sub.covenant.subtreePredicate with
-                        | false => simp [h1] at hM
-                        | true =>
-                          simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hM
-                          cases h2 : deleg.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate with
-                          | false => simp [h2] at hM
+                        cases hProtAnc : checkNotStrictAncestorOfProtectedSubDelegation subsM sub.prefix_ with
+                        | error _ => rw [hProtAnc] at hM; cases hM
+                        | ok uAnc =>
+                          cases uAnc; rw [hProtAnc] at hM; dsimp only at hM
+                          cases h1 : evidence.ctx.inheritedPredicate.subsumes sub.covenant.subtreePredicate with
+                          | false => simp [h1] at hM
                           | true =>
-                            simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hM
-                            cases h3 : checkAncestorsSubsume ancestors deleg.prefix_ sub.covenant.subtreePredicate with
-                            | error _ => rw [h3] at hM; cases hM
-                            | ok u3 =>
-                              cases u3
-                              exact ⟨rfl, rfl, checkAncestorsSubsume_ok_mem ancestors deleg.prefix_
-                                sub.covenant.subtreePredicate h3⟩
+                            simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hM
+                            cases h2 : deleg.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate with
+                            | false => simp [h2] at hM
+                            | true =>
+                              simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hM
+                              cases h3 : checkAncestorsSubsume ancestors deleg.prefix_ sub.covenant.subtreePredicate with
+                              | error _ => rw [h3] at hM; cases hM
+                              | ok u3 =>
+                                cases u3
+                                exact ⟨rfl, rfl, checkAncestorsSubsume_ok_mem ancestors deleg.prefix_
+                                  sub.covenant.subtreePredicate h3⟩
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence isLocalOverlay
+      verifier verifyClaimKind fq? hNe
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨_, _, _, _, _, _, _, hPm, hNewEq, _⟩ := validateCustomTransition_elim hOk
+    unfold validateAndApplyProposedMutations at hPm
+    simp only [Except.ok.injEq, Prod.mk.injEq] at hPm
+    rcases hPm with ⟨rfl, rfl⟩
+    exact hNe hNewEq.symm
+  · intro parentSnap parentCp deleg oldChildSnap newChildSnap evidence isLocalOverlay
+      verifier verifyClaimKind fq? hTamper
+    apply isOk_false_of_not_ok
+    intro hOk
+    obtain ⟨_, _, _, _, expTrie, expSubs, hVal, hSnapEq⟩ := verifyDelegatedZoneTransition_elim hOk
+    obtain ⟨_, _, _, _, _, _, _, hPm, _, _⟩ := validateCustomTransition_elim hVal
+    unfold validateAndApplyProposedMutations at hPm
+    simp only [Except.ok.injEq, Prod.mk.injEq] at hPm
+    rcases hPm with ⟨rfl, rfl⟩
+    have hEqFalse : (newChildSnap == { oldChildSnap with epochSeq := newChildSnap.epochSeq, rootProofAddr := newChildSnap.rootProofAddr }) = false := by
+      cases h : (newChildSnap == { oldChildSnap with epochSeq := newChildSnap.epochSeq, rootProofAddr := newChildSnap.rootProofAddr }) with
+      | false => rfl
+      | true => simp [bne, h] at hTamper
+    rw [hEqFalse] at hSnapEq; cases hSnapEq
 
 /-- **Theorem 7b (`custom_transition_prefix_confined`):**
     Custom programmable zone transitions stay strictly confined to their delegated `Lean.Name`
-    prefix `deleg.prefix_`:
-    1. Any proposed mutation (`bind`, `unbind`, `setSubDelegation`, `revokeSubDelegation`) targeting
-       a name outside `deleg.prefix_` causes `validateCustomTransition` to fail closed.
-    2. Whenever `validateCustomTransition` accepts, `evidence.ctx.zonePrefix = deleg.prefix_` AND
-       every mutation targets a non-anonymous name strictly under `deleg.prefix_`! -/
+    prefix `deleg.prefix_` on BOTH proposed mutations AND resulting `(newTrie, newSubs)` state (`P1-1`):
+    1. Any proposed mutation targeting a name outside `deleg.prefix_` causes `validateCustomTransition`
+       to fail closed.
+    2. Whenever `validateCustomTransition` returns `.ok (newTrie, newSubs)`:
+       - `evidence.ctx.zonePrefix = deleg.prefix_`,
+       - every mutation targets a non-anonymous name strictly under `deleg.prefix_`,
+       - every binding `(k, v)` outside `deleg.prefix_` is completely untouched in `newTrie.bindings`,
+       - every sub-delegation `d` outside `deleg.prefix_` is completely untouched in `newSubs`! -/
 theorem custom_transition_prefix_confined :
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address) (m : ProposedZoneMutation),
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address) (m : ProposedZoneMutation),
       m ∈ mutations →
       deleg.prefix_.isPrefixOf m.targetPrefix = false →
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
         evidence mutations isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address),
-      validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
-        evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok () →
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address)
+       (newTrie : NsTrie) (newSubs : List IxNSDelegationClaim),
+      validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
+        evidence mutations isLocalOverlay verifier verifyClaimKind fq? = .ok (newTrie, newSubs) →
       evidence.ctx.zonePrefix = deleg.prefix_ ∧
-      ∀ m ∈ mutations,
+      (∀ m ∈ mutations,
         m.targetPrefix.isAnonymous = false ∧
-        deleg.prefix_.isPrefixOf m.targetPrefix = true) := by
+        deleg.prefix_.isPrefixOf m.targetPrefix = true) ∧
+      (∀ k v, deleg.prefix_.isPrefixOf k = false →
+        ((k, v) ∈ newTrie.bindings ↔ (k, v) ∈ oldTrie.bindings)) ∧
+      (∀ d, deleg.prefix_.isPrefixOf d.prefix_ = false →
+        (d ∈ newSubs ↔ d ∈ oldSubs))) := by
   refine ⟨?_, ?_⟩
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
       isLocalOverlay verifier verifyClaimKind fq? m hMem hOut
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨_, _, _, _, _, _, hPm, _⟩ := validateCustomTransition_elim hOk
-    have hM := validateProposedMutations_ok_mem ancestors deleg existingSubs
-      evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations hPm m hMem
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨_, _, _, _, _, _, _, hPm, _, _⟩ := validateCustomTransition_elim hOk
+    obtain ⟨hMemAll, _, _⟩ := validateAndApplyProposedMutations_ok_mem ancestors deleg
+      evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind oldTrie nt
+      oldSubs ns mutations hPm
+    obtain ⟨subsM, hM⟩ := hMemAll m hMem
     unfold validateProposedMutation at hM
     dsimp only at hM
     cases hAnon : m.targetPrefix.isAnonymous with
     | true => simp [hAnon] at hM
     | false => simp [hAnon, hOut] at hM
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
-      isLocalOverlay verifier verifyClaimKind fq? hOk
-    obtain ⟨_, _, _, _, hPb, _, hPm, _⟩ := validateCustomTransition_elim hOk
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
+      isLocalOverlay verifier verifyClaimKind fq? newTrie newSubs hOk
+    obtain ⟨_, _, _, _, hPb, _, _, hPm, _, _⟩ := validateCustomTransition_elim hOk
     have hPfx : evidence.ctx.zonePrefix = deleg.prefix_ := by
       unfold validateParentBinding at hPb
       cases hAddr : parentCp.address with
@@ -2074,10 +2457,12 @@ theorem custom_transition_prefix_confined :
         | false =>
           have hb : (evidence.ctx.zonePrefix != deleg.prefix_) = true := by simp [bne, hEq]
           simp [hb] at hPb
-    refine ⟨hPfx, ?_⟩
+    obtain ⟨hMemAll, hTrieInv, hSubsInv⟩ := validateAndApplyProposedMutations_ok_mem ancestors deleg
+      evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind oldTrie newTrie
+      oldSubs newSubs mutations hPm
+    refine ⟨hPfx, ?_, hTrieInv, hSubsInv⟩
     intro m hMem
-    have hM := validateProposedMutations_ok_mem ancestors deleg existingSubs
-      evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations hPm m hMem
+    obtain ⟨subsM, hM⟩ := hMemAll m hMem
     unfold validateProposedMutation at hM
     cases hAnon : m.targetPrefix.isAnonymous with
     | true => simp [hAnon] at hM
@@ -2086,6 +2471,33 @@ theorem custom_transition_prefix_confined :
       cases hPre : deleg.prefix_.isPrefixOf m.targetPrefix with
       | false => simp [hPre] at hM
       | true => exact ⟨rfl, rfl⟩
+
+private theorem optAddr_bne_of_ne {a b : Option Address} (h : a ≠ b) : (a != b) = true := by
+  cases a with
+  | none =>
+    cases b with
+    | none => exact False.elim (h rfl)
+    | some _ => rfl
+  | some a' =>
+    cases b with
+    | none => rfl
+    | some b' =>
+      have hNe : a' ≠ b' := fun heq => h (congrArg some heq)
+      have hb : (a' == b') = false := addr_beq_false_of_ne hNe
+      change (!(a' == b')) = true
+      simp [hb]
+
+private theorem validateParentBinding_err_of_forged_zoneAid
+    (parentCp : EpochCheckpointV1) (pfx : IxNsName) (ctx : TransitionCtx)
+    (fq? : Option Address) (hNe : ctx.parentZoneAid ≠ parentCp.zoneAid) :
+    ∃ e, validateParentBinding parentCp pfx ctx fq? = .error e := by
+  unfold validateParentBinding
+  cases parentCp.address with
+  | error e => exact ⟨.wireEncodingError e, rfl⟩
+  | ok authAddr =>
+    dsimp only
+    have hb : (ctx.parentZoneAid != parentCp.zoneAid) = true := addr_bne_of_ne hNe
+    simp [hb]
 
 private theorem validateParentBinding_err_of_forged_epoch
     (parentCp : EpochCheckpointV1) (pfx : IxNsName) (ctx : TransitionCtx)
@@ -2117,60 +2529,75 @@ private theorem validateParentBinding_err_of_forged_cpAddr
     · have hb : (ctx.parentCheckpointAddr != authCpAddr) = true := addr_bne_of_ne hNe
       simp [hb]
 
+private theorem validateParentBinding_err_of_forged_fqRoot
+    (parentCp : EpochCheckpointV1) (pfx : IxNsName) (ctx : TransitionCtx)
+    (fq? : Option Address) (hNe : ctx.parentForcedQueueRoot ≠ expectedForcedQueueRoot parentCp fq?) :
+    ∃ e, validateParentBinding parentCp pfx ctx fq? = .error e := by
+  unfold validateParentBinding
+  cases parentCp.address with
+  | error e => exact ⟨.wireEncodingError e, rfl⟩
+  | ok authAddr =>
+    dsimp only
+    split
+    · exact ⟨_, rfl⟩
+    · split
+      · exact ⟨_, rfl⟩
+      · split
+        · exact ⟨_, rfl⟩
+        · have hb : (ctx.parentForcedQueueRoot != expectedForcedQueueRoot parentCp fq?) = true :=
+            optAddr_bne_of_ne hNe
+          simp [hb]
+
 /-- **Theorem 7c (`custom_transition_rejects_forged_parent_epoch`):**
-    Any forged `parentEpoch` or forged `parentCheckpointAddr` that does not match the
-    authoritative parent `EA 07` checkpoint is unconditionally rejected by BOTH
-    `validateCustomTransition` AND blind `verifyBlindNotaryTransition`! -/
+    ALL FOUR parent-binding forgery vectors (`parentEpoch`, `parentCheckpointAddr`, `parentZoneAid`,
+    and `parentForcedQueueRoot`) not matching the authoritative parent `EA 07` checkpoint are
+    unconditionally rejected by BOTH `validateCustomTransition` AND blind `verifyBlindNotaryTransition` (`P2-8`)! -/
 theorem custom_transition_rejects_forged_parent_epoch :
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address),
-      evidence.ctx.parentEpoch ≠ parentCp.epochSeq →
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
-        evidence mutations isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
-    (∀ (parentCp : EpochCheckpointV1) (authCpAddr : Address)
-       (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address),
-      parentCp.address = .ok authCpAddr →
-      evidence.ctx.parentCheckpointAddr ≠ authCpAddr →
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address),
+      (evidence.ctx.parentEpoch ≠ parentCp.epochSeq ∨
+       evidence.ctx.parentZoneAid ≠ parentCp.zoneAid ∨
+       evidence.ctx.parentForcedQueueRoot ≠ expectedForcedQueueRoot parentCp fq? ∨
+       ∃ authCpAddr, parentCp.address = .ok authCpAddr ∧
+         evidence.ctx.parentCheckpointAddr ≠ authCpAddr) →
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
         evidence mutations isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
     (∀ (parentCp : EpochCheckpointV1) (expectedParentAid : Address) (zonePrefix : IxNsName)
        (boundPred : SubtreePredicate) (policy : TransitionPolicy) (isLocalOverlay : Bool)
        (oldSt newSt : Address) (evidence : ZoneTransitionEvidence)
        (verifier : TransitionProofVerifier) (fq? : Option Address),
       (evidence.ctx.parentEpoch ≠ parentCp.epochSeq ∨
-        ∃ authCpAddr, parentCp.address = .ok authCpAddr ∧
-          evidence.ctx.parentCheckpointAddr ≠ authCpAddr) →
+       evidence.ctx.parentZoneAid ≠ parentCp.zoneAid ∨
+       evidence.ctx.parentForcedQueueRoot ≠ expectedForcedQueueRoot parentCp fq? ∨
+       ∃ authCpAddr, parentCp.address = .ok authCpAddr ∧
+         evidence.ctx.parentCheckpointAddr ≠ authCpAddr) →
       (verifyBlindNotaryTransition parentCp expectedParentAid zonePrefix boundPred policy
         isLocalOverlay oldSt newSt evidence verifier fq?).isOk = false) := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
-      isLocalOverlay verifier verifyClaimKind fq? hNe
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨_, _, _, _, hPb, _, _, _⟩ := validateCustomTransition_elim hOk
-    obtain ⟨e, hErr⟩ := validateParentBinding_err_of_forged_epoch parentCp deleg.prefix_ evidence.ctx fq? hNe
-    rw [hErr] at hPb; cases hPb
-  · intro parentCp authCpAddr ancestors deleg existingSubs expectedOldState evidence mutations
-      isLocalOverlay verifier verifyClaimKind fq? hAddr hNe
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨_, _, _, _, hPb, _, _, _⟩ := validateCustomTransition_elim hOk
-    obtain ⟨e, hErr⟩ := validateParentBinding_err_of_forged_cpAddr parentCp authCpAddr deleg.prefix_ evidence.ctx fq? hAddr hNe
+  refine ⟨?_, ?_⟩
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
+      isLocalOverlay verifier verifyClaimKind fq? hBad
+    have hPbErr : ∃ e, validateParentBinding parentCp deleg.prefix_ evidence.ctx fq? = .error e := by
+      rcases hBad with hEp | hZa | hFq | ⟨authAddr, hAddr, hCp⟩
+      · exact validateParentBinding_err_of_forged_epoch parentCp deleg.prefix_ evidence.ctx fq? hEp
+      · exact validateParentBinding_err_of_forged_zoneAid parentCp deleg.prefix_ evidence.ctx fq? hZa
+      · exact validateParentBinding_err_of_forged_fqRoot parentCp deleg.prefix_ evidence.ctx fq? hFq
+      · exact validateParentBinding_err_of_forged_cpAddr parentCp authAddr deleg.prefix_ evidence.ctx fq? hAddr hCp
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨_, _, _, _, hPb, _, _, _, _, _⟩ := validateCustomTransition_elim hOk
+    obtain ⟨e, hErr⟩ := hPbErr
     rw [hErr] at hPb; cases hPb
   · intro parentCp expectedParentAid zonePrefix boundPred policy isLocalOverlay
       oldSt newSt evidence verifier fq? hBad
     have hPbErr : ∃ e, validateParentBinding parentCp zonePrefix evidence.ctx fq? = .error e := by
-      rcases hBad with hEp | ⟨authAddr, hAddr, hCp⟩
+      rcases hBad with hEp | hZa | hFq | ⟨authAddr, hAddr, hCp⟩
       · exact validateParentBinding_err_of_forged_epoch parentCp zonePrefix evidence.ctx fq? hEp
+      · exact validateParentBinding_err_of_forged_zoneAid parentCp zonePrefix evidence.ctx fq? hZa
+      · exact validateParentBinding_err_of_forged_fqRoot parentCp zonePrefix evidence.ctx fq? hFq
       · exact validateParentBinding_err_of_forged_cpAddr parentCp authAddr zonePrefix evidence.ctx fq? hAddr hCp
     obtain ⟨errPb, hErrPb⟩ := hPbErr
     unfold verifyBlindNotaryTransition
@@ -2187,36 +2614,37 @@ theorem custom_transition_rejects_forged_parent_epoch :
       rw [hErrPb]; rfl
 
 /-- **Theorem 7d (`custom_transition_rejects_invalid_proof`):**
-    Fail-closed proof-mode enforcement across all programmable transitions:
-    1. `.localFuelBounded` is unconditionally rejected outside `.in.*` OR when `isLocalOverlay = false`
-       for ANY `verifier` and ANY `evidence`!
+    Fail-closed proof-mode enforcement across all programmable transitions (`P0-1`, `P2-4`, `P2-6`):
+    1. `.localFuelBounded` is unconditionally rejected outside `.in.<sub...>` (including bare `.in`!)
+       OR when `isLocalOverlay = false` for ANY `verifier` and ANY `evidence`!
     2. Any mismatched `TransitionProofEnvelope` variant is unconditionally rejected!
     3. Under `failClosedTransitionProofVerifier`, NO custom transition EVER passes!
-    4. Whenever the verifier returns `false` on `(vk, stmtDig, proofBytes)` for `evalClaimStark`,
+    4. Whenever `verifier` returns `false` on `(vk, stmtDig, proofBytes)` for `evalClaimStark`,
        `certiWhirF904`, or `certiWhirF905`, `verifyProofModeAndEnvelope` unconditionally rejects!
-    5. Real production `verifyCertiWhirBoundEnvelope` unconditionally rejects any empty/truncated
-       (`< 141 B`) or oversized (`> 500 KiB`) `CertiWHIR` (`F9 04`/`F9 05`) envelope! -/
+    5. Under production `defaultTransitionProofVerifier` (default args, zero unbound PCS path!),
+       NO succinct transition (`evalClaimStark`, `certiWhirF904`, `certiWhirF905`) EVER passes (`P0-1`)!
+    6. Zero verifying-key digest (`vkDigest = Address.zero`) on ANY succinct mode is unconditionally
+       rejected for ANY `verifier` (`P2-4`)! -/
 theorem custom_transition_rejects_invalid_proof :
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifier : TransitionProofVerifier) (verifyClaimKind : ClaimKindVerifier)
-       (fq? : Option Address) (fnAddr : Address) (maxFuel : Nat),
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifier : TransitionProofVerifier)
+       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address)
+       (fnAddr : Address) (maxFuel : Nat),
       deleg.covenant.transitionPolicy = .custom fnAddr (.localFuelBounded maxFuel) →
       (isLocalOverlay = false ∨ deleg.prefix_.isLocalIn = false) →
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
         evidence mutations isLocalOverlay verifier verifyClaimKind fq?).isOk = false) ∧
     (∀ (expectedMode : TransitionProofMode) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
        (evidence : ZoneTransitionEvidence) (verifier : TransitionProofVerifier),
       TransitionProofEnvelope.matchesMode expectedMode evidence.proofEnvelope = false →
       (verifyProofModeAndEnvelope expectedMode isLocalOverlay zonePrefix evidence verifier).isOk = false) ∧
     (∀ (parentCp : EpochCheckpointV1) (ancestors : List IxNSDelegationClaim)
-       (deleg : IxNSDelegationClaim) (existingSubs : List IxNSDelegationClaim)
-       (expectedOldState : Address) (evidence : ZoneTransitionEvidence)
-       (mutations : List ProposedZoneMutation) (isLocalOverlay : Bool)
-       (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address),
-      (validateCustomTransition parentCp ancestors deleg existingSubs expectedOldState
+       (deleg : IxNSDelegationClaim) (oldTrie : NsTrie) (oldSubs : List IxNSDelegationClaim)
+       (evidence : ZoneTransitionEvidence) (mutations : List ProposedZoneMutation)
+       (isLocalOverlay : Bool) (verifyClaimKind : ClaimKindVerifier) (fq? : Option Address),
+      (validateCustomTransition parentCp ancestors deleg oldTrie oldSubs
         evidence mutations isLocalOverlay failClosedTransitionProofVerifier verifyClaimKind fq?).isOk = false) ∧
     (∀ (expectedMode : TransitionProofMode) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
        (evidence : ZoneTransitionEvidence) (verifier : TransitionProofVerifier)
@@ -2229,15 +2657,22 @@ theorem custom_transition_rejects_invalid_proof :
        (expectedMode = .certiWhirF905 vk ∧ evidence.proofEnvelope = .certiWhirF905 bs ∧
           verifier.verifyCertiWhirF905 vk stmtDig bs = false)) →
       (verifyProofModeAndEnvelope expectedMode isLocalOverlay zonePrefix evidence verifier).isOk = false) ∧
-    (∀ (expectZk : Bool) (vkDigest stmtDigest : Address) (envBytes : ByteArray),
-      (envBytes.size < Ix.Cert.V7.whirHeaderLen ∨ envBytes.size > Ix.Cert.V7.whirMaxEnvelopeBytes) →
-      verifyCertiWhirBoundEnvelope expectZk vkDigest stmtDigest envBytes = false) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
+    (∀ (expectedMode : TransitionProofMode) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
+       (evidence : ZoneTransitionEvidence),
+      expectedMode.requiresSuccinctProof = true →
+      (verifyProofModeAndEnvelope expectedMode isLocalOverlay zonePrefix evidence
+        defaultTransitionProofVerifier).isOk = false) ∧
+    (∀ (expectedMode : TransitionProofMode) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
+       (evidence : ZoneTransitionEvidence) (verifier : TransitionProofVerifier),
+      expectedMode.vkDigest? = some Address.zero →
+      (verifyProofModeAndEnvelope expectedMode isLocalOverlay zonePrefix evidence verifier).isOk = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
       isLocalOverlay verifier verifyClaimKind fq? fnAddr maxFuel hPol hNotIn
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨fn', mode', hPol', _, _, _, _, hPrf⟩ := validateCustomTransition_elim hOk
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨fn', mode', hPol', _, _, _, _, _, _, hPrf⟩ := validateCustomTransition_elim hOk
     rw [hPol] at hPol'
     cases hPol'
     unfold verifyProofModeAndEnvelope at hPrf
@@ -2249,11 +2684,12 @@ theorem custom_transition_rejects_invalid_proof :
     cases expectedMode <;> cases hEnv : evidence.proofEnvelope <;>
       simp [TransitionProofEnvelope.matchesMode, hEnv] at hMis ⊢
     all_goals (repeat split <;> rfl)
-  · intro parentCp ancestors deleg existingSubs expectedOldState evidence mutations
+  · intro parentCp ancestors deleg oldTrie oldSubs evidence mutations
       isLocalOverlay verifyClaimKind fq?
-    apply isOk_false_of_not_ok
-    intro hOk
-    obtain ⟨_, mode, _, _, _, _, _, hPrf⟩ := validateCustomTransition_elim hOk
+    apply isOk_false_of_forall_not_ok
+    intro res hOk
+    rcases res with ⟨nt, ns⟩
+    obtain ⟨_, mode, _, _, _, _, _, _, _, hPrf⟩ := validateCustomTransition_elim hOk
     unfold verifyProofModeAndEnvelope failClosedTransitionProofVerifier at hPrf
     cases mode with
     | localFuelBounded maxFuel =>
@@ -2319,17 +2755,54 @@ theorem custom_transition_rejects_invalid_proof :
       · rw [hEnv]; dsimp only
         split; · rfl
         · rw [hDig]; simp [hFalse, Except.isOk, Except.toBool]
-  · intro expectZk vkDigest stmtDigest envBytes hSize
-    unfold verifyCertiWhirBoundEnvelope
-    split
-    · rfl
-    · have hDecFalse : (Ix.Cert.V7.WhirEnvelopeHeader.decode envBytes true true).isOk = false := by
-        rcases hSize with hTrunc | hOver
-        · exact Ix.Cert.V7.whirEnvelope_truncated_rejected envBytes hTrunc
-        · exact Ix.Cert.V7.whirEnvelope_oversized_rejected envBytes hOver
-      cases hDec : Ix.Cert.V7.WhirEnvelopeHeader.decode envBytes true true with
-      | error _ => rfl
-      | ok _ => rw [hDec] at hDecFalse; cases hDecFalse
+  · intro expectedMode isLocalOverlay zonePrefix evidence hSucc
+    cases expectedMode with
+    | localFuelBounded _ => simp [TransitionProofMode.requiresSuccinctProof, TransitionProofMode.isLocalOnly] at hSucc
+    | evalClaimStark vk =>
+      unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier
+      dsimp only
+      split; · rfl
+      cases evidence.proofEnvelope with
+      | evalClaimStark bs =>
+        dsimp only
+        split; · rfl
+        cases evidence.statementDigest <;> rfl
+      | _ => rfl
+    | certiWhirF904 vk =>
+      unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier
+      dsimp only
+      split; · rfl
+      cases evidence.proofEnvelope with
+      | certiWhirF904 bs =>
+        dsimp only
+        split; · rfl
+        cases evidence.statementDigest <;> rfl
+      | _ => rfl
+    | certiWhirF905 vk =>
+      unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier
+      dsimp only
+      split; · rfl
+      cases evidence.proofEnvelope with
+      | certiWhirF905 bs =>
+        dsimp only
+        split; · rfl
+        cases evidence.statementDigest <;> rfl
+      | _ => rfl
+  · intro expectedMode isLocalOverlay zonePrefix evidence verifier hZero
+    cases expectedMode with
+    | localFuelBounded _ => simp [TransitionProofMode.vkDigest?] at hZero
+    | evalClaimStark vk =>
+      simp [TransitionProofMode.vkDigest?] at hZero; subst hZero
+      unfold verifyProofModeAndEnvelope
+      simp [addr_beq_self, Except.isOk, Except.toBool]
+    | certiWhirF904 vk =>
+      simp [TransitionProofMode.vkDigest?] at hZero; subst hZero
+      unfold verifyProofModeAndEnvelope
+      simp [addr_beq_self, Except.isOk, Except.toBool]
+    | certiWhirF905 vk =>
+      simp [TransitionProofMode.vkDigest?] at hZero; subst hZero
+      unfold verifyProofModeAndEnvelope
+      simp [addr_beq_self, Except.isOk, Except.toBool]
 
 /-- **Theorem 7e (`notary_programmable_rejects_rollback_and_detects_equivocation`):**
     1. Blind `ixde-notary` refuses ANY rollback (`proposed.epochSeq ≤ latest.latestEpochSeq`)
@@ -2935,9 +3408,227 @@ private theorem zoneTransitionEvidence_roundtrip (ev : ZoneTransitionEvidence) (
   dsimp only
   rw [transitionProofEnvelope_roundtrip ev.proofEnvelope envBs rest hEnv]
 
+private theorem pqSignature_roundtrip (s : PqSignature) (bs rest : List UInt8)
+    (h : s.encodeBytes = .ok bs) :
+    PqSignature.decodeBytes (bs ++ rest) = some (s, rest) := by
+  unfold PqSignature.encodeBytes at h
+  obtain ⟨kBs, hK, h1⟩ := except_bind_ok_inv h
+  obtain ⟨sBs, hS, h2⟩ := except_bind_ok_inv h1
+  simp only [pure, Except.pure, Except.ok.injEq] at h2
+  subst h2
+  have hAlg : SigAlg.ofSubByte? s.alg.subByte = some s.alg := by
+    cases s.alg <;> rfl
+  have hVer : IxVersion.validateProduction IxVersion.current = .ok IxVersion.current := rfl
+  simp only [List.append_assoc, List.cons_append, List.nil_append, PqSignature.decodeBytes,
+    hAlg, hVer]
+  rw [decAddr64_encAddr64 s.signerKeyAddr kBs _ hK]
+  dsimp only
+  rw [decBytes_encBytes s.sigBytes sBs rest hS]
+
+private theorem pendingClawback_roundtrip (pc : PendingClawback) (bs rest : List UInt8)
+    (h : pc.encodeBytes = .ok bs) :
+    PendingClawback.decodeBytes (bs ++ rest) = some (pc, rest) := by
+  unfold PendingClawback.encodeBytes at h
+  obtain ⟨pfxBs, hPfx, h1⟩ := except_bind_ok_inv h
+  obtain ⟨justBs, hJust, h2⟩ := except_bind_ok_inv h1
+  obtain ⟨ndBs, hNd, h3⟩ := except_bind_ok_inv h2
+  obtain ⟨govBs, hGov, h4⟩ := except_bind_ok_inv h3
+  obtain ⟨sigBs, hSig, h5⟩ := except_bind_ok_inv h4
+  simp only [pure, Except.pure, Except.ok.injEq] at h5
+  subst h5
+  unfold PendingClawback.decodeBytes
+  simp only [List.append_assoc, bind, Option.bind, pure]
+  rw [nsName_roundtrip pc.targetPrefix pfxBs _ hPfx]
+  dsimp only
+  rw [decU64LE_encU64LE]
+  dsimp only
+  rw [decU64LE_encU64LE]
+  dsimp only
+  rw [decAddr64_encAddr64 pc.justificationHash justBs _ hJust]
+  dsimp only
+  rw [decOpt_encOpt encAddr64 decAddr64 decAddr64_encAddr64 pc.newDelegateAid ndBs _ hNd]
+  dsimp only
+  rw [decAddr64_encAddr64 pc.governanceQuorumAid govBs _ hGov]
+  dsimp only
+  rw [pqSignature_roundtrip pc.quorumSig sigBs rest hSig]
+
+private theorem delegationCovenant_base_roundtrip (c : DelegationCovenant) (bs rest : List UInt8)
+    (h : c.encodeBaseBytes = .ok bs) :
+    DelegationCovenant.decodeBaseBytes (bs ++ rest) =
+      some ({ c with transitionPolicy := .builtinAuth }, rest) := by
+  unfold DelegationCovenant.encodeBaseBytes at h
+  obtain ⟨spBs, hSp, h1⟩ := except_bind_ok_inv h
+  simp only [pure, Except.pure, Except.ok.injEq] at h1
+  subst h1
+  unfold DelegationCovenant.decodeBaseBytes
+  simp only [List.append_assoc, bind, Option.bind, pure]
+  rw [governanceMode_roundtrip c.governanceMode]
+  dsimp only
+  rw [subtreePredicate_roundtrip c.subtreePredicate spBs _ hSp]
+  dsimp only
+  rw [decBool_encBool]
+  dsimp only
+  rw [decBool_encBool]
+  dsimp only
+  rw [decOpt_encOptTotal encU64LE decU64LE decU64LE_encU64LE]
+
+private theorem stripTagHeader_ixnsDelegationClaim (body : List UInt8) :
+    stripTagHeader .ixnsDelegationClaim
+      (ByteArray.mk (encTagHeader .ixnsDelegationClaim ++ body).toArray) = .ok body := by
+  have hHdr : encTagHeader .ixnsDelegationClaim = [0xE8, 0x21] := rfl
+  rw [hHdr]
+  unfold stripTagHeader
+  let arr : ByteArray := ByteArray.mk (([0xE8, 0x21] : List UInt8) ++ body).toArray
+  have hArr : arr.size = body.length + 2 := by
+    simp [arr, ByteArray.size]
+  have h0 : 0 < arr.size := by omega
+  have h1 : 1 < arr.size := by omega
+  have hb0 : arr[0]'h0 = 0xE8 := rfl
+  have hb1 : arr[1]'h1 = 0x21 := rfl
+  have hPeek : Ix.TagRegistry.peekHeader arr false =
+      .ok ⟨.ixnsDelegationClaim, none, 2, none⟩ := by
+    unfold Ix.TagRegistry.peekHeader
+    rw [dite_eq_left h0]
+    dsimp only
+    rw [hb0]
+    have hc0 : Ix.TagRegistry.isFrozenCoreNibble (0xE8 : UInt8) = false := by decide
+    have hc1 : (0xE0 ≤ (0xE8 : UInt8) && (0xE8 : UInt8) ≤ 0xE7) = false := by decide
+    have hc2 : (0xF0 ≤ (0xE8 : UInt8) && (0xE8 : UInt8) ≤ 0xF7) = false := by decide
+    have hc3 : ((0xE8 : UInt8) == 0xE8) = true := by decide
+    have hc4 : ((0x21 : UInt8) == 0x01) = false := by decide
+    have hc5 : (0x06 ≤ (0x21 : UInt8) && (0x21 : UInt8) ≤ 0x0A) = false := by decide
+    simp only [hc0, hc1, hc2, hc3, hc4, hc5, Bool.false_eq_true, Bool.true_or,
+      Bool.false_and, ↓reduceIte, dite_eq_left h1, hb1,
+      Ix.TagRegistry.decodeE8?, Ix.TagRegistry.ObjectTag.isTestOnly,
+      Ix.TagRegistry.ObjectTag.carriesIxVersion, Ix.TagRegistry.ObjectTag.bank,
+      Ix.TagRegistry.ObjectTag.securityLevel?,
+      Ix.TagRegistry.ObjectTag.toCryptoPayloadTag?, Option.map]
+  have hArrEq : ByteArray.mk (([0xE8, 0x21] : List UInt8) ++ body).toArray = arr := rfl
+  have hTagSelf : (ObjectTag.ixnsDelegationClaim != ObjectTag.ixnsDelegationClaim) = false := by decide
+  rw [hArrEq, hPeek]
+  dsimp only
+  rw [hTagSelf]
+  simp only [Bool.false_eq_true, ↓reduceIte, Except.ok.injEq]
+  have hExt : arr.extract 2 arr.size = ByteArray.mk body.toArray := by
+    apply ByteArray.ext
+    apply Array.ext
+    · have hs : (arr.extract 2 arr.size).size = body.length := by
+        rw [ByteArray.size_extract, hArr]; omega
+      exact hs
+    · intro i hi1 hi2
+      have hiB : i < body.length := by simpa using hi2
+      have hiExt : i < (arr.extract 2 arr.size).size := hi1
+      have hge : (arr.extract 2 arr.size)[i]'hiExt = arr[2 + i]'(by omega) := by
+        simp [ByteArray.getElem_extract]
+      have hIdx : arr[2 + i]'(by omega) = body[i]'hiB := by
+        have h2i : 2 + i = (i + 1) + 1 := by omega
+        change (([0xE8, 0x21] : List UInt8) ++ body).toArray[2 + i]'(by simp; omega) = body.toArray[i]'hi2
+        simp [h2i]
+      exact hge.trans hIdx
+  rw [hExt]
+
+private theorem ixNSDelegationClaim_roundtrip (c : IxNSDelegationClaim) (raw : ByteArray)
+    (hEnc : c.encodeCanonical = .ok raw) :
+    IxNSDelegationClaim.decodeCanonical raw = .ok c := by
+  unfold IxNSDelegationClaim.encodeCanonical at hEnc
+  obtain ⟨pfxBs, hPfx, h1⟩ := except_bind_ok_inv hEnc
+  obtain ⟨parBs, hPar, h2⟩ := except_bind_ok_inv h1
+  obtain ⟨delBs, hDel, h3⟩ := except_bind_ok_inv h2
+  obtain ⟨subBs, hSub, h4⟩ := except_bind_ok_inv h3
+  obtain ⟨covBs, hCov, h5⟩ := except_bind_ok_inv h4
+  obtain ⟨nextBs, hNext, h6⟩ := except_bind_ok_inv h5
+  obtain ⟨cbBs, hCb, h7⟩ := except_bind_ok_inv h6
+  cases hPol : c.covenant.transitionPolicy with
+  | builtinAuth =>
+    rw [hPol] at h7
+    simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h7
+    subst h7
+    unfold IxNSDelegationClaim.decodeCanonical
+    simp only [List.append_assoc]
+    rw [stripTagHeader_ixnsDelegationClaim]
+    simp only [bind, Except.bind]
+    unfold finishDecode
+    simp only [List.append_nil, Option.bind, pure]
+    rw [nsName_roundtrip c.prefix_ pfxBs _ hPfx]
+    dsimp only
+    rw [decAddr64_encAddr64 c.parentAid parBs _ hPar]
+    dsimp only
+    rw [decAddr64_encAddr64 c.delegateAid delBs _ hDel]
+    dsimp only
+    rw [decAddr64_encAddr64 c.subspaceId subBs _ hSub]
+    dsimp only
+    rw [decU64LE_encU64LE]
+    dsimp only
+    rw [decU64LE_encU64LE]
+    dsimp only
+    rw [decOpt_encOptTotal encU64LE decU64LE decU64LE_encU64LE]
+    dsimp only
+    rw [decOpt_encOptTotal encU64LE decU64LE decU64LE_encU64LE]
+    dsimp only
+    rw [delegationCovenant_base_roundtrip c.covenant covBs _ hCov]
+    dsimp only
+    rw [decOpt_encOpt encAddr64 decAddr64 decAddr64_encAddr64 c.nextKeyDigest nextBs _ hNext]
+    dsimp only
+    have hCbDec := decOpt_encOpt PendingClawback.encodeBytes PendingClawback.decodeBytes pendingClawback_roundtrip c.pendingClawback cbBs [] hCb
+    rw [List.append_nil] at hCbDec
+    rw [hCbDec]
+    dsimp only
+    cases c with
+    | mk pfx par del sub pseq vf vu rev cov nk cb =>
+      cases cov with
+      | mk gm sp asd alt mt tp =>
+        simp only at hPol; subst hPol; rfl
+  | custom fnAddr mode =>
+    rw [hPol] at h7
+    dsimp only at h7
+    obtain ⟨tpTail, hTp, h8⟩ := except_bind_ok_inv h7
+    simp only [pure, Except.pure, Except.ok.injEq] at h8
+    subst h8
+    unfold IxNSDelegationClaim.decodeCanonical
+    simp only [List.append_assoc]
+    rw [stripTagHeader_ixnsDelegationClaim]
+    simp only [bind, Except.bind]
+    unfold finishDecode
+    simp only [Option.bind, pure]
+    rw [nsName_roundtrip c.prefix_ pfxBs _ hPfx]
+    dsimp only
+    rw [decAddr64_encAddr64 c.parentAid parBs _ hPar]
+    dsimp only
+    rw [decAddr64_encAddr64 c.delegateAid delBs _ hDel]
+    dsimp only
+    rw [decAddr64_encAddr64 c.subspaceId subBs _ hSub]
+    dsimp only
+    rw [decU64LE_encU64LE]
+    dsimp only
+    rw [decU64LE_encU64LE]
+    dsimp only
+    rw [decOpt_encOptTotal encU64LE decU64LE decU64LE_encU64LE]
+    dsimp only
+    rw [decOpt_encOptTotal encU64LE decU64LE decU64LE_encU64LE]
+    dsimp only
+    rw [delegationCovenant_base_roundtrip c.covenant covBs _ hCov]
+    dsimp only
+    rw [decOpt_encOpt encAddr64 decAddr64 decAddr64_encAddr64 c.nextKeyDigest nextBs _ hNext]
+    dsimp only
+    rw [decOpt_encOpt PendingClawback.encodeBytes PendingClawback.decodeBytes pendingClawback_roundtrip c.pendingClawback cbBs _ hCb]
+    dsimp only
+    have hTpDec := transitionPolicy_roundtrip (.custom fnAddr mode) tpTail [] hTp
+    rw [List.append_nil] at hTpDec
+    unfold TransitionPolicy.encodeBytes at hTp
+    obtain ⟨fBs, _, hTp1⟩ := except_bind_ok_inv hTp
+    obtain ⟨mBs, _, hTp2⟩ := except_bind_ok_inv hTp1
+    simp only [pure, Except.pure, Except.ok.injEq] at hTp2
+    subst hTp2
+    rw [hTpDec]
+    cases c with
+    | mk pfx par del sub pseq vf vu rev cov nk cb =>
+      cases cov with
+      | mk gm sp asd alt mt tp =>
+        simp only at hPol; subst hPol; rfl
+
 /-- **Theorem 7f (`codec_roundtrip_transition_policy`):**
     Exact canonical binary `.ixon` codec round-trip (ZERO JSON) for ALL Phase-2 programmable
-    transition types:
+    transition types AND Gate `G3`+Phase-2 `E8 21` `IxNSDelegationClaim` (`P2-8`):
     1. `TransitionProofMode.decodeBytes (bs ++ rest) = some (m, rest)`
     2. `TransitionPolicy.decodeBytes (bs ++ rest) = some (p, rest)` AND
        `TransitionPolicy.decodeCanonical (← p.encodeCanonical) = .ok p`
@@ -2945,7 +3636,9 @@ private theorem zoneTransitionEvidence_roundtrip (ev : ZoneTransitionEvidence) (
     4. `TransitionCtx.decodeBytes (bs ++ rest) = some (ctx, rest)` AND
        `TransitionCtx.decodeCanonical (← ctx.encodeCanonical) = .ok ctx`
     5. `ZoneTransitionEvidence.decodeBytes (bs ++ rest) = some (ev, rest)` AND
-       `ZoneTransitionEvidence.decodeCanonical (← ev.encodeCanonical) = .ok ev`! -/
+       `ZoneTransitionEvidence.decodeCanonical (← ev.encodeCanonical) = .ok ev`
+    6. `IxNSDelegationClaim.decodeCanonical (← c.encodeCanonical) = .ok c` (both `.builtinAuth`
+       and `.custom` `E8 21` delegations)! -/
 theorem codec_roundtrip_transition_policy :
     (∀ (m : TransitionProofMode) (bs rest : List UInt8),
       m.encodeBytes = .ok bs → TransitionProofMode.decodeBytes (bs ++ rest) = some (m, rest)) ∧
@@ -2962,10 +3655,12 @@ theorem codec_roundtrip_transition_policy :
     (∀ (ev : ZoneTransitionEvidence) (bs rest : List UInt8),
       ev.encodeBytes = .ok bs → ZoneTransitionEvidence.decodeBytes (bs ++ rest) = some (ev, rest)) ∧
     (∀ (ev : ZoneTransitionEvidence) (raw : ByteArray),
-      ev.encodeCanonical = .ok raw → ZoneTransitionEvidence.decodeCanonical raw = .ok ev) := by
+      ev.encodeCanonical = .ok raw → ZoneTransitionEvidence.decodeCanonical raw = .ok ev) ∧
+    (∀ (c : IxNSDelegationClaim) (raw : ByteArray),
+      c.encodeCanonical = .ok raw → IxNSDelegationClaim.decodeCanonical raw = .ok c) := by
   refine ⟨transitionProofMode_roundtrip, transitionPolicy_roundtrip, ?_,
           delegationCovenant_roundtrip, transitionCtx_roundtrip, ?_,
-          zoneTransitionEvidence_roundtrip, ?_⟩
+          zoneTransitionEvidence_roundtrip, ?_, ixNSDelegationClaim_roundtrip⟩
   · intro p raw hEnc
     unfold TransitionPolicy.encodeCanonical at hEnc
     obtain ⟨body, hBody, hRaw⟩ := except_bind_ok_inv hEnc

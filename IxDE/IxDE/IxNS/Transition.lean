@@ -2,9 +2,6 @@ import Ix.Address
 import Ix.TagRegistry
 import Ix.Version
 import Ix.Crypto.Blake2b512
-import Ix.Cert.V7.WhirEnvelope
-import Cryptix.CertiWHIR.Params
-import Cryptix.CertiWHIR.VerifyZk
 import IxDE.IxNS.Hcbpt
 import IxDE.IxNS.Types
 import IxDE.IxNS.Auth
@@ -15,30 +12,43 @@ import IxDE.IxNS.Auth
 Implements fail-closed verification and pure-Lean combinators for **IxNS Phase-2**
 (`docs/0.7-ixns-plan.md` §§1.2, 2.1, 6.2):
 
-1. **Pluggable, Fail-Closed `TransitionProofVerifier`:**
-   - Default production verifier binds succinct `CertiWHIR` (`F9 04` transparent / `F9 05` ZOOK MSB ZK)
-     proofs directly to `Ix.Cert.V7.WhirEnvelopeHeader.decode` (strict `< 500 KiB`, locked production
-     geometry `logN = 20, numCols = 20, queryPowBits = 28`, exact `innerVkDigest64` and `claimDigest64`
-     matching `evidence.statementDigest`) AND real pure-Lean `Cryptix.CertiWHIR.verifyMulti` — NEVER
-     fail-open!
-   - `failClosedTransitionProofVerifier` rejects every unauthenticated or missing proof unconditionally.
-   - `.localFuelBounded` is STRICTLY restricted to `.in.*` inside a local overlay (`isLocalOverlay = true`),
-     unconditionally rejected on ALL non-`.in.*` zones BEFORE any evaluator is consulted!
-2. **Non-Negotiable Ex-Ante Invariants (`validateCustomTransition` & `verifyBlindNotaryTransition`):**
+1. **Pluggable, Fail-Closed `TransitionProofVerifier` (`P0-1` & `P2-4`):**
+   - `failClosedTransitionProofVerifier` AND `defaultTransitionProofVerifier` default ALL succinct
+     verification hooks (`evalClaimStark`, `certiWhirF904`, `certiWhirF905`) to **unconditional
+     fail-closed rejection (`fun _ _ _ => false`)**, matching `Ix.Cert.MultiStark.V7PureVerifier`
+     on `Ix 0.7` until Option D2 v2 `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`
+     syncs from `0.6.0-rc1` and is wired in with pinned non-zero inner VK + `transitionStatementDigest`
+     circuit binding! NEVER calls the retired unbound v1 PCS-only `Ix.Cert.V7.WhirEnvelope` /
+     raw `Cryptix.CertiWHIR.verifyMulti` path!
+   - Rejects `vkDigest == Address.zero` fail-closed (`P2-4`).
+   - `.localFuelBounded` is STRICTLY restricted to `.in.<sub...>` inside a local overlay
+     (`isLocalOverlay = true`), unconditionally rejected on bare `.in` and ALL non-`.in.*` zones
+     BEFORE any evaluator is consulted (`P2-6`)!
+2. **Non-Negotiable Ex-Ante Invariants & Deterministic State-Delta Binding (`P1-1`, `P2-2`):**
+   - **Deterministic State Linkage (`P1-1`):** `validateCustomTransition` verifies
+     `oldTrie.rootAddress == evidence.oldState`, deterministically validates and applies `mutations`
+     sequentially to `(oldTrie, oldSubDelegations)` producing `(expectedNewTrie, expectedNewSubs)`,
+     and enforces `expectedNewTrie.rootAddress == evidence.newState`! Passing `mutations := []`
+     with a forged/tampered `newState` unconditionally fails closed!
    - **Ancestor Monotonicity:** No `.custom fnAddr` zone can weaken an ancestor's `SubtreePredicate`
-     (neither in `ctx.inheritedPredicate`, nor in `deleg.covenant.subtreePredicate`, nor in proposed
-     leaf writes or sub-delegations — e.g. `sorry`-tainted theorems under `.mathlib.*` are ALWAYS rejected!).
+     or `maxTtlEpochs` (neither in `ctx.inheritedPredicate`, nor in `deleg.covenant`, nor in
+     proposed leaf writes or sub-delegations — e.g. `sorry`-tainted theorems under `.mathlib.*`
+     are ALWAYS rejected!).
    - **Prefix Confinement:** Every proposed write, unbind, sub-delegation, or revocation stays strictly
-     confined inside the delegated `E8 21` `zonePrefix` (and never mutates anonymous root `.` or leaks
-     `.in.*` globally).
-   - **Governance Protection:** `.custom fnAddr` can NEVER override `.governanceClawback` or `.irrevocable`
-     rules on existing protected sub-delegations!
+     confined inside the delegated `E8 21` `zonePrefix` (never mutates anonymous root `.` or leaks
+     `.in` / `.in.*` globally).
+   - **Governance Protection (`P2-2`):** `.custom fnAddr` can NEVER override `.governanceClawback` or
+     `.irrevocable` rules, interpose a strict-ancestor delegation above a protected child, violate
+     ancestor `maxTtlEpochs` / `deleg.validUntil`, or roll back `policySeq` / move `revokedAtEpoch`
+     forward on sub-delegations!
    - **Parent-Epoch & Parent-Checkpoint Binding:** Unconditionally rejects forged `parentZoneAid`,
      `parentEpoch`, `parentCheckpointAddr`, or `parentForcedQueueRoot` not matching the authoritative
-     parent `EA 07` checkpoint!
+     parent `EA 07` checkpoint! (Callers of standalone `validateCustomTransition` MUST supply a
+     signature-verified authoritative `parentCp`, as `Notary.submitProgrammableCheckpoint` does via
+     DB-verified `parentRow.latestCheckpoint`.)
 3. **Four Built-In Pure-Lean `ZoneTransitionFn` Combinators (ZERO JSON, Binary Witnesses):**
    - `thresholdMultisigFn`: $t$-of-$n$ distinct-signer PQ quorum over domain-separated transition digest.
-   - `timelockGovernanceFn`: 2-phase notice + exact-`Nat` delay grounded in `ctx.parentEpoch`.
+   - `timelockGovernanceFn`: 2-phase notice + exact-`Nat` delay grounded in full `ctx : TransitionCtx`.
    - `proofGatedMergeFn`: 0-sorry `CheckClaim` / `ElabClaimV2` proof-gated `H-CBPT` state merge.
    - `monotoneSubtreeFn`: append-only release registry over `H-CBPT` (forbids overwrite/delete).
 
@@ -52,64 +62,9 @@ namespace IxDE.IxNS
 open Ix
 open Ix.TagRegistry
 open Ix.Crypto.Blake2b512
-open Ix.Cert.V7
 open IxDE.IxNS.Wire
 
-/-! ## 1. Fail-Closed `TransitionProofVerifier` & Real `CertiWHIR` (`F9 04`/`F9 05`) Bound Checker -/
-
-private def wordsToExt5 (ws : Array UInt64) : Cryptix.CertiFRI.P3.GoldilocksExt5 :=
-  ⟨Cryptix.CertiFRI.P3.Goldilocks.ofNat (ws.getD 0 0).toNat,
-   Cryptix.CertiFRI.P3.Goldilocks.ofNat (ws.getD 1 0).toNat,
-   Cryptix.CertiFRI.P3.Goldilocks.ofNat (ws.getD 2 0).toNat,
-   Cryptix.CertiFRI.P3.Goldilocks.ofNat (ws.getD 3 0).toNat,
-   Cryptix.CertiFRI.P3.Goldilocks.ofNat (ws.getD 4 0).toNat⟩
-
-private def prodWhirParamsForPreset (zk : Bool) (preset : WhirEnvelopePreset) :
-    Cryptix.CertiWHIR.WhirParams :=
-  let mode : Cryptix.CertiWHIR.WhirMode := if zk then .zk else .transparent
-  match preset with
-  | .v7J    => Cryptix.CertiWHIR.v7JParams mode
-  | .cdhz25 => Cryptix.CertiWHIR.cdhz25Params mode
-
-/-- Real pure-Lean bound `CertiWHIR` (`F9 04` transparent / `F9 05` ZOOK MSB ZK) envelope verifier:
-    1. Rejects malformed 64-byte `vkDigest` / `statementDigest`.
-    2. Decodes & validates the 141-byte `Ix.Cert.V7.WhirEnvelopeHeader` (strict `< 500 KiB` cap,
-       locked production geometry `logN = 20, numCols = 20, queryPowBits = 28`, mandatory
-       `fixedOuterShape` & `64 B` leaf salt for `F9 05` ZK).
-    3. Enforces exact mode match (`hdr.zk == expectZk`), exact `hdr.innerVkDigest64 == vkDigest`,
-       and exact `hdr.claimDigest64 == statementDigest`.
-    4. Decodes & range-checks all `numCols * 5` Goldilocks `Ext5` target limbs (`< p`).
-    5. Derives the cryptographically bound evaluation point and runs real pure-Lean
-       `Cryptix.CertiWHIR.verifyMulti` — ALWAYS fails closed on ANY invalid, truncated,
-       oversized, mismatched, or tampered proof! -/
-def verifyCertiWhirBoundEnvelope (expectZk : Bool)
-    (vkDigest statementDigest : Address) (envelopeBytes : ByteArray) : Bool :=
-  if vkDigest.hash.size != 64 || statementDigest.hash.size != 64 then
-    false
-  else
-    match WhirEnvelopeHeader.decode envelopeBytes true true with
-    | .error _ => false
-    | .ok hdr =>
-      if hdr.zk != expectZk then
-        false
-      else if hdr.innerVkDigest64.toBytes != vkDigest.hash then
-        false
-      else if hdr.claimDigest64.toBytes != statementDigest.hash then
-        false
-      else
-        match decodeWhirTargetsWords envelopeBytes whirHeaderLen hdr.numCols with
-        | .error _ => false
-        | .ok targetWords =>
-          let params := prodWhirParamsForPreset hdr.zk hdr.preset
-          if hdr.logN != params.logNumRows || hdr.numCols != params.numCols ||
-              hdr.queryPowBits != params.queryPowBits then
-            false
-          else
-            let evalPoint := (deriveWhirEvalPointWords hdr).map wordsToExt5
-            let targets := targetWords.map wordsToExt5
-            let proofOff := whirHeaderLen + hdr.numCols * 40
-            let whirBody := envelopeBytes.extract proofOff envelopeBytes.size
-            Cryptix.CertiWHIR.verifyMulti params evalPoint targets whirBody
+/-! ## 1. Pluggable Fail-Closed `TransitionProofVerifier` (`P0-1`: Zero Unbound PCS Path!) -/
 
 /-- Explicit, pluggable, fail-closed proof verifier interface for programmable `ZoneTransitionFn`
     transitions (`docs/0.7-ixns-plan.md` §6.2). Every hook defaults to strict rejection! -/
@@ -123,18 +78,24 @@ structure TransitionProofVerifier where
 /-- Unconditionally fail-closed verifier rejecting ALL succinct proofs and ALL local executions. -/
 def failClosedTransitionProofVerifier : TransitionProofVerifier := {}
 
-/-- Production default fail-closed `TransitionProofVerifier`:
-    - `certiWhirF904` & `certiWhirF905` run real `verifyCertiWhirBoundEnvelope`
-      (`Ix.Cert.V7.WhirEnvelopeHeader.decode` + `Cryptix.CertiWHIR.verifyMulti`)!
-    - `evalClaimStark` fails closed unless an explicit verified STARK backend hook is supplied.
-    - `evalLocalBounded` fails closed (`none`) unless an explicit `.in.*` local registry is supplied. -/
+/-- Production default fail-closed `TransitionProofVerifier` (`P0-1`):
+    - `verifyEvalClaimStark`, `verifyCertiWhirF904`, and `verifyCertiWhirF905` ALL default to
+      **fail-closed (`fun _ _ _ => false`)**! Once `0.6.0-rc1` Option D2 v2 syncs to `Ix 0.7`,
+      `certiWhirF904` / `certiWhirF905` wire directly to
+      `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` binding both `vkDigest` and
+      `transitionStatementDigest` inside the Hop-4 STARK verifier circuit (NEVER calling the
+      retired unbound v1 PCS-only `Ix.Cert.V7.WhirEnvelope` / raw `Cryptix.CertiWHIR.verifyMulti`!).
+    - `evalLocalBounded` fails closed (`none`) unless an explicit `.in.<sub...>` local registry is supplied.
+    - Explicit callbacks may be injected for future `BoundVerifier` integration and unit tests. -/
 def defaultTransitionProofVerifier
     (evalClaimVerifier : Address → Address → ByteArray → Bool := fun _ _ _ => false)
+    (certiWhirF904Verifier : Address → Address → ByteArray → Bool := fun _ _ _ => false)
+    (certiWhirF905Verifier : Address → Address → ByteArray → Bool := fun _ _ _ => false)
     (localFnRegistry : List (Address × ZoneTransitionFn) := []) :
     TransitionProofVerifier where
   verifyEvalClaimStark := evalClaimVerifier
-  verifyCertiWhirF904  := verifyCertiWhirBoundEnvelope false
-  verifyCertiWhirF905  := verifyCertiWhirBoundEnvelope true
+  verifyCertiWhirF904  := certiWhirF904Verifier
+  verifyCertiWhirF905  := certiWhirF905Verifier
   evalLocalBounded     := fun fnAddr maxFuel ctx oldState newState witness =>
     if maxFuel == 0 then none
     else
@@ -220,9 +181,53 @@ def validateParentBinding (parentCp : EpochCheckpointV1) (expectedZonePrefix : I
       else
         .ok ()
 
+/-- Enforce an exact-`Nat` `maxTtlEpochs` bound on `(validFrom, validUntil)` (immune to `UInt64` wraparound). -/
+def checkMaxTtlBound (maxTtl : UInt64) (validFrom : UInt64) (validUntil : Option UInt64) :
+    Except TransitionError Unit :=
+  match validUntil with
+  | none => .error (.delegationTtlExceedsMax maxTtl 0)
+  | some vu =>
+    if vu.toNat > validFrom.toNat + maxTtl.toNat then
+      .error (.delegationTtlExceedsMax maxTtl vu)
+    else
+      .ok ()
+
+/-- Enforce `maxTtlEpochs` monotonicity on a child covenant (`P2-2`): if an ancestor caps
+    `maxTtlEpochs := some ancMax`, the child's `(validFrom, validUntil)` MUST fit within `ancMax`
+    AND the child's own `maxTtlEpochs` cannot exceed `ancMax` (or be omitted while permitting further
+    sub-delegation). -/
+def checkMaxTtlMonotonic (ancMax : UInt64) (child : IxNSDelegationClaim) :
+    Except TransitionError Unit :=
+  match checkMaxTtlBound ancMax child.validFrom child.validUntil with
+  | .error e => .error e
+  | .ok () =>
+    match child.covenant.maxTtlEpochs with
+    | some cMax =>
+      if cMax > ancMax then .error (.delegationTtlExceedsMax ancMax cMax)
+      else .ok ()
+    | none =>
+      if child.covenant.allowSubDelegation then .error (.delegationTtlExceedsMax ancMax 0)
+      else .ok ()
+
+/-- Enforce EVERY covering ancestor's `maxTtlEpochs` cap on `child` (`P2-2`). -/
+def checkAncestorsMaxTtl (ancestors : List IxNSDelegationClaim) (zonePrefix : IxNsName)
+    (child : IxNSDelegationClaim) : Except TransitionError Unit :=
+  let rec go : List IxNSDelegationClaim → Except TransitionError Unit
+    | [] => .ok ()
+    | anc :: rest =>
+      if anc.prefix_.isPrefixOf zonePrefix then
+        match anc.covenant.maxTtlEpochs with
+        | none => go rest
+        | some ancMax =>
+          match checkMaxTtlMonotonic ancMax child with
+          | .error e => .error e
+          | .ok () => go rest
+      else go rest
+  go ancestors
+
 /-- Validate that EVERY covering ancestor delegation in `ancestors` monotonically subsumes BOTH
-    `ctx.inheritedPredicate` AND `deleg.covenant.subtreePredicate`, and that `ctx.inheritedPredicate`
-    subsumes `deleg.covenant.subtreePredicate`. -/
+    `ctx.inheritedPredicate` AND `deleg.covenant.subtreePredicate`, enforces `maxTtlEpochs`
+    monotonicity (`P2-2`), and that `ctx.inheritedPredicate` subsumes `deleg.covenant.subtreePredicate`. -/
 def validateAncestorMonotonicity (ancestors : List IxNSDelegationClaim)
     (deleg : IxNSDelegationClaim) (ctxPred : SubtreePredicate) : Except TransitionError Unit :=
   let rec go : List IxNSDelegationClaim → Except TransitionError Unit
@@ -237,6 +242,13 @@ def validateAncestorMonotonicity (ancestors : List IxNSDelegationClaim)
           .error (.ancestorPredicateWeakened anc.covenant.subtreePredicate ctxPred)
         else if !anc.covenant.subtreePredicate.subsumes deleg.covenant.subtreePredicate then
           .error (.ancestorPredicateWeakened anc.covenant.subtreePredicate deleg.covenant.subtreePredicate)
+        else if anc.prefix_ != deleg.prefix_ then
+          match anc.covenant.maxTtlEpochs with
+          | none => go rest
+          | some ancMax =>
+            match checkMaxTtlMonotonic ancMax deleg with
+            | .error e => .error e
+            | .ok () => go rest
         else
           go rest
       else
@@ -246,10 +258,12 @@ def validateAncestorMonotonicity (ancestors : List IxNSDelegationClaim)
 /-- Validate that `evidence.proofEnvelope` matches `expectedMode` AND verifies fail-closed under
     `verifier`:
     - `.localFuelBounded maxFuel`: STRICTLY rejected unless `isLocalOverlay && zonePrefix.isLocalIn
-      && evidence.ctx.zonePrefix.isLocalIn`! Enforces `0 < maxFuel`, `fuelUsed ≤ maxFuel`,
-      `Address.b2m16Pure witnessBytes == evidence.witnessHash`, and `evalLocalBounded = some true`!
-    - `.evalClaimStark vk`, `.certiWhirF904 vk`, `.certiWhirF905 vk`: rejects empty/mismatched
-      proof payloads and requires `verifier.verify... vk stmtDigest proofBytes = true`! -/
+      && evidence.ctx.zonePrefix.isLocalIn` (rejecting bare `.in` and ALL non-`.in.*` zones, `P2-6`!).
+      Enforces `0 < maxFuel`, `fuelUsed ≤ maxFuel`, `Address.b2m16Pure witnessBytes == evidence.witnessHash`,
+      and `evalLocalBounded = some true`!
+    - `.evalClaimStark vk`, `.certiWhirF904 vk`, `.certiWhirF905 vk`: rejects malformed or zero
+      `vkDigest` (`P2-4`), rejects empty/mismatched proof payloads, and requires
+      `verifier.verify... vk stmtDigest proofBytes = true`! -/
 def verifyProofModeAndEnvelope (expectedMode : TransitionProofMode)
     (isLocalOverlay : Bool) (zonePrefix : IxNsName)
     (evidence : ZoneTransitionEvidence) (verifier : TransitionProofVerifier) :
@@ -275,7 +289,7 @@ def verifyProofModeAndEnvelope (expectedMode : TransitionProofMode)
             | none       => .error .localEvaluatorUnavailable
       | _ => .error (.proofModeMismatch expectedMode)
   | .evalClaimStark vkDigest =>
-    if vkDigest.hash.size != 64 then
+    if vkDigest.hash.size != 64 || vkDigest == Address.zero then
       .error (.malformedAddress "vkDigest")
     else
       match evidence.proofEnvelope with
@@ -292,7 +306,7 @@ def verifyProofModeAndEnvelope (expectedMode : TransitionProofMode)
               .error (.invalidTransitionProof expectedMode)
       | _ => .error (.proofModeMismatch expectedMode)
   | .certiWhirF904 vkDigest =>
-    if vkDigest.hash.size != 64 then
+    if vkDigest.hash.size != 64 || vkDigest == Address.zero then
       .error (.malformedAddress "vkDigest")
     else
       match evidence.proofEnvelope with
@@ -309,7 +323,7 @@ def verifyProofModeAndEnvelope (expectedMode : TransitionProofMode)
               .error (.invalidTransitionProof expectedMode)
       | _ => .error (.proofModeMismatch expectedMode)
   | .certiWhirF905 vkDigest =>
-    if vkDigest.hash.size != 64 then
+    if vkDigest.hash.size != 64 || vkDigest == Address.zero then
       .error (.malformedAddress "vkDigest")
     else
       match evidence.proofEnvelope with
@@ -363,13 +377,74 @@ def checkNotProtectedSubDelegation (existingSubDelegations : List IxNSDelegation
   | none => .ok ()
   | some d => .error (.protectedGovernanceOverrideBlocked d.prefix_)
 
+/-- Block inserting a strict-ancestor sub-delegation above an existing protected sub-delegation
+    (`.governanceClawback` / `.irrevocable` / non-tombstonable), preventing authority interposition (`P2-2`). -/
+def checkNotStrictAncestorOfProtectedSubDelegation (existingSubDelegations : List IxNSDelegationClaim)
+    (target : NsName) : Except TransitionError Unit :=
+  match existingSubDelegations.find? (fun d =>
+      target.isPrefixOf d.prefix_ && target != d.prefix_ &&
+      (d.covenant.governanceMode.isProtected || !d.covenant.allowLocalTombstone)) with
+  | none => .ok ()
+  | some d => .error (.protectedGovernanceOverrideBlocked d.prefix_)
+
+/-- Validate TTL, `validUntil`, and `maxTtlEpochs` bounds on a proposed sub-delegation `sub`
+    against `deleg` and every covering ancestor in `ancestors` (`P2-2`). -/
+def validateSubDelegationTtlBounds (ancestors : List IxNSDelegationClaim)
+    (deleg sub : IxNSDelegationClaim) : Except TransitionError Unit :=
+  let badRange : Bool := match sub.validUntil with
+    | some vu => decide (vu < sub.validFrom)
+    | none => false
+  if badRange then
+    .error (.delegationTtlExceedsMax 0 sub.validFrom)
+  else
+    let withinParentUntil : Except TransitionError Unit :=
+      match deleg.validUntil with
+      | none => .ok ()
+      | some dVu =>
+        match sub.validUntil with
+        | none => .error (.delegationTtlExceedsMax dVu 0)
+        | some sVu =>
+          if sVu > dVu then .error (.delegationTtlExceedsMax dVu sVu)
+          else .ok ()
+    match withinParentUntil with
+    | .error e => .error e
+    | .ok () =>
+      let withinDelegMax : Except TransitionError Unit :=
+        match deleg.covenant.maxTtlEpochs with
+        | none => .ok ()
+        | some maxTtl => checkMaxTtlMonotonic maxTtl sub
+      match withinDelegMax with
+      | .error e => .error e
+      | .ok () => checkAncestorsMaxTtl ancestors deleg.prefix_ sub
+
+/-- Validate monotonic `policySeq` and `revokedAtEpoch` when updating an existing sub-delegation (`P2-2`). -/
+def validateSubDelegationUpdateMonotonic (existingSubDelegations : List IxNSDelegationClaim)
+    (sub : IxNSDelegationClaim) : Except TransitionError Unit :=
+  match existingSubDelegations.find? (fun d => d.prefix_ == sub.prefix_) with
+  | none => .ok ()
+  | some existing =>
+    if !(sub.policySeq > existing.policySeq) then
+      .error (.delegationAuthError (.policySeqRollback existing.policySeq sub.policySeq))
+    else
+      match existing.revokedAtEpoch with
+      | none => .ok ()
+      | some prevRev =>
+        match sub.revokedAtEpoch with
+        | none => .error (.delegationAuthError (.revocationEpochMovedForward prevRev AUTH_UINT64_MAX))
+        | some newRev =>
+          if newRev > prevRev then
+            .error (.delegationAuthError (.revocationEpochMovedForward prevRev newRev))
+          else .ok ()
+
 /-- Validate one proposed state-delta mutation inside a programmable `.custom` child zone:
     - Enforces strict `E8 21` prefix confinement (`deleg.prefix_.isPrefixOf target`).
-    - Blocks anonymous root `.` mutations and global `.in.*` leakage.
-    - Blocks overriding `.governanceClawback` / `.irrevocable` sub-delegations.
+    - Blocks anonymous root `.` mutations and global `.in` / `.in.*` leakage (`P2-6`).
+    - Blocks overriding `.governanceClawback` / `.irrevocable` sub-delegations AND interposing
+      strict ancestors above protected sub-delegations (`P2-2`).
     - Enforces `verifyClaimKind` AND ancestor/inherited/zone `SubtreePredicate`s on `.bind`.
     - Enforces `allowSubDelegation`, ancestor/inherited/zone `SubtreePredicate` monotonicity,
-      `maxTtlEpochs`, and `.localFuelBounded` restriction on `.setSubDelegation`. -/
+      `sub.validUntil ≤ deleg.validUntil`, ancestor & deleg `maxTtlEpochs`, `policySeq`/`revokedAtEpoch`
+      monotonicity, and `.localFuelBounded` restriction on `.setSubDelegation` & `.revokeSubDelegation` (`P2-2`). -/
 def validateProposedMutation
     (ancestors : List IxNSDelegationClaim)
     (deleg : IxNSDelegationClaim)
@@ -383,7 +458,7 @@ def validateProposedMutation
     .error .anonymousRootMutationBlocked
   else if !deleg.prefix_.isPrefixOf tgt then
     .error (.prefixOutOfScope deleg.prefix_ tgt)
-  else if !isLocalOverlay && tgt.isLocalIn then
+  else if !isLocalOverlay && tgt.isReservedLocal then
     .error (.reservedLocalPrefixGlobal tgt)
   else
     match m with
@@ -424,85 +499,132 @@ def validateProposedMutation
         match checkNotProtectedSubDelegation existingSubDelegations deleg.delegateAid sub.prefix_ with
         | .error e => .error e
         | .ok () =>
-          if !ctxPred.subsumes sub.covenant.subtreePredicate then
-            .error (.ancestorPredicateWeakened ctxPred sub.covenant.subtreePredicate)
-          else if !deleg.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate then
-            .error (.ancestorPredicateWeakened deleg.covenant.subtreePredicate sub.covenant.subtreePredicate)
-          else
-            match checkAncestorsSubsume ancestors deleg.prefix_ sub.covenant.subtreePredicate with
-            | .error e => .error e
-            | .ok () =>
-              match validateTransitionPolicyCovenant isLocalOverlay sub.prefix_ sub.covenant.transitionPolicy with
-              | .error _ => .error (.localProofModeDisallowedOutsideIn sub.prefix_)
+          match checkNotStrictAncestorOfProtectedSubDelegation existingSubDelegations sub.prefix_ with
+          | .error e => .error e
+          | .ok () =>
+            if !ctxPred.subsumes sub.covenant.subtreePredicate then
+              .error (.ancestorPredicateWeakened ctxPred sub.covenant.subtreePredicate)
+            else if !deleg.covenant.subtreePredicate.subsumes sub.covenant.subtreePredicate then
+              .error (.ancestorPredicateWeakened deleg.covenant.subtreePredicate sub.covenant.subtreePredicate)
+            else
+              match checkAncestorsSubsume ancestors deleg.prefix_ sub.covenant.subtreePredicate with
+              | .error e => .error e
               | .ok () =>
-                let badRange : Bool := match sub.validUntil with
-                  | some vu => decide (vu < sub.validFrom)
-                  | none => false
-                if badRange then
-                  .error (.delegationTtlExceedsMax 0 sub.validFrom)
-                else
-                  match deleg.covenant.maxTtlEpochs with
-                  | none => .ok ()
-                  | some maxTtl =>
-                    match sub.validUntil with
-                    | none => .error (.delegationTtlExceedsMax maxTtl 0)
-                    | some vu =>
-                      if vu.toNat > sub.validFrom.toNat + maxTtl.toNat then
-                        .error (.delegationTtlExceedsMax maxTtl vu)
-                      else
-                        .ok ()
-    | .revokeSubDelegation pfx _ _ =>
+                match validateTransitionPolicyCovenant isLocalOverlay sub.prefix_ sub.covenant.transitionPolicy with
+                | .error e => .error (.delegationAuthError e)
+                | .ok () =>
+                  match validateSubDelegationUpdateMonotonic existingSubDelegations sub with
+                  | .error e => .error e
+                  | .ok () => validateSubDelegationTtlBounds ancestors deleg sub
+    | .revokeSubDelegation pfx revEp newSeq =>
       if pfx == deleg.prefix_ then
         .error (.protectedGovernanceOverrideBlocked pfx)
       else
-        checkNotProtectedSubDelegation existingSubDelegations deleg.delegateAid pfx
+        match checkNotProtectedSubDelegation existingSubDelegations deleg.delegateAid pfx with
+        | .error e => .error e
+        | .ok () =>
+          match existingSubDelegations.find? (fun d => d.prefix_ == pfx) with
+          | none => .error (.delegationAuthError (.delegationNotFound pfx))
+          | some existing =>
+            if !(newSeq > existing.policySeq) then
+              .error (.delegationAuthError (.policySeqRollback existing.policySeq newSeq))
+            else
+              match existing.revokedAtEpoch with
+              | some prevRev =>
+                if revEp > prevRev then
+                  .error (.delegationAuthError (.revocationEpochMovedForward prevRev revEp))
+                else .ok ()
+              | none => .ok ()
 
-/-- Validate an entire list of proposed zone mutations in order. -/
-def validateProposedMutations
+/-- Deterministically apply one validated `ProposedZoneMutation` to `(trie, subs)` (`P1-1`),
+    mirroring Gate `G3` `Auth.applySingleOp` bit-for-bit on both `NsTrie` and `delegations`! -/
+def applyProposedMutation (trie : NsTrie) (subs : List IxNSDelegationClaim)
+    (m : ProposedZoneMutation) : Except TransitionError (NsTrie × List IxNSDelegationClaim) :=
+  match m with
+  | .bind nm proofAddr _ =>
+    match trie.insert nm proofAddr with
+    | .ok trie' => .ok (trie', subs)
+    | .error e => .error (.wireEncodingError e)
+  | .unbind nm =>
+    match trie.get nm with
+    | none => .error (.delegationAuthError (.nameNotFound nm))
+    | some _ => .ok (trie.delete nm, subs)
+  | .setSubDelegation sub =>
+    match sub.address with
+    | .error e => .error (.wireEncodingError e)
+    | .ok subAddr =>
+      match trie.insert sub.prefix_ subAddr with
+      | .error e => .error (.wireEncodingError e)
+      | .ok trie' => .ok (trie', sub :: subs.filter (fun d => d.prefix_ != sub.prefix_))
+  | .revokeSubDelegation pfx revEp newSeq =>
+    match subs.find? (fun d => d.prefix_ == pfx) with
+    | none => .error (.delegationAuthError (.delegationNotFound pfx))
+    | some existing =>
+      let updated : IxNSDelegationClaim := {
+        existing with
+        policySeq := newSeq
+        revokedAtEpoch := some revEp
+      }
+      match updated.address with
+      | .error e => .error (.wireEncodingError e)
+      | .ok updAddr =>
+        match trie.insert pfx updAddr with
+        | .error e => .error (.wireEncodingError e)
+        | .ok trie' => .ok (trie', updated :: subs.filter (fun d => d.prefix_ != pfx))
+
+/-- Sequentially validate AND deterministically apply `mutations` to `(curTrie, curSubs)` (`P1-1`),
+    returning `(expectedNewTrie, expectedNewSubs)` bound to every validated mutation! -/
+def validateAndApplyProposedMutations
     (ancestors : List IxNSDelegationClaim)
     (deleg : IxNSDelegationClaim)
-    (existingSubDelegations : List IxNSDelegationClaim)
     (ctxPred : SubtreePredicate)
     (isLocalOverlay : Bool)
-    (verifyClaimKind : ClaimKindVerifier) :
-    List ProposedZoneMutation → Except TransitionError Unit
-  | [] => .ok ()
+    (verifyClaimKind : ClaimKindVerifier)
+    (curTrie : NsTrie)
+    (curSubs : List IxNSDelegationClaim) :
+    List ProposedZoneMutation → Except TransitionError (NsTrie × List IxNSDelegationClaim)
+  | [] => .ok (curTrie, curSubs)
   | m :: rest =>
-    match validateProposedMutation ancestors deleg existingSubDelegations ctxPred isLocalOverlay
+    match validateProposedMutation ancestors deleg curSubs ctxPred isLocalOverlay
         verifyClaimKind m with
     | .error e => .error e
     | .ok () =>
-      validateProposedMutations ancestors deleg existingSubDelegations ctxPred isLocalOverlay
-        verifyClaimKind rest
+      match applyProposedMutation curTrie curSubs m with
+      | .error e => .error e
+      | .ok (nextTrie, nextSubs) =>
+        validateAndApplyProposedMutations ancestors deleg ctxPred isLocalOverlay
+          verifyClaimKind nextTrie nextSubs rest
 
 /-- **Master Fail-Closed Programmable Zone Transition Validator (`docs/0.7-ixns-plan.md` §§1.2, 6.2):**
-    Checks ALL five ex-ante security boundaries in strict fail-closed order:
-    1. Custom policy & `fnAddr` match + 64-byte address widths + active non-revoked delegation at `parentCp.epochSeq`.
+    Checks ALL five ex-ante security boundaries in strict fail-closed order AND deterministically
+    binds `mutations` to `(oldTrie, oldSubDelegations) → (expectedNewTrie, expectedNewSubs)` (`P1-1`):
+    1. Custom policy & `fnAddr` match + non-zero 64-byte widths + active delegation at `parentCp.epochSeq`.
     2. Parent-epoch & parent-checkpoint binding (`parentZoneAid`, `parentEpoch`, `parentCheckpointAddr`,
-       `parentForcedQueueRoot`, `zonePrefix` against authoritative parent `EA 07`).
-    3. State linkage (`evidence.oldState == expectedOldState`).
-    4. Ancestor `SubtreePredicate` monotonicity (`anc ⪯ ctx.inheritedPredicate ⪯ deleg.pred`) AND
-       full per-mutation checks (prefix confinement, `verifyClaimKind`, ancestor/inherited predicates,
-       `.governanceClawback` / `.irrevocable` protection).
-    5. Succinct `EvalClaim` / `CertiWHIR` (`F9 04`/`F9 05`) proof verification (or `.in.*`-only
-       fuel-bounded local execution) via `verifyProofModeAndEnvelope`! -/
+       `parentForcedQueueRoot`, `zonePrefix` against authoritative signature-verified parent `EA 07`).
+    3. `oldState` linkage (`oldTrie.rootAddress == evidence.oldState`).
+    4. Ancestor `SubtreePredicate` + `maxTtlEpochs` monotonicity (`anc ⪯ ctx.inheritedPredicate ⪯ deleg`),
+       sequential validation & deterministic application of `mutations` (`validateAndApplyProposedMutations`),
+       AND `newState` linkage (`expectedNewTrie.rootAddress == evidence.newState` — passing `mutations := []`
+       with a tampered `newState` unconditionally fails closed!).
+    5. Succinct `EvalClaim` / `CertiWHIR` (`F9 04`/`F9 05`) proof verification (fail-closed by default!)
+       or `.in.<sub...>`-only fuel-bounded local execution via `verifyProofModeAndEnvelope`! -/
 def validateCustomTransition
     (parentCp : EpochCheckpointV1)
     (ancestors : List IxNSDelegationClaim)
     (deleg : IxNSDelegationClaim)
-    (existingSubDelegations : List IxNSDelegationClaim)
-    (expectedOldState : Address)
+    (oldTrie : NsTrie)
+    (oldSubDelegations : List IxNSDelegationClaim)
     (evidence : ZoneTransitionEvidence)
     (mutations : List ProposedZoneMutation)
     (isLocalOverlay : Bool)
     (verifier : TransitionProofVerifier)
     (verifyClaimKind : ClaimKindVerifier)
     (forcedQueueOverride? : Option Address := none) :
-    Except TransitionError Unit :=
+    Except TransitionError (NsTrie × List IxNSDelegationClaim) :=
   match deleg.covenant.transitionPolicy with
   | .builtinAuth => .error (.expectedCustomPolicy deleg.prefix_)
   | .custom expectedFnAddr expectedMode =>
-    if evidence.fnAddr.hash.size != 64 then
+    if evidence.fnAddr.hash.size != 64 || evidence.fnAddr == Address.zero then
       .error (.malformedAddress "fnAddr")
     else if evidence.oldState.hash.size != 64 then
       .error (.malformedAddress "oldState")
@@ -521,17 +643,23 @@ def validateCustomTransition
         match validateParentBinding parentCp deleg.prefix_ evidence.ctx forcedQueueOverride? with
         | .error e => .error e
         | .ok () =>
-          if evidence.oldState != expectedOldState then
-            .error (.oldStateMismatch expectedOldState evidence.oldState)
+          if oldTrie.rootAddress != evidence.oldState then
+            .error (.oldStateMismatch oldTrie.rootAddress evidence.oldState)
           else
             match validateAncestorMonotonicity ancestors deleg evidence.ctx.inheritedPredicate with
             | .error e => .error e
             | .ok () =>
-              match validateProposedMutations ancestors deleg existingSubDelegations
-                  evidence.ctx.inheritedPredicate isLocalOverlay verifyClaimKind mutations with
+              match validateAndApplyProposedMutations ancestors deleg evidence.ctx.inheritedPredicate
+                  isLocalOverlay verifyClaimKind oldTrie oldSubDelegations mutations with
               | .error e => .error e
-              | .ok () =>
-                verifyProofModeAndEnvelope expectedMode isLocalOverlay deleg.prefix_ evidence verifier
+              | .ok (expectedNewTrie, expectedNewSubs) =>
+                if expectedNewTrie.rootAddress != evidence.newState then
+                  .error (.newStateMismatch expectedNewTrie.rootAddress evidence.newState)
+                else
+                  match verifyProofModeAndEnvelope expectedMode isLocalOverlay deleg.prefix_
+                      evidence verifier with
+                  | .error e => .error e
+                  | .ok () => .ok (expectedNewTrie, expectedNewSubs)
 
 /-- **Blind `O(1)` Notary / Valus Sequencing Validator (`verifyBlindNotaryTransition`):**
     Verifies a programmable zone transition `(expectedOldState → expectedNewState)` completely
@@ -557,7 +685,7 @@ def verifyBlindNotaryTransition
   match policy with
   | .builtinAuth => .error (.expectedCustomPolicy zonePrefix)
   | .custom expectedFnAddr expectedMode =>
-    if evidence.fnAddr.hash.size != 64 then
+    if evidence.fnAddr.hash.size != 64 || evidence.fnAddr == Address.zero then
       .error (.malformedAddress "fnAddr")
     else if evidence.oldState.hash.size != 64 then
       .error (.malformedAddress "oldState")
@@ -682,32 +810,35 @@ def decode (bytes : ByteArray) : Except String TimelockGovWitness :=
 
 end TimelockGovWitness
 
-/-- Domain-separated notice digest (`DomainTag.ixNsDelegMsg`, sub-tag `0xC6`). -/
+/-- Domain-separated notice digest (`DomainTag.ixNsDelegMsg`, sub-tag `0xC6`) binding
+    `parentZoneAid`, `zonePrefix`, `inheritedPredicate`, `oldState`, `newState`, `proposalDigest`,
+    and `noticeEpoch` (`P2-3`). -/
 def timelockNoticeDigest (parentZoneAid : Address) (zonePrefix : IxNsName)
+    (inheritedPredicate : SubtreePredicate)
     (oldState newState proposalDigest : Address) (noticeEpoch : UInt64) :
     Except String Address := do
   let pzBs ← encAddr64 parentZoneAid
   let pfxBs ← zonePrefix.encodeBytes
+  let predBs ← inheritedPredicate.encodeBytes
   let oldBs ← encAddr64 oldState
   let newBs ← encAddr64 newState
   let propBs ← encAddr64 proposalDigest
   let payload : List UInt8 :=
-    [0xC6] ++ pzBs ++ pfxBs ++ oldBs ++ newBs ++ propBs ++ encU64LE noticeEpoch
+    [0xC6] ++ pzBs ++ pfxBs ++ predBs ++ oldBs ++ newBs ++ propBs ++ encU64LE noticeEpoch
   return digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
 
-/-- Domain-separated execution digest (`DomainTag.ixNsDelegMsg`, sub-tag `0xC7`) binding
-    `ctx.parentEpoch` at execution time. -/
-def timelockExecDigest (parentZoneAid : Address) (zonePrefix : IxNsName)
-    (oldState newState proposalDigest : Address) (noticeEpoch execParentEpoch : UInt64) :
+/-- Domain-separated execution digest (`DomainTag.ixNsDelegMsg`, sub-tag `0xC7`) binding the
+    COMPLETE `TransitionCtx` (`parentZoneAid`, `parentEpoch`, `parentCheckpointAddr`,
+    `parentForcedQueueRoot`, `inheritedPredicate`, `zonePrefix`) at execution time (`P2-3`). -/
+def timelockExecDigest (ctx : TransitionCtx)
+    (oldState newState proposalDigest : Address) (noticeEpoch : UInt64) :
     Except String Address := do
-  let pzBs ← encAddr64 parentZoneAid
-  let pfxBs ← zonePrefix.encodeBytes
+  let ctxBs ← ctx.encodeBytes
   let oldBs ← encAddr64 oldState
   let newBs ← encAddr64 newState
   let propBs ← encAddr64 proposalDigest
   let payload : List UInt8 :=
-    [0xC7] ++ pzBs ++ pfxBs ++ oldBs ++ newBs ++ propBs ++
-      encU64LE noticeEpoch ++ encU64LE execParentEpoch
+    [0xC7] ++ ctxBs ++ oldBs ++ newBs ++ propBs ++ encU64LE noticeEpoch
   return digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
 
 /-- Content-addressed `64 B` `B2M16` `fnAddr` for a `timelockGovernanceFn` policy instance. -/
@@ -722,7 +853,11 @@ def timelockGovernanceFnAddr (minDelayEpochs : UInt64) (governanceQuorumAid : Ad
     - Enforces exact unbounded `Nat` timelock delay (`ctx.parentEpoch.toNat ≥ noticeEpoch.toNat + minDelayEpochs.toNat`),
       immune to `UInt64` wraparound!
     - Requires sovereign hash-only (`F9 20`/`F9 21`) signatures from `governanceQuorumAid` on
-      BOTH the initial notice AND the mature execution at `ctx.parentEpoch`! -/
+      BOTH the notice (binding `inheritedPredicate`) AND execution (binding the COMPLETE `ctx`,
+      including `parentEpoch`, `parentCheckpointAddr`, `parentForcedQueueRoot`, `inheritedPredicate`, `P2-3`).
+    - Note: stateless `noticeEpoch` verification trusts the cold `governanceQuorumAid` not to
+      backdate its own notice; for on-chain notice anchoring against a compromised quorum key,
+      pair with a parent-checkpoint inclusion witness for `noticeEpoch`. -/
 def timelockGovernanceFn (minDelayEpochs : UInt64) (governanceQuorumAid : Address)
     (verifyPq : PqSigVerifier) : ZoneTransitionFn :=
   fun ctx oldState newState witnessBytes =>
@@ -737,8 +872,9 @@ def timelockGovernanceFn (minDelayEpochs : UInt64) (governanceQuorumAid : Addres
               w.execSig.signerKeyAddr != governanceQuorumAid then
         false
       else
-        match timelockNoticeDigest ctx.parentZoneAid ctx.zonePrefix oldState newState w.proposalDigest w.noticeEpoch,
-              timelockExecDigest ctx.parentZoneAid ctx.zonePrefix oldState newState w.proposalDigest w.noticeEpoch ctx.parentEpoch with
+        match timelockNoticeDigest ctx.parentZoneAid ctx.zonePrefix ctx.inheritedPredicate
+                oldState newState w.proposalDigest w.noticeEpoch,
+              timelockExecDigest ctx oldState newState w.proposalDigest w.noticeEpoch with
         | .ok nDig, .ok eDig =>
           verifyPq w.noticeSig.alg governanceQuorumAid nDig w.noticeSig.sigBytes &&
           verifyPq w.execSig.alg governanceQuorumAid eDig w.execSig.sigBytes

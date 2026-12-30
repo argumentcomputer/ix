@@ -215,6 +215,9 @@ structure ZoneSnapshot where
 
 namespace ZoneSnapshot
 
+/-- Canonical 512-bit `H-CBPT` state root commitment of this `ZoneSnapshot`. -/
+def stateRoot (snap : ZoneSnapshot) : Address := snap.trie.rootAddress
+
 def fromZoneState (st : ZoneState) (rootProofAddr : Address) : ZoneSnapshot :=
   { zoneAid := st.auth.aid
     epochSeq := st.epochSeq
@@ -364,8 +367,8 @@ def resolveName (ctx : ResolverContext) (name : NsName) (maxHops : Nat := 16) :
       delegationHops := 0
     }
 
-  -- Step 1: Protocol-reserved `.in.*` resolves STRICTLY in local overlay (never hits global root!)
-  if name.isLocalIn then
+  -- Step 1: Protocol-reserved `.in` / `.in.*` resolves STRICTLY in local overlay (never hits global root!)
+  if name.isReservedLocal then
     match ctx.localOverlay.lookup name with
     | some (.bind addr) =>
       return {
@@ -544,7 +547,8 @@ def strictestCoveringPredicate (delegations : List IxNSDelegationClaim) (target 
 
 /-- Derive the authoritative `TransitionCtx` for a delegated child zone `deleg` directly from
     its parent `ZoneSnapshot` and verified parent `EA 07` checkpoint (`parentCp`).
-    Automatically inherits the strictest covering ancestor `SubtreePredicate`! -/
+    Verifies `deleg ∈ parentSnap.delegations` (`P2-7`) and inherits the strictest covering
+    ancestor `SubtreePredicate`! -/
 def deriveChildTransitionCtx (parentSnap : ZoneSnapshot) (parentCp : EpochCheckpointV1)
     (deleg : IxNSDelegationClaim) (forcedQueueOverride? : Option Address := none) :
     Except String TransitionCtx := do
@@ -554,14 +558,23 @@ def deriveChildTransitionCtx (parentSnap : ZoneSnapshot) (parentCp : EpochCheckp
     throw "deriveChildTransitionCtx: deleg.parentAid mismatches parentSnap.zoneAid"
   if parentSnap.epochSeq != parentCp.epochSeq then
     throw "deriveChildTransitionCtx: parentSnap.epochSeq mismatches parentCp.epochSeq"
+  if !parentSnap.delegations.contains deleg then
+    throw "deriveChildTransitionCtx: deleg is not present in parentSnap.delegations"
   let inheritedPred ← strictestCoveringPredicate parentSnap.delegations deleg.prefix_
     deleg.covenant.subtreePredicate
   TransitionCtx.fromParentCheckpoint parentCp inheritedPred deleg.prefix_ forcedQueueOverride?
 
 /-- Verify a programmable `.custom` child `ZoneSnapshot` advance (`oldChildSnap → newChildSnap`)
-    against its parent snapshot, parent `EA 07` checkpoint, `ZoneTransitionEvidence`, and proposed
-    mutations, fail-closed on ANY ancestor-predicate weakening, prefix escape, forged `parentEpoch`,
-    governance override, or invalid proof! -/
+    against its parent snapshot, signature-verified authoritative parent `EA 07` checkpoint,
+    `ZoneTransitionEvidence`, and `mutations` (`P1-1` & `P2-7`):
+    1. Asserts `parentSnap.zoneAid == parentCp.zoneAid`, `parentSnap.epochSeq == parentCp.epochSeq`,
+       and `deleg ∈ parentSnap.delegations` (`P2-7`).
+    2. Asserts child `zoneAid == deleg.delegateAid`, strict epoch advance `newChildSnap.epochSeq > oldChildSnap.epochSeq`,
+       and `oldChildSnap.stateRoot == evidence.oldState`.
+    3. Deterministically validates AND applies `mutations` to `(oldChildSnap.trie, oldChildSnap.delegations)`
+       via `validateCustomTransition` to compute `expectedNewSnap`.
+    4. Asserts `newChildSnap == expectedNewSnap` AND `expectedNewSnap.stateRoot == evidence.newState`
+       (so passing `mutations := []` with a tampered `newChildSnap` ALWAYS fails closed, `P1-1`!). -/
 def verifyDelegatedZoneTransition
     (parentSnap : ZoneSnapshot)
     (parentCp : EpochCheckpointV1)
@@ -573,17 +586,43 @@ def verifyDelegatedZoneTransition
     (verifier : TransitionProofVerifier)
     (verifyClaimKind : ClaimKindVerifier)
     (forcedQueueOverride? : Option Address := none) :
-    Except TransitionError Unit := do
+    Except TransitionError Unit :=
   if parentSnap.zoneAid != parentCp.zoneAid then
-    throw (.forgedParentZoneAid parentSnap.zoneAid parentCp.zoneAid)
-  if oldChildSnap.zoneAid != deleg.delegateAid then
-    throw (.forgedParentZoneAid deleg.delegateAid oldChildSnap.zoneAid)
-  if newChildSnap.zoneAid != deleg.delegateAid then
-    throw (.forgedParentZoneAid deleg.delegateAid newChildSnap.zoneAid)
-  if newChildSnap.trie.rootAddress != evidence.newState then
-    throw (.newStateMismatch newChildSnap.trie.rootAddress evidence.newState)
-  validateCustomTransition parentCp parentSnap.delegations deleg oldChildSnap.delegations
-    oldChildSnap.trie.rootAddress evidence mutations isLocalOverlay verifier verifyClaimKind
-    forcedQueueOverride?
+    .error (.forgedParentZoneAid parentSnap.zoneAid parentCp.zoneAid)
+  else if parentSnap.epochSeq != parentCp.epochSeq then
+    .error (.forgedParentEpoch parentCp.epochSeq parentSnap.epochSeq)
+  else if !parentSnap.delegations.contains deleg then
+    .error (.delegationAuthError (.delegationNotFound deleg.prefix_))
+  else if oldChildSnap.zoneAid != deleg.delegateAid then
+    .error (.forgedParentZoneAid deleg.delegateAid oldChildSnap.zoneAid)
+  else if newChildSnap.zoneAid != deleg.delegateAid then
+    .error (.forgedParentZoneAid deleg.delegateAid newChildSnap.zoneAid)
+  else if newChildSnap.epochSeq ≤ oldChildSnap.epochSeq then
+    .error (.delegationAuthError (.epochSeqMismatch (oldChildSnap.epochSeq + 1) newChildSnap.epochSeq))
+  else if newChildSnap.rootProofAddr.hash.size != 64 then
+    .error (.malformedAddress "rootProofAddr")
+  else if oldChildSnap.stateRoot != evidence.oldState then
+    .error (.oldStateMismatch oldChildSnap.stateRoot evidence.oldState)
+  else
+    match validateCustomTransition parentCp parentSnap.delegations deleg
+        oldChildSnap.trie oldChildSnap.delegations evidence mutations
+        isLocalOverlay verifier verifyClaimKind forcedQueueOverride? with
+    | .error e => .error e
+    | .ok (expectedNewTrie, expectedNewSubs) =>
+      let expectedNewSnap : ZoneSnapshot := {
+        oldChildSnap with
+        epochSeq := newChildSnap.epochSeq
+        rootProofAddr := newChildSnap.rootProofAddr
+        trie := expectedNewTrie
+        delegations := expectedNewSubs
+      }
+      if newChildSnap != expectedNewSnap then
+        .error (.newStateMismatch expectedNewSnap.stateRoot newChildSnap.stateRoot)
+      else if expectedNewSnap.stateRoot != evidence.newState then
+        .error (.newStateMismatch expectedNewSnap.stateRoot evidence.newState)
+      else if newChildSnap.stateRoot != evidence.newState then
+        .error (.newStateMismatch expectedNewSnap.stateRoot newChildSnap.stateRoot)
+      else
+        .ok ()
 
 end IxDE.IxNS

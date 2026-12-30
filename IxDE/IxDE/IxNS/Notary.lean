@@ -193,10 +193,26 @@ def findRow? (st : NotaryState) (zoneAid : Address) : Option NotaryRow :=
 def findZonePolicy? (st : NotaryState) (zoneAid : Address) : Option ProgrammableZoneBinding :=
   st.zonePolicies.find? (fun p => p.zoneAid == zoneAid)
 
+/-- Detect any parent-zone cycle (including self-cycles `A → A` and multi-hop cycles `A → B → A`)
+    starting at `startZone` across `policies` (`P2-5`). -/
+def hasParentPolicyCycle (policies : List ProgrammableZoneBinding) (startZone : Address) : Bool :=
+  let rec go (fuel : Nat) (cur : Address) (visited : List Address) : Bool :=
+    match fuel with
+    | 0 => true
+    | fuel' + 1 =>
+      match policies.find? (fun p => p.zoneAid == cur) with
+      | none => false
+      | some pol =>
+        if visited.contains pol.parentZoneAid then true
+        else go fuel' pol.parentZoneAid (pol.parentZoneAid :: visited)
+  go (policies.length + 1) startZone [startZone]
+
 /-- Register a Phase-2 programmable zone policy binding on this blind notary (fail-closed):
-    - `zoneAid` MUST already be registered in `authorizedZones` and have no existing policy.
-    - `parentZoneAid` MUST be a well-formed 64-byte `Address`.
-    - Rejects `.localFuelBounded` outside `.in.*` / `!isLocalOverlay` via `validateTransitionPolicyCovenant`! -/
+    - `zoneAid` AND `parentZoneAid` MUST already be registered in `authorizedZones` (`P2-5`).
+    - Rejects duplicate policies, `.in.*` / `isLocalOverlay := true` policies on a shared team
+      notary, anonymous `.`, and ANY parent-zone cycle (self-cycle or multi-hop cycle, `P2-5`)!
+    - Validates `transitionPolicy` via `validateTransitionPolicyCovenant` (rejecting `.localFuelBounded`,
+      zero `fnAddr`, and zero `vkDigest`)! -/
 def registerProgrammableZone (st : NotaryState) (binding : ProgrammableZoneBinding) :
     Except String NotaryState := do
   if (st.findAuthorizedZone? binding.zoneAid).isNone then
@@ -205,16 +221,23 @@ def registerProgrammableZone (st : NotaryState) (binding : ProgrammableZoneBindi
     throw "notary registerProgrammableZone: policy already registered for zoneAid"
   if binding.parentZoneAid.hash.size != 64 then
     throw s!"notary registerProgrammableZone: malformed parentZoneAid width {binding.parentZoneAid.hash.size}"
+  if (st.findAuthorizedZone? binding.parentZoneAid).isNone then
+    throw "notary registerProgrammableZone: parentZoneAid is not registered in authorizedZones"
   if binding.parentZoneAid == binding.zoneAid then
     throw "notary registerProgrammableZone: parentZoneAid cannot equal zoneAid (self-cycle rejected)"
+  if binding.isLocalOverlay then
+    throw "notary registerProgrammableZone: team notary rejects isLocalOverlay = true policies"
   if binding.zonePrefix.isAnonymous then
     throw "notary registerProgrammableZone: programmable child zonePrefix cannot be anonymous root `.`"
-  if !binding.isLocalOverlay && binding.zonePrefix.isLocalIn then
-    throw "notary registerProgrammableZone: .in.* zone requires isLocalOverlay = true"
+  if binding.zonePrefix.isReservedLocal then
+    throw "notary registerProgrammableZone: team notary rejects reserved .in/.in.* local zonePrefix"
   match validateTransitionPolicyCovenant binding.isLocalOverlay binding.zonePrefix binding.transitionPolicy with
   | .error e => throw s!"notary registerProgrammableZone: invalid transitionPolicy: {repr e}"
   | .ok () => pure ()
-  return { st with zonePolicies := binding :: st.zonePolicies }
+  let newPolicies := binding :: st.zonePolicies
+  if hasParentPolicyCycle newPolicies binding.zoneAid then
+    throw "notary registerProgrammableZone: parentZoneAid creates a cycle in zonePolicies"
+  return { st with zonePolicies := newPolicies }
 
 /-- Derive the authoritative `TransitionCtx` for a registered programmable child zone directly
     from its parent zone's latest notarized `EA 07` row (stamping monotonic `parentEpoch` and
@@ -567,7 +590,7 @@ def decodeCanonical (bytes : ByteArray) (verifyPq? : Option PqSigVerifier := non
         throw "notaryState: row checkpoint PQ signature verification failed on DB load"
     | _ =>
       throw "notaryState: row checkpoint finality must be singleNotary"
-  -- Validate Phase-2 `zonePolicies` cross-checks (no duplicates, authorized zone, valid transitionPolicy)
+  -- Validate Phase-2 `zonePolicies` cross-checks (no duplicates, authorized zones, acyclic, valid policy)
   let mut seenPols : List Address := []
   for zb in st.zonePolicies do
     if seenPols.contains zb.zoneAid then
@@ -575,12 +598,18 @@ def decodeCanonical (bytes : ByteArray) (verifyPq? : Option PqSigVerifier := non
     seenPols := zb.zoneAid :: seenPols
     if !seenAuth.contains zb.zoneAid then
       throw "notaryState: zonePolicy zoneAid is not registered in authorizedZones"
+    if !seenAuth.contains zb.parentZoneAid then
+      throw "notaryState: zonePolicy parentZoneAid is not registered in authorizedZones"
     if zb.parentZoneAid == zb.zoneAid then
       throw "notaryState: zonePolicy parentZoneAid cannot equal zoneAid"
+    if zb.isLocalOverlay then
+      throw "notaryState: team notary DB rejects isLocalOverlay = true zonePolicy"
     if zb.zonePrefix.isAnonymous then
       throw "notaryState: zonePolicy zonePrefix cannot be anonymous root `.`"
-    if !zb.isLocalOverlay && zb.zonePrefix.isLocalIn then
-      throw "notaryState: .in.* zonePolicy requires isLocalOverlay = true"
+    if zb.zonePrefix.isReservedLocal then
+      throw "notaryState: team notary DB rejects reserved .in/.in.* local zonePolicy"
+    if hasParentPolicyCycle st.zonePolicies zb.zoneAid then
+      throw "notaryState: parentZoneAid cycle detected in zonePolicies"
     match validateTransitionPolicyCovenant zb.isLocalOverlay zb.zonePrefix zb.transitionPolicy with
     | .error e => throw s!"notaryState: invalid zonePolicy transitionPolicy: {repr e}"
     | .ok () => pure ()
@@ -1038,7 +1067,7 @@ def runNotaryCli (args : List String) : IO UInt32 := do
     match ← loadNotaryState (System.FilePath.mk dbStr) with
     | .error e => IO.eprintln s!"ixde-notary status error: {e}"; return 1
     | .ok st =>
-      IO.println s!"notaryAid={hexOfAddr st.notaryAid} alg={repr st.notaryAlg} authorizedZones={st.authorizedZones.length} rows={st.rows.length}"
+      IO.println s!"notaryAid={hexOfAddr st.notaryAid} alg={repr st.notaryAlg} authorizedZones={st.authorizedZones.length} zonePolicies={st.zonePolicies.length} rows={st.rows.length}"
       for r in st.rows do
         IO.println s!"  zone={hexOfAddr r.zoneAid} epochSeq={r.latestEpochSeq} stateRoot={hexOfAddr r.latestCheckpoint.stateRoot}"
       return 0

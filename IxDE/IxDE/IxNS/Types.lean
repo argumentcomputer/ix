@@ -504,9 +504,9 @@ def stripMagicPrefix (pfx bs : List UInt8) : Option (List UInt8) :=
 /-- Verification mode for a programmable `.custom` `ZoneTransitionFn` (`docs/0.7-ixns-plan.md` §6.2):
     - `evalClaimStark vkDigest`: succinct `EvalClaim` / Pure Protocol `v7` STARK bound to `vkDigest`
     - `certiWhirF904 vkDigest`: succinct `< 500 KiB` transparent `CertiWHIR` (`F9 04 00 06`)
-    - `certiWhirF905 vkDigest`: succinct `< 500 KiB` hiding ZOOK MSB `CertiWHIR` (`F9 05 00 06`)
-    - `localFuelBounded maxFuel`: bounded local execution STRICTLY scoped to `.in.*` local overlay
-      (unconditionally rejected on ALL non-`.in.*` zones!) -/
+    - `certiWhirF905 vkDigest`: succinct `< 560 KiB` hiding ZOOK MSB `CertiWHIR` (`F9 05 00 06`)
+    - `localFuelBounded maxFuel`: bounded local execution STRICTLY scoped to `.in.<sub...>` local
+      overlay (unconditionally rejected on bare `.in` and ALL non-`.in.*` zones!) -/
 inductive TransitionProofMode where
   | evalClaimStark   (vkDigest : Address)
   | certiWhirF904    (vkDigest : Address)

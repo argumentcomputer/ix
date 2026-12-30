@@ -565,8 +565,16 @@ def stripPrefix? (pre full : NsName) : Option NsName :=
     | a :: as, b :: bs => if a == b then go as bs else none
   (go pre.segs full.segs).map NsName.mk
 
-/-- True iff `n` lies inside the protocol-reserved local sentinel `.in.*` (unallocatable globally!). -/
+/-- True iff `n` is a strict child inside the protocol-reserved local sentinel `.in.<sub...>`
+    (rejecting bare `.in` itself; `P2-6`). Used to scope `.localFuelBounded` strictly to `.in.*`! -/
 def isLocalIn (n : NsName) : Bool :=
+  match n.segs with
+  | .str "in" :: _ :: _ => true
+  | _ => false
+
+/-- True iff `n` is bare `.in` or any descendant `.in.*` (protocol-reserved local sentinel,
+    unallocatable on any global zone!). -/
+def isReservedLocal (n : NsName) : Bool :=
   match n.segs with
   | .str "in" :: _ => true
   | _ => false
@@ -638,7 +646,7 @@ def rootDigest (t : NsTrie) : Digest64 := Ix.Crypto.Hcbpt512.root t.trie
 /-- 64-byte `B2M16`-width `H-CBPT` root `Address`. -/
 def rootAddress (t : NsTrie) : Address := digestToAddress t.rootDigest
 
-private def insertBindingSorted (nm : NsName) (addr : Address) :
+def insertBindingSorted (nm : NsName) (addr : Address) :
     List (NsName × Address) → List (NsName × Address)
   | [] => [(nm, addr)]
   | (k, v) :: rest =>
@@ -646,7 +654,7 @@ private def insertBindingSorted (nm : NsName) (addr : Address) :
     else if NsName.lt nm k then (nm, addr) :: (k, v) :: rest
     else (k, v) :: insertBindingSorted nm addr rest
 
-private def deleteBindingSorted (nm : NsName) :
+def deleteBindingSorted (nm : NsName) :
     List (NsName × Address) → List (NsName × Address)
   | [] => []
   | (k, v) :: rest =>

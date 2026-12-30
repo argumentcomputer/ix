@@ -508,28 +508,29 @@ def checkProtectedStrictAncestorDelegation (st : ZoneState) (target : NsName) :
 
 /-- Fail-closed validation of `DelegationCovenant.transitionPolicy` (`docs/0.7-ixns-plan.md` §6.2):
     - `.builtinAuth` is always valid on any zone.
-    - `.custom fnAddr proofMode` requires 64-byte `fnAddr`, 64-byte succinct `vkDigest`, and
-      STRICTLY restricts `.localFuelBounded maxFuel` to `.in.*` inside a local overlay with
-      `0 < maxFuel < 2^64` (unconditionally rejected on ALL non-`.in.*` zones!). -/
+    - `.custom fnAddr proofMode` requires non-zero 64-byte `fnAddr`, non-zero 64-byte succinct
+      `vkDigest` (`P2-4`), and STRICTLY restricts `.localFuelBounded maxFuel` to `.in.<sub...>`
+      inside a local overlay with `0 < maxFuel < 2^64` (unconditionally rejected on bare `.in`
+      and ALL non-`.in.*` zones, `P2-6`!). -/
 def validateTransitionPolicyCovenant (isLocalOverlay : Bool) (prefix_ : NsName)
     (policy : TransitionPolicy) : Except AuthError Unit :=
   match policy with
   | .builtinAuth => .ok ()
   | .custom fnAddr mode =>
-    if fnAddr.hash.size != 64 then
-      .error (.invalidCovenant "custom transitionPolicy fnAddr must be 64 bytes")
+    if fnAddr.hash.size != 64 || fnAddr == Address.zero then
+      .error (.invalidCovenant "custom transitionPolicy fnAddr must be non-zero 64 bytes")
     else
       match mode with
       | .localFuelBounded maxFuel =>
         if !isLocalOverlay || !prefix_.isLocalIn then
-          .error (.invalidCovenant "localFuelBounded proofMode strictly restricted to .in.* local overlay")
+          .error (.invalidCovenant "localFuelBounded proofMode strictly restricted to .in.<sub...> local overlay")
         else if maxFuel == 0 || maxFuel ≥ UInt64.size then
           .error (.invalidCovenant "localFuelBounded maxFuel must satisfy 0 < maxFuel < 2^64")
         else
           .ok ()
       | .evalClaimStark vk | .certiWhirF904 vk | .certiWhirF905 vk =>
-        if vk.hash.size != 64 then
-          .error (.invalidCovenant "custom transitionPolicy vkDigest must be 64 bytes")
+        if vk.hash.size != 64 || vk == Address.zero then
+          .error (.invalidCovenant "custom transitionPolicy vkDigest must be non-zero 64 bytes")
         else
           .ok ()
 
@@ -570,7 +571,7 @@ def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
   | .bind name proofAddr claimKind =>
     if name.isAnonymous then
       throw .anonymousRootMutationBlocked
-    if !st.isLocalOverlay && name.isLocalIn then
+    if !st.isLocalOverlay && name.isReservedLocal then
       throw (.reservedLocalPrefixGlobal name)
     checkProtectedChildWrite st name
     validateCoveringDelegationWrites st name effectiveEpoch false
@@ -587,7 +588,7 @@ def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
   | .unbind name =>
     if name.isAnonymous then
       throw .anonymousRootMutationBlocked
-    if !st.isLocalOverlay && name.isLocalIn then
+    if !st.isLocalOverlay && name.isReservedLocal then
       throw (.reservedLocalPrefixGlobal name)
     if st.isProtectedTarget name then
       throw (.protectedTombstoneBlocked name)
@@ -603,7 +604,7 @@ def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
       throw .anonymousRootMutationBlocked
     if !allowedPrefix.isPrefixOf newName then
       throw (.prefixOutOfScope allowedPrefix newName)
-    if !st.isLocalOverlay && (oldName.isLocalIn || newName.isLocalIn) then
+    if !st.isLocalOverlay && (oldName.isReservedLocal || newName.isReservedLocal) then
       throw (.reservedLocalPrefixGlobal newName)
     if st.isProtectedTarget oldName then
       throw (.protectedTombstoneBlocked oldName)
@@ -635,7 +636,7 @@ def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
     if let some vu := claim.validUntil then
       if vu < claim.validFrom then
         throw (.invalidCovenant "delegation validUntil cannot precede validFrom")
-    if !st.isLocalOverlay && claim.prefix_.isLocalIn then
+    if !st.isLocalOverlay && claim.prefix_.isReservedLocal then
       throw (.reservedLocalPrefixGlobal claim.prefix_)
     -- P1-1: Block shadowing a strict ancestor protected delegation (`.irrevocable` / `.governanceClawback`)
     -- owned by another `delegateAid` via a longer-prefix sub-delegation (e.g. `.google.evil`)!
