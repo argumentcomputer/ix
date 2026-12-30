@@ -523,6 +523,19 @@ def hMetaSat64 : UInt64 := 65535
 @[inline] def hMaxU64 (a b : UInt64) : UInt64 :=
   if Nat.ble a.toUInt32.toNat b.toUInt32.toNat then b else a
 
+/-- Unboxed `UInt32` comparison behind `@[csimp] hMaxU64_eq_fast` (eliminates `UInt32.toNat` + `Nat.ble`
+in Lean C while keeping kernel terms `IxCC`-compatible). -/
+@[inline] def hMaxU64Fast (a b : UInt64) : UInt64 :=
+  if a.toUInt32 <= b.toUInt32 then b else a
+
+@[csimp] theorem hMaxU64_eq_fast : @hMaxU64 = @hMaxU64Fast := by
+  funext a b
+  unfold hMaxU64 hMaxU64Fast
+  have h : Nat.ble a.toUInt32.toNat b.toUInt32.toNat = decide (a.toUInt32 ≤ b.toUInt32) := by
+    rw [Bool.eq_iff_iff, Nat.ble_eq, decide_eq_true_eq, UInt32.le_iff_toNat_le]
+  rw [h]
+  by_cases hc : a.toUInt32 ≤ b.toUInt32 <;> simp [hc]
+
 /-- Saturating 10-bit tree size clamp (`0..1023`) in 1 bitwise instruction (zero `.toNat`). -/
 @[inline] def hSat10 (s : UInt64) : UInt64 :=
   if (s &&& (0xFC00 : UInt64)) != (0 : UInt64) then (1023 : UInt64) else s
@@ -556,17 +569,24 @@ def hMetaSat64 : UInt64 := 65535
 @[inline] def hShouldInternMeta (m : UInt64) : Bool :=
   (m &&& (0x0FC0000000000000 : UInt64)) != (0 : UInt64)
 
-/-- Merge metadata words of two children (`.app f a`). -/
+/-- Merge metadata words of two children (`.app f a`).
+Fast path handles closed / one-side-closed / equal-bounds pairs in 3 bitwise ops
+with zero `hMaxU64` calls, and merges all 4 boolean flags (`hasLet`, `hasLetProj`,
+`hasBLP`, `hasLit`) in a single bitwise OR+AND. -/
 @[inline] def hMergeMetaBin (m1 m2 : UInt64) : UInt64 :=
-  hPackMeta
-    (hMaxU64 (hMetaBVarRaw m1) (hMetaBVarRaw m2))
-    (hMaxU64 (hMetaFVarRaw m1) (hMetaFVarRaw m2))
-    (hMaxU64 (hMetaMaxLPRaw m1) (hMetaMaxLPRaw m2))
-    (hMetaHasLet m1 || hMetaHasLet m2)
-    (hMetaHasLetProj m1 || hMetaHasLetProj m2)
-    (hSat10 ((1 : UInt64) + hMetaSizeRaw m1 + hMetaSizeRaw m2))
-    (hMetaHasBLP m1 || hMetaHasBLP m2)
-    (hMetaHasLit m1 || hMetaHasLit m2)
+  let loMask : UInt64 := 0x0000FFFFFFFFFFFF
+  let lo1 := m1 &&& loMask
+  let lo2 := m2 &&& loMask
+  let lo :=
+    if lo1 == (0 : UInt64) then lo2
+    else if lo2 == (0 : UInt64) || lo1 == lo2 then lo1
+    else
+      (hMaxU64 (hMetaBVarRaw m1) (hMetaBVarRaw m2)) |||
+      ((hMaxU64 (hMetaFVarRaw m1) (hMetaFVarRaw m2)) <<< (16 : UInt64)) |||
+      ((hMaxU64 (hMetaMaxLPRaw m1) (hMetaMaxLPRaw m2)) <<< (32 : UInt64))
+  let flags := (m1 ||| m2) &&& (0x3003000000000000 : UInt64)
+  let sz := hSat10 ((1 : UInt64) + hMetaSizeRaw m1 + hMetaSizeRaw m2)
+  lo ||| flags ||| ((sz &&& (1023 : UInt64)) <<< (50 : UInt64))
 
 /-- Merge metadata words for a binder (`ty`, `body`, `bm.pw`). -/
 @[inline] def hMergeMetaBinder (mt mb : UInt64) (pwLP : UInt64) : UInt64 :=
@@ -906,121 +926,960 @@ private theorem hexprEqFO_refl_nt {md : Mode} (e : HExpr md) : hexprEqFO e e = t
     cases l <;> simp [hexprEqFO, litEqArr, ntStringEqArr_eq_decide, Nat.beq_refl]
   | proj h _ s i sub ih => simp [hexprEqFO, Nat.beq_refl, ntKeyEqArr_eq_decide, ih]
 
-/-- Recursive pointer-short-circuiting `HExpr .anon` equality (1-instruction `withPtrEq` at EVERY
-DAG node, installed IMMEDIATELY after `hexprEqFO` so EVERY cache in `NativeTypes.lean` gets it!). -/
-def hexprEqPtrAnonAux (a b : HExpr .anon) : { r : Bool // r = hexprEqFO a b } :=
-  match ha : a with
+theorem ntLevelListEqFO_eq_decide : ∀ (xs ys : List Level), levelListEqFO xs ys = decide (xs = ys)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | x :: xs, y :: ys => by
+    simp only [levelListEqFO, ntLevelEqFO_eq_decide, ntLevelListEqFO_eq_decide xs ys]
+    by_cases h1 : x = y <;> by_cases h2 : xs = ys <;> simp [h1, h2]
+
+theorem ntLetMetaEqFO_eq_decide (a b : LetMeta) : letMetaEqFO a b = decide (a = b) := by
+  cases a with | mk na da => cases b with | mk nb db =>
+    have hdisp : da = db := Subsingleton.elim da db
+    subst hdisp
+    cases na <;> cases nb <;> simp [letMetaEqFO, boolEqFO]
+
+theorem ntLitEqArr_eq_decide (a b : Literal) : litEqArr a b = decide (a = b) := by
+  cases a <;> cases b <;> simp [litEqArr, ntNatBeq_eq_decide, ntStringEqArr_eq_decide]
+
+theorem hexprEqFO_hash_eq {md : Mode} {a b : HExpr md}
+    (h : hexprEqFO a b = true) : a.hash = b.hash := by
+  cases a <;> cases b <;>
+    simp only [hexprEqFO, HExpr.hash, Bool.and_eq_true, ntNatBeq_eq_decide,
+      decide_eq_true_eq, UInt64.toNat_inj] at h ⊢
+  all_goals first | exact False.elim (Bool.noConfusion h) | exact h.1 | exact h.1.1 | exact h.1.1.1 | exact h.1.1.1.1
+
+theorem hexprEqFO_symm_nt {md : Mode} :
+    ∀ {a b : HExpr md}, hexprEqFO a b = true → hexprEqFO b a = true
+  | .bvar h₁ _ i₁, b, h => by
+    cases b with
+    | bvar h₂ _ i₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨h.1.symm, h.2.symm⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .fvar h₁ _ i₁ t₁, b, h => by
+    cases b with
+    | fvar h₂ _ i₂ t₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨h.1.1.symm, h.1.2.symm⟩, hexprEqFO_symm_nt h.2⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .sort h₁ _ u₁, b, h => by
+    cases b with
+    | sort h₂ _ u₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntLevelEqFO_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨h.1.symm, h.2.symm⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .const h₁ _ n₁ us₁, b, h => by
+    cases b with
+    | const h₂ _ n₂ us₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntKeyEqArr_eq_decide, ntLevelListEqFO_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨h.1.1.symm, h.1.2.symm⟩, h.2.symm⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .app h₁ _ f₁ a₁, b, h => by
+    cases b with
+    | app h₂ _ f₂ a₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨h.1.1.symm, hexprEqFO_symm_nt h.1.2⟩, hexprEqFO_symm_nt h.2⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .lam h₁ _ t₁ b₁ m₁, b, h => by
+    cases b with
+    | lam h₂ _ t₂ b₂ m₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, beq_iff_eq, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨⟨h.1.1.1.symm, h.1.1.2.symm⟩, hexprEqFO_symm_nt h.1.2⟩, hexprEqFO_symm_nt h.2⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .forallE h₁ _ t₁ b₁ m₁, b, h => by
+    cases b with
+    | forallE h₂ _ t₂ b₂ m₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, beq_iff_eq, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨⟨h.1.1.1.symm, h.1.1.2.symm⟩, hexprEqFO_symm_nt h.1.2⟩, hexprEqFO_symm_nt h.2⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .letE h₁ _ t₁ v₁ b₁ l₁, b, h => by
+    cases b with
+    | letE h₂ _ t₂ v₂ b₂ l₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntLetMetaEqFO_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨⟨⟨h.1.1.1.1.symm, h.1.1.1.2.symm⟩, hexprEqFO_symm_nt h.1.1.2⟩, hexprEqFO_symm_nt h.1.2⟩, hexprEqFO_symm_nt h.2⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .lit h₁ _ l₁, b, h => by
+    cases b with
+    | lit h₂ _ l₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntLitEqArr_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨h.1.symm, h.2.symm⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+  | .proj h₁ _ s₁ i₁ e₁, b, h => by
+    cases b with
+    | proj h₂ _ s₂ i₂ e₂ =>
+      simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntKeyEqArr_eq_decide, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨⟨h.1.1.1.symm, h.1.1.2.symm⟩, h.1.2.symm⟩, hexprEqFO_symm_nt h.2⟩
+    | _ => exact False.elim (Bool.noConfusion h)
+
+theorem hexprEqFO_trans_nt {md : Mode} :
+    ∀ {a b c : HExpr md}, hexprEqFO a b = true → hexprEqFO b c = true → hexprEqFO a c = true
+  | .bvar h₁ _ i₁, b, c, h1, h2 => by
+    cases b with
+    | bvar h₂ _ i₂ =>
+      cases c with
+      | bvar h₃ _ i₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .fvar h₁ _ i₁ t₁, b, c, h1, h2 => by
+    cases b with
+    | fvar h₂ _ i₂ t₂ =>
+      cases c with
+      | fvar h₃ _ i₃ t₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨h1.1.1.trans h2.1.1, h1.1.2.trans h2.1.2⟩, hexprEqFO_trans_nt h1.2 h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .sort h₁ _ u₁, b, c, h1, h2 => by
+    cases b with
+    | sort h₂ _ u₂ =>
+      cases c with
+      | sort h₃ _ u₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntLevelEqFO_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .const h₁ _ n₁ us₁, b, c, h1, h2 => by
+    cases b with
+    | const h₂ _ n₂ us₂ =>
+      cases c with
+      | const h₃ _ n₃ us₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntKeyEqArr_eq_decide, ntLevelListEqFO_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨h1.1.1.trans h2.1.1, h1.1.2.trans h2.1.2⟩, h1.2.trans h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .app h₁ _ f₁ a₁, b, c, h1, h2 => by
+    cases b with
+    | app h₂ _ f₂ a₂ =>
+      cases c with
+      | app h₃ _ f₃ a₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨h1.1.1.trans h2.1.1, hexprEqFO_trans_nt h1.1.2 h2.1.2⟩, hexprEqFO_trans_nt h1.2 h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .lam h₁ _ t₁ b₁ m₁, b, c, h1, h2 => by
+    cases b with
+    | lam h₂ _ t₂ b₂ m₂ =>
+      cases c with
+      | lam h₃ _ t₃ b₃ m₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, beq_iff_eq, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨⟨h1.1.1.1.trans h2.1.1.1, h1.1.1.2.trans h2.1.1.2⟩, hexprEqFO_trans_nt h1.1.2 h2.1.2⟩, hexprEqFO_trans_nt h1.2 h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .forallE h₁ _ t₁ b₁ m₁, b, c, h1, h2 => by
+    cases b with
+    | forallE h₂ _ t₂ b₂ m₂ =>
+      cases c with
+      | forallE h₃ _ t₃ b₃ m₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, beq_iff_eq, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨⟨h1.1.1.1.trans h2.1.1.1, h1.1.1.2.trans h2.1.1.2⟩, hexprEqFO_trans_nt h1.1.2 h2.1.2⟩, hexprEqFO_trans_nt h1.2 h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .letE h₁ _ t₁ v₁ b₁ l₁, b, c, h1, h2 => by
+    cases b with
+    | letE h₂ _ t₂ v₂ b₂ l₂ =>
+      cases c with
+      | letE h₃ _ t₃ v₃ b₃ l₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntLetMetaEqFO_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨⟨⟨h1.1.1.1.1.trans h2.1.1.1.1, h1.1.1.1.2.trans h2.1.1.1.2⟩, hexprEqFO_trans_nt h1.1.1.2 h2.1.1.2⟩, hexprEqFO_trans_nt h1.1.2 h2.1.2⟩, hexprEqFO_trans_nt h1.2 h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .lit h₁ _ l₁, b, c, h1, h2 => by
+    cases b with
+    | lit h₂ _ l₂ =>
+      cases c with
+      | lit h₃ _ l₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntLitEqArr_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+  | .proj h₁ _ s₁ i₁ e₁, b, c, h1, h2 => by
+    cases b with
+    | proj h₂ _ s₂ i₂ e₂ =>
+      cases c with
+      | proj h₃ _ s₃ i₃ e₃ =>
+        simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntKeyEqArr_eq_decide, decide_eq_true_eq] at h1 h2 ⊢
+        exact ⟨⟨⟨h1.1.1.1.trans h2.1.1.1, h1.1.1.2.trans h2.1.1.2⟩, h1.1.2.trans h2.1.2⟩, hexprEqFO_trans_nt h1.2 h2.2⟩
+      | _ => exact False.elim (Bool.noConfusion h2)
+    | _ => exact False.elim (Bool.noConfusion h1)
+
+/-- Non-inlined structural fallback for `hPtrEqEquiv` (defined BEFORE `hexprEqFO_eq_ptr`
+so it calls raw structural `hexprEqFO`, never recursing back into `hexprEqPtr`).
+Reached ONLY after `pa == pb` has matched, so at runtime `withPtrEq` always returns `true`
+in 1 instruction and this fallback is never invoked. -/
+@[noinline] def hexprEqFOFallback (a b : @& HExpr .anon) : Bool :=
+  hexprEqFO a b
+
+/-- Pointer-identity check yielding `{ r : Bool // r = hexprEqFO a b }`.
+Called only after `pa == pb`, so `withPtrEq` returns `true` in 1 instruction at runtime. -/
+@[inline] def hPtrEqEquiv (a b : @& HExpr .anon) : { r : Bool // r = hexprEqFO a b } :=
+  ⟨withPtrEq a b (fun _ => hexprEqFOFallback a b)
+    (fun h => by subst h; exact hexprEqFO_refl_nt a),
+   rfl⟩
+
+@[inline] def hbeqRecursive : (@& HExpr .anon) → Bool
+  | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => true
+  | _ => false
+
+theorem hbeq_push_heq {fsts snds : Array (HExpr .anon)}
+    (hsz : fsts.size = snds.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size),
+      hexprEqFO (fsts[i]'h1) (snds[i]'h2) = true)
+    {a b : HExpr .anon} (hab : hexprEqFO a b = true) :
+    ∀ (i : Nat) (h1 : i < (fsts.push a).size) (h2 : i < (snds.push b).size),
+      hexprEqFO ((fsts.push a)[i]'h1) ((snds.push b)[i]'h2) = true := by
+  intro i h1 h2
+  simp only [Array.getElem_push]
+  by_cases hi : i < fsts.size
+  · have hi2 : i < snds.size := by omega
+    rw [dite_eq_left hi, dite_eq_left hi2]
+    exact heq i hi hi2
+  · have hi2 : ¬ i < snds.size := by omega
+    rw [dite_eq_right hi, dite_eq_right hi2]
+    exact hab
+
+/-- Dense-indexed open-addressed pointer-pair memo state for DAG-memoized `HExpr .anon`
+equality (exact mirror of `Expr.BeqSt`, reusing `Expr.rehashBeqSlotsGo`/`Expr.findBeqSlot`). -/
+inductive HBeqSt where
+  | fail
+  | empty
+  | one (pa pb : USize) (fst snd : HExpr .anon) (eq : hexprEqFO fst snd = true)
+  | table (slots pas pbs : Array Nat) (fsts snds : Array (HExpr .anon))
+      (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
+      (hsz3 : snds.size = pas.size) (hpow : ∃ k, slots.size = 2 ^ k)
+      (hlt : slots.size < USize.size) (hle : pas.size ≤ slots.size)
+      (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
+      (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size),
+        hexprEqFO (fsts[i]'h1) (snds[i]'h2) = true)
+
+@[inline] def HBeqSt.ok : HBeqSt → Bool
+  | .fail => false
+  | _ => true
+
+def HBeqSt.mkEmptyTable (cap : Nat) (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) : HBeqSt :=
+  .table (Array.replicate cap 0)
+    (Array.emptyWithCapacity 16) (Array.emptyWithCapacity 16)
+    (Array.emptyWithCapacity 16) (Array.emptyWithCapacity 16)
+    (by simp) (by simp) (by simp) (by simpa using hpow) (by simpa using hlt)
+    (by simp) (by intro i h; simp) (by intro i h1 _; simp at h1)
+
+theorem HBeqSt.mkEmptyTable_ok (cap : Nat) (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) :
+    (HBeqSt.mkEmptyTable cap hpow hlt).ok = true := rfl
+
+@[inline] def HBeqSt.insertTableNoGrow (st : HBeqSt)
+    (pa pb : USize) (a b : @& HExpr .anon) (hab : hexprEqFO a b = true) : HBeqSt :=
+  match st with
+  | .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq =>
+    if hroom : pas.size < slots.size then
+      let mask := (slots.size - 1).toUSize
+      let idx := Expr.beqSlot pa pb mask
+      have hidx : idx.toNat < slots.size := Expr.usize_land_mask_lt hpow hlt _
+      let slot := Expr.findBeqSlot slots pas pbs hsz1 hpow hlt hle hbound mask rfl pa pb idx hidx slots.size.toUSize
+      if hslot : slot.toNat < slots.size then
+        let newSlotVal := pas.size + 1
+        let slots' := slots.uset slot newSlotVal hslot
+        let pas' := pas.push pa.toNat
+        let pbs' := pbs.push pb.toNat
+        let fsts' := fsts.push a
+        let snds' := snds.push b
+        .table slots' pas' pbs' fsts' snds'
+          (by simp [pas', pbs', hsz1])
+          (by simp [pas', fsts', hsz2])
+          (by simp [pas', snds', hsz3])
+          (by simpa [slots'] using hpow)
+          (by simpa [slots'] using hlt)
+          (by simp [pas', slots']; omega)
+          (by
+            dsimp only [pas']
+            rw [Array.size_push]
+            exact Expr.beq_uset_bound hbound hslot (Nat.le_refl (pas.size + 1)) (Nat.le_succ pas.size))
+          (hbeq_push_heq (by rw [hsz2, hsz3]) heq hab)
+      else
+        .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
+    else
+      .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
+  | other => other
+
+theorem HBeqSt.insertTableNoGrow_ok (st : HBeqSt) (hok : st.ok = true)
+    (pa pb : USize) (a b : HExpr .anon) (hab : hexprEqFO a b = true) :
+    (st.insertTableNoGrow pa pb a b hab).ok = true := by
+  cases st with
+  | fail => cases hok
+  | empty | one _ _ _ _ _ => rfl
+  | table _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    simp only [HBeqSt.insertTableNoGrow]
+    split
+    · split <;> rfl
+    · rfl
+
+@[noinline] def HBeqSt.growAndInsert
+    (slots pas pbs : Array Nat) (fsts snds : Array (HExpr .anon))
+    (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
+    (hsz3 : snds.size = pas.size) (hpow : ∃ k, slots.size = 2 ^ k)
+    (hlt : slots.size < USize.size) (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size),
+      hexprEqFO (fsts[i]'h1) (snds[i]'h2) = true)
+    (pa pb : USize) (a b : @& HExpr .anon) (hab : hexprEqFO a b = true) : HBeqSt :=
+  if hlt2 : slots.size * 2 < USize.size then
+    have hpow2 : ∃ k, slots.size * 2 = 2 ^ k := by
+      obtain ⟨k, hk⟩ := hpow; exact ⟨k + 1, by rw [hk, Nat.pow_succ]⟩
+    let newCap := slots.size * 2
+    let newMask := (newCap - 1).toUSize
+    let newSlots := Expr.rehashBeqSlotsGo pas pbs hsz1 (Nat.lt_of_le_of_lt hle hlt)
+      newCap hpow2 hlt2 newMask rfl 0 (Array.replicate newCap 0) Array.size_replicate
+      (fun _ _ => by simp)
+    let t : HBeqSt := .table newSlots.1 pas pbs fsts snds
+      hsz1 hsz2 hsz3 (newSlots.2.1.symm ▸ hpow2) (newSlots.2.1.symm ▸ hlt2)
+      (by rw [newSlots.2.1]; omega) newSlots.2.2 heq
+    t.insertTableNoGrow pa pb a b hab
+  else
+    .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
+
+theorem HBeqSt.growAndInsert_ok
+    (slots pas pbs : Array Nat) (fsts snds : Array (HExpr .anon))
+    (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
+    (hsz3 : snds.size = pas.size) (hpow : ∃ k, slots.size = 2 ^ k)
+    (hlt : slots.size < USize.size) (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size),
+      hexprEqFO (fsts[i]'h1) (snds[i]'h2) = true)
+    (pa pb : USize) (a b : HExpr .anon) (hab : hexprEqFO a b = true) :
+    (HBeqSt.growAndInsert slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq pa pb a b hab).ok = true := by
+  unfold HBeqSt.growAndInsert
+  split
+  · exact HBeqSt.insertTableNoGrow_ok _ rfl ..
+  · rfl
+
+def probeHBeqLoop
+    (slots pas pbs : @& Array Nat) (fsts snds : @& Array (HExpr .anon))
+    (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size) (hsz3 : snds.size = pas.size)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size),
+      hexprEqFO (fsts[i]'h1) (snds[i]'h2) = true)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (pa pb : USize) (a b : @& HExpr .anon)
+    (idx : USize) (hidx : idx.toNat < slots.size) (fuel : USize) :
+    { h : Bool // h = true → hexprEqFO a b = true } :=
+  if hf : fuel = 0 then
+    ⟨false, fun h => Bool.noConfusion h⟩
+  else
+    let raw := slots.uget idx hidx
+    let su := raw.toUSize
+    if hsu : su = 0 then
+      ⟨false, fun h => Bool.noConfusion h⟩
+    else
+      let d := su - 1
+      have hd : d.toNat < pas.size := Expr.beq_dense_idx_lt (hbound idx.toNat hidx) hle hlt hsu
+      if (pas.uget d hd).toUSize == pa then
+        if (pbs.uget d (hsz1 ▸ hd)).toUSize == pb then
+          let hf1 : d.toNat < fsts.size := hsz2 ▸ hd
+          let hs1 : d.toNat < snds.size := hsz3 ▸ hd
+          let r1 := hPtrEqEquiv (fsts.uget d hf1) a
+          if h1 : r1.1 = true then
+            let r2 := hPtrEqEquiv (snds.uget d hs1) b
+            if h2 : r2.1 = true then
+              ⟨true, fun _ =>
+                hexprEqFO_trans_nt (hexprEqFO_symm_nt (r1.2 ▸ h1))
+                  (hexprEqFO_trans_nt (heq d.toNat hf1 hs1) (r2.2 ▸ h2))⟩
+            else ⟨false, fun h => Bool.noConfusion h⟩
+          else ⟨false, fun h => Bool.noConfusion h⟩
+        else
+          let next := (idx + 1) &&& mask
+          have hnext : next.toNat < slots.size := by
+            dsimp only [next]; rw [hmask]; exact Expr.usize_land_mask_lt hpow hlt (idx + 1)
+          probeHBeqLoop slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq mask hmask
+            pa pb a b next hnext (fuel - 1)
+      else
+        let next := (idx + 1) &&& mask
+        have hnext : next.toNat < slots.size := by
+          dsimp only [next]; rw [hmask]; exact Expr.usize_land_mask_lt hpow hlt (idx + 1)
+        probeHBeqLoop slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq mask hmask
+          pa pb a b next hnext (fuel - 1)
+termination_by fuel.toNat
+decreasing_by
+  all_goals
+    have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
+    rw [Expr.usize_toNat_sub_one hf]
+    omega
+
+@[noinline] def probeHHitSt (st : @& HBeqSt) (pa pb : USize) (a b : @& HExpr .anon) :
+    { h : Bool // h = true → hexprEqFO a b = true } :=
+  match st with
+  | .one pa1 pb1 a1 b1 h1 =>
+    if pa1 == pa && pb1 == pb then
+      let r1 := hPtrEqEquiv a1 a
+      if ha : r1.1 = true then
+        let r2 := hPtrEqEquiv b1 b
+        if hb : r2.1 = true then
+          ⟨true, fun _ => hexprEqFO_trans_nt (hexprEqFO_symm_nt (r1.2 ▸ ha)) (hexprEqFO_trans_nt h1 (r2.2 ▸ hb))⟩
+        else ⟨false, fun h => Bool.noConfusion h⟩
+      else ⟨false, fun h => Bool.noConfusion h⟩
+    else ⟨false, fun h => Bool.noConfusion h⟩
+  | .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq =>
+    let mask := (slots.size - 1).toUSize
+    let idx := Expr.beqSlot pa pb mask
+    have hidx : idx.toNat < slots.size := Expr.usize_land_mask_lt hpow hlt _
+    probeHBeqLoop slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq mask rfl
+      pa pb a b idx hidx slots.size.toUSize
+  | _ => ⟨false, fun h => Bool.noConfusion h⟩
+
+@[noinline] def HBeqSt.recordEq (st : HBeqSt) (a b : @& HExpr .anon)
+    (pa pb : USize) (h : hexprEqFO a b = true) : HBeqSt :=
+  match st with
+  | .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq =>
+    if hgrow : (pas.size + 1) * 2 > slots.size then
+      HBeqSt.growAndInsert slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq pa pb a b h
+    else
+      have hpos : 0 < slots.size := by
+        obtain ⟨k, hk⟩ := hpow; rw [hk]; exact Nat.two_pow_pos k
+      let mask := (slots.size - 1).toUSize
+      let idx := Expr.beqSlot pa pb mask
+      have hidx : idx.toNat < slots.size := Expr.usize_land_mask_lt hpow hlt _
+      let slot := Expr.findBeqSlot slots pas pbs hsz1 hpow hlt hle hbound mask rfl pa pb idx hidx slots.size.toUSize
+      if hslot : slot.toNat < slots.size then
+        let newSlotVal := pas.size + 1
+        let slots' := slots.uset slot newSlotVal hslot
+        let pas' := pas.push pa.toNat
+        let pbs' := pbs.push pb.toNat
+        let fsts' := fsts.push a
+        let snds' := snds.push b
+        .table slots' pas' pbs' fsts' snds'
+          (by simp [pas', pbs', hsz1])
+          (by simp [pas', fsts', hsz2])
+          (by simp [pas', snds', hsz3])
+          (by simpa [slots'] using hpow)
+          (by simpa [slots'] using hlt)
+          (by simp [pas', slots']; omega)
+          (by
+            dsimp only [pas']
+            rw [Array.size_push]
+            exact Expr.beq_uset_bound hbound hslot (Nat.le_refl (pas.size + 1)) (Nat.le_succ pas.size))
+          (hbeq_push_heq (by rw [hsz2, hsz3]) heq h)
+      else
+        .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
+  | .one pa1 pb1 a1 b1 h1 =>
+    if pa1 == pa && pb1 == pb then .one pa1 pb1 a1 b1 h1
+    else
+      let t0 := HBeqSt.mkEmptyTable 32 ⟨5, rfl⟩ Expr.cap32_lt_usize
+      let t1 := t0.insertTableNoGrow pa1 pb1 a1 b1 h1
+      t1.insertTableNoGrow pa pb a b h
+  | _ => .one pa pb a b h
+
+theorem HBeqSt.recordEq_ok (st : HBeqSt) (a b : HExpr .anon)
+    (pa pb : USize) (h : hexprEqFO a b = true) : (st.recordEq a b pa pb h).ok = true := by
+  unfold HBeqSt.recordEq
+  cases st with
+  | fail | empty => rfl
+  | one _ _ _ _ _ =>
+    dsimp only
+    split
+    · rfl
+    · exact HBeqSt.insertTableNoGrow_ok _
+        (HBeqSt.insertTableNoGrow_ok _ (HBeqSt.mkEmptyTable_ok ..) ..) ..
+  | table _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    dsimp only
+    split
+    · exact HBeqSt.growAndInsert_ok ..
+    · split <;> rfl
+
+abbrev HBeqOk := { s : HBeqSt // s.ok = true }
+
+abbrev HBeqOutX (a b : HExpr .anon) :=
+  Squash { s : HBeqSt // s.ok = true ↔ hexprEqFO a b = true }
+
+@[inline] def HBeqOutX.yes {a b : HExpr .anon} (st : HBeqOk) (h : hexprEqFO a b = true) :
+    HBeqOutX a b :=
+  Quot.mk _ ⟨st.1, fun _ => h, fun _ => st.2⟩
+
+@[inline] def HBeqOutX.no {a b : HExpr .anon} (h : hexprEqFO a b ≠ true) : HBeqOutX a b :=
+  Quot.mk _ ⟨.fail, fun e => Bool.noConfusion e, fun e => absurd e h⟩
+
+@[inline] def HBeqOutX.cast {a b c d : HExpr .anon}
+    (r : HBeqOutX a b) (e : hexprEqFO a b = true ↔ hexprEqFO c d = true) : HBeqOutX c d :=
+  Squash.lift r fun r => Quot.mk _ ⟨r.1, r.2.trans e⟩
+
+@[inline] def enterHBeq (st : HBeqOk) (a b : @& HExpr .anon)
+    (rec : HBeqOk → a.hash = b.hash → HBeqOutX a b) : HBeqOutX a b :=
+  Expr.withAddr a fun pa => Expr.withAddr b fun pb =>
+  if pa == pb then
+    let r := hPtrEqEquiv a b
+    if hr : r.1 = true then .yes st (r.2 ▸ hr)
+    else .no (fun h => hr (r.2.trans h))
+  else if hhash : a.hash != b.hash then
+    .no (fun heq => by have := hexprEqFO_hash_eq heq; simp [this] at hhash)
+  else
+    have hh : a.hash = b.hash := by
+      cases h : (a.hash == b.hash) with
+      | true => exact beq_iff_eq.mp h
+      | false => simp [bne, h] at hhash
+    if !hbeqRecursive a then rec st hh
+    else withExcl a fun ea =>
+      if ea then rec st hh
+      else withExcl b fun eb =>
+      if eb then rec st hh
+      else
+        let hit : { h : Bool // h = true → hexprEqFO a b = true } :=
+          match st.1 with
+          | .empty | .fail => ⟨false, fun h => Bool.noConfusion h⟩
+          | _ => probeHHitSt st.1 pa pb a b
+        if hhHit : hit.1 then .yes st (hit.2 hhHit)
+        else Squash.lift (rec st hh) fun r =>
+          if h : r.1.ok then
+            .yes ⟨r.1.recordEq a b pa pb (r.2.mp h), HBeqSt.recordEq_ok ..⟩ (r.2.mp h)
+          else Quot.mk _ r
+
+/-- DAG-memoized structural descent for `HExpr .anon` (strictly `O(DAG)` on all DAG
+topologies including shared `.app` chains; unshared nodes skip the table via `withExcl`). -/
+def hbeqGoX (st : HBeqOk) (a b : @& HExpr .anon) (hhash : a.hash = b.hash) : HBeqOutX a b :=
+  match a with
   | .bvar h₁ _ i₁ =>
-    ⟨match b with
-     | .bvar h₂ _ i₂ => decide (h₁ = h₂) && decide (i₁ = i₂)
-     | _ => false,
-     by cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj]⟩
+    match b with
+    | .bvar h₂ _ i₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hi : i₁ == i₂ then
+        .yes st (by simp [hexprEqFO, hh, beq_iff_eq.mp hi])
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h; exact hi (beq_iff_eq.mpr h.2))
+    | .fvar .. | .sort .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .fvar h₁ _ i₁ t₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .fvar h₂ _ i₂ t₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && (hexprEqPtrAnonAux t₁ t₂).1
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux t₁ t₁).2, hexprEqFO_refl_nt]),
-     by
-       show (match b with
-             | .fvar h₂ _ i₂ t₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && (hexprEqPtrAnonAux t₁ t₂).1
-             | _ => false) = hexprEqFO (.fvar h₁ _ i₁ t₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2]⟩
+    match b with
+    | .fvar h₂ _ i₂ t₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hi : i₁ == i₂ then
+        (enterHBeq st t₁ t₂ fun s h' => hbeqGoX s t₁ t₂ h').cast (by
+          simp [hexprEqFO, hh, beq_iff_eq.mp hi])
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, decide_eq_true_eq] at h; exact hi (beq_iff_eq.mpr h.1.2))
+    | .bvar .. | .sort .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .sort h₁ _ u₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .sort h₂ _ u₂ => decide (h₁ = h₂) && Level.beqPtr u₁ u₂
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [Level.beqPtr_eq]),
-     by
-       show (match b with
-             | .sort h₂ _ u₂ => decide (h₁ = h₂) && Level.beqPtr u₁ u₂
-             | _ => false) = hexprEqFO (.sort h₁ _ u₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, ntLevelEqFO_eq_decide, Level.beqPtr_eq]⟩
+    match b with
+    | .sort h₂ _ u₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hu : Level.beqPtr u₁ u₂ then
+        .yes st (by simp [hexprEqFO, ntLevelEqFO_eq_decide, ← Level.beqPtr_eq, hh, hu])
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true, ntLevelEqFO_eq_decide, ← Level.beqPtr_eq] at h; exact hu h.2)
+    | .bvar .. | .fvar .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .const h₁ _ n₁ us₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .const h₂ _ n₂ us₂ => decide (h₁ = h₂) && Key.beqPtr n₁ n₂ && levelListEqPtr us₁ us₂
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [Key.beqPtr_eq, levelListEqPtr, (levelListEqPtrAux us₁ us₁).2, ntLevelListEqFO_refl]),
-     by
-       show (match b with
-             | .const h₂ _ n₂ us₂ => decide (h₁ = h₂) && Key.beqPtr n₁ n₂ && levelListEqPtr us₁ us₂
-             | _ => false) = hexprEqFO (.const h₁ _ n₁ us₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, ntKeyEqArr_eq_decide, Key.beqPtr_eq, levelListEqPtr, (levelListEqPtrAux us₁ _).2]⟩
-  | .app h₁ _ f₁ a₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .app h₂ _ f₂ a₂ => decide (h₁ = h₂) && (hexprEqPtrAnonAux a₁ a₂).1 && (hexprEqPtrAnonAux f₁ f₂).1
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux a₁ a₁).2, (hexprEqPtrAnonAux f₁ f₁).2, hexprEqFO_refl_nt]),
-     by
-       show (match b with
-             | .app h₂ _ f₂ a₂ => decide (h₁ = h₂) && (hexprEqPtrAnonAux a₁ a₂).1 && (hexprEqPtrAnonAux f₁ f₂).1
-             | _ => false) = hexprEqFO (.app h₁ _ f₁ a₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux a₁ _).2, (hexprEqPtrAnonAux f₁ _).2]⟩
+    match b with
+    | .const h₂ _ n₂ us₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hnu : Key.beqPtr n₁ n₂ && levelListEqPtr us₁ us₂ then
+        .yes st (by
+          simp only [Bool.and_eq_true, Key.beqPtr_eq, levelListEqPtr, (levelListEqPtrAux us₁ us₂).2] at hnu
+          simp [hexprEqFO, ntKeyEqArr_eq_decide, hh, hnu.1, hnu.2])
+      else
+        .no (by
+          intro h
+          simp only [hexprEqFO, Bool.and_eq_true, ntKeyEqArr_eq_decide, ← Key.beqPtr_eq] at h
+          exact hnu (Bool.and_eq_true_iff.mpr ⟨h.1.2, by rw [levelListEqPtr, (levelListEqPtrAux us₁ us₂).2]; exact h.2⟩))
+    | .bvar .. | .fvar .. | .sort .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
+  | .app h₁ _ f₁ x₁ =>
+    match b with
+    | .app h₂ _ f₂ x₂ =>
+      have hh : h₁ = h₂ := hhash
+      Squash.lift (enterHBeq st x₁ x₂ fun s h' => hbeqGoX s x₁ x₂ h') fun r₁ =>
+        if h₁ok : r₁.1.ok then
+          have hx : hexprEqFO x₁ x₂ = true := r₁.2.mp h₁ok
+          (enterHBeq ⟨r₁.1, h₁ok⟩ f₁ f₂ fun s h' => hbeqGoX s f₁ f₂ h').cast (by
+            simp [hexprEqFO, hh, hx])
+        else
+          .no (by
+            intro h; simp only [hexprEqFO, Bool.and_eq_true] at h
+            exact h₁ok (r₁.2.mpr h.1.2))
+    | .bvar .. | .fvar .. | .sort .. | .const .. | .lam .. | .forallE .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .lam h₁ _ t₁ b₁ m₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .lam h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux t₁ t₁).2, (hexprEqPtrAnonAux b₁ b₁).2, hexprEqFO_refl_nt]),
-     by
-       show (match b with
-             | .lam h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
-             | _ => false) = hexprEqFO (.lam h₁ _ t₁ b₁ m₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2, (hexprEqPtrAnonAux b₁ _).2]⟩
+    match b with
+    | .lam h₂ _ t₂ b₂ m₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hm : m₁ == m₂ then
+        Squash.lift (enterHBeq st t₁ t₂ fun s h' => hbeqGoX s t₁ t₂ h') fun r₁ =>
+          if h₁ok : r₁.1.ok then
+            have ht : hexprEqFO t₁ t₂ = true := r₁.2.mp h₁ok
+            (enterHBeq ⟨r₁.1, h₁ok⟩ b₁ b₂ fun s h' => hbeqGoX s b₁ b₂ h').cast (by
+              simp [hexprEqFO, hh, hm, ht])
+          else
+            .no (by
+              intro h; simp only [hexprEqFO, Bool.and_eq_true] at h
+              exact h₁ok (r₁.2.mpr h.1.2))
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true] at h; exact hm h.1.1.2)
+    | .bvar .. | .fvar .. | .sort .. | .const .. | .app .. | .forallE .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .forallE h₁ _ t₁ b₁ m₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .forallE h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [(hexprEqPtrAnonAux t₁ t₁).2, (hexprEqPtrAnonAux b₁ b₁).2, hexprEqFO_refl_nt]),
-     by
-       show (match b with
-             | .forallE h₂ _ t₂ b₂ m₂ => decide (h₁ = h₂) && (m₁ == m₂) && (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
-             | _ => false) = hexprEqFO (.forallE h₁ _ t₁ b₁ m₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2, (hexprEqPtrAnonAux b₁ _).2]⟩
+    match b with
+    | .forallE h₂ _ t₂ b₂ m₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hm : m₁ == m₂ then
+        Squash.lift (enterHBeq st t₁ t₂ fun s h' => hbeqGoX s t₁ t₂ h') fun r₁ =>
+          if h₁ok : r₁.1.ok then
+            have ht : hexprEqFO t₁ t₂ = true := r₁.2.mp h₁ok
+            (enterHBeq ⟨r₁.1, h₁ok⟩ b₁ b₂ fun s h' => hbeqGoX s b₁ b₂ h').cast (by
+              simp [hexprEqFO, hh, hm, ht])
+          else
+            .no (by
+              intro h; simp only [hexprEqFO, Bool.and_eq_true] at h
+              exact h₁ok (r₁.2.mpr h.1.2))
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true] at h; exact hm h.1.1.2)
+    | .bvar .. | .fvar .. | .sort .. | .const .. | .app .. | .lam .. | .letE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .letE h₁ _ t₁ v₁ b₁ l₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .letE h₂ _ t₂ v₂ b₂ l₂ =>
-        decide (h₁ = h₂) && letMetaEqFO l₁ l₂ &&
-          (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux v₁ v₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
-      | _ => false)
-      (fun h => by
-        rw [← h, ha]
-        have hl : letMetaEqFO l₁ l₁ = true := by cases l₁ with | mk nd => cases nd <;> rfl
-        simp [hl, (hexprEqPtrAnonAux t₁ t₁).2, (hexprEqPtrAnonAux v₁ v₁).2, (hexprEqPtrAnonAux b₁ b₁).2, hexprEqFO_refl_nt]),
-     by
-       show (match b with
-             | .letE h₂ _ t₂ v₂ b₂ l₂ =>
-               decide (h₁ = h₂) && letMetaEqFO l₁ l₂ &&
-                 (hexprEqPtrAnonAux t₁ t₂).1 && (hexprEqPtrAnonAux v₁ v₂).1 && (hexprEqPtrAnonAux b₁ b₂).1
-             | _ => false) = hexprEqFO (.letE h₁ _ t₁ v₁ b₁ l₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, (hexprEqPtrAnonAux t₁ _).2, (hexprEqPtrAnonAux v₁ _).2, (hexprEqPtrAnonAux b₁ _).2]⟩
+    match b with
+    | .letE h₂ _ t₂ v₂ b₂ l₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hl : letMetaEqFO l₁ l₂ then
+        Squash.lift (enterHBeq st t₁ t₂ fun s h' => hbeqGoX s t₁ t₂ h') fun r₁ =>
+          if h₁ok : r₁.1.ok then
+            have ht : hexprEqFO t₁ t₂ = true := r₁.2.mp h₁ok
+            Squash.lift (enterHBeq ⟨r₁.1, h₁ok⟩ v₁ v₂ fun s h' => hbeqGoX s v₁ v₂ h') fun r₂ =>
+              if h₂ok : r₂.1.ok then
+                have hv : hexprEqFO v₁ v₂ = true := r₂.2.mp h₂ok
+                (enterHBeq ⟨r₂.1, h₂ok⟩ b₁ b₂ fun s h' => hbeqGoX s b₁ b₂ h').cast (by
+                  simp [hexprEqFO, hh, hl, ht, hv])
+              else
+                .no (by
+                  intro h; simp only [hexprEqFO, Bool.and_eq_true] at h
+                  exact h₂ok (r₂.2.mpr h.1.2))
+          else
+            .no (by
+              intro h; simp only [hexprEqFO, Bool.and_eq_true] at h
+              exact h₁ok (r₁.2.mpr h.1.1.2))
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true] at h; exact hl h.1.1.1.2)
+    | .bvar .. | .fvar .. | .sort .. | .const .. | .app .. | .lam .. | .forallE .. | .lit .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .lit h₁ _ l₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .lit h₂ _ l₂ => decide (h₁ = h₂) && litEqArr l₁ l₂
-      | _ => false)
-      (fun h => by rw [← h, ha]; cases l₁ <;> simp [litEqArr, ntStringEqArr_eq_decide, Nat.beq_refl]),
-     by
-       show (match b with
-             | .lit h₂ _ l₂ => decide (h₁ = h₂) && litEqArr l₁ l₂
-             | _ => false) = hexprEqFO (.lit h₁ _ l₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj]⟩
+    match b with
+    | .lit h₂ _ l₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hl : litEqArr l₁ l₂ then
+        .yes st (by simp [hexprEqFO, hh, hl])
+      else
+        .no (by intro h; simp only [hexprEqFO, Bool.and_eq_true] at h; exact hl h.2)
+    | .bvar .. | .fvar .. | .sort .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. =>
+      .no (by simp [hexprEqFO])
   | .proj h₁ _ s₁ i₁ e₁ =>
-    ⟨withPtrEq a b (fun _ =>
-      match b with
-      | .proj h₂ _ s₂ i₂ e₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && Key.beqPtr s₁ s₂ && (hexprEqPtrAnonAux e₁ e₂).1
-      | _ => false)
-      (fun h => by rw [← h, ha]; simp [Key.beqPtr_eq, (hexprEqPtrAnonAux e₁ e₁).2, hexprEqFO_refl_nt]),
-     by
-       show (match b with
-             | .proj h₂ _ s₂ i₂ e₂ => decide (h₁ = h₂) && decide (i₁ = i₂) && Key.beqPtr s₁ s₂ && (hexprEqPtrAnonAux e₁ e₂).1
-             | _ => false) = hexprEqFO (.proj h₁ _ s₁ i₁ e₁) b
-       cases b <;> simp [hexprEqFO, ntNatBeq_eq_decide, UInt64.toNat_inj, ntKeyEqArr_eq_decide, Key.beqPtr_eq, (hexprEqPtrAnonAux e₁ _).2]⟩
+    match b with
+    | .proj h₂ _ s₂ i₂ e₂ =>
+      have hh : h₁ = h₂ := hhash
+      if hsi : i₁ == i₂ && Key.beqPtr s₁ s₂ then
+        (enterHBeq st e₁ e₂ fun s h' => hbeqGoX s e₁ e₂ h').cast (by
+          simp only [Bool.and_eq_true, beq_iff_eq, Key.beqPtr_eq] at hsi
+          simp [hexprEqFO, ntKeyEqArr_eq_decide, hh, hsi.1, hsi.2])
+      else
+        .no (by
+          intro h
+          simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntKeyEqArr_eq_decide, ← Key.beqPtr_eq, decide_eq_true_eq] at h
+          exact hsi (Bool.and_eq_true_iff.mpr ⟨beq_iff_eq.mpr h.1.1.2, h.1.2⟩))
+    | .bvar .. | .fvar .. | .sort .. | .const .. | .app .. | .lam .. | .forallE .. | .letE .. | .lit .. =>
+      .no (by simp [hexprEqFO])
+termination_by structural a
+
+abbrev HBeqBool (a b : HExpr .anon) := { r : Bool // r = hexprEqFO a b }
+
+instance instSubsingletonHBeqBool (a b : HExpr .anon) : Subsingleton (HBeqBool a b) where
+  allEq := fun ⟨_, h1⟩ ⟨_, h2⟩ => Subtype.ext (h1.trans h2.symm)
+
+@[noinline] def hbeqMemoAnon (a b : @& HExpr .anon) (hhash : a.hash = b.hash) : HBeqBool a b :=
+  Squash.lift (hbeqGoX ⟨.empty, rfl⟩ a b hhash) fun r =>
+    ⟨r.1.ok, Bool.eq_iff_iff.mpr r.2⟩
+
+/-- Erased unboxed `UInt32` result of the 64-visit register fast path (`0` = false,
+`1` = out of fuel, `rem + 2` = true with `rem ≤ 64` visits left). Zero heap allocation. -/
+abbrev HFastOut (a b : HExpr .anon) :=
+  Squash { r : UInt32 //
+    r.toNat ≤ 66 ∧
+    (r = (0 : UInt32) → hexprEqFO a b = false) ∧
+    (2 ≤ r.toNat → hexprEqFO a b = true) }
+
+theorem u32_sub_one_le64 {x : UInt32} (hx : x.toNat ≤ 64)
+    (hne : ¬ ((x == (0 : UInt32)) = true)) : (x - (1 : UInt32)).toNat ≤ 64 := by
+  have hpos : 0 < x.toNat := by
+    cases h : x.toNat with
+    | zero => exact absurd (beq_iff_eq.mpr (UInt32.toNat_inj.mp h)) hne
+    | succ _ => omega
+  have hle : (1 : UInt32) ≤ x := UInt32.le_iff_toNat_le.mpr hpos
+  rw [UInt32.toNat_sub_of_le _ _ hle]
+  change x.toNat - 1 ≤ 64
+  omega
+
+theorem u32_sub_two_le64 {x : UInt32} (hx : x.toNat ≤ 66)
+    (hge : (2 : UInt32) ≤ x) : (x - (2 : UInt32)).toNat ≤ 64 := by
+  have hgeN : 2 ≤ x.toNat := UInt32.le_iff_toNat_le.mp hge
+  rw [UInt32.toNat_sub_of_le _ _ hge]
+  change x.toNat - 2 ≤ 64
+  omega
+
+@[inline] def HFastOut.mkFalse {a b : HExpr .anon} (h : hexprEqFO a b = false) : HFastOut a b :=
+  Quot.mk _ ⟨(0 : UInt32), by decide, fun _ => h, fun h2 => absurd h2 (by decide)⟩
+
+@[inline] def HFastOut.mkFuelOut {a b : HExpr .anon} : HFastOut a b :=
+  Quot.mk _ ⟨(1 : UInt32), by decide, fun h0 => absurd h0 (by decide), fun h2 => absurd h2 (by decide)⟩
+
+@[inline] def HFastOut.mkTrue {a b : HExpr .anon} (fuel : UInt32) (hfuel : fuel.toNat ≤ 64)
+    (h : hexprEqFO a b = true) : HFastOut a b :=
+  Quot.mk _ ⟨fuel + (2 : UInt32),
+    by
+      rw [UInt32.toNat_add]
+      change (fuel.toNat + 2) % 2^32 ≤ 66
+      rw [Nat.mod_eq_of_lt (by omega)]
+      omega,
+    fun h0 => by
+      have ht : (fuel + (2 : UInt32)).toNat = 0 := congrArg UInt32.toNat h0
+      rw [UInt32.toNat_add] at ht
+      change (fuel.toNat + 2) % 2^32 = 0 at ht
+      rw [Nat.mod_eq_of_lt (by omega)] at ht
+      omega,
+    fun _ => h⟩
+
+@[inline] def HFastOut.cast {a b c d : HExpr .anon}
+    (r : HFastOut a b) (heq : hexprEqFO a b = hexprEqFO c d) : HFastOut c d :=
+  Squash.lift r fun x => Quot.mk _ ⟨x.1, x.2.1, fun h0 => heq ▸ x.2.2.1 h0, fun h2 => heq ▸ x.2.2.2 h2⟩
+
+/-- Zero-allocation register-only direct equality fast path bounded to at most `fuel ≤ 64`
+total node visits (guaranteed O(1) worst-case before falling back once to `hbeqMemoAnon`).
+Tail-call loops down `.app` spines, binder bodies, `.fvar` types, and `.proj` subjects. -/
+def hexprEqFastFuel (fuel : UInt32) (hfuel : fuel.toNat ≤ 64) (a b : @& HExpr .anon) :
+    HFastOut a b :=
+  Expr.withAddr a fun pa => Expr.withAddr b fun pb =>
+  if pa == pb then
+    let r := hPtrEqEquiv a b
+    if hr : r.1 = true then HFastOut.mkTrue fuel hfuel (r.2 ▸ hr)
+    else HFastOut.mkFalse (by cases h : r.1 <;> simp_all [r.2])
+  else if hhash : a.hash != b.hash then
+    HFastOut.mkFalse (by
+      cases heq : hexprEqFO a b with
+      | false => rfl
+      | true => have := hexprEqFO_hash_eq heq; simp [this] at hhash)
+  else if hf0 : fuel == (0 : UInt32) then
+    HFastOut.mkFuelOut
+  else
+    have hhashEq : a.hash = b.hash := by
+      cases h : (a.hash == b.hash) with
+      | true => exact beq_iff_eq.mp h
+      | false => simp [bne, h] at hhash
+    let fuel1 : UInt32 := fuel - (1 : UInt32)
+    have hfuel1 : fuel1.toNat ≤ 64 := u32_sub_one_le64 hfuel hf0
+    match a, hhashEq with
+    | .bvar h₁ _ i₁, hhashEq =>
+      match b, hhashEq with
+      | .bvar h₂ _ i₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hi : i₁ == i₂ then
+          HFastOut.mkTrue fuel hfuel (by simp [hexprEqFO, hh, beq_iff_eq.mp hi])
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, ntNatBeq_eq_decide, hh]; intro heq; exact False.elim (hi (beq_iff_eq.mpr heq)))
+      | .fvar .., _ | .sort .., _ | .const .., _ | .app .., _ | .lam .., _
+      | .forallE .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .fvar h₁ _ i₁ t₁, hhashEq =>
+      match b, hhashEq with
+      | .fvar h₂ _ i₂ t₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hi : i₁ == i₂ then
+          (hexprEqFastFuel fuel1 hfuel1 t₁ t₂).cast (by
+            simp [hexprEqFO, hh, beq_iff_eq.mp hi])
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, ntNatBeq_eq_decide, hh]; intro heq; exact False.elim (hi (beq_iff_eq.mpr heq)))
+      | .bvar .., _ | .sort .., _ | .const .., _ | .app .., _ | .lam .., _
+      | .forallE .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .sort h₁ _ u₁, hhashEq =>
+      match b, hhashEq with
+      | .sort h₂ _ u₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hu : Level.beqPtr u₁ u₂ then
+          HFastOut.mkTrue fuel hfuel (by simp [hexprEqFO, ntLevelEqFO_eq_decide, ← Level.beqPtr_eq, hh, hu])
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, ntLevelEqFO_eq_decide, ← Level.beqPtr_eq, hh, Bool.eq_false_iff.mpr hu])
+      | .bvar .., _ | .fvar .., _ | .const .., _ | .app .., _ | .lam .., _
+      | .forallE .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .const h₁ _ n₁ us₁, hhashEq =>
+      match b, hhashEq with
+      | .const h₂ _ n₂ us₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hnu : Key.beqPtr n₁ n₂ && levelListEqPtr us₁ us₂ then
+          HFastOut.mkTrue fuel hfuel (by
+            simp only [Bool.and_eq_true, Key.beqPtr_eq, levelListEqPtr, (levelListEqPtrAux us₁ us₂).2] at hnu
+            simp [hexprEqFO, ntKeyEqArr_eq_decide, hh, hnu.1, hnu.2])
+        else
+          HFastOut.mkFalse (by
+            cases heq : hexprEqFO (.const h₁ _ n₁ us₁) (.const h₂ _ n₂ us₂) with
+            | false => rfl
+            | true =>
+              simp only [hexprEqFO, Bool.and_eq_true, ntKeyEqArr_eq_decide, ← Key.beqPtr_eq] at heq
+              exact absurd (Bool.and_eq_true_iff.mpr ⟨heq.1.2, by rw [levelListEqPtr, (levelListEqPtrAux us₁ us₂).2]; exact heq.2⟩) hnu)
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .app .., _ | .lam .., _
+      | .forallE .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .app h₁ _ f₁ x₁, hhashEq =>
+      match b, hhashEq with
+      | .app h₂ _ f₂ x₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        Squash.lift (hexprEqFastFuel fuel1 hfuel1 x₁ x₂) fun rx =>
+          if hge : (2 : UInt32) ≤ rx.1 then
+            have hx : hexprEqFO x₁ x₂ = true := rx.2.2.2 (UInt32.le_iff_toNat_le.mp hge)
+            let rem : UInt32 := rx.1 - (2 : UInt32)
+            have hrem : rem.toNat ≤ 64 := u32_sub_two_le64 rx.2.1 hge
+            (hexprEqFastFuel rem hrem f₁ f₂).cast (by
+              simp [hexprEqFO, hh, hx])
+          else if hx0 : rx.1 == (0 : UInt32) then
+            HFastOut.mkFalse (by simp [hexprEqFO, rx.2.2.1 (beq_iff_eq.mp hx0)])
+          else
+            HFastOut.mkFuelOut
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .const .., _ | .lam .., _
+      | .forallE .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .lam h₁ _ t₁ b₁ m₁, hhashEq =>
+      match b, hhashEq with
+      | .lam h₂ _ t₂ b₂ m₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hm : m₁ == m₂ then
+          Squash.lift (hexprEqFastFuel fuel1 hfuel1 t₁ t₂) fun rt =>
+            if hge : (2 : UInt32) ≤ rt.1 then
+              have ht : hexprEqFO t₁ t₂ = true := rt.2.2.2 (UInt32.le_iff_toNat_le.mp hge)
+              let rem : UInt32 := rt.1 - (2 : UInt32)
+              have hrem : rem.toNat ≤ 64 := u32_sub_two_le64 rt.2.1 hge
+              (hexprEqFastFuel rem hrem b₁ b₂).cast (by
+                simp [hexprEqFO, hh, hm, ht])
+            else if ht0 : rt.1 == (0 : UInt32) then
+              HFastOut.mkFalse (by simp [hexprEqFO, rt.2.2.1 (beq_iff_eq.mp ht0)])
+            else
+              HFastOut.mkFuelOut
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, Bool.eq_false_iff.mpr hm])
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .const .., _ | .app .., _
+      | .forallE .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .forallE h₁ _ t₁ b₁ m₁, hhashEq =>
+      match b, hhashEq with
+      | .forallE h₂ _ t₂ b₂ m₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hm : m₁ == m₂ then
+          Squash.lift (hexprEqFastFuel fuel1 hfuel1 t₁ t₂) fun rt =>
+            if hge : (2 : UInt32) ≤ rt.1 then
+              have ht : hexprEqFO t₁ t₂ = true := rt.2.2.2 (UInt32.le_iff_toNat_le.mp hge)
+              let rem : UInt32 := rt.1 - (2 : UInt32)
+              have hrem : rem.toNat ≤ 64 := u32_sub_two_le64 rt.2.1 hge
+              (hexprEqFastFuel rem hrem b₁ b₂).cast (by
+                simp [hexprEqFO, hh, hm, ht])
+            else if ht0 : rt.1 == (0 : UInt32) then
+              HFastOut.mkFalse (by simp [hexprEqFO, rt.2.2.1 (beq_iff_eq.mp ht0)])
+            else
+              HFastOut.mkFuelOut
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, Bool.eq_false_iff.mpr hm])
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .const .., _ | .app .., _
+      | .lam .., _ | .letE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .letE h₁ _ t₁ v₁ b₁ l₁, hhashEq =>
+      match b, hhashEq with
+      | .letE h₂ _ t₂ v₂ b₂ l₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hl : letMetaEqFO l₁ l₂ then
+          Squash.lift (hexprEqFastFuel fuel1 hfuel1 t₁ t₂) fun rt =>
+            if hge1 : (2 : UInt32) ≤ rt.1 then
+              have ht : hexprEqFO t₁ t₂ = true := rt.2.2.2 (UInt32.le_iff_toNat_le.mp hge1)
+              let rem1 : UInt32 := rt.1 - (2 : UInt32)
+              have hrem1 : rem1.toNat ≤ 64 := u32_sub_two_le64 rt.2.1 hge1
+              Squash.lift (hexprEqFastFuel rem1 hrem1 v₁ v₂) fun rv =>
+                if hge2 : (2 : UInt32) ≤ rv.1 then
+                  have hv : hexprEqFO v₁ v₂ = true := rv.2.2.2 (UInt32.le_iff_toNat_le.mp hge2)
+                  let rem2 : UInt32 := rv.1 - (2 : UInt32)
+                  have hrem2 : rem2.toNat ≤ 64 := u32_sub_two_le64 rv.2.1 hge2
+                  (hexprEqFastFuel rem2 hrem2 b₁ b₂).cast (by
+                    simp [hexprEqFO, hh, hl, ht, hv])
+                else if hv0 : rv.1 == (0 : UInt32) then
+                  HFastOut.mkFalse (by simp [hexprEqFO, rv.2.2.1 (beq_iff_eq.mp hv0)])
+                else
+                  HFastOut.mkFuelOut
+            else if ht0 : rt.1 == (0 : UInt32) then
+              HFastOut.mkFalse (by simp [hexprEqFO, rt.2.2.1 (beq_iff_eq.mp ht0)])
+            else
+              HFastOut.mkFuelOut
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, Bool.eq_false_iff.mpr hl])
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .const .., _ | .app .., _
+      | .lam .., _ | .forallE .., _ | .lit .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .lit h₁ _ l₁, hhashEq =>
+      match b, hhashEq with
+      | .lit h₂ _ l₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hl : litEqArr l₁ l₂ then
+          HFastOut.mkTrue fuel hfuel (by simp [hexprEqFO, hh, hl])
+        else
+          HFastOut.mkFalse (by simp [hexprEqFO, Bool.eq_false_iff.mpr hl])
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .const .., _ | .app .., _
+      | .lam .., _ | .forallE .., _ | .letE .., _ | .proj .., _ =>
+        HFastOut.mkFalse rfl
+    | .proj h₁ _ s₁ i₁ e₁, hhashEq =>
+      match b, hhashEq with
+      | .proj h₂ _ s₂ i₂ e₂, hh0 =>
+        have hh : h₁ = h₂ := hh0
+        if hsi : i₁ == i₂ && Key.beqPtr s₁ s₂ then
+          (hexprEqFastFuel fuel1 hfuel1 e₁ e₂).cast (by
+            simp only [Bool.and_eq_true, beq_iff_eq, Key.beqPtr_eq] at hsi
+            simp [hexprEqFO, ntKeyEqArr_eq_decide, hh, hsi.1, hsi.2])
+        else
+          HFastOut.mkFalse (by
+            cases heq : hexprEqFO (.proj h₁ _ s₁ i₁ e₁) (.proj h₂ _ s₂ i₂ e₂) with
+            | false => rfl
+            | true =>
+              simp only [hexprEqFO, Bool.and_eq_true, ntNatBeq_eq_decide, ntKeyEqArr_eq_decide, ← Key.beqPtr_eq, decide_eq_true_eq] at heq
+              exact absurd (Bool.and_eq_true_iff.mpr ⟨beq_iff_eq.mpr heq.1.1.2, heq.1.2⟩) hsi)
+      | .bvar .., _ | .fvar .., _ | .sort .., _ | .const .., _ | .app .., _
+      | .lam .., _ | .forallE .., _ | .letE .., _ | .lit .., _ =>
+        HFastOut.mkFalse rfl
+termination_by structural a
+
+@[noinline] def hexprEqPtrAnonSlow (a b : @& HExpr .anon) (hhash : a.hash = b.hash) : HBeqBool a b :=
+  Squash.lift (hexprEqFastFuel (64 : UInt32) (by decide) a b) fun r =>
+    if hge : (2 : UInt32) ≤ r.1 then
+      ⟨true, (r.2.2.2 (UInt32.le_iff_toNat_le.mp hge)).symm⟩
+    else if h0 : r.1 == (0 : UInt32) then
+      ⟨false, (r.2.2.1 (beq_iff_eq.mp h0)).symm⟩
+    else
+      hbeqMemoAnon a b hhash
+
+/-- Fuel-64 register-only + DAG-memoized pointer-short-circuiting `HExpr .anon` equality,
+installed IMMEDIATELY after `hexprEqFO` so EVERY cache in `NativeTypes.lean` gets it! -/
+@[inline] def hexprEqPtrAnonAux (a b : @& HExpr .anon) : { r : Bool // r = hexprEqFO a b } :=
+  ⟨withPtrEq a b (fun _ =>
+    if hhash : a.hash != b.hash then false
+    else
+      have hhashEq : a.hash = b.hash := by
+        cases h : (a.hash == b.hash) with
+        | true => exact beq_iff_eq.mp h
+        | false => simp [bne, h] at hhash
+      (hexprEqPtrAnonSlow a b hhashEq).1)
+    (fun h => by
+      subst h
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceDIte,
+        (hexprEqPtrAnonSlow a a rfl).2, hexprEqFO_refl_nt]),
+   by
+     show (if hhash : a.hash != b.hash then false
+           else (hexprEqPtrAnonSlow a b _).1) = hexprEqFO a b
+     by_cases hh : (a.hash != b.hash) = true
+     · rw [dif_pos hh]
+       cases heq : hexprEqFO a b with
+       | false => rfl
+       | true => have := hexprEqFO_hash_eq heq; simp [this] at hh
+     · rw [dif_neg hh]
+       exact (hexprEqPtrAnonSlow a b _).2⟩
 
 @[inline] def hexprEqPtr {md : Mode} (a b : HExpr md) : Bool :=
   match md, a, b with
@@ -1927,7 +2786,13 @@ def probeGetLoop {md : Mode} (hs : Array UInt32) (ks vs : Array (HExpr md))
 
 @[inline] def get? {md : Mode} (c : ExprCache md) (e : HExpr md) : Option (HExpr md) :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  probeGetLoop c.hashes c.keys c.vals c.mask h e 16 (h &&& c.mask)
+  let slot := h &&& c.mask
+  let idx := slot.toNat
+  let sh := c.hashes.getD idx (0 : UInt32)
+  if sh == (0 : UInt32) then none
+  else if sh == h && hexprEqFO (c.keys.getD idx HExpr.dummy) e then
+    some (c.vals.getD idx HExpr.dummy)
+  else probeGetLoop c.hashes c.keys c.vals c.mask h e 15 ((slot + (1 : UInt32)) &&& c.mask)
 
 def probeSetSlot {md : Mode} (hs : Array UInt32) (ks : Array (HExpr md))
     (m h : UInt32) (e : HExpr md) (fallback : Nat) : Nat → UInt32 → Nat
@@ -1978,7 +2843,7 @@ def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKs oldVs : Array (HExpr md
   match c with
   | ⟨hs, ks, vs, m, lv⟩ =>
     let cap := m.toNat + 1
-    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 524288 then
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 131072 then
       growAndPut hs ks vs (cap * 2) h e v
     else
       let startSlot := h &&& m
@@ -2036,7 +2901,13 @@ def probeGetHitLoop {md : Mode} (hs : Array UInt32) (ks vs : Array (HExpr md))
 
 @[inline] def getHit {md : Mode} (c : AnnotCache md) (e : HExpr md) : HSubstHit md :=
   let h := hNonZeroHash32 (e.hash ||| (0 : UInt64))
-  probeGetHitLoop c.hashes c.keys c.vals c.flags c.mask h e 16 (h &&& c.mask)
+  let slot := h &&& c.mask
+  let idx := slot.toNat
+  let sh := c.hashes.getD idx (0 : UInt32)
+  if sh == (0 : UInt32) then .miss
+  else if sh == h && hexprEqFO (c.keys.getD idx HExpr.dummy) e then
+    .hit (c.vals.getD idx HExpr.dummy) (c.flags.getD idx (0 : UInt8) != (0 : UInt8))
+  else probeGetHitLoop c.hashes c.keys c.vals c.flags c.mask h e 15 ((slot + (1 : UInt32)) &&& c.mask)
 
 @[inline] def contains {md : Mode} (c : AnnotCache md) (e : HExpr md) : Bool :=
   match c.getHit e with
@@ -2096,7 +2967,7 @@ def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKs oldVs : Array (HExpr md
   match c with
   | ⟨hs, ks, vs, fs, m, lv⟩ =>
     let cap := m.toNat + 1
-    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 262144 then
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 65536 then
       growAndPut hs ks vs fs (cap * 2) h e v fl
     else
       let startSlot := h &&& m
@@ -2158,7 +3029,14 @@ def probeGetLoop {md : Mode} (hs : Array UInt32) (ka kb : Array (HExpr md))
   let h := hNonZeroHash32 (if swap then hMixHash hb ha else hMixHash ha hb)
   let qa := if swap then b else a
   let qb := if swap then a else b
-  probeGetLoop c.hashes c.keysA c.keysB c.vals c.mask h qa qb 16 (h &&& c.mask)
+  let slot := h &&& c.mask
+  let idx := slot.toNat
+  let sh := c.hashes.getD idx (0 : UInt32)
+  if sh == (0 : UInt32) then (0 : UInt8)
+  else if sh == h && hexprEqFO (c.keysA.getD idx HExpr.dummy) qa &&
+      hexprEqFO (c.keysB.getD idx HExpr.dummy) qb then
+    c.vals.getD idx (0 : UInt8)
+  else probeGetLoop c.hashes c.keysA c.keysB c.vals c.mask h qa qb 15 ((slot + (1 : UInt32)) &&& c.mask)
 
 def probeSetSlot {md : Mode} (hs : Array UInt32) (ka kb : Array (HExpr md))
     (m h : UInt32) (qa qb : HExpr md) (fallback : Nat) : Nat → UInt32 → Nat
@@ -2221,7 +3099,7 @@ def rehashLoop {md : Mode} (oldHs : Array UInt32) (oldKa oldKb : Array (HExpr md
   match c with
   | ⟨hs, ka, kb, vs, m, lv⟩ =>
     let cap := m.toNat + 1
-    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 524288 then
+    if Nat.ble cap (lv.toNat * 2) && Nat.blt cap 131072 then
       growAndPut hs ka kb vs (cap * 2) h qa qb v
     else
       let startSlot := h &&& m
@@ -2508,20 +3386,33 @@ def probeGetHitLoop {md : Mode} (eps hs offs : Array UInt32)
       else probeGetHitLoop eps hs offs ks vs ep m h d32 e fuel ((slot + (1 : UInt32)) &&& m)
     else probeGetHitLoop eps hs offs ks vs ep m h d32 e fuel ((slot + (1 : UInt32)) &&& m)
 
-def get? {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat) : Option (HExpr md) :=
+@[inline] def get? {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat) : Option (HExpr md) :=
   if Nat.blt d 1073741824 then
     let d32 := UInt32.ofNat d
     let h := hNonZeroHash32 (hMixHash (HExpr.hash e) d32.toUInt64)
     let slot := h &&& sm.mask
-    probeGetLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 16 slot
+    let idx := slot.toNat
+    if sm.epochs.getD idx (0 : UInt32) != sm.curEpoch then none
+    else if sm.hashes.getD idx (0 : UInt32) == h &&
+        (sm.offsets.getD idx (0 : UInt32) >>> (1 : UInt32)) == d32 &&
+        hexprEqFO (sm.keys.getD idx HExpr.dummy) e then
+      some (sm.vals.getD idx HExpr.dummy)
+    else probeGetLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
   else none
 
-def getHit {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat) : HSubstHit md :=
+@[inline] def getHit {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat) : HSubstHit md :=
   if Nat.blt d 1073741824 then
     let d32 := UInt32.ofNat d
     let h := hNonZeroHash32 (hMixHash (HExpr.hash e) d32.toUInt64)
     let slot := h &&& sm.mask
-    probeGetHitLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 16 slot
+    let idx := slot.toNat
+    if sm.epochs.getD idx (0 : UInt32) != sm.curEpoch then .miss
+    else if sm.hashes.getD idx (0 : UInt32) == h then
+      let ow := sm.offsets.getD idx (0 : UInt32)
+      if (ow >>> (1 : UInt32)) == d32 && hexprEqFO (sm.keys.getD idx HExpr.dummy) e then
+        .hit (sm.vals.getD idx HExpr.dummy) ((ow &&& (1 : UInt32)) != (0 : UInt32))
+      else probeGetHitLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
+    else probeGetHitLoop sm.epochs sm.hashes sm.offsets sm.keys sm.vals sm.curEpoch sm.mask h d32 e 15 ((slot + (1 : UInt32)) &&& sm.mask)
   else .miss
 
 def probeSetSlot {md : Mode} (eps hs offs : Array UInt32)
@@ -2547,7 +3438,10 @@ def rehashPut {md : Mode} (dst : SubstMemo md) (h ow : UInt32) (k v : HExpr md) 
   match dst with
   | ⟨eps, hs, offs, ks, vs, ep, m, lv⟩ =>
     let startSlot := h &&& m
-    let idx := probeEmptySlot eps ep m startSlot.toNat 16 startSlot
+    let idx0 := startSlot.toNat
+    let idx :=
+      if eps.getD idx0 (0 : UInt32) != ep then idx0
+      else probeEmptySlot eps ep m idx0 15 ((startSlot + (1 : UInt32)) &&& m)
     ⟨eps.setIfInBounds idx ep, hs.setIfInBounds idx (h ||| (0 : UInt32)),
      offs.setIfInBounds idx (ow ||| (0 : UInt32)), ks.setIfInBounds idx k,
      vs.setIfInBounds idx v, ep, m, lv + (1 : UInt32)⟩
@@ -2589,7 +3483,10 @@ def setFlag {md : Mode} (sm : SubstMemo md) (e : HExpr md) (d : Nat)
         rehashPut dst1 h ow e v
       else
         let startSlot := h &&& m
-        let idx := probeEmptySlot eps ep m startSlot.toNat 16 startSlot
+        let idx0 := startSlot.toNat
+        let idx :=
+          if eps.getD idx0 (0 : UInt32) != ep then idx0
+          else probeEmptySlot eps ep m idx0 15 ((startSlot + (1 : UInt32)) &&& m)
         ⟨eps.setIfInBounds idx ep, hs.setIfInBounds idx (h ||| (0 : UInt32)),
          offs.setIfInBounds idx (ow ||| (0 : UInt32)), ks.setIfInBounds idx e,
          vs.setIfInBounds idx v, ep, m, lv + (1 : UInt32)⟩
@@ -2630,7 +3527,7 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : InternCache md :=
 tables at declaration boundaries so worker RSS stays bounded, while keeping 16K–64K warm. -/
 @[inline] def bump {md : Mode} : InternCache md → InternCache md
   | ⟨hs, vs, m, clk⟩ =>
-    if Nat.blt 65535 m.toNat || Nat.blt 65535 clk.toNat then
+    if Nat.blt 32767 m.toNat || Nat.blt 32767 clk.toNat then
       InternCache.empty 16384
     else
       ⟨hs, vs, m, clk⟩
@@ -3565,9 +4462,9 @@ def setRuleBody {md : Mode} : CheckCache md → Key md → Key md → List Level
 `AnnotCache.maybeReset_sound`, `DefEqCache.maybeReset_sound`, `InternCache.bump_wf`). -/
 @[inline] def bumpIntern {md : Mode} : CheckCache md → CheckCache md
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
-    ⟨wc.maybeReset 262144, wcc.maybeReset 131072, wf.maybeReset 262144,
-     inf.maybeReset 262144, iio.maybeReset 131072, ann.maybeReset 131072,
-     deq.maybeReset 262144, lvl, cty, cval, rb, sm, ic.bump⟩
+    ⟨wc.maybeReset 65536, wcc.maybeReset 32768, wf.maybeReset 65536,
+     inf.maybeReset 65536, iio.maybeReset 32768, ann.maybeReset 32768,
+     deq.maybeReset 65536, lvl, cty, cval, rb, sm, ic.bump⟩
 
 @[inline] def internAppC {md : Mode} : CheckCache md → HExpr md → HExpr md → HSubstCacheRes md
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>
@@ -4535,15 +5432,94 @@ def probeHasLoop {md : Mode} (hashes slots : Array UInt32)
   let idx := h &&& t.mask
   probeGetLoop t.hashes t.slots t.keys t.vals t.mask h k t.cap.toNat idx
 
+@[inline] def findSlotFast? {md : Mode} (t : KeyTable md) (k : Key md) :
+    Option (UInt32 × HConstInfo md) :=
+  if t.cap == (0 : UInt32) then none
+  else
+    let h := hNonZeroHash32 (hHashKey k)
+    let idx := h &&& t.mask
+    let i := idx.toNat
+    let sh := t.hashes.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then none
+    else if sh == h && keyEqArr (t.keys.getD i (.role .nat)) k then
+      some (t.slots.getD i (0 : UInt32), t.vals.getD i HConstInfo.dummy)
+    else
+      probeGetLoop t.hashes t.slots t.keys t.vals t.mask h k (t.cap.toNat - 1) ((idx + (1 : UInt32)) &&& t.mask)
+
+@[csimp] theorem findSlot?_eq_fast : @KeyTable.findSlot? = @KeyTable.findSlotFast? := by
+  funext md t k
+  unfold KeyTable.findSlot? KeyTable.findSlotFast?
+  by_cases h0 : (t.cap == (0 : UInt32)) = true
+  · rw [ite_eq_left h0]
+    have hc : t.cap.toNat = 0 := congrArg UInt32.toNat (beq_iff_eq.mp h0)
+    rw [hc]; rfl
+  · rw [ite_eq_right h0]
+    have hne : t.cap.toNat ≠ 0 := fun hz => h0 (beq_iff_eq.mpr (UInt32.toNat_inj.mp hz))
+    cases hcap : t.cap.toNat with
+    | zero => exact absurd hcap hne
+    | succ fuel => rfl
+
 @[inline] def find? {md : Mode} (t : KeyTable md) (k : Key md) : Option (HConstInfo md) :=
   let h := hNonZeroHash32 (hHashKey k)
   let idx := h &&& t.mask
   probeGetValLoop t.hashes t.keys t.vals t.mask h k t.cap.toNat idx
 
+@[inline] def findFast? {md : Mode} (t : KeyTable md) (k : Key md) : Option (HConstInfo md) :=
+  if t.cap == (0 : UInt32) then none
+  else
+    let h := hNonZeroHash32 (hHashKey k)
+    let idx := h &&& t.mask
+    let i := idx.toNat
+    let sh := t.hashes.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then none
+    else if sh == h && keyEqArr (t.keys.getD i (.role .nat)) k then
+      some (t.vals.getD i HConstInfo.dummy)
+    else
+      probeGetValLoop t.hashes t.keys t.vals t.mask h k (t.cap.toNat - 1) ((idx + (1 : UInt32)) &&& t.mask)
+
+@[csimp] theorem find?_eq_fast : @KeyTable.find? = @KeyTable.findFast? := by
+  funext md t k
+  unfold KeyTable.find? KeyTable.findFast?
+  by_cases h0 : (t.cap == (0 : UInt32)) = true
+  · rw [ite_eq_left h0]
+    have hc : t.cap.toNat = 0 := congrArg UInt32.toNat (beq_iff_eq.mp h0)
+    rw [hc]; rfl
+  · rw [ite_eq_right h0]
+    have hne : t.cap.toNat ≠ 0 := fun hz => h0 (beq_iff_eq.mpr (UInt32.toNat_inj.mp hz))
+    cases hcap : t.cap.toNat with
+    | zero => exact absurd hcap hne
+    | succ fuel => rfl
+
 @[inline] def hasWithin {md : Mode} (t : KeyTable md) (limit : Nat) (k : Key md) : Bool :=
   let h := hNonZeroHash32 (hHashKey k)
   let idx := h &&& t.mask
   probeHasLoop t.hashes t.slots t.keys t.mask h limit k t.cap.toNat idx
+
+@[inline] def hasWithinFast {md : Mode} (t : KeyTable md) (limit : Nat) (k : Key md) : Bool :=
+  if t.cap == (0 : UInt32) then false
+  else
+    let h := hNonZeroHash32 (hHashKey k)
+    let idx := h &&& t.mask
+    let i := idx.toNat
+    let sh := t.hashes.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then false
+    else if sh == h && keyEqArr (t.keys.getD i (.role .nat)) k then
+      Nat.ble (t.slots.getD i (0 : UInt32)).toNat limit
+    else
+      probeHasLoop t.hashes t.slots t.keys t.mask h limit k (t.cap.toNat - 1) ((idx + (1 : UInt32)) &&& t.mask)
+
+@[csimp] theorem hasWithin_eq_fast : @KeyTable.hasWithin = @KeyTable.hasWithinFast := by
+  funext md t limit k
+  unfold KeyTable.hasWithin KeyTable.hasWithinFast
+  by_cases h0 : (t.cap == (0 : UInt32)) = true
+  · rw [ite_eq_left h0]
+    have hc : t.cap.toNat = 0 := congrArg UInt32.toNat (beq_iff_eq.mp h0)
+    rw [hc]; rfl
+  · rw [ite_eq_right h0]
+    have hne : t.cap.toNat ≠ 0 := fun hz => h0 (beq_iff_eq.mpr (UInt32.toNat_inj.mp hz))
+    cases hcap : t.cap.toNat with
+    | zero => exact absurd hcap hne
+    | succ fuel => rfl
 
 /-- Direct-return monomorphic probe-insert returning `KeyTable md`. -/
 def probeInsertLoop {md : Mode} (t : KeyTable md) (h : UInt32) (k : Key md)
@@ -4608,9 +5584,17 @@ def probeInternLoop {md : Mode} (hashes : Array UInt32) (keys : Array (Key md))
 
 /-- Canonicalize `k` against existing keys in `t` so Phase-B `keyEqArr` hits `PtrEqReflect` in O(1). -/
 @[inline] def internKey {md : Mode} (t : KeyTable md) (k : Key md) : Key md :=
-  let h := hNonZeroHash32 (hHashKey k)
-  let idx := h &&& t.mask
-  probeInternLoop t.hashes t.keys t.mask h k t.cap.toNat idx
+  if t.cap == (0 : UInt32) then k
+  else
+    let h := hNonZeroHash32 (hHashKey k)
+    let idx := h &&& t.mask
+    let i := idx.toNat
+    let sh := t.hashes.getD i (0 : UInt32)
+    if sh == (0 : UInt32) then k
+    else if sh == h && keyEqArr (t.keys.getD i (.role .nat)) k then
+      t.keys.getD i (.role .nat)
+    else
+      probeInternLoop t.hashes t.keys t.mask h k (t.cap.toNat - 1) ((idx + (1 : UInt32)) &&& t.mask)
 
 end KeyTable
 

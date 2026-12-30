@@ -203,6 +203,86 @@ inductive HStrLitStep (md : Mode) where
 @[inline] def hExprAsProj? {md : Mode} : HExpr md → Option (HProjParts md)
   | .proj _ _ s i sub => some ⟨s, i, sub⟩ | _ => none
 
+@[inline] def hExprIsApp {md : Mode} : HExpr md → Bool
+  | .app _ _ _ _ => true
+  | .bvar _ _ _ | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lam _ _ _ _ _
+  | .forallE _ _ _ _ _ | .letE _ _ _ _ _ _ | .lit _ _ _ | .proj _ _ _ _ _ => false
+
+@[inline] def hExprIsForall {md : Mode} : HExpr md → Bool
+  | .forallE _ _ _ _ _ => true
+  | .bvar _ _ _ | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .app _ _ _ _
+  | .lam _ _ _ _ _ | .letE _ _ _ _ _ _ | .lit _ _ _ | .proj _ _ _ _ _ => false
+
+/-- Zero-allocation O(1)-indexed check `ta == instantiateList e argsRev[base..base+count) d`
+(explicit 10-constructor `HExpr` dispatch avoids wildcard join points in `IxCC`). -/
+def hEqInstArrRevRangeGo {md : Mode} (argsRev : Array (HExpr md)) (base count d : Nat)
+    (ta e : HExpr md) : Bool :=
+  if Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
+  else
+    match e with
+    | .bvar _ _ i =>
+      if Nat.blt i d then hexprEqFO ta e
+      else
+        let rel := i - d
+        if Nat.blt rel count then hexprEqFO ta (argsRev.getD (base + rel) HExpr.dummy)
+        else
+          match ta with
+          | .bvar _ _ j => Nat.beq j (d + (rel - count))
+          | .fvar _ _ _ _ => false | .sort _ _ _ => false | .const _ _ _ _ => false
+          | .app _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
+          | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .app _ _ ef ea =>
+      match ta with
+      | .app _ _ tf ta' =>
+        hEqInstArrRevRangeGo argsRev base count d ta' ea &&
+          hEqInstArrRevRangeGo argsRev base count d tf ef
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .lam _ _ _ _ _ => false | .forallE _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .lam _ _ ety eb ebm =>
+      match ta with
+      | .lam _ _ tty tb tbm =>
+        binderMetaEqFO tbm ebm &&
+          hEqInstArrRevRangeGo argsRev base count d tty ety &&
+          hEqInstArrRevRangeGo argsRev base count (d + 1) tb eb
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .forallE _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .forallE _ _ ety eb ebm =>
+      match ta with
+      | .forallE _ _ tty tb tbm =>
+        binderMetaEqFO tbm ebm &&
+          hEqInstArrRevRangeGo argsRev base count d tty ety &&
+          hEqInstArrRevRangeGo argsRev base count (d + 1) tb eb
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
+      | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .letE _ _ ety ev eb elm =>
+      match ta with
+      | .letE _ _ tty tv tb tlm =>
+        letMetaEqFO tlm elm &&
+          hEqInstArrRevRangeGo argsRev base count d tty ety &&
+          hEqInstArrRevRangeGo argsRev base count d tv ev &&
+          hEqInstArrRevRangeGo argsRev base count (d + 1) tb eb
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
+      | .forallE _ _ _ _ _ => false | .lit _ _ _ => false | .proj _ _ _ _ _ => false
+    | .proj _ _ es ei esub =>
+      match ta with
+      | .proj _ _ ts ti tsub =>
+        Nat.beq ti ei && keyEqArr ts es &&
+          hEqInstArrRevRangeGo argsRev base count d tsub esub
+      | .bvar _ _ _ => false | .fvar _ _ _ _ => false | .sort _ _ _ => false
+      | .const _ _ _ _ => false | .app _ _ _ _ => false | .lam _ _ _ _ _ => false
+      | .forallE _ _ _ _ _ => false | .letE _ _ _ _ _ _ => false | .lit _ _ _ => false
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => hexprEqFO ta e
+
+@[inline] def hEqInstArrRevRange {md : Mode} (ta e : HExpr md) (argsRev : Array (HExpr md))
+    (base count : Nat) (d : Nat := 0) : Bool :=
+  if Nat.beq count 0 || Nat.ble (HExpr.bvarBound e) d then hexprEqFO ta e
+  else if !hIsSmallMeta e.metaW then false
+  else hEqInstArrRevRangeGo argsRev base count d ta e
+
 def hExtractBinderPair {md : Mode} (isForall : Bool) (a b : HExpr md) : Option (HBinderPair md) :=
   if isForall then
     match hExprAsForall? a with
@@ -882,6 +962,30 @@ inductive AnnotPWRes (md : Mode) where
     if HExpr.fvarBoundLe depth out then
       .ok out (cache.storeWhnfChain pend out)
     else .ok out cache
+
+/-- Zero-allocation unboxed classification of an `.app` spine head for `whnfCoreCached`. -/
+inductive WhnfAppKind where
+  | stuck
+  | stepNonProj
+  | stepProj
+
+@[inline] def WhnfAppKind.isStuck : WhnfAppKind → Bool
+  | .stuck => true | .stepNonProj => false | .stepProj => false
+
+@[inline] def WhnfAppKind.isProj : WhnfAppKind → Bool
+  | .stepProj => true | .stuck => false | .stepNonProj => false
+
+/-- Classify an `.app` spine head & arity in ONE tail-recursive walk with zero heap allocation
+(fuses `hGetAppFn`, `hNumArgs`, and `hHeadIsProj`). -/
+def hClassifyWhnfAppGo {md : Mode} (ctx : FinalHEnv md) : HExpr md → Nat → WhnfAppKind
+  | .app _ _ f _, n => hClassifyWhnfAppGo ctx f (n + 1)
+  | .lam _ _ _ _ _, _ | .letE _ _ _ _ _ _, _ | .bvar _ _ _, _ => .stepNonProj
+  | .proj _ _ _ _ _, _ => .stepProj
+  | .const _ _ name _, n =>
+    match ctx.find? name with
+    | some (.recInfo _ mI _ _ _) => if Nat.ble (mI + 1) n then .stepNonProj else .stuck
+    | _ => .stuck
+  | .sort _ _ _, _ | .fvar _ _ _ _, _ | .forallE _ _ _ _ _, _ | .lit _ _ _, _ => .stuck
 
 /-! ## Cached core reduction, definitional equality, and io-grade inference -/
 
@@ -1597,18 +1701,11 @@ def whnfCoreCached {md : Mode} :
     | .sort _ _ _ | .fvar _ _ _ _ | .forallE _ _ _ _ _ | .lam _ _ _ _ _
     | .const _ _ _ _ | .lit _ _ _ => .ok e cache
     | .letE _ _ _ _ _ _ | .bvar _ _ _ => .err
-    | .app _ _ _ _ =>
-      let canStep : Bool :=
-        match hGetAppFn e with
-        | .lam _ _ _ _ _ | .proj _ _ _ _ _ | .letE _ _ _ _ _ _ | .bvar _ _ _ => true
-        | .const _ _ n _ =>
-          match ctx.find? n with
-          | some (.recInfo _ mI _ _ _) => Nat.ble (mI + 1) (hNumArgs e)
-          | _ => false
-        | _ => false
-      if !canStep then .ok e cache
+    | .app _ _ f _ =>
+      let kind := hClassifyWhnfAppGo ctx f 1
+      if kind.isStuck then .ok e cache
       else
-        let effCheap := cheap && hHeadIsProj e
+        let effCheap := cheap && kind.isProj
         let k := HExpr.fvarBound e
         if Nat.ble k depth then
           let hit? : Option (HExpr md) :=
@@ -1748,11 +1845,47 @@ def inferIOStepCached {md : Mode} :
                       let ⟨res, c5⟩ := c4.internForallEC ty bAbs mb
                       .ok res c5
                     else .err
-    | .app _ _ _ _ =>
-      let sp := hCollectAppSpineAcc e []
-      match inferIOCached fuel ctx depth sp.fn cache with
-      | .err => .err
-      | .ok tf c1 => inferIOAppSpineCached fuel ctx depth tf [] sp.args c1
+    | .app _ _ f a =>
+      if !hExprIsApp f then
+        match inferIOCached fuel ctx depth f cache with
+        | .err => .err
+        | .ok tf c1 =>
+          let wfStep : CacheRes md :=
+            if hExprIsForall tf then .ok tf c1
+            else whnfCached fuel ctx depth tf c1
+          match wfStep with
+          | .err => .err
+          | .ok wf c2 =>
+            match hExprAsForall? wf with
+            | none => .err
+            | some p =>
+              if p.bmeta.pw.isNever then
+                let ⟨v, c3⟩ := c2.inst1C p.body a 0
+                .ok v c3
+              else
+                match inferIOCached fuel ctx depth a c2 with
+                | .err => .err
+                | .ok ta c3 =>
+                  if hexprEqFO ta p.ty then
+                    let ⟨v, c4⟩ := c3.inst1C p.body a 0
+                    .ok v c4
+                  else
+                    match defeqCached fuel ctx depth true ta p.ty c3 with
+                    | .err => .err
+                    | .ok true c4 =>
+                      let ⟨v, c5⟩ := c4.inst1C p.body a 0
+                      .ok v c5
+                    | .ok false _ => .err
+      else if Nat.beq (HExpr.bvarBound e) 0 then
+        let sp := hCollectAppSpineArr e
+        match inferIOCached fuel ctx depth sp.fn cache with
+        | .err => .err
+        | .ok tf c1 => inferIOAppSpineArrCached fuel ctx depth tf sp.argsRev sp.argsRev.size 0 c1
+      else
+        let sp := hCollectAppSpineAcc e []
+        match inferIOCached fuel ctx depth sp.fn cache with
+        | .err => .err
+        | .ok tf c1 => inferIOAppSpineCached fuel ctx depth tf [] sp.args c1
     | .proj _ _ sn i pe =>
       match inferIOCached fuel ctx depth pe cache with
       | .err => .err
@@ -2381,6 +2514,79 @@ def inferIOAppSpineCached {md : Mode} :
       else .err
 termination_by structural fuel => fuel
 
+/-- Zero-`List` array-slice delayed-substitution io-grade application spine inference.
+`argsRev` stores arguments in reverse (`argsRev[rem - 1]` is the next argument;
+`argsRev[rem .. rem + count)` is the active delayed substitution slice). -/
+def inferIOAppSpineArrCached {md : Mode} :
+    Nat → FinalHEnv md → Nat → HExpr md → Array (HExpr md) → Nat → Nat →
+    CheckCache md → CacheRes md
+  | 0, _, _, _, _, _, _, _ => .err
+  | fuel + 1, ctx, depth, tySpine, argsRev, rem, count, cache =>
+    match rem with
+    | 0 =>
+      let ⟨v, c0⟩ := cache.instArrRevRangeC tySpine argsRev 0 count 0
+      .ok v c0
+    | r + 1 =>
+      let arg := argsRev.getD r HExpr.dummy
+      match hExprAsForall? tySpine with
+      | some p =>
+        if p.bmeta.pw.isNever then
+          if Nat.beq r 0 then
+            let ⟨v, c0⟩ := cache.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+            .ok v c0
+          else inferIOAppSpineArrCached fuel ctx depth p.body argsRev r (count + 1) cache
+        else
+          match inferIOCached fuel ctx depth arg cache with
+          | .err => .err
+          | .ok ta c1 =>
+            if hEqInstArrRevRange ta p.ty argsRev (r + 1) count 0 then
+              if Nat.beq r 0 then
+                let ⟨v, c2⟩ := c1.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+                .ok v c2
+              else inferIOAppSpineArrCached fuel ctx depth p.body argsRev r (count + 1) c1
+            else
+              let ⟨pty, c1a⟩ := c1.instArrRevRangeC p.ty argsRev (r + 1) count 0
+              match defeqCached fuel ctx depth true ta pty c1a with
+              | .err => .err
+              | .ok true c2 =>
+                if Nat.beq r 0 then
+                  let ⟨v, c3⟩ := c2.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+                  .ok v c3
+                else inferIOAppSpineArrCached fuel ctx depth p.body argsRev r (count + 1) c2
+              | .ok false _ => .err
+      | none =>
+        let ⟨sp', c0⟩ := cache.instArrRevRangeC tySpine argsRev (r + 1) count 0
+        match whnfCached fuel ctx depth sp' c0 with
+        | .err => .err
+        | .ok wf c1 =>
+          match hExprAsForall? wf with
+          | none => .err
+          | some p =>
+            if p.bmeta.pw.isNever then
+              if Nat.beq r 0 then
+                let ⟨v, c2⟩ := c1.inst1C p.body arg 0
+                .ok v c2
+              else inferIOAppSpineArrCached fuel ctx depth p.body argsRev r 1 c1
+            else
+              match inferIOCached fuel ctx depth arg c1 with
+              | .err => .err
+              | .ok ta c2 =>
+                if hexprEqFO ta p.ty then
+                  if Nat.beq r 0 then
+                    let ⟨v, c3⟩ := c2.inst1C p.body arg 0
+                    .ok v c3
+                  else inferIOAppSpineArrCached fuel ctx depth p.body argsRev r 1 c2
+                else
+                  match defeqCached fuel ctx depth true ta p.ty c2 with
+                  | .err => .err
+                  | .ok true c3 =>
+                    if Nat.beq r 0 then
+                      let ⟨v, c4⟩ := c3.inst1C p.body arg 0
+                      .ok v c4
+                    else inferIOAppSpineArrCached fuel ctx depth p.body argsRev r 1 c3
+                  | .ok false _ => .err
+termination_by structural fuel => fuel
+
 /-- Telescope-batched io-grade `∀` sort inference (O(k) threaded `PropWhen` + guarded suffix hit). -/
 def inferIOForallTeleCached {md : Mode} :
     Nat → FinalHEnv md → Nat → HExpr md → List (HExpr md) → CheckCache md → CacheLvlPwRes md
@@ -2629,11 +2835,43 @@ def inferStepCached {md : Mode} :
                             let ⟨bAbs, c6⟩ := c5.abstract1C bt depth 0
                             .ok (HExpr.mkForallE ty bAbs mb) c6
                           else .err
-    | .app _ _ _ _ =>
-      let sp := hCollectAppSpineAcc e []
-      match inferCached fuel ctx depth sp.fn cache with
-      | .err => .err
-      | .ok tf c1 => inferAppSpineCached fuel ctx depth tf [] sp.args c1
+    | .app _ _ f a =>
+      if !hExprIsApp f then
+        match inferCached fuel ctx depth f cache with
+        | .err => .err
+        | .ok tf c1 =>
+          let wfStep : CacheRes md :=
+            if hExprIsForall tf then .ok tf c1
+            else whnfCached fuel ctx depth tf c1
+          match wfStep with
+          | .err => .err
+          | .ok wf c2 =>
+            match hExprAsForall? wf with
+            | none => .err
+            | some p =>
+              match inferCached fuel ctx depth a c2 with
+              | .err => .err
+              | .ok ta c3 =>
+                if hexprEqFO ta p.ty then
+                  let ⟨v, c4⟩ := c3.inst1C p.body a 0
+                  .ok v c4
+                else
+                  match defeqCached fuel ctx depth true ta p.ty c3 with
+                  | .err => .err
+                  | .ok true c4 =>
+                    let ⟨v, c5⟩ := c4.inst1C p.body a 0
+                    .ok v c5
+                  | .ok false _ => .err
+      else if Nat.beq (HExpr.bvarBound e) 0 then
+        let sp := hCollectAppSpineArr e
+        match inferCached fuel ctx depth sp.fn cache with
+        | .err => .err
+        | .ok tf c1 => inferAppSpineArrCached fuel ctx depth tf sp.argsRev sp.argsRev.size 0 c1
+      else
+        let sp := hCollectAppSpineAcc e []
+        match inferCached fuel ctx depth sp.fn cache with
+        | .err => .err
+        | .ok tf c1 => inferAppSpineCached fuel ctx depth tf [] sp.args c1
     | .proj _ _ sn i pe =>
       match inferCached fuel ctx depth pe cache with
       | .err => .err
@@ -2697,6 +2935,65 @@ def inferAppSpineCached {md : Mode} :
                 | .ok true c3 => inferAppSpineCached fuel ctx depth p.body [arg] rest c3
                 | .ok false _ => .err
       else .err
+termination_by structural fuel => fuel
+
+/-- Zero-`List` array-slice delayed-substitution full-grade application spine inference. -/
+def inferAppSpineArrCached {md : Mode} :
+    Nat → FinalHEnv md → Nat → HExpr md → Array (HExpr md) → Nat → Nat →
+    CheckCache md → CacheRes md
+  | 0, _, _, _, _, _, _, _ => .err
+  | fuel + 1, ctx, depth, tySpine, argsRev, rem, count, cache =>
+    match rem with
+    | 0 =>
+      let ⟨v, c0⟩ := cache.instArrRevRangeC tySpine argsRev 0 count 0
+      .ok v c0
+    | r + 1 =>
+      let arg := argsRev.getD r HExpr.dummy
+      match hExprAsForall? tySpine with
+      | some p =>
+        match inferCached fuel ctx depth arg cache with
+        | .err => .err
+        | .ok ta c1 =>
+          if hEqInstArrRevRange ta p.ty argsRev (r + 1) count 0 then
+            if Nat.beq r 0 then
+              let ⟨v, c2⟩ := c1.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+              .ok v c2
+            else inferAppSpineArrCached fuel ctx depth p.body argsRev r (count + 1) c1
+          else
+            let ⟨pty, c1a⟩ := c1.instArrRevRangeC p.ty argsRev (r + 1) count 0
+            match defeqCached fuel ctx depth true ta pty c1a with
+            | .err => .err
+            | .ok true c2 =>
+              if Nat.beq r 0 then
+                let ⟨v, c3⟩ := c2.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+                .ok v c3
+              else inferAppSpineArrCached fuel ctx depth p.body argsRev r (count + 1) c2
+            | .ok false _ => .err
+      | none =>
+        let ⟨sp', c0⟩ := cache.instArrRevRangeC tySpine argsRev (r + 1) count 0
+        match whnfCached fuel ctx depth sp' c0 with
+        | .err => .err
+        | .ok wf c1 =>
+          match hExprAsForall? wf with
+          | none => .err
+          | some p =>
+            match inferCached fuel ctx depth arg c1 with
+            | .err => .err
+            | .ok ta c2 =>
+              if hexprEqFO ta p.ty then
+                if Nat.beq r 0 then
+                  let ⟨v, c3⟩ := c2.inst1C p.body arg 0
+                  .ok v c3
+                else inferAppSpineArrCached fuel ctx depth p.body argsRev r 1 c2
+              else
+                match defeqCached fuel ctx depth true ta p.ty c2 with
+                | .err => .err
+                | .ok true c3 =>
+                  if Nat.beq r 0 then
+                    let ⟨v, c4⟩ := c3.inst1C p.body arg 0
+                    .ok v c4
+                  else inferAppSpineArrCached fuel ctx depth p.body argsRev r 1 c3
+                | .ok false _ => .err
 termination_by structural fuel => fuel
 
 /-- Telescope-batched full-grade `∀` sort inference (O(k) threaded `PropWhen` + guarded suffix hit). -/
@@ -3351,10 +3648,10 @@ structure HResolveCacheRes (md : Mode) where
   cache : CheckCache md
 
 /-- DAG-memoized `hConstsResolveAt` reusing `SubstMemo` (precomputed `natOk`/`strOk`, zero-alloc
-`ctx.hasAt`, `hIsSmallMeta` `< 64` cutoff). -/
+`ctx.hasAt`, `!hShouldInternMeta` `< 16` cutoff). -/
 def hConstsResolveAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
     (natOk strOk : Bool) (e : HExpr md) (sm : SubstMemo md) : HResolveRes md :=
-  if hIsSmallMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, sm⟩
+  if !hShouldInternMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, sm⟩
   else
     match e with
     | .bvar _ _ _ | .sort _ _ _ => ⟨true, sm⟩
@@ -3425,7 +3722,7 @@ def hConstsResolveAtMemoGo {md : Mode} (ctx : FinalHEnv md) (limit tag : Nat)
     (c : CheckCache md) : HResolveCacheRes md :=
   let natOk := ctx.hasNat
   let strOk := ctx.hasStr
-  if hIsSmallMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, c⟩
+  if !hShouldInternMeta e.metaW then ⟨hConstsResolveAtFlags ctx limit natOk strOk e, c⟩
   else
     match c with
     | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>

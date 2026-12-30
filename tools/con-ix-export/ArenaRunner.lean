@@ -1,5 +1,4 @@
 import IxCK.ConIx.ABI
-import Std.Sync.Mutex
 
 /-!
 # Lean-Compiled `con-ix` Arena Compliance Runner (`tools/con-ix-export/ArenaRunner.lean`)
@@ -36,6 +35,16 @@ set_option autoImplicit false
 open Ix.ConIx
 
 namespace ConIxArenaRunner
+
+-- Lean v4.37.1 requires a closed `Nonempty` witness for `unsafe Runtime.markPersistent`.
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
+
+/-- Mark `x` and all objects reachable from it persistent (`m_rc = 0`) so parallel workers
+avoid `lean_mark_mt` and atomic refcount contention. Must ONLY be called when `threads > 1`
+so 1T keeps Lean's inline `m_rc > 0` fast path. -/
+private def markPersistent {α : Type} (x : α) : IO Unit := do
+  let _ ← (unsafe Runtime.markPersistent x : BaseIO α)
+  pure ()
 
 private def usageText : String :=
   "con-ix (ArenaRunner): usage: arena-runner [--ixe|--export|--olean] <path|-> [path2 ...] [-j N] [--batch B] [--fuel F] [--tasks T] [--stats]\n" ++
@@ -100,21 +109,99 @@ private def parseArgs : List String → Config → Except String Config
     else
       parseArgs rest { cfg with paths := cfg.paths.push arg }
 
+private theorem usize_toNat_add_of_lt (p q : USize) (h : p.toNat + q.toNat < USize.size) :
+    (p + q).toNat = p.toNat + q.toNat := by
+  rw [USize.toNat_add]
+  exact Nat.mod_eq_of_lt h
+
+private theorem usize_toNat_ofNat_lt (n : Nat) (h : n < USize.size) :
+    (USize.ofNat n).toNat = n := by
+  have h1 : (USize.ofNat n).toNat = n % USize.size := USize.toNat_ofNat'
+  rw [h1]
+  exact Nat.mod_eq_of_lt h
+
+private theorem usize_1_toNat : (1 : USize).toNat = 1 := by simp
+private theorem usize_2_toNat : (2 : USize).toNat = 2 := by simp
+private theorem usize_3_toNat : (3 : USize).toNat = 3 := by simp
+private theorem usize_4_toNat : (4 : USize).toNat = 4 := by simp
+
+private def byteArraySliceToWordsLoop (bs : ByteArray) (endP : USize)
+    (hEnd : endP.toNat ≤ bs.size) (p : USize) (hAlign : (endP.toNat - p.toNat) % 4 = 0)
+    (out : Array UInt32) : Array UInt32 :=
+  if h : p < endP then
+    have _hlt : p.toNat < endP.toNat := h
+    have _hSize : endP.toNat < USize.size := USize.toNat_lt_size endP
+    have _hStep : p.toNat + 4 ≤ endP.toNat := by omega
+    have h0 : p.toNat < bs.size := by omega
+    have h1 : (p + 1).toNat < bs.size := by
+      have := usize_toNat_add_of_lt p 1 (by rw [usize_1_toNat]; omega)
+      rw [usize_1_toNat] at this; omega
+    have h2 : (p + 2).toNat < bs.size := by
+      have := usize_toNat_add_of_lt p 2 (by rw [usize_2_toNat]; omega)
+      rw [usize_2_toNat] at this; omega
+    have h3 : (p + 3).toNat < bs.size := by
+      have := usize_toNat_add_of_lt p 3 (by rw [usize_3_toNat]; omega)
+      rw [usize_3_toNat] at this; omega
+    have _hp4 : (p + 4).toNat = p.toNat + 4 := by
+      have := usize_toNat_add_of_lt p 4 (by rw [usize_4_toNat]; omega)
+      rw [usize_4_toNat] at this; exact this
+    let b0 := (bs.uget p h0).toUInt32
+    let b1 := (bs.uget (p + 1) h1).toUInt32 <<< 8
+    let b2 := (bs.uget (p + 2) h2).toUInt32 <<< 16
+    let b3 := (bs.uget (p + 3) h3).toUInt32 <<< 24
+    byteArraySliceToWordsLoop bs endP hEnd (p + 4) (by omega) (out.push (b0 ||| b1 ||| b2 ||| b3))
+  else out
+termination_by endP.toNat - p.toNat
+decreasing_by
+  omega
+
 /-- Pack `bs[off .. off + len)` into little-endian `Array UInt32`, matching `IxckShell`'s
 flat `sharedInputBase` word array layout (final partial word zero-padded). -/
-private def byteArraySliceToWords (bs : ByteArray) (off len : Nat) : Array UInt32 := Id.run do
+private def byteArraySliceToWords (bs : ByteArray) (off len : Nat) : Array UInt32 :=
   let nWords := (len + 3) / 4
-  let mut out := Array.emptyWithCapacity nWords
-  let mut i := 0
-  while i < len do
-    let p := off + i
-    let b0 := (bs.get! p).toUInt32
-    let b1 := if i + 1 < len then (bs.get! (p + 1)).toUInt32 <<< 8 else 0
-    let b2 := if i + 2 < len then (bs.get! (p + 2)).toUInt32 <<< 16 else 0
-    let b3 := if i + 3 < len then (bs.get! (p + 3)).toUInt32 <<< 24 else 0
-    out := out.push (b0 ||| b1 ||| b2 ||| b3)
-    i := i + 4
-  return out
+  let out0 := Array.emptyWithCapacity nWords
+  if hBounds : off + len ≤ bs.size ∧ off + len < USize.size then
+    let rem := len % 4
+    let fullLen := len - rem
+    let startP : USize := USize.ofNat off
+    let endP : USize := USize.ofNat (off + fullLen)
+    have _hStart : startP.toNat = off := usize_toNat_ofNat_lt off (by omega)
+    have _hEndEq : endP.toNat = off + fullLen := usize_toNat_ofNat_lt (off + fullLen) (by omega)
+    have hEnd : endP.toNat ≤ bs.size := by omega
+    have hAlign : (endP.toNat - startP.toNat) % 4 = 0 := by omega
+    let out1 := byteArraySliceToWordsLoop bs endP hEnd startP hAlign out0
+    if _hRem : rem = 0 then
+      out1
+    else
+      have h0 : endP.toNat < bs.size := by omega
+      let b0 := (bs.uget endP h0).toUInt32
+      let b1 :=
+        if _h1 : 1 < rem then
+          have hb1 : (endP + 1).toNat < bs.size := by
+            have := usize_toNat_add_of_lt endP 1 (by rw [usize_1_toNat]; omega)
+            rw [usize_1_toNat] at this; omega
+          (bs.uget (endP + 1) hb1).toUInt32 <<< 8
+        else 0
+      let b2 :=
+        if _h2 : 2 < rem then
+          have hb2 : (endP + 2).toNat < bs.size := by
+            have := usize_toNat_add_of_lt endP 2 (by rw [usize_2_toNat]; omega)
+            rw [usize_2_toNat] at this; omega
+          (bs.uget (endP + 2) hb2).toUInt32 <<< 16
+        else 0
+      out1.push (b0 ||| b1 ||| b2)
+  else Id.run do
+    let mut out := out0
+    let mut i := 0
+    while i < len do
+      let p := off + i
+      let b0 := (bs.get! p).toUInt32
+      let b1 := if i + 1 < len then (bs.get! (p + 1)).toUInt32 <<< 8 else 0
+      let b2 := if i + 2 < len then (bs.get! (p + 2)).toUInt32 <<< 16 else 0
+      let b3 := if i + 3 < len then (bs.get! (p + 3)).toUInt32 <<< 24 else 0
+      out := out.push (b0 ||| b1 ||| b2 ||| b3)
+      i := i + 4
+    return out
 
 private def readU32LE (bs : ByteArray) (off : Nat) : UInt32 :=
   if off + 4 <= bs.size then
@@ -134,8 +221,11 @@ private def cfkcMagicLE : UInt32 := 0x434B4643
 
 /-- Ingest `bs` into `ConIxPhaseAEnv`, transparently unwrapping `"CFKA"` (80 B header)
 and multi-chunk `"CFKC"` framing into repeated `conix_env_add_batch` calls, or passing
-any single-buffer payload (`.ixe` v6, `.olean`/`OLPK`, `CFK1`, NDJSON) directly. -/
-private def ingestBytes (bs : ByteArray) : ConIxPhaseAEnv := Id.run do
+any single-buffer payload (`.ixe` v6, `.olean`/`OLPK`, `CFK1`, NDJSON) directly.
+When `"CFKC"` multi-chunk framing is detected with `threads > 1`, validates all chunk
+headers fail-closed and converts chunks into `Array UInt32` across parallel workers before
+feeding them sequentially into `conix_env_add_batch`. -/
+private def ingestBytes (bs : ByteArray) (threads : Nat) : IO ConIxPhaseAEnv := do
   let capHint := min 1048576 (max 128 (bs.size / 128))
   let env0 := conix_env_empty capHint
   let (payOff, payLen) :=
@@ -147,20 +237,83 @@ private def ingestBytes (bs : ByteArray) : ConIxPhaseAEnv := Id.run do
   if payLen >= 8 && readU32LE bs payOff == cfkcMagicLE then
     let nChunks := (readU32LE bs (payOff + 4)).toNat
     let payEnd := payOff + payLen
-    let mut cur := payOff + 8
-    let mut env := env0
-    for _ in [0 : nChunks] do
-      if cur + 4 > payEnd then
-        return { env with failed := true }
-      let clen := (readU32LE bs cur).toNat
-      cur := cur + 4
-      if clen < 12 || clen % 4 != 0 || cur + clen > payEnd then
-        return { env with failed := true }
-      let words := byteArraySliceToWords bs cur clen
-      env := conix_env_add_batch env words clen
-      if env.failed then return env
-      cur := cur + clen
-    return env
+    if threads <= 1 || nChunks <= 1 then
+      let mut cur := payOff + 8
+      let mut env := env0
+      for _ in [0 : nChunks] do
+        if cur + 4 > payEnd then
+          return { env with failed := true }
+        let clen := (readU32LE bs cur).toNat
+        cur := cur + 4
+        if clen < 12 || clen % 4 != 0 || cur + clen > payEnd then
+          return { env with failed := true }
+        let words := byteArraySliceToWords bs cur clen
+        env := conix_env_add_batch env words clen
+        if env.failed then return env
+        cur := cur + clen
+      return env
+    else
+      let mut cur := payOff + 8
+      let maxPossible := (payEnd - cur) / 16
+      if nChunks > maxPossible then
+        return { env0 with failed := true }
+      let mut spans : Array (Nat × Nat) := Array.emptyWithCapacity nChunks
+      let mut totalChunkBytes : Nat := 0
+      for _ in [0 : nChunks] do
+        if cur + 4 > payEnd then
+          return { env0 with failed := true }
+        let clen := (readU32LE bs cur).toNat
+        cur := cur + 4
+        if clen < 12 || clen % 4 != 0 || cur + clen > payEnd then
+          return { env0 with failed := true }
+        spans := spans.push (cur, clen)
+        totalChunkBytes := totalChunkBytes + clen
+        cur := cur + clen
+      let nWorkers := min threads nChunks
+      let mut taskListRev : List (Task (Except IO.Error (Array (Array UInt32 × Nat)))) := []
+      let mut startIdx := 0
+      let mut accBytes := 0
+      for w in [0 : nWorkers] do
+        let endIdx ←
+          if w + 1 == nWorkers then
+            pure nChunks
+          else do
+            let target := (totalChunkBytes * (w + 1)) / nWorkers
+            let maxEnd := nChunks - (nWorkers - 1 - w)
+            let mut e := startIdx
+            let mut b := accBytes
+            while e < maxEnd && (e == startIdx || b < target) do
+              b := b + spans[e]!.2
+              e := e + 1
+            accBytes := b
+            pure e
+        let sliceLo := startIdx
+        let sliceHi := endIdx
+        startIdx := endIdx
+        let t ← IO.asTask (prio := .dedicated) do
+          let mut out : Array (Array UInt32 × Nat) := Array.emptyWithCapacity (sliceHi - sliceLo)
+          for idx in [sliceLo : sliceHi] do
+            let (off, clen) := spans[idx]!
+            out := out.push (byteArraySliceToWords bs off clen, clen)
+          return out
+        taskListRev := t :: taskListRev
+      let mut env := env0
+      let mut remTasks := taskListRev.reverse
+      while !remTasks.isEmpty do
+        match remTasks with
+        | [] => break
+        | t :: rest =>
+          remTasks := rest
+          match ← IO.wait t with
+          | .ok chunkArr =>
+            if !env.failed then
+              for (words, clen) in chunkArr do
+                env := conix_env_add_batch env words clen
+                if env.failed then break
+          | .error _ =>
+            if !env.failed then
+              env := { env with failed := true }
+      return env
   else
     let words := byteArraySliceToWords bs payOff payLen
     return conix_env_add_batch env0 words payLen
@@ -305,50 +458,172 @@ private def checkBatched (env : ConIxPhaseAEnv) (total batch fuel : Nat) :
   let step := max 1 batch
   checkBatchedLoop env total step fuel (total / step + 2) 0 0 cache
 
+/-- Classify a `CFK1` Phase-B task as heavy if it is an inductive block (`.indTask`)
+or a `.valTask` whose combined saturating AST size `(tySize + valSize) >= 512`. -/
+private def isHeavyCfkTask (t : Ix.Kernel.HDeclTask .anon) : Bool :=
+  match t with
+  | .indTask .. => true
+  | .valTask _ _ _ _ _ _ _ _ _ _ _ _ tyH valH _ _ =>
+    (Ix.Kernel.hMetaSizeRaw tyH.metaW).toNat + (Ix.Kernel.hMetaSizeRaw valH.metaW).toNat >= 512
+
+/-- Target span size for normal `CFK1` tasks, shrinking monotonically toward the tail
+to avoid end-of-phase load imbalance while keeping worker task indices ascending. -/
+private def adaptiveChunkSize (pos total step : Nat) : Nat :=
+  let pct := (pos * 100) / max 1 total
+  if pct < 75 then step
+  else if pct < 90 then max 1 (step / 2)
+  else if pct < 97 then max 1 (step / 4)
+  else if pct < 99 then min step (max 1 (min 4 (step / 8)))
+  else 1
+
+private def pushAdaptiveRun (spans : Array (Nat × Nat)) (runLo runHi total step : Nat) :
+    Array (Nat × Nat) := Id.run do
+  let mut acc := spans
+  let mut p := runLo
+  while p < runHi do
+    let sz := adaptiveChunkSize p total step
+    let q := min runHi (p + sz)
+    acc := acc.push (p, q)
+    p := q
+  return acc
+
+/-- Partition `0 .. total - 1` into two strictly ascending worklists:
+1. `heavyIdxs`: heavy task indices claimed 1-by-1 first.
+2. `normalSpans`: adaptive contiguous spans `[lo, hi)` of all remaining indices.
+Every index in `0 .. total - 1` appears in either `heavyIdxs` or exactly one span of
+`normalSpans`, preserving monotonic `CheckCache` prefix limits within each phase. -/
+private def buildCfkWorklists (tasks : Array (Ix.Kernel.HDeclTask .anon))
+    (total step : Nat) : Array Nat × Array (Nat × Nat) := Id.run do
+  let mut heavyIdxs : Array Nat := Array.emptyWithCapacity (total / 16)
+  let mut normalSpans : Array (Nat × Nat) := Array.emptyWithCapacity (total / max 1 step + 64)
+  let mut inNormal := false
+  let mut runLo : Nat := 0
+  for i in [0 : total] do
+    let isHeavy :=
+      if h : i < tasks.size then isHeavyCfkTask tasks[i] else false
+    if isHeavy then
+      if inNormal then
+        normalSpans := pushAdaptiveRun normalSpans runLo i total step
+        inNormal := false
+      heavyIdxs := heavyIdxs.push i
+    else
+      if !inNormal then
+        runLo := i
+        inNormal := true
+  if inNormal then
+    normalSpans := pushAdaptiveRun normalSpans runLo total total step
+  return (heavyIdxs, normalSpans)
+
 private def checkBatchedParallel (env : ConIxPhaseAEnv) (total threads batch fuel : Nat) :
     IO (Nat × Nat × Option Nat) := do
   if threads <= 1 || total <= batch then
     return checkBatched env total batch fuel
-  let nWorkers := min threads ((total + batch - 1) / batch)
+  markPersistent env
   let step := max 1 batch
   let isSmall := if total <= 256 then 1 else 0
-  let cursor ← Std.Mutex.new (0 : Nat)
-  let stopFlag ← Std.Mutex.new (0 : Nat) -- 0 = ok, 1 = reject, 2 = decline
-  let mut tasks : Array (Task (Except IO.Error (Nat × Nat × Option Nat))) :=
-    Array.emptyWithCapacity nWorkers
-  for _ in [0 : nWorkers] do
-    let t ← IO.asTask (prio := .dedicated) do
-      let mut cache := conix_worker_cache_empty isSmall
-      let mut checked : Nat := 0
-      let mut myCode : Nat := 0
-      let mut myFail : Option Nat := none
-      repeat do
-        let st ← stopFlag.atomically get
-        if st != 0 then break
-        let lo ← cursor.atomically do
-          let c ← get
-          if c >= total then return total
-          let next := min total (c + step)
-          set next
-          return c
-        if lo >= total then break
-        let hi := min total (lo + step)
-        let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
-        cache := nextCache
-        if resVal >= conixCheckErrBit then
-          myCode := 1
-          myFail := some (resVal - conixCheckErrBit)
-          stopFlag.atomically (set 1)
-          break
-        else if resVal >= conixDeclineBit then
-          myCode := 2
-          myFail := some (resVal - conixDeclineBit)
-          stopFlag.atomically (set 2)
-          break
-        else
-          checked := checked + resVal
-      return (myCode, checked, myFail)
-    tasks := tasks.push t
+  let stopRef ← IO.mkRef (0 : Nat) -- 0 = ok, 1 = reject, 2 = decline
+  let mut tasks : Array (Task (Except IO.Error (Nat × Nat × Option Nat))) := #[]
+  if env.mode == modeCfk1 && total > 64 then
+    let (heavyIdxs, normalSpans) := buildCfkWorklists env.nativeEnv.tasks total step
+    let heavyCount := heavyIdxs.size
+    let normalCount := normalSpans.size
+    let nWorkers := max 1 (min threads (heavyCount + normalCount))
+    let heavyCursor ← IO.mkRef (0 : Nat)
+    let normalCursor ← IO.mkRef (0 : Nat)
+    tasks := Array.emptyWithCapacity nWorkers
+    for _ in [0 : nWorkers] do
+      let t ← IO.asTask (prio := .dedicated) do
+        let mut cache := conix_worker_cache_empty isSmall
+        let mut checked : Nat := 0
+        let mut myCode : Nat := 0
+        let mut myFail : Option Nat := none
+        if heavyCount > 0 then
+          repeat do
+            let st ← stopRef.get
+            if st != 0 then break
+            let hPos ← heavyCursor.modifyGet fun c =>
+              if c >= heavyCount then (heavyCount, c) else (c, c + 1)
+            if h : hPos < heavyIdxs.size then
+              let idx := heavyIdxs[hPos]
+              let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache idx (idx + 1) fuel
+              cache := nextCache
+              if resVal >= conixCheckErrBit then
+                myCode := 1
+                myFail := some (resVal - conixCheckErrBit)
+                stopRef.set 1
+                break
+              else if resVal >= conixDeclineBit then
+                myCode := 2
+                myFail := some (resVal - conixDeclineBit)
+                stopRef.set 2
+                break
+              else
+                checked := checked + resVal
+            else
+              break
+        if myCode == 0 && normalCount > 0 then
+          repeat do
+            let st ← stopRef.get
+            if st != 0 then break
+            let sPos ← normalCursor.modifyGet fun c =>
+              if c >= normalCount then (normalCount, c) else (c, c + 1)
+            if h : sPos < normalSpans.size then
+              let (lo, hi) := normalSpans[sPos]
+              let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
+              cache := nextCache
+              if resVal >= conixCheckErrBit then
+                myCode := 1
+                myFail := some (resVal - conixCheckErrBit)
+                stopRef.set 1
+                break
+              else if resVal >= conixDeclineBit then
+                myCode := 2
+                myFail := some (resVal - conixDeclineBit)
+                stopRef.set 2
+                break
+              else
+                checked := checked + resVal
+            else
+              break
+        return (myCode, checked, myFail)
+      tasks := tasks.push t
+  else
+    let nWorkers := min threads ((total + step - 1) / step)
+    let cursorRef ← IO.mkRef (0 : Nat)
+    tasks := Array.emptyWithCapacity nWorkers
+    for _ in [0 : nWorkers] do
+      let t ← IO.asTask (prio := .dedicated) do
+        let mut cache := conix_worker_cache_empty isSmall
+        let mut checked : Nat := 0
+        let mut myCode : Nat := 0
+        let mut myFail : Option Nat := none
+        repeat do
+          let st ← stopRef.get
+          if st != 0 then break
+          let (lo, hi) ← cursorRef.modifyGet fun c =>
+            if c >= total then ((total, total), c)
+            else
+              let rem := total - c
+              let dynStep := min step (max 1 (rem / (nWorkers * 4)))
+              let next := min total (c + dynStep)
+              ((c, next), next)
+          if lo >= total then break
+          let ⟨resVal, nextCache⟩ := conix_check_batch_cached env cache lo hi fuel
+          cache := nextCache
+          if resVal >= conixCheckErrBit then
+            myCode := 1
+            myFail := some (resVal - conixCheckErrBit)
+            stopRef.set 1
+            break
+          else if resVal >= conixDeclineBit then
+            myCode := 2
+            myFail := some (resVal - conixDeclineBit)
+            stopRef.set 2
+            break
+          else
+            checked := checked + resVal
+        return (myCode, checked, myFail)
+      tasks := tasks.push t
   let mut totalChecked : Nat := 0
   let mut worstCode : Nat := 0
   let mut firstFail : Option Nat := none
@@ -381,7 +656,7 @@ def main (args : List String) : IO UInt32 := do
       IO.eprint msg
       return 80
 
-  let env := ingestBytes bs
+  let env ← ingestBytes bs cfg.threads
   let t1 ← IO.monoNanosNow
 
   let tc := conix_env_task_count env

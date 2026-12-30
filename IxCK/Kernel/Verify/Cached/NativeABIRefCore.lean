@@ -587,7 +587,7 @@ theorem piRed_of_thmSub {env₁ env₂ : Env md} (h : EnvThmSub env₁ env₂) :
 
 end
 
-/-! ## Section 2: `cfkReadExprTablesGo` and `cfkReadConstValIds` specs -/
+/-! ## Section 2: `cfkReadHExprTableGo`, `cfkReadConstValIds`, and `decUc` specs -/
 
 theorem array_getD_push_spec {α : Type} [Inhabited α] (arr : Array α) (x : α)
     (d : α) (i : Nat) (hi : i < arr.size + 1) :
@@ -621,71 +621,52 @@ private theorem cfkReadConstValIds_lt {ws : Array UInt32} {nWords numExprs pos p
   simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hok
   exact lt_of_blt hok.2
 
-/-- Invariant linking parallel DAG-decoded `hExprs` and `rawExprs` tables. -/
-def CfkExprTablesOk (tbl : CfkExprTables) : Prop :=
-  tbl.hExprs.size = tbl.rawExprs.size ∧
-  ∀ i, i < tbl.hExprs.size →
-    (tbl.hExprs.getD i HExpr.dummy).Wf ∧
-    (tbl.hExprs.getD i HExpr.dummy).toExpr = tbl.rawExprs.getD i (.sort .zero)
+/-- Invariant on the DAG-decoded `hExprs : Array (HExpr .anon)` table: every entry is `.Wf`. -/
+def CfkHExprTableOk (hExprs : Array (HExpr .anon)) : Prop :=
+  ∀ i, i < hExprs.size → (hExprs.getD i HExpr.dummy).Wf
 
-private theorem cfkExprTables_push {hAcc : Array (HExpr .anon)} {rAcc : Array (Expr .anon)}
-    (hsz : hAcc.size = rAcc.size)
-    (hinv : ∀ i, i < hAcc.size →
-      (hAcc.getD i HExpr.dummy).Wf ∧
-      (hAcc.getD i HExpr.dummy).toExpr = rAcc.getD i (.sort .zero))
-    {he : HExpr .anon} {re : Expr .anon} (hwf : he.Wf) (hto : he.toExpr = re) :
-    (hAcc.push he).size = (rAcc.push re).size ∧
-    ∀ i, i < (hAcc.push he).size →
-      ((hAcc.push he).getD i HExpr.dummy).Wf ∧
-      ((hAcc.push he).getD i HExpr.dummy).toExpr = (rAcc.push re).getD i (.sort .zero) := by
-  refine ⟨by simp [hsz], fun i hi => ?_⟩
+private theorem cfkHExprTable_push {hAcc : Array (HExpr .anon)}
+    (hinv : CfkHExprTableOk hAcc) {he : HExpr .anon} (hwf : he.Wf) :
+    CfkHExprTableOk (hAcc.push he) := by
+  intro i hi
   simp only [Array.size_push] at hi
-  rw [array_getD_push_spec hAcc he HExpr.dummy i hi,
-      array_getD_push_spec rAcc re (.sort .zero) i (by omega)]
+  rw [array_getD_push_spec hAcc he HExpr.dummy i hi]
   by_cases hlt : i < hAcc.size
-  · have hlt2 : i < rAcc.size := by omega
-    simp only [hlt, hlt2, ↓reduceIte]
-    exact hinv i hlt
-  · have hge2 : ¬ (i < rAcc.size) := by omega
-    simp only [hlt, hge2, ↓reduceIte]
-    exact ⟨hwf, hto⟩
+  · simp only [hlt, ↓reduceIte]; exact hinv i hlt
+  · simp only [hlt, ↓reduceIte]; exact hwf
 
-private theorem cfkReadExprTablesGo_eq_proj (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
-    (lvls : Array Level) (rem pos : Nat) (hAcc : Array (HExpr .anon)) (rAcc : Array (Expr .anon))
+private theorem cfkReadHExprTableGo_eq_proj (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (rem pos : Nat) (hAcc : Array (HExpr .anon))
     (tPos : Nat) (sVal : Key .anon) (sPos : Nat) (idxVal idxPos : Nat) (subVal subPos : Nat)
     (hT : cfkReadNat ws nWords pos = ⟨true, 10, tPos⟩)
     (hS : cfkReadKey ws nWords tPos = ⟨true, sVal, sPos⟩)
     (hIdx : cfkReadNat ws nWords sPos = ⟨true, idxVal, idxPos⟩)
     (hSub : cfkReadNat ws nWords idxPos = ⟨true, subVal, subPos⟩)
     (hlt : Nat.blt subVal hAcc.size = true) :
-    cfkReadExprTablesGo ctx ws nWords lvls (rem + 1) pos hAcc rAcc =
-      cfkReadExprTablesGo ctx ws nWords lvls rem subPos
-        (hAcc.push (HExpr.mkProj (ctx.internKey sVal) idxVal (hAcc.getD subVal HExpr.dummy)))
-        (rAcc.push (Expr.proj (ctx.internKey sVal) idxVal (rAcc.getD subVal (.sort .zero)))) := by
-  unfold cfkReadExprTablesGo
+    cfkReadHExprTableGo ctx ws nWords lvls (rem + 1) pos hAcc =
+      cfkReadHExprTableGo ctx ws nWords lvls rem subPos
+        (hAcc.push (HExpr.mkProj (ctx.internKey sVal) idxVal (hAcc.getD subVal HExpr.dummy))) := by
+  unfold cfkReadHExprTableGo
   simp only [hT, hS, hIdx, hSub, hlt, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   cases rem <;> rfl
 
-theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
+theorem cfkReadHExprTableGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nWords : Nat)
     (lvls : Array Level) :
-    ∀ (rem pos : Nat) (hAcc : Array (HExpr .anon)) (rAcc : Array (Expr .anon))
-      (tbl : CfkExprTables) (pos' : Nat),
-      hAcc.size = rAcc.size →
-      (∀ i, i < hAcc.size →
-        (hAcc.getD i HExpr.dummy).Wf ∧
-        (hAcc.getD i HExpr.dummy).toExpr = rAcc.getD i (.sort .zero)) →
-      cfkReadExprTablesGo ctx ws nWords lvls rem pos hAcc rAcc = ⟨true, tbl, pos'⟩ →
-      CfkExprTablesOk tbl := by
+    ∀ (rem pos : Nat) (hAcc : Array (HExpr .anon))
+      (hExprs : Array (HExpr .anon)) (pos' : Nat),
+      CfkHExprTableOk hAcc →
+      cfkReadHExprTableGo ctx ws nWords lvls rem pos hAcc = ⟨true, hExprs, pos'⟩ →
+      CfkHExprTableOk hExprs := by
   intro rem
   induction rem with
   | zero =>
-    intro pos hAcc rAcc tbl pos' hsz hinv h
+    intro pos hAcc hExprs pos' hinv h
     cases h
-    exact ⟨hsz, hinv⟩
+    exact hinv
   | succ rem ih =>
-    intro pos hAcc rAcc tbl pos' hsz hinv h
+    intro pos hAcc hExprs pos' hinv h
     have hOrig := h
-    unfold cfkReadExprTablesGo at h
+    unfold cfkReadHExprTableGo at h
     cases hT : cfkReadNat ws nWords pos with
     | mk tOk tVal tPos =>
       rw [hT] at h; dsimp only at h
@@ -703,8 +684,7 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
             cases iOk with
             | false => exact nomatch h
             | true =>
-              obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.bvar iVal) rfl
-              exact ih iPos _ _ tbl pos' hsz' hinv' h
+              exact ih iPos _ hExprs pos' (cfkHExprTable_push hinv (.bvar iVal)) h
         · cases hI : cfkReadNat ws nWords tPos with
           | mk iOk iVal iPos =>
             cases hTy : cfkReadNat ws nWords iPos with
@@ -716,19 +696,14 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
               have hlt : tyVal < hAcc.size := by
                 simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
                 exact lt_of_blt hbad.2
-              obtain ⟨hwf, hto⟩ := hinv tyVal hlt
-              obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.fvar iVal hwf)
-                (re := .fvar iVal (rAcc.getD tyVal (.sort .zero)))
-                (by rw [HExpr.toExpr_mkFVar, hto])
-              exact ih tyPos _ _ tbl pos' hsz' hinv' h
+              exact ih tyPos _ hExprs pos' (cfkHExprTable_push hinv (.fvar iVal (hinv tyVal hlt))) h
         · cases hU : cfkReadNat ws nWords tPos with
           | mk uOk uVal uPos =>
             rw [hU] at h; dsimp only at h
             by_cases hbad : (!uOk || !Nat.blt uVal lvls.size) = true
             · rw [ite_eq_left hbad] at h; exact nomatch h
             rw [ite_eq_right hbad] at h
-            obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.sort _) rfl
-            exact ih uPos _ _ tbl pos' hsz' hinv' h
+            exact ih uPos _ hExprs pos' (cfkHExprTable_push hinv (.sort _)) h
         · cases hK : cfkReadKey ws nWords tPos with
           | mk kOk kVal kPos =>
             rw [hK] at h; dsimp only at h
@@ -741,8 +716,7 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
                 cases usOk with
                 | false => exact nomatch h
                 | true =>
-                  obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.const _ _) rfl
-                  exact ih usPos _ _ tbl pos' hsz' hinv' h
+                  exact ih usPos _ hExprs pos' (cfkHExprTable_push hinv (.const _ _)) h
         · cases hF : cfkReadNat ws nWords tPos with
           | mk fOk fVal fPos =>
             cases hA : cfkReadNat ws nWords fPos with
@@ -752,12 +726,8 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
               · rw [ite_eq_left hbad] at h; exact nomatch h
               rw [ite_eq_right hbad] at h
               simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
-              obtain ⟨hwf1, hto1⟩ := hinv fVal (lt_of_blt hbad.1.2)
-              obtain ⟨hwf2, hto2⟩ := hinv aVal (lt_of_blt hbad.2)
-              obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.app hwf1 hwf2)
-                (re := .app (rAcc.getD fVal (.sort .zero)) (rAcc.getD aVal (.sort .zero)))
-                (by rw [HExpr.toExpr_mkApp, hto1, hto2])
-              exact ih aPos _ _ tbl pos' hsz' hinv' h
+              exact ih aPos _ hExprs pos'
+                (cfkHExprTable_push hinv (.app (hinv fVal (lt_of_blt hbad.1.2)) (hinv aVal (lt_of_blt hbad.2)))) h
         · cases hTy : cfkReadNat ws nWords tPos with
           | mk tyOk tyVal tyPos =>
             cases hB : cfkReadNat ws nWords tyPos with
@@ -774,20 +744,16 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
                   | true =>
                     cases hb2 : Nat.blt bVal hAcc.size with
                     | false => rw [hb1, hb2] at h; exact nomatch h
-                      | true =>
-                        rw [hb1, hb2] at h
-                        cases hBm : cfkReadBinderMeta ws nWords bPos with
+                    | true =>
+                      rw [hb1, hb2] at h
+                      cases hBm : cfkReadBinderMeta ws nWords bPos with
                       | mk bmOk bmVal bmPos =>
                         rw [hBm] at h; dsimp only at h
                         cases bmOk with
                         | false => exact nomatch h
                         | true =>
-                          obtain ⟨hwf1, hto1⟩ := hinv tyVal (lt_of_blt hb1)
-                          obtain ⟨hwf2, hto2⟩ := hinv bVal (lt_of_blt hb2)
-                          obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.lam bmVal hwf1 hwf2)
-                            (re := .lam (rAcc.getD tyVal (.sort .zero)) (rAcc.getD bVal (.sort .zero)) bmVal)
-                            (by rw [HExpr.toExpr_mkLam, hto1, hto2])
-                          exact ih bmPos _ _ tbl pos' hsz' hinv' h
+                          exact ih bmPos _ hExprs pos'
+                            (cfkHExprTable_push hinv (.lam bmVal (hinv tyVal (lt_of_blt hb1)) (hinv bVal (lt_of_blt hb2)))) h
         · cases hTy : cfkReadNat ws nWords tPos with
           | mk tyOk tyVal tyPos =>
             cases hB : cfkReadNat ws nWords tyPos with
@@ -804,20 +770,16 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
                   | true =>
                     cases hb2 : Nat.blt bVal hAcc.size with
                     | false => rw [hb1, hb2] at h; exact nomatch h
-                      | true =>
-                        rw [hb1, hb2] at h
-                        cases hBm : cfkReadBinderMeta ws nWords bPos with
+                    | true =>
+                      rw [hb1, hb2] at h
+                      cases hBm : cfkReadBinderMeta ws nWords bPos with
                       | mk bmOk bmVal bmPos =>
                         rw [hBm] at h; dsimp only at h
                         cases bmOk with
                         | false => exact nomatch h
                         | true =>
-                          obtain ⟨hwf1, hto1⟩ := hinv tyVal (lt_of_blt hb1)
-                          obtain ⟨hwf2, hto2⟩ := hinv bVal (lt_of_blt hb2)
-                          obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.forallE bmVal hwf1 hwf2)
-                            (re := .forallE (rAcc.getD tyVal (.sort .zero)) (rAcc.getD bVal (.sort .zero)) bmVal)
-                            (by rw [HExpr.toExpr_mkForallE, hto1, hto2])
-                          exact ih bmPos _ _ tbl pos' hsz' hinv' h
+                          exact ih bmPos _ hExprs pos'
+                            (cfkHExprTable_push hinv (.forallE bmVal (hinv tyVal (lt_of_blt hb1)) (hinv bVal (lt_of_blt hb2)))) h
         · cases hTy : cfkReadNat ws nWords tPos with
           | mk tyOk tyVal tyPos =>
             cases hV : cfkReadNat ws nWords tyPos with
@@ -835,21 +797,18 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
                   cases lmOk with
                   | false => exact nomatch h
                   | true =>
-                    obtain ⟨hwf1, hto1⟩ := hinv tyVal (lt_of_blt hbad.1.1.2)
-                    obtain ⟨hwf2, hto2⟩ := hinv vVal (lt_of_blt hbad.1.2)
-                    obtain ⟨hwf3, hto3⟩ := hinv bVal (lt_of_blt hbad.2)
-                    obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.letE lmVal hwf1 hwf2 hwf3)
-                      (re := .letE (rAcc.getD tyVal (.sort .zero)) (rAcc.getD vVal (.sort .zero)) (rAcc.getD bVal (.sort .zero)) lmVal)
-                      (by rw [HExpr.toExpr_mkLetE, hto1, hto2, hto3])
-                    exact ih lmPos _ _ tbl pos' hsz' hinv' h
+                    exact ih lmPos _ hExprs pos'
+                      (cfkHExprTable_push hinv (.letE lmVal
+                        (hinv tyVal (lt_of_blt hbad.1.1.2))
+                        (hinv vVal (lt_of_blt hbad.1.2))
+                        (hinv bVal (lt_of_blt hbad.2)))) h
         · cases hN : cfkReadBigNat ws nWords tPos with
           | mk nOk nVal nPos =>
             rw [hN] at h; dsimp only at h
             cases nOk with
             | false => exact nomatch h
             | true =>
-              obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.lit _) rfl
-              exact ih nPos _ _ tbl pos' hsz' hinv' h
+              exact ih nPos _ hExprs pos' (cfkHExprTable_push hinv (.lit _)) h
         · cases hL : cfkReadNat ws nWords tPos with
           | mk lOk lVal lPos =>
             rw [hL] at h; dsimp only at h
@@ -862,8 +821,7 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
               cases csOk with
               | false => exact nomatch h
               | true =>
-                obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.lit _) rfl
-                exact ih csPos _ _ tbl pos' hsz' hinv' h
+                exact ih csPos _ hExprs pos' (cfkHExprTable_push hinv (.lit _)) h
         · cases hS : cfkReadKey ws nWords tPos with
           | mk sOk sVal sPos =>
             rw [hS] at h; dsimp only at h
@@ -881,15 +839,345 @@ theorem cfkReadExprTablesGo_spec (ctx : FinalHEnv .anon) (ws : Array UInt32) (nW
                   simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
                   have hlt := lt_of_blt hbad.2
                   rw [hbad.1.1] at hIdx; rw [hbad.1.2] at hSub
-                  rw [cfkReadExprTablesGo_eq_proj ctx ws nWords lvls rem pos hAcc rAcc tPos sVal sPos
+                  rw [cfkReadHExprTableGo_eq_proj ctx ws nWords lvls rem pos hAcc tPos sVal sPos
                     idxVal idxPos subVal subPos hT hS hIdx hSub hbad.2] at hOrig
-                  obtain ⟨hwf, hto⟩ := hinv subVal hlt
-                  obtain ⟨hsz', hinv'⟩ := cfkExprTables_push hsz hinv (.proj (ctx.internKey sVal) idxVal hwf)
-                    (re := Expr.proj (ctx.internKey sVal) idxVal (rAcc.getD subVal (.sort .zero)))
-                    (by rw [HExpr.toExpr_mkProj, hto])
-                  exact ih subPos _ _ tbl pos' hsz' hinv' hOrig
+                  exact ih subPos _ hExprs pos'
+                    (cfkHExprTable_push hinv (.proj (ctx.internKey sVal) idxVal (hinv subVal hlt))) hOrig
         · match tVal, hge with
           | t' + 11, _ => exact nomatch h
+
+private theorem cfkReadRawExprIdListGo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {hExprs : Array (HExpr .anon)} (htbl : CfkHExprTableOk hExprs) :
+    ∀ (rem pos : Nat) (acc : List (Expr .anon)) (uc : UnliftCache .anon)
+      (res : List (Expr .anon)) (uc' : UnliftCache .anon) (pos' : Nat),
+      uc.Sound →
+      cfkReadRawExprIdListGo ws nWords hExprs rem pos acc uc = ⟨true, res, uc', pos'⟩ →
+      uc'.Sound
+  | 0, _, _, _, _, _, _, huc, h => by cases h; exact huc
+  | rem + 1, pos, acc, uc, res, uc', pos', huc, h => by
+    unfold cfkReadRawExprIdListGo at h; dsimp only at h
+    cases hId : cfkReadNat ws nWords pos with
+    | mk idOk idVal idPos =>
+      rw [hId] at h; dsimp only at h
+      by_cases hbad : (!idOk || !Nat.blt idVal hExprs.size) = true
+      · rw [ite_eq_left hbad] at h; exact nomatch h
+      rw [ite_eq_right hbad] at h
+      simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
+      have huc1 : (hToExprMemo (hExprs.getD idVal HExpr.dummy) uc).2.Sound :=
+        (hToExprMemo_spec uc (htbl idVal (lt_of_blt hbad.2)) huc).2
+      exact cfkReadRawExprIdListGo_uc_sound htbl rem idPos _ _ res uc' pos' huc1 h
+
+private theorem cfkReadRawExprIdList_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {hExprs : Array (HExpr .anon)} {uc uc' : UnliftCache .anon} {pos pos' : Nat}
+    {res : List (Expr .anon)} (htbl : CfkHExprTableOk hExprs) (huc : uc.Sound)
+    (h : cfkReadRawExprIdList ws nWords hExprs uc pos = ⟨true, res, uc', pos'⟩) :
+    uc'.Sound := by
+  unfold cfkReadRawExprIdList at h; dsimp only at h
+  split at h; · exact nomatch h
+  exact cfkReadRawExprIdListGo_uc_sound htbl _ _ _ _ res uc' pos' huc h
+
+private theorem cfkReadRawConstVal_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {hExprs : Array (HExpr .anon)} {uc uc' : UnliftCache .anon} {pos pos' : Nat}
+    {cv : ConstantVal .anon} (htbl : CfkHExprTableOk hExprs) (huc : uc.Sound)
+    (h : cfkReadRawConstVal ws nWords hExprs uc pos = ⟨true, cv, uc', pos'⟩) :
+    uc'.Sound := by
+  unfold cfkReadRawConstVal at h; dsimp only at h
+  cases hIds : cfkReadConstValIds ws nWords hExprs.size pos with
+  | mk ok ids p =>
+    rw [hIds] at h; dsimp only at h
+    cases ok with
+    | false => exact nomatch h
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
+      exact (hToExprMemo_spec uc (htbl ids.tyId (cfkReadConstValIds_lt hIds)) huc).2
+
+private theorem cfkReadRawRecRulesGo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {lvls : Array Level} {hExprs : Array (HExpr .anon)} (htbl : CfkHExprTableOk hExprs) :
+    ∀ (rem pos : Nat) (acc : List (RecRule .anon)) (uc : UnliftCache .anon)
+      (res : List (RecRule .anon)) (uc' : UnliftCache .anon) (pos' : Nat),
+      uc.Sound →
+      cfkReadRawRecRulesGo ws nWords lvls hExprs rem pos acc uc = ⟨true, res, uc', pos'⟩ →
+      uc'.Sound
+  | 0, _, _, _, _, _, _, huc, h => by cases h; exact huc
+  | rem + 1, pos, acc, uc, res, uc', pos', huc, h => by
+    unfold cfkReadRawRecRulesGo at h; dsimp only at h
+    cases hC : cfkReadKey ws nWords pos with
+    | mk cOk cVal cPos =>
+      rw [hC] at h; dsimp only at h
+      cases cOk with
+      | false => exact nomatch h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        cases hNF : cfkReadNat ws nWords cPos with
+        | mk nfOk nfVal nfPos =>
+          cases hCP : cfkReadNat ws nWords nfPos with
+          | mk cpOk cpVal cpPos =>
+            cases hFl : cfkReadNat ws nWords cpPos with
+            | mk flOk flVal flPos =>
+              cases hRhs : cfkReadNat ws nWords flPos with
+              | mk rhsOk rhsVal rhsPos =>
+                cases hFT : cfkReadNat ws nWords rhsPos with
+                | mk ftOk ftVal ftPos =>
+                  rw [hNF, hCP, hFl, hRhs, hFT] at h; dsimp only at h
+                  by_cases hbad : (!nfOk || !cpOk || !flOk || !rhsOk || !ftOk || !Nat.blt rhsVal hExprs.size) = true
+                  · rw [ite_eq_left hbad] at h; exact nomatch h
+                  rw [ite_eq_right hbad] at h
+                  simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
+                  have huc1 : (hToExprMemo (hExprs.getD rhsVal HExpr.dummy) uc).2.Sound :=
+                    (hToExprMemo_spec uc (htbl rhsVal (lt_of_blt hbad.2)) huc).2
+                  match ftVal, h with
+                  | 0, h => exact cfkReadRawRecRulesGo_uc_sound htbl rem ftPos _ _ res uc' pos' huc1 h
+                  | 1, h => exact cfkReadRawRecRulesGo_uc_sound htbl rem ftPos _ _ res uc' pos' huc1 h
+                  | 2, h =>
+                    cases hLs : cfkReadLevelIdList ws nWords lvls ftPos with
+                    | mk lsOk lsVal lsPos =>
+                      rw [hLs] at h; dsimp only at h
+                      cases lsOk with
+                      | false => exact nomatch h
+                      | true =>
+                        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                        cases hPs : cfkReadRawExprIdList ws nWords hExprs _ lsPos with
+                        | mk psOk psVal psUc psPos =>
+                          rw [hPs] at h; dsimp only at h
+                          cases psOk with
+                          | false => exact nomatch h
+                          | true =>
+                            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                            have huc2 := cfkReadRawExprIdList_uc_sound htbl huc1 hPs
+                            exact cfkReadRawRecRulesGo_uc_sound htbl rem psPos _ _ res uc' pos' huc2 h
+                  | _ + 3, h => exact nomatch h
+
+private theorem cfkReadIndBlockMember_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {lvls : Array Level} {hExprs : Array (HExpr .anon)} {uc uc' : UnliftCache .anon}
+    {pos pos' : Nat} {ci : ConstantInfo .anon}
+    (htbl : CfkHExprTableOk hExprs) (huc : uc.Sound)
+    (h : cfkReadIndBlockMember ws nWords lvls hExprs uc pos = ⟨true, ci, uc', pos'⟩) :
+    uc'.Sound := by
+  unfold cfkReadIndBlockMember at h; dsimp only at h
+  cases hT : cfkReadNat ws nWords pos with
+  | mk tOk tVal tPos =>
+    rw [hT] at h; dsimp only at h
+    cases tOk with
+    | false => exact nomatch h
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      have hsplit : tVal = 3 ∨ tVal = 4 ∨ tVal = 5 ∨ (tVal ≠ 3 ∧ tVal ≠ 4 ∧ tVal ≠ 5) := by omega
+      rcases hsplit with rfl | rfl | rfl | ⟨h3, h4, h5⟩
+      · cases hCv : cfkReadRawConstVal ws nWords hExprs uc tPos with
+        | mk cvOk cv cvUc cvPos =>
+          rw [hCv] at h; dsimp only at h
+          cases cvOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have huc1 := cfkReadRawConstVal_uc_sound htbl huc hCv
+            have hucEq : cvUc = uc' := (CfkUcRes.mk.inj h).2.2.1
+            exact hucEq ▸ huc1
+      · cases hCv : cfkReadRawConstVal ws nWords hExprs uc tPos with
+        | mk cvOk cv cvUc cvPos =>
+          rw [hCv] at h; dsimp only at h
+          cases cvOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have huc1 := cfkReadRawConstVal_uc_sound htbl huc hCv
+            have hucEq : cvUc = uc' := (CfkUcRes.mk.inj h).2.2.1
+            exact hucEq ▸ huc1
+      · cases hCv : cfkReadRawConstVal ws nWords hExprs uc tPos with
+        | mk cvOk cv cvUc cvPos =>
+          rw [hCv] at h; dsimp only at h
+          cases cvOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have huc1 := cfkReadRawConstVal_uc_sound htbl huc hCv
+            split at h; · exact nomatch h
+            cases hRs : cfkReadRawRecRulesGo ws nWords lvls hExprs _ _ [] cvUc with
+            | mk rsOk rsVal rsUc rsPos =>
+              rw [hRs] at h; dsimp only at h
+              obtain ⟨hokEq, _, hucEq, _⟩ := CfkUcRes.mk.inj h
+              subst hokEq; subst hucEq
+              exact cfkReadRawRecRulesGo_uc_sound htbl _ _ [] cvUc rsVal rsUc rsPos huc1 hRs
+      · match tVal, h3, h4, h5, h with
+        | 0, _, _, _, h | 1, _, _, _, h | 2, _, _, _, h | _ + 6, _, _, _, h => exact nomatch h
+
+private theorem cfkReadIndBlockGo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {lvls : Array Level} {hExprs : Array (HExpr .anon)} (htbl : CfkHExprTableOk hExprs) :
+    ∀ (rem pos : Nat) (acc : List (ConstantInfo .anon)) (uc : UnliftCache .anon)
+      (res : List (ConstantInfo .anon)) (uc' : UnliftCache .anon) (pos' : Nat),
+      uc.Sound →
+      cfkReadIndBlockGo ws nWords lvls hExprs rem pos acc uc = ⟨true, res, uc', pos'⟩ →
+      uc'.Sound
+  | 0, _, _, _, _, _, _, huc, h => by cases h; exact huc
+  | rem + 1, pos, acc, uc, res, uc', pos', huc, h => by
+    unfold cfkReadIndBlockGo at h; dsimp only at h
+    cases hCi : cfkReadIndBlockMember ws nWords lvls hExprs uc pos with
+    | mk ciOk ci ciUc ciPos =>
+      rw [hCi] at h; dsimp only at h
+      cases ciOk with
+      | false => exact nomatch h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have huc1 := cfkReadIndBlockMember_uc_sound htbl huc hCi
+        exact cfkReadIndBlockGo_uc_sound htbl rem ciPos _ ciUc res uc' pos' huc1 h
+
+private theorem cfkReadPlannedConstInfo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {lvls : Array Level} {hExprs : Array (HExpr .anon)} {uc uc' : UnliftCache .anon}
+    {pos pos' : Nat} {ci : ConstantInfo .anon}
+    (htbl : CfkHExprTableOk hExprs) (huc : uc.Sound)
+    (h : cfkReadPlannedConstInfo ws nWords lvls hExprs uc pos = ⟨true, ci, uc', pos'⟩) :
+    uc'.Sound := by
+  unfold cfkReadPlannedConstInfo at h; dsimp only at h
+  cases hT : cfkReadNat ws nWords pos with
+  | mk tOk tVal tPos =>
+    rw [hT] at h; dsimp only at h
+    cases tOk with
+    | false => exact nomatch h
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      have hsplit : tVal = 3 ∨ tVal = 4 ∨ tVal = 5 ∨ tVal = 6 ∨
+          (tVal ≠ 3 ∧ tVal ≠ 4 ∧ tVal ≠ 5 ∧ tVal ≠ 6) := by omega
+      rcases hsplit with rfl | rfl | rfl | rfl | ⟨h3, h4, h5, h6⟩
+      · cases hCv : cfkReadRawConstVal ws nWords hExprs uc tPos with
+        | mk cvOk cv cvUc cvPos =>
+          rw [hCv] at h; dsimp only at h
+          cases cvOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have huc1 := cfkReadRawConstVal_uc_sound htbl huc hCv
+            have hucEq : cvUc = uc' := (CfkUcRes.mk.inj h).2.2.1
+            exact hucEq ▸ huc1
+      · cases hCv : cfkReadRawConstVal ws nWords hExprs uc tPos with
+        | mk cvOk cv cvUc cvPos =>
+          rw [hCv] at h; dsimp only at h
+          cases cvOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have huc1 := cfkReadRawConstVal_uc_sound htbl huc hCv
+            have hucEq : cvUc = uc' := (CfkUcRes.mk.inj h).2.2.1
+            exact hucEq ▸ huc1
+      · cases hCv : cfkReadRawConstVal ws nWords hExprs uc tPos with
+        | mk cvOk cv cvUc cvPos =>
+          rw [hCv] at h; dsimp only at h
+          cases cvOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have huc1 := cfkReadRawConstVal_uc_sound htbl huc hCv
+            split at h; · exact nomatch h
+            cases hRs : cfkReadRawRecRulesGo ws nWords lvls hExprs _ _ [] cvUc with
+            | mk rsOk rsVal rsUc rsPos =>
+              rw [hRs] at h; dsimp only at h
+              obtain ⟨hokEq, _, hucEq, _⟩ := CfkUcRes.mk.inj h
+              subst hokEq; subst hucEq
+              exact cfkReadRawRecRulesGo_uc_sound htbl _ _ [] cvUc rsVal rsUc rsPos huc1 hRs
+      · cases hSN : cfkReadKey ws nWords tPos with
+        | mk snOk snVal snPos =>
+          rw [hSN] at h; dsimp only at h
+          cases snOk with
+          | false => exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            cases hB : cfkReadRawExprIdList ws nWords hExprs uc _ with
+            | mk bOk bVal bUc bPos =>
+              rw [hB] at h; dsimp only at h
+              cases bOk with
+              | false => exact nomatch h
+              | true =>
+                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                have huc1 := cfkReadRawExprIdList_uc_sound htbl huc hB
+                split at h; · exact nomatch h
+                have hucEq : bUc = uc' := (CfkUcRes.mk.inj h).2.2.1
+                exact hucEq ▸ huc1
+      · match tVal, h3, h4, h5, h6, h with
+        | 0, _, _, _, _, h | 1, _, _, _, _, h | 2, _, _, _, _, h | _ + 7, _, _, _, _, h => exact nomatch h
+
+private theorem cfkReadPlannedListGo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {lvls : Array Level} {hExprs : Array (HExpr .anon)} (htbl : CfkHExprTableOk hExprs) :
+    ∀ (rem pos : Nat) (acc : List (ConstantInfo .anon)) (uc : UnliftCache .anon)
+      (res : List (ConstantInfo .anon)) (uc' : UnliftCache .anon) (pos' : Nat),
+      uc.Sound →
+      cfkReadPlannedListGo ws nWords lvls hExprs rem pos acc uc = ⟨true, res, uc', pos'⟩ →
+      uc'.Sound
+  | 0, _, _, _, _, _, _, huc, h => by cases h; exact huc
+  | rem + 1, pos, acc, uc, res, uc', pos', huc, h => by
+    unfold cfkReadPlannedListGo at h; dsimp only at h
+    cases hCi : cfkReadPlannedConstInfo ws nWords lvls hExprs uc pos with
+    | mk ciOk ci ciUc ciPos =>
+      rw [hCi] at h; dsimp only at h
+      cases ciOk with
+      | false => exact nomatch h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have huc1 := cfkReadPlannedConstInfo_uc_sound htbl huc hCi
+        exact cfkReadPlannedListGo_uc_sound htbl rem ciPos _ ciUc res uc' pos' huc1 h
+
+private theorem cfkReadEvItemsGo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {hExprs : Array (HExpr .anon)} (htbl : CfkHExprTableOk hExprs) :
+    ∀ (rem pos : Nat) (acc : List (Evidence (Key .anon × Expr .anon))) (uc : UnliftCache .anon)
+      (res : List (Evidence (Key .anon × Expr .anon))) (uc' : UnliftCache .anon) (pos' : Nat),
+      uc.Sound →
+      cfkReadEvItemsGo ws nWords hExprs rem pos acc uc = ⟨true, res, uc', pos'⟩ →
+      uc'.Sound
+  | 0, _, _, _, _, _, _, huc, h => by cases h; exact huc
+  | rem + 1, pos, acc, uc, res, uc', pos', huc, h => by
+    unfold cfkReadEvItemsGo at h; dsimp only at h
+    cases hT : cfkReadNat ws nWords pos with
+    | mk tOk tVal tPos =>
+      rw [hT] at h; dsimp only at h
+      cases tOk with
+      | false => exact nomatch h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        match tVal, h with
+        | 0, h => exact cfkReadEvItemsGo_uc_sound htbl rem tPos _ uc res uc' pos' huc h
+        | 1, h =>
+          cases hK : cfkReadKey ws nWords tPos with
+          | mk kOk kVal kPos =>
+            rw [hK] at h; dsimp only at h
+            cases kOk with
+            | false => exact nomatch h
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hE : cfkReadNat ws nWords kPos with
+              | mk eOk eVal ePos =>
+                rw [hE] at h; dsimp only at h
+                by_cases hbad : (!eOk || !Nat.blt eVal hExprs.size) = true
+                · rw [ite_eq_left hbad] at h; exact nomatch h
+                rw [ite_eq_right hbad] at h
+                simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hbad
+                have huc1 : (hToExprMemo (hExprs.getD eVal HExpr.dummy) uc).2.Sound :=
+                  (hToExprMemo_spec uc (htbl eVal (lt_of_blt hbad.2)) huc).2
+                exact cfkReadEvItemsGo_uc_sound htbl rem ePos _ _ res uc' pos' huc1 h
+        | _ + 2, h => exact nomatch h
+
+private theorem cfkReadEvidencesGo_uc_sound {ws : Array UInt32} {nWords : Nat}
+    {hExprs : Array (HExpr .anon)} (htbl : CfkHExprTableOk hExprs) :
+    ∀ (rem pos : Nat) (acc : Evidences .anon) (uc : UnliftCache .anon)
+      (res : Evidences .anon) (uc' : UnliftCache .anon) (pos' : Nat),
+      uc.Sound →
+      cfkReadEvidencesGo ws nWords hExprs rem pos acc uc = ⟨true, res, uc', pos'⟩ →
+      uc'.Sound
+  | 0, _, _, _, _, _, _, huc, h => by cases h; exact huc
+  | rem + 1, pos, acc, uc, res, uc', pos', huc, h => by
+    unfold cfkReadEvidencesGo at h; dsimp only at h
+    split at h; · exact nomatch h
+    cases hItems : cfkReadEvItemsGo ws nWords hExprs _ _ [] uc with
+    | mk itOk itVal itUc itPos =>
+      rw [hItems] at h; dsimp only at h
+      cases itOk with
+      | false => exact nomatch h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have huc1 := cfkReadEvItemsGo_uc_sound htbl _ _ [] uc itVal itUc itPos huc hItems
+        exact cfkReadEvidencesGo_uc_sound htbl rem itPos _ itUc res uc' pos' huc1 h
 
 /-! ## Section 3: Environment irrelevance for `checkDeclNativeSeq` -/
 
@@ -1855,7 +2143,7 @@ inductive Mode2AnnotStep (ctx : FinalHEnv .anon) (limit : Nat) (lps : List Level
       (hcr : hConstsResolveAtC ctx limit eH (if bump then c.bumpIntern else c) = ⟨true, c0a⟩)
       (hann : annotateCached cfPhaseAFuel ctx false 0 eH c0a = .ok eA c1)
       (hlpA : hAllLevelParamsDefined lps eA = true)
-      (hu : hUnliftIfChanged raw eH eA uc = (rawA, uc1)) :
+      (hu : hToExprMemo eA uc = (rawA, uc1)) :
       Mode2AnnotStep ctx limit lps bump raw eH c uc false eA rawA c1 uc1
 
 /-- Structural Phase-A step relation linking `g` to `g'` for one decoded `Declaration .anon`,
@@ -2020,20 +2308,20 @@ theorem PhaseATrace.single {g₀ g₁ : PhaseAGhost} {d : Declaration .anon}
 private theorem cfkRunSyncDecl_trace (ev : Evidences .anon) (w : CfkPhaseAWork)
     (d : Declaration .anon) (nextPos : Nat) (w' : CfkPhaseAWork)
     (h : cfkRunSyncDecl ev w d nextPos = w') (hok : w'.ok = true) :
-    PhaseAStep (PhaseAGhost.ofWork w) d (PhaseAGhost.ofWork w') := by
-  rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩
+    w'.decUc = w.decUc ∧ PhaseAStep (PhaseAGhost.ofWork w) d (PhaseAGhost.ofWork w') := by
+  rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩
   unfold cfkRunSyncDecl at h
   dsimp only at h
   cases hr : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩ d with
   | error _ => rw [hr] at h; subst h; exact nomatch hok
-  | ok st1 => rw [hr] at h; subst h; exact .sync ev d _ st1 hr
+  | ok st1 => rw [hr] at h; subst h; exact ⟨rfl, .sync ev d _ st1 hr⟩
 
 private theorem cfkRunParIndDecl_trace (w : CfkPhaseAWork)
     (block : List (ConstantInfo .anon)) (nP : Nat)
     (plannedAdded : List (ConstantInfo .anon)) (nextPos : Nat) (w' : CfkPhaseAWork)
     (h : cfkRunParIndDecl w block nP plannedAdded nextPos = w') (hok : w'.ok = true) :
-    PhaseAStep (PhaseAGhost.ofWork w) (.indDecl block nP) (PhaseAGhost.ofWork w') := by
-  rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩
+    w'.decUc = w.decUc ∧ PhaseAStep (PhaseAGhost.ofWork w) (.indDecl block nP) (PhaseAGhost.ofWork w') := by
+  rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩
   unfold cfkRunParIndDecl at h; dsimp only at h
   by_cases hpre : (Nat.ble 1073741823 limit || !declAnchorOkFO (.indDecl block nP) ||
       !(basisPinHitFO block).isNone || !indParamsOkFO nP block ||
@@ -2069,36 +2357,140 @@ private theorem cfkRunParIndDecl_trace (w : CfkPhaseAWork)
       | true => rfl
       | false => rw [hb] at hrc; exact absurd rfl hrc
     subst h
-    exact .indPar _ block nP plannedAdded ctx' limit' env' indTrie' lc'
-      hlim hanc hpin hpOk hparts hne hnb hseq hrcOk
+    exact ⟨rfl, .indPar _ block nP plannedAdded ctx' limit' env' indTrie' lc'
+      hlim hanc hpin hpOk hparts hne hnb hseq hrcOk⟩
 
-private theorem cfkParallelDeclPreOk_elim {ctx : FinalHEnv .anon} {limit : Nat}
-    {isDefn : Bool} {d : Declaration .anon} {cv : ConstantVal .anon}
-    (h : cfkParallelDeclPreOk ctx limit isDefn d cv = true) :
-    limit < 1073741823 ∧
-    declAnchorOkFO d = true ∧
-    keyIsCompilerTrustFO cv.name = false ∧
+private theorem cfkValAnchorOk_eq (kind : Nat) (name : Key .anon) (lps : List LevelParam)
+    (tyH : HExpr .anon) (val : Expr .anon) (hint : ReducibilityHint)
+    (uc : UnliftCache .anon) (htyW : tyH.Wf) (huc : uc.Sound) :
+    (cfkValAnchorOk kind name lps tyH uc).1 =
+      declAnchorOkFO
+        (if Nat.beq kind 0 then .defnDecl ⟨name, lps, tyH.toExpr⟩ val hint
+         else if Nat.beq kind 1 then .thmDecl ⟨name, lps, tyH.toExpr⟩ val
+         else .opaqueDecl ⟨name, lps, tyH.toExpr⟩ val) ∧
+    (cfkValAnchorOk kind name lps tyH uc).2.Sound := by
+  unfold cfkValAnchorOk
+  cases name with
+  | id a =>
+    refine ⟨?_, huc⟩
+    by_cases hk0 : Nat.beq kind 0 = true
+    · simp [hk0, declAnchorOkFO, keyIsCompilerTrustFO, keyEqFO, anchorMismatch?FO, installAnchorPin?]
+    · simp only [hk0, Bool.false_eq_true, ↓reduceIte]
+      by_cases hk1 : Nat.beq kind 1 = true
+      · simp [hk1, declAnchorOkFO, keyIsCompilerTrustFO, keyEqFO, anchorMismatch?FO, installAnchorPin?]
+      · simp [hk1, declAnchorOkFO, keyIsCompilerTrustAxiomFO, keyEqFO, anchorMismatch?FO, installAnchorPin?]
+  | aux k d =>
+    refine ⟨?_, huc⟩
+    by_cases hk0 : Nat.beq kind 0 = true
+    · simp [hk0, declAnchorOkFO, keyIsCompilerTrustFO, keyEqFO, anchorMismatch?FO, installAnchorPin?]
+    · simp only [hk0, Bool.false_eq_true, ↓reduceIte]
+      by_cases hk1 : Nat.beq kind 1 = true
+      · simp [hk1, declAnchorOkFO, keyIsCompilerTrustFO, keyEqFO, anchorMismatch?FO, installAnchorPin?]
+      · simp [hk1, declAnchorOkFO, keyIsCompilerTrustAxiomFO, keyEqFO, anchorMismatch?FO, installAnchorPin?]
+  | role r =>
+    dsimp only
+    let kr : Key .anon := .role r
+    have hbad :
+        (if (Nat.beq kind 0 || Nat.beq kind 1) = true then
+          keyIsCompilerTrustFO kr || keyEqFO kr sorryAxName
+         else
+          keyIsCompilerTrustAxiomFO kr || keyEqFO kr sorryAxName) =
+        (if Nat.beq kind 0 = true then
+          keyIsCompilerTrustFO kr || keyEqFO kr sorryAxName
+         else if Nat.beq kind 1 = true then
+          keyIsCompilerTrustFO kr || keyEqFO kr sorryAxName
+         else
+          keyIsCompilerTrustAxiomFO kr || keyEqFO kr sorryAxName) := by
+      cases Nat.beq kind 0 <;> cases Nat.beq kind 1 <;> rfl
+    change (if (if (Nat.beq kind 0 || Nat.beq kind 1) = true then
+          keyIsCompilerTrustFO kr || keyEqFO kr sorryAxName
+        else
+          keyIsCompilerTrustAxiomFO kr || keyEqFO kr sorryAxName) = true then (false, uc)
+      else match installAnchorPin? kr with
+        | none => (true, uc)
+        | some pin =>
+          let x := hToExprMemo tyH uc
+          (constantValMatchesPinFO ⟨kr, lps, x.1⟩ pin, x.2)).1 = _ ∧ _
+    rw [hbad]
+    by_cases hk0 : Nat.beq kind 0 = true
+    · simp only [hk0, ↓reduceIte, declAnchorOkFO, anchorMismatch?FO]
+      split
+      · exact ⟨rfl, huc⟩
+      · cases hpin : installAnchorPin? kr with
+        | none => exact ⟨rfl, huc⟩
+        | some pin =>
+          obtain ⟨hE, huc1⟩ := hToExprMemo_spec uc htyW huc
+          dsimp only; rw [hE]
+          cases constantValMatchesPinFO ⟨kr, lps, tyH.toExpr⟩ pin <;> exact ⟨rfl, huc1⟩
+    · simp only [hk0, Bool.false_eq_true, ↓reduceIte]
+      by_cases hk1 : Nat.beq kind 1 = true
+      · simp only [hk1, ↓reduceIte, declAnchorOkFO, anchorMismatch?FO]
+        split
+        · exact ⟨rfl, huc⟩
+        · cases hpin : installAnchorPin? kr with
+          | none => exact ⟨rfl, huc⟩
+          | some pin =>
+            obtain ⟨hE, huc1⟩ := hToExprMemo_spec uc htyW huc
+            dsimp only; rw [hE]
+            cases constantValMatchesPinFO ⟨kr, lps, tyH.toExpr⟩ pin <;> exact ⟨rfl, huc1⟩
+      · simp only [hk1, Bool.false_eq_true, ↓reduceIte, declAnchorOkFO, anchorMismatch?FO]
+        split
+        · exact ⟨rfl, huc⟩
+        · cases hpin : installAnchorPin? kr with
+          | none => exact ⟨rfl, huc⟩
+          | some pin =>
+            obtain ⟨hE, huc1⟩ := hToExprMemo_spec uc htyW huc
+            dsimp only; rw [hE]
+            cases constantValMatchesPinFO ⟨kr, lps, tyH.toExpr⟩ pin <;> exact ⟨rfl, huc1⟩
+
+private theorem cfkParallelNameFastOk_elim {isDefn : Bool} {name : Key .anon}
+    (h : cfkParallelNameFastOk isDefn name = true) :
+    keyIsCompilerTrustFO name = false ∧
     (isDefn = true →
-      keyListContainsFO natOpNames cv.name = false ∧
-      keyListContainsFO natDivModNames cv.name = false) ∧
-    (ctx.indexedFind? limit cv.name).isNone = true ∧
-    keyListContainsFO reservedBasisNames cv.name = false ∧
-    keyIsProjFnShapeFO cv.name = false ∧
-    LevelParam.nodup cv.levelParams = true := by
-  unfold cfkParallelDeclPreOk at h
+      keyListContainsFO natOpNames name = false ∧
+      keyListContainsFO natDivModNames name = false) ∧
+    keyListContainsFO reservedBasisNames name = false ∧
+    keyIsProjFnShapeFO name = false := by
+  cases name with
+  | id a =>
+    exact ⟨rfl, fun _ => ⟨rfl, rfl⟩, rfl, rfl⟩
+  | aux k d =>
+    unfold cfkParallelNameFastOk at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨rfl, fun _ => ⟨rfl, rfl⟩, rfl, by simp [keyIsProjFnShapeFO, h.1, h.2]⟩
+  | role r =>
+    unfold cfkParallelNameFastOk at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine ⟨h.1.1, fun his => ?_, h.2, rfl⟩
+    subst his; simpa [Bool.or_eq_false_iff] using h.1.2
+
+private theorem cfkParallelDeclCheapPreOk_elim {ctx : FinalHEnv .anon} {limit : Nat}
+    {isDefn : Bool} {name : Key .anon} {lps : List LevelParam}
+    (h : cfkParallelDeclCheapPreOk ctx limit isDefn name lps = true) :
+    limit < 1073741823 ∧
+    keyIsCompilerTrustFO name = false ∧
+    (isDefn = true →
+      keyListContainsFO natOpNames name = false ∧
+      keyListContainsFO natDivModNames name = false) ∧
+    (ctx.indexedFind? limit name).isNone = true ∧
+    keyListContainsFO reservedBasisNames name = false ∧
+    keyIsProjFnShapeFO name = false ∧
+    LevelParam.nodup lps = true := by
+  unfold cfkParallelDeclCheapPreOk at h
   simp only [Bool.and_eq_true, Bool.not_eq_true', natListNodupFO_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
-  refine ⟨?_, h2, h3, ?_, h5, h6, h7, h8⟩
-  · have : ¬ (1073741823 ≤ limit) := fun hle => by rw [Nat.ble_eq_true_of_le hle] at h1; exact nomatch h1
-    omega
-  · intro his; subst his; simpa [Bool.or_eq_false_iff] using h4
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  obtain ⟨hct, hnat, hres, hproj⟩ := cfkParallelNameFastOk_elim h2
+  refine ⟨?_, hct, hnat, h3, hres, hproj, h4⟩
+  have : ¬ (1073741823 ≤ limit) := fun hle => by rw [Nat.ble_eq_true_of_le hle] at h1; exact nomatch h1
+  omega
 
 private theorem cfkProcessValDecl_trace (ws : Array UInt32) (nWords : Nat)
-    (tbl : CfkExprTables) (ev : Evidences .anon) (kind : Nat)
-    (w w' : CfkPhaseAWork) (htbl : CfkExprTablesOk tbl)
-    (h : cfkProcessValDecl ws nWords tbl ev kind w = w') (hok : w'.ok = true) :
-    ∃ d, PhaseAStep (PhaseAGhost.ofWork w) d (PhaseAGhost.ofWork w') := by
-  rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩
+    (hExprs : Array (HExpr .anon)) (ev : Evidences .anon) (kind : Nat)
+    (w w' : CfkPhaseAWork) (htbl : CfkHExprTableOk hExprs) (hdec : w.decUc.Sound)
+    (h : cfkProcessValDecl ws nWords hExprs ev kind w = w') (hok : w'.ok = true) :
+    w'.decUc.Sound ∧ ∃ d, PhaseAStep (PhaseAGhost.ofWork w) d (PhaseAGhost.ofWork w') := by
+  rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩
+  dsimp only at hdec
   unfold cfkProcessValDecl at h
   dsimp only at h
   cases hM : cfkReadNat ws nWords pos with
@@ -2107,45 +2499,59 @@ private theorem cfkProcessValDecl_trace (ws : Array UInt32) (nWords : Nat)
     cases mOk with
     | false => subst h; exact nomatch hok
     | true =>
-      cases hCv : cfkReadConstValIds ws nWords tbl.hExprs.size mPos with
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hCv : cfkReadConstValIds ws nWords hExprs.size mPos with
       | mk cvOk cvIds cvPos =>
-        rw [hCv] at h
+        rw [hCv] at h; dsimp only at h
         cases cvOk with
         | false => subst h; exact nomatch hok
         | true =>
-          dsimp only at h
-          have htyLt : cvIds.tyId < tbl.hExprs.size := cfkReadConstValIds_lt hCv
-          obtain ⟨htyW, htyE⟩ := htbl.2 cvIds.tyId htyLt
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          have htyLt : cvIds.tyId < hExprs.size := cfkReadConstValIds_lt hCv
+          have htyW : (hExprs.getD cvIds.tyId HExpr.dummy).Wf := htbl cvIds.tyId htyLt
           cases hVal : cfkReadNat ws nWords cvPos with
           | mk vOk valId vPos =>
             rw [hVal] at h; dsimp only at h
-            by_cases hvalBad : (!vOk || !Nat.blt valId tbl.hExprs.size) = true
+            by_cases hvalBad : (!vOk || !Nat.blt valId hExprs.size) = true
             · rw [ite_eq_left hvalBad] at h; subst h; exact nomatch hok
             rw [ite_eq_right hvalBad] at h
-            have hvalLt : valId < tbl.hExprs.size := by
-              have hb : Nat.blt valId tbl.hExprs.size = true := by
-                cases h0 : Nat.blt valId tbl.hExprs.size with
+            have hvalLt : valId < hExprs.size := by
+              have hb : Nat.blt valId hExprs.size = true := by
+                cases h0 : Nat.blt valId hExprs.size with
                 | true => rfl
                 | false =>
                   rw [h0] at hvalBad; cases vOk <;> exact absurd hvalBad (by decide)
               exact lt_of_blt hb
-            obtain ⟨hvalW, hvalE⟩ := htbl.2 valId hvalLt
+            have hvalW : (hExprs.getD valId HExpr.dummy).Wf := htbl valId hvalLt
             cases hHint : (if Nat.beq kind 0 then cfkReadHint ws nWords vPos else ⟨true, .opaque, vPos⟩) with
             | mk hintOk hintVal hintPos =>
               rw [hHint] at h; dsimp only at h
               cases hintOk with
               | false => subst h; exact nomatch hok
               | true =>
-                let cvRaw : ConstantVal .anon := ⟨cvIds.name, cvIds.lps, tbl.rawExprs.getD cvIds.tyId (.sort .zero)⟩
-                let valRaw : Expr .anon := tbl.rawExprs.getD valId (.sort .zero)
+                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                let tyH := hExprs.getD cvIds.tyId HExpr.dummy
+                let valH := hExprs.getD valId HExpr.dummy
+                by_cases hm0 : Nat.beq modeVal 0 = true
+                · rw [ite_eq_left hm0] at h
+                  have hdec1 : (hToExprMemo tyH decUc).2.Sound := (hToExprMemo_spec decUc htyW hdec).2
+                  have hdec2 : (hToExprMemo valH (hToExprMemo tyH decUc).2).2.Sound :=
+                    (hToExprMemo_spec _ hvalW hdec1).2
+                  let cvRaw : ConstantVal .anon := ⟨cvIds.name, cvIds.lps, (hToExprMemo tyH decUc).1⟩
+                  let valRaw : Expr .anon := (hToExprMemo valH (hToExprMemo tyH decUc).2).1
+                  let d : Declaration .anon :=
+                    if Nat.beq kind 0 then .defnDecl cvRaw valRaw hintVal
+                    else if Nat.beq kind 1 then .thmDecl cvRaw valRaw
+                    else .opaqueDecl cvRaw valRaw
+                  obtain ⟨hdecEq, hs⟩ := cfkRunSyncDecl_trace ev _ d hintPos w' h hok
+                  exact ⟨by rw [hdecEq]; exact hdec2, d, hs⟩
+                rw [ite_eq_right hm0] at h
+                let cvRaw : ConstantVal .anon := ⟨cvIds.name, cvIds.lps, tyH.toExpr⟩
+                let valRaw : Expr .anon := valH.toExpr
                 let d : Declaration .anon :=
                   if Nat.beq kind 0 then .defnDecl cvRaw valRaw hintVal
                   else if Nat.beq kind 1 then .thmDecl cvRaw valRaw
                   else .opaqueDecl cvRaw valRaw
-                by_cases hm0 : Nat.beq modeVal 0 = true
-                · rw [ite_eq_left hm0] at h
-                  exact ⟨d, cfkRunSyncDecl_trace ev _ d hintPos w' h hok⟩
-                rw [ite_eq_right hm0] at h
                 by_cases hm1 : Nat.beq modeVal 1 = true
                 · rw [ite_eq_left hm1] at h
                   let isDefn := Nat.beq kind 0
@@ -2156,28 +2562,27 @@ private theorem cfkProcessValDecl_trace (ws : Array UInt32) (nWords : Nat)
                     cases hPVal : (if isDefn then cfkReadNat ws nWords pTyPos else ⟨true, valId, pTyPos⟩) with
                     | mk pValOk pValId pValPos =>
                       rw [hPVal] at h; dsimp only at h
-                      by_cases hpb : (!pTyOk || !pValOk || !Nat.blt pTyId tbl.hExprs.size || !Nat.blt pValId tbl.hExprs.size) = true
+                      by_cases hpb : (!pTyOk || !pValOk || !Nat.blt pTyId hExprs.size || !Nat.blt pValId hExprs.size) = true
                       · rw [ite_eq_left hpb] at h; subst h; exact nomatch hok
                       rw [ite_eq_right hpb] at h
-                      have hpTyLt : pTyId < tbl.hExprs.size := by
-                        cases hb : Nat.blt pTyId tbl.hExprs.size <;> simp_all
-                      have hpValLt : pValId < tbl.hExprs.size := by
-                        cases hb : Nat.blt pValId tbl.hExprs.size <;> simp_all
-                      obtain ⟨hpTyW, hpTyE⟩ := htbl.2 pTyId hpTyLt
-                      obtain ⟨hpValW, hpValE⟩ := htbl.2 pValId hpValLt
-                      by_cases hpre : (!cfkParallelDeclPreOk ctx limit isDefn d cvRaw) = true
+                      have hpTyLt : pTyId < hExprs.size := by
+                        cases hb : Nat.blt pTyId hExprs.size <;> simp_all
+                      have hpValLt : pValId < hExprs.size := by
+                        cases hb : Nat.blt pValId hExprs.size <;> simp_all
+                      have hpTyW : (hExprs.getD pTyId HExpr.dummy).Wf := htbl pTyId hpTyLt
+                      have hpValW : (hExprs.getD pValId HExpr.dummy).Wf := htbl pValId hpValLt
+                      by_cases hpre : (!cfkParallelDeclCheapPreOk ctx limit isDefn cvIds.name cvIds.lps) = true
                       · rw [ite_eq_left hpre] at h; subst h; exact nomatch hok
                       rw [ite_eq_right hpre] at h
-                      have hpreT : cfkParallelDeclPreOk ctx limit isDefn d cvRaw = true := by
-                        cases hb : cfkParallelDeclPreOk ctx limit isDefn d cvRaw <;> simp_all
-                      obtain ⟨hlim, hanc, hct, hnat, hfresh, hres, hproj, hnd⟩ := cfkParallelDeclPreOk_elim hpreT
-                      let pTyH := tbl.hExprs.getD pTyId HExpr.dummy
-                      let pValH := tbl.hExprs.getD pValId HExpr.dummy
+                      have hpreT : cfkParallelDeclCheapPreOk ctx limit isDefn cvIds.name cvIds.lps = true := by
+                        cases hb : cfkParallelDeclCheapPreOk ctx limit isDefn cvIds.name cvIds.lps <;> simp_all
+                      obtain ⟨hlim, hct, hnat, hfresh, hres, hproj, hnd⟩ := cfkParallelDeclCheapPreOk_elim hpreT
+                      let pTyH := hExprs.getD pTyId HExpr.dummy
+                      let pValH := hExprs.getD pValId HExpr.dummy
                       by_cases hcl : (!HExpr.looseBVarsBounded 0 pTyH || HExpr.hasFvar pTyH ||
                           (isDefn && (!HExpr.looseBVarsBounded 0 pValH || HExpr.hasFvar pValH))) = true
                       · rw [ite_eq_left hcl] at h; subst h; exact nomatch hok
                       rw [ite_eq_right hcl] at h
-                      subst h
                       have hclF : (!HExpr.looseBVarsBounded 0 pTyH || HExpr.hasFvar pTyH ||
                           (isDefn && (!HExpr.looseBVarsBounded 0 pValH || HExpr.hasFvar pValH))) = false := by
                         cases hb : (!HExpr.looseBVarsBounded 0 pTyH || HExpr.hasFvar pTyH ||
@@ -2199,301 +2604,384 @@ private theorem cfkProcessValDecl_trace (ws : Array UInt32) (nWords : Nat)
                           | false => have h0 := hpv12.1; rw [hb] at h0; exact nomatch h0
                           | true => rfl
                         · exact hpv12.2
-                      have hnotBoth : ¬ (isDefn = true ∧ isThm = true) := by
-                        intro ⟨h0, h1⟩
-                        have hk0 : kind = 0 := Nat.eq_of_beq_eq_true h0
-                        have hk1 : kind = 1 := Nat.eq_of_beq_eq_true h1
-                        omega
-                      have hs := PhaseAStep.mode1
-                        (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩)
-                        isDefn isThm cvRaw valRaw hintVal
-                        (tbl.hExprs.getD cvIds.tyId HExpr.dummy)
-                        (tbl.hExprs.getD valId HExpr.dummy) pTyH pValH
-                        hlim hnotBoth hanc hct hnat hfresh hres hproj hnd
-                        htyW hvalW hpTyW hpValW htyE hvalE hpTyB hpTyF
-                        (fun hd0 => (hpValBF hd0).1) (fun hd0 => (hpValBF hd0).2)
-                      rw [hpTyE, hpValE] at hs
-                      exact ⟨d, hs⟩
+                      rcases hAncR : cfkValAnchorOk kind cvIds.name cvIds.lps tyH decUc with ⟨ancOk, decUc1⟩
+                      rw [hAncR] at h; dsimp only at h
+                      cases ancOk with
+                      | false => subst h; exact nomatch hok
+                      | true =>
+                        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                        have ⟨hancEq, hdec1⟩ := cfkValAnchorOk_eq kind cvIds.name cvIds.lps tyH valRaw hintVal decUc htyW hdec
+                        rw [hAncR] at hancEq hdec1; dsimp only at hancEq hdec1
+                        have hanc : declAnchorOkFO d = true := hancEq.symm
+                        rcases huPT : hToExprMemo pTyH decUc1 with ⟨pTyRaw, decUc2⟩
+                        rw [huPT] at h; dsimp only at h
+                        have ⟨hpTyRawE, hdec2⟩ := hToExprMemo_spec decUc1 hpTyW hdec1
+                        rw [huPT] at hpTyRawE hdec2; dsimp only at hpTyRawE hdec2
+                        have hnotBoth : ¬ (isDefn = true ∧ isThm = true) := by
+                          intro ⟨h0, h1⟩
+                          have hk0 : kind = 0 := Nat.eq_of_beq_eq_true h0
+                          have hk1 : kind = 1 := Nat.eq_of_beq_eq_true h1
+                          omega
+                        have hs := PhaseAStep.mode1
+                          (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                          isDefn isThm cvRaw valRaw hintVal tyH valH pTyH pValH
+                          hlim hnotBoth hanc hct hnat hfresh hres hproj hnd
+                          htyW hvalW hpTyW hpValW rfl rfl hpTyB hpTyF
+                          (fun hd0 => (hpValBF hd0).1) (fun hd0 => (hpValBF hd0).2)
+                        cases hisD : isDefn with
+                        | true =>
+                          have hk0 : Nat.beq kind 0 = true := hisD
+                          simp only [hk0, ↓reduceIte] at h
+                          simp only [hisD, ↓reduceIte] at hs
+                          rcases huPV : hToExprMemo pValH decUc2 with ⟨pValRaw, decUc3⟩
+                          rw [huPV] at h; dsimp only at h; subst h
+                          have ⟨hpValRawE, hdec3⟩ := hToExprMemo_spec decUc2 hpValW hdec2
+                          rw [huPV] at hpValRawE hdec3; dsimp only at hpValRawE hdec3
+                          refine ⟨hdec3, .defnDecl cvRaw valRaw hintVal, ?_⟩
+                          rw [hpTyRawE, hpValRawE]; exact hs
+                        | false =>
+                          have hk0 : Nat.beq kind 0 = false := hisD
+                          simp only [hk0, Bool.false_eq_true, ↓reduceIte] at h
+                          simp only [hisD, Bool.false_eq_true, ↓reduceIte] at hs
+                          cases hisT : isThm with
+                          | true =>
+                            have hk1 : Nat.beq kind 1 = true := hisT
+                            simp only [hk1, ↓reduceIte] at h; subst h
+                            simp only [hisT, ↓reduceIte] at hs
+                            refine ⟨hdec2, .thmDecl cvRaw valRaw, ?_⟩
+                            rw [hpTyRawE]; exact hs
+                          | false =>
+                            have hk1 : Nat.beq kind 1 = false := hisT
+                            simp only [hk1, Bool.false_eq_true, ↓reduceIte] at h; subst h
+                            simp only [hisT, Bool.false_eq_true, ↓reduceIte] at hs
+                            refine ⟨hdec2, .opaqueDecl cvRaw valRaw, ?_⟩
+                            rw [hpTyRawE]; exact hs
                 rw [ite_eq_right hm1] at h
                 by_cases hm2 : Nat.beq modeVal 2 = true
                 · rw [ite_eq_left hm2] at h
                   let isDefn := Nat.beq kind 0
                   let isThm := Nat.beq kind 1
-                  by_cases hpre : (!cfkParallelDeclPreOk ctx limit isDefn d cvRaw) = true
+                  by_cases hpre : (!cfkParallelDeclCheapPreOk ctx limit isDefn cvIds.name cvIds.lps) = true
                   · rw [ite_eq_left hpre] at h; subst h; exact nomatch hok
                   rw [ite_eq_right hpre] at h
-                  have hpreT : cfkParallelDeclPreOk ctx limit isDefn d cvRaw = true := by
-                    cases hb : cfkParallelDeclPreOk ctx limit isDefn d cvRaw with
+                  have hpreT : cfkParallelDeclCheapPreOk ctx limit isDefn cvIds.name cvIds.lps = true := by
+                    cases hb : cfkParallelDeclCheapPreOk ctx limit isDefn cvIds.name cvIds.lps with
                     | true => rfl
                     | false => rw [hb] at hpre; exact absurd rfl hpre
-                  obtain ⟨hlim, hanc, hct, hnat, hfresh, hres, hproj, hnd⟩ := cfkParallelDeclPreOk_elim hpreT
-                  let tyH := tbl.hExprs.getD cvIds.tyId HExpr.dummy
-                  let valH := tbl.hExprs.getD valId HExpr.dummy
+                  obtain ⟨hlim, hct, hnat, hfresh, hres, hproj, hnd⟩ := cfkParallelDeclCheapPreOk_elim hpreT
                   by_cases hcl : (!HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
-                      !hAllLevelParamsDefined cvRaw.levelParams tyH) = true
+                      !hAllLevelParamsDefined cvIds.lps tyH) = true
                   · rw [ite_eq_left hcl] at h; subst h; exact nomatch hok
                   rw [ite_eq_right hcl] at h
                   have hclF : (!HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
-                      !hAllLevelParamsDefined cvRaw.levelParams tyH) = false := by
+                      !hAllLevelParamsDefined cvIds.lps tyH) = false := by
                     cases hb : (!HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
-                        !hAllLevelParamsDefined cvRaw.levelParams tyH) with
+                        !hAllLevelParamsDefined cvIds.lps tyH) with
                     | false => rfl
                     | true => exact absurd hb hcl
                   rw [htyW.looseBVarsBounded_eq 0, htyW.hasFvar_eq,
-                      hAllLevelParamsDefined_eq cvRaw.levelParams htyW] at hclF
+                      hAllLevelParamsDefined_eq cvIds.lps htyW] at hclF
                   obtain ⟨ht12, htyL0⟩ := Bool.or_eq_false_iff.mp hclF
                   obtain ⟨htyB0, htyF⟩ := Bool.or_eq_false_iff.mp ht12
                   have htyB : tyH.toExpr.looseBVarsBounded 0 = true := by
                     cases hb : tyH.toExpr.looseBVarsBounded 0 with
                     | false => rw [hb] at htyB0; exact nomatch htyB0
                     | true => rfl
-                  have htyL : tyH.toExpr.allLevelParamsDefined cvRaw.levelParams = true := by
-                    cases hb : tyH.toExpr.allLevelParamsDefined cvRaw.levelParams with
+                  have htyL : tyH.toExpr.allLevelParamsDefined cvIds.lps = true := by
+                    cases hb : tyH.toExpr.allLevelParamsDefined cvIds.lps with
                     | false => rw [hb] at htyL0; exact nomatch htyL0
                     | true => rfl
-                  cases hisT : isThm with
+                  rcases hAncR : cfkValAnchorOk kind cvIds.name cvIds.lps tyH decUc with ⟨ancOk, decUc1⟩
+                  rw [hAncR] at h; dsimp only at h
+                  cases ancOk with
+                  | false => subst h; exact nomatch hok
                   | true =>
-                    have hk1 : Nat.beq kind 1 = true := hisT
-                    have hk0 : Nat.beq kind 0 = false := by
-                      have h1 : kind = 1 := Nat.eq_of_beq_eq_true hk1
-                      subst h1; rfl
-                    rw [hk1] at h; simp only [↓reduceIte] at h
-                    have hancT : declAnchorOkFO (if isThm = true then Declaration.thmDecl cvRaw valRaw
-                        else Declaration.opaqueDecl cvRaw valRaw) = true := by
-                      dsimp only [d] at hanc; rw [hk0, hk1] at hanc; simpa [hisT] using hanc
-                    cases hfast : hThmFastAnnot? tyH with
-                    | some tyFast =>
-                      rw [hfast] at h; dsimp only at h; subst h
-                      exact ⟨if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw,
-                        by
-                          have hs := PhaseAStep.mode2NonDefn
-                            (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩)
-                            isThm cvRaw valRaw tyH valH tyFast (exprThmFastAnnot cvRaw.type)
-                            true cache uc hlim hancT hct hfresh hres hproj hnd htyW hvalW htyE hvalE
-                            htyB htyF htyL (.thmFast true cvRaw.type tyH tyFast cache uc hfast)
-                          simp only [hisT, ↓reduceIte] at hs ⊢; exact hs⟩
-                    | none =>
-                      rw [hfast] at h; dsimp only at h
-                      cases hcrT : hConstsResolveAtC ctx limit tyH cache.bumpIntern with
-                      | mk tyResOk c0a =>
-                        rw [hcrT] at h; dsimp only at h
-                        cases tyResOk with
-                        | false => subst h; exact nomatch hok
-                        | true =>
-                          cases hannT : annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
-                          | err => rw [hannT] at h; subst h; exact nomatch hok
-                          | ok tyA c1 =>
-                            rw [hannT] at h; dsimp only at h
-                            by_cases htyAL : (!hAllLevelParamsDefined cvRaw.levelParams tyA) = true
-                            · rw [ite_eq_left htyAL] at h; subst h; exact nomatch hok
-                            rw [ite_eq_right htyAL] at h
-                            have htyALT : hAllLevelParamsDefined cvRaw.levelParams tyA = true := by
-                              cases hb : hAllLevelParamsDefined cvRaw.levelParams tyA with
-                              | true => rfl
-                              | false => rw [hb] at htyAL; exact absurd rfl htyAL
-                            rcases hu1 : hUnliftIfChanged cvRaw.type tyH tyA uc with ⟨tyRawA, uc1⟩
-                            rw [hu1] at h; dsimp only at h; subst h
-                            exact ⟨if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw,
-                              by
-                                have hs := PhaseAStep.mode2NonDefn
-                                  (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩)
-                                  isThm cvRaw valRaw tyH valH tyA tyRawA
-                                  false c1 uc1 hlim hancT hct hfresh hres hproj hnd htyW hvalW htyE hvalE
-                                  htyB htyF htyL (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
-                                simp only [hisT, ↓reduceIte] at hs ⊢; exact hs⟩
-                  | false =>
-                    have hk1 : Nat.beq kind 1 = false := hisT
-                    rw [hk1] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
-                    cases hisD : isDefn with
+                    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                    have ⟨hancEq, hdec1⟩ := cfkValAnchorOk_eq kind cvIds.name cvIds.lps tyH valRaw hintVal decUc htyW hdec
+                    rw [hAncR] at hancEq hdec1; dsimp only at hancEq hdec1
+                    have hanc : declAnchorOkFO d = true := hancEq.symm
+                    cases hisT : isThm with
                     | true =>
-                      have hk0 : Nat.beq kind 0 = true := hisD
-                      rw [hisD] at hnat; rw [hk0] at h; simp only [↓reduceIte] at h
-                      have hancD : declAnchorOkFO (.defnDecl cvRaw valRaw hintVal) = true := by
-                        dsimp only [d] at hanc; rw [hk0] at hanc; exact hanc
-                      have hnatD := hnat rfl
-                      by_cases hclV : (!HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
-                          !hAllLevelParamsDefined cvRaw.levelParams valH) = true
-                      · rw [ite_eq_left hclV] at h; subst h; exact nomatch hok
-                      rw [ite_eq_right hclV] at h
-                      have hclVF : (!HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
-                          !hAllLevelParamsDefined cvRaw.levelParams valH) = false := by
-                        cases hb : (!HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
-                            !hAllLevelParamsDefined cvRaw.levelParams valH) with
-                        | false => rfl
-                        | true => exact absurd hb hclV
-                      rw [hvalW.looseBVarsBounded_eq 0, hvalW.hasFvar_eq,
-                          hAllLevelParamsDefined_eq cvRaw.levelParams hvalW] at hclVF
-                      obtain ⟨hv12, hvalL0⟩ := Bool.or_eq_false_iff.mp hclVF
-                      obtain ⟨hvalB0, hvalF⟩ := Bool.or_eq_false_iff.mp hv12
-                      have hvalB : valH.toExpr.looseBVarsBounded 0 = true := by
-                        cases hb : valH.toExpr.looseBVarsBounded 0 with
-                        | false => rw [hb] at hvalB0; exact nomatch hvalB0
-                        | true => rfl
-                      have hvalL : valH.toExpr.allLevelParamsDefined cvRaw.levelParams = true := by
-                        cases hb : valH.toExpr.allLevelParamsDefined cvRaw.levelParams with
-                        | false => rw [hb] at hvalL0; exact nomatch hvalL0
-                        | true => rfl
-                      cases hbt : HExpr.hasBLP tyH with
-                      | false =>
-                        rw [hbt] at h; simp only [Bool.not_false, ↓reduceIte] at h
-                        cases hbv : HExpr.hasBLP valH with
+                      have hk1 : Nat.beq kind 1 = true := hisT
+                      have hk0 : Nat.beq kind 0 = false := by
+                        have h1 : kind = 1 := Nat.eq_of_beq_eq_true hk1
+                        subst h1; rfl
+                      rw [hk1] at h; simp only [↓reduceIte] at h
+                      have hancT : declAnchorOkFO (if isThm = true then Declaration.thmDecl cvRaw valRaw
+                          else Declaration.opaqueDecl cvRaw valRaw) = true := by
+                        dsimp only [d] at hanc; rw [hk0, hk1] at hanc; simpa [hisT] using hanc
+                      cases hfast : hThmFastAnnot? tyH with
+                      | some tyFast =>
+                        rw [hfast] at h; dsimp only at h
+                        obtain ⟨htyFastW, htyFastE, _, _, _, _⟩ := hThmFastAnnot?_spec htyW hfast
+                        rcases huF : hToExprMemo tyFast decUc1 with ⟨tyRawA, decUc2⟩
+                        rw [huF] at h; dsimp only at h; subst h
+                        have ⟨hrawE, hdec2⟩ := hToExprMemo_spec decUc1 htyFastW hdec1
+                        rw [huF] at hrawE hdec2; dsimp only at hrawE hdec2
+                        refine ⟨hdec2, if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw, ?_⟩
+                        have hs := PhaseAStep.mode2NonDefn
+                          (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                          isThm cvRaw valRaw tyH valH tyFast (exprThmFastAnnot cvRaw.type)
+                          true cache uc hlim hancT hct hfresh hres hproj hnd htyW hvalW rfl rfl
+                          htyB htyF htyL (.thmFast true cvRaw.type tyH tyFast cache uc hfast)
+                        have htyRawEq : tyRawA = exprThmFastAnnot cvRaw.type := hrawE.trans htyFastE
+                        simp only [hisT, ↓reduceIte] at hs ⊢; rw [htyRawEq]; exact hs
+                      | none =>
+                        rw [hfast] at h; dsimp only at h
+                        cases hcrT : hConstsResolveAtC ctx limit tyH cache.bumpIntern with
+                        | mk tyResOk c0a =>
+                          rw [hcrT] at h; dsimp only at h
+                          cases tyResOk with
+                          | false => subst h; exact nomatch hok
+                          | true =>
+                            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                            cases hannT : annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                            | err => rw [hannT] at h; subst h; exact nomatch hok
+                            | ok tyA c1 =>
+                              rw [hannT] at h; dsimp only at h
+                              by_cases htyAL : (!hAllLevelParamsDefined cvIds.lps tyA) = true
+                              · rw [ite_eq_left htyAL] at h; subst h; exact nomatch hok
+                              rw [ite_eq_right htyAL] at h
+                              have htyALT : hAllLevelParamsDefined cvIds.lps tyA = true := by
+                                cases hb : hAllLevelParamsDefined cvIds.lps tyA with
+                                | true => rfl
+                                | false => rw [hb] at htyAL; exact absurd rfl htyAL
+                              rcases hu1 : hToExprMemo tyA uc with ⟨tyRawA, uc1⟩
+                              rw [hu1] at h; dsimp only at h; subst h
+                              refine ⟨hdec1, if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw, ?_⟩
+                              have hs := PhaseAStep.mode2NonDefn
+                                (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                                isThm cvRaw valRaw tyH valH tyA tyRawA
+                                false c1 uc1 hlim hancT hct hfresh hres hproj hnd htyW hvalW rfl rfl
+                                htyB htyF htyL (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
+                              simp only [hisT, ↓reduceIte] at hs ⊢; exact hs
+                    | false =>
+                      have hk1 : Nat.beq kind 1 = false := hisT
+                      rw [hk1] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+                      cases hisD : isDefn with
+                      | true =>
+                        have hk0 : Nat.beq kind 0 = true := hisD
+                        rw [hisD] at hnat; rw [hk0] at h; simp only [↓reduceIte] at h
+                        have hancD : declAnchorOkFO (.defnDecl cvRaw valRaw hintVal) = true := by
+                          dsimp only [d] at hanc; rw [hk0] at hanc; exact hanc
+                        have hnatD := hnat rfl
+                        by_cases hclV : (!HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+                            !hAllLevelParamsDefined cvIds.lps valH) = true
+                        · rw [ite_eq_left hclV] at h; subst h; exact nomatch hok
+                        rw [ite_eq_right hclV] at h
+                        have hclVF : (!HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+                            !hAllLevelParamsDefined cvIds.lps valH) = false := by
+                          cases hb : (!HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+                              !hAllLevelParamsDefined cvIds.lps valH) with
+                          | false => rfl
+                          | true => exact absurd hb hclV
+                        rw [hvalW.looseBVarsBounded_eq 0, hvalW.hasFvar_eq,
+                            hAllLevelParamsDefined_eq cvIds.lps hvalW] at hclVF
+                        obtain ⟨hv12, hvalL0⟩ := Bool.or_eq_false_iff.mp hclVF
+                        obtain ⟨hvalB0, hvalF⟩ := Bool.or_eq_false_iff.mp hv12
+                        have hvalB : valH.toExpr.looseBVarsBounded 0 = true := by
+                          cases hb : valH.toExpr.looseBVarsBounded 0 with
+                          | false => rw [hb] at hvalB0; exact nomatch hvalB0
+                          | true => rfl
+                        have hvalL : valH.toExpr.allLevelParamsDefined cvIds.lps = true := by
+                          cases hb : valH.toExpr.allLevelParamsDefined cvIds.lps with
+                          | false => rw [hb] at hvalL0; exact nomatch hvalL0
+                          | true => rfl
+                        cases hbt : HExpr.hasBLP tyH with
                         | false =>
-                          rw [hbv] at h; simp only [Bool.not_false, ↓reduceIte] at h; subst h
-                          exact ⟨.defnDecl cvRaw valRaw hintVal,
-                            .mode2Defn _ cvRaw valRaw hintVal tyH valH tyH valH cvRaw.type valRaw
+                          rw [hbt] at h; simp only [Bool.not_false, ↓reduceIte] at h
+                          cases hbv : HExpr.hasBLP valH with
+                          | false =>
+                            rw [hbv] at h; simp only [Bool.not_false, ↓reduceIte] at h
+                            rcases huT : hToExprMemo tyH decUc1 with ⟨tyRaw', decUc2⟩
+                            rw [huT] at h; dsimp only at h
+                            have ⟨htyRawE, hdec2⟩ := hToExprMemo_spec decUc1 htyW hdec1
+                            rw [huT] at htyRawE hdec2; dsimp only at htyRawE hdec2
+                            rcases huV : hToExprMemo valH decUc2 with ⟨valRaw', decUc3⟩
+                            rw [huV] at h; dsimp only at h; subst h
+                            have ⟨hvalRawE, hdec3⟩ := hToExprMemo_spec decUc2 hvalW hdec2
+                            rw [huV] at hvalRawE hdec3; dsimp only at hvalRawE hdec3
+                            refine ⟨hdec3, .defnDecl cvRaw valRaw hintVal, ?_⟩
+                            have hs := PhaseAStep.mode2Defn
+                              (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                              cvRaw valRaw hintVal tyH valH tyH valH cvRaw.type valRaw
                               true true cache cache uc uc hlim hancD hct hnatD hfresh hres hproj hnd
-                              htyW hvalW htyE hvalE htyB htyF htyL hvalB hvalF hvalL
+                              htyW hvalW rfl rfl htyB htyF htyL hvalB hvalF hvalL
                               (.noBLP true cvRaw.type tyH cache uc hbt)
-                              (.noBLP true valRaw valH cache uc hbv)⟩
+                              (.noBLP true valRaw valH cache uc hbv)
+                            rw [htyRawE, hvalRawE]; exact hs
+                          | true =>
+                            rw [hbv] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                            cases hcrV : hConstsResolveAtC ctx limit valH cache.bumpIntern with
+                            | mk valResOk c0a =>
+                              rw [hcrV] at h; dsimp only at h
+                              cases valResOk with
+                              | false => subst h; exact nomatch hok
+                              | true =>
+                                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                                cases hannV : annotateCached cfPhaseAFuel ctx false 0 valH c0a with
+                                | err => rw [hannV] at h; subst h; exact nomatch hok
+                                | ok valA c1 =>
+                                  rw [hannV] at h; dsimp only at h
+                                  by_cases hvalAL : (!hAllLevelParamsDefined cvIds.lps valA) = true
+                                  · rw [ite_eq_left hvalAL] at h; subst h; exact nomatch hok
+                                  rw [ite_eq_right hvalAL] at h
+                                  have hvalALT : hAllLevelParamsDefined cvIds.lps valA = true := by
+                                    cases hb : hAllLevelParamsDefined cvIds.lps valA with
+                                    | true => rfl
+                                    | false => rw [hb] at hvalAL; exact absurd rfl hvalAL
+                                  rcases huT : hToExprMemo tyH decUc1 with ⟨tyRaw', decUc2⟩
+                                  rw [huT] at h; dsimp only at h
+                                  have ⟨htyRawE, hdec2⟩ := hToExprMemo_spec decUc1 htyW hdec1
+                                  rw [huT] at htyRawE hdec2; dsimp only at htyRawE hdec2
+                                  rcases hu1 : hToExprMemo valA uc with ⟨valRawA, uc1⟩
+                                  rw [hu1] at h; dsimp only at h; subst h
+                                  refine ⟨hdec2, .defnDecl cvRaw valRaw hintVal, ?_⟩
+                                  have hs := PhaseAStep.mode2Defn
+                                    (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                                    cvRaw valRaw hintVal tyH valH tyH valA cvRaw.type valRawA
+                                    true false cache c1 uc uc1 hlim hancD hct hnatD hfresh hres hproj hnd
+                                    htyW hvalW rfl rfl htyB htyF htyL hvalB hvalF hvalL
+                                    (.noBLP true cvRaw.type tyH cache uc hbt)
+                                    (.full true valRaw valH valA valRawA cache c0a c1 uc uc1 hcrV hannV hvalALT hu1)
+                                  rw [htyRawE]; exact hs
                         | true =>
-                          rw [hbv] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                          cases hcrV : hConstsResolveAtC ctx limit valH cache.bumpIntern with
-                          | mk valResOk c0a =>
-                            rw [hcrV] at h; dsimp only at h
-                            cases valResOk with
+                          rw [hbt] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                          cases hcrT : hConstsResolveAtC ctx limit tyH cache.bumpIntern with
+                          | mk tyResOk c0a =>
+                            rw [hcrT] at h; dsimp only at h
+                            cases tyResOk with
                             | false => subst h; exact nomatch hok
                             | true =>
-                              cases hannV : annotateCached cfPhaseAFuel ctx false 0 valH c0a with
-                              | err => rw [hannV] at h; subst h; exact nomatch hok
-                              | ok valA c1 =>
-                                rw [hannV] at h; dsimp only at h
-                                by_cases hvalAL : (!hAllLevelParamsDefined cvRaw.levelParams valA) = true
-                                · rw [ite_eq_left hvalAL] at h; subst h; exact nomatch hok
-                                rw [ite_eq_right hvalAL] at h
-                                have hvalALT : hAllLevelParamsDefined cvRaw.levelParams valA = true := by
-                                  cases hb : hAllLevelParamsDefined cvRaw.levelParams valA with
+                              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                              cases hannT : annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                              | err => rw [hannT] at h; subst h; exact nomatch hok
+                              | ok tyA c1 =>
+                                rw [hannT] at h; dsimp only at h
+                                by_cases htyAL : (!hAllLevelParamsDefined cvIds.lps tyA) = true
+                                · rw [ite_eq_left htyAL] at h; subst h; exact nomatch hok
+                                rw [ite_eq_right htyAL] at h
+                                have htyALT : hAllLevelParamsDefined cvIds.lps tyA = true := by
+                                  cases hb : hAllLevelParamsDefined cvIds.lps tyA with
                                   | true => rfl
-                                  | false => rw [hb] at hvalAL; exact absurd rfl hvalAL
-                                rcases hu1 : hUnliftIfChanged valRaw valH valA uc with ⟨valRawA, uc1⟩
-                                rw [hu1] at h; dsimp only at h; subst h
-                                exact ⟨.defnDecl cvRaw valRaw hintVal,
-                                  .mode2Defn _ cvRaw valRaw hintVal tyH valH tyH valA cvRaw.type valRawA
-                                    true false cache c1 uc uc1 hlim hancD hct hnatD hfresh hres hproj hnd
-                                    htyW hvalW htyE hvalE htyB htyF htyL hvalB hvalF hvalL
-                                    (.noBLP true cvRaw.type tyH cache uc hbt)
-                                    (.full true valRaw valH valA valRawA cache c0a c1 uc uc1 hcrV hannV hvalALT hu1)⟩
-                      | true =>
-                        rw [hbt] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                        cases hcrT : hConstsResolveAtC ctx limit tyH cache.bumpIntern with
-                        | mk tyResOk c0a =>
-                          rw [hcrT] at h; dsimp only at h
-                          cases tyResOk with
-                          | false => subst h; exact nomatch hok
-                          | true =>
-                            cases hannT : annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
-                            | err => rw [hannT] at h; subst h; exact nomatch hok
-                            | ok tyA c1 =>
-                              rw [hannT] at h; dsimp only at h
-                              by_cases htyAL : (!hAllLevelParamsDefined cvRaw.levelParams tyA) = true
-                              · rw [ite_eq_left htyAL] at h; subst h; exact nomatch hok
-                              rw [ite_eq_right htyAL] at h
-                              have htyALT : hAllLevelParamsDefined cvRaw.levelParams tyA = true := by
-                                cases hb : hAllLevelParamsDefined cvRaw.levelParams tyA with
-                                | true => rfl
-                                | false => rw [hb] at htyAL; exact absurd rfl htyAL
-                              cases hbv : HExpr.hasBLP valH with
-                              | false =>
-                                rw [hbv] at h; simp only [Bool.not_false, ↓reduceIte] at h
-                                rcases hu1 : hUnliftIfChanged cvRaw.type tyH tyA uc with ⟨tyRawA, uc1⟩
-                                rw [hu1] at h; dsimp only at h; subst h
-                                exact ⟨.defnDecl cvRaw valRaw hintVal,
-                                  .mode2Defn _ cvRaw valRaw hintVal tyH valH tyA valH tyRawA valRaw
+                                  | false => rw [hb] at htyAL; exact absurd rfl htyAL
+                                cases hbv : HExpr.hasBLP valH with
+                                | false =>
+                                  rw [hbv] at h; simp only [Bool.not_false, ↓reduceIte] at h
+                                  rcases hu1 : hToExprMemo tyA uc with ⟨tyRawA, uc1⟩
+                                  rw [hu1] at h; dsimp only at h
+                                  rcases huV : hToExprMemo valH decUc1 with ⟨valRaw', decUc2⟩
+                                  rw [huV] at h; dsimp only at h; subst h
+                                  have ⟨hvalRawE, hdec2⟩ := hToExprMemo_spec decUc1 hvalW hdec1
+                                  rw [huV] at hvalRawE hdec2; dsimp only at hvalRawE hdec2
+                                  refine ⟨hdec2, .defnDecl cvRaw valRaw hintVal, ?_⟩
+                                  have hs := PhaseAStep.mode2Defn
+                                    (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                                    cvRaw valRaw hintVal tyH valH tyA valH tyRawA valRaw
                                     false true c1 c1 uc1 uc1 hlim hancD hct hnatD hfresh hres hproj hnd
-                                    htyW hvalW htyE hvalE htyB htyF htyL hvalB hvalF hvalL
+                                    htyW hvalW rfl rfl htyB htyF htyL hvalB hvalF hvalL
                                     (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
-                                    (.noBLP false valRaw valH c1 uc1 hbv)⟩
-                              | true =>
-                                rw [hbv] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                                cases hcrV : hConstsResolveAtC ctx limit valH c1 with
-                                | mk valResOk c1a =>
-                                  rw [hcrV] at h; dsimp only at h
-                                  cases valResOk with
-                                  | false => subst h; exact nomatch hok
-                                  | true =>
-                                    cases hannV : annotateCached cfPhaseAFuel ctx false 0 valH c1a with
-                                    | err => rw [hannV] at h; subst h; exact nomatch hok
-                                    | ok valA c2 =>
-                                      rw [hannV] at h; dsimp only at h
-                                      by_cases hvalAL : (!hAllLevelParamsDefined cvRaw.levelParams valA) = true
-                                      · rw [ite_eq_left hvalAL] at h; subst h; exact nomatch hok
-                                      rw [ite_eq_right hvalAL] at h
-                                      have hvalALT : hAllLevelParamsDefined cvRaw.levelParams valA = true := by
-                                        cases hb : hAllLevelParamsDefined cvRaw.levelParams valA with
-                                        | true => rfl
-                                        | false => rw [hb] at hvalAL; exact absurd rfl hvalAL
-                                      rcases hu1 : hUnliftIfChanged cvRaw.type tyH tyA uc with ⟨tyRawA, uc1⟩
-                                      rcases hu2 : hUnliftIfChanged valRaw valH valA uc1 with ⟨valRawA, uc2⟩
-                                      rw [hu1, hu2] at h; dsimp only at h; subst h
-                                      exact ⟨.defnDecl cvRaw valRaw hintVal,
-                                        .mode2Defn _ cvRaw valRaw hintVal tyH valH tyA valA tyRawA valRawA
-                                          false false c1 c2 uc1 uc2 hlim hancD hct hnatD hfresh hres hproj hnd
-                                          htyW hvalW htyE hvalE htyB htyF htyL hvalB hvalF hvalL
-                                          (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
-                                          (.full false valRaw valH valA valRawA c1 c1a c2 uc1 uc2 hcrV hannV hvalALT hu2)⟩
-                    | false =>
-                      have hk0 : Nat.beq kind 0 = false := hisD
-                      rw [hk0] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
-                      have hancND : declAnchorOkFO
-                          (if isThm = true then Declaration.thmDecl cvRaw valRaw
-                           else Declaration.opaqueDecl cvRaw valRaw) = true := by
-                        dsimp only [d] at hanc; rw [hk0] at hanc; exact hanc
-                      cases hbt : HExpr.hasBLP tyH with
+                                    (.noBLP false valRaw valH c1 uc1 hbv)
+                                  rw [hvalRawE]; exact hs
+                                | true =>
+                                  rw [hbv] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                                  cases hcrV : hConstsResolveAtC ctx limit valH c1 with
+                                  | mk valResOk c1a =>
+                                    rw [hcrV] at h; dsimp only at h
+                                    cases valResOk with
+                                    | false => subst h; exact nomatch hok
+                                    | true =>
+                                      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                                      cases hannV : annotateCached cfPhaseAFuel ctx false 0 valH c1a with
+                                      | err => rw [hannV] at h; subst h; exact nomatch hok
+                                      | ok valA c2 =>
+                                        rw [hannV] at h; dsimp only at h
+                                        by_cases hvalAL : (!hAllLevelParamsDefined cvIds.lps valA) = true
+                                        · rw [ite_eq_left hvalAL] at h; subst h; exact nomatch hok
+                                        rw [ite_eq_right hvalAL] at h
+                                        have hvalALT : hAllLevelParamsDefined cvIds.lps valA = true := by
+                                          cases hb : hAllLevelParamsDefined cvIds.lps valA with
+                                          | true => rfl
+                                          | false => rw [hb] at hvalAL; exact absurd rfl hvalAL
+                                        rcases hu1 : hToExprMemo tyA uc with ⟨tyRawA, uc1⟩
+                                        rcases hu2 : hToExprMemo valA uc1 with ⟨valRawA, uc2⟩
+                                        rw [hu1, hu2] at h; dsimp only at h; subst h
+                                        exact ⟨hdec1, .defnDecl cvRaw valRaw hintVal,
+                                          .mode2Defn _ cvRaw valRaw hintVal tyH valH tyA valA tyRawA valRawA
+                                            false false c1 c2 uc1 uc2 hlim hancD hct hnatD hfresh hres hproj hnd
+                                            htyW hvalW rfl rfl htyB htyF htyL hvalB hvalF hvalL
+                                            (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
+                                            (.full false valRaw valH valA valRawA c1 c1a c2 uc1 uc2 hcrV hannV hvalALT hu2)⟩
                       | false =>
-                        rw [hbt] at h; simp only [Bool.not_false, ↓reduceIte] at h; subst h
-                        exact ⟨if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw,
-                          by
-                            have hs := PhaseAStep.mode2NonDefn
-                              (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩)
-                              isThm cvRaw valRaw tyH valH tyH cvRaw.type
-                              true cache uc hlim hancND hct hfresh hres hproj hnd htyW hvalW htyE hvalE
-                              htyB htyF htyL (.noBLP true cvRaw.type tyH cache uc hbt)
-                            simp only [hisT, ↓reduceIte, Bool.false_eq_true] at hs ⊢; exact hs⟩
-                      | true =>
-                        rw [hbt] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                        cases hcrT : hConstsResolveAtC ctx limit tyH cache.bumpIntern with
-                        | mk tyResOk c0a =>
-                          rw [hcrT] at h; dsimp only at h
-                          cases tyResOk with
-                          | false => subst h; exact nomatch hok
-                          | true =>
-                            cases hannT : annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
-                            | err => rw [hannT] at h; subst h; exact nomatch hok
-                            | ok tyA c1 =>
-                              rw [hannT] at h; dsimp only at h
-                              by_cases htyAL : (!hAllLevelParamsDefined cvRaw.levelParams tyA) = true
-                              · rw [ite_eq_left htyAL] at h; subst h; exact nomatch hok
-                              rw [ite_eq_right htyAL] at h
-                              have htyALT : hAllLevelParamsDefined cvRaw.levelParams tyA = true := by
-                                cases hb : hAllLevelParamsDefined cvRaw.levelParams tyA with
-                                | true => rfl
-                                | false => rw [hb] at htyAL; exact absurd rfl htyAL
-                              rcases hu1 : hUnliftIfChanged cvRaw.type tyH tyA uc with ⟨tyRawA, uc1⟩
-                              rw [hu1] at h; dsimp only at h; subst h
-                              exact ⟨if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw,
-                                by
-                                  have hs := PhaseAStep.mode2NonDefn
-                                    (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩)
-                                    isThm cvRaw valRaw tyH valH tyA tyRawA
-                                    false c1 uc1 hlim hancND hct hfresh hres hproj hnd htyW hvalW htyE hvalE
-                                    htyB htyF htyL (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
-                                  simp only [hisT, ↓reduceIte, Bool.false_eq_true] at hs ⊢; exact hs⟩
+                        have hk0 : Nat.beq kind 0 = false := hisD
+                        rw [hk0] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+                        have hancND : declAnchorOkFO
+                            (if isThm = true then Declaration.thmDecl cvRaw valRaw
+                             else Declaration.opaqueDecl cvRaw valRaw) = true := by
+                          dsimp only [d] at hanc; rw [hk0] at hanc; exact hanc
+                        cases hbt : HExpr.hasBLP tyH with
+                        | false =>
+                          rw [hbt] at h; simp only [Bool.not_false, ↓reduceIte] at h
+                          rcases huT : hToExprMemo tyH decUc1 with ⟨tyRaw', decUc2⟩
+                          rw [huT] at h; dsimp only at h; subst h
+                          have ⟨htyRawE, hdec2⟩ := hToExprMemo_spec decUc1 htyW hdec1
+                          rw [huT] at htyRawE hdec2; dsimp only at htyRawE hdec2
+                          refine ⟨hdec2, if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw, ?_⟩
+                          have hs := PhaseAStep.mode2NonDefn
+                            (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                            isThm cvRaw valRaw tyH valH tyH cvRaw.type
+                            true cache uc hlim hancND hct hfresh hres hproj hnd htyW hvalW rfl rfl
+                            htyB htyF htyL (.noBLP true cvRaw.type tyH cache uc hbt)
+                          simp only [hisT, ↓reduceIte, Bool.false_eq_true] at hs ⊢
+                          rw [htyRawE]; exact hs
+                        | true =>
+                          rw [hbt] at h; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                          cases hcrT : hConstsResolveAtC ctx limit tyH cache.bumpIntern with
+                          | mk tyResOk c0a =>
+                            rw [hcrT] at h; dsimp only at h
+                            cases tyResOk with
+                            | false => subst h; exact nomatch hok
+                            | true =>
+                              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                              cases hannT : annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                              | err => rw [hannT] at h; subst h; exact nomatch hok
+                              | ok tyA c1 =>
+                                rw [hannT] at h; dsimp only at h
+                                by_cases htyAL : (!hAllLevelParamsDefined cvIds.lps tyA) = true
+                                · rw [ite_eq_left htyAL] at h; subst h; exact nomatch hok
+                                rw [ite_eq_right htyAL] at h
+                                have htyALT : hAllLevelParamsDefined cvIds.lps tyA = true := by
+                                  cases hb : hAllLevelParamsDefined cvIds.lps tyA with
+                                  | true => rfl
+                                  | false => rw [hb] at htyAL; exact absurd rfl htyAL
+                                rcases hu1 : hToExprMemo tyA uc with ⟨tyRawA, uc1⟩
+                                rw [hu1] at h; dsimp only at h; subst h
+                                refine ⟨hdec1, if isThm = true then .thmDecl cvRaw valRaw else .opaqueDecl cvRaw valRaw, ?_⟩
+                                have hs := PhaseAStep.mode2NonDefn
+                                  (PhaseAGhost.ofWork ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩)
+                                  isThm cvRaw valRaw tyH valH tyA tyRawA
+                                  false c1 uc1 hlim hancND hct hfresh hres hproj hnd htyW hvalW rfl rfl
+                                  htyB htyF htyL (.full true cvRaw.type tyH tyA tyRawA cache c0a c1 uc uc1 hcrT hannT htyALT hu1)
+                                simp only [hisT, ↓reduceIte, Bool.false_eq_true] at hs ⊢; exact hs
                 · rw [ite_eq_right hm2] at h; subst h; exact nomatch hok
 
 private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
-    (lvls : Array Level) (tbl : CfkExprTables) (ev : Evidences .anon)
-    (htbl : CfkExprTablesOk tbl) :
+    (lvls : Array Level) (hExprs : Array (HExpr .anon)) (ev : Evidences .anon)
+    (htbl : CfkHExprTableOk hExprs) :
     ∀ (rem : Nat) (w w' : CfkPhaseAWork),
       w.ok = true →
-      cfkProcessDeclsGo ws nWords lvls tbl ev rem w = w' →
+      w.decUc.Sound →
+      cfkProcessDeclsGo ws nWords lvls hExprs ev rem w = w' →
       w'.ok = true →
       ∃ ds : List (Declaration .anon),
         ds.length = rem ∧
         PhaseATrace (PhaseAGhost.ofWork w) ds (PhaseAGhost.ofWork w')
-  | 0, w, w', _, h, _ => by
+  | 0, w, w', _, _, h, _ => by
     subst h
     exact ⟨[], rfl, .nil _⟩
-  | rem + 1, w, w', hwok, h, hw'ok => by
-    rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩
+  | rem + 1, w, w', hwok, hdec, h, hw'ok => by
+    rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩
+    dsimp only at hdec
     have hokT : ok = true := hwok
     subst hokT
     unfold cfkProcessDeclsGo at h
@@ -2504,14 +2992,15 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
       cases tOk with
       | false => subst h; exact nomatch hw'ok
       | true =>
-        let w0 : CfkPhaseAWork := ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, tPos⟩
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        let g0 := PhaseAGhost.ofWork ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, pos⟩
         have hstep_ok : ∀ (w1 : CfkPhaseAWork),
-            cfkProcessDeclsGo ws nWords lvls tbl ev rem w1 = w' → w1.ok = true := by
+            cfkProcessDeclsGo ws nWords lvls hExprs ev rem w1 = w' → w1.ok = true := by
           intro w1 hr
           cases rem with
           | zero => unfold cfkProcessDeclsGo at hr; rw [hr]; exact hw'ok
           | succ r' =>
-            rcases w1 with ⟨ok1, _, _, _, _, _, _, _, _, _⟩
+            rcases w1 with ⟨ok1, _, _, _, _, _, _, _, _, _, _⟩
             cases ok1 with
             | true => rfl
             | false =>
@@ -2519,37 +3008,46 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
               dsimp only at hr
               subst hr; exact nomatch hw'ok
         have hgo : ∀ (d : Declaration .anon) (w1 : CfkPhaseAWork),
-            PhaseAStep (PhaseAGhost.ofWork w0) d (PhaseAGhost.ofWork w1) →
-            cfkProcessDeclsGo ws nWords lvls tbl ev rem w1 = w' →
+            w1.decUc.Sound →
+            PhaseAStep g0 d (PhaseAGhost.ofWork w1) →
+            cfkProcessDeclsGo ws nWords lvls hExprs ev rem w1 = w' →
             ∃ ds, ds.length = rem + 1 ∧
-              PhaseATrace (PhaseAGhost.ofWork w0) ds (PhaseAGhost.ofWork w') := by
-          intro d w1 hs hr
-          obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace ws nWords lvls tbl ev htbl rem w1 w'
-            (hstep_ok w1 hr) hr hw'ok
+              PhaseATrace g0 ds (PhaseAGhost.ofWork w') := by
+          intro d w1 hdec1 hs hr
+          obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace ws nWords lvls hExprs ev htbl rem w1 w'
+            (hstep_ok w1 hr) hdec1 hr hw'ok
           exact ⟨d :: ds, by simp [hlen], by
             simpa using (PhaseATrace.single hs).trans htr⟩
         match tagVal, h with
         | 0, h =>
           have h1ok := hstep_ok _ h
-          obtain ⟨d, hs⟩ := cfkProcessValDecl_trace ws nWords tbl ev 0 w0 _ htbl rfl h1ok
-          exact hgo d _ hs h
+          obtain ⟨hdec1, d, hs⟩ := cfkProcessValDecl_trace ws nWords hExprs ev 0
+            ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, tPos⟩ _ htbl hdec rfl h1ok
+          exact hgo d _ hdec1 hs h
         | 1, h =>
           have h1ok := hstep_ok _ h
-          obtain ⟨d, hs⟩ := cfkProcessValDecl_trace ws nWords tbl ev 1 w0 _ htbl rfl h1ok
-          exact hgo d _ hs h
+          obtain ⟨hdec1, d, hs⟩ := cfkProcessValDecl_trace ws nWords hExprs ev 1
+            ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, tPos⟩ _ htbl hdec rfl h1ok
+          exact hgo d _ hdec1 hs h
         | 2, h =>
           have h1ok := hstep_ok _ h
-          obtain ⟨d, hs⟩ := cfkProcessValDecl_trace ws nWords tbl ev 2 w0 _ htbl rfl h1ok
-          exact hgo d _ hs h
+          obtain ⟨hdec1, d, hs⟩ := cfkProcessValDecl_trace ws nWords hExprs ev 2
+            ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, tPos⟩ _ htbl hdec rfl h1ok
+          exact hgo d _ hdec1 hs h
         | 3, h =>
-          cases hCv : cfkReadRawConstVal ws nWords tbl.rawExprs tPos with
-          | mk cvOk cv cvPos =>
+          cases hCv : cfkReadRawConstVal ws nWords hExprs decUc tPos with
+          | mk cvOk cv cvUc cvPos =>
             rw [hCv] at h; dsimp only at h
             cases cvOk with
             | false => subst h; exact nomatch hw'ok
             | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              have hdec1 := cfkReadRawConstVal_uc_sound htbl hdec hCv
               have h1ok := hstep_ok _ h
-              exact hgo (.axiomDecl cv) _ (cfkRunSyncDecl_trace ev w0 (.axiomDecl cv) cvPos _ rfl h1ok) h
+              obtain ⟨hdecEq, hs⟩ := cfkRunSyncDecl_trace ev
+                ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, cvUc, tPos⟩
+                (.axiomDecl cv) cvPos _ rfl h1ok
+              exact hgo (.axiomDecl cv) _ (by rw [hdecEq]; exact hdec1) hs h
         | 4, h =>
           cases hBk : cfkReadBasisKind ws nWords tPos with
           | mk bkOk bk bkPos =>
@@ -2557,8 +3055,12 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
             cases bkOk with
             | false => subst h; exact nomatch hw'ok
             | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
               have h1ok := hstep_ok _ h
-              exact hgo (.basisDecl bk) _ (cfkRunSyncDecl_trace ev w0 (.basisDecl bk) bkPos _ rfl h1ok) h
+              obtain ⟨hdecEq, hs⟩ := cfkRunSyncDecl_trace ev
+                ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, decUc, tPos⟩
+                (.basisDecl bk) bkPos _ rfl h1ok
+              exact hgo (.basisDecl bk) _ (by rw [hdecEq]; exact hdec) hs h
         | 5, h =>
           cases hNP : cfkReadNat ws nWords tPos with
           | mk npOk nP npPos =>
@@ -2569,15 +3071,19 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
               by_cases hbad : (!npOk || !blOk || !Nat.ble bLen (nWords - blPos)) = true
               · rw [ite_eq_left hbad] at h; subst h; exact nomatch hw'ok
               rw [ite_eq_right hbad] at h
-              cases hBlk : cfkReadIndBlockGo ws nWords lvls tbl.rawExprs bLen blPos [] with
-              | mk blkOk blk blkPos =>
+              cases hBlk : cfkReadIndBlockGo ws nWords lvls hExprs bLen blPos [] decUc with
+              | mk blkOk blk blkUc blkPos =>
                 rw [hBlk] at h; dsimp only at h
                 cases blkOk with
                 | false => subst h; exact nomatch hw'ok
                 | true =>
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  have hdec1 := cfkReadIndBlockGo_uc_sound htbl bLen blPos [] decUc blk blkUc blkPos hdec hBlk
                   have h1ok := hstep_ok _ h
-                  exact hgo (.indDecl blk nP) _
-                    (cfkRunSyncDecl_trace ev w0 (.indDecl blk nP) blkPos _ rfl h1ok) h
+                  obtain ⟨hdecEq, hs⟩ := cfkRunSyncDecl_trace ev
+                    ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, blkUc, tPos⟩
+                    (.indDecl blk nP) blkPos _ rfl h1ok
+                  exact hgo (.indDecl blk nP) _ (by rw [hdecEq]; exact hdec1) hs h
         | 6, h =>
           cases hQk : cfkReadQuotKind ws nWords tPos with
           | mk qkOk qk qkPos =>
@@ -2585,32 +3091,39 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
             cases qkOk with
             | false => subst h; exact nomatch hw'ok
             | true =>
-              cases hCv : cfkReadRawConstVal ws nWords tbl.rawExprs qkPos with
-              | mk cvOk cv cvPos =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hCv : cfkReadRawConstVal ws nWords hExprs decUc qkPos with
+              | mk cvOk cv cvUc cvPos =>
                 rw [hCv] at h; dsimp only at h
                 cases cvOk with
                 | false => subst h; exact nomatch hw'ok
                 | true =>
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  have hdec1 := cfkReadRawConstVal_uc_sound htbl hdec hCv
                   have h1ok := hstep_ok _ h
-                  exact hgo (.quotDecl qk cv) _
-                    (cfkRunSyncDecl_trace ev w0 (.quotDecl qk cv) cvPos _ rfl h1ok) h
+                  obtain ⟨hdecEq, hs⟩ := cfkRunSyncDecl_trace ev
+                    ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, cvUc, tPos⟩
+                    (.quotDecl qk cv) cvPos _ rfl h1ok
+                  exact hgo (.quotDecl qk cv) _ (by rw [hdecEq]; exact hdec1) hs h
         | 7, h =>
           have h : (let rNP := cfkReadNat ws nWords tPos
             let rBL := cfkReadNat ws nWords rNP.pos
             if !rNP.ok || !rBL.ok || !Nat.ble rBL.val (nWords - rBL.pos) then
               cfkFailWork rBL.pos
             else
-              let rBlk := cfkReadIndBlockGo ws nWords lvls tbl.rawExprs rBL.val rBL.pos []
+              let rBlk := cfkReadIndBlockGo ws nWords lvls hExprs rBL.val rBL.pos [] decUc
               if !rBlk.ok then cfkFailWork rBlk.pos
               else
                 let rPL := cfkReadNat ws nWords rBlk.pos
                 if !rPL.ok || !Nat.ble rPL.val (nWords - rPL.pos) then
                   cfkFailWork rPL.pos
                 else
-                  let rPlan := cfkReadPlannedListGo ws nWords lvls tbl.rawExprs rPL.val rPL.pos []
+                  let rPlan := cfkReadPlannedListGo ws nWords lvls hExprs rPL.val rPL.pos [] rBlk.uc
                   if !rPlan.ok then cfkFailWork rPlan.pos
-                  else cfkProcessDeclsGo ws nWords lvls tbl ev rem
-                    (cfkRunParIndDecl w0 rBlk.val rNP.val rPlan.val rPlan.pos)) = w' := h
+                  else
+                    let w0 : CfkPhaseAWork := ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, rPlan.uc, tPos⟩
+                    cfkProcessDeclsGo ws nWords lvls hExprs ev rem
+                      (cfkRunParIndDecl w0 rBlk.val rNP.val rPlan.val rPlan.pos)) = w' := h
           dsimp only at h
           cases hNP : cfkReadNat ws nWords tPos with
           | mk npOk nP npPos =>
@@ -2621,27 +3134,33 @@ private theorem cfkProcessDeclsGo_trace (ws : Array UInt32) (nWords : Nat)
               by_cases hbad : (!npOk || !blOk || !Nat.ble bLen (nWords - blPos)) = true
               · rw [ite_eq_left hbad] at h; subst h; exact nomatch hw'ok
               rw [ite_eq_right hbad] at h
-              cases hBlk : cfkReadIndBlockGo ws nWords lvls tbl.rawExprs bLen blPos [] with
-              | mk blkOk blk blkPos =>
+              cases hBlk : cfkReadIndBlockGo ws nWords lvls hExprs bLen blPos [] decUc with
+              | mk blkOk blk blkUc blkPos =>
                 rw [hBlk] at h; dsimp only at h
                 cases blkOk with
                 | false => subst h; exact nomatch hw'ok
                 | true =>
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  have hdec1 := cfkReadIndBlockGo_uc_sound htbl bLen blPos [] decUc blk blkUc blkPos hdec hBlk
                   cases hPL : cfkReadNat ws nWords blkPos with
                   | mk plOk pLen plPos =>
                     rw [hPL] at h; dsimp only at h
                     by_cases hbad2 : (!plOk || !Nat.ble pLen (nWords - plPos)) = true
                     · rw [ite_eq_left hbad2] at h; subst h; exact nomatch hw'ok
                     rw [ite_eq_right hbad2] at h
-                    cases hPlan : cfkReadPlannedListGo ws nWords lvls tbl.rawExprs pLen plPos [] with
-                    | mk planOk planned planPos =>
+                    cases hPlan : cfkReadPlannedListGo ws nWords lvls hExprs pLen plPos [] blkUc with
+                    | mk planOk planned planUc planPos =>
                       rw [hPlan] at h; dsimp only at h
                       cases planOk with
                       | false => subst h; exact nomatch hw'ok
                       | true =>
+                        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                        have hdec2 := cfkReadPlannedListGo_uc_sound htbl pLen plPos [] blkUc planned planUc planPos hdec1 hPlan
                         have h1ok := hstep_ok _ h
-                        exact hgo (.indDecl blk nP) _
-                          (cfkRunParIndDecl_trace w0 blk nP planned planPos _ rfl h1ok) h
+                        obtain ⟨hdecEq, hs⟩ := cfkRunParIndDecl_trace
+                          ⟨true, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, planUc, tPos⟩
+                          blk nP planned planPos _ rfl h1ok
+                        exact hgo (.indDecl blk nP) _ (by rw [hdecEq]; exact hdec2) hs h
         | _ + 8, h => subst h; exact nomatch hw'ok
 
 /-- Single-chunk preservation of `PhaseATrace`: every accepted `CFK1` chunk decodes
@@ -2667,41 +3186,48 @@ theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {b
     by_cases h2 : (words.getD 0 (0 : UInt32) != cfk1Magic) = true
     · rw [ite_eq_left h2] at h; subst h; exact nomatch hok
     rw [ite_eq_right h2] at h
-    split at h; · subst h; exact nomatch hok
-    split at h; · subst h; exact nomatch hok
+    by_cases hnlBad : (!(cfkReadNat words (byteLen / 4) 3).ok ||
+        !Nat.ble (cfkReadNat words (byteLen / 4) 3).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) 3).pos)) = true
+    · rw [ite_eq_left hnlBad] at h; subst h; exact nomatch hok
+    rw [ite_eq_right hnlBad] at h
     cases hLvls : cfkReadLevelTableGo words (byteLen / 4) _ _ _ with
     | mk lOk lvls lPos =>
       rw [hLvls] at h; dsimp only at h
       cases lOk with
       | false => subst h; exact nomatch hok
       | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
         by_cases hneBad : (!(cfkReadNat words (byteLen / 4) lPos).ok ||
             !Nat.ble (cfkReadNat words (byteLen / 4) lPos).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) lPos).pos)) = true
         · rw [ite_eq_left hneBad] at h; subst h; exact nomatch hok
         rw [ite_eq_right hneBad] at h
-        cases hTbl : cfkReadExprTablesGo ctx words (byteLen / 4) lvls _ _ _ _ with
-        | mk tOk tbl tPos =>
+        cases hTbl : cfkReadHExprTableGo ctx words (byteLen / 4) lvls _ _ _ with
+        | mk tOk hExprs tPos =>
           rw [hTbl] at h; dsimp only at h
           cases tOk with
           | false => rw [show (!false) = true from rfl] at h; subst h; exact Bool.noConfusion hok
           | true =>
-            have htblOk : CfkExprTablesOk tbl :=
-              cfkReadExprTablesGo_spec ctx words (byteLen / 4) lvls _ _ _ _ tbl tPos rfl
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            have htblOk : CfkHExprTableOk hExprs :=
+              cfkReadHExprTableGo_spec ctx words (byteLen / 4) lvls _ _ _ hExprs tPos
                 (fun _ hi => by simp at hi) hTbl
             by_cases hevBad : (!(cfkReadNat words (byteLen / 4) tPos).ok ||
                 !Nat.ble (cfkReadNat words (byteLen / 4) tPos).val (byteLen / 4 - (cfkReadNat words (byteLen / 4) tPos).pos)) = true
             · rw [ite_eq_left hevBad] at h; subst h; exact nomatch hok
             rw [ite_eq_right hevBad] at h
-            cases hEv : cfkReadEvidencesGo words (byteLen / 4) tbl.rawExprs _ _ ev with
-            | mk evOk ev' evPos =>
+            cases hEv : cfkReadEvidencesGo words (byteLen / 4) hExprs _ _ ev _ with
+            | mk evOk ev' evUc evPos =>
               rw [hEv] at h; dsimp only at h
               cases evOk with
               | false => subst h; exact Bool.noConfusion hok
               | true =>
-                cases hProc : cfkProcessDeclsGo words (byteLen / 4) lvls tbl ev'
+                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                have hdecEv : evUc.Sound :=
+                  cfkReadEvidencesGo_uc_sound htblOk _ _ ev _ ev' evUc evPos (UnliftCache.empty_sound _) hEv
+                cases hProc : cfkProcessDeclsGo words (byteLen / 4) lvls hExprs ev'
                     (words.getD 1 0).toNat
-                    ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, evPos⟩ with
-                | mk ok1 ctx1 limit1 natOpCount1 indTrie1 tasks1 cache1 lc1 uc1 pos1 =>
+                    ⟨true, ctx, limit, natOpCount, indTrie, tasks, indCache, lc, uc, evUc, evPos⟩ with
+                | mk ok1 ctx1 limit1 natOpCount1 indTrie1 tasks1 cache1 lc1 uc1 decUc1 pos1 =>
                   rw [hProc] at h; dsimp only at h
                   by_cases hbad : (!ok1 || !Nat.beq pos1 (byteLen / 4) ||
                       !Nat.beq (tasks1.size - tasks.size) (words.getD 2 0).toNat) = true
@@ -2709,8 +3235,8 @@ theorem nativeEnvAddBatch_trace {env env' : PhaseAEnv} {words : Array UInt32} {b
                   rw [ite_eq_right hbad] at h
                   subst h
                   have hok1 : ok1 = true := by cases ok1 <;> simp_all
-                  obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace words (byteLen / 4) lvls tbl ev'
-                    htblOk (words.getD 1 0).toNat _ _ rfl hProc hok1
+                  obtain ⟨ds, hlen, htr⟩ := cfkProcessDeclsGo_trace words (byteLen / 4) lvls hExprs ev'
+                    htblOk (words.getD 1 0).toNat _ _ rfl hdecEv hProc hok1
                   exact ⟨ds, hlen, .refresh htr⟩
 
 /-- Oversized `byteLen` (beyond `words.size * 4`) fails closed in `nativeEnvAddBatch`. -/
@@ -4870,7 +5396,7 @@ theorem Mode2AnnotStep.sound {env : Env .anon} {ctx : FinalHEnv .anon} {limit : 
     rw [hcr] at himp hc0a
     have hres0 : eH.toExpr.constsResolve env = true := himp rfl
     obtain ⟨heAW, heARes, hAnn, hc1⟩ := annotateCached_sound hfa hwf hrc hnop heW hres0 hc0a hann
-    obtain ⟨hrawE, huc1⟩ := hUnliftIfChanged_spec heW heE heAW huc
+    obtain ⟨hrawE, huc1⟩ := hToExprMemo_spec uc heAW huc
     rw [hu] at hrawE huc1
     exact ⟨heAW, hrawE.symm, hAnn,
       by rw [← hAllLevelParamsDefined_eq lps heAW]; exact hlpA,

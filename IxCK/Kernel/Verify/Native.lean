@@ -2651,7 +2651,7 @@ theorem hConstsResolveAtC_sound {md : Mode} {ctx : FinalHEnv md} {limit : Nat} {
     fun h => hcaps.1 ▸ h
   have hstr : ctx.hasStr = true → strLitSupported env = true :=
     fun h => hcaps.2.1 ▸ h
-  by_cases hsm : hIsSmallMeta e.metaW = true
+  by_cases hsm : (!hShouldInternMeta e.metaW) = true
   · rw [ite_eq_left hsm]
     exact ⟨hConstsResolveAtFlags_sound hag hnat hstr, hc⟩
   · rw [ite_eq_right hsm]

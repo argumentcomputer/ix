@@ -692,6 +692,330 @@ private theorem u64_pack_hasLit (bv fv lp sz : UInt64) (hasLet hasLetProj hasBLP
   rw [hbit]
   cases hasLit <;> decide
 
+private theorem hMaxU64_zero_left (x : UInt64) : hMaxU64 (0 : UInt64) x = x := by
+  unfold hMaxU64; simp
+
+private theorem hMaxU64_zero_right {x : UInt64} (hx : x.toNat < 2 ^ 32) :
+    hMaxU64 x (0 : UInt64) = x := by
+  unfold hMaxU64
+  have hx32 : x.toUInt32.toNat = x.toNat := by
+    rw [UInt64.toNat_toUInt32, Nat.mod_eq_of_lt hx]
+  have h032 : (0 : UInt64).toUInt32.toNat = 0 := rfl
+  rw [hx32, h032]
+  by_cases h0 : x.toNat = 0
+  · rw [h0]
+    have hx0 : x = (0 : UInt64) := u64_eq_of_toNat (show x.toNat = (0 : UInt64).toNat from h0)
+    simp [hx0]
+  · have hble : Nat.ble x.toNat 0 = false := by
+      cases hn : x.toNat with
+      | zero => exact absurd hn h0
+      | succ _ => rfl
+    rw [hble]; rfl
+
+private theorem hMaxU64_self (x : UInt64) : hMaxU64 x x = x := by
+  unfold hMaxU64; simp [Nat.ble_eq]
+
+private theorem u64_and_ffff_lt (x : UInt64) : (x &&& (0xFFFF : UInt64)).toNat < 65536 := by
+  rw [UInt64.toNat_and]
+  have h0x : (0xFFFF : UInt64).toNat = 2 ^ 16 - 1 := rfl
+  rw [h0x, Nat.and_two_pow_sub_one_eq_mod]
+  exact Nat.mod_lt _ (by omega)
+
+private theorem u64_hMax_lt65536 {x y : UInt64} (hx : x.toNat < 65536) (hy : y.toNat < 65536) :
+    (hMaxU64 x y).toNat < 65536 := by
+  unfold hMaxU64; split <;> assumption
+
+private theorem u64_lo48_decomp (m : UInt64) :
+    (m &&& (0x0000FFFFFFFFFFFF : UInt64)) =
+      hMetaBVarRaw m ||| (hMetaFVarRaw m <<< (16 : UInt64)) ||| (hMetaMaxLPRaw m <<< (32 : UInt64)) := by
+  apply u64_eq_of_testBit; intro i hi
+  unfold hMetaBVarRaw hMetaFVarRaw hMetaMaxLPRaw
+  have hshl16 : (((m >>> (16 : UInt64)) &&& (0xFFFF : UInt64)) <<< (16 : UInt64)).toNat =
+      ((((m >>> (16 : UInt64)).toNat &&& 0xFFFF) <<< 16) % 2 ^ 64) := by
+    have h := u64_toNat_shl_lt64 ((m >>> (16 : UInt64)) &&& (0xFFFF : UInt64)) (k := 16) (by omega)
+    simp only [UInt64.toNat_and] at h; exact h
+  have hshl32 : (((m >>> (32 : UInt64)) &&& (0xFFFF : UInt64)) <<< (32 : UInt64)).toNat =
+      ((((m >>> (32 : UInt64)).toNat &&& 0xFFFF) <<< 32) % 2 ^ 64) := by
+    have h := u64_toNat_shl_lt64 ((m >>> (32 : UInt64)) &&& (0xFFFF : UInt64)) (k := 32) (by omega)
+    simp only [UInt64.toNat_and] at h; exact h
+  have hshr16 : (m >>> (16 : UInt64)).toNat = m.toNat >>> 16 := u64_toNat_shr_lt64 m (k := 16) (by omega)
+  have hshr32 : (m >>> (32 : UInt64)).toNat = m.toNat >>> 32 := u64_toNat_shr_lt64 m (k := 32) (by omega)
+  simp only [UInt64.toNat_or, UInt64.toNat_and, hshl16, hshl32, hshr16, hshr32,
+    Nat.testBit_or, Nat.testBit_and, testBit_mod_two_pow64 _ hi, Nat.testBit_shiftLeft, Nat.testBit_shiftRight]
+  have h0x48 : (0x0000FFFFFFFFFFFF : UInt64).toNat = 2 ^ 48 - 1 := rfl
+  have h0x16 : (0xFFFF : UInt64).toNat = 2 ^ 16 - 1 := rfl
+  rw [h0x48, h0x16, Nat.testBit_two_pow_sub_one]
+  have hff : ∀ j, (0xFFFF : Nat).testBit j = decide (j < 16) := fun j => by
+    have : (0xFFFF : Nat) = 2 ^ 16 - 1 := rfl
+    rw [this, Nat.testBit_two_pow_sub_one]
+  by_cases h1 : i < 16
+  · simp [h1, Nat.testBit_two_pow_sub_one, hff, show i < 48 by omega,
+      show ¬ (16 ≤ i) by omega, show ¬ (32 ≤ i) by omega]
+  · by_cases h2 : i < 32
+    · simp [h1, h2, Nat.testBit_two_pow_sub_one, hff, show i < 48 by omega,
+        show 16 ≤ i by omega, show i - 16 < 16 by omega, show ¬ (32 ≤ i) by omega,
+        show 16 + (i - 16) = i by omega]
+    · by_cases h3 : i < 48
+      · simp [h1, h2, h3, Nat.testBit_two_pow_sub_one, hff,
+          show 16 ≤ i by omega, show ¬ (i - 16 < 16) by omega,
+          show 32 ≤ i by omega, show i - 32 < 16 by omega,
+          show 32 + (i - 32) = i by omega]
+      · simp [h1, h2, h3, Nat.testBit_two_pow_sub_one, hff,
+          show 16 ≤ i by omega, show ¬ (i - 16 < 16) by omega,
+          show 32 ≤ i by omega, show ¬ (i - 32 < 16) by omega]
+
+private theorem u64_lo48_raw_eq {m1 m2 : UInt64}
+    (h : (m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) = (m2 &&& (0x0000FFFFFFFFFFFF : UInt64))) :
+    hMetaBVarRaw m1 = hMetaBVarRaw m2 ∧
+    hMetaFVarRaw m1 = hMetaFVarRaw m2 ∧
+    hMetaMaxLPRaw m1 = hMetaMaxLPRaw m2 := by
+  have hbit : ∀ j, j < 48 → m1.toNat.testBit j = m2.toNat.testBit j := fun j hj => by
+    have h0 := congrArg (fun x : UInt64 => x.toNat.testBit j) h
+    simp only [UInt64.toNat_and, Nat.testBit_and] at h0
+    have h0x48 : (0x0000FFFFFFFFFFFF : UInt64).toNat = 2 ^ 48 - 1 := rfl
+    rw [h0x48, Nat.testBit_two_pow_sub_one, decide_eq_true hj, Bool.and_true, Bool.and_true] at h0
+    exact h0
+  refine ⟨?_, ?_, ?_⟩
+  · apply u64_eq_of_testBit; intro i hi
+    unfold hMetaBVarRaw; simp only [UInt64.toNat_and, Nat.testBit_and]
+    by_cases h16 : i < 16
+    · rw [hbit i (by omega)]
+    · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+      rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+  · apply u64_eq_of_testBit; intro i hi
+    unfold hMetaFVarRaw
+    have hshr1 : (m1 >>> (16 : UInt64)).toNat = m1.toNat >>> 16 := u64_toNat_shr_lt64 m1 (k := 16) (by omega)
+    have hshr2 : (m2 >>> (16 : UInt64)).toNat = m2.toNat >>> 16 := u64_toNat_shr_lt64 m2 (k := 16) (by omega)
+    rw [UInt64.toNat_and, UInt64.toNat_and, hshr1, hshr2]
+    simp only [Nat.testBit_and, Nat.testBit_shiftRight]
+    by_cases h16 : i < 16
+    · rw [hbit (16 + i) (by omega)]
+    · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+      rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+  · apply u64_eq_of_testBit; intro i hi
+    unfold hMetaMaxLPRaw
+    have hshr1 : (m1 >>> (32 : UInt64)).toNat = m1.toNat >>> 32 := u64_toNat_shr_lt64 m1 (k := 32) (by omega)
+    have hshr2 : (m2 >>> (32 : UInt64)).toNat = m2.toNat >>> 32 := u64_toNat_shr_lt64 m2 (k := 32) (by omega)
+    rw [UInt64.toNat_and, UInt64.toNat_and, hshr1, hshr2]
+    simp only [Nat.testBit_and, Nat.testBit_shiftRight]
+    by_cases h16 : i < 16
+    · rw [hbit (32 + i) (by omega)]
+    · have h0x : (0xFFFF : UInt64).toNat = 0xFFFF := rfl
+      rw [h0x, testBit_ffff_of_ge (by omega)]; simp
+
+private theorem u64_hasLet_eq_testBit (m : UInt64) : hMetaHasLet m = m.toNat.testBit 48 := by
+  unfold hMetaHasLet
+  have hbit : ((m >>> (48 : UInt64)) &&& (1 : UInt64)) =
+      if m.toNat.testBit 48 then (1 : UInt64) else (0 : UInt64) := by
+    apply u64_eq_of_testBit; intro i hi
+    have hshr : (m >>> (48 : UInt64)).toNat = m.toNat >>> 48 := u64_toNat_shr_lt64 m (k := 48) (by omega)
+    rw [UInt64.toNat_and, hshr]
+    simp only [Nat.testBit_and, Nat.testBit_shiftRight]
+    by_cases h0 : i = 0
+    · subst h0
+      cases ht : m.toNat.testBit 48 <;>
+        simp [ht, show (1 : UInt64).toNat = 1 from rfl, show (0 : UInt64).toNat = 0 from rfl]
+    · have hpos : 0 < i := by omega
+      have h1 : (1 : UInt64).toNat = 1 := rfl
+      have h0n : (0 : UInt64).toNat = 0 := rfl
+      rw [h1, testBit_one_of_pos hpos, Bool.and_false]
+      cases m.toNat.testBit 48
+      · simp [h0n]
+      · simp [h1, testBit_one_of_pos hpos]
+  rw [hbit]
+  cases m.toNat.testBit 48 <;> decide
+
+private theorem u64_hasLetProj_eq_testBit (m : UInt64) : hMetaHasLetProj m = m.toNat.testBit 49 := by
+  unfold hMetaHasLetProj
+  have hbit : ((m >>> (49 : UInt64)) &&& (1 : UInt64)) =
+      if m.toNat.testBit 49 then (1 : UInt64) else (0 : UInt64) := by
+    apply u64_eq_of_testBit; intro i hi
+    have hshr : (m >>> (49 : UInt64)).toNat = m.toNat >>> 49 := u64_toNat_shr_lt64 m (k := 49) (by omega)
+    rw [UInt64.toNat_and, hshr]
+    simp only [Nat.testBit_and, Nat.testBit_shiftRight]
+    by_cases h0 : i = 0
+    · subst h0
+      cases ht : m.toNat.testBit 49 <;>
+        simp [ht, show (1 : UInt64).toNat = 1 from rfl, show (0 : UInt64).toNat = 0 from rfl]
+    · have hpos : 0 < i := by omega
+      have h1 : (1 : UInt64).toNat = 1 := rfl
+      have h0n : (0 : UInt64).toNat = 0 := rfl
+      rw [h1, testBit_one_of_pos hpos, Bool.and_false]
+      cases m.toNat.testBit 49
+      · simp [h0n]
+      · simp [h1, testBit_one_of_pos hpos]
+  rw [hbit]
+  cases m.toNat.testBit 49 <;> decide
+
+private theorem u64_hasBLP_eq_testBit (m : UInt64) : hMetaHasBLP m = m.toNat.testBit 60 := by
+  unfold hMetaHasBLP
+  have hmask : (0x1000000000000000 : UInt64).toNat = 2 ^ 60 := by decide
+  have hbit : (m &&& (0x1000000000000000 : UInt64)) =
+      if m.toNat.testBit 60 then (0x1000000000000000 : UInt64) else (0 : UInt64) := by
+    apply u64_eq_of_testBit; intro i hi
+    simp only [UInt64.toNat_and, Nat.testBit_and, hmask, Nat.testBit_two_pow]
+    by_cases h60 : i = 60
+    · subst h60
+      cases ht : m.toNat.testBit 60
+      · simp [ht]
+      · simp only [ht, ↓reduceIte]; rw [hmask, Nat.testBit_two_pow]; simp
+    · have hne : decide (60 = i) = false := decide_eq_false (Ne.symm h60)
+      rw [hne, Bool.and_false]
+      cases m.toNat.testBit 60
+      · simp
+      · simp only [↓reduceIte, hmask, Nat.testBit_two_pow, hne]
+  rw [hbit]
+  cases m.toNat.testBit 60 <;> decide
+
+private theorem u64_hasLit_eq_testBit (m : UInt64) : hMetaHasLit m = m.toNat.testBit 61 := by
+  unfold hMetaHasLit
+  have hmask : (0x2000000000000000 : UInt64).toNat = 2 ^ 61 := by decide
+  have hbit : (m &&& (0x2000000000000000 : UInt64)) =
+      if m.toNat.testBit 61 then (0x2000000000000000 : UInt64) else (0 : UInt64) := by
+    apply u64_eq_of_testBit; intro i hi
+    simp only [UInt64.toNat_and, Nat.testBit_and, hmask, Nat.testBit_two_pow]
+    by_cases h61 : i = 61
+    · subst h61
+      cases ht : m.toNat.testBit 61
+      · simp [ht]
+      · simp only [ht, ↓reduceIte]; rw [hmask, Nat.testBit_two_pow]; simp
+    · have hne : decide (61 = i) = false := decide_eq_false (Ne.symm h61)
+      rw [hne, Bool.and_false]
+      cases m.toNat.testBit 61
+      · simp
+      · simp only [↓reduceIte, hmask, Nat.testBit_two_pow, hne]
+  rw [hbit]
+  cases m.toNat.testBit 61 <;> decide
+
+private theorem hMergeMetaBin_eq_pack (m1 m2 : UInt64) :
+    hMergeMetaBin m1 m2 =
+      hPackMeta
+        (hMaxU64 (hMetaBVarRaw m1) (hMetaBVarRaw m2))
+        (hMaxU64 (hMetaFVarRaw m1) (hMetaFVarRaw m2))
+        (hMaxU64 (hMetaMaxLPRaw m1) (hMetaMaxLPRaw m2))
+        (hMetaHasLet m1 || hMetaHasLet m2)
+        (hMetaHasLetProj m1 || hMetaHasLetProj m2)
+        (hSat10 ((1 : UInt64) + hMetaSizeRaw m1 + hMetaSizeRaw m2))
+        (hMetaHasBLP m1 || hMetaHasBLP m2)
+        (hMetaHasLit m1 || hMetaHasLit m2) := by
+  unfold hMergeMetaBin
+  dsimp only
+  let bv := hMaxU64 (hMetaBVarRaw m1) (hMetaBVarRaw m2)
+  let fv := hMaxU64 (hMetaFVarRaw m1) (hMetaFVarRaw m2)
+  let lp := hMaxU64 (hMetaMaxLPRaw m1) (hMetaMaxLPRaw m2)
+  let sz := hSat10 ((1 : UInt64) + hMetaSizeRaw m1 + hMetaSizeRaw m2)
+  have hbvLt : bv.toNat < 65536 := u64_hMax_lt65536 (u64_and_ffff_lt _) (u64_and_ffff_lt _)
+  have hfvLt : fv.toNat < 65536 := u64_hMax_lt65536 (u64_and_ffff_lt _) (u64_and_ffff_lt _)
+  have hlpLt : lp.toNat < 65536 := u64_hMax_lt65536 (u64_and_ffff_lt _) (u64_and_ffff_lt _)
+  have hlo :
+      (if (m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (0 : UInt64) then
+         m2 &&& (0x0000FFFFFFFFFFFF : UInt64)
+       else if (m2 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (0 : UInt64) ||
+           (m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (m2 &&& (0x0000FFFFFFFFFFFF : UInt64)) then
+         m1 &&& (0x0000FFFFFFFFFFFF : UInt64)
+       else bv ||| (fv <<< (16 : UInt64)) ||| (lp <<< (32 : UInt64))) =
+      bv ||| (fv <<< (16 : UInt64)) ||| (lp <<< (32 : UInt64)) := by
+    by_cases h1 : ((m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (0 : UInt64)) = true
+    · rw [ite_eq_left h1]
+      have hz := beq_iff_eq.mp h1
+      have h0 : (0 : UInt64) = ((0 : UInt64) &&& (0x0000FFFFFFFFFFFF : UInt64)) := by decide
+      obtain ⟨hb0, hf0, hl0⟩ := u64_lo48_raw_eq (hz.trans h0)
+      have hb0' : hMetaBVarRaw m1 = 0 := hb0.trans (by decide)
+      have hf0' : hMetaFVarRaw m1 = 0 := hf0.trans (by decide)
+      have hl0' : hMetaMaxLPRaw m1 = 0 := hl0.trans (by decide)
+      rw [u64_lo48_decomp m2]
+      simp only [bv, fv, lp, hb0', hf0', hl0', hMaxU64_zero_left]
+    · rw [ite_eq_right h1]
+      by_cases h2 : ((m2 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (0 : UInt64) ||
+          (m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (m2 &&& (0x0000FFFFFFFFFFFF : UInt64))) = true
+      · rw [ite_eq_left h2]
+        rw [u64_lo48_decomp m1]
+        rcases Bool.or_eq_true_iff.mp h2 with h2a | h2b
+        · have hz := beq_iff_eq.mp h2a
+          have h0 : (0 : UInt64) = ((0 : UInt64) &&& (0x0000FFFFFFFFFFFF : UInt64)) := by decide
+          obtain ⟨hb0, hf0, hl0⟩ := u64_lo48_raw_eq (hz.trans h0)
+          have hb0' : hMetaBVarRaw m2 = 0 := hb0.trans (by decide)
+          have hf0' : hMetaFVarRaw m2 = 0 := hf0.trans (by decide)
+          have hl0' : hMetaMaxLPRaw m2 = 0 := hl0.trans (by decide)
+          have hb1 : (hMetaBVarRaw m1).toNat < 2 ^ 32 := Nat.lt_trans (u64_and_ffff_lt _) (by decide)
+          have hf1 : (hMetaFVarRaw m1).toNat < 2 ^ 32 := Nat.lt_trans (u64_and_ffff_lt _) (by decide)
+          have hl1 : (hMetaMaxLPRaw m1).toNat < 2 ^ 32 := Nat.lt_trans (u64_and_ffff_lt _) (by decide)
+          simp only [bv, fv, lp, hb0', hf0', hl0',
+            hMaxU64_zero_right hb1, hMaxU64_zero_right hf1, hMaxU64_zero_right hl1]
+        · obtain ⟨hbe, hfe, hle⟩ := u64_lo48_raw_eq (beq_iff_eq.mp h2b)
+          simp only [bv, fv, lp, hbe, hfe, hle, hMaxU64_self]
+      · rw [ite_eq_right h2]
+  change (if (m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (0 : UInt64) then
+            m2 &&& (0x0000FFFFFFFFFFFF : UInt64)
+          else if (m2 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (0 : UInt64) ||
+              (m1 &&& (0x0000FFFFFFFFFFFF : UInt64)) == (m2 &&& (0x0000FFFFFFFFFFFF : UInt64)) then
+            m1 &&& (0x0000FFFFFFFFFFFF : UInt64)
+          else bv ||| (fv <<< (16 : UInt64)) ||| (lp <<< (32 : UInt64))) |||
+         ((m1 ||| m2) &&& (0x3003000000000000 : UInt64)) |||
+         ((sz &&& (1023 : UInt64)) <<< (50 : UInt64)) =
+         hPackMeta bv fv lp
+           (hMetaHasLet m1 || hMetaHasLet m2)
+           (hMetaHasLetProj m1 || hMetaHasLetProj m2)
+           sz
+           (hMetaHasBLP m1 || hMetaHasBLP m2)
+           (hMetaHasLit m1 || hMetaHasLit m2)
+  rw [hlo]
+  apply u64_eq_of_testBit; intro i hi
+  rw [testBit_pack bv fv lp sz _ _ _ _ hi]
+  have hshl16 : (fv <<< (16 : UInt64)).toNat = (fv.toNat <<< 16) % 2 ^ 64 :=
+    u64_toNat_shl_lt64 fv (k := 16) (by omega)
+  have hshl32 : (lp <<< (32 : UInt64)).toNat = (lp.toNat <<< 32) % 2 ^ 64 :=
+    u64_toNat_shl_lt64 lp (k := 32) (by omega)
+  have hshl50 : ((sz &&& (1023 : UInt64)) <<< (50 : UInt64)).toNat = ((sz.toNat &&& 1023) <<< 50) % 2 ^ 64 := by
+    have h := u64_toNat_shl_lt64 (sz &&& (1023 : UInt64)) (k := 50) (by omega)
+    simp only [UInt64.toNat_and] at h; exact h
+  simp only [UInt64.toNat_or, UInt64.toNat_and, hshl16, hshl32, hshl50,
+    Nat.testBit_or, Nat.testBit_and, testBit_mod_two_pow64 _ hi, Nat.testBit_shiftLeft,
+    u64_hasLet_eq_testBit, u64_hasLetProj_eq_testBit, u64_hasBLP_eq_testBit, u64_hasLit_eq_testBit]
+  have hflagBit : ∀ j, j < 64 →
+      (0x3003000000000000 : UInt64).toNat.testBit j =
+        (decide (j = 48) || decide (j = 49) || decide (j = 60) || decide (j = 61)) := by
+    have hgoal : ∀ k < 64, (0x3003000000000000 : UInt64).toNat.testBit k =
+        (decide (k = 48) || decide (k = 49) || decide (k = 60) || decide (k = 61)) := by decide
+    exact hgoal
+  rw [hflagBit i hi]
+  have hbv_ge : ∀ j, 16 ≤ j → bv.toNat.testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 16 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  have hfv_ge : ∀ j, 16 ≤ j → fv.toNat.testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 16 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  have hlp_ge : ∀ j, 16 ≤ j → lp.toNat.testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 16 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  have h1023_lt : ∀ j, j < 10 → (1023 : Nat).testBit j = true := fun j hj => by
+    have : (1023 : Nat) = 2 ^ 10 - 1 := rfl
+    rw [this, Nat.testBit_two_pow_sub_one]; exact decide_eq_true hj
+  have h1023_ge : ∀ j, 10 ≤ j → (1023 : Nat).testBit j = false := fun j hj =>
+    Nat.testBit_lt_two_pow (by have : 2 ^ 10 ≤ 2 ^ j := Nat.pow_le_pow_right (by omega) hj; omega)
+  by_cases h1 : i < 16
+  · simp [h1, show ¬ (16 ≤ i) by omega, show ¬ (32 ≤ i) by omega, show ¬ (50 ≤ i) by omega,
+      show i ≠ 48 by omega, show i ≠ 49 by omega, show i ≠ 60 by omega, show i ≠ 61 by omega]
+  · by_cases h2 : i < 32
+    · simp [h1, h2, hbv_ge i (by omega), show 16 ≤ i by omega, show ¬ (32 ≤ i) by omega,
+        show ¬ (50 ≤ i) by omega, show i ≠ 48 by omega, show i ≠ 49 by omega,
+        show i ≠ 60 by omega, show i ≠ 61 by omega]
+    · by_cases h3 : i < 48
+      · simp [h1, h2, h3, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
+          show 16 ≤ i by omega, show 32 ≤ i by omega, show ¬ (50 ≤ i) by omega,
+          show i ≠ 48 by omega, show i ≠ 49 by omega, show i ≠ 60 by omega, show i ≠ 61 by omega]
+      · by_cases h4 : i = 48
+        · subst h4; simp [hbv_ge 48 (by omega), hfv_ge 32 (by omega), hlp_ge 16 (by omega)]
+        · by_cases h5 : i = 49
+          · subst h5; simp [hbv_ge 49 (by omega), hfv_ge 33 (by omega), hlp_ge 17 (by omega)]
+          · by_cases h6 : i < 60
+            · simp [h1, h2, h3, h4, h5, h6, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
+                hlp_ge (i - 32) (by omega), show 50 ≤ i by omega, h1023_lt (i - 50) (by omega),
+                show i ≠ 60 by omega, show i ≠ 61 by omega]
+            · by_cases h7 : i = 60
+              · subst h7; simp [hbv_ge 60 (by omega), hfv_ge 44 (by omega), hlp_ge 28 (by omega), h1023_ge 10 (by omega)]
+              · by_cases h8 : i = 61
+                · subst h8; simp [hbv_ge 61 (by omega), hfv_ge 45 (by omega), hlp_ge 29 (by omega), h1023_ge 11 (by omega)]
+                · simp [h1, h2, h3, h4, h5, h6, h7, h8, hbv_ge i (by omega), hfv_ge (i - 16) (by omega),
+                    hlp_ge (i - 32) (by omega), show 50 ≤ i by omega, h1023_ge (i - 50) (by omega)]
+
 /-- 16-bit saturating metadata match: either saturated at `65535` (falling back to exact walk)
 or strictly `< 65535` and equal to the exact structural quantity. -/
 def SatMatch16 (raw : UInt64) (exact : Nat) : Prop :=
@@ -984,7 +1308,7 @@ theorem HExpr.Wf.meta_spec {md : Mode} {e : HExpr md} (h : e.Wf) :
     have hl := satMatch16_hMaxU64 hl1 hl2
     have hmw : (HExpr.mkApp f a).metaW = hMergeMetaBin f.metaW a.metaW := rfl
     rw [hmw]
-    simp only [HExpr.toExpr_mkApp, hMergeMetaBin, Expr.bvarBound, fvarBoundDeep,
+    simp only [HExpr.toExpr_mkApp, hMergeMetaBin_eq_pack, Expr.bvarBound, fvarBoundDeep,
       exprMaxLevelParamFO, exprMetaFO, exprMetaMergeBinFO, exprHasBLP, exprHasLit, natMaxFO_eq,
       u64_pack_bvar, u64_pack_fvar, u64_pack_maxLP, u64_pack_hasLet, u64_pack_hasLetProj,
       u64_pack_hasBLP, u64_pack_hasLit, u64_and_ffff_of_le hb.1, u64_and_ffff_of_le hf.1,
@@ -1501,7 +1825,7 @@ theorem ExprCache.set_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c 
   obtain ⟨hsz1, hsz2, hall⟩ := hc
   unfold ExprCache.set
   dsimp only at hsz1 hsz2 hall ⊢
-  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 524288) = true
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
   · rw [ite_eq_left hgrow]
     exact ExprCache.growAndPut_sound hs ks vs _ _ hall he hv hp
   · rw [ite_eq_right hgrow]
@@ -1760,7 +2084,7 @@ theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
   obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
   unfold AnnotCache.set
   dsimp only at hsz1 hsz2 hsz3 hall ⊢
-  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 262144) = true
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 65536) = true
   · rw [ite_eq_left hgrow]
     exact AnnotCache.growAndPut_sound hs ks vs fs _ _ hall he hv han hfv hcr hflOk
   · rw [ite_eq_right hgrow]
@@ -1972,7 +2296,7 @@ theorem DefEqCache.set_sound {md : Mode} {env : Env md} {c : DefEqCache md}
   obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
   unfold DefEqCache.set
   dsimp only at hsz1 hsz2 hsz3 hall ⊢
-  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 524288) = true
+  by_cases hgrow : (Nat.ble (m.toNat + 1) (lv.toNat * 2) && Nat.blt (m.toNat + 1) 131072) = true
   · rw [ite_eq_left hgrow]
     exact DefEqCache.growAndPut_sound hs ka kb vs _ _ hall (hvOk _)
   · rw [ite_eq_right hgrow]
@@ -3003,7 +3327,9 @@ private theorem SubstMemo.rehashPut_baseInv {md : Mode} {dst : SubstMemo md} (hi
   obtain ⟨hsz0, hsz1, hsz2, hsz3, hsz4, hle⟩ := hinv
   unfold SubstMemo.rehashPut SubstMemo.BaseInv
   dsimp only at hsz0 hsz1 hsz2 hsz3 hsz4 hle ⊢
-  let idx := probeEmptySlot eps ep m (h &&& m).toNat 16 (h &&& m)
+  let idx :=
+    if eps.getD (h &&& m).toNat (0 : UInt32) != ep then (h &&& m).toNat
+    else probeEmptySlot eps ep m (h &&& m).toNat 15 (((h &&& m) + (1 : UInt32)) &&& m)
   refine ⟨⟨by rw [Array.size_setIfInBounds]; exact hsz0,
            by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
            by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
@@ -3038,7 +3364,9 @@ private theorem SubstMemo.rehashPut_opOk {md : Mode} {P : HExpr md → Nat → H
   unfold SubstMemo.rehashPut at hbi ⊢
   dsimp only at hsz0 hsz1 hsz2 hsz3 hsz4 hle hall hbi ⊢
   refine ⟨⟨hbi.1, hepNe, fun i heq => ?_⟩, rfl⟩
-  let idx := probeEmptySlot eps ep m (h &&& m).toNat 16 (h &&& m)
+  let idx :=
+    if eps.getD (h &&& m).toNat (0 : UInt32) != ep then (h &&& m).toNat
+    else probeEmptySlot eps ep m (h &&& m).toNat 15 (((h &&& m) + (1 : UInt32)) &&& m)
   change (eps.setIfInBounds idx ep).getD i (0 : UInt32) = ep at heq
   by_cases hlt : idx < eps.size
   · by_cases hi : i = idx
@@ -3244,13 +3572,13 @@ theorem CheckCache.Ok.weaken {md : Mode} {env env' : Env md} {c : CheckCache md}
 theorem CheckCache.Ok.bumpIntern {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) : c.bumpIntern.Ok env := by
   rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨ExprCache.maybeReset_sound 262144 hc.whnfCoreOk,
-    ExprCache.maybeReset_sound 131072 hc.whnfCoreCheapOk,
-    ExprCache.maybeReset_sound 262144 hc.whnfOk,
-    ExprCache.maybeReset_sound 262144 hc.inferOk,
-    ExprCache.maybeReset_sound 131072 hc.inferIOOk,
-    AnnotCache.maybeReset_sound 131072 hc.annotOk,
-    DefEqCache.maybeReset_sound 262144 hc.defeqOk,
+  exact ⟨ExprCache.maybeReset_sound 65536 hc.whnfCoreOk,
+    ExprCache.maybeReset_sound 32768 hc.whnfCoreCheapOk,
+    ExprCache.maybeReset_sound 65536 hc.whnfOk,
+    ExprCache.maybeReset_sound 65536 hc.inferOk,
+    ExprCache.maybeReset_sound 32768 hc.inferIOOk,
+    AnnotCache.maybeReset_sound 32768 hc.annotOk,
+    DefEqCache.maybeReset_sound 65536 hc.defeqOk,
     hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
     InternCache.bump_wf hc.internOk⟩
 
@@ -8111,8 +8439,18 @@ theorem KeyTable.probeInternLoop_eq {md : Mode} (hashes : Array UInt32) (keys : 
       · exact KeyTable.probeInternLoop_eq hashes keys mask h k fuel _
 
 theorem KeyTable.internKey_eq {md : Mode} (t : KeyTable md) (k : Key md) :
-    t.internKey k = k :=
-  KeyTable.probeInternLoop_eq _ _ _ _ _ _ _
+    t.internKey k = k := by
+  unfold KeyTable.internKey
+  dsimp only
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rename_i _ _ hcond
+        simp only [Bool.and_eq_true] at hcond
+        exact keyEqArr_sound hcond.2
+      · exact KeyTable.probeInternLoop_eq _ _ _ _ _ _ _
 
 theorem FinalHEnv.internKey_eq {md : Mode} (ctx : FinalHEnv md) (k : Key md) :
     ctx.internKey k = k := by

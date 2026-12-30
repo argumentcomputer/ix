@@ -3433,6 +3433,225 @@ private theorem hExtractBinderPair_spec {md : Mode} {env : Env md} {isForall : B
       | _ => exact nomatch h
     | _ => exact nomatch h
 
+private theorem array_getD_range_eq_core {md : Mode} (argsRev : Array (HExpr md))
+    {base count rel : Nat} (hbound : base + count ≤ argsRev.size) (hlt : rel < count) :
+    argsRev.getD (base + rel) HExpr.dummy =
+      ((argsRev.toList.drop base).take count)[rel]'(by
+        rw [List.length_take, List.length_drop, Array.length_toList]; omega) := by
+  have hlt' : base + rel < argsRev.size := by omega
+  rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hlt', Option.getD_some,
+    List.getElem_take, List.getElem_drop]
+  rfl
+
+private theorem instantiateList_bvar_arr_range_closed_core {md : Mode} {argsRev : Array (HExpr md)}
+    {base count : Nat} (hbound : base + count ≤ argsRev.size)
+    (hcl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0) {d i : Nat} (hle : d ≤ i) :
+    (Expr.bvar (md := md) i).instantiateList
+        (((argsRev.toList.drop base).take count).map HExpr.toExpr) d =
+      let rel := i - d
+      if Nat.blt rel count then (argsRev.getD (base + rel) HExpr.dummy).toExpr
+      else .bvar (d + (rel - count)) := by
+  have hlen : ((argsRev.toList.drop base).take count).length = count := by
+    rw [List.length_take, List.length_drop, Array.length_toList]; omega
+  rw [Expr.instantiateList]
+  have hlt : ¬ (i < d) := by omega
+  rw [ite_eq_right hlt]
+  by_cases hrel : i - d < count
+  · have hblt : Nat.blt (i - d) count = true := Nat.ble_eq_true_of_le hrel
+    have hidx : i - d < (((argsRev.toList.drop base).take count).map HExpr.toExpr).length := by
+      rw [List.length_map, hlen]; exact hrel
+    rw [dite_eq_left hidx]
+    dsimp only
+    rw [ite_eq_left hblt, array_getD_range_eq_core argsRev hbound hrel, List.getElem_map]
+    have hmem : ((argsRev.toList.drop base).take count)[i - d]'(by rw [hlen]; exact hrel) ∈ argsRev.toList :=
+      List.mem_of_mem_drop (List.mem_of_mem_take (List.getElem_mem ..))
+    exact Expr.instantiateList_of_bvarBound_le _ _ d (by have := hcl _ hmem; omega)
+  · have hblt : ¬ (Nat.blt (i - d) count = true) := fun h => hrel (Nat.le_of_ble_eq_true h)
+    have hge : ¬ (i - d < (((argsRev.toList.drop base).take count).map HExpr.toExpr).length) := by
+      rw [List.length_map, hlen]; exact hrel
+    rw [dite_eq_right hge]
+    dsimp only
+    rw [ite_eq_right hblt]
+    congr 1; rw [List.length_map, hlen]; omega
+
+private theorem hEqInstArrRevRangeGo_sound {md : Mode} {argsRev : Array (HExpr md)}
+    {base count : Nat} (hbound : base + count ≤ argsRev.size)
+    (hcl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0) :
+    ∀ (d : Nat) {ta e : HExpr md}, e.Wf →
+      hEqInstArrRevRangeGo argsRev base count d ta e = true →
+      ta.toExpr = e.toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d
+  | d, ta, e, he, h => by
+    unfold hEqInstArrRevRangeGo at h
+    by_cases hle : Nat.ble e.bvarBound d = true
+    · rw [ite_eq_left hle] at h
+      have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      rw [hexprEqFO_toExpr h, Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb]
+    · rw [ite_eq_right hle] at h
+      have hgt : d < e.toExpr.bvarBound := by
+        have : ¬ (e.bvarBound ≤ d) := fun h0 => hle (Nat.ble_eq_true_of_le h0)
+        rw [he.bvarBound_eq] at this; omega
+      cases e with
+      | bvar _ _ i =>
+        dsimp only [HExpr.toExpr, Expr.bvarBound] at hgt h ⊢
+        have hltF : Nat.blt i d = false := by
+          cases hb : Nat.blt i d with
+          | false => rfl
+          | true => have := Nat.le_of_ble_eq_true (show Nat.ble (i + 1) d = true from hb); omega
+        simp only [hltF, Bool.false_eq_true, ↓reduceIte] at h
+        rw [instantiateList_bvar_arr_range_closed_core hbound hcl (by omega)]
+        dsimp only at h ⊢
+        by_cases hrel : Nat.blt (i - d) count = true
+        · rw [ite_eq_left hrel] at h ⊢
+          exact hexprEqFO_toExpr h
+        · rw [ite_eq_right hrel] at h ⊢
+          cases ta with
+          | bvar _ _ j =>
+            dsimp only [HExpr.toExpr] at h ⊢
+            exact congrArg Expr.bvar (Nat.eq_of_beq_eq_true h)
+          | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | app _ _ _ _
+          | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+            exact nomatch h
+      | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _ | lit _ _ _ =>
+        dsimp only at h
+        rw [hexprEqFO_toExpr h, Expr.instantiateList.eq_def]; rfl
+      | app _ _ ef ea =>
+        obtain ⟨hf, ha⟩ := he.inv_app
+        cases ta with
+        | app _ _ tf ta' =>
+          dsimp only at h
+          obtain ⟨haEq, hfEq⟩ := (Bool.and_eq_true _ _).mp h
+          simp only [HExpr.toExpr, Expr.instantiateList,
+            hEqInstArrRevRangeGo_sound hbound hcl d hf hfEq,
+            hEqInstArrRevRangeGo_sound hbound hcl d ha haEq]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | lam _ _ ety eb ebm =>
+        obtain ⟨ht, hb⟩ := he.inv_lam
+        cases ta with
+        | lam _ _ tty tb tbm =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have hbm := h2.1
+          rw [binderMetaEqFO_eq, beq_iff_eq] at hbm
+          simp only [HExpr.toExpr, Expr.instantiateList, hbm,
+            hEqInstArrRevRangeGo_sound hbound hcl d ht h2.2,
+            hEqInstArrRevRangeGo_sound hbound hcl (d + 1) hb h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | forallE _ _ ety eb ebm =>
+        obtain ⟨ht, hb⟩ := he.inv_forallE
+        cases ta with
+        | forallE _ _ tty tb tbm =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have hbm := h2.1
+          rw [binderMetaEqFO_eq, beq_iff_eq] at hbm
+          simp only [HExpr.toExpr, Expr.instantiateList, hbm,
+            hEqInstArrRevRangeGo_sound hbound hcl d ht h2.2,
+            hEqInstArrRevRangeGo_sound hbound hcl (d + 1) hb h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | letE _ _ ety ev eb elm =>
+        obtain ⟨ht, hv, hb⟩ := he.inv_letE
+        cases ta with
+        | letE _ _ tty tv tb tlm =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          have h3 := (Bool.and_eq_true _ _).mp h2.1
+          have hlm := h3.1
+          rw [letMetaEqFO_eq, beq_iff_eq] at hlm
+          simp only [HExpr.toExpr, Expr.instantiateList, hlm,
+            hEqInstArrRevRangeGo_sound hbound hcl d ht h3.2,
+            hEqInstArrRevRangeGo_sound hbound hcl d hv h2.2,
+            hEqInstArrRevRangeGo_sound hbound hcl (d + 1) hb h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | lit _ _ _ | proj _ _ _ _ _ =>
+          exact nomatch h
+      | proj _ _ es ei esub =>
+        cases ta with
+        | proj _ _ ts ti tsub =>
+          dsimp only at h
+          have h1 := (Bool.and_eq_true _ _).mp h
+          have h2 := (Bool.and_eq_true _ _).mp h1.1
+          simp only [HExpr.toExpr, Expr.instantiateList,
+            Nat.eq_of_beq_eq_true h2.1, keyEqArr_sound h2.2,
+            hEqInstArrRevRangeGo_sound hbound hcl d he.inv_proj h1.2]
+        | bvar _ _ _ | fvar _ _ _ _ | sort _ _ _ | const _ _ _ _
+        | app _ _ _ _ | lam _ _ _ _ _ | forallE _ _ _ _ _ | letE _ _ _ _ _ _ | lit _ _ _ =>
+          exact nomatch h
+
+private theorem hEqInstArrRevRange_sound {md : Mode} {argsRev : Array (HExpr md)}
+    {base count d : Nat} {ta e : HExpr md}
+    (hbound : base + count ≤ argsRev.size)
+    (hcl : ∀ v ∈ argsRev.toList, v.toExpr.bvarBound = 0) (he : e.Wf)
+    (h : hEqInstArrRevRange ta e argsRev base count d = true) :
+    ta.toExpr = e.toExpr.instantiateList (((argsRev.toList.drop base).take count).map HExpr.toExpr) d := by
+  unfold hEqInstArrRevRange at h
+  by_cases hskip : (Nat.beq count 0 || Nat.ble e.bvarBound d) = true
+  · rw [ite_eq_left hskip] at h
+    simp only [Bool.or_eq_true] at hskip
+    rcases hskip with hc0 | hle
+    · rw [Nat.eq_of_beq_eq_true hc0, List.take_zero, List.map_nil, Expr.instantiateList_nil]
+      exact hexprEqFO_toExpr h
+    · have hbb : e.toExpr.bvarBound ≤ d := he.bvarBound_eq ▸ Nat.le_of_ble_eq_true hle
+      rw [hexprEqFO_toExpr h, Expr.instantiateList_of_bvarBound_le e.toExpr _ d hbb]
+  · rw [ite_eq_right hskip] at h
+    by_cases hsm : (!hIsSmallMeta e.metaW) = true
+    · rw [ite_eq_left hsm] at h; exact nomatch h
+    · rw [ite_eq_right hsm] at h
+      exact hEqInstArrRevRangeGo_sound hbound hcl d he h
+
+private theorem list_drop_take_cons {md : Mode} (argsRev : Array (HExpr md))
+    {r count : Nat} (hr : r < argsRev.size) :
+    (argsRev.toList.drop r).take (count + 1) =
+      argsRev.getD r HExpr.dummy :: (argsRev.toList.drop (r + 1)).take count := by
+  have hdrop : argsRev.toList.drop r =
+      argsRev.toList[r]'(by rw [Array.length_toList]; exact hr) :: argsRev.toList.drop (r + 1) :=
+    List.drop_eq_getElem_cons (by rw [Array.length_toList]; exact hr)
+  have hgetD : argsRev.getD r HExpr.dummy = argsRev.toList[r]'(by rw [Array.length_toList]; exact hr) := by
+    rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hr, Option.getD_some]; rfl
+  rw [hdrop, List.take_succ_cons, hgetD]
+
+private theorem list_drop_take_one {md : Mode} (argsRev : Array (HExpr md))
+    {r : Nat} (hr : r < argsRev.size) :
+    (argsRev.toList.drop r).take 1 = [argsRev.getD r HExpr.dummy] := by
+  rw [list_drop_take_cons argsRev hr, List.take_zero]
+
+private theorem list_take_succ_reverse {md : Mode} (argsRev : Array (HExpr md))
+    {r : Nat} (hr : r < argsRev.size) :
+    (argsRev.toList.take (r + 1)).reverse =
+      argsRev.getD r HExpr.dummy :: (argsRev.toList.take r).reverse := by
+  have hgetD : argsRev.getD r HExpr.dummy = argsRev.toList[r]'(by rw [Array.length_toList]; exact hr) := by
+    rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hr, Option.getD_some]; rfl
+  rw [List.take_add_one, List.getElem?_eq_getElem (by rw [Array.length_toList]; exact hr),
+    Option.toList_some, List.reverse_append, List.reverse_singleton, List.singleton_append, hgetD]
+
+private theorem mem_argsRev_getD {md : Mode} (argsRev : Array (HExpr md))
+    {r : Nat} (hr : r < argsRev.size) :
+    argsRev.getD r HExpr.dummy ∈ argsRev.toList := by
+  have hgetD : argsRev.getD r HExpr.dummy = argsRev.toList[r]'(by rw [Array.length_toList]; exact hr) := by
+    rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hr, Option.getD_some]; rfl
+  rw [hgetD]; exact List.getElem_mem ..
+
+private theorem bvarBound_getAppArgs {md : Mode} :
+    ∀ {e : Expr md}, e.bvarBound = 0 → ∀ a ∈ e.getAppArgs, a.bvarBound = 0
+  | .app f a, h, x, hx => by
+    simp only [Expr.bvarBound, Nat.max_eq_zero_iff] at h
+    simp only [Expr.getAppArgs, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hf | rfl
+    · exact bvarBound_getAppArgs h.1 x hf
+    · exact h.2
+  | .bvar _, _, _, hx | .fvar _ _, _, _, hx | .sort _, _, _, hx | .const _ _, _, _, hx
+  | .lam _ _ _, _, _, hx | .forallE _ _ _, _, _, hx | .letE _ _ _ _, _, _, hx
+  | .lit _, _, _, hx | .proj _ _ _, _, _, hx => by
+    simp [Expr.getAppArgs] at hx
+
 /-! ### Section 2.1: Bundled Mutual Soundness Invariant `CoreCachedSound` -/
 
 private structure CoreCachedSound {md : Mode} (env : Env md) (ctx : FinalHEnv md)
@@ -3577,6 +3796,16 @@ private structure CoreCachedSound {md : Mode} (env : Env md) (ctx : FinalHEnv md
     c.Ok env → inferIOAppSpineCached fuel ctx d tySpine subsRev args c = .ok out c' →
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     Infer env .io d (Expr.mkAppN f (args.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env
+  inferIOAppSpineArr : ∀ d f tySpine (argsRev : Array (HExpr md)) rem count c out c',
+    tySpine.Wf → tySpine.toExpr.constsResolve env = true →
+    rem + count ≤ argsRev.size →
+    (∀ a ∈ argsRev.toList, a.Wf ∧ a.toExpr.constsResolve env = true ∧ a.toExpr.bvarBound = 0) →
+    Infer env .io d f
+      (tySpine.toExpr.instantiateList (((argsRev.toList.drop rem).take count).map HExpr.toExpr) 0) →
+    c.Ok env → inferIOAppSpineArrCached fuel ctx d tySpine argsRev rem count c = .ok out c' →
+    out.Wf ∧ out.toExpr.constsResolve env = true ∧
+    Infer env .io d (Expr.mkAppN f ((argsRev.toList.take rem).reverse.map HExpr.toExpr)) out.toExpr ∧
+    c'.Ok env
   inferIOForallTele : ∀ d e fvsRev c u pw c',
     e.Wf → e.toExpr.constsResolve env = true →
     (∀ s ∈ fvsRev, s.Wf ∧ s.toExpr.constsResolve env = true) →
@@ -3631,6 +3860,7 @@ private theorem coreCached_zero {md : Mode} (env : Env md) (ctx : FinalHEnv md) 
   defeq _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   whnfBetaSpine _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIOAppSpine _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
+  inferIOAppSpineArr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIOForallTele _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   inferIOLamTele _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
   defeqTele _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := nomatch h
@@ -6061,6 +6291,197 @@ private theorem step_inferIOAppSpineCached (ih : CoreCachedSound env ctx fuel) :
                       hpBodyW hpBodyC hsubs1 hrest hcl1 hfa hc3 h
     · simp only [hbb, ↓reduceIte] at h; exact nomatch h
 
+private theorem step_inferIOAppSpineArrCached (ih : CoreCachedSound env ctx fuel) :
+    ∀ d f tySpine (argsRev : Array (HExpr md)) rem count c out c',
+      tySpine.Wf → tySpine.toExpr.constsResolve env = true →
+      rem + count ≤ argsRev.size →
+      (∀ a ∈ argsRev.toList, a.Wf ∧ a.toExpr.constsResolve env = true ∧ a.toExpr.bvarBound = 0) →
+      Infer env .io d f
+        (tySpine.toExpr.instantiateList (((argsRev.toList.drop rem).take count).map HExpr.toExpr) 0) →
+      c.Ok env → inferIOAppSpineArrCached (fuel + 1) ctx d tySpine argsRev rem count c = .ok out c' →
+      out.Wf ∧ out.toExpr.constsResolve env = true ∧
+      Infer env .io d (Expr.mkAppN f ((argsRev.toList.take rem).reverse.map HExpr.toExpr)) out.toExpr ∧
+      c'.Ok env := by
+  intro d f tySpine argsRev rem count c out c' htyW htyC hbound hargs hf hc h
+  unfold inferIOAppSpineArrCached at h
+  have hargsW : ∀ a ∈ argsRev.toList, a.Wf := fun a ha => (hargs a ha).1
+  have hargsCl : ∀ a ∈ argsRev.toList, a.toExpr.bvarBound = 0 := fun a ha => (hargs a ha).2.2
+  have hsliceC : ∀ b k, ∀ x ∈ ((argsRev.toList.drop b).take k).map HExpr.toExpr,
+      x.constsResolve env = true := by
+    intro b k x hx
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
+    exact (hargs a (List.mem_of_mem_drop (List.mem_of_mem_take ha))).2.1
+  cases rem with
+  | zero =>
+    obtain ⟨hvW, hvE, hc0⟩ := CheckCache.instArrRevRangeC_spec hc hbound htyW hargsW hargsCl 0
+    have hvC : (c.instArrRevRangeC tySpine argsRev 0 count 0).val.toExpr.constsResolve env = true := by
+      rw [hvE]; exact constsResolve_instantiateList _ tySpine.toExpr 0 htyC (hsliceC 0 count)
+    have hres : out = (c.instArrRevRangeC tySpine argsRev 0 count 0).val ∧
+        c' = (c.instArrRevRangeC tySpine argsRev 0 count 0).cache := by cases h; exact ⟨rfl, rfl⟩
+    rw [hres.1, hres.2]
+    exact ⟨hvW, hvC, by simp only [List.take_zero, List.reverse_nil, List.map_nil, Expr.mkAppN,
+      List.foldl_nil, hvE]; exact hf, hc0⟩
+  | succ r =>
+    have hr : r < argsRev.size := by omega
+    have ha := hargs (argsRev.getD r HExpr.dummy) (mem_argsRev_getD argsRev hr)
+    have hmkStep : Expr.mkAppN f ((argsRev.toList.take (r + 1)).reverse.map HExpr.toExpr) =
+        Expr.mkAppN (.app f (argsRev.getD r HExpr.dummy).toExpr)
+          ((argsRev.toList.take r).reverse.map HExpr.toExpr) := by
+      rw [list_take_succ_reverse argsRev hr]; rfl
+    rw [hmkStep]
+    cases hp : hExprAsForall? tySpine with
+    | some p =>
+      simp only [hp] at h
+      obtain ⟨htyEq, hsubW, hsubC⟩ := hExprAsForall?_eq_some hp
+      obtain ⟨hpTyW, hpBodyW⟩ := hsubW htyW
+      obtain ⟨hpTyC, hpBodyC⟩ := hsubC env htyC
+      rw [htyEq, Expr.instantiateList] at hf
+      have hfin : ∀ c0, c0.Ok env →
+          Infer env .io d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+            (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) →
+          (if Nat.beq r 0 then
+            let ⟨v, c1⟩ := c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+            CacheRes.ok v c1
+          else inferIOAppSpineArrCached fuel ctx d p.body argsRev r (count + 1) c0) = .ok out c' →
+          out.Wf ∧ out.toExpr.constsResolve env = true ∧
+          Infer env .io d (Expr.mkAppN (.app f (argsRev.getD r HExpr.dummy).toExpr)
+            ((argsRev.toList.take r).reverse.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
+        intro c0 hc0 hfa hk
+        by_cases hr0 : Nat.beq r 0 = true
+        · rw [ite_eq_left hr0] at hk
+          have hreq : r = 0 := Nat.eq_of_beq_eq_true hr0
+          subst hreq
+          obtain ⟨hvW, hvE, hc1⟩ := CheckCache.instArrRevRangeC_spec hc0 (base := 0) (count := count + 1)
+            (by omega) hpBodyW hargsW hargsCl 0
+          have hvC : (c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0).val.toExpr.constsResolve env = true := by
+            rw [hvE]; exact constsResolve_instantiateList _ p.body.toExpr 0 hpBodyC (hsliceC 0 (count + 1))
+          have hres : out = (c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0).val ∧
+              c' = (c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0).cache := by cases hk; exact ⟨rfl, rfl⟩
+          rw [hres.1, hres.2]
+          exact ⟨hvW, hvC, by simp only [List.take_zero, List.reverse_nil, List.map_nil,
+            Expr.mkAppN, List.foldl_nil, hvE]; exact hfa, hc1⟩
+        · rw [ite_eq_right hr0] at hk
+          exact ih.inferIOAppSpineArr d _ p.body argsRev r (count + 1) c0 out c'
+            hpBodyW hpBodyC (by omega) hargs hfa hc0 hk
+      by_cases hnev : p.bmeta.pw.isNever = true
+      · simp only [hnev, ↓reduceIte] at h
+        have hfa : Infer env .io d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+            (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) := by
+          rw [list_drop_take_cons argsRev hr, List.map_cons, Expr.instantiateList_cons]
+          exact .appSkip hf .refl hnev
+        exact hfin c hc hfa h
+      · simp only [hnev, ↓reduceIte] at h
+        cases hta : inferIOCached fuel ctx d (argsRev.getD r HExpr.dummy) c with
+        | err => simp only [hta] at h; exact nomatch h
+        | ok ta c1 =>
+          simp only [hta] at h
+          obtain ⟨htaW, htaC, hinfA, hc1⟩ := ih.inferIO d _ c ta c1 ha.1 ha.2.1 hc hta
+          by_cases heqi : hEqInstArrRevRange ta p.ty argsRev (r + 1) count 0 = true
+          · rw [ite_eq_left heqi] at h
+            have hdeT : DefEq env d ta.toExpr
+                (p.ty.toExpr.instantiateList (((argsRev.toList.drop (r + 1)).take count).map HExpr.toExpr) 0) := by
+              rw [hEqInstArrRevRange_sound hbound hargsCl hpTyW heqi]; exact .refl
+            have hfa : Infer env .io d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) := by
+              rw [list_drop_take_cons argsRev hr, List.map_cons, Expr.instantiateList_cons]
+              exact .app hf .refl hinfA hdeT
+            exact hfin c1 hc1 hfa h
+          · rw [ite_eq_right heqi] at h
+            obtain ⟨hptyW, hptyE, hc1a⟩ := CheckCache.instArrRevRangeC_spec hc1 hbound hpTyW hargsW hargsCl 0
+            have hptyC : (c1.instArrRevRangeC p.ty argsRev (r + 1) count 0).val.toExpr.constsResolve env = true := by
+              rw [hptyE]; exact constsResolve_instantiateList _ p.ty.toExpr 0 hpTyC (hsliceC (r + 1) count)
+            cases hde : defeqCached fuel ctx d true ta
+                (c1.instArrRevRangeC p.ty argsRev (r + 1) count 0).val
+                (c1.instArrRevRangeC p.ty argsRev (r + 1) count 0).cache with
+            | err => simp only [hde] at h; exact nomatch h
+            | ok okd c2 =>
+              simp only [hde] at h
+              obtain ⟨hc2, hdeS⟩ := ih.defeq d true ta _ _ okd c2 htaW hptyW htaC hptyC hc1a hde
+              cases okd with
+              | false => exact nomatch h
+              | true =>
+                have hdeT := hdeS rfl; rw [hptyE] at hdeT
+                have hfa : Infer env .io d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                    (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) := by
+                  rw [list_drop_take_cons argsRev hr, List.map_cons, Expr.instantiateList_cons]
+                  exact .app hf .refl hinfA hdeT
+                exact hfin c2 hc2 hfa h
+    | none =>
+      simp only [hp] at h
+      obtain ⟨hsp'W, hsp'E, hc0⟩ := CheckCache.instArrRevRangeC_spec hc hbound htyW hargsW hargsCl 0
+      have hsp'C : (c.instArrRevRangeC tySpine argsRev (r + 1) count 0).val.toExpr.constsResolve env = true := by
+        rw [hsp'E]; exact constsResolve_instantiateList _ tySpine.toExpr 0 htyC (hsliceC (r + 1) count)
+      cases hwf1 : whnfCached fuel ctx d (c.instArrRevRangeC tySpine argsRev (r + 1) count 0).val
+          (c.instArrRevRangeC tySpine argsRev (r + 1) count 0).cache with
+      | err => simp only [hwf1] at h; exact nomatch h
+      | ok wf c1 =>
+        simp only [hwf1] at h
+        obtain ⟨hwfW, hwfC, _, hred, hc1⟩ := ih.whnf d _ _ wf c1 hsp'W hsp'C hc0 hwf1
+        cases hp2 : hExprAsForall? wf with
+        | none => simp only [hp2] at h; exact nomatch h
+        | some p =>
+          simp only [hp2] at h
+          obtain ⟨hwfEq, hsubW, hsubC⟩ := hExprAsForall?_eq_some hp2
+          obtain ⟨hpTyW, hpBodyW⟩ := hsubW hwfW
+          obtain ⟨hpTyC, hpBodyC⟩ := hsubC env hwfC
+          rw [hsp'E, hwfEq] at hred
+          have hfin1 : ∀ cFin, cFin.Ok env →
+              Infer env .io d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                (p.body.toExpr.instantiate1 (argsRev.getD r HExpr.dummy).toExpr 0) →
+              (if Nat.beq r 0 then
+                let ⟨v, c1⟩ := cFin.inst1C p.body (argsRev.getD r HExpr.dummy) 0
+                CacheRes.ok v c1
+              else inferIOAppSpineArrCached fuel ctx d p.body argsRev r 1 cFin) = .ok out c' →
+              out.Wf ∧ out.toExpr.constsResolve env = true ∧
+              Infer env .io d (Expr.mkAppN (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                ((argsRev.toList.take r).reverse.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
+            intro cFin hcFin hfa hk
+            by_cases hr0 : Nat.beq r 0 = true
+            · rw [ite_eq_left hr0] at hk
+              have hreq : r = 0 := Nat.eq_of_beq_eq_true hr0
+              subst hreq
+              obtain ⟨hvW, hvE, hcEnd⟩ := CheckCache.inst1C_spec hcFin hpBodyW ha.1 0
+              have hvC : (cFin.inst1C p.body (argsRev.getD 0 HExpr.dummy) 0).val.toExpr.constsResolve env = true := by
+                rw [hvE]
+                have h1 := constsResolve_instantiateList [(argsRev.getD 0 HExpr.dummy).toExpr] p.body.toExpr 0 hpBodyC
+                  (fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact ha.2.1)
+                simpa [Expr.instantiateList_cons, Expr.instantiateList_nil] using h1
+              have hres : out = (cFin.inst1C p.body (argsRev.getD 0 HExpr.dummy) 0).val ∧
+                  c' = (cFin.inst1C p.body (argsRev.getD 0 HExpr.dummy) 0).cache := by cases hk; exact ⟨rfl, rfl⟩
+              rw [hres.1, hres.2]
+              exact ⟨hvW, hvC, by simp only [List.take_zero, List.reverse_nil, List.map_nil,
+                Expr.mkAppN, List.foldl_nil, hvE]; exact hfa, hcEnd⟩
+            · rw [ite_eq_right hr0] at hk
+              have hfa1 : Infer env .io d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                  (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take 1).map HExpr.toExpr) 0) := by
+                rw [list_drop_take_one argsRev hr, List.map_singleton, Expr.instantiateList_cons,
+                  Expr.instantiateList_nil]
+                exact hfa
+              exact ih.inferIOAppSpineArr d _ p.body argsRev r 1 cFin out c'
+                hpBodyW hpBodyC (by omega) hargs hfa1 hcFin hk
+          by_cases hnev : p.bmeta.pw.isNever = true
+          · simp only [hnev, ↓reduceIte] at h
+            exact hfin1 c1 hc1 (.appSkip hf hred hnev) h
+          · simp only [hnev, ↓reduceIte] at h
+            cases hta : inferIOCached fuel ctx d (argsRev.getD r HExpr.dummy) c1 with
+            | err => simp only [hta] at h; exact nomatch h
+            | ok ta c2 =>
+              simp only [hta] at h
+              obtain ⟨htaW, htaC, hinfA, hc2⟩ := ih.inferIO d _ c1 ta c2 ha.1 ha.2.1 hc1 hta
+              by_cases heq : hexprEqFO ta p.ty = true
+              · rw [ite_eq_left heq] at h
+                have hdeT : DefEq env d ta.toExpr p.ty.toExpr := by rw [hexprEqFO_toExpr heq]; exact .refl
+                exact hfin1 c2 hc2 (.app hf hred hinfA hdeT) h
+              · rw [ite_eq_right heq] at h
+                cases hde : defeqCached fuel ctx d true ta p.ty c2 with
+                | err => simp only [hde] at h; exact nomatch h
+                | ok okd c3 =>
+                  simp only [hde] at h
+                  obtain ⟨hc3, hdeS⟩ := ih.defeq d true ta p.ty c2 okd c3 htaW hpTyW htaC hpTyC hc2 hde
+                  cases okd with
+                  | false => exact nomatch h
+                  | true => exact hfin1 c3 hc3 (.app hf hred hinfA (hdeS rfl)) h
+
 private theorem step_inferIOForallTeleCached (hwf : EnvWF env)
     (ih : CoreCachedSound env ctx fuel) :
     ∀ d e fvsRev c u pw c',
@@ -6600,28 +7021,131 @@ private theorem step_inferIOStepCached (hfa : FinalHEnvAgree env ctx) (hwf : Env
                         (fun _ => hinfBtt) (fun _ => hredWb) (fun _ => hpwEq)
                   · simp only [hpw, ↓reduceIte] at h; exact nomatch h
   | app hh mm f a =>
-    obtain ⟨hfnW, hargsW, hfnE, hargsE⟩ := hCollectAppSpineAcc_spec heW (acc := []) (fun _ hx => nomatch hx)
-    rw [List.map_nil, List.append_nil] at hargsE
-    have hfnC : (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr.constsResolve env = true := by
-      rw [hfnE]; exact constsResolve_getAppFn heC
-    have hargsC : ∀ x ∈ (hCollectAppSpineAcc (.app hh mm f a) []).args, x.Wf ∧ x.toExpr.constsResolve env = true := by
-      intro x hx
-      exact ⟨hargsW x hx, constsResolve_getAppArgs heC x.toExpr (hargsE ▸ List.mem_map_of_mem hx)⟩
-    cases htf : inferIOCached fuel ctx d (hCollectAppSpineAcc (.app hh mm f a) []).fn c with
-    | err => simp only [htf] at h; exact nomatch h
-    | ok tf c1 =>
-      simp only [htf] at h
-      obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.inferIO d _ c tf c1 hfnW hfnC hc htf
-      have hinfFn' : Infer env .io d (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
-          (tf.toExpr.instantiateList (([] : List (HExpr md)).map HExpr.toExpr) 0) := by
-        rw [List.map_nil, Expr.instantiateList_nil]; exact hinfFn
-      obtain ⟨hoW, hoC, hinfApp, hc'⟩ :=
-        ih.inferIOAppSpine d _ tf [] _ c1 out c' htfW htfC (fun _ hx => nomatch hx) hargsC rfl hinfFn' hc1 h
-      have hmk : Expr.mkAppN (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
-          ((hCollectAppSpineAcc (.app hh mm f a) []).args.map HExpr.toExpr) = (HExpr.app hh mm f a).toExpr := by
-        rw [hfnE, hargsE]; exact Expr.mkAppN_getApp' _
-      rw [hmk] at hinfApp
-      exact ⟨hoW, hoC, hinfApp, hc'⟩
+    dsimp only at h
+    by_cases h1 : (!hExprIsApp f) = true
+    · rw [ite_eq_left h1] at h
+      obtain ⟨hfW, haW⟩ := heW.inv_app
+      have heC' := heC
+      simp only [HExpr.toExpr, Expr.constsResolve, Bool.and_eq_true] at heC'
+      cases htf : inferIOCached fuel ctx d f c with
+      | err => simp only [htf] at h; exact nomatch h
+      | ok tf c1 =>
+        simp only [htf] at h
+        obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.inferIO d f c tf c1 hfW heC'.1 hc htf
+        cases hwfS : (if hExprIsForall tf then CacheRes.ok tf c1 else whnfCached fuel ctx d tf c1) with
+        | err => simp only [hwfS] at h; exact nomatch h
+        | ok wf c2 =>
+          simp only [hwfS] at h
+          have ⟨hwfW, hwfC, hred, hc2⟩ : wf.Wf ∧ wf.toExpr.constsResolve env = true ∧
+              Red env d tf.toExpr wf.toExpr ∧ c2.Ok env := by
+            by_cases hfa' : hExprIsForall tf = true
+            · rw [ite_eq_left hfa'] at hwfS; cases hwfS; exact ⟨htfW, htfC, .refl, hc1⟩
+            · rw [ite_eq_right hfa'] at hwfS
+              obtain ⟨w1, w2, _, w3, w4⟩ := ih.whnf d tf c1 wf c2 htfW htfC hc1 hwfS
+              exact ⟨w1, w2, w3, w4⟩
+          cases hp : hExprAsForall? wf with
+          | none => simp only [hp] at h; exact nomatch h
+          | some p =>
+            simp only [hp] at h
+            obtain ⟨hwfEq, hsubW, hsubC⟩ := hExprAsForall?_eq_some hp
+            obtain ⟨hpTyW, hpBodyW⟩ := hsubW hwfW
+            obtain ⟨hpTyC, hpBodyC⟩ := hsubC env hwfC
+            rw [hwfEq] at hred
+            have hdone : ∀ (c0 : CheckCache md), c0.Ok env →
+                Infer env .io d (.app f.toExpr a.toExpr) (p.body.toExpr.instantiate1 a.toExpr 0) →
+                (let ⟨v, cEnd⟩ := c0.inst1C p.body a 0; CacheRes.ok v cEnd) = .ok out c' →
+                out.Wf ∧ out.toExpr.constsResolve env = true ∧
+                Infer env .io d (HExpr.app hh mm f a).toExpr out.toExpr ∧ c'.Ok env := by
+              intro c0 hc0 hinfApp hk
+              obtain ⟨hvW, hvE, hcEnd⟩ := CheckCache.inst1C_spec hc0 hpBodyW haW 0
+              have hvC : (c0.inst1C p.body a 0).val.toExpr.constsResolve env = true := by
+                rw [hvE]
+                have h0 := constsResolve_instantiateList [a.toExpr] p.body.toExpr 0 hpBodyC
+                  (fun x hx => by simp at hx; subst hx; exact heC'.2)
+                simpa [Expr.instantiateList_cons, Expr.instantiateList_nil] using h0
+              have hres : out = (c0.inst1C p.body a 0).val ∧
+                  c' = (c0.inst1C p.body a 0).cache := by cases hk; exact ⟨rfl, rfl⟩
+              rw [hres.1, hres.2]
+              exact ⟨hvW, hvC, by rw [hvE]; exact hinfApp, hcEnd⟩
+            by_cases hnev : p.bmeta.pw.isNever = true
+            · simp only [hnev, ↓reduceIte] at h
+              exact hdone c2 hc2 (.appSkip hinfFn hred hnev) h
+            · simp only [hnev, ↓reduceIte] at h
+              cases hta : inferIOCached fuel ctx d a c2 with
+              | err => simp only [hta] at h; exact nomatch h
+              | ok ta c3 =>
+                simp only [hta] at h
+                obtain ⟨htaW, htaC, hinfA, hc3⟩ := ih.inferIO d a c2 ta c3 haW heC'.2 hc2 hta
+                by_cases heq : hexprEqFO ta p.ty = true
+                · rw [ite_eq_left heq] at h
+                  have hdeT : DefEq env d ta.toExpr p.ty.toExpr := by rw [hexprEqFO_toExpr heq]; exact .refl
+                  exact hdone c3 hc3 (.app hinfFn hred hinfA hdeT) h
+                · rw [ite_eq_right heq] at h
+                  cases hde : defeqCached fuel ctx d true ta p.ty c3 with
+                  | err => simp only [hde] at h; exact nomatch h
+                  | ok okd c4 =>
+                    simp only [hde] at h
+                    obtain ⟨hc4, hdeS⟩ := ih.defeq d true ta p.ty c3 okd c4 htaW hpTyW htaC hpTyC hc3 hde
+                    cases okd with
+                    | false => exact nomatch h
+                    | true => exact hdone c4 hc4 (.app hinfFn hred hinfA (hdeS rfl)) h
+    · rw [ite_eq_right h1] at h
+      by_cases hbb : Nat.beq (HExpr.app hh mm f a).bvarBound 0 = true
+      · rw [ite_eq_left hbb] at h
+        obtain ⟨hfnW, hargsW, hfnE, hargsE⟩ := hCollectAppSpineArr_spec heW
+        have heBB : (HExpr.app hh mm f a).toExpr.bvarBound = 0 := heW.bvarBound_eq ▸ Nat.eq_of_beq_eq_true hbb
+        have hfnC : (hCollectAppSpineArr (.app hh mm f a)).fn.toExpr.constsResolve env = true := by
+          rw [hfnE]; exact constsResolve_getAppFn heC
+        have hargsAll : ∀ x ∈ (hCollectAppSpineArr (.app hh mm f a)).argsRev.toList,
+            x.Wf ∧ x.toExpr.constsResolve env = true ∧ x.toExpr.bvarBound = 0 := by
+          intro x hx
+          have hmem : x.toExpr ∈ (HExpr.app hh mm f a).toExpr.getAppArgs :=
+            List.mem_reverse.mp (hargsE ▸ List.mem_map_of_mem hx)
+          exact ⟨hargsW x hx, constsResolve_getAppArgs heC x.toExpr hmem, bvarBound_getAppArgs heBB x.toExpr hmem⟩
+        cases htf : inferIOCached fuel ctx d (hCollectAppSpineArr (.app hh mm f a)).fn c with
+        | err => simp only [htf] at h; exact nomatch h
+        | ok tf c1 =>
+          simp only [htf] at h
+          obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.inferIO d _ c tf c1 hfnW hfnC hc htf
+          have hinfFn' : Infer env .io d (hCollectAppSpineArr (.app hh mm f a)).fn.toExpr
+              (tf.toExpr.instantiateList ((((hCollectAppSpineArr (.app hh mm f a)).argsRev.toList.drop
+                (hCollectAppSpineArr (.app hh mm f a)).argsRev.size).take 0).map HExpr.toExpr) 0) := by
+            simp only [List.take_zero, List.map_nil, Expr.instantiateList_nil]; exact hinfFn
+          obtain ⟨hoW, hoC, hinfApp, hc'⟩ :=
+            ih.inferIOAppSpineArr d _ tf (hCollectAppSpineArr (.app hh mm f a)).argsRev
+              (hCollectAppSpineArr (.app hh mm f a)).argsRev.size 0 c1 out c'
+              htfW htfC (Nat.le_refl _) hargsAll hinfFn' hc1 h
+          have hmk : Expr.mkAppN (hCollectAppSpineArr (.app hh mm f a)).fn.toExpr
+              (((hCollectAppSpineArr (.app hh mm f a)).argsRev.toList.take
+                (hCollectAppSpineArr (.app hh mm f a)).argsRev.size).reverse.map HExpr.toExpr) =
+              (HExpr.app hh mm f a).toExpr := by
+            rw [← Array.length_toList, List.take_length, List.map_reverse, hargsE, List.reverse_reverse, hfnE]
+            exact Expr.mkAppN_getApp' _
+          rw [hmk] at hinfApp
+          exact ⟨hoW, hoC, hinfApp, hc'⟩
+      · rw [ite_eq_right hbb] at h
+        obtain ⟨hfnW, hargsW, hfnE, hargsE⟩ := hCollectAppSpineAcc_spec heW (acc := []) (fun _ hx => nomatch hx)
+        rw [List.map_nil, List.append_nil] at hargsE
+        have hfnC : (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr.constsResolve env = true := by
+          rw [hfnE]; exact constsResolve_getAppFn heC
+        have hargsC : ∀ x ∈ (hCollectAppSpineAcc (.app hh mm f a) []).args, x.Wf ∧ x.toExpr.constsResolve env = true := by
+          intro x hx
+          exact ⟨hargsW x hx, constsResolve_getAppArgs heC x.toExpr (hargsE ▸ List.mem_map_of_mem hx)⟩
+        cases htf : inferIOCached fuel ctx d (hCollectAppSpineAcc (.app hh mm f a) []).fn c with
+        | err => simp only [htf] at h; exact nomatch h
+        | ok tf c1 =>
+          simp only [htf] at h
+          obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.inferIO d _ c tf c1 hfnW hfnC hc htf
+          have hinfFn' : Infer env .io d (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
+              (tf.toExpr.instantiateList (([] : List (HExpr md)).map HExpr.toExpr) 0) := by
+            rw [List.map_nil, Expr.instantiateList_nil]; exact hinfFn
+          obtain ⟨hoW, hoC, hinfApp, hc'⟩ :=
+            ih.inferIOAppSpine d _ tf [] _ c1 out c' htfW htfC (fun _ hx => nomatch hx) hargsC rfl hinfFn' hc1 h
+          have hmk : Expr.mkAppN (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
+              ((hCollectAppSpineAcc (.app hh mm f a) []).args.map HExpr.toExpr) = (HExpr.app hh mm f a).toExpr := by
+            rw [hfnE, hargsE]; exact Expr.mkAppN_getApp' _
+          rw [hmk] at hinfApp
+          exact ⟨hoW, hoC, hinfApp, hc'⟩
   | proj _ _ sn i pe =>
     have hpeW := heW.inv_proj
     simp only [HExpr.toExpr, Expr.constsResolve, Bool.and_eq_true] at heC
@@ -9369,18 +9893,11 @@ private theorem whnfCoreCached_succ {md : Mode} (fuel : Nat) (ctx : FinalHEnv md
     | .sort _ _ _ | .fvar _ _ _ _ | .forallE _ _ _ _ _ | .lam _ _ _ _ _
     | .const _ _ _ _ | .lit _ _ _ => .ok e cache
     | .letE _ _ _ _ _ _ | .bvar _ _ _ => .err
-    | .app _ _ _ _ =>
-      let canStep : Bool :=
-        match hGetAppFn e with
-        | .lam _ _ _ _ _ | .proj _ _ _ _ _ | .letE _ _ _ _ _ _ | .bvar _ _ _ => true
-        | .const _ _ n _ =>
-          match ctx.find? n with
-          | some (.recInfo _ mI _ _ _) => Nat.ble (mI + 1) (hNumArgs e)
-          | _ => false
-        | _ => false
-      if !canStep then .ok e cache
+    | .app _ _ f _ =>
+      let kind := hClassifyWhnfAppGo ctx f 1
+      if kind.isStuck then .ok e cache
       else
-        let effCheap := cheap && hHeadIsProj e
+        let effCheap := cheap && kind.isProj
         let k := HExpr.fvarBound e
         if Nat.ble k depth then
           let hit? : Option (HExpr md) :=
@@ -9503,15 +10020,10 @@ private theorem step_whnfCoreCached (hwf : EnvWF env) (ih : CoreCachedSound env 
     cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
   | letE _ _ _ _ _ _ | bvar _ _ _ => exact nomatch h
   | app hh mm f a =>
-    by_cases hcs : (!(match hGetAppFn (.app hh mm f a) with
-        | .lam _ _ _ _ _ | .proj _ _ _ _ _ | .letE _ _ _ _ _ _ | .bvar _ _ _ => true
-        | .const _ _ n _ =>
-          match ctx.find? n with
-          | some (.recInfo _ mI _ _ _) => Nat.ble (mI + 1) (hNumArgs (.app hh mm f a))
-          | _ => false
-        | _ => false)) = true
-    · rw [ite_eq_left hcs] at h; cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
-    · rw [ite_eq_right hcs] at h; exact hcacheBody false _ _ heW heC h
+    dsimp only at h
+    by_cases hst : (hClassifyWhnfAppGo ctx f 1).isStuck = true
+    · rw [ite_eq_left hst] at h; cases h; exact ⟨heW, heC, fun hf => hf, .refl, hc⟩
+    · rw [ite_eq_right hst] at h; exact hcacheBody false _ _ heW heC h
   | proj hh mm sn i pe => exact hcacheBody true _ _ heW heC h
 
 private theorem flushWhnfPend_sound {md : Mode} {env : Env md} (hSC : StoreClosed env)
@@ -9972,6 +10484,7 @@ private theorem coreCached_sound (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env
       defeq := step_defeqCached hfa hwf ih
       whnfBetaSpine := step_whnfBetaSpineCached ih
       inferIOAppSpine := step_inferIOAppSpineCached ih
+      inferIOAppSpineArr := step_inferIOAppSpineArrCached ih
       inferIOForallTele := step_inferIOForallTeleCached hwf ih
       inferIOLamTele := step_inferIOLamTeleCached hfa hwf ih
       defeqTele := step_defeqTeleCached ih }
@@ -10076,6 +10589,16 @@ private structure InferCachedSound {md : Mode} (env : Env md) (ctx : FinalHEnv m
     c.Ok env → inferAppSpineCached fuel ctx d tySpine subsRev args c = .ok out c' →
     out.Wf ∧ out.toExpr.constsResolve env = true ∧
     Infer env .full d (Expr.mkAppN f (args.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env
+  inferAppSpineArr : ∀ d f tySpine (argsRev : Array (HExpr md)) rem count c out c',
+    tySpine.Wf → tySpine.toExpr.constsResolve env = true →
+    rem + count ≤ argsRev.size →
+    (∀ a ∈ argsRev.toList, a.Wf ∧ a.toExpr.constsResolve env = true ∧ a.toExpr.bvarBound = 0) →
+    Infer env .full d f
+      (tySpine.toExpr.instantiateList (((argsRev.toList.drop rem).take count).map HExpr.toExpr) 0) →
+    c.Ok env → inferAppSpineArrCached fuel ctx d tySpine argsRev rem count c = .ok out c' →
+    out.Wf ∧ out.toExpr.constsResolve env = true ∧
+    Infer env .full d (Expr.mkAppN f ((argsRev.toList.take rem).reverse.map HExpr.toExpr)) out.toExpr ∧
+    c'.Ok env
   inferForallTele : ∀ d e fvsRev c u pw c',
     e.Wf → e.toExpr.constsResolve env = true →
     (∀ s ∈ fvsRev, s.Wf ∧ s.toExpr.constsResolve env = true) →
@@ -10103,6 +10626,7 @@ private theorem inferCached_zero (env : Env md) (ctx : FinalHEnv md) :
   infer := fun _ _ _ _ _ _ _ _ h => nomatch h
   inferStep := fun _ _ _ _ _ _ _ _ h => nomatch h
   inferAppSpine := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => nomatch h
+  inferAppSpineArr := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => nomatch h
   inferForallTele := fun _ _ _ _ _ _ _ _ _ _ _ _ h => nomatch h
   inferLamTele := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => nomatch h
 
@@ -10225,6 +10749,188 @@ private theorem step_inferAppSpineCached
                   exact ih.inferAppSpine d (.app f arg.toExpr) p.body [arg] rest c3 out c'
                     hpBodyW hpBodyC hsubs1 hrest hcl1 hfa' hc3 h
     · simp only [hbb, ↓reduceIte] at h; exact nomatch h
+
+private theorem step_inferAppSpineArrCached
+    (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (ih : InferCachedSound env ctx fuel) :
+    ∀ d f tySpine (argsRev : Array (HExpr md)) rem count c out c',
+      tySpine.Wf → tySpine.toExpr.constsResolve env = true →
+      rem + count ≤ argsRev.size →
+      (∀ a ∈ argsRev.toList, a.Wf ∧ a.toExpr.constsResolve env = true ∧ a.toExpr.bvarBound = 0) →
+      Infer env .full d f
+        (tySpine.toExpr.instantiateList (((argsRev.toList.drop rem).take count).map HExpr.toExpr) 0) →
+      c.Ok env → inferAppSpineArrCached (fuel + 1) ctx d tySpine argsRev rem count c = .ok out c' →
+      out.Wf ∧ out.toExpr.constsResolve env = true ∧
+      Infer env .full d (Expr.mkAppN f ((argsRev.toList.take rem).reverse.map HExpr.toExpr)) out.toExpr ∧
+      c'.Ok env := by
+  intro d f tySpine argsRev rem count c out c' htyW htyC hbound hargs hf hc h
+  unfold inferAppSpineArrCached at h
+  have hargsW : ∀ a ∈ argsRev.toList, a.Wf := fun a ha => (hargs a ha).1
+  have hargsCl : ∀ a ∈ argsRev.toList, a.toExpr.bvarBound = 0 := fun a ha => (hargs a ha).2.2
+  have hsliceC : ∀ b k, ∀ x ∈ ((argsRev.toList.drop b).take k).map HExpr.toExpr,
+      x.constsResolve env = true := by
+    intro b k x hx
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hx
+    exact (hargs a (List.mem_of_mem_drop (List.mem_of_mem_take ha))).2.1
+  cases rem with
+  | zero =>
+    obtain ⟨hvW, hvE, hc0⟩ := CheckCache.instArrRevRangeC_spec hc hbound htyW hargsW hargsCl 0
+    have hvC : (c.instArrRevRangeC tySpine argsRev 0 count 0).val.toExpr.constsResolve env = true := by
+      rw [hvE]; exact constsResolve_instantiateList _ tySpine.toExpr 0 htyC (hsliceC 0 count)
+    have hres : out = (c.instArrRevRangeC tySpine argsRev 0 count 0).val ∧
+        c' = (c.instArrRevRangeC tySpine argsRev 0 count 0).cache := by cases h; exact ⟨rfl, rfl⟩
+    rw [hres.1, hres.2]
+    exact ⟨hvW, hvC, by simp only [List.take_zero, List.reverse_nil, List.map_nil, Expr.mkAppN,
+      List.foldl_nil, hvE]; exact hf, hc0⟩
+  | succ r =>
+    have hr : r < argsRev.size := by omega
+    have ha := hargs (argsRev.getD r HExpr.dummy) (mem_argsRev_getD argsRev hr)
+    have hmkStep : Expr.mkAppN f ((argsRev.toList.take (r + 1)).reverse.map HExpr.toExpr) =
+        Expr.mkAppN (.app f (argsRev.getD r HExpr.dummy).toExpr)
+          ((argsRev.toList.take r).reverse.map HExpr.toExpr) := by
+      rw [list_take_succ_reverse argsRev hr]; rfl
+    rw [hmkStep]
+    cases hp : hExprAsForall? tySpine with
+    | some p =>
+      simp only [hp] at h
+      obtain ⟨htyEq, hsubW, hsubC⟩ := hExprAsForall?_eq_some hp
+      obtain ⟨hpTyW, hpBodyW⟩ := hsubW htyW
+      obtain ⟨hpTyC, hpBodyC⟩ := hsubC env htyC
+      rw [htyEq, Expr.instantiateList] at hf
+      have hfin : ∀ c0, c0.Ok env →
+          Infer env .full d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+            (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) →
+          (if Nat.beq r 0 then
+            let ⟨v, c1⟩ := c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0
+            CacheRes.ok v c1
+          else inferAppSpineArrCached fuel ctx d p.body argsRev r (count + 1) c0) = .ok out c' →
+          out.Wf ∧ out.toExpr.constsResolve env = true ∧
+          Infer env .full d (Expr.mkAppN (.app f (argsRev.getD r HExpr.dummy).toExpr)
+            ((argsRev.toList.take r).reverse.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
+        intro c0 hc0 hfa' hk
+        by_cases hr0 : Nat.beq r 0 = true
+        · rw [ite_eq_left hr0] at hk
+          have hreq : r = 0 := Nat.eq_of_beq_eq_true hr0
+          subst hreq
+          obtain ⟨hvW, hvE, hc1⟩ := CheckCache.instArrRevRangeC_spec hc0 (base := 0) (count := count + 1)
+            (by omega) hpBodyW hargsW hargsCl 0
+          have hvC : (c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0).val.toExpr.constsResolve env = true := by
+            rw [hvE]; exact constsResolve_instantiateList _ p.body.toExpr 0 hpBodyC (hsliceC 0 (count + 1))
+          have hres : out = (c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0).val ∧
+              c' = (c0.instArrRevRangeC p.body argsRev 0 (count + 1) 0).cache := by cases hk; exact ⟨rfl, rfl⟩
+          rw [hres.1, hres.2]
+          exact ⟨hvW, hvC, by simp only [List.take_zero, List.reverse_nil, List.map_nil,
+            Expr.mkAppN, List.foldl_nil, hvE]; exact hfa', hc1⟩
+        · rw [ite_eq_right hr0] at hk
+          exact ih.inferAppSpineArr d _ p.body argsRev r (count + 1) c0 out c'
+            hpBodyW hpBodyC (by omega) hargs hfa' hc0 hk
+      cases hta : inferCached fuel ctx d (argsRev.getD r HExpr.dummy) c with
+      | err => simp only [hta] at h; exact nomatch h
+      | ok ta c1 =>
+        simp only [hta] at h
+        obtain ⟨htaW, htaC, hinfA, hc1⟩ := ih.infer d _ c ta c1 ha.1 ha.2.1 hc hta
+        by_cases heqi : hEqInstArrRevRange ta p.ty argsRev (r + 1) count 0 = true
+        · rw [ite_eq_left heqi] at h
+          have hdeT : DefEq env d ta.toExpr
+              (p.ty.toExpr.instantiateList (((argsRev.toList.drop (r + 1)).take count).map HExpr.toExpr) 0) := by
+            rw [hEqInstArrRevRange_sound hbound hargsCl hpTyW heqi]; exact .refl
+          have hfa' : Infer env .full d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+              (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) := by
+            rw [list_drop_take_cons argsRev hr, List.map_cons, Expr.instantiateList_cons]
+            exact .app hf .refl hinfA hdeT
+          exact hfin c1 hc1 hfa' h
+        · rw [ite_eq_right heqi] at h
+          obtain ⟨hptyW, hptyE, hc1a⟩ := CheckCache.instArrRevRangeC_spec hc1 hbound hpTyW hargsW hargsCl 0
+          have hptyC : (c1.instArrRevRangeC p.ty argsRev (r + 1) count 0).val.toExpr.constsResolve env = true := by
+            rw [hptyE]; exact constsResolve_instantiateList _ p.ty.toExpr 0 hpTyC (hsliceC (r + 1) count)
+          cases hde : defeqCached fuel ctx d true ta
+              (c1.instArrRevRangeC p.ty argsRev (r + 1) count 0).val
+              (c1.instArrRevRangeC p.ty argsRev (r + 1) count 0).cache with
+          | err => simp only [hde] at h; exact nomatch h
+          | ok okd c2 =>
+            simp only [hde] at h
+            obtain ⟨hc2, hdeS⟩ := defeqCached_sound hfa hwf hrc hnop htaW hptyW htaC hptyC hc1a hde
+            cases okd with
+            | false => exact nomatch h
+            | true =>
+              have hdeT := hdeS rfl; rw [hptyE] at hdeT
+              have hfa' : Infer env .full d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                  (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take (count + 1)).map HExpr.toExpr) 0) := by
+                rw [list_drop_take_cons argsRev hr, List.map_cons, Expr.instantiateList_cons]
+                exact .app hf .refl hinfA hdeT
+              exact hfin c2 hc2 hfa' h
+    | none =>
+      simp only [hp] at h
+      obtain ⟨hsp'W, hsp'E, hc0⟩ := CheckCache.instArrRevRangeC_spec hc hbound htyW hargsW hargsCl 0
+      have hsp'C : (c.instArrRevRangeC tySpine argsRev (r + 1) count 0).val.toExpr.constsResolve env = true := by
+        rw [hsp'E]; exact constsResolve_instantiateList _ tySpine.toExpr 0 htyC (hsliceC (r + 1) count)
+      cases hwf1 : whnfCached fuel ctx d (c.instArrRevRangeC tySpine argsRev (r + 1) count 0).val
+          (c.instArrRevRangeC tySpine argsRev (r + 1) count 0).cache with
+      | err => simp only [hwf1] at h; exact nomatch h
+      | ok wf c1 =>
+        simp only [hwf1] at h
+        obtain ⟨hwfW, hwfC, _, hred, hc1⟩ := whnfCached_sound hfa hwf hrc hnop hsp'W hsp'C hc0 hwf1
+        cases hp2 : hExprAsForall? wf with
+        | none => simp only [hp2] at h; exact nomatch h
+        | some p =>
+          simp only [hp2] at h
+          obtain ⟨hwfEq, hsubW, hsubC⟩ := hExprAsForall?_eq_some hp2
+          obtain ⟨hpTyW, hpBodyW⟩ := hsubW hwfW
+          obtain ⟨hpTyC, hpBodyC⟩ := hsubC env hwfC
+          rw [hsp'E, hwfEq] at hred
+          have hfin1 : ∀ cFin, cFin.Ok env →
+              Infer env .full d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                (p.body.toExpr.instantiate1 (argsRev.getD r HExpr.dummy).toExpr 0) →
+              (if Nat.beq r 0 then
+                let ⟨v, c1⟩ := cFin.inst1C p.body (argsRev.getD r HExpr.dummy) 0
+                CacheRes.ok v c1
+              else inferAppSpineArrCached fuel ctx d p.body argsRev r 1 cFin) = .ok out c' →
+              out.Wf ∧ out.toExpr.constsResolve env = true ∧
+              Infer env .full d (Expr.mkAppN (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                ((argsRev.toList.take r).reverse.map HExpr.toExpr)) out.toExpr ∧ c'.Ok env := by
+            intro cFin hcFin hfa' hk
+            by_cases hr0 : Nat.beq r 0 = true
+            · rw [ite_eq_left hr0] at hk
+              have hreq : r = 0 := Nat.eq_of_beq_eq_true hr0
+              subst hreq
+              obtain ⟨hvW, hvE, hcEnd⟩ := CheckCache.inst1C_spec hcFin hpBodyW ha.1 0
+              have hvC : (cFin.inst1C p.body (argsRev.getD 0 HExpr.dummy) 0).val.toExpr.constsResolve env = true := by
+                rw [hvE]
+                have h1 := constsResolve_instantiateList [(argsRev.getD 0 HExpr.dummy).toExpr] p.body.toExpr 0 hpBodyC
+                  (fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact ha.2.1)
+                simpa [Expr.instantiateList_cons, Expr.instantiateList_nil] using h1
+              have hres : out = (cFin.inst1C p.body (argsRev.getD 0 HExpr.dummy) 0).val ∧
+                  c' = (cFin.inst1C p.body (argsRev.getD 0 HExpr.dummy) 0).cache := by cases hk; exact ⟨rfl, rfl⟩
+              rw [hres.1, hres.2]
+              exact ⟨hvW, hvC, by simp only [List.take_zero, List.reverse_nil, List.map_nil,
+                Expr.mkAppN, List.foldl_nil, hvE]; exact hfa', hcEnd⟩
+            · rw [ite_eq_right hr0] at hk
+              have hfa1 : Infer env .full d (.app f (argsRev.getD r HExpr.dummy).toExpr)
+                  (p.body.toExpr.instantiateList (((argsRev.toList.drop r).take 1).map HExpr.toExpr) 0) := by
+                rw [list_drop_take_one argsRev hr, List.map_singleton, Expr.instantiateList_cons,
+                  Expr.instantiateList_nil]
+                exact hfa'
+              exact ih.inferAppSpineArr d _ p.body argsRev r 1 cFin out c'
+                hpBodyW hpBodyC (by omega) hargs hfa1 hcFin hk
+          cases hta : inferCached fuel ctx d (argsRev.getD r HExpr.dummy) c1 with
+          | err => simp only [hta] at h; exact nomatch h
+          | ok ta c2 =>
+            simp only [hta] at h
+            obtain ⟨htaW, htaC, hinfA, hc2⟩ := ih.infer d _ c1 ta c2 ha.1 ha.2.1 hc1 hta
+            by_cases heq : hexprEqFO ta p.ty = true
+            · rw [ite_eq_left heq] at h
+              have hdeT : DefEq env d ta.toExpr p.ty.toExpr := by rw [hexprEqFO_toExpr heq]; exact .refl
+              exact hfin1 c2 hc2 (.app hf hred hinfA hdeT) h
+            · rw [ite_eq_right heq] at h
+              cases hde : defeqCached fuel ctx d true ta p.ty c2 with
+              | err => simp only [hde] at h; exact nomatch h
+              | ok okd c3 =>
+                simp only [hde] at h
+                obtain ⟨hc3, hdeS⟩ := defeqCached_sound hfa hwf hrc hnop htaW hpTyW htaC hpTyC hc2 hde
+                cases okd with
+                | false => exact nomatch h
+                | true => exact hfin1 c3 hc3 (.app hf hred hinfA (hdeS rfl)) h
 
 private theorem step_inferForallTeleCached
     (hfa : FinalHEnvAgree env ctx) (hwf : EnvWF env)
@@ -10761,28 +11467,125 @@ private theorem step_inferStepCached
                               (fun _ => hinfBtt) (fun _ => hredWb) (fun _ => hpwEq)
                         · simp only [hpw, ↓reduceIte] at h; exact nomatch h
   | app hh mm f a =>
-    obtain ⟨hfnW, hargsW, hfnE, hargsE⟩ := hCollectAppSpineAcc_spec heW (acc := []) (fun _ hx => nomatch hx)
-    rw [List.map_nil, List.append_nil] at hargsE
-    have hfnC : (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr.constsResolve env = true := by
-      rw [hfnE]; exact constsResolve_getAppFn heC
-    have hargsC : ∀ x ∈ (hCollectAppSpineAcc (.app hh mm f a) []).args, x.Wf ∧ x.toExpr.constsResolve env = true := by
-      intro x hx
-      exact ⟨hargsW x hx, constsResolve_getAppArgs heC x.toExpr (hargsE ▸ List.mem_map_of_mem hx)⟩
-    cases htf : inferCached fuel ctx d (hCollectAppSpineAcc (.app hh mm f a) []).fn c with
-    | err => simp only [htf] at h; exact nomatch h
-    | ok tf c1 =>
-      simp only [htf] at h
-      obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.infer d _ c tf c1 hfnW hfnC hc htf
-      have hinfFn' : Infer env .full d (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
-          (tf.toExpr.instantiateList (([] : List (HExpr md)).map HExpr.toExpr) 0) := by
-        rw [List.map_nil, Expr.instantiateList_nil]; exact hinfFn
-      obtain ⟨hoW, hoC, hinfApp, hc'⟩ :=
-        ih.inferAppSpine d _ tf [] _ c1 out c' htfW htfC (fun _ hx => nomatch hx) hargsC rfl hinfFn' hc1 h
-      have hmk : Expr.mkAppN (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
-          ((hCollectAppSpineAcc (.app hh mm f a) []).args.map HExpr.toExpr) = (HExpr.app hh mm f a).toExpr := by
-        rw [hfnE, hargsE]; exact Expr.mkAppN_getApp' _
-      rw [hmk] at hinfApp
-      exact ⟨hoW, hoC, hinfApp, hc'⟩
+    dsimp only at h
+    by_cases h1 : (!hExprIsApp f) = true
+    · rw [ite_eq_left h1] at h
+      obtain ⟨hfW, haW⟩ := heW.inv_app
+      have heC' := heC
+      simp only [HExpr.toExpr, Expr.constsResolve, Bool.and_eq_true] at heC'
+      cases htf : inferCached fuel ctx d f c with
+      | err => simp only [htf] at h; exact nomatch h
+      | ok tf c1 =>
+        simp only [htf] at h
+        obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.infer d f c tf c1 hfW heC'.1 hc htf
+        rcases match_cacheRes_res_eq h with ⟨_, h⟩ | ⟨wf, c2, hwfS, h⟩
+        · exact nomatch h
+        · have ⟨hwfW, hwfC, hred, hc2⟩ : wf.Wf ∧ wf.toExpr.constsResolve env = true ∧
+              Red env d tf.toExpr wf.toExpr ∧ c2.Ok env := by
+            by_cases hfa' : hExprIsForall tf = true
+            · rw [ite_eq_left hfa'] at hwfS; cases hwfS; exact ⟨htfW, htfC, .refl, hc1⟩
+            · rw [ite_eq_right hfa'] at hwfS
+              obtain ⟨w1, w2, _, w3, w4⟩ := whnfCached_sound hfa hwf hrc hnop htfW htfC hc1 hwfS
+              exact ⟨w1, w2, w3, w4⟩
+          cases hp : hExprAsForall? wf with
+          | none => simp only [hp] at h; exact nomatch h
+          | some p =>
+            simp only [hp] at h
+            obtain ⟨hwfEq, hsubW, hsubC⟩ := hExprAsForall?_eq_some hp
+            obtain ⟨hpTyW, hpBodyW⟩ := hsubW hwfW
+            obtain ⟨hpTyC, hpBodyC⟩ := hsubC env hwfC
+            rw [hwfEq] at hred
+            have hdone : ∀ (c0 : CheckCache md), c0.Ok env →
+                Infer env .full d (.app f.toExpr a.toExpr) (p.body.toExpr.instantiate1 a.toExpr 0) →
+                (let ⟨v, cEnd⟩ := c0.inst1C p.body a 0; CacheRes.ok v cEnd) = .ok out c' →
+                out.Wf ∧ out.toExpr.constsResolve env = true ∧
+                Infer env .full d (HExpr.app hh mm f a).toExpr out.toExpr ∧ c'.Ok env := by
+              intro c0 hc0 hinfApp hk
+              obtain ⟨hvW, hvE, hcEnd⟩ := CheckCache.inst1C_spec hc0 hpBodyW haW 0
+              have hvC : (c0.inst1C p.body a 0).val.toExpr.constsResolve env = true := by
+                rw [hvE]
+                have h0 := constsResolve_instantiateList [a.toExpr] p.body.toExpr 0 hpBodyC
+                  (fun x hx => by simp at hx; subst hx; exact heC'.2)
+                simpa [Expr.instantiateList_cons, Expr.instantiateList_nil] using h0
+              have hres : out = (c0.inst1C p.body a 0).val ∧
+                  c' = (c0.inst1C p.body a 0).cache := by cases hk; exact ⟨rfl, rfl⟩
+              rw [hres.1, hres.2]
+              exact ⟨hvW, hvC, by rw [hvE]; exact hinfApp, hcEnd⟩
+            cases hta : inferCached fuel ctx d a c2 with
+            | err => simp only [hta] at h; exact nomatch h
+            | ok ta c3 =>
+              simp only [hta] at h
+              obtain ⟨htaW, htaC, hinfA, hc3⟩ := ih.infer d a c2 ta c3 haW heC'.2 hc2 hta
+              by_cases heq : hexprEqFO ta p.ty = true
+              · rw [ite_eq_left heq] at h
+                have hdeT : DefEq env d ta.toExpr p.ty.toExpr := by rw [hexprEqFO_toExpr heq]; exact .refl
+                exact hdone c3 hc3 (.app hinfFn hred hinfA hdeT) h
+              · rw [ite_eq_right heq] at h
+                cases hde : defeqCached fuel ctx d true ta p.ty c3 with
+                | err => simp only [hde] at h; exact nomatch h
+                | ok okd c4 =>
+                  simp only [hde] at h
+                  obtain ⟨hc4, hdeS⟩ := defeqCached_sound hfa hwf hrc hnop htaW hpTyW htaC hpTyC hc3 hde
+                  cases okd with
+                  | false => exact nomatch h
+                  | true => exact hdone c4 hc4 (.app hinfFn hred hinfA (hdeS rfl)) h
+    · rw [ite_eq_right h1] at h
+      by_cases hbb : Nat.beq (HExpr.app hh mm f a).bvarBound 0 = true
+      · rw [ite_eq_left hbb] at h
+        obtain ⟨hfnW, hargsW, hfnE, hargsE⟩ := hCollectAppSpineArr_spec heW
+        have heBB : (HExpr.app hh mm f a).toExpr.bvarBound = 0 := heW.bvarBound_eq ▸ Nat.eq_of_beq_eq_true hbb
+        have hfnC : (hCollectAppSpineArr (.app hh mm f a)).fn.toExpr.constsResolve env = true := by
+          rw [hfnE]; exact constsResolve_getAppFn heC
+        have hargsAll : ∀ x ∈ (hCollectAppSpineArr (.app hh mm f a)).argsRev.toList,
+            x.Wf ∧ x.toExpr.constsResolve env = true ∧ x.toExpr.bvarBound = 0 := by
+          intro x hx
+          have hmem : x.toExpr ∈ (HExpr.app hh mm f a).toExpr.getAppArgs :=
+            List.mem_reverse.mp (hargsE ▸ List.mem_map_of_mem hx)
+          exact ⟨hargsW x hx, constsResolve_getAppArgs heC x.toExpr hmem, bvarBound_getAppArgs heBB x.toExpr hmem⟩
+        cases htf : inferCached fuel ctx d (hCollectAppSpineArr (.app hh mm f a)).fn c with
+        | err => simp only [htf] at h; exact nomatch h
+        | ok tf c1 =>
+          simp only [htf] at h
+          obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.infer d _ c tf c1 hfnW hfnC hc htf
+          have hinfFn' : Infer env .full d (hCollectAppSpineArr (.app hh mm f a)).fn.toExpr
+              (tf.toExpr.instantiateList ((((hCollectAppSpineArr (.app hh mm f a)).argsRev.toList.drop
+                (hCollectAppSpineArr (.app hh mm f a)).argsRev.size).take 0).map HExpr.toExpr) 0) := by
+            simp only [List.take_zero, List.map_nil, Expr.instantiateList_nil]; exact hinfFn
+          obtain ⟨hoW, hoC, hinfApp, hc'⟩ :=
+            ih.inferAppSpineArr d _ tf (hCollectAppSpineArr (.app hh mm f a)).argsRev
+              (hCollectAppSpineArr (.app hh mm f a)).argsRev.size 0 c1 out c'
+              htfW htfC (Nat.le_refl _) hargsAll hinfFn' hc1 h
+          have hmk : Expr.mkAppN (hCollectAppSpineArr (.app hh mm f a)).fn.toExpr
+              (((hCollectAppSpineArr (.app hh mm f a)).argsRev.toList.take
+                (hCollectAppSpineArr (.app hh mm f a)).argsRev.size).reverse.map HExpr.toExpr) =
+              (HExpr.app hh mm f a).toExpr := by
+            rw [← Array.length_toList, List.take_length, List.map_reverse, hargsE, List.reverse_reverse, hfnE]
+            exact Expr.mkAppN_getApp' _
+          rw [hmk] at hinfApp
+          exact ⟨hoW, hoC, hinfApp, hc'⟩
+      · rw [ite_eq_right hbb] at h
+        obtain ⟨hfnW, hargsW, hfnE, hargsE⟩ := hCollectAppSpineAcc_spec heW (acc := []) (fun _ hx => nomatch hx)
+        rw [List.map_nil, List.append_nil] at hargsE
+        have hfnC : (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr.constsResolve env = true := by
+          rw [hfnE]; exact constsResolve_getAppFn heC
+        have hargsC : ∀ x ∈ (hCollectAppSpineAcc (.app hh mm f a) []).args, x.Wf ∧ x.toExpr.constsResolve env = true := by
+          intro x hx
+          exact ⟨hargsW x hx, constsResolve_getAppArgs heC x.toExpr (hargsE ▸ List.mem_map_of_mem hx)⟩
+        cases htf : inferCached fuel ctx d (hCollectAppSpineAcc (.app hh mm f a) []).fn c with
+        | err => simp only [htf] at h; exact nomatch h
+        | ok tf c1 =>
+          simp only [htf] at h
+          obtain ⟨htfW, htfC, hinfFn, hc1⟩ := ih.infer d _ c tf c1 hfnW hfnC hc htf
+          have hinfFn' : Infer env .full d (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
+              (tf.toExpr.instantiateList (([] : List (HExpr md)).map HExpr.toExpr) 0) := by
+            rw [List.map_nil, Expr.instantiateList_nil]; exact hinfFn
+          obtain ⟨hoW, hoC, hinfApp, hc'⟩ :=
+            ih.inferAppSpine d _ tf [] _ c1 out c' htfW htfC (fun _ hx => nomatch hx) hargsC rfl hinfFn' hc1 h
+          have hmk : Expr.mkAppN (hCollectAppSpineAcc (.app hh mm f a) []).fn.toExpr
+              ((hCollectAppSpineAcc (.app hh mm f a) []).args.map HExpr.toExpr) = (HExpr.app hh mm f a).toExpr := by
+            rw [hfnE, hargsE]; exact Expr.mkAppN_getApp' _
+          rw [hmk] at hinfApp
+          exact ⟨hoW, hoC, hinfApp, hc'⟩
   | proj _ _ sn i pe =>
     have hpeW := heW.inv_proj
     simp only [HExpr.toExpr, Expr.constsResolve, Bool.and_eq_true] at heC
@@ -10954,6 +11757,7 @@ private theorem inferCached_sound_aux (hfa : FinalHEnvAgree env ctx) (hwf : EnvW
     { infer := step_inferCached hfa hwf ih
       inferStep := step_inferStepCached hfa hwf hrc hnop ih
       inferAppSpine := step_inferAppSpineCached hfa hwf hrc hnop ih
+      inferAppSpineArr := step_inferAppSpineArrCached hfa hwf hrc hnop ih
       inferForallTele := step_inferForallTeleCached hfa hwf hrc hnop ih
       inferLamTele := step_inferLamTeleCached hfa hwf hrc hnop ih }
 
