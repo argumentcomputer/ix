@@ -129,6 +129,16 @@ private theorem foldl_pushWord64_toList (acc : ByteArray) (ws : List UInt64) :
   | cons w ws ih =>
     simp only [List.foldl_cons, List.flatMap_cons, ih, pushWord64_toList, List.append_assoc]
 
+/-- Little-endian digest for consumers that already store their expected
+value as a list. No intermediate byte buffer is needed for comparison. -/
+def toByteList (d : Digest64) : List UInt8 :=
+  [d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7].flatMap word64Bytes
+
+theorem toByteList_eq (d : Digest64) : d.toByteList = d.toBytes.data.toList := by
+  unfold toBytes
+  rw [foldl_pushWord64_toList]
+  rfl
+
 /-- Every `Digest64.toBytes` has exact size 64. -/
 theorem toBytes_size (d : Digest64) : d.toBytes.size = 64 := by
   rw [ByteArray.size, ← Array.length_toList]

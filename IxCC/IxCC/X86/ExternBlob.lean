@@ -114,7 +114,12 @@ def isaMaskAvx512 : UInt64 := 0x00FFFFFF
 
 /-- Valid non-empty ELF symbol name (UTF-8 without embedded NUL bytes, `< 2^32` bytes). -/
 def validExternSymbolName (s : String) : Bool :=
-  !s.isEmpty && !(s.toUTF8.data.contains 0) && decide (s.toUTF8.size < accFfiU32Limit)
+  !s.isEmpty && !(s.toUTF8.data.toList.contains 0) && decide (s.toUTF8.size < accFfiU32Limit)
+
+theorem validExternSymbolName_eq (s : String) :
+    validExternSymbolName s =
+      (!s.isEmpty && !(s.toUTF8.data.contains 0) && decide (s.toUTF8.size < accFfiU32Limit)) := by
+  simp only [validExternSymbolName, Array.contains_toList]
 
 /-! ## System V AMD64 External ABI Contract (`ExternAbi`) -/
 
@@ -295,7 +300,15 @@ def ofByteArray? (symbolName : String) (code : ByteArray) (retOffset : Nat)
 
 /-- Check that `b.codeHash64` equals `B2M16(b.bytes)` byte-for-byte. -/
 def hashMatches (b : ExternBlob) : Bool :=
-  (AddressV1.b2m16Pure b.bytes).hash.data.toList == b.codeHash64
+  (rootFast b.bytes).toByteList == b.codeHash64
+
+/-- The rechecker reads the original bytes by offset and compares all
+64 digest bytes in list form. Its decision agrees with the address API
+for every blob, including malformed or wrongly sized expected hashes. -/
+theorem hashMatches_eq (b : ExternBlob) :
+    b.hashMatches = ((AddressV1.b2m16Pure b.bytes).hash.data.toList == b.codeHash64) := by
+  rw [hashMatches, Digest64.toByteList_eq, ← root_eq_fast]
+  rfl
 
 /-- Exact byte-for-byte match on `(codeBytes, retOffset, abi, codeHash64)` (ignoring
 unauthenticated display `symbolName`). -/
@@ -375,7 +388,8 @@ theorem hashMatches_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
 theorem mkHashed_hashMatches (sym : String) (h : UInt8) (t : List UInt8)
     (retOff : Nat) (abi : ExternAbi) :
     (mkHashed sym h t retOff abi).hashMatches = true := by
-  unfold hashMatches bytes bytesList mkHashed
+  rw [hashMatches_eq]
+  unfold bytes bytesList mkHashed
   dsimp only
   exact beq_self_eq_true _
 
