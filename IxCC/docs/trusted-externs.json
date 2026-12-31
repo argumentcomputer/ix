@@ -1862,7 +1862,7 @@
       "IxCCGrounding/Direct/Sound.lean": "44bf3daba1c093878ce6d9c30e94c0b91c08fe5c70e7081158beaa443db5a404",
       "IxCC/Recheck/Proof/LiveDefs.lean": "cad35cfb8f83bad390643b4aff7e969091fff056b3ad3c8b61b5dd1d00eeb391",
       "IxCC/Lir/Opt/Sym.lean": "0b8eb51d3a738376b2204955252d9b44aae5f4584cf3a8a3696b11cbaa5ed509",
-      "IxCCTests/Scripts/PinSrcTables.lean": "19b5d0b78c8459b4e6fd02760bce04d7c5784cef4bdaf2e491418cbe32d6c1d6",
+      "IxCCTests/Scripts/PinSrcTables.lean": "b1c0a7e2e8c10a15a8c52b7d0194d351963b4a8099a9e25aa9d2eb7a7e15cf1e",
       "IxCC/Rt/Rc/Proof/BumpMetadata.lean": "a39044135d8e9f8eeabd4f8b245effe4f34481931dd86adaa854fb6b3f500773",
       "IxCC/Xv/Stacking/Proof/Sim.lean": "420118625fa4453e4bca1e2960a15b8e72c6c7223c40b00aeb91ecdde517c52c",
       "IxCC/Rt/Rc/Array/Ops.lean": "4ae14f6352d8cf966828ec103113227497c7e25553b244824340e89d5731938b",
@@ -2428,7 +2428,7 @@
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_ReleaseLoop.lean": "a2bde6ff115106ea7bbd6fe6a1b771240ff6c331c6ad22da0336e45b2de84dc3",
       "IxCC/Cfg/Rc/Proof/CallReach.lean": "a166f12337e621923de9409e7bedb6a56d7f08a54b3f61ed1312a14c939b382e",
       "IxCC/Anf/Proof/Spec/Rw.lean": "2a1fc9f6f6bfedfe0d4c0486fb3ea845c42abe4417a477c9d63859b31aa5dd9f",
-      "IxCCTests/Src/Support.lean": "0645558434ff7dcdd89e583c55492f1013e5e6acc7554039f069bd1b730cb193",
+      "IxCCTests/Src/Support.lean": "e5aa2911440eea60e5b5d2a43cdef37120b957616293e76eda247c5ed41af365",
       "IxCCCorrect/Tiers.lean": "99b4e48aa4d9233613fa3568ec905a4d243c967d906d9259f2da71308d198b73",
       "IxCC/Rt/Rc/Gen/Proof/FramePointUnique.lean": "0f39552c7c2c8e5d861b8104bb183419b22a85cd5037cacad997100f24c36613",
       "IxCC/Rt/Rc/Gen/Proof/ReserveBump.lean": "47724bd72d1a93c5db7947964c3cbf605c62197c668522bae174cffbe98b200a",
@@ -3115,7 +3115,7 @@
       "IxCC/Rt/Rc/Gen/Proof/ReservePartition.lean": "355875d2f4f5393a1170c5672aba664aafc16ea7449360234d145322039a697a",
       "IxCCGrounding/RecOrdFacts.lean": "13886101b7e2c8c85350a50bc930222a70c4ef34ada66e03ca8af2719ffb0b9b",
       "IxCCTests/Fences/RtRcGen/IxCC_Rt_Rc_Gen_Proof_FramePointResume.lean": "e637fdba884174e6a51b85df0b4e6822839746a6b99182fd3338b68e251ea5f2",
-      "fixtures/ixon-v4/src-diag/sorry.ixe": "c8234987cd91f820aa37c67a053a2546b8f85733c45851516f3c97da937cc215",
+      "fixtures/ixon-v4/src-diag/sorry.ixe": "4ca9457949d777644529b61c55a55ed799816dd0e4f09e24fc44c87ada5a23d4",
       "IxCC/Lam/Erase/Proof/Reg.lean": "c6a57b04f10826c111074d1b21c3d2fad511bc5e22d8ee33449ef966756f681e",
       "IxCCTests/Fences/RcPromotion/IxCC_Cfg_Rc_Proof_Physical_AllocationFailure.lean": "b83b5a0c213a74f30a8249c597b1812d5ba600567bdd0e2d8be4a5db70505e70",
       "IxCC/Own/Plain/Proof/Scalars.lean": "ec19360dbb334178d4d75fac38c525b29de1101937dd47378ffb8c0932c18729",
@@ -3227,7 +3227,7 @@
       "IxCCTests/Fences/FirShape.lean": "0471f5da75ad829a5ec65dddd6d52871387d30ae03c852935cb078eea63ba18f",
       "IxCCTests/Recheck/Kernel/Fib.lean": "cc4855e45335f32a2287739d6554300851fd0efee4a8298245066b2c638be807",
       "fixtures/ixon-v4/expressions.txt": "ab4abc6e1c418c6f829c71dab6a743be87c10c0d075fd3fc11fc8a7c48ff6ac3",
-      "fixtures/ixon-v4/src-diag/README.md": "419503656b9279d3f6af8c064a4756cfc8e129991988617a6ddb8149968432d9",
+      "fixtures/ixon-v4/src-diag/README.md": "751ecc63c7297d83d30d6f19e237ca3e49b13e3f50592725b4b3382d323adba3",
       "fixtures/ownership/src/OS27/Annotated.lean": "855f084c0d5c8ff6ed6c1a8ac06fc05136252a46ab403817d43d9443b0f98730",
       "IxCC/Sem/TracedSim.lean": "d76b8c6edafd9a98b13004a5770097710d83e381396e4ba073197e9e588d9d83",
       "IxCC/Cfg/Rc/ArrayPublic.lean": "42647af5836b7c022b0fd6f4c1196944909f2b88878d6d6a737804c95508b5ab",
@@ -4364,7 +4364,10 @@
       "IxCC/Bootstrap/SelfHost/ValidateClean.lean": "ce42f2b5cacd9834c0610a27a860916ab73eb540998eeea0592c52d001c3d3db",
       "IxCC/Bootstrap/SelfHost/WireBuf.lean": "34af8c91b24aa0004d102ba22b283b205c714403216276369ce5657fdedc78d1",
       "IxCC/Bootstrap/SelfHost/XlCodec.lean": "c3027f4bef4e07c08a9f738f0bd90228f0103928ae55ea011140305af55ece83",
-      "IxCC/Bootstrap/SelfHost/XvCodec.lean": "e85f61efbb4fa25420cd8ca5324e21c40510ee73fa4d7f6e2cc1b1896d2d76a9"
+      "IxCC/Bootstrap/SelfHost/XvCodec.lean": "e85f61efbb4fa25420cd8ca5324e21c40510ee73fa4d7f6e2cc1b1896d2d76a9",
+      "fixtures/ixon-v4/src-diag/sorry.test-only.json": "b5f37be03d15e44d9cdb5be2d27d2406e23b196e209cf0ded686a175fd10080b",
+      "fixtures/ixon-v4/src-diag/Near.lean": "9263ab31fdf20c8d22902ff476f6e2e4334902b569d75088925bb17a99751846",
+      "IxCCTests/Scripts/SyntheticDiagnostic.lean": "806196aa53930eaa952a728c0f47085f30eeaa33eb4263fec321ab7c35a6f730"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "881553c78229d04f7e2ccbd9c26a569cb63a3ab8cc4f0046fbd2ef872510d089"

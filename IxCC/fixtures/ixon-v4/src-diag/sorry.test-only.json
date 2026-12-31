@@ -1,0 +1,37 @@
+{"test_only": true,
+ "strict_source_sha256":
+ "a6e3cbdb4530056d2969ed3aec2b97da5d0e9c7f8f09c445cd9ede28dd830c59",
+ "strict_source": "Diag.lean",
+ "strict_root": "SrcDiag.rootSorry",
+ "strict_outputs": [],
+ "strict_modes": ["anonymous", "named"],
+ "strict_exit": 1,
+ "strict_diagnostic":
+ "uncaught exception: live cert check: checkSourceCollapsedBundledAt failed: kernel at 131: not implemented yet: use of the sorryAx axiom in value of SrcDiag.rootSorry",
+ "sha256": "4ca9457949d777644529b61c55a55ed799816dd0e4f09e24fc44c87ada5a23d4",
+ "records": 229,
+ "purpose": "synthetic negative only",
+ "producer_output": false,
+ "positive_source_sha256":
+ "9263ab31fdf20c8d22902ff476f6e2e4334902b569d75088925bb17a99751846",
+ "positive_source": "Near.lean",
+ "positive_sha256":
+ "cd0839f55671b1eb63bf56e3b340066b36f02dccbace6486df9a4cbcf3d16d2b",
+ "positive_root":
+ "SrcDiag.rootNear=6cbccf6fe7f79ba4277aaefd6227884170b308a85ae1eda326c1660e6274e5c6f3e83cf101ff7f6ffac38e7f1acd78280612aba2d40407f435febb7d1d64273c",
+ "positive_records": 228,
+ "positive_environment":
+ "798f35437ea748f6eddbf607a30286a440a5dead97a9deaaae12c373afa61bb9101a11ce1d73bbb7e1bc424475fa0eb092c0562d75799182182d1fd6e2d5cbcc",
+ "format": "ixcc/test-only-synthetic-refusal/1",
+ "file": "sorry.ixe",
+ "expected_stage": "ingress",
+ "expected_diagnostic":
+ "kernel front end, kernel (declined): kernel at 73: not implemented yet: use of the sorryAx axiom in value of #1e792c70dfe2\nthe artifact holds a use of `sorry` (`sorryAx`) somewhere among its records; the certified kernel accepts an artifact only whole, so every root of it is refused, reached or not (IxCC/docs/compile-boundary.md, \"What ingress refuses, and how\")",
+ "expected_code": "kernel",
+ "environment":
+ "eab8cc0a1402e708160067173b88f5c29d5f8179ecee100b633d7e6e1c8191ba70e5c155464ebc4c9bcff952ea9a47b144e57bde87c961d43c6442b6f255f506",
+ "entry":
+ "SrcDiag.rootSorry=1e792c70dfe248a7a9ff595ea467adf5ee6845070e8519788fc8ee6a51c57b1b16d5233645d26a642c57dbdec3eb990b7694e728d714669f11e1e7f21c890a81",
+ "bytes": 106085,
+ "binding":
+ "f2d7c9583029bfa8df013ada1f198abaa3791b9645ba3344db6e8269eb56a7b70873dd890d91848ddf5d08571d5aead54879c7d1ce1eac9a4510bf42fc6bcfea"}
