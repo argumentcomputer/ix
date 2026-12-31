@@ -870,15 +870,16 @@ All `maxZ` and `maxCoset` ceilings are sized for **full-cap decoded keys** (`sys
 inner / `28` EP1), so real decoded Ix keys satisfy these shapes directly while still clearing the
 `(3 / 4) / 2 ^ 133` numeric budget! -/
 
-/-- Concrete IxVM `2^23` shape (247 circuits, max width 2382, 64 shards, full-cap `maxLogDegree = 30`
-compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
+/-- Concrete IxVM `2^23` shape (up to 288 circuits, max width ≤ 8192, `kCol + kOpen = 13 + 12 = 25 ≤ 26`,
+max lookup width ≤ 264, 64 shards, full-cap `maxLogDegree = 30` compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
 abbrev IxVm2p23_64ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
-  InnerV6ShapeBounds sys B 23 247 2382 5242 26843545600 8486855376896 131000778752 2199023255552 140
+  InnerV6ShapeBounds sys B 23 288 8192 5242 26843545600 9895604649984 160000000000 4398046511104 264
 
-/-- Concrete IxVM `2^23` shape (247 circuits, max width 2382, up to **4,096 shards**, full-cap
-`maxLogDegree = 30` compatible `maxZ`/`maxCoset`) under shipped `v6`. -/
+/-- Concrete IxVM `2^23` shape (up to 288 circuits, max width ≤ 8192, `kCol + kOpen = 13 + 12 = 25 ≤ 26`,
+max lookup width ≤ 264, up to **4,096 shards**, full-cap `maxLogDegree = 30` compatible `maxZ`/`maxCoset`)
+under shipped `v6`. -/
 abbrev IxVm2p23_4096ShShape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop :=
-  InnerV6ShapeBounds sys B 23 247 2382 5242 26843545600 8486855376896 8384049840128 140737488355328 140
+  InnerV6ShapeBounds sys B 23 288 8192 5242 26843545600 9895604649984 10240000000000 281474976710656 264
 
 /-- Concrete auto-grouped compiled IxVM (`ixvm-c-2p23`) shape (up to 910 circuits, max width ≤ 4096,
 `kCol + kOpen = 12 + 13 = 25 ≤ 26`, max lookup width ≤ 256, 64 shards, full-cap `maxLogDegree = 30`
@@ -910,11 +911,11 @@ abbrev Ep1V6Hop4Shape (sys : System Goldilocks Digest) (B : BatchBounds) : Prop 
 
 /-! ### 3.2 Pure-Kernel Integer Discharges (`hpreH`, `hk`, `hC`, `hZ`, `hβ`, `hγ`, `hpin`, `< p`) -/
 
-/-- LogUp row-item ceiling: even at **4,096 shards** of `ixvm-2p23`, `rowItemBound B`
-stays strictly below Goldilocks `p = 2^64 - 2^32 + 1` (by `> 17` bits). -/
+/-- LogUp row-item ceiling: even at **4,096 shards** of `ixvm-2p23`, `rowItemBound B` (`≤ 2^48`)
+stays strictly below Goldilocks `p = 2^64 - 2^32 + 1` (by `> 15` bits). -/
 theorem ixVm2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest} {B : BatchBounds}
     (h : IxVm2p23_4096ShShape sys B) : rowItemBound B.toBounds < Goldilocks.order := by
-  have h1 : 140737488355328 < Goldilocks.order := by
+  have h1 : 281474976710656 < Goldilocks.order := by
     unfold Goldilocks.order; decide
   exact lt_of_le_of_lt h.hrowItem h1
 
@@ -936,7 +937,7 @@ theorem ixVm2p23_4096sh_hypotheses {sys : System Goldilocks Digest} {B : BatchBo
     (v6_133_nat_bound_of_le_pow56 (by decide))
     (v6_133_nat_bound_of_le_pow56 (by decide))
     (v6_133_nat_bound_of_le_pow56 (by decide))
-    (v6_133_nat_bound_of_le_pow56 (by decide))
+    (v6_133_nat_bound_of_le_pow58 (by decide))
     (v6_133_nat_bound_of_le_pow56 (by decide))
 
 /-- Pure-kernel discharge for `ixvm-2p23` at 64 shards. -/

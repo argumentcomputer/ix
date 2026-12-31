@@ -417,7 +417,7 @@ theorem trimmed_padded2_request_ne_zero {S : Periodic.Sharded Fp} (ok : S.check 
         Prod.mk.injEq] at hrole_c
       exact hne hrole_c.2.1.symm
     have hval := congrArg (fun f => f (trimZeros (S.encode2 (p.chunkTuple 0)))) hzero
-    rw [hsum, Finsupp.zero_apply, Finsupp.finsetSum_apply] at hval
+    rw [hsum, zero_apply, sum_apply] at hval
     have hsingle : (∑ c ∈ Finset.range p.chunks.length,
         Finsupp.single (trimZeros (S.encode2 (p.chunkTuple c))) (1 : Fp)
           (trimZeros (S.encode2 (p.chunkTuple 0)))) = 1 := by

@@ -119,7 +119,7 @@ def encodeExportsPure (env : IxElabEnv) : Ix.Frontend.Circuit.Wire.ByteList :=
 def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  match s.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)
@@ -153,7 +153,7 @@ def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
 def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  match s.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)
@@ -208,7 +208,7 @@ def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
 def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  match s.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)
@@ -258,7 +258,7 @@ def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
 def verifyElabIxonLitePure (p : IxCCAiur.IxVM.VerifyParams)
     (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  match s.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)

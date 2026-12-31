@@ -89,18 +89,22 @@ theorem check_ok_of {t : Ix.Kernel.RoleTable}
   · intro x hx
     refine forIn_bind_ok ?_ (forIn_bind_ok ?_ rfl)
     · intro s hs
-      simp only [hcon s, ↓reduceIte] <;> rfl
+      simp only [hcon s, ↓reduceIte]
+      rfl
     · intro s hs
-      simp only [hcon s, ↓reduceIte] <;> rfl
+      simp only [hcon s, ↓reduceIte]
+      rfl
   · intro x hx
     obtain ⟨h1, h2⟩ := hev x hx
-    simp only [hcon x.1, h1, h2, Bool.false_eq_true, ↓reduceIte] <;> rfl
+    simp only [hcon x.1, h1, h2, Bool.false_eq_true, ↓reduceIte]
+    rfl
   · intro r hr'
     have hc : (((Ix.Kernel.Role.spec (md := .anon)) r).evidenceAllowed.isEmpty ||
         (t.evidence.toList.map (·.1)).contains r) = true := by
       cases hE : ((Ix.Kernel.Role.spec (md := .anon)) r).evidenceAllowed.isEmpty
       · simpa using hcov r hE
       · rfl
-    simp only [hc, ↓reduceIte] <;> rfl
+    simp only [hc, ↓reduceIte]
+    rfl
 
 end IxVM.Refinement.Binding

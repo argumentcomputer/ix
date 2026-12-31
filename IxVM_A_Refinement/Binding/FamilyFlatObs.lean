@@ -2767,11 +2767,11 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
           · exact ⟨ha, hs, hu⟩
           all_goals
             simp [ha, hs, hu] at hsp_eq hus_eq op1
-            try rw [hsp_eq] at op2
-            try rw [hus_eq] at op3
+            rw [hsp_eq] at op2
+            rw [hus_eq] at op3
             simp [evalBinOp] at op1 op2 op3
-            try rw [← op1] at op2; simp [evalBinOp] at op2
-            try rw [← op2] at op3; simp [evalBinOp] at op3
+            rw [← op1] at op2; simp [evalBinOp] at op2
+            rw [← op2] at op3; simp [evalBinOp] at op3
         obtain ⟨rfl, hsp_e, hus_e⟩ := hall
         have hd_eq : d = f := by
           cases d; cases f; simp only at ha1 ha2 haux_eq hsp_e hus_e
@@ -2791,11 +2791,11 @@ theorem aux_all_in_eq_one {κ : _root_.Address → KKey} (hinj : Function.Inject
           by_cases hu : d.levels = f.levels
         all_goals
           simp [ha, hs, hu] at hsp_eq hus_eq op1
-          try rw [hsp_eq] at op2
-          try rw [hus_eq] at op3
+          rw [hsp_eq] at op2
+          rw [hus_eq] at op3
           simp [evalBinOp] at op1 op2 op3
-          try rw [← op1] at op2; simp [evalBinOp] at op2
-          try rw [← op2] at op3; simp [evalBinOp] at op3
+          rw [← op1] at op2; simp [evalBinOp] at op2
+          rw [← op2] at op3; simp [evalBinOp] at op3
 
 /-- **`KernelModeled::check_nested_aux`** proves `∃ n, derivedFlatAt (FlatView.ofStore t E₀)
 (ixAddr ba) off n = some flat` whenever `flat`'s non-auxiliary entries match `originals`. -/

@@ -1413,18 +1413,8 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
   -- Mirror `Driver.compileTypedPackageCertifiedIO`'s `.ixa` degree-budget config so
   -- `checkCompiledIxVMPackageBytesPerChip` replays the exact shipped `.ixa` bytes; the
   -- verifying key constructed below is strictly Pure Protocol `v7` (`Fp^5`, `mla=4, lfp=8`).
-  -- The pre-rotation committed `ixvm-c.ixa` (`05a6e56e...`) was compiled with historical
-  -- `v6ExtDegree = 3`; all newly compiled v7 packages default to `o.degreeExtDegree`
-  -- (`v7ExtDegree = 5`), and explicit `--degree-ext-degree` always takes precedence.
   let actualPkgDigest := (Blake3.Pure.hash packageBytes).val
-  let legacyV6IxvmCDigestHex :=
-    "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
-  let replayExtDegree :=
-    if o.degreeExtDegreeExplicit then o.degreeExtDegree
-    else if digestBytesToHex actualPkgDigest == legacyV6IxvmCDigestHex then
-      Aiur.Optimized.DegreeBudget.v6ExtDegree
-    else
-      o.degreeExtDegree
+  let replayExtDegree := o.degreeExtDegree
   let pCfg : Ix.Cert.ProgramBridge.PerChipConfig := {
     config := sched.aiurConfig
     perChipDegreeBudget := true

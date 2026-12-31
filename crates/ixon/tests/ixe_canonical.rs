@@ -58,11 +58,24 @@ fn fixtures_reencode_byte_for_byte() {
       "missing 64B fixtures in {relative}"
     );
   }
-  // `IxCC/fixtures/**/*.ixe` are legacy 32B v0.5 fixtures pending separate
-  // `IxCC/tools/Regenerate.lean` regeneration; verify every one fails closed
-  // cleanly under the 64B B2M16 decoder without panicking.
-  assert!(
-    check_legacy_v05_directory_rejected(&root.join("IxCC/fixtures")) > 0,
-    "missing legacy fixtures in IxCC/fixtures"
-  );
+  // During migration only the annotation suite is still frozen at v0.5.
+  // Check the format by provenance. A decode error on any migrated file
+  // (including the synthetic kernel refusal) must never count as success.
+  let fixtures = root.join("IxCC/fixtures");
+  let mut migrated = 0;
+  let mut legacy = 0;
+  for entry in std::fs::read_dir(&fixtures).unwrap() {
+    let entry = entry.unwrap();
+    let path = entry.path();
+    if entry.file_type().unwrap().is_dir() {
+      if entry.file_name() == "annotations" {
+        legacy += check_legacy_v05_directory_rejected(&path);
+      } else {
+        migrated += check_directory_64b(&path);
+      }
+    } else {
+      assert!(!path.extension().is_some_and(|e| e == "ixe"), "{path:?}");
+    }
+  }
+  assert_eq!((migrated, legacy), (71, 29));
 }

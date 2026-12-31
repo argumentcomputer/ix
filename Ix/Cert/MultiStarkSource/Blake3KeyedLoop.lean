@@ -278,8 +278,8 @@ theorem finish_spec {acc : List UInt8} {k j : Nat} {c : UInt64} {cv : CV}
           rw [hfl, show (0 : F) = ((0 : Nat) : F) by simp] at evci
           obtain ⟨rfl, rfl⟩ := compress_init_k (len := 0) (by norm_num) (kFlags_lt _ _ _) evci
           refine ⟨Heap.Extends.snoc _ _, ?_⟩
-          try rw [instanceName_plain_some]
-          try rw [type_construct]
+          rw [instanceName_plain_some]
+          rw [type_construct]
           have hmodel : finishK acc 0 0 0 cv layer =
               layer ++ [compress cv (blockWords []) 0 0 (kFlags true true true)] := by
             simp [finishK]
@@ -317,8 +317,8 @@ theorem finish_spec {acc : List UInt8} {k j : Nat} {c : UInt64} {cv : CV}
           obtain rfl := ok_inj (hcv.symm.trans ld2)
           obtain ⟨rfl, rfl, rfl⟩ := aw2.nil_inv
           refine ⟨Heap.Extends.snoc _ _, ?_⟩
-          try rw [instanceName_plain_some]
-          try rw [type_construct]
+          rw [instanceName_plain_some]
+          rw [type_construct]
           have hmodel : finishK acc 0 j c cv layer = layer ++ [cv] := by
             simp [finishK, hj0]
           rw [hmodel, List.reverse_append, List.reverse_singleton, List.singleton_append]
@@ -417,8 +417,8 @@ theorem finish_spec {acc : List UInt8} {k j : Nat} {c : UInt64} {cv : CV}
           rw [hfl] at evci
           obtain ⟨rfl, rfl⟩ := compress_init_k (len := k) (by omega) (kFlags_lt _ _ _) evci
           refine ⟨ext1.trans (Heap.Extends.snoc _ _), ?_⟩
-          try rw [instanceName_plain_some]
-          try rw [type_construct]
+          rw [instanceName_plain_some]
+          rw [type_construct]
           have hmodel : finishK acc k j c cv layer =
               layer ++ [compress cv (blockWords acc.reverse) c k.toUInt32
                 (kFlags (decide (j - k = 0)) true (decide (c = 0)))] := by

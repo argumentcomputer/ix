@@ -1873,7 +1873,7 @@ module AggregationV7 {
       let sbytes = StarkIO::read_byte_stream(1, sidx, slen);
       let ext_vk_addr = ChallengerV7::b2m16_bytes_to_addr_v7(sbytes);
       -- `SystemDeserializeV7::read_system` already enforces the full Protocol `v7` CDHZ25
-      -- security envelope (`ext_deg=5, Tensor, cap=0, lfp=0, mla=1, cpow=0, qpow=28, q>=187/142, pinning=1`).
+      -- security envelope (`ext_deg=5, Tensor, cap=0, lfp=8, mla∈{3,4}, cpow=0, qpow=28, q>=187/142 or q==136, pinning=1`).
       let (sys, srest) = SystemDeserializeV7::read_system(sbytes);
       let Lists::Node::Nil = (*(srest));
 

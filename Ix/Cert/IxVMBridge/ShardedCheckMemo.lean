@@ -248,7 +248,7 @@ theorem fixedTables_ledger_support_of_mem {source : Circuit.System F}
       cases trs with
       | nil => cases hsat'
       | cons tr trs' =>
-          simp only [List.map_cons, List.zipWith_cons_cons, List.sum_cons, Finsupp.add_apply]
+          simp only [List.map_cons, List.zipWith_cons_cons, List.sum_cons, add_apply]
           have ⟨hsatH, hsatT⟩ := List.forall₂_cons.mp hsat'
           have ⟨hvalH, hvalT⟩ := List.forall₂_cons.mp hval'
           intro t ht
@@ -301,7 +301,7 @@ theorem romCircuits_ledger_support (segmented : Bool) (romLayout : RomLayout)
       | cons tr trs' =>
           rw [lowerRomCircuitsWithLayout_eq] at hR ⊢
           simp only [List.map_cons, List.zipWith_cons_cons, List.sum_cons,
-            Finsupp.add_apply] at hR ⊢
+            add_apply] at hR ⊢
           obtain ⟨hRH, hRT⟩ := List.forall₂_cons.mp hR
           intro t ht
           by_cases hh : circuitLedger (compileRetune logBlowup extDegree
@@ -394,8 +394,8 @@ theorem checkMemo_of_fnRows_balanced
         Finsupp.mapDomain trimZeros boundaryLedger k = 0 := by
     intro k
     have h := congrArg (fun L : Ledger F => L k) hbal
-    simp only [Finsupp.mapDomain_add, Aiur.Tiling.Grouped.mapDomain_list_sum, Finsupp.add_apply,
-      Finsupp.coe_zero, Pi.zero_apply, Tiling.System.ledger_list_sum, List.map_map,
+    simp only [Finsupp.mapDomain_add, Aiur.Tiling.Grouped.mapDomain_list_sum, add_apply,
+      FunLike.coe_zero, Pi.zero_apply, Tiling.System.ledger_list_sum, List.map_map,
       Function.comp_def, Finsupp.mapDomain_single, Finsupp.single_apply,
       eq_comm (a := k), FnRow.trim_ledger_apply] at h
     exact h

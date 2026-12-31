@@ -346,6 +346,9 @@ theorem levelListInst_obs {x_ls x_ps r : SourceValue F} {h h' : Heap F} {cs : Li
       · exact hp1
       · exact hp2 x hx
 termination_by cs.length
-decreasing_by all_goals (rw [hc]; simp only [List.length_append, List.length_cons]; omega)
+decreasing_by
+  rw [hc]
+  simp only [List.length_append, List.length_cons]
+  omega
 
 end IxVM.Refinement.Levels

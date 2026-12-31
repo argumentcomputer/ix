@@ -15,7 +15,7 @@ capstones:
      `fuel_erase_min`, `bind_slope`, `bind_slack`, `ptr_slope`, `ptr_slack`,
      `rom_depth_per_row`, `rom_depth`, `certified_bindings_allowlist_count`,
      `certified_bindings_allowlist_blake3`, `vk_blake3 == null`), certified flags,
-     `vectorized == (vectorized_count != 0)` and the deployed 40-chip preset,
+     `vectorized == (vectorized_count != 0)` and the deployed 41-chip preset,
      `rom_depth = row_cap * rom_depth_per_row`, grouped call-depth cap, and
      `checkStaticHfuelParametric`.
    - Cross-checks these constants against `IxCCAiur/IxCCAiur/Translate/PureVerifyBridge.lean`,
@@ -71,7 +71,7 @@ def maxCompiledCallDepth : Nat := 2 ^ 56
 def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 def expectedAllowlistCount : Nat := 29
-def expectedVectorizedCount : Nat := 40
+def expectedVectorizedCount : Nat := 41
 
 def allowedStandardAxioms : List String :=
   ["propext", "Classical.choice", "Quot.sound"]
@@ -652,7 +652,7 @@ def parseLivePinJson (pinText : String) : Except String LivePinJson := do
     throw s!"tools/ixvm-c.pin.json: inconsistent vectorized={vectorized}, vectorized_count={vectorizedCount} (expected a u64 count, nonzero iff vectorized)"
 
   -- The general consistency rule above also applies to non-vectorized builds.
-  -- This gate additionally binds the specific deployed 40-chip preset.
+  -- This gate additionally binds the specific deployed 41-chip preset.
   unless vectorized do
     throw "tools/ixvm-c.pin.json: 'vectorized'=false (required true)"
   unless vectorizedCount == expectedVectorizedCount do
@@ -1874,7 +1874,7 @@ private def syntheticPinJson (allowlistDigest : String) (allowlistCount : Nat :=
     (byteListElim : Bool := true) (paramsStreamEntry : Bool := true) : String :=
   "{" ++
   s!"\"vk_blake3\": {vkFieldJson}, " ++
-  s!"\"vectorized_count\": 40, \"vectorized\": true, \"u32_d\": {u32D}, " ++
+  s!"\"vectorized_count\": 41, \"vectorized\": true, \"u32_d\": {u32D}, " ++
   "\"static_hfuel_ok\": true, \"shape_ok\": false, \"shape_canon_ok\": false, " ++
   "\"row_cap\": 549755813888, " ++
   "\"roots\": [\"IxCCAiur.IxVM.verify\"], " ++
@@ -1958,7 +1958,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "    (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)\n" ++
     "    (ptrSlope := 1) (ptrSlack := 45) (romDepth := 51495627086888960)\n" ++
     "    (u32D := 16) (inlineFuse := true) (constFold := true)\n" ++
-    "    (vectorized := true) (vectorizedCount := 40)\n" ++
+    "    (vectorized := true) (vectorizedCount := 41)\n" ++
     "    (romDepthPerRow? := some 93670)\n\n" ++
     "theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63\n" ++
     "    (hFnCount : c.circuit.inlined.program.functions.length = 2696)\n" ++
@@ -1979,7 +1979,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  byteListElim := true\n" ++
     "  paramsStreamEntry := true\n" ++
     "  vectorized := true\n" ++
-    "  vectorizedCount := 40\n" ++
+    "  vectorizedCount := 41\n" ++
     "  u32D := 16\n" ++
     "  inlinedFnCount := 2696\n" ++
     "  maxExpandDepth := 5\n" ++
@@ -2059,12 +2059,12 @@ private def checkPinPolicyControls (clean : RepoSnapshot) : IO Unit := do
     | .error e => [e]
   let setVec (v : Bool) (n : Nat) :=
     (json.setObjVal! "vectorized" (.bool v)).setObjVal! "vectorized_count" (Lean.toJson n)
-  let vecPin ← IO.ofExcept (parseLivePinJson (setVec true 40).compress)
+  let vecPin ← IO.ofExcept (parseLivePinJson (setVec true 41).compress)
   let vecBridge := clean.pureVerifyBridgeText
   let vecWitness := clean.sq8ConcreteWitnessText
   unless (checkBridgeAndWitnessPins vecPin vecBridge vecWitness).isEmpty do
     throw <| IO.userError "self-test FAILED: production vectorization pair rejected"
-  for j in [setVec true 0, setVec false 1, setVec true 39, setVec true (2 ^ 64)] do
+  for j in [setVec true 0, setVec false 1, setVec true 39, setVec true 40, setVec true (2 ^ 64)] do
     expectFailure "invalid vectorization pair" (pinErrors j) "vectorized_count"
   expectFailure "disabled vectorization on the shipped preset"
     (pinErrors (setVec false 0)) "'vectorized'=false"
@@ -2073,7 +2073,7 @@ private def checkPinPolicyControls (clean : RepoSnapshot) : IO Unit := do
   expectFailure "stale manifest vectorization"
     (checkBridgeAndWitnessPins vecPin (vecBridge.replace "vectorized? := some true" "vectorized? := some false") vecWitness) "vectorized?"
   expectFailure "stale concrete count"
-    (checkBridgeAndWitnessPins vecPin vecBridge (vecWitness.replace "vectorizedCount := 40" "vectorizedCount := 39"))
+    (checkBridgeAndWitnessPins vecPin vecBridge (vecWitness.replace "vectorizedCount := 41" "vectorizedCount := 39"))
     "vectorizedCount"
   expectFailure "missing concrete flag"
     (checkBridgeAndWitnessPins vecPin vecBridge (vecWitness.replace "(vectorized := true)" ""))

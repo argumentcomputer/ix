@@ -134,6 +134,9 @@ theorem levels_inst_raw_spec {p pp r : SourceValue F} {h h' : Heap F} {cs : List
         (hrl.mono (evr.heap_extends.trans (Heap.Extends.snoc _ _)))
         (RepKLevelList.mono hrls (Heap.Extends.snoc _ _))
 termination_by cs.length
-decreasing_by all_goals (rw [hc]; simp only [List.length_cons, List.length_append]; omega)
+decreasing_by
+  rw [hc]
+  simp only [List.length_cons, List.length_append]
+  omega
 
 end IxVM.Refinement.Guard

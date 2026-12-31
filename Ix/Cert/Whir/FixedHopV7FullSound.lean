@@ -194,19 +194,18 @@ theorem pack_digest64 (d : ByteArray)
   subst_vars
   exact ⟨rfl, rfl⟩
 
-/-- The entry body consumes a whole claims stream, checks the sixteen
-packed limbs, constrains the batch end offset, checks one header and
-compares the claims returned by the fixed verifier. -/
+/-- The entry decodes the whole claims stream and hashes that same byte list
+in the v7 claim domain. It checks the sixteen digest limbs, the batch
+end offset, one header and the claims returned by the fixed verifier. -/
 def RootChecks (s : Source F) (input : Val) (h : Heap F) (calls : Calls) (hash : Val) : Prop :=
-  ∃ cidx clen bytes claims rest flat init idx len stop headers messages proofs pinned found
-      h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ c₁ c₂ c₃ c₄ c₅ c₆ c₇ c₈ c₉ c₁₀,
+  ∃ cidx clen bytes claims rest init idx len stop headers messages proofs pinned found
+      h₁ h₂ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ c₁ c₂ c₄ c₅ c₆ c₇ c₈ c₉ c₁₀,
     let batch : Val := Value.construct "ProofDeserializeV7::BatchV7" "Mk" [headers, messages, proofs, pinned]
     ObsFn (W s) "StarkIO::read_byte_stream" [.field 2, cidx, clen] h bytes h₁ c₁ ∧
     ObsFn (W s) "BatchVerifierV7::read_claims" [bytes] h₁ (.tuple [claims, rest]) h₂ c₂ ∧
     loadValue h₂ rest = .ok (.construct Obs.Names.«Lists::Node<Field>» "Nil" []) ∧
-    ObsFn (W s) "FixedHopV7Full::flatten_claims" [claims] h₂ flat h₃ c₃ ∧
-    ObsFn (W s) "TranscriptV7::init_v7_vk" [] h₃ init h₄ c₄ ∧
-    ObsFn (W s) "ChallengerV7::hash_stream" [init, flat] h₄ hash h₅ c₅ ∧
+    ObsFn (W s) "TranscriptV7::init_v7_claim" [] h₂ init h₄ c₄ ∧
+    ObsFn (W s) "ChallengerV7::hash_stream" [init, bytes] h₄ hash h₅ c₅ ∧
     ObsFn (W s) "FixedHopV7Full::pack_digest64" [hash] h₅ input h₆ c₆ ∧
     ObsFn (W s) "ProofDeserializeV7::read_batch" [idx] h₆ (.tuple [batch, stop]) h₇ c₇ ∧
     evalBinOp .add idx len = .ok stop ∧
@@ -222,16 +221,16 @@ theorem root_checks (checked : checkFns s Decls.program = true)
     ∃ hash, RootChecks s v h calls hash := by
   cases Obs.«FixedHopV7Full::verify_root».obs checked run
   case n0 =>
-    rename_i read parse done flat init hash pack words _ _ body add stop count one fixed same success carrier trace
+    rename_i read parse done init hash pack words _ _ body add stop count one fixed same success carrier trace
     subst_vars
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      _, _, _, _, _, _, _, _, _, _, read, parse, done, flat, init, hash, pack, body, add,
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, read, parse, done, init, hash, pack, body, add,
       count, fixed, Obs.«FixedIxvmKeyV7::verify_batch_fixed».obs checked fixed, same, by simp⟩
   case other =>
-    rename_i read parse done flat init hash pack words _ _ body add stop count one fixed same success _ _ _ trace
+    rename_i read parse done init hash pack words _ _ body add stop count one fixed same success _ _ _ trace
     subst_vars
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      _, _, _, _, _, _, _, _, _, _, read, parse, done, flat, init, hash, pack, body, add,
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, read, parse, done, init, hash, pack, body, add,
       count, fixed, Obs.«FixedIxvmKeyV7::verify_batch_fixed».obs checked fixed, same, by simp⟩
 
 open _root_.MultiStark.V7.FixedHopV7Full (programWithInnerVk rootEntry)
@@ -297,9 +296,9 @@ private theorem recorded_root {d : ByteArray} (checked : checkFns s Decls.progra
     RootChecks s v h calls (digest64 d) ∧ v = digestValue (packDigest ⟨d⟩) ∧ d.size = 64 := by
   obtain ⟨hash, path⟩ := root_checks checked run
   have saved := path
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    _, _, _, _, _, _, pack, _, _, _, _, _, _, mem⟩ := path
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, pack, _, _, _, _, _, _, mem⟩ := path
   simp only [recorded, Bool.and_eq_true, beq_iff_eq] at observed
   have arg := List.all_eq_true.mp observed.2 _ mem
   have eq : hash = digest64 d := by simpa using arg

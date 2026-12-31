@@ -5,10 +5,10 @@ import CryptixProofs.CertiFRI.P3.ByteTranscript
 
 /-! # Fixed-tree observations and adaptive risk bounds
 
-This module proves trace extraction, key linkage and coverage for the legacy
-fixed traversal. `Collision64` concerns B2M16 prefixes in that format. The
-separate plain-input event uses BLAKE3. Applications to the full-width VM
-leaf theorem are kept in `CompiledIxVMFixedLegacy`.
+This module relates the historical 19-shape traversal to deployed observations.
+Its `Collision64` event concerns B2M16 prefixes. The separate plain-input event
+uses BLAKE3. Reached VM leaves use the ten-field row. The caller supplies the
+semantic implication `hLeaf8` and the leaf knowledge premise.
 -/
 
 set_option autoImplicit false
@@ -45,7 +45,7 @@ open Refine.Aggr.FixedTraversal
 
 universe u
 
-/-! ## Covered BLAKE3 collision and adaptive sampling bounds in the byte-ROM -/
+/-! ## Covered B2M16 prefix collision and adaptive sampling bounds in the byte-ROM -/
 
 /-- Exact word-for-word embedding of `StarkWire.Digest32` into `Cryptix.CertiFRI.P3.Digest`. -/
 def digestOfDigest32 (d : Digest32) : Digest :=
@@ -373,6 +373,8 @@ theorem observations_of_deployed_fixed_fromExport_of_checks
   · exact .inr (.inl (by rwa [← hretEq cs]))
   · exact .inr (.inr hsamp)
 
+/-! ## Conditional conclusions for historical IxVM leaves -/
+
 /-- At the same proof-size bound used for extraction, an actual legacy leaf
 gate recovers a ten-field row. Its bytes cannot instantiate a full-width VM
 claim, even if the entry index and all eight low words match. -/
@@ -384,6 +386,96 @@ theorem legacy_fixed_leaf_excludes_v7 {od : Digest32Words} {node : ByteNode}
   rw [hsize] at hfit
   obtain ⟨_, _, _, ⟨_, old, _, _⟩, _⟩ := hsmall hfit
   exact fun current => Ix.Cert.IxVMBridge.claimsFor8_disjoint_claimsFor old current
+
+open Refine.EndToEnd.CompiledIxVMAggrExtract (LeafFacts8WithCap VmChildStatement8WithCap)
+
+/-- Retired-v6 10-word (`Digest8` / `ClaimsFor8`) fixed-leaf conclusion bridge: connects
+`FixedChildBridge.LeafChildGates` (which checks `u64ListLen = 10` / `ClaimsFor8`) under
+`VmChildStatement8WithCap` to ANY retired-v6 8-word leaf soundness witness `hLeaf8`.
+(Active 0.6 `ixvm-c` uses 18-word `Digest16` / `ClaimsFor` and aggregates under 21-shape
+`AggregationV7`, not retired v6 10-word `FixedTraversal`.) -/
+theorem leaf_vset_of_fixed_leaf
+    (LeafConcl : Digest8 → Prop)
+    {rowCap : Nat} {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
+    {leafOd : Digest32Words} {leafNode : ByteNode}
+    (hgates : LeafChildGates kA kV idxV kb leafOd leafNode)
+    (hfit : leafNode.2.2.size < 2 ^ 40)
+    (hknow : VmChildStatement8WithCap rowCap kA kV sysV TV idxV leafNode) :
+    ∃ d : Digest8, leafOd = digest32OfDigest8 d ∧ LeafConcl d := by
+  obtain ⟨-, hvm, B, -, -, hsize, hsmall⟩ := hgates
+  rw [hsize] at hfit
+  obtain ⟨-, -, -, ⟨d, hcl, hod, -⟩, -⟩ := hsmall hfit
+  exact ⟨d, hod, hLeaf8 (hknow hvm d hcl)⟩
+
+/-- **Full 19-shape retired-v6 fixed aggregation E2E capstone.**
+From `StaticPolicy`, deployed fixed observations `read` (`observations_of_deployed_fixed`),
+a well-founded `TreeClosed` witness on `read`, and a retired-v6 8-word leaf soundness witness
+`hLeaf8`, recover `sum : TreeSummary s` such that either there is an explicit `Collision64`
+on `sum.hashed`, or:
+1. every reached IxVM leaf (including Shape-12 assembled range roots) satisfies
+   `LeafChildGates`, and under its `< 2^40` size bound and `VmChildStatement8WithCap`
+   yields `LeafConcl dd`,
+2. every visited recursive child node satisfies `RecursiveChildGates`, and
+3. every Shape-17 dynamic link exposes its `ExternalCall` witness. -/
+theorem fixed_aggr_vset_of_treeClosed
+    (LeafConcl : Digest8 → Prop)
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    {rowCap : Nat} {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
+    {read : StepMap s kb tbl idxA} {d : Nat} {n : ByteNode} {od : Digest32Words}
+    (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
+    ∃ sum : TreeSummary s,
+      (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+      (Collision64 sum.hashed ∨
+        (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+         ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+           VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd)) := by
+  obtain ⟨sum, htr, hres⟩ := extract_tree P hclosed
+  refine ⟨sum, htr, ?_⟩
+  rcases hres with hcol | hval
+  · exact .inl hcol
+  · refine .inr ⟨hval, fun lf hlf hfit hknow => ?_⟩
+    exact leaf_vset_of_fixed_leaf LeafConcl hLeaf8 (hval.1 lf hlf) hfit hknow
+
+/-- **Outer compact proof to retired-v6 fixed 19-shape aggregation tree.**
+Connects an outer compact step (`OuterCompactStepWitnessed`) targeting the
+pinned aggregation key `vkA` and claim bytes `cb` directly to the fixed
+19-shape traversal (`FixedTraversal.extract_tree`, including Shapes `10–12`
+range trees and Shape `17` dynamic links) and retired-v6 8-word leaves (`hLeaf8`). -/
+theorem fixed_outer_aggr_of_known_target
+    (LeafConcl : Digest8 → Prop)
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    {rowCap : Nat} {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
+    {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
+    {cp : ByteArray × ByteArray} {m : ByteNode} {cb : ByteArray}
+    (hstep : Refine.EndToEnd.CompiledIxVMOuterExtract.OuterCompactStepWitnessed pre cp m)
+    (hlen : cb.size < 2 ^ 35)
+    (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
+      [(1 : Fp) :: (recursionEntryIndex : Fp) ::
+        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
+         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
+    {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
+    (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
+    (m.1 = vkA ∧ m.2.1 = cb ∧
+      ∃ sum : TreeSummary s,
+        (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
+        (Collision64 sum.hashed ∨
+          (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+           ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+             VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd))) ∨
+    (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
+    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
+  rcases Refine.EndToEnd.CompiledIxVMOuterExtract.outerCompactStepWitnessed_knownTarget
+      hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
+  · exact .inl ⟨hk, hc, fixed_aggr_vset_of_treeClosed LeafConcl P hLeaf8 hclosed⟩
+  · exact .inr hcol
 
 end Deployed
 
@@ -430,6 +522,18 @@ end Deployed
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed_fromExport_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms observations_of_deployed_fixed_fromExport_of_checks
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms leaf_vset_of_fixed_leaf
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixed_aggr_vset_of_treeClosed
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixed_outer_aggr_of_known_target
 
 /-! ## Plain-input (`DomainSep.plainInput`) covered BLAKE3 collision bounds
 

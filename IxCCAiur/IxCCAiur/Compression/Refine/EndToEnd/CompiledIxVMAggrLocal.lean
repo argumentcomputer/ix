@@ -180,7 +180,7 @@ theorem extract_of_observations {blob : ByteArray}
     let ad := allowedDigest allow
     ∃ od t, BoundClaim idxA n ad od ∧ verifyAggregateRoot ad od t = 1 ∧
       SubtreesAccepted ad t ∧
-      PcdAggrTreeLeavesInPcd kA kV idxV (children (select allow raw)) n d log ad t := by
+      PcdAggrTreeLeavesInPcd8 kA kV idxV (children (select allow raw)) n d log ad t := by
   simp only [checkObserved, Bool.and_eq_true] at ok
   obtain ⟨⟨policy, root⟩, visit⟩ := ok
   have valid := validBytes_ofUInt8List blob.data.toList

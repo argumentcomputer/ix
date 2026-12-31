@@ -9,7 +9,7 @@ driver's front half (`ixvm-translate-check-all [--uncertified] IXE EQUATIONS ROO
 `ixvm-translate` and `ixcc-aiur --preset ixvm --certified-build`), and additionally verifies the two
 decided front-half checks required to instantiate `IxVMCertChain.CD3RootAgreement`:
 - `pureVerifyRootArityOk front.src 0 IxccAll.manifest.root` (root 0 is `IxccAll.manifest.root`
-  with declared parameter arity 9);
+  with declared parameter arity 17);
 - `pureVerifyFrontCtorsOk front cids` (all 7 `VerifyParams` constructors are non-unboxed, keep all
   fields, and agree between `front.anf.ctors` and `front.fir.ctors`). -/
 
@@ -36,7 +36,7 @@ def main (args : List String) : IO UInt32 := do
       | some cids => Translate.checkTranslatorBinding front f.input.env 0 IxccAll.manifest.root cids
       | none => false
     IO.println s!"agrees: {okAgrees}"
-    IO.println s!"root_arity_9: {okArity}"
+    IO.println s!"root_arity_17: {okArity}"
     IO.println s!"front_ctors_ok: {okCtors}"
     IO.println s!"translator_binding_ok: {okBind}"
     let t2 ← IO.monoMsNow

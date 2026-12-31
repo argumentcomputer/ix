@@ -62,7 +62,6 @@ theorem nodeVal_congr {n : Node G} {k : Nat} (hn : ChildrenLt n k) {b₁ b₂ : 
     nodeVal embed v b₁ n = nodeVal embed v b₂ n := by
   cases n <;> simp only [ChildrenLt] at hn <;> simp only [nodeVal]
   all_goals first
-    | rfl
     | rw [hb _ hn.1, hb _ hn.2]
     | rw [hb _ hn]
 

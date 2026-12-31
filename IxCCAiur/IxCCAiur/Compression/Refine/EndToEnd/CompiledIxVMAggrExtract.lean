@@ -8,8 +8,9 @@ matching them to the node. This module binds both inputs to the claims bytes and
 uses the child slots of the decoded envelope. The construction covers whole-batch
 children only. Shapes 10–12 and 17 require separate knowledge arguments.
 
-The historical extraction uses the v6 ten-field VM wire. It does not infer a full
-claim digest from that wire. The extraction below applies to the compiled envelope verifier. It separates the
+The historical 10-field wire and the active 18-field wire are disjoint.
+This module recovers `LeafConcl` only under the supplied `hLeaf8` premise.
+The extraction below applies to the compiled envelope verifier. It separates the
 local execution and wire checks from the induction on the extracted PCD tree.
 It does not give the handwritten aggregate program an envelope refinement.
 -/
@@ -22,13 +23,17 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire CompressWrapPure CompressWrapSpec AggregatePure AggregateSpec
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor8 ClaimsFor claimFp)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor ClaimsFor8 claimFp claimFp8 batchClaimsFp)
+open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.ProgramBridge
+open Cryptix.CertiFRI Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
 open Cryptix.CertiFRI.P3.Wire (Key)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Refine.EndToEnd.CompiledPcd Refine.EndToEnd.CompiledIxVMAggrE2E
+
+universe u
 
 /-- The three complete byte strings in one child slot. -/
 def childNode (w : ChildProofWitness) : ByteNode :=
@@ -86,7 +91,61 @@ theorem BoundClaim.unique {idx : ℕ} {n : ByteNode} {ad od ad' od' : Digest32Wo
 
 variable {kA kV : Key} {idxA idxV : ℕ} {ad od : Digest32Words}
 
-/-- Slot checks tie the wire-level claim to the digest in the pure decoder.
+/-- Retired-v6 10-word (`Digest8` / `ClaimsFor8`) leaf statement matching `AggregatePure`
+(`u64ListLen c = 10`, `[1, verifyIdx, d0..d7]`). Active 0.6 `ixvm-c` uses 18-word `Digest16`
+(`ClaimsFor`) and aggregates under 21-shape `AggregationV7` rather than retired v6 `AggregatePure`. -/
+def LeafFacts8WithCap (rowCap : Nat) (kV : Key)
+    (sysV : System Goldilocks Digest)
+    (TV : FixedTrace Goldilocks)
+    (idx : ℕ) (d : Digest8)
+    (pre : BatchPreamble Goldilocks Digest) : Prop :=
+  BatchStatementHoldsFieldPlainBase
+    GoldilocksExt3.starkModel sysV TV Goldilocks.toZMod
+    (aiurProfile kV).bounds pre ∧
+  Ix.Cert.MultiStark.Pinned.messagesOk kV pre.headers.size pre.messages = true ∧
+  Ix.Cert.MultiStark.Pinned.batchRowsOkWithCap rowCap kV pre = true ∧
+  (∀ q ∈ shardPairs pre, (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+    2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+  (∀ q ∈ shardPairs pre,
+    q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+  Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+  batchClaimsFp pre = [claimFp8 idx d]
+
+/-- Retired-v6 10-word (`Digest8` / `ClaimsFor8`) child leaf statement for `AggregatePure` /
+`FixedTraversal`. -/
+def VmChildStatement8WithCap (rowCap : Nat) (kA kV : Key)
+    (sysV : System Goldilocks Digest)
+    (TV : FixedTrace Goldilocks)
+    (idx : ℕ) (c : ByteNode) : Prop :=
+  IsVmNode kA kV c → ∀ d : Digest8, ClaimsFor8 idx d c.2.1 →
+    LeafFacts8WithCap rowCap kV sysV TV idx d (pinnedBatchOf c.2.2).batch.preamble
+
+/-- Retired-v6 10-word (`Digest8` / `ClaimsFor8`) kind-0 leaf linkage in a PCD tree, matching
+`AggregatePure.ChildDigestAccepted 0` (`u64ListLen c = 10`). -/
+def PcdAggrTreeLeavesInPcd8 (kA kV : Key) (idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode)
+    (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns)
+    (allowedDig : StarkWire.Digest32Words) (tW : AggregatePure.AggrTreeWitness) : Prop :=
+  ∀ {ap : AggregatePure.AllowedParams} {w : AggregatePure.ChildProofWitness}
+      {dig : StarkWire.Digest32Words},
+    AggregateSpec.TreeUsesChild tW w →
+    AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig →
+    ∃ (p : List ℕ) (n : ByteNode) (dd : Digest8),
+      p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧
+      IsVmNode kA kV n ∧ ClaimsFor8 idxV dd n.2.1 ∧
+      digest32OfDigest8 dd = dig
+
+/-- Retired-v6 10-word (`Digest8`) leaf conclusion summary across `leafScope`. -/
+def TreeLeafConclusionsHold8 (LeafConcl : Digest8 → Prop)
+    (allowedDig : StarkWire.Digest32Words)
+    (leafScope : AggregatePure.ChildProofWitness → Prop) : Prop :=
+  ∀ {ap : AggregatePure.AllowedParams} {w : AggregatePure.ChildProofWitness}
+      {dig : StarkWire.Digest32Words},
+    leafScope w →
+    AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig →
+    ∃ dd : Digest8, digest32OfDigest8 dd = dig ∧ LeafConcl dd
+
+/-- Slot checks tie the wire-level 10-word v6 claim to the digest in the pure decoder.
 No child acceptance, extraction or semantic validity is asserted here. -/
 def Slot (kA kV : Key) (idxA idxV : ℕ) (ad : Digest32Words)
     (kind : ℕ) (w : ChildProofWitness) : Prop :=
@@ -272,7 +331,7 @@ theorem extract
       Witnessed source entry kA kV idxA idxV n (ch l n))
     (hd : Complete kA kV ch l n₀ d) :
     ∃ t, verifyAggregateRoot ad od t = 1 ∧
-      PcdAggrTreeLeavesInPcd kA kV idxV ch n₀ d l ad t := by
+      PcdAggrTreeLeavesInPcd8 kA kV idxV ch n₀ d l ad t := by
   let P := fun w : ChildProofWitness =>
     ∀ {ap dig}, ChildDigestAccepted 0 ap ad w dig →
       ∃ (p : List ℕ) (n : ByteNode) (dd : Digest8), p.length ≤ d ∧
@@ -323,9 +382,85 @@ theorem subtrees_of_verify {t : AggrTreeWitness} (h : verifyAggregateRoot ad od 
   | step1Right h0 h1 _ hsub => exact Or.inr ⟨h0, h1, hsub⟩
   | step2 h0 h1 _ ha hb => exact ⟨h0, h1, ha, hb⟩
 
+/-- Positive result of retired-v6 10-word aggregation extraction, parametric over any 8-word
+(`Digest8`) leaf conclusion `LeafConcl`. The witness, its branch structure and all leaf
+conclusions occur in the result, never as premises of a failure event. -/
+def Extracted (LeafConcl : Digest8 → Prop) (kA kV : Key) (idxA idxV : ℕ)
+    (ch : Log ByteAns → ByteNode → List ByteNode) (l : Log ByteAns) (n₀ : ByteNode) (d : ℕ) : Prop :=
+  ∃ ad od t, BoundClaim idxA n₀ ad od ∧ verifyAggregateRoot ad od t = 1 ∧
+    SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV ch n₀ d l ad t ∧
+    TreeLeafConclusionsHold8 LeafConcl ad (TreeUsesChild t)
+
+open Ix.Cert.Aggr.RecursionPinnedTight
+open Cryptix.CertiFRI Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (decodeKey)
+open Ix.Cert.MultiStark
+open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
+open Ix.Cert.IxVMBridge (callableIndexFast)
+
+/-- Load-bounded extraction for a retired-v6 10-word compiled aggregator above any retired-v6
+8-word (`Digest8` / `ClaimsFor8`) leaf soundness witness `hLeaf8`.
+The child knowledge hypothesis concerns *local* executions and the wire layout
+at each inner node. The probability bound charges the root once and each
+level once. The event is confined to completed trees within the depth budget.
+It does not assert semantic soundness of non-leaf shapes. -/
+theorem extract_perChip
+    (LeafConcl : Digest8 → Prop)
+    {rowCap : Nat} {idxV : Nat} {kV : Key} {sysV : System Goldilocks Digest}
+    {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
+    {K ι : Type} {setup : OracleComp ByteAns K} {Class : AdversaryClass ByteAns K ByteNode}
+    {R : RecSystem ByteAns ByteNode} {wt : ι → DomainSep.KeyedInput → ℕ}
+    {κ₀ : ℕ → (ι → ℕ) → ℝ} {κ : ℕ → ℕ → ℝ}
+    (h₀ : RootKnowledgeAfterLoad setup R wt κ₀)
+    (hK : ChildKnowledgeAfter setup R Class (IsVmNode kA kV)
+      (VmChildStatement8WithCap rowCap kA kV sysV TV idxV)
+      (Witnessed source entry kA kV idxA idxV) κ)
+    {A : Type} (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    {W : ι → ℕ} (root : K × A → ByteNode) (hcl : Class A adv root)
+    (hW : LoadBounded wt W A adv root) (depth : ℕ) :
+    ∃ (Valid : Log ByteAns → ByteNode → Prop) (children : Log ByteAns → ByteNode → List ByteNode),
+      (∀ l n, Valid l n → IsAggrNode kA kV n →
+        Witnessed source entry kA kV idxA idxV n (children l n)) ∧
+      (∀ l n, Accepts R.verifier l n → R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
+      prob (fun r l => r.2 = true ∧ IsAggrNode kA kV (root r.1) ∧
+        Complete kA kV children l (root r.1) depth ∧
+        ¬ Extracted LeafConcl kA kV idxA idxV children l (root r.1) depth)
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤
+        κ₀ Q W + ∑ k : Fin depth, κ k Q := by
+  obtain ⟨Valid, children, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
+  refine ⟨Valid, children, fun l n hv ha => hwit l n hv (aggr_not_vm ha), hgood, ?_⟩
+  refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+    (E₂ := fun r l => ∃ k : Fin depth, r.2 = true ∧ R.Good l (root r.1) ∧
+      (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt children l (root r.1) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt children l (root r.1) p = some m ∧
+        ¬ Valid l m) fun r l hr ⟨hacc, hA, hd, hbad⟩ => ?_).trans
+    (add_le_add (h₀ A adv Q W hQ root hW) (prob_exists_key_le _ _ _ fun k => hlev k.1))
+  by_cases hG : R.Good l (root r.1)
+  · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
+    have hv := (hgood l _ hAcc hG).1
+    by_contra hno
+    have hall := valid_of_levels (children := children) (Valid := Valid) hv
+      (d := depth) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
+    obtain ⟨a, b, _, he, _⟩ := hwit l _ hv (aggr_not_vm hA)
+    obtain ⟨t, ht, hpaths⟩ := extract hA he.step.1
+      (fun p m hp hm ha => hwit l m (hall p hp.le m hm) (aggr_not_vm ha)) hd
+    refine hbad ⟨a, b, t, he.step.1, ht, subtrees_of_verify ht, hpaths, ?_⟩
+    intro ap w dig hu hw
+    obtain ⟨p, m, dd, hp, hm, hvm, hc, hdig⟩ := hpaths hu hw
+    exact ⟨dd, hdig, hLeaf8 (hleaf l m (hall p hp m hm) hvm hvm dd hc)⟩
+  · exact Or.inl ⟨hacc, hG⟩
+
 /-- info: 'Refine.EndToEnd.CompiledIxVMAggrExtract.extract' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms extract
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrExtract.extract_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms extract_perChip
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMAggrExtract.legacy_vm_child_excludes_v7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

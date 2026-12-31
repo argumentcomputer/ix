@@ -4087,9 +4087,9 @@ theorem verify_check_sharded_semantic (V : Type w) [SetTheory V]
     (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt0, st0))
     (hContract : ShardedLeafContract V
       (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt0 st0) :
-    CheckShardedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    CheckShardedSemantic V p (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4235,9 +4235,9 @@ theorem verify_checkEnv_sharded_semantic (V : Type w) [SetTheory V]
     (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt0, st0))
     (hContract : ShardedLeafContract V
       (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt0 st0) :
-    CheckEnvShardedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    CheckEnvShardedSemantic V p (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4401,9 +4401,9 @@ theorem verify_eval_sharded_semantic (V : Type w) [SetTheory V]
     (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt0, st0))
     (hContract : ShardedLeafContract V
       (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt0 st0) :
-    EvalShardedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    EvalShardedSemantic V p (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4600,7 +4600,7 @@ theorem verify_kernel_semantic (V : Type w) [SetTheory V]
       claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt, st) →
       ShardedLeafContract V
         (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt st) :
-    VerifyKernelSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    VerifyKernelSemantic V p (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   cases hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 with
   | none =>
     rcases hKind with hk | hk | hk | hk

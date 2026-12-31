@@ -26,7 +26,7 @@ use stark_shrinker::v7::{
   V7_128_WIRE_HEADER, V7_128_ZK_WIRE_HEADER, check_cdhz25_params,
 };
 use stark_verifier::v7::{
-  hash_publics_v7, v7_vk_b2m16_digest, v7_vk_from_bytes,
+  v7_claim_digest_64, v7_vk_b2m16_digest, v7_vk_from_bytes,
 };
 
 const RETIRED_V6_SHRINKER_ERR: &str =
@@ -254,8 +254,10 @@ fn read_u64_le(bytes: &[u8], pos: &mut usize) -> Result<u64, String> {
 }
 
 /// Decode bincode `Vec<Vec<Val>>` claims bytes strictly (canonical Goldilocks
-/// elements `< p`, exact EOF) and compute the canonical 64-byte claim digest
-/// matching `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64`.
+/// elements `< p`, exact EOF) and compute the canonical framed 64-byte claim
+/// digest under `Blake2bDomain::V7Claim` (`"ix/v7/claim/dig\0"`), matching
+/// `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64` and
+/// `whir_prover::v7_claim_digest_64_from_claims`.
 pub(crate) fn decode_bincode_claims(
   claims_bytes: &[u8],
 ) -> Result<(Vec<Vec<Val>>, [u8; 64]), String> {
@@ -266,7 +268,6 @@ pub(crate) fn decode_bincode_claims(
     return Err(format!("claim count {num_claims} exceeds limit"));
   }
   let mut claims = Vec::with_capacity(num_claims);
-  let mut flat = Vec::new();
   for _ in 0..num_claims {
     let row_len =
       usize::try_from(read_u64_le(claims_bytes, &mut pos)?).map_err(|_err| "claim len overflow")?;
@@ -279,9 +280,7 @@ pub(crate) fn decode_bincode_claims(
       if w >= GOLDILOCKS_P {
         return Err(format!("non-canonical Goldilocks claim word {w}"));
       }
-      let v = Val::new(w);
-      row.push(v);
-      flat.push(v);
+      row.push(Val::new(w));
     }
     claims.push(row);
   }
@@ -291,7 +290,8 @@ pub(crate) fn decode_bincode_claims(
       claims_bytes.len() - pos
     ));
   }
-  Ok((claims, hash_publics_v7(&flat)))
+  let digest = v7_claim_digest_64(&claims);
+  Ok((claims, digest))
 }
 
 pub(crate) fn claim_digest_64_from_bincode(
@@ -878,5 +878,60 @@ mod tests {
         bad_inner.len()
       );
     }
+  }
+
+  #[test]
+  fn ffi_claim_digest_64_matches_framed_v7_kats_and_domain_separation() {
+    use multi_stark::p3_adapter::domain_blake2b::Blake2bDomain;
+
+    let encode_rows = |rows: &[&[u64]]| -> Vec<u8> {
+      let mut out = Vec::new();
+      out.extend_from_slice(&(rows.len() as u64).to_le_bytes());
+      for row in rows {
+        out.extend_from_slice(&(row.len() as u64).to_le_bytes());
+        for &w in *row {
+          out.extend_from_slice(&w.to_le_bytes());
+        }
+      }
+      out
+    };
+    let to_hex = |bs: &[u8; 64]| -> String {
+      const HEX: &[u8; 16] = b"0123456789abcdef";
+      let mut out = String::with_capacity(128);
+      for &b in bs {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+      }
+      out
+    };
+
+    let b_12_3 = encode_rows(&[&[1, 2], &[3]]);
+    let b_1_23 = encode_rows(&[&[1], &[2, 3]]);
+    let b_123 = encode_rows(&[&[1, 2, 3]]);
+    let b_empty = encode_rows(&[]);
+    let b_one_empty = encode_rows(&[&[]]);
+
+    let d_12_3 = claim_digest_64_from_bincode(&b_12_3).unwrap();
+    let d_1_23 = claim_digest_64_from_bincode(&b_1_23).unwrap();
+    let d_123 = claim_digest_64_from_bincode(&b_123).unwrap();
+    let d_empty = claim_digest_64_from_bincode(&b_empty).unwrap();
+    let d_one_empty = claim_digest_64_from_bincode(&b_one_empty).unwrap();
+
+    assert_eq!(
+      to_hex(&d_12_3),
+      "9c27d5570463fa99eb3090525c72b09fb5d706d57d2adc6ee8965cebaa47cd4d\
+       8abc4ca019b44b899c491e3efcba33bc5a19863a369376b9d4f7822aef4ab275"
+    );
+    assert_eq!(
+      to_hex(&d_1_23),
+      "acba5c4b33242babc1015f7f212dc17a7c3cd5285d8bb3cbda85d26e319c75cf\
+       39e56d548d663e466b9135e3db50b2997fa211d33a9acde8072763f003c4c211"
+    );
+    assert_ne!(d_12_3, d_1_23);
+    assert_ne!(d_12_3, d_123);
+    assert_ne!(d_1_23, d_123);
+    assert_ne!(d_empty, d_one_empty);
+    assert_eq!(d_12_3, Blake2bDomain::V7Claim.hash_bytes(&b_12_3));
+    assert_ne!(d_12_3, Blake2bDomain::V7VerifyingKey.hash_bytes(&b_12_3));
   }
 }

@@ -7,6 +7,7 @@ import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
 import Ix.Cert.Whir.V7System
+import Ix.Cert.Whir.V7Pinned
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
@@ -418,6 +419,7 @@ run_cmd do
     `Refine.EndToEnd.V7ExtractedTree.covered_accepted,
     `Refine.EndToEnd.V7ExtractedTree.of_receipts,
     `Refine.EndToEnd.V7ExtractedTree.compiled_aggregate,
+    `Ix.Cert.Whir.V7ClaimLink.full_wire_binding,
     `Ix.Cert.Whir.V7ClaimLink.wire_eq_or_mismatch,
     `Ix.Cert.Whir.V7ClaimLink.direct_batch,
     `Ix.Cert.Whir.V7ClaimLink.fixed_batch,
@@ -484,6 +486,16 @@ run_cmd do
     `Ix.Cert.Whir.V7System.decoder,
     `Ix.Cert.Whir.V7System.observed,
     `Ix.Cert.Whir.V7System.accepted_draw,
+    `Ix.Cert.Whir.V7Pinned.reached,
+    `Ix.Cert.Whir.V7Pinned.accepted_pinned,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.first_pinned,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.observe_pinned,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Pins.pending_pinned,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ExtSlice.exec_slice,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.LookupMessage.draws,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.LookupCalls.exec_draws_limbs,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.LookupLimbs.Slots.publics,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.lookup_payload,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.node_span,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.decode_nodes_checked,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.finish_circuit,

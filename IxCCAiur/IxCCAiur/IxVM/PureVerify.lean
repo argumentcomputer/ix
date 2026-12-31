@@ -172,7 +172,7 @@ def Store.readBlob (s : Store) (k : Addr64) : Option ByteList :=
 def Store.readRole (s : Store) (k : Addr64) : Option ByteList :=
   Store.readAuth s.roles k
 
-/-- Authenticate the claim against all 16 little-endian u32 words of its public B2M16 digest. -/
+/-- Claim authentication against the full 16-word (64-byte) public `B2M16` claim digest `d`. -/
 def Store.readClaim (s : Store) (d : Addr64) : Option ByteList :=
   match addr64Eq (b2m16PureAddr64 s.claim) d with
   | true => some s.claim
@@ -1287,9 +1287,10 @@ def verifyBindingStore (s : Store) (validator : Nat) (payload : ByteList) : Nat 
                             | false => 0
 
 /-- Deterministic assumption-frontier extractor over pure `Store`. -/
-def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
+def claimStoreFrontier (s : Store)
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
     Option (WRoleTable × LoadedEnv) :=
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  match s.readClaim (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => none
   | some claimBytes =>
     let hdr := parseClaimHeader claimBytes
@@ -1303,8 +1304,9 @@ def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d1
       | .reveal | .contains | .binding | .retired | .unknown => none
 
 /-- Unified pure claim dispatcher over indexed `Store`. -/
-def verifyClaimStore (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+def verifyClaimStore (s : Store)
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
+  match s.readClaim (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => 0
   | some claimBytes =>
     let hdr := parseClaimHeader claimBytes
@@ -1321,9 +1323,10 @@ def verifyClaimStore (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 
       | .retired | .unknown => 0
 
 /-- **Unified pure `IxVM::verify` entrypoint** (`A2` §1.2):
-indexes `p : VerifyParams` once into radix tries, authenticates `p.claim` against `[d0..d15]`
-via pure `B2M16`, and verifies all 6 valid claim variants with zero IO placeholders. -/
-def verify (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
+indexes `p : VerifyParams` once into radix tries, authenticates `p.claim` against the full
+512-bit `[d0..d15]` `B2M16` digest, and verifies all 6 valid claim variants with zero IO placeholders. -/
+def verify (p : VerifyParams)
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   verifyClaimStore p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
 
 /-! ## Section 3: Pure Store Authentication & Indexing Lemmas (`A2` §1.2) -/

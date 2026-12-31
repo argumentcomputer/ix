@@ -54,8 +54,8 @@ open IxCC.AiurBackend.Driver
   (Front FrontOptions TypedLinked CompressionOptions frontCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
-open IxCCAiur.IxVM (blake3PureWords)
-open IxCCAiur.IxVM.Wire (DigestWords parseAddrWords)
+open IxCCAiur.IxVM (b2m16PureAddr64)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64 parseAddr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.ClaimVerify (parseClaimContext)
 open IxCCAiur.IxVM.VerifySemantics
@@ -120,10 +120,12 @@ theorem compiled_ixvm_driver_fixed_ixvm_entry_aggr_sharded_topoOrdered_VSet_bits
       true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+      (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)

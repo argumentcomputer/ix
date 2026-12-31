@@ -110,7 +110,8 @@ theorem admitBinding_of {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTab
     (hof : Ix.Kernel.RoleTable.ofBytes b.bytes = some t) (hchk : t.check = .ok ()) :
     Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t := by
   unfold Ix.Kernel.Admission.admitBinding
-  simp only [hh, decide_true, ↓reduceIte, hof, hchk] <;> rfl
+  simp only [hh, decide_true, ↓reduceIte, hof, hchk]
+  rfl
 
 /-! ## The theorem -/
 

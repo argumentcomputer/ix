@@ -36,7 +36,7 @@ open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor ClaimsFor8 claimFp8 batchClaimsFp batchClaimsFp_eq
   lookupRowsBudget_lt)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -771,7 +771,7 @@ theorem observations_of_deployedWeak {vkA : ByteArray} {kA kV : Key}
         let allow := ofUInt8List blob.data.toList
         let ad := allowedDigest allow
         ∃ od t, BoundClaim idx root ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV
+          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV
             (children (select allow raw)) root d l ad t := by
   classical
   have pick (m : ByteNode) : ∃ ans : Option AggrStepWitness,

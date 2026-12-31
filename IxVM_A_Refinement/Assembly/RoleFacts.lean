@@ -1589,7 +1589,7 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                                 · injection hr with hr'; exact hr'.symm)
                               hfor (eq, Ix.Kernel.Evidence.proof (key, val))
                               (mem_zip_of_getElem? heqi hev)
-                            try dsimp only at hstep_eq
+                            dsimp only at hstep_eq
                             cases hrow : Ix.Kernel.checkRoleEquation
                                 (Ix.Kernel.fueledOps .verified F) envA levels eq (.proof (key, val)) with
                             | error _ => rw [hrow] at hstep_eq; cases hstep_eq
@@ -1600,33 +1600,33 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                               cases hc1 : Ix.Kernel.checkRoleTerm (m := Ix.Kernel.CheckM .anon) envA (List.range levels) eq.statement with
                               | error _ => rw [hc1] at hrow; cases hrow
                               | ok _ =>
-                                rw [hc1] at hrow; try dsimp only at hrow
+                                rw [hc1] at hrow; dsimp only at hrow
                                 cases hc2 : Ix.Kernel.annotateCore .verified envA F 0 eq.statement with
                                 | error _ =>
                                   change (Ix.Kernel.fueledOps .verified F).annotate envA 0 eq.statement = _ at hc2
                                   rw [hc2] at hrow; cases hrow
                                 | ok stmtA =>
                                   have hc2' : (Ix.Kernel.fueledOps .verified F).annotate envA 0 eq.statement = .ok stmtA := hc2
-                                  rw [hc2'] at hrow; try dsimp only at hrow
+                                  rw [hc2'] at hrow; dsimp only at hrow
                                   cases hc3 : (Ix.Kernel.fueledOps .verified F).inferType envA 0 stmtA with
                                   | error _ => rw [hc3] at hrow; cases hrow
                                   | ok stTy =>
-                                    rw [hc3] at hrow; try dsimp only at hrow
+                                    rw [hc3] at hrow; dsimp only at hrow
                                     cases hc4 : (Ix.Kernel.fueledOps .verified F).ensureSort envA 0 stTy with
                                     | error _ => rw [hc4] at hrow; cases hrow
                                     | ok _ =>
-                                      rw [hc4] at hrow; try dsimp only at hrow
+                                      rw [hc4] at hrow; dsimp only at hrow
                                       cases hfK : envA.find? key with
                                       | none =>
                                         rw [hfK] at hrow
                                         simp [throw, throwThe, MonadExcept.throw, MonadExceptOf.throw] at hrow
                                       | some ciA =>
-                                        rw [hfK] at hrow; try dsimp only at hrow
+                                        rw [hfK] at hrow; dsimp only at hrow
                                         cases ciA with
                                         | axiomInfo _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
                                           simp [throw, throwThe, MonadExcept.throw, MonadExceptOf.throw] at hrow
                                         | thmInfo cvA tval =>
-                                          try dsimp only at hrow
+                                          dsimp only at hrow
                                           cases hlps : (cvA.levelParams.length == levels && cvA.levelParams.eraseDups == cvA.levelParams) with
                                           | false =>
                                             rw [hlps] at hrow
@@ -1634,15 +1634,14 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                                           | true =>
                                             rw [hlps] at hrow
                                             simp only [Bool.not_true, Bool.false_eq_true, eq_self, ↓reduceIte] at hrow
-                                            try dsimp only at hrow
                                             cases hc5 : Ix.Kernel.checkRoleTerm (m := Ix.Kernel.CheckM .anon) envA cvA.levelParams cvA.type with
                                             | error _ => rw [hc5] at hrow; cases hrow
                                             | ok _ =>
-                                              rw [hc5] at hrow; try dsimp only at hrow
+                                              rw [hc5] at hrow; dsimp only at hrow
                                               cases hc6 : Ix.Kernel.checkRoleTerm (m := Ix.Kernel.CheckM .anon) envA cvA.levelParams val with
                                               | error _ => rw [hc6] at hrow; cases hrow
                                               | ok _ =>
-                                                rw [hc6] at hrow; try dsimp only at hrow
+                                                rw [hc6] at hrow; dsimp only at hrow
                                                 cases hc7 : Ix.Kernel.annotateCore .verified envA F 0
                                                     (Ix.Kernel.Expr.instLevelParams cvA.levelParams ((List.range levels).map .param) cvA.type) with
                                                 | error _ =>
@@ -1651,7 +1650,7 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                                                 | ok thmTyA =>
                                                   have hc7' : (Ix.Kernel.fueledOps .verified F).annotate envA 0
                                                       (Ix.Kernel.Expr.instLevelParams cvA.levelParams ((List.range levels).map .param) cvA.type) = .ok thmTyA := hc7
-                                                  rw [hc7'] at hrow; try dsimp only at hrow
+                                                  rw [hc7'] at hrow; dsimp only at hrow
                                                   cases hc8 : Ix.Kernel.isDefEqCore .verified envA F 0 thmTyA stmtA with
                                                   | error _ =>
                                                     change (Ix.Kernel.fueledOps .verified F).isDefEq envA 0 thmTyA stmtA = _ at hc8
@@ -1673,7 +1672,7 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                                           | «abbrev» | regular _ =>
                                             simp [throw, throwThe, MonadExcept.throw, MonadExceptOf.throw] at hrow
                                           | «opaque» =>
-                                            try dsimp only at hrow
+                                            dsimp only at hrow
                                             cases hlps : (cvA.levelParams.length == levels && cvA.levelParams.eraseDups == cvA.levelParams) with
                                             | false =>
                                               rw [hlps] at hrow
@@ -1681,15 +1680,14 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                                             | true =>
                                               rw [hlps] at hrow
                                               simp only [Bool.not_true, Bool.false_eq_true, eq_self, ↓reduceIte] at hrow
-                                              try dsimp only at hrow
                                               cases hc5 : Ix.Kernel.checkRoleTerm (m := Ix.Kernel.CheckM .anon) envA cvA.levelParams cvA.type with
                                               | error _ => rw [hc5] at hrow; cases hrow
                                               | ok _ =>
-                                                rw [hc5] at hrow; try dsimp only at hrow
+                                                rw [hc5] at hrow; dsimp only at hrow
                                                 cases hc6 : Ix.Kernel.checkRoleTerm (m := Ix.Kernel.CheckM .anon) envA cvA.levelParams val with
                                                 | error _ => rw [hc6] at hrow; cases hrow
                                                 | ok _ =>
-                                                  rw [hc6] at hrow; try dsimp only at hrow
+                                                  rw [hc6] at hrow; dsimp only at hrow
                                                   cases hc7 : Ix.Kernel.annotateCore .verified envA F 0
                                                       (Ix.Kernel.Expr.instLevelParams cvA.levelParams ((List.range levels).map .param) cvA.type) with
                                                   | error _ =>
@@ -1698,7 +1696,7 @@ theorem eqnsCheck_proof_inv {F : Nat} {envA : Ix.Kernel.Env .anon}
                                                   | ok thmTyA =>
                                                     have hc7' : (Ix.Kernel.fueledOps .verified F).annotate envA 0
                                                         (Ix.Kernel.Expr.instLevelParams cvA.levelParams ((List.range levels).map .param) cvA.type) = .ok thmTyA := hc7
-                                                    rw [hc7'] at hrow; try dsimp only at hrow
+                                                    rw [hc7'] at hrow; dsimp only at hrow
                                                     cases hc8 : Ix.Kernel.isDefEqCore .verified envA F 0 thmTyA stmtA with
                                                     | error _ =>
                                                       change (Ix.Kernel.fueledOps .verified F).isDefEq envA 0 thmTyA stmtA = _ at hc8

@@ -545,7 +545,7 @@ def run : IO UInt32 := do
         Aiur.Ixon.nat numInputs
         for _ in [0:numInputs] do putTyField
         putTyUnit
-        Aiur.Ixon.nat 16 -- registers
+        Aiur.Ixon.nat 24 -- registers
         -- instructions: one hint per channel + ret []
         Aiur.Ixon.nat (hintChannels.length + 1)
         for ch in hintChannels do
@@ -554,7 +554,7 @@ def run : IO UInt32 := do
           putTyField
           putTyField
           Aiur.Ixon.nats [0]
-          Aiur.Ixon.nats [8]
+          Aiur.Ixon.nats [16]
         Aiur.Ixon.u8 12
         Aiur.Ixon.nats []
         -- enums, row pool, tables, maps (all empty)
@@ -1018,14 +1018,22 @@ def run : IO UInt32 := do
     ]
     expectPinErr "uncertified ixcc.guess channel" "uncertified guess hint channel" guessPin guessPkg
 
-    let badAbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
+    let badAbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 7 all5Params false
     let badAbiPin := mkPinJson [
       ("package_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("package_bytes", Lean.toJson badAbiPkg.size),
       ("program_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("program_bytes", Lean.toJson badAbiPkg.size)
     ]
-    expectPinErr "wrong entry arity (8 instead of 16)" "must take 16 Field inputs" badAbiPin badAbiPkg
+    expectPinErr "wrong entry arity (7 instead of 16)" "must take 16 Field inputs" badAbiPin badAbiPkg
+    let old8AbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
+    let old8AbiPin := mkPinJson [
+      ("package_blake3", Lean.toJson (toString (AddressV05.blake3 old8AbiPkg))),
+      ("package_bytes", Lean.toJson old8AbiPkg.size),
+      ("program_blake3", Lean.toJson (toString (AddressV05.blake3 old8AbiPkg))),
+      ("program_bytes", Lean.toJson old8AbiPkg.size)
+    ]
+    expectPinErr "retired entry arity (8 instead of 16)" "must take 16 Field inputs" old8AbiPin old8AbiPkg
 
     -- P1 #1 proof-side C6-weighted shard row sum enforcement (`batchProofShardRowSum` / `checkCompiledProofRowCap`)
     let u8b (n : Nat) : ByteArray := ByteArray.mk #[UInt8.ofNat (n % 256)]

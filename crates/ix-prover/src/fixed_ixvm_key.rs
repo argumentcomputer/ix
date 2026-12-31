@@ -1899,11 +1899,18 @@ mod tests {
     let grouping_prog = crate::load_program(Path::new(GROUPING_FIXTURE)).unwrap();
     let memory_prog = crate::load_program(Path::new(MEMORY_FIXTURE)).unwrap();
     let grouping_v6 = load_system(GROUPING_FIXTURE);
-    // The old binary preset is rejected before system preparation.
-    assert!(V7System::prepare(&grouping_prog, V7Parameters::INNER_DEFAULT).is_err());
-    let params = crate::v7::DEFAULT_E2E_V7_PARAMETERS;
-    let grouping_v7 = V7System::prepare(&grouping_prog, params).unwrap();
-    let memory_v7 = V7System::prepare(&memory_prog, params).unwrap();
+    // Retired binary FRI (`mla = 1`, `INNER_DEFAULT`) must fail closed.
+    assert!(
+      V7System::prepare(&grouping_prog, V7Parameters::INNER_DEFAULT).is_err(),
+      "retired binary mla=1 V7Parameters::INNER_DEFAULT must be rejected"
+    );
+    // Contractive CDHZ25 parameters: arity-16 (`mla=4, lfp=8`) and arity-8 (`mla=3, lfp=8`).
+    let grouping_v7 =
+      V7System::prepare(&grouping_prog, V7Parameters::INNER_ARITY16_DEFAULT)
+        .unwrap();
+    let memory_v7 =
+      V7System::prepare(&memory_prog, V7Parameters::INNER_HIGH_ARITY_DEFAULT)
+        .unwrap();
     let grouping_vk = grouping_v7.vk_bytes().unwrap();
     let memory_vk = memory_v7.vk_bytes().unwrap();
 

@@ -3,11 +3,10 @@ import Ix.Cert.Aggr.V7ReceiptTree
 
 /-! # Framing recovered v7 batches with checked receipts
 
-The Hop 3 core checks a digest of flattened words. A shard count alone does
-not specify the number of claim rows in the preamble. Here a separate check
-of the very same decoded batch establishes the row count. The direct route
-uses a transparent receipt and the fixed route also checks the narrow batch.
-Neither receipt nor its connection to a batch is inferred from WHIR acceptance.
+The claim digest covers the row count, each row length and every
+field element. A checked receipt identifies the corresponding wire on
+the very same decoded batch. Direct and fixed-hop receipt checks retain
+their own verification premises.
 -/
 
 set_option autoImplicit false
@@ -15,7 +14,6 @@ set_option autoImplicit false
 namespace Ix.Cert.Whir.V7BatchFraming
 
 open Cryptix.CertiFRI.P3 (Goldilocks Digest64)
-open Cryptix.CertiFRI.P3.Hashers (rowBytes)
 open Cryptix.CertiFRI.P3.V7 (Blake2bDomain)
 open Cryptix.CertiFRI.P3.Wire (decodeClaims encodeClaims)
 open Cryptix.CertiFRI.Stark (System)
@@ -34,11 +32,8 @@ open Ix.Cli.PureStarkVerifierKernel (v7Backend)
 open Ix.Cli.PureStarkVerifier (aggrClaimsBytes)
 open IxVM.Refinement (packDigest)
 
-/-- A collision on two distinct byte inputs to the v7 claim digest. -/
-def ClaimCollision (rows : Array (Array Goldilocks)) (row : Array Goldilocks) : Prop :=
-  rowBytes rows.flatten ≠ rowBytes row ∧
-    Blake2bDomain.v7VerifyingKey.hashBytes (rowBytes rows.flatten) =
-      Blake2bDomain.v7VerifyingKey.hashBytes (rowBytes row)
+/-- The collision event is over two distinct framed claim inputs. -/
+abbrev ClaimCollision := ClaimMismatch
 
 private theorem body_of_decode {pb : Batch} {body : ByteArray}
     (read : decodeV7ProofBytes body = some pb) :
@@ -71,27 +66,30 @@ theorem reject_wrong_count {pb : Batch} {key body wire : ByteArray} {row : Array
     have eq := Option.some.inj ((checked_batch read h).1.symm.trans one)
     exact (wrong (by rw [eq]; rfl)).elim
 
-/-- The very same decoder used for a transparent v7 body can remove the
-framing alternative without any other check of the proof or any relation
-between the two candidate rows. -/
+/-- When the independently decoded body is a singleton, a digest
+discrepancy also identifies a different row in that body. -/
 theorem decoded_mismatch {pb : Batch} {body : ByteArray} {row actual : Array Goldilocks}
     (read : decodeV7ProofBytes body = some pb)
     (single : bodyClaims false body = some #[actual])
     (bad : ClaimMismatch (v7BatchClaims pb) row) :
-    ClaimCollision (v7BatchClaims pb) row := by
+    ClaimCollision (v7BatchClaims pb) row ∧ actual ≠ row := by
   have eq := Option.some.inj ((body_of_decode read).symm.trans single)
-  exact bad.resolve_left fun h => h.1 (by rw [eq]; rfl)
+  exact ⟨bad,fun same => bad.1 (by rw [eq,same])⟩
 
-/-- Applies to the outcome of `hop3_qrom_wire` for any independently
-checked singleton preamble. Its contents need not equal the requested row. -/
+/-- For a checked batch, the exact supplied wire is one of the two
+different byte inputs to the claim hash. -/
 theorem checked_mismatch {pb : Batch} {key body wire : ByteArray} {row actual : Array Goldilocks}
     (read : decodeV7ProofBytes body = some pb)
     (accepted : v7Backend.verifyV7Bytes key wire body = true)
     (one : decodeClaims wire = some #[actual])
     (bad : ClaimMismatch (v7BatchClaims pb) row) :
-    ClaimCollision (v7BatchClaims pb) row := by
-  have eq := Option.some.inj ((checked_batch read accepted).1.symm.trans one)
-  exact decoded_mismatch read ((body_of_decode read).trans (congrArg some eq)) bad
+    ClaimCollision (v7BatchClaims pb) row ∧ actual ≠ row ∧
+      wire ≠ encodeClaims #[row] ∧ Blake2bDomain.v7Claim.hashBytes wire =
+        Blake2bDomain.v7Claim.hashBytes (encodeClaims #[row]) := by
+  obtain ⟨parsed,canonical⟩ := checked_batch read accepted
+  have eq := Option.some.inj (parsed.symm.trans one)
+  have distinct := (decoded_mismatch read ((body_of_decode read).trans (congrArg some eq)) bad).2
+  exact ⟨bad,distinct,by rw [canonical]; exact bad.1,by rw [canonical]; exact bad.2⟩
 
 private theorem receipt_rows {k : WrapKeys} {c : PairChild}
     (ok : v7Backend.verifyV7Envelope false (c.key k) (c.wire k) c.envelope = .ok ()) :
@@ -128,8 +126,8 @@ private theorem agrees_of_wire {k : WrapKeys} {c : PairChild} {allowed statement
     exact ⟨rfl, eq, ha, hs, checked⟩
 
 /-- The separately verified tree root decodes to exactly this Hop 3 batch.
-This eliminates the framing case and distinguishes a VM leaf from a root
-without requiring any injectivity hypothesis on the hash. -/
+The verified receipt distinguishes a VM leaf from a root without
+requiring any injectivity hypothesis on the hash. -/
 theorem direct_receipt {vk env allowed statement zkKey : ByteArray}
     {k : WrapKeys} {t : ReceiptTree}
     {hdr : WhirEnvelopeHeaderV2} {sys : System Goldilocks Digest64}
@@ -153,7 +151,7 @@ theorem direct_receipt {vk env allowed statement zkKey : ByteArray}
   have size : (v7BatchClaims pb).size = 1 := by rw [eq]; rfl
   refine ⟨row, hrow, words, size, ?_⟩
   rcases result with bad | ⟨hbatch, hwire⟩
-  · exact .inl (decoded_mismatch read hb bad)
+  · exact .inl (decoded_mismatch read hb bad).1
   · rw [eq] at hwire
     exact .inr ⟨hbatch, agrees_of_wire hv ((encodeClaims_of_decodeClaims hr).trans hwire.symm)⟩
 
@@ -209,13 +207,12 @@ theorem fixed_receipt {vk env allowed statement zkKey narrow observed narrowKey 
   obtain ⟨row, hrow, words, hsize, hnRow, result⟩ := hfixed
   refine ⟨row, r, hrow, words, hr, hb, hsize, hnRow, by rw [eq]; rfl, ?_⟩
   rcases result with bad | ⟨hout, hwire, _⟩
-  · exact .inl (checked_mismatch read raw hoRow bad)
+  · exact .inl (checked_mismatch read raw hoRow bad).1
   have he := hoWire.trans hwire.symm
   refine .inr ⟨hout, he, ?_⟩
   rw [he] at ho
   have hd := narrow_digest_eq hr hrow ho hn
-  rcases wire_eq_or_mismatch hrow hd with (⟨hne, _⟩ | collision) | ⟨same, hw⟩
-  · exact (hne rfl).elim
+  rcases wire_eq_or_mismatch hrow hd with collision | ⟨same, hw⟩
   · exact .inl collision
   · exact .inr ⟨by simpa using same,
       agrees_of_wire hv ((encodeClaims_of_decodeClaims hr).trans hw.symm)⟩

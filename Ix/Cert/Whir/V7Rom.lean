@@ -171,7 +171,7 @@ private theorem handle_room {m : Nat → GoldilocksExt5}
   have le : First.handleBudget sys.circuits.size ≤ First.handleBudget Hop3ProdRam.maxCirc := by
     unfold First.handleBudget Shape.handleBudget ObserveVk.handleBudget
     exact Nat.add_le_add_right (Nat.add_le_add
-      (Nat.add_le_add_right (Nat.add_le_add_left (Nat.mul_le_mul_right _ cap) 28000) 9412)
+      (Nat.add_le_add_right (Nat.add_le_add_left (Nat.mul_le_mul_right _ cap) 28000) 141934)
       (Nat.mul_le_mul_left 1456 cap)) _
   rw [counter]
   change 8*((Goldilocks.ofNat startHandle).toNat + _) + 8 < _
@@ -180,7 +180,7 @@ private theorem handle_room {m : Nat → GoldilocksExt5}
     (Nat.add_le_add_right (Nat.mul_le_mul_left 8 (Nat.add_le_add_left le startHandle)) 8)
     (by decide)
 
-/-- Keep the exact wire or an explicit framing or digest discrepancy.
+/-- Keep the exact wire or an explicit collision on distinct claim encodings.
 The remaining continuation starts at the first sample instruction. -/
 def Observed (prog : Array VmInstr) (key claim : Digest64)
     (wire : ByteArray) (row : Array Goldilocks) : Prop :=
@@ -188,7 +188,7 @@ def Observed (prog : Array VmInstr) (key claim : Digest64)
     (sys : System Goldilocks Digest64) (vkMeta : V7VkDigestMeta)
     (pre : BatchPreamble Goldilocks Digest64),
     runMicroVm prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize (steps+1) tape = some true ∧
-    fuel < steps+1 ∧ VmState.init.step < s.step ∧ s.pc = 7163 ∧
+    fuel < steps+1 ∧ VmState.init.step < s.step ∧ s.pc = 7263 ∧
     First.Tables s.mem sys vkMeta pre ∧
     Admissible.fixedActiveOk sys pre = true ∧
     v7VkAuthDigest64 sys vkMeta = key ∧

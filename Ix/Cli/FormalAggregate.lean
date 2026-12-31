@@ -631,46 +631,56 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
-/-- Extract the 16 packed Goldilocks words (`words[2..18]`) of the embedded `allowed` identity
-digest from a 34-word `MultiStark::ix_aggr_v7` claim inside a raw Protocol `v6` `BatchPreamble`
-(returns `none` on malformed/truncated preambles or if no 34-word function-channel claim is
-present). Used for fail-closed cross-backend diagnostics (`IxVM-C` vs `--ixvm-a`). -/
-def extractAggrEmbeddedAllowedWords (rawProof : ByteArray) : Option (Array Nat) := Id.run do
+private def extractAggrEmbeddedAllowedWordsWith (body : ByteArray)
+    (capDigestBytes expectedClaimLen digestWords : Nat) : Option (Array Nat) := Id.run do
   let readU64 (pos : Nat) : Option (Nat × Nat) :=
-    if pos + 8 ≤ rawProof.size then
+    if pos + 8 ≤ body.size then
       let v := (List.range 8).foldr
-        (fun i acc => acc * 256 + (rawProof.get! (pos + i)).toNat) 0
+        (fun i acc => acc * 256 + (body.get! (pos + i)).toNat) 0
       some (v, pos + 8)
     else none
   let some (shardCount, pos0) := readU64 0 | return none
-  if shardCount == 0 || shardCount > rawProof.size then return none
+  if shardCount == 0 || shardCount > body.size then return none
   let mut pos := pos0
   for _ in [0:shardCount] do
     let some (activeLen, p1) := readU64 pos | return none
-    if activeLen > rawProof.size || p1 + activeLen > rawProof.size then return none
+    if activeLen > body.size || p1 + activeLen > body.size then return none
     pos := p1 + activeLen
     let some (capLen, p2) := readU64 pos | return none
-    if capLen > rawProof.size / 32 || p2 + capLen * 32 > rawProof.size then return none
-    pos := p2 + capLen * 32
+    if capLen > body.size / capDigestBytes || p2 + capLen * capDigestBytes > body.size then
+      return none
+    pos := p2 + capLen * capDigestBytes
     let some (degLen, p3) := readU64 pos | return none
-    if degLen > rawProof.size || p3 + degLen > rawProof.size then return none
+    if degLen > body.size || p3 + degLen > body.size then return none
     pos := p3 + degLen
     let some (claimCount, p4) := readU64 pos | return none
-    if claimCount > rawProof.size then return none
+    if claimCount > body.size then return none
     pos := p4
     for _ in [0:claimCount] do
       let some (wLen, p5) := readU64 pos | return none
-      if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then return none
-      if wLen == BatchVerifier.aggregationClaimLength then
+      if wLen > body.size / 8 || p5 + wLen * 8 > body.size then return none
+      if wLen == expectedClaimLen then
         let some (w0, _) := readU64 p5 | return none
         if w0 == Aiur.functionChannel.n then
-          let mut words : Array Nat := Array.mkEmpty 16
-          for i in [0:16] do
+          let mut words : Array Nat := Array.mkEmpty digestWords
+          for i in [0:digestWords] do
             let some (wi, _) := readU64 (p5 + (2 + i) * 8) | return none
             words := words.push wi
           return some words
       pos := p5 + wLen * 8
   return none
+
+/-- Recover the complete allowed-program digest for diagnostics. V7 envelopes
+have a header and 64-byte caps. Raw proofs can also be supplied by the backend.
+An envelope is never reinterpreted as an untagged preamble. -/
+def extractAggrEmbeddedAllowedWords (rawProof : ByteArray) : Option (Array Nat) :=
+  let extract := fun body width =>
+    extractAggrEmbeddedAllowedWordsWith body width BatchVerifier.aggregationClaimLength 16
+  if isV7EnvelopeHeader rawProof || isV7ZkEnvelopeHeader rawProof then
+    if rawProof.size < Ix.Cert.V7.v7HeaderLen then none
+    else extract (rawProof.extract Ix.Cert.V7.v7HeaderLen rawProof.size) 64
+  else
+    extract rawProof 64 <|> extract rawProof 32
 
 /-- Verify an aggregation proof `raw` (without its `IXAGGR2` prefix) of the root statement over
 the claim bytes `outClaimBytes` (`Ix.Claim.ser` of the root claim, or a `--dynamic-claim`'s

@@ -195,7 +195,7 @@ theorem outerVerify_source_sound {profile : String} {Pf : Profile} {pre : Preset
   obtain ⟨G, -, hv⟩ := hacc
   have hma : Pf.multiArity = true := by
     unfold outerProfile at hP
-    split at hP <;> (try cases hP) <;> rfl
+    split at hP <;> cases hP <;> rfl
   have hwk : (keyWith key out.1.1).WireOk := keyWith_wireOk (Key.wireOk_spec hw) out.1.1
   have hckk : (keyWith key out.1.1).check = true := by
     rw [keyWith_check key out.1.1 (FixedKeygen.fixedRoot sys T), keyWith_eq_self hroot]

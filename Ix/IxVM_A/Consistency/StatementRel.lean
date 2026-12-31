@@ -63,7 +63,7 @@ of a block member or constructor. The record is the *exact decoding of the store
   is `keyOf` (`readCtx_keyAt`, in `Ix.IxVM.Consistency.ReadsKeys`) and whose literal blobs
   are the store's. Sharing, literal decoding and universe tables are the reader's.
 * **Block members.** Member `i` of the block at `B` has the constant address `memberAddr B i`
-  (the BLAKE3 address of its projection record), and constructor `j` of an inductive member
+  (the B2M16 address of its projection record), and constructor `j` of an inductive member
   has `ctorAddr B i j`. `Reads` at such an address requires the store to hold the projection
   record there, with empty tables, and the block at `B`. A `recur k` inside a block's
   expressions is the key of member `k`'s address; inside a standalone definition or recursor
@@ -678,7 +678,7 @@ def KeepsRecord (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (a : Address)
 
 /-- **The consistency conclusion, per record, with no admission premise**, under the role
 table `t`. There are records `E₀` the run loaded (`LoadedBy`: every record and blob is a byte
-string the run hashed, under its BLAKE3 address) and an environment `env` such that
+string the run hashed, under its B2M16 address) and an environment `env` such that
 
 * `env`'s names are distinct;
 * every constant of the claimed sub-environment (`claimedEnv`) is a projection table or keeps
@@ -780,7 +780,7 @@ def StoresRecord (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (a : Address)
 
 /-- **The consistency conclusion, per record**, for the admission witness `w` of the role
 table. There are records `E₀` the run loaded (`LoadedBy`: every record and blob is a byte
-string the run hashed, under its BLAKE3 address) and an environment `env` such that
+string the run hashed, under its B2M16 address) and an environment `env` such that
 
 * `env`'s names are distinct;
 * `env` keeps every constant of the witness's checked environment (`PrefixForm`);
@@ -933,7 +933,7 @@ theorem ConsistentReadRel.seeds_declared (W : Type u) [Ix.Kernel.SetTheory W]
 /-! ## The collision alternative over a view stored under its own hashes -/
 
 /-- **A view stored under its own hashes**: every record, blob and the role table are stored
-under the pure BLAKE3 hash of their bytes. Weaker than `View.Authentic`, which also asks for
+under the pure B2M16 hash of their bytes. Weaker than `View.Authentic`, which also asks for
 canonical records. -/
 def SelfHashed (V : View) : Prop :=
   (∀ a lc, V.env.consts.get? a = some lc → Address.blake3Pure lc.rawBytes = a) ∧
@@ -948,7 +948,7 @@ theorem selfHashed_of_authentic {V : View} (h : V.Authentic) : SelfHashed V := b
 /-- **A projection image of a block the run hashed** (the image side of the second case of
 `View.HashedCollision`): `image` is the serialization of the projection record, with empty
 tables, of member `i` as an inductive (`iPrj`) or of constructor `j` of member `i` (`cPrj`), at
-any indices, of the block at the pure BLAKE3 hash of `blk`, a byte string the run hashed that
+any indices, of the block at the pure B2M16 hash of `blk`, a byte string the run hashed that
 decodes exactly to a block record. -/
 def HashedBlockProjImage (calls : List (Call IxVM_A.F)) (image : ByteArray) : Prop :=
   ∃ (blk : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst),
@@ -973,13 +973,9 @@ def GenuineCollision (V : View) (extra : List ByteArray) (calls : List (Call IxV
     (V.Preimage (Address.blake3Pure held) held ∨ held ∈ extra ∨ Hashed calls held) ∧
     HashedBlockProjImage calls image ∧ image ≠ held ∧
     Address.blake3Pure image = Address.blake3Pure held) ∨
-  (∃ bytes : ByteArray,
+  ∃ bytes : ByteArray,
     (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
-      Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
-  ∃ held bytes : ByteArray,
-    (held ∈ extra ∨ Hashed calls held) ∧
-    Hashed calls bytes ∧ bytes ≠ held ∧
-    packDigest (Address.blake3Pure bytes) = packDigest (Address.blake3Pure held)
+      Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
 
 /-- Over a view stored under its own hashes, a byte string in hand at `x` hashes to `x`, and is
 held by the view under its own hash, one of `extra`, or hashed by the run. -/
@@ -1019,17 +1015,13 @@ theorem hashedCollision_genuine {V : View} (hV : SelfHashed V) {extra : List Byt
     GenuineCollision V extra calls := by
   unfold GenuineCollision
   rcases h with ⟨x, held, bytes, hheld, hh, hne, hx⟩ |
-    ⟨x, held, image, blk, cb, ms, hheld, hb, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hb, hp⟩ |
-    ⟨held, bytes, hheld, hh, hne, hpk⟩
+    ⟨x, held, image, blk, cb, ms, hheld, hb, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hb, hp⟩
   · obtain ⟨hx', hanchor⟩ := held_selfHashed hV hheld
     exact Or.inl ⟨held, bytes, hanchor, hh, hne, hx.trans hx'.symm⟩
   · obtain ⟨hx', hanchor⟩ := held_selfHashed hV hheld
     exact Or.inr (Or.inl ⟨held, image, hanchor, ⟨blk, cb, ms, hb, hdec, hms, himg⟩, hne,
       hx.trans hx'.symm⟩)
-  · exact Or.inr (Or.inr (Or.inl ⟨bytes, hb, hp⟩))
-  · -- Equality of all sixteen packed words gives equality of the entire B2M16 addresses.
-    exact Or.inl ⟨held, bytes, Or.inr hheld, hh, hne,
-      packDigest_inj (Address.b2m16Pure_size bytes) (Address.b2m16Pure_size held) hpk⟩
+  · exact Or.inr (Or.inr ⟨bytes, hb, hp⟩)
 
 /-- **The statement over a view stored under its own hashes**: a collision between a byte
 string the run hashed, or a projection image of a block it hashed, and one in hand (held by

@@ -1330,7 +1330,7 @@ private theorem mapDomain_trimZeros_itemsLedger_apply {G : Type} [Field G] [Deci
   induction items with
   | nil => simp [itemsLedger]
   | cons it rest ih =>
-    simp only [itemsLedger, List.map_cons, List.sum_cons, Finsupp.mapDomain_add, Finsupp.add_apply,
+    simp only [itemsLedger, List.map_cons, List.sum_cons, Finsupp.mapDomain_add, add_apply,
       Finsupp.mapDomain_single, Finsupp.single_apply, List.filter_cons]
     have hih : Finsupp.mapDomain trimZeros (itemsLedger rest) k =
         ((rest.filter fun it => decide (trimZeros it.2 = k)).map Prod.fst).sum := ih
@@ -1351,7 +1351,7 @@ theorem trimmed_ledger_zero_of_balanced {G L : Type} [Field G] [Field L] [Decida
     Finsupp.mapDomain trimZeros (itemsLedger items) = 0 := by
   classical
   ext k
-  rw [Finsupp.zero_apply, mapDomain_trimZeros_itemsLedger_apply]
+  rw [zero_apply, mapDomain_trimZeros_itemsLedger_apply]
   by_cases htrim : trimZeros k = k
   · have hfp := hbal (fpPoly (k.map embed))
     have hfilt :

@@ -45,6 +45,10 @@ ixcc_rel IxccAll IxCCAiur.IxVM.VerifyParams
 
 namespace IxccAll
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 /-- The 7 `VerifyParams` constructor CIds of this closure build. -/
 def pureVerifyCIds : PureVerifyCIds :=
   { byteListNil  := ixcc_cid% IxccAll IxCCAiur.IxVM.Wire.ByteList.nil
@@ -128,7 +132,8 @@ theorem verify_run_of_agrees (P : Program) (hag : IxccAll.manifest.agrees P = tr
     (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
     ∃ k, run P k IxccAll.manifest.root
       [encVerifyParams pureVerifyCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+       .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
       .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) :=
   IxccAll.verify_run P (Manifest.agrees_sound hag) p
     (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
@@ -140,7 +145,8 @@ theorem verify_of_agrees (P : Program) (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 
     (hag : IxccAll.manifest.agrees P = true)
     (h : run P k IxccAll.manifest.root
       [encVerifyParams pureVerifyCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] = .ok (.lit 1)) :
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+       .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] = .ok (.lit 1)) :
     IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1 :=
   IxccAll.verify_eq_one P (Manifest.agrees_sound hag) p
     (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 h
@@ -184,7 +190,7 @@ theorem verify_eq_one_of_fir_run_one
         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) = .ok (.lit (.nat 1))) :
     IxCCAiur.IxVM.verify (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p)
       d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   verify_eq_one_of_pureVerifyRun hFront hsrc hexp hArity hCtors
     (verify_run_of_agrees front.src hag) hKeys hHints hdLt hrun
 
@@ -208,7 +214,7 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
     {deadFieldErase partialEvalTargeted : Bool} {l : IxCC.AiurBackend.Driver.TypedLinked}
     (hLinkDrv : IxCC.AiurBackend.Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx
       sched false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (IxCC.AiurBackend.CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false
       rootIdx (some fr)).mandatoryOk = true)
     (hag : IxccAll.manifest.agrees fr.levels.src = true)
@@ -311,7 +317,7 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
     {deadFieldErase partialEvalTargeted : Bool} {l : IxCC.AiurBackend.Driver.TypedLinked}
     (hLinkDrv : IxCC.AiurBackend.Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx
       sched false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (IxCC.AiurBackend.CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false
       rootIdx (some fr)).mandatoryOk = true)
     (hag : IxccAll.manifest.agrees fr.levels.src = true)

@@ -19,8 +19,10 @@ open Aiur.Generic.Derive
 def pcsEntryTarget : Target MultiStark.F :=
   { aggregateTarget with obsGenerous := ["Pcs::pcs_fri_verify"] }
 
+attribute [local instance] pcsEntryTarget
+
 /-- Derive `Pcs::pcs_fri_verify`, declaring first the shared names `Obs.Names` lacks. -/
-def pcsEntryRun [Target MultiStark.F] : CommandElabM Unit := do
+def pcsEntryRun : CommandElabM Unit := do
   let table ← match Obs.nameTable MultiStark.F with
     | .ok table => pure table
     | .error e => throwError "path lemmas: {e}"
@@ -45,7 +47,6 @@ def pcsEntryRun [Target MultiStark.F] : CommandElabM Unit := do
   elabText "path lemmas" (run.text MultiStark.F)
 
 elab "#multistark_obs_pcs_entry" : command =>
-  letI : Target MultiStark.F := pcsEntryTarget
   pcsEntryRun
 
 end MultiStarkSource.Derive

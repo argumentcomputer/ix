@@ -573,7 +573,9 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
       s!"theorem: none; conditional aggregation results{stage}: {theoremName} over {aggrBridge}. \
         They require checkLinked, the clock bounds, WellFounded Dep, and a \
         supported leaf and shard layout (or an observed TreeClosed witness tree under StaticPolicy \
-        on the 19-shape fixed-key route). Relativized R24 PCD theorems \
+        on the 19-shape fixed-key route). The historical fixed-key results also require an \
+        external eight-word leaf implication. The live sixteen-word driver supplies a different \
+        statement. Relativized R24 PCD theorems \
         (MultiStarkAggrPcd.{if fixedIxvmVk then "fixed_ixvm_aggr" else "handwritten_aggr"}_relativized_pcd_bits_123 / \
         multiHopShrink_relativized_pcd) take an open Relativized R hypothesis in the \
         relativized-ROM model (while Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed \

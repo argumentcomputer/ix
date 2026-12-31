@@ -23,7 +23,7 @@ example : shipped29B2M16Bindings.length = 29 := by rfl
 example : shipped29B2M16Symbols.length = 29 := by rfl
 example : ∀ s ∈ shipped29B2M16Symbols, s.toList.take 7 ≠ "blake3.".toList := by decide
 example : ShippedLinkGate.v7AllowlistCount = 29 := by rfl
-example : ShippedLinkGate.v7VectorizedCount = 40 := by rfl
+example : ShippedLinkGate.v7VectorizedCount = 41 := by rfl
 example : ShippedLinkGate.v7NumQueries = 187 := by rfl
 example : ShippedLinkGate.checkV7KeyPin
     (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)

@@ -80,7 +80,7 @@ module V7Entry {
   }
 
   -- Exercise `GoldilocksExt5` 14-mul split-Karatsuba product + hinted inverse,
-  -- `MmcsV7`, `TranscriptV7`, `PcsFriExt5` (`CDHZ25` 187/142/136 + high-arity lb=3), `StarkVerifierV7`,
+  -- `MmcsV7`, `TranscriptV7`, `PcsFriExt5` (contractive `CDHZ25` 187/142/136, `mla ∈ {3, 4}`, `lfp = 8`), `StarkVerifierV7`,
   -- `FixedHopV7`, `StarkShrinkV7`, and `AggregateProgramV7`.
   fn verify_v7_roundtrip(a: Ext5, b: Ext5) -> Ext5 {
     assert_eq!(verify_blake2b_abc(), 1);
@@ -92,9 +92,10 @@ module V7Entry {
     let node = MmcsV7::mmcs_compress(h0, h0, 0);
     let _ = MmcsV7::assert_digest64_eq(node, node);
     let (chal, _) = TranscriptV7::ch_sample_ext5(UInt64::ONE, node, UInt64::ZERO, 0, 1);
-    let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 1, 0, 0);
     let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 3, 8, 0);
     let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 4, 8, 0);
+    let _ = PcsFriExt5::assert_cdhz25_params(4, 142, 0, 28, 3, 8, 0);
+    let _ = PcsFriExt5::assert_cdhz25_params(4, 142, 0, 28, 4, 8, 0);
     let _ = PcsFriExt5::assert_cdhz25_params(4, 136, 0, 28, 3, 8, 0);
     let _ = PcsFriExt5::assert_max_shards_v7(4096);
     let _ = StarkVerifierV7::fixed_active_ok(1, 65536, 65536);

@@ -107,14 +107,13 @@ The legacy aggregation evidence below projects `lo` for its separate 32-byte wir
 theorem VerifiedLeafEntry.claim_hash_eq (e : VerifiedLeafEntry) :
     b2m16PureAddr64 e.p.claim = e.d := by
   rcases e with ⟨p, d, r, _, hrun, _⟩
-  cases d with
-  | mk lo hi =>
-    unfold leafRun? at hrun
-    cases hrc : p.index.readClaim ⟨lo, hi⟩ with
-    | none => rw [hrc] at hrun; exact nomatch hrun
-    | some bs =>
-      obtain ⟨rfl, hhash⟩ := readClaim_sound hrc
-      exact hhash
+  unfold leafRun? at hrun
+  rw [addr64OfWords16_eta] at hrun
+  cases hrc : p.index.readClaim d with
+  | none => rw [hrc] at hrun; exact nomatch hrun
+  | some bs =>
+    obtain ⟨rfl, hhash⟩ := readClaim_sound hrc
+    exact hhash
 
 /-- Exact structural conversion from `StarkWire.Digest32Words` to `IxCCAiur.IxVM.Wire.DigestWords`. -/
 def digestWordsOfDigest32Words (d : StarkWire.Digest32Words) : DigestWords :=

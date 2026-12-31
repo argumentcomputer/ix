@@ -49,6 +49,14 @@ import Ix.Cert.Aggr.MultiStarkAggrPcd
 
 /-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (466 roots)
 
+The inventory includes historical v6 statements. The 19-shape fixed traversal
+recovers ten-field leaf rows. Its semantic results require an explicit `hLeaf8`
+implication for a caller-supplied eight-word `LeafConcl`. The separate `checkLinked`
+artifact uses the full sixteen-word driver and supplies no such implication.
+The 21-shape receipt path uses `CompiledIxVMV7Tree.compiled_tree`, with explicit
+program, root and execution premises. This manifest alone establishes no
+release-route security bound.
+
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
 statement type — excluding theorem proofs) of the 466 compiled-IxVM end-to-end headline roots across:
 * `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
@@ -622,7 +630,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "4474331c718572b6fe2f2effc60a7aa5eb6a3bec9581b6d7d52133ff7a55258f"
+def pinnedDigest : String := "5f0b0861f1c2a8f6b286c1cf014c6e8bc2a5b5d1de0af30eaeda24cf7c3543ad"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

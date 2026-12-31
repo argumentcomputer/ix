@@ -1198,16 +1198,16 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
       cases hlk : c.lookups[g * k + t]? with
       | none => rw [hlk] at hstep_j; simp at hstep_j
       | some lk =>
-        rw [hlk, opt_bind_some] at hstep_j; try dsimp only at hstep_j
+        rw [hlk, opt_bind_some] at hstep_j
         cases hfp : logupFingerprint? vals g0 g1 g2 lk.args with
         | none => rw [hfp] at hstep_j; simp at hstep_j
         | some fp =>
           obtain ⟨f0, f1, f2⟩ := fp
-          rw [hfp, opt_bind_some] at hstep_j; try dsimp only at hstep_j
+          rw [hfp, opt_bind_some] at hstep_j; dsimp only at hstep_j
           cases hmv : vals[lk.multiplicity]? with
           | none => rw [hmv] at hstep_j; simp at hstep_j
           | some mv =>
-            rw [hmv, opt_bind_some] at hstep_j; try dsimp only at hstep_j
+            rw [hmv, opt_bind_some] at hstep_j
             have hne_end : (g * k + t + 1 == c.lookups.size) = false :=
               beq_false_of_ne (by omega)
             have hne_rem : (k - t == 1) = false :=
@@ -1252,16 +1252,16 @@ private theorem oodLoop_one_group (c : SysCircuit) (vals s2Cur s2Next : Array EF
   cases hlk : c.lookups[g * k + (len - 1)]? with
   | none => rw [hlk] at hstep_last; simp at hstep_last
   | some lk =>
-    rw [hlk, opt_bind_some] at hstep_last; try dsimp only at hstep_last
+    rw [hlk, opt_bind_some] at hstep_last
     cases hfp : logupFingerprint? vals g0 g1 g2 lk.args with
     | none => rw [hfp] at hstep_last; simp at hstep_last
     | some fp =>
       obtain ⟨f0, f1, f2⟩ := fp
-      rw [hfp, opt_bind_some] at hstep_last; try dsimp only at hstep_last
+      rw [hfp, opt_bind_some] at hstep_last; dsimp only at hstep_last
       cases hmv : vals[lk.multiplicity]? with
       | none => rw [hmv] at hstep_last; simp at hstep_last
       | some mv =>
-        rw [hmv, opt_bind_some] at hstep_last; try dsimp only at hstep_last
+        rw [hmv, opt_bind_some] at hstep_last
         set m0 := f0.add b0; set m1 := f1.add b1; set m2 := f2.add b2
         set rm := tripleMul r0 r1 r2 m0 m1 m2
         set np := tripleMul p0 p1 p2 m0 m1 m2

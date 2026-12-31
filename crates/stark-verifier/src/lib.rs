@@ -218,4 +218,72 @@ mod tests {
     assert_eq!(direct.retained_bytes(), adapted.retained_bytes());
     assert!((0..3).all(|c| direct.is_byte_channel(c)));
   }
+
+  #[test]
+  fn stark_io_digest_binds_16_word_v7_and_8_word_legacy_keys() {
+    use aiur::{
+      bytecode::{Entry, Function, Instruction, Program, VERSION},
+      library::io::Stream,
+      value::IoType,
+    };
+    use multi_stark::p3_field::PrimeField64;
+
+    let build_probe = |entry: &str, width: usize| -> CheckedProgram<NativeField<Val>> {
+      let key_ty = Type::Tuple { items: vec![Type::Field; width] };
+      let pair = Type::Tuple { items: vec![Type::Field; 2] };
+      Program {
+        version: VERSION,
+        modulus: Val::ORDER_U64,
+        functions: vec![Function {
+          name: entry.into(),
+          params: vec![Type::Field; width],
+          result: pair.clone(),
+          registers: width + 2,
+          code: vec![
+            Instruction::Hint {
+              channel: "stark.io.digest".into(),
+              key_type: key_ty,
+              r#type: pair,
+              key: (0..width).collect(),
+              dest: vec![width, width + 1],
+            },
+            Instruction::Ret { value: vec![width, width + 1] },
+          ],
+        }],
+        enums: vec![],
+        tables: vec![],
+        maps: vec![],
+        entries: vec![Entry {
+          name: entry.into(),
+          function: 0,
+          inputs: vec![IoType::Field; width],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 2] }),
+        }],
+      }
+      .check_field::<Val>()
+      .unwrap()
+    };
+
+    let field = NativeField::<Val>::new();
+    let v7_key = v7::b2m16_digest_words(b"v7-preimage").to_vec();
+    let v6_key = digest_words(b"v6-preimage");
+    let streams = Streams(vec![
+      Stream { channel: 4, key: v7_key.clone(), values: vec![1, 2, 3, 4, 5] },
+      Stream { channel: 4, key: v6_key.clone(), values: vec![9, 8] },
+    ]);
+
+    let prog16 = build_probe(v7::V7_AGGR_ENTRY, 16);
+    let rec16 = prepare(&prog16, &streams)
+      .unwrap()
+      .execute(v7::V7_AGGR_ENTRY, field.decode(&v7_key).unwrap())
+      .unwrap();
+    assert_eq!(rec16.output, field.decode(&[0, 5]).unwrap());
+
+    let prog8 = build_probe("probe", 8);
+    let rec8 = prepare(&prog8, &streams)
+      .unwrap()
+      .execute("probe", field.decode(&v6_key).unwrap())
+      .unwrap();
+    assert_eq!(rec8.output, field.decode(&[5, 2]).unwrap());
+  }
 }

@@ -255,7 +255,7 @@ def compiledFrontendPinnedAllowlistBlake3Hex : String :=
   FormalKeys.frontendAllowlistDigest
 
 /-- Pin-validation policy target for `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
-defaults to compiled `IxVM-C` (31-entry allowlist and pinned `IxCCAiur.IxVM.verify` root),
+defaults to compiled `IxVM-C` (29-entry allowlist and pinned `IxCCAiur.IxVM.verify` root),
 and parameterizes cleanly to the 4 certified frontend circuits (2-entry allowlist and each
 circuit's content-addressed root). -/
 structure CompiledPinTarget where

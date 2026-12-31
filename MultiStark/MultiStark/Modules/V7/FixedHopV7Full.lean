@@ -29,7 +29,8 @@ existing `whir-prover` `Hop3RamLayout::new(true)`:
   - Reads inner 1-shard `PinnedBatchProof` from IO channel `0` (key `0`),
   - Reads inner bincode claims (`Vec<Vec<Val>>`) from IO channel `2` (key `0`),
   - Asserts `claim_digest_words` matches all 64 bytes (16 LE `u32` Goldilocks limbs) of
-    `BLAKE2b-512("ix/v7/vk/digest\0", flattened_claims)` (`PureVerifierV7.v7ClaimDigest64`),
+    `BLAKE2b-512("ix/v7/claim/dig\0", canonical_bincode_claims)` (`PureVerifierV7.v7ClaimDigest64`,
+    length-framed `u64le(n_rows) || (u64le(row.len) || vals)*`),
   - At `W = 20`, 16 `Field` inputs yield 1 unchunked 20-element claim row
     `[bus_code, w0..w15, 0, 0, 0]` matching `PureVerifierV7.v7NumPublics = 20` and
     `Tiling2ClaimShape::validate(&[Val::ZERO; 16])`.
@@ -319,31 +320,11 @@ module FixedHopV7Full {
     ]
   }
 
-  -- Flatten one claim row (`Vec<Val>`) onto `tail` as 8 little-endian bytes per `Val`.
-  fn flatten_claim_row(row: Lists::List<U64>, tail: Bytes::Stream) -> Bytes::Stream {
-    match (*(row)) {
-      Lists::Node::Nil => { tail },
-      Lists::Node::Cons(x, rest) => {
-        BatchVerifierV7::b8_onto(x, flatten_claim_row(rest, tail))
-      },
-    }
-  }
-
-  -- Flatten `claims : Vec<Vec<Val>>` onto an empty byte stream, matching
-  -- `PureVerifierV7.v7ClaimDigest64` and `whir_prover::v7_claim_digest64`.
-  fn flatten_claims(claims: Lists::List<Lists::List<U64>>) -> Bytes::Stream {
-    match (*(claims)) {
-      Lists::Node::Nil => { &(Lists::Node::Nil) },
-      Lists::Node::Cons(row, rest) => {
-        flatten_claim_row(row, flatten_claims(rest))
-      },
-    }
-  }
-
   -- Unary 1-shard Protocol `v7` fixed-VK shrinker entrypoint (`Hop 2.5`):
-  -- * Reads inner bincode claims from IO channel `2` (key `0`) and verifies
+  -- * Reads canonical bincode claims `cbytes` (`u64le(n_rows) || (u64le(row.len) || vals)*`,
+  --   every `u64 < p`, exact consumption to `Nil`) from IO channel `2` (key `0`) and verifies
   --   `claim_digest_words` equals the 16 LE `u32` limbs of
-  --   `BLAKE2b-512("ix/v7/vk/digest\0", flattened_claims)` (`v7ClaimDigest64`).
+  --   `BLAKE2b-512("ix/v7/claim/dig\0", cbytes)` (`v7ClaimDigest64`).
   -- * Reads the inner 1-shard `PinnedBatchProof` from IO channel `0` (key `0`),
   --   enforces exact byte length, `headers.length == 1`, full
   --   `FixedIxvmKeyV7::verify_batch_fixed` verification against the baked inner
@@ -355,8 +336,7 @@ module FixedHopV7Full {
     let cbytes = StarkIO::read_byte_stream(2, cidx, clen);
     let (claims, crest) = BatchVerifierV7::read_claims(cbytes);
     let Lists::Node::Nil = (*(crest));
-    let flat_claims = flatten_claims(claims);
-    let computed_claim_digest = ChallengerV7::hash_stream(TranscriptV7::init_v7_vk(), flat_claims);
+    let computed_claim_digest = ChallengerV7::hash_stream(TranscriptV7::init_v7_claim(), cbytes);
     assert_eq!(pack_digest64(computed_claim_digest), claim_digest_words,
       "fixed-hop v7: inner claim_digest_64 mismatch");
     let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, 0));

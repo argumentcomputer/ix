@@ -120,9 +120,8 @@ theorem ixvmKernelConclusion_reveal_semantic {V : Type w} [Ix.Kernel.SetTheory V
     (hConc : IxVMKernelConclusion V p d)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader (toPureVerifyParams p).claim).kind = .reveal) :
     IxCCAiur.IxVM.VerifySemantics.RevealSemantic (toPureVerifyParams p) d := by
-  cases d with
-  | mk lo hi =>
-    exact IxCCAiur.IxVM.VerifySemantics.verify_reveal_semantic hConc.2.2.2.2.1 hKind
+  rcases d with ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩, ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩
+  exact IxCCAiur.IxVM.VerifySemantics.verify_reveal_semantic hConc.2.2.2.2.1 hKind
 
 /-- **Validator `10`/`11` `eval_root` Merkle Authentication (`S8-08` part 3):** for any accepted
 `IxVMKernelConclusion V p d` on a validator `10` or `11` `Check` or `CheckEnv` claim (both
@@ -146,13 +145,12 @@ theorem ixvmKernelConclusion_v10_11_evalRoot_auth {V : Type w} [Ix.Kernel.SetThe
     pEval.rest = .nil ∧
     ∃ evalLeaves, IxCCAiur.IxVM.VerifySemantics.AuthATreeIn p' pEval.addr evalLeaves ∧
       evalLeaves ≠ [] := by
-  cases d with
-  | mk lo hi =>
-    rcases hKind with hCheck | hCheckEnv
-    · exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_v10_11_evalRoot_auth
-        hConc.2.2.2.2.1 hCheck hVal
-    · exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_evalRoot_auth
-        hConc.2.2.2.2.1 hCheckEnv hVal
+  rcases d with ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩, ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩
+  rcases hKind with hCheck | hCheckEnv
+  · exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_v10_11_evalRoot_auth
+      hConc.2.2.2.2.1 hCheck hVal
+  · exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_evalRoot_auth
+      hConc.2.2.2.2.1 hCheckEnv hVal
 
 /-- Self-contained validator `10`/`11` `Check` semantic projection on `IxVMKernelConclusion`,
 delivering `CheckEvalAssumedSemantic` (`deEvalAssumedClaim`, `AxiomPolicyInLoaded`,
@@ -165,10 +163,9 @@ theorem ixvmKernelConclusion_v10_11_check_selfContained_semantic {V : Type w} [I
             (IxCCAiur.IxVM.Wire.parseClaimHeader (toPureVerifyParams p).claim).validator = 11)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained (toPureVerifyParams p).claim) :
     IxCCAiur.IxVM.AxiomsTreeSemantics.CheckEvalAssumedSemantic V (toPureVerifyParams p) d := by
-  cases d with
-  | mk lo hi =>
-    exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_v10_11_selfContained_semantic V
-      hConc.2.2.2.2.1 hKind hVal hSC
+  rcases d with ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩, ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩
+  exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_v10_11_selfContained_semantic V
+    hConc.2.2.2.2.1 hKind hVal hSC
 
 /-- Self-contained validator `10`/`11` `CheckEnv` semantic projection on `IxVMKernelConclusion`,
 delivering `CheckEnvEvalAssumedSemantic` (`deEvalAssumedClaim`, `AxiomPolicyInLoaded`,
@@ -181,10 +178,9 @@ theorem ixvmKernelConclusion_v10_11_checkEnv_selfContained_semantic {V : Type w}
             (IxCCAiur.IxVM.Wire.parseClaimHeader (toPureVerifyParams p).claim).validator = 11)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained (toPureVerifyParams p).claim) :
     IxCCAiur.IxVM.AxiomsTreeSemantics.CheckEnvEvalAssumedSemantic V (toPureVerifyParams p) d := by
-  cases d with
-  | mk lo hi =>
-    exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_selfContained_semantic V
-      hConc.2.2.2.2.1 hKind hVal hSC
+  rcases d with ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩, ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩
+  exact IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_v10_11_selfContained_semantic V
+    hConc.2.2.2.2.1 hKind hVal hSC
 
 /-- Extended `IxVMKernelConclusion` (`S8-08` parts 2 & 3) bundling the frozen
 `IxVMKernelConclusion` together with `.reveal` commitment-preimage soundness and unconditional
@@ -428,14 +424,14 @@ def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
     bindSlack := 256
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := 29295387810463744
+    romDepth := 29279994647674880
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 53288 }
+    romDepthPerRow? := some 53260 }
 
 /-- Live rotated v0.6 (`B2M16`) `CertifiedBuild.RowCapPin` for `IxVM::verify_claim` with large precompile
 headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `inlineFuse = true`,
-`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 53288`, `constFold = true`). -/
+`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 53260`, `constFold = true`). -/
 def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 30
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -446,10 +442,10 @@ def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
     bindSlack := 4096
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := (2 ^ 30) * 53288
+    romDepth := (2 ^ 30) * 53260
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 53288 }
+    romDepthPerRow? := some 53260 }
 
 /-- Combined concrete non-vacuity certificate on live rotated `Translate.s6PureVerifyCertManifest`
 (`inlinedFnCount = 2335`, `maxExpandDepth = 3`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
@@ -982,7 +978,8 @@ private theorem h10_ixvmC_sound_core_parametric_below (V : Type w) [Ix.Kernel.Se
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (compiled : Aiur.Optimized.ModulesArtifact l.prepared)
     (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
@@ -1103,7 +1100,8 @@ theorem h10_ixvmC_sound_of_driverCertified_parametric_below (V : Type w) [Ix.Ker
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
@@ -1202,7 +1200,8 @@ theorem h10_ixvmC_sound_of_compileAndExport_parametric_below (V : Type w) [Ix.Ke
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compSched : CircuitSchedule} {logBlowup : Nat}
     {finalGroups : List (String × List String)} {vectorize : Driver.VectorizeOptions}
@@ -1276,7 +1275,8 @@ theorem h10_ixvmC_sound_of_exportCore_parametric_below (V : Type w) [Ix.Kernel.S
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
@@ -1390,7 +1390,8 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametri
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
@@ -1515,7 +1516,8 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_exportCore_parametric_bel
     (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}

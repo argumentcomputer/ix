@@ -4,7 +4,8 @@ import MultiStark.Modules.V7.Primitives
 /-! # Protocol `v7` / `v7-zk` In-Circuit Fiat-Shamir Transcript (`TranscriptV7`)
 
 Bit-for-bit Aiur mirror of `Ix.Cert.V7.Transcript` and `IxCC.Verifiers.CertiFriV7Verify`:
-- All 14 frozen `V7Domain` 16-byte RFC 7693 `personal` initial chaining states (`Digest64`).
+- All 15 frozen `V7Domain` 16-byte RFC 7693 `personal` initial chaining states (`Digest64`),
+  including dedicated `init_v7_claim` (`personal = "ix/v7/claim/dig\0"`).
 - Chained-absorb / counter-mode-squeeze `V7Challenger` (`init`, `absorb_round`, `squeeze_block`,
   `ch_sample8`, `ch_sample_field`, `ch_sample_ext5`, `ch_sample_bits`, `check_witness`).
 - Canonical Goldilocks (`< p = 2^64 - 2^32 + 1`) rejection-sampling enforcement on every word.
@@ -33,7 +34,7 @@ module TranscriptV7 {
     [base_w0(), base_w1(), base_w2(), base_w3(), base_w4(), base_w5(), w6, w7]
   }
 
-  -- All 14 frozen `V7Domain` RFC 7693 `BLAKE2b-512` `personal` initial states:
+  -- All 15 frozen `V7Domain` RFC 7693 `BLAKE2b-512` `personal` initial states:
   inline fn init_v7_merkle_leaf() -> Digest64 {
     mk_init([UInt8::BYTE_2, UInt8::BYTE_197, UInt8::BYTE_110, UInt8::BYTE_141, UInt8::BYTE_156, UInt8::BYTE_246, UInt8::BYTE_238, UInt8::BYTE_122],
             [UInt8::BYTE_11, UInt8::BYTE_74, UInt8::BYTE_18, UInt8::BYTE_118, UInt8::BYTE_54, UInt8::BYTE_161, UInt8::BYTE_134, UInt8::BYTE_91])
@@ -61,6 +62,11 @@ module TranscriptV7 {
   inline fn init_v7_vk() -> Digest64 {
     mk_init([UInt8::BYTE_2, UInt8::BYTE_197, UInt8::BYTE_110, UInt8::BYTE_141, UInt8::BYTE_156, UInt8::BYTE_246, UInt8::BYTE_245, UInt8::BYTE_116],
             [UInt8::BYTE_86, UInt8::BYTE_69, UInt8::BYTE_23, UInt8::BYTE_116, UInt8::BYTE_124, UInt8::BYTE_190, UInt8::BYTE_148, UInt8::BYTE_91])
+  }
+  -- Dedicated Protocol `v7` canonical claim-digest domain (`personal = "ix/v7/claim/dig\0"`).
+  inline fn init_v7_claim() -> Digest64 {
+    mk_init([UInt8::BYTE_2, UInt8::BYTE_197, UInt8::BYTE_110, UInt8::BYTE_141, UInt8::BYTE_156, UInt8::BYTE_246, UInt8::BYTE_224, UInt8::BYTE_115],
+            [UInt8::BYTE_24, UInt8::BYTE_72, UInt8::BYTE_19, UInt8::BYTE_60, UInt8::BYTE_125, UInt8::BYTE_164, UInt8::BYTE_135, UInt8::BYTE_91])
   }
   inline fn init_v7zk_merkle_leaf() -> Digest64 {
     mk_init([UInt8::BYTE_2, UInt8::BYTE_197, UInt8::BYTE_110, UInt8::BYTE_141, UInt8::BYTE_156, UInt8::BYTE_163, UInt8::BYTE_232, UInt8::BYTE_48],

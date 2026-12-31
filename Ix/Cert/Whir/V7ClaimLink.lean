@@ -1,12 +1,12 @@
 import Ix.Cert.IxVMBridge.WhirDispatch
 import Ix.Cert.Whir.BoundVerifierSound
-import Cryptix.CertiFRI.P3.DomainSep
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 
 /-! # The public input at the WHIR to v7 boundary
 
-The installed WHIR verifier and the Hop 3 batch verifier compare digests of flattened
-rows. The bincode claim wire includes row boundaries. Keep a change of framing
-separate from equality of hashes on distinct inputs. Neither event is assumed away.
+The installed verifier and the Hop 3 verifier hash the complete claim
+encoding in the dedicated v7 claim domain. The count and every row
+length are covered. Unequal encodings with equal digests remain explicit.
 -/
 
 set_option autoImplicit false
@@ -14,7 +14,6 @@ set_option autoImplicit false
 namespace Ix.Cert.Whir.V7ClaimLink
 
 open Cryptix.CertiFRI.P3 (Goldilocks GoldilocksExt5 Digest64)
-open Cryptix.CertiFRI.P3.Hashers (rowBytes)
 open Cryptix.CertiFRI.P3.V7 (Blake2bDomain)
 open Cryptix.CertiFRI.P3.Wire (decodeClaims encodeClaims)
 open Cryptix.CertiFRI.Stark (System PinnedBatchProof)
@@ -34,41 +33,139 @@ open IxVM.Refinement (packDigest)
 abbrev Batch := PinnedBatchProof Goldilocks GoldilocksExt5 Digest64
   v7InputMmcs.MultiProof v7FriMmcs.MultiProof
 
-/-- The same flattened words with a different row count, or two distinct byte
-inputs with the same digest in the domain actually used for v7 claims. -/
+/-- Distinct framed claim encodings with the same v7 claim digest. -/
 def ClaimMismatch (rows : Array (Array Goldilocks)) (row : Array Goldilocks) : Prop :=
-  (rows.size ≠ 1 ∧ rows.flatten = row) ∨
-  (rowBytes rows.flatten ≠ rowBytes row ∧
-    Blake2bDomain.v7VerifyingKey.hashBytes (rowBytes rows.flatten) =
-      Blake2bDomain.v7VerifyingKey.hashBytes (rowBytes row))
+  encodeClaims rows ≠ encodeClaims #[row] ∧
+    Blake2bDomain.v7Claim.hashBytes (encodeClaims rows) =
+      Blake2bDomain.v7Claim.hashBytes (encodeClaims #[row])
 
-private theorem digest_eq (rows : Array (Array Goldilocks)) :
-    v7ClaimDigest64 rows =
-      (Blake2bDomain.v7VerifyingKey.hashBytes (rowBytes rows.flatten)).toBytes := by
-  unfold rowBytes
-  rw [Array.foldl_flatten]
+/-- The authenticated bytes are the full host wire, for any number of
+rows, unless distinct framed inputs produced the same digest. -/
+theorem full_wire_binding {wire : ByteArray} {expected rows : Array (Array Goldilocks)}
+    (read : decodeClaims wire = some expected)
+    (eq : v7ClaimDigest64 rows = v7ClaimDigest64 expected) :
+    (encodeClaims rows ≠ wire ∧ Blake2bDomain.v7Claim.hashBytes (encodeClaims rows) =
+      Blake2bDomain.v7Claim.hashBytes wire) ∨ wire = encodeClaims rows := by
+  rw [encodeClaims_of_decodeClaims read]
+  by_cases same : encodeClaims rows = encodeClaims expected
+  · exact .inr same.symm
+  · exact .inl ⟨same,Cryptix.CertiFRI.P3.digest64_toBytes_injective eq⟩
+
+section Framed
+
+open Cryptix.CertiFRI.P3.Wire
+open private Ix.Cert.MultiStark.OuterCompiled.uLEAux_lt
+  Ix.Cert.MultiStark.OuterCompiled.manyAux_size from Ix.Cert.MultiStark.OuterCompiled
+
+private theorem vec_size {α : Type} {p : Decoder α} {bs tail : List UInt8} {xs : Array α}
+    (read : vec p bs = some (xs,tail)) :
+    xs.size < 18446744073709551616 ∧
+      ∃ rest, manyAux p xs.size #[] rest = some (xs,tail) := by
+  unfold vec u64 uLE many at read
+  simp only [bind,Decoder.bind] at read
+  cases h : uLEAux 8 bs with
+  | none => rw [h] at read; contradiction
+  | some result =>
+    obtain ⟨n,rest⟩ := result
+    rw [h] at read
+    have size : xs.size = n := by
+      simpa using Ix.Cert.MultiStark.OuterCompiled.manyAux_size (d := p) n #[] rest xs tail read
+    rw [size]
+    exact ⟨Ix.Cert.MultiStark.OuterCompiled.uLEAux_lt 8 _ _ _ h,rest,read⟩
+
+private theorem row_bound {wire : ByteArray} {row : Array Goldilocks}
+    (read : decodeClaims wire = some #[row]) : row.size < 18446744073709551616 := by
+  have parsed : claims wire.data.toList = some (#[row],[]) := by
+    unfold decodeClaims Decoder.run Decoder.runList at read
+    cases h : claims wire.data.toList with
+    | none => rw [h] at read; contradiction
+    | some result =>
+      obtain ⟨rows,rest⟩ := result
+      rw [h] at read
+      cases rest with
+      | nil =>
+        have e : rows = #[row] := Option.some.inj read
+        rw [e]
+      | cons _ _ => contradiction
+  obtain ⟨_,bs,inner⟩ := vec_size (p := vec felt) parsed
+  change manyAux (vec felt) 1 #[] bs = some (#[row],[]) at inner
+  rw [manyAux] at inner
+  cases h : vec felt bs with
+  | none => rw [h] at inner; contradiction
+  | some result =>
+    obtain ⟨actual,rest⟩ := result
+    rw [h] at inner
+    have eq : #[actual] = #[row] := congrArg Prod.fst (Option.some.inj inner)
+    have same : actual = row := by simpa using eq
+    exact same ▸ (vec_size h).1
+
+private theorem payload_size (xs : List Goldilocks) :
+    (xs.flatMap encFelt).length = 8*xs.length := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.flatMap_cons,List.length_append,show (encFelt x).length = 8 from rfl,ih,List.length_cons]
+    omega
+
+private theorem encoded_size (row : Array Goldilocks) :
+    (encVec encFelt row).length = 8 + 8*row.size := by
+  rw [encVec,encMany,List.length_append,payload_size,Array.length_toList]
   rfl
 
-private theorem single (rows : Array (Array Goldilocks)) (h : rows.size = 1) :
-    rows = #[rows.flatten] := by
-  rcases rows with ⟨_ | ⟨r, _ | ⟨s, tail⟩⟩⟩ <;> simp_all
+private theorem drop_count (n : Nat) (bs : List UInt8) : (encU64 n ++ bs).drop 8 = bs :=
+  List.drop_left' rfl
 
-/-- Recover the complete wire, including both bincode length words. -/
+/-- The decoder bounds the public row length. Equality with its framing
+then bounds the first recovered row by the same length. Decoding that
+row consumes every remaining byte, excluding even an extra empty row. -/
+private theorem encoded_singleton {wire : ByteArray} {row : Array Goldilocks}
+    {rows : Array (Array Goldilocks)} (read : decodeClaims wire = some #[row])
+    (same : wire = encodeClaims rows) : rows = #[row] := by
+  have small := row_bound read
+  have bytes := congrArg (fun b : ByteArray => b.data.toList)
+    (same.symm.trans (encodeClaims_of_decodeClaims read))
+  simp only [encodeClaims,List.toList_toArray] at bytes
+  have suffix := congrArg (List.drop 8) bytes
+  unfold encClaims encVec at suffix
+  rw [drop_count,drop_count] at suffix
+  change rows.toList.flatMap (encVec encFelt) = [row].flatMap (encVec encFelt) at suffix
+  rw [List.flatMap_cons,List.flatMap_nil,List.append_nil] at suffix
+  rcases rows with ⟨_ | ⟨first,tail⟩⟩
+  · have len := congrArg List.length suffix
+    change 0 = (encVec encFelt row).length at len
+    rw [encoded_size] at len
+    omega
+  · change (first::tail).flatMap (encVec encFelt) = _ at suffix
+    rw [List.flatMap_cons] at suffix
+    have len := congrArg List.length suffix
+    rw [List.length_append,encoded_size,encoded_size] at len
+    have fits : first.size < 18446744073709551616 := by omega
+    have left := vec_inverts felt_inverts first ⟨fits,fun _ _ => trivial⟩
+      (tail.flatMap (encVec encFelt))
+    have right := vec_inverts felt_inverts row ⟨small,fun _ _ => trivial⟩ []
+    rw [suffix] at left
+    rw [List.append_nil] at right
+    obtain ⟨eq,empty⟩ := Prod.mk.inj (Option.some.inj (left.symm.trans right))
+    cases tail with
+    | nil => rw [eq]
+    | cons next more =>
+      have impossible := congrArg List.length empty
+      rw [List.flatMap_cons,List.length_append,encoded_size,List.length_nil] at impossible
+      omega
+
+end Framed
+
+/-- Recover the full singleton claim wire with no additional row-count
+premise on the batch. -/
 theorem wire_eq_or_mismatch {wire : ByteArray} {row : Array Goldilocks}
     {rows : Array (Array Goldilocks)}
     (hrow : decodeClaims wire = some #[row])
     (heq : v7ClaimDigest64 rows = v7ClaimDigest64 #[row]) :
     ClaimMismatch rows row ∨ (rows = #[row] ∧ wire = encodeClaims rows) := by
-  by_cases h : rowBytes rows.flatten = rowBytes row
-  · have e := Cryptix.CertiFRI.P3.DomainSep.rowBytes_injective h
-    by_cases h1 : rows.size = 1
-    · have hs := single rows h1
-      rw [e] at hs
-      exact .inr ⟨hs, by rw [hs]; exact encodeClaims_of_decodeClaims hrow⟩
-    · exact .inl (.inl ⟨h1, e⟩)
-  · refine .inl (.inr ⟨h, Cryptix.CertiFRI.P3.digest64_toBytes_injective ?_⟩)
-    rw [digest_eq, digest_eq] at heq
-    simpa only [Array.flatten_singleton] using heq
+  rcases full_wire_binding hrow heq with bad | equal
+  · rw [encodeClaims_of_decodeClaims hrow] at bad
+    exact .inl bad
+  · exact .inr ⟨encoded_singleton hrow equal,equal⟩
 
 private theorem core_digest {sys : System Goldilocks Digest64} {vk : Digest64} {pb : Batch}
     {hdr : WhirEnvelopeHeaderV2}
@@ -260,6 +357,10 @@ theorem hop3_qrom_wire {vk wire env hop3Env : ByteArray} {hdr : WhirEnvelopeHead
   have e := Cryptix.CertiBlake2b.Digest64.toBytes_ofBytes? hclaim
   exact .inr (.inr ⟨sys, vkMeta, pb, auth, core,
     wire_eq_or_mismatch hrow ((core_digest core).trans e)⟩)
+
+/-- info: 'Ix.Cert.Whir.V7ClaimLink.full_wire_binding' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms full_wire_binding
 
 /-- info: 'Ix.Cert.Whir.V7ClaimLink.wire_eq_or_mismatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

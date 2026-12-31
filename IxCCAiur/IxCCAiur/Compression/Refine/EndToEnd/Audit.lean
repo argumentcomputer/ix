@@ -2085,7 +2085,7 @@ fun (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
 /-- info: @WireBridge.AggrChildren.range_event_new_not_old : ∀ {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idx : ℕ}
   {m : Ix.Cert.Aggr.Recursion.ByteNode},
   ¬Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV m →
-    ∀ {vk pre : List UInt8} {ls : List WireBridge.AggrChildren.RangeLeafPiece} {dd : Ix.Cert.IxVMBridge.Digest8},
+    ∀ {vk pre : List UInt8} {ls : List WireBridge.AggrChildren.RangeLeafPiece} {dd : Ix.Cert.IxVMBridge.Digest16},
       Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV (WireBridge.AggrChildren.rangeAssembledNode vk pre ls) →
         Ix.Cert.IxVMBridge.ClaimsFor idx dd
             (Prod.fst (Prod.snd (WireBridge.AggrChildren.rangeAssembledNode vk pre ls))) →

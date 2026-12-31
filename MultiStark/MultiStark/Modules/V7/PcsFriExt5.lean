@@ -5,26 +5,16 @@ import MultiStark.Modules.V7.MmcsV7
 
 Matches `Ix.Cert.V7.Params` (`CDHZ25` `≤ 4,096`-shard harmonized floors) and
 `IxCC.Verifiers.CertiFriV7Verify`:
-- `CDHZ25` parameter floor: `capHeight = 0`, `commitPowBits = 0`, `queryPowBits = 28`,
-  - inner `lb = 3`: `mla ∈ {3, 4}, lfp = 8, numQueries >= 187` (active contractive floor),
-  - EP-1 `lb = 4`: `mla = 3, lfp = 8, numQueries == 136`.
+- Strict contractive `CDHZ25` parameter floor (`capHeight = 0`, `commitPowBits = 0`,
+  `queryPowBits = 28`, `lfp = 8`, `mla ∈ {3, 4}` — non-contractive `mla = 1` rejected
+  fail-closed in-circuit via a 3-way mutually exclusive partition):
+  - `lb = 3`: `mla ∈ {3, 4}, lfp = 8, numQueries >= 187`,
+  - `lb = 4`: `mla = 4, lfp = 8, numQueries >= 142`,
+  - `lb = 4`: `mla = 3, lfp = 8, (numQueries == 136 ∨ numQueries >= 142)`.
 - `max_shards`: `1 <= num_shards <= 4096`.
 - `stage1_pinning = 1` mandatory.
-- Binary/high-arity FRI folding over `GoldilocksExt5` (`X^5 - 3`) and Horner final-poly evaluation.
+- High-arity FRI folding over `GoldilocksExt5` (`X^5 - 3`) and Horner final-poly evaluation.
 - `PcsV7::leaf_hash_at` oracle gate for salted/unsalted pair openings.
-
-**Ix 0.6.0 Frozen-Circuit Note (`qc06-hop25-lean-rom` P1-1):** The Aiur circuit AST of
-`PcsFriExt5::assert_cdhz25_params` below is intentionally frozen on `Ix 0.6.0` because it is
-compiled directly into the 5 pinned Option 1A `DOM_V7_VK_AUTH` verifying keys in
-`tools/formal-aiur.keys` (`aggregation-v7`, `aggregation-v7-a`, `aggregation-v7-c`,
-`hop25-tiling2-v7-a`, `hop25-tiling2-v7-c`). Non-contractive `mla = 1` inner VKs are
-nonetheless rejected fail-closed at every compilation and verification boundary:
-1. `MultiStark.FixedIxvmKey.parseIxvmKeyV7` (`cdhz25V7ParamsOk`) rejects `mla = 1` and
-   matches `PureVerifierV7.meetsCdhz25FloorFri` 100% (`mla ∈ {3, 4}, lfp = 8`),
-2. `FixedHopV7Full` bakes pinned `aggregation-v7-a` / `aggregation-v7-c` (`lb=3, mla=4, lfp=8`),
-3. `PureVerifierV7.meetsCdhz25FloorFri` (pure Lean), `Ix.Cert.V7.meetsCdhz25Floor`, and Rust
-   `stark_shrinker::v7::check_cdhz25_params` enforce the strict contractive `mla ∈ {3, 4}`
-   floor on every verified proof and verifying key.
 -/
 
 namespace MultiStark.V7
@@ -124,12 +114,11 @@ module PcsFriExt5 {
     1
   }
 
-  -- Enforce exact `CDHZ25` `≤ 4,096`-shard floor:
-  -- `cap_height == 0`, `cpow == 0`, `qpow == 28`, and one of:
-  --   * `(lb == 3, mla == 1, lfp == 0, q >= 187)`
+  -- Enforce exact contractive `CDHZ25` `≤ 4,096`-shard floor via a 3-way mutually
+  -- exclusive partition (`cap_height == 0`, `cpow == 0`, `qpow == 28`, `lfp == 8`):
   --   * `(lb == 3, mla ∈ {3, 4}, lfp == 8, q >= 187)`
-  --   * `(lb == 4, mla == 1, lfp == 0, q >= 142)`
-  --   * `(lb == 4, mla == 3, lfp == 8, q == 136)`
+  --   * `(lb == 4, mla == 4, lfp == 8, q >= 142)`
+  --   * `(lb == 4, mla == 3, lfp == 8, q == 136 ∨ q >= 142)`
   fn assert_cdhz25_params(
     log_blowup: Field,
     num_queries: Field,
@@ -142,26 +131,22 @@ module PcsFriExt5 {
     assert_eq!(cap_height, 0);
     assert_eq!(cpow, 0);
     assert_eq!(qpow, CDHZ25_QPOW_BITS);
-    let is_inner_lb3 = Fields::is_zero(log_blowup - 3)
-      * Fields::is_zero(max_log_arity - 1)
-      * Fields::is_zero(log_final_poly_len);
-    let is_inner_lb3_ha = Fields::is_zero(log_blowup - 3)
+    let is_lb3 = Fields::is_zero(log_blowup - 3)
       * (Fields::is_zero(max_log_arity - 3) + Fields::is_zero(max_log_arity - 4))
       * Fields::is_zero(log_final_poly_len - 8);
-    let is_inner_lb4 = Fields::is_zero(log_blowup - 4)
-      * Fields::is_zero(max_log_arity - 1)
-      * Fields::is_zero(log_final_poly_len);
-    let is_ep1_lb4 = Fields::is_zero(log_blowup - 4)
+    let is_lb4_m4 = Fields::is_zero(log_blowup - 4)
+      * Fields::is_zero(max_log_arity - 4)
+      * Fields::is_zero(log_final_poly_len - 8);
+    let is_lb4_m3 = Fields::is_zero(log_blowup - 4)
       * Fields::is_zero(max_log_arity - 3)
       * Fields::is_zero(log_final_poly_len - 8);
-    assert_eq!(is_inner_lb3 + is_inner_lb3_ha + is_inner_lb4 + is_ep1_lb4, 1);
-    let min_q = (is_inner_lb3 + is_inner_lb3_ha) * CDHZ25_INNER_LB3_MIN_Q
-      + is_inner_lb4 * CDHZ25_INNER_LB4_MIN_Q
-      + is_ep1_lb4 * CDHZ25_EP1_LB4_MIN_Q;
+    assert_eq!(is_lb3 + is_lb4_m4 + is_lb4_m3, 1);
+    let is_ep1 = is_lb4_m3 * Fields::is_zero(num_queries - CDHZ25_EP1_LB4_MIN_Q);
+    let is_lb4_m3_inner = is_lb4_m3 * (1 - Fields::is_zero(num_queries - CDHZ25_EP1_LB4_MIN_Q));
+    let min_q = is_lb3 * CDHZ25_INNER_LB3_MIN_Q
+      + (is_lb4_m4 + is_lb4_m3_inner) * CDHZ25_INNER_LB4_MIN_Q
+      + is_ep1 * CDHZ25_EP1_LB4_MIN_Q;
     let _ = assert_u32_le(min_q, num_queries);
-    -- EP-1 8-ary preset fixes `num_queries == 136` (matching Rust `check_v7_proved_preset`
-    -- and Lean `Ix.Cert.V7.meetsCdhz25Floor` / `Aiur.meetsV7ProvedPreset`).
-    assert_eq!(is_ep1_lb4 * (num_queries - CDHZ25_EP1_LB4_MIN_Q), 0);
     1
   }
 }

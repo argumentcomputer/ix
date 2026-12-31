@@ -726,9 +726,9 @@ theorem verify_check_selfContained_semantic_typed (V : Type w) [SetTheory V]
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .check)
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
-    CheckSelfContainedSemanticTyped V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    CheckSelfContainedSemanticTyped V p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -863,9 +863,9 @@ theorem verify_checkEnv_selfContained_semantic_typed (V : Type w) [SetTheory V]
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
-    CheckEnvSelfContainedSemanticTyped V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    CheckEnvSelfContainedSemanticTyped V p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -1439,7 +1439,7 @@ theorem verify_check_no_False_mutMember_runHashed_anyAdvice (V : Type w) [SetThe
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -1459,9 +1459,9 @@ theorem verify_check_no_False_mutMember_runHashed_anyAdvice (V : Type w) [SetThe
     ConstBytesCollision p (byteArrayOfByteList (serWProjConstant 7 idx none
       (addr64OfAddress (_root_.Address.blake3Pure refBlockBytes)))) ∨
     ConstBytesCollision p refBlockBytes := by
-  have hClaimHash : b2m16PureAddr64 p.claim = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+  have hClaimHash : b2m16PureAddr64 p.claim = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-    cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+    cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
     | none => rw [hrc] at h; exact nomatch h
     | some _ =>
       obtain ⟨hcb, hh⟩ := readClaim_sound hrc
@@ -1502,7 +1502,7 @@ theorem verify_checkEnv_no_False_mutMember_runHashed_anyAdvice (V : Type w) [Set
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -1523,9 +1523,9 @@ theorem verify_checkEnv_no_False_mutMember_runHashed_anyAdvice (V : Type w) [Set
     ConstBytesCollision p (byteArrayOfByteList (serWProjConstant 7 idx none
       (addr64OfAddress (_root_.Address.blake3Pure refBlockBytes)))) ∨
     ConstBytesCollision p refBlockBytes := by
-  have hClaimHash : b2m16PureAddr64 p.claim = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+  have hClaimHash : b2m16PureAddr64 p.claim = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-    cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+    cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
     | none => rw [hrc] at h; exact nomatch h
     | some _ =>
       obtain ⟨hcb, hh⟩ := readClaim_sound hrc
@@ -4155,9 +4155,9 @@ theorem verify_check_selfContained_semantic_full (V : Type w) [SetTheory V]
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .check)
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
-    CheckSelfContainedSemanticFull V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    CheckSelfContainedSemanticFull V p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4291,9 +4291,9 @@ theorem verify_checkEnv_selfContained_semantic_full (V : Type w) [SetTheory V]
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
-    CheckEnvSelfContainedSemanticFull V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+    CheckEnvSelfContainedSemanticFull V p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -5131,7 +5131,7 @@ theorem verify_check_no_False_mutMember_full_runHashed_anyAdvice (V : Type w) [S
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -5151,9 +5151,9 @@ theorem verify_check_no_False_mutMember_full_runHashed_anyAdvice (V : Type w) [S
     ConstBytesCollision p (byteArrayOfByteList (serWProjConstant 7 idx none
       (addr64OfAddress (_root_.Address.blake3Pure refBlockBytes)))) ∨
     ConstBytesCollision p refBlockBytes := by
-  have hClaimHash : b2m16PureAddr64 p.claim = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+  have hClaimHash : b2m16PureAddr64 p.claim = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-    cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+    cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
     | none => rw [hrc] at h; exact nomatch h
     | some _ =>
       obtain ⟨hcb, hh⟩ := readClaim_sound hrc
@@ -5191,7 +5191,7 @@ theorem verify_checkEnv_no_False_mutMember_full_runHashed_anyAdvice (V : Type w)
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -5212,9 +5212,9 @@ theorem verify_checkEnv_no_False_mutMember_full_runHashed_anyAdvice (V : Type w)
     ConstBytesCollision p (byteArrayOfByteList (serWProjConstant 7 idx none
       (addr64OfAddress (_root_.Address.blake3Pure refBlockBytes)))) ∨
     ConstBytesCollision p refBlockBytes := by
-  have hClaimHash : b2m16PureAddr64 p.claim = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+  have hClaimHash : b2m16PureAddr64 p.claim = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-    cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+    cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
     | none => rw [hrc] at h; exact nomatch h
     | some _ =>
       obtain ⟨hcb, hh⟩ := readClaim_sound hrc
@@ -5264,7 +5264,7 @@ theorem verify_check_selfContained_semantic_full_VSet (hΩ : VSet.OmegaUniverses
     (hKind : (parseClaimHeader p.claim).kind = .check)
     (hSC : ClaimBytesSelfContained p.claim) :
     @CheckSelfContainedSemanticFull.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ :=
+      p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   @verify_check_selfContained_semantic_full.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
     p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 h hKind (claimStoreFrontier_eq_none_of_claimBytes hSC)
 
@@ -5276,7 +5276,7 @@ theorem verify_checkEnv_selfContained_semantic_full_VSet (hΩ : VSet.OmegaUniver
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained p.claim) :
     @CheckEnvSelfContainedSemanticFull.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ :=
+      p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   @verify_checkEnv_selfContained_semantic_full.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
     p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 h hKind (claimStoreFrontier_eq_none_of_claimBytes hSC)
 
@@ -5288,7 +5288,7 @@ theorem verify_check_no_False_mutMember_anyAdvice_VSet (hΩ : VSet.OmegaUniverse
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -5321,7 +5321,7 @@ theorem verify_checkEnv_no_False_mutMember_anyAdvice_VSet (hΩ : VSet.OmegaUnive
     {rt : WRoleTable} {idx : Nat} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+    (hRef : addr64OfAddress (_root_.Address.blake3Pure refClaim) = (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -5359,11 +5359,11 @@ theorem verify_binding_and_check_no_False_mutMember_anyAdvice_VSet (hΩ : VSet.O
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hRefB : addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
-      ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15))
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
     (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hRefT : addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
-      ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15))
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
@@ -5421,11 +5421,11 @@ theorem verify_binding_and_checkEnv_no_False_mutMember_anyAdvice_VSet (hΩ : VSe
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hRefB : addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
-      ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15))
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
     (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hRefT : addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
-      ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15))
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :

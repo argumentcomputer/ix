@@ -920,8 +920,7 @@ theorem modeledAnswers_stepStore {rootCalls : List (Call F)} {t : Ix.Kernel.Role
     intro hcol
     apply (hst.good Ix.Kernel.Env.empty none).1
     rcases hcol with ⟨x, held, bytes, hp, hh, hne, hx⟩ |
-      ⟨x, held, image, blk, cb, ms, hp, hb, hex, hms, himg, hne, hx⟩ | ⟨bytes, hp, hx⟩ |
-      ⟨held, bytes, hp, hh, hne, hpk⟩
+      ⟨x, held, image, blk, cb, ms, hp, hb, hex, hms, himg, hne, hx⟩ | ⟨bytes, hp, hx⟩
     · refine .inl ⟨x, held, bytes, ?_, hh, hne, hx⟩
       rcases hp with h | h | h
       · exact .inr (.inr (hpre x held h))
@@ -932,11 +931,10 @@ theorem modeledAnswers_stepStore {rootCalls : List (Call F)} {t : Ix.Kernel.Role
       · exact .inr (.inr (hpre x held h))
       · exact .inr (.inl h)
       · exact .inr (.inr h)
-    · refine .inr (.inr (.inl ⟨bytes, ?_, hx⟩))
+    · refine .inr (.inr ⟨bytes, ?_, hx⟩)
       rcases hp with h | h
       · exact .inr (hpre _ bytes h).1
       · exact .inr h
-    · exact .inr (.inr (.inr ⟨held, bytes, hp, hh, hne, hpk⟩))
   have hbd_root : Bounded rootCalls := (hst.good Ix.Kernel.Env.empty none).2
   intro xblk r h m cs ba hsub _ rba ev
   have hnc_cs : ¬ View.HashedCollision { env := E₀' } [] cs :=

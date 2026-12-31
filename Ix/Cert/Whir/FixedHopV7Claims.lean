@@ -252,7 +252,7 @@ private theorem extend_single {v : Val} (more : Heap.Extends h h')
   exact ⟨_, more.loadValue_eq head, more.loadValue_eq last⟩
 
 /-- On the actual guard path the expected pointer comes from the completed
-claims decoder. Its representation survives flattening, hashing, packing,
+claims decoder. Its representation survives framed hashing, packing,
 batch decoding, the unary header check and the fixed verification. -/
 theorem root_transfer {input hash : Val}
     (checked : checkFns s Decls.program = true) (body : checkEq s = true)
@@ -267,12 +267,12 @@ theorem root_transfer {input hash : Val}
         h₉ (.field 1) h₁₀ c₁₀ ∧
       ∀ (v : Val) (xs : List F), SoleRow h₂ claims v → Row h₂ xs v →
         h₁₀ = h₉ ∧ ∃ u, SoleRow h₉ found u ∧ Row h₉ xs u := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    read, parse, last, flatten, init, hashCall, pack, batchRead, _, count, fixed, _, same, _⟩ := path
-  have more := flatten.heap_extends.trans (init.heap_extends.trans
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    read, parse, last, init, hashCall, pack, batchRead, _, count, fixed, _, same, _⟩ := path
+  have more := init.heap_extends.trans
     (hashCall.heap_extends.trans (pack.heap_extends.trans
-      (batchRead.heap_extends.trans (count.heap_extends.trans fixed.heap_extends)))))
+      (batchRead.heap_extends.trans (count.heap_extends.trans fixed.heap_extends))))
   refine ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, read, parse, last, fixed,
     more, _, same, ?_⟩
   intro v xs single row

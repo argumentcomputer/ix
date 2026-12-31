@@ -2724,10 +2724,11 @@ fn admission_spec_zero_false_positives_on_honest_programs() {
         }
         if !is_rom {
           let w = batch::circuit_row_weight(c);
+          let lanes = backend.circuit_lanes.get(ci).copied().unwrap_or(1).max(1) as u64;
           let expected_max = if c.preprocessed_height > 0 {
-            (c.graph.lookups.len() as u64).max(1)
+            (c.graph.lookups.len() as u64).max(lanes)
           } else {
-            1
+            lanes
           };
           if w == 0 || w > expected_max {
             bad.push(format!(

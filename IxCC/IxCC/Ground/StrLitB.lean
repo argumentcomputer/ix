@@ -15,7 +15,7 @@ open Ix.Kernel
 open IxCC.Src (Term CId Program)
 
 /-- The cached kernel core over `env`'s index. -/
-def litCore (env : KEnv) : Cached.CoreFnsI .anon :=
+@[instance_reducible] def litCore (env : KEnv) : Cached.CoreFnsI .anon :=
   Cached.coreKnotI .verified (mkFEnv env) checkFuel
 
 /-- The core decides `a` and `b` convertible, from the empty memo. -/

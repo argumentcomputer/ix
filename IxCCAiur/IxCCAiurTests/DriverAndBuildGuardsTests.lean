@@ -15,7 +15,7 @@ Migrated verbatim from inline `#guard` assertions across 7 production modules:
 * `IxCCAiur.IxonSchedule` (34 checks)
 * `IxCCAiur.CertifiedBindings23` (34 checks)
 * `IxCCAiur.Driver` (43 checks)
-* `IxCCAiur.CertifiedBuild` (86 checks)
+* `IxCCAiur.CertifiedBuild` (89 checks)
 * `IxCCAiur.Cli` / `IxCCAiur.Main` (84 checks)
 * `IxCCAiur.ConcreteArtifactWitness` (26 checks) -/
 
@@ -1013,7 +1013,7 @@ def suite : LSpec.Spec := LSpec.describe "Driver" do
 
 end DriverSection
 
-/-! ## 5. `IxCCAiur.CertifiedBuild` (86 checks) -/
+/-! ## 5. `IxCCAiur.CertifiedBuild` (89 checks) -/
 
 namespace CertifiedBuildSection
 open IxCC.AiurBackend
@@ -1203,6 +1203,31 @@ private def f5bPassingGeneral : GeneralCertifiedReport :=
     ptrEqCtorBoundedOk := true, guessesCompleteOk := true, bigCoreOk := true,
     exportParamsOk := true, emptyBindingsOk := true, p4RootOk := true,
     certifiedBindingsAllowlistOk := true, fuelFloor55Ok := true }
+
+private def mkPiType : Nat → IxCC.Src.Term
+  | 0 => .sort .zero
+  | n + 1 => .pi {} (.sort .zero) (mkPiType n)
+
+private def mkArityNFrontFir (addr : IxCC.Ixon.Address) (arity : Nat) : IxCC.Recheck.FrontFir :=
+  { src :=
+      { IxCC.Src.Program.ofConsts [
+          { ref := default
+            addr := addr
+            decl := .axio true 0 (mkPiType arity) }
+        ] with roots := [(addr, 0)] }
+    checked := default
+    lam := default
+    anf := default
+    fir := mkArity1Fir }
+
+private theorem checkFrontPureVerifyArity_17_ok :
+    checkFrontPureVerifyArity (mkArityNFrontFir default 17) 0 0 = true := rfl
+
+private theorem checkFrontPureVerifyArity_9_rejected :
+    checkFrontPureVerifyArity (mkArityNFrontFir default 9) 0 0 = false := rfl
+
+private theorem checkFrontPureVerifyArity_wrongRoot_rejected :
+    checkFrontPureVerifyArity (mkArityNFrontFir default 17) 0 1 = false := rfl
 
 def suite : LSpec.Spec := LSpec.describe "CertifiedBuild" do
   -- RowCapPin self-tests (40 checks)
@@ -1428,11 +1453,14 @@ def suite : LSpec.Spec := LSpec.describe "CertifiedBuild" do
   LSpec.itCheck "guard_053: checkAllowlistDigest mismatch fails" (fun () =>
     (checkAllowlistDigest "p12-allowlist-bytes".toUTF8 (some p12AddrA)).isOk == false
   )
-  LSpec.itCheck "guard_054: parseHexDigest64 valid 64-hex ok" (fun () =>
-    (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
+  LSpec.itCheck "guard_054: parseHexDigest64 accepts a 128-hex address" (fun () =>
+    p12AddrA.toHex.length == 128 &&
+      (parseHexDigest64 "--certified-bindings-allowlist-digest" p12AddrA.toHex).isOk == true
   )
-  LSpec.itCheck "guard_055: parseHexDigest64 invalid short hex fails" (fun () =>
-    (parseHexDigest64 "--certified-bindings-allowlist-digest" "deadbeef").isOk == false
+  LSpec.itCheck "guard_055: parseHexDigest64 rejects short and truncated addresses" (fun () =>
+    let rejects := fun hex => (parseHexDigest64 "--certified-bindings-allowlist-digest" hex).isOk == false
+    rejects "deadbeef" && rejects (p12AddrA.toHex.take 64).toString &&
+      rejects (p12AddrA.toHex.take 127).toString
   )
   LSpec.itCheck "guard_056: synthetic metadata decodes canonical add name" (fun () =>
     ((IxCC.Src.AutoHints.extractNamedMap f47CanonAddEnvNamed).toOption.bind (·["Ix.Kernel.primIntAdd"]?)) ==
@@ -1556,6 +1584,15 @@ def suite : LSpec.Spec := LSpec.describe "CertifiedBuild" do
   )
   LSpec.itCheck "guard_086: fuelFloor55Ok := false reported in failedMandatory" (fun () =>
     ({ f5bPassingGeneral with fuelFloor55Ok := false }).failedMandatory == ["fuelFloor>=2^55"]
+  )
+  LSpec.itCheck "guard_087: checkFrontPureVerifyArity accepts declared arity 17 (B2M16 16-word digest + VerifyParams)" (fun () =>
+    checkFrontPureVerifyArity (mkArityNFrontFir p12AddrA 17) 0 0 == true
+  )
+  LSpec.itCheck "guard_088: checkFrontPureVerifyArity rejects legacy declared arity 9" (fun () =>
+    checkFrontPureVerifyArity (mkArityNFrontFir p12AddrA 9) 0 0 == false
+  )
+  LSpec.itCheck "guard_089: checkFrontPureVerifyArity rejects mismatched srcRoot at arity 17" (fun () =>
+    checkFrontPureVerifyArity (mkArityNFrontFir p12AddrA 17) 0 1 == false
   )
 
 end CertifiedBuildSection

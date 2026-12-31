@@ -126,7 +126,8 @@ theorem natBinOp_mem {ro : Ix.Kernel.Role} {o : Nat} (h : Specs.Nat.natPrimOp ro
     (h3 : 3 ≤ o) : (Ix.Kernel.Key.role ro : KKey) ∈ Ix.Kernel.Rules.natBinOpNames := by
   cases ro <;> first
     | decide
-    | (exfalso; simp [Specs.Nat.natPrimOp] at h <;> omega)
+    | (exfalso; simp [Specs.Nat.natPrimOp] at h)
+  all_goals omega
 
 /-- `natLitSupported` from a role in force whose block holds `Nat`, `Nat.zero` and `Nat.succ`. -/
 theorem natLit_of_natBlock {c : ScopedCtx} (hc : ScopedCoreBase c) {r : Ix.Kernel.Role} (hr : c.inForce r)

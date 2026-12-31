@@ -134,24 +134,30 @@ impl Witness {
   }
 }
 
-fn claim_digest(bytes: &[u8], kind: u64) -> Result<[u64; 8], String> {
+fn claim_digest(bytes: &[u8], kind: u64) -> Result<Vec<u64>, String> {
   let rows = crate::compress_wrap::decode_claims(bytes)?;
   let [claim] = rows.as_slice() else {
     return Err("aggregation child needs exactly one claim".into());
   };
-  let start = if kind == 0 { 2 } else { 10 };
-  if claim.len() != start + 8 {
-    return Err(format!(
-      "invalid kind-{kind} child claim width {}",
-      claim.len()
-    ));
-  }
-  let mut digest = [0; 8];
-  for (word, value) in digest.iter_mut().zip(&claim[start..]) {
-    *word = value.as_canonical_u64();
-    if *word > u64::from(u32::MAX) {
+  let (start, width) = match (kind, claim.len()) {
+    (0, 10) => (2, 8),
+    (0, 18) => (2, 16),
+    (1, 18) => (10, 8),
+    (1, 34) => (18, 16),
+    _ => {
+      return Err(format!(
+        "invalid kind-{kind} child claim width {}",
+        claim.len()
+      ));
+    },
+  };
+  let mut digest = Vec::with_capacity(width);
+  for value in &claim[start..start + width] {
+    let word = value.as_canonical_u64();
+    if word > u64::from(u32::MAX) {
       return Err("non-u32 aggregation child claim digest".into());
     }
+    digest.push(word);
   }
   Ok(digest)
 }
@@ -284,10 +290,12 @@ impl<'a> Ordinary<'a> {
 /// single envelope stream. The public digest words are copied unchanged.
 /// Each ordinary aggregation shape has its own checked private-slot selection.
 pub fn project(input: &Invocation) -> Result<Invocation, String> {
-  if input.args.len() != 16
+  if (input.args.len() != 16 && input.args.len() != 32)
     || input.args.iter().any(|&v| v > u64::from(u32::MAX))
   {
-    return Err("expected sixteen public u32 digest words".into());
+    return Err(
+      "expected sixteen or thirty-two public u32 digest words".into(),
+    );
   }
   let slots = Ordinary::new(&input.streams)?;
   let shape = slots.bytes(6, 0)?;

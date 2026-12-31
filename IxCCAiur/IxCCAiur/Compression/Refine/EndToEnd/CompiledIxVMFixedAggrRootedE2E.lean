@@ -1,11 +1,11 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversalRooted
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
 
-/-! # Rooted fixed-tree observations
+/-! # Rooted historical fixed-tree observations
 
-The trace of the root is present and the summary covers the tree unless
-a B2M16 prefix collision occurs. `CompiledIxVMFixedLegacy` contains the
-separate applications to full-width VM leaf statements.
+The root's trace is present and the summary covers the 19-shape tree unless
+a B2M16 prefix collision occurs. Leaf conclusions additionally require the
+external `hLeaf8` implication and `VmChildStatement8WithCap`.
 -/
 
 set_option autoImplicit false
@@ -24,7 +24,7 @@ open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteTranscript
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.MultiStarkAggrPcd
@@ -87,10 +87,108 @@ theorem observations_of_deployed_fixed_rooted
   obtain ⟨read, traceOf, h1, h2, -⟩ := observations_of_deployed_fixed hvA hvV P hchkA hsA linkA l
   exact ⟨read, traceOf, h1, h2, fun hcl => extract_tree_rooted P hcl⟩
 
+open Refine.EndToEnd.CompiledIxVMAggrExtract (LeafFacts8WithCap VmChildStatement8WithCap)
+
+/-- **Rooted full 19-shape retired-v6 fixed aggregation E2E capstone.**
+`fixed_aggr_vset_of_treeClosed` with the summary tied to the root: the root's trace is in
+`sum.traces`, and either there is an explicit `Collision64` on `sum.hashed`, or the summary is
+valid, covers the tree under the root (`TreeCovered`), and every recorded retired-v6 10-word
+IxVM leaf yields `LeafConcl dd` under its `< 2^40` size bound and `VmChildStatement8WithCap`. -/
+theorem fixed_aggr_vset_of_treeClosed_rooted
+    (LeafConcl : Digest8 → Prop)
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    {rowCap : Nat} {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
+    {read : StepMap s kb tbl idxA} {d : Nat} {n : ByteNode} {od : Digest32Words}
+    (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
+    ∃ sum : TreeSummary s,
+      (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+      (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
+      (Collision64 sum.hashed ∨
+        (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+         TreeCovered (kb := kb) read vkA blob sum d n od ∧
+         ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+           VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd)) := by
+  obtain ⟨sum, htr, hroot, hres⟩ := extract_tree_rooted P hclosed
+  refine ⟨sum, htr, hroot, ?_⟩
+  rcases hres with hcol | ⟨hval, hcov⟩
+  · exact .inl hcol
+  · refine .inr ⟨hval, hcov, fun lf hlf hfit hknow => ?_⟩
+    exact leaf_vset_of_fixed_leaf LeafConcl hLeaf8 (hval.1 lf hlf) hfit hknow
+
+/-- **Rooted outer compact proof to retired-v6 fixed 19-shape aggregation tree.**
+`fixed_outer_aggr_of_known_target` with the summary tied to the root `m` of the outer step. -/
+theorem fixed_outer_aggr_of_known_target_rooted
+    (LeafConcl : Digest8 → Prop)
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    {rowCap : Nat} {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
+    {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
+    {cp : ByteArray × ByteArray} {m : ByteNode} {cb : ByteArray}
+    (hstep : Refine.EndToEnd.CompiledIxVMOuterExtract.OuterCompactStepWitnessed pre cp m)
+    (hlen : cb.size < 2 ^ 35)
+    (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
+      [(1 : Fp) :: (recursionEntryIndex : Fp) ::
+        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
+         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
+    {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
+    (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
+    (m.1 = vkA ∧ m.2.1 = cb ∧
+      ∃ sum : TreeSummary s,
+        (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
+        (∃ step, read m = some step ∧ step.cs ∈ sum.traces) ∧
+        (Collision64 sum.hashed ∨
+          (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+           TreeCovered (kb := kb) read vkA blob sum d m od ∧
+           ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+             VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd))) ∨
+    (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
+    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
+  rcases Refine.EndToEnd.CompiledIxVMOuterExtract.outerCompactStepWitnessed_knownTarget
+      hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
+  · exact .inl ⟨hk, hc, fixed_aggr_vset_of_treeClosed_rooted LeafConcl P hLeaf8 hclosed⟩
+  · exact .inr hcol
+
+/-- The rooted capstone implies the original conclusion of `fixed_aggr_vset_of_treeClosed`. -/
+theorem fixed_aggr_vset_conclusion_of_rooted
+    (LeafConcl : Digest8 → Prop)
+    {rowCap : Nat} {TV : FixedTrace Goldilocks}
+    {read : StepMap s kb tbl idxA} {d : Nat} {n : ByteNode} {od : Digest32Words}
+    (h : ∃ sum : TreeSummary s,
+      (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+      (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
+      (Collision64 sum.hashed ∨
+        (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+         TreeCovered (kb := kb) read vkA blob sum d n od ∧
+         ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+           VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd))) :
+    ∃ sum : TreeSummary s,
+      (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+      (Collision64 sum.hashed ∨
+        (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
+         ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
+           VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd)) := by
+  obtain ⟨sum, htr, -, hres⟩ := h
+  exact ⟨sum, htr, hres.imp id (fun hv => ⟨hv.1, hv.2.2⟩)⟩
+
 end Deployed
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.observations_of_deployed_fixed_rooted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms observations_of_deployed_fixed_rooted
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixed_aggr_vset_of_treeClosed_rooted
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixed_outer_aggr_of_known_target_rooted
 
 end Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E

@@ -532,11 +532,11 @@ theorem verify_selfContained_kernel_sound (V : Type w) [SetTheory V]
       let hdr := Wire.parseClaimHeader p.claim
       hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
-    b2m16PureAddr64 p.claim = ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ ∧
+    b2m16PureAddr64 p.claim = Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 ∧
     (Wire.parseClaimHeader p.claim).ok = true ∧
     ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+  cases hrc : p.index.readClaim (Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h

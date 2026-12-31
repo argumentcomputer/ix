@@ -137,7 +137,7 @@ theorem outerVerify_zk_source_sound {profile : String} {Pf : Profile} {pre : Hid
   obtain ⟨G, -, hv⟩ := hacc
   have hma : Pf.multiArity = true := by
     unfold outerProfile at hP
-    split at hP <;> (try cases hP) <;> rfl
+    split at hP <;> cases hP <;> rfl
   have hself : KeygenZk.zkKeyWith key (KeygenZk.fixedRootZk sys T) = key := zkKeyWith_eq_self hroot
   have hck0 : (KeygenZk.zkKeyWith key default).check = true := by
     rw [zkKeyWith_check key default (KeygenZk.fixedRootZk sys T), hself]

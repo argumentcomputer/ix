@@ -210,7 +210,7 @@ theorem wrapAt_inv {t : Ix.Kernel.RoleTable} {E : Ixon.Env} {w : KKey} {n : Nat}
       | some p =>
         obtain ⟨nl, v⟩ := p
         simp only [hd, Option.some.injEq] at h
-        exact ⟨a, nl, v, by first | exact hk | rfl, hd, h⟩
+        exact ⟨a, nl, v, rfl, hd, h⟩
 
 /-! ## Up to the semantic equality of levels -/
 

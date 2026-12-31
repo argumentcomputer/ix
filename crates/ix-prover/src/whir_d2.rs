@@ -89,19 +89,19 @@ pub const HOP4_PUB_IO_DOMAIN: &[u8; 16] = b"ix/whir/hop4/v2\0";
 pub const HOP3_PUB_IO_DOMAIN: &[u8; 16] = b"ix/whir/hop3/v2\0";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_VK64_HEX: &str = "1e4e9748467de8e08baff5fea11e3ab2a9038a409777b055202fcb1a53739217c84c332add297e4fd596121727eb5e20d47681c5202af17d585cb2fc2ef23c4e";
+pub const AGGREGATION_V7_VK64_HEX: &str = "e08a7e575d420fbda001862d34caa97b88628497bdd176d3ae1f45cd1f76a80f765de4e45997e1354d19979dde4557f60c02322acc24680a8d21ed7dc7cd2ed9";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-a` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_A_VK64_HEX: &str = "349ee93e1db0f1b31cce495f28b463ee9f4a845a5d47dfcd07f01188ab8e65b20c9b72d3ff79aefa8a7292a010ec6b99ff72af78d318364c064724c8d72e22e9";
+pub const AGGREGATION_V7_A_VK64_HEX: &str = "c4f5845e60b3c1eebda74c4945409adb1ec0616f66fd4e884c45515cd9c14a29481e5b167705066f484e9ffae49d0ec5ca4a2acdbafcbb0eea2f7c79ba0307a0";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-a` (`FixedHopV7Full` narrow-tiling shrinker for `aggregation-v7-a`) authenticated VK hex digest from `tools/formal-aiur.keys`.
-pub const HOP25_TILING2_V7_A_VK64_HEX: &str = "73178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c3";
+pub const HOP25_TILING2_V7_A_VK64_HEX: &str = "d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-c` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_C_VK64_HEX: &str = "e3b8063c8e78497fd16109232192df21ba66b9aa5c36f04e207e2c3aa92dfbf521a56047d3c328ffe2d2968d290a3df0e4ba5f110d05c3f5f635011579bf4c31";
+pub const AGGREGATION_V7_C_VK64_HEX: &str = "9372c113e244dc5ebfbbfbfb9df4b68e67e00951530516739a4e03eab09b1344d9e13cbed546e94cfbf270bbb7d1fae5e95a3ac6b49c35dfff3ec09d77112962";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-c` (`FixedHopV7Full` narrow-tiling shrinker for `aggregation-v7-c`) authenticated VK hex digest from `tools/formal-aiur.keys`.
-pub const HOP25_TILING2_V7_C_VK64_HEX: &str = "aa498ac37b9ad9e36ab8cb83306b1c587dd520c0f663f24ad40116e86eda9626f53be16264fff9253ca71d1be0658e8120e0c5d0d97f88255851ea136958c32d";
+pub const HOP25_TILING2_V7_C_VK64_HEX: &str = "780ae5523ea63b43d909d7ba58a76fa360e441e1b24fa509a0dc9054c071ab7ec513f4bf5dad312f29e1c2baf1ad7c3fd4da2b4a17ca51969410b9e99a7d24a0";
 
 /// Optional alias for Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-c` authenticated VK slot.
 pub const AGGREGATION_V7_C_VK64_HEX_OPT: Option<&str> = Some(AGGREGATION_V7_C_VK64_HEX);
@@ -542,7 +542,9 @@ pub fn extract_v7_vk_auth64_from_key_bytes(
 }
 
 /// Decodes bincode `Vec<Vec<Val>>` claims strictly (`< p`, exact EOF) and computes the
-/// canonical 64-byte `v7ClaimDigest64` (`Blake2bDomain::V7VerifyingKey`) matching Lean
+/// canonical framed 64-byte `v7ClaimDigest64` (`Blake2bDomain::V7Claim`,
+/// `"ix/v7/claim/dig\0"`, over `u64le(claims.len()) || concat_row (u64le(row.len()) ||
+/// concat_v u64le(v))`) matching `whir_prover::v7_claim_digest_64_from_claims` and Lean
 /// `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes` bit-for-bit.
 pub fn v7_claim_digest64_from_bincode(claims_bytes: &[u8]) -> Result<Digest64, WhirD2Error> {
   let read_u64 = |pos: &mut usize| -> Result<u64, WhirD2Error> {
@@ -567,7 +569,6 @@ pub fn v7_claim_digest64_from_bincode(claims_bytes: &[u8]) -> Result<Digest64, W
       "claim count {num_claims} exceeds limit"
     )));
   }
-  let mut flat_bytes = Vec::new();
   for _ in 0..num_claims {
     let row_len = usize::try_from(read_u64(&mut pos)?)
       .map_err(|_err| WhirD2Error::MalformedClaims("claim row length overflow".into()))?;
@@ -583,7 +584,6 @@ pub fn v7_claim_digest64_from_bincode(claims_bytes: &[u8]) -> Result<Digest64, W
           "non-canonical Goldilocks word {w}"
         )));
       }
-      flat_bytes.extend_from_slice(&w.to_le_bytes());
     }
   }
   if pos != claims_bytes.len() {
@@ -592,7 +592,9 @@ pub fn v7_claim_digest64_from_bincode(claims_bytes: &[u8]) -> Result<Digest64, W
       claims_bytes.len() - pos
     )));
   }
-  let dig = Blake2bDomain::V7VerifyingKey.hash_bytes(&flat_bytes);
+  // Strictly validated canonical bincode `Vec<Vec<Val>>` bytes are bit-identical
+  // to `u64le(claims.len()) || concat_row (u64le(row.len()) || concat_v u64le(v))`.
+  let dig = Blake2bDomain::V7Claim.hash_bytes(claims_bytes);
   Ok(bytes_to_digest64(&dig))
 }
 
@@ -2388,17 +2390,17 @@ mod tests {
     // bridged `141 B` `WhirEnvelopeHeaderV2`, `hop4aVkDigest64`, and `208 B`/`272 B`
     // `hop4PubIoBytesOpt` anchored on `Hop25Tiling2V7A`).
     const KAT_CLAIM_DIGEST64_HEX: &str =
-      "4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
+      "196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
     const KAT_HOP3_VK_S1_H25A_HEX: &str =
-      "41eb9c271d1b026a116f7a8775d0ea630da34d58de58ab35cbe30e4bae143cf642bbf2ebe79f43d681b34cd86f75cf9c884c3a5c4cc792be40c7aa623f201cea";
+      "fd89c88473a358017bcadbd2120be77b9bbab1696e5e8de0098109c6d089b6a4eac5acf7cce9f3babacb0747ad5ffca508b79a2147750b32be4a0ad386b6a316";
     const KAT_HOP3_VK_S5_H25A_HEX: &str =
-      "9d861222306ca9e62c9a3821ae1c6b7c6cd86b70ae790b4b2653fb8c230300c61ce2c86db428221eb4619b058637051880f592cc22a63d1c550f47b74c5b78fc";
+      "fcb266c0d1ec9e31443ac2dd9864cfdd9d915a8fc3cf284d1ddd9922c474cc214f4b3f3e3f323ae544064f3080924ff5a63162fa55d7648d4c9bfe96a0a51c45";
     const KAT_HOP3_VK_S8_H25A_HEX: &str =
-      "e5710a53b906f46a96ea0f934612ce860da137a73474a439ce3ef83d6b8b087e5bed0cd769eaa63f1a474198bce5c042aa118327592ab64aad0311a21f4a0140";
+      "0906708a1b11b12dbe400fbe56239769a07d6fe507161b0f116cc56db53372b623f4e889d324e568bc2dc1b977def37aac8999aeeb710d82ce26c0d7cdd1a628";
     const KAT_HEADER141_CDHZ25_ZK_S5_H25A_HEX: &str =
-      "f905000605021700221405024073178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c34d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
+      "f9050006050217002214050240d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
     const KAT_PUB_IO_208_HASH_HEX: &str =
-      "8740069430294729051f6142e1a06fc9c81864dda925f664a39af390e72bca0265ce36210cf69f50913f64c012376fc5e659bbeecd573d3384654818817bbaa5";
+      "af36f8f31ebc9d901707ba48862ee04b81a412e60154cd12c63b7822bbd49da4ef45e375f2cd52a9c068bee9fe772a47cd5c93ee2809c410932104950dd4da4f";
 
     let bytes_to_hex = |bs: &[u8]| -> String {
       const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -2443,11 +2445,11 @@ mod tests {
 
     // Option A bridged header (`m_4 = 23`, `via_m24_bridge = true`, flags byte = 0x0D) & hop4aVk KAT locks:
     const KAT_HOP4A_VK_CDHZ25_S5_H25A_HEX: &str =
-      "3a62d9b32933f16bbd98eab830ce6024698bdc09221c910efdad409d2687a05cbcf15e17c0a830eb8a293b438eb069a4e4f00d2470561ae47cc26bbdac03bfe2";
+      "49358f25da395f9497582db420cdbc746010a46f29655f340a7bc6d375aa5a1e1158aafdeab0e1639ad580fb71b0dfdb60e474a1846716952a3acf99afa8f411";
     const KAT_HOP4A_VK_V7J_S8_H25A_HEX: &str =
-      "e78e56cf48f7d6cc1a90a3edd43fcf324e66c8ceca3c2db187a4af49b1d4fc496b1377d4cb852d65a6825dc263acc1684613adebcf99d56f584076771f5010f8";
+      "01d6cbdb9ace998739dc777e62ad28326f90da35271dfb15b0a9249abfdea5e78f2717ab284369301de5f78ff87ed1975220db2a7674d8213fab51838f68aa94";
     const KAT_HEADER141_BRIDGE_CDHZ25_ZK_S5_H25A_HEX: &str =
-      "f90500060502170022140d024073178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c34d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5";
+      "f90500060502170022140d0240d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
 
     let hdr_b = WhirEnvelopeHeaderV2::new_prod(
       true,
@@ -2479,6 +2481,90 @@ mod tests {
     assert_eq!(pub_io_272.len(), 272);
     assert_eq!(&pub_io_272[..208], &pub_io[..]);
     assert_eq!(&pub_io_272[208..272], &digest64_to_bytes(&h4a_cdhz_s5));
+  }
+
+  #[test]
+  fn v7_claim_digest64_framing_kats_and_adversarial_separation() {
+    use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
+    use whir_prover::field_ext5::Val as WhirVal;
+
+    let encode_rows = |rows: &[&[u64]]| -> Vec<u8> {
+      let mut out = Vec::new();
+      out.extend_from_slice(&(rows.len() as u64).to_le_bytes());
+      for row in rows {
+        out.extend_from_slice(&(row.len() as u64).to_le_bytes());
+        for &w in *row {
+          out.extend_from_slice(&w.to_le_bytes());
+        }
+      }
+      out
+    };
+
+    let b_12_3 = encode_rows(&[&[1, 2], &[3]]);
+    let b_1_23 = encode_rows(&[&[1], &[2, 3]]);
+    let b_123 = encode_rows(&[&[1, 2, 3]]);
+    let b_empty = encode_rows(&[]);
+    let b_one_empty = encode_rows(&[&[]]);
+
+    let d_12_3 = v7_claim_digest64_from_bincode(&b_12_3).unwrap();
+    let d_1_23 = v7_claim_digest64_from_bincode(&b_1_23).unwrap();
+    let d_123 = v7_claim_digest64_from_bincode(&b_123).unwrap();
+    let d_empty = v7_claim_digest64_from_bincode(&b_empty).unwrap();
+    let d_one_empty = v7_claim_digest64_from_bincode(&b_one_empty).unwrap();
+
+    assert_eq!(
+      digest64_to_hex(&d_12_3),
+      "9c27d5570463fa99eb3090525c72b09fb5d706d57d2adc6ee8965cebaa47cd4d\
+       8abc4ca019b44b899c491e3efcba33bc5a19863a369376b9d4f7822aef4ab275"
+    );
+    assert_eq!(
+      digest64_to_hex(&d_1_23),
+      "acba5c4b33242babc1015f7f212dc17a7c3cd5285d8bb3cbda85d26e319c75cf\
+       39e56d548d663e466b9135e3db50b2997fa211d33a9acde8072763f003c4c211"
+    );
+
+    assert_ne!(d_12_3, d_1_23);
+    assert_ne!(d_12_3, d_123);
+    assert_ne!(d_1_23, d_123);
+    assert_ne!(d_empty, d_one_empty);
+
+    // Cross-crate parity with `whir_prover` and `stark_verifier`.
+    assert_eq!(
+      d_12_3,
+      whir_prover::v7_claim_digest_64_from_claims(&[
+        vec![WhirVal::from_u64(1), WhirVal::from_u64(2)],
+        vec![WhirVal::from_u64(3)],
+      ])
+    );
+    assert_eq!(
+      d_123,
+      whir_prover::v7_claim_digest_64_from_row(&[
+        WhirVal::from_u64(1),
+        WhirVal::from_u64(2),
+        WhirVal::from_u64(3),
+      ])
+    );
+    assert_eq!(
+      digest64_to_bytes(&d_12_3),
+      stark_verifier::v7::v7_claim_digest_64(&[
+        vec![Val::from_u64(1), Val::from_u64(2)],
+        vec![Val::from_u64(3)],
+      ])
+    );
+    assert_eq!(
+      digest64_to_bytes(&d_123),
+      stark_verifier::v7::hash_publics_v7(&[
+        Val::from_u64(1),
+        Val::from_u64(2),
+        Val::from_u64(3),
+      ])
+    );
+
+    // Strict domain separation from `Blake2bDomain::V7VerifyingKey`.
+    assert_ne!(
+      digest64_to_bytes(&d_12_3),
+      Blake2bDomain::V7VerifyingKey.hash_bytes(&b_12_3)
+    );
   }
 
   /// Live end-to-end Rust test exercising `WhirD2Compressor` + `LiveW2ProverBackend`

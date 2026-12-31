@@ -239,6 +239,7 @@ theorem ixvmCompiledConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheor
       have hv' : verifyClaimStore p.index
           lo.w0 lo.w1 lo.w2 lo.w3 lo.w4 lo.w5 lo.w6 lo.w7 hi.w0 hi.w1 hi.w2 hi.w3 hi.w4 hi.w5 hi.w6 hi.w7 = 1 := hv
       unfold verifyClaimStore at hv'
+      rw [Wire.addr64OfWords16_mk] at hv'
       cases hrc : p.index.readClaim ⟨lo, hi⟩ with
       | none => rw [hrc] at hv'; exact False.elim (Nat.zero_ne_one hv')
       | some bs =>
@@ -2202,7 +2203,7 @@ theorem compiled_ixvm_package_fields16_single_run_soundness_bounded (V : Type w)
     (rootFactsFields16_of_checks_result hroot) hpin hT hbl hqn hqpow s₀
 
 /-- **End-to-End Probabilistic Single-Run Compiled IxVM Soundness (with `.ixa` + VK Pinning):**
-from runnable compilation, root, `.ixa` package-pin, and consumer key checks (`ixvmClaimLengthV7 = 10`)
+from runnable compilation, root, `.ixa` package-pin, and consumer key checks (`ixvmClaimLengthV7 = 18`)
 together with CertiFRI pinned-keyed soundness, bounds the adversary's probability of producing
 an accepted proof for `d` without `IxVMCompiledConclusion V d` by `min 1 (tightBound ...)`. -/
 theorem compiled_ixvm_package_single_run_soundness (V : Type w) [Ix.Kernel.SetTheory V]
@@ -2365,7 +2366,7 @@ theorem compiled_ixvm_package_fields16_two_run_soundness_bounded (V : Type w) [I
     (rootFactsFields16_of_checks_result hroot) hpin hT hbl hqn hqpow s₀
 
 /-- **End-to-End Probabilistic Two-Run Compiled IxVM Soundness (with `.ixa` + VK Pinning):**
-from runnable compilation, root, `.ixa` package-pin, and consumer key checks (`ixvmClaimLengthV7 = 10`)
+from runnable compilation, root, `.ixa` package-pin, and consumer key checks (`ixvmClaimLengthV7 = 18`)
 together with CertiFRI pinned-keyed soundness and `TwoRun.prob_twoBatch_le`, bounds the
 adversary's probability of producing accepted proofs for `(dB, dA)` without
 `IxVMTwoRunConclusion V dA dB` by the two-run tight Johnson bound. -/
@@ -4794,12 +4795,12 @@ theorem ixvmCompiledFidelityConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.
     have hv := hver
     dsimp only at hv
     unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv
-    cases hrc : p.index.readClaim ⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ with
+    rw [Wire.addr64OfWords16_eta] at hv
+    cases hrc : p.index.readClaim d with
     | none => rw [hrc] at hv; exact nomatch hv
     | some _ =>
       obtain ⟨rfl, hH⟩ := IxCCAiur.IxVM.readClaim_sound hrc
-      have hdEq : (⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ : Addr64) = d := by cases d; rfl
-      exact hH.trans hdEq
+      exact hH
   refine ⟨p, hok, hver, hHash, fun hKind => ?_⟩
   obtain ⟨r, hRun, _, _, _, _, _, hFindEq, _, hSeeds, hExtAll, hEval, hBind⟩ :=
     IxCCAiur.IxVM.Fidelity.verify_leaf_fidelity V hver hKind
@@ -4897,12 +4898,12 @@ theorem ixvmCompiledSelfContainedFidelityVSet_of_verify_eq_one
     have hv := hver
     dsimp only at hv
     unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv
-    cases hrc : p.index.readClaim ⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ with
+    rw [Wire.addr64OfWords16_eta] at hv
+    cases hrc : p.index.readClaim d with
     | none => rw [hrc] at hv; exact nomatch hv
     | some _ =>
       obtain ⟨rfl, hH⟩ := IxCCAiur.IxVM.readClaim_sound hrc
-      have hdEq : (⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ : Addr64) = d := by cases d; rfl
-      exact hH.trans hdEq
+      exact hH
   refine ⟨hFid, p, hok, hver, hHash, fun r hRun hNoAsm hPrim => ?_⟩
   obtain ⟨_, hFindEq, hSeeds, hOwned, hMU, hMT, hMod, _, hnpf, hAux, hBas, hEval, hBind⟩ :=
     IxCCAiur.IxVM.Fidelity.verify_leaf_fidelity_selfContained_VSet hΩ hver hRun hNoAsm hPrim

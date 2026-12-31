@@ -21,7 +21,7 @@ Connects Protocol `v7-128` (`F9 00`) / `v7-128-zk` (`F9 02`) / `OuterV7` contrac
 (`compressed_oracle_bcs_lift`, `C1 = 16, C2 = 16`):
 
 1. **Protocol `v7` keyed oracle domain & polymorphic `CDHZ25` query-floor lemmas:**
-   - `V7KeyedInput` pairing `Ix.Cert.V7.V7Domain` (14 pairwise-distinct 16-byte RFC 7693
+   - `V7KeyedInput` pairing `Ix.Cert.V7.V7Domain` (15 pairwise-distinct 16-byte RFC 7693
      `personal` tags) with `msg : ByteArray`, plus exact `Digest64` equivalence
      `v7Digest64Equiv : Ix.Crypto.Blake2b512.Digest64 ≃ Cryptix.CertiFRI.P3.Digest64` and
      `card_v7Digest64 : Fintype.card Ix.Crypto.Blake2b512.Digest64 = 2 ^ 512`.
@@ -81,7 +81,7 @@ structure V7KeyedInput where
 /-- Zhandry compressed database register over `V7KeyedInput` and 64-byte `BLAKE2b-512` digests. -/
 abbrev V7Db : Type := V7KeyedInput → Option Ix.Crypto.Blake2b512.Digest64
 
-/-- All 14 `V7Domain` variants map to pairwise-distinct 16-byte RFC 7693 `personal` lists. -/
+/-- All 15 `V7Domain` variants map to pairwise-distinct 16-byte RFC 7693 `personal` lists. -/
 theorem v7Domain_personalList_injective : Function.Injective V7Domain.personalList := by
   intro d₁ d₂ h
   cases d₁ <;> cases d₂
@@ -1439,6 +1439,14 @@ theorem not_treePreimagesInDb_emptyDB_of_nonempty {Node : Type}
       simp at hp
 
 /-! ## Strict Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7Domain_personalList_injective' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7Domain_personalList_injective
+
+/-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7Domain_personalList_length' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RelativizedQrom.v7Domain_personalList_length
 
 /-- info: 'Ix.Cert.Aggr.RelativizedQrom.v7_inner_multihop_qrom_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

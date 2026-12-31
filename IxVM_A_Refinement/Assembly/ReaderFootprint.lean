@@ -197,7 +197,7 @@ theorem collision_extra_mono {V : View} {small large : List ByteArray} {calls : 
     V.HashedCollision large calls := by
   rcases h with ⟨address, held, bytes, hheld, hashed, different, same⟩ |
     ⟨address, held, image, blk, cb, ms, hheld, hashed, decoded, block, isImage, different,
-      same⟩ | padding | ⟨held, bytes, hheld, hashed, different, same⟩
+      same⟩ | padding
   · refine .inl ⟨address, held, bytes, ?_, hashed, different, same⟩
     rcases hheld with view | ⟨member, hash⟩ | traced
     · exact .inl view
@@ -209,11 +209,7 @@ theorem collision_extra_mono {V : View} {small large : List ByteArray} {calls : 
     · exact .inl view
     · exact .inr (.inl ⟨hsub held member, hash⟩)
     · exact .inr (.inr traced)
-  · exact .inr (.inr (.inl padding))
-  · refine .inr (.inr (.inr ⟨held, bytes, ?_, hashed, different, same⟩))
-    rcases hheld with member | traced
-    · exact .inl (hsub held member)
-    · exact .inr traced
+  · exact .inr (.inr padding)
 
 theorem collision_into_readerImages {V : View} {claimBytes bindingBytes : ByteArray}
     {calls : List (Call IxVM_A.F)}

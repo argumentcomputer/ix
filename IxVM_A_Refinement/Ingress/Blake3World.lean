@@ -38,7 +38,7 @@ private theorem obs_compact_field_ixvm (u : F) (h : Heap F) :
     simp only [Source.world, sourceWorld, IxVM_A.source]
     rw [IxVM_A.UInt32.compact_field.lookup]
     simp [IxVM_A.UInt32.compact_field, SourceFunction.prepare, Value.type, wellFormed,
-      Ty.subst, Ty.toCore]
+      Ty.toCore]
   exact ObsFn.intro hprep (ObsExpr.var (by simp))
 
 /-- Compatibility bridge for `Blake3::pack_word` from the standalone `Blake3World`

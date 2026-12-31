@@ -221,15 +221,15 @@ theorem verify_claim_decode_binding_spec
   obtain rfl := matchPattern_wildcard_inv mt_eq1
   obtain ⟨hv_pd, rfl⟩ := Ingress.b2m16_pack_digest_spec ev_pd
   rw [hv_pd] at heq_pd
-  have hpk_eq : packDigest (Address.blake3Pure ⟨rawBytes.toArray⟩) =
-      packDigest (Address.blake3Pure bytes) := by
+  have haddr_eq : Address.blake3Pure ⟨rawBytes.toArray⟩ = Address.blake3Pure bytes := by
     have hp := digestValue_inj heq_pd
     rw [← hpack] at hp
-    exact hp
+    exact IxVM.Refinement.packDigest_inj
+      (Address.b2m16Pure_size _) (Address.b2m16Pure_size _) hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inr (.inr (.inr ⟨bytes, ⟨rawBytes.toArray⟩,
-      .inl (by simp), hhashed_raw, heq_bytes, hpk_eq⟩)))
+    exact .inl (.inl ⟨Address.blake3Pure bytes, bytes, ⟨rawBytes.toArray⟩,
+      .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, haddr_eq⟩)
   -- No collision on the claim's bytes: `⟨rawBytes.toArray⟩ = bytes`
   rw [← heq_bytes] at hde
   -- Unpack `Claim.de ⟨rawBytes.toArray⟩ = .ok c`

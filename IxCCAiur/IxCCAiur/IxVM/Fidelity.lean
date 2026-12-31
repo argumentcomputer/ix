@@ -139,8 +139,9 @@ def leafRunOfPrepared (kind : ClaimKind) (validator : Nat) :
 
 /-- Computable single-leaf run extractor covering all four kernel claim kinds
 (`.check`, `.checkEnv`, `.eval`, `.binding`). -/
-def leafRun? (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Option LeafRunSpec :=
-  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
+def leafRun? (s : Store)
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Option LeafRunSpec :=
+  match s.readClaim (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) with
   | none => none
   | some claimBytes =>
     let hdr := parseClaimHeader claimBytes
@@ -5566,13 +5567,11 @@ with:
    (`LeafBindingMeaning V r`). -/
 theorem verify_leaf_fidelity (V : Type w) [SetTheory V]
     {p : VerifyParams} {d : Addr64}
-    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
+    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
     (hKind : let hdr := parseClaimHeader p.claim
       hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding) :
     ∃ r : LeafRunSpec,
-      leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r ∧
+      leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r ∧
       b2m16PureAddr64 p.claim = d ∧
       r.kind = (parseClaimHeader p.claim).kind ∧
       r.validator = (parseClaimHeader p.claim).validator ∧
@@ -5599,13 +5598,12 @@ theorem verify_leaf_fidelity (V : Type w) [SetTheory V]
       (r.kind = .eval → LeafEvalMeaning V r) ∧
       (r.kind = .binding → LeafBindingMeaning V r) := by
   unfold verify verifyClaimStore at hver
-  cases hrc : p.index.readClaim ⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ with
+  cases hrc : p.index.readClaim (addr64OfWords16 d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7) with
   | none => rw [hrc] at hver; exact nomatch hver
   | some claimBytes =>
     rw [hrc] at hver; dsimp only at hver
     obtain ⟨rfl, hHash⟩ := readClaim_sound hrc
-    have hdEq : (⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ : Addr64) = d := by cases d; rfl
-    rw [hdEq] at hHash
+    rw [addr64OfWords16_eta] at hHash
     cases hok : (parseClaimHeader p.index.claim).ok with
     | false => rw [hok] at hver; exact nomatch hver
     | true =>
@@ -5886,10 +5884,8 @@ single/mutual/nested inductive blocks), and all seed/eval/binding semantics with
 hypotheses! -/
 theorem verify_leaf_fidelity_selfContained (V : Type w) [SetTheory V]
     {p : VerifyParams} {d : Addr64} {r : LeafRunSpec}
-    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
-    (hRun : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r)
+    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
+    (hRun : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r)
     (hNoAsmSteps : ∀ cis, InterleavedStep.assumed cis ∉ r.steps)
     (hPrim : r.fin.prim = PrimEnable.none) :
     b2m16PureAddr64 p.claim = d ∧
@@ -5909,7 +5905,7 @@ theorem verify_leaf_fidelity_selfContained (V : Type w) [SetTheory V]
   have hKind : let hdr := parseClaimHeader p.claim
       hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding := by
     unfold leafRun? at hRun
-    cases hrc : p.index.readClaim ⟨⟨d.lo.w0, d.lo.w1, d.lo.w2, d.lo.w3, d.lo.w4, d.lo.w5, d.lo.w6, d.lo.w7⟩, ⟨d.hi.w0, d.hi.w1, d.hi.w2, d.hi.w3, d.hi.w4, d.hi.w5, d.hi.w6, d.hi.w7⟩⟩ with
+    cases hrc : p.index.readClaim (addr64OfWords16 d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7) with
     | none => rw [hrc] at hRun; exact nomatch hRun
     | some bs =>
       rw [hrc] at hRun; dsimp only at hRun
@@ -5958,10 +5954,8 @@ the abstract `[SetTheory V]` typeclass parameter. -/
 theorem verify_leaf_fidelity_selfContained_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {p : VerifyParams} {d : Addr64} {r : LeafRunSpec}
-    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
-    (hRun : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r)
+    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
+    (hRun : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r)
     (hNoAsmSteps : ∀ cis, InterleavedStep.assumed cis ∉ r.steps)
     (hPrim : r.fin.prim = PrimEnable.none) :
     letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -5989,10 +5983,8 @@ inhabiting `False`, inhabiting `Empty`, or inhabiting an alias `P := False`. -/
 theorem verify_leaf_fidelity_no_False_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {p : VerifyParams} {d : Addr64} {r : LeafRunSpec}
-    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
-    (hRun : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
-      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r)
+    (hver : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1)
+    (hRun : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r)
     (hNoAsmSteps : ∀ cis, InterleavedStep.assumed cis ∉ r.steps)
     (hPrim : r.fin.prim = PrimEnable.none) :
     (∀ ci ∈ r.env.consts, ci.toConstantVal.type = .const falseName [] → False) ∧
@@ -6036,13 +6028,20 @@ private def smokeCheckDigest : Addr64 :=
 #guard verify smokeCheckParams
   smokeCheckDigest.lo.w0 smokeCheckDigest.lo.w1 smokeCheckDigest.lo.w2 smokeCheckDigest.lo.w3
   smokeCheckDigest.lo.w4 smokeCheckDigest.lo.w5 smokeCheckDigest.lo.w6 smokeCheckDigest.lo.w7
-      smokeCheckDigest.hi.w0 smokeCheckDigest.hi.w1 smokeCheckDigest.hi.w2 smokeCheckDigest.hi.w3
+  smokeCheckDigest.hi.w0 smokeCheckDigest.hi.w1 smokeCheckDigest.hi.w2 smokeCheckDigest.hi.w3
   smokeCheckDigest.hi.w4 smokeCheckDigest.hi.w5 smokeCheckDigest.hi.w6 smokeCheckDigest.hi.w7 == 1
+
+-- Negative control: tampering with the upper 256-bit half (`hi.w0 + 1`) is rejected!
+#guard verify smokeCheckParams
+  smokeCheckDigest.lo.w0 smokeCheckDigest.lo.w1 smokeCheckDigest.lo.w2 smokeCheckDigest.lo.w3
+  smokeCheckDigest.lo.w4 smokeCheckDigest.lo.w5 smokeCheckDigest.lo.w6 smokeCheckDigest.lo.w7
+  (smokeCheckDigest.hi.w0 + 1) smokeCheckDigest.hi.w1 smokeCheckDigest.hi.w2 smokeCheckDigest.hi.w3
+  smokeCheckDigest.hi.w4 smokeCheckDigest.hi.w5 smokeCheckDigest.hi.w6 smokeCheckDigest.hi.w7 == 0
 
 #guard (leafRun? smokeCheckParams.index
   smokeCheckDigest.lo.w0 smokeCheckDigest.lo.w1 smokeCheckDigest.lo.w2 smokeCheckDigest.lo.w3
   smokeCheckDigest.lo.w4 smokeCheckDigest.lo.w5 smokeCheckDigest.lo.w6 smokeCheckDigest.lo.w7
-      smokeCheckDigest.hi.w0 smokeCheckDigest.hi.w1 smokeCheckDigest.hi.w2 smokeCheckDigest.hi.w3
+  smokeCheckDigest.hi.w0 smokeCheckDigest.hi.w1 smokeCheckDigest.hi.w2 smokeCheckDigest.hi.w3
   smokeCheckDigest.hi.w4 smokeCheckDigest.hi.w5 smokeCheckDigest.hi.w6 smokeCheckDigest.hi.w7).isSome == true
 
 end IxCCAiur.IxVM.Fidelity

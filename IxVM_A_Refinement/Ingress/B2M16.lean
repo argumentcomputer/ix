@@ -1,3 +1,4 @@
+import IxVM_A.Obs.B2M16
 import IxVM_A_Refinement.Ingress.B2M16Model
 import IxVM_A_Refinement.Ingress.Blake2b512
 import IxVM_A_Refinement.Ingress.AddressHash
@@ -437,8 +438,8 @@ theorem digest64_to_addr_spec {d : Digest64} {r : SourceValue F} {h h' : Heap F}
     List.getElem?_concat_length, rfl⟩
   rw [addrCell64_type]
 
-/-- **`B2M16::pack_digest`** packs the full 64-byte `B2M16` digest into sixteen
-little-endian `u32` Goldilocks fields matching `IxVM.Refinement.packDigest`. -/
+/-- **`B2M16::pack_digest`** packs all 64 bytes (`0..63`) of a 64-byte `B2M16` digest into
+sixteen little-endian `u32` Goldilocks fields matching `IxVM.Refinement.packDigest`. -/
 theorem b2m16_pack_digest_spec {d : Digest64} {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
     (ev : ObsFn W "B2M16::pack_digest" [digest64V d] h r h' cs) :

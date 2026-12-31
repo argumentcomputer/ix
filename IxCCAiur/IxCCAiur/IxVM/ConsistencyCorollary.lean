@@ -126,7 +126,7 @@ theorem verify_selfContained_semantic_VSet (hΩ : VSet.OmegaUniverses.{u})
       hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
     (hSC : ClaimBytesSelfContained p.claim) :
     @VerifySelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+      p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact verify_selfContained_semantic.{u + 1} VSet.{u} h hKind
     (claimStoreFrontier_eq_none_of_claimBytes hSC)
@@ -142,7 +142,7 @@ theorem verify_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hNoAdv : p.advice = [])
     (hRef : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
-      ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -170,7 +170,7 @@ theorem verify_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRef : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
-      ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -198,7 +198,7 @@ theorem verify_checkEnv_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hNoAdv : p.advice = [])
     (hRef : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
-      ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -229,7 +229,7 @@ theorem verify_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniverses.{u})
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRef : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
-      ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
     (hRoleHash : WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
@@ -262,11 +262,11 @@ theorem verify_binding_and_check_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUniver
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hRefB : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
-      ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15))
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
     (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hRefT : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
-      ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15))
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
@@ -316,11 +316,11 @@ theorem verify_binding_and_checkEnv_no_False_anyAdvice_VSet (hΩ : VSet.OmegaUni
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hRefB : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
-      ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15))
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
     (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hRefT : WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
-      ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩)
+      (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15))
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
@@ -420,9 +420,9 @@ theorem verify_binding_and_check_composed_VSet (hΩ : VSet.OmegaUniverses.{u})
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+      pB (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15) ∧
     @CheckSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
+      pT (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15) ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
@@ -465,9 +465,9 @@ theorem verify_binding_and_checkEnv_composed_VSet (hΩ : VSet.OmegaUniverses.{u}
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+      pB (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15) ∧
     @CheckEnvSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
+      pT (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15) ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
@@ -513,9 +513,9 @@ theorem verify_binding_and_eval_composed_VSet (hΩ : VSet.OmegaUniverses.{u})
     let pIn := parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest
     let pOut := parseAddr64 pIn.rest
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+      pB (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15) ∧
     @EvalSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
+      pT (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15) ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (envB envT : Env .anon)
         (hsem : EvalSound.EvalPairSemantic envT (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
@@ -1463,7 +1463,7 @@ theorem verify_check_v10_11_selfContained_semantic_VSet (hΩ : VSet.OmegaUnivers
             (parseClaimHeader p.claim).validator = 11)
     (hSC : ClaimBytesSelfContained p.claim) :
     @CheckEvalAssumedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ :=
+      p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   @verify_check_v10_11_selfContained_semantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
     p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 h hKind hVal hSC
 
@@ -1477,7 +1477,7 @@ theorem verify_checkEnv_v10_11_selfContained_semantic_VSet (hΩ : VSet.OmegaUniv
             (parseClaimHeader p.claim).validator = 11)
     (hSC : ClaimBytesSelfContained p.claim) :
     @CheckEnvEvalAssumedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ :=
+      p (IxCCAiur.IxVM.Wire.addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   @verify_checkEnv_v10_11_selfContained_semantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
     p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 h hKind hVal hSC
 
@@ -1578,9 +1578,9 @@ theorem verify_binding_and_check_composed_runHashed_VSet (hΩ : VSet.OmegaUniver
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+      pB (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15) ∧
     @CheckSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
+      pT (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15) ∧
     (GenuineRoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
@@ -1626,9 +1626,9 @@ theorem verify_binding_and_checkEnv_composed_runHashed_VSet (hΩ : VSet.OmegaUni
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     @BindingSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+      pB (IxCCAiur.IxVM.Wire.addr64OfWords16 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15) ∧
     @CheckEnvSelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
-      pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
+      pT (IxCCAiur.IxVM.Wire.addr64OfWords16 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15) ∧
     (GenuineRoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧

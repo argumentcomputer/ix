@@ -1795,6 +1795,34 @@ impl Proof {
 }
 
 // ============================================================================
+// Protocol v7 shard-range statements
+// ============================================================================
+
+/// Byte length of a Protocol `v7` (`Ext5` = 40 B) shard-range statement
+/// (`tag(1) || preamble_b2m16(64) || lo(8) || hi(8) || ext5(40)`).
+pub const V7_RANGE_STATEMENT_LEN: usize = 121;
+
+/// Encode a canonical 121-byte Protocol `v7` shard-range statement matching
+/// `AggregationV7::aggr_parse_range_v7` / `aggr_output_range_v7`.
+pub fn encode_v7_range_statement(
+  preamble_digest: &[u8; 64],
+  lo: u64,
+  hi: u64,
+  residual_ext5: [u64; 5],
+) -> Vec<u8> {
+  let mut out = Vec::with_capacity(V7_RANGE_STATEMENT_LEN);
+  out.push(0x52);
+  out.extend_from_slice(preamble_digest);
+  out.extend_from_slice(&lo.to_le_bytes());
+  out.extend_from_slice(&hi.to_le_bytes());
+  for limb in residual_ext5 {
+    out.extend_from_slice(&limb.to_le_bytes());
+  }
+  debug_assert_eq!(out.len(), V7_RANGE_STATEMENT_LEN);
+  out
+}
+
+// ============================================================================
 // Tests
 // ============================================================================
 

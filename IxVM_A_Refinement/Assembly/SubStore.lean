@@ -1089,8 +1089,7 @@ theorem good_subEnvRole_of_noCollision {V : IxVM.Refinement.View} {extra : List 
     Core.Good ⟨subEnvRole E₀ Keep supp roleBlobs, env, t, lim⟩ calls := by
   refine ⟨fun hcol => hnoCol ?_, hbound⟩
   rcases hcol with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
-    ⟨held, bytes, hsrc, hh, hne, hpk⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
   · refine Or.inl ⟨x, held, bytes, ?_, hh, hne, hblk⟩
     rcases hsrc with hpre | ⟨hmem, -⟩ | hh_held
     · rcases subEnvRole_preimage_to_view hload hsupp hblobs hpre with
@@ -1111,14 +1110,10 @@ theorem good_subEnvRole_of_noCollision {V : IxVM.Refinement.View} {extra : List 
     · exact Or.inr (Or.inr hh_held)
   · rcases hsrc with hpre | hh
     · rcases subEnvRole_preimage_to_view hload hsupp hblobs hpre with hv | ⟨hh', -⟩ | ⟨-, -, hne⟩
-      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inl hv, hpad⟩))
-      · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh', hpad⟩))
+      · exact Or.inr (Or.inr ⟨bytes, Or.inl hv, hpad⟩)
+      · exact Or.inr (Or.inr ⟨bytes, Or.inr hh', hpad⟩)
       · exact absurd rfl hne
-    · exact Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hpad⟩))
-  · refine Or.inr (Or.inr (Or.inr ⟨held, bytes, ?_, hh, hne, hpk⟩))
-    rcases hsrc with hmem | hh_held
-    · cases hmem
-    · exact Or.inr hh_held
+    · exact Or.inr (Or.inr ⟨bytes, Or.inr hh, hpad⟩)
 
 /-- **`Core.Good` on `coreEnvRole E₀ Keep supp roleBlobs pre`** from `RolePreludeInputs` and
 `¬ V.HashedCollision extra calls`. -/

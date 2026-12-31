@@ -577,7 +577,7 @@ theorem struct_block_member_addrs_step (c : ScopedCtx) {args : List (SourceValue
     have h1 : ms.toList[i]? = some (.indc ind) := by simpa using hi
     have h2 : (as.map ixAddr)[i]? = some (iprjAddr (ixAddr b) i) := by
       rw [hmap, List.getElem?_mapIdx, h1]
-      try rfl
+      rfl
     rw [List.getElem?_map] at h2
     cases ha : as[i]? with
     | none =>

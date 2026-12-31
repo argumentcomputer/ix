@@ -153,12 +153,8 @@ def View.HashedCollision (V : View) (extra : List ByteArray) (calls : List (Call
         ∃ i j : UInt64,
           image = Ixon.serConstant ⟨.cPrj ⟨i, j, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩) ∧
       image ≠ held ∧ Address.blake3Pure image = x) ∨
-  (∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
-    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
-  ∃ held bytes : ByteArray,
-    (held ∈ extra ∨ Hashed calls held) ∧
-    Hashed calls bytes ∧ bytes ≠ held ∧
-    packDigest (Address.blake3Pure bytes) = packDigest (Address.blake3Pure held)
+  ∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
+    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
 
 /-! ## What acceptance means -/
 

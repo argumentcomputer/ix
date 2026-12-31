@@ -57,7 +57,7 @@ theorem nativePartsAt?_block_eq {nPd nIdx : Nat} {block : List (ConstantInfo .an
   obtain ⟨caps₀, hblk, -⟩ := IxVM.Refinement.Typing.nativePartsAt?_inv h
   refine ⟨caps₀, p₀.ctors.map (fun c => (c.1, p₀.nP, c.2)), ?_, ?_⟩
   · rw [hblk, List.map_map]
-    try rfl
+    rfl
   · simp [List.map_map, Function.comp_def]
 
 /-- Extract constructor-key `NonAuxKey` from `nativePartsAt?` on a block of `NonAuxKey` members. -/

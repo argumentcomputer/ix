@@ -100,8 +100,8 @@ runs:
         # The same digest pins the CLI's own build passes (`FormalAiur.buildCompiledIxvmArtifact`).
         allowlist_blake3=$(jq -r .certified_bindings_allowlist_blake3 tools/ixvm-c.pin.json)
         root_address=$(jq -r .root_address tools/ixvm-c.pin.json)
-        if [[ ! "$allowlist_blake3" =~ ^[0-9a-f]{64}$ || ! "$root_address" =~ ^[0-9a-f]{64}$ ]]; then
-          echo "::error::tools/ixvm-c.pin.json lacks a 64-hex certified_bindings_allowlist_blake3 or root_address" >&2
+        if [[ ! "$allowlist_blake3" =~ ^[0-9a-f]{128}$ || ! "$root_address" =~ ^[0-9a-f]{128}$ ]]; then
+          echo "::error::tools/ixvm-c.pin.json lacks a 128-hex certified_bindings_allowlist_blake3 or root_address" >&2
           exit 1
         fi
         pgo_args=()

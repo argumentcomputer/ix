@@ -295,15 +295,9 @@ fun V extra calls =>
                           { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := Address.blake3Pure blk },
                             sharing := #[], refs := #[], univs := #[] }) ∧
                   image ≠ held ∧ Address.blake3Pure image = x) ∨
-      (∃ bytes,
-          (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
-            Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
-        ∃ held bytes,
-          (held ∈ extra ∨ IxVM.Refinement.Hashed calls held) ∧
-            IxVM.Refinement.Hashed calls bytes ∧
-              bytes ≠ held ∧
-                IxVM.Refinement.packDigest (Address.blake3Pure bytes) =
-                  IxVM.Refinement.packDigest (Address.blake3Pure held)
+      ∃ bytes,
+        (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
+          Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
 -/
 #guard_msgs in
 #print IxVM.Refinement.View.HashedCollision

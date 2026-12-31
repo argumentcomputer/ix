@@ -220,7 +220,7 @@ theorem iota_fire (c : ScopedCtx) (hc : ScopedCoreBase c) {d : Nat} {k : KKey}
       · simp only [Ix.Kernel.recFireComparands, hnest, List.map_map]
         apply List.map_congr_left
         intro p hp
-        try simp only [Function.comp_apply]
+        simp only [Function.comp_apply]
         have hsplit : (As.take mI).reverse =
             ((As.take mI).drop rP).reverse ++ ((As.take mI).take rP).reverse := by
           rw [← List.reverse_append, List.take_append_drop]

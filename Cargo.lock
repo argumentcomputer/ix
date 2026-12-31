@@ -3792,7 +3792,6 @@ dependencies = [
 name = "stark-verifier"
 version = "0.6.0"
 dependencies = [
- "aggregate-controller",
  "aiur",
  "bincode",
  "blake3",

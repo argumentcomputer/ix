@@ -315,7 +315,7 @@ theorem observations_of_deployed
         let allow := ofUInt8List blob.data.toList
         let ad := allowedDigest allow
         ∃ od t, BoundClaim idx root ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV
+          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV
             (children (select allow raw)) root d l ad t := by
   classical
   have pick (m : ByteNode) : ∃ ans : Option AggrStepWitness,

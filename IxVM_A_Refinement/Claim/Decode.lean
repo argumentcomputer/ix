@@ -358,7 +358,7 @@ theorem treeRoot_collision_or_eq {V : View} {extra : List ByteArray} {calls : Li
     | padding =>
       have hpad : treeRoot (.leaf a) = Ix.HostAdmission.Merkle.padding := hroot
       rw [hpad] at hpre hheld_hash
-      exact .inl (.inr (.inr (.inl ⟨_, .inl hpre, hheld_hash⟩)))
+      exact .inl (.inr (.inr ⟨_, .inl hpre, hheld_hash⟩))
     | node l' r' =>
       let img := ByteArray.mk #[1] ++ (treeRoot l').hash ++ (treeRoot r').hash
       have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
@@ -377,14 +377,14 @@ theorem treeRoot_collision_or_eq {V : View} {extra : List ByteArray} {calls : Li
       have himg_blk : Address.blake3Pure (ByteArray.mk #[0] ++ a'.hash) =
           Ix.HostAdmission.Merkle.padding := by
         simpa [treeRoot, Ix.HostAdmission.Merkle.leaf, Address.admissionHash_eq] using hroot.symm
-      exact .inl (.inr (.inr (.inl ⟨_, .inr himg_hash, himg_blk⟩)))
+      exact .inl (.inr (.inr ⟨_, .inr himg_hash, himg_blk⟩))
     | node l' r' =>
       let img := ByteArray.mk #[1] ++ (treeRoot l').hash ++ (treeRoot r').hash
       have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
       have himg_blk : Address.blake3Pure img = Ix.HostAdmission.Merkle.padding := by
         simpa [treeRoot, Ix.HostAdmission.Merkle.node, Address.admissionHash_eq, img] using
           hroot.symm
-      exact .inl (.inr (.inr (.inl ⟨_, .inr himg_hash, himg_blk⟩)))
+      exact .inl (.inr (.inr ⟨_, .inr himg_hash, himg_blk⟩))
   | node l r ihl ihr =>
     intro t' hsub hhashed hroot
     let held := ByteArray.mk #[1] ++ (treeRoot l).hash ++ (treeRoot r).hash
@@ -397,7 +397,7 @@ theorem treeRoot_collision_or_eq {V : View} {extra : List ByteArray} {calls : Li
     | padding =>
       have hpad : treeRoot (.node l r) = Ix.HostAdmission.Merkle.padding := hroot
       rw [hpad] at hpre hheld_hash
-      exact .inl (.inr (.inr (.inl ⟨_, .inl hpre, hheld_hash⟩)))
+      exact .inl (.inr (.inr ⟨_, .inl hpre, hheld_hash⟩))
     | leaf a' =>
       let img := ByteArray.mk #[0] ++ a'.hash
       have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
@@ -927,15 +927,14 @@ theorem verify_claim_decode_spec
   obtain rfl := matchPattern_wildcard_inv mt_eq1
   obtain ⟨hv_pd, rfl⟩ := Ingress.b2m16_pack_digest_spec ev_pd
   rw [hv_pd] at heq_pd
-  have hpk_eq : packDigest (Address.blake3Pure ⟨rawBytes.toArray⟩) =
-      packDigest (Address.blake3Pure bytes) := by
+  have haddr_eq : Address.blake3Pure ⟨rawBytes.toArray⟩ = Address.blake3Pure bytes := by
     have hp := digestValue_inj heq_pd
     rw [← hpack] at hp
-    exact hp
+    exact IxVM.Refinement.packDigest_inj (blake3Pure_hash_size _) (blake3Pure_hash_size _) hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inr (.inr (.inr ⟨bytes, ⟨rawBytes.toArray⟩,
-      .inl (by simp), hhashed_raw, heq_bytes, hpk_eq⟩)))
+    exact .inl (.inl ⟨Address.blake3Pure bytes, bytes, ⟨rawBytes.toArray⟩,
+      .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, haddr_eq⟩)
   -- No collision on the claim's bytes: `⟨rawBytes.toArray⟩ = bytes`
   rw [← heq_bytes] at hde
   -- Unpack `Claim.de ⟨rawBytes.toArray⟩ = .ok c`

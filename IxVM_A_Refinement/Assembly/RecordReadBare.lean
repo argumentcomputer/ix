@@ -309,7 +309,7 @@ private theorem projRecOwners_keys_any {md : Ix.Kernel.Mode}
         obtain ⟨⟨T, lps, tty, nP, nI, cs, isRec⟩, j⟩ := t
         simp only [bind, Option.bind, guard, pure] at hf
         repeat' first | (dsimp only at hf) | (split at hf) | (cases hf)
-        all_goals rfl
+        rfl
       rw [hk]
       have hm : t.1 ∈ types := by
         have hm : t.1 ∈ types.zipIdx.map Prod.fst := List.mem_map.mpr ⟨t, ht, rfl⟩

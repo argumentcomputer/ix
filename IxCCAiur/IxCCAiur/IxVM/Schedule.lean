@@ -70,6 +70,7 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Wire.skipAddrsN
   IxCCAiur.IxVM.Wire.skipAddr64Bytes
   IxCCAiur.IxVM.Wire.skipAddrs64N
+  IxCCAiur.IxVM.Wire.addr64OfWords16
   IxCCAiur.IxVM.Wire.parseOptAddrWords
   IxCCAiur.IxVM.Wire.parseOptAddr64
   IxCCAiur.IxVM.Wire.ioReadChannelWords

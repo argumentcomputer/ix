@@ -45,8 +45,9 @@ rejecting any unruled `@[extern]`, `implemented_by`, `unsafe`, `@[csimp]`, or
    `FieldLower`, `InlineFuse`, `PartialEval`). Admits **zero** `@[extern]`
    symbols (`Aiur.Trace.FFI`, `Aiur.Execution.FFI`, and `Blake3.Rust` are
    strictly outside its closure), **zero** `unsafe`, **zero** `implemented_by`,
-   **zero** project `@[csimp]` (only ambient standard-axiom-proved `Mathlib`
-   `@[csimp]`s on `Init` recursors/`SizeOf` helpers), and only the
+   only standard-axiom-proved `@[csimp]` fast-path equations (`IxCC.Fir.Shape`,
+   `IxCC.Fir.ShapeInfer`, plus ambient `Mathlib` `@[csimp]`s on `Init`
+   recursors/`SizeOf` helpers), and only the
    compiler-generated `deriving Repr` diagnostic formatters
    (`lowerTypedRulings.partialModules`: `IxCC.Key`, `IxCC.Shape.Basic`,
    `Aiur.Generic.AST`), matching `IxCCTests.Recheck.Audit`.
@@ -84,14 +85,15 @@ def verifyClaimRulings : Ix.Kernel.Audit.RuntimeRulings where
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
 
 /-- Runtime rulings for `IxCC.AiurBackend.Driver.lowerTyped`: zero `@[extern]`,
-zero `unsafe`, zero `implemented_by`, zero project `@[csimp]` (only ambient
-standard-axiom-proved `Mathlib` `compile_inductive` `@[csimp]`s on `Init`
-recursors/`SizeOf` helpers), zero `assumed` substitutions, and only the
-compiler-generated `deriving Repr` helpers on recursive AST/shape/key types
-used in error-diagnostic strings (`IxCC.Key`, `IxCC.Shape.Basic`,
-`Aiur.Generic.AST`). -/
+zero `unsafe`, zero `implemented_by`, only standard-axiom-proved `@[csimp]`
+fast-path equations (`IxCC.Fir.Shape.check_eq_fast`,
+`IxCC.Fir.ShapeInfer.flowsOkArr_eq_fast`, plus ambient `Mathlib`
+`compile_inductive` `@[csimp]`s on `Init` recursors/`SizeOf` helpers), zero
+`assumed` substitutions, and only the compiler-generated `deriving Repr`
+helpers on recursive AST/shape/key types used in error-diagnostic strings
+(`IxCC.Key`, `IxCC.Shape.Basic`, `Aiur.Generic.AST`). -/
 def lowerTypedRulings : Ix.Kernel.Audit.RuntimeRulings where
-  csimpModules := #[`Mathlib]
+  csimpModules := #[`Mathlib, `IxCC.Fir.Shape, `IxCC.Fir.ShapeInfer]
   partialModules := #[`IxCC.Key, `IxCC.Shape.Basic, `Aiur.Generic.AST]
 
 /-- First-order `Contains`/`Reveal` arms of `IxCCAiur.IxVM.verify`, audited under
@@ -197,7 +199,7 @@ run_cmd do
     IxCCAiur.IxVM.RuntimeAudit.verifyClaimRulings
 
 -- Typed `Fir → Formal Aiur` lowering driver: strictly `lowerTypedRulings`
--- (zero `@[extern]`, zero `unsafe`, zero `implemented_by`, zero `@[csimp]`).
+-- (zero `@[extern]`, zero `unsafe`, zero `implemented_by`, standard-axiom `@[csimp]`s only).
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith
     IxCCAiur.IxVM.RuntimeAudit.compilerDriverRoots

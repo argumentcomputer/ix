@@ -23,7 +23,7 @@ use multi_stark::{
   types::{
     ExtVal5, GoldilocksBlake2b512V7Config, GoldilocksBlake2b512V7ZkConfig,
     V7_EP1_COMMIT_PARAMS, V7_EP1_FRI_PARAMS, V7_INNER_COMMIT_PARAMS,
-    V7_INNER_FRI_PARAMS,
+    V7_INNER_FRI_PARAMS, V7_MAX_BATCH_SHARDS_FP5,
   },
   witness::{PreparedWitness, TraceSource},
 };
@@ -49,7 +49,7 @@ const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 /// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
 /// `Goldilocks^5` (`EXTENSION_DEGREE_V7 == 5`, `CDHZ25` cap harmonized to
 /// `<= 4,096` shards with `+2`-bit union bound: inner `q = 187` / `142`).
-const MAX_V7_BATCH_SHARDS: usize = 4_096;
+const MAX_V7_BATCH_SHARDS: usize = V7_MAX_BATCH_SHARDS_FP5;
 
 /// Worst-case Protocol `v7` / `v7-zk` Johnson list size across INNER (`L = 10`)
 /// and Endpoint 1 (`L = 14`), with `C(14, 2) = 91`.
@@ -1526,16 +1526,15 @@ pub struct V7Parameters {
 }
 
 impl V7Parameters {
-  /// Canonical Protocol `v7` inner-layer parameters (IxVM, Recursion,
-  /// Aggregation): `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
-  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
+  /// Retired binary profile for compatibility and negative admission tests.
+  /// Production callers use INNER_ARITY16_DEFAULT or INNER_HIGH_ARITY_DEFAULT.
   pub const INNER_DEFAULT: Self = Self {
     log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
     num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
     commit_proof_of_work_bits: V7_INNER_FRI_PARAMS.commit_proof_of_work_bits,
     query_proof_of_work_bits: V7_INNER_FRI_PARAMS.query_proof_of_work_bits,
-    max_log_arity: V7_INNER_FRI_PARAMS.max_log_arity,
-    log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
+    max_log_arity: 1,
+    log_final_poly_len: 0,
   };
 
   /// Contractive Protocol `v7` inner-layer 8-ary `CDHZ25` parameters:
@@ -1555,16 +1554,14 @@ impl V7Parameters {
   /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
   pub const INNER_ARITY16_DEFAULT: Self = Self {
     log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
-    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
-    max_log_arity: 4,
-    log_final_poly_len: 8,
+    num_queries: V7_INNER_FRI_PARAMS.num_queries,
+    commit_proof_of_work_bits: V7_INNER_FRI_PARAMS.commit_proof_of_work_bits,
+    query_proof_of_work_bits: V7_INNER_FRI_PARAMS.query_proof_of_work_bits,
+    max_log_arity: V7_INNER_FRI_PARAMS.max_log_arity,
+    log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
   };
 
-  /// Canonical Protocol `v7` inner-layer `log_blowup = 4` `CDHZ25` parameters:
-  /// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
-  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
+  /// Retired log-blowup-4 binary profile. Rejected by the release verifier.
   pub const INNER_LB4_DEFAULT: Self = Self {
     log_blowup: 4,
     num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,

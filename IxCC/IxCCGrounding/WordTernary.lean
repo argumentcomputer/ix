@@ -476,10 +476,10 @@ private theorem wordLog2_accel_of_eqn (M : Model V env) (hacc : NatAccel M) (hN 
     by_cases h2 : 2 ≤ n
     · have hlt : n / 2 < n := Nat.div_lt_self (by omega) (by omega)
       simp only [h2, decide_true, ↓reduceIte, branchT, ih (n / 2) hlt]
-      rw [hlog, if_pos h2]
+      rw [hlog, ite_eq_left h2]
       rfl
     · simp only [h2, decide_false, Bool.false_eq_true, ↓reduceIte]
-      rw [hlog, if_neg h2]
+      rw [hlog, ite_eq_right h2]
 
 /-- **Model acceleration for a `.clz64` statement-word entry.** -/
 theorem wordAccelClz_of_eqns (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env)

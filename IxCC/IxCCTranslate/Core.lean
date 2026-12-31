@@ -194,7 +194,7 @@ theorem Ev.letE {nd : Bool} {lm : Ixon.V3.LetMode} {r : Rel} {ty v body : Term}
   obtain ⟨k1, xv, he, hx⟩ := hv
   obtain ⟨k2, w, heb, hw⟩ := hb (.val xv) (SlotQ.of_val hx)
   refine ⟨k1 + k2, w, ?_, hw⟩
-  rw [eval_letE, hr, if_neg Bool.false_ne_true]
+  rw [eval_letE, hr, ite_eq_right Bool.false_ne_true]
   exact bind_ok_of (eval_ok_mono (by omega) he) (eval_ok_mono (by omega) heb)
 
 /-- An irrelevant `let`: binds `irr` without evaluating `v`. -/
@@ -204,7 +204,7 @@ theorem Ev.letE_irr {nd : Bool} {lm : Ixon.V3.LetMode} {r : Rel} {ty v body : Te
     Ev P ls ρ (.letE nd lm r ty v body) q := by
   obtain ⟨k, w, heb, hw⟩ := hb (.val (.irr (some v) ρ ls)) (SlotQ.any _)
   refine ⟨k, w, ?_, hw⟩
-  rw [eval_letE, hr, if_pos rfl]
+  rw [eval_letE, hr, ite_eq_left rfl]
   exact heb
 
 /-- β on a closure. -/
@@ -213,7 +213,7 @@ theorem AppQ.clo {b : Binder} {d body : Term} {ρ' : Env} {ls' : Levels} {s : Sl
     (h : Ev P ls' (s :: ρ') body q) : AppQ P (.clo b d body ρ' ls') s q := by
   obtain ⟨k, w, he, hq⟩ := h
   refine ⟨k + 1, w, ?_, hq⟩
-  rw [apply_clo, if_pos hb]
+  rw [apply_clo, ite_eq_left hb]
   exact he
 
 end
@@ -318,7 +318,7 @@ theorem FunQ.of_body {P : Program} {ls : Levels} {q : Value → Prop} {inner : T
         simp only [BodyOK] at hb
         obtain ⟨k, fv, he, hf⟩ := FunQ.of_body qs t' (s :: ρ) hp (hb s hs)
         refine ⟨k + 1, fv, ?_, hf⟩
-        rw [apply_clo, if_pos hbeta]
+        rw [apply_clo, ite_eq_left hbeta]
         exact he
       · cases hp
     | _ => simp [peelBeta] at hp
@@ -446,24 +446,24 @@ variable {P : Program}
 theorem headValue_pos {k : Nat} {ls : Levels} {h : Head} (hpos : 0 < P.headArity h) :
     headValue P k ls h = .ok (.pap h ls []) := by
   have hne : ¬ ((P.headArity h == 0) = true) := by rw [beq_iff_eq]; omega
-  rw [headValue_eq, if_neg hne]
+  rw [headValue_eq, ite_eq_right hne]
 
 theorem headValue_zero {k : Nat} {ls : Levels} {h : Head} (hz : P.headArity h = 0) :
     headValue P k ls h = fire P k h ls [] := by
   have he : (P.headArity h == 0) = true := by rw [beq_iff_eq]; exact hz
-  rw [headValue_eq, if_pos he]
+  rw [headValue_eq, ite_eq_left he]
 
 theorem apply_pap_more {k : Nat} {h : Head} {ls : Levels} {args : List Slot} {s : Slot}
     (hlt : (args ++ [s]).length < P.headArity h) :
     apply P k (.pap h ls args) s = .ok (.pap h ls (args ++ [s])) := by
   have hne : ¬ (((args ++ [s]).length == P.headArity h) = true) := by rw [beq_iff_eq]; omega
-  rw [apply_pap, if_neg hne, if_pos hlt]
+  rw [apply_pap, ite_eq_right hne, ite_eq_left hlt]
 
 theorem apply_pap_fire {k : Nat} {h : Head} {ls : Levels} {args : List Slot} {s : Slot}
     (heq : (args ++ [s]).length = P.headArity h) :
     apply P k (.pap h ls args) s = fire P k h ls (args ++ [s]) := by
   have he : ((args ++ [s]).length == P.headArity h) = true := by rw [beq_iff_eq]; exact heq
-  rw [apply_pap, if_pos he]
+  rw [apply_pap, ite_eq_left he]
 
 /-- A head of positive arity as a constant. -/
 theorem EvC.pap {ls : Levels} {c : CId} {h : Head}
@@ -1161,7 +1161,7 @@ theorem FunS.of_body {P : Program} {ls : Levels} {q : Value → Prop} {inner : T
         simp only [BodyS] at hb
         obtain ⟨k, fv, he, hf⟩ := FunS.of_body Ss t' (s :: ρ) hp (hb s hs)
         refine ⟨k + 1, fv, ?_, hf⟩
-        rw [apply_clo, if_pos hbeta]
+        rw [apply_clo, ite_eq_left hbeta]
         exact he
       · cases hp
     | _ => simp [peelBeta] at hp
@@ -1521,11 +1521,11 @@ theorem eval2_shiftRight (a b : Nat) :
   show PrimResult.nat (if a.log2 < b then 0 else a / 2 ^ b) = .nat (a >>> b)
   rw [Nat.shiftRight_eq_div_pow]
   by_cases h : a.log2 < b
-  · rw [if_pos h]
+  · rw [ite_eq_left h]
     by_cases ha : a = 0
     · subst ha; simp
     · rw [Nat.div_eq_of_lt ((Nat.log2_lt ha).mp h)]
-  · rw [if_neg h]
+  · rw [ite_eq_right h]
 
 theorem eval2_ble (a b : Nat) : PrimOp.eval2 .ble a b = .bool (Nat.ble a b) := by
   have h : decide (a ≤ b) = Nat.ble a b := by

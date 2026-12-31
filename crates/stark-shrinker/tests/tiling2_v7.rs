@@ -1193,3 +1193,89 @@ fn fail_closed_security_guards_and_hop3_ram_caps() {
   assert!(err.contains("n_circ"), "unexpected error: {err}");
   assert!(!overflow_stats.fits_hop3_ram_layout());
 }
+
+#[test]
+fn v7_claim_digest_64_framing_kats_and_whir_parity() {
+  use whir_prover::field_ext5::Val as WhirVal;
+
+  let to_hex = |bs: &[u8; 64]| -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(128);
+    for &b in bs {
+      out.push(HEX[(b >> 4) as usize] as char);
+      out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+  };
+
+  let c_12_3 = vec![
+    vec![Val::from_u64(1), Val::from_u64(2)],
+    vec![Val::from_u64(3)],
+  ];
+  let c_1_23 = vec![
+    vec![Val::from_u64(1)],
+    vec![Val::from_u64(2), Val::from_u64(3)],
+  ];
+  let c_123 = vec![vec![Val::from_u64(1), Val::from_u64(2), Val::from_u64(3)]];
+
+  let d_12_3 = v7_claim_digest_64(&c_12_3);
+  let d_1_23 = v7_claim_digest_64(&c_1_23);
+  let d_123 = v7_claim_digest_64(&c_123);
+
+  assert_eq!(
+    to_hex(&d_12_3),
+    "9c27d5570463fa99eb3090525c72b09fb5d706d57d2adc6ee8965cebaa47cd4d\
+     8abc4ca019b44b899c491e3efcba33bc5a19863a369376b9d4f7822aef4ab275"
+  );
+  assert_eq!(
+    to_hex(&d_1_23),
+    "acba5c4b33242babc1015f7f212dc17a7c3cd5285d8bb3cbda85d26e319c75cf\
+     39e56d548d663e466b9135e3db50b2997fa211d33a9acde8072763f003c4c211"
+  );
+
+  // Splice and empty-row boundary separation.
+  assert_ne!(d_12_3, d_1_23);
+  assert_ne!(d_12_3, d_123);
+  assert_ne!(d_1_23, d_123);
+  assert_ne!(v7_claim_digest_64(&[]), v7_claim_digest_64(&[vec![]]));
+
+  // Exact byte-for-byte parity with `whir_prover` framed claim helpers.
+  let w_12_3 = vec![
+    vec![WhirVal::from_u64(1), WhirVal::from_u64(2)],
+    vec![WhirVal::from_u64(3)],
+  ];
+  let w_1_23 = vec![
+    vec![WhirVal::from_u64(1)],
+    vec![WhirVal::from_u64(2), WhirVal::from_u64(3)],
+  ];
+  let w_row_123 = [
+    WhirVal::from_u64(1),
+    WhirVal::from_u64(2),
+    WhirVal::from_u64(3),
+  ];
+  assert_eq!(
+    encode_v7_claims_bytes(&c_12_3),
+    whir_prover::encode_v7_claims_bytes(&w_12_3)
+  );
+  assert_eq!(
+    d_12_3,
+    digest64_to_bytes(&whir_prover::v7_claim_digest_64_from_claims(&w_12_3))
+  );
+  assert_eq!(
+    d_1_23,
+    digest64_to_bytes(&whir_prover::v7_claim_digest_64_from_claims(&w_1_23))
+  );
+  assert_eq!(
+    d_123,
+    digest64_to_bytes(&whir_prover::v7_claim_digest_64_from_row(&w_row_123))
+  );
+  assert_eq!(
+    stark_shrinker::v7::hash_publics_v7(&c_123[0]),
+    d_123
+  );
+
+  // Domain separation from `Blake2bDomain::V7VerifyingKey`.
+  let framed = encode_v7_claims_bytes(&c_12_3);
+  assert_eq!(d_12_3, Blake2bDomain::V7Claim.hash_bytes(&framed));
+  assert_ne!(d_12_3, Blake2bDomain::V7VerifyingKey.hash_bytes(&framed));
+}

@@ -1979,7 +1979,7 @@ mod tests {
             dest: 32,
             operator: Binary::Add,
             left: 0,
-            right: 8,
+            right: 16,
           },
           Instruction::Binary {
             dest: 33,
@@ -2002,7 +2002,7 @@ mod tests {
     };
     let c1 = Polynomial::Sub(Box::new([
       Polynomial::Var(32),
-      Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(8)])),
+      Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(16)])),
     ]));
     let c2 = Polynomial::Sub(Box::new([
       Polynomial::Var(33),
@@ -2036,7 +2036,7 @@ mod tests {
               dest: vec![32],
               values: vec![Polynomial::Add(Box::new([
                 Polynomial::Var(0),
-                Polynomial::Var(8),
+                Polynomial::Var(16),
               ]))],
             },
           },

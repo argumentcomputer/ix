@@ -92,9 +92,7 @@ pub fn allowed_blob(
 /// The version of the aggregate cache-key layout.
 pub const CACHE_VERSION: u64 = 3;
 
-/// Byte length of a Protocol `v7` (`Ext5` = 40 B) shard-range statement
-/// (`tag(1) || preamble_b2m16(64) || lo(8) || hi(8) || ext5(40)`).
-pub const V7_RANGE_STATEMENT_LEN: usize = 121;
+pub use ixon::proof::{V7_RANGE_STATEMENT_LEN, encode_v7_range_statement};
 
 /// Domain-separated cache-key FRI parameter encoding for Protocol `v7`
 /// (`MultiStark::ix_aggr_v7`), distinct from Protocol `v6` so cache entries
@@ -121,26 +119,6 @@ pub fn v7_fri_parameter_bytes(
   ] {
     out.extend_from_slice(&(v as u64).to_le_bytes());
   }
-  out
-}
-
-/// Encode a canonical 121-byte Protocol `v7` shard-range statement matching
-/// `AggregationV7::aggr_parse_range_v7` / `aggr_output_range_v7`.
-pub fn encode_v7_range_statement(
-  preamble_digest: &[u8; 64],
-  lo: u64,
-  hi: u64,
-  residual_ext5: [u64; 5],
-) -> Vec<u8> {
-  let mut out = Vec::with_capacity(V7_RANGE_STATEMENT_LEN);
-  out.push(0x52);
-  out.extend_from_slice(preamble_digest);
-  out.extend_from_slice(&lo.to_le_bytes());
-  out.extend_from_slice(&hi.to_le_bytes());
-  for limb in residual_ext5 {
-    out.extend_from_slice(&limb.to_le_bytes());
-  }
-  debug_assert_eq!(out.len(), V7_RANGE_STATEMENT_LEN);
   out
 }
 

@@ -246,10 +246,10 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
       | some sys => Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys
           (Ix.Cert.MultiStark.FixedTables.fixedTrace sys fixedSrc.fixedTables)
       | none => false),
-    (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == 1710),
+    (s!"hCount: 1706 inlined functions (got {fnCount})", fnCount == 1706),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == 5),
-    (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
-      rom == 29295387810463744),
+    (s!"hRom: effectiveRomDepthBound = 29279994647674880 (got {rom})",
+      rom == 29279994647674880),
     ("hbl, hqn, hqpow: logBlowup 2, numQueries ≥ 128, queryPowBits 20",
       key.params.logBlowup == 2 && decide (128 ≤ key.params.numQueries) &&
         key.params.queryPowBits == 20) ]
@@ -265,7 +265,7 @@ def ok (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedL
     (pins : Pins) : Bool :=
   allHold (checks ci fr l pc ex key pins)
 
-/-! ## Live Ix 0.6 Pure Protocol `v7` + 128-Hex `B2M16` + 40-Chip Vectorized Link Gate -/
+/-! ## Live Ix 0.6 Pure Protocol `v7` + 128-Hex `B2M16` + 41-Chip Vectorized Link Gate -/
 
 /-- Lowercase hexadecimal character predicate. -/
 def isLowerHexChar (c : Char) : Bool :=
@@ -338,9 +338,9 @@ def v7QueryPowBits : Nat := 28
 def v7ExtDegree : Nat := Ix.Cert.V7.ExtDegree.fp5.degree
 
 /-- Live Ix 0.6 `ixvm-c` pin dimensions matching `tools/ixvm-c.pin.json`. -/
-def v7InlinedFnCount : Nat := 1710
+def v7InlinedFnCount : Nat := 1706
 def v7MaxExpandDepth : Nat := 5
-def v7VectorizedCount : Nat := 40
+def v7VectorizedCount : Nat := 41
 def v7AllowlistCount : Nat := 29
 
 /-- Exact `parameters` header line pinned in `tools/formal-aiur.keys`. -/
@@ -396,7 +396,7 @@ def checkV7FriParams (fri : Cryptix.CertiFRI.FriParams) : Bool :=
   fri.queryPowBits == v7QueryPowBits &&
   fri.commitPowBits == 0
 
-/-- Check all live Ix 0.6 Pure Protocol `v7`, 128-hex `B2M16`, and 40-chip vectorization pin
+/-- Check all live Ix 0.6 Pure Protocol `v7`, 128-hex `B2M16`, and 41-chip vectorization pin
 metadata fields against `tools/ixvm-c.pin.json` and `tools/formal-aiur.keys`. -/
 def checkPinV7B2M16Metadata (pin : Lean.Json) (keysText : String) : Bool :=
   let rootHex? := (pin.getObjValAs? String "root_address").toOption
@@ -415,7 +415,7 @@ def checkPinV7B2M16Metadata (pin : Lean.Json) (keysText : String) : Bool :=
   (pin.getObjValAs? Nat "max_expand_depth").toOption == some v7MaxExpandDepth &&
   (pin.getObjValAs? Nat "ptr_slope").toOption == some 1 &&
   (pin.getObjValAs? Nat "ptr_slack").toOption == some 54 &&
-  (pin.getObjValAs? Nat "rom_depth").toOption == some 29295387810463744 &&
+  (pin.getObjValAs? Nat "rom_depth").toOption == some 29279994647674880 &&
   (pin.getObjValAs? Nat "fuel_erase_min").toOption == some fuelEraseMin &&
   (pin.getObjValAs? Bool "const_fold").toOption == some true &&
   (pin.getObjValAs? Bool "inline_fuse").toOption == some true &&
@@ -445,7 +445,7 @@ def checkV7KeyPin (vkV7Bytes : ByteArray) (keysText : String)
   | some k => checkV7KeyDecodedPin vkV7Bytes k keysText progName
   | none => false
 
-/-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip horizontally vectorized
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 41-chip horizontally vectorized
 link-gate checks:** validates every compiler, allowlist, 29-binding `B2M16`, `VectorizedPlan`,
 pin-metadata, 128-hex digest, and Pure `v7` `decodeV7Key` (`lb=3, mla=4, lfp=8, q≥187, qpow=28`,
 `pinningOkV7`, `admissibleHeightOkV7`, `v7MaxLogDegree`, dual `ixvm-c` / `ixvm-c-vk64` B2M16
@@ -498,9 +498,9 @@ def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.
       rootAddr?.isSome && strictDrv),
     ("hLinked29: checkLinkedB2M16_29 (29 live B2M16 bindings, zero blake3.*)",
       StreamBindings.checkLinkedB2M16_29 fr.levels.src l),
-    (s!"hVectorized: VectorizedPlan.checkValidLanesCapped & 40 vectorized chips (got {vcert.entries.length})",
+    (s!"hVectorized: VectorizedPlan.checkValidLanesCapped & {v7VectorizedCount} vectorized chips (got {vcert.entries.length})",
       vcert.vplan.checkValidLanesCapped && vcert.entries.length == v7VectorizedCount),
-    ("hPinV7Meta: pin Pure v7 + 128-hex B2M16 + vectorized=true/40 + 1710 fns + keys parameters v7",
+    ("hPinV7Meta: pin Pure v7 + 128-hex B2M16 + vectorized=true/41 + 1706 fns + keys parameters v7",
       checkPinV7B2M16Metadata pin pins.keysText),
     (s!"hPtrSlope: activePtrEqSlope = 1 (got {ptrSlope})", ptrSlope == 1),
     (s!"hPtrSlack: activePtrEqSlack = 54 (got {ptrSlack})", ptrSlack == 54),
@@ -514,16 +514,16 @@ def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.
     ("hroot: rootChecksFields16B",
       IxCCAiur.IxVM.CompiledChain.rootChecksFields16B vcert.base
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
-    (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
+    (s!"hCount: 1706 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),
-    (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
-      rom == 29295387810463744),
+    (s!"hRom: effectiveRomDepthBound = 29279994647674880 (got {rom})",
+      rom == 29279994647674880),
     ("hV7Key: decodeV7Key + CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + pinningOkV7 + v7MaxLogDegree + ixvm-c & ixvm-c-vk64 B2M16 match",
       match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
       | some k => checkV7KeyDecodedPin vkV7Bytes k pins.keysText "ixvm-c"
       | none => false) ]
 
-/-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip vectorized gate verdict.** -/
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 41-chip vectorized gate verdict.** -/
 def shippedV7LinkGate (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (vcert : Ix.Cert.ProgramBridge.CompiledVectorizedCertOf l.prepared.environment.source l.entry id)
@@ -580,7 +580,7 @@ def v7LinkMetadataChecks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front)
       rootAddr?.isSome && strictDrv),
     ("hLinked29: checkLinkedB2M16_29 (29 live B2M16 bindings, zero blake3.*)",
       StreamBindings.checkLinkedB2M16_29 fr.levels.src l),
-    ("hPinV7Meta: pin Pure v7 + 128-hex B2M16 + vectorized=true/40 + 1710 fns + keys parameters v7",
+    ("hPinV7Meta: pin Pure v7 + 128-hex B2M16 + vectorized=true/41 + 1706 fns + keys parameters v7",
       checkPinV7B2M16Metadata pin pins.keysText),
     (s!"hPtrSlope: activePtrEqSlope = 1 (got {ptrSlope})", ptrSlope == 1),
     (s!"hPtrSlack: activePtrEqSlack = 54 (got {ptrSlack})", ptrSlack == 54),
@@ -594,10 +594,10 @@ def v7LinkMetadataChecks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front)
     ("hroot: rootChecksFields16B",
       IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
-    (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
+    (s!"hCount: 1706 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),
-    (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
-      rom == 29295387810463744) ]
+    (s!"hRom: effectiveRomDepthBound = 29279994647674880 (got {rom})",
+      rom == 29279994647674880) ]
 
 def okV7Metadata (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}

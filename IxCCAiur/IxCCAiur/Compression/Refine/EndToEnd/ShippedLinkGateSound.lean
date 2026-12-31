@@ -151,12 +151,12 @@ theorem hyps_of_ok
       fixedTraceOk sys
         (FixedTables.fixedTrace sys
           (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true ∧
-      pc.cert.compiled.inlined.program.functions.length = 1710 ∧
+      pc.cert.compiled.inlined.program.functions.length = 1706 ∧
       pc.cert.compiled.inlined.maxExpandDepth = 5 ∧
       activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
       activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
       effectiveRomDepthBound pc.cert.compiled.system
-        pc.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 ∧
+        pc.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 ∧
       key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
       key.params.queryPowBits = 20 := by
   obtain ⟨_hNoTmp, _hAlDigest, _hAlSched, _hAlFront, _hFuelErase, hStrict, _hStrictDrv, hLinked,
@@ -370,7 +370,7 @@ theorem shipped_link_gate_two_run
       hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hb hex hk hsys hdec hkey hbase hplain
       hfixed hroot hpin hT hCount hExpand hFuel rfl hPtrSlope hPtrSlack hRom hbl hqn hqpow s₀⟩
 
-/-! ## Section 4b: IX-19 Content-Fidelity Upgrade & Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 40-Chip Vectorized Gate Soundness -/
+/-! ## Section 4b: IX-19 Content-Fidelity Upgrade & Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 41-Chip Vectorized Gate Soundness -/
 
 /-- **IX-19 Content-Fidelity Upgrade of `shipped_link_gate_single_run`:**
 upgrades `IxVMVSetFullLeafConclusion hΩ d` to `IxVMVSetFullFidelityLeafConclusion hΩ d`
@@ -475,7 +475,7 @@ theorem meetsCdhz25Floor_of_checkV7FriParams {fri : Cryptix.CertiFRI.FriParams}
     simp [hlb, hmla, hlfp, hq, hqpow, hcpow]
   exact ⟨hcdhz, hfri, hlb, hmla, hlfp, hq, hqpow, hcpow⟩
 
-/-- **Unpack every live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip horizontally
+/-- **Unpack every live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 41-chip horizontally
 vectorized guard from `ShippedLinkGate.shippedV7LinkGate = true`, including BOTH exact 64-byte
 `B2M16` verifying-key pin equalities (`ixvm-c` = `b2m16Pure vkV7Bytes` AND `ixvm-c-vk64` =
 `k.vkDigest64.toBytes`).** -/
@@ -495,15 +495,15 @@ theorem v7Hyps_of_shippedV7LinkGate
     l.boundFunIds.length = 29 ∧
     vcert.vplan.checkValidLanesCapped = true ∧
     vcert.vplan.checkValid = true ∧
-    vcert.entries.length = 40 ∧
+    vcert.entries.length = 41 ∧
     IxCC.AiurBackend.ShippedLinkGate.checkPinV7B2M16Metadata pins.pin pins.keysText = true ∧
     rootChecksFields16B vcert.base (callableIndexFast (certBytecodeOf vcert.base ex)) 0 = true ∧
-    vcert.base.compiled.inlined.program.functions.length = 1710 ∧
+    vcert.base.compiled.inlined.program.functions.length = 1706 ∧
     vcert.base.compiled.inlined.maxExpandDepth = 5 ∧
     activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
     activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
     effectiveRomDepthBound vcert.base.compiled.system
-      vcert.base.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 ∧
+      vcert.base.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 ∧
     ∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
       Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
       IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries ∧
@@ -533,7 +533,7 @@ theorem v7Hyps_of_shippedV7LinkGate
   have hNoTmpEq : fr.origRootCount = none := Option.isNone_iff_eq_none.mp hNoTmp
   have hBound29 := (IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29_sound hLinked29).1
   rw [Bool.and_eq_true] at hVec
-  have hV40 : vcert.entries.length = 40 := eq_of_beq hVec.2
+  have hV41 : vcert.entries.length = 41 := eq_of_beq hVec.2
   cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
   | none => rw [hdk] at hV7Key; exact nomatch hV7Key
   | some k =>
@@ -544,12 +544,12 @@ theorem v7Hyps_of_shippedV7LinkGate
     have hNumQ : IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries := by
       simp [IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries, hdk]
     exact ⟨hNoTmpEq, eq_of_beq hAlCount, hStrict, hLinked29, hBound29,
-      vcert.validLanesCapped, vcert.valid, hV40, hPinMeta, hroot,
+      vcert.validLanesCapped, vcert.valid, hV41, hPinMeta, hroot,
       eq_of_beq hCount, eq_of_beq hExpand, eq_of_beq hSlope, eq_of_beq hSlack, eq_of_beq hRom,
       k, rfl, hNumQ, hFri, hCdhzV7, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
       hMaxDegEq, hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩
 
-/-- **Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 40-Chip Horizontally Vectorized Gate
+/-- **Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 41-Chip Horizontally Vectorized Gate
 Soundness Capstone (`shippedV7LinkGate_sound`):**
 Wires `ShippedLinkGate.shippedV7LinkGate = true` directly to:
 1. `V7PureVerifier.decodeV7Key` + `Ix.Cert.V7.meetsCdhz25Floor` (`CDHZ25` floor at `lb=3, mla=4,
@@ -558,7 +558,7 @@ Wires `ShippedLinkGate.shippedV7LinkGate = true` directly to:
    (`187 ≤ k.sys.fri.numQueries`) and BOTH exact 64-byte `B2M16` verifying-key pin equalities
    (`ixvm-c` = `b2m16Pure vkV7Bytes` AND `ixvm-c-vk64` = `k.vkDigest64.toBytes`),
 2. `StreamBindings.checkLinkedB2M16_29_sound` (29 live `B2M16` bindings including `b2m16.compress64` & `ixvm.bytes.pack16_mod`, zero `blake3.*`, `BytesPrimWorld`/`KernelPrimWorld`/`CodecPrimWorld`),
-3. `Aiur.Trace.exportTraceSectionWithVectorize_safety` (certified vectorized trace export at 40 horizontally vectorized chips, `VectorizedPlan.checkValidLanesCapped`), and
+3. `Aiur.Trace.exportTraceSectionWithVectorize_safety` (certified vectorized trace export at 41 horizontally vectorized chips, `VectorizedPlan.checkValidLanesCapped`), and
 4. `Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo` +
    `lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod` +
    `CompiledChain.evalFnBoundedCells_of_vectorizedCheckMemo` → `IxVMVSetFullFidelityLeafConclusion hΩ d8`
@@ -617,7 +617,7 @@ theorem shippedV7LinkGate_sound
     (hctxEmpty : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
       (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ()) :
     l.boundFunIds.length = 29 ∧
-    vcert.entries.length = 40 ∧
+    vcert.entries.length = 41 ∧
     vcert.vplan.checkValidLanesCapped = true ∧
     (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
       Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
@@ -638,7 +638,7 @@ theorem shippedV7LinkGate_sound
       (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).Valid ∧
     Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d8 := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  obtain ⟨_, _, _, _, hBound29, hLanes, hValid, hV40, _, _, _, _, _, _, _,
+  obtain ⟨_, _, _, _, hBound29, hLanes, hValid, hV41, _, _, _, _, _, _, _,
     k, hdk, hNumQ, _, hCdhz, _, hlb3, hmla4, hlfp8, hq187, hqpow28, _, _, hMaxDeg25,
     hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩ :=
     v7Hyps_of_shippedV7LinkGate hOk
@@ -674,7 +674,7 @@ theorem shippedV7LinkGate_sound
   have hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8 :=
     ixvmCompiledConclusion_of_verify_eq_one Ix.Kernel.VSet.{u} hOkP hv
-  exact ⟨hBound29, hV40, hLanes,
+  exact ⟨hBound29, hV41, hLanes,
     ⟨k, hdk, hNumQ, hCdhz, hlb3, hmla4, hlfp8, hq187, hqpow28, hMaxDeg25,
       hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩,
     hromValid,
@@ -683,7 +683,7 @@ theorem shippedV7LinkGate_sound
 /-- **Vectorized Trace-Export Safety Composition for `shippedV7LinkGate`:**
 Composes `v7Hyps_of_shippedV7LinkGate` with `Aiur.Trace.exportTraceSectionWithVectorize_safety`
 so any exported vectorized trace section accompanying a passing `shippedV7LinkGate` verdict yields
-both the live 29-binding `B2M16` / 40-vectorized-chip / Pure `v7` key facts (including BOTH exact
+both the live 29-binding `B2M16` / 41-vectorized-chip / Pure `v7` key facts (including BOTH exact
 `ixvm-c` = `b2m16Pure vkV7Bytes` and `ixvm-c-vk64` = `k.vkDigest64.toBytes` digest equalities and
 `187 ≤ k.sys.fri.numQueries`) and the certified `Grouping.checkPlanCertificate`, `exportSafetyOk`,
 and `VectorizedPlan.checkValidLanesCapped` + `vectorizedPlanWireLimitsOk` safety witness. -/
@@ -711,7 +711,7 @@ theorem shippedV7LinkGate_exportTraceSectionWithVectorize_sound
       physical original cfg measures bytecode groups vectorize autoVectorize rowCounts replays
       blowup? extDegree? = .ok (trace, decisions)) :
     l.boundFunIds.length = 29 ∧
-    vcert.entries.length = 40 ∧
+    vcert.entries.length = 41 ∧
     vcert.vplan.checkValidLanesCapped = true ∧
     (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
       Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
@@ -747,11 +747,11 @@ theorem shippedV7LinkGate_exportTraceSectionWithVectorize_sound
          Aiur.Trace.vectorizedPlanWireLimitsOk
            (fun nm => (Aiur.Trace.buildCallableLookup bytecode).2.1[nm]?.getD 0) vp
            wp.1 wp.2 = true)) := by
-  obtain ⟨_, _, _, _, hBound29, hLanes, _, hV40, _, _, _, _, _, _, _,
+  obtain ⟨_, _, _, _, hBound29, hLanes, _, hV41, _, _, _, _, _, _, _,
     k, hdk, hNumQ, _, hCdhz, _, _, _, _, hq187, _, _, _, hMaxDeg25,
     hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩ :=
     v7Hyps_of_shippedV7LinkGate hOk
-  exact ⟨hBound29, hV40, hLanes,
+  exact ⟨hBound29, hV41, hLanes,
     ⟨k, hdk, hNumQ, hCdhz, hq187, hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩,
     Aiur.Trace.exportTraceSectionWithVectorize_safety hExport⟩
 

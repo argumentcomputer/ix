@@ -198,19 +198,19 @@ theorem recPositivity_ne_ordinary_of_mentions {T : KKey} {lps : List LevelParam}
   | .fvar idx ty, k, hmen => by
     unfold Ix.Kernel.recPositivity
     simp only [hmen, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    (try split) <;> (try split) <;> (try split) <;> (try split) <;> decide
+    split <;> split <;> (try split) <;> (try split) <;> decide
   | .const nm us, k, hmen => by
     unfold Ix.Kernel.recPositivity
     simp only [hmen, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    (try split) <;> (try split) <;> (try split) <;> (try split) <;> decide
+    split <;> split <;> (try split) <;> (try split) <;> decide
   | .app a b, k, hmen => by
     unfold Ix.Kernel.recPositivity
     simp only [hmen, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    (try split) <;> (try split) <;> (try split) <;> (try split) <;> decide
+    split <;> split <;> (try split) <;> (try split) <;> decide
   | .lam _ _ _, k, hmen | .letE _ _ _ _, k, hmen | .proj _ _ _, k, hmen => by
     unfold Ix.Kernel.recPositivity
     simp only [hmen, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    (try split) <;> (try split) <;> (try split) <;> (try split) <;> decide
+    split <;> split <;> (try split) <;> (try split) <;> decide
 
 theorem recFieldKind_rec_or_refl_iff_mentions {T : KKey} {lps : List LevelParam}
     {nP nIdx i : Nat} {dom : KExpr}

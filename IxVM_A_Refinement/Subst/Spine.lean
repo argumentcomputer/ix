@@ -366,7 +366,7 @@ theorem exprHasLevelParam_tm {κ : _root_.Address → KKey} {Γ : Nat → KExpr}
 termination_by cs.length
 decreasing_by
   all_goals
-    try subst hc
+    subst hc
     try subst hcb
     try subst hcl
     simp only [List.length_cons, List.length_append]

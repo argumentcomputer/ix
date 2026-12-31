@@ -2974,10 +2974,10 @@ theorem relV_foValExtR_denotes {M : Model V env} (hL : LawsCore M)
       hRelVs hXsMem (hTD ρ)
       (fun ρ' => by
         have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
-        rwa [hLF.kNil] at h ⊢)
+        rw [hLF.kNil] at h ⊢ <;> assumption)
       (fun ρ' => by
         have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
-        rwa [hLF.kCons] at h ⊢)
+        rw [hLF.kCons] at h ⊢ <;> assumption)
   | .byteArray, _, _, X, _, hSt, hC, @FoValExtR.byteArray _ _ _ pα vList eList hList, hRel, _, _ => by
     obtain ⟨hNat, hBA⟩ := hSt
     obtain ⟨ak, lc, hAB, hLC, hPins, hkArrInd, hkArrMk⟩ := hC.arr
@@ -3030,10 +3030,10 @@ theorem relV_foValExtR_denotes {M : Model V env} (hL : LawsCore M)
                 hRelVs hXsMem hU8D
                 (fun ρ' => by
                   have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
-                  rwa [hC.list.kNil] at h ⊢)
+                  rw [hC.list.kNil] at h ⊢ <;> assumption)
                 (fun ρ' => by
                   have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
-                  rwa [hC.list.kCons] at h ⊢)
+                  rw [hC.list.kCons] at h ⊢ <;> assumption)
             rw [hXArrEq, arraySet]
             have hArrMkD : Denotes M.cval env φ ρ
                 (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (M.cval ak.arrayMk (fun _ => 0)) :=
@@ -3068,10 +3068,10 @@ theorem relV_foValExtR_denotes {M : Model V env} (hL : LawsCore M)
         hRelVs hXsMem (hTD ρ)
         (fun ρ' => by
           have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
-          rwa [hAF.list.kNil] at h ⊢)
+          rw [hAF.list.kNil] at h ⊢ <;> assumption)
         (fun ρ' => by
           have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
-          rwa [hAF.list.kCons] at h ⊢)
+          rw [hAF.list.kCons] at h ⊢ <;> assumption)
     rw [hXEq, arraySet]
     have hArrMkD : Denotes M.cval env φ ρ
         (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (M.cval ak.arrayMk (fun _ => 0)) :=

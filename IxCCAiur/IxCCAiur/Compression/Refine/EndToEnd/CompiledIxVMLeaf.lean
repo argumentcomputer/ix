@@ -28,9 +28,9 @@ open IxCCAiur.IxVM.CompiledChain
 
 universe u
 
-/-- **Concrete `VSet.{u}` semantic & `no-False` conclusion for a compiled-IxVM leaf at `d8`:**
+/-- **Concrete `VSet.{u}` semantic & `no-False` conclusion for a compiled-IxVM leaf at `d16`:**
 Under `hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}`:
-1. Full `IxVMCompiledConclusion VSet.{u} d8`;
+1. Full `IxVMCompiledConclusion VSet.{u} d16`;
 2. A single run-tied witness `p` (`ParamsByteListOk p ∧ verify p d = 1 ∧ b2m16PureAddr64 p.claim = d`)
    simultaneously establishing:
    - For any self-contained `Check` or `CheckEnv` claim, or any `Binding` claim:
@@ -44,10 +44,10 @@ Under `hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}`:
      a pure 3-way run-hashed B2M16 collision directly via
      `AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice` (zero
      `ModelAdviceRemapsAddr` escape) and `IxVMNoFalseRunCollision`. -/
-def IxVMVSetLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d8 : Digest16) : Prop :=
+def IxVMVSetLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d16 : Digest16) : Prop :=
   letI : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  let d := addr64OfDigest16 d8
-  IxVMCompiledConclusion Ix.Kernel.VSet.{u} d8 ∧
+  let d := addr64OfDigest16 d16
+  IxVMCompiledConclusion Ix.Kernel.VSet.{u} d16 ∧
   ∃ p : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk p ∧
     IxCCAiur.IxVM.verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
@@ -63,7 +63,7 @@ def IxVMVSetLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d8 : Diges
         Nonempty (Ix.Kernel.Model Ix.Kernel.VSet.{u} env) ∧
         Ix.Kernel.Consistent env) ∧
     (∀ (refClaim refRoleBytes refConstBytes : ByteArray) (rt : WRoleTable) (falseAddr : Addr64),
-      IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr →
+      IsFalseCheckClaimFor d16 refClaim refRoleBytes refConstBytes rt falseAddr →
         (ClaimBytesCollision p refClaim ∨
          RoleTableBytesCollision p
            (parseClaimContext
@@ -71,9 +71,9 @@ def IxVMVSetLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d8 : Diges
                (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
            refRoleBytes ∨
          ConstBytesCollision p refConstBytes) ∧
-        IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes) ∧
+        IxVMNoFalseRunCollision d16 refClaim refRoleBytes refConstBytes) ∧
     (∀ (refClaim refRoleBytes refConstBytes : ByteArray) (rt : WRoleTable) (falseAddr : Addr64),
-      IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr →
+      IsFalseCheckEnvClaimFor d16 refClaim refRoleBytes refConstBytes rt falseAddr →
       (∀ seeds,
         AuthATreeIn p
           (parseAddr64
@@ -89,18 +89,18 @@ def IxVMVSetLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d8 : Diges
                (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
            refRoleBytes ∨
          ConstBytesCollision p refConstBytes) ∧
-        IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
+        IxVMNoFalseRunCollision d16 refClaim refRoleBytes refConstBytes)
 
-/-- Upgrade `IxVMCompiledConclusion VSet.{u} d8` directly to `IxVMVSetLeafConclusion hΩ d8`. -/
+/-- Upgrade `IxVMCompiledConclusion VSet.{u} d16` directly to `IxVMVSetLeafConclusion hΩ d16`. -/
 theorem ixvmVSetLeafConclusion_of_compiledConclusion
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d8 : Digest16}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d16 : Digest16}
     (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
-      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8) :
-    IxVMVSetLeafConclusion hΩ d8 := by
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d16) :
+    IxVMVSetLeafConclusion hΩ d16 := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   refine ⟨hConc, ?_⟩
   obtain ⟨p, hOk, hv, hHash, _, hKernel, _, _, _⟩ := hConc
-  let d := addr64OfDigest16 d8
+  let d := addr64OfDigest16 d16
   refine ⟨p, hOk, hv, hHash, ?_, ?_, ?_⟩
   · intro hCase
     rcases hCase with ⟨hChk, hSC⟩ | hBind
@@ -145,22 +145,22 @@ theorem ixvmVSetLeafConclusion_of_compiledConclusion
     exact ⟨hCol, ⟨p, hOk, hv, hHash, hCol⟩⟩
 
 /-- **Full concrete `VSet.{u}` leaf conclusion (`IxVMVSetFullLeafConclusion`):**
-extends `IxVMVSetLeafConclusion hΩ d8` by also recording the full unconditional
+extends `IxVMVSetLeafConclusion hΩ d16` by also recording the full unconditional
 `IxVMNoFalseCheckEnvRunCollision` conclusion for any self-contained `False`-typed `CheckEnv`
 claim (`IsFalseCheckEnvClaimFor`). Keeps `IxVMVSetLeafConclusion` untouched for backwards
 compatibility. -/
-def IxVMVSetFullLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d8 : Digest16) : Prop :=
-  IxVMVSetLeafConclusion hΩ d8 ∧
+def IxVMVSetFullLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) (d16 : Digest16) : Prop :=
+  IxVMVSetLeafConclusion hΩ d16 ∧
   (∀ (refClaim refRoleBytes refConstBytes : ByteArray) (rt : WRoleTable) (falseAddr : Addr64),
-    IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr →
-      IxCCAiur.IxVM.CompiledChain.IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
+    IsFalseCheckEnvClaimFor d16 refClaim refRoleBytes refConstBytes rt falseAddr →
+      IxCCAiur.IxVM.CompiledChain.IxVMNoFalseCheckEnvRunCollision d16 refClaim refRoleBytes refConstBytes)
 
-/-- Upgrade `IxVMCompiledConclusion VSet.{u} d8` directly to `IxVMVSetFullLeafConclusion hΩ d8`. -/
+/-- Upgrade `IxVMCompiledConclusion VSet.{u} d16` directly to `IxVMVSetFullLeafConclusion hΩ d16`. -/
 theorem ixvmVSetFullLeafConclusion_of_compiledConclusion
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d8 : Digest16}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d16 : Digest16}
     (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
-      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8) :
-    IxVMVSetFullLeafConclusion hΩ d8 :=
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d16) :
+    IxVMVSetFullLeafConclusion hΩ d16 :=
   ⟨ixvmVSetLeafConclusion_of_compiledConclusion hΩ hConc, fun _ _ _ _ _ hF =>
     IxCCAiur.IxVM.CompiledChain.ixvmNoFalseCheckEnvRunCollision_of_compiledConclusion_VSet hΩ hConc hF⟩
 
@@ -211,6 +211,30 @@ theorem ixvmVSetFullTwoRunConclusion_of_conclusions
       IxCCAiur.IxVM.CompiledChain.ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hF,
     fun _ _ _ _ _ _ hFCE =>
       IxCCAiur.IxVM.CompiledChain.ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hCheckEnv hFCE⟩
+
+/-- **Full concrete `VSet.{u}` leaf conclusion with IX-19 content fidelity
+(`IxVMVSetFullFidelityLeafConclusion`):** extends `IxVMVSetFullLeafConclusion hΩ d16` with
+`IxCCAiur.IxVM.CompiledChain.IxVMCompiledSelfContainedFidelityVSet hΩ d16` (`OwnedPublicFidelity`,
+`verify_leaf_fidelity_selfContained_VSet`, and all-declaration `no-False`/`no-Empty`/`no-alias-False`
+across mutual defs and single/mutual/nested uniform inductive blocks). -/
+def IxVMVSetFullFidelityLeafConclusion (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (d16 : Digest16) : Prop :=
+  IxVMVSetFullLeafConclusion hΩ d16 ∧
+  IxCCAiur.IxVM.CompiledChain.IxVMCompiledSelfContainedFidelityVSet hΩ d16
+
+/-- Upgrade `IxVMCompiledConclusion VSet.{u} d16` directly to
+`IxVMVSetFullFidelityLeafConclusion hΩ d16`. -/
+theorem ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {d16 : Digest16}
+    (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d16) :
+    IxVMVSetFullFidelityLeafConclusion hΩ d16 :=
+  ⟨ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ hConc,
+   IxCCAiur.IxVM.CompiledChain.ixvmCompiledSelfContainedFidelityVSet_of_compiledConclusion hΩ hConc⟩
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetLeafConclusion_of_compiledConclusion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -26,9 +26,9 @@ use aiur::{
   },
 };
 use multi_stark::{
-  p3_adapter::domain_blake2b::Blake2bDomain,
-  p3_field::{PrimeCharacteristicRing, PrimeField64},
+  p3_field::PrimeCharacteristicRing,
   types::{
+    V7_INNER_LB4_COMMIT_PARAMS, V7_INNER_LB4_FRI_PARAMS,
     V7_MAX_BATCH_SHARDS_FP5, V7_MAX_BATCH_SHARDS_FP6, V7_ZK_FIXED_OUTER_SHAPE,
     V7_ZK_LEAF_SALT_BYTES, Val,
   },
@@ -85,12 +85,15 @@ pub const V7_INNER_LB3_PARAMS: V7Parameters = V7Parameters::INNER_ARITY16_DEFAUL
 /// Canonical Protocol `v7-128` inner-layer `lb = 4` contractive `CDHZ25`
 /// parameters: `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=4, log_final_poly_len=8)`.
 pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters {
-  max_log_arity: 4,
-  log_final_poly_len: 8,
-  ..V7Parameters::INNER_LB4_DEFAULT
+  log_blowup: V7_INNER_LB4_COMMIT_PARAMS.log_blowup,
+  num_queries: V7_INNER_LB4_FRI_PARAMS.num_queries,
+  commit_proof_of_work_bits: V7_INNER_LB4_FRI_PARAMS.commit_proof_of_work_bits,
+  query_proof_of_work_bits: V7_INNER_LB4_FRI_PARAMS.query_proof_of_work_bits,
+  max_log_arity: V7_INNER_LB4_FRI_PARAMS.max_log_arity,
+  log_final_poly_len: V7_INNER_LB4_FRI_PARAMS.log_final_poly_len,
 };
 
-/// Re-exported `CDHZ25` shard caps (`<= 1,000` on `Fp^5`, `<= 4,096` on `Fp^6`).
+/// Batch limits shared by the prover and the v7 envelope checks.
 pub const V7_BATCH_SHARDS_CAP_FP5: usize = V7_MAX_BATCH_SHARDS_FP5;
 pub const V7_BATCH_SHARDS_CAP_FP6: usize = V7_MAX_BATCH_SHARDS_FP6;
 
@@ -111,15 +114,9 @@ pub fn digest64_to_vals(digest: &[u8; 64]) -> [Val; 16] {
   out
 }
 
-/// Compute a 64-byte `BLAKE2b-512` digest over canonical Goldilocks public
-/// inputs under `Blake2bDomain::V7VerifyingKey`.
-pub fn hash_publics_v7(values: &[Val]) -> [u8; 64] {
-  let mut bytes = Vec::with_capacity(values.len() * 8);
-  for &v in values {
-    bytes.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
-  }
-  Blake2bDomain::V7VerifyingKey.hash_bytes(&bytes)
-}
+/// Re-export canonical framed Protocol `v7` claim digest helpers
+/// (`Blake2bDomain::V7Claim`, `"ix/v7/claim/dig\0"`).
+pub use stark_verifier::v7::{hash_publics_v7, v7_claim_digest_64};
 
 /// Check strict contractive `CDHZ25` query-count floor (Pure Protocol `v7`,
 /// rejecting retired legacy binary `max_log_arity = 1` fail-closed):
@@ -601,15 +598,22 @@ pub fn verify_v7_zk_envelope<B: WitnessField>(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use multi_stark::p3_field::PrimeField64;
 
   #[test]
   fn f9_00_and_f9_02_header_roundtrip_and_rejects() {
-    assert_eq!(V7_BATCH_SHARDS_CAP_FP5, 1_000);
+    assert_eq!(V7_BATCH_SHARDS_CAP_FP5, 4_096);
     assert_eq!(V7_BATCH_SHARDS_CAP_FP6, 4_096);
     assert_eq!(V7_ZK_LEAF_SALT_BYTES, 64);
     const { assert!(V7_ZK_FIXED_OUTER_SHAPE); }
     assert_eq!(V7_INNER_LB3_PARAMS.num_queries, 187);
     assert_eq!(V7_INNER_LB4_PARAMS.num_queries, 142);
+    for params in [V7_INNER_LB3_PARAMS, V7_INNER_LB4_PARAMS] {
+      assert_eq!(params.max_log_arity, 4);
+      assert_eq!(params.log_final_poly_len, 8);
+      assert_eq!(params.commit_proof_of_work_bits, 0);
+      assert_eq!(params.query_proof_of_work_bits, 28);
+    }
     assert_eq!(V7_EP1_PARAMS.num_queries, 136);
     check_cdhz25_params(&V7_INNER_LB3_PARAMS).unwrap();
     check_cdhz25_params(&V7_INNER_LB4_PARAMS).unwrap();

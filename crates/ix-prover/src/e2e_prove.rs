@@ -1093,8 +1093,7 @@ pub fn run_e2e_prove(
           return Err("root v7 envelope header mismatch".into());
         }
         let claim_vals = decode_claims_vals(&bundle.root_outer_claims_bytes)?;
-        let flat: Vec<Val> = claim_vals.iter().flat_map(|c| c.iter().copied()).collect();
-        if hdr.claim_digest_64 != stark_shrinker::v7::hash_publics_v7(&flat) {
+        if hdr.claim_digest_64 != stark_verifier::v7::v7_claim_digest_64(&claim_vals) {
           return Err("root v7 envelope claim_digest_64 mismatch".into());
         }
         let slices: Vec<&[Val]> = claim_vals.iter().map(Vec::as_slice).collect();
@@ -2621,7 +2620,6 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
       .verify_batch_statement(&slices, &proof_decoded.preamble.messages, &proof_decoded)
       .map_err(|e| format!("input 1-shard v7 root verify failed: {e:?}"))?;
     let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
-    let flat: Vec<Val> = claim_vals.iter().flat_map(|c| c.iter().copied()).collect();
     let hdr = stark_shrinker::v7::V7EnvelopeHeader {
       zk: false,
       ext_degree: 5,
@@ -2629,7 +2627,7 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
       fixed_outer_shape: false,
       salt_bytes: 0,
       shrinker_vk_digest_64: sys.vk_digest_64,
-      claim_digest_64: stark_shrinker::v7::hash_publics_v7(&flat),
+      claim_digest_64: stark_verifier::v7::v7_claim_digest_64(&claim_vals),
     };
     let env_bytes = stark_shrinker::v7::encode_v7_envelope(&hdr, &proof_decoded)?;
     (
@@ -2756,8 +2754,7 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
       return Err("shrunk root v7 envelope header mismatch".into());
     }
     let claim_vals = decode_claims_vals(&shrunk_claims_bytes)?;
-    let flat: Vec<Val> = claim_vals.iter().flat_map(|c| c.iter().copied()).collect();
-    if hdr.claim_digest_64 != stark_shrinker::v7::hash_publics_v7(&flat) {
+    if hdr.claim_digest_64 != stark_verifier::v7::v7_claim_digest_64(&claim_vals) {
       return Err("shrunk root v7 envelope claim_digest_64 mismatch".into());
     }
     let slices: Vec<&[Val]> = claim_vals.iter().map(Vec::as_slice).collect();

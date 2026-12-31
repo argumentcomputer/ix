@@ -635,7 +635,7 @@ info: @Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_stageBindings_digest_injec
   {inp₁ inp₂ : Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381OuterInputs},
   Ix.Cert.Compression.Bls12381.EndToEnd.Bls12381StageBindings d₁ friPub₁ kzgPub₁ inp₁ →
     Ix.Cert.Compression.Bls12381.EndToEnd.Bls12381StageBindings d₂ friPub₂ kzgPub₂ inp₂ →
-      (∀ (i : Fin 8), inp₁.publics ↑i = inp₂.publics ↑i) → d₁ = d₂
+      (∀ (i : Fin 16), inp₁.publics ↑i = inp₂.publics ↑i) → d₁ = d₂
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_stageBindings_digest_injective
@@ -769,7 +769,7 @@ info: Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound 
                                                                               assumptions.frMod assumptions.fqMod
                                                                               assumptions.hasG1Cofactor
                                                                               assumptions.g1Cofactor ∧
-                                                                            (∀ (i : Fin 8),
+                                                                            (∀ (i : Fin 16),
                                                                                 inp.publics ↑i =
                                                                                   Ix.Cert.Compression.Bls12381.EndToEnd.digestWordBlsFr
                                                                                     d i) ∧
@@ -932,7 +932,7 @@ info: Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_folded
                                                                               assumptions.frMod assumptions.fqMod
                                                                               assumptions.hasG1Cofactor
                                                                               assumptions.g1Cofactor ∧
-                                                                            (∀ (i : Fin 8),
+                                                                            (∀ (i : Fin 16),
                                                                                 inp.publics ↑i =
                                                                                   Ix.Cert.Compression.Bls12381.EndToEnd.digestWordBlsFr
                                                                                     d i) ∧

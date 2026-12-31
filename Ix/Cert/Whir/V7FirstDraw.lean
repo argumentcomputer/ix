@@ -7,7 +7,7 @@ import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Word
 The initial circuit header and bounds follow from startup. The remaining
 decoder work starts at the first node. Given that refinement, the first
 sample either exhausts the pure verifier's per-limb budget, or the guest
-stores exactly the verifier's extension element and resumes at PC 7170.
+stores exactly the verifier's extension element and resumes at PC 7270.
 -/
 
 set_option autoImplicit false
@@ -78,7 +78,7 @@ private theorem enough {m : Nat → GoldilocksExt5}
   have le : First.handleBudget sys.circuits.size ≤ First.handleBudget Hop3ProdRam.maxCirc := by
     unfold First.handleBudget Shape.handleBudget ObserveVk.handleBudget
     exact Nat.add_le_add_right (Nat.add_le_add
-      (Nat.add_le_add_right (Nat.add_le_add_left (Nat.mul_le_mul_right _ cap) 28000) 9412)
+      (Nat.add_le_add_right (Nat.add_le_add_left (Nat.mul_le_mul_right _ cap) 28000) 141934)
       (Nat.mul_le_mul_left 1456 cap)) _
   have total := Nat.add_le_add_right (bound.trans (Nat.add_le_add_left le startHandle)) 16640
   exact Nat.lt_of_le_of_lt (Nat.add_le_add_right (Nat.mul_le_mul_left 8 total) 8) (by decide)
@@ -93,7 +93,7 @@ def Outcome (prog : Array VmInstr) (key claim : Digest64) (t : VmTape) (fuel : N
     ∃ (next : V7Challenger) (x : GoldilocksExt5) (f : Nat) (u : VmState),
       before.inner.sampleExt5Aux 64 = (next,some x) ∧
       v7BatchChallenger.sampleExt before = (x,⟨next,true⟩) ∧
-      f < fuel ∧ s.step < u.step ∧ u.pc = 7170 ∧
+      f < fuel ∧ s.step < u.step ∧ u.pc = 7270 ∧
       u.mem Ram.SP = GoldilocksExt5.embed (Goldilocks.ofNat Ram.CALL_STACK_BASE) ∧
       u.mem Hop3ProdRam.z0 = x ∧ Sample.AfterDraw t u.mem next ∧
       next.squeezeCtr.toNat ≤ 320 ∧
@@ -103,7 +103,7 @@ def Outcome (prog : Array VmInstr) (key claim : Digest64) (t : VmTape) (fuel : N
 
 theorem draw {sys : System Goldilocks Digest64} {vkMeta : V7VkDigestMeta}
     {pre : BatchPreamble Goldilocks Digest64} {fuel : Nat} {s : VmState}
-    (ok : check prog = true) (pc : s.pc = 7163)
+    (ok : check prog = true) (pc : s.pc = 7263)
     (stack : s.mem Ram.SP = GoldilocksExt5.embed (Goldilocks.ofNat Ram.CALL_STACK_BASE))
     (tables : First.Tables s.mem sys vkMeta pre)
     (state : Hop3Phase3Absorbing tape s.mem sys.fri
@@ -120,15 +120,15 @@ theorem draw {sys : System Goldilocks Digest64} {vkMeta : V7VkDigestMeta}
     exact .inr ⟨next,x,f,u,sample,installed,hf,hu,pu,sp,value,word.sampled sample,ctr,cost,app,ru⟩
   · exact .inl failed
 
-/-- Recover the complete authenticated preamble with an explicit wire
-discrepancy or the exact original wire, and the result of the first draw
+/-- Recover the complete authenticated preamble with a collision on distinct
+claim encodings or the exact original wire, and the result of the first draw
 on the same accepting tape. -/
 def Reached (prog : Array VmInstr) (key claim : Digest64)
     (wire : ByteArray) (row : Array Goldilocks) : Prop :=
   ∃ (t : VmTape) (steps fuel : Nat) (s : VmState) (sys : System Goldilocks Digest64)
     (vkMeta : V7VkDigestMeta) (pre : BatchPreamble Goldilocks Digest64),
     runMicroVm prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize (steps+1) t = some true ∧
-    fuel < steps+1 ∧ VmState.init.step < s.step ∧ s.pc = 7163 ∧
+    fuel < steps+1 ∧ VmState.init.step < s.step ∧ s.pc = 7263 ∧
     First.Tables s.mem sys vkMeta pre ∧
     v7VkAuthDigest64 sys vkMeta = key ∧
     v7ClaimDigest64 (flattenShardClaims pre.headers) = claim ∧

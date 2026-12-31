@@ -22,7 +22,7 @@ The library checks alone do not instantiate the theorems for a pinned package.
      `BoundHookBelow`).
 2. **Driver-Certified End-to-End Classical Byte-ROM Soundness (16-Scalar-Field `--params-entry` ABI):**
    - `compiled_ixvm_driver_single_run_soundness` (and `_strict`, `_hfuel55` variants):
-     composes the certified driver directly with `.ixa`/VK pinning (`ixvmClaimLengthV7 = 10`) and
+     composes the certified driver directly with `.ixa`/VK pinning (`ixvmClaimLengthV7 = 18`) and
      CertiFRI's classical byte-ROM single-run tight bound (`min 1 (tightBound ...)`).
    - `compiled_ixvm_driver_two_run_soundness` (and `_strict`, `_hfuel55` variants):
      composes the certified driver directly with `Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)`,
@@ -1085,7 +1085,7 @@ theorem strictOk_parts_fused_cdb {l : TypedLinked} {fuelEraseMin rootIdx : Nat} 
 Composes `Driver.frontCertified`, `Driver.linkTypedWithEnv`,
 `(evaluateCertifiedCutoverChecks ...).mandatoryOk = true`, `checkActivePtrEqCtorBounded`,
 `Translate.checkTranslatorBinding`, `CertifiedBindings23Cert`, static `checkStaticHfuelParametric`,
-`.ixa`/VK pinning (`ixvmClaimLengthV7 = 10`), and CertiFRI's classical byte-ROM tight bound directly
+`.ixa`/VK pinning (`ixvmClaimLengthV7 = 18`), and CertiFRI's classical byte-ROM tight bound directly
 into `IxVMCompiledConclusion V d` — with **ZERO** open `hGate`, `hLow`, `hDesc`, `hClean`,
 `hIxIO`, `hReaders`, `hParamsEntry`, `hEntryTransfer`, `hBound`, `hbud`, or `hDepth` hypotheses. -/
 theorem compiled_ixvm_driver_single_run_soundness (V : Type w) [Ix.Kernel.SetTheory V]
@@ -3574,36 +3574,36 @@ theorem shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok :
 
 /-- Live rotated v0.6 (`B2M16`) shipped `ixvm-c` driver parameter witness (`tools/ixvm-c.pin.json`):
 verifies with `by decide` at the exact rotated live constants (`inlineFuse = true`, `u32D = 16`,
-`constFold = true`, `inlinedFnCount = 2335`, `maxExpandDepth = 3`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`,
-`romDepthPerRow = 66100`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
+`constFold = true`, `inlinedFnCount = 1706`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 29279994647674880`,
+`romDepthPerRow = 53260`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
 theorem shipped_ixvm_c_driver_opt_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-    groupedCallDepth (2 ^ 39) 1710 5 ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1710 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29295387810463744 (some 53288) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54 29295387810463744 16 true = true := by
+    groupedCallDepth (2 ^ 39) 1706 5 ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1706 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29279994647674880 (some 53260) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54 29279994647674880 16 true = true := by
   decide
 
 /-- Live rotated v0.6 (`B2M16`) shipped fused `ixvm-c` driver parameter witness (`tools/ixvm-c.pin.json`):
 explicitly verifies the live fused `inlineFuse = true, u32D = 16, fuelEraseMin = 2^62 - 1,
-inlinedFnCount = 1710, maxExpandDepth = 5, romDepth = 29295387810463744, romDepthPerRow = 53288`
+inlinedFnCount = 1706, maxExpandDepth = 5, romDepth = 29279994647674880, romDepthPerRow = 53260`
 `8×` depth bound (`inlineFuseDepthBound 16 (groupedCallDepth ...) ≤ 2^56`), fused and unfused
 `checkStaticHfuelParametric`, and `checkRomDepthPerRow` by kernel `decide`. -/
 theorem shipped_ixvm_c_driver_fused_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
     IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
-      (groupedCallDepth (2 ^ 39) 1710 5) ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1710 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29295387810463744 (some 53288) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54 29295387810463744 16 true = true ∧
-    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54 29295387810463744 0 true = true := by
+      (groupedCallDepth (2 ^ 39) 1706 5) ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1706 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29279994647674880 (some 53260) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54 29279994647674880 16 true = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54 29279994647674880 0 true = true := by
   decide
 
 /-! ## Section 3b: Certified Fused (`InlineFuse` + `DeadJpErase` + `--const-fold`) Driver Headlines -/
 
-/-- **Certified Fused Parametric `rowCap` Driver-to-End-to-End Single-Run Soundness (8-Field ABI):**
+/-- **Certified Fused Parametric `rowCap` Driver-to-End-to-End Single-Run Soundness (16-Field ABI):**
 Composes `Driver.frontCertified`, `Driver.linkTypedWithEnv` (`inlineFuse := true`, `deadJpErase := true`,
 arbitrary `constFold : Bool`), `(evaluateCertifiedCutoverChecks ... constFold true true).strictOk = true`,
 `CertifiedBindings23Cert`, decidable forwarding-stub check `checkCertifiedBindings23EntryStubs`,
@@ -3709,7 +3709,7 @@ theorem compiled_ixvm_driver_fields16_withCap_fused (V : Type w) [Ix.Kernel.SetT
     (bigPtrEqClockBudgetRelative_of_cutoverFused_checkActivePtrEq hGate hPtrEq)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
 
-/-- **Certified Fused Parametric `rowCap` Driver-to-End-to-End Two-Run Soundness (8-Field ABI + `ModulesArtifact`):**
+/-- **Certified Fused Parametric `rowCap` Driver-to-End-to-End Two-Run Soundness (16-Field ABI + `ModulesArtifact`):**
 Full driver-certified two-run cryptographic soundness for `--preset ixvm` (`inlineFuse := true`,
 `deadJpErase := true`, arbitrary `constFold : Bool`, `u32D = 16`, `AcceptedBatchInWithCap rowCap`),
 leaving zero open `hBound`, `hEntryTransfer`, `hbud`, `hentries`, or `hDepth` obligations. -/
@@ -5099,7 +5099,7 @@ theorem strictOk_parts_fusedStream_cdb {l : TypedLinked} {fuelEraseMin rootIdx :
   exact ⟨hMand, hPtrB.2⟩
 
 /-- **Stage-A Zero-Copy `Bytes::Stream` Certified Fused Single-Run Classical Byte-ROM Soundness
-(8-Field ABI, identical `8` slope & `15 * u32SpecDepth + 22` slack):**
+(16-Field ABI, identical `8` slope & `15 * u32SpecDepth + 22` slack):**
 Composes `Driver.frontCertified`, `Driver.linkTypedWithEnv` (`streamElim := true`),
 `(evaluateCertifiedCutoverChecks ... true).strictOk = true`, and
 `CompiledChain.compiled_ixvm_package_fields16_single_run_soundness_bounded_withCap`. -/
@@ -5214,7 +5214,7 @@ theorem compiled_ixvm_driver_fields16_withCap_fused_stream (V : Type w) [Ix.Kern
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Stage-A Zero-Copy `Bytes::Stream` Certified Fused Two-Run Classical Byte-ROM Soundness
-(8-Field ABI + `ModulesArtifact`, identical `8` slope & `15 * u32SpecDepth + 22` slack):**
+(16-Field ABI + `ModulesArtifact`, identical `8` slope & `15 * u32SpecDepth + 22` slack):**
 Composes `Driver.frontCertified`, `Driver.linkTypedWithEnv` (`streamElim := true`),
 `(evaluateCertifiedCutoverChecks ... true).strictOk = true`, and
 `CompiledChain.compiled_ixvm_modules_fields16_two_run_soundness_bounded_withCap`. -/
@@ -5340,7 +5340,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream (V : Type w)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Single-Run Soundness
-(8-Field ABI, `buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`):**
+(16-Field ABI, `buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`):**
 Works directly with `l.prepared.exportExecutionFromInlined`, `buildFromExportPerChip`,
 `rootChecksFields16B`, and `checkCompiledIxVMKeyPinPerChip` (shipped `IxVM-C` at
 `inlineFuse = true, streamElim = true, constFold = true, pCfg = {}`). -/
@@ -5455,7 +5455,7 @@ theorem compiled_ixvm_driver_fields16_withCap_fused_stream_fromExport_perChip (V
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Single-Run Soundness
-(8-Field ABI, `buildExportedOfPerChip`, `CertifiedIxVMLinkedBelowStream`).** -/
+(16-Field ABI, `buildExportedOfPerChip`, `CertifiedIxVMLinkedBelowStream`).** -/
 theorem compiled_ixvm_driver_fields16_withCap_fused_stream_perChip (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap : Nat}
@@ -5561,7 +5561,7 @@ theorem compiled_ixvm_driver_fields16_withCap_fused_stream_perChip (V : Type w)
     hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Two-Run Soundness
-(8-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`).** -/
+(16-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`, `CertifiedIxVMLinkedBelowStream`).** -/
 theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_fromExport_perChip (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap : Nat}
@@ -5684,7 +5684,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_fromExport_p
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Two-Run Soundness
-(8-Field ABI + `ModulesArtifact`, `buildExportedOfPerChip`, `CertifiedIxVMLinkedBelowStream`).** -/
+(16-Field ABI + `ModulesArtifact`, `buildExportedOfPerChip`, `CertifiedIxVMLinkedBelowStream`).** -/
 theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap : Nat}
@@ -5795,7 +5795,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip (V :
     hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Single-Run `no-False` Soundness
-(`VSet.{u}`, 8-Field ABI, `buildFromExportPerChip`).** -/
+(`VSet.{u}`, 16-Field ABI, `buildFromExportPerChip`).** -/
 theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat}
@@ -5910,7 +5910,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_fromE
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Single-Run `CheckEnv` `no-False` Soundness
-(`VSet.{u}`, 8-Field ABI, `buildFromExportPerChip`).** -/
+(`VSet.{u}`, 16-Field ABI, `buildFromExportPerChip`).** -/
 theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat}
@@ -6025,7 +6025,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Two-Run `Binding + Check` `no-False`
-Soundness (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`).** -/
+Soundness (`VSet.{u}`, 16-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`).** -/
 theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat}
@@ -6155,7 +6155,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
       hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Shipped Per-Chip Fused + Stream-Eliminated Driver Two-Run `Binding + CheckEnv` `no-False`
-Soundness (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`).** -/
+Soundness (`VSet.{u}`, 16-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`).** -/
 theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat}

@@ -151,10 +151,14 @@ theorem genericPtrEqFree_toExpr (pattern : Pattern α) {expr : Expr α}
       subst expr
       simp only [Expr.genericPtrEqFree]
   | wildcard | bind | orElse => simp [Consts.toExpr] at interpreted
-  | load p | «repeat» p n =>
+  | load p =>
       simp only [Consts.toExpr, except_bind_ok, except_pure_ok] at interpreted
       obtain ⟨e, he, rfl⟩ := interpreted
-      simpa only [Expr.genericPtrEqFree] using sub p (by simp_wf <;> omega) he
+      simpa only [Expr.genericPtrEqFree] using sub p (by simp_wf) he
+  | «repeat» p n =>
+      simp only [Consts.toExpr, except_bind_ok, except_pure_ok] at interpreted
+      obtain ⟨e, he, rfl⟩ := interpreted
+      simpa only [Expr.genericPtrEqFree] using sub p (by simp_wf; omega) he
   | record _ ps | tuple ps | array ps | constructAs _ _ _ ps =>
       simp only [Consts.toExpr, except_bind_ok, except_pure_ok] at interpreted
       obtain ⟨es, mapped, rfl⟩ := interpreted
@@ -162,14 +166,14 @@ theorem genericPtrEqFree_toExpr (pattern : Pattern α) {expr : Expr α}
       exact children ps (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega) es mapped
   | construct t c ps =>
       cases t <;> simp only [Consts.toExpr] at interpreted
-      all_goals first | contradiction | skip
+      all_goals try contradiction
       simp only [except_bind_ok, except_pure_ok] at interpreted
       obtain ⟨es, mapped, rfl⟩ := interpreted
       simp only [Expr.genericPtrEqFree, List.all_map, List.all_eq_true, Function.comp_def, id_eq]
       exact children ps (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega) es mapped
 termination_by sizeOf pattern
 decreasing_by
-  all_goals exact hsize
+  exact hsize
 
 /-! ## 2. Closed Source Exact Semantics (`Aiur.Generic.SourceSemantics`) -/
 
@@ -360,7 +364,7 @@ theorem ExactEvalExpr.toEvalExpr
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalExit.toEvalExit
     (h : ExactEvalExit world types locals expr before target result after) :
@@ -380,7 +384,7 @@ theorem ExactEvalExit.toEvalExit
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalArgs.toEvalArgs :
     ∀ {types locals exprs before values after},
@@ -1000,7 +1004,7 @@ theorem ExactEvalExpr.toEvalExpr
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalExit.toEvalExit
     (h : ExactEvalExit world calls types locals expr before target result after) :
@@ -1017,7 +1021,7 @@ theorem ExactEvalExit.toEvalExit
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalExpr.mapCalls
     (h : ExactEvalExpr world calls types locals expr before result after)
@@ -1035,7 +1039,7 @@ theorem ExactEvalExpr.mapCalls
     | solve | apply ExactEvalExit.binaryRight <;> assumption
     | solve | apply ExactEvalExit.matchBody <;> assumption
     | solve | apply ExactEvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalExit.mapCalls
     (h : ExactEvalExit world calls types locals expr before target result after)
@@ -1053,7 +1057,7 @@ theorem ExactEvalExit.mapCalls
     | solve | apply ExactEvalExit.binaryRight <;> assumption
     | solve | apply ExactEvalExit.matchBody <;> assumption
     | solve | apply ExactEvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalExpr.close
     (h : ExactEvalExpr world (SourceSemantics.ExactEvalFn world) types locals expr before result after) :
@@ -1069,7 +1073,7 @@ theorem ExactEvalExpr.close
     | solve | apply SourceSemantics.ExactEvalExit.binaryRight <;> assumption
     | solve | apply SourceSemantics.ExactEvalExit.matchBody <;> assumption
     | solve | apply SourceSemantics.ExactEvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem ExactEvalExit.close
     (h : ExactEvalExit world (SourceSemantics.ExactEvalFn world) types locals expr before target result after) :
@@ -1085,7 +1089,7 @@ theorem ExactEvalExit.close
     | solve | apply SourceSemantics.ExactEvalExit.binaryRight <;> assumption
     | solve | apply SourceSemantics.ExactEvalExit.matchBody <;> assumption
     | solve | apply SourceSemantics.ExactEvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem exact_of_closed
     (h : SourceSemantics.ExactEvalExpr world types locals expr before result after) :
@@ -1102,7 +1106,7 @@ theorem exact_of_closed
     | solve | apply ExactEvalExit.binaryRight <;> assumption
     | solve | apply ExactEvalExit.matchBody <;> assumption
     | solve | apply ExactEvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem exact_exit_of_closed
     (h : SourceSemantics.ExactEvalExit world types locals expr before target result after) :
@@ -1119,7 +1123,7 @@ theorem exact_exit_of_closed
     | solve | apply ExactEvalExit.binaryRight <;> assumption
     | solve | apply ExactEvalExit.matchBody <;> assumption
     | solve | apply ExactEvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem exact_closed_iff :
     ExactEvalExpr world (SourceSemantics.ExactEvalFn world) types locals expr before result after ↔

@@ -16,7 +16,7 @@
 #   5. Kernel-check `All.lean` (`-DmaxHeartbeats=40000000`) and `RootUse.lean`
 #      (`-DwarningAsError=true`, checking all `CompiledIxVMClosureManifest.roots`
 #      discharges and `#guard_msgs in #print axioms` fences).
-#   6. Run `CheckAll` (`agrees`, `root_arity_9`, `front_ctors_ok`, `translator_binding_ok`)
+#   6. Run `CheckAll` (`agrees`, `root_arity_17`, `front_ctors_ok`, `translator_binding_ok`)
 #      natively inside `$WORKDIR/bin/ixvm-translate-check-all` (or via `lean --run`).
 #
 # Prerequisites (read-only; this script never runs `lake build`):
@@ -272,6 +272,28 @@ DUMP_ARGS=(
 )
 
 if [ -x "${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate" ]; then
+  if [ -f "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Tools/Dump.olean" ]; then
+    ln -sf "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Tools/Dump.olean" \
+      "${WORKDIR}/lib/lean/IxCCTranslate/Tools/Dump.olean"
+  else
+    LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+      -R "${REPO_ROOT}/IxCC" \
+      -o "${WORKDIR}/lib/lean/IxCCTranslate/Tools/Dump.olean" \
+      -c "${WORKDIR}/ir/Dump.c" \
+      "${REPO_ROOT}/IxCC/IxCCTranslate/Tools/Dump.lean"
+  fi
+  for mod in Front Tool; do
+    if [ -f "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/${mod}.olean" ]; then
+      ln -sf "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/${mod}.olean" \
+        "${WORKDIR}/lib/lean/IxCCAiur/Translate/${mod}.olean"
+    else
+      LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
+        -R "${REPO_ROOT}/IxCCAiur" \
+        -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/${mod}.olean" \
+        -c "${WORKDIR}/ir/${mod}.c" \
+        "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/${mod}.lean"
+    fi
+  done
   "${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixvm-translate" "${DUMP_ARGS[@]}" \
     > "${WORKDIR}/logs/dump.out" 2>&1
 elif [ -f "${IXCC_AIUR_RSP}" ] && [ -x "${CLANG_BIN}" ]; then
@@ -441,7 +463,7 @@ T6="$(date +%s)"
 echo "      RootUse.lean rc=${RC_USE} in $((T6 - T5))s"
 
 # ---------------------------------------------------------------------------
-# Stage 6: Run CheckAll (agrees, root_arity_9, front_ctors_ok, translator_binding_ok)
+# Stage 6: Run CheckAll (agrees, root_arity_17, front_ctors_ok, translator_binding_ok)
 # ---------------------------------------------------------------------------
 RC_CHECK=0
 if [ "${SKIP_CHECK_ALL}" = 0 ]; then
@@ -464,6 +486,8 @@ roots = [
     os.path.join(repo, ".lake", "kernel", "ir"),
     os.path.join(repo, "IxVM_A", ".lake", "build", "ir"),
     os.path.join(repo, "MultiStark", ".lake", "build", "ir"),
+    os.path.join(os.path.dirname(repo), "Cryptix", ".lake", "build", "ir"),
+    os.path.join(os.path.dirname(repo), "Cryptix", "Proofs", ".lake", "build", "ir"),
     os.path.join(workdir, "ir"),
 ]
 pkgs_dir = os.path.join(repo, ".lake", "packages")
@@ -586,7 +610,7 @@ ROOT_GUARD="$(grep -c "#print axioms IxccAll.verify_eq_one" "${WORKDIR}/src/IxCC
 
 if [ "${SKIP_CHECK_ALL}" = 0 ]; then
   AGREES_OK="$(grep -c "^agrees: true$" "${WORKDIR}/logs/checkall.out" || true)"
-  ARITY_OK="$(grep -c "^root_arity_9: true$" "${WORKDIR}/logs/checkall.out" || true)"
+  ARITY_OK="$(grep -c "^root_arity_17: true$" "${WORKDIR}/logs/checkall.out" || true)"
   CTORS_OK="$(grep -c "^front_ctors_ok: true$" "${WORKDIR}/logs/checkall.out" || true)"
   BIND_OK="$(grep -c "^translator_binding_ok: true$" "${WORKDIR}/logs/checkall.out" || true)"
 else
@@ -605,7 +629,7 @@ if [ "${MODE}" = "frontend" ]; then
      && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
     PASS=1
   fi
-  SUMMARY="mode=frontend root=${ROOT} rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} runtrans_guard=${RUNTRANS_GUARD} agree_guard=${AGREE_GUARD} gate_guard=${GATE_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+  SUMMARY="mode=frontend root=${ROOT} rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} runtrans_guard=${RUNTRANS_GUARD} agree_guard=${AGREE_GUARD} gate_guard=${GATE_GUARD} agrees=${AGREES_OK} arity17=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 else
   CD3_GUARD="$(grep -c "#print axioms IxccAll.cd3RootAgreement" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   H10_GUARD="$(grep -c "#print axioms IxccAll.h10_ixvmC_sound_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
@@ -625,7 +649,7 @@ else
      && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
     PASS=1
   fi
-  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} gate_s_guard=${GATE_S_GUARD} gate_t_guard=${GATE_T_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} gate_s_guard=${GATE_S_GUARD} gate_t_guard=${GATE_T_GUARD} agrees=${AGREES_OK} arity17=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 fi
 echo "${SUMMARY}" | tee "${WORKDIR}/logs/summary.env"
 

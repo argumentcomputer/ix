@@ -6,16 +6,19 @@ Appended by `mkall.sh` after the per-function commands: the theorem of the pure 
 (`IxccAll.sat.IxCCAiur.IxVM.verify`), the manifest's fact for the constant, `run_ok_of_evC` and
 `run_unique`. -/
 
-/-- A source run of `IxCCAiur.IxVM.verify` on a related `VerifyParams` value and eight literals
+/-- A source run of `IxCCAiur.IxVM.verify` on a related `VerifyParams` value and sixteen literals
 returns the literal of its Lean value. -/
 theorem IxccAll.verify_run (P : IxCC.Src.Program) (H : IxccAll.Facts P)
     (p : IxCCAiur.IxVM.VerifyParams) (vp : IxCC.Src.Value)
     (hp : IxccAll.rel.IxCCAiur.IxVM.VerifyParams P p vp)
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
     ∃ k, IxCC.Src.run P k (ixcc_cid% IxccAll IxCCAiur.IxVM.verify)
-      [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)) := by
+      [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+       .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7
+          d8 d9 d10 d11 d12 d13 d14 d15)) := by
   have hsat := IxccAll.sat.IxCCAiur.IxVM.verify P H p d0 d1 d2 d3 d4 d5 d6 d7
+    d8 d9 d10 d11 d12 d13 d14 d15
   have hev := by
     first
     | exact IxCC.Translate.EvC.of_def_sat (ls := [])
@@ -23,9 +26,12 @@ theorem IxccAll.verify_run (P : IxCC.Src.Program) (H : IxccAll.Facts P)
     | exact IxCC.Translate.EvC.of_eqn_sat (ls := [])
         (ixcc_fact% IxccAll H IxCCAiur.IxVM.verify) rfl hsat
   obtain ⟨k, w, hw, hq⟩ := IxCC.Translate.run_ok_of_evC
-    (vs := [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7]) hev
-    ⟨hp, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, True.intro⟩
-  have e : w = .lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7) := hq
+    (vs := [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+            .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15]) hev
+    ⟨hp, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, True.intro⟩
+  have e : w = .lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7
+      d8 d9 d10 d11 d12 d13 d14 d15) := hq
   subst e
   exact ⟨k, hw⟩
 
@@ -33,11 +39,14 @@ theorem IxccAll.verify_run (P : IxCC.Src.Program) (H : IxccAll.Facts P)
 theorem IxccAll.verify_eq_one (P : IxCC.Src.Program) (H : IxccAll.Facts P)
     (p : IxCCAiur.IxVM.VerifyParams) (vp : IxCC.Src.Value)
     (hp : IxccAll.rel.IxCCAiur.IxVM.VerifyParams P p vp)
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) {k : Nat}
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) {k : Nat}
     (h : IxCC.Src.run P k (ixcc_cid% IxccAll IxCCAiur.IxVM.verify)
-      [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] = .ok (.lit 1)) :
-    IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1 := by
+      [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+       .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit 1)) :
+    IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1 := by
   obtain ⟨k0, h0⟩ := IxccAll.verify_run P H p vp hp d0 d1 d2 d3 d4 d5 d6 d7
+    d8 d9 d10 d11 d12 d13 d14 d15
   have hu := IxCC.Translate.run_unique h0 h (by intro e; cases e)
   exact (IxCC.Src.Value.lit.inj (IxCC.Sem.Result.ok.inj hu)).symm
 

@@ -74,7 +74,7 @@ abbrev AM := StateT (Ix.Kernel.Cached.CState .anon) (Except String)
 
 /-- The cached core over an accepted environment's index, at the verified
 mode and the kernel's fuel. -/
-def coreOf (fe : Ix.Kernel.FEnv .anon) : Ix.Kernel.Cached.CoreFnsI .anon :=
+@[instance_reducible] def coreOf (fe : Ix.Kernel.FEnv .anon) : Ix.Kernel.Cached.CoreFnsI .anon :=
   Ix.Kernel.Cached.coreKnotI .verified fe Ix.Kernel.checkFuel
 
 /-- Run a kernel call; a kernel failure is the annotator's. -/

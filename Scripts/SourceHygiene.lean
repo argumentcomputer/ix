@@ -177,7 +177,7 @@ def files : IO (Array System.FilePath) := do
       "IxCC/docs", "IxCCAiur", "IxVM_A_Refinement", "Tests",
       "Scripts", "crates", "docs", "Benchmarks", "Apps", "Aiur", "IxVM_A", "MultiStark"] do
     for path in ← System.FilePath.walkDir root (fun p =>
-        pure (!([".lake", "target", ".git"].contains (p.fileName.getD "")))) do
+        pure (!([".lake", ".lane", "target", ".git"].contains (p.fileName.getD "")))) do
       if sourceFile path &&
           path.components.filter (· != ".") != ["Scripts", "SourceHygiene.lean"] then
         result := result.push path

@@ -71,8 +71,8 @@ together with live rotated v0.6 (`B2M16`, Pure Protocol `v7`) artifact pin parit
 1. **Section 1 — Live Rotated v0.6 Pin Constants & Parity (`liveIxvmCPinConstants`):**
    Pins all live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
    `byte_list_elim = true`, `params_stream_entry = true`, `vectorized = true`,
-   `vectorized_count = 40`, `inlined_fn_count = 1710`, `rom_depth = 29295387810463744`,
-   `rom_depth_per_row = 53288`, `program_bytes = 8472255`, `package_bytes = 17957131`,
+   `vectorized_count = 41`, `inlined_fn_count = 1706`, `rom_depth = 29279994647674880`,
+   `rom_depth_per_row = 53260`, `program_bytes = 8472541`, `package_bytes = 17950347`,
    `certified_bindings_allowlist_count = 29`, and 128-hex 64-byte `B2M16` `root_address` and
    `certified_bindings_allowlist_blake3`) plus `s6ReferenceVkDigest` (`ixvm-c` VK, strictly
    distinct from handwritten `ixvm-a` VK) and `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with
@@ -128,17 +128,17 @@ open IxCC.AiurBackend.CertifiedBindings23
 /-- Live rotated `ixvm-c` verifying-key digest from `tools/formal-aiur.keys`
 (strictly distinct from the handwritten `ixvm` VK). -/
 def s6ReferenceVkDigest : String :=
-  "0d81b78a6a59bd06702d1f237fabf08c7b750d31b133372b1fdc65dc71aac692"
+  "4cd880a84d9885a86ca64f29a5fcdc30a23479d649fc97f3ee45da8e928a433c"
 
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "21a5f2165a14161cf3deafd3dc49d5a8657afc9588896877d1ccee062afb599d"
+  "b47584c3c22b18835914144832753206421cdcee60d70a52aeeafb6e30937bf3"
 
 /-- Handwritten `ixvm-a` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
 def handwrittenIxvmVkDigest : String :=
-  "272744fef9aec7e4e8fbec100061e77a159fbde86c95f665a93c0bfac6618c7b"
+  "0b5dc2af8a5119ff5e59a78c91a4e3194de2a84c725fb61d42820dd00f4fafce"
 
 /-- Structured record mirroring all live pinned fields (including horizontal vectorization and
 artifact byte sizes) of `tools/ixvm-c.pin.json`. -/
@@ -174,19 +174,19 @@ structure LiveIxvmCPinConstants where
 
 /-- Live rotated v0.6 (`B2M16`) constants matching `tools/ixvm-c.pin.json` verbatim. -/
 def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
-  rootAddress := "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f"
-  closureBlake3 := "d3cb2b2ddbe4bd0caf7ae75659c4a7dc06eee6f8352fb739c875c11ca710930e"
+  rootAddress := "d627660da9b40ceccd165ebc1166b89022579050f7e58fe812875d1b1eca5c2f01b499ffc0a0eb3e84e4b4d4665a3c2b19dfc9751241d1a3df6fb559178129ad"
+  closureBlake3 := "7c6ba3c274aa48e3f1d2577aa7925334736bf3b2c00dba216061c09436456a96"
   equationsBlake3 := none
-  programBlake3 := "e7eca825e6eb93404d3823663f1f6778654dc4ed8e421bbee431455b97996122"
-  packageBlake3 := "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
+  programBlake3 := "78e69bccbf1d40db9cd7862e701c3d39feea360e57bbf9faa6ded173f2775d5c"
+  packageBlake3 := "2db6c72bbee79273be1b3d7202fa952596e718e2254427d6bdb5b727c0c11f31"
   inlineFuse := true
   constFold := true
   byteListElim := true
   paramsStreamEntry := true
   vectorized := true
-  vectorizedCount := 40
+  vectorizedCount := 41
   u32D := 16
-  inlinedFnCount := 1710
+  inlinedFnCount := 1706
   maxExpandDepth := 5
   rowCap := 549755813888
   fuelEraseMin := 4611686018427387903
@@ -194,10 +194,10 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   bindSlack := 256
   ptrSlope := 1
   ptrSlack := 54
-  romDepthPerRow := 53288
-  romDepth := 29295387810463744
-  programBytes := 8472255
-  packageBytes := 17957131
+  romDepthPerRow := 53260
+  romDepth := 29279994647674880
+  programBytes := 8472541
+  packageBytes := 17950347
   certifiedBindingsAllowlistCount := 29
   certifiedBindingsAllowlistBlake3 :=
     "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"
@@ -205,7 +205,7 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
 }
 
 /-- Raw JSON representation of `liveIxvmCPinConstants` mirroring `tools/ixvm-c.pin.json`
-verbatim (including `"vk_blake3": null`, `"vectorized": true`, `"vectorized_count": 40`,
+verbatim (including `"vk_blake3": null`, `"vectorized": true`, `"vectorized_count": 41`,
 `"inline_fuse": true`, `"u32_d": 16`, `"byte_list_elim": true`, `"params_stream_entry": true`). -/
 def liveRawPinJson : Lean.Json :=
   Lean.Json.mkObj [
@@ -255,7 +255,7 @@ def liveRawPinJson : Lean.Json :=
     ("args", .arr #[])
   ]
 
-/-- Kernel-checked parity of all live rotated v0.6 (`B2M16`, vectorized 40-chip)
+/-- Kernel-checked parity of all live rotated v0.6 (`B2M16`, vectorized 41-chip)
 `tools/ixvm-c.pin.json` fields and both `tools/formal-aiur.keys` digests against
 `Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`, and
 `ConcreteArtifactWitness.s6ConcretePin_fusedPreset`. -/
@@ -487,10 +487,10 @@ set_option maxRecDepth 8192 in
 `IxCC.AiurBackend.ShippedLinkGate`, `IxCC.AiurBackend.FrontendLinkGate`,
 `Ix.Cert.MultiStark.V7PureVerifierSound`, `Ix.Cert.Aggr.AggregationV7Sound`,
 `Ix.Cert.CompileWritten`, `Ix.HostAdmission.VerifyHostSound`):**
-Inhabits the live rotated v0.6 (`B2M16`, vectorized 40-chip) concrete artifact pin
-(`inlineFuse = true`, `u32D = 16`, `vectorized = true`, `vectorizedCount = 40`, `ptrSlope = 1`,
-`ptrSlack = 54`, `romDepth = 29295387810463744`, `romDepthPerRow = 53288`, `constFold = true`,
-`inlinedFnCount = 1710`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 29`, `"vk_blake3": null`
+Inhabits the live rotated v0.6 (`B2M16`, vectorized 41-chip) concrete artifact pin
+(`inlineFuse = true`, `u32D = 16`, `vectorized = true`, `vectorizedCount = 41`, `ptrSlope = 1`,
+`ptrSlack = 54`, `romDepth = 29279994647674880`, `romDepthPerRow = 53260`, `constFold = true`,
+`inlinedFnCount = 1706`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 29`, `"vk_blake3": null`
 bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm-a` VK separation), the
 `IxVMCert` parametric `hFuel` pins, genuine positive + conflation-rejecting Pure `v7` key-pin
 inhabitation on `StarkKey.sampleValidV7FullVk 187 1` (`ShippedLinkGate.checkV7KeyPin_sound`,
@@ -509,7 +509,7 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
        IxCC.AiurBackend.ConcreteArtifactWitness.checkConcreteIxvmArtifactPin
           IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_fusedPreset = true ∧
        IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63.vectorized = true ∧
-       IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63.vectorizedCount = 40 ∧
+       IxCC.AiurBackend.ConcreteArtifactWitness.s6ConcretePin_blake3Slope63.vectorizedCount = 41 ∧
        s6ConcretePin_blake3Slope63.matchesRawPinJson liveRawPinJson = true ∧
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 s6ReferenceVkDigest s6ReferencePinJsonDigest = true ∧
@@ -519,13 +519,13 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
        IxCC.AiurBackend.IxVMCert.ixvmParametricHfuelPin_headroom500.isValid = true ∧
        2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
-         (BoundHookBelow.groupedCallDepth (2 ^ 39) 1710 5) ≤ 2 ^ 56 ∧
-       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1710 5 true 16 = true ∧
-       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29295387810463744 (some 53288) = true ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54
-         29295387810463744 16 true = true ∧
-       CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54
-         29295387810463744 0 true = true ∧
+         (BoundHookBelow.groupedCallDepth (2 ^ 39) 1706 5) ≤ 2 ^ 56 ∧
+       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1706 5 true 16 = true ∧
+       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29279994647674880 (some 53260) = true ∧
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54
+         29279994647674880 16 true = true ∧
+       CertifiedBuild.checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54
+         29279994647674880 0 true = true ∧
        (IxCC.AiurBackend.ShippedLinkGate.isLowerHex128 liveIxvmCPinConstants.rootAddress = true ∧
         IxCC.AiurBackend.ShippedLinkGate.isLowerHex128
           liveIxvmCPinConstants.certifiedBindingsAllowlistBlake3 = true ∧
@@ -800,7 +800,7 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
-         true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54 29295387810463744 16 true = true ∧
+         true (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54 29279994647674880 16 true = true ∧
        (IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
           IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7FullHex sampleV7Vk64Hex = true ∧
         IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
@@ -829,7 +829,7 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
        (∀ {verFn source entry id} (cert : Ix.Cert.ProgramBridge.CompiledCertOf source entry id),
           IxCCAiur.Frontend.CompiledEndToEnd.VerifiedFrontendProgram verFn source entry →
           IxCCAiur.Frontend.CompiledEndToEnd.VerifiedFrontendProgramBoundedArgs verFn source entry
-            (fun d => [Ix.Cert.ProgramBridge.digest8Value d]) cert) ∧
+            (fun d => [IxVM.Refinement.digestValue d]) cert) ∧
        ((2 : ℝ) ^ 60 / 2 ^ 124 + (2 : ℝ) ^ 60 / 2 ^ 124 + (2 : ℝ) ^ 60 / 2 ^ 123 ≤
           max (max ((2 : ℝ) ^ 60) ((2 : ℝ) ^ 60)) ((2 : ℝ) ^ 60) / 2 ^ 122) ∧
        (∀ {balance rejectInactive : Bool} {profile : String}
@@ -1163,8 +1163,8 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
           Cryptix.CertiFRI.Exec.Stark.pinnedSpongeMaxSteps B.toBounds 32 ∧
         Refine.EndToEnd.CompiledIxVMFullQrom.fourCircuitStepMax B B B B =
           Cryptix.CertiFRI.Exec.Stark.pinnedSpongeMaxSteps B.toBounds 32) ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54
-         29295387810463744 16 true = true) := by
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 1706 5 63 256 1 54
+         29279994647674880 16 true = true) := by
   obtain ⟨P0, P1, kb0, kb1, k0, _, _, _, T0, T1, vkDig,
     hdec0, _, _, _, _, hchk0, _, _, _, hchk1, hdig, hsz⟩ :=
     Refine.EndToEnd.CompiledIxVMShippedOuterQrom.nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain
@@ -1229,9 +1229,9 @@ reconstructed as toy instances here). -/
 theorem nonempty_stream_and_extraction_controls :
     Nonempty
       (InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
-          (BoundHookBelow.groupedCallDepth (2 ^ 39) 1710 5) ≤ Lower.natLimit ∧
+          (BoundHookBelow.groupedCallDepth (2 ^ 39) 1706 5) ≤ Lower.natLimit ∧
        CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
-         1710 5 63 256 1 54 29295387810463744 InlineFuseDriverBridge.u32SpecDepth true = true ∧
+         1706 5 63 256 1 54 29279994647674880 InlineFuseDriverBridge.u32SpecDepth true = true ∧
        (∀ l : Driver.TypedLinked, BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = false →
          ¬ IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
        (∀ l, IxCC.AiurBackend.StreamBindings.checkLinked l = true →
@@ -1309,11 +1309,11 @@ theorem nonempty_stream_and_extraction_controls :
          kA kV i j blob (fun _ => none) 1 n = false) ∧
        (∀ kA kV i j blob raw n, Refine.EndToEnd.CompiledIxVMAggrChecks.checkObserved
          kA kV i j blob raw 0 n = false) ∧
-       (∀ hΩ pre kA kV i j valid ko cp d l,
-         ¬ Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV i j valid
+       (∀ (LeafConcl : Ix.Cert.IxVMBridge.Digest8 → Prop) pre kA kV i j valid ko cp d l,
+         ¬ Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result LeafConcl pre kA kV i j valid
            (fun _ _ => []) ko cp d l) ∧
-       (∀ {hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}} {pre kA kV idxA idxV Valid ch ko cp d l rA cb},
-         Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV idxA idxV Valid ch ko cp d l →
+       (∀ {LeafConcl : Ix.Cert.IxVMBridge.Digest8 → Prop} {pre kA kV idxA idxV Valid ch ko cp d l rA cb},
+         Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result LeafConcl pre kA kV idxA idxV Valid ch ko cp d l →
          kA.preprocessedCommit = some #[rA] →
          cb.size < 2 ^ 35 →
          Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
@@ -1325,7 +1325,7 @@ theorem nonempty_stream_and_extraction_controls :
            (∃ ad od, Refine.EndToEnd.CompiledIxVMAggrExtract.BoundClaim idxA m ad od) ∧
            (Refine.EndToEnd.CompiledIxVMAggrExtract.Complete kA kV
              (Refine.EndToEnd.CompiledIxVMOuterExtract.projectInnerCh ch) l m d →
-             Refine.EndToEnd.CompiledIxVMAggrExtract.Extracted hΩ kA kV idxA idxV
+             Refine.EndToEnd.CompiledIxVMAggrExtract.Extracted LeafConcl kA kV idxA idxV
                (Refine.EndToEnd.CompiledIxVMOuterExtract.projectInnerCh ch) l m d)) ∨
          (∃ x, x ≠ Cryptix.CertiFRI.P3.Wire.encodeKey kA ∧
            _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (Cryptix.CertiFRI.P3.Wire.encodeKey kA)) ∨
@@ -1846,7 +1846,7 @@ theorem nonempty_fixed_range_controls :
 #print axioms nonempty_fixed_range_controls
 
 /-- Controls for the 19-shape unrooted & rooted fixed traversal, child bridge, dynamic link
-isolation, adaptive bounds, concrete premise-free live Pure `v7` / 29-binding `B2M16` / 40-chip
+isolation, adaptive bounds, concrete premise-free live Pure `v7` / 29-binding `B2M16` / 41-chip
 pinned parameter non-vacuity (`StreamDriverFixedE2E.pinned_ixvm_c_v7_params_nonvacuous`), and QROM
 single-outer barriers. -/
 theorem nonempty_wave4_fixed_traversal_and_stream_controls :
@@ -1938,7 +1938,7 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
          {pcV : Ix.Cert.ProgramBridge.CompiledCertOfPerChip sourceV entryV idV}
          {read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA}
          {d : Nat} {n : Ix.Cert.Aggr.Recursion.ByteNode} {od : StarkWire.Digest32Words}
-         (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}),
+         (LeafConcl : Ix.Cert.IxVMBridge.Digest8 → Prop),
         (∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
           (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
@@ -1946,34 +1946,34 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
             (Refine.Aggr.FixedTraversal.TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
              Refine.Aggr.FixedTraversalRooted.TreeCovered (kb := kb) read vkA blob sum d n od ∧
              ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-               Refine.EndToEnd.CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
+               Refine.EndToEnd.CompiledIxVMAggrExtract.VmChildStatement8WithCap rowCap kA kV sysV
                  (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
                    (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
                      (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
                  idxV lf.2 →
-               ∃ dd : Ix.Cert.IxVMBridge.Digest16,
+               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
                  lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
-                 Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) →
+                 LeafConcl dd))) →
         ∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
           (Refine.Range.Collision64 sum.hashed ∨
             (Refine.Aggr.FixedTraversal.TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
              ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-               Refine.EndToEnd.CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
+               Refine.EndToEnd.CompiledIxVMAggrExtract.VmChildStatement8WithCap rowCap kA kV sysV
                  (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
                    (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
                      (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
                  idxV lf.2 →
-               ∃ dd : Ix.Cert.IxVMBridge.Digest16,
+               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
                  lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
-                 Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) ∧
-      (IxCC.AiurBackend.ShippedLinkGate.v7InlinedFnCount = 1710 ∧
+                 LeafConcl dd))) ∧
+      (IxCC.AiurBackend.ShippedLinkGate.v7InlinedFnCount = 1706 ∧
        IxCC.AiurBackend.ShippedLinkGate.v7MaxExpandDepth = 5 ∧
-       IxCC.AiurBackend.ShippedLinkGate.v7VectorizedCount = 40 ∧
+       IxCC.AiurBackend.ShippedLinkGate.v7VectorizedCount = 41 ∧
        IxCC.AiurBackend.ShippedLinkGate.v7AllowlistCount = 29 ∧
-       IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1710 5 true 16 = true ∧
+       IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1706 5 true 16 = true ∧
        IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
-         1710 5 63 256 1 54 29295387810463744 16 true = true ∧
+         1706 5 63 256 1 54 29279994647674880 16 true = true ∧
        IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams
          { logBlowup := 3, numQueries := 187, commitPowBits := 0,
            queryPowBits := 28, maxLogArity := 4, logFinalPolyLen := 8 } = true) ∧
@@ -2004,7 +2004,7 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
         (hvA := hvA) (hvV := hvV) hdecA hrA hwA hckA hkey haggr hroot hne,
     Refine.EndToEnd.CompiledIxVMFixedAggrE2E.hashCoveredPlain_nonvacuous_nil,
     fun hcov hcol => Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision hcov hcol,
-    fun hΩ h => Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_conclusion_of_rooted hΩ h,
+    fun LeafConcl h => Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_conclusion_of_rooted LeafConcl h,
     ⟨hPinV7.1, hPinV7.2.1, hPinV7.2.2.1, hPinV7.2.2.2.1,
       hPinV7.2.2.2.2.2.2.1, hPinV7.2.2.2.2.2.2.2.1, hPinV7.2.2.2.2.2.2.2.2⟩,
     fun vk₀ rows₀ hMir =>

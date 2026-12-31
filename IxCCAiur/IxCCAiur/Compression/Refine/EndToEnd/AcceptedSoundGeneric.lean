@@ -61,7 +61,7 @@ open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey Pi
 open Cryptix.CertiFRI.P3.GoldilocksExt3 (starkModel)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr (ixAggrEntry)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -79,7 +79,7 @@ open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open Refine.Aggr (wordsV)
 open Refine (natV)
 open Refine.EndToEnd.CompiledPcd (CompiledAggrEntrySound)
-open Refine.EndToEnd.CompiledIxVMAggrE2E (PcdAggrTreeLeavesInPcd)
+open Refine.EndToEnd.CompiledIxVMAggrExtract (PcdAggrTreeLeavesInPcd8)
 open Refine.EndToEnd.CompiledIxVMAggrExtract
   (childNode slotNodes BoundClaim LocalExecution localExecution_iff)
 open Refine.EndToEnd.CompiledIxVMAggrChecks
@@ -181,10 +181,10 @@ theorem childClaim_kind_unique {ap : AllowedParams} {ad : Digest32Words} {c : By
   · rfl
   · cases hr₁.symm.trans hr₂
     have he := congrArg List.length (hw₁.symm.trans hw₂)
-    simp [claimFp, claimFpOf_digestPair] at he
+    simp [claimFp8, claimFpOf_digestPair] at he
   · cases hr₁.symm.trans hr₂
     have he := congrArg List.length (hw₁.symm.trans hw₂)
-    simp [claimFp, claimFpOf_digestPair] at he
+    simp [claimFp8, claimFpOf_digestPair] at he
   · rfl
 
 /-- Upgrade a `ChildResult` on a decoded key `k` with a single preprocessed commitment to
@@ -469,7 +469,7 @@ structure GenericWeakSelectorSpec {source : Generic.Source Fp} {entry : String}
     let allow := ofUInt8List blob.data.toList
     let ad := allowedDigest allow
     ∃ od t, BoundClaim idxA root ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-      SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV
+      SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV
         (CompiledIxVMAggrChecks.children (select allow (raw l))) root d l ad t
 
 /-- Bundled log-indexed generic selector `(children, raw, traceOf)` over `VerifiedNodeWeak`,
@@ -1066,7 +1066,7 @@ theorem acceptedSound_generic_strong {source : Generic.Source Fp} {entry : Strin
         let allow := ofUInt8List blob.data.toList
         let ad := allowedDigest allow
         ∃ od t, BoundClaim idxA root ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV'
+          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV'
             (CompiledIxVMAggrChecks.children (select allow (raw l))) root d l ad t) ∧
       (∀ calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns,
         let R := twoKeyEntryRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes

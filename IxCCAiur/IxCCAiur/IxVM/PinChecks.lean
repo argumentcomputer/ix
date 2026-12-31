@@ -2,7 +2,7 @@ import Ix.Cert.ProgramBridge.CompiledPackageChecks
 
 /-! # Executable pin checks for compiled IxVM
 
-The compiler CLI and the soundness proofs share the eight-field root check
+The compiler CLI and the soundness proofs share the sixteen-field root check
 and static ROM depth bound. Their inputs come from the compiled certificate
 and its circuit metadata.
 -/

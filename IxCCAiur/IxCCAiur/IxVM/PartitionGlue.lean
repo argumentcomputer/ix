@@ -3959,6 +3959,7 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
   cases d with
   | mk lo hi =>
     unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_mk] at hVer
     cases hrc : pB.index.readClaim ⟨lo, hi⟩ with
     | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
     | some claimBytes =>
@@ -4481,6 +4482,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
   cases d with
   | mk lo hi =>
     unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_mk] at hVer
     cases hrc : s.params.index.readClaim ⟨lo, hi⟩ with
     | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
     | some claimBytes =>

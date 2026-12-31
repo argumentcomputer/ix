@@ -1610,6 +1610,7 @@ theorem ixvmKernelConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheory 
       have hv' : IxCCAiur.IxVM.verify (toPureVerifyParams p)
           lo.w0 lo.w1 lo.w2 lo.w3 lo.w4 lo.w5 lo.w6 lo.w7 hi.w0 hi.w1 hi.w2 hi.w3 hi.w4 hi.w5 hi.w6 hi.w7 = 1 := hv
       unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv'
+      rw [IxCCAiur.IxVM.Wire.addr64OfWords16_mk] at hv'
       cases hrc : (toPureVerifyParams p).index.readClaim ⟨lo, hi⟩ with
       | none => rw [hrc] at hv'; exact False.elim (Nat.zero_ne_one hv')
       | some bs =>

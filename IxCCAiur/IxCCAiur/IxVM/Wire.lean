@@ -96,6 +96,57 @@ def specDigest64 : Addr64 :=
     hi := { w0 := 4135290070, w1 := 772182818,  w2 := 2513941029, w3 := 1165123517,
             w4 := 2476976790, w5 := 1575770441, w6 := 658861405,  w7 := 668314728 } }
 
+/-- Construct a 64-byte `Addr64` from 16 flat little-endian 32-bit digest words
+(`d0..d7` = `lo`, `d8..d15` = `hi`), matching the 16-field `IxVM::verify_claim` public ABI. -/
+def addr64OfWords16 (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Addr64 :=
+  ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩
+
+@[simp] theorem addr64OfWords16_lo
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
+    (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15).lo =
+      ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := rfl
+
+@[simp] theorem addr64OfWords16_hi
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
+    (addr64OfWords16 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15).hi =
+      ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩ := rfl
+
+@[simp] theorem addr64OfWords16_mk (lo hi : DigestWords) :
+    addr64OfWords16
+      lo.w0 lo.w1 lo.w2 lo.w3 lo.w4 lo.w5 lo.w6 lo.w7
+      hi.w0 hi.w1 hi.w2 hi.w3 hi.w4 hi.w5 hi.w6 hi.w7 = ⟨lo, hi⟩ := by
+  cases lo; cases hi; rfl
+
+@[simp] theorem addr64OfWords16_eta (a : Addr64) :
+    addr64OfWords16
+      a.lo.w0 a.lo.w1 a.lo.w2 a.lo.w3 a.lo.w4 a.lo.w5 a.lo.w6 a.lo.w7
+      a.hi.w0 a.hi.w1 a.hi.w2 a.hi.w3 a.hi.w4 a.hi.w5 a.hi.w6 a.hi.w7 = a := by
+  cases a with
+  | mk lo hi => exact addr64OfWords16_mk lo hi
+
+theorem addr64OfWords16_inj
+    {a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
+     b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 : Nat}
+    (h : addr64OfWords16 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 =
+         addr64OfWords16 b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15) :
+    a0 = b0 ∧ a1 = b1 ∧ a2 = b2 ∧ a3 = b3 ∧ a4 = b4 ∧ a5 = b5 ∧ a6 = b6 ∧ a7 = b7 ∧
+    a8 = b8 ∧ a9 = b9 ∧ a10 = b10 ∧ a11 = b11 ∧ a12 = b12 ∧ a13 = b13 ∧ a14 = b14 ∧ a15 = b15 := by
+  unfold addr64OfWords16 at h
+  cases h
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem addr64OfWords16_eq_iff
+    (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
+     b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 : Nat) :
+    addr64OfWords16 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 =
+      addr64OfWords16 b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 ↔
+    a0 = b0 ∧ a1 = b1 ∧ a2 = b2 ∧ a3 = b3 ∧ a4 = b4 ∧ a5 = b5 ∧ a6 = b6 ∧ a7 = b7 ∧
+    a8 = b8 ∧ a9 = b9 ∧ a10 = b10 ∧ a11 = b11 ∧ a12 = b12 ∧ a13 = b13 ∧ a14 = b14 ∧ a15 = b15 := by
+  constructor
+  · exact addr64OfWords16_inj
+  · rintro ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl
+
 /-! ## Section 1b: Tier-2 Division-Free Scalar Splitters (Wired Post-Hoc in `Schedule.lean`) -/
 
 /-- Base-4 radix digit (`0..3`), unboxed enum with automatic `U4` range check. -/

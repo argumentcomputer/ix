@@ -355,7 +355,7 @@ def checkFrontCtorMatchesP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
     | none => false
   | _ => false
 
-/-- Decidable front-half check matching `Translate.PureVerifyBridge`: checks `root_arity_9`,
+/-- Decidable front-half check matching `Translate.PureVerifyBridge`: checks `root_arity_17`,
 `front_ctors_ok`, and (when `desc? = some desc`) `pureVerifyCtorsMatch` against `P4`. -/
 def checkFrontPureVerify (front : IxCC.Recheck.FrontFir) (P4 : Program)
     (rootIdx : Nat) (srcRoot : IxCC.Src.CId)
@@ -2130,7 +2130,7 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 /-- Canonical 64-byte `B2M16` content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Ix 0.6.0 native 64-byte `B2M16` + certified `b2m16.compress64`/`pack16_mod` intrinsics). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f"
+  "d627660da9b40ceccd165ebc1166b89022579050f7e58fe812875d1b1eca5c2f01b499ffc0a0eb3e84e4b4d4665a3c2b19dfc9751241d1a3df6fb559178129ad"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=

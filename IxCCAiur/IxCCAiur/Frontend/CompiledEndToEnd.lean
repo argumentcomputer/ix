@@ -3412,6 +3412,7 @@ private theorem ixvm_noFalse_ref_prep
     IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRole) = bindAddr := by
   have hClaimHashV : IxCCAiur.IxVM.b2m16PureAddr64 pV.claim = addr64OfDigest16 dV := by
     unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hvV
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_eta] at hvV
     cases hrc : pV.index.readClaim (addr64OfDigest16 dV) with
     | none =>
       rw [hrc] at hvV

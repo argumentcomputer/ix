@@ -9734,7 +9734,16 @@ mod tests {
               .program()
               .entries
               .iter()
-              .any(|e| e.name == AGGR_ENTRY)
+              .any(|e| {
+                e.name == AGGR_ENTRY
+                  && e
+                    .inputs
+                    .iter()
+                    .try_fold(0usize, |acc, t| {
+                      t.checked_width().ok().map(|w| acc + w)
+                    })
+                    == Some(16)
+              })
           {
             found = Some(p);
             break;

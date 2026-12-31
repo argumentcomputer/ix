@@ -194,7 +194,7 @@ theorem trim_zipWith_shardedLedger_eq_zero {α : Type} (f : α → CompiledCircu
   | nil => simp
   | @cons a trs as trss hR _ ih =>
       simp only [List.map_cons, List.zipWith_cons_cons, List.sum_cons, Finsupp.mapDomain_add,
-        Finsupp.add_apply]
+        add_apply]
       rw [ih (fun b hb => hz b (List.mem_cons_of_mem _ hb)), add_zero, shardedLedger_trim_apply]
       apply List.sum_eq_zero
       intro v hv
@@ -422,7 +422,7 @@ theorem romSlice_memseg_trim_apply {bound : Nat} (small : SmallCast F bound) (ht
   | w' :: ws, trs :: trss, hws, h => by
       obtain ⟨hR, hT⟩ := List.forall₂_cons.mp h
       simp only [List.map_cons, List.zipWith_cons_cons, List.sum_cons, Finsupp.mapDomain_add,
-        Finsupp.add_apply]
+        add_apply]
       rw [romSlice_memseg_trim_apply small htags layout logBlowup extDegree hw x
         (fun v hv => hws v (List.mem_cons_of_mem _ hv)) hT, shardedLedger_trim_apply,
         romEntriesAt_cons]
@@ -497,7 +497,7 @@ theorem memsegPreambleLedger_trim_apply {p : Nat} [Fact (Nat.Prime p)]
     intro w' hw'
     rw [Aiur.Tiling.Grouped.mapDomain_list_sum]
     simp only [Aiur.Tiling.System.ledger_list_sum, List.map_map, Function.comp_def,
-      Finsupp.mapDomain_add, Finsupp.mapDomain_single, Finsupp.add_apply, Finsupp.single_apply,
+      Finsupp.mapDomain_add, Finsupp.mapDomain_single, add_apply, Finsupp.single_apply,
       eq_comm (a := k), hpair3]
     by_cases heqW : w' = w
     · subst heqW
@@ -508,14 +508,14 @@ theorem memsegPreambleLedger_trim_apply {p : Nat} [Fact (Nat.Prime p)]
       intro iv _
       by_cases hP : (iv.2 : ZMod p) = x <;> by_cases hQ : (iv.1 : ZMod p) = x <;>
         simp [hP, hQ, show (x = (iv.2 : ZMod p)) ↔ (iv.2 : ZMod p) = x from eq_comm,
-          show (x = (iv.1 : ZMod p)) ↔ (iv.1 : ZMod p) = x from eq_comm] <;> ring
+          show (x = (iv.1 : ZMod p)) ↔ (iv.1 : ZMod p) = x from eq_comm]
     · have hcastNe : (w' : ZMod p) ≠ (w : ZMod p) := fun h =>
         heqW (small.inj (hwLt w' hw') hwP h)
-      simp only [heqW, ↓reduceIte, hcastNe, hcastNe.symm, false_and]
+      simp only [heqW, ↓reduceIte, hcastNe, false_and]
       apply List.sum_eq_zero
       intro v hv
       obtain ⟨_, _, rfl⟩ := List.mem_map.mp hv
-      simp [hcastNe, hcastNe.symm]
+      simp
   have hpickW : ∀ (ws : List Nat) (f : Nat → ZMod p), ws.Nodup → w ∈ ws →
       (∀ w' ∈ ws, w' ≠ w → f w' = 0) → (ws.map f).sum = f w := by
     intro ws f hndW hwIn hzeroW
@@ -590,7 +590,7 @@ theorem extractWidthROMSharded_valid_segmented_zmod {p : Nat} [Fact (Nat.Prime p
       simp [k, trimZeros, hmemNe0]
     have hbal := congrArg (fun L : Ledger (ZMod p) => L k) hsat.logupBalanced
     rw [hledSplit] at hbal
-    simp only [Finsupp.mapDomain_add, Finsupp.add_apply, Finsupp.coe_zero, Pi.zero_apply] at hbal
+    simp only [Finsupp.mapDomain_add, add_apply, FunLike.coe_zero, Pi.zero_apply] at hbal
     have hfn0 := trim_zipWith_shardedLedger_eq_zero (compileRetune logBlowup extDegree) k
       (List.forall₂_map_left_iff.mp hFnAir) (fun inp hinp trs hR tr htr =>
         fnTrace_memseg_zero small hp16 callableId idOk plan logBlowup extDegree hinp tr
@@ -928,7 +928,7 @@ theorem extractWidthROMSharded_valid_segmented_zmod_vectorized {p : Nat} [Fact (
       simp [k, trimZeros, hmemNe0]
     have hbal := congrArg (fun L : Ledger (ZMod p) => L k) hsat.logupBalanced
     rw [hledSplit] at hbal
-    simp only [Finsupp.mapDomain_add, Finsupp.add_apply, Finsupp.coe_zero, Pi.zero_apply] at hbal
+    simp only [Finsupp.mapDomain_add, add_apply, FunLike.coe_zero, Pi.zero_apply] at hbal
     have hfn0 := trim_zipWith_shardedLedger_eq_zero (compileRetune logBlowup extDegree) k
       (List.forall₂_map_left_iff.mp hFnAir) (fun inp hinp trs hR tr htr =>
         vecFnTrace_memseg_zero small hp16 callableId idOk vplan logBlowup extDegree hinp tr
