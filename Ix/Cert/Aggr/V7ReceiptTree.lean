@@ -128,42 +128,75 @@ theorem transparent (ok : t.checkReceipts k zkKey false = true) :
     v7Backend.verifyV7Envelope false (t.output.key k) (t.output.wire k) t.output.envelope = .ok () :=
   (checkedHere ok).2
 
-theorem descend {i : Nat} (ok : t.checkReceipts k zkKey zk = true)
-    (runs : t.Executions s k vm) (child : t.children[i]? = some x) :
-    x.checkReceipts k zkKey false = true ∧ x.Executions s k vm := by
+/-- A verified child remains verified without any assumption about the
+source execution. -/
+theorem child_checked {i : Nat} (ok : t.checkReceipts k zkKey zk = true)
+    (child : t.children[i]? = some x) : x.checkReceipts k zkKey false = true := by
   have member := List.mem_of_getElem? child
   cases t <;> simp only [children, List.mem_cons, List.not_mem_nil, or_false] at member
   all_goals
     rw [checkReceipts.eq_def] at ok
     simp only [Bool.and_eq_true] at ok
-    rw [Executions] at runs
-  · subst x; exact ⟨ok.2, runs.2⟩
+  · subst x; exact ok.2
   · rcases member with rfl | rfl
-    · exact ⟨ok.2.1, runs.2.1⟩
-    · exact ⟨ok.2.2, runs.2.2⟩
+    · exact ok.2.1
+    · exact ok.2.2
   · rcases member with rfl | rfl | rfl | rfl
-    · exact ⟨ok.2.1.1.1, runs.2.1⟩
-    · exact ⟨ok.2.1.1.2, runs.2.2.1⟩
-    · exact ⟨ok.2.1.2, runs.2.2.2.1⟩
-    · exact ⟨ok.2.2, runs.2.2.2.2⟩
+    · exact ok.2.1.1.1
+    · exact ok.2.1.1.2
+    · exact ok.2.1.2
+    · exact ok.2.2
 
-/-- Only the empty path can select the terminal hiding key. -/
-theorem atPath_checked (ok : t.checkReceipts k zkKey zk = true)
-    (runs : t.Executions s k vm) {path : List Nat} (found : t.atPath path = some x) :
-    x.checkReceipts k zkKey (path.isEmpty && zk) = true ∧ x.Executions s k vm := by
+private theorem child_executed {i : Nat} (runs : t.Executions s k vm)
+    (child : t.children[i]? = some x) : x.Executions s k vm := by
+  have member := List.mem_of_getElem? child
+  cases t <;> simp only [children, List.mem_cons, List.not_mem_nil, or_false] at member
+  all_goals rw [Executions] at runs
+  · subst x; exact runs.2
+  · rcases member with rfl | rfl
+    · exact runs.2.1
+    · exact runs.2.2
+  · rcases member with rfl | rfl | rfl | rfl
+    · exact runs.2.1
+    · exact runs.2.2.1
+    · exact runs.2.2.2.1
+    · exact runs.2.2.2.2
+
+theorem descend {i : Nat} (ok : t.checkReceipts k zkKey zk = true)
+    (runs : t.Executions s k vm) (child : t.children[i]? = some x) :
+    x.checkReceipts k zkKey false = true ∧ x.Executions s k vm :=
+  ⟨child_checked ok child, child_executed runs child⟩
+
+private theorem follow {P : ReceiptTree → Bool → Prop}
+    (step : ∀ {u v : ReceiptTree} {mode : Bool} {i : Nat},
+      P u mode → u.children[i]? = some v → P v false)
+    (base : P t zk) {path : List Nat} (found : t.atPath path = some x) :
+    P x (path.isEmpty && zk) := by
   induction path generalizing t zk with
   | nil =>
     simp only [atPath, Option.some.injEq] at found
     subst x
-    exact ⟨ok, runs⟩
+    exact base
   | cons i p ih =>
     rw [atPath] at found
     cases h : t.children[i]? with
     | none => simp [h] at found
     | some child =>
-      obtain ⟨accepted, ran⟩ := descend ok runs h
       rw [h, Option.bind_some] at found
-      simpa using ih accepted ran found
+      simpa using ih (step base h) found
+
+/-- The envelope checks alone determine the mode at every position. -/
+theorem receipt_at (ok : t.checkReceipts k zkKey zk = true)
+    {path : List Nat} (found : t.atPath path = some x) :
+    x.checkReceipts k zkKey (path.isEmpty && zk) = true :=
+  follow (P := fun u b => u.checkReceipts k zkKey b = true) child_checked ok found
+
+/-- Only the empty path can select the terminal hiding key. -/
+theorem atPath_checked (ok : t.checkReceipts k zkKey zk = true)
+    (runs : t.Executions s k vm) {path : List Nat} (found : t.atPath path = some x) :
+    x.checkReceipts k zkKey (path.isEmpty && zk) = true ∧ x.Executions s k vm :=
+  follow (P := fun u b => u.checkReceipts k zkKey b = true ∧ u.Executions s k vm)
+    (fun both => descend both.1 both.2) ⟨ok, runs⟩ found
 
 end ReceiptTree
 end Ix.Cert.Aggr.V7Child

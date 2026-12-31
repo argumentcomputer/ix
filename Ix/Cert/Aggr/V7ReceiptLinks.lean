@@ -148,11 +148,11 @@ same mode and identical serialized public input, including every row
 boundary. The argument uses the decoded body, not injectivity of a
 digest of a flattened sequence. -/
 theorem wire_at {p : List Nat} (ok : t.checkReceipts k zkKey zk = true)
-    (runs : t.Executions s k run) (found : t.atPath p = some x)
+    (found : t.atPath p = some x)
     {mode : Bool} {key wire : ByteArray}
     (other : v7Backend.verifyV7Envelope mode key wire x.output.envelope = .ok ()) :
     (p.isEmpty && zk) = mode ∧ x.output.wire k = wire := by
-  have first := (checkedHere (atPath_checked ok runs found).1).2
+  have first := (checkedHere (receipt_at ok found)).2
   unfold verifyHere at first
   obtain rfl := acceptedMode first other
   exact ⟨rfl, Ix.Cert.IxVMBridge.V7Envelope.accepted_wire_unique first other⟩

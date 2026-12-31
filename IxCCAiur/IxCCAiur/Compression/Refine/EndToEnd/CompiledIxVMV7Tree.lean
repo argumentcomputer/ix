@@ -123,7 +123,7 @@ theorem compiled_tree (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   have allLeaves := fun c e (mem : (c, e) ∈ t.leaves) =>
     compiled_at_leaf hΩ program root limit ok runs mem
   refine ⟨t.hasLeaf, fun _ _ path => ReceiptTree.boundAt checked ok runs path,
-    fun _ _ path _ _ _ other => ReceiptTree.wire_at ok runs path other,
+    fun _ _ path _ _ _ other => ReceiptTree.wire_at ok path other,
     fun c e mem => ⟨(allLeaves c e mem).1, (allLeaves c e mem).2.1⟩, ?_, ?_⟩
   · intro b eb a ea hb ha
     exact ixvmVSetFullTwoRunConclusion_of_conclusions hΩ
